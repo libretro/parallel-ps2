@@ -23,6 +23,7 @@
 #include "GSObjectPool.h"
 #include "../Common/GSFastList.h"
 #include "../Common/GSDirtyRect.h"
+#include "GSTCSurface.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -135,40 +136,36 @@ public:
 	};
 
 
-	class Surface : public GSAlignedClass<32>
+	/* What every surface has (GSTCSurface.h), and asks of it */
+#define GS_TC_SURFACE_METHODS \
+		__fi GSTexture* GetTexture() const { return m_texture; } \
+		__fi int GetUnscaledWidth() const { return m_unscaled_size.x; } \
+		__fi int GetUnscaledHeight() const { return m_unscaled_size.y; } \
+		__fi const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; } \
+		__fi GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); } \
+		__fi float GetScale() const { return m_scale; } \
+		/* whether it wraps around the end of GS memory */ \
+		bool Wraps() const { return gs_tc_surface_wraps(AsSurface()); } \
+		/* the end block not wrapped at 0x3fff, for overlap tests */ \
+		u32 UnwrappedEndBlock() const { return gs_tc_surface_unwrapped_end(AsSurface()); } \
+		bool Inside(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
+		{ \
+			return gs_tc_surface_inside(AsSurface(), bp, bw, psm, rect.v); \
+		} \
+		bool Overlaps(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
+		{ \
+			return gs_tc_surface_overlaps(AsSurface(), bp, bw, psm, rect.v); \
+		}
+
+	class Surface : public gs_tc_surface, public GSAlignedClass<32>
 	{
 	protected:
-		Surface();
-		~Surface();
+		Surface() : gs_tc_surface() { m_end_block = MAX_BP; }
+		~Surface() = default;
+		__fi const gs_tc_surface* AsSurface() const { return this; }
 
 	public:
-		GSTexture* m_texture = nullptr;
-		GIFRegTEX0 m_TEX0 = {};
-		GIFRegTEXA m_TEXA = {};
-		GSVector2i m_unscaled_size = {};
-		float m_scale = 0.0f;
-		int m_age = 0;
-		u32 m_end_block = MAX_BP; // Hint of the surface area.
-		bool m_32_bits_fmt = false; // Allow to detect the casting of 32 bits as 16 bits texture
-		bool m_was_dst_matched = false;
-		bool m_shared_texture = false;
-
-		__fi GSTexture* GetTexture() const { return m_texture; }
-		__fi int GetUnscaledWidth() const { return m_unscaled_size.x; }
-		__fi int GetUnscaledHeight() const { return m_unscaled_size.y; }
-		__fi const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; }
-		__fi GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); }
-		__fi float GetScale() const { return m_scale; }
-
-		/// Returns true if the target wraps around the end of GS memory.
-		bool Wraps() const { return (m_end_block < m_TEX0.TBP0); }
-
-		/// Returns the end block for the target, but doesn't wrap at 0x3FFF.
-		/// Can be used for overlap tests.
-		u32 UnwrappedEndBlock() const { return (m_end_block + (Wraps() ? GS_MAX_BLOCKS : 0)); }
-
-		bool Inside(u32 bp, u32 bw, u32 psm, const GSVector4i& rect);
-		bool Overlaps(u32 bp, u32 bw, u32 psm, const GSVector4i& rect);
+		GS_TC_SURFACE_METHODS
 	};
 
 	struct PaletteKey
@@ -263,40 +260,17 @@ public:
 	 * while a game runs. */
 	static constexpr u32 TARGET_POOL_SIZE = 128;
 
-	class Target : public Surface
+	/* Its data is C's (gs_tc_target, GSTCSurface.h). */
+	class Target : public gs_tc_target, public GSAlignedClass<32>
 	{
+		__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_target*>(this)); }
+
 	public:
 		/* Out of a pool, as Source is. */
 		static void* operator new(size_t size);
 		static void operator delete(void* p);
 
-		const int m_type = 0;
-		int m_alpha_max = 0;
-		int m_alpha_min = 0;
-		bool m_alpha_range = false;
-
-		// Valid alpha means "we have rendered to the alpha channel of this target".
-		// A false value means that the alpha in local memory is still valid/up-to-date.
-		bool m_valid_alpha_low = false;
-		bool m_valid_alpha_high = false;
-		bool m_valid_rgb = false;
-		bool m_rt_alpha_scale = false;
-		bool m_downscaled = false;
-		int m_last_draw = 0;
-
-		bool m_is_frame = false;
-		bool m_used = false;
-		/* The last draw wrote the target at its own width, pixel for pixel,
-		 * so its texture holds the pages where that width puts them; a
-		 * shuffle's emulation lays them out as the picture it moves. */
-		bool m_drawn_at_width = false;
-		/* Read as a texture at its own width: under the Normal half-pixel
-		 * offset, a draw to it moves half a native pixel (see SetupIA). */
-		bool m_half_pixel_shift = false;
-		GSDirtyRectList m_dirty;
-		GSVector4i m_valid{};
-		GSVector4i m_drawn_since_read{};
-		int readbacks_since_draw = 0;
+		GS_TC_SURFACE_METHODS
 
 	public:
 		Target(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture);
@@ -305,12 +279,15 @@ public:
 		static Target* Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear);
 
 		__fi bool HasValidAlpha() const { return (m_valid_alpha_low | m_valid_alpha_high); }
-		bool HasValidBitsForFormat(u32 psm, bool req_color, bool req_alpha);
+		bool HasValidBitsForFormat(u32 psm, bool req_color, bool req_alpha)
+		{
+			return gs_tc_target_has_valid_bits(this, psm, req_color, req_alpha);
+		}
 
-		void ResizeDrawn(const GSVector4i& rect);
-		void UpdateDrawn(const GSVector4i& rect, bool can_resize = true);
-		void ResizeValidity(const GSVector4i& rect);
-		void UpdateValidity(const GSVector4i& rect, bool can_resize = true);
+		void ResizeDrawn(const GSVector4i& rect) { gs_tc_target_resize_drawn(this, rect.v); }
+		void UpdateDrawn(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_drawn(this, rect.v, can_resize); }
+		void ResizeValidity(const GSVector4i& rect) { gs_tc_target_resize_validity(this, rect.v); }
+		void UpdateValidity(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_validity(this, rect.v, can_resize); }
 
 		void ScaleRTAlpha();
 		void UnscaleRTAlpha();
@@ -321,7 +298,7 @@ public:
 		void UpdateIfDirtyIntersects(const GSVector4i& rc);
 
 		/// Updates the valid alpha flag, based on PSM and fbmsk.
-		void UpdateValidChannels(u32 psm, u32 fbmsk);
+		void UpdateValidChannels(u32 psm, u32 fbmsk) { gs_tc_target_update_valid_channels(this, psm, fbmsk); }
 
 		/// Resizes target texture, DOES NOT RESCALE.
 		bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true);
@@ -784,7 +761,10 @@ public:
 	 * cache holds (sources and targets, as RemoveAll); false, and nothing
 	 * changed, when there is no such snapshot. */
 	bool RestoreTargets(u64 key);
-	static void AddDirtyRectTarget(Target* target, GSVector4i rect, u32 psm, u32 bw, RGBAMask rgba);
+	static void AddDirtyRectTarget(Target* target, GSVector4i rect, u32 psm, u32 bw, RGBAMask rgba)
+	{
+		gs_tc_target_add_dirty(target, rect.v, psm, bw, rgba);
+	}
 	void ResizeTarget(Target* t, GSVector4i rect, u32 tbp, u32 psm, u32 tbw);
 	/* Widens t to new_width within its buffer width, once: the width is
 	 * kept for the next target made there. The area gained loads from

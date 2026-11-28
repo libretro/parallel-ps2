@@ -73,3 +73,85 @@ gs_vec4i gs_dirty_rect_clamped(const gs_dirty_rect* d, u32 tex_psm, gs_vec4i cla
 		r = gs_v4i_ralign_outside(r, &gs_psm[tex_psm].bs);
 	return gs_v4i_rintersect(r, clamp);
 }
+
+/* --- the list ------------------------------------------------------------- */
+
+void gs_dirty_rect_list_init(gs_dirty_rect_list* l)
+{
+	l->items    = l->inl;
+	l->count    = 0;
+	l->capacity = GS_DIRTY_INLINE_COUNT;
+}
+
+void gs_dirty_rect_list_free(gs_dirty_rect_list* l)
+{
+	if (l->items != l->inl)
+		free(l->items);
+	gs_dirty_rect_list_init(l);
+}
+
+void gs_dirty_rect_list_reserve(gs_dirty_rect_list* l, size_t n)
+{
+	size_t capacity = l->capacity;
+	gs_dirty_rect* grown;
+	if (n <= capacity)
+		return;
+	while (capacity < n)
+		capacity *= 2;
+	grown = (gs_dirty_rect*)malloc(capacity * sizeof(gs_dirty_rect));
+	if (!grown)
+		abort();
+	memcpy(grown, l->items, l->count * sizeof(gs_dirty_rect));
+	if (l->items != l->inl)
+		free(l->items);
+	l->items    = grown;
+	l->capacity = capacity;
+}
+
+void gs_dirty_rect_list_push(gs_dirty_rect_list* l, const gs_dirty_rect* r)
+{
+	if (l->count == l->capacity)
+		gs_dirty_rect_list_reserve(l, l->count + 1);
+	l->items[l->count++] = *r;
+}
+
+void gs_dirty_rect_list_erase(gs_dirty_rect_list* l, size_t i)
+{
+	memmove(l->items + i, l->items + i + 1, (l->count - i - 1) * sizeof(gs_dirty_rect));
+	l->count--;
+}
+
+void gs_dirty_rect_list_copy(gs_dirty_rect_list* l, const gs_dirty_rect_list* other)
+{
+	gs_dirty_rect_list_reserve(l, other->count);
+	if (other->count)
+		memcpy(l->items, other->items, other->count * sizeof(gs_dirty_rect));
+	l->count = other->count;
+}
+
+void gs_dirty_rect_list_take(gs_dirty_rect_list* l, gs_dirty_rect_list* other)
+{
+	gs_dirty_rect* theirs;
+	size_t theirs_count, theirs_capacity;
+
+	if (other->items == other->inl)
+	{
+		gs_dirty_rect_list_copy(l, other);
+		other->count = 0;
+		return;
+	}
+	theirs          = other->items;
+	theirs_count    = other->count;
+	theirs_capacity = other->capacity;
+	if (l->items != l->inl)
+	{
+		other->items    = l->items;
+		other->capacity = l->capacity;
+	}
+	else
+		gs_dirty_rect_list_init(other);
+	other->count = 0;
+	l->items    = theirs;
+	l->count    = theirs_count;
+	l->capacity = theirs_capacity;
+}

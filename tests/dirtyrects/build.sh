@@ -7,6 +7,7 @@ set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 CXX=${CXX:-c++}
+CC=${CC:-cc}
 EXE=""
 RUN=""
 SAN="${SANFLAGS:-}"
@@ -25,6 +26,11 @@ mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
 INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/common -I$ROOT/common/include -I$ROOT/libretro/libretro-common/include"
-"$CXX" -std=c++17 -O2 -g -Wall -Wno-class-memaccess $ARCH $SAN $STATIC $INC -o "$TMP/dirtyrects$EXE" "$DIR/main.cpp"
+# (the list's own functions are C: GSDirtyRect.c, and the psm tables it reads)
+for u in GS/Renderers/Common/GSDirtyRect GS/GSPsm GS/GSTables; do
+	"$CC" -std=gnu99 -O2 -g -w $ARCH $SAN $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/$(basename "$u").o"
+done
+"$CXX" -std=c++17 -O2 -g -Wall -Wno-class-memaccess $ARCH $SAN $STATIC $INC -o "$TMP/dirtyrects$EXE" "$DIR/main.cpp" \
+	"$TMP/GSDirtyRect.o" "$TMP/GSPsm.o" "$TMP/GSTables.o"
 T=""; command -v timeout >/dev/null 2>&1 && T="timeout 120"
 $T $RUN "$TMP/dirtyrects$EXE"
