@@ -100,11 +100,14 @@ static bool s_thread_vu1, s_xgkick_hack, s_enable_vu1;
 static struct VUmicroCpu s_vu1;
 const struct VUmicroCpu* CpuVU1 = &s_vu1;
 #endif
-/* What the core reads is the hot config's bit (HotConfig.h). */
+/* What the core reads is the hot config's bit (HotConfig.h); the C++
+ * tree reads Speedhacks.vuThread, which set_config writes. */
 static void set_thread_vu1(bool on)
 {
 	s_thread_vu1 = on;
+#ifndef EEGIFUNIT_CXX_TREE
 	emu_hot = on ? (emu_hot | EMU_HOT_VU1_THREAD) : (emu_hot & ~EMU_HOT_VU1_THREAD);
+#endif
 }
 alignas(16) u8 s_emuconfig[sizeof(Pcsx2Config)];
 asm(".globl EmuConfig\n.set EmuConfig, s_emuconfig");
@@ -584,7 +587,11 @@ static void step(void)
 			gs_catch_up();
 			break;
 		case 18:
-			if (rnd_n(4) == 0)
+			/* Not with the VU1 thread on: the C build saves path 1 then as
+			 * a realign leaves it, where the C++ saved its buffer as it
+			 * stood, so the two go on from different offsets. fixes()
+			 * checks that state. */
+			if (rnd_n(4) == 0 && !s_thread_vu1)
 				freeze_round_trip();
 			break;
 		case 19:
@@ -843,6 +850,58 @@ static void fixes(void)
 			       "the path it failed on is left empty");
 			gif_path_realign(p1);
 		}
+	}
+
+	/* With the VU1 thread on, a state holds path 1 as a realign leaves it.
+	 * The buffer only goes back to its start when a tag lands past
+	 * buffLimit, so it holds up to 8 MB of packets the GS has already
+	 * taken: none of that goes into the state, only the packet still
+	 * coming in, and after a load the path goes on from it. */
+	{
+		SaveStateBase st;
+		size_t empty;
+		u32 n = 0, held;
+		bool ok;
+		fresh_vu1_thread();
+		memset(&st, 0, sizeof(st));
+		st.is_saving = true;
+		s_state_len = 0;
+		gifFreeze(&st);
+		empty = s_state_len;
+		while (p1->curSize < (6u << 20))
+		{
+			n = eop_packet(s_pkt);
+			gif_unit_transfer(GIF_TRANS_XGKICK, s_pkt, n);
+			gif_path_finish_mtvu(p1, true);
+			gs_catch_up();
+		}
+		/* A VU1 program's packet cut by the save: its tag and half its data */
+		n = eop_packet(s_pkt);
+		gif_unit_transfer(GIF_TRANS_XGKICK, s_pkt, 48);
+		held = p1->curSize - (p1->curOffset - p1->gsPack.size);
+		expect(held == 48, "the cut packet is all the path holds that the GS has not taken");
+		memset(&st, 0, sizeof(st));
+		st.is_saving = true;
+		s_state_len = 0;
+		ok = gifFreeze(&st);
+		expect(ok && s_state_len == empty + held,
+		       "a state with the VU1 thread on holds only what the GS has not taken of path 1");
+		expect(p1->curSize >= (6u << 20), "saving leaves the live path as it was");
+		gif_unit_reset(false);
+		memset(&st, 0, sizeof(st));
+		s_state_pos = 0;
+		ok = gifFreeze(&st);
+		expect(ok, "that state loads");
+		expect(p1->curSize == held && p1->curOffset == p1->gsPack.size && p1->gsPack.offset == 0,
+		       "and its path 1 starts at the start of the buffer");
+		gif_unit_transfer(GIF_TRANS_XGKICK, s_pkt + 48, n - 48);
+		gif_path_finish_mtvu(p1, true);
+		{
+			const GS_Packet p = gif_path_get_packet_mtvu(p1);
+			expect(p.size == n && memcmp(&p1->buffer[p.offset], s_pkt, n) == 0,
+			       "the cut packet goes to the GS whole after the load");
+		}
+		gs_catch_up();
 	}
 }
 #endif
