@@ -169,6 +169,8 @@ build*/
 /tests/xmmpressure/xmmpressure.exe
 /tests/secondload/secondload
 /tests/secondload/secondload.exe
+/tests/statebound/statebound
+/tests/statebound/statebound.exe
 /tests/vknegotiate/vknegotiate
 /tests/vknegotiate/vknegotiate.exe
 /tests/ipu/ipu_test
