@@ -20,6 +20,9 @@ struct gs_scratch
 
 /* At least bytes of scratch, or NULL when that cannot be had. */
 void* gs_scratch_get(struct gs_scratch* s, size_t bytes);
+/* The scratch made so far if it holds bytes, else NULL: never allocates,
+ * for use during play once it has been made. */
+void* gs_scratch_at(const struct gs_scratch* s, size_t bytes);
 void  gs_scratch_free(struct gs_scratch* s);
 
 #ifdef __cplusplus

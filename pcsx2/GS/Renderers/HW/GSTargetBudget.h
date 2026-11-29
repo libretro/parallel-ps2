@@ -36,6 +36,15 @@ typedef struct gs_target_info
 unsigned gs_target_evict_order(const gs_target_info_t *t, unsigned n,
       uint64_t usage, uint64_t budget, unsigned *order);
 
+/* Sources, at the end of a frame, are the next frame's to make: of `live`
+ * ones, counted by age in by_age (frames since used, the last of `ages`
+ * counting that age and older), the oldest go until `keep` are left - a
+ * whole age at a time, and never those used in the frame just ended
+ * (age 1). Gives the age from which they go, `ages` for none. */
+#define GS_SOURCE_AGES 32
+unsigned gs_source_trim_age(const unsigned *by_age, unsigned ages,
+      unsigned live, unsigned keep);
+
 #ifdef __cplusplus
 }
 #endif

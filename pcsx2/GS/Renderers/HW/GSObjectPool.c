@@ -16,20 +16,21 @@ int gs_object_pool_init(gs_object_pool_t *pool, size_t size, unsigned count)
    unsigned i;
    size_t   stride;
 
-   if (pool->slots)
+   if (pool->slots || pool->count)
       return 1;
    if (!count)
       return 0;
-#if GS_OBJECT_POOL_SANITIZED
-   /* An address sanitizer cannot see a slot used after it went back to
-    * the pool, so a sanitizer build leaves every object to the
-    * allocator, where it can. */
-   return 0;
-#endif
 
    /* Slots keep the alignment the objects ask for, so the address of
     * every one of them is as good as the allocator's. */
    stride = (size + (GS_OBJECT_POOL_ALIGN - 1)) & ~((size_t)GS_OBJECT_POOL_ALIGN - 1);
+#if GS_OBJECT_POOL_SANITIZED
+   /* (no slots: each take is an allocation the sanitizer watches) */
+   pool->stride     = stride;
+   pool->count      = count;
+   pool->free_count = count;
+   return 1;
+#endif
 
    pool->slots = (unsigned char*)memalign_alloc(GS_OBJECT_POOL_ALIGN, stride * count);
    if (!pool->slots)
@@ -81,6 +82,25 @@ void gs_object_pool_free(gs_object_pool_t *pool)
    pool->count        = 0;
    pool->free_count   = 0;
 }
+
+#if GS_OBJECT_POOL_SANITIZED
+void *gs_object_pool_take_sanitized(gs_object_pool_t *pool, size_t size)
+{
+   void *p = memalign_alloc(GS_OBJECT_POOL_ALIGN, size ? size : 1);
+   if (p)
+      pool->free_count--;
+   return p;
+}
+
+int gs_object_pool_give_sanitized(gs_object_pool_t *pool, void *p)
+{
+   if (!pool->count || pool->free_count >= pool->count)
+      return 0;
+   pool->free_count++;
+   memalign_free(p);
+   return 1;
+}
+#endif
 
 /* --- node pools -------------------------------------------------------- */
 
@@ -218,8 +238,8 @@ void gs_texture_objects_reserve(void)
 void* gs_texture_object_take(int download, size_t size)
 {
    void* p = gs_object_pool_take(&gs_texture_objects[download != 0], size);
-   if (!p)
-      return calloc(1, size);
+   if (!p && !(p = memalign_alloc(GS_OBJECT_POOL_ALIGN, size)))
+      return NULL;
    memset(p, 0, size);
    return p;
 }
@@ -227,5 +247,5 @@ void* gs_texture_object_take(int download, size_t size)
 void gs_texture_object_give(int download, void* p)
 {
    if (p && !gs_object_pool_give(&gs_texture_objects[download != 0], p))
-      free(p);
+      memalign_free(p);
 }

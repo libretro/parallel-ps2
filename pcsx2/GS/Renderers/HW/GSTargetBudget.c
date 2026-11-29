@@ -38,3 +38,16 @@ unsigned gs_target_evict_order(const gs_target_info_t *t, unsigned n,
 
    return count;
 }
+
+unsigned gs_source_trim_age(const unsigned *by_age, unsigned ages,
+      unsigned live, unsigned keep)
+{
+   unsigned t = ages;
+
+   while (live > keep && t > 2)
+   {
+      t--;
+      live -= by_age[t];
+   }
+   return t;
+}

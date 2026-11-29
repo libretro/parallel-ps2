@@ -18,6 +18,11 @@ void* gs_scratch_get(struct gs_scratch* s, size_t bytes)
 	return grown;
 }
 
+void* gs_scratch_at(const struct gs_scratch* s, size_t bytes)
+{
+	return (bytes <= s->size) ? s->mem : NULL;
+}
+
 void gs_scratch_free(struct gs_scratch* s)
 {
 	memalign_free(s->mem);

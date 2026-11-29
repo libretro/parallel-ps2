@@ -13,30 +13,33 @@ FILES="
 pcsx2/GS/Renderers/HW/GSRendererHWCPU.c:gs_renderer_hw_cpu_init
 pcsx2/GS/Renderers/HW/GSRendererHWMultiISA.c:gs_renderer_hw_sw_rasterizer_make
 pcsx2/GS/Renderers/HW/GSRendererHW.cpp:gs_renderer_hw_create,GSRendererHW::GSRendererHW
+pcsx2/GS/Renderers/HW/GSTextureCache.cpp:GSTextureCache::GSTextureCache
 "
 
-PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
+PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 
 # file allowed: the hits outside the allowed functions, as file:line: function: text
 scan() {
 	awk -v pat="$PATTERN" -v allowed="$2" -v file="$3" '
-	BEGIN { n = split(allowed, a, ","); for (i = 1; i <= n; i++) ok[a[i]] = 1; fn = "" }
+	BEGIN { n = split(allowed, a, ","); for (i = 1; i <= n; i++) ok[a[i]] = 1; fn = ""; inc = 0 }
 	{
 		line = $0
+		# the code of the line, comments out, block comments across lines too
+		code = ""; s = line
+		while (s != "") {
+			if (inc) { p = index(s, "*/"); if (!p) s = ""; else { s = substr(s, p + 2); inc = 0 } }
+			else { p = index(s, "/*"); if (!p) { code = code s; s = "" } else { code = code substr(s, 1, p - 1); s = substr(s, p + 2); inc = 1 } }
+		}
+		sub(/\/\/.*/, "", code)
 		# a definition starts at the left edge: its name before the (
-		if (line ~ /^[A-Za-z_~]/ && line ~ /\(/ && line !~ /;[[:space:]]*$/ && line !~ /^(typedef|#)/) {
-			head = line
+		if (code ~ /^[A-Za-z_~]/ && code ~ /\(/ && code !~ /;[[:space:]]*$/ && code !~ /^(typedef|#)/) {
+			head = code
 			sub(/\(.*/, "", head)
 			k = split(head, w, /[[:space:]*&]+/)
 			fn = w[k]
 			# (a C tier function: GS_SW(name))
-			if (fn == "GS_SW") { t = line; sub(/^.*GS_SW\(/, "", t); sub(/\).*/, "", t); fn = t }
+			if (fn == "GS_SW") { t = code; sub(/^.*GS_SW\(/, "", t); sub(/\).*/, "", t); fn = t }
 		}
-		code = line
-		sub(/\/\*.*\*\//, "", code)
-		sub(/\/\/.*/, "", code)
-		# (a comment line, not a store through a pointer)
-		if (code ~ /^[[:space:]]*\*([[:space:]]|\/|$)/) code = ""
 		if (fn != "" && !(fn in ok) && code ~ pat)
 			printf "%s:%d: %s: %s\n", file, NR, fn, line
 		if (line ~ /^}/) fn = ""
@@ -62,11 +65,12 @@ echo "  none"
 
 echo "== negative: a stray allocation is caught =="
 mkdir -p "$DIR/.stray"
-printf 'static int* s_p;\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\tint* p = (int*)malloc(4);\n}\n' > "$DIR/.stray/stray.c"
+printf 'static int* s_p;\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\t/* a new target, in words\n\t   malloc(4) as well */\n\tint* p = (int*)malloc(4); /* new one */\n\tvoid* q = gs_scratch_get(&s, 4);\n}\n' > "$DIR/.stray/stray.c"
 H=$(scan "$DIR/.stray/stray.c" gs_renderer_hw_cpu_init stray.c)
 rm -rf "$DIR/.stray"
 case "$H" in
-	"stray.c:9: draw: "*) echo "  caught: $H" ;;
+	"stray.c:11: draw: "*"
+stray.c:12: draw: "*) echo "  caught: $H" ;;
 	*) echo "  FAIL: the scan missed or misplaced it: '$H'"; exit 1 ;;
 esac
 echo "noalloc: ok"

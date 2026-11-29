@@ -28,6 +28,7 @@
 #include "../../GSState.h"
 #include "../../GSUtil.h"
 #include <encodings/xxh3.h>
+#include <new>
 
 GSTextureCache* g_texture_cache = nullptr;
 
@@ -80,16 +81,15 @@ static SurfaceOffsetCacheKey SurfaceOffsetCachePack(const GSTextureCache::Surfac
 	return k;
 }
 
-/* The entries AgeHashCache may purge, oldest first once sorted: as many
- * as the cache has held at most, so a frame's walk allocates nothing
- * once the cache has been that full. */
+/* The entries AgeHashCache may purge, oldest first once sorted: one for
+ * each texture object the pools hold, and past that the walk's first. */
 struct HashCachePurge
 {
 	GSTextureCache::HashCacheEntry* e;
 	s32 age;
 };
-static HashCachePurge* s_hash_cache_purge_list;
-static size_t s_hash_cache_purge_capacity;
+#define GS_TC_HASH_PURGE_MAX GS_TEXTURE_OBJECTS
+static HashCachePurge s_hash_cache_purge_list[GS_TC_HASH_PURGE_MAX];
 /* (qsort order: the oldest entry first) */
 static int HashCachePurgeOldestFirst(const void* a, const void* b)
 {
@@ -111,17 +111,31 @@ static struct gs_scratch s_scratch_merged_done;
 static struct gs_scratch s_scratch_merged_queue;
 static struct gs_scratch s_scratch_dirty;
 /* BuildMoveRemap's element records, remap table and coverage bytes, and
- * its nibble marks (a bit per nibble of local memory, 1 MiB), kept
- * between builds rather than made for each. */
+ * its nibble marks (a bit per nibble of local memory, 1 MiB), made with
+ * the cache. */
 static struct gs_scratch s_scratch_move_recs;
 static struct gs_scratch s_scratch_move_table;
 static struct gs_scratch s_scratch_move_covered;
 static u64* s_move_marks;
+struct MoveRecord
+{
+	u16 dx, dy, sx, sy;
+	u8 slot, sn;
+};
+#define GS_TC_MOVE_MARKS ((1u << 20) * 8u / 64u)
 
 /* (as many copies as a page move or a merged target can have: 63 pages
- * by 64 rows of them, made with the cache) */
+ * by 64 rows of them; dirty rects drawn so many at a time; a move of up
+ * to a 640x512 frame's elements remapped, a larger one left to local
+ * memory; all made with the cache) */
 #define GS_TC_SCRATCH_PAGES 4096
 #define GS_TC_SCRATCH_DIRTY 256
+#define GS_TC_MOVE_ELEMENTS (640u * 512u)
+
+/* What EnforceTargetBudget weighs: every target the pool holds. */
+static gs_target_info_t s_budget_info[GSTextureCache::TARGET_POOL_SIZE];
+static GSTextureCache::Target* s_budget_target[GSTextureCache::TARGET_POOL_SIZE];
+static unsigned s_budget_order[GSTextureCache::TARGET_POOL_SIZE];
 
 /* --- the pools ----------------------------------------------------------
  * The pool itself is C (GSObjectPool.c). Sources and targets get a pool
@@ -130,6 +144,8 @@ static u64* s_move_marks;
 static gs_object_pool_t s_source_pool;
 static gs_object_pool_t s_target_pool;
 static gs_object_pool_t s_palette_pool;
+static_assert(GSTextureCache::PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
+	"a palette no source holds is always there to make room");
 
 GSTextureCache::GSTextureCache()
 {
@@ -145,6 +161,13 @@ GSTextureCache::GSTextureCache()
 	gs_scratch_get(&s_scratch_merged_done, GS_TC_SCRATCH_PAGES / 8);
 	gs_scratch_get(&s_scratch_merged_queue, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_PAGES * 2);
 	gs_scratch_get(&s_scratch_dirty, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_DIRTY);
+	gs_scratch_get(&s_scratch_move_recs, sizeof(MoveRecord) * GS_TC_MOVE_ELEMENTS);
+	gs_scratch_get(&s_scratch_move_table, sizeof(u32) * GS_TC_MOVE_ELEMENTS * 2);
+	gs_scratch_get(&s_scratch_move_covered, GS_TC_MOVE_ELEMENTS);
+	if (!s_move_marks)
+		s_move_marks = static_cast<u64*>(calloc(GS_TC_MOVE_MARKS, sizeof(u64)));
+	gs_array_init(&m_move_remaps, sizeof(MoveRemap));
+	gs_array_reserve(&m_move_remaps, MAX_MOVE_REMAPS);
 	/* (the target lists' arrays from the source map's heap: they are
 	 * emptied before it goes, declared after it) */
 	if (m_src.m_heap.base)
@@ -162,7 +185,6 @@ GSTextureCache::GSTextureCache()
 	gs_flat_map_init(&m_palette_seen, sizeof(HashCacheKey), sizeof(HashType));
 	gs_stable_map_init(&m_hash_cache, sizeof(HashCacheKey), sizeof(HashCacheEntry), &s_hash_cache_nodes);
 	gs_flat_map_init(&m_surface_offset_cache, sizeof(SurfaceOffsetCacheKey), sizeof(SurfaceOffsetCacheValue));
-	gs_array_init(&m_move_remaps, sizeof(MoveRemap));
 	ClearPageReadDraws();
 	memset(m_restored_pages, 0, sizeof(m_restored_pages));
 	/* (slots for what a frame purges down to, made now) */
@@ -178,7 +200,6 @@ GSTextureCache::GSTextureCache()
 GSTextureCache::~GSTextureCache()
 {
 	RemoveAll(true, true, true);
-	free(m_parked);
 	gs_download_texture_free(m_color_download_texture);
 	gs_download_texture_free(m_uint16_download_texture);
 	gs_download_texture_free(m_uint32_download_texture);
@@ -189,9 +210,6 @@ GSTextureCache::~GSTextureCache()
 	gs_stable_map_free(&m_hash_cache);
 	gs_flat_map_free(&m_surface_offset_cache);
 
-	free(s_hash_cache_purge_list);
-	s_hash_cache_purge_list     = nullptr;
-	s_hash_cache_purge_capacity = 0;
 	memalign_free(s_unswizzle_buffer);
 	gs_scratch_free(&s_scratch_copy_pages);
 	gs_scratch_free(&s_scratch_merged_done);
@@ -1508,7 +1526,9 @@ GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, c
 	if (dst)
 	{
 		// Create a shared texture source
-		src = new Source(TEX0, TEXA);
+		src = NewSource(TEX0, TEXA);
+		if (!src)
+			return nullptr;
 		src->m_texture = dst->m_texture;
 		src->m_scale = dst->m_scale;
 		src->m_unscaled_size = dst->m_unscaled_size;
@@ -4843,12 +4863,6 @@ namespace
 		y = static_cast<int>((page / tbw) * 32 + (in >> 6));
 		return x < t->m_unscaled_size.x && y < t->m_unscaled_size.y;
 	}
-
-	struct MoveRecord
-	{
-		u16 dx, dy, sx, sy;
-		u8 slot, sn;
-	};
 }
 
 void GSTextureCache::ClearMoveRemaps()
@@ -4872,7 +4886,7 @@ GSTextureCache::MoveRemap* GSTextureCache::BuildMoveRemap(const u32 move[12], Ta
 	const u16* d_inv = MovePageInverse(GSLocalMemory::m_psm[dst->m_TEX0.PSM].depth != 0);
 	const u32 entries = 8u / dl.nibbles;
 
-	MoveRecord* recs = static_cast<MoveRecord*>(gs_scratch_get(&s_scratch_move_recs,
+	MoveRecord* recs = static_cast<MoveRecord*>(gs_scratch_at(&s_scratch_move_recs,
 		sizeof(MoveRecord) * static_cast<size_t>(w) * static_cast<size_t>(h)));
 	size_t rec_count = 0;
 	if (!recs)
@@ -4917,11 +4931,7 @@ GSTextureCache::MoveRemap* GSTextureCache::BuildMoveRemap(const u32 move[12], Ta
 	if (s_lo <= d_hi && d_lo <= s_hi)
 	{
 		if (!s_move_marks)
-		{
-			s_move_marks = static_cast<u64*>(calloc((1u << 20) * 8u / 64u, sizeof(u64)));
-			if (!s_move_marks)
-				return nullptr;
-		}
+			return nullptr;
 		u64* const s_marks = s_move_marks;
 		bool overlap = false;
 		for (int pass = 0; pass < 3 && !overlap; pass++)
@@ -4972,8 +4982,8 @@ GSTextureCache::MoveRemap* GSTextureCache::BuildMoveRemap(const u32 move[12], Ta
 
 	const size_t table_count = static_cast<size_t>(rw) * entries * static_cast<size_t>(rh);
 	const size_t covered_count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
-	u32* table = static_cast<u32*>(gs_scratch_get(&s_scratch_move_table, table_count * sizeof(u32)));
-	u8* covered = static_cast<u8*>(gs_scratch_get(&s_scratch_move_covered, covered_count));
+	u32* table = static_cast<u32*>(gs_scratch_at(&s_scratch_move_table, table_count * sizeof(u32)));
+	u8* covered = static_cast<u8*>(gs_scratch_at(&s_scratch_move_covered, covered_count));
 	if (!table || !covered)
 		return nullptr;
 	memset(table, 0, table_count * sizeof(u32));
@@ -5338,7 +5348,7 @@ void GSTextureCache::CopyPages(Target* src, u32 sbw, u32 src_offset, Target* dst
 	const GSVector4 src_size = GSVector4(src->GetUnscaledSize()).xyxy();
 	const GSVector4 dst_scale = GSVector4(dst->GetScale());
 	GSDevice::MultiStretchRect* rects = static_cast<GSDevice::MultiStretchRect*>(
-		gs_scratch_get(&s_scratch_copy_pages, sizeof(GSDevice::MultiStretchRect) * num_pages));
+		gs_scratch_at(&s_scratch_copy_pages, sizeof(GSDevice::MultiStretchRect) * num_pages));
 	if (!rects)
 		return;
 	for (u32 i = 0; i < num_pages; i++)
@@ -5720,6 +5730,7 @@ void GSTextureCache::IncAge()
 		if (++s->m_age > ((!s->m_from_hash_cache && s->CanPreload()) ? max_preload_age : max_age))
 			m_src.RemoveAt(s);
 	}
+	TrimSources();
 
 	AgeHashCache();
 
@@ -5844,7 +5855,9 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 	if (!dst)
 		FlushParked(TEX0.TBP0, GSLocalMemory::GetUnwrappedEndBlockAddress(TEX0.TBP0, TEX0.TBW, TEX0.PSM,
 			GSVector4i(0, 0, 1 << TEX0.TW, 1 << TEX0.TH)));
-	src = new Source(TEX0, TEXA);
+	src = NewSource(TEX0, TEXA);
+	if (!src)
+		return nullptr;
 
 	// For debugging, we have an option to force copies instead of sampling the target directly.
 	static constexpr bool force_target_copy = false;
@@ -6361,12 +6374,12 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 	GSTexture::GSMap lmtex_map;
 	bool lmtex_mapped = false;
 
-	u8* pages_done = static_cast<u8*>(gs_scratch_get(&s_scratch_merged_done, (num_pages + 7) / 8));
+	u8* pages_done = static_cast<u8*>(gs_scratch_at(&s_scratch_merged_done, (num_pages + 7) / 8));
 
 	// Queue of rectangles to copy, we try to batch as many at once as possible.
 	// Multiply by 2 in case we need to preload.
 	GSDevice::MultiStretchRect* copy_queue = static_cast<GSDevice::MultiStretchRect*>(
-		gs_scratch_get(&s_scratch_merged_queue, sizeof(GSDevice::MultiStretchRect) * num_pages * 2));
+		gs_scratch_at(&s_scratch_merged_queue, sizeof(GSDevice::MultiStretchRect) * num_pages * 2));
 	if (!pages_done || !copy_queue)
 		return nullptr;
 	memset(pages_done, 0, (num_pages + 7) / 8);
@@ -6589,7 +6602,12 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 	if (lmtex)
 		g_gs_device->Recycle(lmtex);
 
-	Source* src = new Source(TEX0, TEXA);
+	Source* src = NewSource(TEX0, TEXA);
+	if (!src)
+	{
+		g_gs_device->Recycle(dtex);
+		return nullptr;
+	}
 	src->m_texture = dtex;
 	src->m_scale = scale;
 	src->m_unscaled_size = GSVector2i(tex_width, tex_height);
@@ -6760,9 +6778,9 @@ void GSTextureCache::EnforceTargetBudget()
 {
 	const u64 budget = TargetByteBudget();
 	DropBatch* drop;
-	gs_target_info_t* info;
-	Target** tgt;
-	unsigned* order;
+	gs_target_info_t* const info = s_budget_info;
+	Target** const tgt = s_budget_target;
+	unsigned* const order = s_budget_order;
 	unsigned n = 0;
 	unsigned count;
 	unsigned i;
@@ -6780,18 +6798,17 @@ void GSTextureCache::EnforceTargetBudget()
 	}
 
 	/* Over it: GSTargetBudget.c picks which go, from what each holds. */
-	n = (unsigned)(m_dst[0].size() + m_dst[1].size());
-	info = (gs_target_info_t*)malloc(n * sizeof(*info));
-	tgt = (Target**)malloc(n * sizeof(*tgt));
-	order = (unsigned*)malloc(n * sizeof(*order));
-	if (info && tgt && order && (drop = DropBegin()))
+	if ((drop = DropBegin()))
 	{
-		n = 0;
 		for (type = 0; type < 2; type++)
 		{
 			for (Target* t : m_dst[type])
 			{
 				const Target* over;
+
+				/* (the pool's targets: never more) */
+				if (n == TARGET_POOL_SIZE)
+					break;
 
 				info[n].bytes = t->m_texture ? t->m_texture->GetMemUsage() : 0;
 				info[n].age = t->m_age;
@@ -6828,9 +6845,6 @@ void GSTextureCache::EnforceTargetBudget()
 		DropFlush(drop);
 		DropEnd(drop);
 	}
-	free(order);
-	free(tgt);
-	free(info);
 
 	/* Once for each size the live set settles at, not every frame. */
 	if (m_target_memory_usage > budget && (m_target_memory_usage >> 20) != m_budget_warned_mb)
@@ -6861,21 +6875,6 @@ void GSTextureCache::AgeHashCache()
 	bool might_need_cache_purge = (GS_STABLE_MAP_COUNT(&m_hash_cache) > MAX_HASH_CACHE_SIZE
 			|| hash_bytes > MAX_HASH_CACHE_BYTES);
 	size_t purge_count = 0;
-	if (might_need_cache_purge && s_hash_cache_purge_capacity < GS_STABLE_MAP_COUNT(&m_hash_cache))
-	{
-		/* (room for every entry, the most it can list: grown only when
-		 * the cache is fuller than it has been) */
-		const size_t capacity = GS_STABLE_MAP_COUNT(&m_hash_cache);
-		HashCachePurge* const list = static_cast<HashCachePurge*>(
-			realloc(s_hash_cache_purge_list, capacity * sizeof(HashCachePurge)));
-		if (list)
-		{
-			s_hash_cache_purge_list     = list;
-			s_hash_cache_purge_capacity = capacity;
-		}
-		else
-			might_need_cache_purge = false;
-	}
 
 	/* Last to first: an entry taken out has the last one moved into its
 	 * place, one already walked. */
@@ -6896,7 +6895,7 @@ void GSTextureCache::AgeHashCache()
 		{
 			might_need_cache_purge = (GS_STABLE_MAP_COUNT(&m_hash_cache) > MAX_HASH_CACHE_SIZE
 					|| m_hash_cache_memory_usage > MAX_HASH_CACHE_BYTES);
-			if (might_need_cache_purge)
+			if (might_need_cache_purge && purge_count < GS_TC_HASH_PURGE_MAX)
 			{
 				s_hash_cache_purge_list[purge_count].e   = e;
 				s_hash_cache_purge_list[purge_count].age = static_cast<s32>(e->age);
@@ -6932,15 +6931,23 @@ GSTextureCache::Target* GSTextureCache::Target::Clone() const
 {
 	const int w = m_texture->GetWidth();
 	const int h = m_texture->GetHeight();
-	GSTexture* texture = (m_type == GSTextureCache::RenderTarget) ?
-							 g_gs_device->CreateRenderTarget(w, h, m_texture->GetFormat(), false) :
-							 g_gs_device->CreateDepthStencil(w, h, m_texture->GetFormat(), false);
-	if (!texture)
+	GSTextureCache::Target* t;
+	GSTexture* texture;
+	void* const slot = g_texture_cache->TargetSlot(true);
+	if (!slot)
 		return nullptr;
+	texture = (m_type == GSTextureCache::RenderTarget) ?
+				  g_gs_device->CreateRenderTarget(w, h, m_texture->GetFormat(), false) :
+				  g_gs_device->CreateDepthStencil(w, h, m_texture->GetFormat(), false);
+	if (!texture)
+	{
+		gs_object_pool_give(&s_target_pool, slot);
+		return nullptr;
+	}
 
 	g_gs_device->CopyRect(m_texture, texture, GSVector4i(0, 0, w, h), 0, 0);
 
-	GSTextureCache::Target* t = new GSTextureCache::Target(*this);
+	t = ::new (slot) GSTextureCache::Target(*this);
 	t->m_texture = texture;
 	return t;
 }
@@ -7036,13 +7043,20 @@ GSTextureCache::Target* GSTextureCache::Target::Create(GIFRegTEX0 TEX0, int w, i
 {
 	const int scaled_w = static_cast<int>(ceilf(static_cast<float>(w) * scale));
 	const int scaled_h = static_cast<int>(ceilf(static_cast<float>(h) * scale));
-	GSTexture* texture = (type == GSTextureCache::RenderTarget) ?
-							 g_gs_device->CreateRenderTarget(scaled_w, scaled_h, GSTexture::Format::Color, clear) :
-							 g_gs_device->CreateDepthStencil(scaled_w, scaled_h, GSTexture::Format::DepthStencil, clear);
-	if (!texture)
+	GSTexture* texture;
+	void* const slot = g_texture_cache->TargetSlot(false);
+	if (!slot)
 		return nullptr;
+	texture = (type == GSTextureCache::RenderTarget) ?
+				  g_gs_device->CreateRenderTarget(scaled_w, scaled_h, GSTexture::Format::Color, clear) :
+				  g_gs_device->CreateDepthStencil(scaled_w, scaled_h, GSTexture::Format::DepthStencil, clear);
+	if (!texture)
+	{
+		gs_object_pool_give(&s_target_pool, slot);
+		return nullptr;
+	}
 
-	GSTextureCache::Target* t = new GSTextureCache::Target(TEX0, type, GSVector2i(w, h), scale, texture);
+	GSTextureCache::Target* t = ::new (slot) GSTextureCache::Target(TEX0, type, GSVector2i(w, h), scale, texture);
 
 	g_texture_cache->m_target_memory_usage += t->m_texture->GetMemUsage();
 
@@ -7290,11 +7304,8 @@ GSTextureCache::DropBatch* GSTextureCache::DropBegin()
 		m_drop_busy = true;
 		d = &m_drop;
 	}
-	else if (!(d = (DropBatch*)malloc(sizeof(*d))))
-	{
-		log_cb(RETRO_LOG_ERROR, "GS: out of memory for a target drop batch\n");
-		return NULL;
-	}
+	else
+		return NULL; /* (no drop starts another) */
 	DropInit(d);
 	return d;
 }
@@ -7303,8 +7314,6 @@ void GSTextureCache::DropEnd(DropBatch* d)
 {
 	if (d == &m_drop)
 		m_drop_busy = false;
-	else
-		free(d);
 }
 
 void GSTextureCache::DropInit(DropBatch* d)
@@ -7464,29 +7473,20 @@ void GSTextureCache::DropFlush(DropBatch* d)
 void GSTextureCache::ParkTarget(Target* t)
 {
 	DropBatch* drop;
-	Target** grown;
-	u32 cap;
 
 	InvalidateSourcesFromTarget(t);
-	if (m_parked_count == m_parked_cap)
+	if (m_parked_count == TARGET_POOL_SIZE)
 	{
-		cap = m_parked_cap ? m_parked_cap * 2 : 16;
-		grown = (Target**)realloc(m_parked, cap * sizeof(*grown));
-		if (!grown)
+		/* No room to keep it: what it drew goes now. */
+		if ((drop = DropBegin()))
 		{
-			/* No room to keep it: what it drew goes now. */
-			if ((drop = DropBegin()))
-			{
-				DropTarget(drop, t);
-				DropFlush(drop);
-				DropEnd(drop);
-			}
-			else
-				delete t;
-			return;
+			DropTarget(drop, t);
+			DropFlush(drop);
+			DropEnd(drop);
 		}
-		m_parked = grown;
-		m_parked_cap = cap;
+		else
+			delete t;
+		return;
 	}
 	m_parked[m_parked_count++] = t;
 }
@@ -7924,52 +7924,72 @@ void GSTextureCache::Read(Source* t, const GSVector4i& r)
 
 // GSTextureCache::Source
 
-/* --- the pools: the hooks the classes need, one call each (the pools
- * themselves are made with the cache, above) --------------------------- */
-
-void* GSTextureCache::Palette::operator new(size_t size)
-{
-	void* p;
-	if (!s_palette_pool.slots)
-		gs_object_pool_init(&s_palette_pool, size, GSTextureCache::PALETTE_POOL_SIZE);
-	p = gs_object_pool_take(&s_palette_pool, size);
-	return p ? p : memalign_alloc(GS_OBJECT_POOL_ALIGN, size);
-}
+/* --- the pools: objects are made in their slots, and delete gives the
+ * slot back (the pools themselves are made with the cache, above) ------ */
 
 void GSTextureCache::Palette::operator delete(void* p)
 {
-	if (p && !gs_object_pool_give(&s_palette_pool, p))
-		memalign_free(p);
-}
-
-void* GSTextureCache::Source::operator new(size_t size)
-{
-	void* p;
-	if (!s_source_pool.slots)
-		gs_object_pool_init(&s_source_pool, size, GSTextureCache::SOURCE_POOL_SIZE);
-	p = gs_object_pool_take(&s_source_pool, size);
-	return p ? p : memalign_alloc(GS_OBJECT_POOL_ALIGN, size);
+	if (p)
+		gs_object_pool_give(&s_palette_pool, p);
 }
 
 void GSTextureCache::Source::operator delete(void* p)
 {
-	if (p && !gs_object_pool_give(&s_source_pool, p))
-		memalign_free(p);
-}
-
-void* GSTextureCache::Target::operator new(size_t size)
-{
-	void* p;
-	if (!s_target_pool.slots)
-		gs_object_pool_init(&s_target_pool, size, GSTextureCache::TARGET_POOL_SIZE);
-	p = gs_object_pool_take(&s_target_pool, size);
-	return p ? p : memalign_alloc(GS_OBJECT_POOL_ALIGN, size);
+	if (p)
+		gs_object_pool_give(&s_source_pool, p);
 }
 
 void GSTextureCache::Target::operator delete(void* p)
 {
-	if (p && !gs_object_pool_give(&s_target_pool, p))
-		memalign_free(p);
+	if (p)
+		gs_object_pool_give(&s_target_pool, p);
+}
+
+GSTextureCache::Source* GSTextureCache::NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
+{
+	void* const p = gs_object_pool_take(&s_source_pool, sizeof(Source));
+	return p ? ::new (p) Source(TEX0, TEXA) : nullptr;
+}
+
+void* GSTextureCache::TargetSlot(bool for_snapshot)
+{
+	void* p = gs_object_pool_take(&s_target_pool, sizeof(Target));
+	u32 slot;
+
+	if (p || for_snapshot)
+		return p;
+	/* None left: the snapshots go, then the parked targets. */
+	for (slot = 0; slot < TARGET_SNAPSHOTS && !p; slot++)
+	{
+		DiscardSnapshot(slot);
+		p = gs_object_pool_take(&s_target_pool, sizeof(Target));
+	}
+	if (!p && m_parked_count)
+	{
+		FlushParked(0, 0xFFFFFFFFu);
+		p = gs_object_pool_take(&s_target_pool, sizeof(Target));
+	}
+	return p;
+}
+
+void GSTextureCache::TrimSources()
+{
+	unsigned by_age[GS_SOURCE_AGES];
+	u32 i;
+	int over;
+
+	if (m_src.m_surfaces_count <= SOURCE_KEEP)
+		return;
+	memset(by_age, 0, sizeof(by_age));
+	for (i = 0; i < m_src.m_surfaces_count; i++)
+		by_age[pcsx2_min_i(m_src.m_surfaces[i]->m_age, GS_SOURCE_AGES - 1)]++;
+	over = static_cast<int>(gs_source_trim_age(by_age, GS_SOURCE_AGES, m_src.m_surfaces_count, SOURCE_KEEP));
+	for (i = m_src.m_surfaces_count; i-- > 0;)
+	{
+		Source* const s = m_src.m_surfaces[i];
+		if (pcsx2_min_i(s->m_age, GS_SOURCE_AGES - 1) >= over)
+			m_src.RemoveAt(s);
+	}
 }
 
 
@@ -8368,8 +8388,9 @@ void GSTextureCache::Target::Update(bool cannot_scale)
 	const GSVector4i t_size(total_rect - t_offset);
 	const GSVector4 t_sizef(t_size.zwzw());
 
+	/* (drawn GS_TC_SCRATCH_DIRTY at a time, once all are read) */
 	GSDevice::MultiStretchRect* drects = static_cast<GSDevice::MultiStretchRect*>(
-		gs_scratch_get(&s_scratch_dirty, sizeof(GSDevice::MultiStretchRect) * m_dirty.size()));
+		gs_scratch_at(&s_scratch_dirty, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_DIRTY));
 	if (!drects)
 		return;
 
@@ -8470,20 +8491,7 @@ void GSTextureCache::Target::Update(bool cannot_scale)
 
 			t->Update(t_r, s_unswizzle_buffer, pitch);
 		}
-
-		GSDevice::MultiStretchRect& drect = drects[ndrects++];
-		drect.src = t;
-		drect.src_rect = GSVector4(update_r - t_offset) / t_sizef;
-		drect.dst_rect = GSVector4(update_r) * GSVector4(m_scale);
-		/* Local memory's pixel, a block of the scale's fragments: what the GS
-		 * has, for a palette or anything else read pixel for pixel. */
-		drect.linear = false;
-
-		// Copy the new GS memory content into the destination texture.
-		if (m_type == GSTextureCache::RenderTarget)
-			drect.wmask = static_cast<u8>(m_dirty[i].rgba._u32);
-		else if (m_type == GSTextureCache::DepthStencil)
-			drect.wmask = 0xF;
+		ndrects++;
 	}
 
 	if (mapped)
@@ -8519,7 +8527,33 @@ void GSTextureCache::Target::Update(bool cannot_scale)
 		// No need to sort here, it's all the one texture.
 		const ShaderConvert shader = (m_type == GSTextureCache::RenderTarget) ? rt_shader : depth_shader;
 
-		g_gs_device->DrawMultiStretchRects(drects, ndrects, m_texture, shader);
+		ndrects = 0;
+		for (size_t i = 0; i < m_dirty.size(); i++)
+		{
+			const GSVector4i update_r = m_dirty.GetDirtyRect(i, m_TEX0, total_rect, false);
+			if (update_r.rempty())
+				continue;
+			GSDevice::MultiStretchRect& drect = drects[ndrects++];
+			drect.src = t;
+			drect.src_rect = GSVector4(update_r - t_offset) / t_sizef;
+			drect.dst_rect = GSVector4(update_r) * GSVector4(m_scale);
+			/* Local memory's pixel, a block of the scale's fragments: what the GS
+			 * has, for a palette or anything else read pixel for pixel. */
+			drect.linear = false;
+
+			// Copy the new GS memory content into the destination texture.
+			if (m_type == GSTextureCache::RenderTarget)
+				drect.wmask = static_cast<u8>(m_dirty[i].rgba._u32);
+			else if (m_type == GSTextureCache::DepthStencil)
+				drect.wmask = 0xF;
+			if (ndrects == GS_TC_SCRATCH_DIRTY)
+			{
+				g_gs_device->DrawMultiStretchRects(drects, ndrects, m_texture, shader);
+				ndrects = 0;
+			}
+		}
+		if (ndrects)
+			g_gs_device->DrawMultiStretchRects(drects, ndrects, m_texture, shader);
 	}
 
 	if (transferring_alpha && bpp >= 16)
@@ -8619,12 +8653,10 @@ bool GSTextureCache::Target::ResizeTexture(int new_unscaled_width, int new_unsca
 
 // GSTextureCache::SourceMap
 
-/* The sources' room and the page lists' arrays, made now: the arrays
- * come back to the heap as lists empty, for the next to grow into. */
+/* The page lists' arrays, made now: the arrays come back to the heap as
+ * lists empty, for the next to grow into. */
 GSTextureCache::SourceMap::SourceMap()
 {
-	m_surfaces          = static_cast<Source**>(malloc(SOURCE_POOL_SIZE * 2 * sizeof(Source*)));
-	m_surfaces_capacity = m_surfaces ? SOURCE_POOL_SIZE * 2 : 0;
 	if (gs_fast_list_heap_init(&m_heap, PAGE_LIST_HEAP_SIZE))
 		for (u32 i = 0; i < GS_MAX_PAGES; i++)
 			m_map[i].use_heap(&m_heap);
@@ -8636,20 +8668,11 @@ GSTextureCache::SourceMap::~SourceMap()
 	for (u32 i = 0; i < GS_MAX_PAGES; i++)
 		m_map[i].clear();
 	gs_fast_list_heap_free(&m_heap);
-	free(m_surfaces);
 }
 
 void GSTextureCache::SourceMap::Add(Source* s, const GIFRegTEX0& TEX0)
 {
-	if (m_surfaces_count == m_surfaces_capacity)
-	{
-		const u32 capacity = m_surfaces_capacity ? m_surfaces_capacity * 2 : SOURCE_POOL_SIZE;
-		Source** const grown = static_cast<Source**>(realloc(m_surfaces, capacity * sizeof(Source*)));
-		if (!grown)
-			abort(); /* out of memory, as the set's insert was without exceptions */
-		m_surfaces          = grown;
-		m_surfaces_capacity = capacity;
-	}
+	/* (every source is the pool's: there is room for it) */
 	s->m_surface_index             = m_surfaces_count;
 	m_surfaces[m_surfaces_count++] = s;
 
@@ -9112,7 +9135,28 @@ GSTextureCache::Palette* GSTextureCache::PaletteMap::LookupPalette(const u32* cl
 		}
 	}
 
-	Palette* palette = new Palette(clut, pal, need_gs_texture);
+	void* room = gs_object_pool_take(&s_palette_pool, sizeof(Palette));
+	if (!room)
+	{
+		/* None left: the palettes no source holds make room. A source
+		 * holds one, and there are more palettes than sources. */
+		for (gs_stable_map_t& m : m_maps)
+		{
+			for (size_t i = GS_STABLE_MAP_COUNT(&m); i-- > 0;)
+			{
+				Palette** const entry = static_cast<Palette**>(gs_stable_map_at(&m, i));
+				if ((*entry)->m_refs == 0)
+				{
+					Palette* const dead = *entry;
+					gs_stable_map_erase(&m, entry);
+					delete dead;
+				}
+			}
+		}
+		if (!(room = gs_object_pool_take(&s_palette_pool, sizeof(Palette))))
+			return nullptr;
+	}
+	Palette* palette = ::new (room) Palette(clut, pal, need_gs_texture);
 
 	int inserted;
 	Palette** const slot = static_cast<Palette**>(gs_stable_map_insert(map, clut, hash, &inserted));

@@ -1,7 +1,8 @@
 /* The texture cache's object pool (GS/Renderers/HW/GSObjectPool.c), the
  * real one: slots handed out once each, aligned, not overlapping,
- * returned and reused, and NULL past the pool's size so the caller can
- * fall back. */
+ * returned and reused, and NULL past the pool's size - with an address
+ * sanitizer too, where each slot is its own allocation - which is where
+ * the texture cache does without rather than allocating. */
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -95,6 +96,41 @@ int main()
 		gs_object_pool_free(&dbl);
 	}
 #endif
+
+	/* The pool's size is the limit, sanitized or not: past it NULL, one
+	 * given back is one more to take, and the count is what was made. */
+	{
+		gs_object_pool_t lim;
+		void* s[8];
+		memset(&lim, 0, sizeof(lim));
+		CHECK(gs_object_pool_take(&lim, 64) == NULL, "a pool never made has nothing");
+		CHECK(gs_object_pool_init(&lim, 3472, 8) == 1, "made");
+		CHECK(gs_object_pool_init(&lim, 3472, 8) == 1 && lim.count == 8, "made once");
+		CHECK(gs_object_pool_take(&lim, 4096) == NULL, "an object larger than a slot gets none");
+		for (i = 0; i < 8; i++)
+		{
+			s[i] = gs_object_pool_take(&lim, 3472);
+			CHECK(s[i] != NULL && ((uintptr_t)s[i] & (GS_OBJECT_POOL_ALIGN - 1)) == 0, "one of eight");
+			memset(s[i], 0x33, 3472);
+		}
+		CHECK(gs_object_pool_init(&lim, 3472, 8) == 1 && lim.free_count == 0, "made again: nothing back");
+		CHECK(gs_object_pool_take(&lim, 3472) == NULL, "none past eight");
+		CHECK(lim.free_count == 0, "all out");
+		CHECK(gs_object_pool_give(&lim, s[3]) == 1, "one back");
+		s[3] = gs_object_pool_take(&lim, 3472);
+		CHECK(s[3] != NULL, "and taken again");
+		CHECK(gs_object_pool_take(&lim, 3472) == NULL, "and none past eight again");
+		for (i = 0; i < 8; i++)
+			CHECK(gs_object_pool_give(&lim, s[i]) == 1, "all back");
+		CHECK(lim.free_count == 8, "all free");
+		{
+			void* foreign = memalign_alloc(GS_OBJECT_POOL_ALIGN, 64);
+			CHECK(gs_object_pool_give(&lim, foreign) == 0, "not the pool's: still the caller's");
+			CHECK(lim.free_count == 8, "and not counted");
+			memalign_free(foreign);
+		}
+		gs_object_pool_free(&lim);
+	}
 
 	/* Node pools (GSNodeAllocator's): nodes come out aligned, distinct
 	 * and not overlapping, across more than one slab; given back they

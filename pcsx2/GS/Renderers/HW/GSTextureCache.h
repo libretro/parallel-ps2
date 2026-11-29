@@ -78,7 +78,8 @@ public:
 			m_refs--;
 	}
 
-	static void* operator new(size_t size);
+	/* Made in a pool slot (GSTextureCache::PaletteMap): never new. */
+	static void* operator new(size_t size) = delete;
 	static void operator delete(void* p);
 
 	GSTCPalette(const u32* clut, u16 pal, bool need_gs_texture);
@@ -105,8 +106,8 @@ class GSTCTarget : public gs_tc_target, public GSAlignedClass<32>
 	__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_target*>(this)); }
 
 public:
-	/* Out of a pool, as Source is. */
-	static void* operator new(size_t size);
+	/* Made in a pool slot, as Source is. */
+	static void* operator new(size_t size) = delete;
 	static void operator delete(void* p);
 
 	GS_TC_SURFACE_METHODS
@@ -163,12 +164,10 @@ public:
 
 	GS_TC_SURFACE_METHODS
 
-	/* Out of a pool fixed at startup, not the allocator: a source is
-	 * made and destroyed inside a draw, and a 3.5 KB allocation per
-	 * draw is both a frame-time cost and the thing that puts a heap
-	 * block header next to it to be corrupted. Falls back to the
-	 * allocator only if more than SOURCE_POOL_SIZE are live. */
-	static void* operator new(size_t size);
+	/* Made in a slot of a pool fixed at startup (GSTextureCache::
+	 * NewSource), never new: a source is made and destroyed inside a
+	 * draw. Delete gives the slot back. */
+	static void* operator new(size_t size) = delete;
 	static void operator delete(void* p);
 
 	GSTCSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
@@ -253,7 +252,8 @@ public:
 
 
 	/* Palettes outlive a draw but a game that animates its CLUT makes
-	 * them steadily; the map's cap is MAX_SIZE per map, two maps. */
+	 * them steadily. A source holds one, so more than there are sources
+	 * means the palettes nothing holds can always make room. */
 	static constexpr u32 PALETTE_POOL_SIZE = 512;
 
 
@@ -272,14 +272,17 @@ public:
 	/* Targets live longer than sources and there are far fewer of them -
 	 * a render target and a depth buffer per buffer in flight, plus what
 	 * the game switches between - but they are still made and destroyed
-	 * while a game runs. */
-	static constexpr u32 TARGET_POOL_SIZE = 128;
+	 * while a game runs. A live set of up to 128, and a copy of it in
+	 * each of the two snapshots a savestate keeps. */
+	static constexpr u32 TARGET_POOL_SIZE = 128 * 3;
 
 
 	/* How many sources exist at once, and so how many the pool holds.
-	 * A frame uses a few dozen; past this the allocator is used as
-	 * before, so the number is a budget, not a limit. */
+	 * A frame uses a few dozen; each frame ends with no more than
+	 * SOURCE_KEEP, the rest the next frame's to make. A draw whose
+	 * source finds none left goes without. */
 	static constexpr u32 SOURCE_POOL_SIZE = 384;
+	static constexpr u32 SOURCE_KEEP = SOURCE_POOL_SIZE / 2;
 
 
 	class PaletteMap
@@ -317,11 +320,10 @@ public:
 		/* Every source, in no order: m_surfaces[i] holds
 		 * m_surface_index i, and a source taken out has the last one
 		 * moved into its place, so a walk downwards may take out the
-		 * source it is at and go on. Room for as many as there have been
-		 * at once; grown, rarely, by doubling. */
-		Source** m_surfaces = nullptr;
+		 * source it is at and go on. Room for every source the pool
+		 * holds. */
+		Source* m_surfaces[SOURCE_POOL_SIZE];
 		u32 m_surfaces_count = 0;
-		u32 m_surfaces_capacity = 0;
 		/* (what the page lists' arrays come from: a page a source covers
 		 * is an entry in its list) */
 		static constexpr size_t PAGE_LIST_HEAP_SIZE = 4 * 1024 * 1024;
@@ -491,6 +493,13 @@ private:
 	GSDownloadTexture* m_uint16_download_texture = nullptr;
 	GSDownloadTexture* m_uint32_download_texture = nullptr;
 
+	/* A source in a pool slot, or nullptr with none left. */
+	Source* NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
+	/* A target's pool slot, or nullptr with none left: what snapshots and
+	 * parked targets hold goes first, unless it is a snapshot's. */
+	void* TargetSlot(bool for_snapshot);
+	/* The oldest sources go, down to SOURCE_KEEP. */
+	void TrimSources();
 	Source* CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, Target* t, bool half_right, int x_offset, int y_offset, const GSVector2i* lod, const GSVector4i* src_range, GSTexture* gpu_clut, SourceRegion region, int page_gather);
 	static int ReadEndX(u32 bw, u32 psm, const GSVector4i& r);
 	static int PagesInTarget(const Target* t, u32 bp, u32 bw, u32 psm, const GSVector4i& r);
@@ -583,9 +592,9 @@ private:
 	 * what they drew goes to local memory only when something reads that
 	 * memory, the budget wants the room, or the cache is read back whole.
 	 * A write over their pages retires those pages instead. */
-	Target** m_parked = nullptr;
+	/* (parked targets are pooled ones: the pool's size bounds them) */
+	Target* m_parked[TARGET_POOL_SIZE];
 	u32 m_parked_count = 0;
-	u32 m_parked_cap = 0;
 	void ParkTarget(Target* t);
 	void RetireParked(const GSOffset& off, const GSVector4i& r);
 	void DeleteParked();

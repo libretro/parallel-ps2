@@ -9,9 +9,8 @@
  *
  * Not thread safe and not meant to be: the GS runs on one thread.
  *
- * Past the pool's size, gs_object_pool_take returns NULL and the caller
- * falls back to the allocator, so a pool size is a budget rather than a
- * limit.
+ * Past the pool's size, gs_object_pool_take returns NULL: the pool's size
+ * is the limit, and the caller takes its path for none left.
  */
 
 #ifndef GS_OBJECT_POOL_H
@@ -31,7 +30,8 @@ extern "C" {
  * what the allocations these pools replaced asked for. */
 #define GS_OBJECT_POOL_ALIGN 64
 
-/* Built with an address sanitizer: the pool hands out nothing. */
+/* Built with an address sanitizer: each slot is its own allocation, so
+ * the sanitizer sees one used after it went back; the count is kept. */
 #if defined(__SANITIZE_ADDRESS__)
 #define GS_OBJECT_POOL_SANITIZED 1
 #elif defined(__has_feature)
@@ -58,9 +58,9 @@ typedef struct gs_object_pool
 } gs_object_pool_t;
 
 /* Sizes the pool for objects of `size` bytes and allocates it. Returns 0
- * if the allocation failed, in which case take always returns NULL and
- * the caller uses the allocator for everything. Calling it again on a
- * pool that is already set up does nothing. Cold: once per pool. */
+ * if the allocation failed, in which case take always returns NULL.
+ * Calling it again on a pool that is already set up does nothing. Cold:
+ * once per pool. */
 int  gs_object_pool_init(gs_object_pool_t *pool, size_t size, unsigned count);
 
 void gs_object_pool_free(gs_object_pool_t *pool);
@@ -72,6 +72,11 @@ void gs_object_pool_free(gs_object_pool_t *pool);
  * is the same as the version this replaced (tests/gspool checks the
  * behaviour, and the commit that added them compares the assembly). */
 
+#if GS_OBJECT_POOL_SANITIZED
+void *gs_object_pool_take_sanitized(gs_object_pool_t *pool, size_t size);
+int  gs_object_pool_give_sanitized(gs_object_pool_t *pool, void *p);
+#endif
+
 /* A slot, or NULL when the pool is empty or `size` does not fit one. */
 static void *gs_object_pool_take(gs_object_pool_t *pool, size_t size)
 {
@@ -79,6 +84,9 @@ static void *gs_object_pool_take(gs_object_pool_t *pool, size_t size)
 
    if (!pool->free_count || size > pool->stride)
       return NULL;
+#if GS_OBJECT_POOL_SANITIZED
+   return gs_object_pool_take_sanitized(pool, size);
+#endif
    index = pool->free_indices[--pool->free_count];
    if (pool->in_use)
       pool->in_use[index] = 1;
@@ -93,6 +101,9 @@ static int gs_object_pool_give(gs_object_pool_t *pool, void *p)
    size_t off;
    unsigned index;
 
+#if GS_OBJECT_POOL_SANITIZED
+   return gs_object_pool_give_sanitized(pool, p);
+#endif
    if (!pool->slots)
       return 0;
    if ((unsigned char*)p < pool->slots)
