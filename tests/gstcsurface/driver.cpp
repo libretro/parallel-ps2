@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "reference.h"
+#include "reference_source.h"
 #include "GS/Renderers/HW/GSTCSurface.h"
 
 static u64 s_rng = 0x9e3779b97f4a7c15ull;
@@ -233,6 +234,202 @@ static void test_targets(int n)
 	}
 }
 
+
+/* --- a source's region, palette keys, a source's pages ---------------------- */
+
+static gs_tc_region c_region(const RefTC::SourceRegion& r)
+{
+	gs_tc_region c;
+	c.bits = r.bits;
+	return c;
+}
+
+static RefTC::SourceRegion rnd_ref_region(void)
+{
+	RefTC::SourceRegion r = {};
+	switch (rnd_n(3))
+	{
+		case 0:
+			r.bits = ((u64)rnd() << 32) | rnd();
+			break;
+		case 1:
+		{
+			GIFRegTEX0 TEX0 = rnd_tex0();
+			GIFRegCLAMP CLAMP;
+			TEX0.TW = rnd_n(11);
+			TEX0.TH = rnd_n(11);
+			CLAMP.U64 = 0;
+			CLAMP.WMS = rnd_n(4);
+			CLAMP.WMT = rnd_n(4);
+			CLAMP.MINU = rnd_n(2) ? rnd_n(1024) : (1u << rnd_n(10)) - 1;
+			CLAMP.MAXU = rnd_n(1024);
+			CLAMP.MINV = rnd_n(2) ? rnd_n(1024) : (1u << rnd_n(10)) - 1;
+			CLAMP.MAXV = rnd_n(1024);
+			r = RefTC::SourceRegion::Create(TEX0, CLAMP);
+			break;
+		}
+		default:
+			if (rnd_n(2))
+				r.SetX((int)rnd_n(1100) - 30, (int)rnd_n(0x9000));
+			if (rnd_n(2))
+				r.SetY((int)rnd_n(1100) - 30, (int)rnd_n(1100));
+			break;
+	}
+	return r;
+}
+
+static void test_regions(int n)
+{
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		const RefTC::SourceRegion r = rnd_ref_region();
+		const gs_tc_region c = c_region(r);
+		const int tw = 1 << rnd_n(11), th = 1 << rnd_n(11);
+		const u32 level = rnd_n(7);
+		int cv[4];
+		GIFRegTEX0 t0 = rnd_tex0(), t1;
+		GIFRegCLAMP CLAMP;
+
+		CHECK(gs_tc_region_has_x(c) == r.HasX() && gs_tc_region_has_y(c) == r.HasY(), "region HasX/HasY", i);
+		CHECK(gs_tc_region_min_x(c) == r.GetMinX() && gs_tc_region_max_x(c) == r.GetMaxX() &&
+			gs_tc_region_min_y(c) == r.GetMinY() && gs_tc_region_max_y(c) == r.GetMaxY(), "region bounds", i);
+		CHECK(gs_tc_region_fixed(c, tw, th) == r.IsFixedTEX0(tw, th) && gs_tc_region_fixed_w(c, tw) == r.IsFixedTEX0W(tw) &&
+			gs_tc_region_fixed_h(c, th) == r.IsFixedTEX0H(th), "region IsFixedTEX0", i);
+		gs_tc_region_size(c, tw, th, cv);
+		CHECK(GSVector2i(cv[0], cv[1]) == r.GetSize(tw, th), "region GetSize", i);
+		gs_tc_region_rect(c, tw, th, cv);
+		CHECK(GSVector4i(cv[0], cv[1], cv[2], cv[3]).eq(r.GetRect(tw, th)), "region GetRect", i);
+		gs_tc_region_offset(c, tw, th, cv);
+		CHECK(GSVector4i(cv[0], cv[1], cv[2], cv[3]).eq(r.GetOffset(tw, th)), "region GetOffset", i);
+		CHECK(gs_tc_region_for_mip(c, level).bits == r.AdjustForMipmap(level).bits, "region AdjustForMipmap", i);
+		t0.TBW = rnd_n(2) ? t0.TBW : rnd_n(64);
+		t1 = t0;
+		gs_tc_region_adjust_tex0(c, &t0);
+		r.AdjustTEX0(&t1);
+		CHECK(t0.U64 == t1.U64, "region AdjustTEX0", i);
+		{
+			RefTC::SourceRegion a = {}, b2 = {};
+			gs_tc_region cc;
+			const int x0 = (int)rnd_n(0x10000) - 0x8000, x1 = (int)rnd_n(0x10000) - 0x8000;
+			cc.bits = 0;
+			gs_tc_region_set_x(&cc, x0, x1);
+			gs_tc_region_set_y(&cc, x1, x0);
+			a.SetX(x0, x1);
+			a.SetY(x1, x0);
+			(void)b2;
+			CHECK(cc.bits == a.bits, "region SetX/SetY", i);
+		}
+		t0 = rnd_tex0();
+		t0.TW = rnd_n(16);
+		t0.TH = rnd_n(16);
+		CLAMP.U64 = ((u64)rnd() << 32) | rnd();
+		if (rnd_n(2))
+			CLAMP.MINU = (1u << rnd_n(11)) - 1;
+		if (rnd_n(2))
+			CLAMP.MINV = (1u << rnd_n(11)) - 1;
+		/* on the edges: a max at the texture's size, a max of 0 */
+		switch (rnd_n(4))
+		{
+			case 0: CLAMP.MAXU = 1u << (t0.TW & 9); CLAMP.MAXV = 1u << (t0.TH & 9); break;
+			case 1: CLAMP.MAXU = 0; CLAMP.MAXV = 0; CLAMP.MINU = (1u << (t0.TW & 9)) - 1; CLAMP.MINV = (1u << (t0.TH & 9)) - 1; break;
+			case 2: t0.TW = rnd_n(10); t0.TH = rnd_n(10); CLAMP.MAXU = (1u << t0.TW) - (rnd_n(2)); CLAMP.MAXV = (1u << t0.TH) - (rnd_n(2)); break;
+			default: break;
+		}
+		CHECK(gs_tc_region_create(t0, CLAMP).bits == RefTC::SourceRegion::Create(t0, CLAMP).bits, "region Create", i);
+	}
+}
+
+static void test_preload_sizes(void)
+{
+	u32 tw, th;
+	int pre;
+	for (pre = 0; pre < 3; pre++)
+		for (tw = 0; tw < 16; tw++)
+			for (th = 0; th < 16; th++)
+			{
+				RefTC::g_preloading = pre;
+				CHECK(gs_tc_can_preload_size(tw, th, pre) == RefTC::CanPreloadTextureSize(tw, th), "CanPreloadTextureSize", (int)(tw * 16 + th));
+			}
+}
+
+static void test_palette_keys(int n)
+{
+	static u32 a[256] alignas(64), b[256] alignas(64);
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		const u16 pa = rnd_n(2) ? 16 : 256, pb = rnd_n(8) ? pa : (pa == 16 ? 256 : 16);
+		int k;
+		for (k = 0; k < 256; k++)
+			a[k] = b[k] = rnd_n(3) ? rnd() : 0x80808080u;
+		if (rnd_n(2))
+			b[rnd_n(pa)] ^= 1u << rnd_n(32);
+		{
+			const RefTC::PaletteKey ka = {a, pa}, kb = {b, pb};
+			CHECK(gs_tc_palette_key_equal(a, pa, b, pb) == RefTC::PaletteKeyEqual()(ka, kb), "palette keys equal", i);
+			CHECK(gs_tc_palette_key_hash(a, pa) == RefTC::PaletteKeyHash()(ka), "palette key hash", i);
+		}
+	}
+}
+
+static void test_sources(int n, gs_local_memory* lm)
+{
+	int i;
+	for (i = 0; i < n; i++)
+	{
+		gs_tc_source* c = new gs_tc_source();
+		RefTC::Source r;
+		static gs_tc_palette cp;
+		static RefTC::Palette rp;
+		const int preloading = (int)rnd_n(3);
+		int k;
+
+		r.m_TEX0 = rnd_tex0();
+		r.m_TEX0.TW = rnd_n(11);
+		r.m_TEX0.TH = rnd_n(11);
+		if (rnd_n(2))
+			r.m_TEX0.PSM = rnd_n(2) ? PSMT8 : PSMT4;
+		r.m_from_target_TEX0 = rnd_tex0();
+		r.m_target = rnd_n(2);
+		r.m_from_hash_cache = rnd_n(4) ? nullptr : (void*)&r;
+		r.m_region = rnd_n(2) ? RefTC::SourceRegion() : rnd_ref_region();
+		c->m_TEX0 = r.m_TEX0;
+		c->m_from_target_TEX0 = r.m_from_target_TEX0;
+		c->m_target = r.m_target;
+		c->m_from_hash_cache = (gs_tc_hash_entry*)r.m_from_hash_cache;
+		c->m_region.bits = r.m_region.bits;
+		memset(&c->m_pages, 0, sizeof(c->m_pages));
+		RefTC::g_preloading = preloading;
+		gs_tc_source_set_pages(c, lm, preloading);
+		r.SetPages();
+		CHECK(c->m_repeating == r.m_repeating, "SetPages: repeating", i);
+		CHECK(c->m_p2t == r.m_p2t, "SetPages: the page map", i);
+		CHECK(memcmp(&c->m_pages, &r.m_pages, sizeof(r.m_pages)) == 0, "SetPages: the pages", i);
+		CHECK(gs_tc_source_is_palette_format(c) == (gs_psm[r.m_TEX0.PSM].pal > 0), "IsPaletteFormat", i);
+		gs_page2tile_map_put(c->m_p2t);
+		gs_page2tile_map_put(r.m_p2t);
+
+		/* ClutMatch, with a palette and without */
+		cp.m_pal = rp.m_pal = rnd_n(2) ? 16 : 256;
+		for (k = 0; k < 256; k++)
+			cp.m_clut[k] = rp.m_clut[k] = rnd();
+		{
+			static u32 key[256] alignas(64);
+			memcpy(key, rp.m_clut, sizeof(key));
+			if (rnd_n(2))
+				key[rnd_n(rp.m_pal)] ^= 1;
+			const u16 kpal = rnd_n(8) ? rp.m_pal : (rp.m_pal == 16 ? 256 : 16);
+			const RefTC::PaletteKey pk = {key, kpal};
+			const bool with = rnd_n(4) != 0;
+			c->m_palette_obj = with ? reinterpret_cast<GSTCPalette*>(&cp) : nullptr;
+			r.m_palette_obj = with ? &rp : nullptr;
+			CHECK(gs_tc_source_clut_match(c, key, kpal) == r.ClutMatch(pk), "ClutMatch", i);
+		}
+		delete c;
+	}
+}
+
 static void test_lists(int n)
 {
 	int i, k;
@@ -303,6 +500,18 @@ int main(int argc, char** argv)
 	gs_util_init();
 	test_targets(n);
 	test_lists(n / 4);
+	test_regions(n);
+	test_palette_keys(n / 4);
+	test_preload_sizes();
+	{
+		static gs_p2t_cache p2t;
+		static gs_local_memory lm;
+		gs_p2t_cache_init(&p2t);
+		lm.m_p2tmap = p2t;
+		RefTC::g_ref_mem.p2t = &lm.m_p2tmap;
+		test_sources(n / 4, &lm);
+		gs_p2t_cache_free(&lm.m_p2tmap);
+	}
 	printf("gstcsurface: %lu comparisons, %d failures\n", s_checks, s_failures);
 	return s_failures ? 1 : 0;
 }

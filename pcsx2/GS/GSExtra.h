@@ -87,24 +87,11 @@ __fi static bool CanCacheTextureSize(u32 tw, u32 th)
 			tw <= MAXIMUM_TEXTURE_HASH_CACHE_SIZE && th <= MAXIMUM_TEXTURE_HASH_CACHE_SIZE);
 }
 
+extern "C" bool gs_tc_can_preload_size(u32 tw, u32 th, int preloading);
+/* (GSTCSurface.c) */
 __fi static bool CanPreloadTextureSize(u32 tw, u32 th)
 {
-	static constexpr u32 MAXIMUM_SIZE_IN_ONE_DIRECTION = 10; // 1024
-	static constexpr u32 MAXIMUM_SIZE_IN_OTHER_DIRECTION = 8; // 256
-	static constexpr u32 MAXIMUM_SIZE_IN_BOTH_DIRECTIONS = 9; // 512
-
-	if (GSConfig.TexturePreloading < GS_PRELOAD_PARTIAL)
-		return false;
-
-	// We use an area-based approach here. We want to hash long font maps,
-	// like 128x1024 (used in FFX), but skip 1024x512 textures (e.g. Xenosaga).
-	const u32 max_dimension = (tw > th) ? tw : th;
-	const u32 min_dimension = (tw > th) ? th : tw;
-	if (max_dimension <= MAXIMUM_SIZE_IN_BOTH_DIRECTIONS)
-		return true;
-
-	return (max_dimension <= MAXIMUM_SIZE_IN_ONE_DIRECTION &&
-			min_dimension <= MAXIMUM_SIZE_IN_OTHER_DIRECTION);
+	return gs_tc_can_preload_size(tw, th, GSConfig.TexturePreloading);
 }
 
 // Maximum number of mipmap levels for a texture.

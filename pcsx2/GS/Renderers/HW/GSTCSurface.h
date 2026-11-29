@@ -26,9 +26,16 @@
 #include "../../gs_vector.h"
 #include "../../gs_rect.h"
 #include "../Common/GSDirtyRect.h"
+#include "../../GSAlphaRange.h"
+#include "../../GSOffset.h"
+#include "../../GSLocalMemoryMaps.h"
+#include "../../GSLocalMemory.h"
 
 #ifdef __cplusplus
 class GSTexture;
+class GSTCPalette;
+class GSTCTarget;
+struct GSTCSourceRegion;
 #define GS_TC_TEX GSTexture
 extern "C" {
 #else
@@ -45,6 +52,131 @@ static INLINE bool gs_tc_check_overlap(u32 a_bp, u32 a_end, u32 b_bp, u32 b_end)
 {
 	return a_bp <= a_end && b_bp <= b_end && a_bp <= b_end && a_end >= b_bp;
 }
+
+/* --- a source's region ----------------------------------------------------
+ * The part of a texture a source holds when the clamp narrows it: x as
+ * [min, max) in the low 32 bits and y in the high, s16 each; 0 when that
+ * axis is the whole texture. */
+typedef struct gs_tc_region
+{
+	u64 bits;
+} gs_tc_region;
+
+static INLINE bool gs_tc_region_has_x(gs_tc_region r) { return (u32)r.bits != 0; }
+static INLINE bool gs_tc_region_has_y(gs_tc_region r) { return (u32)(r.bits >> 32) != 0; }
+static INLINE int gs_tc_region_min_x(gs_tc_region r) { return (s16)(u16)r.bits; }
+static INLINE int gs_tc_region_max_x(gs_tc_region r) { return (s16)(u16)(r.bits >> 16); }
+static INLINE int gs_tc_region_min_y(gs_tc_region r) { return (s16)(u16)(r.bits >> 32); }
+static INLINE int gs_tc_region_max_y(gs_tc_region r) { return (s16)(u16)(r.bits >> 48); }
+/* (max is shifted as an int, as it always was: a max of 0x8000 or more
+ * sign-extends into y) */
+static INLINE void gs_tc_region_set_x(gs_tc_region* r, int min, int max)
+{
+	r->bits |= (u64)(u16)min | (u64)(s64)(s32)((u32)(u16)max << 16);
+}
+static INLINE void gs_tc_region_set_y(gs_tc_region* r, int min, int max)
+{
+	r->bits |= ((u64)(u16)min << 32) | ((u64)(u16)max << 48);
+}
+
+/* Whether the region reaches past tw (th), so TW/TH were "fixed" */
+static INLINE bool gs_tc_region_fixed_w(gs_tc_region r, int tw) { return gs_tc_region_max_x(r) > tw; }
+static INLINE bool gs_tc_region_fixed_h(gs_tc_region r, int th) { return gs_tc_region_max_y(r) > th; }
+static INLINE bool gs_tc_region_fixed(gs_tc_region r, int tw, int th)
+{
+	return gs_tc_region_fixed_w(r, tw) || gs_tc_region_fixed_h(r, th);
+}
+/* Its size, its rect from the texture's base, and the offset a fixed
+ * one moves coordinates by, for a tw x th texture */
+void gs_tc_region_size(gs_tc_region r, int tw, int th, int out[2]);
+void gs_tc_region_rect(gs_tc_region r, int tw, int th, int out[4]);
+void gs_tc_region_offset(gs_tc_region r, int tw, int th, int out[4]);
+/* The region of mip level; TEX0's base moved to the region's corner */
+gs_tc_region gs_tc_region_for_mip(gs_tc_region r, u32 level);
+void gs_tc_region_adjust_tex0(gs_tc_region r, GIFRegTEX0* TEX0);
+/* The region the clamp makes of TEX0 */
+gs_tc_region gs_tc_region_create(GIFRegTEX0 TEX0, GIFRegCLAMP CLAMP);
+
+#ifdef __cplusplus
+/* ... as C++ has it */
+struct GSTCSourceRegion : gs_tc_region
+{
+	bool HasX() const { return gs_tc_region_has_x(*this); }
+	bool HasY() const { return gs_tc_region_has_y(*this); }
+	bool HasEither() const { return (bits != 0); }
+
+	void SetX(s32 min, s32 max) { gs_tc_region_set_x(this, min, max); }
+	void SetY(s32 min, s32 max) { gs_tc_region_set_y(this, min, max); }
+
+	s32 GetMinX() const { return gs_tc_region_min_x(*this); }
+	s32 GetMaxX() const { return gs_tc_region_max_x(*this); }
+	s32 GetMinY() const { return gs_tc_region_min_y(*this); }
+	s32 GetMaxY() const { return gs_tc_region_max_y(*this); }
+
+	s32 GetWidth() const { return (GetMaxX() - GetMinX()); }
+	s32 GetHeight() const { return (GetMaxY() - GetMinY()); }
+
+	/// Returns true if the area of the region exceeds the TW/TH size (i.e. "fixed tex0").
+	bool IsFixedTEX0(GIFRegTEX0 TEX0) const { return IsFixedTEX0(1 << TEX0.TW, 1 << TEX0.TH); }
+	bool IsFixedTEX0(int tw, int th) const { return gs_tc_region_fixed(*this, tw, th); }
+	bool IsFixedTEX0W(int tw) const { return gs_tc_region_fixed_w(*this, tw); }
+	bool IsFixedTEX0H(int th) const { return gs_tc_region_fixed_h(*this, th); }
+
+	/// Returns the size that the region occupies.
+	GSVector2i GetSize(int tw, int th) const
+	{
+		int sz[2];
+		gs_tc_region_size(*this, tw, th, sz);
+		return GSVector2i(sz[0], sz[1]);
+	}
+
+	/// Returns the rectangle relative to the texture base pointer that the region occupies.
+	GSVector4i GetRect(int tw, int th) const
+	{
+		GSVector4i r;
+		gs_tc_region_rect(*this, tw, th, r.v);
+		return r;
+	}
+
+	/// When TW/TH is less than the extents covered by the region ("fixed tex0"), returns the offset
+	/// which should be applied to any coordinates to relocate them to the actual region.
+	GSVector4i GetOffset(int tw, int th) const
+	{
+		GSVector4i r;
+		gs_tc_region_offset(*this, tw, th, r.v);
+		return r;
+	}
+
+	/// Reduces the range of texels relative to the specified mipmap level.
+	GSTCSourceRegion AdjustForMipmap(u32 level) const
+	{
+		GSTCSourceRegion r;
+		r.bits = gs_tc_region_for_mip(*this, level).bits;
+		return r;
+	}
+
+	/// Adjusts the texture base pointer and block width relative to the region.
+	void AdjustTEX0(GIFRegTEX0* TEX0) const { gs_tc_region_adjust_tex0(*this, TEX0); }
+
+	/// Creates a new source region based on the CLAMP register.
+	static GSTCSourceRegion Create(GIFRegTEX0 TEX0, GIFRegCLAMP CLAMP)
+	{
+		GSTCSourceRegion r;
+		r.bits = gs_tc_region_create(TEX0, CLAMP).bits;
+		return r;
+	}
+};
+#endif
+
+/* A texture the hash cache holds */
+typedef struct gs_tc_hash_entry
+{
+	GS_TC_TEX* texture;
+	u32 refcount;
+	u16 age;
+	GSAlphaMinMax alpha_minmax;
+	bool valid_alpha_minmax;
+} gs_tc_hash_entry;
 
 /* What every surface has */
 #define GS_TC_SURFACE_FIELDS \
@@ -100,6 +232,88 @@ enum
 	GS_TC_RENDER_TARGET,
 	GS_TC_DEPTH_STENCIL
 };
+
+/* A CLUT a source reads, made once per CLUT and shared by reference. The
+ * entries are first and the palette 64-byte aligned: two are compared
+ * as aligned vectors. */
+#define GS_TC_PALETTE_ALIVE 0x4c415021u /* 'PAL!' */
+typedef struct PCSX2_ALIGN(64) gs_tc_palette
+{
+	/* sixteen or two hundred and fifty-six, in the object */
+	u32 m_clut[256];
+	GS_TC_TEX* m_tex_palette;
+	u32 m_alive;
+	/* the sources using it; the map drops the ones nobody uses */
+	u32 m_refs;
+	u16 m_pal;
+	GSAlphaMinMax m_alpha_minmax;
+} gs_tc_palette;
+
+/* A texture as a draw samples it: a surface, then its own */
+#define GS_TC_SOURCE_ALIVE 0x5253434eu /* 'SRCN' */
+typedef struct gs_tc_source
+{
+	GS_TC_SURFACE_FIELDS
+	/* GS_TC_SOURCE_ALIVE while it is one: set on construction, cleared on
+	 * destruction, checked before the destructor touches the heap */
+	u32 m_alive;
+	/* the rectangles written and not yet flushed */
+	struct
+	{
+		PCSX2_LANG_TYPE(GSVector4i, gs_vec4i) rect[3];
+		u32 count;
+	} m_write;
+	gs_tc_hash_entry* m_from_hash_cache;
+	/* a reference, taken and given back with the source */
+	PCSX2_LANG_TYPE(GSTCPalette*, gs_tc_palette*) m_palette_obj;
+	/* one bit per block, 32 blocks to a page; cleared first when
+	 * m_valid_init is set */
+	u32 m_valid[GS_MAX_PAGES];
+	bool m_valid_init;
+	GS_TC_TEX* m_palette;
+	PCSX2_LANG_TYPE(GSVector4i, gs_vec4i) m_valid_rect;
+	PCSX2_LANG_TYPE(GSVector2i, gs_point) m_lod;
+	PCSX2_LANG_TYPE(GSTCSourceRegion, gs_tc_region) m_region;
+	u8 m_valid_hashes;
+	u8 m_complete_layers;
+	bool m_target;
+	bool m_target_direct;
+	/* an indexed view of a target, converted at the target's scale */
+	bool m_scaled_indexed;
+	bool m_repeating;
+	bool m_valid_alpha_minmax;
+	GSAlphaMinMax m_alpha_minmax;
+	GSPage2TileMap* m_p2t;
+	/* The target it was made from: valid when it was made, so it reaches
+	 * the unconverted data for the draw that made it; no guarantee after. */
+	PCSX2_LANG_TYPE(GSTCTarget*, gs_tc_target*) m_from_target;
+	GIFRegTEX0 m_from_target_TEX0; /* that target's TEX0, else the texture's */
+	GIFRegTEX0 m_layer_TEX0[7];    /* what each level was loaded as */
+	u64 m_layer_hash[7];
+	/* its place in the source map's page lists, a page each; not cleared */
+	u16 m_erase_it[GS_MAX_PAGES];
+	gs_page_looper m_pages;
+	/* its place in the source map's surfaces */
+	u32 m_surface_index;
+} gs_tc_source;
+
+/* Whether its format has a palette */
+bool gs_tc_source_is_palette_format(const gs_tc_source* s);
+
+/* A palette's key, its entries and their count (16 or 256): the hash
+ * the palette maps file it under, and whether two are the same CLUT */
+u64 gs_tc_palette_key_hash(const u32* clut, u16 pal);
+bool gs_tc_palette_key_equal(const u32* a_clut, u16 a_pal, const u32* b_clut, u16 b_pal);
+/* Whether the source's palette is that CLUT (none is none) */
+bool gs_tc_source_clut_match(const gs_tc_source* s, const u32* clut, u16 pal);
+/* Whether a TW x TH texture (as registers have them) is small enough to
+ * preload at that texture preloading level (GSTexturePreloadingLevel):
+ * long font maps such as 128x1024 (FFX) are, 1024x512 (Xenosaga) not */
+bool gs_tc_can_preload_size(u32 tw, u32 th, int preloading);
+/* What the source covers: whether it repeats (and then the page map of a
+ * repeating texture it reads, out of mem's), and its pages, from its
+ * target's base when it is a region of a target */
+void gs_tc_source_set_pages(gs_tc_source* s, gs_local_memory* mem, int preloading);
 
 /* Whether the surface wraps past the end of local memory, and its end
  * block not wrapped at 0x3fff, for overlap tests */

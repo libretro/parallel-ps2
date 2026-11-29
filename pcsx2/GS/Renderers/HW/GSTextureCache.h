@@ -34,10 +34,171 @@ class GSHwHack;
 // disabling caching between draws.
 //#define DISABLE_HW_TEXTURE_CACHE
 
+/* The texture cache's surfaces, at the top level so that their C data
+ * (GSTCSurface.h) can name them */
+/* What every surface has (GSTCSurface.h), and asks of it */
+#define GS_TC_SURFACE_METHODS \
+	__fi GSTexture* GetTexture() const { return m_texture; } \
+	__fi int GetUnscaledWidth() const { return m_unscaled_size.x; } \
+	__fi int GetUnscaledHeight() const { return m_unscaled_size.y; } \
+	__fi const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; } \
+	__fi GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); } \
+	__fi float GetScale() const { return m_scale; } \
+	/* whether it wraps around the end of GS memory */ \
+	bool Wraps() const { return gs_tc_surface_wraps(AsSurface()); } \
+	/* the end block not wrapped at 0x3fff, for overlap tests */ \
+	u32 UnwrappedEndBlock() const { return gs_tc_surface_unwrapped_end(AsSurface()); } \
+	bool Inside(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
+	{ \
+		return gs_tc_surface_inside(AsSurface(), bp, bw, psm, rect.v); \
+	} \
+	bool Overlaps(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
+	{ \
+		return gs_tc_surface_overlaps(AsSurface(), bp, bw, psm, rect.v); \
+	}
+
+struct GSTCPaletteKey
+{
+	const u32* clut;
+	u16 pal;
+};
+
+/* Its data is C's (gs_tc_palette, GSTCSurface.h). A palette is owned by
+ * the map it is in and referenced by every source using it (m_refs, a
+ * plain u32: the GS is one thread); the map drops the ones nobody
+ * references when it grows past MAX_SIZE. */
+class GSTCPalette : public gs_tc_palette
+{
+public:
+	static constexpr u32 ALIVE = GS_TC_PALETTE_ALIVE;
+
+	__fi void AddRef() { m_refs++; }
+	__fi void Release()
+	{
+		if (m_refs)
+			m_refs--;
+	}
+
+	static void* operator new(size_t size);
+	static void operator delete(void* p);
+
+	GSTCPalette(const u32* clut, u16 pal, bool need_gs_texture);
+	~GSTCPalette();
+
+	__fi GSAlphaMinMax GetAlphaMinMax() const { return m_alpha_minmax; }
+	GSAlphaMinMax GetAlphaMinMax(u8 min_index, u8 max_index) const;
+
+	GSTCPalette(const GSTCPalette&) = delete;
+	GSTCPalette& operator=(const GSTCPalette&) = delete;
+	GSTCPalette(const GSTCPalette&&) = delete;
+	GSTCPalette& operator=(const GSTCPalette&&) = delete;
+
+	GSTexture* GetPaletteGSTexture();
+
+	GSTCPaletteKey GetPaletteKey();
+
+	void InitializeTexture();
+};
+
+/* Its data is C's (gs_tc_target, GSTCSurface.h). */
+class GSTCTarget : public gs_tc_target, public GSAlignedClass<32>
+{
+	__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_target*>(this)); }
+
+public:
+	/* Out of a pool, as Source is. */
+	static void* operator new(size_t size);
+	static void operator delete(void* p);
+
+	GS_TC_SURFACE_METHODS
+
+public:
+	GSTCTarget(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture);
+	~GSTCTarget();
+
+	static GSTCTarget* Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear);
+
+	__fi bool HasValidAlpha() const { return (m_valid_alpha_low | m_valid_alpha_high); }
+	bool HasValidBitsForFormat(u32 psm, bool req_color, bool req_alpha)
+	{
+		return gs_tc_target_has_valid_bits(this, psm, req_color, req_alpha);
+	}
+
+	void ResizeDrawn(const GSVector4i& rect) { gs_tc_target_resize_drawn(this, rect.v); }
+	void UpdateDrawn(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_drawn(this, rect.v, can_resize); }
+	void ResizeValidity(const GSVector4i& rect) { gs_tc_target_resize_validity(this, rect.v); }
+	void UpdateValidity(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_validity(this, rect.v, can_resize); }
+
+	void ScaleRTAlpha();
+	void UnscaleRTAlpha();
+
+	void Update(bool cannot_scale = false);
+
+	/// Updates the target, if the dirty area intersects with the specified rectangle.
+	void UpdateIfDirtyIntersects(const GSVector4i& rc);
+
+	/// Updates the valid alpha flag, based on PSM and fbmsk.
+	void UpdateValidChannels(u32 psm, u32 fbmsk) { gs_tc_target_update_valid_channels(this, psm, fbmsk); }
+
+	/// Resizes target texture, DOES NOT RESCALE.
+	bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true);
+
+	/* A target as this one is, on a texture of its own with a GPU copy
+	 * of this one's; nullptr when no texture can be had. Not in any
+	 * list, and not counted in the cache's target memory. */
+	GSTCTarget* Clone() const;
+};
+
+/* Its data is C's (gs_tc_source, GSTCSurface.h). */
+class GSTCSource : public gs_tc_source, public GSAlignedClass<32>
+{
+	__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_source*>(this)); }
+
+	void PreloadLevel(int level);
+
+	void Write(const GSVector4i& r, int layer, const GSOffset& off);
+	void Flush(u32 count, int layer, const GSOffset& off);
+
+public:
+	static constexpr u32 ALIVE = GS_TC_SOURCE_ALIVE;
+
+	GS_TC_SURFACE_METHODS
+
+	/* Out of a pool fixed at startup, not the allocator: a source is
+	 * made and destroyed inside a draw, and a 3.5 KB allocation per
+	 * draw is both a frame-time cost and the thing that puts a heap
+	 * block header next to it to be corrupted. Falls back to the
+	 * allocator only if more than SOURCE_POOL_SIZE are live. */
+	static void* operator new(size_t size);
+	static void operator delete(void* p);
+
+	GSTCSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
+	~GSTCSource();
+
+	__fi bool CanPreload() const { return CanPreloadTextureSize(m_TEX0.TW, m_TEX0.TH); }
+	__fi bool IsFromTarget() const { return m_target; }
+	bool IsPaletteFormat() const { return gs_tc_source_is_palette_format(this); }
+
+	__fi const GSTCSourceRegion& GetRegion() const { return m_region; }
+	__fi GSVector2i GetRegionSize() const { return m_region.GetSize(m_unscaled_size.x, m_unscaled_size.y); }
+	__fi GSVector4i GetRegionRect() const { return m_region.GetRect(m_unscaled_size.x, m_unscaled_size.y); }
+	__fi GSAlphaMinMax GetAlphaMinMax() const { return m_alpha_minmax; }
+
+	void SetPages();
+
+	void Update(const GSVector4i& rect, int layer = 0);
+	void UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4i& rect, int layer = 0);
+
+	bool ClutMatch(const GSTCPaletteKey& palette_key);
+};
+
 class GSTextureCache
 {
 public:
 	friend GSHwHack;
+	friend class GSTCTarget;
+	friend class GSTCSource;
+	friend class GSTCPalette;
 
 	enum
 	{
@@ -54,50 +215,7 @@ public:
 		return valid && overlap;
 	}
 
-	struct SourceRegion
-	{
-		u64 bits;
-
-		bool HasX() const { return static_cast<u32>(bits) != 0; }
-		bool HasY() const { return static_cast<u32>(bits >> 32) != 0; }
-		bool HasEither() const { return (bits != 0); }
-
-		void SetX(s32 min, s32 max) { bits |= (static_cast<u64>(static_cast<u16>(min)) | (static_cast<u64>(static_cast<u16>(max) << 16))); }
-		void SetY(s32 min, s32 max) { bits |= ((static_cast<u64>(static_cast<u16>(min)) << 32) | (static_cast<u64>(static_cast<u16>(max)) << 48)); }
-
-		s32 GetMinX() const { return static_cast<s16>(bits); }
-		s32 GetMaxX() const { return static_cast<s16>((bits >> 16) & 0xFFFFu); }
-		s32 GetMinY() const { return static_cast<s16>((bits >> 32) & 0xFFFFu); }
-		s32 GetMaxY() const { return static_cast<s16>(bits >> 48); }
-
-		s32 GetWidth() const { return (GetMaxX() - GetMinX()); }
-		s32 GetHeight() const { return (GetMaxY() - GetMinY()); }
-
-		/// Returns true if the area of the region exceeds the TW/TH size (i.e. "fixed tex0").
-		bool IsFixedTEX0(GIFRegTEX0 TEX0) const;
-		bool IsFixedTEX0(int tw, int th) const;
-		bool IsFixedTEX0W(int tw) const;
-		bool IsFixedTEX0H(int th) const;
-
-		/// Returns the size that the region occupies.
-		GSVector2i GetSize(int tw, int th) const;
-
-		/// Returns the rectangle relative to the texture base pointer that the region occupies.
-		GSVector4i GetRect(int tw, int th) const;
-
-		/// When TW/TH is less than the extents covered by the region ("fixed tex0"), returns the offset
-		/// which should be applied to any coordinates to relocate them to the actual region.
-		GSVector4i GetOffset(int tw, int th) const;
-
-		/// Reduces the range of texels relative to the specified mipmap level.
-		SourceRegion AdjustForMipmap(u32 level) const;
-
-		/// Adjusts the texture base pointer and block width relative to the region.
-		void AdjustTEX0(GIFRegTEX0* TEX0) const;
-
-		/// Creates a new source region based on the CLAMP register.
-		static SourceRegion Create(GIFRegTEX0 TEX0, GIFRegCLAMP CLAMP);
-	};
+	using SourceRegion = GSTCSourceRegion;
 
 	using HashType = u64;
 
@@ -126,121 +244,20 @@ public:
 		u64 operator()(const HashCacheKey& key) const;
 	};
 
-	struct HashCacheEntry
-	{
-		GSTexture* texture;
-		u32 refcount;
-		u16 age;
-		GSAlphaMinMax alpha_minmax;
-		bool valid_alpha_minmax;
-	};
+	using PaletteKey = GSTCPaletteKey;
+	using Palette = GSTCPalette;
+	using Target = GSTCTarget;
+	using Source = GSTCSource;
+	using HashCacheEntry = gs_tc_hash_entry;
 
 
-	/* What every surface has (GSTCSurface.h), and asks of it */
-#define GS_TC_SURFACE_METHODS \
-		__fi GSTexture* GetTexture() const { return m_texture; } \
-		__fi int GetUnscaledWidth() const { return m_unscaled_size.x; } \
-		__fi int GetUnscaledHeight() const { return m_unscaled_size.y; } \
-		__fi const GSVector2i& GetUnscaledSize() const { return m_unscaled_size; } \
-		__fi GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); } \
-		__fi float GetScale() const { return m_scale; } \
-		/* whether it wraps around the end of GS memory */ \
-		bool Wraps() const { return gs_tc_surface_wraps(AsSurface()); } \
-		/* the end block not wrapped at 0x3fff, for overlap tests */ \
-		u32 UnwrappedEndBlock() const { return gs_tc_surface_unwrapped_end(AsSurface()); } \
-		bool Inside(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
-		{ \
-			return gs_tc_surface_inside(AsSurface(), bp, bw, psm, rect.v); \
-		} \
-		bool Overlaps(u32 bp, u32 bw, u32 psm, const GSVector4i& rect) \
-		{ \
-			return gs_tc_surface_overlaps(AsSurface(), bp, bw, psm, rect.v); \
-		}
 
-	class Surface : public gs_tc_surface, public GSAlignedClass<32>
-	{
-	protected:
-		Surface() : gs_tc_surface() { m_end_block = MAX_BP; }
-		~Surface() = default;
-		__fi const gs_tc_surface* AsSurface() const { return this; }
 
-	public:
-		GS_TC_SURFACE_METHODS
-	};
-
-	struct PaletteKey
-	{
-		const u32* clut;
-		u16 pal;
-	};
 
 	/* Palettes outlive a draw but a game that animates its CLUT makes
 	 * them steadily; the map's cap is MAX_SIZE per map, two maps. */
 	static constexpr u32 PALETTE_POOL_SIZE = 512;
 
-	class Palette
-	{
-	public:
-		static constexpr u32 ALIVE = 0x4c415021u; /* 'PAL!' */
-		u32 m_alive = ALIVE;
-
-		/* What shared_ptr did, as a number. A palette is owned by the map
-		 * it is in and referenced by every Source using it; the map drops
-		 * the ones nobody references when it grows past MAX_SIZE, which
-		 * is the use_count() <= 1 test it replaces. AddRef and Release
-		 * are the only things that touch it, and the GS is one thread, so
-		 * it is a plain u32 and not an atomic. */
-		u32 m_refs = 0;
-
-		__fi void AddRef() { m_refs++; }
-		__fi void Release()
-		{
-			if (m_refs)
-				m_refs--;
-		}
-
-		static void* operator new(size_t size);
-		static void operator delete(void* p);
-
-	private:
-	private:
-		/* Sixteen or two hundred and fifty-six entries, in the object.
-		 * It was a 64-byte or 1 KB allocation per palette, made in the
-		 * constructor and freed in the destructor, for something a game
-		 * that animates its CLUT churns constantly.
-		 *
-		 * alignas because the allocation it replaced was memalign_alloc's
-		 * at 64, and PaletteKeyEqual compares two of these with
-		 * GSVector4i::compare64, which casts to a vector pointer and
-		 * indexes it - an aligned SSE load. Inside the object without
-		 * this it sat at offset eight, and every comparison was a
-		 * general protection fault. */
-		alignas(GS_OBJECT_POOL_ALIGN) u32 m_clut[256];
-		GSTexture* m_tex_palette;
-		u16 m_pal;
-		GSAlphaMinMax m_alpha_minmax;
-
-	public:
-		Palette(const u32* clut, u16 pal, bool need_gs_texture);
-		~Palette();
-
-		__fi GSAlphaMinMax GetAlphaMinMax() const { return m_alpha_minmax; }
-		GSAlphaMinMax GetAlphaMinMax(u8 min_index, u8 max_index) const;
-
-		// Disable copy constructor and copy operator
-		Palette(const Palette&) = delete;
-		Palette& operator=(const Palette&) = delete;
-
-		// Disable move constructor and move operator
-		Palette(const Palette&&) = delete;
-		Palette& operator=(const Palette&&) = delete;
-
-		GSTexture* GetPaletteGSTexture();
-
-		PaletteKey GetPaletteKey();
-
-		void InitializeTexture();
-	};
 
 	struct PaletteKeyHash
 	{
@@ -260,156 +277,12 @@ public:
 	 * while a game runs. */
 	static constexpr u32 TARGET_POOL_SIZE = 128;
 
-	/* Its data is C's (gs_tc_target, GSTCSurface.h). */
-	class Target : public gs_tc_target, public GSAlignedClass<32>
-	{
-		__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_target*>(this)); }
-
-	public:
-		/* Out of a pool, as Source is. */
-		static void* operator new(size_t size);
-		static void operator delete(void* p);
-
-		GS_TC_SURFACE_METHODS
-
-	public:
-		Target(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture);
-		~Target();
-
-		static Target* Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear);
-
-		__fi bool HasValidAlpha() const { return (m_valid_alpha_low | m_valid_alpha_high); }
-		bool HasValidBitsForFormat(u32 psm, bool req_color, bool req_alpha)
-		{
-			return gs_tc_target_has_valid_bits(this, psm, req_color, req_alpha);
-		}
-
-		void ResizeDrawn(const GSVector4i& rect) { gs_tc_target_resize_drawn(this, rect.v); }
-		void UpdateDrawn(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_drawn(this, rect.v, can_resize); }
-		void ResizeValidity(const GSVector4i& rect) { gs_tc_target_resize_validity(this, rect.v); }
-		void UpdateValidity(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_validity(this, rect.v, can_resize); }
-
-		void ScaleRTAlpha();
-		void UnscaleRTAlpha();
-
-		void Update(bool cannot_scale = false);
-
-		/// Updates the target, if the dirty area intersects with the specified rectangle.
-		void UpdateIfDirtyIntersects(const GSVector4i& rc);
-
-		/// Updates the valid alpha flag, based on PSM and fbmsk.
-		void UpdateValidChannels(u32 psm, u32 fbmsk) { gs_tc_target_update_valid_channels(this, psm, fbmsk); }
-
-		/// Resizes target texture, DOES NOT RESCALE.
-		bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true);
-
-		/* A target as this one is, on a texture of its own with a GPU copy
-		 * of this one's; nullptr when no texture can be had. Not in any
-		 * list, and not counted in the cache's target memory. */
-		Target* Clone() const;
-	};
 
 	/* How many sources exist at once, and so how many the pool holds.
 	 * A frame uses a few dozen; past this the allocator is used as
 	 * before, so the number is a budget, not a limit. */
 	static constexpr u32 SOURCE_POOL_SIZE = 384;
 
-	class Source : public Surface
-	{
-	public:
-		/* A source is freed in two places - SourceMap::RemoveAt, for one
-		 * that is in the map, and InvalidateTemporarySource, for the one
-		 * that never is - and a crash in the second, in free, says the
-		 * block was already gone or its header was overwritten. This
-		 * tells the two apart at the moment it happens instead of
-		 * afterwards: set on construction, cleared on destruction, and
-		 * checked before anything in the destructor touches the heap. */
-		static constexpr u32 ALIVE = 0x5253434eu; /* 'SRCN' */
-		u32 m_alive = ALIVE;
-
-	private:
-		/* Three rectangles, in the object. They were a 48-byte allocation
-		 * made on the first Write of every source and freed in the
-		 * destructor - two trips through the allocator per source, in a
-		 * draw, for something this size. */
-		struct
-		{
-			alignas(16) GSVector4i rect[3];
-			u32 count;
-		} m_write = {};
-
-		void PreloadLevel(int level);
-
-		void Write(const GSVector4i& r, int layer, const GSOffset& off);
-		void Flush(u32 count, int layer, const GSOffset& off);
-
-	public:
-		HashCacheEntry* m_from_hash_cache = nullptr;
-		/* A reference, taken with AddRef and given back in the
-		 * destructor and wherever it is replaced. */
-		Palette* m_palette_obj = nullptr;
-		/* One bit per block, 32 blocks to a page, in the object rather
-		 * than a 2 KB allocation made the first time a source is written
-		 * to and freed with it. m_valid_init says whether it has been
-		 * cleared yet, which is what the pointer being null used to say. */
-		u32 m_valid[GS_MAX_PAGES];
-		bool m_valid_init = false;
-		GSTexture* m_palette = nullptr;
-		GSVector4i m_valid_rect = {};
-		GSVector2i m_lod = {};
-		SourceRegion m_region = {};
-		u8 m_valid_hashes = 0;
-		u8 m_complete_layers = 0;
-		bool m_target = false;
-		bool m_target_direct = false;
-		// Indexed view of a target, converted at the target's scale.
-		bool m_scaled_indexed = false;
-		bool m_repeating = false;
-		bool m_valid_alpha_minmax = false;
-		GSAlphaMinMax m_alpha_minmax = {0u, 255u};
-		GSPage2TileMap* m_p2t = nullptr;
-		// Keep a trace of the target origin. There is no guarantee that pointer will
-		// still be valid on future. However it ought to be good when the source is created
-		// so it can be used to access un-converted data for the current draw call.
-		Target* m_from_target = nullptr;
-		GIFRegTEX0 m_from_target_TEX0 = {}; // TEX0 of the target texture, if any, else equal to texture TEX0
-		GIFRegTEX0 m_layer_TEX0[7] = {}; // Detect already loaded value
-		HashType m_layer_hash[7] = {};
-		// Keep a GSTextureCache::SourceMap::m_map iterator to allow fast erase
-		// Deliberately not initialized to save cycles.
-		u16 m_erase_it[GS_MAX_PAGES];
-		GSOffset::PageLooper m_pages;
-		/* Its place in SourceMap::m_surfaces. */
-		u32 m_surface_index = 0;
-
-	public:
-		/* Out of a pool fixed at startup, not the allocator: a source is
-		 * made and destroyed inside a draw, and a 3.5 KB allocation per
-		 * draw is both a frame-time cost and the thing that puts a heap
-		 * block header next to it to be corrupted. Falls back to the
-		 * allocator only if more than SOURCE_POOL_SIZE are live. */
-		static void* operator new(size_t size);
-		static void operator delete(void* p);
-
-		Source(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
-		virtual ~Source();
-
-		__fi bool CanPreload() const { return CanPreloadTextureSize(m_TEX0.TW, m_TEX0.TH); }
-		__fi bool IsFromTarget() const { return m_target; }
-		bool IsPaletteFormat() const;
-
-		__fi const SourceRegion& GetRegion() const { return m_region; }
-		__fi GSVector2i GetRegionSize() const { return m_region.GetSize(m_unscaled_size.x, m_unscaled_size.y); }
-		__fi GSVector4i GetRegionRect() const { return m_region.GetRect(m_unscaled_size.x, m_unscaled_size.y); }
-		__fi GSAlphaMinMax GetAlphaMinMax() const { return m_alpha_minmax; }
-
-		void SetPages();
-
-		void Update(const GSVector4i& rect, int layer = 0);
-		void UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4i& rect, int layer = 0);
-
-		bool ClutMatch(const PaletteKey& palette_key);
-	};
 
 	class PaletteMap
 	{
