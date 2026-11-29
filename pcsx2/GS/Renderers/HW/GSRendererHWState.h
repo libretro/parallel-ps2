@@ -73,6 +73,23 @@ typedef struct gs_hw_cached_ctx
 	GIFRegZBUF ZBUF;
 } gs_hw_cached_ctx;
 
+/* Whether the draw reads depth */
+static INLINE bool gs_hw_ctx_depth_read(const gs_hw_cached_ctx* c)
+{
+	return c->TEST.ZTE && c->TEST.ZTST >= 2;
+}
+
+/* Whether it writes depth: not when every pixel fails the alpha test
+ * and the fail keeps Z, nor without ZTE, which blocks the write on the
+ * hardware */
+static INLINE bool gs_hw_ctx_depth_write(const gs_hw_cached_ctx* c)
+{
+	if (c->TEST.ATE && c->TEST.ATST == ATST_NEVER && c->TEST.AFAIL != AFAIL_ZB_ONLY)
+		return false;
+
+	return c->ZBUF.ZMSK == 0 && c->TEST.ZTE != 0;
+}
+
 /* The copy of the render target a batch of runs reads (RenderRuns) */
 typedef struct gs_hw_runs_copy
 {
@@ -87,9 +104,6 @@ typedef struct gs_hw_runs_copy
 #ifdef __cplusplus
 }
 #include "../Common/GSDevice.h"
-class GSRendererHW;
-/* the tier's software primitive renderer */
-typedef bool (*GSHWSwPrimRenderFn)(GSRendererHW&, bool, bool);
 
 /* How a texture shuffle draws (GSRendererHW's TextureShuffleType) */
 enum class GSHWTextureShuffleType
@@ -163,18 +177,8 @@ struct GSHWTextureShuffleInfo
 /* The context registers a draw uses, copied to be changed freely */
 struct GSHWCachedCtx : gs_hw_cached_ctx
 {
-	__ri bool DepthRead() const { return TEST.ZTE && TEST.ZTST >= 2; }
-
-	__ri bool DepthWrite() const
-	{
-		if (TEST.ATE && TEST.ATST == ATST_NEVER &&
-			TEST.AFAIL != AFAIL_ZB_ONLY) /* every pixel fails, Z is not written */
-		{
-			return false;
-		}
-
-		return ZBUF.ZMSK == 0 && TEST.ZTE != 0; /* ZTE == 0 blocks the write on the hardware */
-	}
+	__ri bool DepthRead() const { return gs_hw_ctx_depth_read(this); }
+	__ri bool DepthWrite() const { return gs_hw_ctx_depth_write(this); }
 };
 extern "C" {
 #endif
@@ -198,8 +202,9 @@ struct gs_rasterizer_list;
 typedef bool (*gs_hw_skip_fn)(struct gs_renderer_hw* r, int* skip);
 typedef bool (*gs_hw_before_draw_fn)(struct gs_renderer_hw* r, GS_TC_TEX* rt, GS_TC_TEX* ds, gs_tc_source* t);
 typedef bool (*gs_hw_move_fn)(struct gs_renderer_hw* r);
-/* (a C++ one, held as a pointer to call through its own type) */
-typedef void (*gs_hw_cxx_fn)(void);
+/* The draw in hand on the CPU, by the tier the CPU takes
+ * (GSRendererHWMultiISA.c): false when it draws nothing */
+typedef bool (*gs_hw_sw_prim_render_fn)(struct gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
 
 typedef struct gs_hw_state
 {
@@ -218,7 +223,7 @@ typedef struct gs_hw_state
 	u32 m_vr_frame;
 
 	/* the tier's software primitive renderer */
-	PCSX2_LANG_TYPE(GSHWSwPrimRenderFn, gs_hw_cxx_fn) SwPrimRender;
+	gs_hw_sw_prim_render_fn SwPrimRender;
 
 	/* the game's fixes, and the draws they skip */
 	gs_hw_skip_fn m_gsc;
@@ -317,9 +322,27 @@ gs_point gs_renderer_hw_target_size(gs_renderer_hw* r);
 gs_hw_draw_config* gs_renderer_hw_begin_hle_draw(gs_renderer_hw* r, GS_TC_TEX* rt, GS_TC_TEX* ds, float rt_scale,
 	GS_TC_TEX* tex, float tex_scale, const int unscaled_rect[4]);
 void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force_copy_on_hazard);
-/* The draw in hand on the CPU */
-void gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+/* --- the draws on the CPU (GSRendererHWCPU.c) --------------------------- */
+
+/* The tier the CPU takes for SwPrimRender */
+void gs_renderer_hw_populate_functions(gs_renderer_hw* r);
+/* The draw in hand on the CPU, invalidating what it drew in the texture
+ * cache, and queueing it as a transfer for the targets made after it:
+ * false when it draws nothing */
+bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+/* Each tier's */
+bool gs_renderer_hw_sw_prim_render_isa_native(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+bool gs_renderer_hw_sw_prim_render_isa_sse4(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+bool gs_renderer_hw_sw_prim_render_isa_avx(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+bool gs_renderer_hw_sw_prim_render_isa_avx2(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+/* Room for count software vertices, kept at the largest count asked */
+struct GSVertexSW* gs_renderer_hw_sw_vertex_buffer(gs_renderer_hw* r, u32 count);
+/* What the CPU draws hold: its vertices, textures and rasterizer */
+void gs_renderer_hw_sw_release(gs_renderer_hw* r);
+/* Whether the draw is a small sprite (or a strip of two triangles as
+ * one), 32-bit, without depth, that SwSpriteRender draws */
 bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r);
+/* That sprite into local memory, as a move from its texture would */
 void gs_renderer_hw_sw_sprite_render(gs_renderer_hw* r);
 
 /* The texture cache's target at TEX0 of that type (GS_TC_*), made when
@@ -341,6 +364,14 @@ void gs_tc_target_scale_rt_alpha(gs_tc_target* t);
 bool gs_tc_target_resize_texture(gs_tc_target* t, int new_unscaled_width, int new_unscaled_height);
 /* A target's dirty rects loaded from local memory */
 void gs_tc_target_update(gs_tc_target* t, bool cannot_scale);
+/* The parked targets' pixels in bp up to end_bp back in local memory */
+void gs_tc_flush_parked(u32 bp, u32 end_bp);
+/* What r of off was written over in local memory, dropped from the
+ * cache: sources and the targets' copies */
+void gs_tc_invalidate_video_mem(const gs_offset* off, const int r[4]);
+/* What r of off is about to be read from local memory, written back
+ * there from the targets first */
+void gs_tc_invalidate_local_mem(const gs_offset* off, const int r[4]);
 
 #ifdef __cplusplus
 }

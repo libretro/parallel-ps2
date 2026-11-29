@@ -317,7 +317,7 @@ set(pcsx2PADHeaders
 set(pcsx2GSSourcesUnshared
 	GS/GSLocalMemoryMultiISA.c
 	GS/Renderers/Common/GSVertexTraceFMM.c
-	GS/Renderers/HW/GSRendererHWMultiISA.cpp
+	GS/Renderers/HW/GSRendererHWMultiISA.c
 	GS/Renderers/SW/GSDrawScanline.c
 	GS/Renderers/SW/GSRasterizer.c
 	GS/Renderers/SW/GSRendererSW.c
@@ -351,6 +351,7 @@ set(pcsx2GSSources
 	GS/Renderers/Common/GSRenderer.c
 	GS/Renderers/Common/GSVertexTrace.c
 	GS/Renderers/HW/GSHwHack.c
+	GS/Renderers/HW/GSRendererHWCPU.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c

@@ -28,7 +28,7 @@ gs_hw_draw_config* gs_renderer_hw_begin_hle_draw(gs_renderer_hw* r, GS_TC_TEX* r
 	return NULL;
 }
 void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force) { (void)r; (void)force; NOT_CALLED; }
-void gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool a, bool b) { (void)r; (void)a; (void)b; NOT_CALLED; }
+bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool a, bool b) { (void)r; (void)a; (void)b; NOT_CALLED; return false; }
 bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r) { (void)r; NOT_CALLED; return false; }
 void gs_renderer_hw_sw_sprite_render(gs_renderer_hw* r) { (void)r; NOT_CALLED; }
 gs_tc_target* gs_tc_lookup_target(const GIFRegTEX0* TEX0, gs_point size, float scale, int type)

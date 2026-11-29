@@ -23,8 +23,6 @@
 #include "../../MultiISA.h"
 
 class GSRendererHW;
-MULTI_ISA_DEF(class GSRendererHWFunctions;)
-MULTI_ISA_DEF(void GSRendererHWPopulateFunctions(GSRendererHW& renderer);)
 
 enum ClearType
 {
@@ -36,15 +34,11 @@ enum ClearType
 /* Its own data is C's (gs_hw_state, GSRendererHWState.h). */
 class GSRendererHW : public GSRenderer, public gs_hw_state
 {
-	MULTI_ISA_FRIEND(GSRendererHWFunctions);
-	friend bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r);
-	friend void gs_renderer_hw_sw_sprite_render(gs_renderer_hw* r);
 
 public:
 	static constexpr int MAX_FRAMEBUFFER_HEIGHT = 1280;
 
 private:
-	static constexpr float SSR_UV_TOLERANCE = 1.0f;
 
 	/* --- VR (GSVR.h) -----------------------------------------------------
 	 * Which depth buffer each frame buffer was last drawn with, so that the
@@ -80,8 +74,8 @@ private:
 	u16 Interpolate_UV(float alpha, int t0, int t1);
 	float alpha0(int L, int X0, int X1);
 	float alpha1(int L, int X0, int X1);
-	void SwSpriteRender();
-	bool CanUseSwSpriteRender();
+	void SwSpriteRender() { gs_renderer_hw_sw_sprite_render(AsC()); }
+	bool CanUseSwSpriteRender() { return gs_renderer_hw_can_use_sw_sprite_render(AsC()); }
 	int IsScalingDraw(GSTextureCache::Source* src, bool no_gaps);
 	ClearType IsConstantDirectWriteMemClear();
 	u32 GetConstantDirectWriteMemClearColor() const;
@@ -192,10 +186,6 @@ private:
 	/* The copy of the render target the draw reads (HandleTextureHazards),
 	 * for RenderRuns (gs_hw_runs_copy) */
 	typedef gs_hw_runs_copy RunsCopy;
-
-	/* software sprite renderer state: the vertices of the draw in hand,
-	 * grown to the largest draw and kept (32-byte aligned, as the type) */
-	GSVertexSW* SWVertexBuffer(u32 count);
 
 public:
 	GSRendererHW();

@@ -13,28 +13,22 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "GSRendererHW.h"
-#include "common/Pcsx2Defs.h"
-
-#include "../SW/GSTextureCacheSW.h"
-#include "../SW/GSRasterizer.h"
+#define REFERENCE_BODY
+#include "reference.h"
 
 class CURRENT_ISA::GSRendererHWFunctions
 {
 public:
 	static bool SwPrimRender(GSRendererHW& hw, bool invalidate_tc, bool add_ee_transfer);
 
-	static void Populate(GSRendererHW& renderer)
-	{
-		renderer.SwPrimRender = SwPrimRender;
-	}
 };
 
 MULTI_ISA_UNSHARED_IMPL;
 
-void CURRENT_ISA::GSRendererHWPopulateFunctions(GSRendererHW& renderer)
+/* (the test calls it directly, not through the renderer's pointer) */
+bool ref_sw_prim_render(GSRendererHW& hw, bool invalidate_tc, bool add_ee_transfer)
 {
-	GSRendererHWFunctions::Populate(renderer);
+	return GSRendererHWFunctions::SwPrimRender(hw, invalidate_tc, add_ee_transfer);
 }
 
 // since there's no overlapping draws, we can just keep this intact
@@ -245,11 +239,13 @@ bool GSRendererHWFunctions::SwPrimRender(GSRendererHW& hw, bool invalidate_tc, b
 				gd.sel.lcm  = context->TEX1.LCM;
 
 				int mxl     = pcsx2_min_i((int)context->TEX1.MXL, 6) << 16;
-				int k       = context->TEX1.K << 12;
+				/* (the one change: K and the LOD are signed, multiplied rather than
+				 * shifted, as GSRendererHWMultiISA.c does) */
+				int k       = context->TEX1.K * (1 << 12);
 
 				if ((int)vt.m_lod.x >= (int)context->TEX1.MXL)
 				{
-					k = (int)vt.m_lod.x << 16; // set lod to max level
+					k = (int)vt.m_lod.x * (1 << 16); // set lod to max level
 
 					gd.sel.lcm = 1; // lod is constant
 					gd.sel.mmin = 1; // tri-linear is meaningless
@@ -583,5 +579,201 @@ bool GSRendererHWFunctions::SwPrimRender(GSRendererHW& hw, bool invalidate_tc, b
 		hw.PushDrawTransfer(uq);
 	}
 
+	return true;
+}
+
+/* --- the old GSRendererHW.cpp's, as they were --- */
+
+void GSRendererHW::SwSpriteRender()
+{
+	const bool texture_mapping_enabled = PRIM->TME;
+
+	const GSVector4i r = m_r;
+
+	GIFRegTRXPOS trxpos = {};
+
+	trxpos.DSAX = r.x;
+	trxpos.DSAY = r.y;
+	trxpos.SSAX = static_cast<int>(m_vt.m_min.t.x / 2) * 2; // Rounded down to closest even integer.
+	trxpos.SSAY = static_cast<int>(m_vt.m_min.t.y / 2) * 2;
+
+	GIFRegTRXREG trxreg = {};
+
+	trxreg.RRW = r.width();
+	trxreg.RRH = r.height();
+
+	// SW rendering code, mainly taken from GSState::Move(), TRXPOS.DIR{X,Y} management excluded
+
+	const int sx = trxpos.SSAX;
+	int sy = trxpos.SSAY;
+	const int dx = trxpos.DSAX;
+	int dy = trxpos.DSAY;
+	const int w = trxreg.RRW;
+	const int h = trxreg.RRH;
+
+	const GSOffset spo = m_mem.GetOffset(m_context->TEX0.TBP0, m_context->TEX0.TBW, m_context->TEX0.PSM);
+	const GSOffset& dpo = m_context->offset.fb;
+
+	const bool alpha_blending_enabled = PRIM->ABE;
+
+	const GSVertex& v = m_index.tail > 0 ? m_vertex.buff[m_index.buff[m_index.tail - 1]] : GSVertex(); // Last vertex if any.
+	const GSVector4i vc = GSVector4i(v.RGBAQ.R, v.RGBAQ.G, v.RGBAQ.B, v.RGBAQ.A) // 0x000000AA000000BB000000GG000000RR
+							  .ps32(); // 0x00AA00BB00GG00RR00AA00BB00GG00RR
+
+	const GSVector4i a_mask = GSVector4i::xff000000().u8to16(); // 0x00FF00000000000000FF000000000000
+
+	const bool fb_mask_enabled = m_cached_ctx.FRAME.FBMSK != 0x0;
+	const GSVector4i fb_mask = GSVector4i(m_cached_ctx.FRAME.FBMSK).u8to16(); // 0x00AA00BB00GG00RR00AA00BB00GG00RR
+
+	const u8 tex0_tfx = m_cached_ctx.TEX0.TFX;
+	const u8 tex0_tcc = m_cached_ctx.TEX0.TCC;
+	const u8 alpha_a = m_context->ALPHA.A;
+	const u8 alpha_b = m_context->ALPHA.B;
+	const u8 alpha_c = m_context->ALPHA.C;
+	const u8 alpha_d = m_context->ALPHA.D;
+	const u8 alpha_fix = m_context->ALPHA.FIX;
+
+	if (texture_mapping_enabled)
+		g_texture_cache->InvalidateLocalMem(spo, GSVector4i(sx, sy, sx + w, sy + h));
+	constexpr bool invalidate_local_mem_before_fb_read = false;
+	if (invalidate_local_mem_before_fb_read && (alpha_blending_enabled || fb_mask_enabled))
+		g_texture_cache->InvalidateLocalMem(dpo, m_r);
+
+	for (int y = 0; y < h; y++, ++sy, ++dy)
+	{
+		u32* vm = m_mem.vm32();
+		const GSOffset::PAHelper spa = spo.paMulti(sx, sy);
+		const GSOffset::PAHelper dpa = dpo.paMulti(dx, dy);
+
+		for (int x = 0; x < w; x += 2)
+		{
+			u32* di = &vm[dpa.value(x)];
+
+			GSVector4i sc = {};
+			if (texture_mapping_enabled)
+			{
+				const u32* si = &vm[spa.value(x)];
+				// Read 2 source pixel colors
+				sc = GSVector4i::loadl(si).u8to16(); // 0x00AA00BB00GG00RR00aa00bb00gg00rr
+
+				// Apply TFX
+				if (tex0_tfx == 0)
+					sc = sc.mul16l(vc).srl16<7>().clamp8(); // clamp((sc * vc) >> 7, 0, 255), srl16 is ok because 16 bit values are unsigned
+
+				if (tex0_tcc == 0)
+					sc = sc.blend(vc, a_mask);
+			}
+			else
+				sc = vc;
+
+			// No FOG
+
+			GSVector4i dc0 = {};
+			GSVector4i dc = {};
+
+			if (alpha_blending_enabled || fb_mask_enabled)
+			{
+				// Read 2 destination pixel colors
+				dc0 = GSVector4i::loadl(di).u8to16(); // 0x00AA00BB00GG00RR00aa00bb00gg00rr
+			}
+
+			if (alpha_blending_enabled)
+			{
+				// Blending
+				const GSVector4i A = alpha_a == 0 ? sc : alpha_a == 1 ? dc0 : GSVector4i::zero();
+				const GSVector4i B = alpha_b == 0 ? sc : alpha_b == 1 ? dc0 : GSVector4i::zero();
+				const GSVector4i C = alpha_c == 2 ? GSVector4i(alpha_fix).xxxx().ps32()
+				                                  : (alpha_c == 0 ? sc : dc0).yyww()    // 0x00AA00BB00AA00BB00aa00bb00aa00bb
+				                                                             .srl32<16>() // 0x000000AA000000AA000000aa000000aa
+				                                                             .ps32()    // 0x00AA00AA00aa00aa00AA00AA00aa00aa
+				                                                             .xxyy();   // 0x00AA00AA00AA00AA00aa00aa00aa00aa
+				const GSVector4i D = alpha_d == 0 ? sc : alpha_d == 1 ? dc0 : GSVector4i::zero();
+				dc = A.sub16(B).mul16l(C).sra16<7>().add16(D); // (((A - B) * C) >> 7) + D, must use sra16 due to signed 16 bit values.
+				// dc alpha channels (dc.u16[3], dc.u16[7]) dirty
+			}
+			else
+				dc = sc;
+
+			// No dithering
+
+			// Clamping
+			if (m_draw_env->COLCLAMP.CLAMP)
+				dc = dc.clamp8(); // clamp(dc, 0, 255)
+			else
+				dc = dc.sll16<8>().srl16<8>(); // Mask, lower 8 bits enabled per channel
+
+			// No Alpha Correction
+			dc = dc.blend(sc, a_mask);
+			// dc alpha channels valid
+
+			// Frame buffer mask
+			if (fb_mask_enabled)
+				dc = dc.blend(dc0, fb_mask);
+
+			// Store 2 pixel colors
+			dc = dc.pu16(GSVector4i::zero()); // 0x0000000000000000AABBGGRRaabbggrr
+			GSVector4i::storel(di, dc);
+		}
+	}
+
+	g_texture_cache->InvalidateVideoMem(dpo, m_r);
+}
+
+bool GSRendererHW::CanUseSwSpriteRender()
+{
+	const GSVector4i r = m_r;
+	if (r.x % 2 != 0 || r.y % 2 != 0)
+		return false; // Even offset.
+	const int w = r.width();
+	const int h = r.height();
+	if (w % 2 != 0 || h % 2 != 0)
+		return false; // Even size.
+	if (w > 64 || h > 64)
+		return false; // Small draw.
+	if (PRIM->PRIM != GS_SPRITE
+		&& ((PRIM->IIP && m_vt.m_eq.rgba != 0xffff)
+			|| (PRIM->TME && !PRIM->FST && m_vt.m_eq.q != 0x1)
+			|| m_vt.m_eq.z != 0x1)) // No rasterization
+		return false;
+	if (m_vt.m_primclass != GS_TRIANGLE_CLASS && m_vt.m_primclass != GS_SPRITE_CLASS) // Triangle or sprite class prims
+		return false;
+	if (PRIM->PRIM != GS_TRIANGLESTRIP && PRIM->PRIM != GS_SPRITE) // Triangle strip or sprite draw
+		return false;
+	if (m_vt.m_primclass == GS_TRIANGLE_CLASS && (PRIM->PRIM != GS_TRIANGLESTRIP || m_vertex.tail != 4)) // If triangle class, strip draw with 4 vertices (two prims, emulating single sprite prim)
+		return false;
+	// TODO If GS_TRIANGLESTRIP draw, check that the draw is axis aligned
+	if (m_vt.m_primclass == GS_SPRITE_CLASS && (PRIM->PRIM != GS_SPRITE || m_vertex.tail != 2)) // If sprite class, sprite draw with 2 vertices (one prim)
+		return false;
+	if (m_cached_ctx.DepthRead() || m_cached_ctx.DepthWrite()) // No depth handling
+		return false;
+	if (m_cached_ctx.FRAME.PSM != PSMCT32) // Frame buffer format is 32 bit color
+		return false;
+	if (PRIM->TME)
+	{
+		// Texture mapping enabled
+
+		if (m_cached_ctx.TEX0.PSM != PSMCT32) // Input texture format is 32 bit color
+			return false;
+		if (IsMipMapDraw()) // No mipmapping.
+			return false;
+		const int tw = 1 << m_cached_ctx.TEX0.TW;
+		const int th = 1 << m_cached_ctx.TEX0.TH;
+		const float meas_tw = m_vt.m_max.t.x - m_vt.m_min.t.x;
+		const float meas_th = m_vt.m_max.t.y - m_vt.m_min.t.y;
+		if (abs(m_vt.m_min.t.x) > SSR_UV_TOLERANCE ||
+			abs(m_vt.m_min.t.y) > SSR_UV_TOLERANCE ||
+			abs(meas_tw - tw) > SSR_UV_TOLERANCE ||
+			abs(meas_th - th) > SSR_UV_TOLERANCE) // No UV wrapping.
+			return false;
+		if (abs(meas_tw - w) > SSR_UV_TOLERANCE || abs(meas_th - h) > SSR_UV_TOLERANCE) // No texture width or height mag/min.
+			return false;
+	}
+
+	// The draw call is a good candidate for using the SwSpriteRender to replace the GPU draw
+	// However, some draw attributes might not be supported yet by the SwSpriteRender,
+	// so if any bug occurs in using it, enabling debug build would probably
+	// make failing some of the assertions used in the SwSpriteRender to highlight its limitations.
+	// In that case, either the condition can be added here to discard the draw, or the
+	// SwSpriteRender can be improved by adding the missing features.
 	return true;
 }

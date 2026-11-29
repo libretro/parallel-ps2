@@ -124,6 +124,9 @@ public:
 		return gs_draw_try_alpha_test(&q, &fm, &zm);
 	}
 
+	/* (the old member's call: the renderer's software primitive renderer) */
+	bool SwPrimRender(GSRendererHW& r, bool invalidate_tc, bool add_ee_transfer);
+
 	void UpdateRenderFixes();
 	bool IsBadFrame();
 };
@@ -131,6 +134,10 @@ public:
 /* The renderer's software primitive renderer, as the reference calls it
  * through SwPrimRender */
 bool ref_sw_prim_render(GSRendererHW& r, bool invalidate_tc, bool add_ee_transfer);
+inline bool GSRendererHW::SwPrimRender(GSRendererHW& r, bool invalidate_tc, bool add_ee_transfer)
+{
+	return ref_sw_prim_render(r, invalidate_tc, add_ee_transfer);
+}
 
 /* The old GSHwHack.h */
 class GSHwHack

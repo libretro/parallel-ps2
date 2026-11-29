@@ -110,6 +110,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTargetBudget.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSurface.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSTexturePool.c \
@@ -452,11 +453,11 @@ endif
 # pcsx2/GS - common renderer code
 # ============================================================================
 SOURCES_C += \
-	$(LRPS2_DIR)/GS/Renderers/Common/GSRenderer.c
+	$(LRPS2_DIR)/GS/Renderers/Common/GSRenderer.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWMultiISA.c
 
 SOURCES_CXX += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHW.cpp \
-	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWMultiISA.cpp \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTextureCache.cpp \
 
 # pcsx2/GS/Renderers/SW - the software renderer, on every architecture.

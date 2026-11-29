@@ -9402,3 +9402,18 @@ void gs_tc_target_update(gs_tc_target* t, bool cannot_scale)
 {
 	TargetOfC(t)->Update(cannot_scale);
 }
+
+void gs_tc_flush_parked(u32 bp, u32 end_bp)
+{
+	g_texture_cache->FlushParked(bp, end_bp);
+}
+
+void gs_tc_invalidate_video_mem(const gs_offset* off, const int r[4])
+{
+	g_texture_cache->InvalidateVideoMem(*static_cast<const GSOffset*>(off), GSVector4i(r[0], r[1], r[2], r[3]));
+}
+
+void gs_tc_invalidate_local_mem(const gs_offset* off, const int r[4])
+{
+	g_texture_cache->InvalidateLocalMem(*static_cast<const GSOffset*>(off), GSVector4i(r[0], r[1], r[2], r[3]));
+}

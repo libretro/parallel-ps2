@@ -210,11 +210,12 @@ void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force_copy_on_hazard)
 	logb(&s_conf, sizeof(s_conf));
 }
 
-void gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer)
+bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer)
 {
 	logw(5);
 	logp(r);
 	logw(invalidate_tc | (add_ee_transfer << 1));
+	return false;
 }
 
 bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r)
@@ -449,8 +450,7 @@ void GSTextureCache::InvalidateTemporarySource()
 
 bool ref_sw_prim_render(GSRendererHW& r, bool invalidate_tc, bool add_ee_transfer)
 {
-	gs_renderer_hw_sw_prim_render(r.AsC(), invalidate_tc, add_ee_transfer);
-	return stub_n(2) != 0;
+	return gs_renderer_hw_sw_prim_render(r.AsC(), invalidate_tc, add_ee_transfer);
 }
 
 /* --- random states ------------------------------------------------------- */
@@ -628,7 +628,6 @@ static void rnd_state(void)
 	gs->m_index.tail = rnd_n(2) ? 32 : rnd_n(NVTX);
 	reinterpret_cast<gs_state_mem*>(&gs->m_mem)->m_clut.m_c.buff32 = s_clut;
 
-	hw->SwPrimRender = ref_sw_prim_render;
 	hw->m_skip = rnd_n(2) ? 0 : (int)rnd_n(6);
 	hw->m_skip_offset = (int)rnd_n(4);
 
