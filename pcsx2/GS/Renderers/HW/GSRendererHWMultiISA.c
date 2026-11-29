@@ -113,15 +113,25 @@ static void texture_coverage(const struct gs_state* s, GIFRegTEX0 TEX0, GIFRegCL
 	r[3] = m.coverage.w;
 }
 
-/* A level's texture, made the first time and kept */
+/* A level's texture, made with the renderer, made this one; NULL when it
+ * could not be made */
 static gs_sw_texture* level_texture(gs_renderer_hw* r, int i, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
 {
-	gs_sw_texture** t = &r->hw.m_sw_texture[i];
-	if (!*t)
-		*t = gs_sw_texture_new(tw0, TEX0, TEXA);
-	else
-		gs_sw_texture_reset(*t, tw0, TEX0, TEXA);
-	return *t;
+	gs_sw_texture* t = r->hw.m_sw_texture[i];
+	if (t)
+		gs_sw_texture_reset(t, tw0, TEX0, TEXA);
+	return t;
+}
+
+void GS_SW(gs_renderer_hw_sw_rasterizer_make)(gs_renderer_hw* r)
+{
+#ifndef ARCH_ARM64
+	r->hw.m_sw_rasterizer = GS_SW(gs_rasterizer_list_create)(0, NULL);
+	r->hw.m_sw_rasterizer_destroy = GS_SW(gs_rasterizer_list_destroy);
+#else
+	/* (the CPU-side draw is not there on arm64) */
+	(void)r;
+#endif
 }
 
 /* The texture coordinate limits of one axis into the selector's wrap
@@ -147,12 +157,15 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 	const u32 fm_mask = gs_psm[context->FRAME.PSM].fmsk;
 	gs_rasterizer_data data;
 	GSScanlineGlobalData* gd = &data.global;
-	GSVertexSW* const sw_vertices = gs_renderer_hw_sw_vertex_buffer(r, (s->m_vertex.next + 1) & ~1u);
+	GSVertexSW* const sw_vertices = r->hw.m_sw_vertex_buffer;
 	gs_vec4i scissor, bbox;
 	u32 fm, zm;
 	bool fwrite, ftest, zwrite, ztest;
 
 	memset(&data, 0, sizeof(data));
+	/* (without the vertices made with the renderer there is no drawing) */
+	if (((s->m_vertex.next + 1) & ~1u) > r->hw.m_sw_vertex_capacity)
+		return false;
 
 	/* Drawn from and into local memory: parked targets' pixels there go
 	 * to it first. */
@@ -693,13 +706,8 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 #ifndef ARCH_ARM64
 	/* (the software rasterizer is not in the hardware renderer on arm64:
 	 * the CPU-side draw is not there) */
-	if (!r->hw.m_sw_rasterizer)
-	{
-		r->hw.m_sw_rasterizer = GS_SW(gs_rasterizer_list_create)(0, NULL);
-		r->hw.m_sw_rasterizer_destroy = GS_SW(gs_rasterizer_list_destroy);
-	}
-
-	GS_SW(gs_rasterizer_list_draw)(r->hw.m_sw_rasterizer, &data);
+	if (r->hw.m_sw_rasterizer)
+		GS_SW(gs_rasterizer_list_draw)(r->hw.m_sw_rasterizer, &data);
 #endif
 
 	if (invalidate_tc)

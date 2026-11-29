@@ -36,6 +36,31 @@
 #define GS_SW_PIXELS_PIECE_SHIFT 12
 static gs_object_pool_t s_sw_texture_objects;
 static gs_buddy s_sw_pixels;
+static unsigned s_sw_room_users;
+
+void gs_sw_texture_room_acquire(void)
+{
+	if (s_sw_room_users++)
+		return;
+#if !GS_OBJECT_POOL_SANITIZED
+	gs_object_pool_init(&s_sw_texture_objects, sizeof(gs_sw_texture), GS_SW_TEXTURE_OBJECTS);
+	if (!s_sw_pixels.base)
+		gs_buddy_init(&s_sw_pixels, GS_SW_PIXELS_SHIFT, GS_SW_PIXELS_PIECE_SHIFT);
+#endif
+}
+
+int gs_sw_texture_room_holds(const void* p)
+{
+	const unsigned char* b = (const unsigned char*)p;
+	return s_sw_pixels.base && b >= s_sw_pixels.base && b < s_sw_pixels.base + s_sw_pixels.size;
+}
+
+void gs_sw_texture_room_release(void)
+{
+	/* (the pixels' block stays while a texture still has a piece) */
+	if (s_sw_room_users && --s_sw_room_users == 0 && !s_sw_pixels.used)
+		gs_buddy_deinit(&s_sw_pixels);
+}
 
 static void* gs_sw_pixels_alloc(size_t size)
 {
@@ -93,14 +118,21 @@ static void gs_sw_texture_set(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0,
 		t->m_p2t = gs_sw_texture_page2tile(TEX0);
 }
 
-gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
+gs_sw_texture* gs_sw_texture_new_empty(void)
 {
 	gs_sw_texture* t = (gs_sw_texture*)gs_object_pool_take(&s_sw_texture_objects, sizeof(*t));
 	if (t)
 		memset(t, 0, sizeof(*t));
-	else if (!(t = (gs_sw_texture*)calloc(1, sizeof(*t))))
-		return NULL;
-	gs_sw_texture_set(t, tw0, TEX0, TEXA);
+	else
+		t = (gs_sw_texture*)calloc(1, sizeof(*t));
+	return t;
+}
+
+gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
+{
+	gs_sw_texture* t = gs_sw_texture_new_empty();
+	if (t)
+		gs_sw_texture_set(t, tw0, TEX0, TEXA);
 	return t;
 }
 
@@ -233,11 +265,7 @@ void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
 {
 	u32 i;
 	const int heap = gs_fast_list_heap_init(&c->heap, GS_SW_PAGE_LIST_HEAP_SIZE);
-#if !GS_OBJECT_POOL_SANITIZED
-	gs_object_pool_init(&s_sw_texture_objects, sizeof(gs_sw_texture), GS_SW_TEXTURE_OBJECTS);
-	if (!s_sw_pixels.base)
-		gs_buddy_init(&s_sw_pixels, GS_SW_PIXELS_SHIFT, GS_SW_PIXELS_PIECE_SHIFT);
-#endif
+	gs_sw_texture_room_acquire();
 	c->textures = (gs_sw_texture**)malloc(GS_SW_TEXTURES_FIRST * sizeof(*c->textures));
 	c->count    = 0;
 	c->capacity = c->textures ? GS_SW_TEXTURES_FIRST : 0;
@@ -252,10 +280,7 @@ void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
 void gs_sw_texture_cache_free(gs_sw_texture_cache* c)
 {
 	gs_sw_texture_cache_remove_all(c);
-	/* (the pixels' block goes with the cache, unless a texture elsewhere,
-	 * the hardware renderer's, still has a piece) */
-	if (!s_sw_pixels.used)
-		gs_buddy_deinit(&s_sw_pixels);
+	gs_sw_texture_room_release();
 	gs_fast_list_heap_free(&c->heap);
 	free(c->textures);
 	c->textures = NULL;

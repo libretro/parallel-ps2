@@ -33,45 +33,48 @@
  * and its own for SwSpriteRender, in texels */
 #define SSR_UV_TOLERANCE 1.0f
 
-void gs_renderer_hw_populate_functions(gs_renderer_hw* r)
+void gs_renderer_hw_cpu_init(gs_renderer_hw* r)
 {
+	gs_hw_state* hw = &r->hw;
+	size_t i;
+
 #ifdef MULTI_ISA_SHARED_COMPILATION
 	if (CPU_HAS_AVX2)
-		r->hw.SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx2;
+	{
+		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx2;
+		gs_renderer_hw_sw_rasterizer_make_isa_avx2(r);
+	}
 	else if (CPU_HAS_AVX)
-		r->hw.SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx;
+	{
+		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx;
+		gs_renderer_hw_sw_rasterizer_make_isa_avx(r);
+	}
 	else
-		r->hw.SwPrimRender = gs_renderer_hw_sw_prim_render_isa_sse4;
+	{
+		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_sse4;
+		gs_renderer_hw_sw_rasterizer_make_isa_sse4(r);
+	}
 #else
-	r->hw.SwPrimRender = gs_renderer_hw_sw_prim_render_isa_native;
+	hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_native;
+	gs_renderer_hw_sw_rasterizer_make_isa_native(r);
 #endif
+
+	/* the largest draw: every vertex the state holds, rounded up to the
+	 * pair the conversion writes */
+	hw->m_sw_vertex_capacity = (GS_STATE_VERTEX_CAPACITY + 1) & ~1u;
+	hw->m_sw_vertex_buffer = (GSVertexSW*)memalign_alloc(32, sizeof(GSVertexSW) * hw->m_sw_vertex_capacity);
+	if (!hw->m_sw_vertex_buffer)
+		hw->m_sw_vertex_capacity = 0;
+
+	gs_sw_texture_room_acquire();
+	hw->m_sw_room = true;
+	for (i = 0; i < C89_ARRAY_SIZE(hw->m_sw_texture); i++)
+		hw->m_sw_texture[i] = gs_sw_texture_new_empty();
 }
 
 bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer)
 {
 	return r->hw.SwPrimRender(r, invalidate_tc, add_ee_transfer);
-}
-
-GSVertexSW* gs_renderer_hw_sw_vertex_buffer(gs_renderer_hw* r, u32 count)
-{
-	gs_hw_state* hw = &r->hw;
-
-	if (count > hw->m_sw_vertex_capacity)
-	{
-		u32 capacity = hw->m_sw_vertex_capacity ? hw->m_sw_vertex_capacity : 256;
-		GSVertexSW* grown;
-
-		while (capacity < count)
-			capacity *= 2;
-		grown = (GSVertexSW*)memalign_alloc(32, sizeof(GSVertexSW) * capacity);
-		if (!grown)
-			abort();
-		memalign_free(hw->m_sw_vertex_buffer);
-		hw->m_sw_vertex_buffer = grown;
-		hw->m_sw_vertex_capacity = capacity;
-	}
-
-	return hw->m_sw_vertex_buffer;
 }
 
 void gs_renderer_hw_sw_release(gs_renderer_hw* r)
@@ -87,6 +90,9 @@ void gs_renderer_hw_sw_release(gs_renderer_hw* r)
 		gs_sw_texture_free(hw->m_sw_texture[i]);
 		hw->m_sw_texture[i] = NULL;
 	}
+	if (hw->m_sw_room)
+		gs_sw_texture_room_release();
+	hw->m_sw_room = false;
 	if (hw->m_sw_rasterizer)
 		hw->m_sw_rasterizer_destroy(hw->m_sw_rasterizer);
 	hw->m_sw_rasterizer = NULL;

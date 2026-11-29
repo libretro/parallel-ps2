@@ -68,6 +68,9 @@ extern "C" {
 /* A texture of TEX0 (tw0: its rows' log2 width, 0 for the texture's
  * own, at least 32 bytes); NULL when out of memory */
 gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA);
+/* A texture of nothing yet, for Reset to make one of; NULL when out of
+ * memory */
+gs_sw_texture* gs_sw_texture_new_empty(void);
 /* Another texture in the same one, its buffer kept for Update to make
  * again if the layout needs another size */
 void gs_sw_texture_reset(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA);
@@ -75,6 +78,14 @@ void gs_sw_texture_free(gs_sw_texture* t);
 /* The blocks of the rectangle not read since they were last written, read
  * into the buffer; zero when the buffer cannot be had */
 int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bottom);
+
+/* The room textures and their pixels come from, made by the first user
+ * (a software renderer's cache, the hardware renderer's CPU draws) and let
+ * go by the last */
+void gs_sw_texture_room_acquire(void);
+void gs_sw_texture_room_release(void);
+/* Whether the pixels at p are the room's (not the allocator's) */
+int gs_sw_texture_room_holds(const void* p);
 
 void gs_sw_texture_cache_init(gs_sw_texture_cache* c);
 void gs_sw_texture_cache_free(gs_sw_texture_cache* c);

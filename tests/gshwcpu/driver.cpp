@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include <memalign.h>
@@ -314,9 +315,26 @@ void gs_state_push_draw_transfer(struct gs_state* s, const gs_upload_queue* t)
 	logw(t->zero_clear);
 }
 
+/* what was made during play, which nothing is: textures, rasterizers */
+static int s_made;
+
+/* the textures the renderer makes for itself, in turn */
+static int s_made_empty;
+gs_sw_texture* gs_sw_texture_new_empty(void)
+{
+	return s_made_empty < NTEX ? &s_tex[s_made_empty++] : NULL;
+}
+
+static int s_room;
+static int s_made_threads = -1;
+static const void* s_made_ops = &s_made_threads;
+void gs_sw_texture_room_acquire(void) { s_room++; }
+void gs_sw_texture_room_release(void) { s_room--; }
+
 gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
 {
 	gs_sw_texture* t;
+	s_made++;
 	logw(18);
 	logw(tw0);
 	log_tex0(TEX0);
@@ -360,6 +378,9 @@ void gs_ring_heap_free(void* p) { (void)p; abort(); }
 
 gs_rasterizer_list* GS_SW(gs_rasterizer_list_create)(int threads, const gs_rasterizer_list_ops* ops)
 {
+	s_made++;
+	s_made_threads = threads;
+	s_made_ops = ops;
 	logw(21);
 	logw((u32)threads);
 	logp(ops);
@@ -431,23 +452,19 @@ static void rnd_state(bool sprite)
 	GSDrawingEnvironment* env = &gs->m_env;
 	int i;
 
-	/* (the renderer's own, as the case starts: the vertex buffer and
-	 * textures it keeps) */
+	/* (the renderer's own, made with it: the vertex buffer, textures and
+	 * rasterizer) */
 	{
-		GSVertexSW* vb = hw->m_sw_vertex_buffer;
-		const u32 vcap = hw->m_sw_vertex_capacity;
-		gs_sw_texture* t[8];
-		memcpy(t, hw->m_sw_texture, sizeof(t));
+		gs_hw_state made;
+		memcpy(static_cast<void*>(&made), hw, sizeof(made));
 		memset(static_cast<void*>(s_r), 0, sizeof(*s_r));
-		hw->m_sw_vertex_buffer = vb;
-		hw->m_sw_vertex_capacity = vcap;
-		for (i = 0; i < 8; i++)
-			hw->m_sw_texture[i] = rnd_n(3) ? t[i] : NULL;
-	}
-	if (rnd_n(4) == 0)
-	{
-		hw->m_sw_rasterizer = reinterpret_cast<gs_rasterizer_list*>(&s_rl);
-		hw->m_sw_rasterizer_destroy = GS_SW(gs_rasterizer_list_destroy);
+		hw->m_sw_vertex_buffer = made.m_sw_vertex_buffer;
+		hw->m_sw_vertex_capacity = made.m_sw_vertex_capacity;
+		memcpy(hw->m_sw_texture, made.m_sw_texture, sizeof(made.m_sw_texture));
+		hw->m_sw_rasterizer = made.m_sw_rasterizer;
+		hw->m_sw_rasterizer_destroy = made.m_sw_rasterizer_destroy;
+		hw->m_sw_room = made.m_sw_room;
+		hw->SwPrimRender = made.SwPrimRender;
 	}
 
 	env->PRIM.U64 = rnd64();
@@ -697,7 +714,7 @@ static void snap(Snapshot& s)
 	save(s.tex, s_tex, sizeof(s_tex));
 	save(s.vtx, s_vtx, sizeof(s_vtx));
 	save(s.idx, s_idx, sizeof(s_idx));
-	save(s.swv, s_r->hw.m_sw_vertex_buffer, sizeof(GSVertexSW) * s_r->hw.m_sw_vertex_capacity);
+	save(s.swv, s_r->hw.m_sw_vertex_buffer, sizeof(GSVertexSW) * (NVTX + 2));
 }
 
 static void restore(const Snapshot& s)
@@ -827,8 +844,24 @@ int main(int argc, char** argv)
 	for (i = 0; i < (int)(VM_SIZE / 4); i++)
 		reinterpret_cast<u32*>(s_vm)[i] = rnd();
 	memcpy(s_vm_pristine, s_vm, VM_SIZE);
-	/* (the vertex buffer as large as any draw here, made before) */
-	gs_renderer_hw_sw_vertex_buffer(s_r, NVTX + 1);
+	/* what the CPU draws need, made with the renderer */
+	gs_renderer_hw_cpu_init(s_r);
+	CHECK(s_r->hw.SwPrimRender == GS_SW(gs_renderer_hw_sw_prim_render), "the tier picked", 0);
+	CHECK(s_r->hw.m_sw_vertex_buffer && ((uintptr_t)s_r->hw.m_sw_vertex_buffer & 31) == 0 &&
+			  s_r->hw.m_sw_vertex_capacity == ((GS_STATE_VERTEX_CAPACITY + 1) & ~1u),
+		"the vertices of the largest draw", 0);
+	CHECK(s_made_empty == 8 && s_r->hw.m_sw_texture[0] == &s_tex[0] && s_r->hw.m_sw_texture[7] == &s_tex[7] &&
+			  s_room == 1 && s_r->hw.m_sw_room,
+		"a texture each level, in the textures' room", 0);
+#ifndef ARCH_ARM64
+	CHECK(s_made == 1 && s_r->hw.m_sw_rasterizer == reinterpret_cast<gs_rasterizer_list*>(&s_rl) &&
+			  s_r->hw.m_sw_rasterizer_destroy == GS_SW(gs_rasterizer_list_destroy) && s_made_threads == 0 &&
+			  s_made_ops == NULL,
+		"the rasterizer, on this thread", 0);
+#else
+	CHECK(s_made == 0 && s_r->hw.m_sw_rasterizer == NULL, "no rasterizer on arm64", 0);
+#endif
+	s_made = 0;
 
 	for (i = 0; i < n; i++)
 	{
@@ -888,45 +921,71 @@ int main(int argc, char** argv)
 		(void)wrote;
 	}
 
-	/* The plumbing: the tier picked, called through, the vertex buffer
-	 * grown in powers of two from 256 and aligned, what is kept let go */
+	CHECK(s_made == 0, "nothing made during play", 0);
+
+	/* The plumbing: called through the tier, no drawing past the vertices
+	 * made, what was made let go */
 	{
-		static const u32 asks[][2] = {{1, 256}, {256, 256}, {257, 512}, {1000, 1024}, {300, 1024}, {2048, 2048},
-			{5000, 8192}, {8192, 8192}};
 		size_t k;
 		rnd_state(false);
-		gs_renderer_hw_populate_functions(s_r);
-		CHECK(s_r->hw.SwPrimRender == GS_SW(gs_renderer_hw_sw_prim_render), "the tier picked", 0);
 		s_r->gs.m_context->TEST.DATE = 1;
 		s_r->gs.m_context->FRAME.PSM = PSMCT24;
 		s_log.clear();
 		CHECK(!gs_renderer_hw_sw_prim_render(s_r, false, false) && !s_log.empty(), "SwPrimRender through the tier", 0);
-		gs_renderer_hw_sw_release(s_r);
-		CHECK(s_r->hw.m_sw_vertex_buffer == NULL && s_r->hw.m_sw_vertex_capacity == 0, "the vertices let go", 0);
-		for (k = 0; k < sizeof(asks) / sizeof(asks[0]); k++)
+		rnd_state(false);
+		s_r->gs.m_vertex.next = 9;
+		s_r->hw.m_sw_vertex_capacity = 9;
+		s_log.clear();
+		CHECK(!gs_renderer_hw_sw_prim_render(s_r, false, false) && s_log.empty(), "no draw past the vertices made", 0);
+		s_r->hw.m_sw_vertex_capacity = 10;
+		CHECK(s_log.empty() && (gs_renderer_hw_sw_prim_render(s_r, false, false), !s_log.empty()),
+			"a draw within them", 0);
+#ifndef ARCH_ARM64
 		{
-			const GSVertexSW* was = s_r->hw.m_sw_vertex_buffer;
-			const u32 cap = s_r->hw.m_sw_vertex_capacity;
-			GSVertexSW* v = gs_renderer_hw_sw_vertex_buffer(s_r, asks[k][0]);
-			CHECK(v && ((uintptr_t)v & 31) == 0 && s_r->hw.m_sw_vertex_capacity == asks[k][1] &&
-					  v == s_r->hw.m_sw_vertex_buffer && (asks[k][0] > cap || v == was),
-				"the vertex buffer's growth", (int)k);
-			memset(static_cast<void*>(v), 0, sizeof(GSVertexSW) * asks[k][0]);
+			/* a draw with no rasterizer made: the rest as it was */
+			int tries;
+			bool seen = false;
+			for (tries = 0; tries < 1000 && !seen; tries++)
+			{
+				Snapshot before;
+				bool ret;
+				std::vector<u32> with;
+				rnd_state(false);
+				snap(before);
+				s_log.clear();
+				ret = gs_renderer_hw_sw_prim_render(s_r, false, false);
+				with = s_log;
+				if (std::find(with.begin(), with.end(), 22u) == with.end())
+					continue;
+				seen = true;
+				restore(before);
+				s_r->hw.m_sw_rasterizer = NULL;
+				s_log.clear();
+				CHECK(gs_renderer_hw_sw_prim_render(s_r, false, false) == ret &&
+						  std::find(s_log.begin(), s_log.end(), 22u) == s_log.end(),
+					"no rasterizer, no rasterizing", tries);
+				s_r->hw.m_sw_rasterizer = reinterpret_cast<gs_rasterizer_list*>(&s_rl);
+			}
+			CHECK(seen, "a draw to try without the rasterizer", 0);
 		}
-		s_r->hw.m_sw_rasterizer = reinterpret_cast<gs_rasterizer_list*>(&s_rl);
-		s_r->hw.m_sw_rasterizer_destroy = GS_SW(gs_rasterizer_list_destroy);
-		for (k = 0; k < 8; k++)
-			s_r->hw.m_sw_texture[k] = (k & 1) ? NULL : &s_tex[k];
+#endif
+		s_r->hw.m_sw_texture[3] = NULL;
 		s_destroyed = 0;
 		s_freed = 0;
 		gs_renderer_hw_sw_release(s_r);
+		CHECK(s_r->hw.m_sw_vertex_buffer == NULL && s_r->hw.m_sw_vertex_capacity == 0, "the vertices let go", 0);
+#ifndef ARCH_ARM64
 		CHECK(s_destroyed == 1 && s_r->hw.m_sw_rasterizer == NULL, "the rasterizer let go", 0);
+#endif
 		{
 			bool none = true;
 			for (k = 0; k < 8; k++)
 				none = none && s_r->hw.m_sw_texture[k] == NULL;
-			CHECK(s_freed == 4 && none, "the textures let go", 0);
+			CHECK(s_freed == 7 && none, "the textures let go", 0);
 		}
+		CHECK(s_room == 0 && !s_r->hw.m_sw_room, "the textures' room let go", 0);
+		gs_renderer_hw_sw_release(s_r);
+		CHECK(s_room == 0, "the room let go once", 0);
 	}
 
 	printf("gshwcpu: %d cases (%lu prim, %lu sprite test, %lu sprite), %lu drawn, %lu sprites accepted, "

@@ -283,14 +283,16 @@ typedef struct gs_hw_state
 	bool m_runs_direct;
 	PCSX2_LANG_TYPE(GSHWCachedCtx, gs_hw_cached_ctx) m_cached_ctx;
 
-	/* the software sprite renderer's vertices, grown to the largest draw
-	 * and kept, its textures, and its rasterizer (made and destroyed by
-	 * the tier that draws with it) */
+	/* the CPU draws' vertices, room for the largest draw, a texture for
+	 * each mip level and the rasterizer (made and destroyed by the tier
+	 * that draws with it), all made with the renderer */
 	GSVertexSW* m_sw_vertex_buffer;
 	u32 m_sw_vertex_capacity;
 	gs_sw_texture* m_sw_texture[7 + 1];
 	struct gs_rasterizer_list* m_sw_rasterizer;
 	void (*m_sw_rasterizer_destroy)(struct gs_rasterizer_list* rl);
+	/* (the software textures' room taken: let go with the rest) */
+	bool m_sw_room;
 } gs_hw_state;
 
 /* What GSRendererHW is: the state, then the hardware renderer's own */
@@ -324,8 +326,11 @@ gs_hw_draw_config* gs_renderer_hw_begin_hle_draw(gs_renderer_hw* r, GS_TC_TEX* r
 void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force_copy_on_hazard);
 /* --- the draws on the CPU (GSRendererHWCPU.c) --------------------------- */
 
-/* The tier the CPU takes for SwPrimRender */
-void gs_renderer_hw_populate_functions(gs_renderer_hw* r);
+/* What the CPU draws need, made with the renderer so none of it is made
+ * during play: the tier the CPU takes, the vertices of the largest draw,
+ * the textures and the rasterizer. A draw goes without what could not be
+ * made. */
+void gs_renderer_hw_cpu_init(gs_renderer_hw* r);
 /* The draw in hand on the CPU, invalidating what it drew in the texture
  * cache, and queueing it as a transfer for the targets made after it:
  * false when it draws nothing */
@@ -335,8 +340,11 @@ bool gs_renderer_hw_sw_prim_render_isa_native(gs_renderer_hw* r, bool invalidate
 bool gs_renderer_hw_sw_prim_render_isa_sse4(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
 bool gs_renderer_hw_sw_prim_render_isa_avx(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
 bool gs_renderer_hw_sw_prim_render_isa_avx2(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
-/* Room for count software vertices, kept at the largest count asked */
-struct GSVertexSW* gs_renderer_hw_sw_vertex_buffer(gs_renderer_hw* r, u32 count);
+/* Each tier's rasterizer for them, made on the CPU's tier */
+void gs_renderer_hw_sw_rasterizer_make_isa_native(gs_renderer_hw* r);
+void gs_renderer_hw_sw_rasterizer_make_isa_sse4(gs_renderer_hw* r);
+void gs_renderer_hw_sw_rasterizer_make_isa_avx(gs_renderer_hw* r);
+void gs_renderer_hw_sw_rasterizer_make_isa_avx2(gs_renderer_hw* r);
 /* What the CPU draws hold: its vertices, textures and rasterizer */
 void gs_renderer_hw_sw_release(gs_renderer_hw* r);
 /* Whether the draw is a small sprite (or a strip of two triangles as

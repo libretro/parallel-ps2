@@ -102,7 +102,14 @@ GSRendererHW::GSRendererHW()
 	m_last_channel_shuffle_pgs = GSVector2i(64, 32);
 	m_runs_n_gs = 3;
 	m_runs_rt_scale = 1.0f;
-	gs_renderer_hw_populate_functions(AsC());
+	gs_renderer_hw_cpu_init(AsC());
+	/* A batch's runs: room for the most indices and primitives a draw has
+	 * (the state's index buffer), made now rather than during play; a
+	 * batch goes without what could not be made. */
+	m_runs_index = static_cast<u16*>(malloc(sizeof(u16) * RUNS_MAX_INDICES));
+	m_runs_index_cap = m_runs_index ? RUNS_MAX_INDICES : 0;
+	m_runs_groups = static_cast<u32*>(malloc(sizeof(u32) * RUNS_MAX_INDICES));
+	m_runs_groups_cap = m_runs_groups ? RUNS_MAX_INDICES : 0;
 
 	memset(m_vr_pairs, 0, sizeof(m_vr_pairs));
 	memset(&m_vr_snapshot, 0, sizeof(m_vr_snapshot));
@@ -145,6 +152,7 @@ GSRendererHW::~GSRendererHW()
 	free(m_runs_groups);
 	m_runs_groups = nullptr;
 	m_runs_index_cap = 0;
+	m_runs_groups_cap = 0;
 	gs_renderer_hw_sw_release(AsC());
 	delete g_texture_cache;
 	g_texture_cache = nullptr;
@@ -6312,7 +6320,6 @@ void GSRendererHW::RenderRuns()
 	const u32 vpp = (m_conf.vs.expand == GSHWDrawConfig::VSExpand::Point) ? 1u : 2u;
 	bool each, rebase;
 	u32 r, p0, p1, k, vmin, vmax;
-	u16* grown;
 
 	GSTexture* own_copy = nullptr;
 
@@ -6350,17 +6357,8 @@ void GSRendererHW::RenderRuns()
 	 * its own vertices; without the room for them, the run's slice of the
 	 * draw's indices over all of its vertices. */
 	rebase = !expand;
-	if (rebase && m_runs_index_cap < m_conf.nindices)
-	{
-		grown = static_cast<u16*>(realloc(m_runs_index, sizeof(u16) * m_conf.nindices));
-		if (grown)
-		{
-			m_runs_index = grown;
-			m_runs_index_cap = m_conf.nindices;
-		}
-		else
-			rebase = false;
-	}
+	if (m_runs_index_cap < m_conf.nindices)
+		rebase = false;
 
 	memcpy(&m_runs_conf, &m_conf, sizeof(m_runs_conf));
 	p0 = 0;
@@ -6462,19 +6460,12 @@ bool GSRendererHW::RenderRunsInPlace()
 	float xmin, ymin, xmax, ymax, umin, vmin, umax, vmax;
 	bool all;
 	u32 n = 0, p, j, vi;
-	u32* grown;
 
 	if (m_conf.colclip_mode != GSHWDrawConfig::ColClipMode::NoModify || m_conf.alpha_second_pass.enable ||
 		m_conf.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::PrimIDTracking)
 		return false;
 	if (m_runs_groups_cap < prims)
-	{
-		grown = static_cast<u32*>(realloc(m_runs_groups, sizeof(u32) * prims));
-		if (!grown)
-			return false;
-		m_runs_groups = grown;
-		m_runs_groups_cap = prims;
-	}
+		return false;
 
 	group_rd = GSVector4i::zero();
 	group_wr = GSVector4i::zero();

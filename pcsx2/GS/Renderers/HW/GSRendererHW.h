@@ -34,9 +34,10 @@ enum ClearType
 /* Its own data is C's (gs_hw_state, GSRendererHWState.h). */
 class GSRendererHW : public GSRenderer, public gs_hw_state
 {
-
 public:
 	static constexpr int MAX_FRAMEBUFFER_HEIGHT = 1280;
+	/* the most indices a draw has: the state's index buffer */
+	static constexpr u32 RUNS_MAX_INDICES = GS_STATE_VERTEX_CAPACITY * 6;
 
 private:
 

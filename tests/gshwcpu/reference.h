@@ -38,7 +38,8 @@ public:
 	gs_renderer_hw* AsC() { return reinterpret_cast<gs_renderer_hw*>(static_cast<gs_state*>(this)); }
 	gs_draw_query DrawQuery() const { return gs_state_draw_query(this); }
 
-	GSVertexSW* SWVertexBuffer(u32 count) { return gs_renderer_hw_sw_vertex_buffer(AsC(), count); }
+	/* (made with the renderer now: the old one grew it to count) */
+	GSVertexSW* SWVertexBuffer(u32 count) { (void)count; return m_sw_vertex_buffer; }
 	bool IsMipMapDraw() { const gs_draw_query q = DrawQuery(); return gs_draw_is_mipmap_draw(&q); }
 	bool IsMipMapActive() { return m_mipmap && IsMipMapDraw(); }
 	bool TryAlphaTest(u32& fm, u32& zm) { const gs_draw_query q = DrawQuery(); return gs_draw_try_alpha_test(&q, &fm, &zm); }

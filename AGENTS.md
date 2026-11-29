@@ -48,7 +48,9 @@ section that covers the code you touch before touching it.
   a defensible bound"), and reused; a pool that runs out takes its
   defined exhausted path, not a bigger allocation. Like a compile on
   the draw path, an allocation found on a play path is a bug: a commit
-  may move one out of play, and none may add one.
+  may move one out of play, and none may add one. The sources already
+  clear of them are listed in tests/noalloc, which fails on a new one:
+  a source cleared joins the list.
 
 ## Speed of light
 

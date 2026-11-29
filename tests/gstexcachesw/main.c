@@ -10,6 +10,7 @@
 #include "GS/GSLocalMemoryMaps.h"
 #include "GS/Renderers/Common/GSFlatMap.h"
 #include "GS/Renderers/SW/GSTextureCacheSW.h"
+#include "GS/Renderers/HW/GSObjectPool.h"
 #include "fake.h"
 
 static gs_p2t_cache sc_p2t;
@@ -114,6 +115,115 @@ int main(int argc, char** argv)
 		t0.TBW = 1;
 		gs_sw_texture_reset(t, 0, &t0, &ta);
 		gs_sw_texture_free(t);
+	}
+
+	{
+		/* The room the textures come from: made by its first user, the
+		 * cache or the hardware renderer's CPU draws, and kept by either
+		 * while the other comes and goes, then let go by the last (the
+		 * pixels' block only once no texture has a piece). Sanitized,
+		 * there is none. */
+		GIFRegTEX0 t0;
+		GIFRegTEXA ta;
+		gs_sw_texture* a;
+		gs_sw_texture* b;
+		gs_sw_texture_cache* c;
+		const int pooled = !GS_OBJECT_POOL_SANITIZED;
+		t0.U64 = 0;
+		t0.PSM = PSMCT32;
+		t0.TBW = 4;
+		t0.TW  = 6;
+		t0.TH  = 6;
+		ta.U64 = 0;
+
+		a = gs_sw_texture_new_empty();
+		if (!a || a->m_buff || a->m_p2t || a->m_tw || a->m_complete)
+		{
+			printf("FAIL: an empty texture is not empty\n");
+			return 1;
+		}
+		gs_sw_texture_reset(a, 0, &t0, &ta);
+		gs_sw_texture_update(a, 0, 0, 64, 64);
+		if (gs_sw_texture_room_holds(a->m_buff))
+		{
+			printf("FAIL: pixels from a room nobody made\n");
+			return 1;
+		}
+		gs_sw_texture_free(a);
+
+		/* (a cache alone makes it, and lets it go) */
+		c = c_new();
+		a = gs_sw_texture_new(0, &t0, &ta);
+		gs_sw_texture_update(a, 0, 0, 64, 64);
+		if (gs_sw_texture_room_holds(a->m_buff) != pooled)
+		{
+			printf("FAIL: a cache without the room\n");
+			return 1;
+		}
+		gs_sw_texture_free(a);
+		c_free(c);
+
+		/* (a release too many is no user, and the room is made again) */
+		gs_sw_texture_room_release();
+		gs_sw_texture_room_acquire();
+		a = gs_sw_texture_new_empty();
+		gs_sw_texture_reset(a, 0, &t0, &ta);
+		gs_sw_texture_update(a, 0, 0, 64, 64);
+		{
+			/* the room's bounds: nothing a block's size off a piece */
+			const uintptr_t p = (uintptr_t)a->m_buff;
+			const uintptr_t far = (uintptr_t)1 << 26;
+			int mine = 0;
+			void* heap = malloc(64);
+			mine = gs_sw_texture_room_holds((const void*)(p - far)) || gs_sw_texture_room_holds((const void*)(p + far)) ||
+				gs_sw_texture_room_holds(heap) || gs_sw_texture_room_holds(&mine);
+			free(heap);
+			if (mine)
+			{
+				printf("FAIL: the room holds what it does not\n");
+				return 1;
+			}
+		}
+		c = c_new();
+		c_free(c);
+		b = gs_sw_texture_new(0, &t0, &ta);
+		gs_sw_texture_update(b, 0, 0, 64, 64);
+		if (gs_sw_texture_room_holds(a->m_buff) != pooled || gs_sw_texture_room_holds(b->m_buff) != pooled)
+		{
+			printf("FAIL: the room not kept for its user while a cache came and went\n");
+			return 1;
+		}
+		gs_sw_texture_free(b);
+		gs_sw_texture_room_release();
+		if (gs_sw_texture_room_holds(a->m_buff) != pooled)
+		{
+			printf("FAIL: the pixels' block let go under a texture\n");
+			return 1;
+		}
+		memset(a->m_buff, 0x5A, a->m_buff_size);
+		gs_sw_texture_free(a);
+
+		gs_sw_texture_room_acquire();
+		gs_sw_texture_room_acquire();
+		gs_sw_texture_room_release();
+		a = gs_sw_texture_new(0, &t0, &ta);
+		gs_sw_texture_update(a, 0, 0, 64, 64);
+		if (gs_sw_texture_room_holds(a->m_buff) != pooled)
+		{
+			printf("FAIL: the room let go with a user left\n");
+			return 1;
+		}
+		gs_sw_texture_free(a);
+		gs_sw_texture_room_release();
+		gs_sw_texture_room_release();
+		a = gs_sw_texture_new(0, &t0, &ta);
+		gs_sw_texture_update(a, 0, 0, 64, 64);
+		if (gs_sw_texture_room_holds(a->m_buff))
+		{
+			printf("FAIL: the room kept with no user\n");
+			return 1;
+		}
+		gs_sw_texture_free(a);
 	}
 
 	/* every texture gave its maps back */
