@@ -35,6 +35,13 @@ for f in GameDatabase GameDatabaseFixes EmuOptions Pcsx2Config; do
 		-I "$ROOT" -I "$ROOT/pcsx2" -I "$ROOT/common" -I "$LC/include" \
 		-c -o "$DIR/dbload_$f.o" "$ROOT/pcsx2/$f.c"
 done
+# The fixes' names, from their own tables; what else GSHwHack.c reaches is
+# stubbed.
+for f in "$ROOT/pcsx2/GS/Renderers/HW/GSHwHack.c" "$DIR/hwfix_stubs.c"; do
+	${CC:-cc} -std=gnu89 -O1 -Wall -Wno-unused-function -Werror=declaration-after-statement $SANFLAGS \
+		-I "$ROOT" -I "$ROOT/pcsx2" -I "$ROOT/common" -I "$ROOT/common/include" -I "$ROOT/3rdparty/include" -I "$LC/include" \
+		-c -o "$DIR/dbload_$(basename "$f" .c).o" "$f"
+done
 # libretro-common is C: built by the C compiler, as in the core. Through
 # the C++ driver its TSan annotations get C++ linkage and do not link.
 LCOBJS=""
@@ -48,6 +55,7 @@ for f in rthreads/retro_eventcount rthreads/retro_procbarrier \
 done
 ${CXX:-c++} $SANFLAGS -o "$DIR/patch_dbload" "$DIR/dbload.o" \
 	"$DIR/dbload_GameDatabase.o" "$DIR/dbload_EmuOptions.o" "$DIR/dbload_GameDatabaseFixes.o" "$DIR/dbload_Pcsx2Config.o" \
+	"$DIR/dbload_GSHwHack.o" "$DIR/dbload_hwfix_stubs.o" \
 	$LCOBJS -lpthread
 "$DIR/patch_dbload" "$ROOT/bin/resources/GameIndex.yaml"
 

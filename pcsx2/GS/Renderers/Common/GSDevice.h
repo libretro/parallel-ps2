@@ -102,17 +102,6 @@ enum class PresentShader
 static inline int SetDATMShader(SetDATM datm) { return gs_set_datm_shader(static_cast<int>(datm)); }
 static inline const char* shaderName(ShaderConvert value) { return gs_shader_convert_name(static_cast<int>(value)); }
 
-enum ChannelFetch
-{
-	ChannelFetch_NONE  = 0,
-	ChannelFetch_RED   = 1,
-	ChannelFetch_GREEN = 2,
-	ChannelFetch_BLUE  = 3,
-	ChannelFetch_ALPHA = 4,
-	ChannelFetch_RGB   = 5,
-	ChannelFetch_GXBY  = 6
-};
-
 /* HW blend_hw shader bit values (m_conf.ps.blend_hw / blend_multi_pass.blend_hw) */
 #define HW_BLEND_SRC_ONE_DST_FACTOR      1 /* Use the dest color as blend factor, Cs is set to 1. */
 #define HW_BLEND_SRC_ALPHA_DST_FACTOR    2 /* Use the dest color as blend factor, Cs is set to (Alpha - 1). */

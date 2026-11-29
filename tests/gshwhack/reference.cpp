@@ -13,9 +13,8 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "GSRendererHW.h"
-#include "GSHwHack.h"
-#include "../../GSUtil.h"
+#define REFERENCE_BODY
+#include "reference.h"
 
 static bool s_nativeres;
 
@@ -636,7 +635,8 @@ bool GSHwHack::OI_SonicUnleashed(GSRendererHW& r, GSTexture* rt, GSTexture* ds, 
 	if (rt_size.x < src_size.x || rt_size.y < src_size.y)
 	{
 		GSTextureCache::Target* rt_again = g_texture_cache->LookupTarget(Frame, src_size, src->m_scale, GSTextureCache::RenderTarget);
-		if (rt_again->m_unscaled_size.x < src->m_unscaled_size.x || rt_again->m_unscaled_size.y < src->m_unscaled_size.y)
+		/* (the one change: a missing target is left alone, as GSHwHack.c does) */
+		if (rt_again && (rt_again->m_unscaled_size.x < src->m_unscaled_size.x || rt_again->m_unscaled_size.y < src->m_unscaled_size.y))
 		{
 			GSVector2i new_size = GSVector2i(pcsx2_max_i(rt_again->m_unscaled_size.x, src->m_unscaled_size.x), pcsx2_max_i(rt_again->m_unscaled_size.y, src->m_unscaled_size.y));
 			rt_again->ResizeTexture(new_size.x, new_size.y);

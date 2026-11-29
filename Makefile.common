@@ -109,6 +109,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSSpriteSnap.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTargetBudget.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSurface.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSTexturePool.c \
@@ -454,7 +455,6 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRenderer.c
 
 SOURCES_CXX += \
-	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.cpp \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHW.cpp \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWMultiISA.cpp \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTextureCache.cpp \

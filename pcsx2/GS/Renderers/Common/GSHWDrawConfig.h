@@ -74,6 +74,18 @@ typedef struct gs_hw_vs_selector
 } gs_hw_vs_selector;
 #pragma pack(pop)
 
+/* The texture's channels the pixel shader fetches (ps.channel) */
+enum ChannelFetch
+{
+	ChannelFetch_NONE  = 0,
+	ChannelFetch_RED   = 1,
+	ChannelFetch_GREEN = 2,
+	ChannelFetch_BLUE  = 3,
+	ChannelFetch_ALPHA = 4,
+	ChannelFetch_RGB   = 5,
+	ChannelFetch_GXBY  = 6
+};
+
 #pragma pack(push, 4)
 typedef struct gs_hw_ps_selector
 {

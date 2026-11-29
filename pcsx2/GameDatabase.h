@@ -154,7 +154,7 @@ bool gamedb_hwfix_is_user_hack(u32 id);
 /* What GameDatabase.c reads from elsewhere: the database built into the
  * core (GameDatabaseBuiltin.c); whether to prefer GameIndex.yaml in the
  * resources folder (main.c) and that folder (Pcsx2Config.c); and the
- * GS function names three fixes take (GSHwHack.cpp). */
+ * GS function names three fixes take (GSHwHack.c). */
 extern const unsigned char g_gameDatabaseBuiltin[];
 extern const size_t g_gameDatabaseBuiltinSize;
 bool emu_config_external_gameindex(void);

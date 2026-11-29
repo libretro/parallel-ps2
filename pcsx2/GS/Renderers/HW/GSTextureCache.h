@@ -28,7 +28,6 @@
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
 
-class GSHwHack;
 
 // Only for debugging. Reads back every target to local memory after drawing, effectively
 // disabling caching between draws.
@@ -195,7 +194,6 @@ public:
 class GSTextureCache
 {
 public:
-	friend GSHwHack;
 	friend class GSTCTarget;
 	friend class GSTCSource;
 	friend class GSTCPalette;

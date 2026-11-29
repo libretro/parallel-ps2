@@ -106,19 +106,10 @@ const unsigned char g_gameDatabaseBuiltin[] =
 const size_t g_gameDatabaseBuiltinSize = sizeof(g_gameDatabaseBuiltin) - 1;
 
 /* The three gsHWFixes fields whose values are function names --
- * getSkipCount, beforeDraw and moveHandler -- are looked up in tables that
- * live in GSHwHack.cpp, and linking that pulls in the GS renderer: sixty
- * more symbols for three fields. They are stubbed to a valid id here, so
- * this test does not validate those names. That leaves 349 lines in the
- * database unchecked, and they are the ones most likely to break on a GS
- * refactor, so it is worth knowing they are not covered rather than
- * assuming a green run includes them. */
-s16 GSLookupGetSkipCountFunctionId(const char* n, size_t l)
-{ (void)n; (void)l; return 0; }
-s16 GSLookupBeforeDrawFunctionId(const char* n, size_t l)
-{ (void)n; (void)l; return 0; }
-s16 GSLookupMoveHandlerFunctionId(const char* n, size_t l)
-{ (void)n; (void)l; return 0; }
+ * getSkipCount, beforeDraw and moveHandler -- are looked up in the fixes'
+ * own tables (GSHwHack.c, linked with hwfix_stubs.c for the renderer it
+ * reaches), so a name the core does not have is reported and fails the
+ * run like any other bad line. */
 
 /* Memory card naming, reached for the memcardFilters field; C, as
  * MemoryCardFile.c is. */
@@ -159,7 +150,9 @@ static const char s_fixture[] =
 	"    mipmap: 1\n"
 	"    halfPixelOffset: x\n"
 	"    nonsense: 1\n"
-	"    getSkipCount: \"SomeFunc\"\n"
+	"    getSkipCount: \"GSC_GiTS\"\n"
+	"    beforeDraw: \"OI_NoSuchFix\"\n"
+	"    moveHandler: \"MV_Growlanser\"\n"
 	"  memcardFilters:\n"
 	"    - \"SLUS-00001\"\n"
 	"    - \"SLUS-00002\"\n"
@@ -207,13 +200,13 @@ static int fixture(void)
 	const char* p;
 
 	s_yaml = s_fixture;
-	g_shown = 8; /* the refusals are expected; count them, do not print */
+	g_shown = 9; /* the refusals are expected; count them, do not print */
 	GameDatabase_Unload();
 	GameDatabase_Load();
 	a = GameDatabase_FindGame("SLUS-00001");
 	b = GameDatabase_FindGame("SLES-00002");
 
-	FCHECK(g_errors - errors_before == 8, "the eight bad lines are each reported");
+	FCHECK(g_errors - errors_before == 9, "the nine bad lines are each reported");
 	FCHECK(a && b, "both entries load");
 	if (!a || !b)
 		return 1;
@@ -234,11 +227,13 @@ static int fixture(void)
 	FCHECK(a->nSpeedHacks == 2 && a->speedHacks[0].id == (u32)SPEEDHACK_MTVU && a->speedHacks[0].value == 0
 		&& a->speedHacks[1].id == (u32)SPEEDHACK_EE_CYCLE_RATE && a->speedHacks[1].value == 2,
 		"speed hacks in order, the unknown one dropped");
-	FCHECK(a->nGSHWFixes == 3
+	FCHECK(a->nGSHWFixes == 4
 		&& a->gsHWFixes[0].id == GAMEDB_HWFIX_TEXTURE_INSIDE_RT && a->gsHWFixes[0].value == 2
 		&& a->gsHWFixes[1].id == GAMEDB_HWFIX_MIPMAP && a->gsHWFixes[1].value == 1
-		&& a->gsHWFixes[2].id == GAMEDB_HWFIX_GET_SKIP_COUNT,
-		"GS fixes in order, a bad value and an unknown name dropped");
+		&& a->gsHWFixes[2].id == GAMEDB_HWFIX_GET_SKIP_COUNT
+		&& a->gsHWFixes[2].value == GSLookupGetSkipCountFunctionId("GSC_GiTS", 8) && a->gsHWFixes[2].value >= 0
+		&& a->gsHWFixes[3].id == GAMEDB_HWFIX_MOVE_HANDLER && a->gsHWFixes[3].value == 0,
+		"GS fixes in order, a bad value, an unknown name and an unknown function dropped");
 	FCHECK(!strcmp(a->memcardFilters, "SLUS-00001/SLUS-00002") && !strcmp(b->memcardFilters, ""),
 		"memory card filters joined with '/', empty when there are none");
 	p = GameDatabase_FindPatch(a, 0xABCD1234u);

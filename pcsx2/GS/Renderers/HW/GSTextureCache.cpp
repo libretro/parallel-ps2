@@ -9348,3 +9348,57 @@ u64 GSTextureCache::HashCacheKeyHash::operator()(const HashCacheKey& key) const
 	/* operator== compares every byte (memcmp): hashed over every byte. */
 	return gs_key_hash(&key, sizeof(key));
 }
+
+/* --- the C API (GSRendererHWState.h) --- */
+
+static GSTCTarget* TargetOfC(gs_tc_target* t) { return static_cast<GSTCTarget*>(t); }
+
+gs_tc_target* gs_tc_lookup_target(const GIFRegTEX0* TEX0, gs_point size, float scale, int type)
+{
+	return g_texture_cache->LookupTarget(*TEX0, GSVector2i(size.x, size.y), scale, type);
+}
+
+gs_tc_target* gs_tc_lookup_target_ex(const GIFRegTEX0* TEX0, gs_point size, float scale, int type, bool used,
+	u32 fbmask, bool is_frame, bool preload, bool preserve_rgb, bool preserve_alpha, const int draw_rc[4])
+{
+	return g_texture_cache->LookupTarget(*TEX0, GSVector2i(size.x, size.y), scale, type, used, fbmask, is_frame,
+		preload, preserve_rgb, preserve_alpha, GSVector4i(draw_rc[0], draw_rc[1], draw_rc[2], draw_rc[3]));
+}
+
+gs_tc_target* gs_tc_create_target(const GIFRegTEX0* TEX0, gs_point size, gs_point valid_size, float scale, int type,
+	bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rc[4])
+{
+	return g_texture_cache->CreateTarget(*TEX0, GSVector2i(size.x, size.y), GSVector2i(valid_size.x, valid_size.y),
+		scale, type, used, fbmask, is_frame, preload, preserve_target,
+		GSVector4i(draw_rc[0], draw_rc[1], draw_rc[2], draw_rc[3]));
+}
+
+GSTexture* gs_tc_lookup_palette_object(const u32* clut, u16 pal, bool need_gs_texture)
+{
+	return g_texture_cache->LookupPaletteObject(clut, pal, need_gs_texture);
+}
+
+void gs_tc_invalidate_video_mem_type(int type, u32 bp)
+{
+	g_texture_cache->InvalidateVideoMemType(type, bp);
+}
+
+void gs_tc_invalidate_temporary_source(void)
+{
+	g_texture_cache->InvalidateTemporarySource();
+}
+
+void gs_tc_target_scale_rt_alpha(gs_tc_target* t)
+{
+	TargetOfC(t)->ScaleRTAlpha();
+}
+
+bool gs_tc_target_resize_texture(gs_tc_target* t, int new_unscaled_width, int new_unscaled_height)
+{
+	return TargetOfC(t)->ResizeTexture(new_unscaled_width, new_unscaled_height);
+}
+
+void gs_tc_target_update(gs_tc_target* t, bool cannot_scale)
+{
+	TargetOfC(t)->Update(cannot_scale);
+}

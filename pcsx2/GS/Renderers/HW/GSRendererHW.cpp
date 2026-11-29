@@ -13,6 +13,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <assert.h>
 #include <string.h> /* memset/memcpy */
 #include <math.h>
 #include <memalign.h>
@@ -88,10 +89,19 @@ extern "C" void gs_renderer_hw_release_device(void)
 	g_texture_cache->ReleaseDevice();
 }
 
+/* C reaches GSRendererHW as gs_renderer_hw: the state, then its own */
+static_assert(sizeof(GSState) == sizeof(gs_state), "GSState adds no members");
+static_assert(sizeof(GSRendererHW) == sizeof(gs_renderer_hw), "GSRendererHW adds no members");
+
 GSRendererHW::GSRendererHW()
 	: GSRenderer()
+	, gs_hw_state()
 {
+	assert(static_cast<gs_hw_state*>(this) == &AsC()->hw);
 	m_ops = &s_hw_ops;
+	m_last_channel_shuffle_pgs = GSVector2i(64, 32);
+	m_runs_n_gs = 3;
+	m_runs_rt_scale = 1.0f;
 	MULTI_ISA_SELECT(GSRendererHWPopulateFunctions)(*this);
 
 	memset(m_vr_pairs, 0, sizeof(m_vr_pairs));
@@ -2391,7 +2401,7 @@ void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 
 void GSRendererHW::Move()
 {
-	if (m_mv && m_mv(*this))
+	if (m_mv && m_mv(AsC()))
 	{
 		// Handled by HW hack.
 		return;
@@ -4134,7 +4144,7 @@ void GSRendererHW::Draw()
 		src->m_texture = src->m_from_target->m_texture;
 	}
 
-	if (m_oi && !m_oi(*this, rt ? rt->m_texture : nullptr, ds ? ds->m_texture : nullptr, src))
+	if (m_oi && !m_oi(AsC(), rt ? rt->m_texture : nullptr, ds ? ds->m_texture : nullptr, src))
 	{
 		CleanupDraw(true);
 		return;
@@ -9146,4 +9156,54 @@ void GSRendererHW::EndHLEHardwareDraw(bool force_copy_on_hazard /* = false */)
 
 	if (copy)
 		g_gs_device->Recycle(copy);
+}
+
+/* --- the C API the game's fixes call (GSRendererHWState.h) --- */
+
+static GSRendererHW* HWOfC(gs_renderer_hw* r)
+{
+	return static_cast<GSRendererHW*>(reinterpret_cast<GSState*>(&r->gs));
+}
+
+float gs_renderer_hw_texture_scale_factor(gs_renderer_hw* r)
+{
+	return HWOfC(r)->GetTextureScaleFactor();
+}
+
+gs_point gs_renderer_hw_target_size(gs_renderer_hw* r)
+{
+	const GSVector2i size = HWOfC(r)->GetTargetSize();
+	gs_point p;
+	p.x = size.x;
+	p.y = size.y;
+	return p;
+}
+
+gs_hw_draw_config* gs_renderer_hw_begin_hle_draw(gs_renderer_hw* r, GSTexture* rt, GSTexture* ds, float rt_scale,
+	GSTexture* tex, float tex_scale, const int unscaled_rect[4])
+{
+	GSHWDrawConfig& config = HWOfC(r)->BeginHLEHardwareDraw(rt, ds, rt_scale, tex, tex_scale,
+		GSVector4i(unscaled_rect[0], unscaled_rect[1], unscaled_rect[2], unscaled_rect[3]));
+	return static_cast<gs_hw_draw_config*>(&config);
+}
+
+void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force_copy_on_hazard)
+{
+	HWOfC(r)->EndHLEHardwareDraw(force_copy_on_hazard);
+}
+
+void gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer)
+{
+	GSRendererHW* hw = HWOfC(r);
+	hw->SwPrimRender(*hw, invalidate_tc, add_ee_transfer);
+}
+
+bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r)
+{
+	return HWOfC(r)->CanUseSwSpriteRender();
+}
+
+void gs_renderer_hw_sw_sprite_render(gs_renderer_hw* r)
+{
+	HWOfC(r)->SwSpriteRender();
 }

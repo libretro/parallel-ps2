@@ -18,14 +18,13 @@
 #include "GSTextureCache.h"
 #include "../Common/GSRenderer.h"
 #include "../SW/GSTextureCacheSW.h"
+#include "GSRendererHWState.h"
 #include "../../GSState.h"
 #include "../../MultiISA.h"
 
 class GSRendererHW;
 MULTI_ISA_DEF(class GSRendererHWFunctions;)
 MULTI_ISA_DEF(void GSRendererHWPopulateFunctions(GSRendererHW& renderer);)
-
-class GSHwHack;
 
 enum ClearType
 {
@@ -34,13 +33,12 @@ enum ClearType
 	ClearWithDraw
 };
 
-class GSRendererHW : public GSRenderer
+/* Its own data is C's (gs_hw_state, GSRendererHWState.h). */
+class GSRendererHW : public GSRenderer, public gs_hw_state
 {
 	MULTI_ISA_FRIEND(GSRendererHWFunctions);
-	friend GSHwHack;
-
-	// Set by a move handler to request that the current transfer bypass the texture
-	// cache and run on local memory (with memory treated as authoritative).
+	friend bool gs_renderer_hw_can_use_sw_sprite_render(gs_renderer_hw* r);
+	friend void gs_renderer_hw_sw_sprite_render(gs_renderer_hw* r);
 
 public:
 	static constexpr int MAX_FRAMEBUFFER_HEIGHT = 1280;
@@ -56,46 +54,14 @@ private:
 	 * writes a depth buffer for another frame buffer than before keeps
 	 * what it holds as a snapshot (GSDevice::VRSnapshotDepth), which the
 	 * frame buffer it was for has as its depth until the next one. */
-#define VR_DEPTH_PAIRS 4
-	struct VRDepthPair
-	{
-		u32 fbp;
-		u32 zbp;
-		u32 zpsm;
-		u32 age;   /* m_vr_age at its last draw */
-		u32 frame; /* m_vr_frame at its last draw */
-		bool valid;
-	};
-	/* When each frame buffer drawn to recently was last drawn to, so that
-	 * a picture can be told from the frame drawn after it. */
-#define VR_FRAME_BUFFERS 8
-	struct VRFrameBuffer
-	{
-		u32 fbp;
-		u32 age;
-	};
-	/* What GetOutput returned for each circuit: the texture, its scale
-	 * and the target's base. Compared, never dereferenced. */
-	GSTexture* m_vr_output_tex[2];
-	float m_vr_output_scale[2];
-	u32 m_vr_output_bp[2];
-	VRDepthPair m_vr_pairs[VR_DEPTH_PAIRS];
-	/* The snapshot is of pair it was taken from as it was at age (its
-	 * age is when the snapshot was taken). */
-	VRDepthPair m_vr_snapshot;
-	VRFrameBuffer m_vr_frame_buffers[VR_FRAME_BUFFERS];
-	float m_vr_snapshot_scale;
-	/* A count of the draws and one of the vsyncs, while VR is on. */
-	u32 m_vr_age;
-	u32 m_vr_frame;
+	typedef gs_hw_vr_pair VRDepthPair;
+	typedef gs_hw_vr_frame_buffer VRFrameBuffer;
+#define VR_DEPTH_PAIRS GS_HW_VR_DEPTH_PAIRS
+#define VR_FRAME_BUFFERS GS_HW_VR_FRAME_BUFFERS
 
 	void VRDepthDrawn(u32 fbp, u32 zbp, u32 zpsm);
 	void VRColorDrawn(u32 fbp);
 	u32 VRColorAge(u32 fbp) const;
-
-	using GSC_Ptr = bool(*)(GSRendererHW& r, int& skip);	// GSC - Get Skip Count
-	using OI_Ptr = bool(*)(GSRendererHW& r, GSTexture* rt, GSTexture* ds, GSTextureCache::Source* t); // OI - Before draw
-	using MV_Ptr = bool(*)(GSRendererHW& r); // MV - Move
 
 	// Require special argument
 	bool OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Source* t, const GSVector4i& r_draw);
@@ -145,7 +111,6 @@ private:
 	CLUTDrawTestResult PossibleCLUTDraw();
 	CLUTDrawTestResult PossibleCLUTDrawAggressive();
 	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex);
-	bool (*SwPrimRender)(GSRendererHW&, bool invalidate_tc, bool add_ee_transfer);
 
 	template <bool linear>
 	void RoundSpriteOffset();
@@ -193,85 +158,9 @@ private:
 	u32 GetEffectiveTextureShuffleFbmsk() const;
 
 	// --- Texture shuffle classification (ported from upstream refactor 06616ec98). ---
-	// Internal enum for classifying texture shuffles.
-	enum class TextureShuffleType
-	{
-		None,
-		Copy,
-		Offset,
-		RegionRepeat8,
-		RegionRepeat16,
-		Reverse,
-		Swizzle,
-		SwizzleTex32,
-		TwoPixel,
-		GappedSwizzle,
-		HackShuffle,
-	};
-
-	// Enum for determining which channels to read/write in a texture shuffle.
-	enum TextureShuffleChannels : u32
-	{
-		TextureShuffleChannels_None = 0x0,
-		TextureShuffleChannels_RedToBlue = 0x1,
-		TextureShuffleChannels_BlueToRed = 0x2,
-		TextureShuffleChannels_GreenToAlpha = 0x4,
-		TextureShuffleChannels_AlphaToGreen = 0x8,
-		TextureShuffleChannels_RedCopy = 0x10,
-		TextureShuffleChannels_GreenCopy = 0x20,
-		TextureShuffleChannels_BlueCopy = 0x40,
-		TextureShuffleChannels_AlphaCopy = 0x80,
-		TextureShuffleChannels_BlueToAlpha = 0x100,
-
-		TextureShuffleChannels_ReadRed = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_RedCopy,
-		TextureShuffleChannels_ReadGreen = TextureShuffleChannels_GreenToAlpha | TextureShuffleChannels_GreenCopy,
-		TextureShuffleChannels_ReadBlue = TextureShuffleChannels_BlueToRed | TextureShuffleChannels_BlueCopy |
-		                                  TextureShuffleChannels_BlueToAlpha,
-		TextureShuffleChannels_ReadAlpha = TextureShuffleChannels_AlphaToGreen | TextureShuffleChannels_AlphaCopy,
-
-		TextureShuffleChannels_WriteRed = TextureShuffleChannels_BlueToRed | TextureShuffleChannels_RedCopy,
-		TextureShuffleChannels_WriteGreen = TextureShuffleChannels_AlphaToGreen | TextureShuffleChannels_GreenCopy,
-		TextureShuffleChannels_WriteBlue = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_BlueCopy,
-		TextureShuffleChannels_WriteAlpha = TextureShuffleChannels_GreenToAlpha | TextureShuffleChannels_AlphaCopy |
-		                                    TextureShuffleChannels_BlueToAlpha,
-
-		TextureShuffleChannels_ReadRedGreen = TextureShuffleChannels_ReadRed | TextureShuffleChannels_ReadGreen,
-		TextureShuffleChannels_ReadBlueAlpha = TextureShuffleChannels_ReadBlue | TextureShuffleChannels_ReadAlpha,
-
-		TextureShuffleChannels_WriteRedGreen = TextureShuffleChannels_WriteRed | TextureShuffleChannels_WriteGreen,
-		TextureShuffleChannels_WriteBlueAlpha = TextureShuffleChannels_WriteBlue | TextureShuffleChannels_WriteAlpha,
-
-		TextureShuffleChannels_ShuffleAcross = TextureShuffleChannels_RedToBlue | TextureShuffleChannels_GreenToAlpha |
-		                                       TextureShuffleChannels_BlueToRed | TextureShuffleChannels_AlphaToGreen |
-		                                       TextureShuffleChannels_BlueToAlpha,
-
-		// It's not actually possible to do a C16->C16 texture shuffle of B to A as they are the same group
-		// However you can do it by using C32 and offsetting the target vertices to point to B A, then mask as appropriate.
-		TextureShuffleChannels_SameGroup = TextureShuffleChannels_BlueToAlpha,
-	};
-
-	// Intermediate struct for texture shuffle detection.
-	struct TextureShuffleInfo
-	{
-		TextureShuffleType type = TextureShuffleType::None;
-		TextureShuffleChannels channels = TextureShuffleChannels_None;
-		bool real_16_bit_source = false;
-
-		operator bool() const
-		{
-			return type != TextureShuffleType::None;
-		}
-
-		void Disable()
-		{
-			type = TextureShuffleType::None;
-		}
-
-		bool SameGroupShuffle() const
-		{
-			return (channels & TextureShuffleChannels_SameGroup) != 0;
-		}
-	};
+	using TextureShuffleType = GSHWTextureShuffleType;
+	using TextureShuffleChannels = GSHWTextureShuffleChannels;
+	using TextureShuffleInfo = GSHWTextureShuffleInfo;
 
 
 	static GSVector4i GetDrawRectForPages(u32 bw, u32 psm, u32 num_pages);
@@ -288,122 +177,25 @@ private:
 	bool IsUsingCsInBlend();
 	bool IsUsingAsInBlend();
 
-	// We modify some of the context registers to optimize away unnecessary operations.
-	// Instead of messing with the real context, we copy them and use those instead.
-	struct HWCachedCtx
-	{
-		GIFRegTEX0 TEX0;
-		GIFRegCLAMP CLAMP;
-		GIFRegTEST TEST;
-		GIFRegFRAME FRAME;
-		GIFRegZBUF ZBUF;
+	/* the context registers a draw uses, copied to be changed freely */
+	using HWCachedCtx = GSHWCachedCtx;
 
-		__ri bool DepthRead() const { return TEST.ZTE && TEST.ZTST >= 2; }
+	/* the game's fixes: skip this draw (GSHwHack.c) */
+	bool IsBadFrame() { return gs_renderer_hw_is_bad_frame(AsC()); }
 
-		__ri bool DepthWrite() const
-		{
-			if (TEST.ATE && TEST.ATST == ATST_NEVER &&
-				TEST.AFAIL != AFAIL_ZB_ONLY) // alpha test, all pixels fail, z buffer is not updated
-			{
-				return false;
-			}
-
-			return ZBUF.ZMSK == 0 && TEST.ZTE != 0; // ZTE == 0 is bug on the real hardware, write is blocked then
-		}
-	};
-
-	// CRC Hacks
-	bool IsBadFrame();
-	GSC_Ptr m_gsc = nullptr;
-	OI_Ptr m_oi = nullptr;
-	MV_Ptr m_mv = nullptr;
-	int m_skip = 0;
-	int m_skip_offset = 0;
-
-	u32 m_split_texture_shuffle_pages = 0;
-	u32 m_split_texture_shuffle_pages_high = 0;
-	u32 m_split_texture_shuffle_start_FBP = 0;
-	u32 m_split_texture_shuffle_start_TBP = 0;
-
-	// Ported texture-shuffle classification state (upstream refactor 06616ec98).
-	// Replaces the former m_texture_shuffle / m_copy_16bit_to_target_shuffle /
-	// m_same_group_texture_shuffle bools; consumers read this struct directly
-	// (operator bool(), real_16_bit_source, SameGroupShuffle()).
-	TextureShuffleInfo m_texture_shuffle_info;
-	u32 m_split_texture_shuffle_fbw = 0;
-
-	u32 m_last_channel_shuffle_fbmsk = 0;
-	u32 m_last_channel_shuffle_fbp = 0;
-	u32 m_last_channel_shuffle_end_block = 0;
-	// The shuffle was drawn as the game's own sprites, so the draws after it are not repeats to skip.
-	bool m_channel_shuffle_partial = false;
-	// The shuffle copies a buffer page by page; the draws after it continue it whatever their sprites are.
-	bool m_channel_shuffle_page_copy = false;
-	// What the shuffle's draws have written so far, in the target's pixels; a
-	// draw within it repeats one already done and is skipped.
-	GSVector4i m_channel_shuffle_written = GSVector4i::zero();
-	// The target's page layout, to place a draw that starts on a later page.
-	u32 m_last_channel_shuffle_tbw = 0;
-	GSVector2i m_last_channel_shuffle_pgs = GSVector2i(64, 32);
 	bool ChannelShuffleCovered() const;
 	static GSVector4i JoinedRect(const GSVector4i& a, const GSVector4i& b);
 	bool DrawWithinPage(u32 psm) const;
 	bool MagnifiesTexture() const;
 	bool ShuffleKeepsLayout() const;
-	// The context whose scissor followed a draw onto another target's page.
-	GSDrawingContext* m_scissor_moved = nullptr;
-	// The sprites' edges sit on native pixels (textured, their coordinates travel as ST).
-	bool m_sprite_edges_snapped = false;
 
-	GIFRegFRAME m_split_clear_start = {};
-	GIFRegZBUF m_split_clear_start_Z = {};
-	u32 m_split_clear_pages = 0; // if zero, inactive
-	u32 m_split_clear_color = 0;
-
-	bool m_userhacks_tcoffset = false;
-	float m_userhacks_tcoffset_x = 0.0f;
-	float m_userhacks_tcoffset_y = 0.0f;
-
-	GSVector2i m_lod = {}; // Min & Max level of detail
-
-	GSHWDrawConfig m_conf = {};
 	/* The copy of the render target the draw reads (HandleTextureHazards),
-	 * for RenderRuns: the target's texture, the copy, the target rect it
-	 * took, the offset from a target rect to the copy's, the target's
-	 * unscaled size and the scale. dst is null when nothing was copied. */
-	struct RunsCopy
-	{
-		GSTexture* src;
-		GSTexture* dst;
-		GSVector4i range;
-		GSVector4i offset;
-		GSVector2i src_size;
-		float scale;
-	} m_runs_copy = {};
-	GSHWDrawConfig m_runs_conf = {};
-	u16* m_runs_index = nullptr;
-	u32 m_runs_index_cap = 0;
-	u32 m_runs_prims = 0;
-	u32 m_runs_n_gs = 3;
-	/* The batch reads the target in place (HandleTextureHazards), its
-	 * runs grouped by RenderRunsInPlace; the target's unscaled size and
-	 * scale, for a copy of the whole of it should the grouping not hold. */
-	u32* m_runs_groups = nullptr;
-	GSVector2i m_runs_rt_size = {};
-	float m_runs_rt_scale = 1.0f;
-	u32 m_runs_groups_cap = 0;
-	bool m_runs_direct = false;
-	HWCachedCtx m_cached_ctx;
+	 * for RenderRuns (gs_hw_runs_copy) */
+	typedef gs_hw_runs_copy RunsCopy;
 
 	/* software sprite renderer state: the vertices of the draw in hand,
 	 * grown to the largest draw and kept (32-byte aligned, as the type) */
-	GSVertexSW* m_sw_vertex_buffer = nullptr;
-	u32 m_sw_vertex_capacity = 0;
 	GSVertexSW* SWVertexBuffer(u32 count);
-	GSTextureCacheSW::Texture* m_sw_texture[7 + 1] = {};
-	/* (made by the tier that draws with it, and destroyed by it) */
-	struct gs_rasterizer_list* m_sw_rasterizer = nullptr;
-	void (*m_sw_rasterizer_destroy)(struct gs_rasterizer_list* rl) = nullptr;
 
 public:
 	GSRendererHW();
@@ -413,7 +205,9 @@ public:
 	__fi HWCachedCtx* GetCachedCtx() { return &m_cached_ctx; }
 	void Destroy();
 
-	void UpdateRenderFixes();
+	void UpdateRenderFixes() { gs_renderer_hw_update_render_fixes(AsC()); }
+	/* the renderer as C sees it */
+	gs_renderer_hw* AsC() { return reinterpret_cast<gs_renderer_hw*>(static_cast<gs_state*>(this)); }
 
 	bool CanUpscale();
 	float GetUpscaleMultiplier();
