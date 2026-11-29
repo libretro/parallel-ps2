@@ -158,9 +158,13 @@ static __ri void analyzeVIreg2(mV, int xReg, microVIreg* viWrite, int aCycles)
 	{ \
 		mVUregsTemp.xgkick = x; \
 	}
+/* COP2 macro mode never records constants: the tracker is micro-program
+ * compile state, and the macro pipeline runs these same analysis
+ * functions. The arm64 twin of the x86 guard in
+ * microVU/microVU_Analyze.inl (45d5dca0e). */
 #define setConstReg(x, v) \
 	{ \
-		if (x) \
+		if ((x) && !mVU->cop2) \
 		{ \
 			mVUconstReg[x].isValid = 1; \
 			mVUconstReg[x].regValue = v; \
