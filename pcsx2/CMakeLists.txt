@@ -360,8 +360,6 @@ set(pcsx2GSSources
 	GS/Renderers/Common/GSTextureBase.c
 	GS/Renderers/Common/GSTextureFormat.c
 	GS/GSPage2Tile.c
-	GS/Renderers/HW/GSHashTable.c
-	GS/Renderers/HW/GSHashTable.h
 	GS/Renderers/HW/GSSpriteSnap.c
 	GS/Renderers/HW/GSSpriteSnap.h
 	GS/Renderers/HW/GSTargetBudget.c

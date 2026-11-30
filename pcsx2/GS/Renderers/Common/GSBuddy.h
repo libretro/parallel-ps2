@@ -18,8 +18,8 @@
 
 #include <stddef.h>
 
-/* Built with an address sanitizer: users hand out their memory with the
- * allocator instead, so it sees every piece */
+/* Built with an address sanitizer: each piece is its own allocation, so
+ * it sees every one, and the block's size is still the limit */
 #if defined(__SANITIZE_ADDRESS__)
 #define GS_BUDDY_SANITIZED 1
 #elif defined(__has_feature)
@@ -52,13 +52,14 @@ typedef struct gs_buddy
 
 /* size_shift: log2 of the whole; min_shift: of the smallest piece (at
  * least 6: a piece starts on a cache line). Zero if it could not be made,
- * and then every alloc is NULL. */
+ * and then every alloc is NULL. There is no other memory: past the block
+ * an alloc is NULL and the user does without. */
 int gs_buddy_init(gs_buddy* b, unsigned size_shift, unsigned min_shift);
 void gs_buddy_deinit(gs_buddy* b);
 /* At least bytes, aligned to the smallest piece; NULL with no free piece
  * that big */
 void* gs_buddy_alloc(gs_buddy* b, size_t bytes);
-/* Gives back what gs_buddy_alloc gave: one if p was in the block, zero if
+/* Gives back what gs_buddy_alloc gave: one if p was the block's, zero if
  * it is not (and still the caller's) */
 int gs_buddy_free(gs_buddy* b, void* p);
 

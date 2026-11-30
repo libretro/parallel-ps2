@@ -116,18 +116,13 @@ int gs_p2t_cache_init(gs_p2t_cache* c)
 	c->keys = (unsigned*)malloc(GS_P2T_KEYS * sizeof(unsigned));
 	if (!c->keys || !gs_flat_map_reserve(&c->map, GS_P2T_MAPS))
 		return 0;
-#if !GS_BUDDY_SANITIZED
-	/* (with an address sanitizer each table is its own allocation, so it
-	 * sees them) */
 	gs_buddy_init(&c->tables, GS_P2T_SHIFT, 12);
-#endif
 	return 1;
 }
 
 static void gs_p2t_table_free(gs_p2t_cache* c, GSPage2TileMap* p2t)
 {
-	if (!gs_buddy_free(&c->tables, p2t))
-		memalign_free(p2t);
+	gs_buddy_free(&c->tables, p2t);
 }
 
 void gs_p2t_cache_free(gs_p2t_cache* c)
@@ -218,25 +213,28 @@ GSPage2TileMap* gs_page2tile_map_get(gs_p2t_cache* c, const GIFRegTEX0* TEX0)
 	total = gs_page2tile_sort(keys, keys + blocks, n);
 
 	/* the header and its entries in one piece; with no room, the maps no
-	 * texture holds make some */
+	 * texture holds make some, and with none still, none (the texture
+	 * reads its whole again where it would have read a tile) */
 	bytes = sizeof(GSPage2TileMap) + total * sizeof(gs_int2);
 	block = (u8*)gs_buddy_alloc(&c->tables, bytes);
-	if ((!block && c->tables.base) || gs_flat_map_full(&c->map))
+	if (!block || gs_flat_map_full(&c->map))
 	{
 		gs_p2t_evict(c);
 		if (!block)
 			block = (u8*)gs_buddy_alloc(&c->tables, bytes);
+		if (!block || gs_flat_map_full(&c->map))
+		{
+			if (block)
+				gs_buddy_free(&c->tables, block);
+			return NULL;
+		}
 	}
-	if (!block && !(block = (u8*)memalign_alloc(16, bytes)))
-		abort();
 	p2t = (GSPage2TileMap*)block;
 	p2t->entries = (const gs_int2*)(block + sizeof(GSPage2TileMap));
 	p2t->refs    = 1;
 	gs_page2tile_fill(keys, n, GS_MAX_PAGES, (int*)(block + sizeof(GSPage2TileMap)), p2t->first);
 
 	slot = (GSPage2TileMap**)gs_flat_map_insert(&c->map, &hash, key_hash, &inserted);
-	if (!slot)
-		abort();
 	*slot = p2t;
 	return p2t;
 }

@@ -50,15 +50,24 @@ typedef struct gs_sw_texture
 	const u32* m_sharedbits;
 } gs_sw_texture;
 
+/* How many textures there are at once, the cache's and the hardware
+ * renderer's CPU draws': the room holds that many and no more */
+#define GS_SW_TEXTURE_OBJECTS 512
+
 typedef struct gs_sw_texture_cache
 {
 	/* every texture, dense (the cache owns them): one taken out has the
 	 * last moved into its place, m_index following */
-	gs_sw_texture** textures;
+	gs_sw_texture* textures[GS_SW_TEXTURE_OBJECTS];
 	u32 count;
-	u32 capacity;
 	gs_fast_list map[GS_MAX_PAGES]; /* gs_sw_texture*, most recent first */
 	gs_fast_list_heap heap;         /* the lists' arrays, made at init */
+	/* The renderer's, when one frame's textures fill the room: every
+	 * draw already queued drawn, and whether the draw being made uses
+	 * t. Then any texture it does not gives way. NULL: none do. */
+	void (*finish_draws)(void* ctx);
+	int (*draw_uses)(void* ctx, const gs_sw_texture* t);
+	void* ctx;
 } gs_sw_texture_cache;
 
 #ifdef __cplusplus
@@ -66,32 +75,36 @@ extern "C" {
 #endif
 
 /* A texture of TEX0 (tw0: its rows' log2 width, 0 for the texture's
- * own, at least 32 bytes); NULL when out of memory */
+ * own, at least 32 bytes); NULL with the room's all taken */
 gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA);
-/* A texture of nothing yet, for Reset to make one of; NULL when out of
- * memory */
+/* A texture of nothing yet, for Reset to make one of; NULL with the
+ * room's all taken */
 gs_sw_texture* gs_sw_texture_new_empty(void);
 /* Another texture in the same one, its buffer kept for Update to make
  * again if the layout needs another size */
 void gs_sw_texture_reset(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA);
 void gs_sw_texture_free(gs_sw_texture* t);
 /* The blocks of the rectangle not read since they were last written, read
- * into the buffer; zero when the buffer cannot be had */
+ * into the buffer; zero when the buffer cannot be had (the room's pixels
+ * all taken, after the cache's textures the draw being made does not use
+ * gave theirs) */
 int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bottom);
 
 /* The room textures and their pixels come from, made by the first user
  * (a software renderer's cache, the hardware renderer's CPU draws) and let
- * go by the last */
+ * go by the last; there are none past it */
 void gs_sw_texture_room_acquire(void);
 void gs_sw_texture_room_release(void);
-/* Whether the pixels at p are the room's (not the allocator's) */
+/* Whether the pixels at p are in the room's block (with an address
+ * sanitizer there is none: each piece is its own) */
 int gs_sw_texture_room_holds(const void* p);
 
 void gs_sw_texture_cache_init(gs_sw_texture_cache* c);
 void gs_sw_texture_cache_free(gs_sw_texture_cache* c);
 /* The texture of TEX0 (and TEXA where its format takes alpha from it),
- * made the most recent, or a new one; NULL past 1024 texels a side or out
- * of memory */
+ * made the most recent, or a new one - in the room of the oldest no draw
+ * of this frame uses, or past those (finish_draws) of one the draw being
+ * made does not; NULL past 1024 texels a side or with none to give room */
 gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA,
 	u32 tw0);
 /* Pages written in psm: the textures there that share its bits read

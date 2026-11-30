@@ -29,24 +29,24 @@
 
 /* The textures and their pixels come from room made with the cache: the
  * objects from a pool, the pixels from one 64 MiB block in pieces of
- * 4 KiB and up. Past either they come from the allocator. Without an
- * address sanitizer only, so with one it sees every texture. */
-#define GS_SW_TEXTURE_OBJECTS 512
+ * 4 KiB and up. There are none past either: the cache's textures no draw
+ * of this frame uses give theirs up. */
 #define GS_SW_PIXELS_SHIFT 26
 #define GS_SW_PIXELS_PIECE_SHIFT 12
 static gs_object_pool_t s_sw_texture_objects;
 static gs_buddy s_sw_pixels;
 static unsigned s_sw_room_users;
+/* (the cache whose textures give up pixels for another's) */
+static gs_sw_texture_cache* s_sw_cache;
+static int gs_sw_texture_cache_drop_oldest(gs_sw_texture_cache* c, const gs_sw_texture* keep, int with_pixels);
 
 void gs_sw_texture_room_acquire(void)
 {
 	if (s_sw_room_users++)
 		return;
-#if !GS_OBJECT_POOL_SANITIZED
 	gs_object_pool_init(&s_sw_texture_objects, sizeof(gs_sw_texture), GS_SW_TEXTURE_OBJECTS);
-	if (!s_sw_pixels.base)
+	if (!s_sw_pixels.size)
 		gs_buddy_init(&s_sw_pixels, GS_SW_PIXELS_SHIFT, GS_SW_PIXELS_PIECE_SHIFT);
-#endif
 }
 
 int gs_sw_texture_room_holds(const void* p)
@@ -62,16 +62,20 @@ void gs_sw_texture_room_release(void)
 		gs_buddy_deinit(&s_sw_pixels);
 }
 
-static void* gs_sw_pixels_alloc(size_t size)
+/* size bytes for t's pixels: with none, the oldest of the cache's other
+ * textures no draw of this frame uses give theirs up */
+static void* gs_sw_pixels_alloc(size_t size, const gs_sw_texture* t)
 {
-	void* p = gs_buddy_alloc(&s_sw_pixels, size);
-	return p ? p : memalign_alloc(GS_SW_TEXTURE_ALIGN, size);
+	void* p;
+	while (!(p = gs_buddy_alloc(&s_sw_pixels, size)) && s_sw_cache
+		&& gs_sw_texture_cache_drop_oldest(s_sw_cache, t, 1))
+		;
+	return p;
 }
 
 static void gs_sw_pixels_free(void* p)
 {
-	if (!gs_buddy_free(&s_sw_pixels, p))
-		memalign_free(p);
+	gs_buddy_free(&s_sw_pixels, p);
 }
 
 /* Whether TEX0's texture spans more than one page */
@@ -123,8 +127,6 @@ gs_sw_texture* gs_sw_texture_new_empty(void)
 	gs_sw_texture* t = (gs_sw_texture*)gs_object_pool_take(&s_sw_texture_objects, sizeof(*t));
 	if (t)
 		memset(t, 0, sizeof(*t));
-	else
-		t = (gs_sw_texture*)calloc(1, sizeof(*t));
 	return t;
 }
 
@@ -148,8 +150,7 @@ void gs_sw_texture_free(gs_sw_texture* t)
 	gs_page2tile_map_put(t->m_p2t);
 	if (t->m_buff)
 		gs_sw_pixels_free(t->m_buff);
-	if (!gs_object_pool_give(&s_sw_texture_objects, t))
-		free(t);
+	gs_object_pool_give(&s_sw_texture_objects, t);
 }
 
 int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bottom)
@@ -195,7 +196,7 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 	}
 	if (!t->m_buff)
 	{
-		t->m_buff = gs_sw_pixels_alloc(buff_size);
+		t->m_buff = gs_sw_pixels_alloc(buff_size, t);
 		if (!t->m_buff)
 			return 0;
 		t->m_buff_size = buff_size;
@@ -257,8 +258,7 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 			}               \
 	}
 
-/* (the textures' room and the page lists' arrays, made now) */
-#define GS_SW_TEXTURES_FIRST GS_SW_TEXTURE_OBJECTS
+/* (the page lists' arrays, made now) */
 #define GS_SW_PAGE_LIST_HEAP_SIZE (4 * 1024 * 1024)
 
 void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
@@ -266,9 +266,11 @@ void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
 	u32 i;
 	const int heap = gs_fast_list_heap_init(&c->heap, GS_SW_PAGE_LIST_HEAP_SIZE);
 	gs_sw_texture_room_acquire();
-	c->textures = (gs_sw_texture**)malloc(GS_SW_TEXTURES_FIRST * sizeof(*c->textures));
-	c->count    = 0;
-	c->capacity = c->textures ? GS_SW_TEXTURES_FIRST : 0;
+	c->count        = 0;
+	c->finish_draws = NULL;
+	c->draw_uses    = NULL;
+	c->ctx          = NULL;
+	s_sw_cache      = c;
 	for (i = 0; i < GS_MAX_PAGES; i++)
 	{
 		gs_fast_list_init(&c->map[i], sizeof(gs_sw_texture*));
@@ -280,11 +282,10 @@ void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
 void gs_sw_texture_cache_free(gs_sw_texture_cache* c)
 {
 	gs_sw_texture_cache_remove_all(c);
+	if (s_sw_cache == c)
+		s_sw_cache = NULL;
 	gs_sw_texture_room_release();
 	gs_fast_list_heap_free(&c->heap);
-	free(c->textures);
-	c->textures = NULL;
-	c->capacity = 0;
 }
 
 /* Takes t out of the textures, the last into its place */
@@ -328,17 +329,10 @@ gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTE
 		return t;
 	}
 
-	if (c->count == c->capacity)
-	{
-		const u32 capacity     = c->capacity ? c->capacity * 2 : GS_SW_TEXTURES_FIRST;
-		gs_sw_texture** grown = (gs_sw_texture**)realloc(c->textures, capacity * sizeof(*grown));
-		if (!grown)
+	/* (with none left, the oldest no draw of this frame uses gives way) */
+	while ((c->count == GS_SW_TEXTURE_OBJECTS || !(t = gs_sw_texture_new(tw0, TEX0, TEXA))))
+		if (!gs_sw_texture_cache_drop_oldest(c, NULL, 0))
 			return NULL;
-		c->textures = grown;
-		c->capacity = capacity;
-	}
-	if (!(t = gs_sw_texture_new(tw0, TEX0, TEXA)))
-		return NULL;
 	t->m_index                = c->count;
 	c->textures[c->count++] = t;
 
@@ -351,7 +345,9 @@ gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTE
 /* The blocks of the page in t are read again at its next update */
 static void gs_sw_texture_invalidate_page(gs_sw_texture* t, u32 page)
 {
-	if (t->m_repeating)
+	if (t->m_repeating && !t->m_p2t)
+		memset(t->m_valid, 0, sizeof(t->m_valid)); /* (no tile map: every tile) */
+	else if (t->m_repeating)
 	{
 		const gs_int2* j  = t->m_p2t->entries + t->m_p2t->first[page];
 		const gs_int2* je = t->m_p2t->entries + t->m_p2t->first[page + 1];
@@ -395,6 +391,45 @@ void gs_sw_texture_cache_remove_all(gs_sw_texture_cache* c)
 		gs_fast_list_clear(&c->map[i]);
 }
 
+static void gs_sw_texture_cache_drop(gs_sw_texture_cache* c, gs_sw_texture* t)
+{
+	gs_sw_texture_cache_unlist(c, t);
+	GS_SW_FOR_PAGES_BEGIN(&t->m_pages, page)
+		gs_fast_list_erase(&c->map[page], t->m_erase_it[page]);
+	GS_SW_FOR_PAGES_END
+	gs_sw_texture_free(t);
+}
+
+/* The oldest texture no draw of this frame uses (a lookup makes its age
+ * 0, and the frame's draws all finish before ages go up), but keep, and
+ * with_pixels one that has some: gone. With none, the frame's draws
+ * finished, one the draw being made does not use. Zero with none. */
+static int gs_sw_texture_cache_drop_oldest(gs_sw_texture_cache* c, const gs_sw_texture* keep, int with_pixels)
+{
+	gs_sw_texture* oldest = NULL;
+	u32 i;
+	for (i = 0; i < c->count; i++)
+	{
+		gs_sw_texture* const t = c->textures[i];
+		if (t->m_age > 0 && t != keep && (!with_pixels || t->m_buff) && (!oldest || t->m_age > oldest->m_age))
+			oldest = t;
+	}
+	if (!oldest && c->finish_draws)
+	{
+		c->finish_draws(c->ctx);
+		for (i = 0; i < c->count && !oldest; i++)
+		{
+			gs_sw_texture* const t = c->textures[i];
+			if (t != keep && (!with_pixels || t->m_buff) && !c->draw_uses(c->ctx, t))
+				oldest = t;
+		}
+	}
+	if (!oldest)
+		return 0;
+	gs_sw_texture_cache_drop(c, oldest);
+	return 1;
+}
+
 void gs_sw_texture_cache_inc_age(gs_sw_texture_cache* c)
 {
 	u32 i;
@@ -403,12 +438,6 @@ void gs_sw_texture_cache_inc_age(gs_sw_texture_cache* c)
 	{
 		gs_sw_texture* const t = c->textures[i];
 		if (++t->m_age > 10)
-		{
-			gs_sw_texture_cache_unlist(c, t);
-			GS_SW_FOR_PAGES_BEGIN(&t->m_pages, page)
-				gs_fast_list_erase(&c->map[page], t->m_erase_it[page]);
-			GS_SW_FOR_PAGES_END
-			gs_sw_texture_free(t);
-		}
+			gs_sw_texture_cache_drop(c, t);
 	}
 }

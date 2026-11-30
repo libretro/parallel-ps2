@@ -1077,13 +1077,15 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		const int off_x = (fb_rect.x & 0x7ff) & ~(psm->bs.x - 1);
 		const int off_y = (fb_rect.y & 0x7ff) & ~(psm->bs.y - 1);
 		const gs_offset off = lm_offset((u32)cur->FBP << 5, (u32)cur->FBW, (u32)cur->PSM);
-		const int bsize[2] = {psm->bs.x, psm->bs.y};
+		int bsize[2];
 		int r[4], rh[4], rw[4];
 		bool h_wrap = false;
 		bool w_wrap = false;
 		GIFRegTEXA texa;
 		int top, left;
 
+		bsize[0] = psm->bs.x;
+		bsize[1] = psm->bs.y;
 		r[0] = off_x; r[1] = off_y; r[2] = w + off_x; r[3] = h + off_y;
 		rh[0] = off_x; rh[1] = off_y; rh[2] = w + off_x; rh[3] = (h + off_y) & 0x7FF;
 		rw[0] = off_x; rw[1] = off_y; rw[2] = (w + off_x) & 0x7FF; rw[3] = h + off_y;
@@ -2123,8 +2125,28 @@ static void op_draw(gs_state_self* gs)
 {
 	gs_renderer_sw* sw = SW_OF(gs);
 	sw_shared* sd = shared_new(sw);
+	sw->making = sd;
 	sw_draw_shared(sw, sd);
+	sw->making = NULL;
 	shared_release(sd);
+}
+
+/* (the texture cache's, when a frame's textures fill its room) */
+static void tc_finish_draws(void* ctx)
+{
+	sw_sync((gs_renderer_sw*)ctx, 9);
+}
+
+static int tc_draw_uses(void* ctx, const gs_sw_texture* t)
+{
+	const gs_renderer_sw* sw = (const gs_renderer_sw*)ctx;
+	int i;
+	if (!sw->making)
+		return 0;
+	for (i = 0; sw->making->tex[i].t; i++)
+		if (sw->making->tex[i].t == t)
+			return 1;
+	return 0;
 }
 
 static void op_invalidate_video_mem(gs_state_self* gs, const GIFRegBITBLTBUF* BITBLTBUF, const GS_STATE_OPV4I* rp)
@@ -2232,7 +2254,12 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 
 	sw->tc = (gs_sw_texture_cache*)malloc(sizeof(gs_sw_texture_cache));
 	if (sw->tc)
+	{
 		gs_sw_texture_cache_init(sw->tc);
+		sw->tc->finish_draws = tc_finish_draws;
+		sw->tc->draw_uses    = tc_draw_uses;
+		sw->tc->ctx          = sw;
+	}
 	sw->rl = GS_SW(gs_rasterizer_list_create)(threads, &s_rl_ops);
 
 	sw->output_size = 1024 * 1024 * sizeof(u32);

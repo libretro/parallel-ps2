@@ -4077,7 +4077,12 @@ void GSTextureCache::InvalidateVideoMem(const GSOffset& off, const GSVector4i& r
 						if (s->m_valid_init && !s->CanPreload())
 						{
 							// Invalidate data of input texture
-							if (s->m_repeating)
+							if (s->m_repeating && !s->m_p2t)
+							{
+								/* (no tile map: every tile) */
+								memset(valid, 0, sizeof(s->m_valid));
+							}
+							else if (s->m_repeating)
 							{
 								// Note: very hot path on snowbling engine game
 								for (const GSVector2i* k = s->m_p2t->begin(page),

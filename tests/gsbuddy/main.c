@@ -57,6 +57,34 @@ int main(void)
 	CHECK(gs_buddy_init(&b, SHIFT, PIECE));
 	CHECK(b.used == 0);
 
+#if GS_BUDDY_SANITIZED
+	/* each piece its own allocation, the block's size still the limit */
+	a = (unsigned char*)gs_buddy_alloc(&b, (size_t)1 << SHIFT);
+	CHECK(a && b.used == ((size_t)1 << SHIFT));
+	CHECK(gs_buddy_alloc(&b, 1) == NULL);
+	CHECK(gs_buddy_free(&b, a) && b.used == 0);
+	CHECK(gs_buddy_alloc(&b, ((size_t)1 << SHIFT) + 1) == NULL);
+	for (i = 0; i < LIVE; i++)
+	{
+		p[i] = (unsigned char*)gs_buddy_alloc(&b, 5000); /* (8 KiB each) */
+		if (p[i])
+			memset(p[i], 0x5a, 8192);
+	}
+	CHECK(b.used == LIVE * 8192);
+	a = (unsigned char*)gs_buddy_alloc(&b, ((size_t)1 << SHIFT) - LIVE * 8192 + 1);
+	CHECK(a == NULL);
+	for (i = 0; i < LIVE; i++)
+		CHECK(gs_buddy_free(&b, p[i]));
+	CHECK(b.used == 0);
+	(void)c;
+	(void)d;
+	(void)k;
+	(void)step;
+	(void)sz;
+	(void)owner;
+	(void)next_rand;
+	(void)round_up;
+#else
 	/* the whole, then nothing more */
 	a = (unsigned char*)gs_buddy_alloc(&b, (size_t)1 << SHIFT);
 	CHECK(a == b.base && b.used == ((size_t)1 << SHIFT));
@@ -138,8 +166,9 @@ int main(void)
 	CHECK(b.used == 0);
 	a = (unsigned char*)gs_buddy_alloc(&b, (size_t)1 << SHIFT);
 	CHECK(a == b.base);
+#endif
 	gs_buddy_deinit(&b);
-	CHECK(b.base == NULL && gs_buddy_alloc(&b, 1) == NULL);
+	CHECK(b.base == NULL && b.size == 0 && gs_buddy_alloc(&b, 1) == NULL);
 
 	if (fails)
 	{

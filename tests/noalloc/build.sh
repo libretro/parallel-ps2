@@ -17,14 +17,20 @@ pcsx2/GS/Renderers/HW/GSTextureCache.cpp:GSTextureCache::GSTextureCache
 pcsx2/GS/Renderers/HW/GSTCSurface.c:
 pcsx2/GS/Renderers/Common/GSDirtyRect.c:
 pcsx2/GS/Renderers/Common/GSTexturePool.c:
+pcsx2/GS/Renderers/SW/GSTextureCacheSW.c:
+pcsx2/GS/GSLocalMemoryMaps.c:gs_po4_pool_init,gs_p2t_cache_init
+pcsx2/GS/Renderers/Common/GSBuddy.c:gs_buddy_init,gs_buddy_alloc_sanitized
 "
+
+# Calls named like a make that take from a pool made ahead
+POOLED="gs_sw_texture_new gs_sw_texture_new_empty"
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 
 # file allowed: the hits outside the allowed functions, as file:line: function: text
 scan() {
-	awk -v pat="$PATTERN" -v allowed="$2" -v file="$3" '
-	BEGIN { n = split(allowed, a, ","); for (i = 1; i <= n; i++) ok[a[i]] = 1; fn = ""; inc = 0 }
+	awk -v pat="$PATTERN" -v allowed="$2" -v file="$3" -v pooled="$POOLED" '
+	BEGIN { n = split(allowed, a, ","); for (i = 1; i <= n; i++) ok[a[i]] = 1; fn = ""; inc = 0; np = split(pooled, pl, " ") }
 	{
 		line = $0
 		# the code of the line, comments out, block comments across lines too
@@ -46,6 +52,8 @@ scan() {
 			# (a C tier function: GS_SW(name))
 			if (fn == "GS_SW") { t = code; sub(/^.*GS_SW\(/, "", t); sub(/\).*/, "", t); fn = t }
 		}
+		# (a pool take is no allocation)
+		for (i = 1; i <= np; i++) gsub("(^|[^A-Za-z0-9_])" pl[i] "[[:space:]]*\\(", " (", code)
 		if (!isdef && fn != "" && !(fn in ok) && code ~ pat)
 			printf "%s:%d: %s: %s\n", file, NR, fn, line
 		if (line ~ /^}/) fn = ""
@@ -71,12 +79,14 @@ echo "  none"
 
 echo "== negative: a stray allocation is caught =="
 mkdir -p "$DIR/.stray"
-printf 'static int* s_p;\nvoid* gs_thing_create(void)\n{\n\treturn 0;\n}\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\t/* a new target, in words\n\t   malloc(4) as well */\n\tint* p = (int*)malloc(4); /* new one */\n\tvoid* q = gs_scratch_get(&s, 4);\n}\n' > "$DIR/.stray/stray.c"
+printf 'static int* s_p;\nvoid* gs_thing_create(void)\n{\n\treturn 0;\n}\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\t/* a new target, in words\n\t   malloc(4) as well */\n\tint* p = (int*)malloc(4); /* new one */\n\tvoid* q = gs_scratch_get(&s, 4);\n\tvoid* r = gs_sw_texture_new_empty();\n}\n' > "$DIR/.stray/stray.c"
 H=$(scan "$DIR/.stray/stray.c" gs_renderer_hw_cpu_init stray.c)
 rm -rf "$DIR/.stray"
+# (the two, and not the pool take after them)
+[ "$(printf '%s\n' "$H" | wc -l)" -eq 2 ] || H="$H (and more)"
 case "$H" in
 	"stray.c:15: draw: "*"
-stray.c:16: draw: "*) echo "  caught: $H" ;;
+stray.c:16: draw: "*[!\)]) echo "  caught: $H" ;;
 	*) echo "  FAIL: the scan missed or misplaced it: '$H'"; exit 1 ;;
 esac
 echo "noalloc: ok"

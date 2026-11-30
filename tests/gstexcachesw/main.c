@@ -15,6 +15,20 @@
 
 static gs_p2t_cache sc_p2t;
 
+/* (the renderer's side, when a frame's textures fill the room) */
+static int sc_finished;
+static const gs_sw_texture* sc_in_draw;
+static void sc_finish_draws(void* ctx)
+{
+	(void)ctx;
+	sc_finished++;
+}
+static int sc_draw_uses(void* ctx, const gs_sw_texture* t)
+{
+	(void)ctx;
+	return t == sc_in_draw;
+}
+
 void gs_sw_texture_read_block(u32 psm, u32 bp, u8* dst, int dstpitch, const GIFRegTEXA* TEXA)
 {
 	(void)psm;
@@ -51,6 +65,8 @@ static void c_free(gs_sw_texture_cache* c)
 #define T_NEW(tw, t0, ta) gs_sw_texture_new(tw, t0, ta)
 #define T_RESET(t, tw, t0, ta) gs_sw_texture_reset(t, tw, t0, ta)
 #define T_FREE(t) gs_sw_texture_free(t)
+#define ROOM_ACQUIRE() gs_sw_texture_room_acquire()
+#define ROOM_RELEASE() gs_sw_texture_room_release()
 
 #include "scenario.h"
 
@@ -224,6 +240,151 @@ int main(int argc, char** argv)
 			return 1;
 		}
 		gs_sw_texture_free(a);
+	}
+
+	{
+		/* Past the room there is none: the oldest texture no draw of
+		 * this frame uses (a lookup makes it 0) gives way, objects and
+		 * pixels alike, and with every one in use, none. */
+		gs_sw_texture_cache* c = c_new();
+		gs_sw_texture* kept;
+		gs_sw_texture* t;
+		GIFRegTEX0 t0;
+		GIFRegTEXA ta;
+		u32 i;
+		int bad = 0;
+		ta.U64 = 0;
+		t0.U64 = 0;
+		t0.PSM = PSMCT32;
+		t0.TBW = 1;
+		t0.TW  = 3;
+		t0.TH  = 3;
+		for (i = 0; i < GS_SW_TEXTURE_OBJECTS; i++)
+		{
+			t0.TBP0 = i * 8;
+			bad |= !gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		}
+		t0.TBP0 = GS_SW_TEXTURE_OBJECTS * 8;
+		bad |= c->count != GS_SW_TEXTURE_OBJECTS || gs_sw_texture_cache_lookup(c, &t0, &ta, 0) != NULL;
+		/* the fifth two frames old, the rest one: the fifth goes */
+		gs_sw_texture_cache_inc_age(c);
+		for (i = 0; i < GS_SW_TEXTURE_OBJECTS; i++)
+		{
+			t0.TBP0 = i * 8;
+			if (i != 5)
+				gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		}
+		gs_sw_texture_cache_inc_age(c);
+		t0.TBP0 = 0;
+		kept = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		t0.TBP0 = GS_SW_TEXTURE_OBJECTS * 8;
+		t = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		bad |= !t || c->count != GS_SW_TEXTURE_OBJECTS;
+		for (i = 0; i < c->count; i++)
+			bad |= c->textures[i]->m_TEX0.TBP0 == 5 * 8;
+		t0.TBP0 = 0;
+		bad |= gs_sw_texture_cache_lookup(c, &t0, &ta, 0) != kept;
+		if (bad)
+		{
+			printf("FAIL: textures past the room\n");
+			return 1;
+		}
+		gs_sw_texture_cache_remove_all(c);
+
+		/* an old texture with no pixels, which giving way gains nothing */
+		t0.TBP0 = 0x3000;
+		kept = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		gs_sw_texture_cache_inc_age(c);
+		/* 1024x1024 at 4 bytes, laid out for the drawer: a few fill the
+		 * pixels' block, and the one past them has none */
+		t0.TBW = 16;
+		t0.TW  = 10;
+		t0.TH  = 10;
+		for (i = 0; i < 64; i++)
+		{
+			t0.TBP0 = i * 32;
+			t = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+			if (!t || !gs_sw_texture_update(t, 0, 0, 8, 8))
+				break;
+		}
+		bad |= i < 2 || i == 64 || !t || t->m_buff != NULL;
+		/* a frame on, it takes the pixels of the oldest */
+		gs_sw_texture_cache_inc_age(c);
+		t = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		bad |= !t || !gs_sw_texture_update(t, 0, 0, 8, 8) || c->count != i + 1 || kept->m_index >= c->count
+			|| c->textures[kept->m_index] != kept;
+		/* every one used this frame: with the frame's draws finished,
+		 * one the draw being made does not use gives way, never one it
+		 * does */
+		c->finish_draws = sc_finish_draws;
+		c->draw_uses    = sc_draw_uses;
+		sc_in_draw      = t;
+		for (i = 0; i < c->count; i++)
+			c->textures[i]->m_age = 0; /* (all looked up this frame) */
+		t0.TBP0 = 0x2000;
+		t = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		bad |= !t || sc_finished != 0;
+		{
+			gs_sw_texture* const used = (gs_sw_texture*)sc_in_draw;
+			bad |= !gs_sw_texture_update(t, 0, 0, 8, 8) || sc_finished == 0 || used->m_index >= c->count
+				|| c->textures[used->m_index] != used || !used->m_buff;
+		}
+		c->finish_draws = NULL;
+		c->draw_uses    = NULL;
+		if (bad)
+		{
+			printf("FAIL: pixels past the room\n");
+			return 1;
+		}
+		c_free(c);
+	}
+
+	{
+		/* Page-to-tile maps past their block, every one held: none, and
+		 * a texture with none reads its every tile again */
+		static GSPage2TileMap* held[GS_P2T_MAPS];
+		gs_sw_texture_cache* c = c_new();
+		GIFRegTEX0 t0;
+		GIFRegTEXA ta;
+		gs_sw_texture* t;
+		u32 i, n;
+		int bad = 0;
+		t0.U64 = 0;
+		ta.U64 = 0;
+		t0.PSM = PSMCT32;
+		t0.TBW = 1;
+		t0.TW  = 10;
+		t0.TH  = 10;
+		for (n = 0; n < GS_P2T_MAPS; n++)
+		{
+			t0.TBP0 = n;
+			if (!(held[n] = gs_page2tile_map_get(&sc_p2t, &t0)))
+				break;
+		}
+		bad |= n < 2 || n == GS_P2T_MAPS || sc_p2t.tables.used > sc_p2t.tables.size;
+		t0.TBP0 = 0x3fff;
+		t = gs_sw_texture_cache_lookup(c, &t0, &ta, 0);
+		bad |= !t || !t->m_repeating || t->m_p2t != NULL;
+		if (t)
+		{
+			memset(t->m_valid, 0xff, sizeof(t->m_valid));
+			gs_sw_texture_cache_invalidate_page(c, (t0.TBP0 >> 5) % GS_MAX_PAGES);
+			for (i = 0; i < GS_MAX_PAGES; i++)
+				bad |= t->m_valid[i] != 0;
+		}
+		gs_sw_texture_cache_remove_all(c);
+		for (i = 0; i < n; i++)
+			gs_page2tile_map_put(held[i]);
+		t0.TBP0 = 0x3fff;
+		held[0] = gs_page2tile_map_get(&sc_p2t, &t0);
+		bad |= held[0] == NULL;
+		gs_page2tile_map_put(held[0]);
+		if (bad)
+		{
+			printf("FAIL: page-to-tile maps past their block\n");
+			return 1;
+		}
+		c_free(c);
 	}
 
 	/* every texture gave its maps back */

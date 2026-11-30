@@ -113,7 +113,8 @@ GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME
 u64 gs_fzb_key(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF);
 /* The tiles of TEX0's texture by page, a reference the caller gives back
  * with gs_page2tile_map_put. Made the first time and kept while there is
- * room, held or not; when there is none, those no texture holds go. */
+ * room, held or not; when there is none, those no texture holds go, and
+ * with none still, NULL: the texture's every tile is to be read again. */
 GSPage2TileMap* gs_page2tile_map_get(gs_p2t_cache* c, const GIFRegTEX0* TEX0);
 /* Gives back a reference (NULL: none) */
 #define gs_page2tile_map_put(p2t) \

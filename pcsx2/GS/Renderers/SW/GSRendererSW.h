@@ -57,6 +57,7 @@ typedef struct gs_renderer_sw
 
 	gs_rasterizer_list* rl;
 	gs_sw_texture_cache* tc;
+	struct sw_shared* making;      /* the draw being made, its textures kept */
 	gs_ring_heap vertex_heap;
 	gs_texture* texture[3];
 	/* The display's picture as read out of local memory, 32 bits a

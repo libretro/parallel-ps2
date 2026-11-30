@@ -57,6 +57,33 @@ static void gs_buddy_unlink(gs_buddy* b, void* p, unsigned order)
 		((gs_buddy_link*)l->next)->prev = l->prev;
 }
 
+#if GS_BUDDY_SANITIZED
+/* Each piece its own allocation, its order in the 64 bytes before it */
+#define GS_BUDDY_SAN_HEAD 64
+static void* gs_buddy_alloc_sanitized(gs_buddy* b, size_t bytes)
+{
+	unsigned order = 0;
+	unsigned char* p;
+	while (((size_t)1 << (b->min_shift + order)) < bytes)
+		order++;
+	if (b->used + ((size_t)1 << (b->min_shift + order)) > b->size)
+		return NULL;
+	if (!(p = (unsigned char*)memalign_alloc(GS_BUDDY_SAN_HEAD, GS_BUDDY_SAN_HEAD + ((size_t)1 << (b->min_shift + order)))))
+		return NULL;
+	*(unsigned*)p = order;
+	b->used += (size_t)1 << (b->min_shift + order);
+	return p + GS_BUDDY_SAN_HEAD;
+}
+
+static int gs_buddy_free_sanitized(gs_buddy* b, void* ptr)
+{
+	unsigned char* p = (unsigned char*)ptr - GS_BUDDY_SAN_HEAD;
+	b->used -= (size_t)1 << (b->min_shift + *(unsigned*)p);
+	memalign_free(p);
+	return 1;
+}
+#endif
+
 int gs_buddy_init(gs_buddy* b, unsigned size_shift, unsigned min_shift)
 {
 	memset(b, 0, sizeof(*b));
@@ -65,6 +92,9 @@ int gs_buddy_init(gs_buddy* b, unsigned size_shift, unsigned min_shift)
 	b->size      = (size_t)1 << size_shift;
 	b->min_shift = min_shift;
 	b->orders    = size_shift - min_shift + 1;
+#if GS_BUDDY_SANITIZED
+	return 1;
+#endif
 	b->base      = (unsigned char*)memalign_alloc((size_t)1 << min_shift, b->size);
 	b->state     = (unsigned char*)calloc((size_t)1 << (size_shift - min_shift), 1);
 	if (!b->base || !b->state)
@@ -89,6 +119,10 @@ void* gs_buddy_alloc(gs_buddy* b, size_t bytes)
 	unsigned order = 0, k;
 	unsigned char* p;
 
+#if GS_BUDDY_SANITIZED
+	if (b->size && bytes <= b->size)
+		return gs_buddy_alloc_sanitized(b, bytes);
+#endif
 	if (!b->base || bytes > b->size)
 		return NULL;
 	while (((size_t)1 << (b->min_shift + order)) < bytes)
@@ -116,6 +150,10 @@ int gs_buddy_free(gs_buddy* b, void* ptr)
 	size_t idx;
 	unsigned order;
 
+#if GS_BUDDY_SANITIZED
+	if (b->size && p)
+		return gs_buddy_free_sanitized(b, p);
+#endif
 	if (!b->base || p < b->base || p >= b->base + b->size)
 		return 0;
 	idx   = gs_buddy_index(b, p);

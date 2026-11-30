@@ -8,6 +8,11 @@
  * block read, the buffers and the fields after each step. Through the C
  * cache (main.c) and the C++ GSTextureCacheSW (the oracle). */
 
+#ifndef ROOM_ACQUIRE
+#define ROOM_ACQUIRE()
+#define ROOM_RELEASE()
+#endif
+
 #define SC_MAX_SEEN 64
 static const void* sc_seen[SC_MAX_SEEN];
 static unsigned sc_nseen;
@@ -196,7 +201,9 @@ static void scenario(void)
 	C_FREE(c);
 	sc_nseen = 0;
 
-	/* the hardware renderer's: made, reset to another layout and back */
+	/* the hardware renderer's: made, reset to another layout and back
+	 * (in the room it makes for them) */
+	ROOM_ACQUIRE();
 	tx = T_NEW(0, &t4, &texa1);
 	sc_update(tx, 0, 0, 64, 64);
 	T_RESET(tx, 0, &a, &texa2);
@@ -207,4 +214,5 @@ static void scenario(void)
 	T_RESET(tx, 9, &a, &texa1);
 	sc_update(tx, 16, 16, 32, 32);
 	T_FREE(tx);
+	ROOM_RELEASE();
 }
