@@ -217,9 +217,6 @@ What is left, by the count, largest first, every one a bug:
 - Texture objects past the pools made with the device
   (`gs_texture_object_take`: 4096 textures and 256 download textures
   live at once, every renderer).
-- The Vulkan renderer's draw pipeline tables and list are sized when
-  the device is created, for the keys the list holds and 4096 more a
-  session; past those a table grows and the list takes no more.
 
 
 The target is the console's own behaviour: a game never waits for a
@@ -263,6 +260,12 @@ remove, most-played first:
   built on the render thread, and one with the list to no output part
   made there. A miss is never drawn with another blend, skipped, or
   waited for: the pixel the key's own pipeline draws is the only one.
+  The draw tables are sized as the device is made (the list's keys and
+  4096 more, the cover's and the seed's parts) and never grow: past
+  that, a new key takes an evicted entry's place (`vk_pipe_slot`), its
+  pipeline destroyed with its command buffer, and a key evicted that is
+  drawn again is a miss again. `tests/vkdevice` holds tables made small
+  to none grown and nothing used after it was let go of.
 - D3D12: no shader is compiled on the draw path. Every vertex shader and
   the dynamic pixel shaders (D3D11's, the key in root constants) are
   built as the device is created; a draw whose pipeline is not ready

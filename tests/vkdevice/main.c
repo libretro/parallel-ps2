@@ -16,6 +16,7 @@
  * sibling, the depth/stencil state baked; and one drawing every other key
  * with its sibling, with framebuffer fetch. */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,10 +69,17 @@ static int s_config;
 static unsigned s_frames;
 static struct retro_hw_render_interface_vulkan s_iface;
 
+/* (the device's pipeline table counts, which build.sh reads, printed) */
 static void RETRO_CALLCONV h_log(enum retro_log_level level, const char* fmt, ...)
 {
 	(void)level;
-	(void)fmt;
+	if (!strncmp(fmt, "Vulkan pipeline tables", 22))
+	{
+		va_list ap;
+		va_start(ap, fmt);
+		vprintf(fmt, ap);
+		va_end(ap);
+	}
 }
 retro_log_printf_t log_cb = h_log;
 

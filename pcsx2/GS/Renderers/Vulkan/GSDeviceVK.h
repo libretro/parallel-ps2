@@ -54,6 +54,8 @@ extern struct vk_init_info_t vk_init_info;
 
 /* Command buffers: one is recorded while the others run */
 #define GS_VK_NUM_COMMAND_BUFFERS 3
+/* Pipelines a command buffer can see let go of by the full draw tables */
+#define GS_VK_EVICT_ROOM 256
 #define GS_VK_TEXTURE_BUFFER_SIZE (64 * 1024 * 1024)
 
 /* A draw's feedback loops */
@@ -231,6 +233,10 @@ typedef struct gs_vk_frame_resources
 	 * takes that one's set. Open addressing, cleared with the pool. */
 	gs_vk_ds_entry ds_cache[GS_VK_DS_CACHE_SIZE];
 	u32 ds_cache_used;
+	/* Pipelines a full table let go while this command buffer recorded,
+	 * destroyed when it completes */
+	VkPipeline evicted[GS_VK_EVICT_ROOM];
+	u32 evicted_count;
 } gs_vk_frame_resources;
 
 struct gs_vk_pipeline_warm;
@@ -393,6 +399,13 @@ typedef struct gs_device_vk
 	u32 fo_libs_made;          /* output libraries (no shader) */
 	u32 libs_built_ahead;
 	u32 jobs_in_flight;        /* asked of the warm-up thread, not yet back */
+	/* The draw tables hold what they were sized for at most: a key past
+	 * that takes the place of the entry at the cursor */
+	u32 evict_cursor;
+	u32 evict_room;            /* of GS_VK_EVICT_ROOM (tests lower it) */
+	u32 pipelines_evicted;
+	u32 evict_submits;         /* command buffers submitted for room */
+	u32 tables_grown;          /* inserts that grew a table: none */
 
 	/* Which bindings and state the next draw sets again */
 	u32 dirty_flags;

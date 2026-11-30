@@ -8,7 +8,10 @@
 # GSTextureVK.c releasing a texture's framebuffers whatever its type:
 # VKDEV_ROOT=<that checkout> runs this there (the .cpp built with CXX) and
 # prints its hashes without checking them. The C device must also destroy
-# every object it made, and use none it has destroyed. Those runs leave out
+# every object it made, and use none it has destroyed. Contexts 0 and 3
+# differ from the C++ device's in the order the libraries are destroyed at
+# the end alone (the tables are sized for the cover as the device is made,
+# and a table's walk follows its size): their hashes are the C device's. Those runs leave out
 # the output parts the warm-up thread builds ahead (the C++ device had
 # none); a last run of context 3 has them, against its own hash.
 #
@@ -62,7 +65,7 @@ else
 fi
 [ -n "$VKDEV_EXE" ] && cp "$TMP/vkdevice" "$VKDEV_EXE"
 
-EXPECTED="f2d6bff461635479 82779e8b3a0265eb df2eef6ab1ef88df de1e9af3bcacda97"
+EXPECTED="a72d6f7721ef5409 82779e8b3a0265eb df2eef6ab1ef88df 8d76cb015d59d47b"
 fail=0
 c=0
 for want in $EXPECTED; do
@@ -89,9 +92,30 @@ if [ -z "$VKDEV_ROOT" ]; then
   line=$($RUN "$TMP/vkdevice" 3)
   echo "$line"
   case "$line" in
-    *" 0 objects left, 0 calls on released ones, log 7591538c14f4b472") ;;
+    *" 0 objects left, 0 calls on released ones, log ef36f4bd6031854e") ;;
     *) echo "FAIL: context 3 with its output parts built ahead"; fail=1 ;;
   esac
+fi
+# Tables made small (LRPS2_TEST_VK_TABLE_ROOM) and the room a command
+# buffer has for what they let go of too (LRPS2_TEST_VK_EVICT_ROOM): keys
+# past them take evicted entries' places and none grows, each pipeline let
+# go of is destroyed once its command buffer completes, none used after.
+if [ -z "$VKDEV_ROOT" ]; then
+  for c in 1 3; do
+    out=$(LRPS2_TEST_VK_TABLE_ROOM=16 LRPS2_TEST_VK_EVICT_ROOM=24 $RUN "$TMP/vkdevice" $c)
+    echo "$out"
+    case "$out" in
+      *"let go of when full, 0 submits"*|*"tables: 0 let go"*) echo "FAIL: context $c with small tables let none go, or never made room"; fail=1 ;;
+    esac
+    case "$out" in
+      *" submits early for room, 0 grown"*) ;;
+      *) echo "FAIL: context $c grew a table"; fail=1 ;;
+    esac
+    case "$out" in
+      *" 0 objects left, 0 calls on released ones, log "*) ;;
+      *) echo "FAIL: context $c with small tables leaked or used a pipeline it let go of"; fail=1 ;;
+    esac
+  done
 fi
 [ $fail = 0 ] || exit 1
 echo "vkdevice: ok"

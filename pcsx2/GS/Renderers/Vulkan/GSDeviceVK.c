@@ -399,6 +399,58 @@ static VkPipeline* vk_pipe_entry(gs_flat_map_t* map, const gs_vk_pipeline_select
 	return (VkPipeline*)gs_flat_map_insert(map, key, gs_key_hash(key, sizeof(*key)), inserted);
 }
 
+/* Most a pipeline fetch, and a drain of the warm-up thread's results
+ * before it, let go of; a fetch with less room left submits first */
+#define VKD_EVICT_FETCH 16u
+#define VKD_EVICT_TAKE 8u
+
+static u32 vkd_evict_left(const gs_device_vk* dev)
+{
+	return dev->evict_room - dev->frame_resources[dev->current_frame].evicted_count;
+}
+
+/* Room for one more key in a full table: the entry at the cursor (not the
+ * pipeline bound, nor the one kept as the last) is taken out and its
+ * pipeline destroyed when the command buffer completes. False with no
+ * room for that. */
+static bool vkd_pipe_evict(gs_device_vk* dev, gs_flat_map_t* map)
+{
+	gs_vk_frame_resources* fr = &dev->frame_resources[dev->current_frame];
+	const size_t slots        = GS_FLAT_MAP_SLOTS(map);
+	size_t n;
+	if (fr->evicted_count >= dev->evict_room)
+		return false;
+	for (n = 0; n < slots; n++)
+	{
+		const size_t i = (dev->evict_cursor + n) & map->mask;
+		gs_vk_pipeline_selector key;
+		VkPipeline p;
+		if (!GS_FLAT_MAP_USED(map, i))
+			continue;
+		p = *(const VkPipeline*)GS_FLAT_MAP_VALUE(map, i);
+		if (p != VK_NULL_HANDLE && (p == dev->current_pipeline || p == dev->last_tfx_pipeline))
+			continue;
+		memcpy(&key, GS_FLAT_MAP_KEY(map, i), sizeof(key));
+		gs_flat_map_erase(map, &key, gs_key_hash(&key, sizeof(key)));
+		if (p != VK_NULL_HANDLE)
+			fr->evicted[fr->evicted_count++] = p;
+		dev->evict_cursor = (u32)(i + 1);
+		dev->pipelines_evicted++;
+		return true;
+	}
+	return false;
+}
+
+/* vk_pipe_entry for the draw tables: a new key in a full one takes an
+ * evicted entry's place, so none grows after the device is made. */
+static VkPipeline* vk_pipe_slot(gs_device_vk* dev, gs_flat_map_t* map, const gs_vk_pipeline_selector* key,
+	int* inserted)
+{
+	if (gs_flat_map_full(map) && !vk_pipe_find(map, key) && !vkd_pipe_evict(dev, map))
+		dev->tables_grown++;
+	return vk_pipe_entry(map, key, inserted);
+}
+
 /* Every pipeline in a map destroyed, and the map emptied. */
 static void vk_pipe_destroy_all(gs_flat_map_t* map)
 {
@@ -1925,6 +1977,9 @@ static void vkd_command_buffer_completed(gs_device_vk* dev, u32 index)
 				break;
 		}
 	}
+	for (n = 0; n < resources->evicted_count; n++)
+		vkDestroyPipeline(vk_init_info.device, resources->evicted[n], NULL);
+	resources->evicted_count = 0;
 	/* The GPU is done reading these, so they are free to be handed out
 	 * again - back to the list, not to the driver. */
 	for (n = 0; n < resources->staging_in_flight.count; n++)
@@ -4595,6 +4650,12 @@ static VkPipeline vkd_get_tfx_pipeline(gs_device_vk* dev, const gs_vk_pipeline_s
 	 * draws looks again, until its own is there) */
 	if (dev->last_tfx_pipeline != VK_NULL_HANDLE && vkd_sel_eq(&dev->last_tfx_pipeline_selector, p))
 		return dev->last_tfx_pipeline;
+	/* (room for what this fetch may let go of, made before it holds any) */
+	if (vkd_evict_left(dev) < VKD_EVICT_FETCH)
+	{
+		dev->evict_submits++;
+		vkd_execute_command_buffer_and_restart_render_pass(dev, false);
+	}
 
 	vkd_tfx_pipeline_key(&key, p);
 	found = vk_pipe_find(&dev->tfx_pipelines, &key);
@@ -4881,14 +4942,14 @@ static VkPipeline vkd_get_tfx_library(gs_device_vk* dev, const gs_vk_pipeline_se
 	{
 		/* (a null entry: asked for, or the thread could not take it) */
 		if (vkd_pipeline_warm_queue(dev, &lk, 2 + part))
-			vk_pipe_entry(table, &lk, &inserted);
+			vk_pipe_slot(dev, table, &lk, &inserted);
 		return VK_NULL_HANDLE;
 	}
 build:
 	lib = vkd_build_tfx_pipeline(dev, &lk, &dev->modules, dev->pipeline_cache, part == TFX_LIB_FS, s_tfx_lib_flags[part]);
 	if (lib != VK_NULL_HANDLE)
 	{
-		VkPipeline* slot = vk_pipe_entry(table, &lk, &inserted);
+		VkPipeline* slot = vk_pipe_slot(dev, table, &lk, &inserted);
 		if (!slot)
 		{
 			vkDestroyPipeline(vk_init_info.device, lib, NULL);
@@ -4924,7 +4985,7 @@ static VkPipeline vkd_get_tfx_sibling(gs_device_vk* dev, const gs_vk_pipeline_se
 	{
 		/* (a null entry: asked for, or the thread could not take it) */
 		if (vkd_pipeline_warm_queue(dev, &sk, 1))
-			vk_pipe_entry(&dev->tfx_siblings, &sk, &inserted);
+			vk_pipe_slot(dev, &dev->tfx_siblings, &sk, &inserted);
 		return VK_NULL_HANDLE;
 	}
 	/* Linked from its libraries, fast, where there are some: the pixel
@@ -4961,7 +5022,7 @@ static VkPipeline vkd_get_tfx_sibling(gs_device_vk* dev, const gs_vk_pipeline_se
 	}
 	if (sibling == VK_NULL_HANDLE)
 		sibling = vkd_build_tfx_pipeline(dev, &sk, &dev->modules, dev->pipeline_cache, true, 0);
-	slot = vk_pipe_entry(&dev->tfx_siblings, &sk, &inserted);
+	slot = vk_pipe_slot(dev, &dev->tfx_siblings, &sk, &inserted);
 	if (!slot)
 	{
 		if (sibling != VK_NULL_HANDLE)
@@ -5034,7 +5095,7 @@ static VkPipeline vkd_get_tfx_pipeline_missed(gs_device_vk* dev, const gs_vk_pip
 	pipeline = vkd_build_tfx_pipeline(dev, p, &dev->modules, dev->pipeline_cache, false, 0);
 	{
 		int inserted;
-		VkPipeline* slot = vk_pipe_entry(&dev->tfx_pipelines, p, &inserted);
+		VkPipeline* slot = vk_pipe_slot(dev, &dev->tfx_pipelines, p, &inserted);
 		if (!slot)
 		{
 			if (pipeline != VK_NULL_HANDLE)
@@ -5224,10 +5285,20 @@ static bool vkd_pipeline_selector_valid(const gs_vk_pipeline_selector* p, bool d
 
 /* The draw pipeline tables, sized as the device is created for every key
  * the list holds and may take, and every library the cover and those keys
- * link from: drawing then grows none of them (past that bound, one grows). */
+ * link from (vkd_pipeline_warm_start adds the cover's and the seed's):
+ * drawing grows none of them, a key past that bound takes an evicted
+ * entry's place (vk_pipe_slot). LRPS2_TEST_VK_TABLE_ROOM sizes them for
+ * that many keys alone, and LRPS2_TEST_VK_EVICT_ROOM lowers what a command
+ * buffer can let go of, for the tests (tests/vkdevice). */
 static void vkd_tfx_tables_reserve(gs_device_vk* dev)
 {
-	const u32 keys = dev->plist_cap > 1024u ? dev->plist_cap : 1024u;
+	const char* room  = getenv("LRPS2_TEST_VK_TABLE_ROOM");
+	const char* evict = getenv("LRPS2_TEST_VK_EVICT_ROOM");
+	const u32 keys    = room ? (u32)strtoul(room, NULL, 10)
+	                         : dev->plist_cap > PLIST_SESSION_ROOM ? dev->plist_cap : PLIST_SESSION_ROOM;
+	dev->evict_room   = GS_VK_EVICT_ROOM;
+	if (evict && strtoul(evict, NULL, 10) < GS_VK_EVICT_ROOM)
+		dev->evict_room = (u32)strtoul(evict, NULL, 10);
 	gs_flat_map_reserve(&dev->tfx_pipelines, keys);
 	gs_flat_map_reserve(&dev->tfx_siblings, keys);
 	gs_flat_map_reserve(&dev->tfx_pending, PIPELINE_JOBS);
@@ -5684,7 +5755,8 @@ static void vkd_pipeline_warm_start(gs_device_vk* dev)
 		}
 		free(seed);
 		/* (the tables take them all without growing) */
-		gs_flat_map_reserve(&dev->tfx_fo_libs, dev->tfx_fo_libs.count + w->fo_count + dev->plist_count);
+		if (!getenv("LRPS2_TEST_VK_TABLE_ROOM"))
+			gs_flat_map_reserve(&dev->tfx_fo_libs, dev->tfx_fo_libs.count + w->fo_count + dev->plist_count);
 	}
 	if (cover_count)
 	{
@@ -5694,6 +5766,15 @@ static void vkd_pipeline_warm_start(gs_device_vk* dev)
 			goto fail;
 		w->cover_count = vkd_tfx_library_cover(dev->base.m_features.texture_barrier,
 			dev->optional_extensions.vk_ext_extended_dynamic_state, w->cover, w->cover_parts, cover_count);
+		/* (and the cover's, by part, past the list's own) */
+		if (!getenv("LRPS2_TEST_VK_TABLE_ROOM"))
+		{
+			u32 i, fs = 0;
+			for (i = 0; i < w->cover_count; i++)
+				fs += (w->cover_parts[i] == TFX_LIB_FS);
+			gs_flat_map_reserve(&dev->tfx_fs_libs, fs + dev->plist_cap);
+			gs_flat_map_reserve(&dev->tfx_pr_libs, (w->cover_count - fs) + dev->plist_cap);
+		}
 	}
 	w->dev   = dev;
 	w->count = dev->plist_count;
@@ -5790,7 +5871,9 @@ static bool vkd_pipeline_warm_take(gs_device_vk* dev)
 	vkd_warm_result res;
 	bool took = false;
 
-	while (retro_spsc_read_avail(&dev->warm->results) >= sizeof(res))
+	/* (the rest stays for a later take once the full tables' room runs
+	 * low: what a fetch lets go of after it has its own) */
+	while (retro_spsc_read_avail(&dev->warm->results) >= sizeof(res) && vkd_evict_left(dev) >= VKD_EVICT_TAKE)
 	{
 		retro_spsc_read(&dev->warm->results, &res, sizeof(res));
 		if (res.job)
@@ -5805,7 +5888,7 @@ static bool vkd_pipeline_warm_take(gs_device_vk* dev)
 		else if (res.dynamic >= 2)
 		{
 			int inserted;
-			VkPipeline* lib = vk_pipe_entry((res.dynamic == 2 + TFX_LIB_FS) ? &dev->tfx_fs_libs
+			VkPipeline* lib = vk_pipe_slot(dev, (res.dynamic == 2 + TFX_LIB_FS) ? &dev->tfx_fs_libs
 					: (res.dynamic == 2 + TFX_LIB_PR)                    ? &dev->tfx_pr_libs
 					                                                       : &dev->tfx_fo_libs,
 				&res.sel, &inserted);
@@ -5817,7 +5900,7 @@ static bool vkd_pipeline_warm_take(gs_device_vk* dev)
 		else if (res.dynamic)
 		{
 			int inserted;
-			VkPipeline* sibling = vk_pipe_entry(&dev->tfx_siblings, &res.sel, &inserted);
+			VkPipeline* sibling = vk_pipe_slot(dev, &dev->tfx_siblings, &res.sel, &inserted);
 			if (sibling && *sibling == VK_NULL_HANDLE)
 				*sibling = res.pipeline;
 			else if (res.pipeline != VK_NULL_HANDLE)
@@ -5830,7 +5913,7 @@ static bool vkd_pipeline_warm_take(gs_device_vk* dev)
 			if (res.job)
 				gs_flat_map_erase(&dev->tfx_pending, &res.sel, gs_key_hash(&res.sel, sizeof(res.sel)));
 			/* (a key built here meanwhile keeps that one) */
-			slot = vk_pipe_entry(&dev->tfx_pipelines, &res.sel, &inserted);
+			slot = vk_pipe_slot(dev, &dev->tfx_pipelines, &res.sel, &inserted);
 			if (slot && inserted)
 				*slot = res.pipeline;
 			if (!inserted)
@@ -7404,6 +7487,10 @@ static void vkd_dev_destroy(gs_device* d)
 			"thread, %u output parts made\n",
 			dev->siblings_built_here, dev->siblings_linked, dev->siblings_built_ahead, dev->sibling_draws,
 			dev->libs_built_here, dev->libs_built_ahead, dev->fo_libs_made);
+	if (dev->pipelines_evicted || dev->tables_grown)
+		log_cb(RETRO_LOG_INFO, "Vulkan pipeline tables: %u let go of when full, %u submits early for room, %u grown\n",
+			dev->pipelines_evicted, dev->evict_submits, dev->tables_grown);
+	dev->pipelines_evicted = dev->evict_submits = dev->tables_grown = 0;
 	if (dev->mem_submits || dev->mem_waits)
 		log_cb(RETRO_LOG_INFO, "Vulkan memory ceilings: %u submits early, %u waits for idle\n", dev->mem_submits,
 			dev->mem_waits);
