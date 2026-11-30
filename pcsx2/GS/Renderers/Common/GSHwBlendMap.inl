@@ -1,5 +1,9 @@
 /* GSDevice::BlendFactor and BlendOp, HWBlendFlags and gs_hw_blend_map;
  * GSDevice.c holds them, tests linking without it include this. */
+
+#include "common/Pcsx2Defs.h"
+#include "GSDeviceBase.h"
+
 enum
 {
 	SRC_COLOR, INV_SRC_COLOR, DST_COLOR, INV_DST_COLOR,
