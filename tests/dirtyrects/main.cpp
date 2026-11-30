@@ -1,9 +1,7 @@
 /* A target's dirty rectangles (GSDirtyRectList, GS/Renderers/Common/
- * GSDirtyRect.h): the first sixteen live in the list and allocate
- * nothing; past them they move to the heap in order; erase, copy and
- * take keep every rectangle and its order whichever storage either list
- * is in, and the heap goes with the list (the sanitizers see a leak or a
- * double free). */
+ * GSDirtyRect.h): up to GS_DIRTY_MAX, all in the list, none allocated;
+ * full, a push takes nothing and says so, the list as it was; erase,
+ * copy and take keep every rectangle and its order. */
 #include <cstdio>
 
 #include "GS/Renderers/Common/GSDirtyRect.h"
@@ -65,17 +63,17 @@ int main()
 	{
 		GSDirtyRectList l;
 		CHECK(l.empty() && in_place(l));
-		fill(l, 0, 16);
-		CHECK(holds(l, 0, 16) && in_place(l));
-		l.push_back(rect(16));
-		CHECK(holds(l, 0, 17) && !in_place(l));
-		for (i = 17; i < 100; i++)
-			l.push_back(rect(i));
-		CHECK(holds(l, 0, 100));
+		for (i = 0; i < GS_DIRTY_MAX; i++)
+			CHECK(l.push_back(rect(i)));
+		CHECK(holds(l, 0, GS_DIRTY_MAX) && in_place(l));
+		CHECK(!l.push_back(rect(GS_DIRTY_MAX)));
+		CHECK(holds(l, 0, GS_DIRTY_MAX) && in_place(l));
 		l.erase(0);
-		CHECK(holds(l, 1, 99));
-		l.erase(98);
-		CHECK(holds(l, 1, 98));
+		CHECK(holds(l, 1, GS_DIRTY_MAX - 1));
+		CHECK(l.push_back(rect(GS_DIRTY_MAX)));
+		CHECK(holds(l, 1, GS_DIRTY_MAX));
+		l.erase(GS_DIRTY_MAX - 1);
+		CHECK(holds(l, 1, GS_DIRTY_MAX - 1));
 		l.clear();
 		CHECK(l.empty());
 	}
@@ -90,7 +88,7 @@ int main()
 
 	/* copies, each storage into each */
 	{
-		const int sizes[2] = {5, 40};
+		const int sizes[2] = {5, GS_DIRTY_MAX};
 		int a, b;
 		for (a = 0; a < 2; a++)
 			for (b = 0; b < 2; b++)
@@ -103,14 +101,14 @@ int main()
 				CHECK(dst.begin() != src.begin());
 				GSDirtyRectList cl(src);
 				CHECK(holds(cl, 10, sizes[a]) && cl.begin() != src.begin());
-				CHECK(in_place(cl) == (sizes[a] <= 16));
+				CHECK(in_place(cl));
 			}
 	}
 
 	/* take, each storage from each: all of the other's, the other empty
 	 * and still usable */
 	{
-		const int sizes[2] = {5, 40};
+		const int sizes[2] = {5, GS_DIRTY_MAX};
 		int a, b;
 		for (a = 0; a < 2; a++)
 			for (b = 0; b < 2; b++)
@@ -123,7 +121,7 @@ int main()
 				CHECK(src.empty());
 				CHECK(dst.begin() != src.begin());
 				fill(src, 70, 30);
-				CHECK(holds(src, 70, 30) && holds(dst, 20, sizes[b]));
+				CHECK(holds(src, 70, 30) && holds(dst, 20, sizes[b]) && in_place(dst) && in_place(src));
 			}
 	}
 

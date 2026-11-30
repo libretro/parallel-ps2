@@ -202,7 +202,8 @@ static void gs_node_pool_give(gs_node_pool_t *pool, void *node)
  * device's own heaps) come from two pools made with the device
  * (gs_texture_objects_reserve), so making one mid-game is not an
  * allocation. A backend's object must fit a slot: each says so where it
- * makes them. Past the pools they come from the allocator. */
+ * makes them. Past the pools there are none: the texture pool purges
+ * what it holds and asks again, then the texture goes without. */
 #define GS_TEXTURE_OBJECT_BYTES 576
 #define GS_TEXTURE_OBJECTS 4096
 #define GS_DOWNLOAD_OBJECT_BYTES 128
@@ -210,7 +211,8 @@ static void gs_node_pool_give(gs_node_pool_t *pool, void *node)
 
 /* Makes both pools the first time; nothing after */
 void gs_texture_objects_reserve(void);
-/* size zeroed bytes for a texture object (download: a download one) */
+/* size zeroed bytes for a texture object (download: a download one), or
+ * NULL with none left or before the reserve */
 void* gs_texture_object_take(int download, size_t size);
 /* Gives back what gs_texture_object_take gave */
 void gs_texture_object_give(int download, void* p);

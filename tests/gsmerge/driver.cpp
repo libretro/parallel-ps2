@@ -13,6 +13,9 @@
 #include "GS/Renderers/Common/GSPresent.h"
 #include "GS/GSUtil.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+extern "C" void gs_texture_objects_reserve(void);
+
 EmuGSOptions GSConfig;
 extern "C" {
 int m_disp_fb_sprite_blits;
@@ -555,6 +558,7 @@ int main(void)
 	static u64 ref_hashes[FRAMES], c_hashes[FRAMES];
 	int f;
 
+	gs_texture_objects_reserve();
 	gs_util_init();
 	run(false, ref_hashes);
 	run(true, c_hashes);

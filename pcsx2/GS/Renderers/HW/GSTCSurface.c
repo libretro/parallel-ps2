@@ -236,7 +236,14 @@ void gs_tc_target_add_dirty(gs_tc_target* t, const int r[4], u32 psm, u32 bw, RG
 		d.psm = psm;
 		d.bw = bw;
 		d.rgba = rgba;
-		gs_dirty_rect_list_push(&t->m_dirty, &d);
+		/* Full: what it has is applied, from local memory as it is now,
+		 * which is what a later use would read for those rects */
+		if (!gs_dirty_rect_list_push(&t->m_dirty, &d))
+		{
+			gs_tc_target_apply_dirty(t);
+			if (!gs_dirty_rect_list_push(&t->m_dirty, &d))
+				return;
+		}
 
 		if (!gs_v4i_rempty(*tc_drawn(t)))
 		{

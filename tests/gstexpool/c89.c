@@ -61,6 +61,31 @@ static gs_texture* ftex_create(void* device, unsigned type, int w, int h, int le
 
 static ftex* by_id[SC_MAX_TEX];
 
+/* A device with room for so many texture objects (the core's pools: a
+ * create past them fails, as one out of video memory does) */
+static int lim_live, lim_room;
+static void lim_free(gs_texture* t)
+{
+	lim_live--;
+	free(t);
+}
+static const gs_texture_ops lim_ops = { lim_free, NULL, NULL, NULL, NULL };
+static gs_texture* lim_create(void* device, unsigned type, int w, int h, int levels, unsigned format)
+{
+	gs_texture* t;
+	(void)device;
+	if (lim_live >= lim_room || !(t = (gs_texture*)calloc(1, sizeof(*t))))
+		return NULL;
+	lim_live++;
+	t->m_ops = &lim_ops;
+	t->m_size.x = w;
+	t->m_size.y = h;
+	t->m_mipmap_levels = levels;
+	t->m_type = (u8)type;
+	t->m_format = (u8)format;
+	return t;
+}
+
 static int c_fetch(unsigned type, int w, int h, int levels, unsigned format, int clear, int prefer_reuse,
 	unsigned* state, unsigned* clearbits)
 {
@@ -149,6 +174,35 @@ int main(int argc, char** argv)
 		CHECK(t && t->m_state == GS_TEXSTATE_CLEARED && t->m_clear_value.depth == 0.0f, "cleared depth: to 0.0");
 		gs_tex_pool_put(&pool, t);
 		gs_tex_pool_purge(&pool);
+	}
+
+	/* No objects left: what the pool holds goes and the create is asked
+	 * again; with all of them out, none */
+	{
+		static gs_tex_pool lp;
+		gs_texture* held[4];
+		gs_texture* t;
+		CHECK(gs_tex_pool_init(&lp, lim_create, NULL), "a pool on the limited device");
+		lp.upscale = 1.0f;
+		lim_room = 4;
+		for (i = 0; i < 4; i++)
+			CHECK((held[i] = gs_tex_pool_fetch(&lp, T_TEX, 8 << i, 8, 1, F_COLOR, false, true)) != NULL, "room for four");
+		for (i = 0; i < 4; i++)
+			gs_tex_pool_put(&lp, held[i]);
+		CHECK(lim_live == 4 && lp.list[0].count == 4, "four held by the pool");
+		t = gs_tex_pool_fetch(&lp, T_TEX, 100, 100, 1, F_COLOR, false, true);
+		CHECK(t != NULL && lp.list[0].count == 0 && lim_live == 1, "a fifth: the pool purged, then made");
+		held[0] = t;
+		for (i = 1; i < 4; i++)
+			held[i] = gs_tex_pool_fetch(&lp, T_TEX, 8 << i, 8, 1, F_COLOR, false, true);
+		CHECK(lim_live == 4 && gs_tex_pool_fetch(&lp, T_TEX, 64, 64, 1, F_COLOR, false, true) == NULL,
+			"all four out: none, and nothing else gone");
+		CHECK(lim_live == 4, "the four out still out");
+		for (i = 0; i < 4; i++)
+			gs_tex_pool_put(&lp, held[i]);
+		gs_tex_pool_purge(&lp);
+		CHECK(lim_live == 0, "all freed by a purge");
+		gs_tex_pool_deinit(&lp);
 	}
 
 	/* The scenario, from the start */

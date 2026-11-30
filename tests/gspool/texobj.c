@@ -1,8 +1,8 @@
 /* The texture object pools (gs_texture_objects_reserve and friends, in
  * GS/Renderers/HW/GSObjectPool.c): after the reserve, every renderer's
  * texture and download texture objects come out of them, zeroed, until
- * they are full; past that, or too big for a slot, from the allocator,
- * and each goes back where it came from. And a node pool's reserve: one
+ * they are full; past that, too big for a slot or before the reserve,
+ * none, which the texture pool takes as out of memory. And a node pool's reserve: one
  * slab of the nodes asked for, taken without a refill. */
 #include <stdio.h>
 #include <string.h>
@@ -33,16 +33,18 @@ static int zeroed(const unsigned char* p, size_t n)
 }
 
 /* count objects of size bytes (a multiple of 64, so the slots are back to
- * back) fill exactly one block of slots, and one more is elsewhere */
+ * back) fill exactly one block of slots, and there is not one more until
+ * one is given back */
 static void check_pool(int download, int count, size_t size)
 {
 	unsigned char *lo, *hi, *past;
 	int i;
-	for (i = 0; i <= count; i++)
+	for (i = 0; i < count; i++)
 	{
 		held[i] = gs_texture_object_take(download, size);
 		CHECK(held[i] != NULL);
 	}
+	CHECK(gs_texture_object_take(download, size) == NULL);
 #if !GS_OBJECT_POOL_SANITIZED
 	lo = hi = (unsigned char*)held[0];
 	for (i = 1; i < count; i++)
@@ -53,12 +55,13 @@ static void check_pool(int download, int count, size_t size)
 			hi = (unsigned char*)held[i];
 	}
 	CHECK((size_t)(hi - lo) == (size_t)(count - 1) * size);
-	past = (unsigned char*)held[count];
-	CHECK(past < lo || past > hi);
+	gs_texture_object_give(download, held[count / 2]);
+	past = (unsigned char*)gs_texture_object_take(download, size);
+	CHECK(past == held[count / 2] && zeroed(past, size));
 #else
 	(void)lo; (void)hi; (void)past;
 #endif
-	for (i = 0; i <= count; i++)
+	for (i = 0; i < count; i++)
 		gs_texture_object_give(download, held[i]);
 }
 
@@ -119,10 +122,8 @@ int main(void)
 {
 	unsigned char *a, *b, *big, *d;
 
-	/* before the reserve: the allocator, given back to it */
-	a = (unsigned char*)gs_texture_object_take(0, 100);
-	CHECK(a && zeroed(a, 100));
-	gs_texture_object_give(0, a);
+	/* before the reserve: none */
+	CHECK(gs_texture_object_take(0, 100) == NULL);
 
 	gs_texture_objects_reserve();
 	gs_texture_objects_reserve(); /* (the second does nothing) */
@@ -139,10 +140,9 @@ int main(void)
 #endif
 	gs_texture_object_give(0, b);
 
-	/* too big for a slot: the allocator */
+	/* too big for a slot: none */
 	big = (unsigned char*)gs_texture_object_take(0, GS_TEXTURE_OBJECT_BYTES + 1);
-	CHECK(big && zeroed(big, GS_TEXTURE_OBJECT_BYTES + 1));
-	gs_texture_object_give(0, big);
+	CHECK(big == NULL);
 
 	/* downloads have their own */
 	d = (unsigned char*)gs_texture_object_take(1, GS_DOWNLOAD_OBJECT_BYTES);
@@ -153,7 +153,7 @@ int main(void)
 	CHECK(d && zeroed(d, GS_DOWNLOAD_OBJECT_BYTES));
 	gs_texture_object_give(1, d);
 
-	/* each whole pool, then one past it from the allocator */
+	/* each whole pool, and none past it */
 	check_pool(0, GS_TEXTURE_OBJECTS, GS_TEXTURE_OBJECT_BYTES);
 	check_pool(1, GS_DOWNLOAD_OBJECTS, GS_DOWNLOAD_OBJECT_BYTES);
 	gs_texture_object_give(0, NULL);

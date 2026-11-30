@@ -323,6 +323,14 @@ bool gs_tc_target_resize_texture(gs_tc_target* t, int new_unscaled_width, int ne
 	return stub_n(2) != 0;
 }
 
+/* (a full dirty list applied: the texture cache's, emptied here) */
+void gs_tc_target_apply_dirty(gs_tc_target* t)
+{
+	logw(22);
+	logp(t);
+	t->m_dirty.count = 0;
+}
+
 void gs_tc_target_update(gs_tc_target* t, bool cannot_scale)
 {
 	logw(15);

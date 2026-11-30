@@ -1,7 +1,7 @@
 #!/bin/sh
 # A target's dirty rectangles (GSDirtyRectList, GS/Renderers/Common/
-# GSDirtyRect.h): the first sixteen in place, the rest on the heap, and
-# erase, copy and take across both. Sanitized where the host runs it, and
+# GSDirtyRect.h): up to GS_DIRTY_MAX in place, none past that, and
+# erase, copy and take. Sanitized where the host runs it, and
 # for mingw-w64 and AArch64 when CXX is those. Runnable from ANY directory.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

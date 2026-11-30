@@ -123,6 +123,9 @@ static int sc_dmap(DTEX d, const int* rc)
 
 #include "scenario.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 /* A texture's framebuffers in slots it is made with: a depth buffer
  * drawn with more targets than it has slots for lets its oldest go,
  * when the GPU is done with it, out of the target's slots too; drawn
@@ -171,6 +174,7 @@ static int fb_slots(void)
 int main(int argc, char** argv)
 {
 	unsigned long long want = argc > 1 ? strtoull(argv[1], NULL, 16) : 0;
+	gs_texture_objects_reserve();
 	fk_install();
 	gs_vk_stream_buffer_init(&fk_upload);
 	if (!gs_vk_stream_buffer_create(&fk_upload, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 512 * 1024))

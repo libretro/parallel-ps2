@@ -14,6 +14,9 @@
 #include "GS/Renderers/OpenGL/GLState.h"
 #include "GS/Renderers/OpenGL/GSTextureOGL.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 retro_log_printf_t log_cb = NULL;
 
 static int s_failed;
@@ -379,6 +382,7 @@ static void read_back(void)
 
 int main(void)
 {
+	gs_texture_objects_reserve();
 	creation();
 	free_unbinds();
 	uploads();

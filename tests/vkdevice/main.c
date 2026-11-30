@@ -32,6 +32,9 @@
 #include "GS/Renderers/Common/GSHWDrawConfig.h"
 #include "Config.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 /* the device's own (GSLibretroHooks.h) */
 void vk_libretro_set_hwrender_interface(struct retro_hw_render_interface_vulkan* hw_render_interface);
 void vk_libretro_shutdown(void);
@@ -145,6 +148,7 @@ void gs_device_init(gs_device* dev)
 {
 	memset(dev, 0, sizeof(*dev));
 	gs_device_features_init(&dev->m_features);
+	gs_texture_objects_reserve();
 }
 
 void gs_device_deinit(gs_device* dev)

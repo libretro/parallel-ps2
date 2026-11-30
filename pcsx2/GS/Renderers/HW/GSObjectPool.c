@@ -238,14 +238,13 @@ void gs_texture_objects_reserve(void)
 void* gs_texture_object_take(int download, size_t size)
 {
    void* p = gs_object_pool_take(&gs_texture_objects[download != 0], size);
-   if (!p && !(p = memalign_alloc(GS_OBJECT_POOL_ALIGN, size)))
-      return NULL;
-   memset(p, 0, size);
+   if (p)
+      memset(p, 0, size);
    return p;
 }
 
 void gs_texture_object_give(int download, void* p)
 {
-   if (p && !gs_object_pool_give(&gs_texture_objects[download != 0], p))
-      memalign_free(p);
+   if (p)
+      gs_object_pool_give(&gs_texture_objects[download != 0], p);
 }

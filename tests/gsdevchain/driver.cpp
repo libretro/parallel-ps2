@@ -13,6 +13,9 @@
 
 #include "GS/Renderers/Common/GSDevice.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+extern "C" void gs_texture_objects_reserve(void);
+
 EmuGSOptions GSConfig;
 static void quiet(enum retro_log_level, const char*, ...) {}
 extern "C" retro_log_printf_t log_cb;
@@ -300,6 +303,7 @@ int main(int argc, char** argv)
 	int mode, field, i;
 	int bad_resize = 0;
 
+	gs_texture_objects_reserve();
 	GSConfig.UpscaleMultiplier = 1.0f;
 	dev->Create();
 	dev->PrewarmPool();

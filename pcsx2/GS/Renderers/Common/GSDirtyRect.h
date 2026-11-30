@@ -65,29 +65,28 @@ gs_vec4i gs_dirty_rect_clamped(const gs_dirty_rect* d, u32 tex_psm, gs_vec4i cla
 
 /* The rectangles of a target that local memory has newer data for, in
  * the order they were marked, walked and indexed by the texture cache.
- * The first GS_DIRTY_INLINE_COUNT live in the list itself (targets come
- * from a pool, so a new one marked dirty allocates nothing); past them
- * they move to the heap. items points into the list while they are
- * inline, so a list is never copied bytewise: gs_dirty_rect_list_copy. */
-#define GS_DIRTY_INLINE_COUNT 16
+ * Up to GS_DIRTY_MAX, in the list itself (targets come from a pool, so
+ * marking one dirty allocates nothing); a target whose list is full has
+ * its rectangles applied before it takes another (gs_tc_target_add_dirty).
+ * items points into the list, so a list is never copied bytewise:
+ * gs_dirty_rect_list_copy. */
+#define GS_DIRTY_MAX 32
 typedef struct gs_dirty_rect_list
 {
 	gs_dirty_rect* items;
 	size_t count;
 	size_t capacity;
-	gs_dirty_rect inl[GS_DIRTY_INLINE_COUNT];
+	gs_dirty_rect inl[GS_DIRTY_MAX];
 } gs_dirty_rect_list;
 
 void gs_dirty_rect_list_init(gs_dirty_rect_list* l);
 void gs_dirty_rect_list_free(gs_dirty_rect_list* l);
-/* Room for n; out of memory aborts */
-void gs_dirty_rect_list_reserve(gs_dirty_rect_list* l, size_t n);
-void gs_dirty_rect_list_push(gs_dirty_rect_list* l, const gs_dirty_rect* r);
+/* Nonzero if r went on the end, zero if the list is full */
+int  gs_dirty_rect_list_push(gs_dirty_rect_list* l, const gs_dirty_rect* r);
 void gs_dirty_rect_list_erase(gs_dirty_rect_list* l, size_t i);
 /* l holds what other does */
 void gs_dirty_rect_list_copy(gs_dirty_rect_list* l, const gs_dirty_rect_list* other);
-/* l takes other's rectangles and other is left empty: a heap block
- * moves across rather than being copied, and l's own goes to other */
+/* l takes other's rectangles and other is left empty */
 void gs_dirty_rect_list_take(gs_dirty_rect_list* l, gs_dirty_rect_list* other);
 
 #ifdef __cplusplus
@@ -145,7 +144,7 @@ public:
 	__fi const GSDirtyRect* end() const { return begin() + count; }
 	__fi GSDirtyRect& operator[](size_t i) { return begin()[i]; }
 	__fi const GSDirtyRect& operator[](size_t i) const { return begin()[i]; }
-	__fi void push_back(const GSDirtyRect& r) { gs_dirty_rect_list_push(this, &r); }
+	__fi bool push_back(const GSDirtyRect& r) { return gs_dirty_rect_list_push(this, &r) != 0; }
 	__fi void erase(size_t i) { gs_dirty_rect_list_erase(this, i); }
 	void copy(const GSDirtyRectList& other) { gs_dirty_rect_list_copy(this, &other); }
 	void take(GSDirtyRectList& other) { gs_dirty_rect_list_take(this, &other); }

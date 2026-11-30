@@ -14,6 +14,9 @@ pcsx2/GS/Renderers/HW/GSRendererHWCPU.c:gs_renderer_hw_cpu_init
 pcsx2/GS/Renderers/HW/GSRendererHWMultiISA.c:gs_renderer_hw_sw_rasterizer_make
 pcsx2/GS/Renderers/HW/GSRendererHW.cpp:gs_renderer_hw_create,GSRendererHW::GSRendererHW
 pcsx2/GS/Renderers/HW/GSTextureCache.cpp:GSTextureCache::GSTextureCache
+pcsx2/GS/Renderers/HW/GSTCSurface.c:
+pcsx2/GS/Renderers/Common/GSDirtyRect.c:
+pcsx2/GS/Renderers/Common/GSTexturePool.c:
 "
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
@@ -31,8 +34,11 @@ scan() {
 			else { p = index(s, "/*"); if (!p) { code = code s; s = "" } else { code = code substr(s, 1, p - 1); s = substr(s, p + 2); inc = 1 } }
 		}
 		sub(/\/\/.*/, "", code)
-		# a definition starts at the left edge: its name before the (
+		# a definition starts at the left edge: its name before the (; the
+		# line itself is its name, not a call
+		isdef = 0
 		if (code ~ /^[A-Za-z_~]/ && code ~ /\(/ && code !~ /;[[:space:]]*$/ && code !~ /^(typedef|#)/) {
+			isdef = 1
 			head = code
 			sub(/\(.*/, "", head)
 			k = split(head, w, /[[:space:]*&]+/)
@@ -40,7 +46,7 @@ scan() {
 			# (a C tier function: GS_SW(name))
 			if (fn == "GS_SW") { t = code; sub(/^.*GS_SW\(/, "", t); sub(/\).*/, "", t); fn = t }
 		}
-		if (fn != "" && !(fn in ok) && code ~ pat)
+		if (!isdef && fn != "" && !(fn in ok) && code ~ pat)
 			printf "%s:%d: %s: %s\n", file, NR, fn, line
 		if (line ~ /^}/) fn = ""
 	}' "$1"
@@ -65,12 +71,12 @@ echo "  none"
 
 echo "== negative: a stray allocation is caught =="
 mkdir -p "$DIR/.stray"
-printf 'static int* s_p;\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\t/* a new target, in words\n\t   malloc(4) as well */\n\tint* p = (int*)malloc(4); /* new one */\n\tvoid* q = gs_scratch_get(&s, 4);\n}\n' > "$DIR/.stray/stray.c"
+printf 'static int* s_p;\nvoid* gs_thing_create(void)\n{\n\treturn 0;\n}\nvoid gs_renderer_hw_cpu_init(void)\n{\n\ts_p = malloc(4);\n}\n\nvoid draw(void)\n{\n\t/* a new target, in words\n\t   malloc(4) as well */\n\tint* p = (int*)malloc(4); /* new one */\n\tvoid* q = gs_scratch_get(&s, 4);\n}\n' > "$DIR/.stray/stray.c"
 H=$(scan "$DIR/.stray/stray.c" gs_renderer_hw_cpu_init stray.c)
 rm -rf "$DIR/.stray"
 case "$H" in
-	"stray.c:11: draw: "*"
-stray.c:12: draw: "*) echo "  caught: $H" ;;
+	"stray.c:15: draw: "*"
+stray.c:16: draw: "*) echo "  caught: $H" ;;
 	*) echo "  FAIL: the scan missed or misplaced it: '$H'"; exit 1 ;;
 esac
 echo "noalloc: ok"

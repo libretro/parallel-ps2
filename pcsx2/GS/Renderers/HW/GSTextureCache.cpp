@@ -187,10 +187,11 @@ GSTextureCache::GSTextureCache()
 	gs_flat_map_init(&m_surface_offset_cache, sizeof(SurfaceOffsetCacheKey), sizeof(SurfaceOffsetCacheValue));
 	ClearPageReadDraws();
 	memset(m_restored_pages, 0, sizeof(m_restored_pages));
-	/* (slots for what a frame purges down to, made now) */
-	gs_stable_map_reserve(&m_hash_cache, MAX_HASH_CACHE_SIZE);
-	/* (all of it now, for none of it mid-game) */
+	/* (all of each now, for none of it mid-game: an entry holds a
+	 * texture, and there are no more than the device's objects) */
+	gs_stable_map_reserve(&m_hash_cache, GS_TEXTURE_OBJECTS);
 	gs_flat_map_reserve(&m_palette_seen, PALETTE_SEEN_MAX);
+	gs_flat_map_reserve(&m_surface_offset_cache, S_SURFACE_OFFSET_CACHE_MAX_SIZE);
 	/* (LRPS2_TEST_NO_AUTO_INDEX: every palette expanded, as before, for
 	 * the tests to hold the index textures against) */
 	m_auto_index = !getenv("LRPS2_TEST_NO_AUTO_INDEX");
@@ -9445,6 +9446,11 @@ bool gs_tc_target_resize_texture(gs_tc_target* t, int new_unscaled_width, int ne
 void gs_tc_target_update(gs_tc_target* t, bool cannot_scale)
 {
 	TargetOfC(t)->Update(cannot_scale);
+}
+
+void gs_tc_target_apply_dirty(gs_tc_target* t)
+{
+	TargetOfC(t)->Update();
 }
 
 void gs_tc_flush_parked(u32 bp, u32 end_bp)

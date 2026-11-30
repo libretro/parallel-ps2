@@ -31,6 +31,9 @@
 #include "Config.h"
 #include "stubs.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 void stub_frontend_init(void);
 
 int g_gles = 0;
@@ -55,6 +58,7 @@ void gs_device_features_init(gs_device_features* f)
 void gs_device_init(gs_device* dev)
 {
 	gs_device_features_init(&dev->m_features);
+	gs_texture_objects_reserve();
 }
 
 void gs_device_deinit(gs_device* dev)

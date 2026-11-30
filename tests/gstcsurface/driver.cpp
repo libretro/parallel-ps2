@@ -107,6 +107,40 @@ static void compare(const gs_tc_target& c, const RefTarget& r, const char* after
 	CHECK(same_list(c.m_dirty, r.m_dirty), what, i);
 }
 
+/* The texture cache's: a full list applied to the texture, emptied. Only
+ * ever called on a full one. */
+static int s_applied, s_applied_full;
+extern "C" void gs_tc_target_apply_dirty(gs_tc_target* t)
+{
+	s_applied++;
+	s_applied_full += (t->m_dirty.count == GS_DIRTY_MAX);
+	t->m_dirty.count = 0;
+}
+
+/* What the C does where its list was full: the reference's operation as
+ * if the target had held only the rectangles it merged into the new one
+ * (the rest were applied), from where it started. after is the reference
+ * having run on the whole list: what it kept, but the new one at the end,
+ * is the rest. */
+template <class Op>
+static void as_applied(RefTarget& r, const RefTarget& before, Op op)
+{
+	const RefTarget after = r;
+	size_t k, j = 0;
+	r = before;
+	r.m_dirty.clear();
+	for (k = 0; k < before.m_dirty.size(); k++)
+	{
+		const GSDirtyRect& e = before.m_dirty[k];
+		if (j + 1 < after.m_dirty.size() && e.r.eq(after.m_dirty[j].r) && e.psm == after.m_dirty[j].psm &&
+			e.bw == after.m_dirty[j].bw && e.rgba._u32 == after.m_dirty[j].rgba._u32)
+			j++;
+		else
+			r.m_dirty.push_back(e);
+	}
+	op(r);
+}
+
 static void test_targets(int n)
 {
 	int i, k;
@@ -114,7 +148,8 @@ static void test_targets(int n)
 	{
 		gs_tc_target c = gs_tc_target();
 		RefTarget r;
-		const int dirty = (int)rnd_n(22);
+		/* (to a full list and past: what it holds then is applied) */
+		const int dirty = rnd_n(2) ? (int)rnd_n(GS_DIRTY_MAX + 1) : (int)rnd_n(22);
 
 		r.m_TEX0 = rnd_tex0();
 		r.m_unscaled_size = GSVector2i(64 * (1 + (int)rnd_n(20)), 32 * (1 + (int)rnd_n(30)));
@@ -178,8 +213,12 @@ static void test_targets(int n)
 				}
 				case 2:
 				{
+					const RefTarget before = r;
+					const int applied = s_applied;
 					const bool a = gs_tc_target_has_valid_bits(&c, psm, flag, flag2);
 					CHECK(a == r.HasValidBitsForFormat(psm, flag, flag2), "HasValidBitsForFormat's answer", i);
+					if (s_applied != applied)
+						as_applied(r, before, [&](RefTarget& t) { t.HasValidBitsForFormat(psm, flag, flag2); });
 					compare(c, r, "HasValidBitsForFormat", i);
 					break;
 				}
@@ -224,8 +263,13 @@ static void test_targets(int n)
 							default: d = GSVector4i(e.r.x + (int)rnd_n(8), e.r.y + (int)rnd_n(8), e.r.z - (int)rnd_n(8), e.r.w - (int)rnd_n(8)); break;
 						}
 					}
+					const RefTarget before = r;
+					const int applied = s_applied;
 					gs_tc_target_add_dirty(&c, d.v, dpsm, bw, m);
 					RefTarget::AddDirtyRectTarget(&r, d, dpsm, bw, m);
+					if (s_applied != applied)
+						as_applied(r, before, [&](RefTarget& t) { RefTarget::AddDirtyRectTarget(&t, d, dpsm, bw, m); });
+					CHECK(c.m_dirty.count <= GS_DIRTY_MAX, "the list holds no more than it can", i);
 					compare(c, r, "AddDirtyRectTarget", i);
 					break;
 				}
@@ -450,8 +494,11 @@ static void test_lists(int n)
 					for (j = 0; j < m; j++)
 					{
 						const GSDirtyRect d(rnd_rect(), rnd_psm(), rnd_n(16), rnd_rgba());
-						c[a].push_back(d);
-						r[a].push_back(d);
+						/* (full, it takes no more) */
+						const bool took = c[a].push_back(d);
+						CHECK(took == (r[a].size() < GS_DIRTY_MAX), "a push takes until the list is full", i);
+						if (took)
+							r[a].push_back(d);
 					}
 					break;
 				}
@@ -499,6 +546,7 @@ int main(int argc, char** argv)
 	gs_psm_init();
 	gs_util_init();
 	test_targets(n);
+	CHECK(s_applied > 0 && s_applied == s_applied_full, "full lists applied, and only those", 0);
 	test_lists(n / 4);
 	test_regions(n);
 	test_palette_keys(n / 4);

@@ -83,8 +83,12 @@ static int d_map(DTEX d, const int* rc)
 
 #include "scenario.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 int main(int argc, char** argv)
 {
+	gs_texture_objects_reserve();
 	fk_init();
 	scenario();
 	printf("d3d11texture: %016llx\n", fk_hash);

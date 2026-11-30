@@ -34,6 +34,9 @@
 #include "Config.h"
 #include "stubs.h"
 
+/* (made with the device, as the core's gs_device_init does) */
+void gs_texture_objects_reserve(void);
+
 gs_device* gs_device_new_d3d11(void);
 void gs_d3d11_negotiate_hw_interface(retro_environment_t cb);
 
@@ -134,6 +137,7 @@ void gs_device_init(gs_device* dev)
 {
 	memset(dev, 0, sizeof(*dev));
 	gs_device_features_init(&dev->m_features);
+	gs_texture_objects_reserve();
 }
 
 void gs_device_deinit(gs_device* dev)

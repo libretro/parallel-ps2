@@ -346,6 +346,9 @@ void gs_tc_target_update_validity(gs_tc_target* t, const int r[4], bool can_resi
  * local memory: merged with what it lines up with, or skipped where one
  * as written holds it */
 void gs_tc_target_add_dirty(gs_tc_target* t, const int r[4], u32 psm, u32 bw, RGBAMask rgba);
+/* The texture cache's: t's dirty rects applied to its texture, the list
+ * emptied (left as it is when the texture cannot be updated) */
+void gs_tc_target_apply_dirty(gs_tc_target* t);
 
 #ifdef __cplusplus
 }
