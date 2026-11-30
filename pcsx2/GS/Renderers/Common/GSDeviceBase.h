@@ -350,6 +350,13 @@ typedef struct gs_hw_blend
 	u16 flags;
 	u8 op, src, dst;
 } gs_hw_blend;
+
+/* The factors (GSDevice::BlendFactor) the alpha channel's blend is made
+ * with, by value, and how many ops there are */
+#define GS_HW_BLEND_SRC1_ALPHA 10
+#define GS_HW_BLEND_INV_SRC1_ALPHA 11
+#define GS_HW_BLEND_CONST_ONE 14
+#define GS_HW_BLEND_CONST_ZERO 15
 extern const gs_hw_blend gs_hw_blend_map[81];
 
 /* A new device of each kind, made in its backend's own file; NULL where

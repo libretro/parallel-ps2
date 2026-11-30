@@ -8,7 +8,9 @@
 # GSTextureVK.c releasing a texture's framebuffers whatever its type:
 # VKDEV_ROOT=<that checkout> runs this there (the .cpp built with CXX) and
 # prints its hashes without checking them. The C device must also destroy
-# every object it made, and use none it has destroyed.
+# every object it made, and use none it has destroyed. Those runs leave out
+# the output parts the warm-up thread builds ahead (the C++ device had
+# none); a last run of context 3 has them, against its own hash.
 #
 # stubs_vk.c is gen_stubs.py's, from vk.xml and the hooks in stubs.c;
 # written again (python3) if those change.
@@ -45,7 +47,7 @@ LC="$HERE/libretro/libretro-common"
 INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/common -I$ROOT/common/include -I$ROOT/3rdparty/include -isystem $HERE/3rdparty/vulkan-headers/include -I$LC/include -I$DIR"
 DEFS="-D__LIBRETRO__ -DHAVE_VULKAN -DENABLE_VULKAN -DHAVE_THREADS"
 C89="-std=gnu99 -Wall -Wno-unused-function -Werror=implicit-function-declaration"
-CSRC="$DIR/main.c $DIR/stubs.c $DIR/stubs_vk.c $DIR/unused.c $V/GSTextureVK.c $V/GSVulkanHeap.c $V/VKBuilders.c $V/VKSpirvPatch.c $V/VKStreamBuffer.c $ROOT/pcsx2/GS/Renderers/Common/GSTextureBase.c $ROOT/pcsx2/GS/Renderers/HW/GSObjectPool.c $ROOT/pcsx2/GS/Renderers/Common/GSTextureFormat.c $ROOT/pcsx2/GS/Renderers/Common/GSFlatMap.c $LC/memmap/memalign.c $LC/queues/retro_spsc.c $LC/encodings/encoding_xxh3.c $LC/features/features_cpu.c $LC/compat/compat_strl.c"
+CSRC="$DIR/main.c $DIR/blendmap.c $DIR/stubs.c $DIR/stubs_vk.c $DIR/unused.c $V/GSTextureVK.c $V/GSVulkanHeap.c $V/VKBuilders.c $V/VKSpirvPatch.c $V/VKStreamBuffer.c $ROOT/pcsx2/GS/Renderers/Common/GSTextureBase.c $ROOT/pcsx2/GS/Renderers/HW/GSObjectPool.c $ROOT/pcsx2/GS/Renderers/Common/GSTextureFormat.c $ROOT/pcsx2/GS/Renderers/Common/GSFlatMap.c $LC/memmap/memalign.c $LC/queues/retro_spsc.c $LC/encodings/encoding_xxh3.c $LC/features/features_cpu.c $LC/compat/compat_strl.c"
 [ -f "$V/GSDeviceVK.c" ] && CSRC="$CSRC $V/GSDeviceVK.c"
 
 for f in $CSRC; do
@@ -64,7 +66,7 @@ EXPECTED="f2d6bff461635479 82779e8b3a0265eb df2eef6ab1ef88df de1e9af3bcacda97"
 fail=0
 c=0
 for want in $EXPECTED; do
-  line=$($RUN "$TMP/vkdevice" $c)
+  line=$(LRPS2_TEST_VK_NO_OUTPUT_SEED=1 $RUN "$TMP/vkdevice" $c)
   echo "$line"
   got=$(echo "$line" | sed -n 's/.*log \([0-9a-f]*\)$/\1/p')
   case "$line" in
@@ -81,5 +83,15 @@ for want in $EXPECTED; do
   fi
   c=$((c + 1))
 done
+# The C device also builds output parts ahead where the C++ one did not
+# (the comparison runs without them): context 3 with them, its own log.
+if [ -z "$VKDEV_ROOT" ]; then
+  line=$($RUN "$TMP/vkdevice" 3)
+  echo "$line"
+  case "$line" in
+    *" 0 objects left, 0 calls on released ones, log 7591538c14f4b472") ;;
+    *) echo "FAIL: context 3 with its output parts built ahead"; fail=1 ;;
+  esac
+fi
 [ $fail = 0 ] || exit 1
 echo "vkdevice: ok"

@@ -1071,6 +1071,13 @@ static bool vkd_create_device(gs_device_vk* dev, const char** required_device_ex
 	 * enable; they are taken once the device is made, if the instance's
 	 * version lets them be resolved. */
 	eds_core = !oe->vk_ext_extended_dynamic_state && dev->device_properties.apiVersion >= VK_API_VERSION_1_3;
+	/* (LRPS2_TEST_VK_NO_EDS: the depth/stencil state in the pipelines, for
+	 * the tests: tests/vkpipewarm) */
+	if (getenv("LRPS2_TEST_VK_NO_EDS"))
+	{
+		oe->vk_ext_extended_dynamic_state = 0;
+		eds_core                          = false;
+	}
 
 	eds_feature.sType                = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
 	eds_feature.pNext                = NULL;
@@ -4619,7 +4626,9 @@ static VkPipeline vkd_get_tfx_pipeline(gs_device_vk* dev, const gs_vk_pipeline_s
  *  - the vertex part (TFX_LIB_PR, with the vertex input): the topology
  *    and the vertex selector;
  *  - the output part (TFX_LIB_FO): the blend and the colour mask. It has
- *    no shader in it, and is the only part made on the render thread. */
+ *    no shader in it; the list's and the likeliest blends' are built by
+ *    the warm-up thread (vkd_tfx_output_seed), and one not there yet is
+ *    the only part made on the render thread. */
 #define TFX_LIB_FS 0
 #define TFX_LIB_PR 1
 #define TFX_LIB_FO 2
@@ -4761,6 +4770,87 @@ static u32 vkd_tfx_library_cover(bool barrier, bool dynamic_ds, gs_vk_pipeline_s
 					n++;
 				}
 	}
+	return n;
+}
+
+/* The output parts draws are likeliest to ask for, by render pass as the
+ * cover has them (the alpha test's first pass, and DATE's last pass, each
+ * a pass of their own): every blend gs_hw_blend_map has and the ones
+ * EmulateBlending makes of its entries (the source factor one: an
+ * accumulation, a blend mix), each with the alpha channel's three blends
+ * (kept, Ad kept for a second pass, the alpha test's SRC1 alpha), and
+ * none; all with every channel written first, then with the alpha masked.
+ * Stores up to cap of their library keys, and returns how many there are
+ * (some the same: the thread builds each once). */
+static u32 vkd_tfx_output_seed(bool barrier, bool dynamic_ds, gs_vk_pipeline_selector* out, u32 cap)
+{
+	static const u8 passes[][4] = {
+		{1, 1, 0, 0}, {1, 0, 0, 0}, {0, 1, 0, 0}, {1, 1, 1, 0}, {1, 0, 1, 0},
+		{1, 1, 0, 1}, {1, 0, 0, 1}, {1, 1, 1, 1}, {1, 0, 1, 1}};
+	static const u8 alpha[][2] = {{GS_HW_BLEND_CONST_ONE, GS_HW_BLEND_CONST_ZERO},
+		{GS_HW_BLEND_CONST_ZERO, GS_HW_BLEND_CONST_ONE}, {GS_HW_BLEND_SRC1_ALPHA, GS_HW_BLEND_INV_SRC1_ALPHA}};
+	static const u8 masks[2] = {0xF, 0x7};
+	const u32 npasses = (u32)VK_ARRAY_SIZE(passes) + 2;
+	u32 n = 0, m, i, date, b, v, a;
+
+	for (m = 0; m < VK_ARRAY_SIZE(masks); m++)
+		for (i = 0; i < npasses; i++)
+			for (date = 0; date < 2; date++)
+			{
+				gs_vk_pipeline_selector base;
+				memset(&base, 0, sizeof(base));
+				if (i < VK_ARRAY_SIZE(passes))
+				{
+					if (passes[i][3] && !barrier)
+						continue;
+					base.rt                  = passes[i][0];
+					base.ds                  = passes[i][1];
+					base.ps.colclip_hw       = passes[i][2];
+					base.feedback_loop_flags = passes[i][3] ? GS_VK_FBL_RT : 0;
+					if (date)
+					{
+						if (!base.rt)
+							continue;
+						base.ps.date = 3;
+					}
+				}
+				else
+				{
+					if (date)
+						continue;
+					base.rt      = 1;
+					base.ds      = i - (u32)VK_ARRAY_SIZE(passes);
+					base.ps.date = 1;
+				}
+				base.cms.key = masks[m];
+				/* none, then the map's, as made and as EmulateBlending makes them */
+				for (b = 0; b <= VK_ARRAY_SIZE(gs_hw_blend_map); b++)
+					for (v = 0; v < (b ? 3u : 1u); v++)
+						for (a = 0; a < (b ? VK_ARRAY_SIZE(alpha) : 1u); a++)
+						{
+							gs_vk_pipeline_selector s = base;
+							gs_vk_pipeline_selector k;
+							if (b)
+							{
+								const gs_hw_blend* e = &gs_hw_blend_map[b - 1];
+								s.bs.enable           = 1;
+								s.bs.op               = e->op;
+								s.bs.src_factor       = v ? GS_HW_BLEND_CONST_ONE : e->src;
+								s.bs.dst_factor       = (v == 1) ? GS_HW_BLEND_CONST_ONE : e->dst;
+								s.bs.src_factor_alpha = alpha[a][0];
+								s.bs.dst_factor_alpha = alpha[a][1];
+							}
+							if (!base.rt)
+							{
+								s.bs.key  = 0;
+								s.cms.key = 0;
+							}
+							vkd_tfx_pipeline_key(&k, &s);
+							if (n < cap)
+								vkd_tfx_library_key(&out[n], &k, TFX_LIB_FO, dynamic_ds);
+							n++;
+						}
+			}
 	return n;
 }
 
@@ -5294,6 +5384,9 @@ struct gs_vk_pipeline_warm
 	gs_vk_pipeline_selector* cover; /* vkd_tfx_library_cover's, built first */
 	u8* cover_parts;
 	u32 cover_count;
+	gs_vk_pipeline_selector* fo;    /* vkd_tfx_output_seed's, built after the list */
+	u32 fo_count;
+	gs_flat_map_t fo_made;          /* the output parts built, each once */
 	bool libs_only;                 /* LRPS2_TEST_VK_WARM_LIBS_ONLY: the list's
 	                                 * libraries, not its pipelines */
 	gs_vk_modules mods;             /* the thread's own */
@@ -5406,6 +5499,34 @@ static bool vkd_pipeline_warm_siblings(struct gs_vk_pipeline_warm* w)
 	return true;
 }
 
+/* An output part, once: false when told to stop */
+static bool vkd_pipeline_warm_output(struct gs_vk_pipeline_warm* w, const gs_vk_pipeline_selector* lk)
+{
+	vkd_warm_result res;
+	int inserted;
+	u8* made;
+
+	while (vkd_pipeline_warm_do_job(w))
+		;
+	if (retro_atomic_load_acquire_int(&w->stop))
+		return false;
+	made = (u8*)gs_flat_map_insert(&w->fo_made, lk, gs_key_hash(lk, sizeof(*lk)), &inserted);
+	if (!made || (!inserted && *made))
+		return true;
+	*made = 1;
+	memset(&res, 0, sizeof(res));
+	res.util     = GS_VK_UP_COUNT;
+	res.dynamic  = 2 + TFX_LIB_FO;
+	res.sel      = *lk;
+	res.pipeline = vkd_build_tfx_pipeline(w->dev, lk, &w->mods, w->cache, false, s_tfx_lib_flags[TFX_LIB_FO]);
+	if (res.pipeline != VK_NULL_HANDLE)
+	{
+		w->libs_built++;
+		vkd_pipeline_warm_result_put(w, &res);
+	}
+	return true;
+}
+
 /* Builds the utility pipelines; with libraries the cover, the listed keys
  * (what the last session drew with, so most likely what this one draws
  * with first), then their siblings' pixel shader parts; without, the
@@ -5454,10 +5575,22 @@ static void vkd_pipeline_warm_thread(void* data)
 		w->libs_built++;
 		vkd_pipeline_warm_result_put(w, &res);
 	}
-	/* without libraries: a sibling for every listed state */
-	if (!w->dev->optional_extensions.vk_ext_graphics_pipeline_library && !w->libs_only
+	/* a sibling for every listed state: without libraries the sibling,
+	 * with them its pixel shader part where the cover has not got it (the
+	 * depth/stencil state not on the command buffer), and its output part */
+	if (!(w->libs_only && !w->dev->optional_extensions.vk_ext_graphics_pipeline_library)
 		&& !vkd_pipeline_warm_siblings(w))
 		goto done;
+	if (w->dev->optional_extensions.vk_ext_graphics_pipeline_library)
+		for (i = 0; i < w->count; i++)
+		{
+			gs_vk_pipeline_selector sk = w->list[i];
+			gs_vk_pipeline_selector lk;
+			VKDynamicPS(&sk.ps);
+			vkd_tfx_library_key(&lk, &sk, TFX_LIB_FO, w->dev->optional_extensions.vk_ext_extended_dynamic_state);
+			if (!vkd_pipeline_warm_output(w, &lk))
+				goto done;
+		}
 	retro_atomic_store_release_int(&w->covered, 1);
 	retro_eventcount_notify(&w->covered_ev);
 
@@ -5477,9 +5610,10 @@ static void vkd_pipeline_warm_thread(void* data)
 		vkd_pipeline_warm_result_put(w, &res);
 	}
 
-	/* (with libraries the siblings' pixel shader parts, after the list) */
-	if (w->dev->optional_extensions.vk_ext_graphics_pipeline_library && !vkd_pipeline_warm_siblings(w))
-		goto done;
+	/* the output parts draws are likeliest to ask for */
+	for (i = 0; i < w->fo_count; i++)
+		if (!vkd_pipeline_warm_output(w, &w->fo[i]))
+			goto done;
 
 	/* the render thread's, as it asks */
 	for (;;)
@@ -5514,12 +5648,44 @@ static void vkd_pipeline_warm_start(gs_device_vk* dev)
 	const bool cover      = dev->optional_extensions.vk_ext_graphics_pipeline_library && !dev->gpl_failed;
 	const u32 cover_count = cover ? vkd_tfx_library_cover(dev->base.m_features.texture_barrier,
 		dev->optional_extensions.vk_ext_extended_dynamic_state, NULL, NULL, 0) : 0u;
-	const u32 results = GS_VK_UP_COUNT + cover_count + 2 * dev->plist_count + PIPELINE_JOBS;
+	/* (the output parts: the seed's, and one for each listed key at most;
+	 * LRPS2_TEST_VK_NO_OUTPUT_SEED leaves the seed out, for the tests) */
+	const u32 seed_count = (cover && !getenv("LRPS2_TEST_VK_NO_OUTPUT_SEED")) ? vkd_tfx_output_seed(dev->base.m_features.texture_barrier,
+		dev->optional_extensions.vk_ext_extended_dynamic_state, NULL, 0) : 0u;
+	const u32 results = GS_VK_UP_COUNT + cover_count + 3 * dev->plist_count + seed_count + PIPELINE_JOBS;
 
 	if (dev->warm)
 		return;
 	if (!(w = (struct gs_vk_pipeline_warm*)calloc(1, sizeof(*w))))
 		return;
+	gs_flat_map_init(&w->fo_made, sizeof(gs_vk_pipeline_selector), 1);
+	if (seed_count)
+	{
+		/* each once, in the seed's order; marked not built (0) */
+		gs_vk_pipeline_selector* seed = (gs_vk_pipeline_selector*)malloc(seed_count * sizeof(*seed));
+		u32 i;
+		w->fo = (gs_vk_pipeline_selector*)malloc(seed_count * sizeof(*w->fo));
+		if (!seed || !w->fo || !gs_flat_map_reserve(&w->fo_made, seed_count + dev->plist_count))
+		{
+			free(seed);
+			goto fail;
+		}
+		vkd_tfx_output_seed(dev->base.m_features.texture_barrier,
+			dev->optional_extensions.vk_ext_extended_dynamic_state, seed, seed_count);
+		for (i = 0; i < seed_count; i++)
+		{
+			int inserted;
+			u8* made = (u8*)gs_flat_map_insert(&w->fo_made, &seed[i], gs_key_hash(&seed[i], sizeof(seed[i])), &inserted);
+			if (made && inserted)
+			{
+				*made                = 0;
+				w->fo[w->fo_count++] = seed[i];
+			}
+		}
+		free(seed);
+		/* (the tables take them all without growing) */
+		gs_flat_map_reserve(&dev->tfx_fo_libs, dev->tfx_fo_libs.count + w->fo_count + dev->plist_count);
+	}
 	if (cover_count)
 	{
 		w->cover       = (gs_vk_pipeline_selector*)malloc(cover_count * sizeof(*w->cover));
@@ -5595,6 +5761,8 @@ fail:
 	free(w->list);
 	free(w->cover);
 	free(w->cover_parts);
+	free(w->fo);
+	gs_flat_map_free(&w->fo_made);
 	free(w);
 }
 
@@ -5637,7 +5805,9 @@ static bool vkd_pipeline_warm_take(gs_device_vk* dev)
 		else if (res.dynamic >= 2)
 		{
 			int inserted;
-			VkPipeline* lib = vk_pipe_entry((res.dynamic == 2 + TFX_LIB_FS) ? &dev->tfx_fs_libs : &dev->tfx_pr_libs,
+			VkPipeline* lib = vk_pipe_entry((res.dynamic == 2 + TFX_LIB_FS) ? &dev->tfx_fs_libs
+					: (res.dynamic == 2 + TFX_LIB_PR)                    ? &dev->tfx_pr_libs
+					                                                       : &dev->tfx_fo_libs,
 				&res.sel, &inserted);
 			if (lib && *lib == VK_NULL_HANDLE)
 				*lib = res.pipeline;
@@ -5715,6 +5885,8 @@ static void vkd_pipeline_warm_stop(gs_device_vk* dev)
 	free(w->list);
 	free(w->cover);
 	free(w->cover_parts);
+	free(w->fo);
+	gs_flat_map_free(&w->fo_made);
 	free(w);
 	dev->warm           = NULL;
 	dev->jobs_in_flight = 0;

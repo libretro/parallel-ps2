@@ -41,7 +41,10 @@
 #  - with graphics pipeline libraries, every shader part a sibling links
 #    from is built before the device is handed over, and from nothing a
 #    new key draws with a sibling linked from them, nothing built on the
-#    render thread; without them (LRPS2_TEST_VK_NO_GPL) every pipeline is
+#    render thread; with the list, the output parts its keys draw with
+#    are built before the device is handed over too, so none is made on
+#    the render thread (from nothing, the likeliest blends' are built
+#    after it); without them (LRPS2_TEST_VK_NO_GPL) every pipeline is
 #    built whole on it, as before; the picture is the same every way - which
 #    holds the pixel shader part of a sibling that blends with its second
 #    output (dual_blend: (Cs - Cd) * As + Cd, As none of Cs's channels)
@@ -343,10 +346,13 @@ done
 #  - from nothing, nothing is built on the render thread: every shader
 #    part a sibling links from (TFXLibraryCover) is built by the thread
 #    before the device is handed over, so every new key draws at once with
-#    a sibling linked from them while the thread builds its own, and only
-#    output parts (no shader) are made on the render thread;
+#    a sibling linked from them while the thread builds its own, and at
+#    most output parts (no shader) are made on the render thread - none
+#    when the thread's likeliest blends came first;
 #  - with the parts there and the list's pipelines not built
-#    (LRPS2_TEST_VK_WARM_LIBS_ONLY, so every key is a miss), likewise;
+#    (LRPS2_TEST_VK_WARM_LIBS_ONLY, so every key is a miss), likewise,
+#    and no output part either, with the likeliest blends' left out
+#    (LRPS2_TEST_VK_NO_OUTPUT_SEED): the list's are built before handover;
 #  - the picture is the same either way.
 # 7. Without the libraries, every pipeline is built whole as before them,
 # and the picture is the same too. (Those builds are on the draw path:
@@ -358,7 +364,7 @@ for c in $CASES; do
 	run "$c.libs" $c "$WORK/libs"
 	grep -q "Graphics pipeline libraries are in use" "$WORK/$c.libs.log" || { echo "  skip: no graphics pipeline libraries on this device"; break; }
 	rm -f "$WORK/libs/pcsx2/cache/vulkan_pipelines.bin"
-	RUN_ENV=LRPS2_TEST_VK_WARM_LIBS_ONLY=1 run "$c.linked" $c "$WORK/libs"
+	RUN_ENV="LRPS2_TEST_VK_WARM_LIBS_ONLY=1 LRPS2_TEST_VK_NO_OUTPUT_SEED=1" run "$c.linked" $c "$WORK/libs"
 	RUN_ENV=LRPS2_TEST_VK_NO_GPL=1 run "$c.whole" $c "$WORK/whole"
 	a=$(image "$c.cold")
 	for r in libs linked whole; do
@@ -375,11 +381,42 @@ for c in $CASES; do
 		k=$(sed -n 's/.*libraries: \([0-9]*\) built on the render thread.*/\1/p' "$WORK/$c.$r.log")
 		[ "${k:-0}" = 0 ] || { echo "  FAIL: $c ($r) built $k shader libraries on the render thread"; fail=1; }
 	done
+	o=$(sed -n 's/.* \([0-9]*\) output parts made.*/\1/p' "$WORK/$c.linked.log")
+	[ "${o:-0}" = 0 ] || { echo "  FAIL: $c made $o output parts on the render thread with the list's built ahead"; fail=1; }
 	[ "${l0:-0}" -gt 0 ] || { echo "  FAIL: $c linked no sibling from nothing"; fail=1; }
 	[ "${l:-0}" -gt 0 ] || { echo "  FAIL: $c linked no sibling from its libraries"; fail=1; }
 	grep -q "Graphics pipeline libraries are NOT in use" "$WORK/$c.whole.log" || { echo "  FAIL: $c: the libraries were not left off"; fail=1; }
 	printf '  %s: from nothing none built on the render thread, %s siblings linked (%s without libraries); with the list %s linked (longest frame %s)\n' \
 		$c "${l0:-0}" "$(here "$c.whole")" "${l:-0}" "$(longest "$c.linked")"
+done
+
+# 7b. With the libraries and the depth/stencil state in the pipelines
+# (LRPS2_TEST_VK_NO_EDS, as on a device without extended dynamic state),
+# the pixel shader parts hold that state, so the cover has none of them:
+# from nothing a new key's own pipeline is built on the render thread; with
+# the list, the parts its keys link from are built before the device is
+# handed over, so every key draws at once with a sibling linked from them,
+# and nothing is built on the render thread.
+for c in $CASES; do
+	rm -rf "$WORK/noeds"
+	mkdir -p "$WORK/noeds"
+	RUN_ENV=LRPS2_TEST_VK_NO_EDS=1 run "$c.noeds" $c "$WORK/noeds"
+	grep -q "Graphics pipeline libraries are in use" "$WORK/$c.noeds.log" || break
+	grep -q "Extended dynamic state (depth/stencil) is NOT in use" "$WORK/$c.noeds.log" \
+		|| { echo "  FAIL: $c: the dynamic depth/stencil state was not left off"; fail=1; }
+	rm -f "$WORK/noeds/pcsx2/cache/vulkan_pipelines.bin"
+	# (and no time between loading and the first frame: the parts are
+	# there because they came before the device, not because there was time)
+	VKPW_PAUSE_MS=0 RUN_ENV="LRPS2_TEST_VK_NO_EDS=1 LRPS2_TEST_VK_WARM_LIBS_ONLY=1" run "$c.noeds2" $c "$WORK/noeds"
+	b=$(image "$c.noeds2")
+	if [ -z "$b" ] || [ "$(image "$c.cold")" != "$b" ]; then
+		echo "  FAIL: $c (no dynamic depth/stencil, the list) presents another picture"
+		fail=1
+	fi
+	[ "$(here "$c.noeds2")" = 0 ] \
+		|| { echo "  FAIL: $c built $(here "$c.noeds2") on the render thread with the list's parts built ahead (no dynamic depth/stencil)"; fail=1; }
+	printf '  %s without dynamic depth/stencil: %s built on the render thread from nothing, none with the list\n' \
+		$c "$(here "$c.noeds")"
 done
 
 # 8. No run asked the device for VK_EXT_extended_dynamic_state3: the blend

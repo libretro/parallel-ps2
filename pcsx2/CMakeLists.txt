@@ -373,6 +373,7 @@ set(pcsx2GSSources
 	GS/Renderers/Common/GSTexturePool.c
 	GS/Renderers/Common/GSTexturePool.h
 	GS/Renderers/Common/GSDeviceBase.h
+	GS/Renderers/Common/GSHwBlendMap.inl
 	GS/Renderers/Common/GSPresent.h
 	GS/Renderers/Common/GSScratch.c
 	GS/Renderers/Common/GSScratch.h

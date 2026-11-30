@@ -249,15 +249,20 @@ remove, most-played first:
   hold): `vkd_get_tfx_pipeline_missed` (GSDeviceVK.c) builds a key of a state no
   pipeline list held whole (`vkd_build_tfx_pipeline`) and lists it; with no
   warm-up thread every key is built so. The utility pipelines and a
-  sibling for every listed state are built before the device is handed
-  over, so a listed key the thread has not got to draws with its
-  sibling: `tests/vkpipewarm` holds a run with the list and no time
-  between loading and the first frame to none built on the render
-  thread. With the
-  libraries, the warm-up thread builds every shader part a sibling links
-  from (`TFXLibraryCover`) before the device is handed over, and the draw
-  path only makes output parts (no shader) and links; `tests/vkpipewarm`
-  holds a run from nothing to none built on the render thread.
+  sibling for every listed state (with libraries, the pixel shader parts
+  it links from) are built before the device is handed over, so a listed
+  key the thread has not got to draws with its sibling: `tests/vkpipewarm`
+  holds a run with the list and no time between loading and the first
+  frame to none built on the render thread, with the libraries and
+  without the dynamic depth/stencil state too. With the libraries, the
+  warm-up thread builds every shader part a sibling links from
+  (`TFXLibraryCover`) before the device is handed over, and the listed
+  keys' output parts, then the likeliest blends' (`vkd_tfx_output_seed`);
+  the draw path links, and makes an output part (no shader) only for a
+  blend neither had; `tests/vkpipewarm` holds a run from nothing to none
+  built on the render thread, and one with the list to no output part
+  made there. A miss is never drawn with another blend, skipped, or
+  waited for: the pixel the key's own pipeline draws is the only one.
 - D3D12: no shader is compiled on the draw path. Every vertex shader and
   the dynamic pixel shaders (D3D11's, the key in root constants) are
   built as the device is created; a draw whose pipeline is not ready
