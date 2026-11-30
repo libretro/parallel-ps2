@@ -45,6 +45,16 @@ typedef struct gs_sw_hires_tex
 
 /* The row and column tables of a frame and z buffer in the 2x memory,
  * as GSPixelOffset4's are in local memory. */
+/* As many frame and z buffer pairs' tables as the 2x memory keeps at
+ * once: past them the draws using them are finished and all are made
+ * again as they are drawn to */
+#define GS_HR_OFFSETS 32
+/* The widest row of colours a 2x read takes: the display's width at 2x */
+#define GS_HR_COLBUF 8192
+/* The largest 2x texture, texels and all: 1024x512 native; a larger one
+ * is drawn from its native texels */
+#define GS_HR_TEX_LARGEST (2048u * 1024u * 4u + 64u)
+
 typedef struct gs_sw_hires_offset
 {
 	gs_point row[4096];
@@ -78,10 +88,14 @@ typedef struct gs_renderer_sw
 	u8* hr_vm;
 	u32* hr_output;
 	gs_sw_hires_tex* hr_tex;        /* the last 2x texture, for the draws after it */
-	gs_hr_layout_t* hr_layout[64];
+	gs_hr_layout_t* hr_layout[64];  /* by hires_key, into hr_layouts */
+	gs_hr_layout_t* hr_layouts;     /* every layout, made with the 2x memory */
 	u64 hr_tex_key[3];              /* its TEX0, TEXA and the sum of its pages' generations */
-	gs_flat_map_t hr_offsets;       /* gs_fzb_key -> gs_sw_hires_offset* */
-	u32* hr_colbuf;                 /* a row of colours, as wide as the widest read so far */
+	gs_flat_map_t hr_offsets;       /* gs_fzb_key -> gs_sw_hires_offset*, into hr_offset_room */
+	gs_sw_hires_offset* hr_offset_room; /* GS_HR_OFFSETS tables, made with the 2x memory */
+	u32 hr_offsets_made;
+	gs_ring_heap hr_heap;           /* the 2x textures */
+	u32* hr_colbuf;                 /* a row of colours, GS_HR_COLBUF wide */
 	size_t hr_colbuf_size;
 	size_t hr_output_size;
 	gs_hr_pages_t hr_pages;

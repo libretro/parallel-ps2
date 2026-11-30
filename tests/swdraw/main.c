@@ -243,7 +243,7 @@ static unsigned      s_ram_spin;
  * each a run of them sent after waiting a number of vsyncs, and then
  * optionally read a number of quadwords back from the GS (a local to host
  * transfer the kick set up) into RAM at 0x200000 + 0x1000 * the kick. */
-#define SL_MAX_QW    1024
+#define SL_MAX_QW    2048
 #define SL_MAX_KICKS 16
 static unsigned      s_qw_count;
 static unsigned      s_qw[SL_MAX_QW][4];
@@ -446,6 +446,7 @@ static void frame_draw(int after_t4)
 }
 
 static void case_frame_ct32(void) { frame_draw(0); }
+
 static void case_frame_after_t4(void) { frame_draw(1); }
 
 /* A shaded triangle down to the last line of the display, and the same
@@ -2483,6 +2484,30 @@ static void case_date_mid_scene(void)
 	s_smode1_lo = 0x40834504u;
 }
 
+/* A sprite in each of 140 frames, a page apart, each a different frame
+ * for the renderer to keep 2x row and column tables of, and again: more
+ * than it keeps at once, so it finishes the draws and makes them again.
+ * Each lands in its own 64x32 cell of the display. */
+static void case_many_frames(void)
+{
+	unsigned r, c, pass, first = s_qw_count;
+	stream_draw_setup(2 * 140 * 5, 0);
+	/* (twice round: the second finds every frame's tables made again) */
+	for (pass = 0; pass < 2; pass++)
+		for (r = 0; r < 14; r++)
+			for (c = 0; c < 10; c++)
+			{
+				qw((10u << 16) | (10 * r + c), 0, GS_FRAME_1, 0);
+				qw(6, 0, GS_PRIM, 0);                          /* sprite */
+				qw(0x80000000u | ((r * 18u) << 16) | ((c * 25u + pass * 64u) << 8) | ((r + c) * 9u), 0x3f800000u,
+					GS_RGBAQ, 0);
+				qw((unsigned)XY(8 + 8 * pass, 8 + 4 * pass), 0, GS_XYZ2, 0);
+				qw((unsigned)XY(16 + 4 * c + 8 * pass, 16 + r + 4 * pass), 0, GS_XYZ2, 0);
+			}
+	kick(first, s_qw_count - first, 0);
+	s_run_frames = 30;
+}
+
 /* Destination alpha with depth masked, so the stencil it is tested
  * through is a depth target made for the draw, after a frame that has
  * read the target back and read 72 different 1024x512 32-bit textures:
@@ -3809,6 +3834,8 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "frame_ct32",      case_frame_ct32,    "1" },
 	{ "frame_after_t4",  case_frame_after_t4, "1" },
 	{ "frame_ct32_2x",   case_frame_ct32,    "2" },
+	{ "many_frames",     case_many_frames,   "1" },
+	{ "many_frames_2x",  case_many_frames,   "2" },
 	{ "frame_after_t4_2x", case_frame_after_t4, "2" },
 	{ "gif_split",       case_gif_split,     "1" },
 	{ "copy_then_upload", case_copy_then_upload, "1" },

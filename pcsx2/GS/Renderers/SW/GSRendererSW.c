@@ -205,13 +205,11 @@ typedef struct sw_shared_header
 
 #define SW_SHARED_HEADER(sd) (((sw_shared_header*)(void*)(sd)) - 1)
 
+/* (the texels after it, in one piece of the 2x textures' heap) */
 static void hires_tex_release(gs_sw_hires_tex* t)
 {
 	if (t && retro_atomic_fetch_sub_int(&t->refs, 1) == 1)
-	{
-		memalign_free(t->texels);
-		memalign_free(t);
-	}
+		gs_ring_heap_free(t);
 }
 
 static void use_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
@@ -313,8 +311,11 @@ static sw_shared* shared_new(gs_renderer_sw* sw)
 {
 	sw_shared_header* h = (sw_shared_header*)gs_ring_heap_alloc_prefixed(&sw->vertex_heap, sizeof(sw_shared),
 		32 - 1, sizeof(sw_shared_header));
-	sw_shared* sd = (sw_shared*)(h + 1);
+	sw_shared* sd;
 
+	if (!h)
+		return NULL;
+	sd = (sw_shared*)(h + 1);
 	h->size = (u32)(sizeof(sw_shared) + sizeof(sw_shared_header));
 	retro_atomic_store_release_int(&h->refcnt, 1);
 
@@ -451,22 +452,19 @@ static u32 hires_key(u32 psm)
 	}
 }
 
+/* (made with the 2x memory, one for each key) */
 static const gs_hr_layout_t* hires_layout(gs_renderer_sw* sw, u32 psm)
 {
 	const u32 key = hires_key(psm);
+	return (key == 0xff) ? NULL : sw->hr_layout[key];
+}
+
+static void hires_layout_make(gs_hr_layout_t* l, u32 key)
+{
 	const gs_psm_attr* p;
-	gs_hr_layout_t* l;
 	int i;
 
-	if (key == 0xff)
-		return NULL;
-	if (sw->hr_layout[key])
-		return sw->hr_layout[key];
-
-	l = (gs_hr_layout_t*)calloc(1, sizeof(*l));
-	if (!l)
-		return NULL;
-
+	memset(l, 0, sizeof(*l));
 	p = &gs_psm[key];
 	l->pw         = p->pgs.x;
 	l->ph         = p->pgs.y;
@@ -477,23 +475,12 @@ static const gs_hr_layout_t* hires_layout(gs_renderer_sw* sw, u32 psm)
 	for (i = 0; i < l->pw; i++)
 		l->swcol[i] = (int)(gs_swizzle_pa(&p->info, i, 0, 0, 1) - gs_swizzle_pa(&p->info, 0, 0, 0, 1));
 	gs_hr_layout_init(l);
-
-	sw->hr_layout[key] = l;
-	return l;
 }
 
-/* Room for count colours in the hires read row, kept at the widest. */
+/* Room for count colours in the hires read row: NULL past GS_HR_COLBUF */
 static u32* hires_colbuf(gs_renderer_sw* sw, size_t count)
 {
-	if (count > sw->hr_colbuf_size)
-	{
-		u32* grown = (u32*)realloc(sw->hr_colbuf, count * sizeof(u32));
-		if (!grown)
-			return NULL;
-		sw->hr_colbuf      = grown;
-		sw->hr_colbuf_size = count;
-	}
-	return sw->hr_colbuf;
+	return (count <= sw->hr_colbuf_size) ? sw->hr_colbuf : NULL;
 }
 
 /* Room for the display's picture at 2x. */
@@ -527,10 +514,17 @@ static const gs_sw_hires_offset* hires_offsets(gs_renderer_sw* sw)
 
 	if (found)
 		return *found;
-
-	o = (gs_sw_hires_offset*)memalign_alloc(SW_ALIGN, sizeof(gs_sw_hires_offset));
-	if (!o)
+	if (!sw->hr_offset_room)
 		return NULL;
+	/* All taken: the draws drawing with them done, they are all made
+	 * again */
+	if (sw->hr_offsets_made == GS_HR_OFFSETS)
+	{
+		sw_sync(sw, 9);
+		gs_flat_map_clear(&sw->hr_offsets);
+		sw->hr_offsets_made = 0;
+	}
+	o = &sw->hr_offset_room[sw->hr_offsets_made++];
 
 	fl = hires_layout(sw, FRAME->PSM);
 	zl = hires_layout(sw, ZBUF->PSM);
@@ -545,9 +539,8 @@ static const gs_sw_hires_offset* hires_offsets(gs_renderer_sw* sw)
 		o->col[i].y = zl ? (int)(gs_hr_col(zl, i * 4) * (zl->elem_bytes / 2)) : 0;
 	}
 
+	/* (reserved for all of them with the 2x memory) */
 	slot = (gs_sw_hires_offset**)gs_flat_map_insert(&sw->hr_offsets, &hash, key_hash, &inserted);
-	if (!slot)
-		abort(); /* out of memory, as the map's operator[] did without exceptions */
 	*slot = o;
 	return o;
 }
@@ -769,23 +762,19 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	for (tw = 3; (1 << tw) < 2 * rr; tw++)
 		;
 
-	t = (gs_sw_hires_tex*)memalign_alloc(SW_ALIGN, sizeof(gs_sw_hires_tex));
+	/* (past GS_HR_TEX_LARGEST, or no room even with the draws done:
+	 * drawn from the native texels) */
+	t = (gs_sw_hires_tex*)gs_ring_heap_alloc(&sw->hr_heap, 64 + sizeof(u32) * ((size_t)(2 * rb) << tw), 64);
 	if (!t)
 		return NULL;
-	t->texels = (u32*)memalign_alloc(SW_ALIGN, sizeof(u32) * ((size_t)(2 * rb) << tw));
-	if (!t->texels)
-	{
-		memalign_free(t);
-		return NULL;
-	}
+	t->texels = (u32*)((u8*)t + 64);
 	t->tw = tw;
 	retro_atomic_store_release_int(&t->refs, 2); /* the draw's and the cache's */
 
 	addr = hires_colbuf(sw, (size_t)n);
 	if (!addr)
 	{
-		memalign_free(t->texels);
-		memalign_free(t);
+		gs_ring_heap_free(t);
 		return NULL;
 	}
 
@@ -902,8 +891,16 @@ static void draw_hires(gs_renderer_sw* sw, sw_shared* sd)
 	const gs_drawing_context* ctx = GS_STATE_CTX(&sw->gs);
 	int i;
 
+	if (!hd)
+	{
+		hires_tex_release(ht);
+		return;
+	}
+	hd->hr_tex = ht; /* (released with hd from here) */
 	hd->rd.primclass = sd->rd.primclass;
 	hd->rd.buff = (u8*)gs_ring_heap_alloc(&sw->vertex_heap, vsize + sizeof(u32) * sd->rd.index_count, 64);
+	if (!hd->rd.buff)
+		goto skip;
 	hd->rd.vertex = (GSVertexSW*)hd->rd.buff;
 	hd->rd.vertex_count = sd->rd.vertex_count;
 	hd->rd.index = (u16*)(hd->rd.buff + vsize);
@@ -940,11 +937,15 @@ static void draw_hires(gs_renderer_sw* sw, sw_shared* sd)
 	if (sd->rd.global.clut)
 	{
 		hd->rd.global.clut = (u32*)gs_ring_heap_alloc(&sw->vertex_heap, sizeof(u32) * 256, SW_ALIGN);
+		if (!hd->rd.global.clut)
+			goto skip;
 		memcpy(hd->rd.global.clut, sd->rd.global.clut, sizeof(u32) * 256);
 	}
 	if (sd->rd.global.dimx)
 	{
 		hd->rd.global.dimx = (gs_vec4i*)gs_ring_heap_alloc(&sw->vertex_heap, sizeof(sw->dimx), SW_ALIGN);
+		if (!hd->rd.global.dimx)
+			goto skip;
 		memcpy(hd->rd.global.dimx, sd->rd.global.dimx, sizeof(sw->dimx));
 	}
 
@@ -973,6 +974,7 @@ static void draw_hires(gs_renderer_sw* sw, sw_shared* sd)
 		hr_gen_pages(sw, &sd->zb_pages);
 
 	GS_SW(gs_rasterizer_list_queue)(sw->rl, &hd->rd);
+skip:
 	shared_release(hd);
 }
 
@@ -1375,6 +1377,8 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 				gd->sel.tlu = 1;
 
 				gd->clut = (u32*)gs_ring_heap_alloc(&sw->vertex_heap, sizeof(u32) * 256, SW_ALIGN); /* FIXME: might address uninitialized data of the texture (0xCD) that is not in 0-15 range for 4-bpp formats */
+				if (!gd->clut)
+					return false;
 
 				memcpy(gd->clut, s->m_mem.m_clut.m_c.buff32, sizeof(u32) * gs_psm[context->TEX0.PSM].pal);
 			}
@@ -1676,6 +1680,8 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 			}
 
 			gd->dimx = (gs_vec4i*)gs_ring_heap_alloc(&sw->vertex_heap, sizeof(sw->dimx), SW_ALIGN);
+			if (!gd->dimx)
+				return false;
 
 			memcpy(gd->dimx, sw->dimx, sizeof(sw->dimx));
 		}
@@ -1943,6 +1949,8 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 
 	sd->rd.primclass = vt->m_primclass;
 	sd->rd.buff = (u8*)gs_ring_heap_alloc(&sw->vertex_heap, vbytes + sizeof(u32) * s->m_index.tail, 64);
+	if (!sd->rd.buff)
+		return;
 	sd->rd.vertex = (GSVertexSW*)sd->rd.buff;
 	sd->rd.vertex_count = (int)s->m_vertex.next;
 	sd->rd.index = (u16*)(sd->rd.buff + vbytes);
@@ -2023,7 +2031,6 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 
 static void sw_destroy_all(gs_renderer_sw* sw)
 {
-	size_t slot;
 	int i;
 
 	/* Need to destroy worker queue first to stop any pending thread work */
@@ -2047,23 +2054,22 @@ static void sw_destroy_all(gs_renderer_sw* sw)
 	sw->output = NULL;
 	sw->output_size = 0;
 
-	for (slot = 0; slot < GS_FLAT_MAP_SLOTS(&sw->hr_offsets); slot++)
-		if (GS_FLAT_MAP_USED(&sw->hr_offsets, slot))
-			memalign_free(*(gs_sw_hires_offset**)GS_FLAT_MAP_VALUE(&sw->hr_offsets, slot));
 	gs_flat_map_free(&sw->hr_offsets);
+	memalign_free(sw->hr_offset_room);
+	sw->hr_offset_room  = NULL;
+	sw->hr_offsets_made = 0;
 	free(sw->hr_colbuf);
 	sw->hr_colbuf = NULL;
 	sw->hr_colbuf_size = 0;
-	for (i = 0; i < 64; i++)
-	{
-		free(sw->hr_layout[i]);
-		sw->hr_layout[i] = NULL;
-	}
+	free(sw->hr_layouts);
+	sw->hr_layouts = NULL;
+	memset(sw->hr_layout, 0, sizeof(sw->hr_layout));
 	memalign_free(sw->hr_output);
 	sw->hr_output = NULL;
 	sw->hr_output_size = 0;
 	hires_tex_release(sw->hr_tex);
 	sw->hr_tex = NULL;
+	gs_ring_heap_deinit(&sw->hr_heap);
 	memalign_free(sw->hr_vm);
 	sw->hr_vm = NULL;
 }
@@ -2125,16 +2131,27 @@ static void op_draw(gs_state_self* gs)
 {
 	gs_renderer_sw* sw = SW_OF(gs);
 	sw_shared* sd = shared_new(sw);
+	if (!sd)
+		return; /* (no room for it even with the draws before it done) */
 	sw->making = sd;
 	sw_draw_shared(sw, sd);
 	sw->making = NULL;
 	shared_release(sd);
 }
 
-/* (the texture cache's, when a frame's textures fill its room) */
-static void tc_finish_draws(void* ctx)
+/* (the texture cache's and the draws' heap's, when they fill their room) */
+static void sw_finish_draws(void* ctx)
 {
 	sw_sync((gs_renderer_sw*)ctx, 9);
+}
+
+/* (the 2x textures' heap's: the draws done, the last one is let go too) */
+static void hires_heap_finish(void* ctx)
+{
+	gs_renderer_sw* sw = (gs_renderer_sw*)ctx;
+	sw_sync(sw, 9);
+	hires_tex_release(sw->hr_tex);
+	sw->hr_tex = NULL;
 }
 
 static int tc_draw_uses(void* ctx, const gs_sw_texture* t)
@@ -2246,6 +2263,8 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	gs_state_init(&sw->gs);
 
 	gs_ring_heap_init(&sw->vertex_heap, SW_DRAW_LARGEST);
+	sw->vertex_heap.finish = sw_finish_draws; /* (both buffers in use: the draws done) */
+	sw->vertex_heap.ctx    = sw;
 	sw->fzb = ~(u64)0;
 	sw->hr_scale = 1;
 
@@ -2256,7 +2275,7 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	if (sw->tc)
 	{
 		gs_sw_texture_cache_init(sw->tc);
-		sw->tc->finish_draws = tc_finish_draws;
+		sw->tc->finish_draws = sw_finish_draws;
 		sw->tc->draw_uses    = tc_draw_uses;
 		sw->tc->ctx          = sw;
 	}
@@ -2270,15 +2289,35 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	/* 2x at any upscale of two or more. */
 	if (GSConfig.UpscaleMultiplier >= 2.0f)
 	{
-		sw->hr_vm = (u8*)memalign_alloc(SW_ALIGN, 4 * VM_SIZE);
-		if (sw->hr_vm)
+		static const u8 keys[6] = {PSMCT32, PSMZ32, PSMCT16, PSMCT16S, PSMZ16, PSMZ16S};
+		sw->hr_vm          = (u8*)memalign_alloc(SW_ALIGN, 4 * VM_SIZE);
+		sw->hr_layouts     = (gs_hr_layout_t*)malloc(6 * sizeof(gs_hr_layout_t));
+		sw->hr_offset_room = (gs_sw_hires_offset*)memalign_alloc(SW_ALIGN, GS_HR_OFFSETS * sizeof(gs_sw_hires_offset));
+		sw->hr_colbuf      = (u32*)malloc(GS_HR_COLBUF * sizeof(u32));
+		gs_ring_heap_init(&sw->hr_heap, GS_HR_TEX_LARGEST);
+		sw->hr_heap.finish = hires_heap_finish;
+		sw->hr_heap.ctx    = sw;
+		if (sw->hr_vm && sw->hr_layouts && sw->hr_offset_room && sw->hr_colbuf && sw->hr_heap.cur)
 		{
 			memset(sw->hr_vm, 0, 4 * VM_SIZE);
-			sw->hr_scale = 2;
+			for (i = 0; i < 6; i++)
+			{
+				hires_layout_make(&sw->hr_layouts[i], keys[i]);
+				sw->hr_layout[keys[i]] = &sw->hr_layouts[i];
+			}
+			sw->hr_colbuf_size = GS_HR_COLBUF;
+			sw->hr_scale       = 2;
+		}
+		else
+		{
+			/* (native, then) */
+			memalign_free(sw->hr_vm);
+			sw->hr_vm = NULL;
 		}
 	}
 	gs_hr_pages_reset(&sw->hr_pages);
 	gs_flat_map_init(&sw->hr_offsets, sizeof(u64), sizeof(gs_sw_hires_offset*));
+	gs_flat_map_reserve(&sw->hr_offsets, GS_HR_OFFSETS);
 
 	for (i = 0; i < GS_MAX_PAGES; i++)
 	{

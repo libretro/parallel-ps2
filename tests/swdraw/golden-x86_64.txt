@@ -67,6 +67,8 @@ frame_low_odd_2x 208d0684
 gif_nloop_past_data 7e1defd4
 dual_blend 3d4e5dc5
 date_no_depth_full 813a0385
+many_frames 8c307fcd
+many_frames_2x 8f8354e5
 t4_from_target 2e4561c5
 t4_from_target_page 2e4561c5
 t4_from_target_shaded 838880e1

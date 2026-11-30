@@ -22,12 +22,12 @@
 /* A ring buffer used as a heap: one thread allocates and writes, other
  * threads read what it shares and any thread frees, in roughly the order
  * of allocation. The buffer is cut in quarters, each counting what lives
- * in it; when the next quarter is still in use, or an allocation is over
- * half the buffer, the buffer is left to its allocations and a new one
- * taken. The last one left is kept: once all of its allocations are
- * freed and it is big enough, it is taken again rather than allocating.
- * Two are made with the heap, so one that has not grown allocates
- * nothing, and one that has grown to its working size no more. */
+ * in it; when the next quarter is still in use the buffer is left to its
+ * allocations and the other taken, once all of its allocations are freed.
+ * The two are made with the heap, each for two of the largest allocation,
+ * and there are no others: with both in use the owner's finish (when it
+ * has one) has what holds them freed, and failing that, or for one larger
+ * than the largest, an allocation is NULL. */
 
 typedef struct gs_ring_buffer gs_ring_buffer;
 
@@ -36,6 +36,8 @@ typedef struct gs_ring_heap
 	gs_ring_buffer* cur;  /* allocations come from here */
 	gs_ring_buffer* kept; /* the last one left, held for reuse */
 	size_t made;          /* buffers allocated so far */
+	void (*finish)(void* ctx); /* every allocation but the caller's own freed */
+	void* ctx;
 } gs_ring_heap;
 
 /* Allocations are aligned to at least this */
@@ -53,12 +55,13 @@ void gs_ring_heap_init(gs_ring_heap* h, size_t largest);
 void gs_ring_heap_deinit(gs_ring_heap* h);
 
 /* size bytes aligned by align_mask + 1, with prefix_size bytes before
- * them; returns the prefix */
+ * them; returns the prefix, or NULL with no room */
 void* gs_ring_heap_alloc_prefixed(gs_ring_heap* h, size_t size, size_t align_mask, size_t prefix_size);
 /* Frees what gs_ring_heap_alloc_prefixed returned, of prefix_size + size */
 void gs_ring_heap_free_prefixed(void* ptr, size_t size);
 
-/* size bytes aligned to align, which remember their size */
+/* size bytes aligned to align, which remember their size; NULL with no
+ * room */
 void* gs_ring_heap_alloc(gs_ring_heap* h, size_t size, size_t align);
 void gs_ring_heap_free(void* ptr);
 

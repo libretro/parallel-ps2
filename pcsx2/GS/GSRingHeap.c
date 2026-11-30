@@ -103,13 +103,13 @@ static void gs_ring_buffer_reset(gs_ring_buffer* b)
 	b->write_loc = GS_RING_BEGIN;
 }
 
-static gs_ring_buffer* gs_ring_buffer_make(gs_ring_heap* h, int quadrant_shift)
+static gs_ring_buffer* gs_ring_buffer_create(gs_ring_heap* h, int quadrant_shift)
 {
 	const size_t size = (size_t)4 << quadrant_shift;
 	/* on a cache line, so allocations can be too */
 	gs_ring_buffer* b = (gs_ring_buffer*)memalign_alloc(GS_RING_MAX_ALIGN, size);
 	if (!b)
-		abort();
+		return NULL;
 	b->size           = size;
 	b->quadrant_shift = quadrant_shift;
 	gs_ring_buffer_reset(b);
@@ -162,9 +162,13 @@ void gs_ring_heap_init(gs_ring_heap* h, size_t largest)
 	int shift = 14; /* 64 KiB at least */
 	while (total > ((size_t)2 << shift))
 		shift++;
-	h->made = 0;
-	h->kept = gs_ring_buffer_make(h, shift);
-	h->cur  = gs_ring_buffer_make(h, shift);
+	h->made   = 0;
+	h->finish = NULL;
+	h->ctx    = NULL;
+	h->kept   = gs_ring_buffer_create(h, shift);
+	h->cur    = gs_ring_buffer_create(h, shift);
+	if (!h->kept || !h->cur)
+		gs_ring_heap_deinit(h);
 }
 
 void gs_ring_heap_deinit(gs_ring_heap* h)
@@ -176,60 +180,43 @@ void gs_ring_heap_deinit(gs_ring_heap* h)
 	h->kept = h->cur = NULL;
 }
 
-void* gs_ring_heap_alloc_prefixed(gs_ring_heap* h, size_t size, size_t align_mask, size_t prefix_size)
+/* The other buffer, when every allocation from it is freed */
+static int gs_ring_heap_swap(gs_ring_heap* h)
 {
-	size_t total;
-	int shift;
-	gs_ring_buffer* next;
-	void* ptr;
-
-	prefix_size += sizeof(gs_ring_buffer*); /* each allocation names its buffer */
-	total = size + prefix_size;
-
-	if (total <= h->cur->size / 2)
-	{
-		ptr = gs_ring_buffer_alloc(h->cur, size, align_mask, prefix_size);
-		if (ptr)
-		{
-			*(gs_ring_buffer**)ptr = h->cur;
-			return (gs_ring_buffer**)ptr + 1;
-		}
-	}
-
-	/* Two buffers of a size take turns: the one left last time is taken
-	 * back once every allocation from it is freed. Only when the other one is
-	 * still in use too, or the allocation is too big, does the heap grow,
-	 * past what is needed as it always has: to at most 64 MiB, unless the
-	 * allocation needs more. */
-	if (h->kept && h->kept->quadrant_shift >= h->cur->quadrant_shift
-		&& total <= h->kept->size / 2
-		&& retro_atomic_load_acquire_size(&h->kept->amt_allocated) == 1)
-	{
-		next = h->kept;
-		gs_ring_buffer_reset(next);
-	}
-	else
-	{
-		shift = h->cur->quadrant_shift;
-		do
-		{
-			shift++;
-		} while (total > ((size_t)2 << shift));
-		if (shift > 24 && total <= ((size_t)2 << (shift - 1)))
-			shift--;
-		if (h->kept)
-			gs_ring_decref(h->kept, 1);
-		next = gs_ring_buffer_make(h, shift);
-	}
-
-	/* the current one is kept for next time, with the heap's 1 */
+	gs_ring_buffer* next = h->kept;
+	if (retro_atomic_load_acquire_size(&next->amt_allocated) != 1)
+		return 0;
+	gs_ring_buffer_reset(next);
 	h->kept = h->cur;
 	h->cur  = next;
+	return 1;
+}
 
-	ptr = gs_ring_buffer_alloc(next, size, align_mask, prefix_size);
+void* gs_ring_heap_alloc_prefixed(gs_ring_heap* h, size_t size, size_t align_mask, size_t prefix_size)
+{
+	void* ptr = NULL;
+	int round;
+
+	prefix_size += sizeof(gs_ring_buffer*); /* each allocation names its buffer */
+	if (!h->cur || size + prefix_size > h->cur->size / 2)
+		return NULL;
+
+	/* This buffer, else the other once it is free; else, once the owner
+	 * has finished with all but its own, again */
+	for (round = 0; round < 2 && !ptr; round++)
+	{
+		if (round)
+		{
+			if (!h->finish)
+				break;
+			h->finish(h->ctx);
+		}
+		if (!(ptr = gs_ring_buffer_alloc(h->cur, size, align_mask, prefix_size)) && gs_ring_heap_swap(h))
+			ptr = gs_ring_buffer_alloc(h->cur, size, align_mask, prefix_size);
+	}
 	if (!ptr)
-		abort();
-	*(gs_ring_buffer**)ptr = next;
+		return NULL;
+	*(gs_ring_buffer**)ptr = h->cur;
 	return (gs_ring_buffer**)ptr + 1;
 }
 
@@ -247,6 +234,8 @@ void* gs_ring_heap_alloc(gs_ring_heap* h, size_t size, size_t align)
 {
 	const size_t align_mask = (align > GS_RING_MIN_ALIGN ? align : GS_RING_MIN_ALIGN) - 1;
 	size_t* header = (size_t*)gs_ring_heap_alloc_prefixed(h, size, align_mask, sizeof(size_t));
+	if (!header)
+		return NULL;
 	*header = size + sizeof(size_t);
 	return header + 1;
 }

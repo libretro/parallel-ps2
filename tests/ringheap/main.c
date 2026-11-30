@@ -1,7 +1,8 @@
 /* GSRingHeap (GS/GSRingHeap.c), the SW renderer's per-draw heap:
  * allocations keep their alignment and contents until freed, in order
- * and out of it; a heap whose old buffer frees up in time reuses it, so
- * past its working size it allocates no more; and one thread allocating
+ * and out of it; its two buffers take turns and it makes no others: with
+ * both held it has its owner finish what holds them, and failing that,
+ * or for one too large, an allocation is NULL; and one thread allocating
  * while another frees, as the renderer's workers do. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,11 +48,29 @@ static int intact(const live* l)
  * and one in every 97 held three times as long: what the renderer's
  * workers do to it */
 #define WINDOW 48
+/* (the window, for a finish that frees it as the renderer's sync has
+ * its draws freed) */
+static live* s_win;
+static int* s_win_n;
+static int s_finished;
+static void finish_window(void* ctx)
+{
+	(void)ctx;
+	s_finished++;
+	while (*s_win_n)
+	{
+		CHECK(intact(&s_win[*s_win_n - 1]));
+		gs_ring_heap_free(s_win[--*s_win_n].p);
+	}
+}
+
 static void churn(gs_ring_heap* h, int ops, int big)
 {
 	live win[WINDOW], pinned;
 	int n = 0, k, pin_left = 0;
 	memset(&pinned, 0, sizeof(pinned));
+	s_win   = win;
+	s_win_n = &n;
 
 	for (k = 0; k < ops; k++)
 	{
@@ -60,7 +79,9 @@ static void churn(gs_ring_heap* h, int ops, int big)
 		l.size = 1 + next_rand() % (big ? 60000 : 3000);
 		l.fill = (unsigned char)k;
 		l.p = (unsigned char*)gs_ring_heap_alloc(h, l.size, align);
-		CHECK(((size_t)l.p & (align - 1)) == 0);
+		CHECK(l.p != NULL && ((size_t)l.p & (align - 1)) == 0);
+		if (!l.p)
+			break;
 		fill(&l);
 
 		if (!pinned.p && k % 97 == 0)
@@ -192,7 +213,9 @@ static void threaded(void)
 		l = &q.slots[head % RING];
 		l->size = 1 + next_rand() % 4000;
 		l->fill = (unsigned char)(k * 7);
-		l->p = (unsigned char*)gs_ring_heap_alloc(&h, l->size, 16);
+		/* (the consumer frees: until it has, none) */
+		while (!(l->p = (unsigned char*)gs_ring_heap_alloc(&h, l->size, 16)))
+			;
 		fill(l);
 		retro_atomic_store_release_size(&q.head, ++head);
 	}
@@ -205,20 +228,36 @@ static void threaded(void)
 int main(void)
 {
 	gs_ring_heap h;
-	size_t warm;
 
-	/* Small allocations, then ones that outgrow the buffers made for them */
-	gs_ring_heap_init(&h, 3000);
+	/* A window of up to 48 held, more than the two buffers have room for
+	 * at the larger sizes: the owner finishes them, and the two do */
+	gs_ring_heap_init(&h, 60000);
+	h.finish = finish_window;
 	churn(&h, 20000, 0);
-	churn(&h, 20000, 1);
-
-	/* Grown to its working size, it takes its old buffer again */
-	warm = h.made;
 	churn(&h, 200000, 1);
-	if (h.made != warm)
-		printf("  buffers: %u after warming up, %u after\n", (unsigned)warm, (unsigned)h.made);
-	CHECK(h.made == warm);
-	CHECK(h.made <= 12);
+	CHECK(s_finished > 0);
+	CHECK(h.made == 2);
+	gs_ring_heap_deinit(&h);
+
+	/* Larger than it was made for: none; both buffers held with no
+	 * finish: none, and once one is let go, from it again */
+	gs_ring_heap_init(&h, 3000);
+	CHECK(gs_ring_heap_alloc(&h, 1 << 20, 64) == NULL);
+	{
+		void* held[512];
+		int n = 0, i;
+		while (n < 512 && (held[n] = gs_ring_heap_alloc(&h, 2000, 64)) != NULL)
+			n++;
+		CHECK(n > 4 && n < 512);
+		CHECK(gs_ring_heap_alloc(&h, 2000, 64) == NULL);
+		for (i = 0; i < n; i++)
+			gs_ring_heap_free(held[i]);
+		held[0] = gs_ring_heap_alloc(&h, 2000, 64);
+		CHECK(held[0] != NULL);
+		if (held[0])
+			gs_ring_heap_free(held[0]);
+	}
+	CHECK(h.made == 2);
 	gs_ring_heap_deinit(&h);
 
 	/* The two buffers made with the heap, taking turns: none made after */
