@@ -627,6 +627,11 @@ void gs_state_flush_write(struct gs_state* s)
 
 	len = s->m_tr.end - s->m_tr.start;
 
+	/* Flushed before its end, a transfer writes whole pixels: the bytes
+	 * of a 24-bit one cut in two wait for the rest of it. */
+	if (s->m_tr.end < s->m_tr.total && GSS_PSM(s->m_env.BITBLTBUF.DPSM)->trbpp == 24)
+		len -= len % 3;
+
 	if (len <= 0)
 		return;
 

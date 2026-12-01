@@ -7,6 +7,7 @@
 #include <features/features_cpu.h>
 #include "gs_renderer.hpp"
 #include "pgs_vertex_kernels.h"
+#include "pgs_host_copy.h"
 #include <cstdlib>
 /* The profiler lives in the emulator tree, which this vendored library does
  * not otherwise include. Only reach for it when profiling is being built;
@@ -3532,6 +3533,7 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect)
 {
 	Vulkan::BufferBlockAllocation alloc = {};
+	size_t host_base = 0;
 	// The copies already pending go first if this one would take them past
 	// the limit; its own threads count towards the next batch.
 	const uint32_t threads = desc.trxreg.desc.RRW * desc.trxreg.desc.RRH;
@@ -3541,12 +3543,21 @@ void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_re
 
 	if (desc.trxdir.desc.XDIR == HOST_TO_LOCAL)
 	{
+		size_t first = pgs_host_copy_first(desc.host_data_size, desc.host_data_size_offset,
+		                                   desc.bitbltbuf.desc.DPSM == PSMCT24 ||
+		                                   desc.bitbltbuf.desc.DPSM == PSMZ24,
+		                                   copy_is_fused_nibble(desc), desc.trxreg.desc.RRW);
+		/* Bound as a whole buffer without buffer device address, the
+		 * source cannot start before its scratch: it keeps the room. */
+		if (use_bda)
+			host_base = first;
 		ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-		stats.allocated_scratch_memory += desc.host_data_size;
-		alloc = direct_cmd->request_scratch_buffer_memory(desc.host_data_size);
-		memcpy(alloc.host, desc.host_data, desc.host_data_size);
+		stats.allocated_scratch_memory += desc.host_data_size - host_base;
+		alloc = direct_cmd->request_scratch_buffer_memory(desc.host_data_size - host_base);
+		memcpy(alloc.host + (first - host_base), static_cast<const uint8_t *>(desc.host_data) + first,
+		       desc.host_data_size - first);
 	}
-	pending_copies.push_back({ desc, std::move(alloc) });
+	pending_copies.push_back({ desc, std::move(alloc), host_base });
 
 	if (desc.trxreg.desc.RRW + desc.trxpos.desc.DSAX > 2048 || desc.trxreg.desc.RRH + desc.trxpos.desc.DSAY > 2048)
 	{
@@ -4629,7 +4640,8 @@ void GSRenderer::flush_transfer()
 		// Without BDA, an offset into the buffer emit_copy_vram binds.
 		if (desc.trxdir.desc.XDIR == HOST_TO_LOCAL)
 		{
-			ubo->source_bda = (use_bda ? copy.alloc.buffer->get_device_address() : 0) + copy.alloc.offset;
+			ubo->source_bda = (use_bda ? copy.alloc.buffer->get_device_address() : 0) +
+			                  copy.alloc.offset - copy.host_base;
 			ubo->source_size = desc.host_data_size;
 		}
 		else

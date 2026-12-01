@@ -775,10 +775,12 @@ static void case_upload_whole(void) { upload_block(1); }
 static void case_upload_split(void) { upload_block(2); }
 
 /* upload_split with a palette load from block 0 between its two packets:
- * the renderer writes the first half before the load reads it, and the
- * second half after, taking only the data it has not written yet. The
- * block holds 64 words of 0x00123456 as before. */
-static void case_upload_clut_between(void)
+ * the renderer writes the first part before the load reads it, and the
+ * rest after, taking only the data it has not written yet. The block
+ * holds 64 words of 0x00123456 as before. upload_cut_pixel cuts after one
+ * quadword instead, through the sixth pixel: its first two bytes come
+ * before the load and its third after. */
+static void upload_clut_cut(unsigned first_quads)
 {
 	static const unsigned words[3] = { 0x56123456u, 0x34561234u, 0x12345612u };
 	unsigned p, i, w = 0;
@@ -790,18 +792,58 @@ static void case_upload_clut_between(void)
 	qw(0, 0, GS_TRXDIR, 0);                                /* host to local */
 	for (p = 0; p < 2; p++)
 	{
+		unsigned n = p ? 12 - first_quads : first_quads;
 		if (p)
 		{
 			qw(1 | 0x8000u, 0x10000000u, 0xEu, 0);         /* A+D, NLOOP 1, EOP */
 			qw((0x13u << 20) | (1u << 14), 1u << 29, GS_TEX0_1, 0); /* PSMT8, CBP 0, CPSMCT32, CLD 1 */
 		}
-		qw(6 | 0x8000u, 0x08000000u, 0, 0);                /* IMAGE, NLOOP 6, EOP */
-		for (i = 0; i < 6; i++, w += 4)
+		qw(n | 0x8000u, 0x08000000u, 0, 0);                /* IMAGE, EOP */
+		for (i = 0; i < n; i++, w += 4)
 			qw(words[w % 3], words[(w + 1) % 3], words[(w + 2) % 3], words[(w + 3) % 3]);
 	}
 	kick(0, s_qw_count, 0);
 	s_run_frames    = 60;
 	s_expect_run[0] = 0x00123456ul;
+}
+
+static void case_upload_clut_between(void) { upload_clut_cut(6); }
+static void case_upload_cut_pixel(void) { upload_clut_cut(1); }
+
+/* A 32x32 4-bit upload at (0, 0), DBW 2: rows 0 to 15 nibble 5, which
+ * fill block 0, and 16 to 31 nibble A, block 2. A palette load from
+ * block 0 comes after its first two quadwords, rows 0 and 1. It goes a
+ * byte (two pixels) at a time, a pixel with the one two rows below it,
+ * so the part after the load writes rows 0 and 1 again with 2 and 3,
+ * from data sent before the load. The blocks hold 64 words of 0x55555555
+ * and 0xAAAAAAAA; no IMAGE packet is 64 words long, so the state holds
+ * them only as the blocks do. */
+static void case_upload_t4_pairs(void)
+{
+	static const unsigned quads[4] = { 2, 14, 8, 8 }, values[4] = { 0x55555555u, 0x55555555u,
+		0xAAAAAAAAu, 0xAAAAAAAAu };
+	unsigned p, i;
+	qw(5 | 0x8000u, 0x10000000u, 0xEu, 0);                 /* A+D, NLOOP 5, EOP */
+	qw(1, 0, GS_PRMODECONT, 0);
+	qw(0, (2u << 16) | (0x14u << 24), GS_BITBLTBUF, 0);    /* DBP 0, DBW 2, PSMT4 */
+	qw(0, 0, GS_TRXPOS, 0);
+	qw(32, 32, GS_TRXREG, 0);
+	qw(0, 0, GS_TRXDIR, 0);                                /* host to local */
+	for (p = 0; p < 4; p++)
+	{
+		if (p == 1)
+		{
+			qw(1 | 0x8000u, 0x10000000u, 0xEu, 0);         /* A+D, NLOOP 1, EOP */
+			qw((0x13u << 20) | (1u << 14), 1u << 29, GS_TEX0_1, 0); /* PSMT8, CBP 0, CPSMCT32, CLD 1 */
+		}
+		qw(quads[p] | 0x8000u, 0x08000000u, 0, 0);         /* IMAGE, EOP */
+		for (i = 0; i < quads[p]; i++)
+			qw(values[p], values[p], values[p], values[p]);
+	}
+	kick(0, s_qw_count, 0);
+	s_run_frames    = 60;
+	s_expect_run[0] = 0x55555555ul;
+	s_expect_run[1] = 0xAAAAAAAAul;
 }
 
 /* A 16x8 24-bit upload, its top four rows 0x112233 and its bottom four
@@ -3853,6 +3895,8 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "upload_whole",    case_upload_whole,  "1" },
 	{ "upload_split",    case_upload_split,  "1" },
 	{ "upload_clut_between", case_upload_clut_between, "1" },
+	{ "upload_cut_pixel", case_upload_cut_pixel, "1" },
+	{ "upload_t4_pairs", case_upload_t4_pairs, "1" },
 	{ "readback_parts",  case_readback_parts, "1" },
 	{ "column_passes",   case_column_passes, "1" },
 	{ "alpha_under_depth", case_alpha_under_depth, "1" },

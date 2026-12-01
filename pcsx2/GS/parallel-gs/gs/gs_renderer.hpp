@@ -574,6 +574,8 @@ private:
 	{
 		CopyDescriptor copy;
 		Vulkan::BufferBlockAllocation alloc;
+		/* The payload byte alloc starts at (pgs_host_copy.h). */
+		size_t host_base;
 	};
 	std::vector<CopyDescriptorPayload> pending_copies;
 	const Vulkan::Buffer *copy_source_buffer(const CopyDescriptorPayload &copy) const;

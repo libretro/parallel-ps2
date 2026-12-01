@@ -440,7 +440,7 @@ void main()
 
 	if (is_storage_tex_24bit)
 	{
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 2 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 8 / 3)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= transfer.source_size / 3)
 			return;
@@ -482,7 +482,7 @@ void main()
 	}
 	else if (is_storage_tex_16bit)
 	{
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 4 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 4)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= transfer.source_size / 2)
 			return;
@@ -529,7 +529,7 @@ void main()
 	}
 	else if (is_storage_tex_8bit)
 	{
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 8 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 8)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= transfer.source_size)
 			return;
@@ -585,7 +585,10 @@ void main()
 	else if (STORAGE_FMT == PSMT4 && gl_WorkGroupSize.x == 32)
 	{
 		// Fused nibble approach. Only supported for LOCAL_TO_LOCAL when SPSM is compliant.
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 16 < transfer.host_offset_qwords)
+		// A thread writes its pixel and the one two rows below: it is
+		// skipped when an earlier part had the bytes of both.
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 16 &&
+		    uint(coord.y ^ 2) * transfer.width + uint(coord.x ^ 4) < transfer.host_offset_qwords * 16)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= 2 * transfer.source_size)
 			return;
@@ -688,7 +691,7 @@ void main()
 	else if (STORAGE_FMT == PSMT4)
 	{
 		// Fallback, sub-word atomics.
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 16 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 16)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= 2 * transfer.source_size)
 			return;
@@ -719,7 +722,7 @@ void main()
 	}
 	else if (STORAGE_FMT == PSMT4HL || STORAGE_FMT == PSMT4HH)
 	{
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 16 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 16)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= 2 * transfer.source_size)
 			return;
@@ -749,7 +752,7 @@ void main()
 	}
 	else
 	{
-		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr * 2 < transfer.host_offset_qwords)
+		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr < transfer.host_offset_qwords * 2)
 			return;
 		if (TRANSFER_DIR == HOST_TO_LOCAL && source_addr >= transfer.source_size / 4)
 			return;

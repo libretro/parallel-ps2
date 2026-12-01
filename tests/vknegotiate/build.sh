@@ -481,12 +481,18 @@ done
 
 # An 8x8 upload in one IMAGE packet, which the renderer takes from the
 # packet as it lies, the same in two packets, and in two with a palette
-# load from the block between them, which has the first half written
-# before it: the block holds the data every way, on both renderers.
-for c in upload_whole upload_split upload_clut_between; do
+# load from the block between them, which has the first part written
+# before it -- cut between pixels, and through one -- and a 4-bit one cut
+# between the rows a thread writes together: the blocks hold the data
+# every way, on both renderers. Host memory starts poisoned, so a part
+# that reads data it did not copy shows.
+for c in upload_whole:00123456 upload_split:00123456 upload_clut_between:00123456 \
+		upload_cut_pixel:00123456 upload_t4_pairs:55555555,aaaaaaaa; do
+	run=${c#*:}
+	c=${c%%:*}
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c
 	for renderer in Vulkan paraLLEl-GS; do
-		if ! VN_EXPECT_RUN=00123456 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER=$renderer \
+		if ! VN_POISON_MEMORY=1 VN_EXPECT_RUN=$run VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER=$renderer \
 				timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2; then
 			rm -rf "$SCRATCH"
 			echo "  FAIL: $c, $renderer"
@@ -1214,12 +1220,14 @@ else
 	# vram_copy_nobda, batched by source buffer, and without 8-bit storage
 	# the _no8 modules write bytes as masked words.
 	# Uploads ordered after a draw (24-bit pixels straddling words, 4-bit
-	# and 8-bit high parts, two staging blocks in one batch), readbacks,
+	# and 8-bit high parts, two staging blocks in one batch) or flushed in
+	# parts (through a 24-bit pixel, between 4-bit pairs), readbacks,
 	# local copies, a blur through sampler feedback, sixteen textures in
 	# one pass, bindless pools used up and handed back, and the scanned
 	# field all come out as with it.
 	for c in upload_busy upload_busy_blocks copy_then_upload readback_t4hh readback_parts column_passes \
-	         many_copies alpha_under_depth blur_in_place many_textures many_textures_loop; do
+	         many_copies alpha_under_depth blur_in_place many_textures many_textures_loop \
+	         upload_cut_pixel upload_t4_pairs; do
 		frames=
 		variants="bda nobda noscalar no8 notimeline nosubgroupsize noindexing all no16 all16"
 		case $c in
@@ -1232,6 +1240,10 @@ else
 			many_copies)        expect=78563412 ;;
 			alpha_under_depth)  expect=40404040,c0c0c0c0,58585858,d8d8d8d8 ;;
 			blur_in_place)      expect=ffffffff ;;
+			# Transfers flushed in parts: without BDA a part's scratch
+			# keeps room for the bytes it skips, left uncopied.
+			upload_cut_pixel)   expect=00123456 variants="bda nobda no8 no16 all16" ;;
+			upload_t4_pairs)    expect=55555555,aaaaaaaa variants="bda nobda no8 no16 all16" ;;
 			many_textures)      expect=00080808,00404040,00686868,00808080 ;;
 			# Bindless pools used up and handed back seven times, where
 			# each is handed back on a main timeline value: the timeline
