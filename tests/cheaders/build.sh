@@ -134,6 +134,26 @@ done
 [ "$msvc_bad" = 0 ] && echo "  ok" || fail=1
 
 echo
+echo "=== MSVC C: no subscript in an offsetof ==="
+# MSVC's C offsetof is no constant expression once its member names an
+# array's element (offsetof(T, a[0].b) is C2057 in a static assert there);
+# the base's offsetof plus the element's offset or size is. Searched in
+# each header's preprocessed C view, at the SSE4 and the AVX2 tiers, as
+# their halves differ (an expansion spans lines, so each view is one).
+msvc_bad=0
+for h in $HEADERS; do
+	hits=$( (gcc $CFLAGS -msse4.1 $INC -E "$ROOT/$h" 2>/dev/null; gcc $CFLAGS -mavx2 -mbmi2 $INC -E "$ROOT/$h" 2>/dev/null) |
+	       tr '\n' ' ' | grep -oE '__builtin_offsetof *\([^()]*\[[^()]*\)' | sort -u || true)
+	if [ -n "$hits" ]; then
+		echo "  FAIL: $h"
+		echo "$hits" | sed 's/^/        /'
+		echo "        MSVC C: a subscript in offsetof is no constant expression."
+		msvc_bad=1
+	fi
+done
+[ "$msvc_bad" = 0 ] && echo "  ok" || fail=1
+
+echo
 if command -v "$A64" >/dev/null 2>&1; then
 	# clang only if it can reach the cross sysroot; it borrows gcc's.
 	if clang --target=aarch64-linux-gnu -fsyntax-only -xc /dev/null 2>/dev/null; then

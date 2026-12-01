@@ -17,6 +17,13 @@
 #include "GSSwJit.h"
 
 #define GS_SWJ_AT(type, field, off) PCSX2_STATIC_ASSERT(offsetof(type, field) == (off), #type "." #field " is " #off)
+/* The same for a member of an array's element, and for an array's element:
+ * MSVC's C offsetof is no constant expression with a subscript in it. */
+#define GS_SWJ_AT_IN(type, arr, elem, field, off) \
+	PCSX2_STATIC_ASSERT(offsetof(type, arr) + offsetof(elem, field) == (off), #type "." #arr "[0]." #field " is " #off)
+#define GS_SWJ_AT_EL(type, arr, i, off) \
+	PCSX2_STATIC_ASSERT(offsetof(type, arr) + (i) * sizeof(((type*)0)->arr[0]) == (off), \
+		#type "." #arr "[" #i "] is " #off)
 
 GS_SWJ_AT(GSVertexSW, p, GS_VSW_P);
 GS_SWJ_AT(GSVertexSW, t, GS_VSW_T);
@@ -57,14 +64,14 @@ GS_SWJ_AT(GSScanlineConstantData, m_shift_128b, GS_SLC_SHIFT_128B);
 GS_SWJ_AT(GSScanlineConstantData, m_one_128b, GS_SLC_ONE_128B);
 
 #if _M_SSE >= 0x501
-GS_SWJ_AT(GSScanlineLocalData, d[0].z0, GS_SL8_D_Z0);
-GS_SWJ_AT(GSScanlineLocalData, d[0].z1, GS_SL8_D_Z1);
-GS_SWJ_AT(GSScanlineLocalData, d[0].s, GS_SL8_D_S);
-GS_SWJ_AT(GSScanlineLocalData, d[0].t, GS_SL8_D_T);
-GS_SWJ_AT(GSScanlineLocalData, d[0].q, GS_SL8_D_Q);
-GS_SWJ_AT(GSScanlineLocalData, d[0].rb, GS_SL8_D_RB);
-GS_SWJ_AT(GSScanlineLocalData, d[0].ga, GS_SL8_D_GA);
-GS_SWJ_AT(GSScanlineLocalData, d[0].f, GS_SL8_D_F);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, z0, GS_SL8_D_Z0);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, z1, GS_SL8_D_Z1);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, s, GS_SL8_D_S);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, t, GS_SL8_D_T);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, q, GS_SL8_D_Q);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, rb, GS_SL8_D_RB);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, ga, GS_SL8_D_GA);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, f, GS_SL8_D_F);
 PCSX2_STATIC_ASSERT(sizeof(gs_sl_skip) == GS_SL8_SKIP, "the eight-pixel skip");
 GS_SWJ_AT(GSScanlineLocalData, d8.stq, GS_SL8_D8_STQ);
 GS_SWJ_AT(GSScanlineLocalData, d8.c, GS_SL8_D8_C);
@@ -78,8 +85,8 @@ GS_SWJ_AT(GSScanlineLocalData, temp.zs, GS_SL8_TEMP_ZS);
 GS_SWJ_AT(GSScanlineLocalData, temp.zd, GS_SL8_TEMP_ZD);
 GS_SWJ_AT(GSScanlineLocalData, temp.lod.i, GS_SL8_TEMP_LOD_I);
 GS_SWJ_AT(GSScanlineLocalData, temp.lod.f, GS_SL8_TEMP_LOD_F);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv[0], GS_SL8_TEMP_UV0);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv[1], GS_SL8_TEMP_UV1);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv, 0, GS_SL8_TEMP_UV0);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv, 1, GS_SL8_TEMP_UV1);
 GS_SWJ_AT(GSScanlineLocalData, temp.trb, GS_SL8_TEMP_TRB);
 GS_SWJ_AT(GSScanlineLocalData, temp.tga, GS_SL8_TEMP_TGA);
 GS_SWJ_AT(GSScanlineLocalData, tgrid, GS_SL8_TGRID);
@@ -89,8 +96,8 @@ GS_SWJ_AT(GSScanlineLocalData, zgrid.rcp, GS_SL8_ZGRID_RCP);
 GS_SWJ_AT(GSScanlineLocalData, temp.z0, GS_SL8_TEMP_Z0);
 GS_SWJ_AT(GSScanlineLocalData, temp.vf, GS_SL8_TEMP_VF);
 GS_SWJ_AT(GSScanlineLocalData, temp.cov, GS_SL8_TEMP_COV);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv_minmax[0], GS_SL8_TEMP_UVMM0);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv_minmax[1], GS_SL8_TEMP_UVMM1);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv_minmax, 0, GS_SL8_TEMP_UVMM0);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv_minmax, 1, GS_SL8_TEMP_UVMM1);
 GS_SWJ_AT(GSScanlineLocalData, gd, GS_SL8_GD);
 GS_SWJ_AT(GSScanlineGlobalData, fm, GS_SLG8_FM);
 GS_SWJ_AT(GSScanlineGlobalData, zm, GS_SLG8_ZM);
@@ -105,14 +112,14 @@ GS_SWJ_AT(GSScanlineGlobalData, lod_c0, GS_SLG8_LOD_C0);
 GS_SWJ_AT(GSScanlineGlobalData, lod.i, GS_SLG8_LOD_I);
 GS_SWJ_AT(GSScanlineGlobalData, lod.f, GS_SLG8_LOD_F);
 #else
-GS_SWJ_AT(GSScanlineLocalData, d[0].z0, GS_SL4_D_Z0);
-GS_SWJ_AT(GSScanlineLocalData, d[0].z1, GS_SL4_D_Z1);
-GS_SWJ_AT(GSScanlineLocalData, d[0].s, GS_SL4_D_S);
-GS_SWJ_AT(GSScanlineLocalData, d[0].t, GS_SL4_D_T);
-GS_SWJ_AT(GSScanlineLocalData, d[0].q, GS_SL4_D_Q);
-GS_SWJ_AT(GSScanlineLocalData, d[0].rb, GS_SL4_D_RB);
-GS_SWJ_AT(GSScanlineLocalData, d[0].ga, GS_SL4_D_GA);
-GS_SWJ_AT(GSScanlineLocalData, d[0].f, GS_SL4_D_F);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, z0, GS_SL4_D_Z0);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, z1, GS_SL4_D_Z1);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, s, GS_SL4_D_S);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, t, GS_SL4_D_T);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, q, GS_SL4_D_Q);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, rb, GS_SL4_D_RB);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, ga, GS_SL4_D_GA);
+GS_SWJ_AT_IN(GSScanlineLocalData, d, gs_sl_skip, f, GS_SL4_D_F);
 PCSX2_STATIC_ASSERT(sizeof(gs_sl_skip) == GS_SL4_SKIP, "the four-pixel skip");
 GS_SWJ_AT(GSScanlineLocalData, d4.z, GS_SL4_D4_Z);
 GS_SWJ_AT(GSScanlineLocalData, d4.stq, GS_SL4_D4_STQ);
@@ -133,10 +140,10 @@ GS_SWJ_AT(GSScanlineLocalData, temp.vf, GS_SL4_TEMP_VF);
 GS_SWJ_AT(GSScanlineLocalData, temp.cov, GS_SL4_TEMP_COV);
 GS_SWJ_AT(GSScanlineLocalData, temp.lod.i, GS_SL4_TEMP_LOD_I);
 GS_SWJ_AT(GSScanlineLocalData, temp.lod.f, GS_SL4_TEMP_LOD_F);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv[0], GS_SL4_TEMP_UV0);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv[1], GS_SL4_TEMP_UV1);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv_minmax[0], GS_SL4_TEMP_UVMM0);
-GS_SWJ_AT(GSScanlineLocalData, temp.uv_minmax[1], GS_SL4_TEMP_UVMM1);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv, 0, GS_SL4_TEMP_UV0);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv, 1, GS_SL4_TEMP_UV1);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv_minmax, 0, GS_SL4_TEMP_UVMM0);
+GS_SWJ_AT_EL(GSScanlineLocalData, temp.uv_minmax, 1, GS_SL4_TEMP_UVMM1);
 GS_SWJ_AT(GSScanlineLocalData, temp.trb, GS_SL4_TEMP_TRB);
 GS_SWJ_AT(GSScanlineLocalData, temp.tga, GS_SL4_TEMP_TGA);
 GS_SWJ_AT(GSScanlineLocalData, gd, GS_SL4_GD);
