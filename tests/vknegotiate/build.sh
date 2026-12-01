@@ -738,6 +738,7 @@ Vulkan aa1_line 0
 Vulkan culled_strip 0
 Vulkan culled_fan 0
 Vulkan many_sprites 0
+Vulkan upload_split 0
 paraLLEl-GS stream_ct32 0
 paraLLEl-GS depth_states 0
 paraLLEl-GS mip_tw8 0
@@ -746,6 +747,7 @@ paraLLEl-GS aa1_line 0
 paraLLEl-GS culled_strip 0
 paraLLEl-GS culled_fan 0
 paraLLEl-GS many_sprites 0
+paraLLEl-GS upload_split 0
 Software_(HW) stream_ct32 0
 Software_(HW) depth_states 0
 Software_(HW) mip_tw8 0
@@ -753,8 +755,9 @@ Software_(HW) dest_alpha 0
 Software_(HW) aa1_line 0
 Software_(HW) culled_strip 0
 Software_(HW) culled_fan 0
-Software_(HW) many_sprites 0"
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites; do
+Software_(HW) many_sprites 0
+Software_(HW) upload_split 0"
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 echo "$ALLOC_CEILINGS" | while read r c most; do
@@ -785,9 +788,36 @@ echo "$ALLOC_CEILINGS" | while read r c most; do
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, eight cases on three renderers" ;;
+	0) echo "  allocations during play: none more than before, nine cases on three renderers" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
+
+# The software renderer's functions for the keys a session drew with are
+# made before the next one's first frame (the keys kept in the cache
+# folder, AGENTS.md "Never compile on the draw path"): a case run again
+# generates none as a draw first needs it, and draws the same picture.
+for c in stream_ct32 aa1_line; do
+	rm -rf "$SCRATCH/swkeys" && mkdir -p "$SCRATCH/swkeys"
+	for run in 1 2; do
+		VN_VERBOSE=1 VN_FRAMES=30 VN_HASH_IMAGE=1 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER="Software (HW)" \
+			timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH/swkeys" v2 > "$SCRATCH/swkeys$run.log" 2>&1 || true
+	done
+	made=$(sed -n 's/.*Software renderer: \([0-9]*\) functions made ahead, \([0-9]*\) as a draw.*/\1 \2/p' "$SCRATCH/swkeys2.log" | head -n 1)
+	h1=$(sed -n 's/.*image: .*, hash \([0-9a-f]*\).*/\1/p' "$SCRATCH/swkeys1.log" | tail -n 1)
+	h2=$(sed -n 's/.*image: .*, hash \([0-9a-f]*\).*/\1/p' "$SCRATCH/swkeys2.log" | tail -n 1)
+	case "$made" in
+		"0 "*|*" "[1-9]*|"")
+			rm -rf "$SCRATCH"
+			echo "  FAIL: $c on Software (HW) run again: made ahead, made as drawn: ${made:-none logged}"
+			exit 1 ;;
+	esac
+	if [ -z "$h1" ] || [ "$h1" != "$h2" ]; then
+		rm -rf "$SCRATCH"
+		echo "  FAIL: $c on Software (HW) run again drew another picture ($h1, $h2)"
+		exit 1
+	fi
+done
+echo "  software renderer: a case run again generates no function as a draw first needs it"
 
 # Cases whose failure is an out-of-bounds read or an overflow: they only
 # fail on their own against a core built with

@@ -68,6 +68,9 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	render_pass.tex_infos.reserve(MaxTextures);
 	render_pass.tex_sources.reserve(MaxTextures);
 	render_pass.texture_map.reserve(MaxTextures);
+	/* (a transfer's packets, gathered until it is whole: room for all of
+	 * local memory's) */
+	transfer_state.host_to_local_payload.reserve(vram_size / sizeof(uint64_t));
 
 	if (!renderer.init(device, options))
 		return false;

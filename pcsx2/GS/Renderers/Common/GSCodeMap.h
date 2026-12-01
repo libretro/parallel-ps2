@@ -26,6 +26,7 @@ typedef struct gs_code_map
 {
 	gs_flat_map_t map;
 	gs_code_gen_fn gen;
+	u32 made; /* functions gs_code_map_get generated */
 } gs_code_map;
 
 /* (no slots if the allocation fails: full, and every lookup gets none) */
@@ -39,6 +40,9 @@ void gs_code_map_clear(gs_code_map* m);
 /* key's function, generated into the code reserve now if it is not yet;
  * NULL when it cannot be */
 void* gs_code_map_get(gs_code_map* m, u64 key);
+
+/* The keys that have a function, at most cap of them into out: how many */
+size_t gs_code_map_keys(const gs_code_map* m, u64* out, size_t cap);
 
 #ifdef __cplusplus
 }

@@ -1,4 +1,6 @@
 /* See GSCodeMap.h. C89. */
+#include <string.h>
+
 #include "GSCodeMap.h"
 #include "GSCodeReserve.h"
 #include "GSKeyHash.h"
@@ -12,7 +14,8 @@ PCSX2_STATIC_ASSERT(sizeof(u64) % sizeof(size_t) == 0, "the key fills whole word
 
 void gs_code_map_init(gs_code_map* m, gs_code_gen_fn gen, size_t capacity)
 {
-	m->gen = gen;
+	m->gen  = gen;
+	m->made = 0;
 	gs_flat_map_init(&m->map, sizeof(u64), sizeof(void*));
 	gs_flat_map_reserve(&m->map, capacity);
 }
@@ -60,5 +63,15 @@ void* gs_code_map_get(gs_code_map* m, u64 key)
 	f = generate(m->gen, key);
 	slot = (void**)gs_flat_map_insert(&m->map, &key, hash, &inserted);
 	*slot = f; /* (not full: never NULL) */
+	m->made += (f != NULL);
 	return f;
+}
+
+size_t gs_code_map_keys(const gs_code_map* m, u64* out, size_t cap)
+{
+	size_t i, n = 0;
+	for (i = 0; i < GS_FLAT_MAP_SLOTS(&m->map) && n < cap; i++)
+		if (GS_FLAT_MAP_USED(&m->map, i) && *(void* const*)GS_FLAT_MAP_VALUE(&m->map, i))
+			memcpy(&out[n++], GS_FLAT_MAP_KEY(&m->map, i), sizeof(u64));
+	return n;
 }

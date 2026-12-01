@@ -22,7 +22,17 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <stdlib.h>
+
+#include <libretro.h>
+#include <file/file_path.h>
+#include <retro_miscellaneous.h>
+#include <streams/file_stream.h>
+
 #include "common/Pcsx2Defs.h"
+#include "Config.h"
+#include "GS/GSBackend.h"
+#include "../Common/GSKeyHash.h"
 #include "GSDrawScanline.h"
 #include "GSRasterizer.h"
 #ifdef GS_DS_JIT
@@ -152,16 +162,121 @@ static size_t gen_draw_scanline(u64 key, void* code, size_t room)
 	return gs_swj_draw_scanline(&t, code, room);
 }
 
+/* The keys the functions were made for, kept in the cache folder as the
+ * maps are let go of and made again as they are made: a session makes the
+ * functions the ones before it drew with before its first frame, and only
+ * a key none of them drew is generated as a draw first needs it (AGENTS.md,
+ * "Never compile on the draw path"). The file is this build's and this
+ * tier's alone: another's is not read. */
+#define SW_KEYS_MAGIC 0x3159454Bu /* "KEY1" */
+
+extern retro_log_printf_t log_cb;
+#define SW_KEYS_STR_(x) #x
+#define SW_KEYS_STR(x) SW_KEYS_STR_(x)
+#ifndef GIT_VERSION
+#define GIT_VERSION ""
+#endif
+
+typedef struct sw_keys_header
+{
+	u32 magic;
+	u32 build; /* sw_keys_build */
+	u32 sp;    /* setup keys, then scanline keys */
+	u32 ds;
+} sw_keys_header;
+
+static u32 sw_keys_build(void)
+{
+	static const char id[] = GIT_VERSION " " __DATE__ " " __TIME__ " " SW_KEYS_STR(GS_SW_ISA);
+	return (u32)gs_key_hash(id, sizeof(id));
+}
+
+static void sw_keys_path(char* path, size_t size)
+{
+	fill_pathname_join(path, EmuFolders.Cache, "sw_draw_keys_" SW_KEYS_STR(GS_SW_ISA) ".bin", size);
+}
+
+static void sw_keys_load(gs_draw_scanline* ds)
+{
+	char path[PATH_MAX_LENGTH];
+	void* data  = NULL;
+	int64_t len = 0;
+	sw_keys_header h;
+	const u64* keys;
+	u32 i;
+
+	ds->made_ahead = 0;
+	if (GSConfig.DisableShaderCache)
+		return;
+	sw_keys_path(path, sizeof(path));
+	if (!path_is_valid(path) || !filestream_read_file(path, &data, &len))
+		return;
+	if (len >= (int64_t)sizeof(h))
+	{
+		memcpy(&h, data, sizeof(h));
+		keys = (const u64*)((const u8*)data + sizeof(h));
+		if (h.magic == SW_KEYS_MAGIC && h.build == sw_keys_build() && h.sp <= 2048u && h.ds <= 8192u
+			&& len == (int64_t)(sizeof(h) + ((size_t)h.sp + h.ds) * sizeof(u64)))
+		{
+			for (i = 0; i < h.sp; i++)
+			{
+				u64 k;
+				memcpy(&k, &keys[i], sizeof(k));
+				gs_code_map_get(&ds->sp_map, k);
+			}
+			for (i = 0; i < h.ds; i++)
+			{
+				u64 k;
+				memcpy(&k, &keys[h.sp + i], sizeof(k));
+				gs_code_map_get(&ds->ds_map, k);
+			}
+		}
+	}
+	free(data);
+	ds->made_ahead   = ds->sp_map.made + ds->ds_map.made;
+	ds->sp_map.made = ds->ds_map.made = 0;
+}
+
+static void sw_keys_save(gs_draw_scanline* ds)
+{
+	char path[PATH_MAX_LENGTH];
+	sw_keys_header h;
+	u8* buf;
+	size_t size;
+
+	if (GSConfig.DisableShaderCache)
+		return;
+	size = sizeof(h) + (2048u + 8192u) * sizeof(u64);
+	if (!(buf = (u8*)malloc(size)))
+		return;
+	h.magic = SW_KEYS_MAGIC;
+	h.build = sw_keys_build();
+	h.sp    = (u32)gs_code_map_keys(&ds->sp_map, (u64*)(buf + sizeof(h)), 2048u);
+	h.ds    = (u32)gs_code_map_keys(&ds->ds_map, (u64*)(buf + sizeof(h)) + h.sp, 8192u);
+	memcpy(buf, &h, sizeof(h));
+	size = sizeof(h) + ((size_t)h.sp + h.ds) * sizeof(u64);
+	if (h.sp || h.ds)
+	{
+		sw_keys_path(path, sizeof(path));
+		filestream_write_file_atomic(path, buf, (int64_t)size);
+	}
+	free(buf);
+}
+
 void GS_SW(gs_draw_scanline_init)(gs_draw_scanline* ds)
 {
 	gs_code_map_init(&ds->sp_map, gen_setup_prim, 2048);
 	gs_code_map_init(&ds->ds_map, gen_draw_scanline, 8192);
 	code_reserve_allow_modification(&g_gs_code_reserve.reserve);
 	gs_code_reserve_reset();
+	sw_keys_load(ds);
 }
 
 void GS_SW(gs_draw_scanline_free)(gs_draw_scanline* ds)
 {
+	log_cb(RETRO_LOG_INFO, "Software renderer: %u functions made ahead, %u as a draw first needed one\n",
+		ds->made_ahead, ds->sp_map.made + ds->ds_map.made);
+	sw_keys_save(ds);
 	code_reserve_forbid_modification(&g_gs_code_reserve.reserve);
 	gs_code_map_free(&ds->sp_map);
 	gs_code_map_free(&ds->ds_map);

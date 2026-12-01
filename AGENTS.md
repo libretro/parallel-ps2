@@ -185,7 +185,7 @@ an allocation of theirs lands in the count or not as they are scheduled,
 and the rule holds for them as for the frame's threads. They make their
 storage when they start (the Vulkan warm-up thread, `VK-Warm`, must
 allocate nothing during play), and a thread a core makes is named
-(`sthread_setname`) so its sites say whose they are. Eight cases on the
+(`sthread_setname`) so its sites say whose they are. Nine cases on the
 Vulkan, paraLLEl-GS and software renderers each have a ceiling there,
 none above nothing now: a commit may lower one and no commit may raise
 one. To see where a case
@@ -206,8 +206,8 @@ What is left, the counted cases past their room, every one a bug:
   frames' deferred lists, the state vectors and the flush's block list
   are sized when they are made.
 - The software renderer's generated code allocates nothing (its maps
-  are sized when it starts), but a function is still generated at a
-  draw's first use, which is a compile on the draw path too.
+  are sized when it starts); a function a draw first needs is still
+  generated then, a compile on the draw path (see below).
 - The software renderer's texture cache past the room made with it: a
   texture's object past 512, its pixels past a 64 MiB block
   (`gs_sw_texture_cache_lookup`, `gs_sw_texture_update`).
@@ -318,6 +318,13 @@ remove, most-played first:
   size, specialization constants, an upload's CLUT format as only 16-bit
   or not), so what is built ahead is what it binds. Left: a VRAM copy
   between two formats, which nothing builds ahead.
+- The software renderer (and the hardware renderers' sprites it draws):
+  the setup and scanline functions of the keys a session drew with are
+  kept in the cache folder (`sw_draw_keys_<tier>.bin`, the build's and
+  the tier's alone) and generated before the next one's first frame
+  (`GSDrawScanline.c`); a key no session drew is generated as a draw
+  first needs it (about 8 microseconds). `tests/vknegotiate` holds a
+  case run again to none generated as drawn and the same picture.
 
 The way out is the same everywhere: a small covering set built before
 the first frame, so that every key has a correct pipeline ready, and

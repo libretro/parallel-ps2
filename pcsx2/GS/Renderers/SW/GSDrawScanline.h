@@ -56,6 +56,8 @@ typedef struct gs_draw_scanline
 	 * fills first) */
 	gs_code_map sp_map;
 	gs_code_map ds_map;
+	/* functions made from the last session's keys as this was made */
+	u32 made_ahead;
 #else
 	int unused;
 #endif
