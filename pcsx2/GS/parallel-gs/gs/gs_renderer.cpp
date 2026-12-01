@@ -1585,6 +1585,25 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	LOGI("Using max allocated image memory per flush of %llu MiB.\n",
 	     static_cast<unsigned long long>(max_allocated_image_memory_per_flush / (1024 * 1024)));
 
+	/* What a flush fills, sized now for as much as one holds rather than
+	 * as play first gets there (AGENTS.md, "No allocation mid-game"): a
+	 * texture's upload, analysis and barriers, the copies queued (flushed
+	 * at MaxPendingCopiesWithoutFlush), the images taken back, and the
+	 * first bindless pool. */
+	texture_uploads.reserve(MaxTextures);
+	texture_analysis.reserve(MaxTextures);
+	pre_image_barriers.reserve(MaxTextures);
+	post_image_barriers.reserve(MaxTextures);
+	qword_clears.reserve(4 * MaxTextures);
+	qword_fills.reserve(4 * MaxTextures);
+	palette_uploads.reserve(CLUTInstances);
+	pending_copies.reserve(MaxPendingCopiesWithoutFlush + 1);
+	recycled_image_handles.reserve(MaxTextures);
+	for (auto &bucket : recycled_image_pool)
+		bucket.reserve(16);
+	if (has_indexing && !bindless_allocator)
+		bindless_allocator = get_bindless_pool();
+
 	start_variant_builder();
 	test_dynamic = variant_running && getenv("LRPS2_TEST_PGS_DYNAMIC") != nullptr;
 	return true;

@@ -33,6 +33,11 @@ void PageTracker::set_num_pages(unsigned num_pages)
 		page.cached_textures.reserve(32);
 		page.short_term_cached_textures.reserve(8);
 	}
+	/* (the textures cached, and those a palette load drops: their first
+	 * room made now) */
+	cached_texture_pool.reserve(MaxTextures);
+	cached_textures.reserve(MaxTextures);
+	texture_cached_palette.reserve(MaxTextures);
 }
 
 bool PageTracker::page_has_host_write_timeline_update(const PageRect &rect) const

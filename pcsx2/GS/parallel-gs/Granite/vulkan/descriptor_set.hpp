@@ -179,6 +179,8 @@ private:
 	};
 
 	std::vector<PerThreadAndFrame> per_thread_and_frame;
+	bool add_pool(PerThreadAndFrame &state);
+	void prime_pools();
 	std::vector<VkDescriptorPoolSize> pool_size;
 	bool bindless = false;
 };

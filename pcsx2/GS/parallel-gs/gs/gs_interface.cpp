@@ -63,6 +63,11 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	/* (a render pass takes at most MaxStateVectors) */
 	render_pass.state_vectors.reserve(MaxStateVectors);
 	render_pass.state_vector_map.reserve(MaxStateVectors);
+	/* (and at most MaxTextures textures) */
+	render_pass.held_images.reserve(MaxTextures);
+	render_pass.tex_infos.reserve(MaxTextures);
+	render_pass.tex_sources.reserve(MaxTextures);
+	render_pass.texture_map.reserve(MaxTextures);
 
 	if (!renderer.init(device, options))
 		return false;

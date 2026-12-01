@@ -96,10 +96,15 @@ public:
 
 	~ImageView();
 
-	void set_mip_views(std::vector<CachedImageView> views)
+	// A view of each level, held in the view itself rather than a list
+	// made for each image (no allocation as a texture is made in play).
+	enum { MaxMipViews = 16 };
+	void set_mip_views(const CachedImageView *views, unsigned count)
 	{
-		VK_ASSERT(mip_views.empty());
-		mip_views = std::move(views);
+		VK_ASSERT(!mip_view_count && count <= MaxMipViews);
+		for (unsigned i = 0; i < count; i++)
+			mip_views[i] = views[i];
+		mip_view_count = count;
 	}
 
 	/* Every level and layer: what attachments and plain sampling use. */
@@ -131,7 +136,8 @@ public:
 private:
 	Device *device;
 	CachedImageView view = {};
-	std::vector<CachedImageView> mip_views;
+	CachedImageView mip_views[MaxMipViews] = {};
+	unsigned mip_view_count = 0;
 	ImageViewCreateInfo info;
 
 	void free_cached_view(CachedImageView &cached);

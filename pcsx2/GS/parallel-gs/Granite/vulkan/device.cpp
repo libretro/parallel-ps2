@@ -1659,9 +1659,8 @@ void Device::wait_idle_nolock()
 
 	framebuffer_allocator.clear();
 
-	descriptor_set_allocators.for_each([](DescriptorSetAllocator &allocator) {
-		allocator.clear();
-	});
+	// (the descriptor set allocators keep their pools: the frames after
+	// take their sets from them, rather than making them again)
 
 	for (auto &frame : per_frame)
 	{
@@ -1997,7 +1996,8 @@ public:
 	VkImage image = VK_NULL_HANDLE;
 	CachedImageView image_view = {};
 	VkImageViewType default_view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
-	std::vector<CachedImageView> mip_views;
+	CachedImageView mip_views[ImageView::MaxMipViews] = {};
+	unsigned mip_view_count = 0;
 	DeviceAllocation allocation;
 	bool owned = true;
 
@@ -2056,7 +2056,8 @@ public:
 		VK_ASSERT(info.subresourceRange.levelCount != VK_REMAINING_MIP_LEVELS);
 		if (info.subresourceRange.levelCount <= 1)
 			return true;
-		mip_views.reserve(info.subresourceRange.levelCount);
+		if (info.subresourceRange.levelCount > ImageView::MaxMipViews)
+			return false;
 
 		view_usage &= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
 		auto view_info = info;
@@ -2069,7 +2070,7 @@ public:
 			CachedImageView mip_view = {};
 			if (!device->managers.views.create_image_view(view_info, view_usage, mip_view))
 				return false;
-			mip_views.push_back(mip_view);
+			mip_views[mip_view_count++] = mip_view;
 		}
 
 		return true;
@@ -2085,8 +2086,8 @@ public:
 	{
 		auto &m = device->managers.views;
 		m.free_image_view(image_view);
-		for (auto &view : mip_views)
-			m.free_image_view(view);
+		for (unsigned i = 0; i < mip_view_count; i++)
+			m.free_image_view(mip_views[i]);
 
 		VkDevice vkdevice = device->get_device();
 
@@ -2294,7 +2295,7 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 		holder.owned = false;
 		if (has_view)
 		{
-			handle->get_view().set_mip_views(holder.mip_views);
+			handle->get_view().set_mip_views(holder.mip_views, holder.mip_view_count);
 		}
 	}
 

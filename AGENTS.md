@@ -185,19 +185,22 @@ an allocation of theirs lands in the count or not as they are scheduled,
 and the rule holds for them as for the frame's threads. They make their
 storage when they start (the Vulkan warm-up thread, `VK-Warm`, must
 allocate nothing during play), and a thread a core makes is named
-(`sthread_setname`) so its sites say whose they are. Five cases on the
-Vulkan, paraLLEl-GS and software renderers each have a ceiling there: a
-commit may lower one and no commit may raise one. To see where a case
+(`sthread_setname`) so its sites say whose they are. Eight cases on the
+Vulkan, paraLLEl-GS and software renderers each have a ceiling there,
+none above nothing now: a commit may lower one and no commit may raise
+one. To see where a case
 allocates, run it with `VN_COUNT_ALLOCS=1` and resolve the sites with
 `addr2line -f -C -e <core> <offset>`.
 
-What is left, by the count, largest first, every one a bug:
+What is left, the counted cases past their room, every one a bug:
 
 - paraLLEl-GS: a page's texture list past its room
-  (`PageTracker::register_cached_texture`), descriptor sets
-  (`DescriptorSetAllocator`: a pool for each layout, thread and frame as
-  it is first used), buffer blocks past those kept, cached textures and
-  copies (`create_cached_texture`, `copy_vram`), and the bindless pools.
+  (`PageTracker::register_cached_texture`), a frame's descriptor sets
+  past its first pool of each layout (`DescriptorSetAllocator`: thread
+  index 0's made with the layout, the other threads' as first used),
+  buffer blocks past those kept, a flush's textures and copies past
+  `MaxTextures` and the copies it flushes at, and a bindless pool past
+  the first while the GPU holds the others.
   Pipelines built ahead go into room each program reserves before the
   builders start (`Program::reserve_pipelines`); command buffers, the
   frames' deferred lists, the state vectors and the flush's block list

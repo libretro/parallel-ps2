@@ -38,11 +38,11 @@ const CachedImageView &ImageView::get_mip_view(unsigned level) const
 {
 	VK_ASSERT(level < get_create_info().levels);
 
-	if (mip_views.empty())
+	if (!mip_view_count)
 		return view;
 	else
 	{
-		VK_ASSERT(level < mip_views.size());
+		VK_ASSERT(level < mip_view_count);
 		return mip_views[level];
 	}
 }
@@ -58,8 +58,8 @@ void ImageView::free_cached_view(CachedImageView &cached)
 ImageView::~ImageView()
 {
 	free_cached_view(view);
-	for (auto &v : mip_views)
-		free_cached_view(v);
+	for (unsigned i = 0; i < mip_view_count; i++)
+		free_cached_view(mip_views[i]);
 }
 
 unsigned ImageView::get_view_width() const

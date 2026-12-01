@@ -173,6 +173,9 @@ DescriptorSetAllocator::DescriptorSetAllocator(Hash hash, Device *device_, const
 		if (table.vkCreateDescriptorSetLayout(device->get_device(), &info, nullptr, &set_layout_push) != VK_SUCCESS)
 			LOGE("Failed to create descriptor set layout.");
 	}
+
+	if (!bindless && set_layout_pool != VK_NULL_HANDLE)
+		prime_pools();
 }
 
 void DescriptorSetAllocator::reset_bindless_pool(VkDescriptorPool pool)
@@ -237,11 +240,82 @@ void DescriptorSetAllocator::begin_frame()
 		// This can only be called in a situation where no command buffers are alive,
 		// so we don't need to consider any locks here.
 		if (device->per_frame.size() * device->num_thread_indices != per_thread_and_frame.size())
+		{
 			per_thread_and_frame.resize(device->per_frame.size() * device->num_thread_indices);
+			prime_pools();
+		}
 
 		// It would be safe to set all offsets to 0 here, but that's a little wasteful.
 		for (uint32_t i = 0; i < device->num_thread_indices; i++)
 			per_thread_and_frame[i * device->per_frame.size() + device->frame_context_index].offset = 0;
+	}
+}
+
+// A pool of sets more for a thread and frame: each has its first made with
+// the allocator (prime_pools), so a frame takes its sets without allocating
+// until one asks for more than VULKAN_NUM_SETS_PER_POOL.
+bool DescriptorSetAllocator::add_pool(PerThreadAndFrame &state)
+{
+	Pool *pool = state.object_pool.allocate();
+	if (!pool)
+		return false;
+
+	VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+	info.maxSets = VULKAN_NUM_SETS_PER_POOL;
+	if (!pool_size.empty())
+	{
+		info.poolSizeCount = pool_size.size();
+		info.pPoolSizes = pool_size.data();
+	}
+
+	bool overallocation =
+	    device->get_device_features().descriptor_pool_overallocation_features.descriptorPoolOverallocation ==
+	    VK_TRUE;
+
+	if (overallocation)
+	{
+		// No point in allocating new pools if we can keep using the existing one.
+		info.flags |= VK_DESCRIPTOR_POOL_CREATE_ALLOW_OVERALLOCATION_POOLS_BIT_NV |
+		              VK_DESCRIPTOR_POOL_CREATE_ALLOW_OVERALLOCATION_SETS_BIT_NV;
+	}
+
+	bool need_alloc = !overallocation || state.pools.empty();
+
+	pool->pool = VK_NULL_HANDLE;
+	if (need_alloc && table.vkCreateDescriptorPool(device->get_device(), &info, nullptr, &pool->pool) != VK_SUCCESS)
+	{
+		LOGE("Failed to create descriptor pool.\n");
+		state.object_pool.free(pool);
+		return false;
+	}
+
+	VkDescriptorSetLayout layouts[VULKAN_NUM_SETS_PER_POOL];
+	std::fill(std::begin(layouts), std::end(layouts), set_layout_pool);
+
+	VkDescriptorSetAllocateInfo alloc = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+	alloc.descriptorPool = pool->pool != VK_NULL_HANDLE ? pool->pool : state.pools.front()->pool;
+	alloc.descriptorSetCount = VULKAN_NUM_SETS_PER_POOL;
+	alloc.pSetLayouts = layouts;
+
+	if (table.vkAllocateDescriptorSets(device->get_device(), &alloc, pool->sets) != VK_SUCCESS)
+		LOGE("Failed to allocate descriptor sets.\n");
+	state.pools.push_back(pool);
+	return true;
+}
+
+// The first pool of each frame of thread index 0 (the one that records
+// what draws; the others take theirs as they first ask), and room for a
+// few more, made now.
+void DescriptorSetAllocator::prime_pools()
+{
+	for (size_t i = 0; i < device->per_frame.size() && i < per_thread_and_frame.size(); i++)
+	{
+		auto &state = per_thread_and_frame[i];
+		if (!state.pools.empty())
+			continue;
+		state.pools.reserve(8);
+		state.object_pool.reserve();
+		add_pool(state);
 	}
 }
 
@@ -256,51 +330,8 @@ VkDescriptorSet DescriptorSetAllocator::request_descriptor_set(unsigned thread_i
 	unsigned pool_index = state.offset / VULKAN_NUM_SETS_PER_POOL;
 	unsigned pool_offset = state.offset % VULKAN_NUM_SETS_PER_POOL;
 
-	if (pool_index >= state.pools.size())
-	{
-		Pool *pool = state.object_pool.allocate();
-
-		VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-		info.maxSets = VULKAN_NUM_SETS_PER_POOL;
-		if (!pool_size.empty())
-		{
-			info.poolSizeCount = pool_size.size();
-			info.pPoolSizes = pool_size.data();
-		}
-
-		bool overallocation =
-		    device->get_device_features().descriptor_pool_overallocation_features.descriptorPoolOverallocation ==
-		    VK_TRUE;
-
-		if (overallocation)
-		{
-			// No point in allocating new pools if we can keep using the existing one.
-			info.flags |= VK_DESCRIPTOR_POOL_CREATE_ALLOW_OVERALLOCATION_POOLS_BIT_NV |
-			              VK_DESCRIPTOR_POOL_CREATE_ALLOW_OVERALLOCATION_SETS_BIT_NV;
-		}
-
-		bool need_alloc = !overallocation || state.pools.empty();
-
-		pool->pool = VK_NULL_HANDLE;
-		if (need_alloc && table.vkCreateDescriptorPool(device->get_device(), &info, nullptr, &pool->pool) != VK_SUCCESS)
-		{
-			LOGE("Failed to create descriptor pool.\n");
-			state.object_pool.free(pool);
-			return VK_NULL_HANDLE;
-		}
-
-		VkDescriptorSetLayout layouts[VULKAN_NUM_SETS_PER_POOL];
-		std::fill(std::begin(layouts), std::end(layouts), set_layout_pool);
-
-		VkDescriptorSetAllocateInfo alloc = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-		alloc.descriptorPool = pool->pool != VK_NULL_HANDLE ? pool->pool : state.pools.front()->pool;
-		alloc.descriptorSetCount = VULKAN_NUM_SETS_PER_POOL;
-		alloc.pSetLayouts = layouts;
-
-		if (table.vkAllocateDescriptorSets(device->get_device(), &alloc, pool->sets) != VK_SUCCESS)
-			LOGE("Failed to allocate descriptor sets.\n");
-		state.pools.push_back(pool);
-	}
+	if (pool_index >= state.pools.size() && !add_pool(state))
+		return VK_NULL_HANDLE;
 
 	VkDescriptorSet vk_set = state.pools[pool_index]->sets[pool_offset];
 	state.offset++;
@@ -335,6 +366,8 @@ BindlessDescriptorPool::BindlessDescriptorPool(Device *device_, DescriptorSetAll
 	  total_descriptors(std::min<uint32_t>(num_desc, VULKAN_NUM_BINDINGS_BINDLESS_VARYING))
 {
 	(void)num_sets;
+	/* (a range's writes: at most the pool's every descriptor) */
+	infos.reserve(total_descriptors);
 }
 
 BindlessDescriptorPool::~BindlessDescriptorPool()
