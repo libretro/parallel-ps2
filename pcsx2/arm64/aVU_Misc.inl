@@ -201,7 +201,12 @@ static __fi const void* mVUoptimizeConstantAddr(mV, u32 srcreg, s32 offset, s32 
 	 * always has, replicating the runtime sum and masking bit for
 	 * bit - zero-extended sixteen-bit register plus sign-extended
 	 * immediate under the same wrap. */
-	if (srcreg != 0 && !(doViConstProp && srcreg < 16 && mVUconstReg[srcreg].isValid))
+	/* COP2 macro mode never consults the tracker: it holds micro-program
+	 * compile state, unrelated to the EE-visible VI a macro LQI/SQI/LQD/
+	 * SQD/ILWR/ISWR reads, and folding from it sends the access to a stale
+	 * VU0 address. The arm64 twin of the x86 guard (bc88e44ab); the vi00
+	 * fold is a true constant in every mode and stays. */
+	if (srcreg != 0 && (mVU->cop2 || !(doViConstProp && srcreg < 16 && mVUconstReg[srcreg].isValid)))
 		return NULL;
 
 	addr = (s32)(srcreg ? (u32)(u16)mVUconstReg[srcreg].regValue : 0u) + offset;
