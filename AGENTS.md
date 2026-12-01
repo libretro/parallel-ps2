@@ -251,8 +251,13 @@ remove, most-played first:
   key the thread has not got to draws with its sibling: `tests/vkpipewarm`
   holds a run with the list and no time between loading and the first
   frame to none built on the render thread, with the libraries and
-  without the dynamic depth/stencil state too. With the libraries, the
-  warm-up thread builds every shader part a sibling links from
+  without the dynamic depth/stencil state too. A sibling that does the
+  key's blend in its shader (one for every blend of a state) was tried
+  and left out: no driver tested blends as a shader can bit for bit
+  (lavapipe differs by one on most blends), and a sibling a bit off
+  makes a frame depend on timing (readback, savestates, netplay). With
+  the libraries, the warm-up thread builds every shader part a sibling
+  links from
   (`TFXLibraryCover`) before the device is handed over, and the listed
   keys' output parts, then the likeliest blends' (`vkd_tfx_output_seed`);
   the draw path links, and makes an output part (no shader) only for a
