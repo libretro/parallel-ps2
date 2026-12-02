@@ -22,26 +22,23 @@
 
 #pragma once
 
+#include "thread_id.h"
+
+/* Granite's names for thread_id.h. */
 namespace Util
 {
-/* The Vulkan device keeps one command pool per thread index per frame,
- * because a VkCommandPool may only be used by one thread at a time.
- * A thread's index is handed out on its first request, from a counter
- * bounded by the count the device was created with
- * (Context::set_num_thread_indices). A thread that only ever compiles
- * pipelines and never records a command buffer may register index 0
- * explicitly and share it. */
+inline unsigned get_current_thread_index()
+{
+	return granite_thread_index();
+}
 
-/* This thread's index; assigned on first call. */
-unsigned get_current_thread_index();
+inline void register_thread_index(unsigned thread_index)
+{
+	granite_thread_index_register(thread_index);
+}
 
-/* Pins the calling thread to an index, for the device-owning thread
- * (index 0) and for threads that never record. */
-void register_thread_index(unsigned thread_index);
-
-/* The number of indices the device was built with; indices are handed
- * out below it. Set for every device, before any thread asks: it starts
- * the handing-out afresh, and every thread's index from an earlier
- * device, registered or handed out, is given up. */
-void set_thread_index_count(unsigned count);
+inline void set_thread_index_count(unsigned count)
+{
+	granite_thread_index_count(count);
+}
 }

@@ -20,52 +20,61 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#include "thread_id.hpp"
-#include "logging.hpp"
-#include "thread_prims.hpp"
+#include "thread_id.h"
+
+#include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 
-namespace Util
-{
-static thread_local unsigned thread_id_to_index = ~0u;
+#if defined(_MSC_VER)
+#define GRANITE_THREAD_LOCAL __declspec(thread)
+#else
+#define GRANITE_THREAD_LOCAL __thread
+#endif
+
+/* Granite's log (logging.hpp), the frontend's from any thread. */
+void pgs_log(int level, const char *fmt, ...);
+
+static GRANITE_THREAD_LOCAL unsigned thread_id_to_index = ~0u;
 /* The device generation thread_id_to_index was handed out under. Each
  * device starts a generation with its own pools, so an index from an
  * earlier one is given up and the thread asks again. */
-static thread_local unsigned thread_id_generation = 0;
+static GRANITE_THREAD_LOCAL unsigned thread_id_generation = 0;
 
 /* Index 0 belongs to the thread that set up the device (it registers
- * itself); the counter hands out 1 upward, afresh for every device. */
-static PGS::atomic_uint32_t next_thread_index(1);
-static PGS::atomic_uint32_t thread_index_count(1);
-static PGS::atomic_uint32_t thread_index_generation(1);
+ * itself); the counter hands out 1 upward, afresh for every device. A
+ * new generation is published after its count and counter, so a thread
+ * that sees it sees them. */
+static retro_atomic_int_t next_thread_index = RETRO_ATOMIC_INT_INITIALIZER(1);
+static retro_atomic_int_t thread_index_count = RETRO_ATOMIC_INT_INITIALIZER(1);
+static retro_atomic_int_t thread_index_generation = RETRO_ATOMIC_INT_INITIALIZER(1);
 
-void set_thread_index_count(unsigned count)
+void granite_thread_index_count(unsigned count)
 {
-	thread_index_count.store(count ? count : 1);
-	next_thread_index.store(1);
-	thread_index_generation.fetch_add(1);
+	retro_atomic_store_release_int(&thread_index_count, (int)(count ? count : 1));
+	retro_atomic_store_release_int(&next_thread_index, 1);
+	retro_atomic_fetch_add_seq_cst_int(&thread_index_generation, 1);
 }
 
-unsigned get_current_thread_index()
+unsigned granite_thread_index(void)
 {
-	const unsigned gen = thread_index_generation.load();
-	auto ret = thread_id_to_index;
+	unsigned gen = (unsigned)retro_atomic_load_seq_cst_int(&thread_index_generation);
+	unsigned ret = thread_id_to_index;
 	if (ret == ~0u || thread_id_generation != gen)
 	{
-		const unsigned count = thread_index_count.load();
-		unsigned idx = next_thread_index.fetch_add(1, PGS::memory_order_relaxed);
+		unsigned count = (unsigned)retro_atomic_load_acquire_int(&thread_index_count);
+		unsigned idx = (unsigned)retro_atomic_fetch_add_int(&next_thread_index, 1);
 		if (idx >= count)
 		{
 			/* More recording threads than the device has pools. Sharing
 			 * index 0 races the owning thread on one VkCommandPool; the
 			 * count in GSRendererPGS is what needs raising. */
-			LOGE("Thread %llu needs a command pool but the device has only %u; sharing pool 0.\n",
-			     (unsigned long long)sthread_get_current_thread_id(), count);
+			pgs_log(3, "Thread %llu needs a command pool but the device has only %u; sharing pool 0.\n",
+			        (unsigned long long)sthread_get_current_thread_id(), count);
 			idx = 0;
 		}
 		else
-			LOGI("Thread %llu takes command pool index %u.\n",
-			     (unsigned long long)sthread_get_current_thread_id(), idx);
+			pgs_log(1, "Thread %llu takes command pool index %u.\n",
+			        (unsigned long long)sthread_get_current_thread_id(), idx);
 		thread_id_to_index = idx;
 		thread_id_generation = gen;
 		ret = idx;
@@ -73,9 +82,8 @@ unsigned get_current_thread_index()
 	return ret;
 }
 
-void register_thread_index(unsigned index)
+void granite_thread_index_register(unsigned index)
 {
 	thread_id_to_index = index;
-	thread_id_generation = thread_index_generation.load();
-}
+	thread_id_generation = (unsigned)retro_atomic_load_seq_cst_int(&thread_index_generation);
 }

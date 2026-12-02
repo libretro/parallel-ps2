@@ -1,4 +1,4 @@
-/* paraLLEl-GS's command-pool thread indices, on the real thread_id.cpp.
+/* paraLLEl-GS's command-pool thread indices, on the real thread_index.c.
  *
  * The device keeps one command pool per thread index, and a thread's index
  * is handed out on its first request. Each device - one per session, and
@@ -7,7 +7,9 @@
  *     thread a distinct index of its own, never 0;
  *   - a later device hands its indices out again from 1, to new threads and
  *     to threads kept from the session before alike, so session after
- *     session no thread is ever pushed onto pool 0.
+ *     session no thread is ever pushed onto pool 0;
+ *   - a thread past the pools there are shares pool 0 (and says so) rather
+ *     than taking one the device has not.
  * C89. */
 #include <stdio.h>
 
@@ -124,6 +126,15 @@ int main(void)
 					failures++;
 				}
 		}
+	}
+
+	/* One more thread than the last device has pools left for. */
+	t[0] = sthread_create(ask, &s_got[0]);
+	sthread_join(t[0]);
+	if (s_got[0] != 0)
+	{
+		printf("  FAIL: a thread past the %d pools was given index %u, not 0\n", COUNT, s_got[0]);
+		failures++;
 	}
 
 	retro_atomic_store_release_int(&s_quit, 1);

@@ -17,7 +17,6 @@ pcsx2/GS/parallel-gs/Granite/util/owned.hpp
 pcsx2/GS/parallel-gs/Granite/util/slot_pool.hpp
 pcsx2/GS/parallel-gs/Granite/util/small_vector.hpp
 pcsx2/GS/parallel-gs/Granite/util/temporary_hashmap.hpp
-pcsx2/GS/parallel-gs/Granite/util/thread_id.cpp
 pcsx2/GS/parallel-gs/Granite/util/thread_id.hpp
 pcsx2/GS/parallel-gs/Granite/util/thread_prims.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer.cpp

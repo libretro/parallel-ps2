@@ -554,8 +554,8 @@ SOURCES_CXX += \
 # are not built in the libretro core.
 # string_helpers and thread_priority are also excluded: nm shows none of their
 # defined symbols are referenced anywhere we link in.
-SOURCES_CXX += \
-	$(GRANITE_DIR)/util/thread_id.cpp
+SOURCES_C += \
+	$(GRANITE_DIR)/util/thread_index.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the

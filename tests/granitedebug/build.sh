@@ -11,6 +11,8 @@ set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 CXX=${CXX:-c++}
+# The C compiler beside CXX, for Granite's C units
+CC=${CC:-$(echo "$CXX" | sed 's/clang++$/clang/; s/g++$/gcc/; s/c++$/cc/')}
 G="$ROOT/pcsx2/GS/parallel-gs/Granite"
 
 if grep -rln "VULKAN_DEBUG" "$ROOT/pcsx2/GS/parallel-gs" "$ROOT/pcsx2/GS/Renderers/parallel-gs" |
@@ -25,7 +27,15 @@ INC="-I$ROOT -I$ROOT/3rdparty -I$ROOT/3rdparty/include -isystem $ROOT/3rdparty/v
 -I$ROOT/pcsx2 -I$ROOT/pcsx2/x86 -I$G/application/global -I$G/util -I$G/vulkan -I$ROOT/pcsx2/GS/parallel-gs/gs"
 GINC="-I$G/vulkan -I$G/util -I$ROOT/libretro/libretro-common/include -isystem $ROOT/3rdparty/vulkan-headers/include"
 FAIL=0
+for f in "$G"/vulkan/*.c "$G"/util/*.c; do
+	[ -e "$f" ] || continue
+	if ! "$CC" -std=c89 -pedantic -Werror=declaration-after-statement -fsyntax-only -w $DEFS $GINC "$f"; then
+		echo "granitedebug: FAIL: $f with Granite's include paths alone"
+		FAIL=1
+	fi
+done
 for f in "$G"/vulkan/*.cpp "$G"/util/*.cpp; do
+	[ -e "$f" ] || continue
 	if ! "$CXX" -std=c++17 -fsyntax-only -w $DEFS $GINC "$f"; then
 		echo "granitedebug: FAIL: $f with Granite's include paths alone"
 		FAIL=1

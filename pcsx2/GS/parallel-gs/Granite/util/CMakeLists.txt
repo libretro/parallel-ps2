@@ -17,7 +17,7 @@ add_granite_internal_lib(granite-util
         temporary_hashmap.hpp
         intrusive_hash_map.hpp
         small_vector.hpp
-        thread_id.cpp thread_id.hpp
+        thread_index.c thread_id.h thread_id.hpp
         dynamic_array.hpp
         thread_prims.hpp
        )
