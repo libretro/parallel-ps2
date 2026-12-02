@@ -112,18 +112,13 @@ static bool gl_macro(gs_str_t* macro, const char* name, int value)
 
 bool gs_gl_vs_source(gs_str_t* out, const gs_gl_shader_caps* caps, gs_hw_vs_selector sel, const char* code)
 {
-	gs_str_t macro;
-	bool ok;
-
 	log_cb(RETRO_LOG_INFO, "Compiling new vertex shader with selector 0x%X\n", (unsigned)sel.key);
 
-	/* (the macros first, then the header made and the two joined) */
-	gs_str_init(&macro);
-	ok = gl_macro(&macro, "VS_FST", sel.fst) && gl_macro(&macro, "VS_IIP", sel.iip)
-		&& gl_macro(&macro, "VS_POINT_SIZE", sel.point_size) && gl_macro(&macro, "VS_EXPAND", (int)sel.expand)
-		&& gs_gl_shader_source(out, caps, "vs_main", GL_VERTEX_SHADER, code, GS_STR(&macro));
-	gs_str_free(&macro);
-	return ok;
+	/* (the macros straight after the header, as gs_gl_shader_source puts
+	 * them: no string of their own to grow) */
+	return gl_header(out, caps, "vs_main", GL_VERTEX_SHADER, NULL) && gl_macro(out, "VS_FST", sel.fst)
+		&& gl_macro(out, "VS_IIP", sel.iip) && gl_macro(out, "VS_POINT_SIZE", sel.point_size)
+		&& gl_macro(out, "VS_EXPAND", (int)sel.expand) && GL_CAT(out, code);
 }
 
 /* The pixel selector's fields as tfx_fs.glsl's macros, each in the bits
@@ -173,47 +168,38 @@ void gs_gl_dynamic_key(const gs_hw_ps_selector* sel, gs_hw_vs_selector vs, u32 k
 
 bool gs_gl_ps_source(gs_str_t* out, const gs_gl_shader_caps* caps, const gs_hw_ps_selector* sel, const char* code)
 {
-	gs_str_t macro;
-	bool ok = true;
+	bool ok;
 
 	log_cb(RETRO_LOG_INFO, "Compiling new pixel shader with selector 0x%X%08X\n", (unsigned)sel->key_hi,
 		(unsigned)sel->key_lo);
 
-	gs_str_init(&macro);
-#define GL_MACRO(name, field, bits) ok = ok && gl_macro(&macro, #name, (int)sel->field);
+	ok = gl_header(out, caps, "ps_main", GL_FRAGMENT_SHADER, NULL);
+#define GL_MACRO(name, field, bits) ok = ok && gl_macro(out, #name, (int)sel->field);
 	GL_PS_FIELDS(GL_MACRO)
 #undef GL_MACRO
-	ok = ok && gs_gl_shader_source(out, caps, "ps_main", GL_FRAGMENT_SHADER, code, GS_STR(&macro));
-	gs_str_free(&macro);
-	return ok;
+	return ok && GL_CAT(out, code);
 }
 
 bool gs_gl_dynamic_sources(gs_str_t* vs, gs_str_t* ps, const gs_gl_shader_caps* caps, u32 iip, u32 expand,
 	u32 date, const char* vs_code, const char* ps_code)
 {
-	gs_str_t macro;
 	char buf[128]; /* (a line is under 64) */
 	u32 at = 0, place;
 	bool ok;
 
-	gs_str_init(&macro);
-	ok = gl_macro(&macro, "VS_DYNAMIC", 1) && gl_macro(&macro, "VS_IIP", (int)iip)
-		&& gl_macro(&macro, "VS_EXPAND", (int)expand)
-		&& gs_gl_shader_source(vs, caps, "vs_main", GL_VERTEX_SHADER, vs_code, GS_STR(&macro));
-	gs_str_clear(&macro);
-	ok = ok && gl_macro(&macro, "PS_DYNAMIC", 1) && gl_macro(&macro, "IF_IIP", (int)iip)
-		&& gl_macro(&macro, "IF_PRIMID", date != 0) && gl_macro(&macro, "IF_DATE3", date == 2)
-		&& gl_macro(&macro, "IF_ZCLAMP", date != 1);
+	ok = gl_header(vs, caps, "vs_main", GL_VERTEX_SHADER, NULL) && gl_macro(vs, "VS_DYNAMIC", 1)
+		&& gl_macro(vs, "VS_IIP", (int)iip) && gl_macro(vs, "VS_EXPAND", (int)expand) && GL_CAT(vs, vs_code);
+	ok = ok && gl_header(ps, caps, "ps_main", GL_FRAGMENT_SHADER, NULL) && gl_macro(ps, "PS_DYNAMIC", 1)
+		&& gl_macro(ps, "IF_IIP", (int)iip) && gl_macro(ps, "IF_PRIMID", date != 0)
+		&& gl_macro(ps, "IF_DATE3", date == 2) && gl_macro(ps, "IF_ZCLAMP", date != 1);
 #define GL_DYN(name, field, bits) \
 	place = gl_key_place(&at, bits); \
 	sprintf(buf, "#define " #name " int((PsKey[%u] >> %uu) & %uu)\n", (unsigned)(place >> 5), (unsigned)(place & 31u), \
 		(unsigned)((1u << bits) - 1u)); \
-	ok = ok && GL_CAT(&macro, buf);
+	ok = ok && GL_CAT(ps, buf);
 	GL_PS_FIELDS(GL_DYN)
 #undef GL_DYN
-	ok = ok && gs_gl_shader_source(ps, caps, "ps_main", GL_FRAGMENT_SHADER, ps_code, GS_STR(&macro));
-	gs_str_free(&macro);
-	return ok;
+	return ok && GL_CAT(ps, ps_code);
 }
 
 u32 gs_gl_dynamic_date(u32 date)

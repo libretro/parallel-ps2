@@ -8,6 +8,9 @@
 # on Mesa; t4_from_target_shaded, which the Vulkan renderer draws through
 # its 4-bit view of a target on the GPU, only has to run and present.
 #
+# Nothing is allocated during play, as tests/vknegotiate holds the other
+# renderers to (vknegotiate/corealloc.h counts it).
+#
 # No program is built on the render thread: a new draw state draws with a
 # dynamic program while the driver's threads compile its own; and each
 # case presents the same picture with every program built as it is
@@ -26,7 +29,7 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 case "$(uname -s)" in
 	MINGW*|MSYS*|CYGWIN*) CORE="$ROOT/pcsx2_libretro.dll";   LIBS="";    EXE=.exe ;;
 	Darwin)               CORE="$ROOT/pcsx2_libretro.dylib"; LIBS="";    EXE= ;;
-	*)                    CORE="$ROOT/pcsx2_libretro.so";    LIBS="-ldl"; EXE= ;;
+	*)                    CORE="$ROOT/pcsx2_libretro.so";    LIBS="-ldl -rdynamic"; EXE= ;;
 esac
 CORE=${LRPS2_CORE:-$CORE}
 
@@ -230,6 +233,29 @@ if [ -n "$want" ]; then
 	done
 	[ $run -gt 16 ] && printf '  %s: the same picture in 16 runs on one rasterizer thread\n' $c
 fi
+
+# The core's own allocations while it plays on the OpenGL renderer, as
+# tests/vknegotiate counts them on the others (Linux, glibc): every one is
+# a bug (AGENTS.md, "No allocation mid-game"), none is allowed. Over it,
+# the sites are named (addr2line -f -C -e <core> <offset>).
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split; do
+	[ -f "$WORK/$c.bin" ] || "$WORK/swdraw$EXE" --bios "$WORK/$c.bin" $c > /dev/null
+	rm -rf "$WORK/gl"
+	mkdir -p "$WORK/gl"
+	VN_COUNT_ALLOCS=1 GN_FRAMES=60 LRPS2_BIOS="$WORK/$c.bin" timeout 300 \
+		"$WORK/glnegotiate$EXE" "$CORE" "$WORK/gl" > "$WORK/$c.alloc.log" 2>&1 || true
+	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$WORK/$c.alloc.log")
+	if [ -z "$n" ]; then
+		echo "  allocations during play: not counted here (glibc on Linux only)"
+		break
+	fi
+	if [ "$n" != 0 ]; then
+		grep "allocation site" "$WORK/$c.alloc.log" | head -n 20
+		echo "  FAIL: $c on the OpenGL renderer: the core allocates $n times during play"
+		fail=1
+	fi
+done
+[ -n "$n" ] && [ $fail = 0 ] && echo "  allocations during play: none, nine cases on the OpenGL renderer"
 
 [ $fail = 0 ] || exit 1
 echo "glnegotiate: ok"

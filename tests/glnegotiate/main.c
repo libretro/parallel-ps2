@@ -20,12 +20,15 @@
  * picture is written to. GN_SCALE is the upscale (1), GN_OPTIONS core
  * options as "key=value;key=value", GN_VERBOSE has every core log line
  * printed. GN_EXPECT_IMAGES is the least frames that must arrive as
- * images (1 with a BIOS).
+ * images (1 with a BIOS). VN_COUNT_ALLOCS=n counts the core's
+ * allocations from retro_run n on, as tests/vknegotiate does
+ * (vknegotiate/corealloc.h, Linux).
  *
  * Usage: glnegotiate <path-to-core> <scratch-dir> */
 
 #ifndef _WIN32
 #define _XOPEN_SOURCE 700
+#define _GNU_SOURCE /* (corealloc.h) */
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +51,8 @@ typedef void* gn_handle_t;
 static gn_handle_t gn_dlopen(const char* p) { return dlopen(p, RTLD_NOW | RTLD_LOCAL); }
 static void gn_mkdir(const char* p) { mkdir(p, 0777); }
 #endif
+
+#include "../vknegotiate/corealloc.h"
 
 typedef void (*gn_fn_t)(void);
 static gn_fn_t gn_sym(gn_handle_t h, const char* name)
@@ -512,6 +517,11 @@ int main(int argc, char** argv)
 	h = gn_dlopen(argv[1]);
 	if (!h)
 		GN_FAIL("cannot load %s", argv[1]);
+#ifdef VN_ALLOC_COUNT
+	vn_alloc_poison = getenv("VN_POISON_ALLOCS") != NULL;
+	if (getenv("VN_COUNT_ALLOCS"))
+		vn_alloc_core((uintptr_t)gn_sym(h, "retro_run"));
+#endif
 	set_environment = (retro_set_environment_t*)gn_sym(h, "retro_set_environment");
 	set_video       = (retro_set_video_refresh_t*)gn_sym(h, "retro_set_video_refresh");
 	set_audio       = (retro_set_audio_sample_t*)gn_sym(h, "retro_set_audio_sample");
@@ -550,8 +560,19 @@ int main(int argc, char** argv)
 	for (frame = 0; frame < frames; frame++)
 	{
 		s_hash_wanted = (frame == frames - 1);
+#ifdef VN_ALLOC_COUNT
+		if (getenv("VN_COUNT_ALLOCS") && frame + 1 == atoi(getenv("VN_COUNT_ALLOCS")))
+			vn_alloc_on = 1;
+#endif
 		run();
 	}
+#ifdef VN_ALLOC_COUNT
+	if (getenv("VN_COUNT_ALLOCS"))
+	{
+		vn_alloc_on = 0;
+		vn_alloc_report();
+	}
+#endif
 	printf("  %d frames run, %u presented, %u as images\n", frames, s_frames, s_images);
 	if (s_images < expect_images)
 		GN_FAIL("%u frames arrived as images, %u expected", s_images, expect_images);

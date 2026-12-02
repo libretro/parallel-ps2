@@ -53,6 +53,8 @@
 /* Draw programs the cache holds before it starts over: more than a game
  * makes in a session; 640 KiB of programs and 512 KiB of slots */
 #define PROGRAM_CACHE_SIZE 8192
+/* A shader source's room past its file (gs_device_new_opengl) */
+#define GL_SOURCE_ROOM 8192
 
 #define GL_ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -2495,6 +2497,11 @@ gs_device* gs_device_new_opengl(void)
 	gs_str_init(&dev->src_vs);
 	gs_str_init(&dev->src_ps);
 	gs_str_init(&dev->convert.vs);
+	/* A draw state's sources are made into these during play: room for
+	 * the shader file, its header and every macro, so they never grow
+	 * then (the header is under 1 KiB, a selector's macros under 4 KiB). */
+	gs_array_reserve(&dev->src_vs.chars, strlen(tfx_vs_glsl_shader_raw) + GL_SOURCE_ROOM);
+	gs_array_reserve(&dev->src_ps.chars, strlen(tfx_fs_glsl_shader_raw) + GL_SOURCE_ROOM);
 	gl_for_each_program(dev, gs_gl_program_init);
 	return &dev->base;
 }
