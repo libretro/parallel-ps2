@@ -24,7 +24,8 @@
 #                -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
 #                -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSPIRV_SKIP_TESTS=ON
 #              ninja -C build glslc_exe
-#            and point PINNED_GLSLC at build/glslc/glslc.
+#            and point PINNED_GLSLC at build/glslc/glslc
+#            (pinned_glslc.sh DIR does all of that).
 #   glslc    glslc -O, Vulkan 1.1: shaderc 2023.8 as Ubuntu 24.04 ships it
 #            (package glslc 2023.8-1build1). GLSLC overrides the path.
 #   glslang  glslangValidator -V, Vulkan 1.1, then spirv-opt -O: glslang
@@ -33,8 +34,9 @@
 #            2025.1~rc1-1~ubuntu0.24.04.2). "glslang-strip" adds
 #            spirv-opt --strip-debug.
 #
-# A toolchain that is missing or a different version skips its modules;
-# check fails on any module that builds to other bytes.
+# A toolchain that is missing or a different version skips its modules,
+# or fails them when SHADERBANK_REQUIRE (comma separated) names it; check
+# fails on any module that builds to other bytes.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -167,7 +169,12 @@ while IFS='|' read -r NAME SRC STAGE DEFS TC; do
 	wanted "$@" || continue
 	why=$(toolchain_missing "$TC")
 	if [ -n "$why" ]; then
-		printf '  skip    %-24s %s\n' "$NAME" "$why"
+		case ",$SHADERBANK_REQUIRE," in
+		*",$TC,"*)
+			printf '  FAIL    %-24s %s\n' "$NAME" "$why"
+			fail=1 ;;
+		*)	printf '  skip    %-24s %s\n' "$NAME" "$why" ;;
+		esac
 		continue
 	fi
 	"$TMP/splice" -x "$BANK" "$NAME=$TMP/shipped.spv" > /dev/null

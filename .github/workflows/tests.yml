@@ -256,6 +256,38 @@ jobs:
       - name: Build pcap_io with HAVE_PCAP=1
         run: make HAVE_PCAP=1 pcsx2/DEV9/pcap_io.o && nm pcsx2/DEV9/pcap_io.o | grep -q " T net_pcap_new"
 
+  # Every shader in the bank must be what its source in the tree builds
+  # to, each with the compiler its blob came from. The suites check only
+  # the modules the runner's own glslc builds: a source changed without
+  # its pinned-compiler blob went unseen. The pinned glslc is built once
+  # and kept in the cache.
+  shader-bank:
+    name: shader bank against its sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build python3 glslc glslang-tools spirv-tools
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/pinned-glslc/build/glslc/glslc
+          key: pinned-glslc-42c364eb-8f79344b-556c7ca9-00898b20-v1
+
+      - name: Build the pinned glslc
+        run: |
+          [ -x ~/pinned-glslc/build/glslc/glslc ] || sh tests/pgs/pinned_glslc.sh ~/pinned-glslc
+
+      - name: Check every module
+        run: |
+          PINNED_GLSLC=~/pinned-glslc/build/glslc/glslc \
+          SHADERBANK_REQUIRE=pinned,glslc,glslang,glslang-strip \
+            sh tests/pgs/shaderbank_build.sh check
+
   # The buildbot ships the CMake build for Windows, macOS and Android, and
   # every job above builds with make. CMake once left out defines the
   # make build has (HAVE_THREADS among them), and the shipped cores built
