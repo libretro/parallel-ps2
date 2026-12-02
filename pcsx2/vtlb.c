@@ -82,6 +82,8 @@ typedef struct LoadstoreBackpatchInfo
 
 static memshm_area_t* s_fastmem_area;
 bool vtlb_fastmem_unavailable;
+static vtlb_virt_t* s_vmap;
+static u32* s_ppmap;
 static u32* s_fastmem_virtual_mapping; /* maps vaddr page -> mainmem offset; FASTMEM_PAGE_COUNT entries, NULL until fastmem init */
 
 /* mainmem offset -> vaddr reverse multimap. Head table indexed by mainmem
@@ -926,6 +928,7 @@ static bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
 	/* Everything below touches the shared backpatch bookkeeping. */
 
 #ifdef ARCH_ARM64
+#if !defined(__SWITCH2__)
 	/* The arm64 EE rec (C.50) keeps its own site registry and pre-emits the slow */
 	/* stub next to every fastmem access, so backpatching is a single instruction */
 	/* rewrite over there -- none of the info block below is needed. */
@@ -933,6 +936,10 @@ static bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
 		bool handled = eeFastmemFault_arm64(code_address);
 		return handled;
 	}
+#else
+	/* Switch 2 (ARM64) doesn't use ARM64 recompilers, so no fastmem handling needed */
+	return false;
+#endif
 #else
 	pos = vtlb_BackpatchLowerBound(code_address, &found);
 	if (!found)
@@ -1169,11 +1176,10 @@ void vtlb_ResetFastmem(void)
 bool vtlb_Core_Alloc(void)
 {
 	/* Can't return regions to the bump allocator */
-	static vtlb_virt_t* vmap = NULL;
-	if (!vmap)
+	if (!s_vmap)
 	{
-		vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_SIZE);
-		if (!vmap)
+		s_vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_SIZE);
+		if (!s_vmap)
 		{
 			log_cb(RETRO_LOG_ERROR, "Failed to allocate vtlb vmap\n");
 			return false;
@@ -1186,10 +1192,14 @@ bool vtlb_Core_Alloc(void)
 		mode.m_read  = true;
 		mode.m_write = true;
 		mode.m_exec  = false;
-		mprotect(vmap, VMAP_SIZE, host_prot(mode));
-		vtlbdata.vmap = vmap;
+		mprotect(s_vmap, VMAP_SIZE, host_prot(mode));
+		vtlbdata.vmap = s_vmap;
 	}
 
+#if defined(__SWITCH2__)
+	vtlb_fastmem_unavailable = true;
+	emu_config_disable_fastmem();
+#else
 	if (!vtlbdata.fastmem_base)
 	{
 		s_fastmem_area = memshm_area_create(FASTMEM_AREA_SIZE);
@@ -1243,12 +1253,15 @@ bool vtlb_Core_Alloc(void)
 				(void*)(vtlbdata.fastmem_base + (FASTMEM_AREA_SIZE - 1)));
 		}
 	}
+#endif
 
+#if !defined(__SWITCH2__)
 	if (!retro_faulthandler_install(&vtlb_PageFaultHandler))
 	{
 		log_cb(RETRO_LOG_ERROR, "Failed to install page fault handler.\n");
 		return false;
 	}
+#endif
 
 	return true;
 }
@@ -1259,20 +1272,24 @@ bool vtlb_Core_Alloc(void)
 /* However automatic gamefix is done after the standard init so a new init function was done. */
 void vtlb_Alloc_Ppmap(void)
 {
-	static u32* ppmap = NULL;
 	u32 i;
 	PageProtectionMode mode;
 	if (vtlbdata.ppmap)
 		return;
 
-	if (!ppmap)
-		ppmap = (u32*)vmm_bump_alloc(&GetVmMemory()->bump, PPMAP_SIZE);
+	if (!s_ppmap)
+		s_ppmap = (u32*)vmm_bump_alloc(&GetVmMemory()->bump, PPMAP_SIZE);
+	if (!s_ppmap)
+	{
+		log_cb(RETRO_LOG_ERROR, "Failed to allocate vtlb physical page map.\n");
+		return;
+	}
 
 	mode.m_read    = true;
 	mode.m_write   = true;
 	mode.m_exec    = false;
-	mprotect(ppmap, PPMAP_SIZE, host_prot(mode));
-	vtlbdata.ppmap = ppmap;
+	mprotect(s_ppmap, PPMAP_SIZE, host_prot(mode));
+	vtlbdata.ppmap = s_ppmap;
 
 	/* By default a 1:1 virtual to physical mapping */
 	for (i = 0; i < VTLB_VMAP_ITEMS; i++)
@@ -1282,7 +1299,9 @@ void vtlb_Alloc_Ppmap(void)
 void vtlb_Core_Free(void)
 {
 	PageProtectionMode mode;
+#if !defined(__SWITCH2__)
 	retro_faulthandler_remove(&vtlb_PageFaultHandler);
+#endif
 
 	mode.m_read  = false;
 	mode.m_write = false;
@@ -1308,6 +1327,8 @@ void vtlb_Core_Free(void)
 	s_fastmem_virtual_mapping = NULL;
 	memshm_area_free(s_fastmem_area);
 	s_fastmem_area = NULL;
+	s_vmap = NULL;
+	s_ppmap = NULL;
 }
 
 /* =========================================================================================== */

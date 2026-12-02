@@ -58,7 +58,9 @@ void iopHwWrite8_Page1( u32 addr, mem8_t val )
 		/* for use of serial port ignore for now */
 		/* case 0x50: serial_write8( val ); break; */
 
+#if !defined(__SWITCH2__)
 		mcase(HW_DEV9_DATA): DEV9write8( addr, val ); break;
+#endif
 
 		mcase(HW_CDR_DATA0): cdrWrite0( val ); break;
 		mcase(HW_CDR_DATA1): cdrWrite1( val ); break;
@@ -412,10 +414,16 @@ static __fi void _HwWrite_16or32_Page1( u32 addr, u32 val, int size )
 
 				/* ------------------------------------------------------------------------ */
 
+	#if !defined(__SWITCH2__)
 			mcase(HW_DEV9_DATA):
 				DEV9write16( addr, (u16)val );
 				iop_hw_store32(addr, val);
 			break;
+	#else
+			mcase(HW_DEV9_DATA):
+				iop_hw_store32(addr, val);
+			break;
+	#endif
 
 			default:
 				_HwStore_16or32( addr, val, size );

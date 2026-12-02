@@ -60,3 +60,13 @@ else
 	rm -f "$GOT"
 	exit 1
 fi
+
+# Switch 2 has no generated VIF kernels; exercise the real scalar fallback.
+mkdir -p "$OBJ"
+"$CC" -std=gnu89 -O1 -g -msse4.1 $SANFLAGS $DEFS -D__SWITCH2__ $INC \
+	-c "$ROOT/pcsx2/Vif_Unpack.c" -o "$OBJ/switch2.o"
+"$CXX" -std=c++17 -O1 -g -w -msse4.1 $SANFLAGS $DEFS -D__SWITCH2__ $INC \
+	-o "$OBJ/switch2$EXE" "$DIR/main.cpp" "$OBJ/switch2.o"
+"$OBJ/switch2$EXE" --switch2
+rm -f "$OBJ/switch2.o" "$OBJ/switch2$EXE"
+rmdir "$OBJ"

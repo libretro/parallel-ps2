@@ -361,12 +361,58 @@ static void fixes(void)
 	expect(took == 4 && vif0.cmd == 0 && vifUnpackBuffer[0].bSize == 0,
 	       "a partial filling UNPACK with CL 0 is dropped");
 }
+
+#ifdef __SWITCH2__
+static int switch2_unpack(void)
+{
+	const u32 input[8] = {1, 2, 3, 4, 10, 20, 30, 40};
+	int idx, mode, i;
+	for (idx = 0; idx < 2; idx++)
+		for (mode = 0; mode < 2; mode++)
+		{
+			vifStruct& v = idx ? vif1 : vif0;
+			VIFregisters& regs = idx ? vif1Regs : vif0Regs;
+			u8* vm = idx ? s_vumem1 : s_vumem0;
+			const unsigned last = idx ? 0x3ff0 : 0xff0;
+			u32 first[4], second[4];
+			reset_world();
+			set_thread_vu1(false);
+			memset(nVifUpk, 0, sizeof(nVifUpk));
+			memset(&v, 0, sizeof(v));
+			memset(&regs, 0, sizeof(regs));
+			regs.cycle.cl = regs.cycle.wl = 1;
+			regs.mode = mode ? 2 : 0;
+			regs.code = (0x6cu << 24) | (2u << 16) | (last >> 4);
+			v.cmd = 0x6c;
+			v.vifpacketsize = 4;
+			vif_unpack_setup(idx, input);
+			vif_unpack(idx, (const u8*)input);
+			expect(v.pass == 1, "partial Switch 2 UNPACK must wait for its remaining data");
+			vif_unpack(idx, (const u8*)(input + 4));
+			memcpy(first, vm + last, sizeof(first));
+			memcpy(second, vm, sizeof(second));
+			for (i = 0; i < 4; i++)
+			{
+				expect(first[i] == input[i], "Switch 2 UNPACK must write the first vector");
+				expect(second[i] == input[i + 4] + (mode ? input[i] : 0),
+					"Switch 2 UNPACK must wrap and apply the selected mode");
+			}
+		}
+	if (!s_failed)
+		puts("eevifunpack: Switch 2 interpreter transfers passed");
+	return s_failed;
+}
+#endif
 #endif
 
 int main(int argc, char** argv)
 {
 	FILE* out;
 
+#if defined(__SWITCH2__) && !defined(EEVIFUNPACK_CXX_TREE)
+	if (argc == 2 && !strcmp(argv[1], "--switch2"))
+		return switch2_unpack();
+#endif
 	if (argc < 2)
 		return 2;
 	out = fopen(argv[1], "w");

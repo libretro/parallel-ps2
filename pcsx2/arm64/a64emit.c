@@ -63,7 +63,13 @@ static u32 fptype(a64r r) { return (lbits(r) == 64) ? 0x00400000u : (lbits(r) ==
 
 void a64_init(a64_emit* e, void* buf, size_t cap)
 {
-	e->base     = (u8*)buf;
+	a64_init_split(e, buf, buf, cap);
+}
+
+void a64_init_split(a64_emit* e, void* executable, void* writable, size_t cap)
+{
+	e->base     = (u8*)executable;
+	e->writable = (u8*)writable;
 	e->cap      = cap;
 	e->pos      = 0;
 	e->scratch  = (1u << 16) | (1u << 17);
@@ -78,18 +84,18 @@ void a64_word(a64_emit* e, u32 insn)
 		e->error = 1;
 		return;
 	}
-	memcpy(e->base + e->pos, &insn, 4);
+	memcpy(e->writable + e->pos, &insn, 4);
 	e->pos += 4;
 }
 
 static u32 peek(const a64_emit* e, size_t at)
 {
 	u32 w;
-	memcpy(&w, e->base + at, 4);
+	memcpy(&w, e->writable + at, 4);
 	return w;
 }
 
-static void poke(a64_emit* e, size_t at, u32 w) { memcpy(e->base + at, &w, 4); }
+static void poke(a64_emit* e, size_t at, u32 w) { memcpy(e->writable + at, &w, 4); }
 
 #define emit a64_word
 

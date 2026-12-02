@@ -22,7 +22,9 @@
 
 void dev9Interrupt(void)
 {
+#if !defined(__SWITCH2__)
 	if (DEV9irqHandler() != 1) return;
+#endif
 
 	iopIntcIrq(13);
 }

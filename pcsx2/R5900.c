@@ -534,6 +534,7 @@ void eeGameStarting(void)
 		/* GameStartingInThread may issue a reset of the cpu and/or recompilers.  Check for and */
 		/* handle such things here: */
 		vm_game_starting_on_cpu_thread();
+
 		if (vm_execution_interrupted())
 			Cpu->ExitExecution();
 	}
@@ -741,7 +742,9 @@ void ps2_audit_ee_prep(const unsigned* words, unsigned nwords)
 	 * audit runs on the harness thread, so register for the scope
 	 * of every export that can fault. */
 	unsigned i;
+#if !defined(__SWITCH2__)
 	retro_faulthandler_register_thread();
+#endif
 	/* Same discipline as the VU prep: full recompiler reset per
 	 * program, so no block-cache or branch state leaks between audit
 	 * programs (its absence produced ordering-dependent takenness on
@@ -750,7 +753,9 @@ void ps2_audit_ee_prep(const unsigned* words, unsigned nwords)
 	for (i = 0; i < nwords; i++)
 		memWrite32(PS2_AUDIT_EE_SCRATCH + i * 4, words[i]);
 	Cpu->Clear(PS2_AUDIT_EE_SCRATCH, nwords);
+#if !defined(__SWITCH2__)
 	retro_faulthandler_unregister_thread();
+#endif
 }
 
 PS2_AUDIT_EXPORT
@@ -760,7 +765,9 @@ void ps2_audit_ee_exec(int use_interp, unsigned char* regs_io, unsigned ninstr)
 	const u32 old_pc = cpuRegs.pc;
 	const u32 old_cycle_target = cpuRegs.nextEventCycle;
 	int i;
+#if !defined(__SWITCH2__)
 	retro_faulthandler_register_thread();
+#endif
 	for (i = 0; i < 32; i++) { memcpy(&fpuRegs.fpr[i].UL, p, 4); p += 4; }
 	memcpy(&fpuRegs.ACC.UL, p, 4); p += 4;
 	memcpy(&fpuRegs.fprc[31], p, 4); p += 4;
@@ -794,5 +801,7 @@ void ps2_audit_ee_exec(int use_interp, unsigned char* regs_io, unsigned ninstr)
 	memcpy(p, &fpuRegs.fprc[31], 4); p += 4;
 	memcpy(p, &fpuRegs.ACCflag, 4); p += 4;
 	for (i = 8; i < 12; i++) { memcpy(p, &cpuRegs.GPR.r[i].UD[0], 8); p += 8; }
+#if !defined(__SWITCH2__)
 	retro_faulthandler_unregister_thread();
+#endif
 }

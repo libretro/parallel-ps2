@@ -18,7 +18,8 @@
  * view the same memory, so an access that runs off the end of one lands
  * at the start of the next, as the console's address wrap does. All or
  * nothing: a mapping that cannot be made whole gives NULL, the views made
- * undone. One at a time (the GS makes its local memory once).
+ * undone. Switch 2 instead uses one allocation and wraps accesses in the GS.
+ * One at a time (the GS makes its local memory once).
  */
 
 #include <stddef.h>
@@ -26,7 +27,31 @@
 #include "common/Pcsx2Defs.h"
 #include "GSWrappedMemory.h"
 
-#ifdef _WIN32
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+
+#include <memalign.h>
+
+/* Switch 2 uses one backing store; its GS address consumers wrap explicitly. */
+void* GSAllocateWrappedMemory(size_t size, size_t repeat)
+{
+	void* ptr;
+	if (!size || !repeat || size > (size_t)-1 / repeat)
+		return NULL;
+	ptr = memalign_alloc(4096, size);
+	if (!ptr)
+		log_cb(RETRO_LOG_ERROR, "Failed to allocate GS memory (%lu bytes)\n", (unsigned long)size);
+	return ptr;
+}
+
+void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
+{
+	(void)size;
+	(void)repeat;
+	if (ptr)
+		memalign_free(ptr);
+}
+
+#elif defined(_WIN32)
 
 #include <windows.h>
 

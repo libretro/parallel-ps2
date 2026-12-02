@@ -775,7 +775,9 @@ void gif_unit_reset(bool softReset)
 u32 gif_unit_get_packet_size(GIF_PATH pathIdx, u8* pMem, u32 offset, u32 size, bool flush)
 {
 	const u32 memMask = pathIdx ? ~0u : 0x3fffu;
-	const bool cut    = emu_config_xgkick_hack() || !emu_config_enable_vu1();
+	/* The interpreter needs the EOP bit; the recompiler consumes a raw size.
+	 * The selected provider can differ from the requested configuration. */
+	const bool cut    = emu_config_xgkick_hack() || !CpuVU1 || CpuVU1->is_interpreter;
 	u32 curSize       = 0;
 	for (;;)
 	{

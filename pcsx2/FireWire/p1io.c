@@ -593,9 +593,11 @@ static void load_config_rom(p1io* io)
 static int storage_io(void* ctx, u64 offset, void* buf, u32 len, int write)
 {
 	storage* s = (storage*)ctx;
+#if !defined(__SWITCH2__)
 	if (s->img)
 		return write ? hdd_image_write(s->img, offset, buf, len) && hdd_image_flush(s->img)
 			: hdd_image_read(s->img, offset, buf, len);
+#endif
 	if (!s->raw || filestream_seek(s->raw, (int64_t)offset, RETRO_VFS_SEEK_POSITION_START) != 0)
 		return 0;
 	if (write)
@@ -607,8 +609,10 @@ static void storage_close(storage* s)
 {
 	fat_close(&s->fat);
 	s->fat_ok = 0;
+#if !defined(__SWITCH2__)
 	if (s->img)
 		hdd_image_close(s->img);
+#endif
 	if (s->raw)
 		filestream_close(s->raw);
 	s->img = NULL;
@@ -626,6 +630,7 @@ static int storage_open(storage* s)
 	s->tried = 1;
 	if (!s->path || !s->path[0])
 		return 0;
+#if !defined(__SWITCH2__)
 	if (hdd_image_kind(s->path) != HDD_IMAGE_RAW)
 	{
 		s->img = hdd_image_open(s->path);
@@ -633,6 +638,7 @@ static int storage_open(storage* s)
 			s->size = hdd_image_size(s->img);
 	}
 	else
+#endif
 	{
 		s->raw = filestream_open(s->path, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING,
 			RETRO_VFS_FILE_ACCESS_HINT_NONE);

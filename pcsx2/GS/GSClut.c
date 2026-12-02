@@ -208,7 +208,7 @@ static void gs_clut_write_t32_i4(const u32* src, u16* clut)
 	d[33] = v3;
 }
 
-static void gs_clut_write_t32_i8(const u32* src, u16* clut, unsigned offset)
+static void gs_clut_write_t32_i8(const u8* vm, size_t base, u16* clut, unsigned offset)
 {
 	unsigned i;
 	/* from CSA on: the entries below it stay */
@@ -216,20 +216,30 @@ static void gs_clut_write_t32_i8(const u32* src, u16* clut, unsigned offset)
 	{
 		const unsigned off = i << 4;
 		const unsigned s = gs_clut_table_t32i8[off & 0x70] | (off & 0x80);
-		gs_clut_write_t32_i4(&src[s], &clut[off]);
+		size_t addr = base + s * sizeof(u32);
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+		addr &= GS_MAX_BLOCKS * 256 - 1;
+#endif
+		gs_clut_write_t32_i4((const u32*)(vm + addr), &clut[off]);
 	}
 }
 
-static void gs_clut_write_t16_i8(const u16* src, u16* clut)
+static void gs_clut_write_t16_i8(const u8* vm, size_t base, u16* clut)
 {
 	/* two blocks */
-	const gs_vec4i* s = (const gs_vec4i*)src;
 	gs_vec4i* d = (gs_vec4i*)clut;
 	int i;
 
 	for (i = 0; i < 32; i += 4)
 	{
-		gs_vec4i v0 = s[i + 0], v1 = s[i + 1], v2 = s[i + 2], v3 = s[i + 3];
+		size_t addr = base + i * sizeof(gs_vec4i);
+		const gs_vec4i* s;
+		gs_vec4i v0, v1, v2, v3;
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+		addr &= GS_MAX_BLOCKS * 256 - 1;
+#endif
+		s = (const gs_vec4i*)(vm + addr);
+		v0 = s[0]; v1 = s[1]; v2 = s[2]; v3 = s[3];
 
 		GS_CLUT_SW16(v0, v1, v2, v3);
 		GS_CLUT_SW32(v0, v1, v2, v3);
@@ -307,7 +317,7 @@ void gs_clut_write(gs_clut* c, const u8* vm, const GIFRegTEX0* TEX0, const GIFRe
 		{
 			const u32* src = (const u32*)gs_clut_block(vm, &gs_swizzle32, TEX0->CBP);
 			if (eight)
-				gs_clut_write_t32_i8(src, c->clut, TEX0->CSA & 15);
+				gs_clut_write_t32_i8(vm, (const u8*)src - vm, c->clut, TEX0->CSA & 15);
 			else if (four)
 				gs_clut_write_t32_i4(src, c->clut + ((TEX0->CSA & 15) << 4));
 		}
@@ -316,7 +326,7 @@ void gs_clut_write(gs_clut* c, const u8* vm, const GIFRegTEX0* TEX0, const GIFRe
 			const u16* src = (const u16*)gs_clut_block(vm,
 				cpsm == PSMCT16S ? &gs_swizzle16S : &gs_swizzle16, TEX0->CBP);
 			if (eight)
-				gs_clut_write_t16_i8(src, c->clut + (TEX0->CSA << 4));
+				gs_clut_write_t16_i8(vm, (const u8*)src - vm, c->clut + (TEX0->CSA << 4));
 			else if (four)
 				gs_clut_write_t16_i4(src, c->clut + (TEX0->CSA << 4));
 		}
