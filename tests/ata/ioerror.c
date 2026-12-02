@@ -108,7 +108,7 @@ static void async_read(ata_state_t* ata)
 static void queue_write(ata_state_t* ata, int lba, uint8_t fill)
 {
 	ata_write_entry_t entry;
-	entry.data = (uint8_t*)malloc(512);
+	entry.data = ata_write_buf_take(&ata->writeQueue, 512);
 	if (!entry.data)
 		abort();
 	memset(entry.data, fill, 512);

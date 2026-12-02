@@ -30,28 +30,118 @@
  * into head and fills in the old one; the ready flag publishes the
  * fill to the consumer. */
 
-static ata_queue_node_t* ata_write_queue_new_node(void)
+/* ---- Return lists --------------------------------------------------- */
+
+static void ata_return_list_init(ata_return_list_t* l, ata_return_elem_t* sentinel)
 {
-	ata_queue_node_t* node = (ata_queue_node_t*)calloc(1, sizeof(ata_queue_node_t));
-	if (!node)
-		abort();
-	retro_atomic_int_init(&node->ready, 0);
-	return node;
+	sentinel->next = NULL;
+	retro_atomic_int_init(&sentinel->ready, 0);
+	l->tail = sentinel;
+	retro_atomic_ptr_init(&l->head, sentinel);
+	retro_atomic_store_release_ptr(&l->head, sentinel);
 }
 
-void ata_write_queue_init(ata_write_queue_t* q)
+/* The putting thread's (IO): e becomes the sentinel, the one before it
+ * can be taken. */
+static void ata_return_list_put(ata_return_list_t* l, ata_return_elem_t* e)
 {
-	q->tail = ata_write_queue_new_node();
-	retro_atomic_ptr_init(&q->head, q->tail);
-	retro_atomic_store_release_ptr(&q->head, q->tail);
+	ata_return_elem_t* old;
+	e->next = NULL;
+	retro_atomic_store_release_int(&e->ready, 0);
+	old = (ata_return_elem_t*)retro_atomic_exchange_ptr(&l->head, e);
+	old->next = e;
+	retro_atomic_store_release_int(&old->ready, 1);
+}
+
+/* The taking thread's (EE): an element put back, or NULL. */
+static ata_return_elem_t* ata_return_list_take(ata_return_list_t* l)
+{
+	ata_return_elem_t* t = l->tail;
+	if (!retro_atomic_load_acquire_int(&t->ready))
+		return NULL;
+	l->tail = t->next;
+	return t;
+}
+
+/* Every element left, the sentinel too, freed (no other thread runs). */
+static void ata_return_list_free(ata_return_list_t* l)
+{
+	ata_return_elem_t* e = l->tail;
+	while (e)
+	{
+		ata_return_elem_t* next = e->next;
+		free(e);
+		e = next;
+	}
+	l->tail = NULL;
+	retro_atomic_store_release_ptr(&l->head, NULL);
+}
+
+/* ---- Write queue ---------------------------------------------------- */
+
+/* The C lowering of DEV9's SimpleQueue<T>: one producer, one consumer,
+ * a sentinel node always at head. The producer swaps a fresh sentinel
+ * into head and fills in the old one; the ready flag publishes the
+ * fill to the consumer. Its nodes and its writes' buffers come back
+ * through the return lists (ATA.h). */
+
+static ata_write_buf_t* ata_write_buf_new(uint32_t cap)
+{
+	ata_write_buf_t* b = (ata_write_buf_t*)malloc(offsetof(ata_write_buf_t, bytes) + (cap ? cap : 1));
+	if (b)
+		b->cap = cap;
+	return b;
+}
+
+bool ata_write_queue_init(ata_write_queue_t* q)
+{
+	unsigned i;
+	ata_queue_node_t* node;
+	ata_write_buf_t* buf;
+
+	memset(q, 0, sizeof(*q));
+	/* the write queue's sentinel and the two lists' */
+	if (!(node = (ata_queue_node_t*)calloc(1, sizeof(*node))))
+		return false;
+	q->tail = node;
+	retro_atomic_int_init(&node->ready, 0);
+	retro_atomic_ptr_init(&q->head, node);
+	retro_atomic_store_release_ptr(&q->head, node);
+	if (!(node = (ata_queue_node_t*)calloc(1, sizeof(*node))))
+		return false;
+	ata_return_list_init(&q->free_nodes, &node->link);
+	if (!(buf = ata_write_buf_new(ATA_WRITE_BUF_SECTORS * 512)))
+		return false;
+	ata_return_list_init(&q->free_bufs, &buf->link);
+	/* (made on this thread, put as the IO thread would: it is not yet
+	 * running) */
+	for (i = 0; i < ATA_WRITE_NODES; i++)
+	{
+		if (!(node = (ata_queue_node_t*)calloc(1, sizeof(*node))))
+			return false;
+		ata_return_list_put(&q->free_nodes, &node->link);
+	}
+	for (i = 0; i < ATA_WRITE_BUFS; i++)
+	{
+		if (!(buf = ata_write_buf_new(ATA_WRITE_BUF_SECTORS * 512)))
+			return false;
+		ata_return_list_put(&q->free_bufs, &buf->link);
+	}
+	return true;
 }
 
 /* Used by single queue thread (i.e. EE) */
 void ata_write_queue_enqueue(ata_write_queue_t* q, const ata_write_entry_t* entry)
 {
-	/* Allocate next entry, and assign to head */
-	ata_queue_node_t* newHead = ata_write_queue_new_node();
-	ata_queue_node_t* newEntry = (ata_queue_node_t*)retro_atomic_exchange_ptr(&q->head, newHead);
+	/* A node back from the IO thread, or (every one still queued) one of
+	 * its own; next entry, and assigned to head */
+	ata_queue_node_t* newHead = (ata_queue_node_t*)ata_return_list_take(&q->free_nodes);
+	ata_queue_node_t* newEntry;
+	if (!newHead && !(newHead = (ata_queue_node_t*)calloc(1, sizeof(*newHead))))
+		abort();
+	newHead->next = NULL;
+	retro_atomic_int_init(&newHead->ready, 0);
+	newEntry = (ata_queue_node_t*)retro_atomic_exchange_ptr(&q->head, newHead);
 
 	/* Fill in */
 	newEntry->value = *entry;
@@ -73,8 +163,52 @@ bool ata_write_queue_dequeue(ata_write_queue_t* q, ata_write_entry_t* entry)
 	q->tail = retEntry->next;
 
 	*entry = retEntry->value;
-	free(retEntry);
+	ata_return_list_put(&q->free_nodes, &retEntry->link);
 	return true;
+}
+
+uint8_t* ata_write_buf_take(ata_write_queue_t* q, uint32_t length)
+{
+	ata_write_buf_t* b = NULL;
+	if (length <= ATA_WRITE_BUF_SECTORS * 512)
+	{
+		if ((b = q->spare))
+			q->spare = NULL;
+		else
+			b = (ata_write_buf_t*)ata_return_list_take(&q->free_bufs);
+	}
+	if (!b)
+		b = ata_write_buf_new(length);
+	return b ? b->bytes : NULL;
+}
+
+static ata_write_buf_t* ata_write_buf_of(uint8_t* data)
+{
+	return (ata_write_buf_t*)(void*)(data - offsetof(ata_write_buf_t, bytes));
+}
+
+void ata_write_buf_give(ata_write_queue_t* q, uint8_t* data)
+{
+	ata_write_buf_t* b;
+	if (!data)
+		return;
+	b = ata_write_buf_of(data);
+	if (b->cap == ATA_WRITE_BUF_SECTORS * 512)
+		ata_return_list_put(&q->free_bufs, &b->link);
+	else
+		free(b);
+}
+
+void ata_write_buf_drop(ata_write_queue_t* q, uint8_t* data)
+{
+	ata_write_buf_t* b;
+	if (!data)
+		return;
+	b = ata_write_buf_of(data);
+	if (b->cap == ATA_WRITE_BUF_SECTORS * 512 && !q->spare)
+		q->spare = b;
+	else
+		free(b);
 }
 
 /* Note, next entry may not be ready to dequeue.
@@ -96,12 +230,12 @@ void ata_write_queue_destroy(ata_write_queue_t* q)
 			log_cb(RETRO_LOG_ERROR, "DEV9: Queue not empty\n");
 
 			/* Empty queue. Unlike the templated original this knows
-			 * what the payload is, so drained entries free their
-			 * data instead of leaking it. */
+			 * what the payload is, so drained entries hand their data
+			 * back instead of leaking it. */
 			while (!ata_write_queue_is_empty(q))
 			{
 				if (ata_write_queue_dequeue(q, &entry))
-					free(entry.data);
+					ata_write_buf_give(q, entry.data);
 			}
 		}
 
@@ -110,6 +244,12 @@ void ata_write_queue_destroy(ata_write_queue_t* q)
 		retro_atomic_store_release_ptr(&q->head, NULL);
 		q->tail = NULL;
 	}
+	if (q->free_nodes.tail)
+		ata_return_list_free(&q->free_nodes);
+	if (q->free_bufs.tail)
+		ata_return_list_free(&q->free_bufs);
+	free(q->spare);
+	q->spare = NULL;
 }
 
 /* ---- IO thread ------------------------------------------------------ */
@@ -259,13 +399,13 @@ static bool ata_io_write(ata_state_t* ata)
 			ata_io_write_failed(ata);
 		else
 			ata_io_result(ata, true, "write");
-		free(entry.data);
+		ata_write_buf_give(&ata->writeQueue, entry.data);
 		return true;
 	}
 	if (filestream_seek(ata->hddImage, (int64_t)imagePos, RETRO_VFS_SEEK_POSITION_START) < 0)
 	{
 		ata_io_write_failed(ata);
-		free(entry.data);
+		ata_write_buf_give(&ata->writeQueue, entry.data);
 		return true;
 	}
 	if (ata->hddSparse)
@@ -325,7 +465,7 @@ static bool ata_io_write(ata_state_t* ata)
 		else
 			ata_io_result(ata, true, "write");
 	}
-	free(entry.data);
+	ata_write_buf_give(&ata->writeQueue, entry.data);
 	return true;
 }
 

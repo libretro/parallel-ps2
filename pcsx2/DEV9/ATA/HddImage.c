@@ -76,6 +76,7 @@ struct hdd_image
 	uint32_t  vhd_bitmap_bytes;
 	uint32_t  vhd_entries;
 	uint32_t* vhd_bat;        /* host order */
+	uint8_t*  vhd_bitmap;     /* a new block's bitmap, all present: made at open */
 
 	/* CHD */
 	rchd_t*   chd;
@@ -219,6 +220,9 @@ static bool vhd_open(hdd_image_t* img, const char* path)
 		return false;
 	}
 	img->vhd_bitmap_bytes = ((img->vhd_block_size / 512 / 8) + 511) & ~511u;
+	if (!(img->vhd_bitmap = (uint8_t*)malloc(img->vhd_bitmap_bytes)))
+		return false;
+	memset(img->vhd_bitmap, 0xFF, img->vhd_bitmap_bytes);
 	if (!(img->vhd_bat = (uint32_t*)malloc((size_t)img->vhd_entries * 4)))
 		return false;
 	if (!pread_at(img->fp, img->vhd_bat_off, img->vhd_bat, (uint64_t)img->vhd_entries * 4))
@@ -238,19 +242,12 @@ static bool vhd_allocate(hdd_image_t* img, uint32_t block)
 	const uint64_t at = img->vhd_footer_pos;
 	const uint64_t footer_at = at + img->vhd_bitmap_bytes + img->vhd_block_size;
 	uint8_t entry[4];
-	uint8_t* bitmap;
-	bool ok;
 
 	if (at % 512)
 		return false;
-	if (!(bitmap = (uint8_t*)malloc(img->vhd_bitmap_bytes)))
-		return false;
-	memset(bitmap, 0xFF, img->vhd_bitmap_bytes);
 	/* The data between bitmap and footer is a hole: zeros. */
-	ok = pwrite_at(img->fp, at, bitmap, img->vhd_bitmap_bytes) &&
-		pwrite_at(img->fp, footer_at, img->vhd_footer, VHD_FOOTER_SIZE);
-	free(bitmap);
-	if (!ok)
+	if (!pwrite_at(img->fp, at, img->vhd_bitmap, img->vhd_bitmap_bytes) ||
+		!pwrite_at(img->fp, footer_at, img->vhd_footer, VHD_FOOTER_SIZE))
 		return false;
 	img->vhd_footer_pos = footer_at;
 	put_be32(entry, (uint32_t)(at / 512));
@@ -568,6 +565,7 @@ void hdd_image_close(hdd_image_t* img)
 	if (img->fp)
 		filestream_close(img->fp);
 	free(img->vhd_bat);
+	free(img->vhd_bitmap);
 	free(img->hunk);
 	free(img->feed);
 	free(img->ovl_map);

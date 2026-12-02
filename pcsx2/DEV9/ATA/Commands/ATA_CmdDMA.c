@@ -51,7 +51,9 @@ static void ata_drq_cmd_dma_data_from_host(ata_state_t* ata)
 		return;
 
 	ata->nsectorLeft = ata->nsector;
-	ata->currentWrite = (uint8_t*)malloc((size_t)ata->nsector * 512);
+	/* (a buffer a command before took and never queued is kept for this) */
+	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
+	ata->currentWrite = ata_write_buf_take(&ata->writeQueue, (uint32_t)(ata->nsector * 512));
 	if (!ata->currentWrite)
 		abort();
 	ata->currentWriteLength = (uint32_t)(ata->nsector * 512);

@@ -139,7 +139,8 @@ int ata_open(ata_state_t* ata, const char* hddPath, uint64_t size_sectors)
 
 	ata_create_hdd_info(ata, ata->hddSizeSectors);
 
-	ata_write_queue_init(&ata->writeQueue);
+	if (!ata_write_queue_init(&ata->writeQueue))
+		return -1;
 
 	if (!retro_eventcount_init(&ata->ioReadyEc) || !retro_eventcount_init(&ata->ioIdleEc))
 		return -1;
@@ -223,6 +224,8 @@ void ata_close(ata_state_t* ata)
 		log_cb(RETRO_LOG_ERROR, "DEV9: ATA: Write queue not empty, possible data loss\n");
 		abort(); /* All data must be written at this point */
 	}
+	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
+	ata->currentWrite = NULL;
 	ata_write_queue_destroy(&ata->writeQueue);
 
 	retro_eventcount_free(&ata->ioReadyEc);

@@ -97,7 +97,43 @@ extern retro_log_printf_t log_cb;
 
 /* One EE-thread producer (command completion), one IO-thread consumer.
  * The C lowering of DEV9's SimpleQueue<T> for the one instantiation the
- * ATA device needs; SimpleQueue.h itself remains for its C++ users. */
+ * ATA device needs; SimpleQueue.h itself remains for its C++ users.
+ *
+ * Nothing is allocated while the guest writes: the queue's nodes and the
+ * writes' data buffers come from pools made with the queue, and the IO
+ * thread hands each back once written, through a return list of the same
+ * kind (it the producer, the EE thread the consumer). A write longer than
+ * a pooled buffer holds (past ATA_WRITE_BUF_SECTORS, an LBA48 command) or
+ * one with every buffer still queued is given one of its own, freed when
+ * written. */
+#define ATA_WRITE_NODES       64
+#define ATA_WRITE_BUFS        16
+#define ATA_WRITE_BUF_SECTORS 256
+
+/* A pooled element's place in its pool's return list: the IO thread
+ * puts, the EE thread takes, and one element always sits in the list as
+ * its sentinel. */
+typedef struct ata_return_elem
+{
+	struct ata_return_elem* next;
+	retro_atomic_int_t ready;
+} ata_return_elem_t;
+
+typedef struct ata_return_list
+{
+	retro_atomic_ptr_t head;
+	ata_return_elem_t* tail;
+} ata_return_list_t;
+
+/* A write's data, entry.data pointing at bytes; pooled when cap is
+ * ATA_WRITE_BUF_SECTORS * 512. */
+typedef struct ata_write_buf
+{
+	ata_return_elem_t link; /* first */
+	uint32_t cap;
+	uint8_t bytes[1];
+} ata_write_buf_t;
+
 typedef struct ata_write_entry
 {
 	uint8_t* data;
@@ -107,6 +143,7 @@ typedef struct ata_write_entry
 
 typedef struct ata_queue_node
 {
+	ata_return_elem_t link; /* first */
 	struct ata_queue_node* next;
 	ata_write_entry_t value;
 	retro_atomic_int_t ready;
@@ -116,14 +153,26 @@ typedef struct ata_write_queue
 {
 	retro_atomic_ptr_t head;
 	ata_queue_node_t* tail;
+	ata_return_list_t free_nodes;
+	ata_return_list_t free_bufs;
+	/* a pooled buffer a command took and did not queue (EE thread) */
+	ata_write_buf_t* spare;
 } ata_write_queue_t;
 
-void ata_write_queue_init(ata_write_queue_t* q);
+/* Zero when the pools cannot be made. */
+bool ata_write_queue_init(ata_write_queue_t* q);
 void ata_write_queue_destroy(ata_write_queue_t* q);
 /* Used by single queue thread (i.e. EE) */
 void ata_write_queue_enqueue(ata_write_queue_t* q, const ata_write_entry_t* entry);
 /* Used by single worker thread (i.e. IO) */
 bool ata_write_queue_dequeue(ata_write_queue_t* q, ata_write_entry_t* entry);
+/* A write's data buffer of length bytes (EE thread); NULL when none can
+ * be had. */
+uint8_t* ata_write_buf_take(ata_write_queue_t* q, uint32_t length);
+/* Hands a dequeued write's data back once written (IO thread). */
+void ata_write_buf_give(ata_write_queue_t* q, uint8_t* data);
+/* A buffer taken and never queued, kept for the next take (EE thread). */
+void ata_write_buf_drop(ata_write_queue_t* q, uint8_t* data);
 /* May return false negative when another thread is mid enqueue.
  * Intended to only be used from queue thread */
 bool ata_write_queue_is_empty(ata_write_queue_t* q);

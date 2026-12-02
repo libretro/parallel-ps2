@@ -13,6 +13,12 @@
  * round the device is closed with writes still queued, which the IO
  * thread must flush before it exits, and the first half is checked
  * against the last write queued for every sector.
+ *
+ * A last round counts what the device allocates while the guest reads
+ * and writes (ATA_COUNT_ALLOCS, where build.sh wraps malloc): nothing,
+ * a dynamic VHD's new blocks included. Its writes are each written
+ * before the next is queued, so the buffers queued stay within the
+ * pool (a guest that queues more is given buffers of its own).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +38,30 @@
 #define MAX_RUN        8
 #define ROUNDS         6
 #define OPS_PER_ROUND  3000
+
+#ifdef ATA_COUNT_ALLOCS
+/* The allocator, wrapped (ld --wrap): what any thread allocates while
+ * s_counting is set is counted. */
+void* __real_malloc(size_t n);
+void* __real_calloc(size_t n, size_t size);
+void* __real_realloc(void* p, size_t n);
+void* __wrap_malloc(size_t n);
+void* __wrap_calloc(size_t n, size_t size);
+void* __wrap_realloc(void* p, size_t n);
+static retro_atomic_int_t s_counting;
+static retro_atomic_int_t s_allocs;
+static void count_alloc(void)
+{
+	if (retro_atomic_load_acquire_int(&s_counting))
+		retro_atomic_inc_int(&s_allocs);
+}
+void* __wrap_malloc(size_t n) { count_alloc(); return __real_malloc(n); }
+void* __wrap_calloc(size_t n, size_t size) { count_alloc(); return __real_calloc(n, size); }
+void* __wrap_realloc(void* p, size_t n) { count_alloc(); return __real_realloc(p, n); }
+#endif
+
+/* Each write written before the next is queued (the counted round). */
+static int s_drain;
 
 static void harness_log(enum retro_log_level level, const char* fmt, ...)
 {
@@ -135,7 +165,7 @@ static void queue_write(ata_state_t* ata)
 	int lba   = (int)(rng() % (REGION_SECTORS - MAX_RUN));
 	int s, i;
 
-	entry.data   = (uint8_t*)malloc((size_t)count * 512);
+	entry.data   = ata_write_buf_take(&ata->writeQueue, (uint32_t)count * 512);
 	entry.sector = (uint64_t)lba;
 	entry.length = (uint32_t)count * 512;
 	if (!entry.data)
@@ -164,6 +194,12 @@ static void op(ata_state_t* ata)
 		case 1:
 			queue_write(ata);
 			tick(ata);
+			while (s_drain && (!ata_write_queue_is_empty(&ata->writeQueue)
+				|| retro_atomic_load_acquire_int(&ata->ioWrite)))
+			{
+				tick(ata);
+				sthread_yield();
+			}
 			break;
 		case 2:
 			set_read(ata);
@@ -283,7 +319,7 @@ static void check_dma_bounds(const char* path)
 
 	ata->nsector             = 1;
 	ata->wrTransferred       = 0;
-	ata->currentWrite        = (uint8_t*)malloc(512);
+	ata->currentWrite        = ata_write_buf_take(&ata->writeQueue, 512);
 	ata->currentWriteLength  = 512;
 	ata->currentWriteSectors = 0;
 	if (!ata->currentWrite)
@@ -396,6 +432,39 @@ int main(int argc, char** argv)
 		check_image(path, round);
 	}
 
+#ifdef ATA_COUNT_ALLOCS
+	{
+		ata_state_t* ata;
+		/* A fresh image: a dynamic VHD makes the write half's blocks as
+		 * the round writes them. */
+		memset(model, 0, sizeof(model));
+		if (!make_image(path))
+		{
+			fprintf(stderr, "  FAIL: could not create %s\n", path);
+			return 1;
+		}
+		ata = ata_new();
+		if (!ata || ata_open(ata, path, IMAGE_SECTORS) != 0)
+		{
+			fprintf(stderr, "  FAIL: ata_open\n");
+			return 1;
+		}
+		s_drain = 1;
+		retro_atomic_store_release_int(&s_counting, 1);
+		for (n = 0; n < OPS_PER_ROUND; n++)
+			op(ata);
+		retro_atomic_store_release_int(&s_counting, 0);
+		s_drain = 0;
+		ata_free(ata);
+		check_image(path, ROUNDS);
+		if ((n = retro_atomic_load_acquire_int(&s_allocs)) != 0)
+		{
+			fprintf(stderr, "  FAIL: %d allocations while the guest read and wrote\n", n);
+			failures++;
+		}
+	}
+#endif
+
 	check_dma_bounds(path);
 	check_hdd_id(path);
 	remove(path);
@@ -411,6 +480,10 @@ int main(int argc, char** argv)
 		sprintf(ovl, "%s" HDD_IMAGE_OVERLAY_SUFFIX, path);
 		remove(ovl);
 	}
+#ifdef ATA_COUNT_ALLOCS
+	printf("  ok (%s): nothing allocated while the guest read and wrote\n",
+		s_kind == HDD_IMAGE_VHD ? "dynamic VHD" : s_kind == HDD_IMAGE_CHD ? "CHD and overlay" : "raw");
+#endif
 	printf("  ok (%s): %u reads unchanged across %d rounds, every queued write landed\n",
 		s_kind == HDD_IMAGE_VHD ? "dynamic VHD" : s_kind == HDD_IMAGE_CHD ? "CHD and overlay" : "raw",
 		reads_checked, ROUNDS);

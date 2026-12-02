@@ -2,7 +2,8 @@
 # The DEV9 HDD's IO thread handshake, on the real ATA translation units,
 # on a raw image, a dynamic VHD and a CHD with its overlay:
 # queued writes, asynchronous and synchronous reads, and a close with
-# writes still queued; and host read and write failures ending the
+# writes still queued, nothing allocated while the guest reads and
+# writes; and host read and write failures ending the
 # guest's commands with ATA errors. Plain and TSan; MSYS2 MINGW64 builds
 # and runs the plain ones.
 # Runnable from ANY directory - paths resolve relative to this script.
@@ -45,7 +46,14 @@ build() { # output, main source, extra flags
 # The image is written to the current directory; run from the suite's.
 cd "$DIR"
 
-build ata_test "$DIR/main.c" "-O2 $SANFLAGS"
+# Where the linker wraps malloc (GNU ld: Linux, MinGW), a round counts
+# what the device allocates; a sanitizer brings its own allocator.
+COUNT=
+case "$(uname -s 2>/dev/null)" in
+	Linux*|MINGW*|MSYS*)
+		[ -z "$SANFLAGS" ] && COUNT="-DATA_COUNT_ALLOCS -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
+esac
+build ata_test "$DIR/main.c" "-O2 $SANFLAGS $COUNT"
 "$DIR/ata_test$EXE"
 "$DIR/ata_test$EXE" vhd
 "$DIR/ata_test$EXE" chd
