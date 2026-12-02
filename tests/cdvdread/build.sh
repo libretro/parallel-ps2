@@ -32,7 +32,14 @@ for c in cdvd_reader cdvd_flat cdvd_cso cdvd_chd cdvd_gz cdvd_iso CDVDisoReader;
 	"$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC \
 		-c "$ROOT/pcsx2/CDVD/$c.c" -o "$OBJ/$c.o"
 done
-"$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC \
+# Where the linker wraps malloc (GNU ld: Linux, MinGW), the reads are
+# counted for allocations; a sanitizer brings its own allocator.
+COUNT=
+case "$(uname -s 2>/dev/null)" in
+	Linux*|MINGW*|MSYS*)
+		[ -z "$SANFLAGS" ] && COUNT="-DCDVD_COUNT_ALLOCS -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
+esac
+"$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC $COUNT \
 	-o "$DIR/cdvd_read" "$DIR/main.c" "$OBJ"/*.o -lpthread
 rm -rf "$OBJ"
 "$DIR/cdvd_read" "$DIR"

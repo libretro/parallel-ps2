@@ -18,7 +18,11 @@
  *     a read between the drive's fetch and its hand-over, and readSector's
  *     part-sector modes through CDVDapi_Iso;
  *   - a CSO whose index runs backwards, through a VFS without mappings;
- *   - the read-ahead hints.
+ *   - the read-ahead hints;
+ *   - no read through the cache allocates, a CHD's not mapped either,
+ *     nor a gzip's extract, a short one included: what a format reads into is made when the
+ *     image opens (counted where build.sh can wrap malloc,
+ *     CDVD_COUNT_ALLOCS).
  * Without python3 or chdman the formats they make are skipped and said
  * so. Usage: cdvd_read <scratch dir> */
 #include <stdio.h>
@@ -105,6 +109,22 @@ static int64_t RETRO_CALLCONV vfs_read(struct retro_vfs_file_handle *f, void *s,
 	return retro_vfs_file_read_impl((vfs_file *)f, s, len);
 }
 
+#ifdef CDVD_COUNT_ALLOCS
+/* The allocator, wrapped (ld --wrap): what is allocated while s_counting
+ * is set is counted. */
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t size);
+void *__real_realloc(void *p, size_t n);
+void *__wrap_malloc(size_t n);
+void *__wrap_calloc(size_t n, size_t size);
+void *__wrap_realloc(void *p, size_t n);
+static int      s_counting;
+static unsigned s_allocs;
+void *__wrap_malloc(size_t n) { s_allocs += s_counting; return __real_malloc(n); }
+void *__wrap_calloc(size_t n, size_t size) { s_allocs += s_counting; return __real_calloc(n, size); }
+void *__wrap_realloc(void *p, size_t n) { s_allocs += s_counting; return __real_realloc(p, n); }
+#endif
+
 static void report(int good, const char *what, const char *how)
 {
 	printf("  %s: %s -- %s\n", good ? "ok" : "FAIL", what, how);
@@ -117,6 +137,10 @@ static void check_pass(cdvd_iso_t *in, const u8 *image, const char *what)
 	unsigned lsn;
 	int good = 1;
 
+#ifdef CDVD_COUNT_ALLOCS
+	s_allocs   = 0;
+	s_counting = 1;
+#endif
 	for (lsn = 0; good && lsn < SECTORS; lsn++)
 		good = read_ok(in, image, lsn);
 	report(good, what, "sectors in order");
@@ -155,6 +179,13 @@ static void check_pass(cdvd_iso_t *in, const u8 *image, const char *what)
 			&& same(got, image, lsn);
 	}
 	report(good, what, "a fetched sector survives reads before its hand-over");
+
+#ifdef CDVD_COUNT_ALLOCS
+	s_counting = 0;
+	if (s_allocs)
+		printf("  (%u allocations)\n", s_allocs);
+	report(s_allocs == 0, what, "every read above allocates nothing");
+#endif
 }
 
 /* readSector's modes through the API the drive uses: a part-sector is
@@ -249,10 +280,71 @@ static int write_gz_index(const char *path, s32 span, s64 size)
  * payload after it, read through a VFS without mappings - the way a
  * frontend VFS serves it, staging frames in the read buffer. The frame is
  * refused; nothing past the buffer is written. */
-static void check_backwards_cso(const char *path)
+/* Files through a frontend's VFS that has no mappings (on), or the plain
+ * ones again (off): a reader reads every image into its own buffers. */
+static void set_unmapped_vfs(int on)
 {
 	static struct retro_vfs_interface iface;
 	struct retro_vfs_interface_info info;
+	iface.get_path = vfs_get_path;
+	iface.open     = vfs_open;
+	iface.close    = vfs_close;
+	iface.size     = vfs_size;
+	iface.tell     = vfs_tell;
+	iface.seek     = vfs_seek;
+	iface.read     = vfs_read;
+	info.required_interface_version = FILESTREAM_REQUIRED_VFS_VERSION;
+	info.iface = on ? &iface : NULL;
+	filestream_vfs_init(&info);
+}
+
+/* A gzip's sectors through extract and the state it keeps, made when the
+ * image opens (zstate_prepare): in order, skipping ahead on the live
+ * stream, backwards, which starts it afresh at an access point, and a
+ * read cut short at the end. None allocates. */
+static void check_gz_extract(const char *path, const u8 *image)
+{
+	static const unsigned order[] = { 0, 1, 2, 40, 41, 3, 200, 7, 300, 299, 0 };
+	struct access *index = NULL;
+	zstate z;
+	u8 got[SECTOR];
+	unsigned i;
+	int good;
+	RFILE *in = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+
+	memset(&z, 0, sizeof(z));
+	good = in && build_index(in, 64 * 1024, &index) > 0 && index && zstate_prepare(&z);
+#ifdef CDVD_COUNT_ALLOCS
+	s_allocs   = 0;
+	s_counting = 1;
+#endif
+	for (i = 0; good && i < sizeof(order) / sizeof(order[0]); i++)
+		good = extract(in, index, (s64)order[i] * SECTOR, got, SECTOR, &z) == SECTOR
+			&& same(got, image, order[i]);
+	/* Short, past the end; the stream goes on from the start after. */
+	{
+		static u8 two[2 * SECTOR];
+		good = good && extract(in, index, (s64)(SECTORS - 1) * SECTOR, two, 2 * SECTOR, &z) == SECTOR
+			&& same(two, image, SECTORS - 1)
+			&& extract(in, index, 5 * SECTOR, got, SECTOR, &z) == SECTOR && same(got, image, 5);
+	}
+#ifdef CDVD_COUNT_ALLOCS
+	s_counting = 0;
+	if (s_allocs)
+		printf("  (%u allocations)\n", s_allocs);
+	report(good && s_allocs == 0, "gzip extract", "in order, ahead, backwards and short, allocating nothing");
+#else
+	report(good, "gzip extract", "in order, ahead, backwards and short");
+#endif
+	zstate_free(&z);
+	if (index)
+		free_index(index);
+	if (in)
+		filestream_close(in);
+}
+
+static void check_backwards_cso(const char *path)
+{
 	const size_t payload = 512 * 1024;
 	const u32 frames = 4;
 	const size_t index_at = 24, payload_at = 24 + (frames + 1) * 4;
@@ -288,16 +380,7 @@ static void check_backwards_cso(const char *path)
 	fclose(f);
 	free(file);
 
-	iface.get_path = vfs_get_path;
-	iface.open     = vfs_open;
-	iface.close    = vfs_close;
-	iface.size     = vfs_size;
-	iface.tell     = vfs_tell;
-	iface.seek     = vfs_seek;
-	iface.read     = vfs_read;
-	info.required_interface_version = FILESTREAM_REQUIRED_VFS_VERSION;
-	info.iface = &iface;
-	filestream_vfs_init(&info);
+	set_unmapped_vfs(1);
 	if (!(r = cdvd_reader_open(path, NULL, NULL)))
 		good = 0;
 	else
@@ -306,8 +389,7 @@ static void check_backwards_cso(const char *path)
 		good = got <= 0;
 		cdvd_reader_free(r);
 	}
-	info.iface = NULL;
-	filestream_vfs_init(&info);
+	set_unmapped_vfs(0);
 	remove(path);
 	report(good, "a CSO frame whose index runs backwards", "refused");
 }
@@ -475,6 +557,7 @@ int main(int argc, char **argv)
 			{ 4 << 20, -1,                    "gzip, its index holding a negative size" },
 		};
 		unsigned b;
+		check_gz_extract(gz, image);
 		for (b = 0; b < sizeof(bad) / sizeof(bad[0]); b++)
 		{
 			if (!write_gz_index(idx, bad[b].span, bad[b].size))
@@ -499,6 +582,10 @@ int main(int argc, char **argv)
 	if (system(cmd) == 0)
 	{
 		check_image(chd, image, "CHD, a DVD");
+		/* not mapped: read through the feed */
+		set_unmapped_vfs(1);
+		check_image(chd, image, "CHD, a DVD, not mapped");
+		set_unmapped_vfs(0);
 		remove(chd);
 		if (write_cd(cdbin, cdcue, image))
 		{

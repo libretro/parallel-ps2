@@ -244,6 +244,22 @@ cdvd_reader_t* cdvd_reader_open(const char* path,
 		cdvd_reader_free(r);
 		return NULL;
 	}
+	/* A chunked image's cache, made whole now: a read during play then
+	 * allocates nothing. The first chunk is as long as any. */
+	if (!r->direct)
+	{
+		const cdvd_chunk_t first = r->ops->chunk_for_offset(r, 0);
+		unsigned           i;
+		for (i = 0; first.id >= 0 && i < CDVD_CACHE_SLOTS; i++)
+		{
+			if (!(r->cache[i].buf = (u8*)malloc(first.length)))
+			{
+				cdvd_reader_free(r);
+				return NULL;
+			}
+			r->cache[i].cap = first.length;
+		}
+	}
 	return r;
 }
 

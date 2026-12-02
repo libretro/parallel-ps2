@@ -234,7 +234,7 @@ static bool gz_open(cdvd_reader_t* r, const char* filename)
 	gz_close(r);
 	strlcpy(r->filename, filename, sizeof(r->filename));
 	if (!(g->src = filestream_open(filename, RETRO_VFS_FILE_ACCESS_READ,
-			RETRO_VFS_FILE_ACCESS_HINT_NONE)) || !load_or_create_index(g))
+			RETRO_VFS_FILE_ACCESS_HINT_NONE)) || !load_or_create_index(g) || !zstate_prepare(&g->z))
 	{
 		gz_close(r);
 		return false;

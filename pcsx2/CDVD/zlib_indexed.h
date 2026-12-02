@@ -384,6 +384,18 @@ static INLINE void zstate_free(zstate* state)
 	}
 }
 
+/* Makes what extract keeps (the stream and the work buffer), for an
+ * image's open: an extract during play then allocates nothing. Zero on
+ * failure. */
+static INLINE int zstate_prepare(zstate* state)
+{
+	if (!state->work && !(state->work = (unsigned char*)malloc(CHUNK + WINSIZE)))
+		return 0;
+	if (!state->strm && !(state->strm = rinflate_new(-15))) /* raw inflate */
+		return 0;
+	return 1;
+}
+
 /* Use the index to read len bytes from offset into buf, return bytes read or
    negative for error (Z_DATA_ERROR or Z_MEM_ERROR).  If data is requested past
    the end of the uncompressed data, then extract() will return a value less
@@ -440,9 +452,10 @@ static INLINE int extract(RFILE* in, struct access* index, s64 offset,
 	{
 		state->isValid = 0;
 		state->out_offset = offset;
-		zstate_free_strm(state);
-		state->strm = rinflate_new(-15); /* raw inflate */
-		if (!state->strm)
+		/* the stream kept, started afresh at the access point */
+		if (state->strm)
+			rinflate_reset(state->strm, -15); /* raw inflate */
+		else if (!(state->strm = rinflate_new(-15)))
 			return ZIDX_MEM_ERROR;
 		ret = filestream_seek(in, here->in - (here->bits ? 1 : 0), RETRO_VFS_SEEK_POSITION_START);
 		if (ret == -1)
@@ -548,7 +561,7 @@ extract_ret:
 		state->isValid = 1;
 	}
 	else
-		zstate_free_strm(state);
+		state->isValid = 0; /* (the next extract starts the stream afresh) */
 
 	return ret;
 }
