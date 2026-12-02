@@ -22,33 +22,44 @@
 
 #pragma once
 
-#include "vulkan_headers.hpp"
-#include <unordered_set>
-#include <vector>
+#include "cmd_pool.h"
 
 namespace Vulkan
 {
 class Device;
-class CommandPool
+
+/* cmd_pool.h, set up for a device and let go with it. */
+class CommandPool : granite_command_pool
 {
 public:
 	CommandPool(Device *device, uint32_t queue_family_index);
-	~CommandPool();
+	~CommandPool()
+	{
+		granite_command_pool_deinit(this);
+	}
 
-	CommandPool(CommandPool &&) noexcept;
-	CommandPool &operator=(CommandPool &&) noexcept;
+	CommandPool(CommandPool &&other) noexcept
+	    : granite_command_pool(other)
+	{
+		other.pool = VK_NULL_HANDLE;
+		other.count = 0;
+		other.index = 0;
+	}
+	CommandPool &operator=(CommandPool &&) = delete;
 	CommandPool(const CommandPool &) = delete;
 	void operator=(const CommandPool &) = delete;
 
-	void begin();
-	void trim();
-	VkCommandBuffer request_command_buffer();
-
-private:
-	Device *device;
-	const VulkanDeviceTable *table;
-	VkCommandPool pool = VK_NULL_HANDLE;
-	std::vector<VkCommandBuffer> buffers;
-	unsigned index = 0;
+	void begin()
+	{
+		granite_command_pool_begin(this);
+	}
+	void trim()
+	{
+		granite_command_pool_trim(this);
+	}
+	VkCommandBuffer request_command_buffer()
+	{
+		return granite_command_pool_request(this);
+	}
 };
 }

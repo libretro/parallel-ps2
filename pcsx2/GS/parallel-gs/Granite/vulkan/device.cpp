@@ -1457,6 +1457,15 @@ void Device::init_frame_contexts(unsigned count)
 	}
 }
 
+CommandPool::CommandPool(Device *device_, uint32_t queue_family_index)
+    : granite_command_pool()
+{
+	const VulkanDeviceTable &t = device_->get_device_table();
+	granite_command_pool_init(this, device_->get_device(), queue_family_index, t.vkCreateCommandPool,
+	                          t.vkDestroyCommandPool, t.vkAllocateCommandBuffers, t.vkFreeCommandBuffers,
+	                          t.vkResetCommandPool, t.vkTrimCommandPool);
+}
+
 Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
     : device(*device_)
     , frame_index(frame_index_)

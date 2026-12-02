@@ -25,7 +25,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/buffer_pool.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer_pool.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/command_pool.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_pool.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/context.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/context.hpp

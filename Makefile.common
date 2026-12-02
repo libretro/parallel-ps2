@@ -556,7 +556,8 @@ SOURCES_CXX += \
 # defined symbols are referenced anywhere we link in.
 SOURCES_C += \
 	$(GRANITE_DIR)/util/thread_index.c \
-	$(GRANITE_DIR)/vulkan/sync_pool.c
+	$(GRANITE_DIR)/vulkan/sync_pool.c \
+	$(GRANITE_DIR)/vulkan/cmd_pool.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the
@@ -574,7 +575,6 @@ SOURCES_CXX += \
 	$(GRANITE_DIR)/vulkan/buffer.cpp \
 	$(GRANITE_DIR)/vulkan/buffer_pool.cpp \
 	$(GRANITE_DIR)/vulkan/command_buffer.cpp \
-	$(GRANITE_DIR)/vulkan/command_pool.cpp \
 	$(GRANITE_DIR)/vulkan/context.cpp \
 	$(GRANITE_DIR)/vulkan/cookie.cpp \
 	$(GRANITE_DIR)/vulkan/descriptor_set.cpp \

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Granite's pool of fences and semaphores (sync_pool.c) on counting entry
-# points: plain, and with ASan/UBSan. C89; runnable from ANY directory and
+# Granite's C pools, of fences and semaphores (sync_pool.c) and of command
+# buffers (cmd_pool.c), on counting entry points: plain, and with
+# ASan/UBSan. C89; runnable from ANY directory and
 # under MSYS2 MINGW64.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,7 +15,7 @@ case "$(uname -s 2>/dev/null)" in
 esac
 build() { # output, flags
 	"$CC" -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Werror=declaration-after-statement $2 $INC \
-		-o "$DIR/$1$EXE" "$DIR/main.c" "$G/sync_pool.c"
+		-o "$DIR/$1$EXE" "$DIR/main.c" "$G/sync_pool.c" "$G/cmd_pool.c"
 }
 build granitesync "-O2 -g ${SANFLAGS:-}"
 "$DIR/granitesync$EXE"

@@ -6,7 +6,7 @@ add_granite_internal_lib(granite-vulkan
         image.cpp image.hpp
         cookie.cpp cookie.hpp
         sampler.cpp sampler.hpp
-        command_pool.cpp command_pool.hpp
+        cmd_pool.c cmd_pool.h command_pool.hpp
         sync_pool.c sync_pool.h
         descriptor_set.cpp descriptor_set.hpp
         command_buffer.cpp command_buffer.hpp
