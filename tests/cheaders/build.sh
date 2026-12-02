@@ -59,7 +59,9 @@ INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/pcsx2/x86 -I$ROOT/common -I$ROOT/common/inclu
 INC="$INC -I$ROOT/libretro/libretro-common/include -I$ROOT/3rdparty -I$ROOT/3rdparty/include"
 SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io'
 CFLAGS="-std=gnu89 -DNDEBUG -Wno-comment -Werror=declaration-after-statement -Werror=implicit-function-declaration"
-CXXFLAGS="-std=c++17 -DNDEBUG -DPCSX2_CORE"
+# offsetof on a type that is not standard-layout is only conditionally
+# supported: g++ warns where every C++ unit includes it.
+CXXFLAGS="-std=c++17 -DNDEBUG -DPCSX2_CORE -Werror=invalid-offsetof"
 A64=aarch64-linux-gnu-gcc
 A64XX=aarch64-linux-gnu-g++
 A64_CLANG="clang --target=aarch64-linux-gnu"

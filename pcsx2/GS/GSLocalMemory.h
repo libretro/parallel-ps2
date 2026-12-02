@@ -493,8 +493,15 @@ struct GSLocalMemoryPsm : gs_psm_attr
 	GSLMReadTexture rtx, rtxP;
 	GSLMReadTextureBlock rtxb, rtxbP;
 };
-static_assert(sizeof(GSLocalMemoryPsm) == sizeof(gs_lm_psm) && offsetof(GSLocalMemoryPsm, wi) == offsetof(gs_lm_psm, wi)
-	&& offsetof(GSLocalMemoryPsm, rtxbP) == offsetof(gs_lm_psm, rtxbP), "the C table's layout");
+/* The C table's layout, asked of gs_lm_psm alone: offsetof is the
+ * standard's only for a standard-layout type, which a derived one with
+ * members is not. Its base, a C struct, comes first with its padding
+ * kept, then the six transfers in order, each one pointer. */
+static_assert(sizeof(GSLMWriteImage) == sizeof(void*) && sizeof(GSLMReadImage) == sizeof(void*)
+	&& sizeof(GSLMReadTexture) == sizeof(void*) && sizeof(GSLMReadTextureBlock) == sizeof(void*)
+	&& offsetof(gs_lm_psm, wi) == (sizeof(gs_psm_attr) + sizeof(void*) - 1) / sizeof(void*) * sizeof(void*)
+	&& offsetof(gs_lm_psm, rtxbP) == offsetof(gs_lm_psm, wi) + 5 * sizeof(void*)
+	&& sizeof(GSLocalMemoryPsm) == sizeof(gs_lm_psm), "the C table's layout");
 extern "C" GSLocalMemoryPsm gs_lm_psm_table[64];
 
 /* The C local memory (above), with the C++ renderers' names, the palette
