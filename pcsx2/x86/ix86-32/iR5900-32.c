@@ -621,7 +621,7 @@ static void recAlloc(void)
 
 	if (s_pInstCache == NULL)
 	{
-		s_nInstCacheSize = 128;
+		s_nInstCacheSize = EEINST_CACHE_ROOM;
 		s_pInstCache = (EEINST*)malloc(sizeof(EEINST) * s_nInstCacheSize);
 	}
 }

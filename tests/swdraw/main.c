@@ -263,6 +263,9 @@ static void qw(unsigned a, unsigned b, unsigned c, unsigned d)
 
 /* Kicks that write CSR.RESET first, after their vsync wait. */
 static unsigned      s_kick_csr_reset[SL_MAX_KICKS];
+/* Instructions without a branch the program runs before the kick, after
+ * its wait: one block the EE recompiler compiles when it gets there. */
+static unsigned      s_kick_pad[SL_MAX_KICKS];
 
 static void kick(unsigned first, unsigned count, unsigned vsyncs)
 {
@@ -808,6 +811,16 @@ static void upload_clut_cut(unsigned first_quads)
 }
 
 static void case_upload_clut_between(void) { upload_clut_cut(6); }
+
+/* upload_clut_between, sent again two frames on after 600 instructions
+ * without a branch: the EE recompiler meets a block far longer than any
+ * before it while the game plays. */
+static void case_long_block(void)
+{
+	upload_clut_cut(6);
+	kick(0, s_qw_count, 2);
+	s_kick_pad[s_kick_count - 1] = 600;
+}
 static void case_upload_cut_pixel(void) { upload_clut_cut(1); }
 
 /* A 32x32 4-bit upload at (0, 0), DBW 2: rows 0 to 15 nibble 5, which
@@ -3896,6 +3909,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "upload_split",    case_upload_split,  "1" },
 	{ "upload_clut_between", case_upload_clut_between, "1" },
 	{ "upload_cut_pixel", case_upload_cut_pixel, "1" },
+	{ "long_block", case_long_block, "1" },
 	{ "upload_t4_pairs", case_upload_t4_pairs, "1" },
 	{ "readback_parts",  case_readback_parts, "1" },
 	{ "column_passes",   case_column_passes, "1" },
@@ -4078,6 +4092,8 @@ static int sl_write_bios(const char* path)
 			pc = sl_emit(rom, pc, SL_BNE(15, 0, (wait - (pc + 4)) >> 2));
 			pc = sl_emit(rom, pc, 0);
 		}
+		for (i = 0; i < s_kick_pad[k]; i++)
+			pc = sl_emit(rom, pc, SL_ORI(25, 25, 0));
 		if (s_kick_csr_reset[k])
 		{
 			pc = sl_emit(rom, pc, SL_ORI(9, 0, 0x200));               /* CSR.RESET               */
@@ -4236,7 +4252,12 @@ static int sl_write_bios(const char* path)
 		pc = sl_emit(rom, pc, 0);
 	}
 	pc = sl_emit(rom, pc, SL_B(-1));                                 /* spin                    */
-	sl_emit(rom, pc, 0);
+	pc = sl_emit(rom, pc, 0);
+	if (pc > 0x1000)
+	{
+		fprintf(stderr, "swdraw: the program runs into the ROMDIR\n");
+		return 0;
+	}
 	memcpy(rom + 0x1000, "RESET", 5);  sl_put32(rom + 0x1000 + 12, 0x1000);
 	memcpy(rom + 0x1010, "ROMDIR", 6); sl_put32(rom + 0x1010 + 12, 0x40);
 	memcpy(rom + 0x1020, "ROMVER", 6); sl_put32(rom + 0x1020 + 12, 0x10);

@@ -244,6 +244,10 @@ typedef struct EEINST
 	u8 readType[4], readReg[4];
 } EEINST;
 
+/* Instruction info a block takes: an EE block stops at a 4 KiB page, so
+ * this many never grow mid-game (an IOP block longer still grows them). */
+#define EEINST_CACHE_ROOM (0x1000 / 4 + 16)
+
 extern EEINST* g_pCurInstInfo; /* info for the cur instruction */
 extern void _recClearInst(EEINST* pinst);
 

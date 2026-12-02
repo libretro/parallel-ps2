@@ -762,8 +762,9 @@ Software_(HW) aa1_line 0
 Software_(HW) culled_strip 0
 Software_(HW) culled_fan 0
 Software_(HW) many_sprites 0
-Software_(HW) upload_split 0"
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split; do
+Software_(HW) upload_split 0
+paraLLEl-GS long_block 0"
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 echo "$ALLOC_CEILINGS" | while read r c most; do
@@ -794,7 +795,7 @@ echo "$ALLOC_CEILINGS" | while read r c most; do
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, nine cases on three renderers" ;;
+	0) echo "  allocations during play: none more than before, ten cases on three renderers" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 
