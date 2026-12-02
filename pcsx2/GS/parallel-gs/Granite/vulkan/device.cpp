@@ -796,13 +796,15 @@ void Device::init_stock_samplers()
 		bool linear = mode == StockSampler::LinearClamp || mode == StockSampler::LinearWrap;
 		bool wrap = mode == StockSampler::NearestWrap || mode == StockSampler::LinearWrap;
 		VkSamplerAddressMode address = wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-		SamplerCreateInfo info = {};
+		VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 
-		info.mag_filter = info.min_filter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-		info.mipmap_mode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-		info.address_mode_u = info.address_mode_v = info.address_mode_w = address;
-		info.max_lod = VK_LOD_CLAMP_NONE;
-		samplers[i] = request_immutable_sampler(info);
+		info.magFilter = info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+		info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+		info.addressModeU = info.addressModeV = info.addressModeW = address;
+		info.maxAnisotropy = 1.0f;
+		info.maxLod = VK_LOD_CLAMP_NONE;
+		if (stock_samplers[i] == VK_NULL_HANDLE)
+			stock_samplers[i] = managers.views.create_sampler(&info);
 	}
 }
 
@@ -1394,9 +1396,9 @@ CommandBufferHandle Device::request_command_buffer_nolock(unsigned thread_index,
 	return handle;
 }
 
-const Sampler &Device::get_stock_sampler(StockSampler sampler) const
+VkSampler Device::get_stock_sampler(StockSampler sampler) const
 {
-	return samplers[static_cast<unsigned>(sampler)]->get_sampler();
+	return stock_samplers[static_cast<unsigned>(sampler)];
 }
 
 Device::~Device()
@@ -1406,6 +1408,10 @@ Device::~Device()
 	managers.views.teardown();
 
 	wait_idle();
+
+	for (auto &sampler : stock_samplers)
+		if (sampler != VK_NULL_HANDLE)
+			managers.views.destroy_sampler(sampler);
 
 	if (table)
 		table->vkDestroyPipelineCache(device, legacy_pipeline_cache, nullptr);
@@ -1488,7 +1494,6 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 	wait_and_recycle_fences.reserve(64);
 	allocations.reserve(256);
 	destroyed_framebuffers.reserve(64);
-	destroyed_samplers.reserve(64);
 	destroyed_image_views.reserve(256);
 	destroyed_buffer_views.reserve(64);
 	destroyed_images.reserve(256);
@@ -1512,7 +1517,6 @@ void Device::drain_deferred(PerFrame &f)
 	});
 	deferred.allocations.drain([&](const DeviceAllocation &v) { f.allocations.push_back(v); });
 	deferred.destroyed_framebuffers.drain([&](VkFramebuffer v) { f.destroyed_framebuffers.push_back(v); });
-	deferred.destroyed_samplers.drain([&](VkSampler v) { f.destroyed_samplers.push_back(v); });
 	deferred.destroyed_image_views.drain([&](const CachedImageView &v) { f.destroyed_image_views.push_back(v); });
 	deferred.destroyed_buffer_views.drain([&](const CachedBufferView &v) { f.destroyed_buffer_views.push_back(v); });
 	deferred.destroyed_images.drain([&](VkImage v) { f.destroyed_images.push_back(v); });
@@ -1569,11 +1573,6 @@ void Device::free_memory(const DeviceAllocation &alloc)
 	free_memory_nolock(alloc);
 }
 
-void Device::destroy_sampler(VkSampler sampler)
-{
-	destroy_sampler_nolock(sampler);
-}
-
 void Device::destroy_image_view(const CachedImageView &view)
 {
 	destroy_image_view_nolock(view);
@@ -1620,11 +1619,6 @@ void Device::destroy_buffer_nolock(VkBuffer buffer)
 void Device::destroy_descriptor_pool_nolock(VkDescriptorPool desc_pool)
 {
 	deferred.destroyed_descriptor_pools.push(desc_pool);
-}
-
-void Device::destroy_sampler_nolock(VkSampler sampler)
-{
-	deferred.destroyed_samplers.push(sampler);
 }
 
 void Device::destroy_framebuffer_nolock(VkFramebuffer framebuffer)
@@ -1829,8 +1823,6 @@ void Device::PerFrame::begin()
 
 	for (auto &framebuffer : destroyed_framebuffers)
 		table.vkDestroyFramebuffer(vkdevice, framebuffer, nullptr);
-	for (auto &sampler : destroyed_samplers)
-		managers.views.destroy_sampler(sampler);
 	for (auto &view : destroyed_image_views)
 		managers.views.free_image_view(view);
 	for (auto &view : destroyed_buffer_views)
@@ -1853,7 +1845,6 @@ void Device::PerFrame::begin()
 	}
 
 	destroyed_framebuffers.clear();
-	destroyed_samplers.clear();
 	destroyed_image_views.clear();
 	destroyed_buffer_views.clear();
 	destroyed_images.clear();
@@ -2352,35 +2343,6 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 		submit_and_sync_to_queues(transition_cmd, 1u << QUEUE_INDEX_GRAPHICS);
 
 	return handle;
-}
-
-const ImmutableSampler *Device::request_immutable_sampler(const SamplerCreateInfo &sampler_info)
-{
-	auto info = Sampler::fill_vk_sampler_info(sampler_info);
-	Util::Hasher h;
-
-	h.u32(info.flags);
-	h.u32(info.addressModeU);
-	h.u32(info.addressModeV);
-	h.u32(info.addressModeW);
-	h.u32(info.minFilter);
-	h.u32(info.magFilter);
-	h.u32(info.mipmapMode);
-	h.f32(info.minLod);
-	h.f32(info.maxLod);
-	h.f32(info.mipLodBias);
-	h.u32(info.compareEnable);
-	h.u32(info.compareOp);
-	h.u32(info.anisotropyEnable);
-	h.f32(info.maxAnisotropy);
-	h.u32(info.borderColor);
-	h.u32(info.unnormalizedCoordinates);
-
-	auto *sampler = immutable_samplers.find(h.get());
-	if (!sampler)
-		sampler = immutable_samplers.emplace_yield(h.get(), h.get(), this, sampler_info);
-
-	return sampler;
 }
 
 BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessResourceType type,

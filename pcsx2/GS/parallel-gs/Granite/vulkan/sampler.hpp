@@ -22,14 +22,9 @@
 
 #pragma once
 
-#include "cookie.hpp"
-#include "vulkan_common.hpp"
-#include "vulkan_headers.hpp"
-#include "object_pool.hpp"
-#include "memory_allocator.hpp"
-
 namespace Vulkan
 {
+/* The samplers the device makes with itself (Device::get_stock_sampler). */
 enum class StockSampler
 {
 	NearestClamp,
@@ -37,71 +32,5 @@ enum class StockSampler
 	NearestWrap,
 	LinearWrap,
 	Count
-};
-
-struct SamplerCreateInfo
-{
-	VkFilter mag_filter;
-	VkFilter min_filter;
-	VkSamplerMipmapMode mipmap_mode;
-	VkSamplerAddressMode address_mode_u;
-	VkSamplerAddressMode address_mode_v;
-	VkSamplerAddressMode address_mode_w;
-	float min_lod;
-	float max_lod;
-};
-
-class Sampler;
-struct SamplerDeleter
-{
-	void operator()(Sampler *sampler);
-};
-
-class Sampler : public Util::IntrusivePtrEnabled<Sampler, SamplerDeleter, HandleCounter>,
-                public Cookie, public InternalSyncEnabled
-{
-public:
-	friend struct SamplerDeleter;
-	~Sampler();
-
-	VkSampler get_sampler() const
-	{
-		return sampler;
-	}
-
-	const SamplerCreateInfo &get_create_info() const
-	{
-		return create_info;
-	}
-
-	static VkSamplerCreateInfo fill_vk_sampler_info(const SamplerCreateInfo &sampler_info);
-
-private:
-	friend class Util::ObjectPool<Sampler>;
-	friend class Util::ThreadSafeObjectPool<Sampler>;
-	Sampler(Device *device, VkSampler sampler, const SamplerCreateInfo &info, bool immutable);
-
-	Device *device;
-	VkSampler sampler;
-	SamplerCreateInfo create_info;
-	bool immutable;
-};
-using SamplerHandle = Util::IntrusivePtr<Sampler>;
-
-class ImmutableSampler : public HashedObject<ImmutableSampler>
-{
-public:
-	ImmutableSampler(Util::Hash hash, Device *device, const SamplerCreateInfo &info);
-	void operator=(const ImmutableSampler &) = delete;
-	ImmutableSampler(const ImmutableSampler &) = delete;
-
-	const Sampler &get_sampler() const
-	{
-		return *sampler;
-	}
-
-private:
-	Device *device;
-	SamplerHandle sampler;
 };
 }

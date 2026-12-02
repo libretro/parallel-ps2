@@ -1117,19 +1117,6 @@ void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buf
 	set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
 }
 
-void CommandBuffer::set_sampler(unsigned set, unsigned binding, const Sampler &sampler)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	if (sampler.get_cookie() == bindings.secondary_cookies[set][binding])
-		return;
-
-	auto &b = bindings.bindings[set][binding];
-	b.image.sampler = sampler.get_sampler();
-	dirty_sets_realloc |= 1u << set;
-	bindings.secondary_cookies[set][binding] = sampler.get_cookie();
-}
-
 void CommandBuffer::set_buffer_view_common(unsigned set, unsigned binding, const BufferView &view,
                                            VkDescriptorType desc_type)
 {
@@ -1192,25 +1179,29 @@ enum CookieBits
 	COOKIE_BIT_PER_MIP = 1 << 4
 };
 
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view, const Sampler &sampler)
-{
-	set_sampler(set, binding, sampler);
-	set_texture(set, binding, view);
-}
-
 void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view, StockSampler stock)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
 	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-	const auto &sampler = device->get_stock_sampler(stock);
-	set_texture(set, binding, view, sampler);
+	set_sampler(set, binding, stock);
+	set_texture(set, binding, view);
 }
 
 void CommandBuffer::set_sampler(unsigned set, unsigned binding, StockSampler stock)
 {
-	const auto &sampler = device->get_stock_sampler(stock);
-	set_sampler(set, binding, sampler);
+	/* The stock samplers are the only ones: their cookies are their
+	 * numbers past zero, which says none is bound. */
+	uint64_t cookie = uint64_t(stock) + 1;
+	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
+	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
+	if (cookie == bindings.secondary_cookies[set][binding])
+		return;
+
+	auto &b = bindings.bindings[set][binding];
+	b.image.sampler = device->get_stock_sampler(stock);
+	dirty_sets_realloc |= 1u << set;
+	bindings.secondary_cookies[set][binding] = cookie;
 }
 
 void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,

@@ -64,7 +64,6 @@ struct HandlePool
 	VulkanObjectPool<Image> images;
 	VulkanObjectPool<ImageView> image_views;
 	VulkanObjectPool<BufferView> buffer_views;
-	VulkanObjectPool<Sampler> samplers;
 	VulkanObjectPool<FenceHolder> fences;
 	VulkanObjectPool<SemaphoreHolder> semaphores;
 	VulkanObjectPool<CommandBuffer> command_buffers;
@@ -115,9 +114,6 @@ public:
 	friend struct SemaphoreHolderDeleter;
 	friend class FenceHolder;
 	friend struct FenceHolderDeleter;
-	friend class Sampler;
-	friend struct SamplerDeleter;
-	friend class ImmutableSampler;
 	friend class Buffer;
 	friend struct BufferDeleter;
 	friend class BufferView;
@@ -262,7 +258,6 @@ public:
 	Program *request_program(Shader *vertex, Shader *fragment);
 	Program *request_program(Shader *compute);
 
-	const ImmutableSampler *request_immutable_sampler(const SamplerCreateInfo &info);
 
 	// Map and unmap buffer objects.
 	void *map_host_buffer(const Buffer &buffer, MemoryAccessFlags access);
@@ -330,7 +325,7 @@ public:
 
 	void get_memory_budget(HeapBudget *budget);
 
-	const Sampler &get_stock_sampler(StockSampler sampler) const;
+	VkSampler get_stock_sampler(StockSampler sampler) const;
 
 	// For some platforms, the device and queue might be shared, possibly across threads, so need some mechanism to
 	// lock the global device and queue.
@@ -445,7 +440,6 @@ private:
 
 		std::vector<DeviceAllocation> allocations;
 		std::vector<VkFramebuffer> destroyed_framebuffers;
-		std::vector<VkSampler> destroyed_samplers;
 		std::vector<CachedImageView> destroyed_image_views;
 		std::vector<CachedBufferView> destroyed_buffer_views;
 		std::vector<VkImage> destroyed_images;
@@ -468,7 +462,6 @@ private:
 		Util::DeferredList<VkFence> reset_fences; /* waited on already */
 		Util::DeferredList<DeviceAllocation> allocations;
 		Util::DeferredList<VkFramebuffer> destroyed_framebuffers;
-		Util::DeferredList<VkSampler> destroyed_samplers;
 		Util::DeferredList<CachedImageView> destroyed_image_views;
 		Util::DeferredList<CachedBufferView> destroyed_buffer_views;
 		Util::DeferredList<VkImage> destroyed_images;
@@ -529,14 +522,14 @@ private:
 	uint32_t find_memory_type(uint32_t required, uint32_t mask) const;
 	bool memory_type_is_host_visible(uint32_t type) const;
 
-	const ImmutableSampler *samplers[static_cast<unsigned>(StockSampler::Count)] = {};
+	/* made with the device, kept until it goes */
+	VkSampler stock_samplers[static_cast<unsigned>(StockSampler::Count)] = {};
 
 	VulkanCache<PipelineLayout> pipeline_layouts;
 	VulkanCache<DescriptorSetAllocator> descriptor_set_allocators;
 	VulkanCache<RenderPass> render_passes;
 	VulkanCache<Shader> shaders;
 	VulkanCache<Program> programs;
-	VulkanCache<ImmutableSampler> immutable_samplers;
 
 	FramebufferAllocator framebuffer_allocator;
 	VkPipelineCache legacy_pipeline_cache = VK_NULL_HANDLE;
@@ -571,7 +564,6 @@ private:
 	void destroy_image(VkImage image);
 	void destroy_image_view(const CachedImageView &view);
 	void destroy_buffer_view(const CachedBufferView &view);
-	void destroy_sampler(VkSampler sampler);
 	void destroy_framebuffer(VkFramebuffer framebuffer);
 	void destroy_semaphore(VkSemaphore semaphore);
 	void recycle_semaphore(VkSemaphore semaphore);
@@ -583,7 +575,6 @@ private:
 	void destroy_image_nolock(VkImage image);
 	void destroy_image_view_nolock(const CachedImageView &view);
 	void destroy_buffer_view_nolock(const CachedBufferView &view);
-	void destroy_sampler_nolock(VkSampler sampler);
 	void destroy_framebuffer_nolock(VkFramebuffer framebuffer);
 	void destroy_semaphore_nolock(VkSemaphore semaphore);
 	void recycle_semaphore_nolock(VkSemaphore semaphore);

@@ -45,7 +45,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/memory_allocator.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/quirks.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/render_pass.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/render_pass.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/sampler.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/sampler.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/semaphore.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/semaphore.hpp
