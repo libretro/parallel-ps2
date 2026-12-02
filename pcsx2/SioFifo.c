@@ -21,6 +21,18 @@
 
 #include "SaveState.h"
 
+bool sio_fifo_reserve(SioFifo* q, size_t n)
+{
+	u8* grown;
+	if (q->capacity >= n)
+		return true;
+	if (!(grown = (u8*)realloc(q->data, n)))
+		return false;
+	q->data = grown;
+	q->capacity = n;
+	return true;
+}
+
 void sio_fifo_clear(SioFifo* q)
 {
 	q->head = 0;

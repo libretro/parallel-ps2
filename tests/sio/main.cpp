@@ -192,6 +192,12 @@ int main(int argc, char** argv)
 	FileMcd_EmuOpen();
 	SIO0_RESET();
 	SIO2_RESET();
+#ifndef SIO_CXX_API
+	/* The FIFOs have their room from the reset: no transfer below grows
+	 * them (nothing is allocated during play). */
+	const u8* const in_room = fifoIn.data;
+	const u8* const out_room = fifoOut.data;
+#endif
 
 	cmdv("probe", 0, 4, 0x81, 0x11, 0, 0);
 	cmdv("specs", 0, 12, 0x81, 0x26);
@@ -344,5 +350,12 @@ int main(int argc, char** argv)
 	line("ps1 card %08lx", file_hash(path));
 	if (s_out != stdout)
 		fclose(s_out);
+#ifndef SIO_CXX_API
+	if (!in_room || !out_room || fifoIn.data != in_room || fifoOut.data != out_room)
+	{
+		fprintf(stderr, "sio: FAIL: a FIFO was made or grew after the reset\n");
+		return 1;
+	}
+#endif
 	return 0;
 }

@@ -14,12 +14,16 @@
  */
 
 /* The byte FIFOs SIO0 and SIO2 exchange commands through: a flat buffer
- * that grows, with a head cursor. A transfer fills one and drains it, so
- * the live bytes stay at the front and compaction is all but never done.
- * C89. */
+ * with a head cursor. A transfer fills one and drains it, so the live
+ * bytes stay at the front and compaction is all but never done. It is
+ * given room for a whole transfer when the SIO is reset (SIO_FIFO_ROOM),
+ * so it does not grow during play; past that (a state's FIFO only) it
+ * grows. C89. */
 #pragma once
 
 #include <stddef.h>
+
+#include <boolean.h>
 
 #include "../common/Pcsx2Types.h"
 
@@ -39,6 +43,11 @@ typedef struct SioFifo
 #define sio_fifo_empty(q) ((q)->count == (q)->head)
 #define sio_fifo_front(q) ((q)->data[(q)->head])
 
+/* Every SEND3 position's longest command: what one transfer answers. */
+#define SIO_FIFO_ROOM (16 * 1024)
+
+/* Room for n bytes; false when it cannot be had. */
+bool sio_fifo_reserve(SioFifo* q, size_t n);
 void sio_fifo_clear(SioFifo* q);
 void sio_fifo_pop(SioFifo* q);
 void sio_fifo_push(SioFifo* q, u8 v);

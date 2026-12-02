@@ -312,6 +312,9 @@ void sio2_full_reset(void)
 	sio2.port = 0;
 	sio2.slot = 0;
 	sio_fifo_clear(&fifoOut);
+	/* (made on the first reset, at boot, and kept) */
+	sio_fifo_reserve(&fifoIn, SIO_FIFO_ROOM);
+	sio_fifo_reserve(&fifoOut, SIO_FIFO_ROOM);
 	reset_mcds();
 }
 
