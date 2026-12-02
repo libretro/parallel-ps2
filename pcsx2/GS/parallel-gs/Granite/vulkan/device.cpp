@@ -82,7 +82,7 @@ Semaphore Device::request_semaphore(VkSemaphoreType type, VkSemaphore vk_semapho
 		if (type == VK_SEMAPHORE_TYPE_BINARY)
 		{
 			LOCK();
-			vk_semaphore = managers.semaphore.request_cleared_semaphore();
+			vk_semaphore = granite_sync_pool_semaphore(&managers.sync);
 		}
 		else
 		{
@@ -752,8 +752,8 @@ void Device::set_context(const Context &context)
 	init_frame_contexts(2); // By default, regular double buffer between CPU and GPU.
 
 	managers.memory.init(this);
-	managers.semaphore.init(this);
-	managers.fence.init(this);
+	granite_sync_pool_init(&managers.sync, device, table->vkCreateFence, table->vkDestroyFence,
+	                       table->vkCreateSemaphore, table->vkDestroySemaphore);
 	managers.ubo.init(this, 256 * 1024, std::max<VkDeviceSize>(16u, gpu_props.limits.minUniformBufferOffsetAlignment),
 	                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 
@@ -984,7 +984,7 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 	                   fence, semaphore_count, semaphores);
 
 	VkFence cleared_fence = fence && !ext.vk12_features.timelineSemaphore ?
-	                        managers.fence.request_cleared_fence() :
+	                        granite_sync_pool_fence(&managers.sync) :
 	                        VK_NULL_HANDLE;
 	if (fence)
 		fence->fence = cleared_fence;
@@ -1240,7 +1240,7 @@ void Device::emit_queue_signals(Helper::BatchComposer &composer,
 
 		for (unsigned i = 0; i < semaphore_count; i++)
 		{
-			VkSemaphore cleared_semaphore = managers.semaphore.request_cleared_semaphore();
+			VkSemaphore cleared_semaphore = granite_sync_pool_semaphore(&managers.sync);
 			composer.add_signal_semaphore(cleared_semaphore, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
 			VK_ASSERT(!semaphores[i]);
 			semaphores[i] = Semaphore(handle_pool.semaphores.allocate(this, cleared_semaphore, true, true));
@@ -1303,7 +1303,7 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 		composer.add_command_buffer(submissions[i]->get_command_buffer());
 
 	VkFence cleared_fence = fence && !ext.vk12_features.timelineSemaphore ?
-	                        managers.fence.request_cleared_fence() :
+	                        granite_sync_pool_fence(&managers.sync) :
 	                        VK_NULL_HANDLE;
 
 	if (fence)
@@ -1499,7 +1499,7 @@ void Device::drain_deferred(PerFrame &f)
 	deferred.wait_and_recycle_fences.drain([&](VkFence v) { f.wait_and_recycle_fences.push_back(v); });
 	deferred.reset_fences.drain([&](VkFence v) {
 		table->vkResetFences(device, 1, &v);
-		managers.fence.recycle_fence(v);
+		granite_sync_pool_recycle_fence(&managers.sync, v);
 	});
 	deferred.allocations.drain([&](const DeviceAllocation &v) { f.allocations.push_back(v); });
 	deferred.destroyed_framebuffers.drain([&](VkFramebuffer v) { f.destroyed_framebuffers.push_back(v); });
@@ -1794,7 +1794,7 @@ bool Device::PerFrame::wait(uint64_t timeout)
 			return false;
 		table.vkResetFences(vkdevice, wait_and_recycle_fences.size(), wait_and_recycle_fences.data());
 		for (auto &fence : wait_and_recycle_fences)
-			managers.fence.recycle_fence(fence);
+			granite_sync_pool_recycle_fence(&managers.sync, fence);
 		wait_and_recycle_fences.clear();
 	}
 
@@ -1835,7 +1835,7 @@ void Device::PerFrame::begin()
 	for (auto &pool : destroyed_descriptor_pools)
 		table.vkDestroyDescriptorPool(vkdevice, pool, nullptr);
 	for (auto &semaphore : recycled_semaphores)
-		managers.semaphore.recycle(semaphore);
+		granite_sync_pool_recycle_semaphore(&managers.sync, semaphore);
 
 	if (!allocations.empty())
 	{

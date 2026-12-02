@@ -27,13 +27,12 @@
 #include "command_buffer.hpp"
 #include "command_pool.hpp"
 #include "fence.hpp"
-#include "fence_manager.hpp"
+#include "sync_pool.h"
 #include "image.hpp"
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
 #include "sampler.hpp"
 #include "semaphore.hpp"
-#include "semaphore_manager.hpp"
 #include "shader.hpp"
 #include "context.hpp"
 #include "buffer_pool.hpp"
@@ -396,8 +395,12 @@ private:
 	struct Managers
 	{
 		DeviceAllocator memory;
-		FenceManager fence;
-		SemaphoreManager semaphore;
+		/* sync_pool.h, zeroed until set up and let go with the device */
+		struct SyncPool : granite_sync_pool
+		{
+			SyncPool() : granite_sync_pool() {}
+			~SyncPool() { granite_sync_pool_deinit(this); }
+		} sync;
 		BufferPool ubo, staging;
 		ViewFactory views;
 	};

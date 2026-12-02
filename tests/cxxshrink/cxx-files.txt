@@ -37,8 +37,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/device.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/device.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/fence.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/fence.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/fence_manager.cpp
-pcsx2/GS/parallel-gs/Granite/vulkan/fence_manager.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/format.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/image.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/image.hpp
@@ -52,8 +50,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/sampler.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/sampler.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/semaphore.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/semaphore.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/semaphore_manager.cpp
-pcsx2/GS/parallel-gs/Granite/vulkan/semaphore_manager.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/shader.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/shader.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/vulkan_common.hpp

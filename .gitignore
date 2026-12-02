@@ -254,6 +254,9 @@ tests/ata/*.img
 /tests/pgsthreadidx/pgsthreadidx
 /tests/pgsthreadidx/pgsthreadidx_tsan
 /tests/pgsthreadidx/pgsthreadidx.exe
+/tests/granitesync/granitesync
+/tests/granitesync/granitesync_san
+/tests/granitesync/granitesync.exe
 /tests/vifhash/vifhash
 /tests/vifhash/vifhash_asan
 /tests/vifhash/vifhash.exe

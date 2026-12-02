@@ -7,9 +7,8 @@ add_granite_internal_lib(granite-vulkan
         cookie.cpp cookie.hpp
         sampler.cpp sampler.hpp
         command_pool.cpp command_pool.hpp
-        fence_manager.cpp fence_manager.hpp
+        sync_pool.c sync_pool.h
         descriptor_set.cpp descriptor_set.hpp
-        semaphore_manager.cpp semaphore_manager.hpp
         command_buffer.cpp command_buffer.hpp
         shader.cpp shader.hpp
         render_pass.cpp render_pass.hpp

@@ -555,7 +555,8 @@ SOURCES_CXX += \
 # string_helpers and thread_priority are also excluded: nm shows none of their
 # defined symbols are referenced anywhere we link in.
 SOURCES_C += \
-	$(GRANITE_DIR)/util/thread_index.c
+	$(GRANITE_DIR)/util/thread_index.c \
+	$(GRANITE_DIR)/vulkan/sync_pool.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the
@@ -579,13 +580,11 @@ SOURCES_CXX += \
 	$(GRANITE_DIR)/vulkan/descriptor_set.cpp \
 	$(GRANITE_DIR)/vulkan/device.cpp \
 	$(GRANITE_DIR)/vulkan/fence.cpp \
-	$(GRANITE_DIR)/vulkan/fence_manager.cpp \
 	$(GRANITE_DIR)/vulkan/image.cpp \
 	$(GRANITE_DIR)/vulkan/memory_allocator.cpp \
 	$(GRANITE_DIR)/vulkan/render_pass.cpp \
 	$(GRANITE_DIR)/vulkan/sampler.cpp \
 	$(GRANITE_DIR)/vulkan/semaphore.cpp \
-	$(GRANITE_DIR)/vulkan/semaphore_manager.cpp \
 	$(GRANITE_DIR)/vulkan/shader.cpp
 endif
 
