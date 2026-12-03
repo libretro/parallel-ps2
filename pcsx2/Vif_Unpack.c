@@ -318,7 +318,9 @@ void resetNewVif(int idx)
 	vifUnpackBuffer[idx].bSize = 0;
 	memset(vifUnpackBuffer[idx].buffer, 0, sizeof(vifUnpackBuffer[idx].buffer));
 
+#if !defined(__SWITCH2__)
 	dVifReset(idx);
+#endif
 }
 
 /* The rest of an UNPACK whose state does not add up, which only a
@@ -368,7 +370,13 @@ int vif_unpack(int idx, const u8* data)
 		}
 
 		if (!idx || !EMU_THREAD_VU1)
+		{
+#if !defined(__SWITCH2__)
 			dvif_unpack(idx, data, isFill);
+#else
+			_nVifUnpack(idx, data, vifRegs->mode, isFill);
+#endif
+		}
 		else
 			mtvu_vif_unpack(data, size);
 
@@ -491,7 +499,7 @@ static __fi void nvif_unpack_loop(int idx, bool doMode, bool isFill, const u8* d
 		else
 		{
 			const u32 cl3 = pcsx2_min_i(vif->cl, 3);
-#ifdef ARCH_ARM64
+#if defined(ARCH_ARM64) || defined(__SWITCH2__)
 			/* nVifUpk holds the NEON kernels; it is all NULL when the
 			 * dynarec code region failed to map, and the C table handles
 			 * the same no-mode case then. */

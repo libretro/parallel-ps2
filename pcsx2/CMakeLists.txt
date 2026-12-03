@@ -92,6 +92,13 @@ if(ANDROID)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE WANT_IFADDRS)
 endif()
 
+if(SWITCH2)
+	# What RetroArch's Makefile.libounce defines: libounce is libnx-shaped,
+	# so libretro-common takes its libnx paths, and the toolchain is not Linux.
+	target_compile_definitions(PCSX2_FLAGS INTERFACE __SWITCH2__ __SWITCH__=1 SWITCH=1 HAVE_LIBNX=1)
+	target_compile_options(PCSX2_FLAGS INTERFACE -U__linux__ -U__linux)
+endif()
+
 # Main pcsx2 source
 set(pcsx2Sources
 	Cache.c
@@ -782,20 +789,9 @@ set(pcsx2x86Headers
 # POSIX, and the Sockets api covers ethernet without any system
 # dependency.
 set(pcsx2DEV9Sources
-	DEV9/AdapterUtils.c
 	DEV9/DEV9.c
-	DEV9/InternalServers/DHCP_Server.c
-	DEV9/InternalServers/DNS_Server.c
-	DEV9/PacketReader/netpkt.c
-	DEV9/PacketReader/IP/UDP/DNS/DNS_Packet.c
-	DEV9/Sessions/Session.c
-	DEV9/Sessions/ICMP_Session/ICMP_Session.c
-	DEV9/Sessions/TCP_Session/TCP_Session.c
-	DEV9/Sessions/UDP_Session/UDP_Session.c
 	DEV9/flash.c
-	DEV9/net.c
 	DEV9/smap.c
-	DEV9/sockets.c
 	DEV9/ATA/ATA_Info.c
 	DEV9/ATA/ATA_State.c
 	DEV9/ATA/ATA_Transfer.c
@@ -813,24 +809,46 @@ set(pcsx2DEV9Headers
 	DEV9/ATA/ATA.h
 	DEV9/ATA/HddCreate.h
 	DEV9/ATA/HddImage.h
-	DEV9/AdapterUtils.h
 	DEV9/DEV9.h
 	DEV9/DEV9irq.h
 	DEV9/DEV9mmio.h
-	DEV9/InternalServers/DHCP_Server.h
-	DEV9/InternalServers/DNS_Server.h
-	DEV9/PacketReader/netpkt.h
-	DEV9/PacketReader/IP/UDP/DNS/DNS_Packet.h
-	DEV9/Sessions/Session.h
-	DEV9/net.h
 	DEV9/netio.h
 	DEV9/smap.h
-	DEV9/sockets.h
 )
-if(PCAP)
-	list(APPEND pcsx2DEV9Sources DEV9/pcap_io.c)
-	target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_PCAP)
-	target_link_libraries(PCSX2_FLAGS INTERFACE pcap)
+# The network behind the SMAP. libounce has no socket API, so the Switch 2
+# gets the adapter without one (net_none.c): DEV9, its HDD and the arcade
+# boards still work, and Ethernet reports no link.
+if(SWITCH2)
+	list(APPEND pcsx2DEV9Sources DEV9/net_none.c)
+else()
+	list(APPEND pcsx2DEV9Sources
+		DEV9/AdapterUtils.c
+		DEV9/InternalServers/DHCP_Server.c
+		DEV9/InternalServers/DNS_Server.c
+		DEV9/PacketReader/netpkt.c
+		DEV9/PacketReader/IP/UDP/DNS/DNS_Packet.c
+		DEV9/Sessions/Session.c
+		DEV9/Sessions/ICMP_Session/ICMP_Session.c
+		DEV9/Sessions/TCP_Session/TCP_Session.c
+		DEV9/Sessions/UDP_Session/UDP_Session.c
+		DEV9/net.c
+		DEV9/sockets.c
+	)
+	list(APPEND pcsx2DEV9Headers
+		DEV9/AdapterUtils.h
+		DEV9/InternalServers/DHCP_Server.h
+		DEV9/InternalServers/DNS_Server.h
+		DEV9/PacketReader/netpkt.h
+		DEV9/PacketReader/IP/UDP/DNS/DNS_Packet.h
+		DEV9/Sessions/Session.h
+		DEV9/net.h
+		DEV9/sockets.h
+	)
+	if(PCAP)
+		list(APPEND pcsx2DEV9Sources DEV9/pcap_io.c)
+		target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_PCAP)
+		target_link_libraries(PCSX2_FLAGS INTERFACE pcap)
+	endif()
 endif()
 set(pcsx2USBSources
 	USB/libretro-usb/bus.c
@@ -891,7 +909,7 @@ set(pcsx2ZipToolsHeaders)
 # interpreters are used instead; a hardware renderer (paraLLEl-GS) avoids the
 # x86 GS SW rasterizer codegen. Emptied here so the lists below expand to
 # nothing on aarch64 while x86_64 is unaffected.
-if(NOT _M_X86)
+if(NOT _M_X86 AND NOT SWITCH2)
 	# CpuState.c lives under x86/ but only defines the EE/IOP/FPU register
 	# state (cpuRegs/psxRegs/fpuRegs) that the interpreter needs too, so keep it.
 	# Everything else here is the x86 recompiler; arm64 provides its own
@@ -903,6 +921,11 @@ if(NOT _M_X86)
 	# from retro_deinit. Dropping it from this list is an aarch64 link error.
 	set(pcsx2x86Sources x86/CpuState.c x86/JitHash.c arm64/a64emit.c arm64/AsmHelpers.c arm64/aBlocks.c arm64/Vif_UnpackNEON.c arm64/Vif_Dynarec_arm64.c arm64/recR3000A_arm64.c arm64/recR5900_arm64.c
 		arm64/aVU.c)
+	set(pcsx2x86Headers)
+elseif(NOT _M_X86)
+	set(pcsx2x86Sources x86/CpuState.c x86/JitHash.c
+		arm64/a64emit.c arm64/aBlocks.c arm64/Switch2Jit.c
+		arm64/recR3000A_arm64.c arm64/recR5900_arm64.c)
 	set(pcsx2x86Headers)
 endif()
 

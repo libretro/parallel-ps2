@@ -223,6 +223,7 @@ static INLINE size_t a64_label_offset(const a64_label* l) { return (size_t)(l->p
 typedef struct a64_emit
 {
 	u8* base;
+	u8* writable;
 	size_t cap;
 	size_t pos;
 	u32 scratch;  /* available X scratch registers, by bit */
@@ -231,6 +232,7 @@ typedef struct a64_emit
 } a64_emit;
 
 void a64_init(a64_emit* e, void* buf, size_t cap);
+void a64_init_split(a64_emit* e, void* executable, void* writable, size_t cap);
 static INLINE size_t a64_offset(const a64_emit* e) { return e->pos; }
 static INLINE u8* a64_start(const a64_emit* e) { return e->base; }
 static INLINE u8* a64_cursor(const a64_emit* e) { return e->base + e->pos; }

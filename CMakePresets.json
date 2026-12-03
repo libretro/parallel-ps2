@@ -122,6 +122,16 @@
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
                 "CMAKE_BUILD_TYPE": "Release"
             }
+        },
+        {
+            "name": "switch2-release",
+            "displayName": "Switch 2 Release",
+            "description": "Nintendo Switch 2 (libounce) release build",
+            "inherits": "clang-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "SWITCH2": "ON"
+            }
         }
     ]
 }

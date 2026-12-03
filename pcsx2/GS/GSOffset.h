@@ -185,6 +185,9 @@ typedef struct gs_pa_helper
 	const int* row; /* from the helper's x */
 	int base;
 	u32 pxor;
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+	u32 mask;
+#endif
 } gs_pa_helper;
 
 static GS_OFS_INLINE void gs_pa_init(gs_pa_helper* h, const gs_offset* o, int x, int y)
@@ -192,12 +195,19 @@ static GS_OFS_INLINE void gs_pa_init(gs_pa_helper* h, const gs_offset* o, int x,
 	h->row  = o->swz.pixel_swizzle_row[y & o->swz.pixel_row_mask]->value + x;
 	h->base = gs_offset_pa_zero_x(o, y);
 	h->pxor = o->swz.pixel_address_xor;
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+	h->mask = (GS_MAX_PAGES << (o->swz.page_shift_x + o->swz.page_shift_y)) - 1;
+#endif
 }
 
 /* The address x past the helper's own */
 static GS_OFS_INLINE u32 gs_pa_value(const gs_pa_helper* h, int x)
 {
-	return (u32)(h->base + h->row[x]) ^ h->pxor;
+	u32 addr = (u32)(h->base + h->row[x]) ^ h->pxor;
+#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
+	addr &= h->mask;
+#endif
+	return addr;
 }
 
 static GS_OFS_INLINE u32 gs_offset_pa(const gs_offset* o, int x, int y)

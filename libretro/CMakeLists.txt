@@ -29,7 +29,6 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/time/rtime.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/rthreads/rthreads.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/fastjmp/fastjmp.c
-   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/faulthandler/faulthandler.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dds/rdds.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/memmap/memalign.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/memmap/memmap.c
@@ -57,6 +56,15 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_deflate.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_pipe.c
 )
+
+# libounce delivers no fault signals: faulthandler.h with nothing behind it.
+if(SWITCH2)
+   target_sources(pcsx2_libretro PRIVATE ${CMAKE_SOURCE_DIR}/libretro/faulthandler_none.c)
+else()
+   target_sources(pcsx2_libretro PRIVATE
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/faulthandler/faulthandler.c
+   )
+endif()
 
 if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
 	target_sources(pcsx2_libretro PRIVATE
@@ -135,6 +143,35 @@ set_target_properties(pcsx2_libretro PROPERTIES
    LIBRARY_OUTPUT_NAME pcsx2_libretro
    PREFIX ""
 )
+
+if(SWITCH2)
+	set_target_properties(pcsx2_libretro PROPERTIES
+		SUFFIX ".elf"
+		NO_SONAME TRUE
+	)
+	target_link_options(pcsx2_libretro PRIVATE
+		"-Wl,-soname,pcsx2_libretro_libounce.nro"
+		"-Wl,--version-script,${CMAKE_CURRENT_SOURCE_DIR}/../link.T"
+	)
+
+	ounce_create_library_nro(
+		pcsx2_libretro
+		OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nro"
+	)
+
+	add_custom_command(TARGET pcsx2_libretro POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E rename
+			"${CMAKE_BINARY_DIR}/nro/$<TARGET_SONAME_FILE_NAME:pcsx2_libretro>"
+			"${CMAKE_BINARY_DIR}/nro/pcsx2_libretro_libounce.nro"
+		VERBATIM
+	)
+	# The libounce CI job collects the ELF from the build root.
+	add_custom_command(TARGET pcsx2_libretro POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E copy
+			"$<TARGET_FILE:pcsx2_libretro>" "${CMAKE_BINARY_DIR}/pcsx2_libretro_libounce.elf"
+		VERBATIM
+	)
+endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
    set(CLANG 1)

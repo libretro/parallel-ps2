@@ -52,7 +52,7 @@ void gifCheckPathStatus(bool) { }
 void CPU_INT(EE_EventType, s32) { }
 void hwIntcIrq(int) { }
 bool emu_config_xgkick_hack(void) { return false; }
-bool emu_config_enable_vu1(void) { return true; }
+const struct VUmicroCpu* CpuVU1 = NULL;
 void SaveState_FreezeMem(SaveStateBase*, void*, int) { }
 bool SaveState_FreezeTag(SaveStateBase*, const char*) { return true; }
 }

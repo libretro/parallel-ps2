@@ -127,6 +127,12 @@ static bool place_maps_in_image(SysMainMemory* m)
  * -------------------------------------------------------------------------- */
 #define EE_MEMORY_RESERVE_SIZE pcsx2_page_align(sizeof(EEVM_MemoryAllocMess))
 
+#if defined(__SWITCH2__)
+PCSX2_STATIC_ASSERT(sizeof(EEVM_MemoryAllocMess) <= HOSTMEM_IOPMEM_OFFSET, "EE memory overlaps IOP");
+PCSX2_STATIC_ASSERT(sizeof(IopVM_MemoryAllocMess) <= HOSTMEM_VUMEM_OFFSET - HOSTMEM_IOPMEM_OFFSET, "IOP memory overlaps VU");
+PCSX2_STATIC_ASSERT(VU_MEMORY_RESERVE_SIZE <= HOSTMEM_BUMP_OFFSET - HOSTMEM_VUMEM_OFFSET, "VU memory overlaps bump");
+#endif
+
 EEVM_MemoryAllocMess* eeMem = NULL;
 PCSX2_ALIGN(__pagealignsize) u8 eeHw[PS2MEM_HARDWARE];
 
@@ -149,6 +155,13 @@ static void ee_memory_reset(void);
  * -------------------------------------------------------------------------- */
 bool sys_memory_init(SysMainMemory* m)
 {
+#if defined(__SWITCH2__)
+	if (!vmm_init(&m->main, NULL, HOSTMEM_MAIN_SIZE) || !vmm_map(&m->main, 0))
+	{
+		log_cb(RETRO_LOG_ERROR, "Could not allocate Switch 2 host memory.\n");
+		return false;
+	}
+#else
 	if (!vmm_init(&m->main, "pcsx2", HOSTMEM_MAIN_SIZE) || !vmm_init(&m->code, NULL, HOSTMEM_CODE_SIZE))
 	{
 		log_cb(RETRO_LOG_ERROR, "Could not set up the host memory maps.\n");
@@ -165,9 +178,14 @@ bool sys_memory_init(SysMainMemory* m)
 		       (unsigned)(HOSTMEM_MAIN_SIZE >> 20), (unsigned)(HOSTMEM_CODE_SIZE >> 20),
 		       (const void*)&s_image_anchor, (void*)m->main.baseptr, (void*)m->code.baseptr);
 	}
+#endif
 
 	vmm_bump_init(&m->bump, &m->main, HOSTMEM_BUMP_OFFSET, HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET);
+#if defined(__SWITCH2__)
+	return vmm_is_ok(&m->main);
+#else
 	return vmm_is_ok(&m->main) && vmm_is_ok(&m->code);
+#endif
 }
 
 void sys_memory_destroy(SysMainMemory* m)
@@ -184,8 +202,11 @@ bool sys_memory_allocate(SysMainMemory* m)
 	iop_memory_assign(&m->main);
 	vu_memory_assign(&m->main);
 
-	vtlb_Core_Alloc();
-
+	if (!eeMem || !iopMem || !vuRegs[0].Micro || !vtlb_Core_Alloc())
+	{
+		log_cb(RETRO_LOG_ERROR, "Failed to allocate virtual system memory.\n");
+		return false;
+	}
 	return true;
 }
 

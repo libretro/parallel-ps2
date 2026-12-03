@@ -45,8 +45,8 @@ PCSX2_ALIGN(__pagealignsize) u8 iopHw[PS2MEM_IOP_HARDWARE];
 void iop_memory_assign(const VirtualMemoryManager* main_map)
 {
 	psxMemWLUT = (uptr*)memalign_alloc(16, 0x2000 * sizeof(uptr) * 2);
-	psxMemRLUT = psxMemWLUT + 0x2000;
-	iopMem     = (IopVM_MemoryAllocMess*)vmm_alloc(main_map, HOSTMEM_IOPMEM_OFFSET, IOP_MEMORY_RESERVE_SIZE);
+	psxMemRLUT = psxMemWLUT ? psxMemWLUT + 0x2000 : NULL;
+	iopMem     = psxMemWLUT ? (IopVM_MemoryAllocMess*)vmm_alloc(main_map, HOSTMEM_IOPMEM_OFFSET, IOP_MEMORY_RESERVE_SIZE) : NULL;
 }
 
 void iop_memory_release(const VirtualMemoryManager* main_map)

@@ -26,8 +26,18 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#if !defined(__SWITCH2__)
 #include <sys/mman.h>
+#else
+#include "arm64/Switch2Jit.h"
+#define memjit_alloc switch2_jit_alloc
+#define memjit_free switch2_jit_free
+#define memsync switch2_jit_publish
+#define memjit_write_begin() ((void)0)
+#define memjit_write_end() ((void)0)
+#endif
 
 #include "arm64/a64emit.h"
 #include "arm64/aBlocks.h"
@@ -123,7 +133,11 @@ static bool EmitSelfTest(void)
 	{
 		a64_emit masm_e;
 		a64_emit* const masm = &masm_e;
+#if defined(__SWITCH2__)
+		a64_init_split(masm, page, switch2_jit_writable(page), kPage);
+#else
 		a64_init(masm, page, kPage);
+#endif
 		a64_add_imm(masm, A64_X(0), A64_X(0), 1);
 		a64_ret(masm);
 	}
@@ -767,7 +781,11 @@ static BlockFn CompileBlock(u32 pc)
 	start = s_code + s_code_pos;
 	memjit_write_begin(); /* W^X: code cache writable on this thread until the block is emitted */
 	masm = &masm_e;
+#if defined(__SWITCH2__)
+	a64_init_split(masm, start, switch2_jit_writable(start), kCodeCacheSize - s_code_pos);
+#else
 	a64_init(masm, start, kCodeCacheSize - s_code_pos);
+#endif
 	IrcReset(); /* fresh per-block register-cache state (C.32) */
 
 	gpr = A64_X(19);
@@ -878,9 +896,13 @@ static void recReserve(void)
 	}
 	if (!s_lut)
 	{
+#if defined(__SWITCH2__)
+		s_lut = (BlockFn*)calloc(kRamWords, sizeof(BlockFn));
+#else
 		s_lut = (BlockFn*)mmap(NULL, (size_t)kRamWords * sizeof(BlockFn), PROT_READ | PROT_WRITE,
 		                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (s_lut == MAP_FAILED) s_lut = NULL;
+#endif
 	}
 	s_ok = s_ok && s_code && s_lut;
 	log_cb(RETRO_LOG_INFO, "arm64 IOP rec (C.2b-4): %s.\n", s_ok ? "native ALU+mem+branch JIT active" : "FAILED -> interpreter fallback");
@@ -969,6 +991,10 @@ static void recShutdown(void)
 	a64_blocks_clear(&s_blocks);
 	memset(s_covered, 0, sizeof(s_covered));
 	if (s_code) { memjit_free(s_code, kCodeCacheSize); s_code = NULL; }
+#if defined(__SWITCH2__)
+	free(s_lut);
+	s_lut = NULL;
+#endif
 	s_code_pos = 0;
 }
 

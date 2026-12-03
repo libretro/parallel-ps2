@@ -18,6 +18,9 @@
 #include <string.h>
 
 #include <retro_atomic.h>
+#if defined(__SWITCH2__)
+#include <memalign.h>
+#endif
 #include "common/Pcsx2Defs.h"
 #include "VirtualMemory.h"
 #include "HostMem.h"
@@ -44,6 +47,9 @@ bool vmm_init(VirtualMemoryManager* m, const char* file_mapping_name, size_t siz
 	if (!m->pageuse)
 		return false;
 
+#if defined(__SWITCH2__)
+	(void)file_mapping_name;
+#else
 	if (file_mapping_name && file_mapping_name[0])
 	{
 		char real_file_mapping_name[128];
@@ -56,11 +62,13 @@ bool vmm_init(VirtualMemoryManager* m, const char* file_mapping_name, size_t siz
 			return false;
 		}
 	}
+#endif
 	return true;
 }
 
 /* Exactly at base, or NULL. Where the kernel can refuse an occupied range
  * outright that is one call; elsewhere the hint is checked and undone. */
+#if !defined(__SWITCH2__)
 static u8* vmm_map_at(const VirtualMemoryManager* m, uptr base)
 {
 	void* p;
@@ -93,23 +101,30 @@ static u8* vmm_map_at(const VirtualMemoryManager* m, uptr base)
 	return (u8*)p;
 #endif
 }
+#endif
 
 bool vmm_map(VirtualMemoryManager* m, uptr base)
 {
 	if (m->baseptr || !m->pageuse)
 		return false;
+#if defined(__SWITCH2__)
+	if (base)
+		return false;
+	m->baseptr = (u8*)memalign_alloc(__pagesize, m->size);
+#else
 	if (base)
 		m->baseptr = vmm_map_at(m, base);
 	else if (m->file_handle)
 		m->baseptr = (u8*)memshm_map(m->file_handle, 0, NULL, m->size, host_prot(vmm_mode(true, false)));
 	else
 		m->baseptr = (u8*)host_mmap(NULL, m->size, vmm_mode(true, true));
+#endif
 	return m->baseptr != NULL;
 }
 
 bool vmm_map_in_room(VirtualMemoryManager* m, uptr base)
 {
-#ifdef NEAR_HAVE_ROOM
+#if defined(NEAR_HAVE_ROOM) && !defined(__SWITCH2__)
 	void* p;
 	if (m->baseptr || !m->pageuse)
 		return false;
@@ -139,12 +154,16 @@ void vmm_unmap(VirtualMemoryManager* m)
 {
 	if (!m->baseptr)
 		return;
+#if defined(__SWITCH2__)
+	memalign_free(m->baseptr);
+#else
 	if (m->in_room)
 		near_room_return((uptr)m->baseptr, m->size);
 	else if (m->file_handle)
 		memshm_unmap(m->baseptr, m->size);
 	else
 		host_munmap(m->baseptr, m->size);
+#endif
 	m->baseptr = NULL;
 	m->in_room = false;
 	memset(m->pageuse, 0, (m->size / __pagesize) * sizeof(*m->pageuse));

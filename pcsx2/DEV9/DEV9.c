@@ -20,10 +20,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <memmap.h> /* HAVE_MMAN where there is a <sys/mman.h> */
+#ifdef HAVE_MMAN
 #include <sys/types.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #endif
 
 #include <fcntl.h>
@@ -64,7 +66,7 @@ u8 eeprom[] = {
 #ifdef _WIN32
 static HANDLE hEeprom = INVALID_HANDLE_VALUE;
 static HANDLE mapping;
-#else
+#elif defined(HAVE_MMAN)
 static int hEeprom = -1;
 #endif
 
@@ -73,10 +75,11 @@ static bool isRunning = false;
 /* What a game reads of the EEPROM: the file's when it can be mapped
  * whole, else the built-in one. A map that failed, or of a file shorter
  * than the EEPROM, was taken as the EEPROM and faulted at the first read
- * (mmap's failure is MAP_FAILED, not NULL; past a file's end is SIGBUS). */
+ * (mmap's failure is MAP_FAILED, not NULL; past a file's end is SIGBUS).
+ * A host without file mappings keeps the built-in one. */
 static void eeprom_map(void)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && defined(HAVE_MMAN)
 	struct stat st;
 #endif
 	dev9.eeprom = (u16*)eeprom;
@@ -101,7 +104,7 @@ static void eeprom_map(void)
 	}
 	CloseHandle(hEeprom);
 	hEeprom = INVALID_HANDLE_VALUE;
-#else
+#elif defined(HAVE_MMAN)
 	hEeprom = open("eeprom.dat", O_RDWR, 0);
 	if (hEeprom < 0)
 		return;
@@ -125,7 +128,7 @@ static void eeprom_unmap(void)
 	{
 #ifdef _WIN32
 		UnmapViewOfFile(dev9.eeprom);
-#else
+#elif defined(HAVE_MMAN)
 		munmap(dev9.eeprom, EEPROM_BYTES);
 #endif
 	}
@@ -137,7 +140,7 @@ static void eeprom_unmap(void)
 	if (hEeprom != INVALID_HANDLE_VALUE)
 		CloseHandle(hEeprom);
 	hEeprom = INVALID_HANDLE_VALUE;
-#else
+#elif defined(HAVE_MMAN)
 	if (hEeprom >= 0)
 		close(hEeprom);
 	hEeprom = -1;

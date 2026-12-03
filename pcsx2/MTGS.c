@@ -37,7 +37,7 @@
 #include "../libretro/audio_queue.h"
 #if defined(_WIN32)
 #include <windows.h>
-#else
+#elif !defined(__SWITCH__)
 #include <unistd.h>
 #endif
 
@@ -196,6 +196,8 @@ s32 WorkEventCount_SpinBudget(void)
 		SYSTEM_INFO si;
 		GetSystemInfo(&si);
 		budget = (si.dwNumberOfProcessors >= 2) ? 2000 : 0;
+#elif defined(__SWITCH__)
+		budget = 2000; /* four cores on the Switch, eight on the Switch 2 */
 #else
 		budget = (sysconf(_SC_NPROCESSORS_ONLN) >= 2) ? 2000 : 0;
 #endif

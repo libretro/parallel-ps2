@@ -21,6 +21,8 @@ pcsx2/GS/Renderers/SW/GSTextureCacheSW.c:
 pcsx2/GS/GSLocalMemoryMaps.c:gs_po4_pool_init,gs_p2t_cache_init
 pcsx2/GS/Renderers/Common/GSBuddy.c:gs_buddy_init,gs_buddy_alloc_sanitized
 pcsx2/GS/GSRingHeap.c:gs_ring_buffer_create,gs_ring_heap_init
+pcsx2/DEV9/net_none.c:
+libretro/faulthandler_none.c:
 "
 
 # Calls named like a make that take from a pool made ahead

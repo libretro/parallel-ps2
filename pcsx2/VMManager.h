@@ -88,7 +88,7 @@ void vm_initialize_cpu_info(void);
 const u32* vm_get_sorted_processor_list(u32* count);
 
 /* On the EE thread. */
-void vm_cpu_thread_initialize(void);
+bool vm_cpu_thread_initialize(void);
 void vm_cpu_thread_shutdown(void);
 /* The folders again, after the memory cards' moved. */
 void vm_update_emu_folders(void);

@@ -235,10 +235,38 @@ static void run_case(a64_emit* e, const tcase* c)
 	}
 }
 
+static int split_buffer_test(void)
+{
+	u32 executable[4] = { 0, 0, 0, 0 };
+	u32 writable[4] = { 0, 0, 0, 0 };
+	u32 ordinary[4] = { 0, 0, 0, 0 };
+	a64_emit split, single;
+	a64_label a = A64_LABEL_INIT, b = A64_LABEL_INIT;
+	a64_init_split(&split, executable, writable, sizeof(writable));
+	a64_init(&single, ordinary, sizeof(ordinary));
+	a64_b(&split, &a);
+	a64_b(&single, &b);
+	a64_add_imm(&split, A64_X(0), A64_X(0), 1);
+	a64_add_imm(&single, A64_X(0), A64_X(0), 1);
+	a64_bind(&split, &a);
+	a64_bind(&single, &b);
+	a64_ret(&split);
+	a64_ret(&single);
+	if (split.error || single.error || memcmp(writable, ordinary, sizeof(writable)) ||
+	    executable[0] || executable[1] || executable[2] ||
+	    a64_start(&split) != (u8*)executable ||
+	    a64_cursor(&split) != (u8*)executable + 12)
+	{
+		fprintf(stderr, "a64emit: split executable/writable buffers failed\n");
+		return 1;
+	}
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	static u32 buf[BUF_BYTES / 4];
-	int dump_op = -1, op, fails = 0;
+	int dump_op = -1, op, fails = split_buffer_test();
 	unsigned i;
 	if (argc > 2 && !strcmp(argv[1], "dump"))
 	{

@@ -49,6 +49,7 @@
 #else
 #include "Gif_Unit.h"
 #include "HotConfig.h"
+#include "VUmicro.h"
 #endif
 
 /* ---- the record ---------------------------------------------------- */
@@ -95,6 +96,10 @@ alignas(16) vifStruct vif1;
 
 u32 emu_hot; /* HotConfig.h; Pcsx2Config.c is not linked */
 static bool s_thread_vu1, s_xgkick_hack, s_enable_vu1;
+#ifndef EEGIFUNIT_CXX_TREE
+static struct VUmicroCpu s_vu1;
+const struct VUmicroCpu* CpuVU1 = &s_vu1;
+#endif
 /* What the core reads is the hot config's bit (HotConfig.h). */
 static void set_thread_vu1(bool on)
 {
@@ -108,6 +113,9 @@ static void set_config(void)
 {
 	Pcsx2Config* c = (Pcsx2Config*)s_emuconfig;
 	s_enable_vu1  = rnd_n(5) != 0;
+#ifndef EEGIFUNIT_CXX_TREE
+	s_vu1.is_interpreter = !s_enable_vu1;
+#endif
 	set_thread_vu1(s_enable_vu1 && rnd_n(3) == 0);
 	s_xgkick_hack = rnd_n(4) == 0;
 	c->Cpu.Recompiler.EnableVU1          = s_enable_vu1;
@@ -700,6 +708,27 @@ static void fixes(void)
 #ifndef _WIN32
 	signal(SIGALRM, watchdog);
 #endif
+
+	/* The requested recompiler may fall back to the interpreter. */
+	{
+		u8 tags[32];
+		Pcsx2Config* c = (Pcsx2Config*)s_emuconfig;
+		put_tag(tags, 0, false, 0, 0, 0);
+		put_tag(tags + 16, 0, true, 0, 0, 0);
+		c->Cpu.Recompiler.EnableVU1 = true;
+		s_enable_vu1 = true;
+		s_xgkick_hack = false;
+		s_vu1.is_interpreter = true;
+		expect(gif_unit_get_packet_size(GIF_PATH_1, tags, 0, ~0u, true) == (0x80000000u | 32u),
+		       "interpreter flush sees the end of the packet");
+		expect(gif_unit_get_packet_size(GIF_PATH_1, tags, 0, ~0u, false) == 16u,
+		       "interpreter sizes a non-final tag");
+		expect(gif_unit_get_packet_size(GIF_PATH_1, tags, 16, ~0u, false) == (0x80000000u | 16u),
+		       "interpreter sees the final tag");
+		s_vu1.is_interpreter = false;
+		expect(gif_unit_get_packet_size(GIF_PATH_1, tags, 0, ~0u, true) == 32u,
+		       "recompiler receives the raw packet size");
+	}
 
 	/* A VU1 program's packet, handed to the GS, counts as unread where
 	 * the space checks look until the GS has sent it. */

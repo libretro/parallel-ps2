@@ -2677,8 +2677,12 @@ bool retro_load_game(const struct retro_game_info* game)
 
 	emu_folders_load_config(s_option_memcards);
 	emu_folders_ensure_exist();
-	vm_cpu_thread_initialize();
 	s_cpu_thread_initialized = true;
+	if (!vm_cpu_thread_initialize())
+	{
+		libretro_teardown_cpu_thread();
+		return false;
+	}
 	vm_load_settings();
 
 	/* Before check_variables, which leaves the DEV9 options alone for a

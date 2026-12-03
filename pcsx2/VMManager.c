@@ -113,6 +113,7 @@ static void SetTimerResolutionIncreased(bool enabled);
 static void SetEmuThreadAffinities(void);
 
 static SysMainMemory s_vm_memory;
+static bool s_cpu_providers_initialized;
 
 static retro_atomic_int_t s_state = RETRO_ATOMIC_INT_INITIALIZER((int)VM_STATE_SHUTDOWN);
 static bool s_cpu_implementation_changed = false;
@@ -211,7 +212,7 @@ void vm_update_emu_folders(void)
 	}
 }
 
-void vm_cpu_thread_initialize(void)
+bool vm_cpu_thread_initialize(void)
 {
 	/* The hot settings word from the defaults, before the memory and
 	 * CPU providers below can read it; LoadSettings resyncs. */
@@ -224,14 +225,15 @@ void vm_cpu_thread_initialize(void)
 	SPU2_Initialize();
 	USBinit();
 
-	sys_memory_init(&s_vm_memory);
+	if (!sys_memory_init(&s_vm_memory))
+		return false;
 	/* Here rather than at the first lookup, which can be the EE starting
 	 * a game: the parse allocates. */
 	GameDatabase_Load();
 
 	InitializeCPUProviders();
-
-	sys_memory_allocate(&s_vm_memory);
+	s_cpu_providers_initialized = true;
+	return sys_memory_allocate(&s_vm_memory);
 }
 
 void vm_cpu_thread_shutdown(void)
@@ -245,7 +247,11 @@ void vm_cpu_thread_shutdown(void)
 	s_widescreen_cheats_loaded     = false;
 	s_no_interlacing_cheats_loaded = false;
 
-	ShutdownCPUProviders();
+	if (s_cpu_providers_initialized)
+	{
+		ShutdownCPUProviders();
+		s_cpu_providers_initialized = false;
+	}
 	sys_memory_destroy(&s_vm_memory);
 	/* After the VU1 worker, the last of the paths' users, has gone. */
 	gif_unit_shutdown();
@@ -293,6 +299,14 @@ void vm_load_settings(void)
 	EmuConfig = *host_option_config();
 	emu_config_copy_runtime(&EmuConfig, &runtime);
 	emu_config_apply_option_fixups(&EmuConfig);
+#if defined(__SWITCH2__)
+	/* MTVU is only opened beside microVU1, which this build has none of. */
+	if (EmuConfig.Speedhacks.vuThread)
+	{
+		log_cb(RETRO_LOG_WARN, "MTVU needs the VU1 recompiler, which this build does not have; turning it off.\n");
+		EmuConfig.Speedhacks.vuThread = false;
+	}
+#endif
 	if (vtlb_fastmem_unavailable)
 		EmuConfig.Cpu.Recompiler.EnableFastmem = false;
 	/* The first memory card is named after the content. */
@@ -901,7 +915,7 @@ static void InitializeCPUProviders(void)
 
 	dVifReserve(0);
 	dVifReserve(1);
-#else
+#elif !defined(__SWITCH2__)
 	/* arm64: reserve the IOP recompiler (psxRec, Phase C.2b) and the EE */
 	/* recompiler (recCpu, Phase C.3) so their code caches/self-tests come up. */
 	psxRec.Reserve();
@@ -920,16 +934,23 @@ static void InitializeCPUProviders(void)
 	/* arm64 VIF unpack dynarec (C.19, NEON port transplanted from ARMSX2). */
 	dVifReserve(0);
 	dVifReserve(1);
+#else
+	psxRec.Reserve();
+	recCpu.Reserve();
 #endif
 
+#if !defined(__SWITCH2__)
+	/* Switch 2: no code map, and no NEON VIF kernels without one. */
 	gs_code_reserve_assign(&s_vm_memory.code);
-
 	VifUnpackSSE_Init(); /* on arm64 this generates the NEON nVifUpk kernels (C.19) */
+#endif
 }
 
 static void ShutdownCPUProviders(void)
 {
+#if !defined(__SWITCH2__)
 	gs_code_reserve_release();
+#endif
 
 #ifndef ARCH_ARM64
 	dVifRelease(1);
@@ -942,13 +963,16 @@ static void ShutdownCPUProviders(void)
 
 	psxRec.Shutdown();
 	recCpu.Shutdown();
-#else
+#elif !defined(__SWITCH2__)
 	vucpu_rec_vu0.Shutdown();
 	vucpu_rec_vu1.Shutdown(); /* waits on the MTVU worker, then mVUclose */
 	mtvu_close();
 	dVifRelease(1);
 	dVifRelease(0);
 	VifUnpackSSE_Destroy();
+	psxRec.Shutdown();
+	recCpu.Shutdown();
+#else
 	psxRec.Shutdown();
 	recCpu.Shutdown();
 #endif
@@ -959,12 +983,15 @@ static void UpdateCPUImplementations(void)
 #ifndef ARCH_ARM64
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = CHECK_IOPREC ? &psxRec : &psxInt;
-#else
+#elif !defined(__SWITCH2__)
 	/* arm64: IOP uses the arm64 recompiler (Phase C.2b). EE uses the arm64 EE */
 	/* recompiler (Phase C.3) when CHECK_EEREC is set; C.3-1 blocks call the */
 	/* interpreter so behaviour is identical while the JIT plumbing runs. */
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = &psxRec;
+#else
+	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
+	psxCpu = CHECK_IOPREC ? &psxRec : &psxInt;
 #endif
 
 	CpuVU0 = &vucpu_interp_vu0;
@@ -980,7 +1007,7 @@ static void UpdateCPUImplementations(void)
 	if (CHECK_VU_SOFT_REC(1) && EmuConfig.Cpu.Recompiler.EnableVU1)
 		log_cb(RETRO_LOG_INFO, "VU1 soft float: running on the exact interpreter.\n");
 
-#ifdef ARCH_ARM64
+#if defined(ARCH_ARM64) && !defined(__SWITCH2__)
 	/* C.30-1: microVU0 runs VU0 micro programs natively (macro-mode COP2 */
 	/* stays on the C.29-1 inline interpreter calls until C.30-2). */
 	if (EmuConfig.Cpu.Recompiler.EnableVU0 && !CHECK_VU_SOFT_REC(0))
@@ -993,7 +1020,7 @@ static void UpdateCPUImplementations(void)
 
 	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1))
 		CpuVU1 = &vucpu_rec_vu1;
-#else
+#elif !defined(__SWITCH2__)
 	/* C.28-4: microVU1 (the armsx2 transplant, native VU codegen) is the VU1 */
 	/* provider -- verified register-exact against the interpreter. */
 	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1))

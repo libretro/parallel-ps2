@@ -80,9 +80,6 @@ struct hdd_image
 
 	/* CHD */
 	rchd_t*   chd;
-	uint32_t  hunk_bytes;
-	uint8_t*  hunk;
-	int64_t   hunk_index;     /* of what hunk holds, -1 none */
 	uint8_t*  feed;
 	RFILE*    ovl;
 	uint8_t*  ovl_map;
@@ -309,30 +306,14 @@ static int chd_drive(hdd_image_t* img, int (*step)(rchd_t*, rchd_request_t*))
 	}
 }
 
+/* Whole hunks decode straight into dst; a partial one through the
+ * decoder's own hunk cache, which also serves the next sector of it. */
 static bool chd_read_base(hdd_image_t* img, uint64_t offset, uint8_t* dst, uint32_t len)
 {
-	while (len)
-	{
-		const int64_t h = (int64_t)(offset / img->hunk_bytes);
-		const uint32_t in = (uint32_t)(offset % img->hunk_bytes);
-		const uint32_t n = (img->hunk_bytes - in) < len ? (img->hunk_bytes - in) : len;
-
-		if (offset + n > img->size)
-			return false;
-		if (h != img->hunk_index)
-		{
-			img->hunk_index = -1;
-			if (rchd_read_hunk_begin(img->chd, (uint32_t)h, img->hunk) != RCHD_OK
-				|| chd_drive(img, rchd_read_step) != RCHD_OK)
-				return false;
-			img->hunk_index = h;
-		}
-		memcpy(dst, img->hunk + in, n);
-		offset += n;
-		dst += n;
-		len -= n;
-	}
-	return true;
+	if (len > img->size || offset > img->size - len)
+		return false;
+	return rchd_read_begin(img->chd, offset, dst, len) == RCHD_OK
+		&& chd_drive(img, rchd_read_step) == RCHD_OK;
 }
 
 static bool ovl_present(const hdd_image_t* img, uint64_t block)
@@ -431,9 +412,7 @@ static bool chd_open(hdd_image_t* img, const char* path)
 		return false;
 	}
 	img->size = info->logical_bytes & ~(uint64_t)511;
-	img->hunk_bytes = info->hunk_bytes;
-	img->hunk_index = -1;
-	if (!img->size || !(img->hunk = (uint8_t*)malloc(img->hunk_bytes)))
+	if (!img->size)
 		return false;
 	return ovl_open(img, path);
 }
@@ -566,7 +545,6 @@ void hdd_image_close(hdd_image_t* img)
 		filestream_close(img->fp);
 	free(img->vhd_bat);
 	free(img->vhd_bitmap);
-	free(img->hunk);
 	free(img->feed);
 	free(img->ovl_map);
 	free(img->ovl_block);

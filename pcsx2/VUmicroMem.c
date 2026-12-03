@@ -29,6 +29,8 @@ void vu_memory_assign(const struct VirtualMemoryManager* main_map)
 	u8* curpos = vmm_alloc(main_map, HOSTMEM_VUMEM_OFFSET, VU_MEMORY_RESERVE_ALIGNED);
 
 	vuRegs[0].Micro = curpos;
+	if (!curpos)
+		return;
 	curpos += VU0_PROGSIZE;
 	vuRegs[0].Mem   = curpos;
 	curpos += VU0_MEMSIZE;

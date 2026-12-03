@@ -22,8 +22,8 @@
 extern "C" {
 #endif
 
-/* size bytes mapped repeat times in a row, each view the same memory
- * (GSWrappedMemory.c); NULL if that cannot be had whole */
+/* Normally size bytes mapped repeat times over. On Switch 2 the allocation
+ * is only size bytes and the GS consumers wrap their addresses explicitly. */
 void* GSAllocateWrappedMemory(size_t size, size_t repeat);
 void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat);
 

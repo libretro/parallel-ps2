@@ -82,6 +82,8 @@ typedef struct LoadstoreBackpatchInfo
 
 static memshm_area_t* s_fastmem_area;
 bool vtlb_fastmem_unavailable;
+static vtlb_virt_t* s_vmap;
+static u32* s_ppmap;
 static u32* s_fastmem_virtual_mapping; /* maps vaddr page -> mainmem offset; FASTMEM_PAGE_COUNT entries, NULL until fastmem init */
 
 /* mainmem offset -> vaddr reverse multimap. Head table indexed by mainmem
@@ -1169,11 +1171,10 @@ void vtlb_ResetFastmem(void)
 bool vtlb_Core_Alloc(void)
 {
 	/* Can't return regions to the bump allocator */
-	static vtlb_virt_t* vmap = NULL;
-	if (!vmap)
+	if (!s_vmap)
 	{
-		vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_SIZE);
-		if (!vmap)
+		s_vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_SIZE);
+		if (!s_vmap)
 		{
 			log_cb(RETRO_LOG_ERROR, "Failed to allocate vtlb vmap\n");
 			return false;
@@ -1186,8 +1187,8 @@ bool vtlb_Core_Alloc(void)
 		mode.m_read  = true;
 		mode.m_write = true;
 		mode.m_exec  = false;
-		mprotect(vmap, VMAP_SIZE, host_prot(mode));
-		vtlbdata.vmap = vmap;
+		mprotect(s_vmap, VMAP_SIZE, host_prot(mode));
+		vtlbdata.vmap = s_vmap;
 	}
 
 	if (!vtlbdata.fastmem_base)
@@ -1259,20 +1260,24 @@ bool vtlb_Core_Alloc(void)
 /* However automatic gamefix is done after the standard init so a new init function was done. */
 void vtlb_Alloc_Ppmap(void)
 {
-	static u32* ppmap = NULL;
 	u32 i;
 	PageProtectionMode mode;
 	if (vtlbdata.ppmap)
 		return;
 
-	if (!ppmap)
-		ppmap = (u32*)vmm_bump_alloc(&GetVmMemory()->bump, PPMAP_SIZE);
+	if (!s_ppmap)
+		s_ppmap = (u32*)vmm_bump_alloc(&GetVmMemory()->bump, PPMAP_SIZE);
+	if (!s_ppmap)
+	{
+		log_cb(RETRO_LOG_ERROR, "Failed to allocate vtlb physical page map.\n");
+		return;
+	}
 
 	mode.m_read    = true;
 	mode.m_write   = true;
 	mode.m_exec    = false;
-	mprotect(ppmap, PPMAP_SIZE, host_prot(mode));
-	vtlbdata.ppmap = ppmap;
+	mprotect(s_ppmap, PPMAP_SIZE, host_prot(mode));
+	vtlbdata.ppmap = s_ppmap;
 
 	/* By default a 1:1 virtual to physical mapping */
 	for (i = 0; i < VTLB_VMAP_ITEMS; i++)
@@ -1308,6 +1313,8 @@ void vtlb_Core_Free(void)
 	s_fastmem_virtual_mapping = NULL;
 	memshm_area_free(s_fastmem_area);
 	s_fastmem_area = NULL;
+	s_vmap = NULL;
+	s_ppmap = NULL;
 }
 
 /* =========================================================================================== */

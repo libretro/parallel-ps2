@@ -29,7 +29,7 @@
 
 /*
  * The GS's 4MB of local memory, in C: the memory (mapped four times over,
- * so a run off the end lands back at the start, as on the console), the
+ * or addressed modulo 4MB on Switch 2, as on the console), the
  * maps made of it, and the palette paletted texels are read through. Its
  * pixels and texels are read and written one at a time here, by address
  * (from the swizzle, GSOffset.h) or by place; gs_lm_pixel has each
