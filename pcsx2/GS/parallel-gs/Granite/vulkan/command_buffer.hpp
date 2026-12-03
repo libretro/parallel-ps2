@@ -398,7 +398,7 @@ private:
 	VkCommandBuffer cmd;
 	Type type;
 
-	const Framebuffer *framebuffer = nullptr;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
 	const RenderPass *actual_render_pass = nullptr;
 
 	ResourceBindings bindings;
@@ -470,7 +470,7 @@ private:
 	                 VkImageView view, VkImageLayout layout, uint64_t cookie);
 	void set_buffer_view_common(unsigned set, unsigned binding, const BufferView &view, VkDescriptorType type);
 
-	void init_viewport_scissor(const Framebuffer *framebuffer);
+	void init_viewport_scissor(uint32_t width, uint32_t height);
 
 	void bind_pipeline(VkPipelineBindPoint bind_point, VkPipeline pipeline, uint32_t active_dynamic_state);
 

@@ -243,9 +243,9 @@ void CommandBuffer::begin_graphics()
 	begin_context();
 }
 
-void CommandBuffer::init_viewport_scissor(const Framebuffer *fb)
+void CommandBuffer::init_viewport_scissor(uint32_t width, uint32_t height)
 {
-	VkRect2D rect = { { 0, 0 }, { fb->get_width(), fb->get_height() } };
+	VkRect2D rect = { { 0, 0 }, { width, height } };
 
 	viewport = {
 		float(rect.offset.x), float(rect.offset.y),
@@ -261,11 +261,13 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassConte
 	VK_ASSERT(!pipeline_state.compatible_render_pass);
 	VK_ASSERT(!actual_render_pass);
 
-	framebuffer = &device->request_framebuffer(info);
-	pipeline_state.compatible_render_pass = &framebuffer->get_compatible_render_pass();
+	/* One colour attachment, whose view is its framebuffer */
+	VK_ASSERT(info.num_color_attachments == 1 && info.color_attachments[0]->get_framebuffer());
+	framebuffer = info.color_attachments[0]->get_framebuffer();
+	pipeline_state.compatible_render_pass = info.color_attachments[0]->get_compatible_render_pass();
 	actual_render_pass = &device->request_render_pass(info, false);
 
-	init_viewport_scissor(framebuffer);
+	init_viewport_scissor(info.color_attachments[0]->get_view_width(), info.color_attachments[0]->get_view_height());
 
 	VkClearValue clear_values[VULKAN_NUM_ATTACHMENTS];
 	unsigned num_clear_values = 0;
@@ -282,7 +284,7 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassConte
 
 	VkRenderPassBeginInfo begin_info = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
 	begin_info.renderPass = actual_render_pass->get_render_pass();
-	begin_info.framebuffer = framebuffer->get_framebuffer();
+	begin_info.framebuffer = framebuffer;
 	begin_info.renderArea = scissor;
 	begin_info.clearValueCount = num_clear_values;
 	begin_info.pClearValues = clear_values;
@@ -301,7 +303,7 @@ void CommandBuffer::end_render_pass()
 
 	table.vkCmdEndRenderPass(cmd);
 
-	framebuffer = nullptr;
+	framebuffer = VK_NULL_HANDLE;
 	actual_render_pass = nullptr;
 	pipeline_state.compatible_render_pass = nullptr;
 	begin_compute();

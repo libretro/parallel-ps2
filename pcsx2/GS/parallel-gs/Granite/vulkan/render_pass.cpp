@@ -25,13 +25,10 @@
 #include "render_pass.hpp"
 #include "device.hpp"
 #include "quirks.hpp"
-#include "owned.hpp"
 #include <utility>
 #include <cstring>
 
 using namespace Util;
-
-#define LOCK() OWNED()
 
 namespace Vulkan
 {
@@ -108,100 +105,6 @@ RenderPass::~RenderPass()
 	auto &table = device->get_device_table();
 	if (render_pass != VK_NULL_HANDLE)
 		table.vkDestroyRenderPass(device->get_device(), render_pass, nullptr);
-}
-
-unsigned Framebuffer::setup_raw_views(VkImageView *views, const RenderPassInfo &info)
-{
-	for (unsigned i = 0; i < info.num_color_attachments; i++)
-	{
-		VK_ASSERT(info.color_attachments[i]);
-		views[i] = info.color_attachments[i]->get_view().view;
-	}
-	return info.num_color_attachments;
-}
-
-void Framebuffer::compute_dimensions(const RenderPassInfo &info, uint32_t &width, uint32_t &height)
-{
-	width = UINT32_MAX;
-	height = UINT32_MAX;
-	VK_ASSERT(info.num_color_attachments);
-
-	for (unsigned i = 0; i < info.num_color_attachments; i++)
-	{
-		VK_ASSERT(info.color_attachments[i]);
-		width = std::min(width, info.color_attachments[i]->get_view_width());
-		height = std::min(height, info.color_attachments[i]->get_view_height());
-	}
-}
-
-Framebuffer::Framebuffer(Device *device_, const RenderPass &rp, const RenderPassInfo &info_)
-    : Cookie(device_)
-    , device(device_)
-    , render_pass(rp)
-    , info(info_)
-{
-	compute_dimensions(info_, width, height);
-	VkImageView views[VULKAN_NUM_ATTACHMENTS];
-	unsigned num_views = 0;
-
-	num_views = setup_raw_views(views, info_);
-
-	VkFramebufferCreateInfo fb_info = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
-	fb_info.renderPass = rp.get_render_pass();
-	fb_info.attachmentCount = num_views;
-	fb_info.pAttachments = views;
-	fb_info.width = width;
-	fb_info.height = height;
-	fb_info.layers = 1;
-
-	auto &table = device->get_device_table();
-	if (table.vkCreateFramebuffer(device->get_device(), &fb_info, nullptr, &framebuffer) != VK_SUCCESS)
-		LOGE("Failed to create framebuffer.");
-}
-
-Framebuffer::~Framebuffer()
-{
-	if (framebuffer != VK_NULL_HANDLE)
-	{
-		device->destroy_framebuffer(framebuffer);
-	}
-}
-
-FramebufferAllocator::FramebufferAllocator(Device *device_)
-    : device(device_)
-{
-}
-
-void FramebufferAllocator::clear()
-{
-	framebuffers.clear();
-}
-
-void FramebufferAllocator::begin_frame()
-{
-	framebuffers.begin_frame();
-}
-
-Framebuffer &FramebufferAllocator::request_framebuffer(const RenderPassInfo &info)
-{
-	auto &rp = device->request_render_pass(info, true);
-	Hasher h;
-	h.u64(rp.get_hash());
-
-	for (unsigned i = 0; i < info.num_color_attachments; i++)
-	{
-		VK_ASSERT(info.color_attachments[i]);
-		h.u64(info.color_attachments[i]->get_cookie());
-	}
-
-	auto hash = h.get();
-
-	LOCK();
-	auto *node = framebuffers.request(hash);
-	if (node)
-		return *node;
-
-	return *framebuffers.emplace(hash, device, rp, info);
 }
 
 }

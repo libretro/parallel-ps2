@@ -26,10 +26,7 @@
 #include "cookie.hpp"
 #include "hash.hpp"
 #include "image.hpp"
-#include "intrusive.hpp"
 #include "limits.hpp"
-#include "object_pool.hpp"
-#include "temporary_hashmap.hpp"
 #include "vulkan_headers.hpp"
 
 namespace Vulkan
@@ -90,66 +87,4 @@ private:
 	uint32_t samples = 1;
 };
 
-class Framebuffer : public Cookie, public NoCopyNoMove
-{
-public:
-	Framebuffer(Device *device, const RenderPass &rp, const RenderPassInfo &info);
-	~Framebuffer();
-
-	VkFramebuffer get_framebuffer() const
-	{
-		return framebuffer;
-	}
-
-	static unsigned setup_raw_views(VkImageView *views, const RenderPassInfo &info);
-	static void compute_dimensions(const RenderPassInfo &info, uint32_t &width, uint32_t &height);
-
-	uint32_t get_width() const
-	{
-		return width;
-	}
-
-	uint32_t get_height() const
-	{
-		return height;
-	}
-
-	const RenderPass &get_compatible_render_pass() const
-	{
-		return render_pass;
-	}
-
-private:
-	Device *device;
-	VkFramebuffer framebuffer = VK_NULL_HANDLE;
-	const RenderPass &render_pass;
-	RenderPassInfo info;
-	uint32_t width = 0;
-	uint32_t height = 0;
-};
-
-static const unsigned VULKAN_FRAMEBUFFER_RING_SIZE = 16;
-class FramebufferAllocator
-{
-public:
-	explicit FramebufferAllocator(Device *device);
-	Framebuffer &request_framebuffer(const RenderPassInfo &info);
-
-	void begin_frame();
-	void clear();
-
-private:
-	struct FramebufferNode : Util::TemporaryHashmapEnabled<FramebufferNode>,
-	                         Util::IntrusiveListEnabled<FramebufferNode>,
-	                         Framebuffer
-	{
-		FramebufferNode(Device *device_, const RenderPass &rp, const RenderPassInfo &info_)
-		    : Framebuffer(device_, rp, info_)
-		{
-		}
-	};
-
-	Device *device;
-	Util::TemporaryHashmap<FramebufferNode, VULKAN_FRAMEBUFFER_RING_SIZE, false> framebuffers;
-};
 }

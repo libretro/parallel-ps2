@@ -58,7 +58,6 @@ static const QueueIndices queue_flush_order[] = {
 };
 
 Device::Device()
-    : framebuffer_allocator(this)
 {
 	compute_records = static_cast<ComputePipelineRecord *>(
 			calloc(COMPUTE_PIPELINE_RECORDS, sizeof(ComputePipelineRecord)));
@@ -1399,7 +1398,6 @@ Device::~Device()
 	free(graphics_records);
 	graphics_records = nullptr;
 
-	framebuffer_allocator.clear();
 
 	deinit_timeline_semaphores();
 	if (lock.drained_ok)
@@ -1432,7 +1430,6 @@ void Device::init_frame_contexts(unsigned count)
 	wait_idle_nolock();
 
 	// Clear out caches which might contain stale data from now on.
-	framebuffer_allocator.clear();
 	per_frame.clear();
 
 	for (unsigned i = 0; i < count; i++)
@@ -1577,7 +1574,6 @@ void Device::wait_idle_nolock()
 		frame->staging_blocks.clear();
 	}
 
-	framebuffer_allocator.clear();
 
 	// (the descriptor set allocators keep their pools: the frames after
 	// take their sets from them, rather than making them again)
@@ -1611,7 +1607,6 @@ void Device::next_frame_context()
 	// Flush the frame here as we might have pending staging command buffers from init stage.
 	end_frame_nolock();
 
-	framebuffer_allocator.begin_frame();
 
 	descriptor_set_allocators.for_each([](DescriptorSetAllocator &allocator) {
 		allocator.begin_frame();
@@ -2565,10 +2560,6 @@ const RenderPass &Device::request_render_pass(const RenderPassInfo &info, bool c
 	return *ret;
 }
 
-const Framebuffer &Device::request_framebuffer(const RenderPassInfo &info)
-{
-	return framebuffer_allocator.request_framebuffer(info);
-}
 
 void Device::set_queue_lock(std::function<void()> lock_callback, std::function<void()> unlock_callback)
 {

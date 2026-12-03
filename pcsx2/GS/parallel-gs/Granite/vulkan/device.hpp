@@ -119,9 +119,7 @@ public:
 	friend struct BindlessDescriptorPoolDeleter;
 	friend class Program;
 	friend class Cookie;
-	friend class Framebuffer;
 	friend class PipelineLayout;
-	friend class FramebufferAllocator;
 	friend class RenderPass;
 	friend class Texture;
 	friend class DescriptorSetAllocator;
@@ -369,7 +367,6 @@ private:
 
 	const PipelineLayout *request_pipeline_layout(const CombinedResourceLayout &layout);
 	DescriptorSetAllocator *request_descriptor_set_allocator(const DescriptorSetLayout &layout, const uint32_t *stages_for_bindings);
-	const Framebuffer &request_framebuffer(const RenderPassInfo &info);
 	const RenderPass &request_render_pass(const RenderPassInfo &info, bool compatible);
 
 	VkPhysicalDeviceMemoryProperties mem_props;
@@ -529,7 +526,6 @@ private:
 	VulkanCache<Shader> shaders;
 	VulkanCache<Program> programs;
 
-	FramebufferAllocator framebuffer_allocator;
 	VkPipelineCache legacy_pipeline_cache = VK_NULL_HANDLE;
 
 	ComputePipelineRecord *compute_records = nullptr;

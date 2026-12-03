@@ -23,6 +23,7 @@
 #include "image.hpp"
 #include "device.hpp"
 #include "buffer.hpp"
+#include "render_pass.hpp"
 
 namespace Vulkan
 {
@@ -32,6 +33,28 @@ ImageView::ImageView(Device *device_, const CachedImageView &view_, const ImageV
 	, view(view_)
 	, info(info_)
 {
+	const ImageCreateInfo &image_info = info.image->get_create_info();
+	if ((image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && info.levels == 1 && info.layers == 1)
+	{
+		VkFramebufferCreateInfo fb_info = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+		RenderPassInfo rp;
+		rp.num_color_attachments = 1;
+		rp.color_attachments[0] = this;
+		compatible_render_pass = &device->request_render_pass(rp, true);
+
+		fb_info.renderPass = compatible_render_pass->get_render_pass();
+		fb_info.attachmentCount = 1;
+		fb_info.pAttachments = &view.view;
+		fb_info.width = image_info.width;
+		fb_info.height = image_info.height;
+		fb_info.layers = 1;
+		if (device->get_device_table().vkCreateFramebuffer(device->get_device(), &fb_info, nullptr,
+		                                                   &framebuffer) != VK_SUCCESS)
+		{
+			LOGE("Failed to create framebuffer.\n");
+			framebuffer = VK_NULL_HANDLE;
+		}
+	}
 }
 
 const CachedImageView &ImageView::get_mip_view(unsigned level) const
@@ -54,6 +77,8 @@ void ImageView::free_cached_view(CachedImageView &cached)
 
 ImageView::~ImageView()
 {
+	if (framebuffer != VK_NULL_HANDLE)
+		device->destroy_framebuffer(framebuffer);
 	free_cached_view(view);
 	for (unsigned i = 0; i < mip_view_count; i++)
 		free_cached_view(mip_views[i]);

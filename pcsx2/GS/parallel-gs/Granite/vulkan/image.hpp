@@ -69,6 +69,7 @@ enum ImageMiscFlagBits
 using ImageMiscFlags = uint32_t;
 
 class Image;
+class RenderPass;
 
 struct ImageViewCreateInfo
 {
@@ -133,12 +134,26 @@ public:
 	unsigned get_view_width() const;
 	unsigned get_view_height() const;
 
+	/* The view of a colour attachment image of one level and layer is
+	 * also a framebuffer, made with the view, for its compatible pass. */
+	VkFramebuffer get_framebuffer() const
+	{
+		return framebuffer;
+	}
+
+	const RenderPass *get_compatible_render_pass() const
+	{
+		return compatible_render_pass;
+	}
+
 private:
 	Device *device;
 	CachedImageView view = {};
 	CachedImageView mip_views[MaxMipViews] = {};
 	unsigned mip_view_count = 0;
 	ImageViewCreateInfo info;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	const RenderPass *compatible_render_pass = nullptr;
 
 	void free_cached_view(CachedImageView &cached);
 };
