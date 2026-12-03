@@ -63,7 +63,6 @@ struct HandlePool
 	VulkanObjectPool<Image> images;
 	VulkanObjectPool<ImageView> image_views;
 	VulkanObjectPool<BufferView> buffer_views;
-	VulkanObjectPool<SemaphoreHolder> semaphores;
 	VulkanObjectPool<CommandBuffer> command_buffers;
 	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
 };
@@ -83,8 +82,6 @@ public:
 
 	BatchComposer();
 	void add_wait_submissions(WaitSemaphores &sem);
-	void add_wait_semaphore(SemaphoreHolder &sem, VkPipelineStageFlags2 stage);
-	void add_wait_semaphore(VkSemaphore sem, VkPipelineStageFlags2 stage);
 	void add_signal_semaphore(VkSemaphore sem, VkPipelineStageFlags2 stage, uint64_t count);
 	void add_command_buffer(VkCommandBuffer cmd);
 
@@ -108,8 +105,6 @@ class Device
 public:
 	// Device-based objects which need to poke at internal data structures when their lifetimes end.
 	// Don't want to expose a lot of internal guts to make this work.
-	friend class SemaphoreHolder;
-	friend struct SemaphoreHolderDeleter;
 	friend class Buffer;
 	friend struct BufferDeleter;
 	friend class BufferView;
@@ -240,7 +235,7 @@ public:
 	            unsigned semaphore_count = 0, Semaphore *semaphore = nullptr);
 
 	void submit_empty(CommandBuffer::Type type,
-	                  SemaphoreHolder *semaphore = nullptr);
+	                  Semaphore *semaphore = nullptr);
 
 	/* Without timeline semaphores: what is submitted to the queue so far
 	 * signals fence, the caller's own, unsignalled. */
@@ -288,11 +283,14 @@ public:
 	// If transfer_ownership is set, Semaphore owns the VkSemaphore. Otherwise, application must
 	// free the semaphore when GPU usage of it is complete.
 	Semaphore request_semaphore(VkSemaphoreTypeKHR type, VkSemaphore handle = VK_NULL_HANDLE, bool transfer_ownership = false);
+	/* Gives back an owned semaphore never handed to a wait. */
+	void release_semaphore(Semaphore &semaphore);
 
 	// The created semaphore does not hold ownership of the VkSemaphore object.
 	// This is used when we want to wait on or signal an external timeline semaphore at a specific timeline value.
 	// We must collapse the timeline to a "binary" semaphore before we can call submit_empty or add_wait_semaphore().
-	Semaphore request_timeline_semaphore_as_binary(const SemaphoreHolder &holder, uint64_t value);
+	Semaphore request_timeline_semaphore_as_binary(const Semaphore &timeline, uint64_t value);
+	void wait_timeline(const Semaphore &timeline, uint64_t value);
 
 	// For compat with existing code that uses this entry point.
 	inline Semaphore request_legacy_semaphore() { return request_semaphore(VK_SEMAPHORE_TYPE_BINARY_KHR); }
@@ -498,7 +496,7 @@ private:
 	};
 
 	void submit_queue(QueueIndices physical_type, InternalFence *fence,
-	                  SemaphoreHolder *external_semaphore = nullptr,
+	                  Semaphore *external_semaphore = nullptr,
 	                  unsigned semaphore_count = 0,
 	                  Semaphore *semaphore = nullptr);
 
@@ -547,13 +545,13 @@ private:
 	std::function<void ()> queue_unlock_callback;
 	void flush_frame_nolock(QueueIndices physical_type);
 	void submit_empty_inner(QueueIndices type, InternalFence *fence,
-	                        SemaphoreHolder *external_semaphore,
+	                        Semaphore *external_semaphore,
 	                        unsigned semaphore_count,
 	                        Semaphore *semaphore);
 
 	void collect_wait_semaphores(QueueData &data, Helper::WaitSemaphores &semaphores);
 	void emit_queue_signals(Helper::BatchComposer &composer,
-	                        SemaphoreHolder *external_semaphore,
+	                        Semaphore *external_semaphore,
 	                        VkSemaphore sem, uint64_t timeline, InternalFence *fence,
 	                        unsigned semaphore_count, Semaphore *semaphores);
 	void emit_implicit_sync_to_queues(QueueIndices physical_type);
@@ -576,7 +574,7 @@ private:
 	void submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_to_queues);
 	void submit_nolock(CommandBufferHandle cmd,
 	                   unsigned semaphore_count, Semaphore *semaphore);
-	void submit_empty_nolock(QueueIndices physical_type, SemaphoreHolder *semaphore);
+	void submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore);
 	void add_wait_semaphore_nolock(QueueIndices type, Semaphore semaphore,
 	                               VkPipelineStageFlags2 stages, bool flush);
 

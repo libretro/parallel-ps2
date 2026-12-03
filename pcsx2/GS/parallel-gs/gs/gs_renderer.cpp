@@ -1407,7 +1407,7 @@ GSRenderer::GSRenderer(PageTracker &tracker_)
 
 			last_waited++;
 			if (timeline)
-				timeline->wait_timeline(last_waited);
+				device->wait_timeline(timeline, last_waited);
 			else
 			{
 				VkFence fence = submit_fences[last_waited % MaxSubmitFences];
@@ -1822,6 +1822,11 @@ GSRenderer::~GSRenderer()
 	if (timeline_thread.joinable())
 		timeline_thread.join();
 	/* Every value was waited for by the thread before it stopped */
+	if (device)
+	{
+		device->release_semaphore(timeline);
+		device->release_semaphore(descriptor_timeline);
+	}
 	for (auto &fence : submit_fences)
 		if (fence != VK_NULL_HANDLE)
 			device->get_device_table().vkDestroyFence(device->get_device(), fence, nullptr);
@@ -1849,11 +1854,11 @@ void GSRenderer::wait_timeline(uint64_t value)
 	}
 }
 
-uint64_t GSRenderer::query_timeline(const Vulkan::SemaphoreHolder &sem) const
+uint64_t GSRenderer::query_timeline(const Vulkan::Semaphore &sem) const
 {
 	uint64_t value = 0;
 	if (device->get_device_table().vkGetSemaphoreCounterValue(
-			device->get_device(), sem.get_semaphore(), &value) != VK_SUCCESS)
+			device->get_device(), sem.semaphore, &value) != VK_SUCCESS)
 	{
 		return 0;
 	}
@@ -2017,8 +2022,8 @@ void GSRenderer::flush_submit(uint64_t value)
 	{
 		if (timeline)
 		{
-			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(*timeline, value);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, binary.get());
+			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(timeline, value);
+			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
 		}
 		last_submitted_timeline.store(value, PGS::memory_order_release);
 		retro_eventcount_notify(&submitted_event);
@@ -2037,8 +2042,8 @@ void GSRenderer::flush_submit(uint64_t value)
 		    exhausted_descriptor_pools.back().timeline == next_descriptor_timeline_signal)
 		{
 			Vulkan::Semaphore binary =
-					device->request_timeline_semaphore_as_binary(*descriptor_timeline, next_descriptor_timeline_signal++);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, binary.get());
+					device->request_timeline_semaphore_as_binary(descriptor_timeline, next_descriptor_timeline_signal++);
+			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
 		}
 	}
 
@@ -2398,7 +2403,7 @@ void GSRenderer::ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan:
 Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
 {
 	/* Without timeline semaphores a pool's value is the main timeline's. */
-	uint64_t progress = descriptor_timeline ? query_timeline(*descriptor_timeline) : query_timeline();
+	uint64_t progress = descriptor_timeline ? query_timeline(descriptor_timeline) : query_timeline();
 
 	if (!exhausted_descriptor_pools.empty() && progress >= exhausted_descriptor_pools.front().timeline)
 	{

@@ -71,10 +71,11 @@ Device::Device()
 
 Semaphore Device::request_semaphore(VkSemaphoreType type, VkSemaphore vk_semaphore, bool transfer_ownership)
 {
+	Semaphore ret;
 	if (type == VK_SEMAPHORE_TYPE_TIMELINE && !ext.vk12_features.timelineSemaphore)
 	{
 		LOGE("Timeline semaphores not supported.\n");
-		return Semaphore{};
+		return ret;
 	}
 
 	if (vk_semaphore == VK_NULL_HANDLE)
@@ -94,36 +95,54 @@ Semaphore Device::request_semaphore(VkSemaphoreType type, VkSemaphore vk_semapho
 			if (table->vkCreateSemaphore(device, &info, nullptr, &vk_semaphore) != VK_SUCCESS)
 			{
 				LOGE("Failed to create semaphore.\n");
-				return Semaphore{};
+				return ret;
 			}
 		}
 		transfer_ownership = true;
 	}
 
-	if (type == VK_SEMAPHORE_TYPE_BINARY)
-	{
-		Semaphore ptr(handle_pool.semaphores.allocate(this, vk_semaphore, false, transfer_ownership));
-		return ptr;
-	}
-	else
-	{
-		Semaphore ptr(handle_pool.semaphores.allocate(this, 0, vk_semaphore, transfer_ownership));
-		ptr->set_proxy_timeline();
-		return ptr;
-	}
+	ret.semaphore = vk_semaphore;
+	ret.timeline = type == VK_SEMAPHORE_TYPE_TIMELINE;
+	ret.owned = transfer_ownership;
+	return ret;
 }
 
-Semaphore Device::request_timeline_semaphore_as_binary(const SemaphoreHolder &holder, uint64_t value)
+void Device::release_semaphore(Semaphore &semaphore)
 {
-	VK_ASSERT(holder.get_semaphore_type() == VK_SEMAPHORE_TYPE_TIMELINE);
-	VK_ASSERT(holder.is_proxy_timeline());
-	Semaphore ptr(handle_pool.semaphores.allocate(this, value, holder.get_semaphore(), false));
-	return ptr;
+	if (semaphore.owned)
+	{
+		/* A binary one signalled and never waited for cannot be reused */
+		if (semaphore.timeline || semaphore.signalled)
+			destroy_semaphore(semaphore.semaphore);
+		else
+			recycle_semaphore(semaphore.semaphore);
+	}
+	semaphore = Semaphore();
+}
+
+Semaphore Device::request_timeline_semaphore_as_binary(const Semaphore &timeline, uint64_t value)
+{
+	Semaphore ret;
+	VK_ASSERT(timeline.timeline && !timeline.value);
+	ret.semaphore = timeline.semaphore;
+	ret.value = value;
+	ret.timeline = true;
+	return ret;
+}
+
+void Device::wait_timeline(const Semaphore &timeline, uint64_t value)
+{
+	VkSemaphoreWaitInfo wait_info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+	VK_ASSERT(timeline.timeline);
+	wait_info.pSemaphores = &timeline.semaphore;
+	wait_info.semaphoreCount = 1;
+	wait_info.pValues = &value;
+	table->vkWaitSemaphores(device, &wait_info, UINT64_MAX);
 }
 
 void Device::add_wait_semaphore(CommandBuffer::Type type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush)
 {
-	VK_ASSERT(!semaphore->is_proxy_timeline());
+	VK_ASSERT(semaphore.signalled);
 
 	LOCK();
 	add_wait_semaphore_nolock(get_physical_queue_type(type), std::move(semaphore), stages, flush);
@@ -926,14 +945,14 @@ void Device::submit_nolock(CommandBufferHandle cmd, unsigned semaphore_count, Se
 	decrement_frame_counter_nolock();
 }
 
-void Device::submit_empty(CommandBuffer::Type type, SemaphoreHolder *semaphore)
+void Device::submit_empty(CommandBuffer::Type type, Semaphore *semaphore)
 {
-	VK_ASSERT(!semaphore || !semaphore->is_proxy_timeline());
+	VK_ASSERT(!semaphore || !semaphore->timeline || semaphore->value);
 	LOCK();
 	submit_empty_nolock(get_physical_queue_type(type), semaphore);
 }
 
-void Device::submit_empty_nolock(QueueIndices physical_type, SemaphoreHolder *semaphore)
+void Device::submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore)
 {
 	submit_queue(physical_type, nullptr, semaphore, 0, nullptr);
 }
@@ -948,7 +967,7 @@ void Device::submit_empty_signal(CommandBuffer::Type type, VkFence fence)
 }
 
 void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence,
-                                SemaphoreHolder *external_semaphore,
+                                Semaphore *external_semaphore,
                                 unsigned semaphore_count, Semaphore *semaphores)
 {
 	auto &data = queue_data[physical_type];
@@ -990,13 +1009,13 @@ void Device::collect_wait_semaphores(QueueData &data, Helper::WaitSemaphores &se
 	for (size_t i = 0, n = data.wait_semaphores.size(); i < n; i++)
 	{
 		auto &semaphore = data.wait_semaphores[i];
-		bool is_owned = semaphore->is_owned();
-		auto vk_semaphore = semaphore->consume();
-		if (semaphore->get_semaphore_type() == VK_SEMAPHORE_TYPE_TIMELINE)
+		bool is_owned = semaphore.owned;
+		auto vk_semaphore = semaphore.semaphore;
+		if (semaphore.timeline)
 		{
 			info.semaphore = vk_semaphore;
 			info.stageMask = data.wait_stages[i];
-			info.value = semaphore->get_timeline_value();
+			info.value = semaphore.value;
 
 			auto itr = std::find_if(
 			    sem.timeline_waits.begin(), sem.timeline_waits.end(), [&](const VkSemaphoreSubmitInfo &old_info)
@@ -1107,32 +1126,6 @@ void Helper::BatchComposer::add_signal_semaphore(VkSemaphore sem, VkPipelineStag
 	signals[submit_index].push_back(info);
 }
 
-void Helper::BatchComposer::add_wait_semaphore(SemaphoreHolder &sem, VkPipelineStageFlags2 stage)
-{
-	if (!cmds[submit_index].empty() || !signals[submit_index].empty())
-		begin_batch();
-
-	bool is_timeline = sem.get_semaphore_type() == VK_SEMAPHORE_TYPE_TIMELINE;
-
-	VkSemaphoreSubmitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-	info.semaphore = sem.get_semaphore();
-	info.stageMask = stage;
-	info.value = is_timeline ? sem.get_timeline_value() : 0;
-	waits[submit_index].push_back(info);
-}
-
-void Helper::BatchComposer::add_wait_semaphore(VkSemaphore sem, VkPipelineStageFlags2 stage)
-{
-	if (!cmds[submit_index].empty() || !signals[submit_index].empty())
-		begin_batch();
-
-	VkSemaphoreSubmitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-	info.semaphore = sem;
-	info.stageMask = stage;
-	info.value = 0;
-	waits[submit_index].push_back(info);
-}
-
 void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 {
 	auto &data = queue_data[physical_type];
@@ -1145,9 +1138,11 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 		Util::for_each_bit(sync_to_queues, [&](unsigned bit)
 		{
 			auto queue_index = QueueIndices(bit);
-			auto sem = Semaphore(
-					handle_pool.semaphores.allocate(this, data.current_timeline, data.timeline_semaphore, false));
-			sem->signal_external();
+			Semaphore sem;
+			sem.semaphore = data.timeline_semaphore;
+			sem.value = data.current_timeline;
+			sem.timeline = true;
+			sem.signalled = true;
 
 			// Ensure that all pending command buffers observe the wait since we have deferred adding the signal.
 			auto &dependee = queue_data[queue_index];
@@ -1161,7 +1156,7 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 		Util::for_each_bit(sync_to_queues, [&](unsigned bit)
 		{
 			auto sem = request_legacy_semaphore();
-			submit_empty_inner(physical_type, nullptr, sem.get(), 0, nullptr);
+			submit_empty_inner(physical_type, nullptr, &sem, 0, nullptr);
 
 			auto queue_index = QueueIndices(bit);
 
@@ -1174,20 +1169,18 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 }
 
 void Device::emit_queue_signals(Helper::BatchComposer &composer,
-                                SemaphoreHolder *external_semaphore,
+                                Semaphore *external_semaphore,
                                 VkSemaphore sem, uint64_t timeline, InternalFence *fence,
                                 unsigned semaphore_count, Semaphore *semaphores)
 {
 	if (external_semaphore)
 	{
-		VK_ASSERT(!external_semaphore->is_signalled());
-		VK_ASSERT(!external_semaphore->is_proxy_timeline());
-		VK_ASSERT(external_semaphore->get_semaphore());
-		external_semaphore->signal_external();
-		composer.add_signal_semaphore(external_semaphore->get_semaphore(),
+		VK_ASSERT(!external_semaphore->signalled);
+		VK_ASSERT(external_semaphore->semaphore);
+		external_semaphore->signalled = true;
+		composer.add_signal_semaphore(external_semaphore->semaphore,
 		                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-		                              external_semaphore->get_semaphore_type() == VK_SEMAPHORE_TYPE_TIMELINE ?
-		                              external_semaphore->get_timeline_value() : 0);
+		                              external_semaphore->timeline ? external_semaphore->value : 0);
 
 		// Make sure we observe that the external semaphore is signalled before fences are signalled.
 		composer.begin_batch();
@@ -1209,8 +1202,11 @@ void Device::emit_queue_signals(Helper::BatchComposer &composer,
 		for (unsigned i = 0; i < semaphore_count; i++)
 		{
 			VK_ASSERT(!semaphores[i]);
-			semaphores[i] = Semaphore(handle_pool.semaphores.allocate(this, timeline, sem, false));
-			semaphores[i]->signal_external();
+			semaphores[i] = Semaphore();
+			semaphores[i].semaphore = sem;
+			semaphores[i].value = timeline;
+			semaphores[i].timeline = true;
+			semaphores[i].signalled = true;
 		}
 	}
 	else
@@ -1226,7 +1222,10 @@ void Device::emit_queue_signals(Helper::BatchComposer &composer,
 			VkSemaphore cleared_semaphore = granite_sync_pool_semaphore(&managers.sync);
 			composer.add_signal_semaphore(cleared_semaphore, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
 			VK_ASSERT(!semaphores[i]);
-			semaphores[i] = Semaphore(handle_pool.semaphores.allocate(this, cleared_semaphore, true, true));
+			semaphores[i] = Semaphore();
+			semaphores[i].semaphore = cleared_semaphore;
+			semaphores[i].signalled = true;
+			semaphores[i].owned = true;
 		}
 	}
 }
@@ -1251,7 +1250,7 @@ VkResult Device::submit_batches(Helper::BatchComposer &composer, VkQueue queue, 
 }
 
 void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
-                          SemaphoreHolder *external_semaphore,
+                          Semaphore *external_semaphore,
                           unsigned semaphore_count, Semaphore *semaphores)
 {
 	auto &data = queue_data[physical_type];

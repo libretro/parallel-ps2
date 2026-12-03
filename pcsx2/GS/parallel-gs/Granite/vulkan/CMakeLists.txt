@@ -13,7 +13,7 @@ add_granite_internal_lib(granite-vulkan
         shader.cpp shader.hpp
         render_pass.cpp render_pass.hpp
         buffer.cpp buffer.hpp
-        semaphore.cpp semaphore.hpp
+        semaphore.hpp
         memory_allocator.cpp memory_allocator.hpp
         format.hpp
         limits.hpp

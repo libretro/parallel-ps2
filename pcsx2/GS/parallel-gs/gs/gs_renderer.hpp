@@ -654,7 +654,7 @@ private:
 	bool use_dynamic_shading(Vulkan::CommandBuffer &cmd);
 	void dispatch_shading_indirect(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &buffer, VkDeviceSize offset);
 
-	uint64_t query_timeline(const Vulkan::SemaphoreHolder &sem) const;
+	uint64_t query_timeline(const Vulkan::Semaphore &sem) const;
 
 	std::vector<Vulkan::ImageHandle> recycled_image_handles;
 	/* The images textures gave up, kept for the next of the same size

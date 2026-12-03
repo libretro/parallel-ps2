@@ -22,125 +22,27 @@
 
 #pragma once
 
-#include "vulkan_common.hpp"
 #include "vulkan_headers.hpp"
-#include "cookie.hpp"
-#include "object_pool.hpp"
+#include <stdint.h>
 
 namespace Vulkan
 {
-class Device;
-
-class SemaphoreHolder;
-struct SemaphoreHolderDeleter
+/* A semaphore by value. A timeline one is the timeline itself (as
+ * Device::request_semaphore gives it) or one value of it, to signal or
+ * wait for; a binary one comes from the device's pool. owned: the
+ * VkSemaphore goes back with it, given to a wait (which recycles a
+ * binary one) or to Device::release_semaphore. */
+struct Semaphore
 {
-	void operator()(SemaphoreHolder *semaphore);
-};
-
-class SemaphoreHolder : public Util::IntrusivePtrEnabled<SemaphoreHolder, SemaphoreHolderDeleter, HandleCounter>
-{
-public:
-	friend struct SemaphoreHolderDeleter;
-
-	~SemaphoreHolder();
-
-	const VkSemaphore &get_semaphore() const
-	{
-		return semaphore;
-	}
-
-	bool is_signalled() const
-	{
-		return signalled;
-	}
-
-	uint64_t get_timeline_value() const
-	{
-		VK_ASSERT(!owned && semaphore_type == VK_SEMAPHORE_TYPE_TIMELINE_KHR);
-		return timeline;
-	}
-
-	bool is_owned() const
-	{
-		return owned;
-	}
-
-	VkSemaphore consume()
-	{
-		auto ret = semaphore;
-		VK_ASSERT(semaphore);
-		VK_ASSERT(signalled);
-		semaphore = VK_NULL_HANDLE;
-		signalled = false;
-		owned = false;
-		return ret;
-	}
-
-	void signal_external()
-	{
-		VK_ASSERT(!signalled);
-		VK_ASSERT(semaphore);
-		signalled = true;
-	}
-
-	VkSemaphoreTypeKHR get_semaphore_type() const
-	{
-		return semaphore_type;
-	}
-
-	bool is_proxy_timeline() const
-	{
-		return proxy_timeline;
-	}
-
-	void set_proxy_timeline()
-	{
-		proxy_timeline = true;
-		signalled = false;
-	}
-
-	SemaphoreHolder &operator=(SemaphoreHolder &&other) noexcept;
-
-	void wait_timeline(uint64_t value);
-	bool wait_timeline_timeout(uint64_t value, uint64_t timeout);
-
-private:
-	friend class Util::ObjectPool<SemaphoreHolder>;
-	friend class Util::ThreadSafeObjectPool<SemaphoreHolder>;
-	SemaphoreHolder(Device *device_, VkSemaphore semaphore_, bool signalled_, bool owned_)
-		: device(device_)
-		, semaphore(semaphore_)
-		, timeline(0)
-		, semaphore_type(VK_SEMAPHORE_TYPE_BINARY_KHR)
-		, signalled(signalled_)
-		, owned(owned_)
-	{
-	}
-
-	SemaphoreHolder(Device *device_, uint64_t timeline_, VkSemaphore semaphore_, bool owned_)
-		: device(device_)
-		, semaphore(semaphore_)
-		, timeline(timeline_)
-		, semaphore_type(VK_SEMAPHORE_TYPE_TIMELINE_KHR)
-		, owned(owned_)
-	{
-	}
-
-	explicit SemaphoreHolder(Device *device_)
-		: device(device_)
-	{
-	}
-
-	void recycle_semaphore();
-
-	Device *device;
 	VkSemaphore semaphore = VK_NULL_HANDLE;
-	uint64_t timeline = 0;
-	VkSemaphoreTypeKHR semaphore_type = VK_SEMAPHORE_TYPE_BINARY_KHR;
+	uint64_t value = 0;
+	bool timeline = false;
 	bool signalled = false;
 	bool owned = false;
-	bool proxy_timeline = false;
-};
 
-using Semaphore = Util::IntrusivePtr<SemaphoreHolder>;
+	explicit operator bool() const
+	{
+		return semaphore != VK_NULL_HANDLE;
+	}
+};
 }
