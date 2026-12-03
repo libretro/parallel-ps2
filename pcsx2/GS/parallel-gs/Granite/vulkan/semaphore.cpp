@@ -44,28 +44,10 @@ void SemaphoreHolder::recycle_semaphore()
 
 	VK_ASSERT(semaphore);
 
-	if (internal_sync)
-	{
-		if (semaphore_type == VK_SEMAPHORE_TYPE_TIMELINE)
-		{
-			device->destroy_semaphore_nolock(semaphore);
-		}
-		else if (is_signalled())
-			device->destroy_semaphore_nolock(semaphore);
-		else
-			device->recycle_semaphore_nolock(semaphore);
-	}
+	if (semaphore_type == VK_SEMAPHORE_TYPE_TIMELINE || is_signalled())
+		device->destroy_semaphore(semaphore);
 	else
-	{
-		if (semaphore_type == VK_SEMAPHORE_TYPE_TIMELINE)
-		{
-			device->destroy_semaphore(semaphore);
-		}
-		else if (is_signalled())
-			device->destroy_semaphore(semaphore);
-		else
-			device->recycle_semaphore(semaphore);
-	}
+		device->recycle_semaphore(semaphore);
 }
 
 bool SemaphoreHolder::wait_timeline_timeout(uint64_t value, uint64_t timeout)

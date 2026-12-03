@@ -90,7 +90,7 @@ private:
 	uint32_t samples = 1;
 };
 
-class Framebuffer : public Cookie, public NoCopyNoMove, public InternalSyncEnabled
+class Framebuffer : public Cookie, public NoCopyNoMove
 {
 public:
 	Framebuffer(Device *device, const RenderPass &rp, const RenderPassInfo &info);
@@ -146,7 +146,6 @@ private:
 		FramebufferNode(Device *device_, const RenderPass &rp, const RenderPassInfo &info_)
 		    : Framebuffer(device_, rp, info_)
 		{
-			set_internal_sync_object();
 		}
 	};
 

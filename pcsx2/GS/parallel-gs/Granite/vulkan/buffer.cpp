@@ -40,16 +40,8 @@ Buffer::~Buffer()
 {
 	if (owns_buffer)
 	{
-		if (internal_sync)
-		{
-			device->destroy_buffer_nolock(buffer);
-			device->free_memory_nolock(alloc);
-		}
-		else
-		{
-			device->destroy_buffer(buffer);
-			device->free_memory(alloc);
-		}
+		device->destroy_buffer(buffer);
+		device->free_memory(alloc);
 	}
 }
 
@@ -70,10 +62,7 @@ BufferView::BufferView(Device *device_,
 
 BufferView::~BufferView()
 {
-	if (internal_sync)
-		device->destroy_buffer_view_nolock(view);
-	else
-		device->destroy_buffer_view(view);
+	device->destroy_buffer_view(view);
 }
 
 void BufferViewDeleter::operator()(BufferView *view)

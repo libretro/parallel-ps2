@@ -85,8 +85,7 @@ struct BindlessDescriptorSet
 	explicit operator bool() const { return valid; }
 };
 
-class BindlessDescriptorPool : public Util::IntrusivePtrEnabled<BindlessDescriptorPool, BindlessDescriptorPoolDeleter, HandleCounter>,
-                               public InternalSyncEnabled
+class BindlessDescriptorPool : public Util::IntrusivePtrEnabled<BindlessDescriptorPool, BindlessDescriptorPoolDeleter, HandleCounter>
 {
 public:
 	friend struct BindlessDescriptorPoolDeleter;

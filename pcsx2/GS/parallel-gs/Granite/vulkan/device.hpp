@@ -570,16 +570,6 @@ private:
 	void free_memory(const DeviceAllocation &alloc);
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
-	void destroy_buffer_nolock(VkBuffer buffer);
-	void destroy_image_nolock(VkImage image);
-	void destroy_image_view_nolock(const CachedImageView &view);
-	void destroy_buffer_view_nolock(const CachedBufferView &view);
-	void destroy_framebuffer_nolock(VkFramebuffer framebuffer);
-	void destroy_semaphore_nolock(VkSemaphore semaphore);
-	void recycle_semaphore_nolock(VkSemaphore semaphore);
-	void free_memory_nolock(const DeviceAllocation &alloc);
-	void destroy_descriptor_pool_nolock(VkDescriptorPool desc_pool);
-
 	void flush_frame_nolock();
 	CommandBufferHandle request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type);
 	void submit_discard_nolock(CommandBufferHandle &cmd);

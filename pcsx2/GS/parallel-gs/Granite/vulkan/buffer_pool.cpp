@@ -67,7 +67,6 @@ BufferBlock BufferPool::allocate_block(VkDeviceSize size)
 
 	block.buffer = device->create_buffer(info, nullptr);
 	device->set_name(*block.buffer, "chain-allocated-block");
-	block.buffer->set_internal_sync_object();
 
 	// Try to map it, will fail unless the memory is host visible.
 	block.mapped = static_cast<uint8_t *>(device->map_host_buffer(*block.buffer, MEMORY_ACCESS_WRITE_BIT));

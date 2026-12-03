@@ -163,10 +163,7 @@ Framebuffer::~Framebuffer()
 {
 	if (framebuffer != VK_NULL_HANDLE)
 	{
-		if (internal_sync)
-			device->destroy_framebuffer_nolock(framebuffer);
-		else
-			device->destroy_framebuffer(framebuffer);
+		device->destroy_framebuffer(framebuffer);
 	}
 }
 

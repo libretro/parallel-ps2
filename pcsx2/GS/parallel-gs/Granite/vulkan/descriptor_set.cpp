@@ -374,10 +374,7 @@ BindlessDescriptorPool::~BindlessDescriptorPool()
 {
 	if (desc_pool)
 	{
-		if (internal_sync)
-			device->destroy_descriptor_pool_nolock(desc_pool);
-		else
-			device->destroy_descriptor_pool(desc_pool);
+		device->destroy_descriptor_pool(desc_pool);
 	}
 }
 

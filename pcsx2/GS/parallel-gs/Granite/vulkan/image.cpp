@@ -49,10 +49,7 @@ const CachedImageView &ImageView::get_mip_view(unsigned level) const
 
 void ImageView::free_cached_view(CachedImageView &cached)
 {
-	if (internal_sync)
-		device->destroy_image_view_nolock(cached);
-	else
-		device->destroy_image_view(cached);
+	device->destroy_image_view(cached);
 }
 
 ImageView::~ImageView()
@@ -94,18 +91,9 @@ Image::Image(Device *device_, VkImage image_, const CachedImageView &default_vie
 
 Image::~Image()
 {
-	if (internal_sync)
-		device->destroy_image_nolock(image);
-	else
-		device->destroy_image(image);
-
+	device->destroy_image(image);
 	if (alloc.get_memory())
-	{
-		if (internal_sync)
-			device->free_memory_nolock(alloc);
-		else
-			device->free_memory(alloc);
-	}
+		device->free_memory(alloc);
 }
 
 void ImageViewDeleter::operator()(ImageView *view)

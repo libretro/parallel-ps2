@@ -87,7 +87,7 @@ struct ImageViewDeleter
 };
 
 class ImageView : public Util::IntrusivePtrEnabled<ImageView, ImageViewDeleter, HandleCounter>,
-                  public Cookie, public InternalSyncEnabled
+                  public Cookie
 {
 public:
 	friend struct ImageViewDeleter;
@@ -206,7 +206,7 @@ struct ImageDeleter
 };
 
 class Image : public Util::IntrusivePtrEnabled<Image, ImageDeleter, HandleCounter>,
-              public Cookie, public InternalSyncEnabled
+              public Cookie
 {
 public:
 	friend struct ImageDeleter;

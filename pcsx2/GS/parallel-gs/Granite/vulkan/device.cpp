@@ -1483,7 +1483,7 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 	destroyed_semaphores.reserve(64);
 }
 
-void Device::free_memory_nolock(const DeviceAllocation &alloc)
+void Device::free_memory(const DeviceAllocation &alloc)
 {
 	deferred.allocations.push(alloc);
 }
@@ -1504,87 +1504,42 @@ void Device::drain_deferred(PerFrame &f)
 
 
 /* Handed back without a lock (Device::deferred), from any thread. */
-void Device::destroy_buffer(VkBuffer buffer)
-{
-	destroy_buffer_nolock(buffer);
-}
-
-void Device::destroy_descriptor_pool(VkDescriptorPool desc_pool)
-{
-	destroy_descriptor_pool_nolock(desc_pool);
-}
-
-void Device::destroy_buffer_view(const CachedBufferView &view)
-{
-	destroy_buffer_view_nolock(view);
-}
-
-void Device::destroy_framebuffer(VkFramebuffer framebuffer)
-{
-	destroy_framebuffer_nolock(framebuffer);
-}
-
-void Device::destroy_image(VkImage image)
-{
-	destroy_image_nolock(image);
-}
-
-void Device::destroy_semaphore(VkSemaphore semaphore)
-{
-	destroy_semaphore_nolock(semaphore);
-}
-
-void Device::recycle_semaphore(VkSemaphore semaphore)
-{
-	recycle_semaphore_nolock(semaphore);
-}
-
-void Device::free_memory(const DeviceAllocation &alloc)
-{
-	free_memory_nolock(alloc);
-}
-
 void Device::destroy_image_view(const CachedImageView &view)
-{
-	destroy_image_view_nolock(view);
-}
-
-void Device::destroy_image_view_nolock(const CachedImageView &view)
 {
 	deferred.destroyed_image_views.push(view);
 }
 
-void Device::destroy_buffer_view_nolock(const CachedBufferView &view)
+void Device::destroy_buffer_view(const CachedBufferView &view)
 {
 	deferred.destroyed_buffer_views.push(view);
 }
 
-void Device::destroy_semaphore_nolock(VkSemaphore semaphore)
+void Device::destroy_semaphore(VkSemaphore semaphore)
 {
 	deferred.destroyed_semaphores.push(semaphore);
 }
 
-void Device::recycle_semaphore_nolock(VkSemaphore semaphore)
+void Device::recycle_semaphore(VkSemaphore semaphore)
 {
 	deferred.recycled_semaphores.push(semaphore);
 }
 
-void Device::destroy_image_nolock(VkImage image)
+void Device::destroy_image(VkImage image)
 {
 	deferred.destroyed_images.push(image);
 }
 
-void Device::destroy_buffer_nolock(VkBuffer buffer)
+void Device::destroy_buffer(VkBuffer buffer)
 {
 	deferred.destroyed_buffers.push(buffer);
 }
 
-void Device::destroy_descriptor_pool_nolock(VkDescriptorPool desc_pool)
+void Device::destroy_descriptor_pool(VkDescriptorPool desc_pool)
 {
 	deferred.destroyed_descriptor_pools.push(desc_pool);
 }
 
-void Device::destroy_framebuffer_nolock(VkFramebuffer framebuffer)
+void Device::destroy_framebuffer(VkFramebuffer framebuffer)
 {
 	deferred.destroyed_framebuffers.push(framebuffer);
 }
