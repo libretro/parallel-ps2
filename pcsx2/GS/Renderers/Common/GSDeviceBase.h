@@ -300,6 +300,9 @@ gs_tex_pool* gs_device_pool(gs_device* dev);
 gs_texture* gs_device_fetch_surface(gs_device* dev, unsigned type, int width, int height, int levels,
 	unsigned format, bool clear, bool prefer_reuse);
 void gs_device_recycle(gs_device* dev, gs_texture* t);
+/* A present's ageing: the retired present textures, which every present
+ * ages, then the texture pool, which an idle frame leaves. */
+void gs_device_age_retired(gs_device* dev);
 void gs_device_age_pool(gs_device* dev);
 void gs_device_purge_pool(gs_device* dev);
 void gs_device_prewarm_pool(gs_device* dev);

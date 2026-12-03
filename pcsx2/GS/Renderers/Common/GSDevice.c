@@ -129,6 +129,8 @@ static bool dev_open(gs_device* dev)
 		gs_device_close();
 		return false;
 	}
+	/* (a state load and rollback retire into it during play) */
+	gs_retire_reserve(&dev->m_retired_present, GS_RETIRE_ROOM);
 	return true;
 }
 
@@ -245,17 +247,23 @@ void gs_device_recycle(gs_device* dev, gs_texture* t)
 	gs_tex_pool_put(&dev->m_tex_pool, t);
 }
 
-void gs_device_age_pool(gs_device* dev)
+void gs_device_age_retired(gs_device* dev)
 {
 	/* A retired present texture has to outlive the frontend's hold on it.
 	 * Where the frontend says when that ends - a backend handing textures
 	 * over per sync index, calling SyncIndexWaited after each
 	 * wait_sync_index - one full trip of its slots since the texture was
 	 * retired is that, exactly. Otherwise there is nothing to go on but a
-	 * count of presents. */
+	 * count of presents. Every present counts, an idle one too: a state
+	 * loaded before each of them (runahead) retires one each time. */
 	dev->m_present_age++;
 	gs_retire_age(&dev->m_retired_present, dev->m_present_age, dev->m_sync_waits, dev->m_sync_slots,
 		GS_RETIRED_PRESENT_MIN_AGE, retired_present_free);
+}
+
+void gs_device_age_pool(gs_device* dev)
+{
+	gs_device_age_retired(dev);
 	gs_tex_pool_age(gs_device_pool(dev));
 }
 

@@ -279,8 +279,12 @@ void RefPresent::VSyncBase(u32 field, bool registers_written, bool idle_frame)
 	{
 		GSTexture* current;
 
+		/* (since: every present ages the retired present textures, an
+		 * idle one too) */
 		if (!idle_frame)
 			g_gs_device->AgePool();
+		else
+			g_gs_device->AgeRetired();
 
 		/* Before the present begins: the VR eyes are drawn into targets of
 		 * their own, and OpenGL presents into whatever is bound then. */

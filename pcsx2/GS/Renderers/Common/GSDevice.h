@@ -507,6 +507,7 @@ public:
 	bool IsRBSwapped() { return m_rbswapped; }
 
 	void AgePool() { gs_device_age_pool(this); }
+	void AgeRetired() { gs_device_age_retired(this); }
 	void PurgePool() { gs_device_purge_pool(this); }
 
 	__fi static constexpr bool IsDualSourceBlendFactor(u8 factor)

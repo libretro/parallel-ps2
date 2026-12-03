@@ -4,6 +4,18 @@
 
 #include "GSRetireRing.h"
 
+int gs_retire_reserve(struct gs_retire_ring* r, uint32_t cap)
+{
+	struct gs_retired* grown;
+	if (r->cap >= cap)
+		return 1;
+	if (!(grown = (struct gs_retired*)realloc(r->list, cap * sizeof(*grown))))
+		return 0;
+	r->list = grown;
+	r->cap  = cap;
+	return 1;
+}
+
 void gs_retire_add(struct gs_retire_ring* r, void* tex, uint32_t presents,
 	uint32_t waits, gs_retire_free_fn free_fn)
 {

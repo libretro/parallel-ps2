@@ -550,8 +550,11 @@ void gs_present_vsync(gs_present* p, u32 field, bool registers_written, bool idl
 	{
 		gs_texture* current;
 
+		/* (an idle frame keeps the pool as it is, not the retired) */
 		if (!idle_frame)
 			gs_device_age_pool(dev);
+		else
+			gs_device_age_retired(dev);
 
 		/* Before the present begins: the VR eyes are drawn into targets
 		 * of their own, and OpenGL presents into whatever is bound then */

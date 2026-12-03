@@ -765,15 +765,23 @@ Software_(HW) many_sprites 0
 Software_(HW) upload_split 0
 paraLLEl-GS long_block 0
 paraLLEl-GS vu_program 0
-paraLLEl-GS vif_unpack 0"
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack; do
+paraLLEl-GS vif_unpack 0
+Vulkan draw_once 0 runahead
+paraLLEl-GS draw_once 0 runahead
+Software_(HW) draw_once 0 runahead"
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
-echo "$ALLOC_CEILINGS" | while read r c most; do
+echo "$ALLOC_CEILINGS" | while read r c most how; do
 	[ -n "$r" ] || continue
 	renderer=$(echo "$r" | tr _ ' ')
 	rm -rf "$SCRATCH/alloc" && mkdir -p "$SCRATCH/alloc"
-	VN_COUNT_ALLOCS=1 VN_FRAMES=60 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER="$renderer" \
+	# (runahead: a state saved and loaded around every frame, for more
+	# frames than the device reserves retired present textures for)
+	RA=
+	FR=60
+	[ "$how" = runahead ] && RA=VN_RUNAHEAD=1 && FR=600
+	env $RA VN_COUNT_ALLOCS=1 VN_FRAMES=$FR VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER="$renderer" \
 		timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc" v2 > "$SCRATCH/alloc.log" 2>&1 || true
 	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$SCRATCH/alloc.log")
 	if [ -z "$n" ]; then
@@ -797,7 +805,7 @@ echo "$ALLOC_CEILINGS" | while read r c most; do
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, twelve cases on three renderers" ;;
+	0) echo "  allocations during play: none more than before, thirteen cases on three renderers, one with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 
