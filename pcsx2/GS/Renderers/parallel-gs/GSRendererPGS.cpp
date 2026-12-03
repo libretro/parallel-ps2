@@ -514,6 +514,10 @@ bool GSRendererPGS::Init()
 	dev.set_context(*vulkan_ctx);
 	// We'll cycle through a lot of these.
 	dev.init_frame_contexts(12);
+	/* A slot per bit of the sync index mask, and a spare for each and one
+	 * more: room made here, so a VSync never grows them */
+	vsync_images.reserve(32);
+	spare_vsync_images.reserve(33);
 	load_pipelines();
 	dev.set_queue_lock([]() {
 	                     if (hw_render_iface)

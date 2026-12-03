@@ -768,8 +768,11 @@ paraLLEl-GS vu_program 0
 paraLLEl-GS vif_unpack 0
 Vulkan draw_once 0 runahead
 paraLLEl-GS draw_once 0 runahead
-Software_(HW) draw_once 0 runahead"
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once; do
+Software_(HW) draw_once 0 runahead
+paraLLEl-GS scan_field 0
+paraLLEl-GS scan_alp 0
+paraLLEl-GS scan_field 0 runahead"
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 echo "$ALLOC_CEILINGS" | while read r c most how; do
@@ -805,7 +808,7 @@ echo "$ALLOC_CEILINGS" | while read r c most how; do
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, thirteen cases on three renderers, one with runahead" ;;
+	0) echo "  allocations during play: none more than before, fifteen cases on three renderers, two with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 
