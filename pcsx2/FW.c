@@ -157,6 +157,15 @@ typedef struct fw_link
 	u32 pend_head, pend_tail;
 } fw_link;
 
+/* Made with the link: a state is read into stage before it is taken, and
+ * a write's payload is gathered in payload, so neither allocates. */
+typedef struct fw_room
+{
+	fw_link stage;
+	u32 payload[UBUF_TX_QUADS];
+} fw_room;
+static fw_room* s_room;
+
 static fw_device* s_next_dev;
 static fw_device* s_dev;
 static fw_link* s_link;
@@ -542,16 +551,12 @@ static void ubuf_transmit(void)
 		const u32 quads  = n > start ? n - start : 0;
 		if (quads)
 		{
-			u32* payload = (u32*)malloc(quads * 4);
+			u32* payload = s_room->payload;
 			u32 i;
-			if (payload)
-			{
-				for (i = 0; i < quads; i++)
-					payload[i] = bswap32(ubuf_tx_at(start + i));
-				if (s_dev->write(s_dev, offset, payload, quads))
-					raise_intr0(FW_INTR0_PBCntR);
-				free(payload);
-			}
+			for (i = 0; i < quads; i++)
+				payload[i] = bswap32(ubuf_tx_at(start + i));
+			if (s_dev->write(s_dev, offset, payload, quads))
+				raise_intr0(FW_INTR0_PBCntR);
 		}
 		ack_transmit(ACK_COMPLETE);
 	}
@@ -634,13 +639,16 @@ void FWopen(void)
 		return;
 	s_link = (fw_link*)calloc(1, sizeof(fw_link));
 	s_pend = (u8*)malloc(PEND_BYTES);
-	if (!s_link || !s_pend)
+	s_room = (fw_room*)malloc(sizeof(fw_room));
+	if (!s_link || !s_pend || !s_room)
 	{
 		log_cb(RETRO_LOG_ERROR, "FW: out of memory for the link\n");
 		free(s_link);
 		free(s_pend);
+		free(s_room);
 		s_link = NULL;
 		s_pend = NULL;
+		s_room = NULL;
 		s_dev  = NULL;
 		return;
 	}
@@ -655,8 +663,10 @@ void FWclose(void)
 		psxRegs.interrupt &= ~(1u << IopEvt_FW);
 	free(s_link);
 	free(s_pend);
+	free(s_room);
 	s_link = NULL;
 	s_pend = NULL;
+	s_room = NULL;
 	s_dev  = NULL;
 }
 
@@ -975,12 +985,7 @@ void FWStateRead(const void* state, size_t size)
 	}
 	/* Checked before any of it is taken: lengths past their buffers are a
 	 * bad block, not something to run. */
-	link = (fw_link*)malloc(sizeof(fw_link));
-	if (!link)
-	{
-		FWreset();
-		return;
-	}
+	link = &s_room->stage;
 	memcpy(link, p + FW_STATE_REGS + sizeof(phyregs), sizeof(fw_link));
 	if (link->ubuf_rx.count > UBUF_RX_QUADS || link->ubuf_tx.count > UBUF_TX_QUADS
 		|| link->dbuf_rx.count > DBUF_RX_QUADS || link->ubuf_rx.head >= UBUF_RX_QUADS
@@ -990,7 +995,6 @@ void FWStateRead(const void* state, size_t size)
 		|| (s_dev->state_read && !s_dev->state_read(s_dev, p + FW_STATE_REGS + sizeof(phyregs)
 			+ sizeof(fw_link) + PEND_BYTES)))
 	{
-		free(link);
 		log_cb(RETRO_LOG_WARN, "FW: state not loaded; the bus starts over\n");
 		FWreset();
 		return;
@@ -999,7 +1003,6 @@ void FWStateRead(const void* state, size_t size)
 	memcpy(phyregs, p + FW_STATE_REGS, sizeof(phyregs));
 	memcpy(s_link, link, sizeof(fw_link));
 	memcpy(s_pend, p + FW_STATE_REGS + sizeof(phyregs) + sizeof(fw_link), PEND_BYTES);
-	free(link);
 	update_ubuf_rx_level();
 	update_dbuf_rx_level();
 }

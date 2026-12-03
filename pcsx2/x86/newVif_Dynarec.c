@@ -327,9 +327,11 @@ static __fi nVifBlock* dVifCompile(int idx, nVifBlock* block, int isFill)
 
 	/* Room for the longest routine (num 256, every iteration unrolled)
 	 * before the end of this VIF's 8 MB reserve: VIF1's follows VIF0's
-	 * and microVU0's follows VIF1's. Out of room, the cache starts over;
+	 * and microVU0's follows VIF1's. Out of room there or in the hash's
+	 * pool, the cache starts over;
 	 * block is a copy on the caller's stack, so it survives the reset. */
-	if (v->recWritePtr > v->recReserve.baseptr + v->recReserve.size - _256kb)
+	if (v->recWritePtr > v->recReserve.baseptr + v->recReserve.size - _256kb
+	 || vif_hash_low(&v->vifBlocks))
 		dVifReset(idx);
 
 	/* Compile the block now */

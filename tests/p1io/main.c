@@ -35,6 +35,26 @@ static void check(int ok, const char* what)
 		s_bad++;
 }
 
+/* The allocator, wrapped where the linker can (P1IO_COUNT_ALLOCS, see
+ * build.sh): what is allocated while s_counting is set is counted. */
+#ifdef P1IO_COUNT_ALLOCS
+void* __real_malloc(size_t n);
+void* __real_calloc(size_t n, size_t size);
+void* __real_realloc(void* p, size_t n);
+void* __wrap_malloc(size_t n);
+void* __wrap_calloc(size_t n, size_t size);
+void* __wrap_realloc(void* p, size_t n);
+static int s_counting, s_allocs;
+void* __wrap_malloc(size_t n) { s_allocs += s_counting; return __real_malloc(n); }
+void* __wrap_calloc(size_t n, size_t size) { s_allocs += s_counting; return __real_calloc(n, size); }
+void* __wrap_realloc(void* p, size_t n) { s_allocs += s_counting; return __real_realloc(p, n); }
+#define COUNT_BEGIN() (s_allocs = 0, s_counting = 1)
+#define COUNT_CHECK(what) (s_counting = 0, check(s_allocs == 0, what))
+#else
+#define COUNT_BEGIN() ((void)0)
+#define COUNT_CHECK(what) ((void)0)
+#endif
+
 /* ---- the IOP, stubbed -------------------------------------------- */
 
 psxRegisters psxRegs;
@@ -277,7 +297,9 @@ static void test_link(void)
 	check(FWread32(ACK_STAT) >> 28 == 2, "acknowledged pending");
 
 	s_w_count = 0;
+	COUNT_BEGIN();
 	send_block(0xfffe, 0x1234, payload, 3);
+	COUNT_CHECK("a block write allocates nothing");
 	check(s_w_count == 1 && s_w_off == 0xfffe00001234ULL && s_w_quads == 3, "a block write reaches the device");
 	check(!memcmp(s_w_payload, payload, sizeof(payload)), "its payload byte-swapped to the device's order");
 	check(FWread32(ACK_STAT) >> 28 == 1 && (FWread32(INTR0) & (1u << 9)), "acknowledged complete, PBCntR raised");
@@ -987,7 +1009,9 @@ static void test_board_state(void)
 	drain_all();
 	psxRegs.cycle = 50;
 	s_event_set = 0;
+	COUNT_BEGIN();
 	FWStateRead(block, size);
+	COUNT_CHECK("reading a state allocates nothing");
 	check(s_event_set, "a pending disk status is scheduled again from a state");
 	{
 		u32 st;

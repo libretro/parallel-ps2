@@ -824,6 +824,20 @@ static void case_long_block(void)
 	s_kick_pad[s_kick_count - 1] = 600;
 }
 
+/* upload_clut_between, then two frames on VIF1 unpacks one V4-32 quadword
+ * into VU1 data memory: the VIF recompiler meets an unpack while the game
+ * plays. */
+static void case_vif_unpack(void)
+{
+	unsigned i;
+	upload_clut_cut(6);
+	i = s_qw_count;
+	qw(0x01000101u, 0x6C010000u, 0x11111111u, 0x22222222u); /* STCYCL 1,1; UNPACK V4-32 1 at 0 */
+	qw(0x33333333u, 0x44444444u, 0, 0);                     /* ...; NOP NOP                 */
+	kick(i, 2, 2);
+	s_kick_vif1[s_kick_count - 1] = 1;
+}
+
 /* upload_clut_between, then two frames on VIF1 loads a VU1 program of two
  * NOPs, the first with E, and starts it: the VU1 recompiler meets a new
  * program while the game plays. */
@@ -3927,6 +3941,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "upload_cut_pixel", case_upload_cut_pixel, "1" },
 	{ "long_block", case_long_block, "1" },
 	{ "vu_program", case_vu_program, "1" },
+	{ "vif_unpack", case_vif_unpack, "1" },
 	{ "upload_t4_pairs", case_upload_t4_pairs, "1" },
 	{ "readback_parts",  case_readback_parts, "1" },
 	{ "column_passes",   case_column_passes, "1" },

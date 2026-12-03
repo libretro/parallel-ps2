@@ -24,15 +24,23 @@ rm -rf "$OBJ" && mkdir -p "$OBJ"
 for src in "$ROOT/pcsx2/FireWire/p1io.c" "$ROOT/pcsx2/FireWire/fatimg.c" "$ROOT/pcsx2/FireWire/py1desc.c"; do
 	"$CC" $C89 -O2 -g $SANFLAGS $INC -c "$src" -o "$OBJ/$(basename "$src" .c).o"
 done
+# Where the linker wraps malloc (GNU ld: Linux, MinGW), the link's block
+# writes and state reads are counted; a sanitizer brings its own allocator.
+COUNT=
+DEFS=
+case "$("$CC" -dumpmachine 2>/dev/null)" in
+	*linux*|*mingw*)
+		[ -z "$SANFLAGS" ] && DEFS="-DP1IO_COUNT_ALLOCS" && COUNT="-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
+esac
 for src in "$ROOT/pcsx2/FW.c" "$DIR/main.c"; do
-	"$CC" $GNU89 -O2 -g $SANFLAGS $INC -c "$src" -o "$OBJ/$(basename "$src" .c).o"
+	"$CC" $GNU89 -O2 -g $SANFLAGS $DEFS $INC -c "$src" -o "$OBJ/$(basename "$src" .c).o"
 done
 for src in streams/file_stream.c vfs/vfs_implementation.c file/file_path.c file/file_path_io.c \
 	compat/compat_strl.c compat/compat_posix_string.c compat/fopen_utf8.c encodings/encoding_utf.c \
 	string/stdstring.c string/rstrtod.c time/rtime.c; do
 	"$CC" -std=gnu99 -O2 -g -w $SANFLAGS -I$LC/include -c "$LC/$src" -o "$OBJ/lc_$(basename "$src" .c).o"
 done
-"$CC" $SANFLAGS -o "$DIR/p1io_test$EXE" "$OBJ"/*.o
+"$CC" $SANFLAGS $COUNT -o "$DIR/p1io_test$EXE" "$OBJ"/*.o
 rm -rf "$OBJ"
 cd "$DIR"
 "./p1io_test$EXE"

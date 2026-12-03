@@ -6,9 +6,10 @@
  *     key that was not added is not found;
  *   - the shared sentinel is never written: it is all-zero after every
  *     add, so an empty bucket stays empty;
- *   - a reset frees every chain and leaves the buckets empty again, run
- *     after run (LSan sees no chain left behind), and a clear frees them
- *     for good.
+ *   - chains come from the pool the first reset makes, and a reset
+ *     empties it and leaves the buckets empty again, run after run;
+ *   - a full pool keeps no more blocks and says it runs low, which the
+ *     next reset clears; a clear frees the pool for good.
  * C89. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,7 +103,35 @@ int main(void)
 		check(!vif_hash_find(&s_h, 0x0101, KEY(0, run)), "a block is found after a reset");
 	}
 
+	/* Fill the pool: one block per bucket takes a 4-entry chain each,
+	 * 0x8000 buckets the whole pool. */
+	{
+		int kept = 0;
+		nVifBlock* pool = s_h.pool;
+		check(pool && s_h.pool_used == 0 && !vif_hash_low(&s_h), "a reset empties the pool");
+		for (i = 0; i < VIF_HASH_SIZE; i++)
+		{
+			nVifBlock b = make((u32)i, 1, 2, (u32)i + 1);
+			vif_hash_add(&s_h, &b);
+		}
+		for (i = 0; i < VIF_HASH_SIZE; i++)
+		{
+			nVifBlock* f = vif_hash_find(&s_h, (u32)i, KEY(1, 2));
+			if (f)
+			{
+				kept++;
+				check(f >= pool && f < pool + VIF_HASH_POOL, "a chain lies outside the pool");
+			}
+		}
+		check(kept == VIF_HASH_POOL / 4, "a full pool keeps the blocks it has room for, and no more");
+		check(vif_hash_low(&s_h), "a full pool does not run low");
+		check(sentinel_clear(), "a block not kept wrote the shared sentinel");
+		vif_hash_reset(&s_h);
+		check(s_h.pool == pool && !vif_hash_low(&s_h), "a reset keeps the pool and empties it");
+	}
+
 	vif_hash_clear(&s_h);
+	check(!s_h.pool, "a clear frees the pool");
 	for (i = 0; i < VIF_HASH_SIZE; i++)
 		if (s_h.bucket[i])
 		{

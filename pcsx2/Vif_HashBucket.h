@@ -22,19 +22,6 @@
 
 #include "../common/Pcsx2Defs.h"
 
-/* Grow an aligned buffer: the only aligned realloc in the tree, over
- * libretro-common's memalign. */
-static INLINE void* pcsx2_aligned_realloc(void* handle, size_t new_size, size_t align, size_t old_size)
-{
-	void* newbuf = memalign_alloc(align, new_size);
-	if (newbuf && handle)
-	{
-		memcpy(newbuf, handle, old_size < new_size ? old_size : new_size);
-		memalign_free(handle);
-	}
-	return newbuf;
-}
-
 #if defined(_MSC_VER)
 #define VIF_HASH_INLINE __forceinline
 #elif defined(__GNUC__)
@@ -81,12 +68,20 @@ typedef union nVifBlock
  * first two bytes of the block, so the most diverse data sits first in
  * the struct. Buckets are sentinel-terminated flat chains. An empty
  * bucket points at 'empty', the one all-zero sentinel every empty bucket
- * shares; it is never written and never freed, and a bucket gets a chain
- * of its own on its first add. */
+ * shares; it is never written. A bucket gets a chain of its own on its
+ * first add, from the pool made at the first reset: a chain of n entries
+ * (its sentinel included) has room for the next power of two, and moves
+ * to one twice that when full; a reset empties the pool whole. */
+#define VIF_HASH_POOL 0x20000 /* entries: 2 MB */
+/* The cache starts over when the pool has less than this left */
+#define VIF_HASH_POOL_SLACK 0x1000
+
 typedef struct
 {
 	nVifBlock* bucket[VIF_HASH_SIZE];
 	nVifBlock empty;
+	nVifBlock* pool;
+	u32 pool_used;
 } vif_hash_bucket_t;
 
 /* The empty-cell sentinel must be tested before the key compare: it is
@@ -126,49 +121,69 @@ static VIF_HASH_INLINE u32 vif_hash_bucket_size(vif_hash_bucket_t* h, u32 hash_k
 	return size;
 }
 
+/* Room a chain of n entries has: the next power of two, 4 at least (a
+ * 64-byte line). */
+static INLINE u32 vif_hash_room(u32 n)
+{
+	u32 r = 4;
+	while (r < n)
+		r <<= 1;
+	return r;
+}
+
+/* Adds q; when the pool has no room left it is not kept, and the caller,
+ * seeing vif_hash_low, starts the cache over before its next compile. */
 static void vif_hash_add(vif_hash_bucket_t* h, const nVifBlock* q)
 {
 	u32 b    = q->k.hash_key;
 	u32 size = vif_hash_bucket_size(h, b);
 
-	/* +1 for the sentinel already present, +1 for the new entry.
-	 * 64B alignment keeps chain walks inside whole cache lines. The
-	 * shared sentinel is not the bucket's own, so it is not carried over. */
-	nVifBlock* new_bucket = (nVifBlock*)pcsx2_aligned_realloc(
-			h->bucket[b] == &h->empty ? NULL : h->bucket[b],
-			sizeof(nVifBlock) * (size + 2), 64, sizeof(nVifBlock) * (size + 1));
-	if (!new_bucket)
-		return;
-	h->bucket[b] = new_bucket;
+	if (h->bucket[b] == &h->empty || size + 2 > vif_hash_room(size + 1))
+	{
+		const u32 room = vif_hash_room(size + 2);
+		nVifBlock* chain;
+		if (!h->pool || h->pool_used + room > VIF_HASH_POOL)
+			return;
+		chain = h->pool + h->pool_used;
+		h->pool_used += room;
+		/* The shared sentinel is not the bucket's own: nothing to carry */
+		if (h->bucket[b] != &h->empty)
+			memcpy(chain, h->bucket[b], sizeof(nVifBlock) * size);
+		h->bucket[b] = chain;
+	}
 	/* Replace the sentinel with the new block and lay a fresh sentinel. */
 	memcpy(&h->bucket[b][size], q, sizeof(nVifBlock));
 	size++;
 	memset(&h->bucket[b][size], 0, sizeof(nVifBlock));
 }
 
-/* Frees every chain; the buckets are left NULL, for a release. */
+static INLINE int vif_hash_low(const vif_hash_bucket_t* h)
+{
+	return h->pool_used + VIF_HASH_POOL_SLACK > VIF_HASH_POOL;
+}
+
+/* Frees the pool; the buckets are left NULL, for a release. */
 static void vif_hash_clear(vif_hash_bucket_t* h)
 {
 	int i;
 	for (i = 0; i < VIF_HASH_SIZE; i++)
-	{
-		if (h->bucket[i] && h->bucket[i] != &h->empty)
-			memalign_free(h->bucket[i]);
 		h->bucket[i] = NULL;
-	}
+	memalign_free(h->pool);
+	h->pool      = NULL;
+	h->pool_used = 0;
 }
 
-/* Every bucket empty: chains freed, all pointing at the shared sentinel. */
+/* Every bucket empty, pointing at the shared sentinel, and the pool with
+ * them; the first reset, at boot, makes the pool. */
 static void vif_hash_reset(vif_hash_bucket_t* h)
 {
 	int i;
 	memset(&h->empty, 0, sizeof(h->empty));
 	for (i = 0; i < VIF_HASH_SIZE; i++)
-	{
-		if (h->bucket[i] && h->bucket[i] != &h->empty)
-			memalign_free(h->bucket[i]);
 		h->bucket[i] = &h->empty;
-	}
+	if (!h->pool)
+		h->pool = (nVifBlock*)memalign_alloc(64, sizeof(nVifBlock) * VIF_HASH_POOL);
+	h->pool_used = 0;
 }
 
 #endif /* VIF_HASHBUCKET_H */

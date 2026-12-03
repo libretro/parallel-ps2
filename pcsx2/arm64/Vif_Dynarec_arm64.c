@@ -483,7 +483,7 @@ static __fi nVifBlock* dVifCompile(int idx, nVifBlock* block, bool isFill)
 	nVifStruct* v = &nVif[idx];
 
 	/* Check size before the compilation */
-	if (v->recWritePtr >= v->recEndPtr)
+	if (v->recWritePtr >= v->recEndPtr || vif_hash_low(&v->vifBlocks))
 	{
 		log_cb(RETRO_LOG_INFO, "nVif Recompiler Cache Reset! [0x%016" PRIXPTR " > 0x%016" PRIXPTR "]\n",
 			(uptr)v->recWritePtr, (uptr)v->recEndPtr);
