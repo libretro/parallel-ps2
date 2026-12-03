@@ -4,7 +4,7 @@ add_granite_internal_lib(granite-vulkan
         device.cpp device.hpp
         buffer_pool.cpp buffer_pool.hpp
         image.cpp image.hpp
-        cookie.cpp cookie.hpp
+        cookie.hpp
         sampler.hpp
         cmd_pool.c cmd_pool.h command_pool.hpp
         sync_pool.c sync_pool.h
@@ -15,7 +15,6 @@ add_granite_internal_lib(granite-vulkan
         buffer.cpp buffer.hpp
         semaphore.cpp semaphore.hpp
         memory_allocator.cpp memory_allocator.hpp
-        fence.hpp fence.cpp
         format.hpp
         limits.hpp
         quirks.hpp

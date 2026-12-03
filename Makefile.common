@@ -576,10 +576,8 @@ SOURCES_CXX += \
 	$(GRANITE_DIR)/vulkan/buffer_pool.cpp \
 	$(GRANITE_DIR)/vulkan/command_buffer.cpp \
 	$(GRANITE_DIR)/vulkan/context.cpp \
-	$(GRANITE_DIR)/vulkan/cookie.cpp \
 	$(GRANITE_DIR)/vulkan/descriptor_set.cpp \
 	$(GRANITE_DIR)/vulkan/device.cpp \
-	$(GRANITE_DIR)/vulkan/fence.cpp \
 	$(GRANITE_DIR)/vulkan/image.cpp \
 	$(GRANITE_DIR)/vulkan/memory_allocator.cpp \
 	$(GRANITE_DIR)/vulkan/render_pass.cpp \

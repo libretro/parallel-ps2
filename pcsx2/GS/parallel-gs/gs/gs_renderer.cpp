@@ -1410,7 +1410,7 @@ GSRenderer::GSRenderer(PageTracker &tracker_)
 				timeline->wait_timeline(last_waited);
 			else
 			{
-				VkFence fence = submit_vk_fences[last_waited % MaxSubmitFences];
+				VkFence fence = submit_fences[last_waited % MaxSubmitFences];
 				device->get_device_table().vkWaitForFences(device->get_device(), 1, &fence, VK_TRUE, UINT64_MAX);
 			}
 
@@ -1564,6 +1564,14 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	{
 		timeline = device->request_semaphore(VK_SEMAPHORE_TYPE_TIMELINE);
 		descriptor_timeline = device->request_semaphore(VK_SEMAPHORE_TYPE_TIMELINE);
+	}
+	else
+	{
+		VkFenceCreateInfo info = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+		for (auto &fence : submit_fences)
+			if (fence == VK_NULL_HANDLE &&
+			    device->get_device_table().vkCreateFence(device->get_device(), &info, nullptr, &fence) != VK_SUCCESS)
+				return false;
 	}
 	init_luts();
 
@@ -1813,6 +1821,10 @@ GSRenderer::~GSRenderer()
 
 	if (timeline_thread.joinable())
 		timeline_thread.join();
+	/* Every value was waited for by the thread before it stopped */
+	for (auto &fence : submit_fences)
+		if (fence != VK_NULL_HANDLE)
+			device->get_device_table().vkDestroyFence(device->get_device(), fence, nullptr);
 	retro_eventcount_free(&submitted_event);
 	retro_eventcount_free(&signalled_event);
 	retro_eventcount_free(&small_built_event);
@@ -1942,7 +1954,7 @@ void GSRenderer::flush_submit(uint64_t value)
 	{
 		Vulkan::Semaphore sem;
 		async_transfer_cmd->end_region();
-		device->submit(async_transfer_cmd, nullptr, 1, &sem);
+		device->submit(async_transfer_cmd, 1, &sem);
 		device->add_wait_semaphore(Vulkan::CommandBuffer::Type::Generic, std::move(sem),
 		                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, true);
 	}
@@ -1996,9 +2008,9 @@ void GSRenderer::flush_submit(uint64_t value)
 		uint32_t slot = uint32_t(value % MaxSubmitFences);
 		if (value > MaxSubmitFences)
 			wait_timeline(value - MaxSubmitFences);
-		submit_fences[slot].reset();
-		device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &submit_fences[slot], nullptr);
-		submit_vk_fences[slot] = submit_fences[slot]->get_fence();
+		if (value > MaxSubmitFences)
+			device->get_device_table().vkResetFences(device->get_device(), 1, &submit_fences[slot]);
+		device->submit_empty_signal(Vulkan::CommandBuffer::Type::Generic, submit_fences[slot]);
 	}
 
 	if (value)
@@ -2006,7 +2018,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		if (timeline)
 		{
 			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(*timeline, value);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, nullptr, binary.get());
+			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, binary.get());
 		}
 		last_submitted_timeline.store(value, PGS::memory_order_release);
 		retro_eventcount_notify(&submitted_event);
@@ -2026,7 +2038,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		{
 			Vulkan::Semaphore binary =
 					device->request_timeline_semaphore_as_binary(*descriptor_timeline, next_descriptor_timeline_signal++);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, nullptr, binary.get());
+			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, binary.get());
 		}
 	}
 

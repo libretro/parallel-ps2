@@ -855,10 +855,10 @@ void Device::request_staging_block_nolock(BufferBlock &block, VkDeviceSize size)
 	request_block(*this, block, size, managers.staging, frame().staging_blocks);
 }
 
-void Device::submit(CommandBufferHandle &cmd, Fence *fence, unsigned semaphore_count, Semaphore *semaphores)
+void Device::submit(CommandBufferHandle &cmd, unsigned semaphore_count, Semaphore *semaphores)
 {
 	LOCK();
-	submit_nolock(std::move(cmd), fence, semaphore_count, semaphores);
+	submit_nolock(std::move(cmd), semaphore_count, semaphores);
 }
 
 void Device::submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_to_queues)
@@ -875,7 +875,7 @@ void Device::submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_t
 		flush_frame_nolock(QueueIndices(bit));
 	});
 
-	submit_nolock(std::move(cmd), nullptr, 0, nullptr);
+	submit_nolock(std::move(cmd), 0, nullptr);
 
 	// Avoid self-sync which causes a loop.
 	sync_to_queues &= ~(1u << physical_type);
@@ -911,7 +911,7 @@ QueueIndices Device::get_physical_queue_type(CommandBuffer::Type queue_type) con
 	return QueueIndices(queue_type);
 }
 
-void Device::submit_nolock(CommandBufferHandle cmd, Fence *fence, unsigned semaphore_count, Semaphore *semaphores)
+void Device::submit_nolock(CommandBufferHandle cmd, unsigned semaphore_count, Semaphore *semaphores)
 {
 	auto type = cmd->get_command_buffer_type();
 	auto physical_type = get_physical_queue_type(type);
@@ -920,49 +920,31 @@ void Device::submit_nolock(CommandBufferHandle cmd, Fence *fence, unsigned semap
 	cmd->end();
 	submissions.push_back(std::move(cmd));
 
-	InternalFence signalled_fence;
-
-	if (fence || semaphore_count)
-	{
-		submit_queue(physical_type, fence ? &signalled_fence : nullptr,
-		             nullptr,
-		             semaphore_count, semaphores);
-	}
-
-	if (fence)
-	{
-		VK_ASSERT(!*fence);
-		if (signalled_fence.value)
-			*fence = Fence(handle_pool.fences.allocate(this, signalled_fence.value, signalled_fence.timeline));
-		else
-			*fence = Fence(handle_pool.fences.allocate(this, signalled_fence.fence));
-	}
+	if (semaphore_count)
+		submit_queue(physical_type, nullptr, nullptr, semaphore_count, semaphores);
 
 	decrement_frame_counter_nolock();
 }
 
-void Device::submit_empty(CommandBuffer::Type type, Fence *fence, SemaphoreHolder *semaphore)
+void Device::submit_empty(CommandBuffer::Type type, SemaphoreHolder *semaphore)
 {
 	VK_ASSERT(!semaphore || !semaphore->is_proxy_timeline());
 	LOCK();
-	submit_empty_nolock(get_physical_queue_type(type), fence, semaphore);
+	submit_empty_nolock(get_physical_queue_type(type), semaphore);
 }
 
-void Device::submit_empty_nolock(QueueIndices physical_type, Fence *fence,
-                                 SemaphoreHolder *semaphore)
+void Device::submit_empty_nolock(QueueIndices physical_type, SemaphoreHolder *semaphore)
+{
+	submit_queue(physical_type, nullptr, semaphore, 0, nullptr);
+}
+
+void Device::submit_empty_signal(CommandBuffer::Type type, VkFence fence)
 {
 	InternalFence signalled_fence = {};
-
-	submit_queue(physical_type, fence ? &signalled_fence : nullptr, semaphore,
-	             0, nullptr);
-
-	if (fence)
-	{
-		if (signalled_fence.value)
-			*fence = Fence(handle_pool.fences.allocate(this, signalled_fence.value, signalled_fence.timeline));
-		else
-			*fence = Fence(handle_pool.fences.allocate(this, signalled_fence.fence));
-	}
+	VK_ASSERT(!ext.vk12_features.timelineSemaphore);
+	signalled_fence.fence = fence;
+	LOCK();
+	submit_queue(get_physical_queue_type(type), &signalled_fence, nullptr, 0, nullptr);
 }
 
 void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence,
@@ -985,9 +967,8 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 	                   timeline_semaphore, timeline_value,
 	                   fence, semaphore_count, semaphores);
 
-	VkFence cleared_fence = fence && !ext.vk12_features.timelineSemaphore ?
-	                        granite_sync_pool_fence(&managers.sync) :
-	                        VK_NULL_HANDLE;
+	VkFence cleared_fence = !fence || ext.vk12_features.timelineSemaphore ? VK_NULL_HANDLE :
+	                        fence->fence ? fence->fence : granite_sync_pool_fence(&managers.sync);
 	if (fence)
 		fence->fence = cleared_fence;
 
@@ -1304,9 +1285,8 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 	for (size_t i = 0, submissions_size = submissions.size(); i < submissions_size; i++)
 		composer.add_command_buffer(submissions[i]->get_command_buffer());
 
-	VkFence cleared_fence = fence && !ext.vk12_features.timelineSemaphore ?
-	                        granite_sync_pool_fence(&managers.sync) :
-	                        VK_NULL_HANDLE;
+	VkFence cleared_fence = !fence || ext.vk12_features.timelineSemaphore ? VK_NULL_HANDLE :
+	                        fence->fence ? fence->fence : granite_sync_pool_fence(&managers.sync);
 
 	if (fence)
 		fence->fence = cleared_fence;
@@ -1511,10 +1491,6 @@ void Device::free_memory_nolock(const DeviceAllocation &alloc)
 void Device::drain_deferred(PerFrame &f)
 {
 	deferred.wait_and_recycle_fences.drain([&](VkFence v) { f.wait_and_recycle_fences.push_back(v); });
-	deferred.reset_fences.drain([&](VkFence v) {
-		table->vkResetFences(device, 1, &v);
-		granite_sync_pool_recycle_fence(&managers.sync, v);
-	});
 	deferred.allocations.drain([&](const DeviceAllocation &v) { f.allocations.push_back(v); });
 	deferred.destroyed_framebuffers.drain([&](VkFramebuffer v) { f.destroyed_framebuffers.push_back(v); });
 	deferred.destroyed_image_views.drain([&](const CachedImageView &v) { f.destroyed_image_views.push_back(v); });
@@ -1528,11 +1504,6 @@ void Device::drain_deferred(PerFrame &f)
 
 
 /* Handed back without a lock (Device::deferred), from any thread. */
-void Device::reset_fence(VkFence fence, bool observed_wait)
-{
-	reset_fence_nolock(fence, observed_wait);
-}
-
 void Device::destroy_buffer(VkBuffer buffer)
 {
 	destroy_buffer_nolock(buffer);
@@ -1596,14 +1567,6 @@ void Device::destroy_semaphore_nolock(VkSemaphore semaphore)
 void Device::recycle_semaphore_nolock(VkSemaphore semaphore)
 {
 	deferred.recycled_semaphores.push(semaphore);
-}
-
-void Device::reset_fence_nolock(VkFence fence, bool observed_wait)
-{
-	if (observed_wait)
-		deferred.reset_fences.push(fence);
-	else
-		deferred.wait_and_recycle_fences.push(fence);
 }
 
 void Device::destroy_image_nolock(VkImage image)
@@ -2611,6 +2574,11 @@ uint64_t Device::allocate_cookie()
 {
 	// Reserve lower bits for "special purposes".
 	return cookie.fetch_add(32, PGS::memory_order_relaxed) + 32;
+}
+
+Cookie::Cookie(Device *device)
+    : cookie(device->allocate_cookie())
+{
 }
 
 const RenderPass &Device::request_render_pass(const RenderPassInfo &info, bool compatible)

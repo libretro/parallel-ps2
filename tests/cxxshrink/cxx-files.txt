@@ -28,14 +28,11 @@ pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_pool.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/context.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/context.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/cookie.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/cookie.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/descriptor_set.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/descriptor_set.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/device.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/device.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/fence.cpp
-pcsx2/GS/parallel-gs/Granite/vulkan/fence.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/format.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/image.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/image.hpp

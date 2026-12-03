@@ -26,7 +26,6 @@
 #include "buffer.hpp"
 #include "command_buffer.hpp"
 #include "command_pool.hpp"
-#include "fence.hpp"
 #include "sync_pool.h"
 #include "image.hpp"
 #include "memory_allocator.hpp"
@@ -64,7 +63,6 @@ struct HandlePool
 	VulkanObjectPool<Image> images;
 	VulkanObjectPool<ImageView> image_views;
 	VulkanObjectPool<BufferView> buffer_views;
-	VulkanObjectPool<FenceHolder> fences;
 	VulkanObjectPool<SemaphoreHolder> semaphores;
 	VulkanObjectPool<CommandBuffer> command_buffers;
 	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
@@ -112,8 +110,6 @@ public:
 	// Don't want to expose a lot of internal guts to make this work.
 	friend class SemaphoreHolder;
 	friend struct SemaphoreHolderDeleter;
-	friend class FenceHolder;
-	friend struct FenceHolderDeleter;
 	friend class Buffer;
 	friend struct BufferDeleter;
 	friend class BufferView;
@@ -240,12 +236,15 @@ public:
 	CommandBufferHandle request_command_buffer(CommandBuffer::Type type = CommandBuffer::Type::Generic);
 	CommandBufferHandle request_command_buffer_for_thread(unsigned thread_index, CommandBuffer::Type type = CommandBuffer::Type::Generic);
 
-	void submit(CommandBufferHandle &cmd, Fence *fence = nullptr,
+	void submit(CommandBufferHandle &cmd,
 	            unsigned semaphore_count = 0, Semaphore *semaphore = nullptr);
 
 	void submit_empty(CommandBuffer::Type type,
-	                  Fence *fence = nullptr,
 	                  SemaphoreHolder *semaphore = nullptr);
+
+	/* Without timeline semaphores: what is submitted to the queue so far
+	 * signals fence, the caller's own, unsignalled. */
+	void submit_empty_signal(CommandBuffer::Type type, VkFence fence);
 	// Mark that there have been work submitted in this frame context outside our control
 	// that accesses resources Vulkan::Device owns.
 	void submit_discard(CommandBufferHandle &cmd);
@@ -459,7 +458,6 @@ private:
 	struct Deferred
 	{
 		Util::DeferredList<VkFence> wait_and_recycle_fences;
-		Util::DeferredList<VkFence> reset_fences; /* waited on already */
 		Util::DeferredList<DeviceAllocation> allocations;
 		Util::DeferredList<VkFramebuffer> destroyed_framebuffers;
 		Util::DeferredList<CachedImageView> destroyed_image_views;
@@ -490,6 +488,8 @@ private:
 		uint32_t has_incoming_queue_dependencies = 0;
 	} queue_data[QUEUE_INDEX_COUNT];
 
+	/* A fence set on the way in is the caller's, signalled in place of
+	 * one from the pool. */
 	struct InternalFence
 	{
 		VkFence fence;
@@ -568,7 +568,6 @@ private:
 	void destroy_semaphore(VkSemaphore semaphore);
 	void recycle_semaphore(VkSemaphore semaphore);
 	void free_memory(const DeviceAllocation &alloc);
-	void reset_fence(VkFence fence, bool observed_wait);
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
 	void destroy_buffer_nolock(VkBuffer buffer);
@@ -580,16 +579,14 @@ private:
 	void recycle_semaphore_nolock(VkSemaphore semaphore);
 	void free_memory_nolock(const DeviceAllocation &alloc);
 	void destroy_descriptor_pool_nolock(VkDescriptorPool desc_pool);
-	void reset_fence_nolock(VkFence fence, bool observed_wait);
 
 	void flush_frame_nolock();
 	CommandBufferHandle request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type);
 	void submit_discard_nolock(CommandBufferHandle &cmd);
 	void submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_to_queues);
-	void submit_nolock(CommandBufferHandle cmd, Fence *fence,
+	void submit_nolock(CommandBufferHandle cmd,
 	                   unsigned semaphore_count, Semaphore *semaphore);
-	void submit_empty_nolock(QueueIndices physical_type, Fence *fence,
-	                         SemaphoreHolder *semaphore);
+	void submit_empty_nolock(QueueIndices physical_type, SemaphoreHolder *semaphore);
 	void add_wait_semaphore_nolock(QueueIndices type, Semaphore semaphore,
 	                               VkPipelineStageFlags2 stages, bool flush);
 
