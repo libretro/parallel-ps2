@@ -47,9 +47,7 @@ mem8_t iopHwRead8_Page1( u32 addr )
 		/* for use of serial port ignore for now */
 		/* case 0x50: ret = serial_read8(); break; */
 
-#if !defined(__SWITCH2__)
 		mcase(HW_DEV9_DATA): ret = DEV9read8( addr ); break;
-#endif
 
 		mcase(HW_CDR_DATA0): ret = cdrRead0(); break;
 		mcase(HW_CDR_DATA1): ret = cdrRead1(); break;
@@ -257,11 +255,9 @@ static __fi u32 _HwRead_16or32_Page1( u32 addr, int size )
 
 			/* ------------------------------------------------------------------------ */
 
-#if !defined(__SWITCH2__)
 			mcase(0x1f80146e):
 				ret = DEV9read16( addr );
 			break;
-#endif
 
 			default:
 				ret = iop_hw_load32(addr);

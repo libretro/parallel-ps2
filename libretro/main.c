@@ -3,9 +3,7 @@
 #endif
 
 #include <retro_atomic.h>
-#if !defined(__SWITCH2__)
 #include <faulthandler.h>
-#endif
 #include "common/Pcsx2Defs.h"
 #include "audio_queue.h"
 #include "state_ext.h"
@@ -144,13 +142,9 @@ static void cpu_thread_entry_trampoline(void* arg)
 	 * before the frontend's first read, and cleared before the join. */
 	mtgs_set_producer_thread(1);
 	/* Registered for the whole entry, so every way out unregisters. */
-#if !defined(__SWITCH2__)
 	retro_faulthandler_register_thread();
-#endif
 	cpu_thread_entry(&cpu_thread_boot_params);
-#if !defined(__SWITCH2__)
 	retro_faulthandler_unregister_thread();
-#endif
 	mtgs_set_producer_thread(0);
 }
 
@@ -498,7 +492,6 @@ static bool renderer_is(const char* name)
  * DEV9hdd.raw, created lazily so the option works without any file
  * management on the user's part; an image that already exists is used
  * as-is regardless of the size option. Returns the name chosen. */
-#if !defined(__SWITCH2__)
 static const char* dev9_ensure_hdd_image(u32 size_sectors)
 {
 	static const char* const names[] = { "DEV9hdd.chd", "DEV9hdd.vhd" };
@@ -526,12 +519,6 @@ static const char* dev9_ensure_hdd_image(u32 size_sectors)
 	free(path);
 	return "DEV9hdd.raw";
 }
-#else
-static const char* dev9_ensure_hdd_image(u32 size_sectors)
-{
-	return "DEV9hdd.raw";
-}
-#endif
 
 static void check_variables(bool first_run)
 {
@@ -2522,7 +2509,6 @@ static void libretro_pick_arcade_bios(void)
  * identity files and the I/O board's dongles and cards. Sets up the board,
  * the HDD, the NVRAM and the patches; false when the descriptor is not
  * one. */
-#if !defined(__SWITCH2__)
 static bool libretro_load_python2(const char* path)
 {
 	py2_desc* d    = (py2_desc*)calloc(1, sizeof(py2_desc));
@@ -2584,12 +2570,6 @@ done:
 	free(d);
 	return ok;
 }
-#else
-static bool libretro_load_python2(const char* path)
-{
-	return false;  /* Python 2 not available on Switch 2 */
-}
-#endif
 
 /* A Konami Python 1 game: its descriptor names the board's storage and
  * files and the memory card the game keeps. Puts the board on the i.LINK
@@ -3620,10 +3600,8 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 		bool fastcdvd;
 		var.key   = "pcsx2_fastcdvd";
 		var.value = NULL;
-
 		fastcdvd  = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var)
 			&& var.value && !strcmp(var.value, "enabled");
-
 		ret = lrps2_ingame_patches(game_serial,
 				game_crc,
 				setting_renderer,

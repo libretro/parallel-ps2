@@ -30,7 +30,7 @@
 #include <algorithm>
 #include <string.h>
 
-#if !defined(_WIN32)
+#ifndef _WIN32
 #include <dlfcn.h>
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN

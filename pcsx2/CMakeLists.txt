@@ -92,9 +92,11 @@ if(ANDROID)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE WANT_IFADDRS)
 endif()
 
-if(NINTENDO_SWITCH2)
-	# libounce doesn't provide sys/mman.h
-	target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_LIBNX __SWITCH2__)
+if(SWITCH2)
+	# What RetroArch's Makefile.libounce defines: libounce is libnx-shaped,
+	# so libretro-common takes its libnx paths, and the toolchain is not Linux.
+	target_compile_definitions(PCSX2_FLAGS INTERFACE __SWITCH2__ __SWITCH__=1 SWITCH=1 HAVE_LIBNX=1)
+	target_compile_options(PCSX2_FLAGS INTERFACE -U__linux__ -U__linux)
 endif()
 
 # Main pcsx2 source
@@ -786,11 +788,41 @@ set(pcsx2x86Headers
 # The pcap backend is opt-in behind PCAP: it hard-links libpcap on
 # POSIX, and the Sockets api covers ethernet without any system
 # dependency.
-# Not available on Switch 2: libounce doesn't provide mmap or network APIs.
-if(NOT NINTENDO_SWITCH2)
-	set(pcsx2DEV9Sources
+set(pcsx2DEV9Sources
+	DEV9/DEV9.c
+	DEV9/flash.c
+	DEV9/smap.c
+	DEV9/ATA/ATA_Info.c
+	DEV9/ATA/ATA_State.c
+	DEV9/ATA/ATA_Transfer.c
+	DEV9/ATA/Commands/ATA_CmdDMA.c
+	DEV9/ATA/Commands/ATA_CmdExecuteDeviceDiag.c
+	DEV9/ATA/Commands/ATA_CmdNoData.c
+	DEV9/ATA/Commands/ATA_CmdPIOData.c
+	DEV9/ATA/Commands/ATA_CmdSMART.c
+	DEV9/ATA/Commands/ATA_Command.c
+	DEV9/ATA/Commands/ATA_SCE.c
+	DEV9/ATA/HddCreate.c
+	DEV9/ATA/HddImage.c
+)
+set(pcsx2DEV9Headers
+	DEV9/ATA/ATA.h
+	DEV9/ATA/HddCreate.h
+	DEV9/ATA/HddImage.h
+	DEV9/DEV9.h
+	DEV9/DEV9irq.h
+	DEV9/DEV9mmio.h
+	DEV9/netio.h
+	DEV9/smap.h
+)
+# The network behind the SMAP. libounce has no socket API, so the Switch 2
+# gets the adapter without one (net_none.c): DEV9, its HDD and the arcade
+# boards still work, and Ethernet reports no link.
+if(SWITCH2)
+	list(APPEND pcsx2DEV9Sources DEV9/net_none.c)
+else()
+	list(APPEND pcsx2DEV9Sources
 		DEV9/AdapterUtils.c
-		DEV9/DEV9.c
 		DEV9/InternalServers/DHCP_Server.c
 		DEV9/InternalServers/DNS_Server.c
 		DEV9/PacketReader/netpkt.c
@@ -799,39 +831,17 @@ if(NOT NINTENDO_SWITCH2)
 		DEV9/Sessions/ICMP_Session/ICMP_Session.c
 		DEV9/Sessions/TCP_Session/TCP_Session.c
 		DEV9/Sessions/UDP_Session/UDP_Session.c
-		DEV9/flash.c
 		DEV9/net.c
-		DEV9/smap.c
 		DEV9/sockets.c
-		DEV9/ATA/ATA_Info.c
-		DEV9/ATA/ATA_State.c
-		DEV9/ATA/ATA_Transfer.c
-		DEV9/ATA/Commands/ATA_CmdDMA.c
-		DEV9/ATA/Commands/ATA_CmdExecuteDeviceDiag.c
-		DEV9/ATA/Commands/ATA_CmdNoData.c
-		DEV9/ATA/Commands/ATA_CmdPIOData.c
-		DEV9/ATA/Commands/ATA_CmdSMART.c
-		DEV9/ATA/Commands/ATA_Command.c
-		DEV9/ATA/Commands/ATA_SCE.c
-		DEV9/ATA/HddCreate.c
-		DEV9/ATA/HddImage.c
 	)
-	set(pcsx2DEV9Headers
-		DEV9/ATA/ATA.h
-		DEV9/ATA/HddCreate.h
-		DEV9/ATA/HddImage.h
+	list(APPEND pcsx2DEV9Headers
 		DEV9/AdapterUtils.h
-		DEV9/DEV9.h
-		DEV9/DEV9irq.h
-		DEV9/DEV9mmio.h
 		DEV9/InternalServers/DHCP_Server.h
 		DEV9/InternalServers/DNS_Server.h
 		DEV9/PacketReader/netpkt.h
 		DEV9/PacketReader/IP/UDP/DNS/DNS_Packet.h
 		DEV9/Sessions/Session.h
 		DEV9/net.h
-		DEV9/netio.h
-		DEV9/smap.h
 		DEV9/sockets.h
 	)
 	if(PCAP)
@@ -839,9 +849,6 @@ if(NOT NINTENDO_SWITCH2)
 		target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_PCAP)
 		target_link_libraries(PCSX2_FLAGS INTERFACE pcap)
 	endif()
-else()
-	set(pcsx2DEV9Sources)
-	set(pcsx2DEV9Headers)
 endif()
 set(pcsx2USBSources
 	USB/libretro-usb/bus.c
@@ -902,8 +909,7 @@ set(pcsx2ZipToolsHeaders)
 # interpreters are used instead; a hardware renderer (paraLLEl-GS) avoids the
 # x86 GS SW rasterizer codegen. Emptied here so the lists below expand to
 # nothing on aarch64 while x86_64 is unaffected.
-#
-if(NOT _M_X86 AND NOT NINTENDO_SWITCH2)
+if(NOT _M_X86 AND NOT SWITCH2)
 	# CpuState.c lives under x86/ but only defines the EE/IOP/FPU register
 	# state (cpuRegs/psxRegs/fpuRegs) that the interpreter needs too, so keep it.
 	# Everything else here is the x86 recompiler; arm64 provides its own

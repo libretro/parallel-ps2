@@ -57,7 +57,10 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_pipe.c
 )
 
-if(NOT NINTENDO_SWITCH2)
+# libounce delivers no fault signals: faulthandler.h with nothing behind it.
+if(SWITCH2)
+   target_sources(pcsx2_libretro PRIVATE ${CMAKE_SOURCE_DIR}/libretro/faulthandler_none.c)
+else()
    target_sources(pcsx2_libretro PRIVATE
       ${CMAKE_SOURCE_DIR}/libretro/libretro-common/faulthandler/faulthandler.c
    )
@@ -97,10 +100,6 @@ target_compile_definitions(pcsx2_libretro PRIVATE
    HAVE_RCHD_FLAC
    HAVE_RCHD_ZSTD
 )
-
-if(NINTENDO_SWITCH2)
-	target_compile_definitions(pcsx2_libretro PRIVATE __SWITCH2__)
-endif()
 
 target_link_libraries(pcsx2_libretro PRIVATE
 	PCSX2_FLAGS
@@ -145,7 +144,7 @@ set_target_properties(pcsx2_libretro PROPERTIES
    PREFIX ""
 )
 
-if(NINTENDO_SWITCH2)
+if(SWITCH2)
 	set_target_properties(pcsx2_libretro PROPERTIES
 		SUFFIX ".elf"
 		NO_SONAME TRUE
@@ -166,6 +165,12 @@ if(NINTENDO_SWITCH2)
 			"${CMAKE_BINARY_DIR}/nro/pcsx2_libretro_libounce.nro"
 		VERBATIM
 	)
+	# The libounce CI job collects the ELF from the build root.
+	add_custom_command(TARGET pcsx2_libretro POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E copy
+			"$<TARGET_FILE:pcsx2_libretro>" "${CMAKE_BINARY_DIR}/pcsx2_libretro_libounce.elf"
+		VERBATIM
+	)
 endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
@@ -181,13 +186,6 @@ if(PACKAGE_MODE)
 else(PACKAGE_MODE)
     install(TARGETS pcsx2_libretro DESTINATION ${CMAKE_SOURCE_DIR}/bin)
 endif(PACKAGE_MODE)
-
-# The libretro buildbot expects the .so/.elf directly in the build dir root
-# (it does `mv $BUILD_DIR/pcsx2_libretro... ...`), while the GitHub/standalone
-# packaging uses bin/. Copy it to the build root too so both layouts work.
-add_custom_command(TARGET pcsx2_libretro POST_BUILD
-	COMMAND ${CMAKE_COMMAND} -E copy
-		$<TARGET_FILE:pcsx2_libretro> ${CMAKE_BINARY_DIR}/$<IF:$<BOOL:${NINTENDO_SWITCH2}>,pcsx2_libretro_libounce.elf,pcsx2_libretro.so>)
 
 # The smoke gate loads the core the moment it links and walks the
 # lifecycle a frontend performs before any content exists: init, the
@@ -214,4 +212,3 @@ if(LRPS2_SMOKE_GATE)
       COMMENT "smoke gate: libretro lifecycle against the freshly linked core"
       VERBATIM)
 endif()
-

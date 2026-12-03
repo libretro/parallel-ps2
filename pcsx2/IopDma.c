@@ -126,7 +126,6 @@ void psxDma8(u32 madr, u32 bcr, u32 chcr)
 
 	switch (chcr & 0x01000201)
 	{
-#if !defined(__SWITCH2__)
 		case 0x01000201: /* cpu to dev9 transfer */
 			DEV9writeDMA8Mem((u32*)&iopMem->Main[madr & 0x1fffff], size);
 			break;
@@ -134,7 +133,6 @@ void psxDma8(u32 madr, u32 bcr, u32 chcr)
 		case 0x01000200: /* dev9 to cpu transfer */
 			DEV9readDMA8Mem((u32*)&iopMem->Main[madr & 0x1fffff], size);
 			break;
-#endif
 
 		default:
 			break;

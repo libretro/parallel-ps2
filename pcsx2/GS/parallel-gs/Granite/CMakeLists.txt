@@ -11,11 +11,7 @@ if (CMAKE_COMPILER_IS_GNUCXX OR (${CMAKE_CXX_COMPILER_ID} MATCHES "Clang"))
     if (${CMAKE_CXX_COMPILER_ID} MATCHES "Clang")
         set(GRANITE_CXX_FLAGS ${GRANITE_CXX_FLAGS} -Wno-backslash-newline-escape)
     endif()
-    # -msse3 is x86-only: when building for ARM (e.g., Switch 2), skip it.
-    # For cross-compilation, check if the target CPU is ARM; for native builds,
-    # check the system processor. During toolchain evaluation CMAKE_SYSTEM_PROCESSOR
-    # may not be reliable, so also check for the presence of NINTENDO_SWITCH2 or other ARM flags.
-    if (CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)" AND NOT (NINTENDO_SWITCH2 OR ANDROID))
+    if (CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)" AND NOT SWITCH2)
         set(GRANITE_CXX_FLAGS ${GRANITE_CXX_FLAGS} -msse3)
     endif()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")

@@ -37,6 +37,7 @@ static __fi void execI(void)
 	}
 
 	psxRegs.code = iopMemRead32(psxRegs.pc);
+
 	psxRegs.pc+= 4;
 	psxRegs.cycle++;
 

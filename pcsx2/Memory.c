@@ -400,21 +400,12 @@ static mem16_t _ext_memRead16_8(u32 mem) { return SPU2read(mem); }
 static void _ext_memWrite16_8(u32 mem, mem16_t value) { SPU2write(mem, value); }
 
 /* page kind 7 (dev9): 8/16/32 MMIO with the address mask, others miss. */
-#if !defined(__SWITCH2__)
 static mem8_t  _ext_memRead8_7 (u32 mem) { return DEV9read8 (mem & ~0xa4000000); }
 static mem16_t _ext_memRead16_7(u32 mem) { return DEV9read16(mem & ~0xa4000000); }
 static mem32_t _ext_memRead32_7(u32 mem) { return DEV9read32(mem & ~0xa4000000); }
 static void _ext_memWrite8_7 (u32 mem, mem8_t  value) { DEV9write8 (mem & ~0xa4000000, value); }
 static void _ext_memWrite16_7(u32 mem, mem16_t value) { DEV9write16(mem & ~0xa4000000, value); }
 static void _ext_memWrite32_7(u32 mem, mem32_t value) { DEV9write32(mem & ~0xa4000000, value); }
-#else
-static mem8_t  _ext_memRead8_7 (u32 mem) { return 0; }
-static mem16_t _ext_memRead16_7(u32 mem) { return 0; }
-static mem32_t _ext_memRead32_7(u32 mem) { return 0; }
-static void _ext_memWrite8_7 (u32 mem, mem8_t  value) { }
-static void _ext_memWrite16_7(u32 mem, mem16_t value) { }
-static void _ext_memWrite32_7(u32 mem, mem32_t value) { }
-#endif
 
 /* page kind 6 (gsm): only the 128-bit read arm is still referenced here --
  * the GS tables below name gsRead8/16/32 and gsWrite* directly. */

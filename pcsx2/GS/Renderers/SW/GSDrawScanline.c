@@ -615,75 +615,9 @@ static GS_VEC_INLINE int test_alpha(VI* test, VI* fm, VI* zm, VI ga, const GSSca
 
 static const int s_offsets[] = {0, 2, 8, 10, 16, 18, 24, 26}; /* gs_column_table16[0] */
 
-static GS_VEC_INLINE u8* scan_mem(const GSScanlineGlobalData* global, int addr, unsigned offset)
-{
-	u32 byte = (u32)addr * 2 + offset;
-#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
-	byte &= (global->sel.hires ? 4 * VM_SIZE : VM_SIZE) - 1;
-#endif
-	return (u8*)global->vm + byte;
-}
-
-static GS_VEC_INLINE VI scan_load(const GSScanlineGlobalData* global, int addr)
-{
-#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
-	const u32 size = global->sel.hires ? 4 * VM_SIZE : VM_SIZE;
-	const u32 first = ((u32)addr * 2) & (size - 1);
-	const u32 second = (first + 16) & (size - 1);
-	if (first > size - 8 || second > size - 8)
-	{
-		u8 tmp[16];
-		u32 n = size - first;
-		if (n > 8) n = 8;
-		/* A split load snapshots only the bytes straddling the VRAM end. */
-		memcpy(tmp, (u8*)global->vm + first, n);
-		memcpy(tmp + n, global->vm, 8 - n);
-		n = size - second;
-		if (n > 8) n = 8;
-		memcpy(tmp + 8, (u8*)global->vm + second, n);
-		memcpy(tmp + 8 + n, global->vm, 8 - n);
-		return gs_v4i_loadlh(tmp, tmp + 8);
-	}
-#endif
-	return gs_v4i_loadlh(scan_mem(global, addr, 0), scan_mem(global, addr, 16));
-}
-
-static GS_VEC_INLINE void scan_store(const GSScanlineGlobalData* global, int addr, unsigned offset, VI value, int high)
-{
-	u8* dst = scan_mem(global, addr, offset);
-#if defined(__SWITCH2__) || defined(GS_TEST_SINGLE_VRAM)
-	const u32 size = global->sel.hires ? 4 * VM_SIZE : VM_SIZE;
-	const size_t pos = (size_t)(dst - (u8*)global->vm);
-	if (pos > size - 8)
-	{
-		u8 tmp[8];
-		const size_t n = size - pos;
-		if (high) gs_v4i_storeh(tmp, value);
-		else gs_v4i_storel(tmp, value);
-		memcpy(dst, tmp, n);
-		memcpy(global->vm, tmp + n, 8 - n);
-		return;
-	}
-#endif
-	if (high) gs_v4i_storeh(dst, value);
-	else gs_v4i_storel(dst, value);
-}
-
-#ifdef GS_TEST_SINGLE_VRAM
-void gs_test_scan_load(const GSScanlineGlobalData* global, int addr, u8* out)
-{
-	gs_v4i_storeu(out, scan_load(global, addr));
-}
-
-void gs_test_scan_store(const GSScanlineGlobalData* global, int addr, unsigned offset, const u8* in, int high)
-{
-	scan_store(global, addr, offset, gs_v4i_loadu(in), high);
-}
-#endif
-
 static GS_VEC_INLINE void write_pixel(VI src, int addr, int i, u32 psm, const GSScanlineGlobalData* global)
 {
-	u8* dst = scan_mem(global, addr, s_offsets[i] * 2);
+	u8* dst = (u8*)global->vm + addr * 2 + s_offsets[i] * 2;
 	union gs_v4i_view s;
 	u32 d;
 	s.v = src;
@@ -703,13 +637,6 @@ static GS_VEC_INLINE void write_pixel(VI src, int addr, int i, u32 psm, const GS
 			break;
 	}
 }
-
-#ifdef GS_TEST_SINGLE_VRAM
-void gs_test_scan_pixel(const GSScanlineGlobalData* global, int addr, int lane, u32 psm, const u8* in)
-{
-	write_pixel(gs_v4i_loadu(in), addr, lane, psm, global);
-}
-#endif
 
 /* The texel addresses of four u, v pairs (16.16, shifted by the LOD
  * already): wrapped or clamped into [min, max], the second of each pair
@@ -966,7 +893,7 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				{
 					VI zso, zdo;
 
-					zd = scan_load(global, za);
+					zd = gs_v4i_loadlh((u8*)global->vm + za * 2, (u8*)global->vm + za * 2 + 16);
 
 					zso = zs;
 					zdo = zd;
@@ -1251,7 +1178,7 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				fa = (int)(((u32)fza_base->x + (u32)fza_offset->x + global->fbase) & vm_mask);
 
 				if (sel.rfb)
-					fd = scan_load(global, fa);
+					fd = gs_v4i_loadlh((u8*)global->vm + fa * 2, (u8*)global->vm + fa * 2 + 16);
 			}
 
 			/* TestDestAlpha */
@@ -1308,8 +1235,8 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				{
 					if (fast)
 					{
-						scan_store(global, za, 0, zs, 0);
-						scan_store(global, za, 16, zs, 1);
+						gs_v4i_storel((u8*)global->vm + za * 2, zs);
+						gs_v4i_storeh((u8*)global->vm + za * 2 + 16, zs);
 					}
 					else
 					{
@@ -1323,8 +1250,8 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				{
 					if (fast)
 					{
-						if (fzm & 0x0f00) scan_store(global, za, 0, zs, 0);
-						if (fzm & 0xf000) scan_store(global, za, 16, zs, 1);
+						if (fzm & 0x0f00) gs_v4i_storel((u8*)global->vm + za * 2, zs);
+						if (fzm & 0xf000) gs_v4i_storeh((u8*)global->vm + za * 2 + 16, zs);
 					}
 					else
 					{
@@ -1502,8 +1429,8 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				{
 					if (fast)
 					{
-						scan_store(global, fa, 0, fs, 0);
-						scan_store(global, fa, 16, fs, 1);
+						gs_v4i_storel((u8*)global->vm + fa * 2, fs);
+						gs_v4i_storeh((u8*)global->vm + fa * 2 + 16, fs);
 					}
 					else
 					{
@@ -1517,8 +1444,8 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 				{
 					if (fast)
 					{
-						if (fzm & 0x000f) scan_store(global, fa, 0, fs, 0);
-						if (fzm & 0x00f0) scan_store(global, fa, 16, fs, 1);
+						if (fzm & 0x000f) gs_v4i_storel((u8*)global->vm + fa * 2, fs);
+						if (fzm & 0x00f0) gs_v4i_storeh((u8*)global->vm + fa * 2 + 16, fs);
 					}
 					else
 					{

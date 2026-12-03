@@ -448,9 +448,7 @@ void psxRcntUpdate(void)
 	TimeUpdate(psxRegs.cycle);
 	psxNextDeltaCounter = psxCounters[6].deltaCycles;
 
-#if !defined(__SWITCH2__)
 	DEV9async(1);
-#endif
 	diffusb = psxRegs.cycle - psxCounters[7].startCycle;
 	cusb = psxCounters[7].deltaCycles;
 

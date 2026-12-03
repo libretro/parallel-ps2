@@ -37,7 +37,7 @@
 #include "../libretro/audio_queue.h"
 #if defined(_WIN32)
 #include <windows.h>
-#else
+#elif !defined(__SWITCH__)
 #include <unistd.h>
 #endif
 
@@ -196,8 +196,8 @@ s32 WorkEventCount_SpinBudget(void)
 		SYSTEM_INFO si;
 		GetSystemInfo(&si);
 		budget = (si.dwNumberOfProcessors >= 2) ? 2000 : 0;
-#elif defined(__SWITCH2__)
-		budget = 0;  /* Conservative: assume single processor or no spinning benefit on Switch 2 */
+#elif defined(__SWITCH__)
+		budget = 2000; /* four cores on the Switch, eight on the Switch 2 */
 #else
 		budget = (sysconf(_SC_NPROCESSORS_ONLN) >= 2) ? 2000 : 0;
 #endif
@@ -526,7 +526,6 @@ bool mtgs_main_loop(bool flush_all)
 							GS_HW_CONTEXT_BEGIN();
 							GSvsync(field, registers_written != 0);
 							GS_HW_CONTEXT_END();
-
 							return true;
 						}
 					case GS_RINGTYPE_RESET:

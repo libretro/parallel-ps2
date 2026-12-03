@@ -12,7 +12,7 @@ add_definitions(-DGIT_VERSION="${GIT_VERSION}")
 # Misc option
 #-------------------------------------------------------------------------------
 option(LIBRETRO "Enables building the libretro core" ON)
-option(NINTENDO_SWITCH2 "Build for Nintendo Switch 2 with libounce SDK" OFF)
+option(SWITCH2 "Build for Nintendo Switch 2 (libounce)" OFF)
 set(CMAKE_BUILD_PO FALSE)
 set(USE_SYSTEM_LIBS OFF)
 add_definitions(-D__LIBRETRO__)
@@ -37,23 +37,10 @@ if(NOT WEBOS AND CMAKE_CXX_COMPILER MATCHES "webos")
 	set(WEBOS TRUE)
 endif()
 
-#-------------------------------------------------------------------------------
-# Platform-specific options
-#-------------------------------------------------------------------------------
-if(ANDROID OR WEBOS OR NINTENDO_SWITCH2)
-	# None of the desktop display or diagnostic stacks exist on these platforms:
-	# no X server, no Wayland compositor, no session bus, no libbacktrace.
-	set(ENABLE_SETCAP OFF)
-	set(X11_API OFF)
-	set(WAYLAND_API OFF)
-	set(USE_BACKTRACE OFF)
-	if(ANDROID)
-		# The core renders through the frontend's Vulkan context, so the GL
-		# renderer - which would want an EGL surface of its own - is off as well.
-		# webOS and Switch 2 keep it: there is no Vulkan loader on those devices,
-		# and GLES arrives through the frontend the same way.
-		set(USE_OPENGL OFF)
-	endif()
+# The libounce CI template passes -DSWITCH2=ON; its toolchain file may name
+# the platform NINTENDO_SWITCH2 instead.
+if(NINTENDO_SWITCH2)
+	set(SWITCH2 ON)
 endif()
 
 #-------------------------------------------------------------------------------
@@ -183,15 +170,6 @@ elseif(${PCSX2_TARGET_ARCHITECTURES} MATCHES "aarch64")
 	list(APPEND PCSX2_DEFS _ARCH_64=1)
 	set(_ARCH_64 1)
 	set(_M_ARM64 1)
-
-	# Switch 2 specific host configuration
-	if(NINTENDO_SWITCH2)
-		# The toolchain file names the console's CPU (Cortex-A78C).
-		list(APPEND PCSX2_DEFS OVERRIDE_HOST_CACHE_LINE_SIZE=64 OVERRIDE_HOST_PAGE_SIZE=0x1000)
-	elseif(ANDROID OR APPLE_EMBEDDED OR WEBOS)
-		# Mobile platforms also use 64-byte cache line
-		list(APPEND PCSX2_DEFS OVERRIDE_HOST_CACHE_LINE_SIZE=64)
-	endif()
 else()
 	message(FATAL_ERROR "Unsupported architecture: ${PCSX2_TARGET_ARCHITECTURES}")
 endif()

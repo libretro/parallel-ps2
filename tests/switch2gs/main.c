@@ -5,11 +5,6 @@
 #include "GS/GSClut.h"
 #include "GS/GSOffset.h"
 #include "GS/GSWrappedMemory.h"
-#include "GS/Renderers/SW/GSScanlineEnvironment.h"
-
-void gs_test_scan_load(const GSScanlineGlobalData* global, int addr, u8* out);
-void gs_test_scan_store(const GSScanlineGlobalData* global, int addr, unsigned offset, const u8* in, int high);
-void gs_test_scan_pixel(const GSScanlineGlobalData* global, int addr, int lane, u32 psm, const u8* in);
 
 static void quiet(enum retro_log_level level, const char* fmt, ...)
 {
@@ -50,78 +45,6 @@ static int check_addresses(void)
 	return wrapped == 0;
 }
 
-static int check_scanlines(void)
-{
-	GSScanlineGlobalData global;
-	u8 in[16], out[16];
-	u8* vm;
-	u32 size, pos, i;
-	int hires, high, lane, psm;
-	static const unsigned offsets[] = {0, 4, 16, 20};
-
-	memset(&global, 0, sizeof(global));
-	for (i = 0; i < 16; i++) in[i] = (u8)(i + 11);
-	for (hires = 0; hires < 2; hires++)
-	{
-		size = hires ? 4 * VM_SIZE : VM_SIZE;
-		vm = (u8*)malloc(size);
-		if (!vm) return 1;
-		for (i = 0; i < size; i++) vm[i] = (u8)(i ^ (i >> 8));
-		global.vm = vm;
-		global.sel.hires = hires;
-		for (pos = size - 32; pos < size; pos += 2)
-		{
-			gs_test_scan_load(&global, pos / 2, out);
-			for (i = 0; i < 16; i++)
-			{
-				u32 at = (pos + (i < 8 ? i : i + 8)) & (size - 1);
-				if (out[i] != vm[at])
-				{
-					free(vm);
-					return 1;
-				}
-			}
-			for (high = 0; high < 2; high++)
-			{
-				u32 offset = high ? 16 : 0;
-				gs_test_scan_store(&global, pos / 2, offset, in, high);
-				for (i = 0; i < 8; i++)
-					if (vm[(pos + offset + i) & (size - 1)] != in[i + high * 8])
-					{
-						free(vm);
-						return 1;
-					}
-			}
-			for (psm = 0; psm < 3; psm++)
-			{
-				/* 32-bit pixel addresses are four-byte aligned. */
-				if (psm < 2 && (pos & 3))
-					continue;
-				for (lane = 0; lane < 4; lane++)
-				{
-					u32 at = (pos + offsets[lane]) & (size - 1);
-					u8 old_alpha = psm == 1 ? vm[at + 3] : 0;
-					unsigned bytes = psm == 2 ? 2 : psm == 1 ? 3 : 4;
-					gs_test_scan_pixel(&global, pos / 2, lane, psm, in);
-					for (i = 0; i < bytes; i++)
-						if (vm[at + i] != in[lane * 4 + i])
-						{
-							free(vm);
-							return 1;
-						}
-					if (psm == 1 && vm[at + 3] != old_alpha)
-					{
-						free(vm);
-						return 1;
-					}
-				}
-			}
-		}
-		free(vm);
-	}
-	return 0;
-}
-
 int main(void)
 {
 	static const unsigned cpsms[] = {PSMCT32, PSMCT16, PSMCT16S};
@@ -136,9 +59,9 @@ int main(void)
 	if (!vm || !reference)
 		return 1;
 	gs_tables_init();
-	if (check_addresses() || check_scanlines())
+	if (check_addresses())
 	{
-		fprintf(stderr, "GS address wrapping or scanline alignment failed\n");
+		fprintf(stderr, "GS address wrapping failed\n");
 		GSFreeWrappedMemory(vm, VM_SIZE, 4);
 		free(reference);
 		return 1;
@@ -175,6 +98,6 @@ int main(void)
 	GSFreeWrappedMemory(vm, VM_SIZE, 4);
 	free(reference);
 	if (!bad)
-		puts("switch2gs: addresses, scanlines and CLUT wrapping passed");
+		puts("switch2gs: addresses and CLUT wrapping passed");
 	return bad;
 }

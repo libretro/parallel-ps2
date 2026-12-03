@@ -14,7 +14,7 @@ case "$("$CC" -dumpmachine)" in
 	x86_64*linux*) FLAGS="$FLAGS -msse4.1 -mno-avx -mno-avx2 -DGS_DS_INTERPRET -fsanitize=address,undefined -fno-sanitize-recover=all" ;;
 esac
 for src in "$DIR/main.c" "$ROOT/pcsx2/GS/GSClut.c" "$ROOT/pcsx2/GS/GSTables.c" \
-	"$ROOT/pcsx2/GS/GSWrappedMemory.c" "$ROOT/pcsx2/GS/Renderers/SW/GSDrawScanline.c" \
+	"$ROOT/pcsx2/GS/GSWrappedMemory.c" \
 	"$ROOT/libretro/libretro-common/memmap/memalign.c"; do
 	obj="$TMP/$(basename "$src" .c).o"
 	"$CC" -std=gnu99 $FLAGS $INC -c "$src" -o "$obj"

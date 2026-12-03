@@ -1407,9 +1407,7 @@ static sthread_t *sthread_create_ex(void (*thread_func)(void*),
       struct sched_param sp;
       memset(&sp, 0, sizeof(struct sched_param));
       sp.sched_priority = thread_priority;
-#if !defined(__SWITCH2__)
       pthread_attr_setschedpolicy(&thread_attr, SCHED_RR);
-#endif
       pthread_attr_setschedparam(&thread_attr, &sp);
 
       thread_attr_needed = true;

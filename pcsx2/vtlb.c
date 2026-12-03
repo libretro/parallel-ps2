@@ -928,7 +928,6 @@ static bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
 	/* Everything below touches the shared backpatch bookkeeping. */
 
 #ifdef ARCH_ARM64
-#if !defined(__SWITCH2__)
 	/* The arm64 EE rec (C.50) keeps its own site registry and pre-emits the slow */
 	/* stub next to every fastmem access, so backpatching is a single instruction */
 	/* rewrite over there -- none of the info block below is needed. */
@@ -936,10 +935,6 @@ static bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
 		bool handled = eeFastmemFault_arm64(code_address);
 		return handled;
 	}
-#else
-	/* Switch 2 (ARM64) doesn't use ARM64 recompilers, so no fastmem handling needed */
-	return false;
-#endif
 #else
 	pos = vtlb_BackpatchLowerBound(code_address, &found);
 	if (!found)
@@ -1196,10 +1191,6 @@ bool vtlb_Core_Alloc(void)
 		vtlbdata.vmap = s_vmap;
 	}
 
-#if defined(__SWITCH2__)
-	vtlb_fastmem_unavailable = true;
-	emu_config_disable_fastmem();
-#else
 	if (!vtlbdata.fastmem_base)
 	{
 		s_fastmem_area = memshm_area_create(FASTMEM_AREA_SIZE);
@@ -1253,15 +1244,12 @@ bool vtlb_Core_Alloc(void)
 				(void*)(vtlbdata.fastmem_base + (FASTMEM_AREA_SIZE - 1)));
 		}
 	}
-#endif
 
-#if !defined(__SWITCH2__)
 	if (!retro_faulthandler_install(&vtlb_PageFaultHandler))
 	{
 		log_cb(RETRO_LOG_ERROR, "Failed to install page fault handler.\n");
 		return false;
 	}
-#endif
 
 	return true;
 }
@@ -1299,9 +1287,7 @@ void vtlb_Alloc_Ppmap(void)
 void vtlb_Core_Free(void)
 {
 	PageProtectionMode mode;
-#if !defined(__SWITCH2__)
 	retro_faulthandler_remove(&vtlb_PageFaultHandler);
-#endif
 
 	mode.m_read  = false;
 	mode.m_write = false;

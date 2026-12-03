@@ -58,7 +58,11 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/pcsx2/x86 -I$ROOT/common -I$ROOT/common/include"
 INC="$INC -I$ROOT/3rdparty -I$ROOT/3rdparty/include -I$ROOT/libretro/libretro-common/include"
-SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io'
+# The libounce headers arm64/Switch2Jit.c includes, as declarations.
+INC="$INC -I$ROOT/tests/switch2shape/sdk"
+# DEV9/net_none.c is the Switch 2 build's net.c, linked in its place
+# (tests/switch2shape links that set).
+SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io|net_none'
 JOBS=${JOBS:-8}
 
 TMP=${TMPDIR:-/tmp}/clinkage.$$

@@ -148,11 +148,7 @@ u8 iopMemRead8_slow(u32 mem)
 		else
 		{
 			if (t == 0x1000)
-#if !defined(__SWITCH2__)
 				return DEV9read8(mem);
-#else
-				return 0;
-#endif
 			return 0;
 		}
 	}
@@ -212,11 +208,7 @@ u16 iopMemRead16_slow(u32 mem)
 			if (t == 0x1F90)
 				return SPU2read(mem);
 			if (t == 0x1000)
-#if !defined(__SWITCH2__)
 				return DEV9read16(mem);
-#else
-				return 0;
-#endif
 			return 0;
 		}
 	}
@@ -284,11 +276,7 @@ u32 iopMemRead32_slow(u32 mem)
 		else
 		{
 			if (t == 0x1000)
-#if !defined(__SWITCH2__)
 				return DEV9read32(mem);
-#else
-				return 0;
-#endif
 			return 0;
 		}
 	}
@@ -334,10 +322,7 @@ void iopMemWrite8(u32 mem, u8 value)
 			}
 			if (t == 0x1000)
 			{
-#if !defined(__SWITCH2__)
-				DEV9write8(mem, value);
-#endif
-				return;
+				DEV9write8(mem, value); return;
 			}
 		}
 	}
@@ -405,10 +390,7 @@ void iopMemWrite16(u32 mem, u16 value)
 				SPU2write(mem, value); return;
 			}
 			if (t == 0x1000) {
-#if !defined(__SWITCH2__)
-				DEV9write16(mem, value);
-#endif
-				return;
+				DEV9write16(mem, value); return;
 			}
 		}
 	}
@@ -492,10 +474,7 @@ void iopMemWrite32(u32 mem, u32 value)
 			}
 			else if (t == 0x1000)
 			{
-#if !defined(__SWITCH2__)
-				DEV9write32(mem, value);
-#endif
-				return;
+				DEV9write32(mem, value); return;
 			}
 		}
 	}

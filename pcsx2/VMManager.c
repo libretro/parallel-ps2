@@ -300,9 +300,10 @@ void vm_load_settings(void)
 	emu_config_copy_runtime(&EmuConfig, &runtime);
 	emu_config_apply_option_fixups(&EmuConfig);
 #if defined(__SWITCH2__)
+	/* MTVU is only opened beside microVU1, which this build has none of. */
 	if (EmuConfig.Speedhacks.vuThread)
 	{
-		log_cb(RETRO_LOG_WARN, "MTVU is unavailable on Switch 2; using the VU interpreter.\n");
+		log_cb(RETRO_LOG_WARN, "MTVU needs the VU1 recompiler, which this build does not have; turning it off.\n");
 		EmuConfig.Speedhacks.vuThread = false;
 	}
 #endif
@@ -720,7 +721,6 @@ bool vm_initialize(const VMBootParameters* boot_params)
 		return false;
 	}
 
-#if !defined(__SWITCH2__)
 	if (DEV9init() != 0 || DEV9open() != 0)
 	{
 		PADclose();
@@ -733,14 +733,11 @@ bool vm_initialize(const VMBootParameters* boot_params)
 		retro_atomic_store_release_int(&s_state, (int)VM_STATE_SHUTDOWN);
 		return false;
 	}
-#endif
 
 	if (!USBopen())
 	{
-#if !defined(__SWITCH2__)
 		DEV9close();
 		DEV9shutdown();
-#endif
 		PADclose();
 		PADshutdown();
 		SPU2_Close();
@@ -815,9 +812,7 @@ void vm_shutdown(void)
 	USBclose();
 	SPU2_Close();
 	PADclose();
-#if !defined(__SWITCH2__)
 	DEV9close();
-#endif
 
 	cdvdSaveNVRAM();
 
@@ -829,9 +824,7 @@ void vm_shutdown(void)
 	mtgs_wait_for_close();
 
 	PADshutdown();
-#if !defined(__SWITCH2__)
 	DEV9shutdown();
-#endif
 
 	retro_atomic_store_release_int(&s_state, (int)VM_STATE_SHUTDOWN);
 
@@ -947,10 +940,8 @@ static void InitializeCPUProviders(void)
 #endif
 
 #if !defined(__SWITCH2__)
+	/* Switch 2: no code map, and no NEON VIF kernels without one. */
 	gs_code_reserve_assign(&s_vm_memory.code);
-#endif
-
-#if !defined(__SWITCH2__)
 	VifUnpackSSE_Init(); /* on arm64 this generates the NEON nVifUpk kernels (C.19) */
 #endif
 }
@@ -1016,13 +1007,11 @@ static void UpdateCPUImplementations(void)
 	if (CHECK_VU_SOFT_REC(1) && EmuConfig.Cpu.Recompiler.EnableVU1)
 		log_cb(RETRO_LOG_INFO, "VU1 soft float: running on the exact interpreter.\n");
 
-#ifdef ARCH_ARM64
-#if !defined(__SWITCH2__)
+#if defined(ARCH_ARM64) && !defined(__SWITCH2__)
 	/* C.30-1: microVU0 runs VU0 micro programs natively (macro-mode COP2 */
 	/* stays on the C.29-1 inline interpreter calls until C.30-2). */
 	if (EmuConfig.Cpu.Recompiler.EnableVU0 && !CHECK_VU_SOFT_REC(0))
 		CpuVU0 = &vucpu_rec_vu0;
-#endif
 #endif
 
 #ifndef ARCH_ARM64
@@ -1162,7 +1151,6 @@ static void CheckForPatchConfigChanges(const Pcsx2Config* old_config)
 	vm_reload_patches();
 }
 
-#if !defined(__SWITCH2__)
 static void CheckForDEV9ConfigChanges(const Pcsx2Config* old_config)
 {
 	if (emu_dev9_equal(&EmuConfig.DEV9, &old_config->DEV9))
@@ -1170,7 +1158,6 @@ static void CheckForDEV9ConfigChanges(const Pcsx2Config* old_config)
 
 	DEV9CheckChanges(old_config);
 }
-#endif
 
 static void CheckForMemoryCardConfigChanges(const Pcsx2Config* old_config)
 {
@@ -1223,9 +1210,7 @@ static void CheckForConfigChanges(const Pcsx2Config* old_config)
 	{
 		CheckForCPUConfigChanges(old_config);
 		CheckForPatchConfigChanges(old_config);
-#if !defined(__SWITCH2__)
 		CheckForDEV9ConfigChanges(old_config);
-#endif
 		CheckForMemoryCardConfigChanges(old_config);
 
 		if (EmuConfig.EnableCheats != old_config->EnableCheats ||
