@@ -206,7 +206,11 @@ public:
 	/* The compatible render pass a signature describes, made again from
 	 * 1x1 stand-ins when there is none yet. The thread that makes the
 	 * device's images, before any other thread is handed the pass. */
-	const RenderPass *recreate_render_pass(const RenderPassSignature &signature);
+	/* The pass made from signature with stand-ins for its attachments:
+	 * the compatible one, or with ops, the one that clears, loads and
+	 * stores as they say (ahead of the frames that begin it). */
+	const RenderPass *recreate_render_pass(const RenderPassSignature &signature,
+	                                       const RenderPassInfo *ops = nullptr);
 	/* As resolve_compute_pipeline_record; the record's render pass is
 	 * made again when it is not there. Same thread as above. */
 	bool resolve_graphics_pipeline_record(const GraphicsPipelineRecord &record,

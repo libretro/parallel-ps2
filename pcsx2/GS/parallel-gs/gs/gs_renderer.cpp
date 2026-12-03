@@ -1132,6 +1132,14 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		sig.samples[0]    = VK_SAMPLE_COUNT_1_BIT;
 		sig.num_color     = 1;
 		pass = device->recreate_render_pass(sig);
+		/* The passes the scanout begins: storing, and clearing first */
+		{
+			Vulkan::RenderPassInfo ops;
+			ops.store_attachments = 1u << 0;
+			device->recreate_render_pass(sig, &ops);
+			ops.clear_attachments = 1u << 0;
+			device->recreate_render_pass(sig, &ops);
+		}
 		if (pass)
 		{
 			static const uint32_t psms[] = { PSMCT32, PSMCT24, PSMCT16, PSMCT16S };

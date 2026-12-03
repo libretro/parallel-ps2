@@ -522,7 +522,7 @@ static ImageHandle render_pass_stand_in(Device &device, uint32_t format, uint32_
 	return device.create_image(info, nullptr);
 }
 
-const RenderPass *Device::recreate_render_pass(const RenderPassSignature &sig)
+const RenderPass *Device::recreate_render_pass(const RenderPassSignature &sig, const RenderPassInfo *ops)
 {
 	ImageHandle images[VULKAN_NUM_ATTACHMENTS];
 	RenderPassInfo info;
@@ -539,8 +539,14 @@ const RenderPass *Device::recreate_render_pass(const RenderPassSignature &sig)
 		info.color_attachments[i] = &images[i]->get_view();
 	}
 	info.num_color_attachments = sig.num_color;
+	if (ops)
+	{
+		info.clear_attachments = ops->clear_attachments;
+		info.load_attachments = ops->load_attachments;
+		info.store_attachments = ops->store_attachments;
+	}
 	/* The stand-ins go once this returns; the pass holds none of them. */
-	return &request_render_pass(info, true);
+	return &request_render_pass(info, !ops);
 }
 
 bool Device::resolve_graphics_pipeline_record(const GraphicsPipelineRecord &record,

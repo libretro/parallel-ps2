@@ -181,6 +181,11 @@ static long vn_pipes_frame, vn_pipes_compile;
 static long vn_gfx_frame, vn_gfx_compile;
 static PFN_vkCmdSetBlendConstants vn_real_sbc;
 static long vn_blend_sets;
+/* Render passes made while the frames run (none should be: they are
+ * made ahead with the pipelines that use them). */
+static PFN_vkCreateRenderPass2 vn_real_crp2, vn_real_crp2_khr;
+static volatile int vn_in_frames;
+static long vn_passes_play;
 
 static void vn_count_pipes(uint32_t n, int graphics)
 {
@@ -304,6 +309,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL vn_cgp(VkDevice d, VkPipelineCache c, uint
 {
 	vn_count_pipes(n, 1);
 	return vn_real_cgp(d, c, n, ci, a, out);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vn_crp2(VkDevice d, const VkRenderPassCreateInfo2* ci,
+	const VkAllocationCallbacks* a, VkRenderPass* out)
+{
+	if (vn_in_frames)
+		__sync_fetch_and_add(&vn_passes_play, 1L);
+	return vn_real_crp2(d, ci, a, out);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL vn_crp2_khr(VkDevice d, const VkRenderPassCreateInfo2* ci,
+	const VkAllocationCallbacks* a, VkRenderPass* out)
+{
+	if (vn_in_frames)
+		__sync_fetch_and_add(&vn_passes_play, 1L);
+	return vn_real_crp2_khr(d, ci, a, out);
 }
 
 static VKAPI_ATTR void VKAPI_CALL vn_sbc(VkCommandBuffer cb, const float c[4])
@@ -458,6 +479,16 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vn_count_gdpa(VkDevice d, const 
 	}
 	if (!strcmp(name, "vkGetDeviceProcAddr"))
 		return (PFN_vkVoidFunction)vn_count_gdpa;
+	if (!strcmp(name, "vkCreateRenderPass2"))
+	{
+		vn_real_crp2 = (PFN_vkCreateRenderPass2)vn_real_gdpa(d, name);
+		return vn_real_crp2 ? (PFN_vkVoidFunction)vn_crp2 : NULL;
+	}
+	if (!strcmp(name, "vkCreateRenderPass2KHR"))
+	{
+		vn_real_crp2_khr = (PFN_vkCreateRenderPass2)vn_real_gdpa(d, name);
+		return vn_real_crp2_khr ? (PFN_vkVoidFunction)vn_crp2_khr : NULL;
+	}
 	if (!strcmp(name, "vkCreateComputePipelines"))
 	{
 		vn_real_ccp = (PFN_vkCreateComputePipelines)vn_real_gdpa(d, name);
@@ -480,6 +511,16 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vn_count_gipa(VkInstance inst, c
 	{
 		vn_real_gdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, name);
 		return (PFN_vkVoidFunction)vn_count_gdpa;
+	}
+	if (inst && !strcmp(name, "vkCreateRenderPass2"))
+	{
+		vn_real_crp2 = (PFN_vkCreateRenderPass2)gipa(inst, name);
+		return vn_real_crp2 ? (PFN_vkVoidFunction)vn_crp2 : NULL;
+	}
+	if (inst && !strcmp(name, "vkCreateRenderPass2KHR"))
+	{
+		vn_real_crp2_khr = (PFN_vkCreateRenderPass2)gipa(inst, name);
+		return vn_real_crp2_khr ? (PFN_vkVoidFunction)vn_crp2_khr : NULL;
 	}
 	if (inst && !strcmp(name, "vkCreateComputePipelines"))
 	{
@@ -2139,6 +2180,7 @@ int main(int argc, char** argv)
 	{
 		double longest = 0.0, first = 0.0;
 		const char* save_at = getenv("VN_SAVE_STATE");
+		vn_in_frames = 1;
 		for (frame = 0; frame < frames; frame++)
 		{
 			const double t0 = vn_now_ms();
@@ -2211,8 +2253,11 @@ int main(int argc, char** argv)
 		if (getenv("VN_COUNT_PIPELINES"))
 			printf("  graphics pipelines: %ld built on the frame's threads, %ld on compile threads\n",
 				vn_pipes_read(&vn_gfx_frame), vn_pipes_read(&vn_gfx_compile));
+		vn_in_frames = 0;
 		if (getenv("VN_COUNT_PIPELINES"))
 			printf("  blend constants set %ld times in %d frames\n", vn_pipes_read(&vn_blend_sets), frames);
+		if (getenv("VN_COUNT_PIPELINES"))
+			printf("  render passes: %ld made while the frames ran\n", vn_pipes_read(&vn_passes_play));
 	}
 	printf("  %d frames run, %u presented, %u duped, %u as images\n", frames, s_frames, s_dupes, s_images);
 #ifdef VN_ALLOC_COUNT

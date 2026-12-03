@@ -24,7 +24,9 @@
 #
 # And from nothing with no time between loading and the first frame: the
 # scanout's pipelines are built before the device is handed over, so the
-# first vsync builds none either.
+# first vsync builds none either. Wherever none is built on the frame's
+# threads, no render pass is made while the frames run either: the ones
+# the scanout begins are made with its pipelines.
 #
 # Every scanout the core options reach gets a lane of its own, cold and
 # then with the driver's cache deleted, none built on the frame's
@@ -117,6 +119,7 @@ built() { sed -n "s/.*  pipelines: \([0-9]*\) built on the frame's threads.*/\1/
 gfx()   { sed -n "s/.*graphics pipelines: \([0-9]*\) built on the frame's threads.*/\1/p" "$SCRATCH/$1.log"; }
 gfx_all() { sed -n "s/.*graphics pipelines: \([0-9]*\) built on the frame's threads, \([0-9]*\) on.*/\1 \2/p" "$SCRATCH/$1.log" | { read a b; echo $((a + b)); }; }
 image() { sed -n "s/.*image: \([0-9]*x[0-9]*, hash [0-9a-f]*\).*/\1/p" "$SCRATCH/$1.log"; }
+passes() { sed -n "s/.*render passes: \([0-9]*\) made while the frames ran.*/\1/p" "$SCRATCH/$1.log"; }
 
 # $1 name, $2 the count wanted (or "cold": more than none; or "atmost N")
 expect()
@@ -132,6 +135,11 @@ expect()
 		*)
 			if [ "$n" != "$2" ] || { [ "$2" = 0 ] && [ "$g" != 0 ]; }; then
 				echo "pgspipelines: FAIL: $1: built ${n:-?} on the frame's threads (${g:-?} graphics), wanted $2"
+				fail=1
+			fi
+			# The render passes the scanout begins are made ahead too
+			if [ "$2" = 0 ] && [ "$(passes "$1")" != 0 ]; then
+				echo "pgspipelines: FAIL: $1: $(passes "$1") render passes made while the frames ran"
 				fail=1
 			fi ;;
 	esac
