@@ -62,6 +62,12 @@ static volatile int vn_alloc_on;
 static volatile int vn_alloc_life;
 static long vn_alloc_builders;
 static uintptr_t vn_core_lo, vn_core_hi;
+/* The allocator's own objects (the C library, libstdc++ for operator new),
+ * whose frames are passed over: found once, as dladdr on every frame of
+ * every allocation made loading slow */
+#define VN_ALLOC_SKIPS 8
+static uintptr_t vn_skip_lo[VN_ALLOC_SKIPS], vn_skip_hi[VN_ALLOC_SKIPS];
+static int vn_skip_n;
 /* a site: the core's innermost frame and the two above it, as the core's
  * own allocator wrappers name no caller by themselves */
 static uintptr_t vn_alloc_key[VN_ALLOC_SITES];
@@ -81,6 +87,14 @@ static __attribute__((noinline)) void vn_alloc_note(void)
 	int n, i;
 	if ((!vn_alloc_on && !vn_alloc_life) || vn_alloc_inside)
 		return;
+	/* Before play, only the build-ahead threads' count: the rest go by */
+	if (!vn_alloc_on)
+	{
+		char name[16] = "";
+		pthread_getname_np(pthread_self(), name, sizeof(name));
+		if (!vn_alloc_builder_name(name))
+			return;
+	}
 	vn_alloc_inside = 1;
 	n = backtrace(bt, 24);
 	for (i = 2; i < n; i++)
@@ -90,12 +104,14 @@ static __attribute__((noinline)) void vn_alloc_note(void)
 		const uintptr_t up1 = (i + 2 < n) ? (uintptr_t)bt[i + 2] : 0;
 		const uintptr_t key = a ^ (up0 * 31u) ^ (up1 * 131u);
 		unsigned k, h;
-		Dl_info di;
+		int s, skip = 0;
 		/* past the allocator (operator new and the C library's own);
 		 * the first frame after it is the core's, or the allocation is
 		 * another library's - the driver's while the core records */
-		if (dladdr(bt[i], &di) && di.dli_fname
-				&& (strstr(di.dli_fname, "libstdc++") || strstr(di.dli_fname, "libc.so")))
+		for (s = 0; s < vn_skip_n; s++)
+			if (a >= vn_skip_lo[s] && a < vn_skip_hi[s])
+				skip = 1;
+		if (skip)
 			continue;
 		if (a < vn_core_lo || a >= vn_core_hi)
 			break;
@@ -182,6 +198,31 @@ static void vn_alloc_report(void)
 				vn_alloc_thread[j], vn_alloc_hits[j]);
 }
 
+/* The allocator's objects, by name: their mappings are passed over */
+static int vn_skip_range(struct dl_phdr_info* info, size_t size, void* data)
+{
+	uintptr_t lo = UINTPTR_MAX, hi = 0;
+	int i;
+	(void)size;
+	(void)data;
+	if (!info->dlpi_name || (!strstr(info->dlpi_name, "libstdc++") && !strstr(info->dlpi_name, "libc.so"))
+			|| vn_skip_n == VN_ALLOC_SKIPS)
+		return 0;
+	for (i = 0; i < info->dlpi_phnum; i++)
+		if (info->dlpi_phdr[i].p_type == PT_LOAD)
+		{
+			const uintptr_t a = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+			if (a < lo)
+				lo = a;
+			if (a + info->dlpi_phdr[i].p_memsz > hi)
+				hi = a + info->dlpi_phdr[i].p_memsz;
+		}
+	vn_skip_lo[vn_skip_n] = lo;
+	vn_skip_hi[vn_skip_n] = hi;
+	vn_skip_n++;
+	return 0;
+}
+
 /* Finds the core by an address in it (one of its exports) and counts its
  * build-ahead threads from now on. */
 static void vn_alloc_core(uintptr_t sym)
@@ -189,6 +230,7 @@ static void vn_alloc_core(uintptr_t sym)
 	void* bt[2];
 	backtrace(bt, 2); /* (loads what it needs before counting starts) */
 	dl_iterate_phdr(vn_core_range, &sym);
+	dl_iterate_phdr(vn_skip_range, NULL);
 	vn_alloc_life = 1;
 }
 #endif

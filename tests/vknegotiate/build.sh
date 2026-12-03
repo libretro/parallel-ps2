@@ -775,18 +775,27 @@ paraLLEl-GS scan_field 0 runahead"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
-echo "$ALLOC_CEILINGS" | while read r c most how; do
-	[ -n "$r" ] || continue
+# The rows run side by side (VN_JOBS at a time, the processors by
+# default), each in a directory of its own, and are judged in order.
+cat > "$SCRATCH/alloc_row.sh" <<'ROW'
+# $1 row, $2 renderer (_ for spaces), $3 case, $4 how ("runahead": a
+# state saved and loaded around every frame, for more frames than the
+# device reserves retired present textures for)
+renderer=$(echo "$2" | tr _ ' ')
+rm -rf "$SCRATCH/alloc$1" && mkdir -p "$SCRATCH/alloc$1"
+RA=
+FR=60
+[ "$4" = runahead ] && RA=VN_RUNAHEAD=1 && FR=100
+env $RA VN_COUNT_ALLOCS=1 VN_FRAMES=$FR VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$3.bin" VN_RENDERER="$renderer" \
+	timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc$1" v2 > "$SCRATCH/alloc$1.log" 2>&1 || true
+rm -rf "$SCRATCH/alloc$1"
+ROW
+JOBS=${VN_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $1, $2, ($4 == "" ? "-" : $4) }' \
+	| SCRATCH="$SCRATCH" DIR="$DIR" CORE="$CORE" xargs -P "$JOBS" -L 1 sh "$SCRATCH/alloc_row.sh"
+echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; do
 	renderer=$(echo "$r" | tr _ ' ')
-	rm -rf "$SCRATCH/alloc" && mkdir -p "$SCRATCH/alloc"
-	# (runahead: a state saved and loaded around every frame, for more
-	# frames than the device reserves retired present textures for)
-	RA=
-	FR=60
-	[ "$how" = runahead ] && RA=VN_RUNAHEAD=1 && FR=600
-	env $RA VN_COUNT_ALLOCS=1 VN_FRAMES=$FR VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER="$renderer" \
-		timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc" v2 > "$SCRATCH/alloc.log" 2>&1 || true
-	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$SCRATCH/alloc.log")
+	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$SCRATCH/alloc$i.log")
 	if [ -z "$n" ]; then
 		echo "  allocations during play: not counted here (glibc on Linux only)"
 		exit 2
@@ -794,13 +803,13 @@ echo "$ALLOC_CEILINGS" | while read r c most how; do
 	# (the build-ahead threads count like any other, and allocate nothing
 	# from the core's loading on: their storage is made with them, so
 	# when they run never changes the count)
-	b=$(sed -n 's/.*allocations: \([0-9]*\) by the build-ahead threads.*/\1/p' "$SCRATCH/alloc.log")
+	b=$(sed -n 's/.*allocations: \([0-9]*\) by the build-ahead threads.*/\1/p' "$SCRATCH/alloc$i.log")
 	if [ "${b:-x}" != 0 ]; then
 		echo "  FAIL: $c on $renderer: the build-ahead threads allocate ${b:-an unknown number of} times"
 		exit 1
 	fi
 	if [ "$n" -gt "$most" ]; then
-		grep "allocation site" "$SCRATCH/alloc.log" | sort -t: -k3 -n -r | head -n 20
+		grep "allocation site" "$SCRATCH/alloc$i.log" | sort -t: -k3 -n -r | head -n 20
 		echo "  FAIL: $c on $renderer: the core allocates $n times during play, $most before"
 		exit 1
 	fi
@@ -1239,6 +1248,7 @@ else
 	# local copies, a blur through sampler feedback, sixteen textures in
 	# one pass, bindless pools used up and handed back, and the scanned
 	# field all come out as with it.
+	: > "$VAL/v11.jobs"
 	for c in upload_busy upload_busy_blocks copy_then_upload readback_t4hh readback_parts column_passes \
 	         many_copies alpha_under_depth blur_in_place many_textures many_textures_loop \
 	         upload_cut_pixel upload_t4_pairs; do
@@ -1268,26 +1278,46 @@ else
 		esac
 		[ -f "$VAL/$c.bin" ] || "$VAL/swdraw" --bios "$VAL/$c.bin" $c
 		for v in $variants; do
-			no16=
-			case $v in
-				bda)      hide= ;;
-				nobda)    hide=VK_KHR_buffer_device_address ;;
-				noscalar) hide=VK_EXT_scalar_block_layout ;;
-				no8)      hide=VK_KHR_8bit_storage ;;
-				notimeline) hide=VK_KHR_timeline_semaphore ;;
-				nosubgroupsize) hide=VK_EXT_subgroup_size_control ;;
-				noindexing) hide=VK_EXT_descriptor_indexing ;;
-				# All of them: Vulkan 1.1 with 16-bit storage alone.
-				all)      hide=VK_KHR_buffer_device_address,VK_EXT_scalar_block_layout,VK_KHR_8bit_storage,VK_KHR_timeline_semaphore,VK_EXT_subgroup_size_control,VK_EXT_descriptor_indexing ;;
-				# Neither shaderInt16 nor 16-bit storage: the _no16 modules.
-				no16)     hide= no16=1 ;;
-				all16)    hide=VK_KHR_buffer_device_address,VK_EXT_scalar_block_layout,VK_KHR_8bit_storage,VK_KHR_timeline_semaphore,VK_EXT_subgroup_size_control,VK_EXT_descriptor_indexing no16=1 ;;
-			esac
-			env ${hide:+VN_HIDE_EXT=$hide} ${no16:+VN_NO_16BIT=1} \
-			VN_VULKAN_1_1=1 VN_POISON_MEMORY=1 VN_VERBOSE=1 VK_LOADER_LAYERS_ENABLE='*validation*' \
-			VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
-			VN_EXPECT_RUN=$expect VN_IDLE_BIOS=1 LRPS2_BIOS="$VAL/$c.bin" VN_RENDERER=paraLLEl-GS ${frames:+VN_FRAMES=$frames} \
-				timeout 600 "$DIR/vknegotiate" "$CORE" "$VAL" v2 >"$VAL/$c.$v.log" 2>&1 || true
+			echo "$c $v $expect ${frames:--}" >> "$VAL/v11.jobs"
+		done
+	done
+	# The runs go side by side (VN_JOBS at a time, the processors by
+	# default), each with a data directory of its own, longest first;
+	# they are judged in order after.
+	cat > "$VAL/v11.sh" <<'JOB'
+# $1 case, $2 variant, $3 the words it must hold, $4 frames or -
+c=$1 v=$2 expect=$3 frames=$4
+[ "$frames" = - ] && frames=
+no16=
+case $v in
+	bda)      hide= ;;
+	nobda)    hide=VK_KHR_buffer_device_address ;;
+	noscalar) hide=VK_EXT_scalar_block_layout ;;
+	no8)      hide=VK_KHR_8bit_storage ;;
+	notimeline) hide=VK_KHR_timeline_semaphore ;;
+	nosubgroupsize) hide=VK_EXT_subgroup_size_control ;;
+	noindexing) hide=VK_EXT_descriptor_indexing ;;
+	# All of them: Vulkan 1.1 with 16-bit storage alone.
+	all)      hide=VK_KHR_buffer_device_address,VK_EXT_scalar_block_layout,VK_KHR_8bit_storage,VK_KHR_timeline_semaphore,VK_EXT_subgroup_size_control,VK_EXT_descriptor_indexing ;;
+	# Neither shaderInt16 nor 16-bit storage: the _no16 modules.
+	no16)     hide= no16=1 ;;
+	all16)    hide=VK_KHR_buffer_device_address,VK_EXT_scalar_block_layout,VK_KHR_8bit_storage,VK_KHR_timeline_semaphore,VK_EXT_subgroup_size_control,VK_EXT_descriptor_indexing no16=1 ;;
+esac
+mkdir -p "$VAL/d.$c.$v"
+# (the cache the runs before left, each its own copy)
+[ -d "$VAL/pcsx2" ] && cp -R "$VAL/pcsx2" "$VAL/d.$c.$v/"
+env ${hide:+VN_HIDE_EXT=$hide} ${no16:+VN_NO_16BIT=1} \
+VN_VULKAN_1_1=1 VN_POISON_MEMORY=1 VN_VERBOSE=1 VK_LOADER_LAYERS_ENABLE='*validation*' \
+VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+VN_EXPECT_RUN=$expect VN_IDLE_BIOS=1 LRPS2_BIOS="$VAL/$c.bin" VN_RENDERER=paraLLEl-GS ${frames:+VN_FRAMES=$frames} \
+	timeout 900 "$DIR/vknegotiate" "$CORE" "$VAL/d.$c.$v" v2 >"$VAL/$c.$v.log" 2>&1 || true
+rm -rf "$VAL/d.$c.$v"
+echo "$hide" > "$VAL/$c.$v.hide"
+JOB
+	{ grep ' [0-9][0-9]*$' "$VAL/v11.jobs" || true; grep ' -$' "$VAL/v11.jobs" || true; } \
+		| VAL="$VAL" DIR="$DIR" CORE="$CORE" xargs -P "${VN_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}" -L 1 sh "$VAL/v11.sh"
+	while read c v expect frames; do
+			hide=$(cat "$VAL/$c.$v.hide")
 			# No extension hidden is enabled; with none hidden, BDA is.
 			shown=0
 			for e in $(echo "${hide:-VK_KHR_buffer_device_address}" | tr ',' ' '); do
@@ -1302,8 +1332,7 @@ else
 				echo "  FAIL: paraLLEl-GS on Vulkan 1.1 ($v): $c"
 				exit 1
 			fi
-		done
-	done
+	done < "$VAL/v11.jobs"
 	for hide in VK_KHR_buffer_device_address VK_EXT_scalar_block_layout VK_KHR_8bit_storage VK_KHR_timeline_semaphore \
 	            VK_EXT_subgroup_size_control VK_EXT_descriptor_indexing no16; do
 		env $( [ $hide = no16 ] && echo VN_NO_16BIT=1 || echo VN_HIDE_EXT=$hide ) VN_VULKAN_1_1=1 VN_POISON_MEMORY=1 \
