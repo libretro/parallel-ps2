@@ -81,7 +81,6 @@ static void* mVUblockFetch(microVU* mVU, u32 startPC, uptr pState);
 static void* mVUentryGet(microVU* mVU, microBlockManager* block, u32 startPC, uptr pState);
 
 /* Forward decls for the private cache helpers (mirrors microVU.c ordering). */
-static void mVUdeleteProg(microVU* mVU, microProgram** prog);
 static microProgram* mVUcreateProg(microVU* mVU, int startPC);
 static void mVUcacheProg(microVU* mVU, microProgram* prog);
 
@@ -179,7 +178,7 @@ static __fi void mVUcheckIsSame(mV)
 static void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 {
 	s32 cur_pc;
-	microRangeList* ranges = mVUcurProg.ranges;
+	microRangeList* ranges = &mVUcurProg.ranges;
 	if (pc > (s64)mVU->microMemSize)
 	{
 		log_cb(RETRO_LOG_ERROR, "microVU%d: PC outside of VU memory PC=0x%04x\n", mVU->index, pc);
@@ -200,7 +199,7 @@ static void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 				{
 					const microRange mRange = ranges->data[i];
 					mvu_rangelist_erase(ranges, i);
-					mvu_rangelist_push_front(ranges, mRange);
+					mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 					return; /* new start PC is inside the range of another range */
 				}
 			}
@@ -220,7 +219,7 @@ static void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 		microRange mRange;
 		mRange.start = cur_pc;
 		mRange.end   = -1;
-		mvu_rangelist_push_front(ranges, mRange);
+		mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 		return;
 	}
 
@@ -250,7 +249,7 @@ static void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 		log_cb(RETRO_LOG_DEBUG, "microVU%d: Prog Range Wrap [%04x] [%04x] PC %x\n", mVU->index, mVUrange.start, mVUrange.end, cur_pc);
 		mRange.start = 0;
 		mRange.end   = cur_pc;
-		mvu_rangelist_push_front(ranges, mRange);
+		mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 	}
 
 	if(!doWholeProgCompare)
@@ -545,6 +544,11 @@ static void mVUinit(microVU* mVU, uint vuIndex)
 	mVU->microMemSize = (mVU->index ? 0x4000 : 0x1000);
 	mVU->progSize     = (mVU->index ? 0x4000 : 0x1000) / 4;
 	mVU->mscalMemo    = (microMscalMemoA*)calloc(mVU->progSize / 2, sizeof(microMscalMemoA));
+	mVU->arena.size   = (mVU->index ? 32 : 16) * _1mb;
+	if (!(mVU->arena.base = (u8*)malloc(mVU->arena.size)))
+		mVU->arena.size = 0; /* every take spills, and each clean-up resets */
+	mVU->arena.used   = 0;
+	mVU->arena.spill  = NULL;
 	mVU->progMemMask  =  mVU->progSize-1;
 	/* The libretro fork has no fixed code-map arena; give each VU a
 	 * dedicated RWX mmap (same 64 MB budget as upstream's mVU0/1recSize). */
@@ -591,37 +595,27 @@ static void mVUreset(microVU* mVU, bool resetReserve)
 	/* (codeStart / codePtr were set by mVUgenerateDispatchers, just past the
 	 * emitted dispatchers — the x86 rec does this with x86Ptr.) */
 
+	/* Every program, block and list goes with the arena */
 	for (i = 0; i < (mVU->progSize / 2); i++)
 	{
-		u32 j;
-		if (!mVU->prog.prog[i])
-		{
-			mVU->prog.prog[i] = mvu_proglist_new();
-			continue;
-		}
-		for (j = 0; j < mVU->prog.prog[i]->count; j++)
-			mVUdeleteProg(mVU, &mVU->prog.prog[i]->data[j]);
-		mvu_proglist_clear(mVU->prog.prog[i]);
+		mvu_proglist_clear(&mVU->prog.prog[i]);
 		mVU->prog.quick[i].block = NULL;
 		mVU->prog.quick[i].prog = NULL;
 	}
+	mvu_arena_reset(&mVU->arena);
 }
 
 /* Free Allocated Resources */
 static void mVUclose(microVU* mVU)
 {
 	u32 i;
-	/* Delete Programs and Block Managers */
+	/* Programs and block managers go with the arena */
 	for (i = 0; i < (mVU->progSize / 2); i++)
-	{
-		u32 j;
-		if (!mVU->prog.prog[i])
-			continue;
-		for (j = 0; j < mVU->prog.prog[i]->count; j++)
-			mVUdeleteProg(mVU, &mVU->prog.prog[i]->data[j]);
-		mvu_proglist_delete(mVU->prog.prog[i]);
-		mVU->prog.prog[i] = NULL;
-	}
+		mvu_proglist_clear(&mVU->prog.prog[i]);
+	mvu_arena_reset(&mVU->arena);
+	free(mVU->arena.base);
+	mVU->arena.base = NULL;
+	mVU->arena.size = 0;
 	free(mVU->mscalMemo);
 	mVU->mscalMemo = NULL;
 }
@@ -646,35 +640,15 @@ static void mVUclear(microVU* mVU, u32 addr, u32 size)
  * Micro VU - Private Functions
  * ------------------------------------------------------------------ */
 
-/* Deletes a program */
-static void mVUdeleteProg(microVU* mVU, microProgram** prog)
-{
-	u32 i;
-	for (i = 0; i < (mVU->progSize / 2); i++)
-	{
-		if ((*prog)->block[i])
-		{
-			mVUbm_destroy((*prog)->block[i]);
-			free((*prog)->block[i]);
-		}
-		(*prog)->block[i] = NULL;
-	}
-	mvu_rangelist_delete((*prog)->ranges);
-	(*prog)->ranges = NULL;
-	memalign_free(*prog);
-	*prog = NULL;
-}
-
 /* Creates a new Micro Program */
 static microProgram* mVUcreateProg(microVU* mVU, int startPC)
 {
 	double cacheSize;
 	double cacheUsed;
 	double cachePerc;
-	microProgram* prog = (microProgram*)memalign_alloc(64, sizeof(microProgram));
+	microProgram* prog = (microProgram*)mvu_arena_take(&mVU->arena, sizeof(microProgram), 64);
 	memset(prog, 0, sizeof(microProgram));
 	prog->idx = mVU->prog.total++;
-	prog->ranges = mvu_rangelist_new();
 	prog->startPC = startPC;
 	if (doWholeProgCompare)
 		mVUcacheProg(mVU, prog); /* Cache Micro Program */
@@ -682,7 +656,7 @@ static microProgram* mVUcreateProg(microVU* mVU, int startPC)
 	cacheUsed = ((double)((uptr)mVU->prog.codePtr - (uptr)mVU->prog.codeStart)) / (double)_1mb;
 	cachePerc = ((double)((uptr)mVU->prog.codePtr - (uptr)mVU->prog.codeStart)) / cacheSize * 100;
 	log_cb(RETRO_LOG_DEBUG, "microVU%d: Cached Prog = [%03d] [PC=%04x] [List=%02d] (Cache=%3.3f%%) [%3.1fmb]\n",
-		mVU->index, prog->idx, startPC * 8, mVU->prog.prog[startPC]->count + 1, cachePerc, cacheUsed);
+		mVU->index, prog->idx, startPC * 8, mVU->prog.prog[startPC].count + 1, cachePerc, cacheUsed);
 	return prog;
 }
 
@@ -691,7 +665,7 @@ static void mVUcacheProg(microVU* mVU, microProgram* prog)
 {
 	if (!doWholeProgCompare)
 	{
-		const microRange* range = &mVU->prog.cur->ranges->data[0];
+		const microRange* range = &mVU->prog.cur->ranges.data[0];
 		memcpy((u8*)prog->data + range->start, (u8*)vuRegs[mVU->index].Micro + range->start, (range->end - range->start));
 	}
 	else
@@ -713,10 +687,10 @@ static u64 mVUrangesHash(microVU* mVU, microProgram* prog)
 	} hash = {0};
 
 	u32 r;
-	for (r = 0; r < prog->ranges->count; r++)
+	for (r = 0; r < prog->ranges.count; r++)
 	{
 		int i;
-		const microRange* it = &prog->ranges->data[r];
+		const microRange* it = &prog->ranges.data[r];
 		if ((it->start < 0) || (it->end < 0))
 		{
 			log_cb(RETRO_LOG_ERROR, "microVU%d: Negative Range![%d][%d]\n", mVU->index, it->start, it->end);
@@ -741,9 +715,9 @@ static bool mVUcmpProg(microVU* mVU, microProgram* prog)
 	else
 	{
 		u32 r;
-		for (r = 0; r < prog->ranges->count; r++)
+		for (r = 0; r < prog->ranges.count; r++)
 		{
-			const microRange* range = &prog->ranges->data[r];
+			const microRange* range = &prog->ranges.data[r];
 #if defined(PCSX2_DEVBUILD) || defined(_DEBUG)
 			if ((range->start < 0) || (range->end < 0))
 				log_cb(RETRO_LOG_ERROR, "microVU%d: Negative Range![%d][%d]\n", mVU->index, range->start, range->end);
@@ -763,7 +737,7 @@ static void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 {
 	microVU* mVU = vuIndex ? &microVU1 : &microVU0;
 	microProgramQuick* quick = &(mVU->prog.quick[vuRegs[mVU->index].start_pc / 8]);
-	microProgramList*  list  = mVU->prog.prog [vuRegs[mVU->index].start_pc / 8];
+	microProgramList*  list  = &mVU->prog.prog[vuRegs[mVU->index].start_pc / 8];
 
 	if (!quick->prog) /* If null, we need to search for new program */
 	{
@@ -778,7 +752,7 @@ static void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 				quick->block = list->data[it]->block[startPC / 8];
 				quick->prog  = list->data[it];
 				mvu_proglist_erase(list, it);
-				mvu_proglist_push_front(list, quick->prog);
+				mvu_proglist_push_front(list, quick->prog, &mVU->arena);
 
 				/* Sanity check, in case for some reason the program compilation aborted half way through (JALR for example) */
 				if (quick->block == NULL)
@@ -797,7 +771,7 @@ static void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 		entryPoint = mVUblockFetch(mVU,  startPC, pState);
 		quick->block      = mVU->prog.cur->block[startPC/8];
 		quick->prog       = mVU->prog.cur;
-		mvu_proglist_push_front(list, mVU->prog.cur);
+		mvu_proglist_push_front(list, mVU->prog.cur, &mVU->arena);
 		/* mVUprintUniqueRatio(mVU); */
 		return entryPoint;
 	}
@@ -1498,7 +1472,7 @@ static void mVUcleanUp(int vuIndex)
 
 	/* The block compiler advanced mVU->prog.codePtr as it emitted; if it ran past
 	 * the cache limit, reset the program cache (x86 checks x86Ptr here). */
-	if ((mVU->prog.codePtr < mVU->prog.codeStart) || (mVU->prog.codePtr >= mVU->prog.codeEnd))
+	if ((mVU->prog.codePtr < mVU->prog.codeStart) || (mVU->prog.codePtr >= mVU->prog.codeEnd) || mvu_arena_low(&mVU->arena))
 	{
 		log_cb(RETRO_LOG_INFO, "microVU%d: Program cache limit reached.\n", mVU->index);
 		mVUreset(mVU, false);

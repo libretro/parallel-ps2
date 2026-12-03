@@ -266,6 +266,8 @@ static unsigned      s_kick_csr_reset[SL_MAX_KICKS];
 /* Instructions without a branch the program runs before the kick, after
  * its wait: one block the EE recompiler compiles when it gets there. */
 static unsigned      s_kick_pad[SL_MAX_KICKS];
+/* Kicks sent down VIF1's DMA channel, not the GIF's. */
+static unsigned      s_kick_vif1[SL_MAX_KICKS];
 
 static void kick(unsigned first, unsigned count, unsigned vsyncs)
 {
@@ -820,6 +822,20 @@ static void case_long_block(void)
 	upload_clut_cut(6);
 	kick(0, s_qw_count, 2);
 	s_kick_pad[s_kick_count - 1] = 600;
+}
+
+/* upload_clut_between, then two frames on VIF1 loads a VU1 program of two
+ * NOPs, the first with E, and starts it: the VU1 recompiler meets a new
+ * program while the game plays. */
+static void case_vu_program(void)
+{
+	unsigned i;
+	upload_clut_cut(6);
+	i = s_qw_count;
+	qw(0, 0x4A000000u | (2u << 16), 0x8000033Cu, 0x400002FFu); /* NOP, MPG 2 at 0; NOP NOP[E] */
+	qw(0x8000033Cu, 0x000002FFu, 0x14000000u, 0);              /* NOP NOP; MSCAL 0, NOP     */
+	kick(i, 2, 2);
+	s_kick_vif1[s_kick_count - 1] = 1;
 }
 static void case_upload_cut_pixel(void) { upload_clut_cut(1); }
 
@@ -3910,6 +3926,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "upload_clut_between", case_upload_clut_between, "1" },
 	{ "upload_cut_pixel", case_upload_cut_pixel, "1" },
 	{ "long_block", case_long_block, "1" },
+	{ "vu_program", case_vu_program, "1" },
 	{ "upload_t4_pairs", case_upload_t4_pairs, "1" },
 	{ "readback_parts",  case_readback_parts, "1" },
 	{ "column_passes",   case_column_passes, "1" },
@@ -4099,6 +4116,11 @@ static int sl_write_bios(const char* path)
 			pc = sl_emit(rom, pc, SL_ORI(9, 0, 0x200));               /* CSR.RESET               */
 			pc = sl_emit(rom, pc, SL_SW(9, 0, 24));
 		}
+		if (s_kick_vif1[k])
+		{
+			pc = sl_emit(rom, pc, SL_LUI(13, 0xB000));               /* t5 = VIF1 DMA channel   */
+			pc = sl_emit(rom, pc, SL_ORI(13, 13, 0x9000));
+		}
 		pc = sl_emit(rom, pc, SL_LUI(12, 0x0010));                   /* MADR                    */
 		pc = sl_emit(rom, pc, SL_ORI(12, 12, s_kick[k][0] * 16));
 		pc = sl_emit(rom, pc, SL_SW(12, 0x10, 13));
@@ -4112,6 +4134,11 @@ static int sl_write_bios(const char* path)
 		pc = sl_emit(rom, pc, SL_ANDI(9, 9, 0x100));
 		pc = sl_emit(rom, pc, SL_BNE(9, 0, (loop - (pc + 4)) >> 2));
 		pc = sl_emit(rom, pc, 0);
+		if (s_kick_vif1[k])
+		{
+			pc = sl_emit(rom, pc, SL_LUI(13, 0xB000));               /* t5 = GIF DMA channel    */
+			pc = sl_emit(rom, pc, SL_ORI(13, 13, 0xA000));
+		}
 		if (s_kick[k][3])
 		{
 			/* VIF1_STAT.FDR and BUSDIR turn the VIF1 FIFO round, then

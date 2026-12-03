@@ -299,7 +299,7 @@ static void mVUEBit(void)
 	retro_atomic_fetch_or_int(&vu1Thread.mtvuInterrupts, MTVU_INT_VU_EBIT); /* acq_rel >= release */
 }
 
-static inline u32 branchAddr(const mV)
+static INLINE u32 branchAddr(const mV)
 {
 	return ((((iPC + 2) + (_Imm11_ * 2)) & mVU->progMemMask) * 4);
 }

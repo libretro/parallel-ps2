@@ -308,7 +308,8 @@ void normJumpCompile(mV, microFlagCycles* mFC, int isEvilJump)
 
 	if (!mVUpBlock->jumpCache) /* Create the jump cache for this block */
 	{
-		mVUpBlock->jumpCache = (microJumpCache*)calloc(mProgSize / 2, sizeof(microJumpCache));
+		mVUpBlock->jumpCache = (microJumpCache*)mvu_arena_take(&mVU->arena, (mProgSize / 2) * sizeof(microJumpCache), 16);
+		memset(mVUpBlock->jumpCache, 0, (mProgSize / 2) * sizeof(microJumpCache));
 	}
 
 	/* Inline jump-cache probe. The census on a dispatch-bound title

@@ -648,7 +648,7 @@ static __fi void mVUcleanUp(int vuIndex)
 
 	mVU->prog.codePtr = x86Ptr;
 
-	if ((x86Ptr < mVU->prog.codeStart) || (x86Ptr >= mVU->prog.codeEnd))
+	if ((x86Ptr < mVU->prog.codeStart) || (x86Ptr >= mVU->prog.codeEnd) || mvu_arena_low(&mVU->arena))
 		mVUreset(mVU, 0);
 
 	mVU->cycles = mVU->totalCycles - C89_MAX(0, mVU->cycles);

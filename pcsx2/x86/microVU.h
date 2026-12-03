@@ -85,6 +85,7 @@ struct microVU
 	u32 cacheSize;    /* VU Cache Size */
 
 	microProgManager               prog;     /* Micro Program Data */
+	microArena                     arena;    /* Programs, blocks and their lists (microVU_Structs.h) */
 	struct microRegAlloc* regAlloc; /* Reg Alloc state */
 
 	struct CodeReserve* cache_reserve;
@@ -134,7 +135,6 @@ mVUop(mVUopL);
 
 /* Private Functions */
 static __ri void mVUcacheProg(microVU* mVU, microProgram* prog);
-static __ri void mVUdeleteProg(microVU* mVU, microProgram** prog);
 static void* mVUsearchProg(int vuIndex, u32 startPC, uptr pState);
 extern void* mVUexecuteVU0(u32 startPC, u32 cycles);
 extern void* mVUexecuteVU1(u32 startPC, u32 cycles);

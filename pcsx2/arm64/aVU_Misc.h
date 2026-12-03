@@ -210,7 +210,7 @@ typedef Fntype_mVUrecInst* Fnptr_mVUrecInst;
 #define sFLAG        mVUinfo.sFlag
 #define mFLAG        mVUinfo.mFlag
 #define cFLAG        mVUinfo.cFlag
-#define mVUrange     (mVUcurProg.ranges->data[0])
+#define mVUrange     (mVUcurProg.ranges.data[0])
 #define isEvilBlock  (mVUpBlock->pState.blockType == 2)
 #define isBadOrEvil  (mVUlow.badBranch || mVUlow.evilBranch)
 #define isConditional (mVUlow.branch > 2 && mVUlow.branch < 9)
@@ -231,8 +231,7 @@ typedef Fntype_mVUrecInst* Fnptr_mVUrecInst;
 	{ \
 		if (!mVUblocks[addr]) \
 		{ \
-			mVUblocks[addr] = (microBlockManager*)malloc(sizeof(microBlockManager)); \
-			mVUbm_init(mVUblocks[addr]); \
+			mVUblocks[addr] = mVUbm_new(&mVU->arena); \
 		} \
 	}
 

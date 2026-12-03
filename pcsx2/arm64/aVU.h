@@ -264,111 +264,16 @@ typedef struct microBlockLinkRef
 	u64 quick;
 } microBlockLinkRef;
 
-typedef struct microRange
-{
-	s32 start; /* Start PC (The opcode the block starts at) */
-	s32 end; /* End PC   (The opcode the block ends with) */
-} microRange;
-
-/* Flat lists in place of std::deque, as pcsx2/microVU/microVU_Structs.h:
- * prepend, erase in place and index, grown by doubling. */
-typedef struct microRangeList
-{
-	microRange* data;
-	u32         count;
-	u32         capacity;
-} microRangeList;
-
-typedef struct microProgramList
-{
-	microProgram** data;
-	u32            count;
-	u32            capacity;
-} microProgramList;
+#include "../microVU/microVU_Arena.h"
 
 struct microProgram
 {
 	u32                data [mProgSize]; /* Holds a copy of the VU microProgram */
 	microBlockManager* block[mProgSize / 2]; /* Array of Block Managers */
-	microRangeList*    ranges; /* The ranges of the microProgram that have already been recompiled */
+	microRangeList     ranges; /* The ranges of the microProgram that have already been recompiled */
 	u32 startPC; /* Start PC of this program */
 	int idx; /* Program index */
 };
-
-static INLINE microRangeList* mvu_rangelist_new(void)
-{
-	return (microRangeList*)calloc(1, sizeof(microRangeList));
-}
-static INLINE void mvu_rangelist_delete(microRangeList* l)
-{
-	if (l)
-	{
-		free(l->data);
-		free(l);
-	}
-}
-static INLINE microProgramList* mvu_proglist_new(void)
-{
-	return (microProgramList*)calloc(1, sizeof(microProgramList));
-}
-static INLINE void mvu_proglist_delete(microProgramList* l)
-{
-	if (l)
-	{
-		free(l->data);
-		free(l);
-	}
-}
-static INLINE void mvu_proglist_clear(microProgramList* l)
-{
-	l->count = 0;
-}
-static INLINE void mvu_rangelist_reserve(microRangeList* l, u32 need)
-{
-	if (need > l->capacity)
-	{
-		u32 cap = l->capacity ? l->capacity * 2 : 8;
-		while (cap < need)
-			cap *= 2;
-		l->data = (microRange*)realloc(l->data, cap * sizeof(microRange));
-		l->capacity = cap;
-	}
-}
-static INLINE void mvu_rangelist_push_front(microRangeList* l, microRange r)
-{
-	mvu_rangelist_reserve(l, l->count + 1);
-	memmove(&l->data[1], &l->data[0], l->count * sizeof(microRange));
-	l->data[0] = r;
-	l->count++;
-}
-static INLINE void mvu_rangelist_erase(microRangeList* l, u32 i)
-{
-	memmove(&l->data[i], &l->data[i + 1], (l->count - i - 1) * sizeof(microRange));
-	l->count--;
-}
-static INLINE void mvu_proglist_reserve(microProgramList* l, u32 need)
-{
-	if (need > l->capacity)
-	{
-		u32 cap = l->capacity ? l->capacity * 2 : 8;
-		while (cap < need)
-			cap *= 2;
-		l->data = (microProgram**)realloc(l->data, cap * sizeof(microProgram*));
-		l->capacity = cap;
-	}
-}
-static INLINE void mvu_proglist_push_front(microProgramList* l, microProgram* p)
-{
-	mvu_proglist_reserve(l, l->count + 1);
-	memmove(&l->data[1], &l->data[0], l->count * sizeof(microProgram*));
-	l->data[0] = p;
-	l->count++;
-}
-static INLINE void mvu_proglist_erase(microProgramList* l, u32 i)
-{
-	memmove(&l->data[i], &l->data[i + 1], (l->count - i - 1) * sizeof(microProgram*));
-	l->count--;
-}
 
 typedef struct microProgramQuick
 {
@@ -379,7 +284,7 @@ typedef struct microProgramQuick
 typedef struct microProgManager
 {
 	microIR            IRinfo; /* IR information */
-	microProgramList*  prog [mProgSize/2]; /* List of microPrograms indexed by startPC values */
+	microProgramList   prog [mProgSize/2]; /* List of microPrograms indexed by startPC values */
 	microProgramQuick  quick[mProgSize/2]; /* Quick reference to valid microPrograms for current execution */
 	microProgram*      cur; /* Pointer to currently running MicroProgram */
 	int                total; /* Total Number of valid MicroPrograms */
@@ -515,6 +420,7 @@ typedef struct microVU
 	s32 cycles; /* Cycles Counter */
 
 	microProgManager               prog; /* Micro Program Data */
+	microArena                     arena; /* Programs, blocks and their lists (microVU_Arena.h) */
 	microRegAlloc*                 regAlloc; /* Reg Alloc state */
 	bool ovfDetectOK; /* overflow-hack detector valid for the current op (multiply-family finals) */
 	FILE*                          logFile; /* Log File Pointer */
@@ -550,9 +456,8 @@ static __fi u32 mVUcompareState(microRegInfo* lhs, microRegInfo* rhs)
 }
 
 
-/* Per-startPC block table: a plain struct with prefixed functions, as
- * pcsx2/microVU/microVU_BlockManager.inl. quickLookup is an array grown by
- * doubling, as the vector it was. */
+/* Per-startPC block table, as pcsx2/microVU/microVU_BlockManager.inl: the
+ * blocks and quickLookup live in the VU's arena. */
 struct microBlockManager
 {
 	microBlockLink *qBlockList, *qBlockEnd; /* Quick Search */
@@ -563,42 +468,12 @@ struct microBlockManager
 	int qListI, fListI;
 };
 
-static void mVUbm_init(microBlockManager* m)
+/* A new, empty manager from the arena. */
+static microBlockManager* mVUbm_new(microArena* a)
 {
+	microBlockManager* m = (microBlockManager*)mvu_arena_take(a, sizeof(*m), 16);
 	memset(m, 0, sizeof(*m));
-}
-
-static void mVUbm_reset(microBlockManager* m)
-{
-	microBlockLink* linkI;
-	for (linkI = m->qBlockList; linkI != NULL;)
-	{
-		microBlockLink* freeI = linkI;
-		free(linkI->block.jumpCache);
-		linkI->block.jumpCache = NULL;
-		linkI = linkI->next;
-		memalign_free(freeI);
-	}
-	for (linkI = m->fBlockList; linkI != NULL;)
-	{
-		microBlockLink* freeI = linkI;
-		free(linkI->block.jumpCache);
-		linkI->block.jumpCache = NULL;
-		linkI = linkI->next;
-		memalign_free(freeI);
-	}
-	m->qListI = m->fListI = 0;
-	m->qBlockEnd = m->qBlockList = NULL;
-	m->fBlockEnd = m->fBlockList = NULL;
-	m->quickCount = 0; /* the buffer is kept for reuse */
-}
-
-static void mVUbm_destroy(microBlockManager* m)
-{
-	mVUbm_reset(m);
-	free(m->quickLookup);
-	m->quickLookup   = NULL;
-	m->quickCapacity = 0;
+	return m;
 }
 
 static __ri microBlock* mVUbm_search(microBlockManager* m, microVU* mVU, microRegInfo* pState)
@@ -651,7 +526,7 @@ static microBlock* mVUbm_add(microBlockManager* m, microVU* mVU, microBlock* pBl
 		const u8 fullCmp = pBlock->pState.needExactMatch;
 		microBlockLink** blockList = fullCmp ? &m->fBlockList : &m->qBlockList;
 		microBlockLink** blockEnd  = fullCmp ? &m->fBlockEnd  : &m->qBlockEnd;
-		microBlockLink*  newBlock  = (microBlockLink*)memalign_alloc(32, sizeof(microBlockLink));
+		microBlockLink*  newBlock  = (microBlockLink*)mvu_arena_take(&mVU->arena, sizeof(microBlockLink), 32);
 		if (fullCmp)
 			m->fListI++;
 		else
@@ -670,12 +545,8 @@ static microBlock* mVUbm_add(microBlockManager* m, microVU* mVU, microBlock* pBl
 		memcpy(&newBlock->block, pBlock, sizeof(microBlock));
 		thisBlock = &newBlock->block;
 
-		if (m->quickCount == m->quickCapacity)
-		{
-			const u32 newcap = m->quickCapacity ? m->quickCapacity * 2 : 64;
-			m->quickLookup   = (microBlockLinkRef*)realloc(m->quickLookup, newcap * sizeof(microBlockLinkRef));
-			m->quickCapacity = newcap;
-		}
+		m->quickLookup = (microBlockLinkRef*)mvu_list_grow(&mVU->arena, m->quickLookup,
+				m->quickCount, &m->quickCapacity, m->quickCount + 1, sizeof(microBlockLinkRef));
 		m->quickLookup[m->quickCount].pBlock = &newBlock->block;
 		m->quickLookup[m->quickCount].quick  = pBlock->pState.quick64[0];
 		m->quickCount++;

@@ -19,10 +19,8 @@
 #pragma once
 
 
-/* Per-startPC block table. C89 shape: a plain struct with prefixed
- * functions. quickLookup was a std::vector<microBlockLinkRef>; it is a
- * malloc'd array with an explicit count and capacity, grown by doubling,
- * which is what the vector did. */
+/* Per-startPC block table: the blocks are linked lists and quickLookup an
+ * array grown by doubling, all in the VU's arena (microVU_Structs.h). */
 struct microBlockManager
 {
 	microBlockLink *qBlockList, *qBlockEnd; /* Quick Search */
@@ -32,46 +30,12 @@ struct microBlockManager
 	u32 quickCapacity;
 };
 
-static void mVUbm_init(struct microBlockManager* m)
+/* A new, empty manager from the arena. */
+static struct microBlockManager* mVUbm_new(microArena* a)
 {
-	m->qBlockEnd = m->qBlockList = NULL;
-	m->fBlockEnd = m->fBlockList = NULL;
-	m->quickLookup   = NULL;
-	m->quickCount    = 0;
-	m->quickCapacity = 0;
-}
-
-static void mVUbm_reset(struct microBlockManager* m)
-{
-	microBlockLink* linkI;
-
-	for (linkI = m->qBlockList; linkI != NULL;)
-	{
-		microBlockLink* freeI = linkI;
-		free(linkI->block.jumpCache);
-		linkI->block.jumpCache = NULL;
-		linkI = linkI->next;
-		memalign_free(freeI);
-	}
-	for (linkI = m->fBlockList; linkI != NULL;)
-	{
-		microBlockLink* freeI = linkI;
-		free(linkI->block.jumpCache);
-		linkI->block.jumpCache = NULL;
-		linkI = linkI->next;
-		memalign_free(freeI);
-	}
-	m->qBlockEnd = m->qBlockList = NULL;
-	m->fBlockEnd = m->fBlockList = NULL;
-	m->quickCount = 0; /* capacity and buffer are kept for reuse */
-}
-
-static void mVUbm_destroy(struct microBlockManager* m)
-{
-	mVUbm_reset(m);
-	free(m->quickLookup);
-	m->quickLookup   = NULL;
-	m->quickCapacity = 0;
+	struct microBlockManager* m = (struct microBlockManager*)mvu_arena_take(a, sizeof(*m), 16);
+	memset(m, 0, sizeof(*m));
+	return m;
 }
 
 static __ri microBlock* mVUbm_search(struct microBlockManager* m, microVU* mVU, microRegInfo* pState)
@@ -128,7 +92,7 @@ static microBlock* mVUbm_add(struct microBlockManager* m, microVU* mVU, microBlo
 
 		microBlockLink** blockList = fullCmp ? &m->fBlockList : &m->qBlockList;
 		microBlockLink** blockEnd  = fullCmp ? &m->fBlockEnd  : &m->qBlockEnd;
-		microBlockLink*  newBlock  = (microBlockLink*)memalign_alloc(32, sizeof(microBlockLink));
+		microBlockLink*  newBlock  = (microBlockLink*)mvu_arena_take(&mVU->arena, sizeof(microBlockLink), 32);
 		newBlock->block.jumpCache  = NULL;
 		newBlock->next             = NULL;
 
@@ -143,13 +107,8 @@ static microBlock* mVUbm_add(struct microBlockManager* m, microVU* mVU, microBlo
 		memcpy(&newBlock->block, pBlock, sizeof(microBlock));
 		thisBlock = &newBlock->block;
 
-		if (m->quickCount == m->quickCapacity)
-		{
-			const u32 newcap = m->quickCapacity ? m->quickCapacity * 2 : 64;
-			m->quickLookup   = (struct microBlockLinkRef*)realloc(m->quickLookup,
-					newcap * sizeof(struct microBlockLinkRef));
-			m->quickCapacity = newcap;
-		}
+		m->quickLookup = (struct microBlockLinkRef*)mvu_list_grow(&mVU->arena, m->quickLookup,
+				m->quickCount, &m->quickCapacity, m->quickCount + 1, sizeof(struct microBlockLinkRef));
 		m->quickLookup[m->quickCount].pBlock = &newBlock->block;
 		m->quickLookup[m->quickCount].quick  = pBlock->pState.quick64[0];
 		m->quickCount++;

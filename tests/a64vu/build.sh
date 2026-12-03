@@ -3,8 +3,8 @@
 # aVU_IR.h): the register allocator emits one VI write-backup per
 # instruction whichever of its paths it takes, the flat range list keeps
 # newest-first order through growth and erase, and the block manager adds
-# a state once, finds quick and exact states, moves an exact hit to the
-# front and keeps its lookup across a reset.
+# a state once, finds quick and exact states and moves an exact hit to the
+# front, all in the VU's arena, which a reset empties.
 #
 # Everything here only encodes, so this runs on any host: plain and
 # sanitized on Linux, for mingw-w64 under wine, and as an AArch64 program

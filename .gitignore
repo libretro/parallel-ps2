@@ -378,3 +378,5 @@ tests/stdlib/.probe.cpp
 /tests/mtgsring/mtgsring.exe
 /tests/mtvu/mtvu
 /tests/mtvu/mtvu.exe
+/tests/mvuarena/mvuarena
+/tests/mvuarena/mvuarena.exe

@@ -35,7 +35,7 @@ static __fi void mVUcheckIsSame(mV)
 /* Sets up microProgram PC ranges based on whats been recompiled */
 void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 {
-	microRangeList* ranges = mVUcurProg.ranges;
+	microRangeList* ranges = &mVUcurProg.ranges;
 
 	/* The PC handling will prewrap the PC so we need to
 	 * set the end PC to the end of the micro memory,
@@ -53,7 +53,7 @@ void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 				{
 					microRange mRange = ranges->data[i];
 					mvu_rangelist_erase(ranges, i);
-					mvu_rangelist_push_front(ranges, mRange);
+					mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 					return; /* new start PC is inside the range of another range */
 				}
 			}
@@ -72,7 +72,7 @@ void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 		microRange mRange;
 		mRange.start = cur_pc;
 		mRange.end   = -1;
-		mvu_rangelist_push_front(ranges, mRange);
+		mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 	}
 	else
 	{
@@ -105,7 +105,7 @@ void mVUsetupRange(microVU* mVU, s32 pc, bool isStartPC)
 			mVUrange.end = mVU->microMemSize;
 			mRange.start = 0;
 			mRange.end   = cur_pc;
-			mvu_rangelist_push_front(ranges, mRange);
+			mvu_rangelist_push_front(ranges, mRange, &mVU->arena);
 		}
 
 		if(!doWholeProgCompare)
