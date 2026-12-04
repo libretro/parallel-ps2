@@ -1070,10 +1070,42 @@ bool gifPathFreeze(SaveStateBase* s, u32 pathIdx)
 	return SaveState_IsOkay(s);
 }
 
+/* What a path may hold that the GIF has parsed and not yet handed to the
+ * GS, in a state. A packet whose EOP does not come is held until it
+ * outgrows the buffer (gif_path_make_room), up to 9 MB a path, more than
+ * the room retro_serialize_size() gives; past this, saving hands the
+ * parsed part to the GS, as outgrowing the buffer would. */
+#define GIF_STATE_HELD_MAX (1u << 20)
+
+/* Before the paths are saved: the parsed part of a packet past
+ * GIF_STATE_HELD_MAX goes to the GS, which takes it before the GS block
+ * is saved. Not a path the VU1 thread fills. */
+static void gif_state_hand_over(void)
+{
+	bool handed = false;
+	u32 i;
+
+	for (i = 0; i < 3; i++)
+	{
+		Gif_Path* path = &gifUnit.gifPath[i];
+		if (gif_path_is_mtvu(path) || path->gsPack.size <= GIF_STATE_HELD_MAX
+			|| path->gsPack.size > path->curOffset || path->curOffset > path->curSize)
+			continue;
+		Gif_AddCompletedGSPacket(&path->gsPack, (GIF_PATH)i);
+		path->gsPack.offset = path->curOffset;
+		path->gsPack.size   = 0;
+		handed = true;
+	}
+	if (handed)
+		mtgs_wait_gs(false);
+}
+
 bool gifFreeze(SaveStateBase* s)
 {
 	bool mtvuMode = EMU_THREAD_VU1;
 	mtgs_wait_gs(false);
+	if (SaveState_IsSaving(s))
+		gif_state_hand_over();
 	if (!(SaveState_FreezeTag(s, "Gif Unit")))
 		return false;
 	SaveState_Freeze(s, mtvuMode);

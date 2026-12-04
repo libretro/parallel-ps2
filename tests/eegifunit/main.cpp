@@ -174,8 +174,20 @@ asm(".globl vu1Thread\n.set vu1Thread, s_vu1thread");
 
 /* ---- the GS thread, modelled --------------------------------------- */
 
+/* Every byte the GS was handed, in order: a hash and a count. */
+static u64 s_gs_hash = 1469598103934665603ull;
+static u64 s_gs_bytes;
+
 static void gs_packet(const GS_Packet* p, int path)
 {
+	if (p->size != ~0u)
+	{
+		const u8* b = &gifUnit.gifPath[path].buffer[p->offset];
+		u32 i;
+		for (i = 0; i < p->size; i++)
+			s_gs_hash = (s_gs_hash ^ b[i]) * 1099511628211ull;
+		s_gs_bytes += p->size;
+	}
 	mix(0x10);
 	mix((u32)path);
 	mix(p->offset);
@@ -902,6 +914,74 @@ static void fixes(void)
 			       "the cut packet goes to the GS whole after the load");
 		}
 		gs_catch_up();
+	}
+
+	/* A packet whose EOP does not come is held until it outgrows the
+	 * buffer, up to 9 MB a path. Saving hands the parsed part past 1 MB
+	 * to the GS, so the state stays within the room it has, and the GS
+	 * is handed the same bytes in the same order whether a state was
+	 * taken and loaded on the way or not. */
+	{
+		Gif_Path* p3 = &gifUnit.gifPath[GIF_PATH_3];
+		u32 len = 0, half = 0, i, k;
+		u64 hash[2], bytes[2];
+		size_t held = 0, empty = 0;
+		while (len < (3u << 20))
+		{
+			len += put_tag(s_stream + len, 0x4000, false, 2, 0, 0);
+			for (i = 0; i < 0x4000 * 16; i += 4)
+			{
+				const u32 w = rnd();
+				memcpy(s_stream + len + i, &w, 4);
+			}
+			len += 0x4000 * 16;
+			if (!half && len >= (2u << 20))
+				half = len + 0x1000; /* mid-image: the packet is not flushed */
+		}
+		len += eop_packet(s_stream + len);
+		for (k = 0; k < 2; k++)
+		{
+			SaveStateBase st;
+			fresh_vu1_thread();
+			set_thread_vu1(false);
+			gifRegs.stat.IMT = 0; /* no path 3 slicing: the packet is held */
+			gifRegs.stat.M3R = gifRegs.stat.M3P = gifRegs.stat.PSE = gifRegs.stat.DIR = 0;
+			s_gs_hash  = 1469598103934665603ull;
+			s_gs_bytes = 0;
+			if (k)
+			{
+				memset(&st, 0, sizeof(st));
+				st.is_saving = true;
+				s_state_len = 0;
+				gifFreeze(&st);
+				empty = s_state_len;
+			}
+			for (i = 0; i < half; i += 0x10000)
+			{
+				gif_unit_transfer(GIF_TRANS_DMA, s_stream + i, half - i < 0x10000 ? half - i : 0x10000);
+				}
+			if (k)
+			{
+				expect(p3->gsPack.size > (1u << 20), "the path holds more than 1 MB the GS has not been handed");
+				memset(&st, 0, sizeof(st));
+				st.is_saving = true;
+				s_state_len = 0;
+				expect(gifFreeze(&st), "that state saves");
+				held = s_state_len - empty;
+				gif_unit_reset(false);
+				memset(&st, 0, sizeof(st));
+				s_state_pos = 0;
+				expect(gifFreeze(&st), "and loads");
+			}
+			for (i = half; i < len; i += 0x10000)
+				gif_unit_transfer(GIF_TRANS_DMA, s_stream + i, len - i < 0x10000 ? len - i : 0x10000);
+			gs_catch_up();
+			hash[k]  = s_gs_hash;
+			bytes[k] = s_gs_bytes;
+		}
+		expect(held <= (1u << 20), "a state holds no more than 1 MB of a path the GS has not been handed");
+		expect(bytes[0] == len && bytes[1] == len && hash[0] == hash[1],
+		       "the GS is handed the same bytes with a state taken and loaded on the way");
 	}
 
 	/* Saving only reads the paths: a path the GS has packets of goes into

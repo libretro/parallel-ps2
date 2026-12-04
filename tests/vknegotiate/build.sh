@@ -785,12 +785,13 @@ Software_(HW) display_wide 0
 Software_(HW) display_large 0
 paraLLEl-GS many_textures_loop 0 runahead
 paraLLEl-GS stream_ct32 0 long
+paraLLEl-GS gif_nloop_past_data 0 runahead
 Vulkan draw_once 0 loads
 paraLLEl-GS draw_once 0 loads
 Software_(HW) draw_once 0 loads"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
          t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full \
-         upload_split_loop palette_bilinear t4_from_target display_wide display_large; do
+         upload_split_loop palette_bilinear t4_from_target display_wide display_large gif_nloop_past_data; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 # The rows run side by side (VN_JOBS at a time, the processors by
@@ -809,7 +810,8 @@ FR=60
 [ "$4" = loads ] && RA=VN_LOADS=1 && FR=100
 [ "$4" = long ] && FR=600
 env $RA VN_COUNT_ALLOCS=1 VN_FRAMES=$FR VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$3.bin" VN_RENDERER="$renderer" \
-	timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc$1" v2 > "$SCRATCH/alloc$1.log" 2>&1 || true
+	timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc$1" v2 > "$SCRATCH/alloc$1.log" 2>&1
+echo $? > "$SCRATCH/alloc$1.rc"
 rm -rf "$SCRATCH/alloc$1"
 ROW
 JOBS=${VN_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
@@ -817,6 +819,13 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $1, $2, ($4 == "" ? "-" : $4) }' \
 	| SCRATCH="$SCRATCH" DIR="$DIR" CORE="$CORE" xargs -P "$JOBS" -L 1 sh "$SCRATCH/alloc_row.sh"
 echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; do
 	renderer=$(echo "$r" | tr _ ' ')
+	# (a run that failed counted nothing: that is the row failing, not
+	# a platform where nothing is counted)
+	if [ "$(cat "$SCRATCH/alloc$i.rc")" != 0 ]; then
+		grep -v "Unknown video format" "$SCRATCH/alloc$i.log" | tail -n 5
+		echo "  FAIL: $c on $renderer${how:+ ($how)}: the run failed"
+		exit 1
+	fi
 	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$SCRATCH/alloc$i.log")
 	if [ -z "$n" ]; then
 		echo "  allocations during play: not counted here (glibc on Linux only)"
@@ -839,7 +848,7 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, twenty-six cases in fifty-two rows on three renderers, five with runahead, three with loads, one long" ;;
+	0) echo "  allocations during play: none more than before, twenty-seven cases in fifty-three rows on three renderers, six with runahead, three with loads, one long" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 
