@@ -29,6 +29,7 @@
 #include "GSTCTranslate.h"
 #include "GSTCMoveRemap.h"
 #include "GSTCTargets.h"
+#include "GSTCTargetOps.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -90,8 +91,8 @@ public:
 	void ResizeValidity(const GSVector4i& rect) { gs_tc_target_resize_validity(this, rect.v); }
 	void UpdateValidity(const GSVector4i& rect, bool can_resize = true) { gs_tc_target_update_validity(this, rect.v, can_resize); }
 
-	void ScaleRTAlpha();
-	void UnscaleRTAlpha();
+	void ScaleRTAlpha() { gs_tc_target_rt_alpha(this, true); }
+	void UnscaleRTAlpha() { gs_tc_target_rt_alpha(this, false); }
 
 	void Update(bool cannot_scale = false);
 
@@ -318,7 +319,12 @@ private:
 		bool preload, bool preserve_target, const GSVector4i draw_rect, Target* dst, GSTextureCache::Source* src = nullptr);
 
 	// Returns scaled texture size.
-	static GSVector2i ScaleRenderTargetSize(const GSVector2i& sz, float scale);
+	static GSVector2i ScaleRenderTargetSize(const GSVector2i& sz, float scale)
+	{
+		int r[2];
+		gs_tc_scale_size(r, sz.x, sz.y, scale);
+		return GSVector2i(r[0], r[1]);
+	}
 
 	/// Expands a target when the block pointer for a display framebuffer is within another target, but the read offset
 	/// plus the height is larger than the current size of the target.
@@ -558,7 +564,10 @@ public:
 		HashCacheEntry* hc_entry, bool new_texture_is_shared);
 
 	/// Converts single color value to depth using the specified shader expression.
-	static float ConvertColorToDepth(u32 c, ShaderConvert convert);
+	static float ConvertColorToDepth(u32 c, ShaderConvert convert)
+	{
+		return gs_tc_colour_to_depth(c, static_cast<int>(convert), g_gs_device->Features().clip_control);
+	}
 
 	/// Converts single depth value to colour using the specified shader expression.
 	static u32 ConvertDepthToColor(float d, ShaderConvert convert)
@@ -567,7 +576,12 @@ public:
 	}
 
 	/// Copies RGB channels from depth target to a color target.
-	bool CopyRGBFromDepthToColor(Target* dst, Target* depth_src);
+	bool CopyRGBFromDepthToColor(Target* dst, Target* depth_src)
+	{
+		return gs_tc_copy_rgb_from_depth(dst, depth_src, UpdateTarget, &m_target_memory_usage, m_target_heights.C());
+	}
+	/* (for the C: a target brought up to date) */
+	static void UpdateTarget(gs_tc_target* t) { static_cast<Target*>(t)->Update(); }
 
 	bool Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
 	/// A local-memory move worked out on the targets holding its source and
@@ -576,8 +590,11 @@ public:
 	bool MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
 	bool ShuffleMove(u32 BP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
 	bool PageMove(u32 SBP, u32 DBP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
-	void CopyPages(Target* src, u32 sbw, u32 src_offset, Target* dst, u32 dbw, u32 dst_offset, u32 num_pages,
-		ShaderConvert shader = ShaderConvert::COPY);
+	static void CopyPages(Target* src, u32 sbw, u32 src_offset, Target* dst, u32 dbw, u32 dst_offset, u32 num_pages,
+		ShaderConvert shader = ShaderConvert::COPY)
+	{
+		gs_tc_copy_pages(src, sbw, src_offset, dst, dbw, dst_offset, num_pages, static_cast<int>(shader));
+	}
 
 	void IncAge();
 
