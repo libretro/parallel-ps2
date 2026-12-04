@@ -3188,10 +3188,12 @@ static bool state_write_block(SaveStateBase* s, s32 (*freeze)(FreezeAction, free
  * retro_serialize_size() gives: the emulator's blocks from the start,
  * the extension block (state_ext.h) in the last bytes with the USB block
  * just before it and the i.LINK block (FW.h, only with a device on the
- * bus) before that, and zeros between. Nothing is written past size: a
- * machine that does not fit fails the state.
+ * bus) before that. Between them go zeros when zero_gap is set, so the
+ * same machine gives the same bytes; a state only the emulator reads back
+ * leaves the gap as it was, as nothing reads it (state_read). Nothing is
+ * written past size: a machine that does not fit fails the state.
  * The CPU thread must be paused and the VU1 and GS threads quiesced. */
-static bool state_write(void* dst, size_t size)
+static bool state_write(void* dst, size_t size, bool zero_gap)
 {
 	SaveStateBase state;
 	SaveStateBase* saveme = &state;
@@ -3221,7 +3223,8 @@ static bool state_write(void* dst, size_t size)
 		|| !state_write_block(saveme, PADfreeze)
 		|| !state_write_block(saveme, GSfreeze))
 		return false;
-	memset((u8 *)dst + saveme->idx, 0, size - ext - usb - fw - (size_t)saveme->idx);
+	if (zero_gap)
+		memset((u8 *)dst + saveme->idx, 0, size - ext - usb - fw - (size_t)saveme->idx);
 	FWStateWrite((u8 *)dst + size - ext - usb - fw);
 	USBStateWrite((u8 *)dst + size - ext - usb);
 	state_ext_write((u8 *)dst + size - ext);
@@ -3452,6 +3455,7 @@ static bool state_same_instance(void)
 
 bool retro_serialize(void* data, size_t size)
 {
+	enum retro_savestate_context ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
 	bool ok;
 
 	/* A GS that stopped (GSHasStopped) has no state to give. */
@@ -3460,11 +3464,17 @@ bool retro_serialize(void* data, size_t size)
 	state_quiesce();
 	/* A state this instance will load again (runahead) has the GS keep
 	 * its targets on the GPU, under the EE's time, which the state holds. */
-	GSSnapshotSave = state_same_instance();
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &ctx))
+		ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	GSSnapshotSave = ctx == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
 	GSSnapshotKey  = cpuRegs.cycle;
 	/* Straight into the frontend's buffer, which is bounded by size: a
-	 * state that would not fit is refused rather than grown into. */
-	ok = state_write(data, size);
+	 * state that would not fit is refused rather than grown into. A
+	 * runahead state never leaves the emulator (libretro.h), so its gap
+	 * is not cleared, several MB a frame. */
+	ok = state_write(data, size,
+		ctx != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE
+		&& ctx != RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY);
 	GSSnapshotSave = false;
 	if (!ok)
 		log_cb(RETRO_LOG_ERROR, "%s: the state does not fit "
@@ -3509,7 +3519,7 @@ bool retro_unserialize(const void* data, size_t size)
 			s_unserialize_backup_size = s_unserialize_backup ? backup_size : 0;
 		}
 		backup      = s_unserialize_backup;
-		have_backup = backup && state_write(backup, backup_size);
+		have_backup = backup && state_write(backup, backup_size, false);
 	}
 
 	/* A state this session wrote, loaded without the rollback copy, keeps

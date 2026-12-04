@@ -17,6 +17,12 @@
  * succeed, and some of the smaller ones must fail, or the sweep never
  * got to a state that does not fit.
  *
+ * The gap between the emulator's blocks and the ones at the end is
+ * cleared for a state that leaves the emulator, so the same machine gives
+ * the same bytes, and left as it was for a runahead state, which nothing
+ * but the emulator reads: clearing it cost several MB of writes a frame.
+ * Both kinds load, and the machine they load is the one saved.
+ *
  * The core is driven through its libretro exports on a synthetic BIOS
  * image (the EE turns on a display and feeds the GIF forever, as in
  * tests/secondload) with the software renderer.
@@ -101,11 +107,17 @@ static int16_t sb_input(unsigned p, unsigned d, unsigned i, unsigned id)
 	return 0;
 }
 
+/* What GET_SAVESTATE_CONTEXT answers. */
+static int s_ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
+
 static bool sb_environment(unsigned cmd, void* data)
 {
 	struct retro_variable* var;
 	switch (cmd)
 	{
+		case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+			*(int*)data = s_ctx;
+			return true;
 		case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 			((struct retro_log_callback*)data)->log = sb_log;
 			return true;
@@ -246,6 +258,22 @@ static size_t sb_written_past(const unsigned char* buf, size_t size, size_t end)
 	return 0;
 }
 
+/* The longest run of byte b in buf. */
+static size_t sb_run(const unsigned char* buf, size_t size, unsigned char b)
+{
+	size_t i, run = 0, best = 0;
+	for (i = 0; i < size; i++)
+	{
+		run = buf[i] == b ? run + 1 : 0;
+		if (run > best)
+			best = run;
+	}
+	return best;
+}
+
+#define SB_FILL 0x5Au
+#define SB_GAP  (1024u * 1024u)
+
 int main(int argc, char** argv)
 {
 	char path[1100];
@@ -260,7 +288,8 @@ int main(int argc, char** argv)
 	retro_load_game_t* load_game;
 	retro_serialize_size_t* state_size;
 	retro_serialize_t* save;
-	unsigned char* buf;
+	retro_serialize_t* load;
+	unsigned char *buf, *ref;
 	size_t full, end, size, past;
 	unsigned step, refused = 0, fit = 0, overran = 0;
 	int frame, failed = 0;
@@ -309,9 +338,10 @@ int main(int argc, char** argv)
 	load_game       = (retro_load_game_t*)sb_sym(h, "retro_load_game");
 	state_size      = (retro_serialize_size_t*)sb_sym(h, "retro_serialize_size");
 	save            = (retro_serialize_t*)sb_sym(h, "retro_serialize");
+	load            = (retro_serialize_t*)sb_sym(h, "retro_unserialize");
 	if (!set_environment || !set_video || !set_audio || !set_audio_batch || !set_poll ||
 		!set_input || !init_fn || !deinit_fn || !unload_game || !run || !load_game ||
-		!state_size || !save)
+		!state_size || !save || !load)
 	{
 		fprintf(stderr, "statebound: core is missing a libretro export\n");
 		return 2;
@@ -376,6 +406,62 @@ int main(int argc, char** argv)
 		printf("  FAIL: every size fit, so no size the state does not fit was tried\n");
 		failed = 1;
 	}
+
+	/* The gap, by the kind of state. */
+	ref = (unsigned char*)malloc(full);
+	if (!ref)
+		return 3;
+	memset(ref, 0, full);
+	s_ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	if (!save(ref, full))
+	{
+		printf("  FAIL: the state does not save\n");
+		failed = 1;
+	}
+	memset(buf, SB_FILL, full);
+	if (!save(buf, full) || memcmp(buf, ref, full) != 0)
+	{
+		printf("  FAIL: a state for disk holds what its buffer held before\n");
+		failed = 1;
+	}
+	{
+		static const int kRunahead[] = {
+			RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE,
+			RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY
+		};
+		unsigned k;
+		for (k = 0; k < 2; k++)
+		{
+			s_ctx = kRunahead[k];
+			memset(buf, SB_FILL, full);
+			if (!save(buf, full))
+			{
+				printf("  FAIL: a runahead state (context %d) does not save\n", s_ctx);
+				failed = 1;
+				continue;
+			}
+			if (sb_run(buf, full, SB_FILL) < SB_GAP)
+			{
+				printf("  FAIL: a runahead state (context %d) clears its gap\n", s_ctx);
+				failed = 1;
+			}
+			if (!load(buf, full))
+			{
+				printf("  FAIL: a runahead state (context %d) does not load\n", s_ctx);
+				failed = 1;
+			}
+			s_ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
+			memset(buf, 0, full);
+			if (!save(buf, full) || memcmp(buf, ref, full) != 0)
+			{
+				printf("  FAIL: the machine a runahead state (context %d) loads "
+					"is not the one saved\n", kRunahead[k]);
+				failed = 1;
+			}
+		}
+	}
+	printf("statebound: the gap is cleared for disk and left for runahead\n");
+	free(ref);
 
 	free(buf);
 	unload_game();

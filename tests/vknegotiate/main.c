@@ -2323,7 +2323,9 @@ int main(int argc, char** argv)
 	/* A savestate round trip between two frames: the drain the GS takes
 	 * for it, and the frames after it. The two states go into buffers
 	 * holding different bytes, so a byte the core leaves unwritten shows
-	 * as a difference between them. */
+	 * as a difference between them -- but for a runahead state, whose gap
+	 * between the emulator's blocks and the ones at the end is left as the
+	 * buffer had it (statebound checks that). */
 	{
 		size_t size = serialize_size();
 		void* state = size ? malloc(size) : NULL;
@@ -2341,7 +2343,7 @@ int main(int argc, char** argv)
 				unsigned char* again = (unsigned char*)malloc(size);
 				size_t i;
 				if (again)
-					memset(again, 0xFF, size);
+					memset(again, getenv("VN_RUNAHEAD") ? 0 : 0xFF, size);
 				if (!again || !serialize(again, size))
 					VN_FAIL("retro_serialize after the load failed");
 				{
