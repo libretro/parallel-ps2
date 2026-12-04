@@ -1128,7 +1128,19 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		Vulkan::DeferredPipelineCompile compile;
 		if (!device->resolve_compute_pipeline_record(prebuild[i], compile))
 			continue;
-		ordered.push_back(compile);
+		/* A copy between two formats the last session drew is built
+		 * with the small passes, before the device is handed over, as
+		 * its first frames may copy so too. */
+		if (compile.program == vram_copy_program)
+		{
+			size_t j;
+			for (j = 0; j < small_tasks.size() && small_tasks[j].hash != compile.hash; j++)
+				;
+			if (j == small_tasks.size())
+				small_tasks.push_back(compile);
+		}
+		else
+			ordered.push_back(compile);
 		first[num_first++] = compile.hash;
 	}
 	for (i = 0; first && i < num_prebuild_graphics; i++)
@@ -1642,6 +1654,9 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	recycled_image_handles.reserve(MaxTextures);
 	for (auto &bucket : recycled_image_pool)
 		bucket.reserve(RECYCLED_IMAGE_BUCKET_ROOM);
+	/* (the images and views those buckets and a pass's textures hold) */
+	if (!device->reserve_image_handles(RECYCLED_IMAGE_BUCKETS * RECYCLED_IMAGE_BUCKET_ROOM + MaxTextures))
+		return false;
 	if (has_indexing && !bindless_allocator)
 		bindless_allocator = get_bindless_pool();
 

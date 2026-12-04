@@ -138,6 +138,8 @@ public:
 	void set_context(const Context &context);
 
 	void init_frame_contexts(unsigned count);
+	/* Room for n images and their views, made before play. */
+	bool reserve_image_handles(size_t n);
 	const VulkanDeviceTable &get_device_table() const;
 
 	size_t get_pipeline_cache_size();

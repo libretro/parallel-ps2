@@ -157,6 +157,12 @@ public:
 #endif
 	}
 
+	/* Room for n objects, before the allocations it is for. */
+	bool reserve(size_t n)
+	{
+		return pool.reserve(n);
+	}
+
 	/* No allocate or free may run alongside this. */
 	void clear()
 	{

@@ -274,6 +274,9 @@ public:
 	virtual bool on_label(uint64_t payload) = 0;
 };
 
+/* A local-to-host transfer reads at most all of local memory. */
+static constexpr uint32_t MaxReadbackBytes = 4 * 1024 * 1024;
+
 class GSInterface final
 {
 public:

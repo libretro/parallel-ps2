@@ -774,9 +774,12 @@ paraLLEl-GS scan_alp 0
 paraLLEl-GS scan_field 0 runahead
 paraLLEl-GS t4_many_palettes 0
 paraLLEl-GS t4_small_palettes 0
-paraLLEl-GS t4_palettes_rewrite 0"
+paraLLEl-GS t4_palettes_rewrite 0
+paraLLEl-GS many_textures_loop 0
+paraLLEl-GS readback_parts 0
+paraLLEl-GS date_no_depth_full 0"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
-         t4_many_palettes t4_small_palettes t4_palettes_rewrite; do
+         t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 # The rows run side by side (VN_JOBS at a time, the processors by
@@ -821,7 +824,7 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, eighteen cases on three renderers, two with runahead" ;;
+	0) echo "  allocations during play: none more than before, twenty-one cases on three renderers, two with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 

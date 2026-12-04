@@ -103,6 +103,21 @@ public:
 		push_chain(index, index);
 	}
 
+	/* Before the takes it is for: blocks for at least n slots. */
+	bool reserve(size_t n)
+	{
+		unsigned b = 0;
+		while (b < MAX_BLOCKS && block(b))
+			b++;
+		while (block_base(b) < n)
+		{
+			if (b == MAX_BLOCKS || !grow())
+				return false;
+			b++;
+		}
+		return true;
+	}
+
 	/* No take or give may run alongside this. */
 	void clear()
 	{

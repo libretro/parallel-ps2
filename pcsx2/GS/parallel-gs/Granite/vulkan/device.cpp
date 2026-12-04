@@ -1430,6 +1430,11 @@ void Device::deinit_timeline_semaphores()
 	}
 }
 
+bool Device::reserve_image_handles(size_t n)
+{
+	return handle_pool.images.reserve(n) && handle_pool.image_views.reserve(n);
+}
+
 void Device::init_frame_contexts(unsigned count)
 {
 	DRAIN_FRAME_LOCK();

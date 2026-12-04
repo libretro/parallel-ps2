@@ -204,8 +204,11 @@ What is left, the counted cases past their room, every one a bug:
   list of cached textures gives up its oldest, a pass's short-term one
   past its room leaves the page to forget them all when written
   (`tests/vknegotiate`, `LRPS2_TEST_PGS_PAGE_TEXTURES`), a full bucket
-  gives up its oldest image. Pipelines built ahead go into room each
-  program reserves before the builders start
+  gives up its oldest image. The images and views those and a pass's
+  textures hold come from Granite's pools reserved at init
+  (`Device::reserve_image_handles`; past that room they allocate), and a
+  readback read in parts is held in room made at init. Pipelines built
+  ahead go into room each program reserves before the builders start
   (`Program::reserve_pipelines`); command buffers, the frames' deferred
   lists, the state vectors and the flush's block list are sized when
   they are made.
@@ -313,18 +316,19 @@ remove, most-played first:
   clears, the single-sample heuristic, CLUT writes, texture analysis,
   EXTWRITE), the uploads and VRAM copies by format and direction (a
   copy's first pass and a host transfer keyed on the destination's
-  format alone), a local copy to each format with its source format
-  read from the copy's descriptor, the plain shading variants at each
-  sampling rate, and the dynamic ubershader (`ubershader_dynamic.inc`:
-  `ubershader.comp` with `DYNAMIC_VARIANT`, its formats and variant
-  flags pushed rather than specialised; `tests/pgsdynamic` holds the
-  file to its source). A shading dispatch whose own variant is not
-  built draws with the dynamic one, and a local copy between two
-  formats whose pair is not built with the descriptor's source format,
-  while the variant builder (`PGS-Variant`) builds it. Each pass sets
-  every piece of state its pipeline is keyed on (subgroup size,
-  specialization constants, an upload's CLUT format as only 16-bit or
-  not), so what is built ahead is what it binds.
+  format alone), a local copy to each format with its source format read
+  from the copy's descriptor and the pairs the last session's list
+  holds, the plain shading variants at each sampling rate, and the
+  dynamic ubershader (`ubershader_dynamic.inc`: `ubershader.comp` with
+  `DYNAMIC_VARIANT`, its formats and variant flags pushed rather than
+  specialised; `tests/pgsdynamic` holds the file to its source). A
+  shading dispatch whose own variant is not built draws with the dynamic
+  one, and a local copy between two formats whose pair is not built with
+  the descriptor's source format, while the variant builder
+  (`PGS-Variant`) builds it. Each pass sets every piece of state its
+  pipeline is keyed on (subgroup size, specialization constants, an
+  upload's CLUT format as only 16-bit or not), so what is built ahead is
+  what it binds.
 - The software renderer (and the hardware renderers' sprites it draws):
   the setup and scanline functions of the keys a session drew with are
   kept in the cache folder (`sw_draw_keys_<tier>.bin`, the build's and

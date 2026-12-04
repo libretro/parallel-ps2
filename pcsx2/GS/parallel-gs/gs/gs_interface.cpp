@@ -71,6 +71,10 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	/* (a transfer's packets, gathered until it is whole: room for all of
 	 * local memory's) */
 	transfer_state.host_to_local_payload.reserve(vram_size / sizeof(uint64_t));
+	/* (a readback read in parts, held until it is read: at most
+	 * MaxReadbackBytes) */
+	if (!transfer_state.fifo_readback.reserve(MaxReadbackBytes))
+		return false;
 
 	if (!renderer.init(device, options))
 		return false;
@@ -3453,7 +3457,7 @@ void GSInterface::init_transfer()
 		// that was never allocated. Bound it by what a transfer can actually
 		// address -- the whole of local memory -- and treat anything past that
 		// as an empty readback, which the zero-fill path below already covers.
-		const uint32_t max_readback_bytes = 4 * 1024 * 1024;
+		const uint32_t max_readback_bytes = MaxReadbackBytes;
 
 		uint64_t wide_bytes = (uint64_t)transfer_state.copy.trxreg.desc.RRW *
 		                      (uint64_t)transfer_state.copy.trxreg.desc.RRH *

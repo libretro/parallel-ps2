@@ -317,8 +317,8 @@ done
 
 # A copy between two formats (CT32 to CT16), from nothing: the first
 # draws with the source format the descriptor's while the builder builds
-# the pair's own, which the next session's list builds ahead and every
-# copy draws with. Each run holds what the copy makes, and so does one
+# the pair's own, which the next session's list builds before the
+# device is handed over and every copy draws with. Each run holds what the copy makes, and so does one
 # with every such copy drawn with the descriptor's format.
 # $1 name: a run of copy_cross_format, with time between loading and the
 # first frame, that must hold the copied block
