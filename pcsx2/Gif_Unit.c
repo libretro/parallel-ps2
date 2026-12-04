@@ -988,17 +988,15 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 
 /* ---- savestates ---------------------------------------------------- */
 
-/* Saves path 1 as the VU1 thread fills it (MTVU) the way a realign would
- * leave it: the packet being built and what follows it, at the start of
- * the buffer. The packets before it are the GS's and already taken (a
- * state is saved with the VU1 and GS threads quiesced), but the buffer only
- * goes back to the start when a tag lands past buffLimit, so saving it as
- * it stands wrote up to 8 MB of them into every state, more than the room
- * retro_serialize_size() gives. The live path is left as it is: it is the
- * VU1 thread's, and realigning it here is the freeze bug noted below.
- * The state's layout is the same, and it loads as one taken without MTVU
- * does. */
-static bool gif_path_save_mtvu(SaveStateBase* s, Gif_Path* path)
+/* Saves a path the way a realign would leave it: the packet being built
+ * and what follows it, at the start of the buffer. The packets before it
+ * are the GS's and already taken (a state is saved with the VU1 and GS
+ * threads quiesced), so they stay out of the state. The live path is
+ * only read: realigning it here moved the packet, queued a blank packet
+ * for the GS and waited on it, on every save, and with MTVU the path is
+ * the VU1 thread's (the freeze bug noted below). The state's layout is
+ * what the realign gave, and it loads the same. */
+static bool gif_path_save(SaveStateBase* s, Gif_Path* path)
 {
 	Gif_Path saved;
 	const u32 offset = path->curOffset - path->gsPack.size;
@@ -1019,17 +1017,12 @@ bool gifPathFreeze(SaveStateBase* s, u32 pathIdx)
 	u8* bufferPtr;
 	u32 realBuffSize, realBuffLimit;
 
-	/* (a path whose packet does not sit where its sizes say goes the old
-	 * way, whole: the load refuses it either way) */
-	if (SaveState_IsSaving(s) && gif_path_is_mtvu(path)
+	/* (a path whose packet does not sit where its sizes say goes whole:
+	 * the load refuses it either way) */
+	if (SaveState_IsSaving(s)
 		&& path->gsPack.size <= path->curOffset && path->curOffset <= path->curSize)
-		return gif_path_save_mtvu(s, path);
+		return gif_path_save(s, path);
 
-	if (!gif_path_is_mtvu(path)) /* FixMe: savestate freeze bug (Gust games) with MTVU enabled */
-	{
-		if (SaveState_IsSaving(s)) /* Move all the buffered data to the start of buffer */
-			gif_path_realign(path); /* May add readAmount which we need to clear on load */
-	}
 	/* The struct is frozen whole, so the buffer pointer and the two sizes
 	 * that describe the allocation all come back from the state. The
 	 * pointer was already being kept -- these are the same thing: buffSize

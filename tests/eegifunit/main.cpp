@@ -903,6 +903,49 @@ static void fixes(void)
 		}
 		gs_catch_up();
 	}
+
+	/* Saving only reads the paths: a path the GS has packets of goes into
+	 * the state as a realign would leave it, and the live path stays where
+	 * it was, with no blank packet queued for the GS and no wait on it
+	 * past gifFreeze's own. */
+	{
+		static u8 realigned[4096];
+		SaveStateBase st;
+		size_t len;
+		u32 size, off, pack, i;
+		int blanks, waits;
+		bool ok;
+		fresh_vu1_thread();
+		set_thread_vu1(false);
+		for (i = 0; i < 6; i++)
+			gif_unit_transfer(GIF_TRANS_XGKICK, s_pkt, eop_packet(s_pkt));
+		gs_catch_up();
+		eop_packet(s_pkt);
+		gif_unit_transfer(GIF_TRANS_XGKICK, s_pkt, 48);
+		size = p1->curSize; off = p1->curOffset; pack = p1->gsPack.offset;
+		expect(p1->curOffset > p1->gsPack.size, "the path has packets the GS took before its own");
+		blanks = s_blanks; waits = s_waits;
+		memset(&st, 0, sizeof(st));
+		st.is_saving = true;
+		s_state_len = 0;
+		ok = gifFreeze(&st);
+		expect(ok, "the state saves");
+		expect(p1->curSize == size && p1->curOffset == off && p1->gsPack.offset == pack,
+		       "saving leaves the live path where it was");
+		expect(s_blanks == blanks && s_waits == waits + 1,
+		       "saving queues nothing for the GS, and waits only for it to finish");
+		len = s_state_len;
+		expect(len <= sizeof(realigned), "the state fits the check's copy");
+		memcpy(realigned, s_state, len < sizeof(realigned) ? len : sizeof(realigned));
+		gif_path_realign(p1);
+		memset(&st, 0, sizeof(st));
+		st.is_saving = true;
+		s_state_len = 0;
+		gifFreeze(&st);
+		expect(s_state_len == len && memcmp(s_state, realigned, len) == 0,
+		       "the state is the one a realigned path gives");
+		gs_catch_up();
+	}
 }
 #endif
 
