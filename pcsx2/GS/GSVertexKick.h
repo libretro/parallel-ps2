@@ -128,7 +128,7 @@ static GS_VEC_INLINE u32 gs_vk_cull_skip(u32 prim, gs_vec4i pmin, gs_vec4i pmax,
 		{
 			/* At native resolution the integer positions are the pixel grid */
 			const gs_vec4i degen = gs_v4i_eq32(pmin, pmax);
-			const gs_vec4i degen_zw = (gs_vec4i)GS_V4I_SHUFFLE32(degen, 0xee);
+			const gs_vec4i degen_zw = GS_V4I_SHUFFLE32(degen, 0xee);
 			test = gs_v4i_or(test, nativeres ? degen_zw : degen);
 		}
 		break;
