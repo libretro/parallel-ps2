@@ -177,6 +177,15 @@ void ata_write_buf_drop(ata_write_queue_t* q, uint8_t* data);
  * Intended to only be used from queue thread */
 bool ata_write_queue_is_empty(ata_write_queue_t* q);
 
+/* ---- Reads ---------------------------------------------------------- */
+
+/* A read command's data comes off the image a chunk at a time, into one
+ * of two slots of readBuffer: the IO thread reads the next chunk while
+ * the guest takes the one before, so a 65536-sector LBA48 read needs no
+ * more than the two slots made at open. */
+#define ATA_READ_CHUNK_SECTORS 256
+#define ATA_READ_CHUNK_BYTES   (ATA_READ_CHUNK_SECTORS * 512)
+
 /* ---- Device state --------------------------------------------------- */
 
 struct ata_state;
@@ -193,12 +202,11 @@ typedef struct ata_state
 	RFILE* hddImage;       /* a raw image */
 	hdd_image_t* hddImg;   /* a VHD or CHD; one of the two is open */
 	uint8_t* hddSparseBlock;
-	uint8_t* readBuffer;
+	uint8_t* readBuffer;   /* two ATA_READ_CHUNK_BYTES slots */
 	uint8_t* currentWrite; /* array */
 
 	sthread_t* ioThread;
 	retro_eventcount_t ioReadyEc; /* EE -> IO thread: a request is set */
-	retro_eventcount_t ioIdleEc;  /* IO thread -> EE: it went idle   */
 
 	ata_cmd_fn waitingCmd;
 	ata_cmd_fn pioDRQEndTransferFunc;
@@ -218,7 +226,25 @@ typedef struct ata_state
 	 * Max tranfer on 48bit is 65536*512 = 32MB */
 	int rdTransferred;
 	int wrTransferred;
-	int readBufferLen;
+
+	/* The read command's data (EE thread): its bytes, the chunks they
+	 * make, how many of those the IO thread has read, the one it is
+	 * reading (-1 none), and what the waiting continuation needs read. A
+	 * new command bumps rdGen; a chunk read for an older one is dropped. */
+	int64_t rdLba;
+	int rdBytes;
+	int rdChunks;
+	int rdChunksDone;
+	int rdChunkInFlight;
+	int rdNeed;
+	unsigned rdGen;
+
+	/* The read the IO thread is asked for: set before ioRead, read by the
+	 * IO thread once it sees it. */
+	int64_t ioReqLba;
+	unsigned ioReqGen;
+	uint32_t ioReqBytes;
+	uint32_t ioReqSlot;
 
 	/* PIO Buffer */
 	int pioPtr;
@@ -229,7 +255,6 @@ typedef struct ata_state
 	retro_atomic_int_t ioClose;
 	retro_atomic_int_t ioRead;
 	retro_atomic_int_t ioWrite;
-	retro_atomic_int_t ioThreadIdle;
 	/* The host failed a queued write since the last flush reported;
 	 * set by the IO thread, taken by the flush's completion. */
 	retro_atomic_int_t ioWriteFailed;
@@ -281,8 +306,11 @@ typedef struct ata_state
 
 	bool hddSparse;
 	bool hddSparseBlockValid;
-	/* The host failed the last read; written before the read request
-	 * is cleared, read once it is. */
+	/* The host failed the chunk asked for; written by the IO thread
+	 * before ioRead is cleared, read once it is. */
+	bool ioReqFailed;
+	/* The host failed a read command's first chunk (EE thread): the
+	 * command ends in an error with no data. */
 	bool ioReadFailed;
 	/* The host's last access to the image failed: logged once until
 	 * one succeeds. */
@@ -372,8 +400,17 @@ void ata_create_hdd_info(ata_state_t* ata, uint64_t sizeSectors);
 void ata_io_thread_entry(void* userdata); /* sthread entry; userdata is the ata_state_t* */
 /* Set an IO request flag (ioRead or ioWrite) and wake the IO thread. */
 void ata_io_request(ata_state_t* ata, retro_atomic_int_t* request);
-void ata_hdd_read_async(ata_state_t* ata, ata_cmd_fn drqCMD);
-void ata_hdd_read_sync(ata_state_t* ata, ata_cmd_fn drqCMD);
+/* Starts a read command: drqCMD runs from ata_async() once its first
+ * chunk is read, the rest following as the guest takes the data. */
+void ata_hdd_read(ata_state_t* ata, ata_cmd_fn drqCMD);
+/* The read command's data at byte offset, a sector never crossing a
+ * chunk; valid while the transfer has not passed the chunk after it. */
+uint8_t* ata_read_at(ata_state_t* ata, int offset);
+/* Collects a finished chunk and asks for the next one a slot is free
+ * for; never waits. */
+void ata_read_pump(ata_state_t* ata);
+/* Bytes of the read command's data read off the image. */
+int ata_read_ready(ata_state_t* ata);
 /* Ends a read command the host failed to read the image for: an
  * uncorrectable-data error, and no data. */
 void ata_hdd_read_failed(ata_state_t* ata);

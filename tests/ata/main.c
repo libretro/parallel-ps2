@@ -16,7 +16,9 @@
  *
  * A last round counts what the device allocates while the guest reads
  * and writes (ATA_COUNT_ALLOCS, where build.sh wraps malloc): nothing,
- * a dynamic VHD's new blocks included. Its writes are each written
+ * a dynamic VHD's new blocks included. An LBA48 read of many chunks then
+ * goes out by DMA as the disk reads it, across the two read slots, and
+ * sees a write still queued in its range; it allocates nothing either. Its writes are each written
  * before the next is queued, so the buffers queued stay within the
  * pool (a guest that queues more is given buffers of its own).
  */
@@ -124,7 +126,7 @@ static void check_fixed(ata_state_t* ata, int lba, int count)
 	int s, i;
 	for (s = 0; s < count; s++)
 	{
-		const uint8_t* p = ata->readBuffer + s * 512;
+		const uint8_t* p = ata_read_at(ata, s * 512);
 		for (i = 0; i < 512; i++)
 		{
 			if (p[i] != fixed_byte((unsigned)(lba + s), (unsigned)i))
@@ -141,11 +143,6 @@ static void on_async_read(ata_state_t* ata)
 {
 	check_fixed(ata, pending_lba, pending_count);
 	async_done = 1;
-}
-
-static void on_sync_read(ata_state_t* ata)
-{
-	check_fixed(ata, pending_lba, pending_count);
 }
 
 static void set_read(ata_state_t* ata)
@@ -201,15 +198,10 @@ static void op(ata_state_t* ata)
 				sthread_yield();
 			}
 			break;
-		case 2:
-			set_read(ata);
-			ata_hdd_read_sync(ata, on_sync_read);
-			tick(ata);
-			break;
 		default:
 			set_read(ata);
 			async_done = 0;
-			ata_hdd_read_async(ata, on_async_read);
+			ata_hdd_read(ata, on_async_read);
 			while (!async_done)
 			{
 				tick(ata);
@@ -297,6 +289,149 @@ static void check_image(const char* path, int round)
 	hdd_image_close(img);
 }
 
+static void on_dma_ready(ata_state_t* ata)
+{
+	(void)ata;
+	async_done = 1;
+}
+
+/* An LBA48 read of BIG_READ sectors, five chunks: given out by DMA in
+ * uneven pieces no larger than what the disk has read, while the IO
+ * thread reads the chunk after into the slot the guest has finished
+ * with. A write queued and not yet flushed inside its range is what the
+ * read returns there. Nothing is allocated from the command to its end. */
+#define BIG_SECTORS 1400
+#define BIG_LBA     60
+#define BIG_READ    1300
+#define BIG_WRITTEN 700
+static void check_big_read(void)
+{
+	static const char* path = "ata_big.img";
+	static uint8_t iop[48 * 1024];
+	ata_write_entry_t entry;
+	ata_state_t* ata;
+	unsigned s, i;
+	int at = 0, stalls = 0, bad = 0;
+	FILE* f;
+
+	if (!(f = fopen(path, "wb")))
+	{
+		fail("big read: image", 0, 0);
+		return;
+	}
+	for (s = 0; s < BIG_SECTORS; s++)
+		for (i = 0; i < 512; i++)
+			fputc(fixed_byte(s, i), f);
+	fclose(f);
+	ata = ata_new();
+	if (!ata || ata_open(ata, path, BIG_SECTORS) != 0)
+	{
+		fail("big read: ata_open", 0, 0);
+		return;
+	}
+	s_dma_enabled  = 1;
+	ata->udmaMode  = 5;
+	ata->regSelect = 0x40;
+	ata->lba48     = true;
+
+	entry.data   = ata_write_buf_take(&ata->writeQueue, 512);
+	entry.sector = BIG_WRITTEN;
+	entry.length = 512;
+	if (!entry.data)
+		abort();
+	memset(entry.data, 0xc3, 512);
+	ata_write_queue_enqueue(&ata->writeQueue, &entry);
+
+#ifdef ATA_COUNT_ALLOCS
+	retro_atomic_store_release_int(&s_allocs, 0);
+	retro_atomic_store_release_int(&s_counting, 1);
+#endif
+	ata_hdd_set_lba(ata, BIG_LBA);
+	ata->nsector = BIG_READ;
+	async_done   = 0;
+	ata_hdd_read(ata, on_dma_ready);
+	while (!async_done)
+	{
+		ata_async(ata, 0);
+		sthread_yield();
+	}
+	while (at < BIG_READ * 512 && !bad)
+	{
+		int ready = ata_read_ready(ata) - at;
+		int n     = (int)(512 * (1 + rng() % (sizeof(iop) / 512)));
+		if (ready <= 0)
+		{
+			stalls++;
+			ata_async(ata, 0);
+			sthread_yield();
+			continue;
+		}
+		if (n > ready)
+			n = ready;
+		ata_read_dma8_mem(ata, iop, n);
+		for (i = 0; i < (unsigned)n; i++)
+		{
+			const unsigned sector = BIG_LBA + (unsigned)(at + (int)i) / 512;
+			const uint8_t want = sector == BIG_WRITTEN ? 0xc3 : fixed_byte(sector, (unsigned)(at + (int)i) % 512);
+			if (iop[i] != want)
+			{
+				fail(sector == BIG_WRITTEN ? "big read: the queued write was not what the read saw"
+				                           : "big read: a chunk came back wrong", (int)sector, (int)((at + (int)i) % 512));
+				bad = 1;
+				break;
+			}
+		}
+		at += n;
+	}
+#ifdef ATA_COUNT_ALLOCS
+	retro_atomic_store_release_int(&s_counting, 0);
+	if ((s = (unsigned)retro_atomic_load_acquire_int(&s_allocs)) != 0)
+		fail("big read: allocated during the command", (int)s, -1);
+#endif
+	if (!bad && (ata->nsector != 0 || ata->dmaReady))
+		fail("big read: the command did not complete", -1, -1);
+	if (!bad && (ata->regStatus & ATA_STAT_ERR))
+		fail("big read: ended in an error", -1, -1);
+
+	/* A reset while a read is in flight: the read is gone, and the next
+	 * one gets its own sectors, not the abandoned one's. */
+	ata_hdd_set_lba(ata, BIG_LBA);
+	ata->nsector = BIG_READ;
+	async_done   = 0;
+	ata_hdd_read(ata, on_dma_ready);
+	ata_hard_reset(ata);
+	for (i = 0; i < 2000; i++)
+	{
+		ata_async(ata, 0);
+		sthread_yield();
+	}
+	if (async_done)
+		fail("big read: a read abandoned by a reset still went on", -1, -1);
+	ata->udmaMode  = 5;
+	ata->regSelect = 0x40;
+	ata->lba48     = true;
+	ata_hdd_set_lba(ata, 3);
+	ata->nsector = 1;
+	async_done   = 0;
+	ata_hdd_read(ata, on_dma_ready);
+	while (!async_done)
+	{
+		ata_async(ata, 0);
+		sthread_yield();
+	}
+	ata_read_dma8_mem(ata, iop, 512);
+	for (i = 0; i < 512; i++)
+		if (iop[i] != fixed_byte(3, i))
+		{
+			fail("big read: the read after a reset got another's sectors", 3, (int)i);
+			break;
+		}
+	s_dma_enabled = 0;
+	ata_free(ata);
+	remove(path);
+	(void)stalls;
+}
+
 /* A guest DMA longer than the command's sectors: a write keeps only what
  * the sectors hold, a read gives the sectors and then zeroes. */
 static void check_dma_bounds(const char* path)
@@ -329,13 +464,20 @@ static void check_dma_bounds(const char* path)
 	if (ata->currentWrite != NULL || ata->wrTransferred != 0)
 		fail("dma: a write longer than its sector completes the command", 0, 0);
 
-	ata->nsector       = 1;
-	ata->rdTransferred = 0;
-	memset(ata->readBuffer, 0xab, 512);
+	/* Sector 0 now holds the write: drained ahead of the read. */
+	ata_hdd_set_lba(ata, 0);
+	ata->nsector = 1;
+	async_done   = 0;
+	ata_hdd_read(ata, on_dma_ready);
+	while (!async_done)
+	{
+		ata_async(ata, 0);
+		sthread_yield();
+	}
 	memset(iop, 0xee, sizeof(iop));
 	ata_read_dma8_mem(ata, iop, (int)sizeof(iop));
 	for (i = 0; i < sizeof(iop); i++)
-		if (iop[i] != (i < 512 ? 0xab : 0x00))
+		if (iop[i] != (i < 512 ? 0x5a : 0x00))
 			bad = 1;
 	if (bad)
 		fail("dma: a read longer than its sector gives the sector, then zeroes", 0, 0);
@@ -467,6 +609,8 @@ int main(int argc, char** argv)
 
 	check_dma_bounds(path);
 	check_hdd_id(path);
+	if (s_kind == HDD_IMAGE_RAW)
+		check_big_read();
 	remove(path);
 
 	if (failures)

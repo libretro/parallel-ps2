@@ -123,13 +123,20 @@ static void ata_hdd_read_pio(ata_state_t* ata, bool isLBA48)
 		return;
 	}
 
-	ata_hdd_read_sync(ata, ata_hdd_read_pio_s2);
+	ata_hdd_read(ata, ata_hdd_read_pio_s2);
 }
 
 static void ata_hdd_read_pio_s2(ata_state_t* ata)
 {
 	ata->pioDRQEndTransferFunc = ata_hdd_read_pio_end_block;
-	ata_drq_cmd_pio_data_to_host(ata, ata->readBuffer, ata->readBufferLen, 0, 256 * 2, true);
+	ata_drq_cmd_pio_data_to_host(ata, ata_read_at(ata, 0), 512, 0, 256 * 2, true);
+}
+
+/* The sector at rdTransferred, read. */
+static void ata_hdd_read_pio_next(ata_state_t* ata)
+{
+	ata_drq_cmd_pio_data_to_host(ata, ata_read_at(ata, ata->rdTransferred), 512, 0, 256 * 2,
+			(ata->rdTransferred / 512) % ata->sectorsPerInterrupt == 0);
 }
 
 static void ata_hdd_read_pio_end_block(ata_state_t* ata)
@@ -141,13 +148,16 @@ static void ata_hdd_read_pio_end_block(ata_state_t* ata)
 		ata->regStatus &= ~ATA_STAT_BUSY;
 		ata->pioDRQEndTransferFunc = NULL;
 		ata->rdTransferred = 0;
+		return;
 	}
+	ata_read_pump(ata);
+	if (ata_read_ready(ata) > ata->rdTransferred)
+		ata_hdd_read_pio_next(ata);
 	else
 	{
-		if ((ata->rdTransferred / 512) % ata->sectorsPerInterrupt == 0)
-			ata_drq_cmd_pio_data_to_host(ata, ata->readBuffer, ata->readBufferLen, ata->rdTransferred, 256 * 2, true);
-		else
-			ata_drq_cmd_pio_data_to_host(ata, ata->readBuffer, ata->readBufferLen, ata->rdTransferred, 256 * 2, false);
+		/* Its chunk is still being read: BUSY until it is. */
+		ata->rdNeed     = ata->rdTransferred + 512;
+		ata->waitingCmd = ata_hdd_read_pio_next;
 	}
 }
 

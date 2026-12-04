@@ -291,14 +291,19 @@ static void HDDWriteFIFO(void)
 	{
 		const int unread = (dev9.fifo_bytes_write - dev9.fifo_bytes_read);
 		const int spaceSectors = (SPD_DBUF_AVAIL_MAX * 512 - unread) / 512;
-		int readSectors;
+		int readSectors, readySectors;
 		if (spaceSectors < 0)
 		{
 			log_cb(RETRO_LOG_ERROR, "DEV9: No Space on SPEED FIFO\n");
 			abort();
 		}
 
+		/* Only sectors the disk has read go in; the guest waits for more. */
+		ata_read_pump(dev9.ata);
+		readySectors = ata_read_ready(dev9.ata) / 512 - (dev9.ata->nsector - dev9.ata->nsectorLeft);
 		readSectors = dev9.ata->nsectorLeft < spaceSectors ? dev9.ata->nsectorLeft : spaceSectors;
+		if (readSectors > readySectors)
+			readSectors = readySectors > 0 ? readySectors : 0;
 		dev9.fifo_bytes_write += readSectors * 512;
 		dev9.ata->nsectorLeft -= readSectors;
 	}

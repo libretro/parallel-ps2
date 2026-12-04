@@ -106,16 +106,31 @@ void ata_read_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size)
 
 		/* The guest's DMA length is its own; what the command transfers is
 		 * nsector sectors. Past them there is nothing, and that is what the
-		 * guest is given. */
+		 * guest is given. Only sectors already read are in the SPEED FIFO
+		 * the guest takes this from (HDDWriteFIFO), so a DMA past them is
+		 * the guest's, and it is given zeroes too. */
 		{
 			const int total = ata->nsector * 512;
-			int       have  = (ata->readBuffer && total > ata->rdTransferred)
-				? total - ata->rdTransferred : 0;
+			int       have  = total > ata->rdTransferred ? total - ata->rdTransferred : 0;
+			int       ready, done = 0;
 
+			ata_read_pump(ata);
+			ready = ata_read_ready(ata) - ata->rdTransferred;
 			if (have > size)
 				have = size;
-			if (have > 0)
-				memcpy(pMem, &ata->readBuffer[ata->rdTransferred], (size_t)have);
+			if (have > ready)
+			{
+				log_cb(RETRO_LOG_ERROR, "DEV9: ATA: DMA read ahead of the disk\n");
+				have = ready > 0 ? ready : 0;
+			}
+			while (done < have)
+			{
+				const int at   = ata->rdTransferred + done;
+				const int room = ATA_READ_CHUNK_BYTES - at % ATA_READ_CHUNK_BYTES;
+				const int n    = have - done < room ? have - done : room;
+				memcpy(pMem + done, ata_read_at(ata, at), (size_t)n);
+				done += n;
+			}
 			if (have < size)
 				memset(pMem + have, 0, (size_t)(size - have));
 		}
@@ -130,6 +145,8 @@ void ata_read_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size)
 			ata->rdTransferred = 0;
 			ata_post_cmd_dma_data_to_host(ata);
 		}
+		else
+			ata_read_pump(ata); /* the slot just taken, for the chunk after next */
 	}
 }
 
@@ -184,8 +201,7 @@ void ata_hdd_read_dma(ata_state_t* ata, bool isLBA48)
 		return;
 	}
 
-	/* Do Sync Read */
-	ata_hdd_read_sync(ata, ata_drq_cmd_dma_data_to_host);
+	ata_hdd_read(ata, ata_drq_cmd_dma_data_to_host);
 }
 
 void ata_hdd_write_dma(ata_state_t* ata, bool isLBA48)

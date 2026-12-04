@@ -255,24 +255,18 @@ void ata_write_queue_destroy(ata_write_queue_t* q)
 /* ---- IO thread ------------------------------------------------------ */
 
 static void ata_io_read(ata_state_t* ata);
-static bool ata_io_write(ata_state_t* ata);
+static bool ata_io_write(ata_state_t* ata, bool take_request);
 static bool ata_io_sparse_cache_load(ata_state_t* ata);
 static void ata_io_sparse_cache_update_location(ata_state_t* ata, uint64_t byteOffset);
 static bool ata_io_sparse_zero(ata_state_t* ata, uint64_t byteOffset, uint64_t byteSize);
 static bool ata_is_all_zero(const void* data, size_t len);
 
 /* ioRead and ioWrite are requests: the EE sets one and announces it on
- * ioReadyEc, the IO thread clears it once served. ioThreadIdle is set
- * by the IO thread whenever it is between requests and announced on
- * ioIdleEc. Neither side takes a lock; each sleeps on its eventcount
- * only while the flag it waits for is still clear.
- *
- * ata_hdd_read_sync() withdraws a pending write and then waits for the
- * IO thread to be idle, while the IO thread marks itself busy and then
- * reads which request to serve. Each side stores, fences seq_cst and
- * loads the other's flag, so either the IO thread sees the write
- * withdrawn or the EE sees it busy and waits: a write never runs under
- * the EE's synchronous read. */
+ * ioReadyEc, the IO thread clears it once served, and the EE looks for
+ * that from ata_async() and the transfer rather than waiting for it. The
+ * IO thread alone touches the image, so no read and write ever share its
+ * file position. A read first writes what is queued, so it sees the
+ * guest's writes the write cache has not flushed yet. */
 
 static INLINE bool ata_io_pending(ata_state_t* ata)
 {
@@ -286,29 +280,12 @@ void ata_io_request(ata_state_t* ata, retro_atomic_int_t* request)
 	retro_eventcount_notify(&ata->ioReadyEc);
 }
 
-static void ata_io_wait_idle(ata_state_t* ata)
-{
-	while (!retro_atomic_load_acquire_int(&ata->ioThreadIdle))
-	{
-		int key = retro_eventcount_prepare_wait(&ata->ioIdleEc);
-		if (retro_atomic_load_acquire_int(&ata->ioThreadIdle))
-		{
-			retro_eventcount_cancel_wait(&ata->ioIdleEc);
-			break;
-		}
-		retro_eventcount_commit_wait(&ata->ioIdleEc, key);
-	}
-}
-
 void ata_io_thread_entry(void* userdata)
 {
 	ata_state_t* ata = (ata_state_t*)userdata;
 
 	for (;;)
 	{
-		retro_atomic_store_release_int(&ata->ioThreadIdle, 1);
-		retro_eventcount_notify(&ata->ioIdleEc);
-
 		while (!ata_io_pending(ata))
 		{
 			int key = retro_eventcount_prepare_wait(&ata->ioReadyEc);
@@ -320,18 +297,14 @@ void ata_io_thread_entry(void* userdata)
 			retro_eventcount_commit_wait(&ata->ioReadyEc, key);
 		}
 
-		retro_atomic_store_release_int(&ata->ioThreadIdle, 0);
-		retro_atomic_thread_fence_seq_cst();
-
 		/* Read or Write */
 		if (retro_atomic_load_acquire_int(&ata->ioRead))
 			ata_io_read(ata);
 		else if (retro_atomic_load_acquire_int(&ata->ioWrite))
 		{
-			if (!ata_io_write(ata) && retro_atomic_load_acquire_int(&ata->ioClose))
+			if (!ata_io_write(ata, true) && retro_atomic_load_acquire_int(&ata->ioClose))
 			{
 				retro_atomic_store_release_int(&ata->ioClose, 0);
-				retro_atomic_store_release_int(&ata->ioThreadIdle, 1);
 				return;
 			}
 		}
@@ -350,24 +323,27 @@ static void ata_io_result(ata_state_t* ata, bool ok, const char* what)
 	}
 }
 
-/* A read the host fails reads as zeroes past what it did read, and the
- * command reports it (ata_hdd_read_failed) instead of handing them over. */
+/* The chunk asked for, into its slot. A read the host fails reads as
+ * zeroes past what it did read, and says so (ioReqFailed). */
 static void ata_io_read(ata_state_t* ata)
 {
-	const int64_t lba   = ata_hdd_get_lba(ata);
-	const int64_t bytes = (int64_t)ata->nsector * 512;
+	const int64_t lba   = ata->ioReqLba;
+	const int64_t bytes = (int64_t)ata->ioReqBytes;
+	uint8_t* dst        = ata->readBuffer + (size_t)ata->ioReqSlot * ATA_READ_CHUNK_BYTES;
 	int64_t got         = -1;
 
-	if (lba == -1)
+	while (ata_io_write(ata, false))
+		;
+	if (lba < 0)
 		;
 	else if (ata->hddImg)
-		got = hdd_image_read(ata->hddImg, (uint64_t)lba * 512, ata->readBuffer, (uint32_t)bytes) ? bytes : -1;
+		got = hdd_image_read(ata->hddImg, (uint64_t)lba * 512, dst, (uint32_t)bytes) ? bytes : -1;
 	else if (filestream_seek(ata->hddImage, lba * 512, RETRO_VFS_SEEK_POSITION_START) >= 0)
-		got = filestream_read(ata->hddImage, ata->readBuffer, bytes);
-	ata->ioReadFailed = got != bytes;
-	if (ata->ioReadFailed)
-		memset(ata->readBuffer + (got > 0 ? got : 0), 0, (size_t)(bytes - (got > 0 ? got : 0)));
-	ata_io_result(ata, !ata->ioReadFailed, "read");
+		got = filestream_read(ata->hddImage, dst, bytes);
+	ata->ioReqFailed = got != bytes;
+	if (ata->ioReqFailed)
+		memset(dst + (got > 0 ? got : 0), 0, (size_t)(bytes - (got > 0 ? got : 0)));
+	ata_io_result(ata, !ata->ioReqFailed, "read");
 	retro_atomic_store_release_int(&ata->ioRead, 0);
 }
 
@@ -378,7 +354,9 @@ static void ata_io_write_failed(ata_state_t* ata)
 	ata_io_result(ata, false, "write");
 }
 
-static bool ata_io_write(ata_state_t* ata)
+/* Writes the oldest queued write; false when there is none, and then,
+ * with take_request, the write request is taken too. */
+static bool ata_io_write(ata_state_t* ata, bool take_request)
 {
 	ata_write_entry_t entry;
 	uint64_t imagePos;
@@ -388,7 +366,8 @@ static bool ata_io_write(ata_state_t* ata)
 		/* A swap rather than a store: a request ata_close() set after
 		 * the failed dequeue is read here, and with it the ioClose it
 		 * published first. */
-		retro_atomic_exchange_int(&ata->ioWrite, 0);
+		if (take_request)
+			retro_atomic_exchange_int(&ata->ioWrite, 0);
 		return false;
 	}
 
@@ -576,67 +555,80 @@ static bool ata_is_all_zero(const void* data, size_t len)
 
 /* ---- Read entry points (device thread) ------------------------------ */
 
-void ata_hdd_read_async(ata_state_t* ata, ata_cmd_fn drqCMD)
+uint8_t* ata_read_at(ata_state_t* ata, int offset)
 {
-	ata->nsectorLeft = 0;
-
-	if (!ata_hdd_can_assess_or_set_error(ata))
-		return;
-
-	ata->nsectorLeft = ata->nsector;
-	if (ata->readBufferLen < ata->nsector * 512)
-	{
-		free(ata->readBuffer);
-		ata->readBuffer = (uint8_t*)malloc((size_t)ata->nsector * 512);
-		if (!ata->readBuffer)
-			abort();
-		ata->readBufferLen = ata->nsector * 512;
-	}
-	ata->waitingCmd = drqCMD;
-
-	ata_io_request(ata, &ata->ioRead);
+	return ata->readBuffer + (size_t)((offset / ATA_READ_CHUNK_BYTES) & 1) * ATA_READ_CHUNK_BYTES
+		+ (size_t)(offset % ATA_READ_CHUNK_BYTES);
 }
 
-/* Note, we don't expect both Async & Sync Reads
- * Do one of the other */
-void ata_hdd_read_sync(ata_state_t* ata, ata_cmd_fn drqCMD)
+int ata_read_ready(ata_state_t* ata)
 {
-	bool ioWritePaused;
+	const int done = ata->rdChunksDone * ATA_READ_CHUNK_BYTES;
+	return done < ata->rdBytes ? done : ata->rdBytes;
+}
 
-	/* Withdraw any write request to prevent reading & writing at the
-	 * same time, then wait until the IO thread is idle. */
-	ioWritePaused = retro_atomic_exchange_int(&ata->ioWrite, 0) != 0;
-	retro_atomic_thread_fence_seq_cst();
-	ata_io_wait_idle(ata);
+void ata_read_pump(ata_state_t* ata)
+{
+	int next;
 
+	if (ata->rdChunkInFlight >= 0)
+	{
+		if (retro_atomic_load_acquire_int(&ata->ioRead))
+			return;
+		if (ata->ioReqGen == ata->rdGen)
+		{
+			if (!ata->ioReqFailed)
+				ata->rdChunksDone = ata->rdChunkInFlight + 1;
+			else if (ata->rdChunkInFlight == 0)
+				ata->ioReadFailed = true;
+			else
+			{
+				/* Mid-transfer: its zeroes go to the guest, and the
+				 * command ends in the error. */
+				ata->rdChunksDone = ata->rdChunkInFlight + 1;
+				ata->regStatus   |= (uint8_t)ATA_STAT_ERR;
+				ata->regError    |= (uint8_t)ATA_ERR_ECC;
+			}
+		}
+		ata->rdChunkInFlight = -1;
+	}
+
+	/* Chunk n takes the slot of n - 2, once the transfer is past it. */
+	next = ata->rdChunksDone;
+	if (ata->ioReadFailed || next >= ata->rdChunks
+		|| (next >= 2 && ata->rdTransferred < (next - 1) * ATA_READ_CHUNK_BYTES))
+		return;
+	{
+		const int off  = next * ATA_READ_CHUNK_BYTES;
+		const int left = ata->rdBytes - off;
+		ata->ioReqLba   = ata->rdLba < 0 ? -1 : ata->rdLba + off / 512;
+		ata->ioReqBytes = (uint32_t)(left < ATA_READ_CHUNK_BYTES ? left : ATA_READ_CHUNK_BYTES);
+		ata->ioReqSlot  = (uint32_t)(next & 1);
+		ata->ioReqGen   = ata->rdGen;
+		ata->rdChunkInFlight = next;
+		ata_io_request(ata, &ata->ioRead);
+	}
+}
+
+void ata_hdd_read(ata_state_t* ata, ata_cmd_fn drqCMD)
+{
 	ata->nsectorLeft = 0;
 
 	if (!ata_hdd_can_assess_or_set_error(ata))
-	{
-		if (ioWritePaused)
-			ata_io_request(ata, &ata->ioWrite);
 		return;
-	}
 
-	ata->nsectorLeft = ata->nsector;
-	if (ata->readBufferLen < ata->nsector * 512)
-	{
-		free(ata->readBuffer);
-		ata->readBuffer = (uint8_t*)malloc((size_t)ata->nsector * 512);
-		if (!ata->readBuffer)
-			abort();
-		ata->readBufferLen = ata->nsector * 512;
-	}
-
-	ata_io_read(ata);
-
-	if (ioWritePaused)
-		ata_io_request(ata, &ata->ioWrite);
-
-	if (ata->ioReadFailed)
-		ata_hdd_read_failed(ata);
-	else
-		drqCMD(ata);
+	ata->nsectorLeft   = ata->nsector;
+	ata->rdTransferred = 0;
+	ata->ioReadFailed  = false;
+	ata->rdGen++;
+	ata->rdLba         = ata_hdd_get_lba(ata);
+	ata->rdBytes       = ata->nsector * 512;
+	ata->rdChunks      = (ata->rdBytes + ATA_READ_CHUNK_BYTES - 1) / ATA_READ_CHUNK_BYTES;
+	ata->rdChunksDone  = 0;
+	ata->rdNeed        = ata->rdBytes < ATA_READ_CHUNK_BYTES ? ata->rdBytes : ATA_READ_CHUNK_BYTES;
+	ata->waitingCmd    = drqCMD;
+	/* (a chunk an older command still has in flight is dropped first) */
+	ata_read_pump(ata);
 }
 
 void ata_hdd_read_failed(ata_state_t* ata)

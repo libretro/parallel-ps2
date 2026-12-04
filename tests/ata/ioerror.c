@@ -2,9 +2,8 @@
  * that cannot be read or written ends the guest's command with an ATA
  * error rather than taking the process down.
  *
- *   - a read, synchronous or asynchronous, of sectors the host cannot
- *     read ends with ERR and an uncorrectable-data error, and the data
- *     phase never starts;
+ *   - a read of sectors the host cannot read ends with ERR and an
+ *     uncorrectable-data error, and the data phase never starts;
  *   - a queued write the host cannot write is reported by the flush that
  *     follows - ERR, write fault and abort - and only by that flush: the
  *     next flush, its writes landed, reports nothing;
@@ -97,7 +96,7 @@ static void swap_image(ata_state_t* ata, const char* path, unsigned mode)
 
 static void async_read(ata_state_t* ata)
 {
-	ata_hdd_read_async(ata, on_data);
+	ata_hdd_read(ata, on_data);
 	while (retro_atomic_load_acquire_int(&ata->ioRead) || ata->waitingCmd)
 	{
 		ata_async(ata, 0);
@@ -165,24 +164,17 @@ int main(void)
 	/* Reads the host cannot serve. */
 	swap_image(ata, spath, RETRO_VFS_FILE_ACCESS_READ);
 	start(ata, far, 4);
-	ata_hdd_read_sync(ata, on_data);
-	check(!data_phase, "a synchronous read the host failed started its data phase");
-	check((ata->regStatus & ATA_STAT_ERR) && (ata->regError & ATA_ERR_ECC),
-			"a synchronous read the host failed ended without an uncorrectable-data error");
-	check(!(ata->regStatus & ATA_STAT_BUSY), "a synchronous read the host failed did not complete");
-
-	start(ata, far, 4);
 	async_read(ata);
-	check(!data_phase, "an asynchronous read the host failed started its data phase");
+	check(!data_phase, "a read the host failed started its data phase");
 	check((ata->regStatus & ATA_STAT_ERR) && (ata->regError & ATA_ERR_ECC),
-			"an asynchronous read the host failed ended without an uncorrectable-data error");
-	check(!(ata->regStatus & ATA_STAT_BUSY), "an asynchronous read the host failed did not complete");
+			"a read the host failed ended without an uncorrectable-data error");
+	check(!(ata->regStatus & ATA_STAT_BUSY), "a read the host failed did not complete");
 
 	/* And served again. */
 	swap_image(ata, path, RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING);
 	start(ata, far, 4);
 	async_read(ata);
-	check(data_phase && !(ata->regStatus & ATA_STAT_ERR) && ata->readBuffer[0] == far + 1,
+	check(data_phase && !(ata->regStatus & ATA_STAT_ERR) && ata_read_at(ata, 0)[0] == far + 1,
 			"a read after the host recovered did not complete with the sector");
 
 	/* Writes the host cannot make. */

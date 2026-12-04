@@ -28,6 +28,15 @@ static void ata_clear_hob(ata_state_t* ata);
 
 static void ata_reset_begin(ata_state_t* ata)
 {
+	/* A read in progress is abandoned; a chunk still in flight for it
+	 * is dropped when it lands. */
+	ata->waitingCmd   = NULL;
+	ata->ioReadFailed = false;
+	ata->rdGen++;
+	ata->rdBytes      = 0;
+	ata->rdChunks     = 0;
+	ata->rdChunksDone = 0;
+	ata->rdNeed       = 0;
 	ata_pre_cmd_execute_device_diag(ata);
 }
 
@@ -68,6 +77,7 @@ ata_state_t* ata_new(void)
 
 	if (!ata)
 		return NULL;
+	ata->rdChunkInFlight = -1;
 
 	/* Defaults the C++ member initializers used to provide; everything
 	 * else is zero. */
@@ -99,8 +109,7 @@ int ata_open(ata_state_t* ata, const char* hddPath, uint64_t size_sectors)
 
 	ata->hddSizeSectors = size_sectors;
 
-	ata->readBufferLen = 256 * 512;
-	ata->readBuffer = (uint8_t*)malloc(ata->readBufferLen);
+	ata->readBuffer = (uint8_t*)malloc(2 * ATA_READ_CHUNK_BYTES);
 	if (!ata->readBuffer)
 		return -1;
 
@@ -142,16 +151,21 @@ int ata_open(ata_state_t* ata, const char* hddPath, uint64_t size_sectors)
 	if (!ata_write_queue_init(&ata->writeQueue))
 		return -1;
 
-	if (!retro_eventcount_init(&ata->ioReadyEc) || !retro_eventcount_init(&ata->ioIdleEc))
+	if (!retro_eventcount_init(&ata->ioReadyEc))
 		return -1;
 
 	retro_atomic_int_init(&ata->ioClose, 0);
 	retro_atomic_int_init(&ata->ioRead, 0);
 	retro_atomic_int_init(&ata->ioWrite, 0);
-	retro_atomic_int_init(&ata->ioThreadIdle, 0);
 	retro_atomic_int_init(&ata->ioWriteFailed, 0);
+	ata->ioReqFailed   = false;
 	ata->ioReadFailed  = false;
 	ata->ioErrorLogged = false;
+	ata->rdBytes         = 0;
+	ata->rdChunks        = 0;
+	ata->rdChunksDone    = 0;
+	ata->rdChunkInFlight = -1;
+	ata->rdNeed          = 0;
 
 	ata->ioThread = sthread_create(ata_io_thread_entry, ata);
 	if (!ata->ioThread)
@@ -229,7 +243,6 @@ void ata_close(ata_state_t* ata)
 	ata_write_queue_destroy(&ata->writeQueue);
 
 	retro_eventcount_free(&ata->ioReadyEc);
-	retro_eventcount_free(&ata->ioIdleEc);
 
 	/* Close File Handle */
 	if (ata->hddSparse)
@@ -404,24 +417,33 @@ void ata_async(ata_state_t* ata, uint32_t cycles)
 	if (!ata->hddImage && !ata->hddImg)
 		return;
 
-	if ((ata->regStatus & (ATA_STAT_BUSY | ATA_STAT_DRQ)) == 0 ||
-		ata->awaitFlush || (ata->waitingCmd != NULL))
+	/* A read's next chunk, while the guest takes this one. */
+	ata_read_pump(ata);
+
+	if (ata->waitingCmd != NULL) /* Are we waiting to continue a command? */
+	{
+		if (ata->ioReadFailed && ata->rdChunksDone == 0)
+		{
+			/* Its first chunk: nothing was transferred, the command fails. */
+			ata->waitingCmd = NULL;
+			ata_hdd_read_failed(ata);
+		}
+		else if (ata_read_ready(ata) >= ata->rdNeed)
+		{
+			ata_cmd_fn cmd = ata->waitingCmd;
+			ata->waitingCmd = NULL;
+			cmd(ata);
+		}
+		return;
+	}
+
+	if ((ata->regStatus & (ATA_STAT_BUSY | ATA_STAT_DRQ)) == 0 || ata->awaitFlush)
 	{
 		if (retro_atomic_load_acquire_int(&ata->ioRead)
 			| retro_atomic_load_acquire_int(&ata->ioWrite))
 			return; /* IO Running */
 
-		/* Note, ioThread may still be working. */
-		if (ata->waitingCmd != NULL) /* Are we waiting to continue a command? */
-		{
-			ata_cmd_fn cmd = ata->waitingCmd;
-			ata->waitingCmd = NULL;
-			if (ata->ioReadFailed)
-				ata_hdd_read_failed(ata);
-			else
-				cmd(ata);
-		}
-		else if (!ata_write_queue_is_empty(&ata->writeQueue)) /* Flush cache */
+		if (!ata_write_queue_is_empty(&ata->writeQueue)) /* Flush cache */
 			ata_io_request(ata, &ata->ioWrite);
 		else if (ata->awaitFlush) /* Fire IRQ on flush completion? */
 		{
