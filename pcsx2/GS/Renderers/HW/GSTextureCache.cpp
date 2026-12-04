@@ -57,27 +57,12 @@ static struct gs_scratch s_scratch_copy_pages;
 static struct gs_scratch s_scratch_merged_done;
 static struct gs_scratch s_scratch_merged_queue;
 static struct gs_scratch s_scratch_dirty;
-/* BuildMoveRemap's element records, remap table and coverage bytes, and
- * its nibble marks (a bit per nibble of local memory, 1 MiB), made with
- * the cache. */
-static struct gs_scratch s_scratch_move_recs;
-static struct gs_scratch s_scratch_move_table;
-static struct gs_scratch s_scratch_move_covered;
-static u64* s_move_marks;
-struct MoveRecord
-{
-	u16 dx, dy, sx, sy;
-	u8 slot, sn;
-};
-#define GS_TC_MOVE_MARKS ((1u << 20) * 8u / 64u)
 
 /* (as many copies as a page move or a merged target can have: 63 pages
- * by 64 rows of them; dirty rects drawn so many at a time; a move of up
- * to a 640x512 frame's elements remapped, a larger one left to local
- * memory; all made with the cache) */
+ * by 64 rows of them; dirty rects drawn so many at a time; all made with
+ * the cache) */
 #define GS_TC_SCRATCH_PAGES 4096
 #define GS_TC_SCRATCH_DIRTY 256
-#define GS_TC_MOVE_ELEMENTS (640u * 512u)
 
 /* What EnforceTargetBudget weighs: every target the pool holds. */
 static gs_target_info_t s_budget_info[GSTextureCache::TARGET_POOL_SIZE];
@@ -105,13 +90,7 @@ GSTextureCache::GSTextureCache()
 	gs_scratch_get(&s_scratch_merged_done, GS_TC_SCRATCH_PAGES / 8);
 	gs_scratch_get(&s_scratch_merged_queue, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_PAGES * 2);
 	gs_scratch_get(&s_scratch_dirty, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_DIRTY);
-	gs_scratch_get(&s_scratch_move_recs, sizeof(MoveRecord) * GS_TC_MOVE_ELEMENTS);
-	gs_scratch_get(&s_scratch_move_table, sizeof(u32) * GS_TC_MOVE_ELEMENTS * 2);
-	gs_scratch_get(&s_scratch_move_covered, GS_TC_MOVE_ELEMENTS);
-	if (!s_move_marks)
-		s_move_marks = static_cast<u64*>(calloc(GS_TC_MOVE_MARKS, sizeof(u64)));
-	gs_array_init(&m_move_remaps, sizeof(MoveRemap));
-	gs_array_reserve(&m_move_remaps, MAX_MOVE_REMAPS);
+	gs_tc_move_scratch_init();
 	/* (the target lists' arrays from the source map's heap: they are
 	 * emptied before it goes, declared after it) */
 	if (m_src.m_heap.base)
@@ -146,7 +125,7 @@ GSTextureCache::~GSTextureCache()
 	gs_download_texture_free(m_uint32_download_texture);
 	for (u32 i = 0; i < READ_BATCH_MAX; i++)
 		gs_download_texture_free(m_read_batch_download[i]);
-	gs_array_free(&m_move_remaps);
+	gs_tc_move_remaps_clear(&m_move_remaps);
 	gs_tc_hash_free(&m_hash_cache);
 	gs_tc_palette_map_free(&m_palette_map);
 	gs_flat_map_free(&m_surface_offset_cache);
@@ -156,11 +135,7 @@ GSTextureCache::~GSTextureCache()
 	gs_scratch_free(&s_scratch_merged_done);
 	gs_scratch_free(&s_scratch_merged_queue);
 	gs_scratch_free(&s_scratch_dirty);
-	gs_scratch_free(&s_scratch_move_recs);
-	gs_scratch_free(&s_scratch_move_table);
-	gs_scratch_free(&s_scratch_move_covered);
-	free(s_move_marks);
-	s_move_marks = nullptr;
+	gs_tc_move_scratch_free();
 }
 
 /* Every target goes to local memory by the drop rule, so that what each
@@ -219,7 +194,7 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 		gs_flat_map_clear(&m_surface_offset_cache);
 		DeleteParked();
 		m_target_memory_usage = 0;
-		ClearMoveRemaps();
+		gs_tc_move_remaps_clear(&m_move_remaps);
 		ClearPageReadDraws();
 
 		if (!m_snap_keep)
@@ -4091,306 +4066,39 @@ bool GSTextureCache::Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u
 	return true;
 }
 
-/* --- moves worked out on the targets --------------------------------------
- * A local-memory move copies pixels of its source format to pixels of its
- * destination format, one at a time. Memory is 32-bit words, and every
- * format's pixel is a run of nibbles in one: all eight of a 32-bit pixel,
- * the low six of a 24-bit one, half a word, a byte, a nibble, or the top
- * byte or nibbles for the H formats. A 32-bit target holds a word per
- * pixel, at the pixel of its own format's layout, so a move between parts
- * of such targets is a remap: each destination element names the target
- * pixel and nibble its value comes from. Built at native resolution and
- * applied to each sample of the target on its own, a sample moves as its
- * own memory would, and what the move computes from a drawn buffer (bits
- * of a depth buffer moved into a colour one, say) keeps the resolution the
- * buffer was drawn at, agreeing sample for sample with anything else drawn
- * from that buffer, its depth test included. */
-
-namespace
-{
-	struct MoveElementLayout
-	{
-		u8 nibbles;     // nibbles of a pixel
-		u8 addr_shift;  // pixel address to word address
-		s8 fixed;       // the pixel's first nibble, when its format fixes it
-	};
-
-	bool GetMoveElementLayout(u32 psm, MoveElementLayout& l)
-	{
-		switch (psm)
-		{
-			case PSMCT32: case PSMZ32:  l.nibbles = 8; l.addr_shift = 0; l.fixed = 0; return true;
-			case PSMCT24: case PSMZ24:  l.nibbles = 6; l.addr_shift = 0; l.fixed = 0; return true;
-			case PSMCT16: case PSMCT16S:
-			case PSMZ16: case PSMZ16S:  l.nibbles = 4; l.addr_shift = 1; l.fixed = -1; return true;
-			case PSMT8:                 l.nibbles = 2; l.addr_shift = 2; l.fixed = -1; return true;
-			case PSMT4:                 l.nibbles = 1; l.addr_shift = 3; l.fixed = -1; return true;
-			case PSMT8H:                l.nibbles = 2; l.addr_shift = 0; l.fixed = 6; return true;
-			case PSMT4HL:               l.nibbles = 1; l.addr_shift = 0; l.fixed = 6; return true;
-			case PSMT4HH:               l.nibbles = 1; l.addr_shift = 0; l.fixed = 7; return true;
-			default:                    return false;
-		}
-	}
-
-	/* The word and first nibble of pixel (x, y) of a buffer. */
-	__fi void MoveElementAt(const MoveElementLayout& l, u32 psm, u32 bp, u32 bw, int x, int y, u32& word, u32& nibble)
-	{
-		const u32 addr = gs_swizzle_pa(&GSLocalMemory::m_psm[psm].info, x, y, bp, bw);
-		word = (addr >> l.addr_shift) & 0xFFFFFu;
-		nibble = (l.fixed >= 0) ? static_cast<u32>(l.fixed) : (addr & ((1u << l.addr_shift) - 1u)) * l.nibbles;
-	}
-
-	/* Where each word of a page sits in a 32-bit page: x | y << 6, for the
-	 * colour layout and for the depth one. */
-	const u16* MovePageInverse(bool depth)
-	{
-		static u16 s_inverse[2][2048];
-		static bool s_built = false;
-		if (!s_built)
-		{
-			for (int layout = 0; layout < 2; layout++)
-			{
-				const u32 psm = layout ? PSMZ32 : PSMCT32;
-				for (int y = 0; y < 32; y++)
-					for (int x = 0; x < 64; x++)
-						s_inverse[layout][gs_swizzle_pa(&GSLocalMemory::m_psm[psm].info, x, y, 0, 1) & 2047u] = static_cast<u16>(x | (y << 6));
-			}
-			s_built = true;
-		}
-		return s_inverse[depth ? 1 : 0];
-	}
-
-	/* A target that holds a word per pixel, laid out from a page boundary. */
-	bool IsWordTarget(const GSTextureCache::Target* t)
-	{
-		const u32 psm = t->m_TEX0.PSM;
-		return (psm == PSMCT32 || psm == PSMCT24 || psm == PSMZ32 || psm == PSMZ24) && t->m_TEX0.TBW > 0 &&
-			   (t->m_TEX0.TBP0 & 31u) == 0 && t->m_texture && t->m_scale >= 1.0f && t->m_scale == floorf(t->m_scale);
-	}
-
-	/* The target pixel holding a word, false when the target does not. */
-	__fi bool TargetPixelOfWord(const GSTextureCache::Target* t, const u16* inverse, u32 word, int& x, int& y)
-	{
-		const u32 tbw = t->m_TEX0.TBW;
-		const u32 page = ((word >> 11) - (t->m_TEX0.TBP0 >> 5)) & 511u;
-		const u32 in = inverse[word & 2047u];
-		x = static_cast<int>((page % tbw) * 64 + (in & 63u));
-		y = static_cast<int>((page / tbw) * 32 + (in >> 6));
-		return x < t->m_unscaled_size.x && y < t->m_unscaled_size.y;
-	}
-}
-
-void GSTextureCache::ClearMoveRemaps()
-{
-	for (size_t n = 0; n < m_move_remaps.count; n++)
-		g_gs_device->Recycle(GS_ARRAY_AT(&m_move_remaps, MoveRemap, n).texture);
-	m_move_remaps.count = 0;
-}
-
-GSTextureCache::MoveRemap* GSTextureCache::BuildMoveRemap(const u32 move[12], Target* src, Target* dst)
-{
-	const u32 SBP = move[0], SBW = move[1], SPSM = move[2], DBP = move[5], DBW = move[6], DPSM = move[7];
-	const int sx = static_cast<int>(move[3]), sy = static_cast<int>(move[4]);
-	const int dx = static_cast<int>(move[8]), dy = static_cast<int>(move[9]);
-	const int w = static_cast<int>(move[10]), h = static_cast<int>(move[11]);
-	MoveElementLayout sl, dl;
-	if (!GetMoveElementLayout(SPSM, sl) || !GetMoveElementLayout(DPSM, dl))
-		return nullptr;
-
-	const u16* s_inv = MovePageInverse(GSLocalMemory::m_psm[src->m_TEX0.PSM].depth != 0);
-	const u16* d_inv = MovePageInverse(GSLocalMemory::m_psm[dst->m_TEX0.PSM].depth != 0);
-	const u32 entries = 8u / dl.nibbles;
-
-	MoveRecord* recs = static_cast<MoveRecord*>(gs_scratch_at(&s_scratch_move_recs,
-		sizeof(MoveRecord) * static_cast<size_t>(w) * static_cast<size_t>(h)));
-	size_t rec_count = 0;
-	if (!recs)
-		return nullptr;
-	GSVector4i drect(INT_MAX, INT_MAX, INT_MIN, INT_MIN), srect(INT_MAX, INT_MAX, INT_MIN, INT_MIN);
-	u32 s_lo = 0xFFFFFFFFu, s_hi = 0, d_lo = 0xFFFFFFFFu, d_hi = 0;
-	for (int j = 0; j < h; j++)
-	{
-		for (int i = 0; i < w; i++)
-		{
-			u32 sw, sn, dw, dn;
-			int tsx, tsy, tdx, tdy;
-			MoveElementAt(sl, SPSM, SBP, SBW, sx + i, sy + j, sw, sn);
-			MoveElementAt(dl, DPSM, DBP, DBW, dx + i, dy + j, dw, dn);
-			if (!TargetPixelOfWord(src, s_inv, sw, tsx, tsy) || !TargetPixelOfWord(dst, d_inv, dw, tdx, tdy))
-				return nullptr;
-			/* The source must hold the element's data, the destination
-			 * pixel exist; a slot is a whole element of the destination. */
-			if (!src->m_valid.rintersect(GSVector4i(tsx, tsy, tsx + 1, tsy + 1)).eq(GSVector4i(tsx, tsy, tsx + 1, tsy + 1)) ||
-				(dn % dl.nibbles) != 0)
-				return nullptr;
-			MoveRecord r;
-			r.dx = static_cast<u16>(tdx);
-			r.dy = static_cast<u16>(tdy);
-			r.sx = static_cast<u16>(tsx);
-			r.sy = static_cast<u16>(tsy);
-			r.slot = static_cast<u8>(dn / dl.nibbles);
-			r.sn = static_cast<u8>(sn);
-			recs[rec_count++] = r;
-			drect = drect.runion(GSVector4i(tdx, tdy, tdx + 1, tdy + 1));
-			srect = srect.runion(GSVector4i(tsx, tsy, tsx + 1, tsy + 1));
-			s_lo = pcsx2_min_u(s_lo, sw); s_hi = pcsx2_max_u(s_hi, sw);
-			d_lo = pcsx2_min_u(d_lo, dw); d_hi = pcsx2_max_u(d_hi, dw);
-		}
-	}
-	if (rec_count == 0)
-		return nullptr;
-
-	/* The GS moves one pixel after another, and a move whose destination
-	 * overwrites nibbles it has yet to read depends on that order; those
-	 * stay in local memory. */
-	if (s_lo <= d_hi && d_lo <= s_hi)
-	{
-		if (!s_move_marks)
-			return nullptr;
-		u64* const s_marks = s_move_marks;
-		bool overlap = false;
-		for (int pass = 0; pass < 3 && !overlap; pass++)
-		{
-			for (int j = 0; j < h && !overlap; j++)
-			{
-				for (int i = 0; i < w; i++)
-				{
-					u32 word, nib;
-					if (pass == 1)
-						MoveElementAt(sl, SPSM, SBP, SBW, sx + i, sy + j, word, nib);
-					else
-						MoveElementAt(dl, DPSM, DBP, DBW, dx + i, dy + j, word, nib);
-					const u32 count = (pass == 1) ? sl.nibbles : dl.nibbles;
-					for (u32 k = 0; k < count; k++)
-					{
-						const u32 bit = word * 8u + nib + k;
-						u64& m = s_marks[bit >> 6];
-						const u64 b = 1ull << (bit & 63u);
-						if (pass == 0)
-							m |= b;
-						else if (pass == 2)
-							m &= ~b;
-						else if (m & b)
-							overlap = true;
-					}
-				}
-			}
-		}
-		if (overlap)
-		{
-			/* Clear what the marking pass left. */
-			for (int j = 0; j < h; j++)
-				for (int i = 0; i < w; i++)
-				{
-					u32 word, nib;
-					MoveElementAt(dl, DPSM, DBP, DBW, dx + i, dy + j, word, nib);
-					for (u32 k = 0; k < dl.nibbles; k++)
-						s_marks[(word * 8u + nib + k) >> 6] &= ~(1ull << ((word * 8u + nib + k) & 63u));
-				}
-			return nullptr;
-		}
-	}
-
-	const int rw = drect.width(), rh = drect.height();
-	if (srect.width() > 8191 || srect.height() > 8191 || rw * static_cast<int>(entries) > 16384)
-		return nullptr;
-
-	const size_t table_count = static_cast<size_t>(rw) * entries * static_cast<size_t>(rh);
-	const size_t covered_count = static_cast<size_t>(rw) * static_cast<size_t>(rh);
-	u32* table = static_cast<u32*>(gs_scratch_at(&s_scratch_move_table, table_count * sizeof(u32)));
-	u8* covered = static_cast<u8*>(gs_scratch_at(&s_scratch_move_covered, covered_count));
-	if (!table || !covered)
-		return nullptr;
-	memset(table, 0, table_count * sizeof(u32));
-	memset(covered, 0, covered_count);
-	for (size_t n = 0; n < rec_count; n++)
-	{
-		const MoveRecord& r = recs[n];
-		const int x = r.dx - drect.x, y = r.dy - drect.y;
-		table[static_cast<size_t>(y) * rw * entries + static_cast<size_t>(x) * entries + r.slot] =
-			0x80000000u | (static_cast<u32>(r.sn) << 26) | (static_cast<u32>(r.sy - srect.y) << 13) | static_cast<u32>(r.sx - srect.x);
-		covered[static_cast<size_t>(y) * rw + x] |= static_cast<u8>(((1u << dl.nibbles) - 1u) << (r.slot * dl.nibbles));
-	}
-	bool has_old = false;
-	u8 written = 0;
-	for (size_t n = 0; n < covered_count; n++)
-	{
-		has_old |= (covered[n] != 0xFF);
-		written |= covered[n];
-	}
-	/* Bits the move leaves come from the target, which has to hold them. */
-	if (has_old && !dst->m_valid.rintersect(drect).eq(drect))
-		return nullptr;
-
-	GSTexture* tex = g_gs_device->CreateTexture(rw * static_cast<int>(entries), rh, 1, GSTexture::Format::Color);
-	if (!tex)
-		return nullptr;
-	tex->Update(GSVector4i(0, 0, rw * static_cast<int>(entries), rh), table, rw * static_cast<int>(entries) * 4);
-
-	if (m_move_remaps.count >= MAX_MOVE_REMAPS)
-	{
-		size_t oldest = 0;
-		for (size_t n = 1; n < m_move_remaps.count; n++)
-			if (GS_ARRAY_AT(&m_move_remaps, MoveRemap, n).last_use < GS_ARRAY_AT(&m_move_remaps, MoveRemap, oldest).last_use)
-				oldest = n;
-		g_gs_device->Recycle(GS_ARRAY_AT(&m_move_remaps, MoveRemap, oldest).texture);
-		gs_array_erase(&m_move_remaps, oldest);
-	}
-
-	MoveRemap* slot = static_cast<MoveRemap*>(gs_array_push(&m_move_remaps));
-	if (!slot)
-	{
-		g_gs_device->Recycle(tex);
-		return nullptr;
-	}
-	MoveRemap& m = *slot;
-	m.texture = tex;
-	m.dst_rect = drect;
-	m.src_rect = srect;
-	memcpy(m.move, move, sizeof(m.move));
-	m.src_tex0[0] = src->m_TEX0.TBP0; m.src_tex0[1] = src->m_TEX0.TBW; m.src_tex0[2] = src->m_TEX0.PSM;
-	m.dst_tex0[0] = dst->m_TEX0.TBP0; m.dst_tex0[1] = dst->m_TEX0.TBW; m.dst_tex0[2] = dst->m_TEX0.PSM;
-	m.last_use = m_move_remap_clock;
-	m.src_type = static_cast<u8>(src->m_type);
-	m.nibbles = dl.nibbles;
-	m.entries = static_cast<u8>(entries);
-	m.has_old = has_old;
-	m.writes_rgb = (written & 0x3F) != 0;
-	m.writes_alpha = (written & 0xC0) != 0;
-	return slot;
-}
-
+/* A move between word targets, as a remap (GSTCMoveRemap.h) */
 bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h)
 {
-	MoveElementLayout sl, dl;
-	if (w <= 0 || h <= 0 || sx < 0 || sy < 0 || dx < 0 || dy < 0 || !GetMoveElementLayout(SPSM, sl) ||
-		!GetMoveElementLayout(DPSM, dl) || dl.nibbles > sl.nibbles)
+	const unsigned s_nibbles = gs_tc_move_nibbles(SPSM), d_nibbles = gs_tc_move_nibbles(DPSM);
+	if (w <= 0 || h <= 0 || sx < 0 || sy < 0 || dx < 0 || dy < 0 || !s_nibbles || !d_nibbles || d_nibbles > s_nibbles)
 		return false;
 
 	const u32 move[12] = {SBP, SBW, SPSM, static_cast<u32>(sx), static_cast<u32>(sy), DBP, DBW, DPSM,
 		static_cast<u32>(dx), static_cast<u32>(dy), static_cast<u32>(w), static_cast<u32>(h)};
-	m_move_remap_clock++;
+	m_move_remaps.clock++;
 
 	const auto find_target = [this](int type, const u32 tex0[3]) -> Target* {
 		for (Target* t : m_dst[type])
-			if (t->m_TEX0.TBP0 == tex0[0] && t->m_TEX0.TBW == tex0[1] && t->m_TEX0.PSM == tex0[2] && IsWordTarget(t))
+			if (t->m_TEX0.TBP0 == tex0[0] && t->m_TEX0.TBW == tex0[1] && t->m_TEX0.PSM == tex0[2] && gs_tc_move_word_target(t))
 				return t;
 		return nullptr;
 	};
 
-	MoveRemap* remap = nullptr;
+	gs_tc_move_remap* remap = nullptr;
 	Target* src = nullptr;
 	Target* dst = nullptr;
 	for (size_t n = 0; n < m_move_remaps.count; n++)
 	{
-		MoveRemap& r = GS_ARRAY_AT(&m_move_remaps, MoveRemap, n);
+		gs_tc_move_remap& r = m_move_remaps.items[n];
+		const GSVector4i r_src(r.src_rect[0], r.src_rect[1], r.src_rect[2], r.src_rect[3]);
+		const GSVector4i r_dst(r.dst_rect[0], r.dst_rect[1], r.dst_rect[2], r.dst_rect[3]);
 		if (memcmp(r.move, move, sizeof(move)) != 0)
 			continue;
 		src = find_target(r.src_type, r.src_tex0);
 		dst = find_target(RenderTarget, r.dst_tex0);
-		if (src && dst && src->m_valid.rintersect(r.src_rect).eq(r.src_rect) &&
-			(!r.has_old || dst->m_valid.rintersect(r.dst_rect).eq(r.dst_rect)) &&
-			r.dst_rect.z <= dst->m_unscaled_size.x && r.dst_rect.w <= dst->m_unscaled_size.y)
+		if (src && dst && src->m_valid.rintersect(r_src).eq(r_src) &&
+			(!r.has_old || dst->m_valid.rintersect(r_dst).eq(r_dst)) &&
+			r_dst.z <= dst->m_unscaled_size.x && r_dst.w <= dst->m_unscaled_size.y)
 		{
 			remap = &r;
 			break;
@@ -4409,9 +4117,9 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 				const int type = k ? (1 - first) : first;
 				for (Target* t : m_dst[type])
 				{
-					if (!IsWordTarget(t) || t->m_scale != d->m_scale)
+					if (!gs_tc_move_word_target(t) || t->m_scale != d->m_scale)
 						continue;
-					remap = BuildMoveRemap(move, t, d);
+					remap = gs_tc_move_remap_build(&m_move_remaps, move, t, d);
 					if (remap)
 					{
 						src = t;
@@ -4424,7 +4132,7 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 		};
 		for (Target* d : m_dst[RenderTarget])
 		{
-			if (IsWordTarget(d) && d->m_TEX0.PSM == PSMCT32 && try_pair(d))
+			if (gs_tc_move_word_target(d) && d->m_TEX0.PSM == PSMCT32 && try_pair(d))
 				break;
 		}
 
@@ -4435,7 +4143,7 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 			Target* any_src = nullptr;
 			for (int type = 0; type < 2 && !any_src; type++)
 				for (Target* t : m_dst[type])
-					if (IsWordTarget(t) && t->Overlaps(SBP, SBW, SPSM, GSVector4i(sx, sy, sx + w, sy + h)))
+					if (gs_tc_move_word_target(t) && t->Overlaps(SBP, SBW, SPSM, GSVector4i(sx, sy, sx + w, sy + h)))
 					{
 						any_src = t;
 						break;
@@ -4450,7 +4158,7 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 				Target* d = LookupTarget(new_TEX0, size, any_src->m_scale, RenderTarget);
 				if (!d)
 					d = CreateTarget(new_TEX0, size, size, any_src->m_scale, RenderTarget);
-				if (d && IsWordTarget(d) && d->m_TEX0.PSM == PSMCT32)
+				if (d && gs_tc_move_word_target(d) && d->m_TEX0.PSM == PSMCT32)
 				{
 					try_pair(d);
 				}
@@ -4459,10 +4167,11 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 		if (!remap)
 			return false;
 	}
-	remap->last_use = m_move_remap_clock;
+	remap->last_use = m_move_remaps.clock;
 
 	const int scale = static_cast<int>(dst->m_scale);
-	const GSVector4i drect = remap->dst_rect, srect = remap->src_rect;
+	const GSVector4i drect(remap->dst_rect[0], remap->dst_rect[1], remap->dst_rect[2], remap->dst_rect[3]);
+	const GSVector4i srect(remap->src_rect[0], remap->src_rect[1], remap->src_rect[2], remap->src_rect[3]);
 	const GSVector4i d_scaled(drect.x * scale, drect.y * scale, drect.z * scale, drect.w * scale);
 	const GSVector4i s_scaled(srect.x * scale, srect.y * scale, srect.z * scale, srect.w * scale);
 	const int old_h = remap->has_old ? drect.height() * scale : 0;
@@ -4497,7 +4206,7 @@ bool GSTextureCache::MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u
 	{
 		g_gs_device->CopyRect(src->m_texture, stage, s_scaled, 0, old_h);
 	}
-	g_gs_device->CopyRect(remap->texture, stage, GSVector4i(0, 0, remap_w, drect.height()), 0, old_h + src_h);
+	g_gs_device->CopyRect(static_cast<GSTexture*>(remap->texture), stage, GSVector4i(0, 0, remap_w, drect.height()), 0, old_h + src_h);
 
 	MoveTexelsConstants cb = {};
 	const auto pair = [](int x, int y) { return static_cast<u32>(x) | (static_cast<u32>(y) << 16); };

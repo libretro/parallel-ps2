@@ -27,6 +27,7 @@
 #include "GSTCHashCache.h"
 #include "GSTCPaletteMap.h"
 #include "GSTCTranslate.h"
+#include "GSTCMoveRemap.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -299,31 +300,8 @@ private:
 	int m_expected_dst_bp = -1;
 	int m_remembered_dst_bp = -1;
 
-	/* The remaps MoveInTargets has built. A game moves the same regions
-	 * the same way every frame, so a remap is kept for the move and the
-	 * targets it was built for, and uploaded once. */
-	struct MoveRemap
-	{
-		GSVector4i dst_rect;         // destination target pixels it rebuilds
-		GSVector4i src_rect;         // source target pixels it reads
-		GSTexture* texture;          // one 32-bit entry per destination element, RGBA8
-		u32 move[12];                // SBP SBW SPSM sx sy DBP DBW DPSM dx dy w h
-		u32 src_tex0[3];             // the source target's TBP0 TBW PSM
-		u32 dst_tex0[3];             // the destination target's
-		u32 last_use;
-		u8 src_type;
-		u8 nibbles;                  // of a destination element
-		u8 entries;                  // destination elements per word
-		bool has_old;                // some words keep bits the move leaves
-		bool writes_rgb;
-		bool writes_alpha;
-	};
-	static constexpr size_t MAX_MOVE_REMAPS = 256;
-	gs_array_t m_move_remaps; /* of MoveRemap */
-	u32 m_move_remap_clock = 0;
-
-	void ClearMoveRemaps();
-	MoveRemap* BuildMoveRemap(const u32 move[12], Target* src, Target* dst);
+	/* The remaps MoveInTargets has built (GSTCMoveRemap.h) */
+	gs_tc_move_remaps m_move_remaps = {};
 
 	/* Surface offsets found, by their two areas (GSTCTranslate.h) */
 	gs_flat_map_t m_surface_offset_cache;
