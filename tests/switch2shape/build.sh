@@ -43,7 +43,7 @@ cmake -S "$ROOT" -B "$OUT/build" -G "$GEN" \
 	-DCMAKE_PROJECT_INCLUDE="$DIR/ounce.cmake" \
 	-DCMAKE_BUILD_TYPE=None -DCMAKE_C_FLAGS="-O0 -I$DIR/sdk -I$DIR/nommap" -DCMAKE_CXX_FLAGS="-O0 -I$DIR/sdk -I$DIR/nommap" \
 	-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DLTO_PCSX2_CORE=OFF \
-	-DSWITCH2=ON \
+	-DNINTENDO_SWITCH2=ON \
 	-DCMAKE_SHARED_LINKER_FLAGS="-Wl,--no-undefined" \
 	-DCMAKE_C_STANDARD_LIBRARIES="$OUT/libounce_stubs.a" \
 	-DCMAKE_CXX_STANDARD_LIBRARIES="$OUT/libounce_stubs.a" >"$OUT/configure.log" 2>&1 \
