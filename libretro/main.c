@@ -3135,6 +3135,10 @@ size_t retro_serialize_size(void)
 {
 	freezeData fP = {0, NULL};
 
+	/* The BIOS, CPU and subsystem blocks (SaveState_FreezeBios and
+	 * SaveState_FreezeInternals) are not sized ahead: this is their room.
+	 * Most of it goes to the GIF paths' buffered data (gifPathFreeze),
+	 * whose size depends on the moment the state is taken. */
 	size_t size   = _8mb;
 	size         += PS2MEM_MAIN_RAM;
 	size         += PS2MEM_IOP_RAM;
@@ -3158,15 +3162,37 @@ size_t retro_serialize_size(void)
 	return size;
 }
 
+/* One subsystem's block, sized by the subsystem and written in place.
+ * Past the room, PrepBlock only marks the state failed (fixed): the
+ * subsystem is not asked to write then, as its pointer would be past the
+ * end of the buffer. */
+static bool state_write_block(SaveStateBase* s, s32 (*freeze)(FreezeAction, freezeData*))
+{
+	freezeData fP;
+
+	fP.size = 0;
+	fP.data = NULL;
+	if (freeze(FREEZE_SIZE, &fP) != 0)
+		return false;
+	SaveState_PrepBlock(s, fP.size);
+	if (!SaveState_IsOkay(s))
+		return false;
+	fP.data = SaveState_BlockPtr(s);
+	if (freeze(FREEZE_SAVE, &fP) != 0)
+		return false;
+	SaveState_CommitBlock(s, fP.size);
+	return true;
+}
+
 /* Writes the whole machine into dst, size bytes, the size
  * retro_serialize_size() gives: the emulator's blocks from the start,
  * the extension block (state_ext.h) in the last bytes with the USB block
  * just before it and the i.LINK block (FW.h, only with a device on the
- * bus) before that, and zeros between.
+ * bus) before that, and zeros between. Nothing is written past size: a
+ * machine that does not fit fails the state.
  * The CPU thread must be paused and the VU1 and GS threads quiesced. */
 static bool state_write(void* dst, size_t size)
 {
-	freezeData fP;
 	SaveStateBase state;
 	SaveStateBase* saveme = &state;
 	const size_t ext = state_ext_size();
@@ -3191,31 +3217,9 @@ static bool state_write(void* dst, size_t size)
 	SaveState_FreezeMem(saveme, vuRegs[0].Micro, VU0_PROGSIZE);
 	SaveState_FreezeMem(saveme, vuRegs[1].Micro, VU1_PROGSIZE);
 
-	fP.size = 0;
-	fP.data = NULL;
-	SPU2freeze(FREEZE_SIZE, &fP);
-	SaveState_PrepBlock(saveme, fP.size);
-	fP.data = SaveState_BlockPtr(saveme);
-	SPU2freeze(FREEZE_SAVE, &fP);
-	SaveState_CommitBlock(saveme, fP.size);
-
-	fP.size = 0;
-	fP.data = NULL;
-	PADfreeze(FREEZE_SIZE, &fP);
-	SaveState_PrepBlock(saveme, fP.size);
-	fP.data = SaveState_BlockPtr(saveme);
-	PADfreeze(FREEZE_SAVE, &fP);
-	SaveState_CommitBlock(saveme, fP.size);
-
-	fP.size = 0;
-	fP.data = NULL;
-	GSfreeze(FREEZE_SIZE, &fP);
-	SaveState_PrepBlock(saveme, fP.size);
-	fP.data = SaveState_BlockPtr(saveme);
-	GSfreeze(FREEZE_SAVE, &fP);
-	SaveState_CommitBlock(saveme, fP.size);
-
-	if (!SaveState_IsOkay(saveme))
+	if (!state_write_block(saveme, SPU2freeze)
+		|| !state_write_block(saveme, PADfreeze)
+		|| !state_write_block(saveme, GSfreeze))
 		return false;
 	memset((u8 *)dst + saveme->idx, 0, size - ext - usb - fw - (size_t)saveme->idx);
 	FWStateWrite((u8 *)dst + size - ext - usb - fw);

@@ -115,6 +115,12 @@ jobs:
       - name: Run the software renderer suite on it
         run: sh tests/swdraw/build.sh
 
+      # retro_serialize into buffers smaller than the state: nothing past
+      # the size given may change. It needs the core, so the suites job
+      # skips it.
+      - name: Run the state bound suite on it
+        run: sh tests/statebound/build.sh
+
       # The Vulkan renderers against lavapipe: negotiation, savestates,
       # pictures against the software renderer, and what a frame
       # allocates. The suites job has no Vulkan device, so these skip

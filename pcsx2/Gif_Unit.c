@@ -988,11 +988,42 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 
 /* ---- savestates ---------------------------------------------------- */
 
+/* Saves path 1 as the VU1 thread fills it (MTVU) the way a realign would
+ * leave it: the packet being built and what follows it, at the start of
+ * the buffer. The packets before it are the GS's and already taken (a
+ * state is saved with the VU1 and GS threads quiesced), but the buffer only
+ * goes back to the start when a tag lands past buffLimit, so saving it as
+ * it stands wrote up to 8 MB of them into every state, more than the room
+ * retro_serialize_size() gives. The live path is left as it is: it is the
+ * VU1 thread's, and realigning it here is the freeze bug noted below.
+ * The state's layout is the same, and it loads as one taken without MTVU
+ * does. */
+static bool gif_path_save_mtvu(SaveStateBase* s, Gif_Path* path)
+{
+	Gif_Path saved;
+	const u32 offset = path->curOffset - path->gsPack.size;
+
+	memcpy(&saved, path, sizeof(*path) - sizeof(path->mtvu));
+	saved.curSize       = path->curSize - offset;
+	saved.curOffset     = path->gsPack.size;
+	saved.gsPack.offset = 0;
+	SaveState_Freeze(s, path->mtvu.fakePackets);
+	SaveState_FreezeMem(s, &saved, sizeof(saved) - sizeof(saved.mtvu));
+	SaveState_FreezeMem(s, path->buffer + offset, saved.curSize);
+	return SaveState_IsOkay(s);
+}
+
 bool gifPathFreeze(SaveStateBase* s, u32 pathIdx)
 {
 	Gif_Path* path = &gifUnit.gifPath[pathIdx];
 	u8* bufferPtr;
 	u32 realBuffSize, realBuffLimit;
+
+	/* (a path whose packet does not sit where its sizes say goes the old
+	 * way, whole: the load refuses it either way) */
+	if (SaveState_IsSaving(s) && gif_path_is_mtvu(path)
+		&& path->gsPack.size <= path->curOffset && path->curOffset <= path->curSize)
+		return gif_path_save_mtvu(s, path);
 
 	if (!gif_path_is_mtvu(path)) /* FixMe: savestate freeze bug (Gust games) with MTVU enabled */
 	{
