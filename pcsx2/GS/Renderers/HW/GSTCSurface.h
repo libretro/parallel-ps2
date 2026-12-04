@@ -33,7 +33,6 @@
 
 #ifdef __cplusplus
 class GSTexture;
-class GSTCPalette;
 class GSTCTarget;
 struct GSTCSourceRegion;
 #define GS_TC_TEX GSTexture
@@ -265,7 +264,7 @@ typedef struct gs_tc_source
 	} m_write;
 	gs_tc_hash_entry* m_from_hash_cache;
 	/* a reference, taken and given back with the source */
-	PCSX2_LANG_TYPE(GSTCPalette*, gs_tc_palette*) m_palette_obj;
+	gs_tc_palette* m_palette_obj;
 	/* one bit per block, 32 blocks to a page; cleared first when
 	 * m_valid_init is set */
 	u32 m_valid[GS_MAX_PAGES];

@@ -32,6 +32,9 @@
 
 GSTextureCache* g_texture_cache = nullptr;
 
+/* What reads go through: up to a whole target, 2048x2048 pixels of four
+ * bytes, block aligned and at a vector-aligned pitch, which 2048 already
+ * is (GS_TC_SCRATCH_SIZE) */
 static u8* s_unswizzle_buffer;
 
 /* GS_TC_FULL_TRANSFERS builds the core that moves every texture and
@@ -45,12 +48,7 @@ static u8* s_unswizzle_buffer;
 
 /* The hash cache's entries, in their GSStableMap's nodes. */
 static gs_node_pool_t s_hash_cache_nodes = GS_NODE_POOL_INIT(
-	GS_STABLE_MAP_NODE_SIZE(sizeof(GSTextureCache::HashCacheKey), sizeof(GSTextureCache::HashCacheEntry)), 16);
-/* The palette maps' nodes: a 16-entry CLUT and a 256-entry one, each
- * with its Palette*. */
-static gs_node_pool_t s_palette_nodes_16 = GS_NODE_POOL_INIT(GS_STABLE_MAP_NODE_SIZE(16 * sizeof(u32), sizeof(void*)), 16);
-static gs_node_pool_t s_palette_nodes_256 = GS_NODE_POOL_INIT(GS_STABLE_MAP_NODE_SIZE(256 * sizeof(u32), sizeof(void*)), 16);
-
+	GS_STABLE_MAP_NODE_SIZE(sizeof(gs_tc_hash_key), sizeof(gs_tc_hash_entry)), 16);
 /* The surface offset cache's key and value, packed: no padding in the
  * key, which the map compares byte for byte, and nothing in the value
  * that wants more alignment than the map's slots give. */
@@ -80,11 +78,6 @@ static SurfaceOffsetCacheKey SurfaceOffsetCachePack(const GSTextureCache::Surfac
 	}
 	return k;
 }
-
-/* The largest read through the unswizzle buffer: a whole target, up to
- * 2048x2048 pixels of four bytes, block aligned and at a vector-aligned
- * pitch, which 2048 already is. */
-#define GS_UNSWIZZLE_BUFFER_SIZE (2048 * 2048 * 4)
 
 /* Where the copy builders put their lists of copies, which are sized by
  * page counts and dirty lists rather than anything the stack can be
@@ -126,19 +119,16 @@ static unsigned s_budget_order[GSTextureCache::TARGET_POOL_SIZE];
  * a slot sized for a source. Made with the first cache, kept after. */
 static gs_object_pool_t s_source_pool;
 static gs_object_pool_t s_target_pool;
-static gs_object_pool_t s_palette_pool;
-static_assert(GSTextureCache::PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
+static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
 	"a palette no source holds is always there to make room");
 
 GSTextureCache::GSTextureCache()
 {
 	gs_object_pool_init(&s_source_pool, sizeof(Source), SOURCE_POOL_SIZE);
 	gs_object_pool_init(&s_target_pool, sizeof(Target), TARGET_POOL_SIZE);
-	gs_object_pool_init(&s_palette_pool, sizeof(Palette), PALETTE_POOL_SIZE);
-	/* the maps' nodes: a palette in either map, and a hash cache entry
-	 * for every texture the pools hold (GS_TEXTURE_OBJECTS) */
-	gs_node_pool_reserve(&s_palette_nodes_16, PALETTE_POOL_SIZE);
-	gs_node_pool_reserve(&s_palette_nodes_256, PALETTE_POOL_SIZE);
+	gs_tc_palette_pools_init();
+	gs_tc_palette_map_init(&m_palette_map, &m_source_memory_usage);
+	/* a hash cache entry for every texture the pools hold */
 	gs_node_pool_reserve(&s_hash_cache_nodes, GS_TEXTURE_OBJECTS);
 	gs_scratch_get(&s_scratch_copy_pages, sizeof(GSDevice::MultiStretchRect) * GS_TC_SCRATCH_PAGES);
 	gs_scratch_get(&s_scratch_merged_done, GS_TC_SCRATCH_PAGES / 8);
@@ -164,19 +154,17 @@ GSTextureCache::GSTextureCache()
 			m_snap[i][1].use_heap(&m_src.m_heap);
 		}
 	}
-	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_UNSWIZZLE_BUFFER_SIZE);
-	gs_flat_map_init(&m_palette_seen, sizeof(HashCacheKey), sizeof(HashType));
+	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_TC_SCRATCH_SIZE);
 	gs_flat_map_init(&m_surface_offset_cache, sizeof(SurfaceOffsetCacheKey), sizeof(SurfaceOffsetCacheValue));
 	ClearPageReadDraws();
 	memset(m_restored_pages, 0, sizeof(m_restored_pages));
 	/* (all of each now, for none of it mid-game: an entry holds a
 	 * texture, and there are no more than the device's objects) */
 	gs_tc_hash_init(&m_hash_cache, &s_hash_cache_nodes, GS_TEXTURE_OBJECTS);
-	gs_flat_map_reserve(&m_palette_seen, PALETTE_SEEN_MAX);
 	gs_flat_map_reserve(&m_surface_offset_cache, S_SURFACE_OFFSET_CACHE_MAX_SIZE);
 	/* (LRPS2_TEST_NO_AUTO_INDEX: every palette expanded, as before, for
 	 * the tests to hold the index textures against) */
-	m_auto_index = !getenv("LRPS2_TEST_NO_AUTO_INDEX");
+	m_hash_cache.auto_index = !getenv("LRPS2_TEST_NO_AUTO_INDEX");
 }
 
 
@@ -189,8 +177,8 @@ GSTextureCache::~GSTextureCache()
 	for (u32 i = 0; i < READ_BATCH_MAX; i++)
 		gs_download_texture_free(m_read_batch_download[i]);
 	gs_array_free(&m_move_remaps);
-	gs_flat_map_free(&m_palette_seen);
 	gs_tc_hash_free(&m_hash_cache);
+	gs_tc_palette_map_free(&m_palette_map);
 	gs_flat_map_free(&m_surface_offset_cache);
 
 	memalign_free(s_unswizzle_buffer);
@@ -243,7 +231,7 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 		InvalidateTemporarySource();
 
 		m_src.RemoveAll();
-		m_palette_map.Clear();
+		gs_tc_palette_map_clear(&m_palette_map);
 		m_source_memory_usage = 0;
 	}
 
@@ -272,7 +260,6 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 	if (hash_cache)
 	{
 		gs_tc_hash_clear(&m_hash_cache);
-		gs_flat_map_clear(&m_palette_seen);
 	}
 }
 
@@ -1324,7 +1311,7 @@ __ri static GSTextureCache::Source* FindSourceInMap(const GIFRegTEX0& TEX0, cons
 				// We request a palette texture (psm_s.pal). If the texture was
 				// converted by the CPU (!s->m_palette), we need to ensure
 				// palette content is the same.
-				if (!s->m_palette && !s->ClutMatch({clut, psm_s.pal}))
+				if (!s->m_palette && !s->ClutMatch(clut, psm_s.pal))
 					continue;
 			}
 			else
@@ -2451,7 +2438,7 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 
 		if (gpu_clut)
 			AttachPaletteToSource(src, gpu_clut);
-		else if (src->m_palette && (!src->m_palette_obj || !src->ClutMatch({clut, psm_s.pal})))
+		else if (src->m_palette && (!src->m_palette_obj || !src->ClutMatch(clut, psm_s.pal)))
 			AttachPaletteToSource(src, psm_s.pal, true, true);
 	}
 
@@ -6607,113 +6594,21 @@ GSTextureCache::Source* GSTextureCache::CreateMergedSource(GIFRegTEX0 TEX0, GIFR
 
 GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
 {
-	const bool can_cache = (TEX0.PSM >= PSMT8H && TEX0.PSM <= PSMT4HH) ? CanPreloadTextureSize(TEX0.TW, TEX0.TH) : CanCacheTextureSize(TEX0.TW, TEX0.TH);
-	if (!can_cache)
-		return nullptr;
+	const gs_draw_query q = g_gs_renderer->DrawQuery();
+	const gs_tc_hash_read rd = HashRead(&q);
+	return gs_tc_hash_lookup(&m_hash_cache, &rd, &TEX0, &TEXA, &paltex, clut, lod ? &lod->x : nullptr, region);
+}
 
-	// the hash, for caching; an indexed texture's leaves the clut out
-	HashCacheKey key{MakeHashCacheKey(TEX0, TEXA, !paltex ? clut : nullptr, lod, region)};
-
-	// check with the full key
-	HashCacheEntry* found = gs_tc_hash_find(&m_hash_cache, &key);
-
-	/* A paletted texture seen before with another palette: its index
-	 * texture, shared by every palette (m_palette_seen). */
-	if (!found && !paltex && clut && m_auto_index
-		&& GSLocalMemory::m_psm[TEX0.PSM].pal > 0)
-	{
-		HashCacheKey index_key{key};
-		HashCacheEntry* indexed;
-		index_key.CLUTHash = 0;
-		indexed = gs_tc_hash_find(&m_hash_cache, &index_key);
-		if (indexed && indexed->texture->GetFormat() == GSTexture::Format::UNorm8)
-		{
-			paltex = true;
-			found  = indexed;
-		}
-		else
-		{
-			int inserted;
-			HashType* first;
-			if (m_palette_seen.count >= PALETTE_SEEN_MAX)
-				gs_flat_map_clear(&m_palette_seen);
-			first = static_cast<HashType*>(gs_flat_map_insert(&m_palette_seen, &index_key,
-				gs_key_hash(&index_key, sizeof(index_key)), &inserted));
-			if (first && inserted)
-				*first = key.CLUTHash;
-			else if (first && *first != key.CLUTHash)
-				paltex = true; /* made below as the index texture */
-		}
-	}
-
-	// did we find a cached/indexed texture?
-	if (found)
-	{
-		// super easy, cache hit.
-		HashCacheEntry* entry = found;
-		paltex &= (entry->texture->GetFormat() == GSTexture::Format::UNorm8);
-		entry->refcount++;
-		return entry;
-	}
-
-	// expand/upload texture
-	const int tw = region.HasX() ? region.GetWidth() : (1 << TEX0.TW);
-	const int th = region.HasY() ? region.GetHeight() : (1 << TEX0.TH);
-	const int tlevels = lod ? ((GSConfig.HWMipmapMode >= GS_MIPMAP_ENABLED) ?
-		  pcsx2_min_i(lod->y - lod->x + 1, GSDevice::GetMipmapLevelsForSize(tw, th)) : -1) : 1;
-	GSTexture* tex = g_gs_device->CreateTexture(tw, th, tlevels, paltex ? GSTexture::Format::UNorm8 : GSTexture::Format::Color);
-	if (!tex)
-	{
-		// out of video memory if we hit here
-		log_cb(RETRO_LOG_ERROR,
-			"GS: no %dx%d texture for the hash cache; this draw goes without one.\n", tw, th);
-		return nullptr;
-	}
-
-	// compute alpha minmax on all textures, unless paltex is on, because not all CLUT colors are used.
-	const bool compute_alpha_minmax = !paltex;
-	GSAlphaMinMax alpha_minmax = {0u, 255u};
-
-	// upload base level
-	PreloadTexture(TEX0, TEXA, region, g_gs_renderer->m_mem, paltex, tex, 0, compute_alpha_minmax ? &alpha_minmax : nullptr);
-
-	// upload mips if present
-	if (lod)
-	{
-		const int basemip = lod->x;
-		const int nmips = lod->y - lod->x + 1;
-		for (int mip = 1; mip < nmips; mip++)
-		{
-			const GIFRegTEX0 MIP_TEX0{g_gs_renderer->GetTex0Layer(basemip + mip)};
-			GSAlphaMinMax mip_alpha_minmax;
-			PreloadTexture(MIP_TEX0, TEXA, region.AdjustForMipmap(mip), g_gs_renderer->m_mem, paltex, tex, mip,
-				compute_alpha_minmax ? &mip_alpha_minmax : nullptr);
-			if (compute_alpha_minmax)
-			{
-				alpha_minmax.min = pcsx2_min_i(alpha_minmax.min, mip_alpha_minmax.min);
-				alpha_minmax.max = pcsx2_max_i(alpha_minmax.max, mip_alpha_minmax.max);
-			}
-		}
-	}
-
-	// remove the palette hash when using paltex/indexed
-	if (paltex)
-		key.CLUTHash = 0;
-
-	int inserted;
-	HashCacheEntry* const e = gs_tc_hash_insert(&m_hash_cache, &key, tex, &alpha_minmax, compute_alpha_minmax, &inserted);
-	if (!e || !inserted)
-		g_gs_device->Recycle(tex);
-	if (!e)
-		return nullptr; /* (no room for the entry: the draw goes without, as above) */
-	if (!inserted)
-	{
-		/* An entry there already under the key without the palette, one
-		 * not indexed: the draw takes that, as a hit above would. */
-		paltex &= (e->texture->GetFormat() == GSTexture::Format::UNorm8);
-		e->refcount++;
-	}
-	return e;
+gs_tc_hash_read GSTextureCache::HashRead(const gs_draw_query* q)
+{
+	gs_tc_hash_read rd;
+	rd.mem = &g_gs_renderer->m_mem;
+	rd.q = q;
+	rd.scratch = s_unswizzle_buffer;
+	rd.preloading = GSConfig.TexturePreloading;
+	rd.mipmap_mode = GSConfig.HWMipmapMode;
+	rd.partial = GS_TC_PARTIAL_TRANSFERS;
+	return rd;
 }
 
 /* For the device's allocation failure message: who is holding the video
@@ -7085,13 +6980,11 @@ GSTexture* GSTextureCache::LookupPaletteObject(const u32* clut, u16 pal, bool ne
 	/* The callers want the GS texture, or just to know one could be made.
 	 * The reference is taken and given straight back: the palette stays
 	 * in the map, which owns it, and none of them outlive the draw. */
-	Palette* palette = m_palette_map.LookupPalette(clut, pal, need_gs_texture);
-	GSTexture* tex;
+	gs_tc_palette* const palette = gs_tc_palette_map_lookup(&m_palette_map, clut, pal, need_gs_texture);
 	if (!palette)
 		return nullptr;
-	tex = palette->GetPaletteGSTexture();
-	palette->Release();
-	return tex;
+	gs_tc_palette_release(palette);
+	return static_cast<GSTexture*>(palette->m_tex_palette);
 }
 
 /* A readback of whole 32-bit words, or of 16-bit pixels, row after row
@@ -7822,12 +7715,6 @@ void GSTextureCache::Read(Source* t, const GSVector4i& r)
 /* --- the pools: objects are made in their slots, and delete gives the
  * slot back (the pools themselves are made with the cache, above) ------ */
 
-void GSTextureCache::Palette::operator delete(void* p)
-{
-	if (p)
-		gs_object_pool_give(&s_palette_pool, p);
-}
-
 void GSTextureCache::Source::operator delete(void* p)
 {
 	if (p)
@@ -7938,7 +7825,7 @@ GSTextureCache::Source::~GSTCSource()
 	 * belongs to the map. */
 	if (m_palette_obj)
 	{
-		m_palette_obj->Release();
+		gs_tc_palette_release(m_palette_obj);
 		m_palette_obj = nullptr;
 	}
 
@@ -8174,7 +8061,8 @@ void GSTextureCache::Source::Flush(u32 count, int layer, const GSOffset& off)
 void GSTextureCache::Source::PreloadLevel(int level)
 {
 	// m_TEX0 is adjusted for mips (messy, should be changed).
-	const GSTextureCache::HashType hash = GSTextureCache::HashTexture(m_TEX0, m_TEXA, m_region);
+	const gs_tc_hash_read rd = GSTextureCache::HashRead(nullptr);
+	const GSTextureCache::HashType hash = gs_tc_hash_texture(rd.mem, &m_TEX0, &m_TEXA, m_region, rd.scratch);
 
 	// Layer is complete again, regardless of whether the hash matches or not (and we reupload).
 	const u8 layer_bit = static_cast<u8>(1) << level;
@@ -8190,23 +8078,18 @@ void GSTextureCache::Source::PreloadLevel(int level)
 	// And upload the texture.
 	if (!m_valid_alpha_minmax)
 	{
-		GSTextureCache::PreloadTexture(m_TEX0, m_TEXA, m_region.AdjustForMipmap(level), g_gs_renderer->m_mem, m_palette != nullptr,
+		gs_tc_preload(&rd, &m_TEX0, &m_TEXA, m_region.AdjustForMipmap(level), m_palette != nullptr,
 			m_texture, level, nullptr);
 	}
 	else
 	{
 		GSAlphaMinMax mip_alpha_minmax;
-		GSTextureCache::PreloadTexture(m_TEX0, m_TEXA, m_region.AdjustForMipmap(level), g_gs_renderer->m_mem, m_palette != nullptr,
+		gs_tc_preload(&rd, &m_TEX0, &m_TEXA, m_region.AdjustForMipmap(level), m_palette != nullptr,
 			m_texture, level, &mip_alpha_minmax);
 		// The entire alpha is always recalculated
 		m_alpha_minmax.min = pcsx2_min_i(m_alpha_minmax.min, mip_alpha_minmax.min);
 		m_alpha_minmax.max = pcsx2_max_i(m_alpha_minmax.max, mip_alpha_minmax.max);
 	}
-}
-
-bool GSTextureCache::Source::ClutMatch(const GSTCPaletteKey& palette_key)
-{
-	return gs_tc_source_clut_match(this, palette_key.clut, palette_key.pal);
 }
 
 // GSTextureCache::Target
@@ -8655,24 +8538,24 @@ void GSTextureCache::SourceMap::RemoveAt(Source* s)
 void GSTextureCache::AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax)
 {
 	if (s->m_palette_obj)
-		s->m_palette_obj->Release();
-	s->m_palette_obj = m_palette_map.LookupPalette(pal, need_gs_texture);
-	s->m_palette = need_gs_texture ? s->m_palette_obj->GetPaletteGSTexture() : nullptr;
+		gs_tc_palette_release(s->m_palette_obj);
+	s->m_palette_obj = gs_tc_palette_map_lookup(&m_palette_map, static_cast<const u32*>(g_gs_renderer->m_mem.m_clut), pal, need_gs_texture);
+	s->m_palette = need_gs_texture ? s->m_palette_obj->m_tex_palette : nullptr;
 	if (update_alpha_minmax)
 	{
-		s->m_alpha_minmax = s->m_palette_obj->GetAlphaMinMax();
+		s->m_alpha_minmax = s->m_palette_obj->m_alpha_minmax;
 		s->m_valid_alpha_minmax = true;
 
 		// Pretty unlikely, but if we know the RT's alpha, we can reduce the range of the palette to only the alpha's RT range.
 		if (s->m_TEX0.PSM == PSMT8H && s->m_from_target && s->m_from_target->HasValidAlpha())
-			s->m_alpha_minmax = s->m_palette_obj->GetAlphaMinMax(static_cast<u8>(s->m_from_target->m_alpha_min), static_cast<u8>(s->m_from_target->m_alpha_max));
+			s->m_alpha_minmax = gs_tc_palette_alpha_range(s->m_palette_obj, static_cast<u8>(s->m_from_target->m_alpha_min), static_cast<u8>(s->m_from_target->m_alpha_max));
 	}
 }
 
 void GSTextureCache::AttachPaletteToSource(Source* s, GSTexture* gpu_clut)
 {
 	if (s->m_palette_obj)
-		s->m_palette_obj->Release();
+		gs_tc_palette_release(s->m_palette_obj);
 	s->m_palette_obj = nullptr;
 	s->m_palette = gpu_clut;
 
@@ -8873,389 +8756,6 @@ void GSTextureCache::InvalidateTemporarySource()
 
 	delete m_temporary_source;
 	m_temporary_source = nullptr;
-}
-
-// GSTextureCache::Palette
-
-GSTextureCache::Palette::GSTCPalette(const u32* clut, u16 pal, bool need_gs_texture)
-{
-	m_tex_palette = nullptr;
-	m_alive = ALIVE;
-	m_refs = 0;
-	m_pal = pal;
-	const u16 palette_size = pal * sizeof(u32);
-	memcpy(m_clut, clut, palette_size);
-	if (need_gs_texture)
-	{
-		InitializeTexture();
-	}
-
-	m_alpha_minmax = GSGetRGBA8AlphaMinMax(m_clut, pal, 1, 0);
-}
-
-GSTextureCache::Palette::~GSTCPalette()
-{
-	/* As GSTextureCache::Source: a palette outlives its map when a source still holds a
-	 * reference, so a double release shows up here rather than there. */
-	if (m_alive != ALIVE)
-	{
-		log_cb(RETRO_LOG_ERROR,
-			"GS: destroying a palette that is %s (marker 0x%08x, palette %p). "
-			"Nothing freed.\n",
-			(m_alive == 0) ? "already destroyed" : "not a palette at all",
-			m_alive, (void*)this);
-		return;
-	}
-	m_alive = 0;
-
-	if (m_tex_palette)
-	{
-		g_texture_cache->m_source_memory_usage -= m_tex_palette->GetMemUsage();
-		g_gs_device->Recycle(m_tex_palette);
-	}
-}
-
-GSAlphaMinMax GSTextureCache::Palette::GetAlphaMinMax(u8 min_index, u8 max_index) const
-{
-	return GSGetRGBA8AlphaMinMax(m_clut + min_index, max_index - min_index + 1, 1, 0);
-}
-
-GSTexture* GSTextureCache::Palette::GetPaletteGSTexture()
-{
-	return m_tex_palette;
-}
-
-GSTextureCache::PaletteKey GSTextureCache::Palette::GetPaletteKey()
-{
-	return {m_clut, m_pal};
-}
-
-void GSTextureCache::Palette::InitializeTexture()
-{
-	if (!m_tex_palette)
-	{
-		// A palette texture is always created with dimensions 256x1 (also in the case that m_pal is 16, thus a 16x1 texture
-		// would be enough to store the CLUT data) because the coordinates that the shader uses for
-		// sampling such texture are always normalized by 255.
-		// This is because indexes are stored as normalized values of an RGBA texture (e.g. index 15 will be read as (15/255),
-		// and therefore will read texel 15/255 * texture size).
-		m_tex_palette = g_gs_device->CreateTexture(m_pal, 1, 1, GSTexture::Format::Color);
-		if (!m_tex_palette)
-			return;
-
-		m_tex_palette->Update(GSVector4i(0, 0, m_pal, 1), m_clut, m_pal * sizeof(m_clut[0]));
-		g_texture_cache->m_source_memory_usage += m_tex_palette->GetMemUsage();
-	}
-}
-
-// GSTextureCache::PaletteKeyHash
-
-u64 GSTextureCache::PaletteKeyHash::operator()(const PaletteKey& key) const
-{
-	return gs_tc_palette_key_hash(key.clut, key.pal);
-}
-
-// GSTextureCache::PaletteKeyEqual
-
-bool GSTextureCache::PaletteKeyEqual::operator()(const PaletteKey& lhs, const PaletteKey& rhs) const
-{
-	return gs_tc_palette_key_equal(lhs.clut, lhs.pal, rhs.clut, rhs.pal);
-}
-
-// GSTextureCache::PaletteMap
-
-GSTextureCache::PaletteMap::PaletteMap()
-{
-	gs_stable_map_init(&m_maps[0], 16 * sizeof(u32), sizeof(Palette*), &s_palette_nodes_16);
-	gs_stable_map_init(&m_maps[1], 256 * sizeof(u32), sizeof(Palette*), &s_palette_nodes_256);
-}
-
-GSTextureCache::PaletteMap::~PaletteMap()
-{
-	Clear();
-	gs_stable_map_free(&m_maps[0]);
-	gs_stable_map_free(&m_maps[1]);
-}
-
-GSTextureCache::Palette* GSTextureCache::PaletteMap::LookupPalette(u16 pal, bool need_gs_texture)
-{
-	return LookupPalette(g_gs_renderer->m_mem.m_clut, pal, need_gs_texture);
-}
-
-GSTextureCache::Palette* GSTextureCache::PaletteMap::LookupPalette(const u32* clut, u16 pal, bool need_gs_texture)
-{
-	// Choose which hash map search into:
-	//    pal == 16  : index 0
-	//    pal == 256 : index 1
-	gs_stable_map_t* const map = &m_maps[pal == 16 ? 0 : 1];
-
-	/* (the key is the CLUT's contents, hashed as PaletteKeyHash does) */
-	const size_t hash = static_cast<size_t>(PaletteKeyHash()({clut, pal}));
-	Palette** const found = static_cast<Palette**>((pal == 16) ?
-		gs_stable_map_find(map, clut, 16 * sizeof(u32), hash) :
-		gs_stable_map_find(map, clut, 256 * sizeof(u32), hash));
-
-	if (found)
-	{
-		// Clut content match, HIT
-		if (need_gs_texture && !(*found)->GetPaletteGSTexture())
-		{
-			// Generate GSTexture and upload clut content if needed and not done yet
-			(*found)->InitializeTexture();
-		}
-		(*found)->AddRef();
-		return *found;
-	}
-
-	// No palette with matching clut content, MISS
-
-	if (GS_STABLE_MAP_COUNT(map) > MAX_SIZE)
-	{
-		/* If the map is too big, the palettes nobody is using (the map
-		 * owns them and no Source holds a reference) are dropped before
-		 * the new one is added; downwards, so each erase moves an entry
-		 * already looked at into the place it frees. */
-		for (size_t i = GS_STABLE_MAP_COUNT(map); i-- > 0;)
-		{
-			Palette** const entry = static_cast<Palette**>(gs_stable_map_at(map, i));
-			if ((*entry)->m_refs == 0)
-			{
-				Palette* const dead = *entry;
-				gs_stable_map_erase(map, entry);
-				delete dead;
-			}
-		}
-	}
-
-	void* room = gs_object_pool_take(&s_palette_pool, sizeof(Palette));
-	if (!room)
-	{
-		/* None left: the palettes no source holds make room. A source
-		 * holds one, and there are more palettes than sources. */
-		for (gs_stable_map_t& m : m_maps)
-		{
-			for (size_t i = GS_STABLE_MAP_COUNT(&m); i-- > 0;)
-			{
-				Palette** const entry = static_cast<Palette**>(gs_stable_map_at(&m, i));
-				if ((*entry)->m_refs == 0)
-				{
-					Palette* const dead = *entry;
-					gs_stable_map_erase(&m, entry);
-					delete dead;
-				}
-			}
-		}
-		if (!(room = gs_object_pool_take(&s_palette_pool, sizeof(Palette))))
-			return nullptr;
-	}
-	Palette* palette = ::new (room) Palette(clut, pal, need_gs_texture);
-
-	int inserted;
-	Palette** const slot = static_cast<Palette**>(gs_stable_map_insert(map, clut, hash, &inserted));
-	if (slot)
-		*slot = palette;
-	else
-		abort(); /* out of memory, as the map's emplace was without exceptions */
-
-	/* One for the map's own ownership is not counted - m_refs counts the
-	 * users, and the caller is the first. */
-	palette->AddRef();
-	return palette;
-}
-
-void GSTextureCache::PaletteMap::Clear()
-{
-	for (gs_stable_map_t& map : m_maps)
-	{
-		/* (the keys are copies in the map's nodes: the palettes can go in
-		 * any order) */
-		for (size_t i = 0; i < GS_STABLE_MAP_COUNT(&map); i++)
-			delete *static_cast<Palette**>(gs_stable_map_at(&map, i));
-		gs_stable_map_clear(&map);
-	}
-}
-
-/* libretro-common's XXH3, which picks this CPU's vector path itself. */
-using BlockHashState = xxh3_state_t;
-
-__fi static void BlockHashReset(BlockHashState& st)
-{
-	xxh3_reset(&st, 0);
-}
-
-__fi static void BlockHashAccumulate(BlockHashState& st, const u8* bp)
-{
-	xxh3_update(&st, bp, GS_BLOCK_SIZE);
-}
-
-__fi static void BlockHashAccumulate(BlockHashState& st, const u8* bp, u32 size)
-{
-	xxh3_update(&st, bp, size);
-}
-
-__fi static GSTextureCache::HashType FinishBlockHash(BlockHashState& st)
-{
-	return xxh3_digest(&st);
-}
-
-static void HashTextureLevel(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, GSTextureCache::SourceRegion region, BlockHashState& hash_st, u8* temp)
-{
-	const GSLocalMemory::psm_t& psm = GSLocalMemory::m_psm[TEX0.PSM];
-	const GSVector2i& bs = psm.bs;
-	const int tw = region.HasX() ? region.GetWidth() : (1 << TEX0.TW);
-	const int th = region.HasY() ? region.GetHeight() : (1 << TEX0.TH);
-
-	// From GSLocalMemory foreachBlock(), used for reading textures.
-	// We want to hash the exact same blocks here.
-	const GSVector4i rect(region.GetRect(tw, th));
-	const GSVector4i block_rect(rect.ralign<Align_Outside>(bs));
-	GSLocalMemory& mem = g_gs_renderer->m_mem;
-	const GSOffset off = mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM);
-
-	// For textures which are smaller than the block size, we expand and then hash.
-	// This is because otherwise we get the padding bytes, which can be random junk.
-	// We also expand formats where the bits contributing to the texture do not cover
-	// all the 32 bits, as otherwise we'll get differing hash values if game overlap
-	// the texture data with other textures/framebuffers/etc (which is common).
-	// Even though you might think this would be slower than just hashing for the hash
-	// cache, it actually ends up faster (unswizzling is faster than hashing).
-	if (tw < bs.x || th < bs.y || psm.fmsk != 0xFFFFFFFFu || region.GetMaxX() > 0 || region.GetMinY() > 0)
-	{
-		// Expand texture indices. Align to 32 bytes for AVX2.
-		const bool palette = (psm.pal > 0);
-		const u32 pitch = VectorAlign(static_cast<u32>(block_rect.z) << (palette ? 0 : 2));
-		const u32 row_size = static_cast<u32>(tw) << (palette ? 0 : 2);
-		const GSLocalMemory::readTexture rtx = palette ? psm.rtxP : psm.rtx;
-
-		// Use temp buffer for expanding, since we may not need to update.
-		rtx(mem, off, block_rect, temp, pitch, TEXA);
-
-		// Hash the expanded texture.
-		u8* ptr = temp + (pitch * static_cast<u32>(rect.top - block_rect.top)) +
-				  static_cast<u32>(rect.left - block_rect.left);
-		if (pitch == row_size)
-		{
-			BlockHashAccumulate(hash_st, ptr, pitch * static_cast<u32>(th));
-		}
-		else
-		{
-			for (int y = 0; y < th; y++, ptr += pitch)
-				BlockHashAccumulate(hash_st, ptr, row_size);
-		}
-	}
-	else
-	{
-		GSOffset::BNHelper bn = off.bnMulti(block_rect.left, block_rect.top);
-		const int right = block_rect.right >> off.blockShiftX();
-		const int bottom = block_rect.bottom >> off.blockShiftY();
-
-		for (; bn.blkY() < bottom; bn.nextBlockY())
-		{
-			for (; bn.blkX() < right; bn.nextBlockX())
-			{
-				BlockHashAccumulate(hash_st, mem.BlockPtr(bn.value()));
-			}
-		}
-	}
-}
-
-GSTextureCache::HashType GSTextureCache::HashTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region)
-{
-	BlockHashState hash_st;
-	BlockHashReset(hash_st);
-	HashTextureLevel(TEX0, TEXA, region, hash_st, s_unswizzle_buffer);
-	return FinishBlockHash(hash_st);
-}
-
-void GSTextureCache::PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem,
-	bool paltex, GSTexture* tex, u32 level, GSAlphaMinMax* alpha_minmax)
-{
-	// m_TEX0 is adjusted for mips (messy, should be changed).
-	const GSLocalMemory::psm_t& psm = GSLocalMemory::m_psm[TEX0.PSM];
-	const GSVector2i& bs = psm.bs;
-	const int tw = region.HasX() ? region.GetWidth() : (1 << TEX0.TW);
-	const int th = region.HasY() ? region.GetHeight() : (1 << TEX0.TH);
-
-	// Expand texture/apply palette.
-	const GSVector4i rect(region.GetRect(tw, th));
-	const GSVector4i block_rect(rect.ralign<Align_Outside>(bs));
-	const GSOffset off(mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM));
-	const int read_width = block_rect.width();
-	u32 pitch = static_cast<u32>(read_width) * sizeof(u32);
-	GSLocalMemory::readTexture rtx = psm.rtx;
-	if (paltex)
-	{
-		pitch >>= 2;
-		rtx = psm.rtxP;
-	}
-
-	// If we can stream it directly to GPU memory, do so, otherwise go through a temp buffer.
-	const GSVector4i unoffset_rect(0, 0, tw, th);
-	GSTexture::GSMap map;
-	u8 amin = 0, amax = 0;
-	if (rect.eq(block_rect) &&
-		(!alpha_minmax || (GS_TC_PARTIAL_TRANSFERS && !paltex && gs_local_alpha_minmax(&mem, &off, &block_rect, TEX0.PSM, &TEXA, &amin, &amax))) &&
-		tex->Map(map, &unoffset_rect, level))
-	{
-		rtx(mem, off, block_rect, map.bits, map.pitch, TEXA);
-		tex->Unmap();
-
-		if (alpha_minmax)
-		{
-			alpha_minmax->min = amin;
-			alpha_minmax->max = amax;
-		}
-	}
-	else
-	{
-		pitch = VectorAlign(pitch);
-
-		u8* buff = s_unswizzle_buffer;
-		rtx(mem, off, block_rect, buff, pitch, TEXA);
-
-		const u8* ptr = buff + (pitch * static_cast<u32>(rect.top - block_rect.top)) +
-						(static_cast<u32>(rect.left - block_rect.left) << (paltex ? 0 : 2));
-
-		if (alpha_minmax)
-			*alpha_minmax = GSGetRGBA8AlphaMinMax(ptr, unoffset_rect.width(), unoffset_rect.height(), pitch);
-
-		tex->Update(unoffset_rect, ptr, pitch, level);
-	}
-}
-
-GSTextureCache::HashCacheKey GSTextureCache::MakeHashCacheKey(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region)
-{
-	const GSLocalMemory::psm_t& psm = GSLocalMemory::m_psm[TEX0.PSM];
-
-	HashCacheKey ret;
-	memset(&ret, 0, sizeof(ret));
-	ret.TEX0.U64 = TEX0.U64 & 0x00000003FFF00000ULL; // PSM, TW, TH
-	ret.TEXA.U64 = (psm.pal == 0 && psm.fmt > 0) ? (TEXA.U64 & 0x000000FF000080FFULL) : 0;
-	ret.CLUTHash = clut ? GSTextureCache::PaletteKeyHash{}({clut, psm.pal}) : 0;
-	ret.region_width = static_cast<u16>(region.GetWidth());
-	ret.region_height = static_cast<u16>(region.GetHeight());
-
-	BlockHashState hash_st;
-	BlockHashReset(hash_st);
-
-	// base level is always hashed
-	HashTextureLevel(TEX0, TEXA, region, hash_st, s_unswizzle_buffer);
-
-	if (lod)
-	{
-		// hash and combine full mipmaps when enabled
-		const int basemip = lod->x;
-		const int nmips = lod->y - lod->x + 1;
-		for (int i = 1; i < nmips; i++)
-		{
-			const GIFRegTEX0 MIP_TEX0{g_gs_renderer->GetTex0Layer(basemip + i)};
-			HashTextureLevel(MIP_TEX0, TEXA, region.AdjustForMipmap(i), hash_st, s_unswizzle_buffer);
-		}
-	}
-
-	ret.TEX0Hash = FinishBlockHash(hash_st);
-
-	return ret;
 }
 
 /* --- the C API (GSRendererHWState.h) --- */

@@ -1,8 +1,11 @@
 #!/bin/sh
 # The texture cache's hash cache (GS/Renderers/HW/GSTCHashCache.c), built
-# as C89, checked against a model: entries found by key at a fixed
+# as C89. main.c: against a model, entries found by key at a fixed
 # address, references, ageing, the purge by count and by bytes oldest
 # first, never an entry in use, and every texture given back once.
+# lookup.c: textures found by what local memory holds, expanded and
+# uploaded once, palettes made index textures, levels and regions; and
+# the palette map (GSTCPaletteMap.c).
 # Sanitized on Linux x86; mingw-w64 and AArch64 when CC is one of those.
 # Runnable from ANY directory.
 set -e
@@ -32,12 +35,17 @@ C89W=""
 C89="-std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function"
 C89="$C89 -Werror=declaration-after-statement $C89W -Dinline=__inline__"
 CF="-O1 -g -DNDEBUG -DPCSX2_CORE $ARCH $SAN"
-for f in "$ROOT/pcsx2/GS/Renderers/HW/GSTCHashCache.c" "$DIR/main.c"; do
+for f in "$ROOT/pcsx2/GS/Renderers/HW/GSTCHashCache.c" "$DIR/main.c" "$DIR/lookup.c" "$ROOT/pcsx2/GS/Renderers/HW/GSTCPaletteMap.c"; do
 	"$CC" $CF $C89 $INC -c "$f" -o "$TMP/$(basename "$f" .c).o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
-	grep -E "(GSTCHashCache\.[ch]|main\.c):[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
+	grep -E "(GSTC(HashCache|PaletteMap)\.[ch]|main\.c|lookup\.c):[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
 done
-"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/Common/GSStableMap.c" -o "$TMP/map.o"
-"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSObjectPool.c" -o "$TMP/pool.o"
-"$CC" $CF -std=gnu99 -w $INC -c "$LC/memmap/memalign.c" -o "$TMP/memalign.o"
-"$CC" $CF $LDSTATIC -o "$DIR/gstchash_test$EXE" "$TMP"/*.o
+for u in GS/Renderers/Common/GSStableMap GS/Renderers/Common/GSFlatMap GS/Renderers/HW/GSObjectPool \
+	GS/Renderers/HW/GSTCSurface GS/GSPsm GS/GSTables GS/GSUtil GS/GSLocalMemoryMaps GS/GSPage2Tile \
+	GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSBuddy GS/GSOffset; do
+	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/lib_$(basename "$u").o"
+done
+for u in memmap/memalign encodings/encoding_xxh3 features/features_cpu time/rtime compat/compat_strl; do
+	"$CC" $CF -w -I"$LC/include" -c "$LC/$u.c" -o "$TMP/lc_$(basename "$u").o"
+done
+"$CC" $CF $LDSTATIC -o "$DIR/gstchash_test$EXE" "$TMP"/*.o -lm
 $RUN "$DIR/gstchash_test$EXE"

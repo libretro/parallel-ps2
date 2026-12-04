@@ -33,10 +33,15 @@
  * its m_ops, which nothing here reads) */
 gs_device* g_gs_device_c;
 static unsigned char s_recycled[TEXES + 1];
+extern const gs_texture_ops gs_test_lookup_ops;
+void lookup_recycled(gs_texture* t);
+int run_lookup(void);
 void gs_device_recycle(gs_device* dev, gs_texture* t)
 {
 	(void)dev;
-	if (s_recycled[(size_t)t->m_ops] < 255)
+	if (t->m_ops == &gs_test_lookup_ops)
+		lookup_recycled(t);
+	else if (s_recycled[(size_t)t->m_ops] < 255)
 		s_recycled[(size_t)t->m_ops]++;
 }
 
@@ -289,7 +294,8 @@ int main(void)
 	CHECK(s_age_outs > 0, "entries aged out");
 	printf("  %u inserts, %u hits, %u aged out, %u purges by count and %u by bytes, at most %u entries\n",
 		s_inserts, s_hits, s_age_outs, s_count_purges, s_byte_purges, s_max_count);
-	printf(s_fails ? "FAIL\n" : "PASS\n");
 	gs_node_pools_release();
+	s_fails += run_lookup();
+	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

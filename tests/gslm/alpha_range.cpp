@@ -1,6 +1,6 @@
 /* The alpha range of a texture rect, read from local memory as it lies.
  *
- * Target::Update and PreloadTexture want the alpha range of the texels
+ * Target::Update and gs_tc_preload want the alpha range of the texels
  * they expand into a mapped texture. Expanding a second time into a
  * scratch buffer just to scan it was the old way; gs_local_alpha_minmax
  * (GS/GSAlphaRange.c) takes the range from local memory

@@ -5,7 +5,7 @@
  * each texture the next frame used was hashed, missed, allocated and
  * uploaded again, even where the state brought back the very bytes the
  * cache held. An entry is found by a hash of the texture's bytes and the
- * registers that read them (GSTextureCache::MakeHashCacheKey), so no reset or load
+ * registers that read them (gs_tc_hash_make_key, held to it by tests/gstchash), so no reset or load
  * can make one wrong: a texture whose bytes changed hashes to another key.
  *
  * Two parts:
@@ -18,8 +18,7 @@
  *    on reset, is run beside it as the negative control: it uploads all.
  *
  *  - the shape of the real code: Reset keeps the hash cache, the two ways
- *    a source is dropped wholesale give their references back, and the key
- *    is a hash of the texture's levels.
+ *    a source is dropped wholesale give their references back.
  *
  * Usage: hash_keep <GSRendererHW.cpp> <GSTextureCache.cpp> */
 #include <stdio.h>
@@ -251,18 +250,6 @@ int main(int argc, char** argv)
 	if (!within(s, e, "gs_tc_hash_release(m_temporary_source->m_from_hash_cache)"))
 	{
 		printf("  the temporary source does not give its reference back\n");
-		bad++;
-	}
-	s = body(tc, "GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(", &e);
-	if (!within(s, e, "if (!e || !inserted)\n\t\tg_gs_device->Recycle(tex);") || !within(s, e, "e->refcount++;"))
-	{
-		printf("  a texture made for a key already there is not given back, or the entry is not referenced\n");
-		bad++;
-	}
-	s = body(tc, "GSTextureCache::HashCacheKey GSTextureCache::MakeHashCacheKey(", &e);
-	if (!within(s, e, "HashTextureLevel(TEX0") || !within(s, e, "ret.TEX0Hash = FinishBlockHash("))
-	{
-		printf("  the hash cache key is not a hash of the texture's bytes\n");
 		bad++;
 	}
 

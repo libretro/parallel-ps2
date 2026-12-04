@@ -25,6 +25,7 @@
 #include "../Common/GSDirtyRect.h"
 #include "GSTCSurface.h"
 #include "GSTCHashCache.h"
+#include "GSTCPaletteMap.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -56,50 +57,6 @@
 	{ \
 		return gs_tc_surface_overlaps(AsSurface(), bp, bw, psm, rect.v); \
 	}
-
-struct GSTCPaletteKey
-{
-	const u32* clut;
-	u16 pal;
-};
-
-/* Its data is C's (gs_tc_palette, GSTCSurface.h). A palette is owned by
- * the map it is in and referenced by every source using it (m_refs, a
- * plain u32: the GS is one thread); the map drops the ones nobody
- * references when it grows past MAX_SIZE. */
-class GSTCPalette : public gs_tc_palette
-{
-public:
-	static constexpr u32 ALIVE = GS_TC_PALETTE_ALIVE;
-
-	__fi void AddRef() { m_refs++; }
-	__fi void Release()
-	{
-		if (m_refs)
-			m_refs--;
-	}
-
-	/* Made in a pool slot (GSTextureCache::PaletteMap): never new. */
-	static void* operator new(size_t size) = delete;
-	static void operator delete(void* p);
-
-	GSTCPalette(const u32* clut, u16 pal, bool need_gs_texture);
-	~GSTCPalette();
-
-	__fi GSAlphaMinMax GetAlphaMinMax() const { return m_alpha_minmax; }
-	GSAlphaMinMax GetAlphaMinMax(u8 min_index, u8 max_index) const;
-
-	GSTCPalette(const GSTCPalette&) = delete;
-	GSTCPalette& operator=(const GSTCPalette&) = delete;
-	GSTCPalette(const GSTCPalette&&) = delete;
-	GSTCPalette& operator=(const GSTCPalette&&) = delete;
-
-	GSTexture* GetPaletteGSTexture();
-
-	GSTCPaletteKey GetPaletteKey();
-
-	void InitializeTexture();
-};
 
 /* Its data is C's (gs_tc_target, GSTCSurface.h). */
 class GSTCTarget : public gs_tc_target, public GSAlignedClass<32>
@@ -188,7 +145,7 @@ public:
 	void Update(const GSVector4i& rect, int layer = 0);
 	void UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4i& rect, int layer = 0);
 
-	bool ClutMatch(const GSTCPaletteKey& palette_key);
+	bool ClutMatch(const u32* clut, u16 pal) { return gs_tc_source_clut_match(this, clut, pal); }
 };
 
 class GSTextureCache
@@ -196,7 +153,6 @@ class GSTextureCache
 public:
 	friend class GSTCTarget;
 	friend class GSTCSource;
-	friend class GSTCPalette;
 
 	enum
 	{
@@ -217,37 +173,13 @@ public:
 
 	using HashType = u64;
 
-	/* (the hash of the texture's levels and the registers reading them) */
-	using HashCacheKey = gs_tc_hash_key;
-	static HashCacheKey MakeHashCacheKey(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region);
+	/* What the hash cache reads textures with, for the draw q (NULL:
+	 * one level only) */
+	static gs_tc_hash_read HashRead(const gs_draw_query* q);
 
-	using PaletteKey = GSTCPaletteKey;
-	using Palette = GSTCPalette;
 	using Target = GSTCTarget;
 	using Source = GSTCSource;
 	using HashCacheEntry = gs_tc_hash_entry;
-
-
-
-
-
-	/* Palettes outlive a draw but a game that animates its CLUT makes
-	 * them steadily. A source holds one, so more than there are sources
-	 * means the palettes nothing holds can always make room. */
-	static constexpr u32 PALETTE_POOL_SIZE = 512;
-
-
-	struct PaletteKeyHash
-	{
-		// Calculate hash
-		u64 operator()(const PaletteKey& key) const;
-	};
-
-	struct PaletteKeyEqual
-	{
-		// Compare pal value and clut contents
-		bool operator()(const PaletteKey& lhs, const PaletteKey& rhs) const;
-	};
 
 	/* Targets live longer than sources and there are far fewer of them -
 	 * a render target and a depth buffer per buffer in flight, plus what
@@ -264,35 +196,6 @@ public:
 	static constexpr u32 SOURCE_POOL_SIZE = 384;
 	static constexpr u32 SOURCE_KEEP = SOURCE_POOL_SIZE / 2;
 
-
-	class PaletteMap
-	{
-	private:
-		/* When a map passes this, the palettes nothing is using are
-		 * dropped. It was 65535, and the two maps reserved that many
-		 * buckets outright - a megabyte of pointers, touched at random by
-		 * every lookup, for a count no game comes near: a few hundred
-		 * palettes is a lot, and a game that animates its CLUT can only
-		 * hold as many as it uses at once. The reserve is gone with it;
-		 * the maps grow into what they need. */
-		static const u16 MAX_SIZE = 1024; // Max size of each map.
-
-		/* Two GSStableMaps, the first for 16-entry palettes and the second
-		 * for 256: the CLUT's contents (64 or 1024 bytes, a copy in the
-		 * node, compared whole) -> Palette*. */
-		gs_stable_map_t m_maps[2];
-
-	public:
-		PaletteMap();
-		~PaletteMap();
-
-		// Retrieves a shared pointer to a valid Palette from m_maps or creates a new one adding it to the data structure
-		/* Both return a reference the caller owns and must Release. */
-		Palette* LookupPalette(u16 pal, bool need_gs_texture);
-		Palette* LookupPalette(const u32* clut, u16 pal, bool need_gs_texture);
-
-		void Clear(); // Clears m_maps, thus deletes Palette objects
-	};
 
 	class SourceMap
 	{
@@ -360,25 +263,11 @@ public:
 	};
 
 protected:
-	PaletteMap m_palette_map;
+	gs_tc_palette_map m_palette_map;
 	SourceMap m_src;
 	u64 m_source_memory_usage = 0;
 	/* Sources point at its entries, which stay put (GSTCHashCache.h) */
 	gs_tc_hash_cache m_hash_cache;
-	/* The palette each paletted texture in the hash cache was first
-	 * expanded with, by its key without one (HashCacheKey -> HashType),
-	 * in a GSFlatMap. An 8-bit texture expanded to 32 bits is four times
-	 * its size, sixteen for 4-bit, and one drawn with several palettes is
-	 * that once for each: Ridge Racer V's intro has 27 textures, 7 MB of
-	 * indices, as 370 MB of expansions. The second palette a texture is
-	 * seen with makes it an index texture, shared by every palette and
-	 * read through them on the GPU, as GPU palette conversion does for
-	 * all of them; a texture only ever drawn with one stays expanded.
-	 * Forgotten all at once when full: a texture drawn on is expanded
-	 * once more, and indexed at its next palette again. */
-	gs_flat_map_t m_palette_seen;
-	static constexpr size_t PALETTE_SEEN_MAX = 1024;
-	bool m_auto_index = true;
 
 	FastList<Target*> m_dst[2];
 	FastList<TargetHeightElem> m_target_heights;
@@ -575,8 +464,6 @@ private:
 
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
 
-	static void PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem, bool paltex, GSTexture* tex, u32 level, GSAlphaMinMax* alpha_minmax);
-	static HashType HashTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region);
 
 	// TODO: virtual void Write(Source* s, const GSVector4i& r) = 0;
 	// TODO: virtual void Write(Target* t, const GSVector4i& r) = 0;

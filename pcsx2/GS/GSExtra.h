@@ -78,15 +78,6 @@ __forceinline bool BitEqual(const T& a, const T& b)
 /* GSConfig: GSBackend.h */
 #include "GSBackend.h"
 
-// Maximum texture size to skip preload/hash path.
-// This is the width/height from the registers, i.e. not the power of 2.
-static constexpr u32 MAXIMUM_TEXTURE_HASH_CACHE_SIZE = 10; // 1024
-__fi static bool CanCacheTextureSize(u32 tw, u32 th)
-{
-	return (GSConfig.TexturePreloading == GS_PRELOAD_FULL &&
-			tw <= MAXIMUM_TEXTURE_HASH_CACHE_SIZE && th <= MAXIMUM_TEXTURE_HASH_CACHE_SIZE);
-}
-
 extern "C" bool gs_tc_can_preload_size(u32 tw, u32 th, int preloading);
 /* (GSTCSurface.c) */
 __fi static bool CanPreloadTextureSize(u32 tw, u32 th)

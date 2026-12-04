@@ -466,7 +466,7 @@ static void test_sources(int n, gs_local_memory* lm)
 			const u16 kpal = rnd_n(8) ? rp.m_pal : (rp.m_pal == 16 ? 256 : 16);
 			const RefTC::PaletteKey pk = {key, kpal};
 			const bool with = rnd_n(4) != 0;
-			c->m_palette_obj = with ? reinterpret_cast<GSTCPalette*>(&cp) : nullptr;
+			c->m_palette_obj = with ? &cp : nullptr;
 			r.m_palette_obj = with ? &rp : nullptr;
 			CHECK(gs_tc_source_clut_match(c, key, kpal) == r.ClutMatch(pk), "ClutMatch", i);
 		}

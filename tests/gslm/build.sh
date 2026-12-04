@@ -84,7 +84,7 @@ for CXX in g++ clang++; do
 	"$TMP/indexed4_view" "$ROOT/pcsx2/GS/Renderers/Vulkan/shaders/convert.glsl"
 	rm -f "$TMP/view4.o"
 
-	# The alpha range Target::Update and PreloadTexture take from local
+	# The alpha range Target::Update and gs_tc_preload take from local
 	# memory, against the range of what ReadTexture expands. SANFLAGS on
 	# the g++ lane only: clang's sanitizer runtime is not always there.
 	SAN=""
