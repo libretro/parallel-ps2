@@ -28,6 +28,7 @@
 #include "GSTCPaletteMap.h"
 #include "GSTCTranslate.h"
 #include "GSTCMoveRemap.h"
+#include "GSTCTargets.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -225,26 +226,6 @@ public:
 		void Unlist(Source* s);
 	};
 
-	struct TargetHeightElem
-	{
-		union
-		{
-			u32 bits;
-
-			struct
-			{
-				u32 bp : 14;
-				u32 fbw : 6;
-				u32 psm : 6;
-				u32 pad : 6;
-			};
-		};
-
-		s32 width;
-		s32 height;
-		u32 age;
-	};
-
 	struct SurfaceOffset
 	{
 		bool is_valid;
@@ -259,7 +240,7 @@ protected:
 	gs_tc_hash_cache m_hash_cache;
 
 	FastList<Target*> m_dst[2];
-	FastList<TargetHeightElem> m_target_heights;
+	FastList<gs_tc_target_height> m_target_heights;
 
 	/* Targets as savestates taken in this instance left them, by the
 	 * state's key (SnapshotTargets), each slot replaced oldest first. */
@@ -320,8 +301,18 @@ private:
 	/* The oldest sources go, down to SOURCE_KEEP. */
 	void TrimSources();
 	Source* CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, Target* t, bool half_right, int x_offset, int y_offset, const GSVector2i* lod, const GSVector4i* src_range, GSTexture* gpu_clut, SourceRegion region, int page_gather);
-	static int ReadEndX(u32 bw, u32 psm, const GSVector4i& r);
-	static int PagesInTarget(const Target* t, u32 bp, u32 bw, u32 psm, const GSVector4i& r);
+	static int ReadEndX(u32 bw, u32 psm, const GSVector4i& r) { return gs_tc_read_end_x(bw, psm, r.v); }
+	static int PagesInTarget(const Target* t, u32 bp, u32 bw, u32 psm, const GSVector4i& r)
+	{
+		return gs_tc_pages_in_target(t, bp, bw, psm, r.v) ? 1 : 0;
+	}
+	static GSVector4i RelayoutRect(const GSVector4i& r, const GSVector2i& pgs, int old_tbw, int tbw)
+	{
+		GSVector4i o;
+		const gs_int2 p = {pgs.x, pgs.y};
+		gs_tc_relayout_rect(o.v, r.v, p, old_tbw, tbw);
+		return o;
+	}
 
 	bool PreloadTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size, bool is_frame,
 		bool preload, bool preserve_target, const GSVector4i draw_rect, Target* dst, GSTextureCache::Source* src = nullptr);
@@ -393,7 +384,11 @@ private:
 	void DropQueue(DropBatch* d, Target* t);
 	void DropTarget(DropBatch* d, Target* t);
 	void DropFlush(DropBatch* d);
-	u32 DropKeepsPage(DropBatch* d, const Target* t, int px, int py);
+	u32 DropKeepsPage(DropBatch* d, const Target* t, int px, int py)
+	{
+		gs_fast_list* const lists[2] = {m_dst[0].C(), m_dst[1].C()};
+		return gs_tc_drop_keeps_page(lists, t, px, py, d->page_draw, m_page_read_draw);
+	}
 	/* Per channel and page of local memory, the last draw of the newest
 	 * target pixels a read put there, or -1: what a target dropped later,
 	 * holding older pixels of the page, must not write over. A read of a
@@ -520,11 +515,27 @@ public:
 	Target* FindOverlappingTarget(u32 BP, u32 BW, u32 PSM, GSVector4i rc) const;
 	/* The colour target holding memory a depth write lands in, when one does
 	 * and it was drawn after every depth buffer over that memory. */
-	Target* FindColourUnderDepthWrite(u32 zbp, u32 bw, u32 zpsm, const GSVector4i& r);
+	Target* FindColourUnderDepthWrite(u32 zbp, u32 bw, u32 zpsm, const GSVector4i& r)
+	{
+		gs_fast_list* const lists[2] = {m_dst[0].C(), m_dst[1].C()};
+		return static_cast<Target*>(gs_tc_find_colour_under_depth_write(lists, zbp, bw, zpsm, r.v));
+	}
 
-	GSVector2i GetTargetSize(u32 bp, u32 fbw, u32 psm, s32 min_width, s32 min_height, bool can_expand = true);
-	bool HasTargetInHeightCache(u32 bp, u32 fbw, u32 psm, u32 max_age = 0xFFFFFFFFu, bool move_front = true);
-	bool Has32BitTarget(u32 bp);
+	GSVector2i GetTargetSize(u32 bp, u32 fbw, u32 psm, s32 min_width, s32 min_height, bool can_expand = true)
+	{
+		int size[2];
+		gs_tc_target_size(m_target_heights.C(), bp, fbw, psm, min_width, min_height, can_expand, size);
+		return GSVector2i(size[0], size[1]);
+	}
+	bool HasTargetInHeightCache(u32 bp, u32 fbw, u32 psm, u32 max_age = 0xFFFFFFFFu, bool move_front = true)
+	{
+		return gs_tc_target_height_known(m_target_heights.C(), bp, fbw, psm, max_age, move_front);
+	}
+	bool Has32BitTarget(u32 bp)
+	{
+		gs_fast_list* const lists[2] = {m_dst[0].C(), m_dst[1].C()};
+		return gs_tc_has_32bit_target(lists, bp);
+	}
 
 	void InvalidateContainedTargets(u32 start_bp, u32 end_bp, u32 write_psm = PSMCT32);
 	void InvalidateVideoMemType(int type, u32 bp, u32 write_psm = PSMCT32, u32 write_fbmsk = 0, bool dirty_only = false,
@@ -550,7 +561,10 @@ public:
 	static float ConvertColorToDepth(u32 c, ShaderConvert convert);
 
 	/// Converts single depth value to colour using the specified shader expression.
-	static u32 ConvertDepthToColor(float d, ShaderConvert convert);
+	static u32 ConvertDepthToColor(float d, ShaderConvert convert)
+	{
+		return gs_tc_depth_to_colour(d, convert == ShaderConvert::FLOAT16_TO_RGB5A1, g_gs_device->Features().clip_control);
+	}
 
 	/// Copies RGB channels from depth target to a color target.
 	bool CopyRGBFromDepthToColor(Target* dst, Target* depth_src);

@@ -381,6 +381,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSTCTranslate.h
 	GS/Renderers/HW/GSTCMoveRemap.c
 	GS/Renderers/HW/GSTCMoveRemap.h
+	GS/Renderers/HW/GSTCTargets.c
+	GS/Renderers/HW/GSTCTargets.h
 	GS/Renderers/Common/GSStableGroup.c
 	GS/Renderers/Common/GSStableGroup.h
 	GS/Renderers/Common/GSRetireRing.c

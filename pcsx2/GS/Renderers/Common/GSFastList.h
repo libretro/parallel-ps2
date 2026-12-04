@@ -217,6 +217,8 @@ class FastList
 
 public:
 	__forceinline FastList() { gs_fast_list_init(&m_l, sizeof(T)); }
+	/* (the C list, for C code that walks it) */
+	__forceinline gs_fast_list* C() { return &m_l; }
 	__forceinline ~FastList() { gs_fast_list_clear(&m_l); }
 	FastList(const FastList&) = delete;
 	FastList& operator=(const FastList&) = delete;
