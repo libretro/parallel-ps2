@@ -601,9 +601,14 @@ static void case_palette_map(void)
 	gs_tc_palette* b;
 	unsigned made, i, k;
 	GSAlphaMinMax mm;
+	const gs_stable_map_slot_t* slots[2];
 
 	gs_tc_palette_pools_init();
 	gs_tc_palette_map_init(&m, &usage);
+	/* (the maps' slots made with them, for every palette the pool holds) */
+	slots[0] = m.maps[0].slots;
+	slots[1] = m.maps[1].slots;
+	CHECK(slots[0] && slots[1], "the maps' slots made with them");
 	for (i = 0; i < 600; i++)
 		for (k = 0; k < 256; k++)
 			clut[i][k] = (u32)((i * 2654435761u) ^ (k * 0x01000193u));
@@ -646,6 +651,8 @@ static void case_palette_map(void)
 			held[i] = NULL;
 		}
 	}
+	CHECK(m.maps[0].slots == slots[0] && m.maps[1].slots == slots[1],
+		"past the pool's palettes, the maps' slots are the ones made with them");
 	for (i = 1; i < 600; i++)
 		if (held[i])
 		{

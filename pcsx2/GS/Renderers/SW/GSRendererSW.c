@@ -1103,15 +1103,6 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		if (s > 1 && hires_layout(sw, cur->PSM))
 			return get_output_hires(sw, index, cur, off_x, off_y, w, h, &texa);
 
-		if (need > sw->output_size)
-		{
-			memalign_free(sw->output);
-			sw->output      = (u8*)memalign_alloc(SW_ALIGN, need);
-			sw->output_size = sw->output ? need : 0;
-			if (!sw->output)
-				return NULL;
-		}
-
 		/* Need to read it in 2 parts, since you can't do a split rect. */
 		if (r[3] >= 2048)
 		{
@@ -1132,8 +1123,9 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		/* Native and in one part: read straight into the memory the
 		 * texture's upload is mapped to. The read is by whole blocks, so
 		 * the block row the display ends inside is read here first and
-		 * the rows it shows copied over. */
-		if (s == 1 && !h_wrap && !w_wrap)
+		 * the rows it shows copied over: a block row of room, whatever
+		 * the display's size. */
+		if (s == 1 && !h_wrap && !w_wrap && (size_t)pitch * psm->bs.y <= sw->output_size)
 		{
 			gs_texture_map m;
 			if (tex_map(sw->texture[index], &m, 0, 0, w, h))
@@ -1151,6 +1143,18 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 				sw->texture[index]->m_ops->unmap(sw->texture[index]);
 				return sw->texture[index];
 			}
+		}
+
+		/* (the whole read, past the room made at start for one larger
+		 * than a native mapped display needs: a wrap at 2048, a texture
+		 * that does not map) */
+		if (need > sw->output_size)
+		{
+			memalign_free(sw->output);
+			sw->output      = (u8*)memalign_alloc(SW_ALIGN, need);
+			sw->output_size = sw->output ? need : 0;
+			if (!sw->output)
+				return NULL;
 		}
 
 		/* Top left rect */

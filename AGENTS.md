@@ -223,6 +223,9 @@ What is left, the counted cases past their room, every one a bug:
   (`gs_sw_texture_cache_lookup`, `gs_sw_texture_update`).
 - The software renderer's vertex heap, past its two buffers made for
   the largest draw: when both are still held by queued draws.
+- The software renderer's display read past the 4 MiB made at start: a
+  display that wraps at 2048 or whose texture does not map (one in a
+  single part is read into the texture's upload through a block row).
 - Local memory's page-to-tile maps (`gs_page2tile_map_get`) past their
   room: more than 1024 held at once, or tables past an 8 MiB block. The
   textures holding one count it; those none holds go when room is

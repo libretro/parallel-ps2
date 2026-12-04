@@ -8,6 +8,7 @@ mip_tw11 6daabe45
 mip_tw11_2x adb86ac5
 display_large 8df5aa3a
 display_large_2x 3f3d1d32
+display_wide 04b08be8
 frame_ct32 68a01e24
 frame_after_t4 68a01e24
 frame_ct32_2x a30bb289

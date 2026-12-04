@@ -69,6 +69,10 @@ void gs_tc_palette_map_init(gs_tc_palette_map* m, u64* memory_usage)
 {
 	gs_stable_map_init(&m->maps[0], 16 * sizeof(u32), sizeof(gs_tc_palette*), &s_nodes_16);
 	gs_stable_map_init(&m->maps[1], 256 * sizeof(u32), sizeof(gs_tc_palette*), &s_nodes_256);
+	/* (slots for every palette the pool holds, made now: a map's first
+	 * palette, during play, does not make them) */
+	gs_stable_map_reserve(&m->maps[0], GS_TC_PALETTE_POOL_SIZE);
+	gs_stable_map_reserve(&m->maps[1], GS_TC_PALETTE_POOL_SIZE);
 	m->memory_usage = memory_usage;
 }
 

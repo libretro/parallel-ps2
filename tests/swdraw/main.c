@@ -433,6 +433,17 @@ static void case_display_large(void)
 	case_aa1_small();
 }
 
+/* A display 1984 pixels wide and 1024 lines high, under 2048 each way:
+ * read in one part, more than 4 MiB of it. */
+static void case_display_wide(void)
+{
+	s_disp_fbw = 31;
+	s_disp_dh  = 1023;
+	s_smode2   = 0;
+	s_opt_deinterlace = "Off";
+	case_aa1_small();
+}
+
 /* A shaded triangle low in a 32-bit frame, drawn with nothing before it
  * and drawn after FRAME was set to a 4-bit format on the same pages and
  * width, which no draw used: the two pictures are the same. */
@@ -4014,6 +4025,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "mip_tw11",        case_mip_tw11,     "1" },
 	{ "mip_tw11_2x",     case_mip_tw11,     "2" },
 	{ "display_large",   case_display_large, "1" },
+	{ "display_wide",    case_display_wide,  "1" },
 	{ "frame_ct32",      case_frame_ct32,    "1" },
 	{ "frame_after_t4",  case_frame_after_t4, "1" },
 	{ "frame_ct32_2x",   case_frame_ct32,    "2" },
