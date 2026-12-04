@@ -5,7 +5,7 @@
  * each texture the next frame used was hashed, missed, allocated and
  * uploaded again, even where the state brought back the very bytes the
  * cache held. An entry is found by a hash of the texture's bytes and the
- * registers that read them (HashCacheKey::Create), so no reset or load
+ * registers that read them (GSTextureCache::MakeHashCacheKey), so no reset or load
  * can make one wrong: a texture whose bytes changed hashes to another key.
  *
  * Two parts:
@@ -242,18 +242,24 @@ int main(int argc, char** argv)
 	}
 
 	s = body(tc, "void GSTextureCache::SourceMap::RemoveAll()", &e);
-	if (!within(s, e, "--s->m_from_hash_cache->refcount"))
+	if (!within(s, e, "gs_tc_hash_release(s->m_from_hash_cache)"))
 	{
 		printf("  SourceMap::RemoveAll does not give hash cache references back\n");
 		bad++;
 	}
 	s = body(tc, "void GSTextureCache::InvalidateTemporarySource()", &e);
-	if (!within(s, e, "--m_temporary_source->m_from_hash_cache->refcount"))
+	if (!within(s, e, "gs_tc_hash_release(m_temporary_source->m_from_hash_cache)"))
 	{
 		printf("  the temporary source does not give its reference back\n");
 		bad++;
 	}
-	s = body(tc, "GSTextureCache::HashCacheKey GSTextureCache::HashCacheKey::Create(", &e);
+	s = body(tc, "GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(", &e);
+	if (!within(s, e, "if (!e || !inserted)\n\t\tg_gs_device->Recycle(tex);") || !within(s, e, "e->refcount++;"))
+	{
+		printf("  a texture made for a key already there is not given back, or the entry is not referenced\n");
+		bad++;
+	}
+	s = body(tc, "GSTextureCache::HashCacheKey GSTextureCache::MakeHashCacheKey(", &e);
 	if (!within(s, e, "HashTextureLevel(TEX0") || !within(s, e, "ret.TEX0Hash = FinishBlockHash("))
 	{
 		printf("  the hash cache key is not a hash of the texture's bytes\n");

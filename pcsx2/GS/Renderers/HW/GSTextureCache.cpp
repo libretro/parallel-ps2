@@ -81,23 +81,6 @@ static SurfaceOffsetCacheKey SurfaceOffsetCachePack(const GSTextureCache::Surfac
 	return k;
 }
 
-/* The entries AgeHashCache may purge, oldest first once sorted: one for
- * each texture object the pools hold, and past that the walk's first. */
-struct HashCachePurge
-{
-	GSTextureCache::HashCacheEntry* e;
-	s32 age;
-};
-#define GS_TC_HASH_PURGE_MAX GS_TEXTURE_OBJECTS
-static HashCachePurge s_hash_cache_purge_list[GS_TC_HASH_PURGE_MAX];
-/* (qsort order: the oldest entry first) */
-static int HashCachePurgeOldestFirst(const void* a, const void* b)
-{
-	const s32 age_a = static_cast<const HashCachePurge*>(a)->age;
-	const s32 age_b = static_cast<const HashCachePurge*>(b)->age;
-	return (age_a < age_b) - (age_a > age_b);
-}
-
 /* The largest read through the unswizzle buffer: a whole target, up to
  * 2048x2048 pixels of four bytes, block aligned and at a vector-aligned
  * pitch, which 2048 already is. */
@@ -183,13 +166,12 @@ GSTextureCache::GSTextureCache()
 	}
 	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_UNSWIZZLE_BUFFER_SIZE);
 	gs_flat_map_init(&m_palette_seen, sizeof(HashCacheKey), sizeof(HashType));
-	gs_stable_map_init(&m_hash_cache, sizeof(HashCacheKey), sizeof(HashCacheEntry), &s_hash_cache_nodes);
 	gs_flat_map_init(&m_surface_offset_cache, sizeof(SurfaceOffsetCacheKey), sizeof(SurfaceOffsetCacheValue));
 	ClearPageReadDraws();
 	memset(m_restored_pages, 0, sizeof(m_restored_pages));
 	/* (all of each now, for none of it mid-game: an entry holds a
 	 * texture, and there are no more than the device's objects) */
-	gs_stable_map_reserve(&m_hash_cache, GS_TEXTURE_OBJECTS);
+	gs_tc_hash_init(&m_hash_cache, &s_hash_cache_nodes, GS_TEXTURE_OBJECTS);
 	gs_flat_map_reserve(&m_palette_seen, PALETTE_SEEN_MAX);
 	gs_flat_map_reserve(&m_surface_offset_cache, S_SURFACE_OFFSET_CACHE_MAX_SIZE);
 	/* (LRPS2_TEST_NO_AUTO_INDEX: every palette expanded, as before, for
@@ -208,7 +190,7 @@ GSTextureCache::~GSTextureCache()
 		gs_download_texture_free(m_read_batch_download[i]);
 	gs_array_free(&m_move_remaps);
 	gs_flat_map_free(&m_palette_seen);
-	gs_stable_map_free(&m_hash_cache);
+	gs_tc_hash_free(&m_hash_cache);
 	gs_flat_map_free(&m_surface_offset_cache);
 
 	memalign_free(s_unswizzle_buffer);
@@ -289,11 +271,7 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 
 	if (hash_cache)
 	{
-		for (size_t i = 0; i < GS_STABLE_MAP_COUNT(&m_hash_cache); i++)
-			g_gs_device->Recycle(static_cast<HashCacheEntry*>(gs_stable_map_at(&m_hash_cache, i))->texture);
-
-		gs_stable_map_clear(&m_hash_cache);
-		m_hash_cache_memory_usage = 0;
+		gs_tc_hash_clear(&m_hash_cache);
 		gs_flat_map_clear(&m_palette_seen);
 	}
 }
@@ -5702,8 +5680,7 @@ void GSTextureCache::ReplaceSourceTexture(Source* s, GSTexture* new_texture, flo
 {
 	if (s->m_from_hash_cache)
 	{
-		if ((--s->m_from_hash_cache->refcount) == 0)
-			s->m_from_hash_cache->age = 0;
+		gs_tc_hash_release(s->m_from_hash_cache);
 	}
 	else if (!s->m_shared_texture)
 	{
@@ -5738,7 +5715,7 @@ void GSTextureCache::IncAge()
 	}
 	TrimSources();
 
-	AgeHashCache();
+	gs_tc_hash_age(&m_hash_cache);
 
 	// As of 04/15/2024 this is set to 60 (just 1 second of targets), which should be fine now as it doesn't destroy targets which haven't been covered.
 	// 
@@ -6635,18 +6612,20 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 		return nullptr;
 
 	// the hash, for caching; an indexed texture's leaves the clut out
-	HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, !paltex ? clut : nullptr, lod, region)};
+	HashCacheKey key{MakeHashCacheKey(TEX0, TEXA, !paltex ? clut : nullptr, lod, region)};
 
 	// check with the full key
-	HashCacheEntry* found = FindHashCache(key);
+	HashCacheEntry* found = gs_tc_hash_find(&m_hash_cache, &key);
 
 	/* A paletted texture seen before with another palette: its index
 	 * texture, shared by every palette (m_palette_seen). */
 	if (!found && !paltex && clut && m_auto_index
 		&& GSLocalMemory::m_psm[TEX0.PSM].pal > 0)
 	{
-		const HashCacheKey index_key{key.WithRemovedCLUTHash()};
-		HashCacheEntry* const indexed = FindHashCache(index_key);
+		HashCacheKey index_key{key};
+		HashCacheEntry* indexed;
+		index_key.CLUTHash = 0;
+		indexed = gs_tc_hash_find(&m_hash_cache, &index_key);
 		if (indexed && indexed->texture->GetFormat() == GSTexture::Format::UNorm8)
 		{
 			paltex = true;
@@ -6719,43 +6698,22 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 
 	// remove the palette hash when using paltex/indexed
 	if (paltex)
-		key.RemoveCLUTHash();
+		key.CLUTHash = 0;
 
-	// insert into the cache cache, and we're done
-	const HashCacheEntry entry{tex, 1u, 0u, alpha_minmax, compute_alpha_minmax};
-	HashCacheEntry* const e = InsertHashCache(key, entry);
-	if (!e)
-	{
-		/* (no room for the entry: the draw goes without, as above) */
-		g_gs_device->Recycle(tex);
-		return nullptr;
-	}
-	m_hash_cache_memory_usage += tex->GetMemUsage();
-	return e;
-}
-
-GSTextureCache::HashCacheEntry* GSTextureCache::FindHashCache(const HashCacheKey& key) const
-{
-	return static_cast<HashCacheEntry*>(gs_stable_map_find(&m_hash_cache, &key, sizeof(key), gs_key_hash(&key, sizeof(key))));
-}
-
-/* The entry under key, as it is if there is one already (as emplace
- * did), else a copy of this one. NULL only out of memory. */
-GSTextureCache::HashCacheEntry* GSTextureCache::InsertHashCache(const HashCacheKey& key, const HashCacheEntry& entry)
-{
 	int inserted;
-	HashCacheEntry* const e = static_cast<HashCacheEntry*>(
-		gs_stable_map_insert(&m_hash_cache, &key, gs_key_hash(&key, sizeof(key)), &inserted));
-	if (e && inserted)
-		*e = entry;
+	HashCacheEntry* const e = gs_tc_hash_insert(&m_hash_cache, &key, tex, &alpha_minmax, compute_alpha_minmax, &inserted);
+	if (!e || !inserted)
+		g_gs_device->Recycle(tex);
+	if (!e)
+		return nullptr; /* (no room for the entry: the draw goes without, as above) */
+	if (!inserted)
+	{
+		/* An entry there already under the key without the palette, one
+		 * not indexed: the draw takes that, as a hit above would. */
+		paltex &= (e->texture->GetFormat() == GSTexture::Format::UNorm8);
+		e->refcount++;
+	}
 	return e;
-}
-
-void GSTextureCache::RemoveFromHashCache(HashCacheEntry* e)
-{
-	m_hash_cache_memory_usage -= e->texture->GetMemUsage();
-	g_gs_device->Recycle(e->texture);
-	gs_stable_map_erase(&m_hash_cache, e);
 }
 
 /* For the device's allocation failure message: who is holding the video
@@ -6770,7 +6728,7 @@ const char* GSTextureCacheMemoryUsage(void)
 		(unsigned long long)(g_texture_cache->GetTargetMemoryUsage() >> 20),
 		(unsigned long long)(g_texture_cache->TargetByteBudget() >> 20),
 		(unsigned long long)(g_texture_cache->GetSourceMemoryUsage() >> 20),
-		(unsigned long long)(g_texture_cache->GetTotalHashCacheMemoryUsage() >> 20));
+		(unsigned long long)(g_texture_cache->GetHashCacheMemoryUsage() >> 20));
 	return buf;
 }
 
@@ -6861,75 +6819,6 @@ void GSTextureCache::EnforceTargetBudget()
 			"(%llu MB against %llu MB).\n",
 			(unsigned long long)(m_target_memory_usage >> 20),
 			(unsigned long long)(budget >> 20));
-	}
-}
-
-void GSTextureCache::AgeHashCache()
-{
-	constexpr u32 MAX_HASH_CACHE_AGE = 30;
-
-	/* And the same number in bytes, because eight hundred bounds nothing
-	 * on its own: Corvette's are 17x17 and a game with 1024x1024 textures
-	 * reaches the same count at four thousand times the memory. These are
-	 * the game's own textures rather than upscaled targets, so the
-	 * console's bound applies directly - everything a game has is in four
-	 * megabytes of GS memory - with room for the ones this keeps beyond
-	 * what is live. */
-	constexpr u64 MAX_HASH_CACHE_BYTES = 8ull * VM_SIZE;
-
-	const u64 hash_bytes = m_hash_cache_memory_usage;
-	bool might_need_cache_purge = (GS_STABLE_MAP_COUNT(&m_hash_cache) > MAX_HASH_CACHE_SIZE
-			|| hash_bytes > MAX_HASH_CACHE_BYTES);
-	size_t purge_count = 0;
-
-	/* Last to first: an entry taken out has the last one moved into its
-	 * place, one already walked. */
-	for (size_t i = GS_STABLE_MAP_COUNT(&m_hash_cache); i-- > 0;)
-	{
-		HashCacheEntry* const e = static_cast<HashCacheEntry*>(gs_stable_map_at(&m_hash_cache, i));
-		if (e->refcount > 0)
-			continue;
-
-		if (++e->age > MAX_HASH_CACHE_AGE)
-		{
-			RemoveFromHashCache(e);
-			continue;
-		}
-
-		// We might free up enough just with "normal" removals above.
-		if (might_need_cache_purge)
-		{
-			might_need_cache_purge = (GS_STABLE_MAP_COUNT(&m_hash_cache) > MAX_HASH_CACHE_SIZE
-					|| m_hash_cache_memory_usage > MAX_HASH_CACHE_BYTES);
-			if (might_need_cache_purge && purge_count < GS_TC_HASH_PURGE_MAX)
-			{
-				s_hash_cache_purge_list[purge_count].e   = e;
-				s_hash_cache_purge_list[purge_count].age = static_cast<s32>(e->age);
-				purge_count++;
-			}
-		}
-	}
-
-	// Pushing to a list, sorting, and removing ends up faster than re-iterating the map.
-	if (might_need_cache_purge)
-	{
-		qsort(s_hash_cache_purge_list, purge_count, sizeof(HashCachePurge), HashCachePurgeOldestFirst);
-
-		/* Oldest first, as before, but stopping on either bound rather
-		 * than only on the count - over the byte budget with a count
-		 * under eight hundred, the old code purged nothing at all. */
-		const u32 over_count = (GS_STABLE_MAP_COUNT(&m_hash_cache) > MAX_HASH_CACHE_SIZE)
-			? static_cast<u32>(GS_STABLE_MAP_COUNT(&m_hash_cache) - MAX_HASH_CACHE_SIZE) : 0;
-		const u32 purgeable = static_cast<u32>(purge_count);
-		u32 i;
-
-		for (i = 0; i < purgeable; i++)
-		{
-			const bool over_bytes = m_hash_cache_memory_usage > MAX_HASH_CACHE_BYTES;
-			if (i >= over_count && !over_bytes)
-				break;
-			RemoveFromHashCache(s_hash_cache_purge_list[i].e);
-		}
 	}
 }
 
@@ -8705,8 +8594,7 @@ void GSTextureCache::SourceMap::RemoveAll()
 		Source* const s = m_surfaces[i];
 		if (s->m_from_hash_cache)
 		{
-			if ((--s->m_from_hash_cache->refcount) == 0)
-				s->m_from_hash_cache->age = 0;
+			gs_tc_hash_release(s->m_from_hash_cache);
 		}
 
 		delete s;
@@ -8758,8 +8646,7 @@ void GSTextureCache::SourceMap::RemoveAt(Source* s)
 
 	if (s->m_from_hash_cache)
 	{
-		if ((--s->m_from_hash_cache->refcount) == 0)
-			s->m_from_hash_cache->age = 0;
+		gs_tc_hash_release(s->m_from_hash_cache);
 	}
 
 	delete s;
@@ -8981,8 +8868,7 @@ void GSTextureCache::InvalidateTemporarySource()
 	 * and lets it go the same way, so the entry can age out. */
 	if (m_temporary_source->m_from_hash_cache)
 	{
-		if ((--m_temporary_source->m_from_hash_cache->refcount) == 0)
-			m_temporary_source->m_from_hash_cache->age = 0;
+		gs_tc_hash_release(m_temporary_source->m_from_hash_cache);
 	}
 
 	delete m_temporary_source;
@@ -9337,21 +9223,12 @@ void GSTextureCache::PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TE
 	}
 }
 
-GSTextureCache::HashCacheKey::HashCacheKey()
-	: TEX0Hash(0)
-	, CLUTHash(0)
-	, region_width(0)
-	, region_height(0)
-{
-	TEX0.U64 = 0;
-	TEXA.U64 = 0;
-}
-
-GSTextureCache::HashCacheKey GSTextureCache::HashCacheKey::Create(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region)
+GSTextureCache::HashCacheKey GSTextureCache::MakeHashCacheKey(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region)
 {
 	const GSLocalMemory::psm_t& psm = GSLocalMemory::m_psm[TEX0.PSM];
 
 	HashCacheKey ret;
+	memset(&ret, 0, sizeof(ret));
 	ret.TEX0.U64 = TEX0.U64 & 0x00000003FFF00000ULL; // PSM, TW, TH
 	ret.TEXA.U64 = (psm.pal == 0 && psm.fmt > 0) ? (TEXA.U64 & 0x000000FF000080FFULL) : 0;
 	ret.CLUTHash = clut ? GSTextureCache::PaletteKeyHash{}({clut, psm.pal}) : 0;
@@ -9379,24 +9256,6 @@ GSTextureCache::HashCacheKey GSTextureCache::HashCacheKey::Create(const GIFRegTE
 	ret.TEX0Hash = FinishBlockHash(hash_st);
 
 	return ret;
-}
-
-GSTextureCache::HashCacheKey GSTextureCache::HashCacheKey::WithRemovedCLUTHash() const
-{
-	HashCacheKey ret{*this};
-	ret.CLUTHash = 0;
-	return ret;
-}
-
-void GSTextureCache::HashCacheKey::RemoveCLUTHash()
-{
-	CLUTHash = 0;
-}
-
-u64 GSTextureCache::HashCacheKeyHash::operator()(const HashCacheKey& key) const
-{
-	/* operator== compares every byte (memcmp): hashed over every byte. */
-	return gs_key_hash(&key, sizeof(key));
 }
 
 /* --- the C API (GSRendererHWState.h) --- */

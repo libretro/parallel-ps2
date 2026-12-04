@@ -373,6 +373,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSTargetBudget.h
 	GS/Renderers/HW/GSTCSurface.c
 	GS/Renderers/HW/GSTCSurface.h
+	GS/Renderers/HW/GSTCHashCache.c
+	GS/Renderers/HW/GSTCHashCache.h
 	GS/Renderers/Common/GSStableGroup.c
 	GS/Renderers/Common/GSStableGroup.h
 	GS/Renderers/Common/GSRetireRing.c

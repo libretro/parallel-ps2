@@ -24,6 +24,7 @@
 #include "../Common/GSFastList.h"
 #include "../Common/GSDirtyRect.h"
 #include "GSTCSurface.h"
+#include "GSTCHashCache.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -216,30 +217,9 @@ public:
 
 	using HashType = u64;
 
-	struct HashCacheKey
-	{
-		HashType TEX0Hash, CLUTHash;
-		GIFRegTEX0 TEX0;
-		GIFRegTEXA TEXA;
-		u32 region_width;
-		u32 region_height;
-
-		HashCacheKey();
-
-		static HashCacheKey Create(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region);
-
-		HashCacheKey WithRemovedCLUTHash() const;
-		void RemoveCLUTHash();
-
-		__fi bool operator==(const HashCacheKey& e) const { return memcmp(this, &e, sizeof(*this)) == 0; }
-		__fi bool operator!=(const HashCacheKey& e) const { return memcmp(this, &e, sizeof(*this)) != 0; }
-		__fi bool operator<(const HashCacheKey& e) const { return memcmp(this, &e, sizeof(*this)) < 0; }
-	};
-
-	struct HashCacheKeyHash
-	{
-		u64 operator()(const HashCacheKey& key) const;
-	};
+	/* (the hash of the texture's levels and the registers reading them) */
+	using HashCacheKey = gs_tc_hash_key;
+	static HashCacheKey MakeHashCacheKey(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const u32* clut, const GSVector2i* lod, SourceRegion region);
 
 	using PaletteKey = GSTCPaletteKey;
 	using Palette = GSTCPalette;
@@ -383,9 +363,8 @@ protected:
 	PaletteMap m_palette_map;
 	SourceMap m_src;
 	u64 m_source_memory_usage = 0;
-	/* HashCacheKey -> HashCacheEntry, in a GSStableMap: sources point at
-	 * their entries, which stay put. */
-	gs_stable_map_t m_hash_cache;
+	/* Sources point at its entries, which stay put (GSTCHashCache.h) */
+	gs_tc_hash_cache m_hash_cache;
 	/* The palette each paletted texture in the hash cache was first
 	 * expanded with, by its key without one (HashCacheKey -> HashType),
 	 * in a GSFlatMap. An 8-bit texture expanded to 32 bits is four times
@@ -399,13 +378,7 @@ protected:
 	 * once more, and indexed at its next palette again. */
 	gs_flat_map_t m_palette_seen;
 	static constexpr size_t PALETTE_SEEN_MAX = 1024;
-	/* Where did this number come from? A game called Corvette draws its
-	 * background FMVs with a ton of 17x17 tiles, about 600 texture uploads
-	 * a frame; 800 is an upper bound with a bit of a buffer. What the hash
-	 * cache is purged down to each frame. */
-	static constexpr u32 MAX_HASH_CACHE_SIZE = 800;
 	bool m_auto_index = true;
-	u64 m_hash_cache_memory_usage = 0;
 
 	FastList<Target*> m_dst[2];
 	FastList<TargetHeightElem> m_target_heights;
@@ -601,10 +574,6 @@ private:
 	void InvalidateLocalMemReads(const GSOffset& off, const GSVector4i& r, bool full_flush, ReadBatch* b);
 
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
-	HashCacheEntry* FindHashCache(const HashCacheKey& key) const;
-	HashCacheEntry* InsertHashCache(const HashCacheKey& key, const HashCacheEntry& entry);
-	void RemoveFromHashCache(HashCacheEntry* e);
-	void AgeHashCache();
 
 	static void PreloadTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region, GSLocalMemory& mem, bool paltex, GSTexture* tex, u32 level, GSAlphaMinMax* alpha_minmax);
 	static HashType HashTexture(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, SourceRegion region);
@@ -618,8 +587,7 @@ public:
 	GSTextureCache();
 	~GSTextureCache();
 
-	__fi u64 GetHashCacheMemoryUsage() const { return m_hash_cache_memory_usage; }
-	__fi u64 GetTotalHashCacheMemoryUsage() const { return m_hash_cache_memory_usage; }
+	__fi u64 GetHashCacheMemoryUsage() const { return m_hash_cache.memory_usage; }
 	__fi u64 GetSourceMemoryUsage() const { return m_source_memory_usage; }
 	__fi u64 GetTargetMemoryUsage() const { return m_target_memory_usage; }
 
