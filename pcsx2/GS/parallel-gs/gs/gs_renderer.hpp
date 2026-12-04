@@ -665,8 +665,9 @@ private:
 	/* The images textures gave up, kept for the next of the same size
 	 * (any size up to RECYCLED_IMAGE_MAX_DIM a side, as the clamped
 	 * extents textures are cut to are rarely powers of two), bucketed
-	 * by their dimensions; a small slab allocator. */
-	enum { RECYCLED_IMAGE_BUCKETS = 64, RECYCLED_IMAGE_MAX_DIM = 4096 };
+	 * by their dimensions, each bucket's room made at init; a small slab
+	 * allocator. */
+	enum { RECYCLED_IMAGE_BUCKETS = 64, RECYCLED_IMAGE_BUCKET_ROOM = 64, RECYCLED_IMAGE_MAX_DIM = 4096 };
 	struct RecycledImage
 	{
 		uint32_t width;

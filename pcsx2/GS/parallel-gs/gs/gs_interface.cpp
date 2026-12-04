@@ -1343,6 +1343,16 @@ void GSInterface::forget_in_render_pass_memoization()
 	mark_texture_state_dirty();
 }
 
+/* Every texture of the pass not cached past it read again at its next
+ * use (a page's list of them was full when one was written to). */
+void GSInterface::forget_short_term_textures()
+{
+	for (RenderPassState::TextureStateToLocalIndex &tex : render_pass.texture_map)
+		if (!tex.long_term)
+			tex.valid = false;
+	mark_texture_state_dirty();
+}
+
 void GSInterface::recycle_image_handle(Vulkan::ImageHandle image)
 {
 	renderer.recycle_image_handle(std::move(image));

@@ -194,17 +194,21 @@ allocates, run it with `VN_COUNT_ALLOCS=1` and resolve the sites with
 
 What is left, the counted cases past their room, every one a bug:
 
-- paraLLEl-GS: a page's texture list past its room
-  (`PageTracker::register_cached_texture`), a frame's descriptor sets
-  past its first pool of each layout (`DescriptorSetAllocator`: thread
-  index 0's made with the layout, the other threads' as first used),
-  buffer blocks past those kept, a flush's textures and copies past
-  `MaxTextures` and the copies it flushes at, and a bindless pool past
-  the first while the GPU holds the others.
-  Pipelines built ahead go into room each program reserves before the
-  builders start (`Program::reserve_pipelines`); command buffers, the
-  frames' deferred lists, the state vectors and the flush's block list
-  are sized when they are made.
+- paraLLEl-GS: a frame's descriptor sets past its first pool of each
+  layout (`DescriptorSetAllocator`: thread index 0's made with the
+  layout, the other threads' as first used), buffer blocks past those
+  kept, a flush's textures and copies past `MaxTextures` and the copies
+  it flushes at, and a bindless pool past the first while the GPU holds
+  the others. A page's lists of the textures read from it and the
+  recycled image buckets have room made at init and never grow: a full
+  list of cached textures gives up its oldest, a pass's short-term one
+  past its room leaves the page to forget them all when written
+  (`tests/vknegotiate`, `LRPS2_TEST_PGS_PAGE_TEXTURES`), a full bucket
+  gives up its oldest image. Pipelines built ahead go into room each
+  program reserves before the builders start
+  (`Program::reserve_pipelines`); command buffers, the frames' deferred
+  lists, the state vectors and the flush's block list are sized when
+  they are made.
 - The software renderer's generated code allocates nothing (its maps
   are sized when it starts); a function a draw first needs is still
   generated then, a compile on the draw path (see below).

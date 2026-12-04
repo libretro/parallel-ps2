@@ -338,6 +338,7 @@ private:
 	void invalidate_texture_hash(Util::Hash hash, bool clut);
 	void forget_in_render_pass_memoization();
 	void recycle_image_handle(Vulkan::ImageHandle image);
+	void forget_short_term_textures();
 	void flush_render_pass(FlushReason reason);
 	uint64_t query_timeline();
 

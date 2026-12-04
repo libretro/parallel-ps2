@@ -6,12 +6,21 @@
 #include "page_tracker.hpp"
 #include "gs_interface.hpp"
 #include <algorithm>
+#include <stdlib.h>
+#include "logging.hpp"
 
 namespace ParallelGS
 {
 PageTracker::PageTracker(GSInterface &cb_)
 	: cb(cb_)
 {
+}
+
+PageTracker::~PageTracker()
+{
+	if (textures_given_up || short_term_forgets)
+		LOGI("Page tracker: %llu textures given up for a page's room, %llu writes forgot a pass's short-term textures.\n",
+		     static_cast<unsigned long long>(textures_given_up), static_cast<unsigned long long>(short_term_forgets));
 }
 
 void PageTracker::set_num_pages(unsigned num_pages)
@@ -26,18 +35,84 @@ void PageTracker::set_num_pages(unsigned num_pages)
 	accessed_readback_pages.reserve(num_pages);
 	accessed_shadow_pages.reserve(num_pages);
 	short_term_cache_pages.reserve(num_pages);
-	/* (the textures a page is part of: room for a busy one's, made now;
-	 * one past it still grows the list) */
+	/* The textures a page is part of, and those a palette load drops:
+	 * room made now, and one past it gives up the oldest (make_room).
+	 * LRPS2_TEST_PGS_PAGE_TEXTURES makes a page's room that small. A
+	 * page's short-term list does not grow either (see
+	 * register_short_term_cached_texture). */
+	page_room = PageTextureRoom;
+	if (const char *test = getenv("LRPS2_TEST_PGS_PAGE_TEXTURES"))
+		if (atoi(test) > 0 && unsigned(atoi(test)) < page_room)
+			page_room = unsigned(atoi(test));
 	for (auto &page : page_state)
 	{
-		page.cached_textures.reserve(32);
-		page.short_term_cached_textures.reserve(8);
+		page.cached_textures.reserve(page_room);
+		page.short_term_cached_textures.reserve(ShortTermPageTextureRoom);
 	}
-	/* (the textures cached, and those a palette load drops: their first
-	 * room made now) */
 	cached_texture_pool.reserve(MaxTextures);
 	cached_textures.reserve(MaxTextures);
 	texture_cached_palette.reserve(MaxTextures);
+}
+
+/* A texture given up: out of the lookup, its image back to the renderer
+ * once the render pass is flushed (the pass's draws still read it), its
+ * hash forgotten by the pass. As a write to its pages does; a palette
+ * clobber only floats it, until the pass ends. */
+void PageTracker::invalidate_texture(CachedTexture &tex, bool is_clut_invalidation)
+{
+	/* When we transition away from Live status, remove it from the
+	 * hashmap lookup. Handles may persist until render pass end. */
+	if (tex.status == CachedTexture::Status::Live)
+		cached_textures.erase(&tex);
+
+	/* If we only invalidated texture due to palette cache being
+	 * clobbered, we may be able to ignore the invalidation and keep
+	 * it alive in the render pass cache if we sample the texture
+	 * with same memoized CLUT instance once again. Essentially, we
+	 * defer the invalidation until the same texture is used with a
+	 * different palette instance. */
+	cb.invalidate_texture_hash(tex.get_hash(), is_clut_invalidation);
+	if (tex.image)
+	{
+		cb.recycle_image_handle(std::move(tex.image));
+		tex.image = {};
+	}
+
+	/* If the image was only invalidated for CLUT, it can remain
+	 * live until. */
+	tex.status = is_clut_invalidation ?
+	             CachedTexture::Status::Floating :
+	             CachedTexture::Status::Dead;
+}
+
+/* A write to a page: the short-term textures read from it forgotten by
+ * the pass, all of the pass's if one left out of the page's list read
+ * what is written. */
+bool PageTracker::invalidate_short_term_textures(PageState &state, uint32_t block_mask, uint32_t write_mask)
+{
+	bool did_work = false;
+	if (!state.short_term_cached_textures.empty())
+		did_work = invalidate_cached_textures(state.short_term_cached_textures, block_mask, write_mask, UINT32_MAX);
+	if ((state.short_term_overflow_block_mask & block_mask) != 0 &&
+	    (state.short_term_overflow_write_mask & write_mask) != 0)
+	{
+		cb.forget_short_term_textures();
+		short_term_forgets++;
+		did_work = true;
+	}
+	return did_work;
+}
+
+/* Before a list takes one more: the dead ones go, and with the list's
+ * room still full the oldest is given up, never a list grown. */
+void PageTracker::make_room(std::vector<CachedTextureMasked> &textures, size_t room)
+{
+	garbage_collect_texture_masked_handles(textures);
+	if (textures.size() < room)
+		return;
+	invalidate_texture(*textures.front().tex, false);
+	textures.erase(textures.begin());
+	textures_given_up++;
 }
 
 bool PageTracker::page_has_host_write_timeline_update(const PageRect &rect) const
@@ -269,7 +344,7 @@ bool PageTracker::mark_transfer_copy(const PageRect &dst_rect, const PageRect &s
 			state.flags &= ~PAGE_STATE_MAY_SUPER_SAMPLE_BIT;
 
 
-			if (invalidate_cached_textures(state.short_term_cached_textures, dst_rect.block_mask, dst_rect.write_mask, UINT32_MAX))
+			if (invalidate_short_term_textures(state, dst_rect.block_mask, dst_rect.write_mask))
 				flush_cached();
 		}
 	}
@@ -394,9 +469,22 @@ void PageTracker::register_short_term_cached_texture(
 
 				garbage_collect_texture_masked_handles(state.short_term_cached_textures);
 
-				if (state.short_term_cached_textures.empty())
+				/* (once until the lists are cleared: at most every page) */
+				if (!state.short_term_listed)
+				{
 					short_term_cache_pages.push_back(page);
-				state.short_term_cached_textures.push_back({ tex, rect.block_mask, rect.write_mask, UINT32_MAX });
+					state.short_term_listed = true;
+				}
+				/* Past the list's room, the page keeps what the ones left
+				 * out read: a write there forgets every short-term texture
+				 * of the pass. */
+				if (state.short_term_cached_textures.size() < ShortTermPageTextureRoom)
+					state.short_term_cached_textures.push_back({ tex, rect.block_mask, rect.write_mask, UINT32_MAX });
+				else
+				{
+					state.short_term_overflow_block_mask |= rect.block_mask;
+					state.short_term_overflow_write_mask |= rect.write_mask;
+				}
 			}
 		}
 	}
@@ -477,7 +565,7 @@ PageTracker::register_cached_texture(const PageRect *level_rect, uint32_t levels
 				}
 
 
-				garbage_collect_texture_masked_handles(state.cached_textures);
+				make_room(state.cached_textures, page_room);
 				state.cached_textures.push_back({ tex, rect.block_mask, rect.write_mask, clut_instance });
 			}
 		}
@@ -486,7 +574,7 @@ PageTracker::register_cached_texture(const PageRect *level_rect, uint32_t levels
 	// If CLUT is clobbered, we'll have to invalidate too.
 	if (csa_mask != 0)
 	{
-		garbage_collect_texture_masked_handles(texture_cached_palette);
+		make_room(texture_cached_palette, MaxTextures);
 		texture_cached_palette.push_back({ std::move(tex), csa_mask, UINT32_MAX, clut_instance });
 	}
 
@@ -556,6 +644,9 @@ void PageTracker::clear_fb_pages()
 	{
 		PageState &page = page_state[page_index];
 		page.short_term_cached_textures.clear();
+		page.short_term_overflow_block_mask = 0;
+		page.short_term_overflow_write_mask = 0;
+		page.short_term_listed = false;
 	}
 	short_term_cache_pages.clear();
 
@@ -605,8 +696,7 @@ void PageTracker::invalidate_fb_write_short_term_references()
 	for (uint32_t page : accessed_fb_pages)
 	{
 		PageState &state = page_state[page];
-		if (!state.short_term_cached_textures.empty())
-			invalidate_cached_textures(state.short_term_cached_textures, UINT32_MAX, state.fb_write_mask, UINT32_MAX);
+		invalidate_short_term_textures(state, UINT32_MAX, state.fb_write_mask);
 	}
 }
 
@@ -652,7 +742,7 @@ void PageTracker::mark_transfer_write(const PageRect &rect)
 			state.flags &= ~PAGE_STATE_MAY_SUPER_SAMPLE_BIT;
 
 
-			if (invalidate_cached_textures(state.short_term_cached_textures, rect.block_mask, rect.write_mask, UINT32_MAX))
+			if (invalidate_short_term_textures(state, rect.block_mask, rect.write_mask))
 				flush_cached();
 		}
 	}
@@ -868,30 +958,7 @@ bool PageTracker::invalidate_cached_textures(
 		    (masked.write_mask & write_mask) != 0 &&
 		    (clut_instance == UINT32_MAX || masked.clut_instance != clut_instance))
 		{
-			/* When we transition away from Live status, remove it from the
-			 * hashmap lookup. Handles may persist until render pass end. */
-			if (tex.status == CachedTexture::Status::Live)
-				cached_textures.erase(masked.tex.get());
-
-			/* If we only invalidated texture due to palette cache being
-			 * clobbered, we may be able to ignore the invalidation and keep
-			 * it alive in the render pass cache if we sample the texture
-			 * with same memoized CLUT instance once again. Essentially, we
-			 * defer the invalidation until the same texture is used with a
-			 * different palette instance. */
-			cb.invalidate_texture_hash(tex.get_hash(), is_clut_invalidation);
-			if (tex.image)
-			{
-				cb.recycle_image_handle(std::move(tex.image));
-				tex.image = {};
-			}
-
-			/* If the image was only invalidated for CLUT, it can remain
-			 * live until. */
-			tex.status = is_clut_invalidation ?
-			             CachedTexture::Status::Floating :
-			             CachedTexture::Status::Dead;
-
+			invalidate_texture(tex, is_clut_invalidation);
 			did_work = true;
 		}
 

@@ -1641,7 +1641,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	pending_copies.reserve(MaxPendingCopiesWithoutFlush + 1);
 	recycled_image_handles.reserve(MaxTextures);
 	for (auto &bucket : recycled_image_pool)
-		bucket.reserve(16);
+		bucket.reserve(RECYCLED_IMAGE_BUCKET_ROOM);
 	if (has_indexing && !bindless_allocator)
 		bindless_allocator = get_bindless_pool();
 
@@ -4074,9 +4074,16 @@ void GSRenderer::move_image_handles_to_slab()
 		entry.height = handle->get_height();
 		entry.levels = handle->get_create_info().levels;
 		entry.layers = handle->get_create_info().layers;
+		std::vector<RecycledImage> &pool = recycled_image_pool[recycled_image_bucket(entry.width, entry.height, entry.levels, entry.layers)];
+		/* A full bucket gives up its oldest, never grows. */
+		if (pool.size() == RECYCLED_IMAGE_BUCKET_ROOM)
+		{
+			total_image_slab_size -= recycled_image_size(pool.front().width, pool.front().height, pool.front().layers);
+			pool.erase(pool.begin());
+		}
 		total_image_slab_size += recycled_image_size(entry.width, entry.height, entry.layers);
 		entry.image = std::move(handle);
-		recycled_image_pool[recycled_image_bucket(entry.width, entry.height, entry.levels, entry.layers)].push_back(std::move(entry));
+		pool.push_back(std::move(entry));
 	}
 	recycled_image_handles.clear();
 

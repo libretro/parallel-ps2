@@ -111,6 +111,8 @@ stream_t8 d96d4a74
 stream_t8_flat 9bee6df6
 stream_target_corners 78129230
 t4_many_palettes 397c3585
+t4_small_palettes 6bcf9845
+t4_palettes_rewrite 39f3fb85
 texture_alternate 0d473dc5
 tlb_store 68a01e24
 sw_clamp c8fdc4a8

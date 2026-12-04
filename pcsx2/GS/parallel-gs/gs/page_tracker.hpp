@@ -83,6 +83,12 @@ struct PageState
 	// If copy or rendering writes to a block, it might be a masked write. E.g. 24-bit FB and upper 8-bit is sampled from.
 	// If there is no overlap, we don't have to invalidate.
 	uint32_t texture_cache_needs_invalidate_write_mask = 0;
+
+	// What the pass's short-term textures past the page's list read.
+	uint32_t short_term_overflow_block_mask = 0;
+	uint32_t short_term_overflow_write_mask = 0;
+	// In short_term_cache_pages.
+	bool short_term_listed = false;
 };
 
 struct PageRect
@@ -136,6 +142,7 @@ class PageTracker
 {
 public:
 	explicit PageTracker(GSInterface &cb);
+	~PageTracker();
 	void set_num_pages(unsigned num_pages);
 
 	// If renderer flushes itself due to external memory pressure,
@@ -237,6 +244,13 @@ private:
 
 	bool invalidate_cached_textures(std::vector<CachedTextureMasked> &textures,
 	                                uint32_t block_mask, uint32_t write_mask, uint32_t clut_instance);
+	void invalidate_texture(CachedTexture &tex, bool is_clut_invalidation);
+	void make_room(std::vector<CachedTextureMasked> &textures, size_t room);
+	bool invalidate_short_term_textures(PageState &state, uint32_t block_mask, uint32_t write_mask);
+	/* The textures cached past the pass a page's list holds, and the
+	 * short-term ones of a pass. */
+	enum { PageTextureRoom = 64, ShortTermPageTextureRoom = 8 };
+	unsigned page_room = PageTextureRoom;
 	bool page_has_host_write_timeline_update(const PageRect &rect) const;
 	bool page_has_host_read_timeline_update(const PageRect &rect) const;
 	BlockState get_block_state(const PageRect &rect) const;
@@ -255,5 +269,9 @@ private:
 	void register_accessed_cache_pages(uint32_t page);
 
 	bool memory_pressure = false;
+	/* Textures given up for a list's room. */
+	uint64_t textures_given_up = 0;
+	/* Writes that forgot all of a pass's short-term textures. */
+	uint64_t short_term_forgets = 0;
 };
 }

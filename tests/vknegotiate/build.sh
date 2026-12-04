@@ -771,8 +771,12 @@ paraLLEl-GS draw_once 0 runahead
 Software_(HW) draw_once 0 runahead
 paraLLEl-GS scan_field 0
 paraLLEl-GS scan_alp 0
-paraLLEl-GS scan_field 0 runahead"
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp; do
+paraLLEl-GS scan_field 0 runahead
+paraLLEl-GS t4_many_palettes 0
+paraLLEl-GS t4_small_palettes 0
+paraLLEl-GS t4_palettes_rewrite 0"
+for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
+         t4_many_palettes t4_small_palettes t4_palettes_rewrite; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 # The rows run side by side (VN_JOBS at a time, the processors by
@@ -817,9 +821,43 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, fifteen cases on three renderers, two with runahead" ;;
+	0) echo "  allocations during play: none more than before, eighteen cases on three renderers, two with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
+
+# paraLLEl-GS keeps, for each page, the textures read from it in lists
+# whose room is made at init, and none grows (the cases above): a full
+# list of those cached past the pass gives up its oldest, one of the
+# pass's short-term ones leaves the page to forget them all when it is
+# written. t4_palettes_rewrite writes such a page and draws the last of
+# its 48 textures again: it reads what was written. t4_small_palettes
+# with a page's room of 2 (LRPS2_TEST_PGS_PAGE_TEXTURES) gives textures
+# up and ends in the state it does with room for all of them.
+pt_run()
+{
+	rm -rf "$SCRATCH/pt" && mkdir -p "$SCRATCH/pt"
+	env $3 VN_VERBOSE=1 VN_FRAMES=30 VN_DUMP_STATE="$SCRATCH/$1.state" VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$2.bin" \
+		VN_RENDERER=paraLLEl-GS timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/pt" v2 > "$SCRATCH/$1.log" 2>&1
+}
+pt_fail() { rm -rf "$SCRATCH"; echo "  FAIL: paraLLEl-GS page lists: $1"; exit 1; }
+pt_run pt_rewrite t4_palettes_rewrite VN_EXPECT_RUN=80bbad5f || pt_fail "t4_palettes_rewrite reads what the page held, not what was written"
+n=$(sed -n "s/.* \([0-9]*\) writes forgot a pass's short-term textures.*/\1/p" "$SCRATCH/pt_rewrite.log")
+[ -n "$n" ] && [ "$n" -gt 0 ] || pt_fail "t4_palettes_rewrite: no write forgot the pass's short-term textures"
+pt_run pt_small t4_small_palettes || pt_fail "t4_small_palettes did not run"
+pt_run pt_room2 t4_small_palettes LRPS2_TEST_PGS_PAGE_TEXTURES=2 || pt_fail "t4_small_palettes, room 2, did not run"
+n=$(sed -n "s/.*Page tracker: \([0-9]*\) textures given up.*/\1/p" "$SCRATCH/pt_room2.log")
+[ -n "$n" ] && [ "$n" -gt 0 ] || pt_fail "t4_small_palettes, room 2: no texture was given up"
+# (the same state but in "Gif" up to "GIFdma" and "cdvd" up to "deci2",
+# which differ between any two runs)
+f="$SCRATCH/pt_small.state"
+tag() { grep -abo "$1" "$f" | head -n 1 | cut -d: -f1; }
+g0=$(tag Gif); g1=$(tag GIFdma); c0=$(tag cdvd); c1=$(tag deci2)
+n=$(cmp -l "$f" "$SCRATCH/pt_room2.state" | awk -v g0=$g0 -v g1=$g1 -v c0=$c0 -v c1=$c1 \
+	'{ o = $1 - 1; if (!((o >= g0 && o < g1) || (o >= c0 && o < c1))) n++ } END { print n + 0 }') || true
+if [ -z "$g0" ] || [ -z "$c1" ] || [ "$(wc -c < "$f")" != "$(wc -c < "$SCRATCH/pt_room2.state")" ] || [ "$n" != 0 ]; then
+	pt_fail "t4_small_palettes ends in another state with a page's room of 2 (${n:-?} bytes)"
+fi
+echo "  paraLLEl-GS page lists: a write past a full short-term list forgets the pass's, a full list gives up its oldest, the state the same"
 
 # The software renderer's functions for the keys a session drew with are
 # made before the next one's first frame (the keys kept in the cache

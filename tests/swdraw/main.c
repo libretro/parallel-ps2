@@ -2343,8 +2343,10 @@ static unsigned many_pal_cbp(unsigned k)
 	const unsigned bx = k % 8u, by = k / 8u;
 	return 0x3000u + (by / 4u) * 32u + block[by % 4u][bx];
 }
-static void case_t4_many_palettes(void)
+static void t4_many_palettes(int rewrite, int small)
 {
+	/* (small: 256x256, TBW 4, TW and TH 8, cached past the pass) */
+	const unsigned tbw = small ? 4u : 16u, tw = small ? 8u : 10u, th = small ? 8u : 9u;
 	unsigned k, i, up;
 	for (k = 0; k < MANY_PAL; k++)
 	{
@@ -2361,22 +2363,49 @@ static void case_t4_many_palettes(void)
 	for (k = 0; k < MANY_PAL; k++)
 	{
 		const unsigned x = 32u + 64u * (k % 8u), y = 32u + 64u * (k / 8u);
-		/* TBP0 0x2000, TBW 16, PSMT4, TW 10, TH 9; TCC, decal, CBP, CLD 1 */
-		qw(0x2000u | (16u << 14) | (0x14u << 20) | (10u << 26) | ((9u & 3u) << 30),
-			(9u >> 2) | (1u << 2) | (1u << 3) | (many_pal_cbp(k) << 5) | (1u << 29), GS_TEX0_1, 0);
+		/* TBP0 0x2000, PSMT4 (TBW 16, TW 10, TH 9, or 4, 8, 8); TCC, decal, CBP, CLD 1 */
+		qw(0x2000u | (tbw << 14) | (0x14u << 20) | (tw << 26) | ((th & 3u) << 30),
+			(th >> 2) | (1u << 2) | (1u << 3) | (many_pal_cbp(k) << 5) | (1u << 29), GS_TEX0_1, 0);
 		qw(0, 0, GS_UV, 0);
 		qw((unsigned)XY(x, y), 0, GS_XYZ2, 0);
-		qw((1023u << 4) | ((511u << 4) << 16), 0, GS_UV, 0);
+		qw((((1u << tw) - 1u) << 4) | ((((1u << th) - 1u) << 4) << 16), 0, GS_UV, 0);
 		qw((unsigned)XY(x + 48u, y + 48u), 0, GS_XYZ2, 0);
 	}
+	if (rewrite)
+	{
+		/* Indices of 5 over the texture's top left 8x8, then an 8x8
+		 * sprite of those texels through the last palette, still
+		 * loaded, at 8,8: one block of its entry 5. */
+		stream_image(0x2000u, 16, 0x14u, 0, 0, 8, 8, 2);
+		qw(0x55555555u, 0x55555555u, 0x55555555u, 0x55555555u);
+		qw(0x55555555u, 0x55555555u, 0x55555555u, 0x55555555u);
+		qw(5 | 0x8000u, 0x10000000u, 0xEu, 0);                 /* A+D, NLOOP 5, EOP */
+		qw(0x2000u | (16u << 14) | (0x14u << 20) | (10u << 26) | ((9u & 3u) << 30),
+			(9u >> 2) | (1u << 2) | (1u << 3) | (many_pal_cbp(MANY_PAL - 1u) << 5), GS_TEX0_1, 0); /* CLD 0 */
+		qw(0, 0, GS_UV, 0);
+		qw((unsigned)XY(8, 8), 0, GS_XYZ2, 0);
+		qw((8u << 4) | ((8u << 4) << 16), 0, GS_UV, 0);
+		qw((unsigned)XY(16, 16), 0, GS_XYZ2, 0);
+		s_expect_run[0] = 0x80000000ul | ((((MANY_PAL - 1ul) * 0x050301ul + 0x102030ul) & 0xfffffful) ^ 0x400000ul);
+	}
 	up = s_qw_count;
-	stream_image(0x2000u, 16, 0x14u, 0, 0, 1024, 512, 16384);
+	stream_image(0x2000u, tbw, 0x14u, 0, 0, 1u << tw, 1u << th, (1u << (tw + th)) / 32u);
 	qw(0x76543210u, 0xfedcba98u, 0x01234567u, 0x89abcdefu);
-	s_qw_repeat = 16384 - 1;
+	s_qw_repeat = (1u << (tw + th)) / 32u - 1;
 	kick(up, s_qw_count + s_qw_repeat - up, 0);
 	kick(0, up, 0);
 	s_run_frames = 30;
 }
+static void case_t4_many_palettes(void) { t4_many_palettes(0, 0); }
+/* The same through a 256x256 texture, which is cached past the pass:
+ * 48 textures on each of its pages. */
+static void case_t4_small_palettes(void) { t4_many_palettes(0, 1); }
+/* t4_many_palettes, then in the same pass the texture's top left 8x8
+ * written with indices of 5 and drawn through the last palette: the
+ * last texture drawn reads what was written, not what it held. (A
+ * renderer that keeps a page's textures in a list of fixed room leaves
+ * some out; a write there must forget them too.) */
+static void case_t4_palettes_rewrite(void) { t4_many_palettes(1, 0); }
 
 static void case_clut_lines(void) { clut_lines(0); }
 static void case_clut_lines_ramps(void) { clut_lines(4); }
@@ -4054,6 +4083,8 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "depth_states",    case_depth_states,  "1" },
 	{ "sibling_key_after_clut", case_sibling_key_after_clut, "1" },
 	{ "t4_many_palettes", case_t4_many_palettes, "1" },
+	{ "t4_palettes_rewrite", case_t4_palettes_rewrite, "1" },
+	{ "t4_small_palettes", case_t4_small_palettes, "1" },
 	{ "display_large_2x", case_display_large, "2" },
 	{ "frame_low",       case_frame_low,     "1" },
 	{ "frame_low_odd",   case_frame_low_odd, "1" },
