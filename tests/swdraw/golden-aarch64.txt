@@ -20,6 +20,7 @@ many_copies 2536fbc5
 upload_short d0bccaa5
 upload_whole 350576c5
 upload_split 350576c5
+upload_split_loop 350576c5
 upload_clut_between 350576c5
 upload_busy 7da031c5
 upload_busy_blocks 38db4dc5

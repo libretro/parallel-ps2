@@ -264,6 +264,12 @@ public:
 	void flush_cache_upload();
 
 	// Copy stage.
+	/* A host-to-local transfer of bytes: room in the upload ring its
+	 * packets go straight into and its copies read, or null (no room: the
+	 * caller gathers them). One at a time; upload_ring_end once it is
+	 * over, its room back when the submission copying from it is done. */
+	uint8_t *upload_ring_begin(size_t bytes);
+	void upload_ring_end();
 	void copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect);
 	void flush_transfer();
 	void transfer_overlap_barrier();
@@ -399,6 +405,28 @@ private:
 		uint64_t release_value; /* UINT64_MAX until a submission carries a value */
 	};
 	enum { RETIRED_SCRATCH_MAX = 4 };
+
+	/* The upload ring: a host-cached buffer, its rooms in use oldest
+	 * first, each with the value whose submission is the last to read it
+	 * (UINT64_MAX until one carries a value; open, while its transfer
+	 * still takes packets). */
+	enum { UPLOAD_RING_ROOMS = 64 };
+	struct UploadRingRoom
+	{
+		VkDeviceSize start, end;
+		uint64_t release_value;
+		bool open;
+	};
+	struct
+	{
+		Vulkan::BufferHandle buffer;
+		uint8_t *host = nullptr;
+		VkDeviceSize size = 0;
+		UploadRingRoom rooms[UPLOAD_RING_ROOMS];
+		unsigned first = 0, count = 0;
+		uint64_t gathered = 0, without_room = 0;
+	} upload_ring;
+	bool upload_ring_holds(const void *p) const;
 	std::vector<RetiredScratch> retired_scratch;
 	void retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain);
 	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain);
@@ -655,7 +683,7 @@ private:
 	void start_variant_builder();
 	void stop_variant_builder();
 	void take_built_variants();
-	bool variant_missing(Vulkan::CommandBuffer &cmd);
+	bool variant_missing(Vulkan::CommandBuffer &cmd, bool record);
 	bool use_dynamic_shading(Vulkan::CommandBuffer &cmd);
 	void dispatch_shading_indirect(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &buffer, VkDeviceSize offset);
 

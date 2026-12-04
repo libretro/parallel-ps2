@@ -777,9 +777,11 @@ paraLLEl-GS t4_small_palettes 0
 paraLLEl-GS t4_palettes_rewrite 0
 paraLLEl-GS many_textures_loop 0
 paraLLEl-GS readback_parts 0
-paraLLEl-GS date_no_depth_full 0"
+paraLLEl-GS date_no_depth_full 0
+paraLLEl-GS upload_split_loop 0"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
-         t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full; do
+         t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full \
+         upload_split_loop; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
 # The rows run side by side (VN_JOBS at a time, the processors by
@@ -824,7 +826,7 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, twenty-one cases on three renderers, two with runahead" ;;
+	0) echo "  allocations during play: none more than before, twenty-two cases on three renderers, two with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 
@@ -861,6 +863,39 @@ if [ -z "$g0" ] || [ -z "$c1" ] || [ "$(wc -c < "$f")" != "$(wc -c < "$SCRATCH/p
 	pt_fail "t4_small_palettes ends in another state with a page's room of 2 (${n:-?} bytes)"
 fi
 echo "  paraLLEl-GS page lists: a write past a full short-term list forgets the pass's, a full list gives up its oldest, the state the same"
+
+# A transfer that comes in parts goes straight into paraLLEl-GS's upload
+# ring, which its copies read: upload_split_loop, two packets a transfer
+# for 120 frames, gathers them all there; in a ring of 1024 bytes (four
+# transfers' room, LRPS2_TEST_PGS_UPLOAD_RING) the rooms the GPU is done
+# with are taken again; in one of 128, too small, the transfers go
+# through the payload buffer as before. Each holds the block it uploads.
+ur_run()
+{
+	rm -rf "$SCRATCH/ur" && mkdir -p "$SCRATCH/ur"
+	env $2 VN_VERBOSE=1 VN_FRAMES=120 VN_EXPECT_RUN=00123456 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/upload_split_loop.bin" \
+		VN_RENDERER=paraLLEl-GS timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/ur" v2 > "$SCRATCH/$1.log" 2>&1 \
+		|| { rm -rf "$SCRATCH"; echo "  FAIL: paraLLEl-GS upload ring: $1 does not hold the uploaded block"; exit 1; }
+}
+ur_count() { sed -n "s/.*Uploads: \([0-9]*\) gathered in the upload ring, \([0-9]*\) without room.*/\1 \2/p" "$SCRATCH/$1.log"; }
+ur_run ur_default
+ur_run ur_1024 LRPS2_TEST_PGS_UPLOAD_RING=1024
+ur_run ur_128 LRPS2_TEST_PGS_UPLOAD_RING=128
+read -r ur_d ur_dn <<EOF
+$(ur_count ur_default)
+EOF
+read -r ur_s ur_sn <<EOF
+$(ur_count ur_1024)
+EOF
+read -r ur_t ur_tn <<EOF
+$(ur_count ur_128)
+EOF
+if [ "${ur_d:-0}" -lt 100 ] || [ "${ur_dn:-x}" != 0 ] || [ "${ur_s:-0}" -lt 100 ] || [ "${ur_t:-x}" != 0 ] || [ "${ur_tn:-0}" -lt 100 ]; then
+	rm -rf "$SCRATCH"
+	echo "  FAIL: paraLLEl-GS upload ring: gathered, without room: '$(ur_count ur_default)', '$(ur_count ur_1024)' in 1024 bytes, '$(ur_count ur_128)' in 128"
+	exit 1
+fi
+echo "  paraLLEl-GS upload ring: $ur_d transfers in parts gathered there, as many in four transfers' room, none in a ring too small"
 
 # The software renderer's functions for the keys a session drew with are
 # made before the next one's first frame (the keys kept in the cache

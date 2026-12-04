@@ -824,6 +824,18 @@ static void upload_block(unsigned packets)
 
 static void case_upload_whole(void) { upload_block(1); }
 static void case_upload_split(void) { upload_block(2); }
+/* upload_split sent again every frame for 120: a transfer in two packets
+ * each time, gathered and copied anew. */
+static void case_upload_split_loop(void)
+{
+	upload_block(2);
+	s_kick_count = 0;
+	s_loop = 1;
+	s_loop_kick = 0;
+	s_bump_qw = 1;                                         /* PRMODECONT, which no draw reads */
+	kick(0, s_qw_count, 1);
+	s_run_frames = 120;
+}
 
 /* upload_split with a palette load from block 0 between its two packets:
  * the renderer writes the first part before the load reads it, and the
@@ -4024,6 +4036,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "upload_short",    case_upload_short,  "1" },
 	{ "upload_whole",    case_upload_whole,  "1" },
 	{ "upload_split",    case_upload_split,  "1" },
+	{ "upload_split_loop", case_upload_split_loop, "1" },
 	{ "upload_clut_between", case_upload_clut_between, "1" },
 	{ "upload_cut_pixel", case_upload_cut_pixel, "1" },
 	{ "long_block", case_long_block, "1" },

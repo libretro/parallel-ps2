@@ -555,6 +555,22 @@ void GSRenderer::init_vram(const GSOptions &options)
 	buffers.vram_copy_payloads = device->create_buffer(info);
 	device->set_name(*buffers.vram_copy_payloads, "vram-copy-payloads");
 
+	/* Twice the largest transfer (LRPS2_TEST_PGS_UPLOAD_RING: bytes) */
+	{
+		Vulkan::BufferCreateInfo ring = {};
+		const char *test = getenv("LRPS2_TEST_PGS_UPLOAD_RING");
+		ring.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		ring.domain = Vulkan::BufferDomain::CachedHost;
+		ring.size = test && atoi(test) > 0 ? VkDeviceSize(atoi(test)) : 2 * VkDeviceSize(vram_size);
+		upload_ring.buffer = device->create_buffer(ring);
+		upload_ring.host = upload_ring.buffer ? static_cast<uint8_t *>(
+				device->map_host_buffer(*upload_ring.buffer, Vulkan::MEMORY_ACCESS_WRITE_BIT)) : nullptr;
+		upload_ring.size = upload_ring.host ? ring.size : 0;
+		upload_ring.first = upload_ring.count = 0;
+		if (upload_ring.buffer)
+			device->set_name(*upload_ring.buffer, "upload-ring");
+	}
+
 	uint32_t num_pages = vram_size / PageSize;
 	uint32_t num_pages_u32 = (num_pages + 31) / 32;
 	sync_vram_shadow_pages.resize(num_pages_u32);
@@ -676,8 +692,9 @@ void GSRenderer::take_built_variants()
 
 /* The frame's thread, the builder running: true when the pipeline the
  * state bound stands for is not built (asked of the builder if it is not
- * asked yet), or under LRPS2_TEST_PGS_DYNAMIC. */
-bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd)
+ * asked yet, and with record listed for the next session then, whether
+ * or not this one gets to draw with it), or under LRPS2_TEST_PGS_DYNAMIC. */
+bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd, bool record)
 {
 	Vulkan::DeferredPipelineCompile job;
 	unsigned i;
@@ -701,6 +718,8 @@ bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd)
 		variant_pending[variant_in_flight++] = job.hash;
 		variants_asked++;
 		retro_eventcount_notify(&variant_wake);
+		if (record)
+			device->record_compute_pipeline(job);
 	}
 	return true;
 }
@@ -717,7 +736,7 @@ bool GSRenderer::use_dynamic_shading(Vulkan::CommandBuffer &cmd)
 
 	if (!variant_running || cmd.get_program() != ubershader_program)
 		return false;
-	if (!variant_missing(cmd))
+	if (!variant_missing(cmd, false))
 		return false;
 
 	variant.fb_fmt        = cmd.get_specialization_constant(2);
@@ -1859,6 +1878,10 @@ GSRenderer::~GSRenderer()
 	flush_submit(0);
 	drain_compilation_tasks();
 	stop_variant_builder();
+	if (upload_ring.gathered || upload_ring.without_room)
+		LOGI("Uploads: %llu gathered in the upload ring, %llu without room there.\n",
+		     static_cast<unsigned long long>(upload_ring.gathered),
+		     static_cast<unsigned long long>(upload_ring.without_room));
 	if (dynamic_dispatches || dynamic_copies || variants_asked)
 		LOGI("Shading: %llu dispatches drawn with the dynamic ubershader, %llu copies with the dynamic source format, %llu variants asked of the builder.\n",
 		     static_cast<unsigned long long>(dynamic_dispatches), static_cast<unsigned long long>(dynamic_copies),
@@ -2076,12 +2099,19 @@ void GSRenderer::flush_submit(uint64_t value)
 		last_submitted_timeline.store(value, PGS::memory_order_release);
 		retro_eventcount_notify(&submitted_event);
 		/* Every scratch set aside so far is done with when this value
-		 * signals: the command buffers using it went in above. */
+		 * signals: the command buffers using it went in above. So is
+		 * every upload ring room closed since, and the open one so far. */
 		{
 			size_t i;
 			for (i = 0; i < retired_scratch.size(); i++)
 				if (retired_scratch[i].release_value == UINT64_MAX)
 					retired_scratch[i].release_value = value;
+			for (i = 0; i < upload_ring.count; i++)
+			{
+				UploadRingRoom &room = upload_ring.rooms[(upload_ring.first + i) % UPLOAD_RING_ROOMS];
+				if (room.open || room.release_value == UINT64_MAX)
+					room.release_value = value;
+			}
 		}
 		// Only a pool exhausted since the last signal waits on this
 		// value; otherwise the signal, an empty queue submission of its
@@ -3510,9 +3540,10 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 	cmd.set_specialization_constant(5, uint32_t(can_potentially_super_sample()));
 	cmd.set_specialization_constant(6, uint32_t(prepare_only));
 	/* Between two formats: the source format the descriptor's while the
-	 * pair's own pipeline is built (without a builder, always). */
+	 * pair's own pipeline is built, and listed for the next session (without
+	 * a builder, always). */
 	if (!prepare_only && base_desc.trxdir.desc.XDIR == LOCAL_TO_LOCAL && spsm != dpsm &&
-	    (!variant_running || variant_missing(cmd)))
+	    (!variant_running || variant_missing(cmd, true)))
 	{
 		cmd.set_specialization_constant(1, VRAM_COPY_SOURCE_DYNAMIC);
 		dynamic_copies++;
@@ -3606,6 +3637,80 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 	}
 }
 
+bool GSRenderer::upload_ring_holds(const void *p) const
+{
+	const uint8_t *q = static_cast<const uint8_t *>(p);
+	return upload_ring.host && q >= upload_ring.host && q < upload_ring.host + upload_ring.size;
+}
+
+uint8_t *GSRenderer::upload_ring_begin(size_t bytes)
+{
+	const uint64_t done = query_timeline();
+	const VkDeviceSize want = (VkDeviceSize(bytes) + 255) & ~VkDeviceSize(255);
+	VkDeviceSize head, tail, start;
+	UploadRingRoom *room;
+
+	/* (the rooms the GPU is done with back first) */
+	while (upload_ring.count && !upload_ring.rooms[upload_ring.first].open &&
+	       upload_ring.rooms[upload_ring.first].release_value <= done)
+	{
+		upload_ring.first = (upload_ring.first + 1) % UPLOAD_RING_ROOMS;
+		upload_ring.count--;
+	}
+	if (!upload_ring.host || !bytes || upload_ring.count == UPLOAD_RING_ROOMS ||
+	    (upload_ring.count && upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS].open))
+	{
+		upload_ring.without_room++;
+		return nullptr;
+	}
+
+	if (!upload_ring.count)
+		start = want <= upload_ring.size ? 0 : VkDeviceSize(-1);
+	else
+	{
+		tail = upload_ring.rooms[upload_ring.first].start;
+		head = upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS].end;
+		start = VkDeviceSize(-1);
+		if (head > tail)
+		{
+			/* after the newest, else from the start up to the oldest */
+			if (upload_ring.size - head >= want)
+				start = head;
+			else if (tail >= want)
+				start = 0;
+		}
+		else if (tail - head >= want)
+			start = head;
+	}
+	if (start == VkDeviceSize(-1))
+	{
+		upload_ring.without_room++;
+		return nullptr;
+	}
+
+	room = &upload_ring.rooms[(upload_ring.first + upload_ring.count) % UPLOAD_RING_ROOMS];
+	room->start = start;
+	room->end = start + want;
+	room->release_value = UINT64_MAX;
+	room->open = true;
+	upload_ring.count++;
+	upload_ring.gathered++;
+	return upload_ring.host + start;
+}
+
+void GSRenderer::upload_ring_end()
+{
+	UploadRingRoom *room;
+	if (!upload_ring.count)
+		return;
+	room = &upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS];
+	if (!room->open)
+		return;
+	/* (its last part is copied by the next submission with a value) */
+	room->open = false;
+	room->release_value = UINT64_MAX;
+}
+
 void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect)
 {
 	Vulkan::BufferBlockAllocation alloc = {};
@@ -3623,15 +3728,29 @@ void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_re
 		                                   desc.bitbltbuf.desc.DPSM == PSMCT24 ||
 		                                   desc.bitbltbuf.desc.DPSM == PSMZ24,
 		                                   copy_is_fused_nibble(desc), desc.trxreg.desc.RRW);
-		/* Bound as a whole buffer without buffer device address, the
-		 * source cannot start before its scratch: it keeps the room. */
-		if (use_bda)
-			host_base = first;
-		ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-		stats.allocated_scratch_memory += desc.host_data_size - host_base;
-		alloc = direct_cmd->request_scratch_buffer_memory(desc.host_data_size - host_base);
-		memcpy(alloc.host + (first - host_base), static_cast<const uint8_t *>(desc.host_data) + first,
-		       desc.host_data_size - first);
+		/* The packets went straight into the upload ring: copied from
+		 * there, what came since the last part made visible. */
+		if (upload_ring_holds(desc.host_data))
+		{
+			alloc.buffer = upload_ring.buffer;
+			alloc.host = const_cast<uint8_t *>(static_cast<const uint8_t *>(desc.host_data));
+			alloc.offset = VkDeviceSize(alloc.host - upload_ring.host);
+			alloc.padded_size = desc.host_data_size;
+			device->unmap_host_buffer(*upload_ring.buffer, Vulkan::MEMORY_ACCESS_WRITE_BIT,
+			                          alloc.offset + first, desc.host_data_size - first);
+		}
+		else
+		{
+			/* Bound as a whole buffer without buffer device address, the
+			 * source cannot start before its scratch: it keeps the room. */
+			if (use_bda)
+				host_base = first;
+			ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
+			stats.allocated_scratch_memory += desc.host_data_size - host_base;
+			alloc = direct_cmd->request_scratch_buffer_memory(desc.host_data_size - host_base);
+			memcpy(alloc.host + (first - host_base), static_cast<const uint8_t *>(desc.host_data) + first,
+			       desc.host_data_size - first);
+		}
 	}
 	pending_copies.push_back({ desc, std::move(alloc), host_base });
 

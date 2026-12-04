@@ -364,6 +364,10 @@ private:
 		 * packet itself, not from a copy of it in the vector above. */
 		const uint64_t *direct = nullptr;
 		size_t direct_qwords = 0;
+		/* Else in the renderer's upload ring, the copies' source, when it
+		 * has room for the transfer: the vector above is not used. */
+		uint64_t *ring = nullptr;
+		uint32_t ring_qwords = 0;
 		bool host_to_local_active = false;
 		uint32_t required_qwords = 0;
 		uint32_t last_flushed_qwords = 0;
@@ -381,6 +385,8 @@ private:
 	void fifo_readback_into(uint8_t *dst, uint32_t bytes);
 	void fifo_readback_materialize();
 	void flush_pending_transfer(bool keep_alive);
+	void transfer_append(const uint64_t *payload, size_t count);
+	size_t transfer_payload_qwords() const;
 	void check_pending_transfer();
 	void init_transfer();
 

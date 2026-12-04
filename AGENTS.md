@@ -101,7 +101,10 @@ reason a reader can see.
 - **Producers write where the data ends up.** A decoder writes into the
   memory the backend lends for the upload (`GSTexture::Map`), a stream
   into its stream buffer (`VKStreamBuffer`, `GLStreamBuffer`), a CDVD
-  reader straight from the mapped disc image. No intermediate buffer,
+  reader straight from the mapped disc image, a paraLLEl-GS host
+  transfer's packets into the upload ring its copies read (rooms back
+  by submission value; without room, the payload vector as before). No
+  intermediate buffer,
   no container returned by value to be copied somewhere else, no
   pop-to-scratch stage.
 - **No slurps.** Files are mapped, or read in place through

@@ -713,7 +713,7 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	// It's possible CLUT upload will depend on this.
 	// TODO: Could hazard check this, but ... w/e. Hazards between copy and cache isn't that bad.
 	if (transfer_state.host_to_local_active &&
-	    transfer_state.host_to_local_payload.size() > transfer_state.last_flushed_qwords)
+	    transfer_payload_qwords() > transfer_state.last_flushed_qwords)
 	{
 		flush_pending_transfer(true);
 	}
@@ -2828,7 +2828,7 @@ void GSInterface::drawing_kick_append()
 	// The write should technically happen as soon as we write HWREG.
 	// This can trigger a texture invalidation. We need to do it here, before checking for texture dirty state.
 	if (prim.desc.TME && transfer_state.host_to_local_active &&
-	    transfer_state.host_to_local_payload.size() > transfer_state.last_flushed_qwords)
+	    transfer_payload_qwords() > transfer_state.last_flushed_qwords)
 	{
 		flush_pending_transfer(true);
 	}
@@ -3154,7 +3154,7 @@ void GSInterface::a_d_TEX2(uint64_t payload)
 void GSInterface::check_pending_transfer()
 {
 	if (transfer_state.host_to_local_active &&
-	    transfer_state.host_to_local_payload.size() >= transfer_state.required_qwords)
+	    transfer_payload_qwords() >= transfer_state.required_qwords)
 	{
 		flush_pending_transfer(false);
 	}
@@ -3162,10 +3162,10 @@ void GSInterface::check_pending_transfer()
 
 void GSInterface::flush_pending_transfer(bool keep_alive)
 {
-	const uint64_t *payload = transfer_state.direct
-		? transfer_state.direct : transfer_state.host_to_local_payload.data();
+	const uint64_t *payload = transfer_state.direct ? transfer_state.direct :
+		transfer_state.ring ? transfer_state.ring : transfer_state.host_to_local_payload.data();
 	const size_t payload_qwords = transfer_state.direct
-		? transfer_state.direct_qwords : transfer_state.host_to_local_payload.size();
+		? transfer_state.direct_qwords : transfer_payload_qwords();
 
 	if (transfer_state.host_to_local_active &&
 	    payload_qwords > transfer_state.last_flushed_qwords)
@@ -3316,6 +3316,12 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 	if (!keep_alive)
 	{
 		transfer_state.host_to_local_payload.clear();
+		if (transfer_state.ring)
+		{
+			renderer.upload_ring_end();
+			transfer_state.ring = nullptr;
+			transfer_state.ring_qwords = 0;
+		}
 		transfer_state.last_flushed_qwords = 0;
 		transfer_state.host_to_local_active = false;
 	}
@@ -4175,11 +4181,36 @@ void GSInterface::a_d_TRXDIR(uint64_t payload)
 
 // Normally this is written by GIFTag + IMAGE, which effectively spams HWREG with data,
 // but nothing stops application from writing HWREG on its own.
+/* A transfer's packets gathered: into the upload ring the copies read
+ * when it has room for the whole transfer (what follows the transfer's
+ * last word is not taken), else into the payload vector. */
+void GSInterface::transfer_append(const uint64_t *payload, size_t count)
+{
+	if (!transfer_state.ring && transfer_state.host_to_local_payload.empty())
+		transfer_state.ring = reinterpret_cast<uint64_t *>(
+				renderer.upload_ring_begin(size_t(transfer_state.required_qwords) * sizeof(uint64_t)));
+	if (transfer_state.ring)
+	{
+		const size_t room = transfer_state.required_qwords - transfer_state.ring_qwords;
+		const size_t n = count < room ? count : room;
+		memcpy(transfer_state.ring + transfer_state.ring_qwords, payload, n * sizeof(uint64_t));
+		transfer_state.ring_qwords += uint32_t(n);
+	}
+	else
+		transfer_state.host_to_local_payload.insert(transfer_state.host_to_local_payload.end(),
+		                                            payload, payload + count);
+}
+
+size_t GSInterface::transfer_payload_qwords() const
+{
+	return transfer_state.ring ? transfer_state.ring_qwords : transfer_state.host_to_local_payload.size();
+}
+
 void GSInterface::a_d_HWREG(uint64_t payload)
 {
 	if (transfer_state.host_to_local_active)
 	{
-		transfer_state.host_to_local_payload.push_back(payload);
+		transfer_append(&payload, 1);
 		// Flush out transfer if enough data has been received.
 		check_pending_transfer();
 	}
@@ -4190,7 +4221,7 @@ void GSInterface::a_d_HWREG_multi(const uint64_t *payload, size_t count)
 	if (transfer_state.host_to_local_active)
 	{
 		/* The whole transfer in this packet: flushed from it as it lies. */
-		if (transfer_state.host_to_local_payload.empty() && count >= transfer_state.required_qwords)
+		if (transfer_payload_qwords() == 0 && count >= transfer_state.required_qwords)
 		{
 			transfer_state.direct        = payload;
 			transfer_state.direct_qwords = count;
@@ -4199,8 +4230,7 @@ void GSInterface::a_d_HWREG_multi(const uint64_t *payload, size_t count)
 			transfer_state.direct_qwords = 0;
 			return;
 		}
-		transfer_state.host_to_local_payload.insert(transfer_state.host_to_local_payload.end(),
-													payload, payload + count);
+		transfer_append(payload, count);
 		// Flush out transfer if enough data has been received.
 		check_pending_transfer();
 	}
