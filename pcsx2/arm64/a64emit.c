@@ -1021,9 +1021,14 @@ void a64_msr_fpcr(a64_emit* e, a64r rt) { emit(e, 0xD51B4400u | rc(rt)); }
 
 void a64_patch_b(void* code, const void* target)
 {
+	a64_patch_b_at(code, code, target);
+}
+
+void a64_patch_b_at(void* writable, const void* code, const void* target)
+{
 	s64 disp = ((s64)((const u8*)target - (const u8*)code)) / 4;
 	u32 w    = 0x14000000u | ((u32)disp & 0x03FFFFFFu);
-	memcpy(code, &w, 4);
+	memcpy(writable, &w, 4);
 }
 
 /* Loads and stores: op is size<<30 | V<<26 | opc<<22 */

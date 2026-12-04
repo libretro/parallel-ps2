@@ -8,6 +8,7 @@
 #include "arm64/AsmHelpers.h"
 #include "arm64/aR5900Analysis.h"
 #include "../HostMem.h"
+#include "arm64/JitMemory.h"
 
 #include "arm64/ArmCompat.h"
 
@@ -45,7 +46,7 @@ u8* armStartBlock(void)
 
 	pxAssert(!armAsm);
 	armAsm = &s_armAsmStorage;
-	a64_init(armAsm, armAsmPtr, armAsmCapacity);
+	a64_init_split(armAsm, armAsmPtr, JIT_WRITABLE(armAsmPtr), armAsmCapacity);
 	armAsm->vscratch &= ~(1u << 31);
 	armAsm->scratch &= ~(1u << A64_CODE(RSCRATCHADDR));
 	return armAsmPtr;
@@ -100,7 +101,7 @@ void armEmitJmpPtr(void* code_address, const void* target, bool flush_icache)
 	pxAssert(a64_is_int(displacement, 26));
 
 	memjit_write_begin();
-	a64_patch_b(code_address, target);
+	a64_patch_b_at(JIT_WRITABLE(code_address), code_address, target);
 	memjit_write_end();
 
 	if (flush_icache)

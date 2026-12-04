@@ -907,7 +907,7 @@ static void InitializeCPUProviders(void)
 
 	dVifReserve(0);
 	dVifReserve(1);
-#elif !defined(__SWITCH2__)
+#else
 	/* arm64: reserve the IOP recompiler (psxRec, Phase C.2b) and the EE */
 	/* recompiler (recCpu, Phase C.3) so their code caches/self-tests come up. */
 	psxRec.Reserve();
@@ -926,19 +926,13 @@ static void InitializeCPUProviders(void)
 	/* arm64 VIF unpack dynarec (C.19, NEON port transplanted from ARMSX2). */
 	dVifReserve(0);
 	dVifReserve(1);
-#else
-	psxRec.Reserve();
-	recCpu.Reserve();
-	/* VU1 on its own thread runs the interpreter, as Switch 2 has no
-	 * microVU. */
-	mtvu_open();
 #endif
 
 #if !defined(__SWITCH2__)
-	/* Switch 2: no code map, and no NEON VIF kernels without one. */
+	/* (Switch 2 has no code map: its JIT is Switch2Jit's) */
 	gs_code_reserve_assign(&s_vm_memory.code);
-	VifUnpackSSE_Init(); /* on arm64 this generates the NEON nVifUpk kernels (C.19) */
 #endif
+	VifUnpackSSE_Init(); /* on arm64 this generates the NEON nVifUpk kernels (C.19) */
 }
 
 static void ShutdownCPUProviders(void)
@@ -958,17 +952,13 @@ static void ShutdownCPUProviders(void)
 
 	psxRec.Shutdown();
 	recCpu.Shutdown();
-#elif !defined(__SWITCH2__)
+#else
 	vucpu_rec_vu0.Shutdown();
 	vucpu_rec_vu1.Shutdown(); /* waits on the MTVU worker, then mVUclose */
 	mtvu_close();
 	dVifRelease(1);
 	dVifRelease(0);
 	VifUnpackSSE_Destroy();
-	psxRec.Shutdown();
-	recCpu.Shutdown();
-#else
-	mtvu_close();
 	psxRec.Shutdown();
 	recCpu.Shutdown();
 #endif
@@ -979,15 +969,12 @@ static void UpdateCPUImplementations(void)
 #ifndef ARCH_ARM64
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = CHECK_IOPREC ? &psxRec : &psxInt;
-#elif !defined(__SWITCH2__)
+#else
 	/* arm64: IOP uses the arm64 recompiler (Phase C.2b). EE uses the arm64 EE */
 	/* recompiler (Phase C.3) when CHECK_EEREC is set; C.3-1 blocks call the */
 	/* interpreter so behaviour is identical while the JIT plumbing runs. */
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = &psxRec;
-#else
-	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
-	psxCpu = CHECK_IOPREC ? &psxRec : &psxInt;
 #endif
 
 	CpuVU0 = &vucpu_interp_vu0;
@@ -1003,7 +990,7 @@ static void UpdateCPUImplementations(void)
 	if (CHECK_VU_SOFT_REC(1) && EmuConfig.Cpu.Recompiler.EnableVU1)
 		log_cb(RETRO_LOG_INFO, "VU1 soft float: running on the exact interpreter.\n");
 
-#if defined(ARCH_ARM64) && !defined(__SWITCH2__)
+#ifdef ARCH_ARM64
 	/* C.30-1: microVU0 runs VU0 micro programs natively (macro-mode COP2 */
 	/* stays on the C.29-1 inline interpreter calls until C.30-2). */
 	if (EmuConfig.Cpu.Recompiler.EnableVU0 && !CHECK_VU_SOFT_REC(0))
@@ -1016,7 +1003,7 @@ static void UpdateCPUImplementations(void)
 
 	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1))
 		CpuVU1 = &vucpu_rec_vu1;
-#elif !defined(__SWITCH2__)
+#else
 	/* C.28-4: microVU1 (the armsx2 transplant, native VU codegen) is the VU1 */
 	/* provider -- verified register-exact against the interpreter. */
 	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1))

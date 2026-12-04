@@ -61,7 +61,8 @@ else
 	exit 1
 fi
 
-# Switch 2 has no generated VIF kernels; exercise the real scalar fallback.
+# With no generated VIF kernels (their code memory refused, as on a
+# Switch 2 without JIT), the real scalar fallback.
 mkdir -p "$OBJ"
 "$CC" -std=gnu89 -O1 -g -msse4.1 $SANFLAGS $DEFS -D__SWITCH2__ $INC \
 	-c "$ROOT/pcsx2/Vif_Unpack.c" -o "$OBJ/switch2.o"

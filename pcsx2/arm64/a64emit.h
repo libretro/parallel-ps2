@@ -271,6 +271,8 @@ void a64_adrp(a64_emit* e, a64r rd, s64 pages);
 void a64_msr_fpcr(a64_emit* e, a64r rt);
 /* Patch the instruction at code to a B to target (+-128 MiB) */
 void a64_patch_b(void* code, const void* target);
+/* The same, written at writable: another view of code */
+void a64_patch_b_at(void* writable, const void* code, const void* target);
 
 /* Moves */
 void a64_mov(a64_emit* e, a64r rd, a64r rn);

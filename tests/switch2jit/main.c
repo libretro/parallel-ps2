@@ -9,7 +9,7 @@
 #include <unistd.h>
 #include "arm64/Switch2Jit.h"
 
-static unsigned char rx[3][64], rw[3][64], source[3][64];
+static unsigned char rx[SWITCH2_JIT_SLOTS + 1][64], rw[SWITCH2_JIT_SLOTS + 1][64], source[SWITCH2_JIT_SLOTS + 1][64];
 static unsigned creates, closes, publishes, flushes, invalidates;
 static int mode, fail_publish, fail_create;
 static void* last_flush;
@@ -26,7 +26,7 @@ retro_log_printf_t log_cb = logger;
 Result jitCreate(Jit* code, size_t size)
 {
 	unsigned n = creates++;
-	if (n >= 3 || size > 64)
+	if (n > SWITCH2_JIT_SLOTS || size > 64)
 		return 1;
 	code->size = 64;
 	code->type = mode == 2 ? JitType_CodeMemory : JitType_SetProcessMemoryPermission;
@@ -73,12 +73,18 @@ static void check_bad_publish(void* start, void* end, int fail)
 int main(void)
 {
 	unsigned char* first;
-	unsigned char* second;
+	unsigned char* rest[SWITCH2_JIT_SLOTS];
 	unsigned char* p;
+	unsigned i;
+	/* every code cache the core makes, each in its slot, and no more */
 	first = (unsigned char*)switch2_jit_alloc(32);
-	second = (unsigned char*)switch2_jit_alloc(32);
-	CHECK(first == rx[0] && second == rx[1]);
-	CHECK(switch2_jit_alloc(32) == NULL && creates == 2);
+	CHECK(first == rx[0]);
+	for (i = 1; i < SWITCH2_JIT_SLOTS; i++)
+	{
+		rest[i] = (unsigned char*)switch2_jit_alloc(32);
+		CHECK(rest[i] == rx[i]);
+	}
+	CHECK(switch2_jit_alloc(32) == NULL && creates == SWITCH2_JIT_SLOTS);
 	p = (unsigned char*)switch2_jit_writable(first + 7);
 	CHECK(p == rw[0] + 7);
 	p[0] = 0x12; p[1] = 0x34;
@@ -88,15 +94,17 @@ int main(void)
 	check_bad_publish(first + 63, first + 65, 0);
 	check_bad_publish(first, first + 1, 1);
 	switch2_jit_free(first, 32);
-	switch2_jit_free(second, 32);
-	CHECK(closes == 2);
+	for (i = 1; i < SWITCH2_JIT_SLOTS; i++)
+		switch2_jit_free(rest[i], 32);
+	CHECK(closes == SWITCH2_JIT_SLOTS);
 
+	creates = 0;
 	mode = 1;
-	CHECK(switch2_jit_alloc(32) == NULL && closes == 3);
+	CHECK(switch2_jit_alloc(32) == NULL && closes == SWITCH2_JIT_SLOTS + 1);
 	creates = 0;
 	mode = 0;
 	fail_create = 1;
-	CHECK(switch2_jit_alloc(32) == NULL && closes == 4);
+	CHECK(switch2_jit_alloc(32) == NULL && closes == SWITCH2_JIT_SLOTS + 2);
 	creates = 0;
 	fail_create = 0;
 	mode = 2;

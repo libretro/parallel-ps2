@@ -9,15 +9,16 @@
 
 extern retro_log_printf_t log_cb;
 
-/* The EE and IOP each own one cache; their startup self-tests reuse a slot. */
-static Jit s_code[2];
-static int s_used[2];
+/* One per code cache (SWITCH2_JIT_SLOTS); a self-test's page comes and
+ * goes in a slot of its own. */
+static Jit s_code[SWITCH2_JIT_SLOTS];
+static int s_used[SWITCH2_JIT_SLOTS];
 
 static Jit* find_code(const void* ptr, size_t size)
 {
 	uintptr_t address = (uintptr_t)ptr;
 	unsigned i;
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < SWITCH2_JIT_SLOTS; i++)
 	{
 		uintptr_t base = (uintptr_t)s_code[i].rx_addr;
 		if (s_used[i] && address >= base && address - base < s_code[i].size &&
@@ -31,9 +32,9 @@ void* switch2_jit_alloc(size_t size)
 {
 	unsigned i;
 	Result rc;
-	for (i = 0; i < 2 && s_used[i]; i++)
+	for (i = 0; i < SWITCH2_JIT_SLOTS && s_used[i]; i++)
 		;
-	if (i == 2)
+	if (i == SWITCH2_JIT_SLOTS)
 	{
 		log_cb(RETRO_LOG_ERROR, "Switch 2 JIT: code cache slots exhausted.\n");
 		return NULL;

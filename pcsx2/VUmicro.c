@@ -94,14 +94,9 @@ void vucpu_execute_block_jit(const struct VUmicroCpu* cpu, int interlocked)
 PS2_AUDIT_EXPORT
 void ps2_audit_vu_prep(int unit, int use_interp, const unsigned char* prog, unsigned prog_bytes)
 {
-#if defined(__SWITCH2__)
-	const struct VUmicroCpu* cpu =
-        unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0;
-#else
 	const struct VUmicroCpu* cpu = use_interp
 		? (unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0)
 		: (unit ? &vucpu_rec_vu1    : &vucpu_rec_vu0);
-#endif
 	VURegs* vu = &vuRegs[unit];
 	const unsigned cap = unit ? VU1_PROGSIZE : VU0_PROGSIZE;
 	cpu->Reset();
@@ -113,14 +108,9 @@ void ps2_audit_vu_prep(int unit, int use_interp, const unsigned char* prog, unsi
 PS2_AUDIT_EXPORT
 void ps2_audit_vu_exec(int unit, int use_interp, unsigned char* regs_io, unsigned max_cycles)
 {
-#if defined(__SWITCH2__)
-	const struct VUmicroCpu* cpu =
-        unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0;
-#else
 	const struct VUmicroCpu* cpu = use_interp
 		? (unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0)
 		: (unit ? &vucpu_rec_vu1    : &vucpu_rec_vu0);
-#endif
 	VURegs* vu = &vuRegs[unit];
 	int i;
 	unsigned char* p = regs_io;

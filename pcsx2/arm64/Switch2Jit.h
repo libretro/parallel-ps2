@@ -3,6 +3,11 @@
 
 #include <stddef.h>
 
+/* Code caches live at once: the EE and IOP recompilers, microVU0 and 1,
+ * the two VIF dynarecs and their unpack kernels, and a recompiler's
+ * start-up self-test page. */
+#define SWITCH2_JIT_SLOTS 8
+
 #ifdef __cplusplus
 extern "C" {
 #endif

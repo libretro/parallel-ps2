@@ -15,7 +15,7 @@
  * 112). Self-modifying code -> granular per-page (mirror-normalised) invalidation,
  * as Cpu->Clear is called on EE writes. */
 
-#include <memmap.h>
+#include "arm64/JitMemory.h"
 #include "common/Pcsx2Defs.h"
 #include "common/Pcsx2Types.h"
 #include "R5900.h"
@@ -27,18 +27,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#if !defined(__SWITCH2__)
-#include <sys/syscall.h>
-#include <unistd.h>
-#include <sys/mman.h>
-#else
-#include "arm64/Switch2Jit.h"
-#define memjit_alloc switch2_jit_alloc
-#define memjit_free switch2_jit_free
-#define memsync switch2_jit_publish
-#define memjit_write_begin() ((void)0)
-#define memjit_write_end() ((void)0)
-#endif
 
 #include "arm64/a64emit.h"
 #include "arm64/aBlocks.h"
@@ -211,11 +199,7 @@ static bool EmitSelfTest(void)
 	{
 		a64_emit masm_e;
 		a64_emit* const masm = &masm_e;
-#if defined(__SWITCH2__)
-		a64_init_split(masm, page, switch2_jit_writable(page), kPage);
-#else
-		a64_init(masm, page, kPage);
-#endif
+		a64_init_split(masm, page, JIT_WRITABLE(page), kPage);
 		a64_add_imm(masm, A64_X(0), A64_X(0), 1);
 		a64_ret(masm);
 	}
@@ -3457,10 +3441,8 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			if (rs == 0x08) return false; /* BC2F/T(L) -> EmitBranch */
 			/* C.30-2: SPECIAL1/2 ALU ops emit natively via the microVU0
 			 * single-op emitters. */
-#if !defined(__SWITCH2__)
 			if (rs >= 0x10 && EmitCop2Macro(m, gpr, insn))
 				return true;
-#endif
 			/* C.58: the COP2 transfers (QMFC2/CFC2/QMTC2/CTC2) are register
 			 * moves once the VU0 syncs are out of the way -- no reason to pay
 			 * an interpreter call, which also has to flush and then drop the
@@ -4287,11 +4269,7 @@ static BlockFn CompileBlock(u32 pc)
 	s_blk_ret = ExitLabelNew(); /* the block's one return tail */
 	memjit_write_begin(); /* W^X: code cache writable on this thread until the block is emitted */
 	masm = &masm_e;
-#if defined(__SWITCH2__)
-	a64_init_split(masm, start, switch2_jit_writable(start), kCodeCacheSize - s_code_pos);
-#else
-	a64_init(masm, start, kCodeCacheSize - s_code_pos);
-#endif
+	a64_init_split(masm, start, JIT_WRITABLE(start), kCodeCacheSize - s_code_pos);
 	/* The aVU macro emitters (C.30-2) hold RSCRATCHADDR (x17) and q31 across
 	 * the emitter's macro expansions -- keep it from synthesizing into them
 	 * (mirrors armStartBlock in AsmHelpers.c). */
@@ -4565,13 +4543,7 @@ void eeJitReserve_arm64(void)
 	}
 	if (!s_lut)
 	{
-#if defined(__SWITCH2__)
 		s_lut = (BlockFn*)calloc(kRamWords, sizeof(BlockFn));
-#else
-		s_lut = (BlockFn*)mmap(NULL, (size_t)kRamWords * sizeof(BlockFn), PROT_READ | PROT_WRITE,
-		                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-		if (s_lut == MAP_FAILED) s_lut = NULL;
-#endif
 	}
 	memset(s_page_clears, 0, sizeof(s_page_clears)); /* C.60 */
 	s_ok = s_ok && s_code && s_lut;
@@ -4632,12 +4604,8 @@ void eeJitShutdown_arm64(void)
 {
 	a64_blocks_clear(&s_blocks);
 	if (s_code) { memjit_free(s_code, kCodeCacheSize); s_code = NULL; }
-#if defined(__SWITCH2__)
 	free(s_lut);
 	s_lut = NULL;
-#else
-	if (s_lut) { munmap(s_lut, (size_t)kRamWords * sizeof(BlockFn)); s_lut = NULL; }
-#endif
 	s_code_pos = 0;
 }
 
@@ -4676,11 +4644,7 @@ bool eeFastmemFault_arm64(uptr code_address)
 
 	insn = (u32*)(s_code + site.code);
 	memjit_write_begin();
-#if defined(__SWITCH2__)
-	*(u32*)switch2_jit_writable(insn) = 0x14000000u | (((u32)(delta)) & 0x03ffffffu);
-#else
-	*insn = 0x14000000u | (((u32)(delta)) & 0x03ffffffu); /* B <stub> */
-#endif
+	*(u32*)JIT_WRITABLE(insn) = 0x14000000u | (((u32)(delta)) & 0x03ffffffu); /* B <stub> */
 	memjit_write_end();
 	memsync(insn, (u8*)(insn) + (sizeof(u32)));
 

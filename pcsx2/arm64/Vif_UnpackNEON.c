@@ -7,7 +7,7 @@
 
 #include <string.h>
 
-#include <memmap.h>
+#include "arm64/JitMemory.h"
 
 #include "arm64/Vif_UnpackNEON.h"
 #include "common/Pcsx2Defs.h"

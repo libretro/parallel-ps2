@@ -6,7 +6,7 @@
  * logic (hash keys, dVifUnpack flow) is the x86 newVif_Dynarec.c's; only
  * the emitter is NEON and the code cache is an RWX region per VIF index. */
 
-#include <memmap.h>
+#include "arm64/JitMemory.h"
 
 #include "arm64/Vif_UnpackNEON.h"
 #include "arm64/AsmHelpers.h"
