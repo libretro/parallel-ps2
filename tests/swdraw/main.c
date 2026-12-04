@@ -1746,13 +1746,14 @@ static void case_many_textures(void)
 }
 
 /* Sixteen 8x8 PSMCT16 textures of one grey each, drawn as sixteen sprites
- * every frame: a render pass of sixteen textures a frame, which goes
- * through a pool of 16384 bindless descriptors every 1024 frames, so that
- * run for 8200 the renderer hands exhausted pools back once the GPU is
- * past them, and takes them again, seven times. */
+ * every frame, after seven more sets of sixteen into other frames: 128
+ * textures a frame, which go through a pool of 16384 bindless descriptors
+ * every 128 frames, so that run for 1030 the renderer hands exhausted
+ * pools back once the GPU is past them, and takes them again, seven
+ * times. */
 static void case_many_textures_loop(void)
 {
-	unsigned i, w, draw;
+	unsigned i, w, draw, pass;
 	for (i = 0; i < 16; i++)
 	{
 		const unsigned g = (i + 1) | ((i + 1) << 5) | ((i + 1) << 10);
@@ -1762,23 +1763,33 @@ static void case_many_textures_loop(void)
 	}
 	kick(0, s_qw_count, 0);
 	draw = s_qw_count;
-	stream_draw_setup(2 + 16 * 6, 0);
+	/* Sixteen sprites drawn into frames at pages 112, 96, ... 16 first,
+	 * each set of them from sixteen textures of its own (block 7, 6, ... 1
+	 * of each grey's page, never written), then the greys into the frame
+	 * at page 0 that is read: 128 textures a frame, so a pool (16384
+	 * descriptors) is used up in 128 frames. */
+	stream_draw_setup(2 + 8 * (1 + 16 * 6), 0);
 	qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);
 	qw(0, 0, GS_TEX1_1, 0);
-	for (i = 0; i < 16; i++)
+	for (pass = 7; pass < 8; pass--)
 	{
-		qw((0x1000u + i * 0x20u) | (1u << 14) | (2u << 20) | (3u << 26) | (3u << 30), /* CT16, TW 3, TH 3 */
-			(1u << 2) | (1u << 3), GS_TEX0_1, 0);                                  /* TCC, decal */
-		qw(6 | 0x10 | 0x100, 0, GS_PRIM, 0);
-		qw(0, 0, GS_UV, 0);
-		qw((unsigned)XY(i * 8, 0), 0, GS_XYZ2, 0);
-		qw((8u << 4) | ((8u << 4) << 16), 0, GS_UV, 0);
-		qw((unsigned)XY(i * 8 + 8, 8), 0, GS_XYZ2, 0);
+		qw((pass * 16u) | (10u << 16), 0, GS_FRAME_1, 0);     /* FBP 16 * pass, FBW 10 */
+		for (i = 0; i < 16; i++)
+		{
+			qw((0x1000u + i * 0x20u + pass) | (1u << 14) | (2u << 20) | (3u << 26) | (3u << 30), /* CT16, TW 3, TH 3 */
+				(1u << 2) | (1u << 3), GS_TEX0_1, 0);                                         /* TCC, decal */
+			qw(6 | 0x10 | 0x100, 0, GS_PRIM, 0);
+			qw(0, 0, GS_UV, 0);
+			qw((unsigned)XY(i * 8, 0), 0, GS_XYZ2, 0);
+			qw((8u << 4) | ((8u << 4) << 16), 0, GS_UV, 0);
+			qw((unsigned)XY(i * 8 + 8, 8), 0, GS_XYZ2, 0);
+		}
 	}
 	s_loop = 1;
 	s_loop_kick = s_kick_count;
 	kick(draw, s_qw_count - draw, 1);
-	s_run_frames    = 8200;
+	/* (seven pools used up and handed back) */
+	s_run_frames    = 1030;
 	s_expect_run[0] = 0x00080808ul;
 	s_expect_run[1] = 0x00404040ul;
 	s_expect_run[2] = 0x00686868ul;

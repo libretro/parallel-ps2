@@ -1273,7 +1273,7 @@ else
 			# each is handed back on a main timeline value: the timeline
 			# semaphore path, which takes far longer under validation, has
 			# its own descriptor timeline.
-			many_textures_loop) expect=00080808,00404040,00686868,00808080 frames=8200
+			many_textures_loop) expect=00080808,00404040,00686868,00808080 frames=1030
 			                    variants="notimeline all all16" ;;
 		esac
 		[ -f "$VAL/$c.bin" ] || "$VAL/swdraw" --bios "$VAL/$c.bin" $c
