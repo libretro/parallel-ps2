@@ -14,7 +14,6 @@
 #include "page_tracker.hpp"
 #include "shaders/data_structures.h"
 #include "shaders/slangmosh_iface.hpp"
-#include <queue>
 #include <memory>
 
 namespace ParallelGS
@@ -515,7 +514,34 @@ private:
 		Vulkan::BindlessDescriptorPoolHandle exhausted_pool;
 		uint64_t timeline = 0;
 	};
-	std::queue<ExhaustedDescriptorPool> exhausted_descriptor_pools;
+	/* The pools used up, oldest first, each handed back once the GPU is
+	 * past its value: room for EXHAUSTED_POOLS, made with the renderer (one
+	 * past it lets the oldest go, destroyed when the GPU is done). And the
+	 * pools made at init past the first, taken before one is made in play. */
+	enum { EXHAUSTED_POOLS = 16, SPARE_POOLS = 3 };
+	struct ExhaustedPoolRing
+	{
+		ExhaustedDescriptorPool e[EXHAUSTED_POOLS];
+		unsigned first = 0, count = 0;
+		bool empty() const { return count == 0; }
+		ExhaustedDescriptorPool &front() { return e[first]; }
+		ExhaustedDescriptorPool &back() { return e[(first + count - 1) % EXHAUSTED_POOLS]; }
+		void pop()
+		{
+			e[first] = {};
+			first = (first + 1) % EXHAUSTED_POOLS;
+			count--;
+		}
+		void push(ExhaustedDescriptorPool &&p)
+		{
+			if (count == EXHAUSTED_POOLS)
+				pop();
+			e[(first + count) % EXHAUSTED_POOLS] = std::move(p);
+			count++;
+		}
+	} exhausted_descriptor_pools;
+	Vulkan::BindlessDescriptorPoolHandle spare_pools[SPARE_POOLS];
+	unsigned num_spare_pools = 0;
 	Vulkan::BindlessDescriptorPoolHandle get_bindless_pool();
 	Vulkan::Semaphore descriptor_timeline;
 	uint64_t next_descriptor_timeline_signal = 1;

@@ -781,7 +781,8 @@ paraLLEl-GS date_no_depth_full 0
 paraLLEl-GS upload_split_loop 0
 Vulkan palette_bilinear 0
 Vulkan t4_from_target 0
-Software_(HW) display_wide 0"
+Software_(HW) display_wide 0
+paraLLEl-GS many_textures_loop 0 runahead"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
          t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full \
          upload_split_loop palette_bilinear t4_from_target display_wide; do
@@ -829,7 +830,7 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, twenty-five cases on three renderers, two with runahead" ;;
+	0) echo "  allocations during play: none more than before, twenty-five cases on three renderers, three with runahead" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 

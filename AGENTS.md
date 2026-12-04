@@ -201,8 +201,8 @@ What is left, the counted cases past their room, every one a bug:
   layout (`DescriptorSetAllocator`: thread index 0's made with the
   layout, the other threads' as first used), buffer blocks past those
   kept, a flush's textures and copies past `MaxTextures` and the copies
-  it flushes at, and a bindless pool past the first while the GPU holds
-  the others. A page's lists of the textures read from it and the
+  it flushes at, and a bindless pool past the four made at init while
+  the GPU holds the others. A page's lists of the textures read from it and the
   recycled image buckets have room made at init and never grow: a full
   list of cached textures gives up its oldest, a pass's short-term one
   past its room leaves the page to forget them all when written

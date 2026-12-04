@@ -1678,6 +1678,15 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 		return false;
 	if (has_indexing && !bindless_allocator)
 		bindless_allocator = get_bindless_pool();
+	if (has_indexing)
+		while (num_spare_pools < SPARE_POOLS)
+		{
+			spare_pools[num_spare_pools] = device->create_bindless_descriptor_pool(
+					Vulkan::BindlessResourceType::Image, 1, Vulkan::VULKAN_NUM_BINDINGS_BINDLESS_VARYING);
+			if (!spare_pools[num_spare_pools])
+				break;
+			num_spare_pools++;
+		}
 
 	start_variant_builder();
 	test_dynamic = variant_running && getenv("LRPS2_TEST_PGS_DYNAMIC") != nullptr;
@@ -2490,6 +2499,8 @@ Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
 		ret->reset();
 		return ret;
 	}
+	else if (num_spare_pools)
+		return std::move(spare_pools[--num_spare_pools]);
 	else
 	{
 		/* One set a pool, the render passes' texture ranges within it. */
