@@ -40,6 +40,10 @@ namespace ParallelGS
  * rate (0, 1) and the VRAM mask (4). */
 #define PGS_DYNAMIC_SPEC_MASK ((1u << 0) | (1u << 1) | (1u << 4))
 
+/* vram_copy's SOURCE_FMT (SOURCE_FMT_DYNAMIC there, no PSM) for a source
+ * format read from the copy's descriptor. */
+#define VRAM_COPY_SOURCE_DYNAMIC 0xffffffffu
+
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wformat-security"
 #elif defined(__GNUC__)
@@ -670,6 +674,37 @@ void GSRenderer::take_built_variants()
 	}
 }
 
+/* The frame's thread, the builder running: true when the pipeline the
+ * state bound stands for is not built (asked of the builder if it is not
+ * asked yet), or under LRPS2_TEST_PGS_DYNAMIC. */
+bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd)
+{
+	Vulkan::DeferredPipelineCompile job;
+	unsigned i;
+
+	take_built_variants();
+	if (test_dynamic)
+		return true;
+	cmd.extract_pipeline_state(job);
+	if (job.program->has_pipeline(job.hash))
+		return false;
+	device->collect_built_pipelines();
+	if (job.program->has_pipeline(job.hash))
+		return false;
+	for (i = 0; i < variant_in_flight; i++)
+		if (variant_pending[i] == job.hash)
+			break;
+	if (i == variant_in_flight && variant_in_flight < VARIANT_JOBS
+	    && retro_spsc_write_avail(&variant_jobs) >= sizeof(job))
+	{
+		retro_spsc_write(&variant_jobs, &job, sizeof(job));
+		variant_pending[variant_in_flight++] = job.hash;
+		variants_asked++;
+		retro_eventcount_notify(&variant_wake);
+	}
+	return true;
+}
+
 /* Before a shading dispatch: true, with the dynamic ubershader bound and
  * the variant it stands for pushed, when the dispatch's own variant is
  * not built (asked of the builder if it is not asked yet); the caller
@@ -678,33 +713,12 @@ void GSRenderer::take_built_variants()
  * no dynamic ubershader (debug captures have none). */
 bool GSRenderer::use_dynamic_shading(Vulkan::CommandBuffer &cmd)
 {
-	Vulkan::DeferredPipelineCompile job;
 	ShadingVariant variant;
-	unsigned i;
 
 	if (!variant_running || cmd.get_program() != ubershader_program)
 		return false;
-	take_built_variants();
-	cmd.extract_pipeline_state(job);
-	if (!test_dynamic)
-	{
-		if (job.program->has_pipeline(job.hash))
-			return false;
-		device->collect_built_pipelines();
-		if (job.program->has_pipeline(job.hash))
-			return false;
-		for (i = 0; i < variant_in_flight; i++)
-			if (variant_pending[i] == job.hash)
-				break;
-		if (i == variant_in_flight && variant_in_flight < VARIANT_JOBS
-		    && retro_spsc_write_avail(&variant_jobs) >= sizeof(job))
-		{
-			retro_spsc_write(&variant_jobs, &job, sizeof(job));
-			variant_pending[variant_in_flight++] = job.hash;
-			variants_asked++;
-			retro_eventcount_notify(&variant_wake);
-		}
-	}
+	if (!variant_missing(cmd))
+		return false;
 
 	variant.fb_fmt        = cmd.get_specialization_constant(2);
 	variant.zb_fmt        = cmd.get_specialization_constant(3);
@@ -968,8 +982,11 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		};
 
 		/* (each with the state the dispatch sets in full; waited for, as
-		 * the first frames upload and copy) */
-		static const uint32_t directions[] = { HOST_TO_LOCAL, LOCAL_TO_HOST, LOCAL_TO_LOCAL };
+		 * the first frames upload and copy. A host transfer and a copy's
+		 * first pass are keyed on the destination's format alone, a copy
+		 * between two formats draws with the source format the
+		 * descriptor's while its own is built; a readback is no copy.) */
+		static const uint32_t directions[] = { HOST_TO_LOCAL, LOCAL_TO_LOCAL };
 		cmd->enable_subgroup_size_control(false);
 		cmd->set_specialization_constant_mask(0x7f);
 		cmd->set_specialization_constant(3, vram_size - 1);
@@ -987,6 +1004,13 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 				for (unsigned prepare_only = 0; prepare_only < 2; prepare_only++)
 				{
 					cmd->set_specialization_constant(6, prepare_only);
+					cmd->extract_pipeline_state(deferred);
+					small_tasks.push_back(deferred);
+				}
+				if (direction == LOCAL_TO_LOCAL)
+				{
+					cmd->set_specialization_constant(1, VRAM_COPY_SOURCE_DYNAMIC);
+					cmd->set_specialization_constant(6, 0);
 					cmd->extract_pipeline_state(deferred);
 					small_tasks.push_back(deferred);
 				}
@@ -1820,9 +1844,10 @@ GSRenderer::~GSRenderer()
 	flush_submit(0);
 	drain_compilation_tasks();
 	stop_variant_builder();
-	if (dynamic_dispatches || variants_asked)
-		LOGI("Shading: %llu dispatches drawn with the dynamic ubershader, %llu variants asked of the builder.\n",
-		     static_cast<unsigned long long>(dynamic_dispatches), static_cast<unsigned long long>(variants_asked));
+	if (dynamic_dispatches || dynamic_copies || variants_asked)
+		LOGI("Shading: %llu dispatches drawn with the dynamic ubershader, %llu copies with the dynamic source format, %llu variants asked of the builder.\n",
+		     static_cast<unsigned long long>(dynamic_dispatches), static_cast<unsigned long long>(dynamic_copies),
+		     static_cast<unsigned long long>(variants_asked));
 
 	last_submitted_timeline.store(UINT64_MAX, PGS::memory_order_release);
 	retro_eventcount_notify(&submitted_event);
@@ -3454,18 +3479,29 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 	bool is_fused_nibble = copy_is_fused_nibble(base_desc);
 	const uint32_t workgroup_size = is_fused_nibble ? 32 : 64;
 
+	const uint32_t spsm = base_desc.bitbltbuf.desc.SPSM;
+	const uint32_t dpsm = base_desc.bitbltbuf.desc.DPSM;
+
 	cmd.enable_subgroup_size_control(false);
 	cmd.set_specialization_constant_mask(0x7f);
 	cmd.set_specialization_constant(0, workgroup_size);
-	/* A host transfer reads no source format (SPSM is whatever was left
-	 * in BITBLTBUF): keyed on the destination's, as built ahead. */
-	cmd.set_specialization_constant(1, base_desc.trxdir.desc.XDIR == HOST_TO_LOCAL ?
-	                                   base_desc.bitbltbuf.desc.DPSM : base_desc.bitbltbuf.desc.SPSM);
-	cmd.set_specialization_constant(2, base_desc.bitbltbuf.desc.DPSM);
+	/* A host transfer and a copy's first pass read no source format (a
+	 * host transfer's SPSM is whatever was left in BITBLTBUF): keyed on
+	 * the destination's, as built ahead. */
+	cmd.set_specialization_constant(1, base_desc.trxdir.desc.XDIR == HOST_TO_LOCAL || prepare_only ? dpsm : spsm);
+	cmd.set_specialization_constant(2, dpsm);
 	cmd.set_specialization_constant(3, vram_size - 1);
 	cmd.set_specialization_constant(4, base_desc.trxdir.desc.XDIR);
 	cmd.set_specialization_constant(5, uint32_t(can_potentially_super_sample()));
 	cmd.set_specialization_constant(6, uint32_t(prepare_only));
+	/* Between two formats: the source format the descriptor's while the
+	 * pair's own pipeline is built (without a builder, always). */
+	if (!prepare_only && base_desc.trxdir.desc.XDIR == LOCAL_TO_LOCAL && spsm != dpsm &&
+	    (!variant_running || variant_missing(cmd)))
+	{
+		cmd.set_specialization_constant(1, VRAM_COPY_SOURCE_DYNAMIC);
+		dynamic_copies++;
+	}
 
 	cmd.set_storage_buffer(0, 0, *buffers.gpu);
 	cmd.set_storage_buffer(0, 1, *buffers.vram_copy_atomics);
@@ -4676,7 +4712,7 @@ void GSRenderer::flush_transfer()
 			ubo->source_size = UINT32_MAX;
 		}
 
-		ubo->padding = 0;
+		ubo->source_psm = desc.bitbltbuf.desc.SPSM;
 		ubo++;
 	}
 

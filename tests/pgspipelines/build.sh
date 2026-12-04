@@ -38,7 +38,8 @@
 #
 # Then cases whose passes take shading variants no list or enumeration
 # need hold (AA1, a primitive range, texture feedback) and that upload
-# and copy in their first frames (one into CT24 with SPSM left at CT32),
+# and copy in their first frames (one into CT24 with SPSM left at CT32,
+# one from CT32 to CT16),
 # each from nothing with no time between
 # loading and the first frame: none built on the frame's threads - a
 # variant not built yet is drawn with the dynamic ubershader while the
@@ -73,7 +74,7 @@ ${CC:-cc} -std=c99 -pedantic -Wall -O2 ${CFLAGS} \
 ${CC:-cc} -std=c89 -pedantic -Wall -Wno-long-long -O2 \
 	-I "$ROOT/libretro/libretro-common/include" \
 	-o "$SCRATCH/swdraw" "$ROOT/tests/swdraw/main.c" $LIBS
-RARE="aa1_line aa1_small depth_states mip_tw8 stream_ct24_aem upload_clut_between"
+RARE="aa1_line aa1_small depth_states mip_tw8 stream_ct24_aem upload_clut_between copy_cross_format"
 for c in scan_field scan_noninterlaced scan_alp scan_src_alpha scan_ct16s scan_fade $RARE; do
 	"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c > /dev/null
 done
@@ -313,6 +314,44 @@ for c in $RARE; do
 	same_state "rare_$c" "dynamic_$c"
 	echo "  $c: from nothing, no pause: $(built "rare_$c") on the frame's threads; the dynamic ubershader alone ends in the same state"
 done
+
+# A copy between two formats (CT32 to CT16), from nothing: the first
+# draws with the source format the descriptor's while the builder builds
+# the pair's own, which the next session's list builds ahead and every
+# copy draws with. Each run holds what the copy makes, and so does one
+# with every such copy drawn with the descriptor's format.
+# $1 name: a run of copy_cross_format, with time between loading and the
+# first frame, that must hold the copied block
+cross_run()
+{
+	mkdir -p "$DATA"
+	if ! VN_COUNT_PIPELINES=1 VN_LOAD_PAUSE_MS=1500 VN_FRAMES=70 VN_EXPECT_RUN=34123412,def0def0 \
+			VN_IDLE_BIOS=1 VN_VERBOSE=1 LRPS2_BIOS="$SCRATCH/copy_cross_format.bin" VN_RENDERER=paraLLEl-GS \
+			timeout 600 "$SCRATCH/vknegotiate" "$CORE" "$DATA" v2 > "$SCRATCH/$1.log" 2>&1; then
+		tail -n 30 "$SCRATCH/$1.log"
+		echo "pgspipelines: FAIL: $1: the run failed"
+		exit 1
+	fi
+	{ grep -q "holds 64 words of 34123412" "$SCRATCH/$1.log" && grep -q "holds 64 words of def0def0" "$SCRATCH/$1.log"; } \
+		|| { echo "pgspipelines: FAIL: $1: the copied blocks are not the copies'"; fail=1; }
+}
+# $1 run: the copies it drew with the descriptor's source format
+dyncopies() { sed -n "s/.* \([0-9]*\) copies with the dynamic source format.*/\1/p" "$SCRATCH/$1.log"; }
+rm -rf "$DATA"
+cross_run cross_cold
+expect cross_cold 0
+n=$(dyncopies cross_cold)
+[ -n "$n" ] && [ "$n" -gt 0 ] \
+	|| { echo "pgspipelines: FAIL: cross_cold: no copy drew with the descriptor's source format"; fail=1; }
+cross_run cross_warm
+expect cross_warm 0
+n=$(dyncopies cross_warm)
+[ -z "$n" ] || [ "$n" = 0 ] \
+	|| { echo "pgspipelines: FAIL: cross_warm: $n copies drew with the descriptor's source format, not the pair's own"; fail=1; }
+LRPS2_TEST_PGS_DYNAMIC=1; export LRPS2_TEST_PGS_DYNAMIC
+cross_run cross_dynamic
+unset LRPS2_TEST_PGS_DYNAMIC
+echo "  copy between two formats: cold $(built cross_cold) built on the frame's threads, $(dyncopies cross_cold) drawn with the descriptor's format, then ${n:-0}; each holds the copies"
 
 [ "$fail" = 0 ] || exit 1
 echo "pgspipelines: ok"

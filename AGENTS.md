@@ -307,17 +307,20 @@ remove, most-played first:
   draws. Built on the compile threads before the device is handed over:
   the passes every frame dispatches (binning, triangle setup, the qword
   clears, the single-sample heuristic, CLUT writes, texture analysis,
-  EXTWRITE), the uploads and VRAM copies by format and direction, the
-  plain shading variants at each sampling rate, and the dynamic
-  ubershader (`ubershader_dynamic.inc`: `ubershader.comp` with
-  `DYNAMIC_VARIANT`, its formats and variant flags pushed rather than
-  specialised; `tests/pgsdynamic` holds the file to its source). A
-  shading dispatch whose own variant is not built draws with the
-  dynamic one while the variant builder (`PGS-Variant`) builds it. Each
-  pass sets every piece of state its pipeline is keyed on (subgroup
-  size, specialization constants, an upload's CLUT format as only 16-bit
-  or not), so what is built ahead is what it binds. Left: a VRAM copy
-  between two formats, which nothing builds ahead.
+  EXTWRITE), the uploads and VRAM copies by format and direction (a
+  copy's first pass and a host transfer keyed on the destination's
+  format alone), a local copy to each format with its source format
+  read from the copy's descriptor, the plain shading variants at each
+  sampling rate, and the dynamic ubershader (`ubershader_dynamic.inc`:
+  `ubershader.comp` with `DYNAMIC_VARIANT`, its formats and variant
+  flags pushed rather than specialised; `tests/pgsdynamic` holds the
+  file to its source). A shading dispatch whose own variant is not
+  built draws with the dynamic one, and a local copy between two
+  formats whose pair is not built with the descriptor's source format,
+  while the variant builder (`PGS-Variant`) builds it. Each pass sets
+  every piece of state its pipeline is keyed on (subgroup size,
+  specialization constants, an upload's CLUT format as only 16-bit or
+  not), so what is built ahead is what it binds.
 - The software renderer (and the hardware renderers' sprites it draws):
   the setup and scanline functions of the keys a session drew with are
   kept in the cache folder (`sw_draw_keys_<tier>.bin`, the build's and

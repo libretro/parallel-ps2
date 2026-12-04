@@ -222,7 +222,7 @@ struct TransferDescriptor
 	uint dispatch_order;
 	VkDeviceAddress source_bda;
 	uint source_size;
-	uint padding;
+	uint source_psm;
 };
 
 #define PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET 4096

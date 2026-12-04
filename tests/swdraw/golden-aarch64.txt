@@ -13,6 +13,7 @@ frame_after_t4 68a01e24
 frame_ct32_2x a30bb289
 frame_after_t4_2x a30bb289
 copy_then_upload 98ee8dc5
+copy_cross_format eeee89c5
 readback_t4hh 1ca39dc5
 dest_alpha fa8ce8c5
 many_copies 2536fbc5

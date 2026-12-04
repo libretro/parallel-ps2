@@ -527,6 +527,52 @@ static void case_copy_then_upload(void)
 	s_expect_run[0] = 0x78563412ul;
 }
 
+/* 16x8 sprites of 0x78563412 and 0x9ABCDEF0 side by side at the top left
+ * of a 64-wide frame (page 0); 20 vsyncs later a local to local copy of
+ * the first as PSMCT32 to block 64 as PSMCT16, and 20 after that one of
+ * the second to block 96: each 16-bit pixel takes the low half of its
+ * 32-bit one, and the blocks hold 64 words of 0x34123412 and 0xDEF0DEF0.
+ * (paraLLEl-GS builds no pipeline ahead for this pair of formats: the
+ * first copy draws with the source format the descriptor's, the second
+ * with the pair's own if it is built by then.) */
+static void case_copy_cross_format(void)
+{
+	unsigned i;
+	qw(13 | 0x8000u, 0x10000000u, 0xEu, 0);                /* A+D, NLOOP 13, EOP */
+	qw(1, 0, GS_PRMODECONT, 0);
+	qw(1u << 16, 0, GS_FRAME_1, 0);                        /* FBP 0, FBW 1, PSMCT32 */
+	qw(0, 1, GS_ZBUF_1, 0);                                /* ZMSK */
+	qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);          /* ZTE, ZTST always */
+	qw(0, 0, GS_XYOFFSET, 0);
+	qw(63u << 16, 31u << 16, GS_SCISSOR, 0);
+	qw(6, 0, GS_PRIM, 0);                                  /* sprite */
+	qw(0x78563412u, 0x3f800000u, GS_RGBAQ, 0);
+	qw(0, 0, GS_XYZ2, 0);
+	qw((unsigned)XY(16, 8), 0, GS_XYZ2, 0);
+	qw(0x9ABCDEF0u, 0x3f800000u, GS_RGBAQ, 0);
+	qw((unsigned)XY(16, 0), 0, GS_XYZ2, 0);
+	qw((unsigned)XY(32, 8), 0, GS_XYZ2, 0);
+	kick(0, s_qw_count, 0);
+
+	i = s_qw_count;
+	qw(4 | 0x8000u, 0x10000000u, 0xEu, 0);                 /* A+D, NLOOP 4, EOP */
+	qw(1u << 16, 64u | (1u << 16) | (2u << 24), GS_BITBLTBUF, 0); /* SBP 0, SBW 1, PSMCT32 -> DBP 64, DBW 1, PSMCT16 */
+	qw(0, 0, GS_TRXPOS, 0);
+	qw(16, 8, GS_TRXREG, 0);
+	qw(2, 0, GS_TRXDIR, 0);                                /* local to local */
+	kick(i, s_qw_count - i, 20);
+	i = s_qw_count;
+	qw(4 | 0x8000u, 0x10000000u, 0xEu, 0);                 /* A+D, NLOOP 4, EOP */
+	qw(1u << 16, 96u | (1u << 16) | (2u << 24), GS_BITBLTBUF, 0); /* -> DBP 96 */
+	qw(16, 0, GS_TRXPOS, 0);                               /* from 16,0 */
+	qw(16, 8, GS_TRXREG, 0);
+	qw(2, 0, GS_TRXDIR, 0);
+	kick(i, s_qw_count - i, 20);
+	s_run_frames  = 70;
+	s_expect_run[0] = 0x34123412ul;
+	s_expect_run[1] = 0xDEF0DEF0ul;
+}
+
 /* Uploads into a page drawn to just before them in the same transfer,
  * which the renderer takes in order after the draw rather than the CPU:
  * over the drawn 0x78563412, 8x8 24-bit pixels of 0x123456 in block 0
@@ -3935,6 +3981,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "frame_after_t4_2x", case_frame_after_t4, "2" },
 	{ "gif_split",       case_gif_split,     "1" },
 	{ "copy_then_upload", case_copy_then_upload, "1" },
+	{ "copy_cross_format", case_copy_cross_format, "1" },
 	{ "upload_busy",     case_upload_busy,   "1" },
 	{ "upload_busy_blocks", case_upload_busy_blocks, "1" },
 	{ "many_textures",   case_many_textures, "1" },

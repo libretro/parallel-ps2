@@ -1245,13 +1245,13 @@ else
 	# Uploads ordered after a draw (24-bit pixels straddling words, 4-bit
 	# and 8-bit high parts, two staging blocks in one batch) or flushed in
 	# parts (through a 24-bit pixel, between 4-bit pairs), readbacks,
-	# local copies, a blur through sampler feedback, sixteen textures in
-	# one pass, bindless pools used up and handed back, and the scanned
-	# field all come out as with it.
+	# local copies (one between two formats), a blur through sampler
+	# feedback, sixteen textures in one pass, bindless pools used up and
+	# handed back, and the scanned field all come out as with it.
 	: > "$VAL/v11.jobs"
 	for c in upload_busy upload_busy_blocks copy_then_upload readback_t4hh readback_parts column_passes \
 	         many_copies alpha_under_depth blur_in_place many_textures many_textures_loop \
-	         upload_cut_pixel upload_t4_pairs; do
+	         upload_cut_pixel upload_t4_pairs copy_cross_format; do
 		frames=
 		variants="bda nobda noscalar no8 notimeline nosubgroupsize noindexing all no16 all16"
 		case $c in
@@ -1262,6 +1262,7 @@ else
 			readback_parts)     expect=00112233,00445566 ;;
 			column_passes)      expect=00181818,00505050,00404040 ;;
 			many_copies)        expect=78563412 ;;
+			copy_cross_format)  expect=34123412,def0def0 ;;
 			alpha_under_depth)  expect=40404040,c0c0c0c0,58585858,d8d8d8d8 ;;
 			blur_in_place)      expect=ffffffff ;;
 			# Transfers flushed in parts: without BDA a part's scratch

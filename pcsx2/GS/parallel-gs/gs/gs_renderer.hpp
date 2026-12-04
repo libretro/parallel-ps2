@@ -626,7 +626,9 @@ private:
 	 * the variant builder, a thread of its own, builds the variant. Room
 	 * for VARIANT_JOBS asked and not yet taken back, made at init: the
 	 * frame never allocates, never waits, and when the room is taken the
-	 * next dispatch asks again. */
+	 * next dispatch asks again. A local copy between two formats whose
+	 * pipeline is not built does the same with the copy whose source
+	 * format is the descriptor's (one a destination format). */
 	enum { VARIANT_JOBS = 32 };
 	struct VariantBuilt
 	{
@@ -644,13 +646,16 @@ private:
 	/* the frame's: what is asked and not taken back */
 	Util::Hash variant_pending[VARIANT_JOBS];
 	unsigned variant_in_flight = 0;
-	/* LRPS2_TEST_PGS_DYNAMIC: every shading dispatch with the dynamic one */
+	/* LRPS2_TEST_PGS_DYNAMIC: every shading dispatch and copy between
+	 * two formats with the dynamic one */
 	bool test_dynamic = false;
 	uint64_t dynamic_dispatches = 0;
+	uint64_t dynamic_copies = 0;
 	uint64_t variants_asked = 0;
 	void start_variant_builder();
 	void stop_variant_builder();
 	void take_built_variants();
+	bool variant_missing(Vulkan::CommandBuffer &cmd);
 	bool use_dynamic_shading(Vulkan::CommandBuffer &cmd);
 	void dispatch_shading_indirect(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &buffer, VkDeviceSize offset);
 
