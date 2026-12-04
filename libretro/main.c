@@ -132,6 +132,7 @@ static VMBootParameters cpu_thread_boot_params;
  * which waits on the boot. */
 static char cpu_thread_boot_filename[PCSX2_PATH_MAX];
 static void cpu_thread_entry(const VMBootParameters* boot_params);
+static void state_backup_reserve(void);
 static void cpu_thread_entry_trampoline(void* arg)
 {
 	(void)arg;
@@ -2020,6 +2021,8 @@ static void libretro_context_reset(void)
 #endif
 	if (!mtgs_is_open())
 		mtgs_try_open_gs();
+	if (mtgs_is_open())
+		state_backup_reserve();
 
 	if (defrost_requested)
 	{
@@ -2940,6 +2943,20 @@ bool retro_load_game_special(unsigned game_type,
 static u8*    s_unserialize_backup;
 static size_t s_unserialize_backup_size;
 
+/* Sizes the rollback copy for this session's states. The state's size is
+ * known once the GS is open (the renderer's block), and stays: made then,
+ * not on the first load, mid-game. */
+static void state_backup_reserve(void)
+{
+	const size_t size = retro_serialize_size();
+
+	if (s_unserialize_backup_size == size)
+		return;
+	free(s_unserialize_backup);
+	s_unserialize_backup      = (u8 *)malloc(size);
+	s_unserialize_backup_size = s_unserialize_backup ? size : 0;
+}
+
 void retro_unload_game(void)
 {
 	free(s_unserialize_backup);
@@ -3084,7 +3101,11 @@ void retro_run(void)
 	}
 
 	if (!mtgs_is_open())
+	{
 		mtgs_try_open_gs();
+		if (mtgs_is_open())
+			state_backup_reserve();
+	}
 
 	/* One frame, and that frame's audio. When something since the last
 	 * retro_run drained the ring, the frame the EE had ready is pending
@@ -3512,12 +3533,9 @@ bool retro_unserialize(const void* data, size_t size)
 	same_instance = !state_load_needs_rollback(size);
 	if (!same_instance)
 	{
+		/* (made with the GS; a size that changed since is made again) */
 		if (s_unserialize_backup_size != backup_size)
-		{
-			free(s_unserialize_backup);
-			s_unserialize_backup      = (u8 *)malloc(backup_size);
-			s_unserialize_backup_size = s_unserialize_backup ? backup_size : 0;
-		}
+			state_backup_reserve();
 		backup      = s_unserialize_backup;
 		have_backup = backup && state_write(backup, backup_size, false);
 	}

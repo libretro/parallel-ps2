@@ -784,7 +784,10 @@ Vulkan t4_from_target 0
 Software_(HW) display_wide 0
 Software_(HW) display_large 0
 paraLLEl-GS many_textures_loop 0 runahead
-paraLLEl-GS stream_ct32 0 long"
+paraLLEl-GS stream_ct32 0 long
+Vulkan draw_once 0 loads
+paraLLEl-GS draw_once 0 loads
+Software_(HW) draw_once 0 loads"
 for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split long_block vu_program vif_unpack draw_once scan_field scan_alp \
          t4_many_palettes t4_small_palettes t4_palettes_rewrite many_textures_loop readback_parts date_no_depth_full \
          upload_split_loop palette_bilinear t4_from_target display_wide display_large; do
@@ -795,13 +798,15 @@ done
 cat > "$SCRATCH/alloc_row.sh" <<'ROW'
 # $1 row, $2 renderer (_ for spaces), $3 case, $4 how ("runahead": a
 # state saved and loaded around every frame, for more frames than the
-# device reserves retired present textures for; "long": 600 frames, past
-# what fills a 32 MiB scratch once)
+# device reserves retired present textures for; "loads": the same with
+# states for disk, loaded behind the rollback copy; "long": 600 frames,
+# past what fills a 32 MiB scratch once)
 renderer=$(echo "$2" | tr _ ' ')
 rm -rf "$SCRATCH/alloc$1" && mkdir -p "$SCRATCH/alloc$1"
 RA=
 FR=60
 [ "$4" = runahead ] && RA=VN_RUNAHEAD=1 && FR=100
+[ "$4" = loads ] && RA=VN_LOADS=1 && FR=100
 [ "$4" = long ] && FR=600
 env $RA VN_COUNT_ALLOCS=1 VN_FRAMES=$FR VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$3.bin" VN_RENDERER="$renderer" \
 	timeout 600 "$DIR/vknegotiate" "$CORE" "$SCRATCH/alloc$1" v2 > "$SCRATCH/alloc$1.log" 2>&1 || true
@@ -834,7 +839,7 @@ echo "$ALLOC_CEILINGS" | awk 'NF { print NR, $0 }' | while read i r c most how; 
 	true
 done
 case $? in
-	0) echo "  allocations during play: none more than before, twenty-six cases in forty-nine rows on three renderers, five with runahead, one long" ;;
+	0) echo "  allocations during play: none more than before, twenty-six cases in fifty-two rows on three renderers, five with runahead, three with loads, one long" ;;
 	1) rm -rf "$SCRATCH"; exit 1 ;;
 esac
 

@@ -60,7 +60,8 @@
  * VN_SAVE_STATE bring a state in and take one out; the last three work
  * without content too. VN_HASH_RGB leaves the alpha out of image hashes.
  * VN_RUNAHEAD has each frame run twice, a same-instance savestate taken
- * before and loaded between, as runahead does.
+ * before and loaded between, as runahead does; VN_LOADS the same with
+ * states for disk.
  * VN_COUNT_CALLS reports, per retro_run, the submissions, waits, passes,
  * dispatches, barriers, copies and allocations the core makes, and at the
  * end the CPU time of each thread (Linux).
@@ -2185,10 +2186,12 @@ int main(int argc, char** argv)
 		{
 			const double t0 = vn_now_ms();
 			double dt;
-			if (getenv("VN_RUNAHEAD"))
+			if (getenv("VN_RUNAHEAD") || getenv("VN_LOADS"))
 			{
 				/* Each frame run once from a state, the state loaded and
-				 * the frame run again: what is shown is the second run. */
+				 * the frame run again: what is shown is the second run.
+				 * VN_LOADS does it with states for disk, which the core
+				 * loads behind a rollback copy. */
 				static unsigned char* ra_state;
 				static size_t ra_size;
 				if (!ra_state)
