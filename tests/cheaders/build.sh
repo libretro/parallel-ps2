@@ -138,6 +138,30 @@ done
 [ "$msvc_bad" = 0 ] && echo "  ok" || fail=1
 
 echo
+echo "=== MSVC C: no cast to a vector type ==="
+# MSVC's __m128i, __m128 and __m256i are unions, and in C a cast names a
+# scalar type: (gs_vec4i)expr is C2440 there even when expr already is
+# one, where gcc and clang take a vector cast. Searched in each C unit's
+# preprocessed view, the lines from this tree's files only (the compiler's
+# own intrinsics headers cast as they please, and optimised, as builds
+# are, so they are functions, not macros), at the SSE4 and AVX2 tiers.
+msvc_bad=0
+for f in $UNITS; do
+	hits=$( (gcc $CFLAGS -O2 -msse4.1 $INC -E "$f" 2>/dev/null; gcc $CFLAGS -O2 -mavx2 -mbmi2 $INC -E "$f" 2>/dev/null) |
+	       awk -v root="$ROOT" '/^# [0-9]+ "/ { file = $3; gsub(/"/, "", file); mine = index(file, root) == 1; next }
+	            mine { print file ": " $0 }' |
+	       grep -E '[^A-Za-z_0-9]\((gs_vec4i|gs_vec4f|gs_vec4|gs_vec8i|gs_vec8|__m128i|__m128d|__m128|__m256i|__m256d|__m256)\)[[:space:]]*[A-Za-z_(]' |
+	       grep -vE '(sizeof|alignof|_Alignof|__alignof__)[[:space:]]*\((gs_vec|__m)' | sort -u || true)
+	if [ -n "$hits" ]; then
+		echo "  FAIL: $(echo "$f" | sed "s|^$ROOT/||")"
+		echo "$hits" | sed 's/^/        /'
+		echo "        MSVC C: no cast to a vector type; the value already is one."
+		msvc_bad=1
+	fi
+done
+[ "$msvc_bad" = 0 ] && echo "  ok" || fail=1
+
+echo
 echo "=== MSVC C: no subscript in an offsetof ==="
 # MSVC's C offsetof is no constant expression once its member names an
 # array's element (offsetof(T, a[0].b) is C2057 in a static assert there);
