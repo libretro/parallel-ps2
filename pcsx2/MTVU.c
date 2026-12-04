@@ -275,7 +275,7 @@ static void mtvu_execute_ring(void)
 						 * signals the end through MTVU_INT_VU_EBIT -- so for
 						 * it the bit would stick and the game would wait for
 						 * VU1 forever. */
-						if (CpuVU1 != &vucpu_rec_vu1)
+						if (CpuVU1->is_interpreter)
 							vuRegs[0].VI[REG_VPU_STAT].UL |= 0x0100;
 						CpuVU1->Execute(vu1RunCycles);
 						gif_path_finish_mtvu(&gifUnit.gifPath[GIF_PATH_1], true);

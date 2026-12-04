@@ -7,7 +7,9 @@
  *   - a micro-memory write reaches VU1 memory after a Clear of its
  *     range, and a data write lands, in order with a program after them;
  *   - a program runs at its address with the VIF's TOP and ITOP, and
- *     finishes its path-1 packet;
+ *     finishes its path-1 packet; an interpreter-style VU1 (the only one
+ *     a Switch 2 build has) is given VPU_STAT's busy bit for it, which
+ *     microVU1 is not;
  *   - an unpack hands the unpacker the data and VIF1's registers as the
  *     EE had them;
  *   - more packets than the ring holds go through, so it wraps;
@@ -46,8 +48,8 @@ static void vu_set_start_pc(u32 pc) { vu_start_pc = pc; }
 static void vu_execute(u32 cycles) { (void)cycles; programs++; vuRegs[1].cycle = 40; }
 static void vu_clear(u32 addr, u32 size) { vu_cleared_addr = addr; vu_cleared_size = size; }
 static const struct VUmicroCpu vu1_stub = { 1, 1, NULL, NULL, vu_set_start_pc, vu_execute, vu_clear, NULL };
+static const struct VUmicroCpu vu1_rec_stub = { 1, 0, NULL, NULL, vu_set_start_pc, vu_execute, vu_clear, NULL };
 const struct VUmicroCpu* CpuVU1 = &vu1_stub;
-const struct VUmicroCpu vucpu_rec_vu1;
 
 void dvif_unpack(int idx, const u8* data, int isFill)
 {
@@ -83,8 +85,16 @@ static void run_once(int round)
 		micro[i] = (u8)(i ^ round);
 	mtvu_write_micro_mem(0x100, micro, sizeof(micro));
 	mtvu_write_data_mem(0x40, data, sizeof(data));
+	vuRegs[0].VI[REG_VPU_STAT].UL &= ~0x100u;
 	mtvu_execute_vu(0x12, 7, 9, 0);
 	mtvu_wait_vu();
+	CHECK(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100, "an interpreter VU1 runs with VPU_STAT's busy bit set");
+	vuRegs[0].VI[REG_VPU_STAT].UL &= ~0x100u;
+	CpuVU1 = &vu1_rec_stub;
+	mtvu_execute_vu(0x12, 7, 9, 0);
+	mtvu_wait_vu();
+	CpuVU1 = &vu1_stub;
+	CHECK(!(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100), "microVU1 is not given VPU_STAT's busy bit");
 	CHECK(vu_cleared_addr == 0x100 && vu_cleared_size == sizeof(micro), "micro write clears its range");
 	CHECK(!memcmp(&vuRegs[1].Micro[0x100], micro, sizeof(micro)), "micro write lands");
 	CHECK(!memcmp(&vuRegs[1].Mem[0x40], data, sizeof(data)), "data write lands");

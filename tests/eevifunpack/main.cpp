@@ -88,7 +88,9 @@ alignas(16) u8 s_emuconfig[sizeof(Pcsx2Config)];
 asm(".globl EmuConfig\n.set EmuConfig, s_emuconfig");
 
 void vifExecQueue(int idx) { mix(0x01); mix((u32)idx); }
+#ifndef __SWITCH2__ /* Vif_Unpack.c's own there: the C unpack */
 void dVifReset(int idx) { mix(0x02); mix((u32)idx); }
+#endif
 /* The VU1 thread takes VIF1's state with the data and runs the same loop
  * on its own copy. */
 static void mtvu_unpack(const u8* data, u32 size);
@@ -134,7 +136,9 @@ extern "C" {
 vifStruct* mtvu_vif(void) { return &s_mtvu_vif; }
 VIFregisters* mtvu_vif_regs(void) { return &s_mtvu_regs; }
 void mtvu_vif_unpack(const u8* data, u32 size) { mtvu_unpack(data, size); }
+#ifndef __SWITCH2__
 void dvif_unpack(int idx, const u8* data, int isFill) { dynarec(idx, data, isFill); }
+#endif
 }
 #define MTVU_VIF      (s_mtvu_vif)
 #define MTVU_VIFREGS  (s_mtvu_regs)

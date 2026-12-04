@@ -48,6 +48,20 @@ static __fi VIFregisters* unpack_vif_regs(int idx)
 	return (idx && EMU_THREAD_VU1) ? mtvu_vif_regs() : VIF_XREGS(idx);
 }
 
+#if defined(__SWITCH2__)
+/* No VIF dynarec on Switch 2: its entry points, the EE's and the VU1
+ * thread's, run the C unpack. */
+void dVifReset(int idx)
+{
+	(void)idx;
+}
+
+void dvif_unpack(int idx, const u8* data, int isFill)
+{
+	_nVifUnpack(idx, data, unpack_vif_regs(idx)->mode, isFill != 0);
+}
+#endif
+
 /* The unpack workers, one concrete set per (mode, doMask) pair and source
  * type.
  *
@@ -318,9 +332,7 @@ void resetNewVif(int idx)
 	vifUnpackBuffer[idx].bSize = 0;
 	memset(vifUnpackBuffer[idx].buffer, 0, sizeof(vifUnpackBuffer[idx].buffer));
 
-#if !defined(__SWITCH2__)
 	dVifReset(idx);
-#endif
 }
 
 /* The rest of an UNPACK whose state does not add up, which only a
@@ -370,13 +382,7 @@ int vif_unpack(int idx, const u8* data)
 		}
 
 		if (!idx || !EMU_THREAD_VU1)
-		{
-#if !defined(__SWITCH2__)
 			dvif_unpack(idx, data, isFill);
-#else
-			_nVifUnpack(idx, data, vifRegs->mode, isFill);
-#endif
-		}
 		else
 			mtvu_vif_unpack(data, size);
 

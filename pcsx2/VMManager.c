@@ -299,14 +299,6 @@ void vm_load_settings(void)
 	EmuConfig = *host_option_config();
 	emu_config_copy_runtime(&EmuConfig, &runtime);
 	emu_config_apply_option_fixups(&EmuConfig);
-#if defined(__SWITCH2__)
-	/* MTVU is only opened beside microVU1, which this build has none of. */
-	if (EmuConfig.Speedhacks.vuThread)
-	{
-		log_cb(RETRO_LOG_WARN, "MTVU needs the VU1 recompiler, which this build does not have; turning it off.\n");
-		EmuConfig.Speedhacks.vuThread = false;
-	}
-#endif
 	if (vtlb_fastmem_unavailable)
 		EmuConfig.Cpu.Recompiler.EnableFastmem = false;
 	/* The first memory card is named after the content. */
@@ -937,6 +929,9 @@ static void InitializeCPUProviders(void)
 #else
 	psxRec.Reserve();
 	recCpu.Reserve();
+	/* VU1 on its own thread runs the interpreter, as Switch 2 has no
+	 * microVU. */
+	mtvu_open();
 #endif
 
 #if !defined(__SWITCH2__)
@@ -973,6 +968,7 @@ static void ShutdownCPUProviders(void)
 	psxRec.Shutdown();
 	recCpu.Shutdown();
 #else
+	mtvu_close();
 	psxRec.Shutdown();
 	recCpu.Shutdown();
 #endif
