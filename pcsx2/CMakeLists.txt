@@ -92,7 +92,7 @@ if(ANDROID)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE WANT_IFADDRS)
 endif()
 
-if(SWITCH2)
+if(NINTENDO_SWITCH2)
 	# What RetroArch's Makefile.libounce defines: libounce is libnx-shaped,
 	# so libretro-common takes its libnx paths, and the toolchain is not Linux.
 	target_compile_definitions(PCSX2_FLAGS INTERFACE __SWITCH2__ __SWITCH__=1 SWITCH=1 HAVE_LIBNX=1)
@@ -824,7 +824,7 @@ set(pcsx2DEV9Headers
 # The network behind the SMAP. libounce has no socket API, so the Switch 2
 # gets the adapter without one (net_none.c): DEV9, its HDD and the arcade
 # boards still work, and Ethernet reports no link.
-if(SWITCH2)
+if(NINTENDO_SWITCH2)
 	list(APPEND pcsx2DEV9Sources DEV9/net_none.c)
 else()
 	list(APPEND pcsx2DEV9Sources
@@ -915,7 +915,7 @@ set(pcsx2ZipToolsHeaders)
 # interpreters are used instead; a hardware renderer (paraLLEl-GS) avoids the
 # x86 GS SW rasterizer codegen. Emptied here so the lists below expand to
 # nothing on aarch64 while x86_64 is unaffected.
-if(NOT _M_X86 AND NOT SWITCH2)
+if(NOT _M_X86 AND NOT NINTENDO_SWITCH2)
 	# CpuState.c lives under x86/ but only defines the EE/IOP/FPU register
 	# state (cpuRegs/psxRegs/fpuRegs) that the interpreter needs too, so keep it.
 	# Everything else here is the x86 recompiler; arm64 provides its own
