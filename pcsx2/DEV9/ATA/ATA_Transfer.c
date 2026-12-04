@@ -130,14 +130,18 @@ bool ata_write_queue_init(ata_write_queue_t* q)
 	return true;
 }
 
+/* Every queued write holds a buffer, of which there are fewer (and the
+ * one spare) than nodes. */
+typedef char ata_nodes_outnumber_buffers[ATA_WRITE_NODES > ATA_WRITE_BUFS + 1 ? 1 : -1];
+
 /* Used by single queue thread (i.e. EE) */
 void ata_write_queue_enqueue(ata_write_queue_t* q, const ata_write_entry_t* entry)
 {
-	/* A node back from the IO thread, or (every one still queued) one of
-	 * its own; next entry, and assigned to head */
+	/* A node back from the IO thread: there is one, as each queued write
+	 * holds one of fewer buffers; next entry, and assigned to head */
 	ata_queue_node_t* newHead = (ata_queue_node_t*)ata_return_list_take(&q->free_nodes);
 	ata_queue_node_t* newEntry;
-	if (!newHead && !(newHead = (ata_queue_node_t*)calloc(1, sizeof(*newHead))))
+	if (!newHead)
 		abort();
 	newHead->next = NULL;
 	retro_atomic_int_init(&newHead->ready, 0);
@@ -170,15 +174,13 @@ bool ata_write_queue_dequeue(ata_write_queue_t* q, ata_write_entry_t* entry)
 uint8_t* ata_write_buf_take(ata_write_queue_t* q, uint32_t length)
 {
 	ata_write_buf_t* b = NULL;
-	if (length <= ATA_WRITE_BUF_SECTORS * 512)
+	if (length <= ATA_WRITE_BUF_BYTES)
 	{
 		if ((b = q->spare))
 			q->spare = NULL;
 		else
 			b = (ata_write_buf_t*)ata_return_list_take(&q->free_bufs);
 	}
-	if (!b)
-		b = ata_write_buf_new(length);
 	return b ? b->bytes : NULL;
 }
 

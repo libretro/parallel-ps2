@@ -47,6 +47,8 @@ void ata_async(ata_state_t* ata, uint32_t cycles) { (void)ata; (void)cycles; }
 void ata_read_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size) { (void)ata; (void)pMem; (void)size; }
 void ata_read_pump(ata_state_t* ata) { (void)ata; }
 int ata_read_ready(ata_state_t* ata) { (void)ata; return 0; }
+void ata_write_pump(ata_state_t* ata) { (void)ata; }
+int ata_write_landed(ata_state_t* ata) { (void)ata; return 0; }
 void ata_write_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size) { (void)ata; (void)pMem; (void)size; }
 
 void tx_put(const void* head, int head_len, const void* tail, int tail_len) { (void)head; (void)head_len; (void)tail; (void)tail_len; }

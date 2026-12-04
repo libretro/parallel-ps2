@@ -53,11 +53,14 @@ static void ata_drq_cmd_dma_data_from_host(ata_state_t* ata)
 	ata->nsectorLeft = ata->nsector;
 	/* (a buffer a command before took and never queued is kept for this) */
 	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
-	ata->currentWrite = ata_write_buf_take(&ata->writeQueue, (uint32_t)(ata->nsector * 512));
-	if (!ata->currentWrite)
-		abort();
-	ata->currentWriteLength = (uint32_t)(ata->nsector * 512);
+	ata->currentWrite        = NULL;
+	ata->currentWriteLength  = 0;
 	ata->currentWriteSectors = (uint64_t)ata_hdd_get_lba(ata);
+	ata->wrTransferred       = 0;
+	ata->wrBase              = 0;
+	ata->wrLanded            = 0;
+	ata->wrStaged            = 0;
+	ata->wrFinishing         = false;
 
 	ata->regStatus &= ~ATA_STAT_BUSY;
 	ata->regStatus |= ATA_STAT_DRQ;
@@ -68,11 +71,9 @@ static void ata_drq_cmd_dma_data_from_host(ata_state_t* ata)
 
 static void ata_post_cmd_dma_data_from_host(ata_state_t* ata)
 {
-	ata_write_entry_t entry;
-	entry.data = ata->currentWrite;
-	entry.sector = ata->currentWriteSectors;
-	entry.length = ata->currentWriteLength;
-	ata_write_queue_enqueue(&ata->writeQueue, &entry);
+	/* Its data is queued as it lands; a chunk short of what the guest
+	 * failed to send is not written. */
+	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
 	ata->currentWrite = NULL;
 	ata->currentWriteLength = 0;
 	ata->currentWriteSectors = 0;
@@ -150,36 +151,108 @@ void ata_read_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size)
 	}
 }
 
+/* Copies up to n bytes of the DMA write into its buffers, queueing each
+ * one as it fills; stops when none is free. Returns the bytes taken. */
+static int ata_write_place(ata_state_t* ata, const uint8_t* src, int n)
+{
+	const int total = ata->nsector * 512;
+	int done = 0;
+
+	while (done < n)
+	{
+		int at, c;
+		if (!ata->currentWrite)
+		{
+			const int left = total - ata->wrBase;
+			if (!(ata->currentWrite = ata_write_buf_take(&ata->writeQueue, ATA_WRITE_BUF_BYTES)))
+				break;
+			ata->currentWriteLength = (uint32_t)(left < ATA_WRITE_BUF_BYTES ? left : ATA_WRITE_BUF_BYTES);
+		}
+		at = ata->wrLanded - ata->wrBase;
+		c  = (int)ata->currentWriteLength - at;
+		if (c > n - done)
+			c = n - done;
+		memcpy(ata->currentWrite + at, src + done, (size_t)c);
+		done          += c;
+		ata->wrLanded += c;
+		if (at + c == (int)ata->currentWriteLength)
+		{
+			ata_write_entry_t entry;
+			entry.data   = ata->currentWrite;
+			entry.sector = ata->currentWriteSectors + (uint64_t)(ata->wrBase / 512);
+			entry.length = ata->currentWriteLength;
+			ata_write_queue_enqueue(&ata->writeQueue, &entry);
+			ata->wrBase      += (int)ata->currentWriteLength;
+			ata->currentWrite = NULL;
+			/* written now, so the buffer comes back for what follows */
+			ata_io_request(ata, &ata->ioWrite);
+		}
+	}
+	return done;
+}
+
+int ata_write_landed(ata_state_t* ata)
+{
+	return ata->wrLanded;
+}
+
+void ata_write_pump(ata_state_t* ata)
+{
+	if (ata->wrStaged)
+	{
+		const int n = ata_write_place(ata, ata->wrStage, ata->wrStaged);
+		if (n)
+		{
+			ata->wrStaged -= n;
+			memmove(ata->wrStage, ata->wrStage + n, (size_t)ata->wrStaged);
+		}
+	}
+	if (ata->wrFinishing && !ata->wrStaged)
+	{
+		ata->wrFinishing = false;
+		ata_hdd_set_error_at_transfer_end(ata);
+		ata->nsector       = 0;
+		ata->wrTransferred = 0;
+		ata_post_cmd_dma_data_from_host(ata);
+	}
+}
+
 void ata_write_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size)
 {
 	if ((ata->udmaMode >= 0) && dev9_ata_dma_enabled())
 	{
+		const int total = ata->nsector * 512;
 		log_cb(RETRO_LOG_DEBUG, "DEV9: DMA write, size %i, transferred %i, total size %i\n",
-				size, ata->wrTransferred, ata->nsector * 512);
+				size, ata->wrTransferred, total);
 
 		/* Only what the command's nsector sectors hold is written; a guest
-		 * DMA longer than that has its tail dropped. */
+		 * DMA longer than that has its tail dropped. What no buffer is
+		 * free for waits in wrStage, after what already waits there. */
 		{
-			const int total = ata->nsector * 512;
-			int       room  = (ata->currentWrite && total > ata->wrTransferred)
-				? total - ata->wrTransferred : 0;
+			int take = total > ata->wrTransferred ? total - ata->wrTransferred : 0;
+			int placed;
 
-			if (room > size)
-				room = size;
-			if (room > 0)
-				memcpy(&ata->currentWrite[ata->wrTransferred], pMem, (size_t)room);
+			if (take > size)
+				take = size;
+			ata_write_pump(ata);
+			placed = ata->wrStaged ? 0 : ata_write_place(ata, pMem, take);
+			if (placed < take)
+			{
+				int n = take - placed;
+				if (n > ATA_WRITE_STAGE_BYTES - ata->wrStaged)
+				{
+					log_cb(RETRO_LOG_ERROR, "DEV9: ATA: DMA write past the SPEED FIFO\n");
+					n = ATA_WRITE_STAGE_BYTES - ata->wrStaged;
+				}
+				memcpy(ata->wrStage + ata->wrStaged, pMem + placed, (size_t)n);
+				ata->wrStaged += n;
+			}
 		}
 
 		ata->wrTransferred += size;
-
-		if (ata->wrTransferred >= ata->nsector * 512)
-		{
-			ata_hdd_set_error_at_transfer_end(ata);
-
-			ata->nsector = 0;
-			ata->wrTransferred = 0;
-			ata_post_cmd_dma_data_from_host(ata);
-		}
+		if (total > 0 && ata->wrTransferred >= total)
+			ata->wrFinishing = true;
+		ata_write_pump(ata);
 	}
 }
 

@@ -102,13 +102,18 @@ extern retro_log_printf_t log_cb;
  * Nothing is allocated while the guest writes: the queue's nodes and the
  * writes' data buffers come from pools made with the queue, and the IO
  * thread hands each back once written, through a return list of the same
- * kind (it the producer, the EE thread the consumer). A write longer than
- * a pooled buffer holds (past ATA_WRITE_BUF_SECTORS, an LBA48 command) or
- * one with every buffer still queued is given one of its own, freed when
- * written. */
+ * kind (it the producer, the EE thread the consumer). A DMA write is
+ * queued a buffer of ATA_WRITE_BUF_SECTORS at a time as it fills; with
+ * every buffer queued, what the guest sends waits in the SPEED FIFO's
+ * room (wrStage) and the FIFO takes no more until one comes back. Every
+ * queued write holds a buffer, so the nodes cannot run out. */
 #define ATA_WRITE_NODES       64
 #define ATA_WRITE_BUFS        16
 #define ATA_WRITE_BUF_SECTORS 256
+#define ATA_WRITE_BUF_BYTES   (ATA_WRITE_BUF_SECTORS * 512)
+/* The SPEED FIFO's 16 sectors (SPD_DBUF_AVAIL_MAX): the most the guest
+ * can send past what the drive has taken. */
+#define ATA_WRITE_STAGE_BYTES (16 * 512)
 
 /* A pooled element's place in its pool's return list: the IO thread
  * puts, the EE thread takes, and one element always sits in the list as
@@ -166,8 +171,8 @@ void ata_write_queue_destroy(ata_write_queue_t* q);
 void ata_write_queue_enqueue(ata_write_queue_t* q, const ata_write_entry_t* entry);
 /* Used by single worker thread (i.e. IO) */
 bool ata_write_queue_dequeue(ata_write_queue_t* q, ata_write_entry_t* entry);
-/* A write's data buffer of length bytes (EE thread); NULL when none can
- * be had. */
+/* A pooled buffer for length bytes, at most ATA_WRITE_BUF_BYTES (EE
+ * thread); NULL while every one is queued. */
 uint8_t* ata_write_buf_take(ata_write_queue_t* q, uint32_t length);
 /* Hands a dequeued write's data back once written (IO thread). */
 void ata_write_buf_give(ata_write_queue_t* q, uint8_t* data);
@@ -226,6 +231,15 @@ typedef struct ata_state
 	 * Max tranfer on 48bit is 65536*512 = 32MB */
 	int rdTransferred;
 	int wrTransferred;
+
+	/* The DMA write command's data (EE thread): where currentWrite starts
+	 * in it, the bytes in buffers, the bytes waiting in wrStage for one,
+	 * and whether the guest has sent it all and it ends once they land. */
+	int wrBase;
+	int wrLanded;
+	int wrStaged;
+	bool wrFinishing;
+	uint8_t wrStage[ATA_WRITE_STAGE_BYTES];
 
 	/* The read command's data (EE thread): its bytes, the chunks they
 	 * make, how many of those the IO thread has read, the one it is
@@ -411,6 +425,12 @@ uint8_t* ata_read_at(ata_state_t* ata, int offset);
 void ata_read_pump(ata_state_t* ata);
 /* Bytes of the read command's data read off the image. */
 int ata_read_ready(ata_state_t* ata);
+/* Moves the DMA write's waiting data into a buffer back from the IO
+ * thread, and ends the command once all of it is queued; never waits. */
+void ata_write_pump(ata_state_t* ata);
+/* Bytes of the DMA write command's data in buffers: what the SPEED FIFO
+ * has passed on. */
+int ata_write_landed(ata_state_t* ata);
 /* Ends a read command the host failed to read the image for: an
  * uncorrectable-data error, and no data. */
 void ata_hdd_read_failed(ata_state_t* ata);

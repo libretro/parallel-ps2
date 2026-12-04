@@ -37,6 +37,11 @@ static void ata_reset_begin(ata_state_t* ata)
 	ata->rdChunks     = 0;
 	ata->rdChunksDone = 0;
 	ata->rdNeed       = 0;
+	/* And a write: what it queued is written, the rest dropped. */
+	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
+	ata->currentWrite = NULL;
+	ata->wrStaged     = 0;
+	ata->wrFinishing  = false;
 	ata_pre_cmd_execute_device_diag(ata);
 }
 
@@ -417,8 +422,10 @@ void ata_async(ata_state_t* ata, uint32_t cycles)
 	if (!ata->hddImage && !ata->hddImg)
 		return;
 
-	/* A read's next chunk, while the guest takes this one. */
+	/* A read's next chunk, while the guest takes this one; a write's
+	 * waiting data, into a buffer back from the IO thread. */
 	ata_read_pump(ata);
+	ata_write_pump(ata);
 
 	if (ata->waitingCmd != NULL) /* Are we waiting to continue a command? */
 	{

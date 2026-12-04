@@ -311,12 +311,23 @@ static void HDDWriteFIFO(void)
 }
 static void HDDReadFIFO(void)
 {
-	if (dev9.ata->dmaReady && (dev9.if_ctrl & SPD_IF_ATA_DMAEN))
+	if (!(dev9.if_ctrl & SPD_IF_ATA_DMAEN))
+		return;
+	if (dev9.ata->dmaReady)
 	{
-		const int writeSectors = (dev9.fifo_bytes_write - dev9.fifo_bytes_read) / 512;
+		/* Only sectors the drive has a buffer for leave; the guest waits
+		 * for room. */
+		int writeSectors = (dev9.fifo_bytes_write - dev9.fifo_bytes_read) / 512;
+		int landed;
+		ata_write_pump(dev9.ata);
+		landed = ata_write_landed(dev9.ata) / 512 - (dev9.ata->nsector - dev9.ata->nsectorLeft);
+		if (writeSectors > landed)
+			writeSectors = landed > 0 ? landed : 0;
 		dev9.fifo_bytes_read += writeSectors * 512;
 		dev9.ata->nsectorLeft -= writeSectors;
 	}
+	else /* the write took it all, ending */
+		dev9.fifo_bytes_read = dev9.fifo_bytes_write;
 	/* FIFOIntr(); */
 }
 void IOPReadFIFO(int bytes);
@@ -1086,8 +1097,8 @@ void DEV9writeDMA8Mem(u32* pMem, int size)
 			dev9.xfr_ctrl & SPD_XFR_WRITE)
 		{
 			IOPWriteFIFO(size);
-			HDDReadFIFO();
 			ata_write_dma8_mem(dev9.ata, (u8*)pMem, size);
+			HDDReadFIFO();
 			FIFOIntr();
 		}
 	}

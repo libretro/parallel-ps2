@@ -18,7 +18,9 @@
  * and writes (ATA_COUNT_ALLOCS, where build.sh wraps malloc): nothing,
  * a dynamic VHD's new blocks included. An LBA48 read of many chunks then
  * goes out by DMA as the disk reads it, across the two read slots, and
- * sees a write still queued in its range; it allocates nothing either. Its writes are each written
+ * sees a write still queued in its range; it allocates nothing either.
+ * So does an LBA48 write of many buffers' worth, sent by DMA no faster
+ * than the SPEED FIFO lets it while every buffer is queued. Its writes are each written
  * before the next is queued, so the buffers queued stay within the
  * pool (a guest that queues more is given buffers of its own).
  */
@@ -155,6 +157,12 @@ static void set_read(ata_state_t* ata)
 	ata->nsector   = pending_count;
 }
 
+static void tick(ata_state_t* ata)
+{
+	ata->regStatus = ATA_STAT_READY;
+	ata_async(ata, 0);
+}
+
 static void queue_write(ata_state_t* ata)
 {
 	ata_write_entry_t entry;
@@ -162,11 +170,14 @@ static void queue_write(ata_state_t* ata)
 	int lba   = (int)(rng() % (REGION_SECTORS - MAX_RUN));
 	int s, i;
 
-	entry.data   = ata_write_buf_take(&ata->writeQueue, (uint32_t)count * 512);
+	/* With every buffer queued the guest waits for the IO thread. */
+	while (!(entry.data = ata_write_buf_take(&ata->writeQueue, (uint32_t)count * 512)))
+	{
+		tick(ata);
+		sthread_yield();
+	}
 	entry.sector = (uint64_t)lba;
 	entry.length = (uint32_t)count * 512;
-	if (!entry.data)
-		abort();
 	for (s = 0; s < count; s++)
 	{
 		unsigned stamp = stamp_next++;
@@ -175,12 +186,6 @@ static void queue_write(ata_state_t* ata)
 		model[lba + s] = stamp;
 	}
 	ata_write_queue_enqueue(&ata->writeQueue, &entry);
-}
-
-static void tick(ata_state_t* ata)
-{
-	ata->regStatus = ATA_STAT_READY;
-	ata_async(ata, 0);
 }
 
 static void op(ata_state_t* ata)
@@ -432,6 +437,137 @@ static void check_big_read(void)
 	(void)stalls;
 }
 
+/* An LBA48 write of BIG_WRITE sectors, five buffers' worth, sent by DMA
+ * in uneven pieces with no more past what the drive has taken than the
+ * SPEED FIFO holds, while every pooled buffer starts out queued behind
+ * writes the IO thread has not been asked to make: the write waits in
+ * the FIFO's room until buffers come back, and lands whole. */
+#define BIG_WRITE     1200
+#define BIG_WRITE_LBA 100
+static uint8_t big_written(unsigned sector, unsigned i)
+{
+	return (uint8_t)(sector * 7u + i * 13u + 1u);
+}
+static void check_big_write(void)
+{
+	static const char* path = "ata_bigw.img";
+	static uint8_t iop[24 * 1024];
+	uint8_t* held[ATA_WRITE_BUFS + 1];
+	ata_state_t* ata;
+	unsigned s, i, nheld = 0;
+	int at = 0, staged = 0;
+	FILE* f;
+
+	if (!(f = fopen(path, "wb")))
+	{
+		fail("big write: image", 0, 0);
+		return;
+	}
+	for (s = 0; s < BIG_SECTORS; s++)
+		for (i = 0; i < 512; i++)
+			fputc(fixed_byte(s, i), f);
+	fclose(f);
+	ata = ata_new();
+	if (!ata || ata_open(ata, path, BIG_SECTORS) != 0)
+	{
+		fail("big write: ata_open", 0, 0);
+		return;
+	}
+	s_dma_enabled  = 1;
+	ata->udmaMode  = 5;
+	ata->regSelect = 0x40;
+	ata->lba48     = true;
+
+	/* every buffer taken: the write starts with none */
+	while (nheld < ATA_WRITE_BUFS + 1 && (held[nheld] = ata_write_buf_take(&ata->writeQueue, 512)))
+		nheld++;
+
+#ifdef ATA_COUNT_ALLOCS
+	retro_atomic_store_release_int(&s_allocs, 0);
+	retro_atomic_store_release_int(&s_counting, 1);
+#endif
+	ata_hdd_set_lba(ata, BIG_WRITE_LBA);
+	ata->nsector             = BIG_WRITE;
+	ata->nsectorLeft         = BIG_WRITE;
+	ata->wrTransferred       = 0;
+	ata->wrBase              = 0;
+	ata->wrLanded            = 0;
+	ata->wrStaged            = 0;
+	ata->wrFinishing         = false;
+	ata->currentWrite        = NULL;
+	ata->currentWriteSectors = BIG_WRITE_LBA;
+	ata->dmaReady            = true;
+	while (at < BIG_WRITE * 512)
+	{
+		int room = ata_write_landed(ata) + ATA_WRITE_STAGE_BYTES - at;
+		int n    = (int)(512 * (1 + rng() % (sizeof(iop) / 512)));
+		if (room <= 0)
+		{
+			/* the FIFO is full: hand the buffers back as written */
+			staged = 1;
+			if (nheld)
+			{
+				ata_write_entry_t entry;
+				entry.data   = held[--nheld];
+				entry.sector = BIG_SECTORS - 1;
+				entry.length = 512;
+				for (i = 0; i < 512; i++)
+					entry.data[i] = fixed_byte(BIG_SECTORS - 1, i);
+				ata_write_queue_enqueue(&ata->writeQueue, &entry);
+				ata_io_request(ata, &ata->ioWrite);
+			}
+			ata_write_pump(ata);
+			sthread_yield();
+			continue;
+		}
+		if (n > room)
+			n = room;
+		if (n > BIG_WRITE * 512 - at)
+			n = BIG_WRITE * 512 - at;
+		for (i = 0; i < (unsigned)n; i++)
+			iop[i] = big_written(BIG_WRITE_LBA + (unsigned)(at + (int)i) / 512, (unsigned)(at + (int)i) % 512);
+		ata_write_dma8_mem(ata, iop, n);
+		at += n;
+	}
+	while (ata->dmaReady)
+	{
+		ata_write_pump(ata);
+		sthread_yield();
+	}
+#ifdef ATA_COUNT_ALLOCS
+	retro_atomic_store_release_int(&s_counting, 0);
+	if ((s = (unsigned)retro_atomic_load_acquire_int(&s_allocs)) != 0)
+		fail("big write: allocated during the command", (int)s, -1);
+#endif
+	if (!staged)
+		fail("big write: never waited for a buffer", -1, -1);
+	if (ata->regStatus & ATA_STAT_ERR)
+		fail("big write: ended in an error", -1, -1);
+	s_dma_enabled = 0;
+	ata_free(ata);
+
+	if (!(f = fopen(path, "rb")))
+	{
+		fail("big write: reopen", 0, 0);
+		return;
+	}
+	for (s = 0; s < BIG_SECTORS; s++)
+		for (i = 0; i < 512; i++)
+		{
+			const int c = fgetc(f);
+			const int want = s >= BIG_WRITE_LBA && s < BIG_WRITE_LBA + BIG_WRITE
+				? big_written(s, i) : fixed_byte(s, i);
+			if (c != want)
+			{
+				fail("big write: the image does not hold what was sent", (int)s, (int)i);
+				s = BIG_SECTORS;
+				break;
+			}
+		}
+	fclose(f);
+	remove(path);
+}
+
 /* A guest DMA longer than the command's sectors: a write keeps only what
  * the sectors hold, a read gives the sectors and then zeroes. */
 static void check_dma_bounds(const char* path)
@@ -453,12 +589,14 @@ static void check_dma_bounds(const char* path)
 	ata_hdd_set_lba(ata, 0);
 
 	ata->nsector             = 1;
+	/* as ata_hdd_write_dma leaves it for the DMA */
 	ata->wrTransferred       = 0;
-	ata->currentWrite        = ata_write_buf_take(&ata->writeQueue, 512);
-	ata->currentWriteLength  = 512;
+	ata->wrBase              = 0;
+	ata->wrLanded            = 0;
+	ata->wrStaged            = 0;
+	ata->currentWrite        = NULL;
 	ata->currentWriteSectors = 0;
-	if (!ata->currentWrite)
-		abort();
+	ata->dmaReady            = true;
 	memset(iop, 0x5a, 4096);
 	ata_write_dma8_mem(ata, iop, 4096);
 	if (ata->currentWrite != NULL || ata->wrTransferred != 0)
@@ -610,7 +748,10 @@ int main(int argc, char** argv)
 	check_dma_bounds(path);
 	check_hdd_id(path);
 	if (s_kind == HDD_IMAGE_RAW)
+	{
 		check_big_read();
+		check_big_write();
+	}
 	remove(path);
 
 	if (failures)
