@@ -26,6 +26,7 @@
 #include "GSTCSurface.h"
 #include "GSTCHashCache.h"
 #include "GSTCPaletteMap.h"
+#include "GSTCTranslate.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -243,19 +244,6 @@ public:
 		u32 age;
 	};
 
-	struct SurfaceOffsetKeyElem
-	{
-		u32 psm;
-		u32 bp;
-		u32 bw;
-		GSVector4i rect;
-	};
-
-	struct SurfaceOffsetKey
-	{
-		SurfaceOffsetKeyElem elems[2];  // A and B elems.
-	};
-
 	struct SurfaceOffset
 	{
 		bool is_valid;
@@ -337,16 +325,7 @@ private:
 	void ClearMoveRemaps();
 	MoveRemap* BuildMoveRemap(const u32 move[12], Target* src, Target* dst);
 
-	/* When the cache passes this it is emptied outright. It was 65535,
-	 * and the constructor reserved that many buckets - half a megabyte of
-	 * pointers, touched at random by every lookup, for entries that are
-	 * one per pair of overlapping surfaces. The reserve is gone; the map
-	 * grows into what it needs, and 4096 is still far more than a frame
-	 * asks for. */
-	constexpr static size_t S_SURFACE_OFFSET_CACHE_MAX_SIZE = 4096;
-	/* SurfaceOffsetKey -> SurfaceOffset in a GSFlatMap, the key packed
-	 * into fourteen words (SurfaceOffsetCacheKey: the elements' psm, bp,
-	 * bw and rect, no padding to compare), the offset into five. */
+	/* Surface offsets found, by their two areas (GSTCTranslate.h) */
 	gs_flat_map_t m_surface_offset_cache;
 
 	Source* m_temporary_source = nullptr; // invalidated after the draw
@@ -514,11 +493,20 @@ public:
 	bool RelayoutTarget(Target* t, u32 tbw, bool keep_none = false, const GSVector4i& draw_rect = GSVector4i::zero());
 	static bool FullRectDirty(Target* target, u32 rgba_mask);
 	static bool FullRectDirty(Target* target);
-	bool CanTranslate(u32 bp, u32 bw, u32 spsm, GSVector4i r, u32 dbp, u32 dpsm, u32 dbw);
-	GSVector4i TranslateAlignedRectByPage(u32 tbp, u32 tebp, u32 tbw, u32 tpsm, u32 sbp, u32 spsm, u32 sbw, GSVector4i src_r, bool is_invalidation = false);
-	GSVector4i TranslateAlignedRectByPage(Target* t, u32 sbp, u32 spsm, u32 sbw, GSVector4i src_r, bool is_invalidation = false);
-	void DirtyRectByPage(u32 sbp, u32 spsm, u32 sbw, Target* t, GSVector4i src_r);
-	void DirtyRectByPageOld(u32 sbp, u32 spsm, u32 sbw, Target* t, GSVector4i src_r);
+	static bool CanTranslate(u32 bp, u32 bw, u32 spsm, const GSVector4i& r, u32 dbp, u32 dpsm, u32 dbw)
+	{
+		return gs_tc_can_translate(bp, bw, spsm, r.v, dbp, dpsm, dbw);
+	}
+	static GSVector4i TranslateAlignedRectByPage(Target* t, u32 sbp, u32 spsm, u32 sbw, const GSVector4i& src_r, bool is_invalidation = false)
+	{
+		GSVector4i r;
+		gs_tc_translate_rect_by_page(r.v, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, sbp, spsm, sbw, src_r.v, is_invalidation);
+		return r;
+	}
+	static void DirtyRectByPage(u32 sbp, u32 spsm, u32 sbw, Target* t, const GSVector4i& src_r)
+	{
+		gs_tc_dirty_rect_by_page(sbp, spsm, sbw, t, src_r.v);
+	}
 	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size);
 	static float NativeSample(const Target* t);
 	/* Makes sure a palette for this CLUT exists, with its GS texture if
@@ -603,9 +591,27 @@ public:
 
 	void AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax);
 	void AttachPaletteToSource(Source* s, GSTexture* gpu_clut);
-	SurfaceOffset ComputeSurfaceOffset(const GSOffset& off, const GSVector4i& r, const Target* t);
-	SurfaceOffset ComputeSurfaceOffset(const uint32_t bp, const uint32_t bw, const uint32_t psm, const GSVector4i& r, const Target* t);
-	SurfaceOffset ComputeSurfaceOffset(const SurfaceOffsetKey& sok);
+	static SurfaceOffset SurfaceOffsetFrom(const gs_tc_surface_offset& so)
+	{
+		SurfaceOffset r;
+		r.is_valid = so.is_valid;
+		r.b2a_offset = GSVector4i(so.b2a[0], so.b2a[1], so.b2a[2], so.b2a[3]);
+		return r;
+	}
+	/* Where bp, bw, psm, r is in the target, unless it has dirty rects there */
+	SurfaceOffset ComputeSurfaceOffset(u32 bp, u32 bw, u32 psm, const GSVector4i& r, const Target* t)
+	{
+		if (!t)
+			return {false, GSVector4i::zero()};
+		return SurfaceOffsetFrom(gs_tc_surface_offset_in_target(&m_surface_offset_cache, bp, bw, psm, r.v, t));
+	}
+	/* Where area A is in area B */
+	SurfaceOffset SurfaceOffsetOf(u32 a_bp, u32 a_bw, u32 a_psm, const GSVector4i& a_r, u32 b_bp, u32 b_bw, u32 b_psm, const GSVector4i& b_r)
+	{
+		const gs_tc_area a = {a_psm, a_bp, a_bw, {a_r.x, a_r.y, a_r.z, a_r.w}};
+		const gs_tc_area b = {b_psm, b_bp, b_bw, {b_r.x, b_r.y, b_r.z, b_r.w}};
+		return SurfaceOffsetFrom(gs_tc_surface_offset_find(&m_surface_offset_cache, &a, &b));
+	}
 
 	/// Invalidates a temporary source, a partial copy only created from the current RT/DS for the current draw.
 	void InvalidateTemporarySource();

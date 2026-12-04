@@ -110,6 +110,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSurface.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCHashCache.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCPaletteMap.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCTranslate.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \

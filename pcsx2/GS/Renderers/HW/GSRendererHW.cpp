@@ -7466,17 +7466,8 @@ bool GSRendererHW::HasEEUpload(GSVector4i r)
 
 			if (!GSUtil::HasCompatibleBits(iter->blit.DPSM, m_cached_ctx.TEX0.PSM))
 			{
-				GSTextureCache::SurfaceOffsetKey sok;
-				sok.elems[0].bp = iter->blit.DBP;
-				sok.elems[0].bw = iter->blit.DBW;
-				sok.elems[0].psm = iter->blit.DPSM;
-				sok.elems[0].rect = iter->rect;
-				sok.elems[1].bp = m_cached_ctx.TEX0.TBP0;
-				sok.elems[1].bw = m_cached_ctx.TEX0.TBW;
-				sok.elems[1].psm = m_cached_ctx.TEX0.PSM;
-				sok.elems[1].rect = r;
-
-				rect = g_texture_cache->ComputeSurfaceOffset(sok).b2a_offset;
+				rect = g_texture_cache->SurfaceOffsetOf(iter->blit.DBP, iter->blit.DBW, iter->blit.DPSM, iter->rect,
+					m_cached_ctx.TEX0.TBP0, m_cached_ctx.TEX0.TBW, m_cached_ctx.TEX0.PSM, r).b2a_offset;
 			}
 			if (rect.rintersect(r).eq(r))
 				return true;
