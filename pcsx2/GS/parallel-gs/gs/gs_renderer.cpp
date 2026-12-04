@@ -1671,6 +1671,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	palette_uploads.reserve(CLUTInstances);
 	pending_copies.reserve(MaxPendingCopiesWithoutFlush + 1);
 	recycled_image_handles.reserve(MaxTextures);
+	retired_scratch.reserve(RETIRED_SCRATCH_MAX);
 	for (auto &bucket : recycled_image_pool)
 		bucket.reserve(RECYCLED_IMAGE_BUCKET_ROOM);
 	/* (the images and views those buckets and a pass's textures hold) */

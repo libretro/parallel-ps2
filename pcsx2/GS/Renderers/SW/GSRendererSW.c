@@ -1145,9 +1145,49 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 			}
 		}
 
+		/* Native and in parts (a wrap at 2048), or a texture that does
+		 * not map: a block row at a time into the room made at start, the
+		 * parts in the order the whole read lays them over each other (the
+		 * rows the bottom ones go to start on a block row), each row then
+		 * put in the texture. */
+		if (s == 1 && (size_t)pitch * psm->bs.y <= sw->output_size)
+		{
+			const int rows_top = r[3] - r[1];
+			const int cols_left = (r[2] - r[0]) * (gs_psm[cur->PSM].bpp / 8);
+			gs_texture_map m;
+			const int mapped = tex_map(sw->texture[index], &m, 0, 0, w, h);
+			int y0, y, sy;
+
+			for (y0 = 0; y0 < h; y0 += psm->bs.y)
+			{
+				const int rows = h - y0 < psm->bs.y ? h - y0 : psm->bs.y;
+				if (y0 < rows_top)
+				{
+					sy = r[1] + y0;
+					read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(r[0], sy, r[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
+					if (w_wrap)
+						read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
+				}
+				else
+				{
+					sy = rh[1] + (y0 - rows_top);
+					read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rh[0], sy, rh[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
+					if (w_wrap)
+						read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
+				}
+				if (mapped)
+					for (y = 0; y < rows; y++)
+						memcpy(m.bits + (size_t)(y0 + y) * m.pitch, sw->output + (size_t)y * pitch, (size_t)w * 4);
+				else
+					tex_update(sw->texture[index], 0, y0, w, y0 + rows, sw->output, pitch);
+			}
+			if (mapped)
+				sw->texture[index]->m_ops->unmap(sw->texture[index]);
+			return sw->texture[index];
+		}
+
 		/* (the whole read, past the room made at start for one larger
-		 * than a native mapped display needs: a wrap at 2048, a texture
-		 * that does not map) */
+		 * than a native display needs: 2x without the 2x memory) */
 		if (need > sw->output_size)
 		{
 			memalign_free(sw->output);
