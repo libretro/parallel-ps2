@@ -83,6 +83,9 @@ extern const struct VUmicroCpu vucpu_rec_vu1;
 
 void vucpu_rec_vu0_reserve(void);
 void vucpu_rec_vu1_reserve(void);
+/* arm64: whether that unit's microVU has its code cache (the host may
+ * refuse it); the interpreter runs the unit when not. */
+bool vucpu_rec_vu_ready(int unit);
 
 extern const struct VUmicroCpu* CpuVU0;
 extern const struct VUmicroCpu* CpuVU1;

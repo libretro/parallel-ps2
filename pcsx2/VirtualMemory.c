@@ -227,14 +227,20 @@ void vmm_free(const VirtualMemoryManager* m, void* address, size_t size)
 
 void vmm_bump_init(VirtualMemoryBumpAllocator* b, const VirtualMemoryManager* m, uptr offset, size_t size)
 {
-	retro_atomic_store_release_size(&b->cursor, (size_t)vmm_alloc(m, offset, size));
+	const size_t base = (size_t)vmm_alloc(m, offset, size);
+	b->end = base ? base + size : 0;
+	retro_atomic_store_release_size(&b->cursor, base);
 }
 
+/* NULL once the block is spent: the cursor runs on, nothing past end. */
 u8* vmm_bump_alloc(VirtualMemoryBumpAllocator* b, size_t size)
 {
+	const size_t len = pcsx2_page_align(size);
+	size_t at;
 	if (retro_atomic_load_acquire_size(&b->cursor) == 0)
 		return NULL;
-	return (u8*)retro_atomic_fetch_add_size(&b->cursor, pcsx2_page_align(size));
+	at = retro_atomic_fetch_add_size(&b->cursor, len);
+	return (len <= b->end && at <= b->end - len) ? (u8*)at : NULL;
 }
 
 void code_reserve_init(struct CodeReserve* r)

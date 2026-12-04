@@ -1256,6 +1256,10 @@ bool vtlb_Core_Alloc(void)
 
 #define PPMAP_SIZE (sizeof(*vtlbdata.ppmap) * VTLB_VMAP_ITEMS)
 
+/* Both come out of the host map's bump block (Memory.h). */
+PCSX2_STATIC_ASSERT(VMAP_SIZE + PPMAP_SIZE <= HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET,
+		"the vtlb maps outgrow the bump block");
+
 /* The LUT is only used for 1 game so we allocate it only when the gamefix is enabled (save 4MB) */
 /* However automatic gamefix is done after the standard init so a new init function was done. */
 void vtlb_Alloc_Ppmap(void)

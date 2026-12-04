@@ -553,8 +553,19 @@ static void mVUinit(microVU* mVU, uint vuIndex)
 	if (!s_mvu_cache[vuIndex])
 		s_mvu_cache[vuIndex] = (u8*)memjit_alloc(kMvuRecSize);
 	mVU->cache        = s_mvu_cache[vuIndex];
-	mVU->prog.codeReserveEnd = s_mvu_cache[vuIndex] + kMvuRecSize;
-	mVU->prog.codeEnd = mVU->prog.codeReserveEnd - (mVUcacheSafeZone * _1mb);
+	if (!mVU->cache || !mVU->mscalMemo)
+	{
+		/* The host refused the code memory: this VU stays on the
+		 * interpreter (vucpu_rec_vu_ready), and nothing is emitted. */
+		log_cb(RETRO_LOG_ERROR, "arm64 VU%u rec: no code cache; VU%u runs on the interpreter.\n", vuIndex, vuIndex);
+		mVU->cache = NULL;
+		mVU->prog.codeReserveEnd = mVU->prog.codeEnd = NULL;
+	}
+	else
+	{
+		mVU->prog.codeReserveEnd = s_mvu_cache[vuIndex] + kMvuRecSize;
+		mVU->prog.codeEnd = mVU->prog.codeReserveEnd - (mVUcacheSafeZone * _1mb);
+	}
 
 	mVU->regAlloc = &s_regAlloc[mVU->index];
 	mVUra_init(mVU->regAlloc, mVU->index);
@@ -564,6 +575,8 @@ static void mVUinit(microVU* mVU, uint vuIndex)
 static void mVUreset(microVU* mVU, bool resetReserve)
 {
 	u32 i;
+	if (!mVU->cache)
+		return; /* refused at mVUinit: never selected, nothing to emit into */
 	if (THREAD_VU1)
 	{
 		log_cb(RETRO_LOG_WARN, "mVU Reset\n");
@@ -923,6 +936,11 @@ static void rec_vu1_resume_xgkick(void)
 	if (!(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100))
 		return;
 	((mVUrecCallXG)microVU1.startFunctXG)();
+}
+
+bool vucpu_rec_vu_ready(int unit)
+{
+	return (unit ? microVU1.cache : microVU0.cache) != NULL;
 }
 
 void vucpu_rec_vu0_reserve(void)

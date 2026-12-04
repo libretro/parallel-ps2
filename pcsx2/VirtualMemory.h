@@ -62,6 +62,7 @@ void vmm_free(const VirtualMemoryManager* m, void* address, size_t size);
 typedef struct VirtualMemoryBumpAllocator
 {
 	retro_atomic_size_t cursor; /* next free address; 0 when the block was not mapped */
+	size_t end;                 /* one past the block */
 } VirtualMemoryBumpAllocator;
 
 void vmm_bump_init(VirtualMemoryBumpAllocator* b, const VirtualMemoryManager* m, uptr offset, size_t size);

@@ -24,6 +24,7 @@ int main(void)
 	u8* iop;
 	u8* vu;
 	u8* vmap;
+	u8* ppmap;
 	unsigned i;
 
 	assert(sizeof(EEVM_MemoryAllocMess) <= HOSTMEM_IOPMEM_OFFSET);
@@ -44,6 +45,10 @@ int main(void)
 		vmm_bump_init(&bump, &m, HOSTMEM_BUMP_OFFSET, HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET);
 		vmap = vmm_bump_alloc(&bump, 8 * 1024 * 1024);
 		assert(vmap && vmap + 8 * 1024 * 1024 <= m.baseptr + m.size);
+		/* the ppmap fits beside it, and the block gives nothing past its end */
+		ppmap = vmm_bump_alloc(&bump, 4 * 1024 * 1024);
+		assert(ppmap && ppmap + 4 * 1024 * 1024 <= m.baseptr + m.size);
+		assert(!vmm_bump_alloc(&bump, HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET));
 		ee[0] = 1;
 		iop[0] = 2;
 		vu[0] = 3;

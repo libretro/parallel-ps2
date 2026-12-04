@@ -2706,6 +2706,9 @@ static bool EmitCop2Macro(a64_emit* m, a64r gpr, u32 insn)
 	bool ok;
 	if (!recVUMacroIsMode0(insn))
 		{ Cop2CloseHold(m, gpr); return false; } /* CALLMS/CALLMSR/unknown -> C.29-1 interp call */
+	/* The emitters call stubs in microVU0's code cache: none, no native op. */
+	if (!vucpu_rec_vu_ready(0))
+		{ Cop2CloseHold(m, gpr); return false; }
 	/* VCLIP stays on the interpreter call PERMANENTLY (C.30-4 root cause,
 	 * GT3 black road): the interpreter's macro path keeps the live clip
 	 * shift register in VU->clipflag and commits it to VI[REG_CLIP_FLAG]

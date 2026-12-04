@@ -993,7 +993,7 @@ static void UpdateCPUImplementations(void)
 #ifdef ARCH_ARM64
 	/* C.30-1: microVU0 runs VU0 micro programs natively (macro-mode COP2 */
 	/* stays on the C.29-1 inline interpreter calls until C.30-2). */
-	if (EmuConfig.Cpu.Recompiler.EnableVU0 && !CHECK_VU_SOFT_REC(0))
+	if (EmuConfig.Cpu.Recompiler.EnableVU0 && !CHECK_VU_SOFT_REC(0) && vucpu_rec_vu_ready(0))
 		CpuVU0 = &vucpu_rec_vu0;
 #endif
 
@@ -1006,7 +1006,7 @@ static void UpdateCPUImplementations(void)
 #else
 	/* C.28-4: microVU1 (the armsx2 transplant, native VU codegen) is the VU1 */
 	/* provider -- verified register-exact against the interpreter. */
-	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1))
+	if (EmuConfig.Cpu.Recompiler.EnableVU1 && !CHECK_VU_SOFT_REC(1) && vucpu_rec_vu_ready(1))
 	{
 		CpuVU1 = &vucpu_rec_vu1;
 		log_cb(RETRO_LOG_INFO, "arm64 VU1 rec: microVU1 (native codegen) is the default provider.\n");
