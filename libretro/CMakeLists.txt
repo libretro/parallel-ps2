@@ -58,7 +58,7 @@ target_sources(pcsx2_libretro PRIVATE
 )
 
 # libounce delivers no fault signals: faulthandler.h with nothing behind it.
-if(SWITCH2)
+if(NINTENDO_SWITCH2)
    target_sources(pcsx2_libretro PRIVATE ${CMAKE_SOURCE_DIR}/libretro/faulthandler_none.c)
 else()
    target_sources(pcsx2_libretro PRIVATE
@@ -144,7 +144,7 @@ set_target_properties(pcsx2_libretro PROPERTIES
    PREFIX ""
 )
 
-if(SWITCH2)
+if(NINTENDO_SWITCH2)
 	set_target_properties(pcsx2_libretro PROPERTIES
 		SUFFIX ".elf"
 		NO_SONAME TRUE

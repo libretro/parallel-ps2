@@ -12,7 +12,7 @@ add_definitions(-DGIT_VERSION="${GIT_VERSION}")
 # Misc option
 #-------------------------------------------------------------------------------
 option(LIBRETRO "Enables building the libretro core" ON)
-option(SWITCH2 "Build for Nintendo Switch 2 (libounce)" OFF)
+option(NINTENDO_SWITCH2 "Build for Nintendo Switch 2 (libounce)" OFF)
 set(CMAKE_BUILD_PO FALSE)
 set(USE_SYSTEM_LIBS OFF)
 add_definitions(-D__LIBRETRO__)
@@ -35,12 +35,6 @@ endif()
 # anyone driving the build by hand.
 if(NOT WEBOS AND CMAKE_CXX_COMPILER MATCHES "webos")
 	set(WEBOS TRUE)
-endif()
-
-# The libounce CI template passes -DSWITCH2=ON; its toolchain file may name
-# the platform NINTENDO_SWITCH2 instead.
-if(NINTENDO_SWITCH2)
-	set(SWITCH2 ON)
 endif()
 
 #-------------------------------------------------------------------------------

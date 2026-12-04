@@ -130,7 +130,7 @@
             "inherits": "clang-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "SWITCH2": "ON"
+                "NINTENDO_SWITCH2": "ON"
             }
         }
     ]

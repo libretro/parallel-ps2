@@ -10,7 +10,7 @@ endif(LIBC_LIBRARIES)
 find_library(libm NAMES m)
 
 # OSX doesn't have rt. On Linux timer and aio dependency.
-if(SWITCH2)
+if(NINTENDO_SWITCH2)
 	# libounce doesn't provide librt or libdl; they're part of libc
 	# Just link m directly since find_library might not locate it
 	set(LIBC_LIBRARIES m)

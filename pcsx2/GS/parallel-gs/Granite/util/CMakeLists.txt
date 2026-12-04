@@ -29,7 +29,7 @@ target_include_directories(granite-util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # -I$(LIBRETRO_COMM_DIR)/include globally, so only CMake needed telling.
 target_include_directories(granite-util PUBLIC
         ${CMAKE_SOURCE_DIR}/libretro/libretro-common/include)
-if (NOT WIN32 AND NOT SWITCH2)
+if (NOT WIN32 AND NOT NINTENDO_SWITCH2)
     target_link_libraries(granite-util PUBLIC dl)
     # bionic has no librt (clock_*/timer_* live in libc); linking it
     # unconditionally fails the NDK lanes at final link with
