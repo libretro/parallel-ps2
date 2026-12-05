@@ -1383,6 +1383,9 @@ static int gl_dev_begin_present(gs_device* d, bool frame_skip)
 	return GS_PRESENT_OK;
 }
 
+/* Hands the frontend the frame present_rect drew. With no current frame
+ * the present has already handed it a dupe (GSPresent.c): a second call
+ * would be two frames in one retro_run. */
 static void gl_dev_end_present(gs_device* d)
 {
 	gs_device_gl* dev = GL_DEV(d);
@@ -1392,8 +1395,6 @@ static void gl_dev_end_present(gs_device* d)
 		const int h = (dev->present_size.x > 0) ? dev->present_size.y : dev->base.m_current->m_size.y;
 		video_cb(RETRO_HW_FRAME_BUFFER_VALID, (unsigned)w, (unsigned)h, 0);
 	}
-	else
-		video_cb(NULL, 0, 0, 0);
 	dev->present_size.x = 0;
 	dev->present_size.y = 0;
 }

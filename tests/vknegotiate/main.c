@@ -868,9 +868,15 @@ static void vn_latency_read(const void* d);
 static int s_content_on;
 static unsigned s_run;  /* retro_runs begun, counted from 1 */
 static void vn_content_frame(const void* d);
+/* video_cb calls in the vn_run under way, and vn_runs with more than one:
+ * a frontend shows one frame a retro_run. */
+static int s_in_run;
+static unsigned s_run_calls, s_extra_calls;
 static void vn_video(const void* d, unsigned w, unsigned h, size_t p)
 {
 	(void)p;
+	if (s_in_run && s_run_calls++)
+		s_extra_calls++;
 	if (d == RETRO_HW_FRAME_BUFFER_VALID)
 	{
 		s_last_w = w;
@@ -1307,7 +1313,10 @@ static void vn_run(void (*run)(void))
 	if (getenv("VN_COUNT_ALLOCS") && s_run == (unsigned)atoi(getenv("VN_COUNT_ALLOCS")))
 		vn_alloc_on = 1;
 #endif
+	s_in_run    = 1;
+	s_run_calls = 0;
 	run();
+	s_in_run    = 0;
 	if (getenv("VN_COUNT_CALLS"))
 		vc_report(s_run);
 	if (!s_late)
@@ -2263,6 +2272,8 @@ int main(int argc, char** argv)
 			printf("  render passes: %ld made while the frames ran\n", vn_pipes_read(&vn_passes_play));
 	}
 	printf("  %d frames run, %u presented, %u duped, %u as images\n", frames, s_frames, s_dupes, s_images);
+	if (s_extra_calls)
+		VN_FAIL("video_cb called %u times more than once in a retro_run", s_extra_calls);
 #ifdef VN_ALLOC_COUNT
 	if (getenv("VN_COUNT_ALLOCS"))
 	{

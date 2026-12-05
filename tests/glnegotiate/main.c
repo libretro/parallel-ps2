@@ -22,7 +22,9 @@
  * printed. GN_EXPECT_IMAGES is the least frames that must arrive as
  * images (1 with a BIOS). VN_COUNT_ALLOCS=n counts the core's
  * allocations from retro_run n on, as tests/vknegotiate does
- * (vknegotiate/corealloc.h, Linux).
+ * (vknegotiate/corealloc.h, Linux). VN_RUNAHEAD has each frame run from
+ * a same-instance state, loaded and run again, as runahead does;
+ * VN_LOADS the same with states for disk.
  *
  * Usage: glnegotiate <path-to-core> <scratch-dir> */
 
@@ -337,10 +339,19 @@ static void gn_read_image(unsigned w, unsigned h)
 	s_last_h = h;
 }
 
+/* video_cb calls in the retro_run under way; ones in no retro_run, and
+ * runs with more than one: a frontend shows one frame a retro_run. */
+static int s_in_run;
+static unsigned s_run_calls, s_extra_calls, s_outside_calls;
+
 static void gn_video(const void* data, unsigned w, unsigned h, size_t pitch)
 {
 	(void)pitch;
 	s_frames++;
+	if (!s_in_run)
+		s_outside_calls++;
+	else if (s_run_calls++)
+		s_extra_calls++;
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 		return;
 	s_images++;
@@ -394,6 +405,12 @@ static bool gn_environment(unsigned cmd, void* data)
 	struct retro_variable* var;
 	switch (cmd)
 	{
+		case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+			if (!getenv("VN_RUNAHEAD"))
+				return false;
+			if (data)
+				*(int*)data = RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+			return true;
 		case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 			((struct retro_log_callback*)data)->log = gn_log;
 			return true;
@@ -450,6 +467,17 @@ typedef void retro_set_input_state_t(retro_input_state_t);
 typedef void retro_simple_t(void);
 typedef bool retro_load_game_t(const struct retro_game_info*);
 typedef void retro_get_system_av_info_t(struct retro_system_av_info*);
+typedef size_t retro_serialize_size_t(void);
+typedef bool retro_serialize_t(void*, size_t);
+typedef bool retro_unserialize_t(const void*, size_t);
+
+static void gn_run(retro_simple_t* run)
+{
+	s_in_run    = 1;
+	s_run_calls = 0;
+	run();
+	s_in_run    = 0;
+}
 
 static int gn_copy(const char* src, const char* dst)
 {
@@ -483,6 +511,11 @@ int main(int argc, char** argv)
 	retro_simple_t *init_fn, *deinit_fn, *unload_game, *run;
 	retro_load_game_t* load_game;
 	retro_get_system_av_info_t* av_info;
+	retro_serialize_size_t* serialize_size;
+	retro_serialize_t* serialize;
+	retro_unserialize_t* unserialize;
+	unsigned char* state = NULL;
+	size_t state_size = 0;
 	struct retro_system_av_info av;
 	const char* bios = getenv("LRPS2_BIOS");
 	const int frames = getenv("GN_FRAMES") ? atoi(getenv("GN_FRAMES")) : 30;
@@ -534,8 +567,12 @@ int main(int argc, char** argv)
 	run             = (retro_simple_t*)gn_sym(h, "retro_run");
 	load_game       = (retro_load_game_t*)gn_sym(h, "retro_load_game");
 	av_info         = (retro_get_system_av_info_t*)gn_sym(h, "retro_get_system_av_info");
+	serialize_size  = (retro_serialize_size_t*)gn_sym(h, "retro_serialize_size");
+	serialize       = (retro_serialize_t*)gn_sym(h, "retro_serialize");
+	unserialize     = (retro_unserialize_t*)gn_sym(h, "retro_unserialize");
 	if (!set_environment || !set_video || !set_audio || !set_audio_batch || !set_poll || !set_input
-		|| !init_fn || !deinit_fn || !unload_game || !run || !load_game || !av_info)
+		|| !init_fn || !deinit_fn || !unload_game || !run || !load_game || !av_info
+		|| !serialize_size || !serialize || !unserialize)
 		GN_FAIL("core is missing a libretro export");
 
 	set_environment(gn_environment);
@@ -564,7 +601,21 @@ int main(int argc, char** argv)
 		if (getenv("VN_COUNT_ALLOCS") && frame + 1 == atoi(getenv("VN_COUNT_ALLOCS")))
 			vn_alloc_on = 1;
 #endif
-		run();
+		if (getenv("VN_RUNAHEAD") || getenv("VN_LOADS"))
+		{
+			/* (the frontend's buffer, made once) */
+			if (!state)
+			{
+				state_size = serialize_size();
+				state = (unsigned char*)malloc(state_size);
+			}
+			if (!state || !serialize(state, state_size))
+				GN_FAIL("cannot take a state before retro_run %d", frame + 1);
+			gn_run(run);
+			if (!unserialize(state, state_size))
+				GN_FAIL("cannot load the state before retro_run %d", frame + 1);
+		}
+		gn_run(run);
 	}
 #ifdef VN_ALLOC_COUNT
 	if (getenv("VN_COUNT_ALLOCS"))
@@ -574,6 +625,9 @@ int main(int argc, char** argv)
 	}
 #endif
 	printf("  %d frames run, %u presented, %u as images\n", frames, s_frames, s_images);
+	if (s_extra_calls || s_outside_calls)
+		GN_FAIL("video_cb called %u times more than once in a retro_run, %u times outside one",
+			s_extra_calls, s_outside_calls);
 	if (s_images < expect_images)
 		GN_FAIL("%u frames arrived as images, %u expected", s_images, expect_images);
 	if (s_hash_wanted && s_last_w)
@@ -581,6 +635,7 @@ int main(int argc, char** argv)
 	else if (s_hash_wanted && expect_images)
 		GN_FAIL("the last frame did not arrive as an image");
 
+	free(state);
 	if (s_hw.context_destroy)
 		s_hw.context_destroy();
 	unload_game();

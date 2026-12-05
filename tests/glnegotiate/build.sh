@@ -234,28 +234,66 @@ if [ -n "$want" ]; then
 	[ $run -gt 16 ] && printf '  %s: the same picture in 16 runs on one rasterizer thread\n' $c
 fi
 
+# A frame with nothing to show is one dupe: the present hands it over and
+# the device hands nothing more, where it handed a second (the harness
+# fails on two video_cb calls in a retro_run). No display is set up here.
+rm -rf "$WORK/gl"
+mkdir -p "$WORK/gl"
+"$WORK/swdraw$EXE" --bios "$WORK/split_clear_no_display.bin" split_clear_no_display > /dev/null
+if GN_FRAMES=30 GN_EXPECT_IMAGES=0 LRPS2_BIOS="$WORK/split_clear_no_display.bin" timeout 300 \
+	"$WORK/glnegotiate$EXE" "$CORE" "$WORK/gl" > "$WORK/nodisplay.log" 2>&1; then
+	echo "  no display: one video_cb a retro_run"
+else
+	grep -E "FAIL" "$WORK/nodisplay.log"
+	echo "  FAIL: no display: not one video_cb a retro_run"
+	fail=1
+fi
+
 # The core's own allocations while it plays on the OpenGL renderer, as
 # tests/vknegotiate counts them on the others (Linux, glibc): every one is
 # a bug (AGENTS.md, "No allocation mid-game"), none is allowed. Over it,
-# the sites are named (addr2line -f -C -e <core> <offset>).
-for c in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split; do
+# the sites are named (addr2line -f -C -e <core> <offset>). A row is a
+# case and how it runs ("runahead": a same-instance state saved and
+# loaded around every frame; "loads": the same with states for disk,
+# after whose load the frame is a dupe).
+counted=
+for row in stream_ct32 depth_states mip_tw8 dest_alpha aa1_line culled_strip culled_fan many_sprites upload_split \
+           draw_once:runahead many_textures_loop:runahead draw_once:loads; do
+	c=${row%%:*}
+	how=
+	[ "$c" != "$row" ] && how=${row#*:}
 	[ -f "$WORK/$c.bin" ] || "$WORK/swdraw$EXE" --bios "$WORK/$c.bin" $c > /dev/null
 	rm -rf "$WORK/gl"
 	mkdir -p "$WORK/gl"
-	VN_COUNT_ALLOCS=1 GN_FRAMES=60 LRPS2_BIOS="$WORK/$c.bin" timeout 300 \
-		"$WORK/glnegotiate$EXE" "$CORE" "$WORK/gl" > "$WORK/$c.alloc.log" 2>&1 || true
+	MODE=
+	FR=60
+	EXPECT=
+	[ "$how" = runahead ] && MODE=VN_RUNAHEAD=1 && FR=100
+	[ "$how" = loads ] && MODE=VN_LOADS=1 && FR=100 && EXPECT=GN_EXPECT_IMAGES=0
+	env $MODE $EXPECT VN_COUNT_ALLOCS=1 GN_FRAMES=$FR LRPS2_BIOS="$WORK/$c.bin" timeout 300 \
+		"$WORK/glnegotiate$EXE" "$CORE" "$WORK/gl" > "$WORK/$c.alloc.log" 2>&1
+	rc=$?
 	n=$(sed -n 's/.*allocations: \([0-9]*\) by the core during play.*/\1/p' "$WORK/$c.alloc.log")
+	# (a run that failed counted nothing: that is the row failing, not a
+	# platform where nothing is counted)
+	if [ $rc != 0 ]; then
+		grep -v "Unknown video format" "$WORK/$c.alloc.log" | tail -n 5
+		echo "  FAIL: $c on the OpenGL renderer${how:+ ($how)}: the run failed"
+		fail=1
+		continue
+	fi
 	if [ -z "$n" ]; then
 		echo "  allocations during play: not counted here (glibc on Linux only)"
 		break
 	fi
+	counted=1
 	if [ "$n" != 0 ]; then
 		grep "allocation site" "$WORK/$c.alloc.log" | head -n 20
-		echo "  FAIL: $c on the OpenGL renderer: the core allocates $n times during play"
+		echo "  FAIL: $c on the OpenGL renderer${how:+ ($how)}: the core allocates $n times during play"
 		fail=1
 	fi
 done
-[ -n "$n" ] && [ $fail = 0 ] && echo "  allocations during play: none, nine cases on the OpenGL renderer"
+[ -n "$counted" ] && [ $fail = 0 ] && echo "  allocations during play: none, ten cases in twelve rows on the OpenGL renderer, two with runahead, one with loads"
 
 [ $fail = 0 ] || exit 1
 echo "glnegotiate: ok"
