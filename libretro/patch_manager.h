@@ -1,0 +1,57 @@
+#ifndef LRPS2_PATCH_MANAGER_H
+#define LRPS2_PATCH_MANAGER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The Patch Manager: enhancement patches built into the core for the
+ * games it knows, offered as core options while one of them runs. */
+
+/* The low memory a patch keeps code and variables of its own in: below
+ * the executable, where neither the kernel nor the game has anything. */
+#define LRPS2_PATCH_CAVE_BEGIN 0x000FE000u
+#define LRPS2_PATCH_CAVE_END   0x00100000u
+
+/* One word written while it differs, at each vertical blank. */
+typedef struct lrps2_patch_write
+{
+	uint32_t address;
+	uint32_t value;
+} lrps2_patch_write_t;
+
+/* The pictures a second of an FPS Unlock option's value: 60, 90, 120,
+ * or 0 for off and for anything else. */
+unsigned lrps2_patch_manager_fps(const char *value);
+
+/* The emulated vertical blank's rate in Hz for an FPS Unlock setting,
+ * 0 for the console's own. */
+unsigned lrps2_patch_manager_vblank_hz(unsigned fps);
+
+/* The least EE cycle rate setting (EmuConfig.Speedhacks.EECycleRate) a
+ * rate needs: the game runs one tick each vertical blank, in less time. */
+int lrps2_patch_manager_ee_cycle_rate(unsigned fps);
+
+/* How many discs have patches, and the serial and executable CRC of
+ * disc index. */
+size_t lrps2_patch_manager_games(void);
+const char *lrps2_patch_manager_game(size_t index, uint32_t *crc);
+
+/* The index of the disc with this serial and CRC, -1 for a disc without
+ * patches or another pressing of one. */
+int lrps2_patch_manager_find(const char *serial, uint32_t crc);
+
+/* The writes of disc index's FPS Unlock at fps (0 for off) and how many
+ * they are. Off, they are the game's own words at the places the option
+ * patches; NULL and 0 for a rate there is none for. */
+const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
+		unsigned fps, size_t *count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -16,6 +16,7 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/main.c
    ${CMAKE_SOURCE_DIR}/libretro/disk_list.c
    ${CMAKE_SOURCE_DIR}/libretro/patches.c
+   ${CMAKE_SOURCE_DIR}/libretro/patch_manager.c
    ${CMAKE_SOURCE_DIR}/libretro/USB.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/compat/compat_strl.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/compat/compat_posix_string.c

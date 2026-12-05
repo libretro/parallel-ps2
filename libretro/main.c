@@ -58,6 +58,7 @@
 #include "../pcsx2/VMManager.h"
 #include "../pcsx2/GameDatabase.h"
 #include "patches.h"
+#include "patch_manager.h"
 #include "disk_list.h"
 #include "../pcsx2/Patch.h"
 
@@ -211,6 +212,15 @@ static u8 setting_round_sprite                 = 0;
 static u8 setting_texture_inside_rt            = 0;
 static u8 setting_ee_cycle_skip                = 0;
 static s8 setting_ee_cycle_rate                = 0;
+/* The Patch Manager (patch_manager.h). The game and its FPS Unlock are
+ * taken where the VM names its disc, on the thread that runs the EE
+ * while retro_run waits for its frame; retro_run reads them for the
+ * option's display and the frontend's timing. */
+#define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
+static retro_atomic_int_t patch_game_found;
+static retro_atomic_int_t patch_fps_unlock;
+static int patch_option_shown             = -1;
+static s8 patch_ee_cycle_rate             = 0;
 static bool setting_fpu_softfloat              = false;
 static bool setting_vu0_softfloat              = false;
 static bool setting_vu1_softfloat              = false;
@@ -265,6 +275,27 @@ static bool setting_show_gsdx_hw_only_options  = true;
 static bool setting_show_gsdx_sw_only_options  = true;
 static bool setting_show_shared_options        = true;
 static bool setting_show_hw_hacks              = false;
+
+/* The Patch Manager's options are shown while a game they are for runs. */
+static void update_patch_visibility(void)
+{
+	const int show = retro_atomic_load_acquire_int(&patch_game_found) != 0;
+
+	if (show != patch_option_shown)
+	{
+		struct retro_core_option_display option_display;
+		option_display.key     = PATCH_FPS_UNLOCK_KEY;
+		option_display.visible = show;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		patch_option_shown     = show;
+	}
+}
+
+/* The EE cycle rate the options ask for, and no less than a patch needs. */
+static s8 effective_ee_cycle_rate(void)
+{
+	return (setting_ee_cycle_rate > patch_ee_cycle_rate) ? setting_ee_cycle_rate : patch_ee_cycle_rate;
+}
 
 static bool update_option_visibility(void)
 {
@@ -1412,7 +1443,7 @@ static void check_variables(bool first_run)
 
 		if (first_run || setting_ee_cycle_rate != ee_cycle_rate_prev)
 		{
-			s_option_config.Speedhacks.EECycleRate = setting_ee_cycle_rate;
+			s_option_config.Speedhacks.EECycleRate = effective_ee_cycle_rate();
 			updated = true;
 		}
 	}
@@ -1672,6 +1703,7 @@ static void check_variables(bool first_run)
 	}
 
 	update_option_visibility();
+	update_patch_visibility();
 
 	if (!first_run && updated)
 	{
@@ -1939,6 +1971,9 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	gs_vr_aspect = info->geometry.aspect_ratio;
 
 	info->timing.fps         = (retro_get_region() == RETRO_REGION_NTSC) ? (60.0f / 1.001f) : 50.0f;
+	/* An FPS Unlock patch has the vertical blank at its own rate. */
+	if (retro_atomic_load_acquire_int(&patch_fps_unlock))
+		info->timing.fps      = (float)retro_atomic_load_acquire_int(&patch_fps_unlock);
 	info->timing.sample_rate = 48000;
 }
 
@@ -2641,6 +2676,12 @@ bool retro_load_game(const struct retro_game_info* game)
 	const char* system_base = NULL;
 	int format;
 
+	/* No game yet: its patches' options are hidden until it is named. */
+	retro_atomic_store_release_int(&patch_game_found, 0);
+	retro_atomic_store_release_int(&patch_fps_unlock, 0);
+	patch_option_shown  = -1;
+	patch_ee_cycle_rate = 0;
+
 	option_config_defaults();
 	/* No disc, no ELF, the source by the file name, fast boot by the
 	 * option, until set below. */
@@ -3042,7 +3083,7 @@ static void update_av_info(void)
 
 	hw_vulkan = (hw_render.context_type == RETRO_HW_CONTEXT_VULKAN);
 	timing_changed = !have_last
-		|| fabs(av_info.timing.fps - last_fps) > 0.25
+		|| fabs(av_info.timing.fps - last_fps) > 0.01
 		|| av_info.timing.sample_rate != last_sample_rate;
 	geometry_changed = !have_last
 		|| av_info.geometry.base_width != last_width
@@ -3085,6 +3126,8 @@ void retro_run(void)
 
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
 		check_variables(false);
+
+	update_patch_visibility();
 
 	if (pending_update_av_info)
 		update_av_info();
@@ -3616,6 +3659,56 @@ bool emu_config_external_gameindex(void)
 	return setting_use_external_gameindex;
 }
 
+/* The Patch Manager's part of a game change: whether the disc has
+ * patches, and its FPS Unlock as the option stands now. The vertical
+ * blank's rate and the EE cycle rate the patch needs go into the option
+ * config, which the VM's settings are made from, and the patch's writes
+ * join the game's other patches. */
+static void patch_manager_game_changed(const char *serial, u32 game_crc)
+{
+	const int index       = lrps2_patch_manager_find(serial, game_crc);
+	unsigned fps          = 0;
+	size_t count          = 0;
+	size_t i;
+	const lrps2_patch_write_t *writes;
+	float vblank_hz;
+	s8 cycle_rate;
+
+	if (index >= 0)
+	{
+		struct retro_variable var;
+		var.key   = PATCH_FPS_UNLOCK_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			fps = lrps2_patch_manager_fps(var.value);
+	}
+
+	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
+	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(fps);
+	retro_atomic_store_release_int(&patch_game_found, index >= 0);
+	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
+
+	if (s_option_config.GS.FramerateNTSC != vblank_hz || patch_ee_cycle_rate != cycle_rate)
+	{
+		patch_ee_cycle_rate                    = cycle_rate;
+		s_option_config.GS.FramerateNTSC       = vblank_hz;
+		s_option_config.Speedhacks.EECycleRate = effective_ee_cycle_rate();
+		vm_apply_settings();
+		pending_update_av_info = true;
+	}
+
+	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	if (fps)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: FPS Unlock at %u.\n", serial, fps);
+}
+
 void host_on_game_changed(const char* disc_path, const char* elf_override,
 	const char* game_serial, u32 game_crc)
 {
@@ -3645,6 +3738,8 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 				setting_hint_language_unlock,
 				fastcdvd);
 	}
+
+	patch_manager_game_changed(serial, game_crc);
 
 #if 0
 	if (

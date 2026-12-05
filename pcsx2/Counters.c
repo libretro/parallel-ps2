@@ -1024,6 +1024,12 @@ bool rcntFreeze(SaveStateBase *s)
 	{
 		int i;
 
+		/* The vertical blank's timing came back as the state had it. A
+		 * state made at another rate (the framerate setting, or a patch
+		 * that runs the blank at its own) takes the rate in use now;
+		 * with the same rate this changes nothing. */
+		UpdateVSyncRate(false);
+
 		/* rate is a divisor -- rcntRcount and the update path all divide
 		 * the elapsed cycles by it -- and it is never written directly,
 		 * only derived from the mode register's clock source. Restoring

@@ -1,0 +1,169 @@
+/* The Patch Manager's tables: see build.sh. */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "patch_manager.h"
+
+/* Where an executable's code and data can be: above the low memory the
+ * patches keep their own code in, inside the console's 32 MB. */
+#define EXE_BEGIN 0x00100000u
+#define EXE_END   0x02000000u
+
+static int failures;
+
+static void check(int ok, const char *what, unsigned a, unsigned b)
+{
+	if (ok)
+		return;
+	printf("FAIL: %s (%08X, %08X)\n", what, a, b);
+	failures++;
+}
+
+/* The target of a j or jal at address, 0 for any other word. */
+static uint32_t jump_target(uint32_t address, uint32_t word)
+{
+	const uint32_t op = word >> 26;
+	if (op != 2 && op != 3)
+		return 0;
+	return ((address + 4) & 0xF0000000u) | ((word & 0x03FFFFFFu) << 2);
+}
+
+static int has_address(const lrps2_patch_write_t *writes, size_t count, uint32_t address)
+{
+	size_t i;
+	for (i = 0; i < count; i++)
+	{
+		if (writes[i].address == address)
+			return 1;
+	}
+	return 0;
+}
+
+static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned fps)
+{
+	size_t i, k;
+	uint32_t cave_end = LRPS2_PATCH_CAVE_BEGIN;
+	size_t cave_words = 0;
+
+	check(writes != NULL && count > 0, "a rate has no writes", fps, (unsigned)count);
+	if (!writes)
+		return;
+	/* The rates above the console's own have code of the patch's. */
+	for (i = 0; i < count; i++)
+	{
+		if (writes[i].address < LRPS2_PATCH_CAVE_END)
+			break;
+	}
+	check((i < count) == (fps > 60), "the patch's code and the rate do not go together", fps, (unsigned)count);
+	for (i = 0; i < count; i++)
+	{
+		const uint32_t a = writes[i].address;
+		check(!(a & 3), "write not on a word", a, fps);
+		check((a >= LRPS2_PATCH_CAVE_BEGIN && a < LRPS2_PATCH_CAVE_END) || (a >= EXE_BEGIN && a < EXE_END),
+				"write outside the patch's memory and the executable", a, fps);
+		for (k = 0; k < i; k++)
+			check(writes[k].address != a, "address written twice", a, fps);
+		if (a >= LRPS2_PATCH_CAVE_BEGIN && a < LRPS2_PATCH_CAVE_END)
+		{
+			cave_words++;
+			if (a + 4 > cave_end)
+				cave_end = a + 4;
+		}
+	}
+	/* The patch's code is one run from the start of its memory. */
+	check(cave_end - LRPS2_PATCH_CAVE_BEGIN == cave_words * 4, "the patch's code has a hole", cave_end, (unsigned)cave_words);
+	for (i = 0; i < count; i++)
+	{
+		const uint32_t a      = writes[i].address;
+		const uint32_t target = jump_target(a, writes[i].value);
+		if (!target)
+			continue;
+		if (a >= EXE_BEGIN && cave_words)
+			check(target >= LRPS2_PATCH_CAVE_BEGIN && target < cave_end, "a patched place jumps outside the patch's code", a, target);
+		else if (a >= EXE_BEGIN)
+			check(target >= EXE_BEGIN && target < EXE_END, "one of the game's own words jumps out of the game", a, target);
+		else
+			check((target >= LRPS2_PATCH_CAVE_BEGIN && target < cave_end) || (target >= EXE_BEGIN && target < EXE_END),
+					"the patch's code jumps nowhere", a, target);
+	}
+}
+
+int main(void)
+{
+	size_t g;
+	size_t count;
+
+	check(lrps2_patch_manager_fps("60") == 60 && lrps2_patch_manager_fps("90") == 90
+			&& lrps2_patch_manager_fps("120") == 120, "a rate's value is not read", 0, 0);
+	check(!lrps2_patch_manager_fps(NULL) && !lrps2_patch_manager_fps("disabled")
+			&& !lrps2_patch_manager_fps("144") && !lrps2_patch_manager_fps(""), "a value that is no rate is read as one", 0, 0);
+	check(!lrps2_patch_manager_vblank_hz(0) && !lrps2_patch_manager_vblank_hz(75), "a vertical blank for no rate", 0, 0);
+	check(lrps2_patch_manager_vblank_hz(60) == 60 && lrps2_patch_manager_vblank_hz(90) == 90
+			&& lrps2_patch_manager_vblank_hz(120) == 120, "the vertical blank is not at the rate", 0, 0);
+	/* A tick in less time needs no slower an EE, and the console's own
+	 * rates none faster. */
+	check(!lrps2_patch_manager_ee_cycle_rate(0) && !lrps2_patch_manager_ee_cycle_rate(60), "a faster EE at the console's rate", 0, 0);
+	check(lrps2_patch_manager_ee_cycle_rate(90) > 0
+			&& lrps2_patch_manager_ee_cycle_rate(120) >= lrps2_patch_manager_ee_cycle_rate(90), "the EE is not faster for a higher rate", 0, 0);
+
+	check(lrps2_patch_manager_games() > 0, "no discs", 0, 0);
+	check(lrps2_patch_manager_find(NULL, 0) < 0 && lrps2_patch_manager_find("", 0) < 0
+			&& lrps2_patch_manager_find("XXXX-00000", 0x12345678u) < 0, "a disc without patches is found", 0, 0);
+	check(!lrps2_patch_manager_game(lrps2_patch_manager_games(), NULL), "a disc past the last", 0, 0);
+	check(!lrps2_patch_manager_fps_unlock(-1, 120, &count) && !count, "writes for no disc", 0, (unsigned)count);
+	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
+
+	for (g = 0; g < lrps2_patch_manager_games(); g++)
+	{
+		uint32_t crc         = 0;
+		const char *serial   = lrps2_patch_manager_game(g, &crc);
+		size_t n0 = 0, n60 = 0, n90 = 0, n120 = 0, i;
+		const lrps2_patch_write_t *w0, *w60, *w90, *w120;
+
+		check(serial != NULL, "a disc without a serial", (unsigned)g, 0);
+		if (!serial)
+			continue;
+		check(lrps2_patch_manager_find(serial, crc) == (int)g, "a disc is not found by its serial and CRC", (unsigned)g, crc);
+		/* Another pressing has other code at the patched places. */
+		check(lrps2_patch_manager_find(serial, crc ^ 1u) < 0, "a disc is found with another CRC", (unsigned)g, crc);
+
+		check(!lrps2_patch_manager_fps_unlock((int)g, 144, &count) && !count, "writes for a rate there is none for", (unsigned)g, (unsigned)count);
+		w0   = lrps2_patch_manager_fps_unlock((int)g, 0, &n0);
+		w60  = lrps2_patch_manager_fps_unlock((int)g, 60, &n60);
+		w90  = lrps2_patch_manager_fps_unlock((int)g, 90, &n90);
+		w120 = lrps2_patch_manager_fps_unlock((int)g, 120, &n120);
+		check_list(w0, n0, 0);
+		check_list(w60, n60, 60);
+		check_list(w90, n90, 90);
+		check_list(w120, n120, 120);
+		if (!w0 || !w60 || !w90 || !w120)
+			continue;
+		/* Off and at the console's own rate nothing of the patch's code
+		 * is there, and every place of the game a higher rate patches is
+		 * written: a state made at a higher rate is taken back. */
+		check(n0 == n60, "off and the console's rate differ in size", (unsigned)n0, (unsigned)n60);
+		for (i = 0; i < n0 && i < n60; i++)
+		{
+			check(w0[i].address >= EXE_BEGIN && w60[i].address >= EXE_BEGIN, "the patch's code with nothing to run it", w0[i].address, w60[i].address);
+			check(w0[i].address == w60[i].address, "off and the console's rate write different places", w0[i].address, w60[i].address);
+		}
+		for (i = 0; i < n120; i++)
+		{
+			if (w120[i].address >= EXE_BEGIN)
+				check(has_address(w0, n0, w120[i].address), "a patched place is not taken back when off", w120[i].address, 0);
+		}
+		/* The two higher rates patch the same places. */
+		check(n90 == n120, "the higher rates differ in size", (unsigned)n90, (unsigned)n120);
+		for (i = 0; i < n90 && i < n120; i++)
+			check(w90[i].address == w120[i].address, "the higher rates patch different places", w90[i].address, w120[i].address);
+	}
+
+	if (failures)
+	{
+		printf("patchmanager: %d failure(s)\n", failures);
+		return 1;
+	}
+	printf("patchmanager: ok, %u disc(s)\n", (unsigned)lrps2_patch_manager_games());
+	return 0;
+}

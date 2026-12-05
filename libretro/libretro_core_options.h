@@ -110,6 +110,11 @@ struct retro_core_option_v2_category option_cats_us[] = {
       "Input",
       "Show input options."
    },
+   {
+      "patch_manager",
+      "Patch Manager",
+      "Built-in enhancement patches for the running game."
+   },
    { NULL, NULL, NULL },
 };
 
@@ -1386,6 +1391,22 @@ struct retro_core_option_v2_definition option_defs_us[] = {
          { NULL, NULL },
       },
       "100%"
+   },
+   {
+      "pcsx2_patch_rr5_fps_unlock",
+      "Patch Manager > Ridge Racer V - FPS Unlock",
+      "FPS Unlock",
+      "Runs the emulated display, and the race with it, at the chosen rate. The game's speed, its input cadence and what it times in frames stay as they are at its own 60. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 the race and its replay run a tick for every picture and the EE Cycle Rate is raised to 180% and 300% where it is set lower; menus, loading and the attract demo keep their 60. Restart content to take effect.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", "OFF" },
+         { "60", "60fps" },
+         { "90", "90fps" },
+         { "120", "120fps" },
+         { NULL, NULL },
+      },
+      "disabled"
    },
    { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },
 };
