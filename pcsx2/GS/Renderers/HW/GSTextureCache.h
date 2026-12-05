@@ -37,6 +37,7 @@
 #include "GSTCSourceMap.h"
 #include "GSTCTargetFind.h"
 #include "GSTCDrop.h"
+#include "GSTCReadback.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -298,9 +299,10 @@ private:
 
 	Source* m_temporary_source = nullptr; // invalidated after the draw
 
-	GSDownloadTexture* m_color_download_texture = nullptr;
-	GSDownloadTexture* m_uint16_download_texture = nullptr;
-	GSDownloadTexture* m_uint32_download_texture = nullptr;
+	/* Readbacks: the download textures, the pages' read stamps and the
+	 * pages a savestate restored (GSTCReadback.c) */
+	gs_tc_readback m_rb;
+	gs_tc_readback* RB();
 
 	/* A source in a pool slot, or nullptr with none left. */
 	Source* NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
@@ -339,42 +341,24 @@ private:
 	void ScaleTargetForDisplay(Target* t, const GIFRegTEX0& dispfb, int real_w, int real_h);
 
 	/// Resizes the download texture if needed.
-	bool PrepareDownloadTexture(u32 width, u32 height, GSTexture::Format format, GSDownloadTexture** tex, u32 extent_w = 0, u32 extent_h = 0);
-
-	/* A readback with its copy recorded and not yet waited for. */
-	struct PendingRead
+	static bool PrepareDownloadTexture(u32 width, u32 height, GSTexture::Format format, GSDownloadTexture** tex, u32 extent_w = 0, u32 extent_h = 0)
 	{
-		GSDownloadTexture* dl;
-		GIFRegTEX0 TEX0;
-		GSVector4i tr;
-		GSVector4i drc;
-		u32 write_mask;
-		int last_draw;
-	};
+		return gs_tc_prepare_download(reinterpret_cast<gs_download_texture**>(tex), width, height, static_cast<unsigned>(format),
+			extent_w, extent_h);
+	}
 
-	/* Records the copy of r back from t. With own given, a download
-	 * texture this cache holds is used the first time in shared_used
-	 * and own after that, so the copies of one batch do not share one. */
-	bool ReadQueue(Target* t, const GSVector4i& r, GSDownloadTexture** own, u32* shared_used, PendingRead* out, u32 channels = 0xf);
-	/* Waits for the copy, unless done, and writes it to local memory. */
-	bool ReadStore(const PendingRead& p);
-
-	/* The reads one InvalidateLocalMem takes: every copy recorded, then
-	 * one wait and the stores in the same order. A read retires its
-	 * drawn area when queued, as the loop deciding the next read needs
-	 * to see it; a store that fails puts the area back. */
-	static constexpr u32 READ_BATCH_MAX = 8;
-	struct ReadBatch
+	typedef gs_tc_pending_read PendingRead;
+	typedef gs_tc_read_batch ReadBatch;
+	bool ReadQueue(Target* t, const GSVector4i& r, GSDownloadTexture** own, u32* shared_used, PendingRead* out, u32 channels = 0xf)
 	{
-		PendingRead pending[READ_BATCH_MAX];
-		Target* target[READ_BATCH_MAX];
-		GSVector4i drawn_before[READ_BATCH_MAX];
-		u32 count;
-		u32 shared_used;
-	};
-	GSDownloadTexture* m_read_batch_download[READ_BATCH_MAX] = {};
-	bool ReadBatchQueue(ReadBatch* b, Target* t, const GSVector4i& r, u32 channels = 0xf);
-	void ReadBatchStore(ReadBatch* b);
+		return gs_tc_read_queue(RB(), t, r.v, reinterpret_cast<gs_download_texture**>(own), shared_used, out, channels);
+	}
+	bool ReadStore(const PendingRead& p) { return gs_tc_read_store(RB(), &p); }
+	bool ReadBatchQueue(ReadBatch* b, Target* t, const GSVector4i& r, u32 channels = 0xf)
+	{
+		return gs_tc_read_batch_queue(RB(), b, t, r.v, channels);
+	}
+	void ReadBatchStore(ReadBatch* b) { gs_tc_read_batch_store(RB(), b); }
 
 	/* Targets taken out of the lists, deleted once the pages of what they
 	 * drew that local memory lacks have been written there (GSTCDrop.c).
@@ -393,18 +377,12 @@ private:
 	void DropQueue(DropBatch* d, Target* t) { gs_tc_drop_queue(d, t, DropEnv()); }
 	void DropTarget(DropBatch* d, Target* t) { gs_tc_drop_target(d, t, DropEnv()); }
 	void DropFlush(DropBatch* d) { gs_tc_drop_flush(d, DropEnv()); }
-	/* Per channel and page of local memory, the last draw of the newest
-	 * target pixels a read put there, or -1: what a target dropped later,
-	 * holding older pixels of the page, must not write over. A read of a
-	 * target's RGB leaves the page's alpha to whoever holds it. */
-	int m_page_read_draw[4][GS_MAX_PAGES];
-	void ClearPageReadDraws();
-	void StampPageReadDraws(const GIFRegTEX0& TEX0, const GSVector4i& r, int draw, u32 channels);
-	/* The pages a savestate put into local memory that no target has
-	 * taken since: the first target made over any of them loads from
-	 * local memory, which holds what the GPU had. */
-	u32 m_restored_pages[GS_MAX_PAGES / 32];
-	bool TakeRestoredPages(u32 bp, u32 bw, u32 psm, const GSVector4i& r);
+	void ClearPageReadDraws() { gs_tc_page_reads_clear(&m_rb); }
+	void StampPageReadDraws(const GIFRegTEX0& TEX0, const GSVector4i& r, int draw, u32 channels)
+	{
+		gs_tc_page_reads_stamp(&m_rb, &TEX0, r.v, draw, channels);
+	}
+	bool TakeRestoredPages(u32 bp, u32 bw, u32 psm, const GSVector4i& r) { return gs_tc_take_restored_pages(&m_rb, bp, bw, psm, r.v); }
 
 	/* Targets dropped by age, out of the lists but keeping their textures:
 	 * what they drew goes to local memory only when something reads that
