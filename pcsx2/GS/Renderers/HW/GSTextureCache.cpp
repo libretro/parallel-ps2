@@ -156,7 +156,7 @@ void GSTextureCache::ReadbackAll()
 		for (; it != end; ++it)
 			DropQueue(drop, *it);
 	}
-	ReadBatchStore(&drop->reads);
+	ReadBatchStore(&m_drop_reads);
 	DropEnd(drop);
 }
 
@@ -222,36 +222,6 @@ void GSTextureCache::ReleaseDevice()
 		gs_download_texture_free(m_read_batch_download[i]);
 		m_read_batch_download[i] = nullptr;
 	}
-}
-
-bool GSTextureCache::FullRectDirty(Target* target, u32 rgba_mask)
-{
-	// One complete dirty rect, not pieces (Add dirty rect function should be able to join these all together).
-	if (target->m_dirty.size() == 1 && (rgba_mask & target->m_dirty[0].rgba._u32) == rgba_mask && target->m_valid.rintersect(target->m_dirty[0].r).eq(target->m_valid))
-	{
-		if (rgba_mask == 0x8 && target->m_TEX0.PSM == PSMCT32)
-		{
-			target->m_valid_alpha_high = false;
-			target->m_valid_alpha_low = false;
-			return false;
-		}
-		return true;
-	}
-
-	// Check drawn areas on dst matches.
-	if (target->m_was_dst_matched && target->m_dirty.size() == 1 && target->m_drawn_since_read.rintersect(target->m_dirty[0].r).eq(target->m_drawn_since_read))
-		return true;
-
-	return false;
-}
-
-bool GSTextureCache::FullRectDirty(Target* target)
-{
-	// Why?
-	if (target->m_age == 0)
-		return false;
-
-	return FullRectDirty(target, GSUtil::GetChannelMask(target->m_TEX0.PSM));
 }
 
 __ri static GSTextureCache::Source* FindSourceInMap(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA,
@@ -4824,7 +4794,7 @@ void GSTextureCache::EnforceTargetBudget()
 		return;
 
 	/* Parked targets are the first to go. */
-	if (m_parked_count)
+	if (m_park.count)
 	{
 		FlushParked(0, 0xFFFFFFFFu);
 		if (m_target_memory_usage <= budget)
@@ -5161,229 +5131,58 @@ void GSTextureCache::ReadBatchStore(ReadBatch* b)
 	b->shared_used = 0;
 }
 
-GSTextureCache::DropBatch* GSTextureCache::DropBegin()
+/* What dropping takes from the cache (GSTCDrop.c) */
+void GSTextureCache::DropReadInit(void* ctx, void* reads)
 {
-	DropBatch* d;
-
-	if (!m_drop_busy)
-	{
-		m_drop_busy = true;
-		d = &m_drop;
-	}
-	else
-		return NULL; /* (no drop starts another) */
-	DropInit(d);
-	return d;
+	(void)ctx;
+	static_cast<GSTextureCache::ReadBatch*>(reads)->count = 0;
+	static_cast<GSTextureCache::ReadBatch*>(reads)->shared_used = 0;
 }
 
-void GSTextureCache::DropEnd(DropBatch* d)
+void GSTextureCache::DropReadQueue(void* ctx, void* reads, gs_tc_target* t, const int r[4], u32 channels)
 {
-	if (d == &m_drop)
-		m_drop_busy = false;
+	static_cast<GSTextureCache*>(ctx)->ReadBatchQueue(static_cast<GSTextureCache::ReadBatch*>(reads),
+		static_cast<GSTextureCache::Target*>(t), GSVector4i(r[0], r[1], r[2], r[3]), channels);
 }
 
-void GSTextureCache::DropInit(DropBatch* d)
+void GSTextureCache::DropReadStore(void* ctx, void* reads)
 {
-	u32 i;
-
-	d->reads.count       = 0;
-	d->reads.shared_used = 0;
-	d->count             = 0;
-	for (i = 0; i < 4 * GS_MAX_PAGES; i++)
-		d->page_draw[i >> 9][i & (GS_MAX_PAGES - 1)] = -1;
+	static_cast<GSTextureCache*>(ctx)->ReadBatchStore(static_cast<GSTextureCache::ReadBatch*>(reads));
 }
 
-/* The channels of the page (px, py) of t that go to local memory when t
- * is dropped: none where newer pixels of it were read into memory;
- * otherwise those neither a transfer wrote since (a dirty rect takes the
- * channels it was written with: a 24-bit write leaves the alpha) nor any
- * target drawn later holds over it: a 24-bit target, or one drawn with
- * its alpha masked, leaves the page's alpha to t. */
-/* On the GS the memory under a target keeps what was drawn there until
- * something writes it again, and the game can read it at any later time.
- * A target leaving the cache takes the pages of what it drew since local
- * memory last had them along, unless they are now someone else's. */
-void GSTextureCache::DropQueue(DropBatch* d, Target* t)
+void GSTextureCache::DropDestroy(void* ctx, gs_tc_target* t)
 {
-	const GSVector2i pgs = GSLocalMemory::m_psm[t->m_TEX0.PSM].pgs;
-	u8 keep[GS_MAX_PAGES];
-	GSVector4i r;
-	int px, py, run, px0, px1, py0, py1, n;
-	u32 run_channels;
-	u32 all;
-
-	if (GSConfig.HWDownloadMode != GS_DOWNLOAD_ENABLED || !t->m_texture)
-		return;
-	r = t->m_drawn_since_read.rintersect(t->m_valid);
-	if (r.rempty())
-		return;
-	py0 = r.y / pgs.y;
-	py1 = (r.w + pgs.y - 1) / pgs.y;
-	px0 = r.x / pgs.x;
-	px1 = (r.z + pgs.x - 1) / pgs.x;
-	if ((py1 - py0) * (px1 - px0) > (int)GS_MAX_PAGES)
-		return;
-
-	/* Every page keeping the same channels goes in one read. */
-	n = 0;
-	all = 0xFFFFFFFFu;
-	for (py = py0; py < py1; py++)
-		for (px = px0; px < px1; px++)
-		{
-			keep[n] = (u8)DropKeepsPage(d, t, px, py);
-			all = (n == 0) ? keep[n] : (all == keep[n] ? all : 0xFFFFFFFFu);
-			n++;
-		}
-	if (all != 0xFFFFFFFFu)
-	{
-		if (all)
-			ReadBatchQueue(&d->reads, t, r, all);
-		return;
-	}
-	n = 0;
-	for (py = py0; py < py1; py++)
-	{
-		run = -1;
-		run_channels = 0;
-		for (px = px0; px <= px1; px++)
-		{
-			const u32 k = (px < px1) ? keep[n++] : 0;
-			if (k != run_channels && run >= 0)
-			{
-				ReadBatchQueue(&d->reads, t,
-					GSVector4i(run * pgs.x, py * pgs.y, px * pgs.x, (py + 1) * pgs.y).rintersect(r), run_channels);
-				run = -1;
-			}
-			if (k && run < 0)
-				run = px;
-			run_channels = k;
-		}
-	}
+	(void)ctx;
+	delete static_cast<GSTextureCache::Target*>(t);
 }
 
-void GSTextureCache::DropTarget(DropBatch* d, Target* t)
+const gs_tc_drop_env* GSTextureCache::DropEnv()
 {
-	if (d->count == DROP_BATCH_MAX)
-		DropFlush(d);
-	DropQueue(d, t);
-	d->target[d->count++] = t;
+	gs_tc_drop_env* const e = &m_drop_env;
+	e->ctx = this;
+	e->lists[0] = m_dst[0].C();
+	e->lists[1] = m_dst[1].C();
+	e->page_read_draw = m_page_read_draw;
+	e->download = GSConfig.HWDownloadMode == GS_DOWNLOAD_ENABLED;
+	e->reads = &m_drop_reads;
+	e->read_init = DropReadInit;
+	e->read_queue = DropReadQueue;
+	e->read_store = DropReadStore;
+	e->destroy = DropDestroy;
+	return e;
 }
 
-void GSTextureCache::DropFlush(DropBatch* d)
-{
-	u32 i;
-
-	ReadBatchStore(&d->reads);
-	for (i = 0; i < d->count; i++)
-		delete d->target[i];
-	d->count = 0;
-}
-
-void GSTextureCache::ParkTarget(Target* t)
-{
-	DropBatch* drop;
-
-	InvalidateSourcesFromTarget(t);
-	if (m_parked_count == TARGET_POOL_SIZE)
-	{
-		/* No room to keep it: what it drew goes now. */
-		if ((drop = DropBegin()))
-		{
-			DropTarget(drop, t);
-			DropFlush(drop);
-			DropEnd(drop);
-		}
-		else
-			delete t;
-		return;
-	}
-	m_parked[m_parked_count++] = t;
-}
-
-/* The parked targets over [bp, end_bp] go to local memory by the drop
- * rule, then are deleted. A newer parked target holding some of the same
- * pages is not needed with them: a read of those pages reaches it too, and
- * its pixels, newer than any written now, then go over them. */
 void GSTextureCache::FlushParked(u32 bp, u32 end_bp)
 {
-	DropBatch* drop;
-	const u32 total = m_parked_count;
-	u32 i;
-	Target* t;
-
-	if (!m_parked_count)
-		return;
-
-	/* The ones taken move to the tail, [m_parked_count, total). */
-	for (i = 0; i < m_parked_count;)
-	{
-		t = m_parked[i];
-		if (CheckOverlap(t->m_TEX0.TBP0, t->UnwrappedEndBlock(), bp, end_bp))
-		{
-			m_parked[i] = m_parked[--m_parked_count];
-			m_parked[m_parked_count] = t;
-		}
-		else
-			i++;
-	}
-	if (m_parked_count == total)
-		return;
-
-	if (!(drop = DropBegin()))
-	{
-		/* No batch to write them back with: deleted all the same, as
-		 * they are out of the list. */
-		for (i = m_parked_count; i < total; i++)
-			delete m_parked[i];
-		return;
-	}
-	for (i = m_parked_count; i < total; i++)
-		DropTarget(drop, m_parked[i]);
-	DropFlush(drop);
-	DropEnd(drop);
+	gs_tc_park_flush(&m_park, &m_drop, bp, end_bp, DropEnv());
 }
 
 void GSTextureCache::FlushParkedRect(const GSOffset& off, const GSVector4i& r)
 {
-	if (!m_parked_count || r.rempty())
+	if (!m_park.count || r.rempty())
 		return;
 	FlushParked(GSLocalMemory::GetStartBlockAddress(off.bp(), off.bw(), off.psm(), r),
 		GSLocalMemory::GetUnwrappedEndBlockAddress(off.bp(), off.bw(), off.psm(), r));
-}
-
-/* A write over parked targets' pages: those pages are the write's now, and
- * a target with nothing left that local memory lacks goes. */
-void GSTextureCache::RetireParked(const GSOffset& off, const GSVector4i& r)
-{
-	const u32 bp = off.bp();
-	const u32 bw = off.bw();
-	const u32 psm = off.psm();
-	u32 i;
-	Target* t;
-
-	for (i = 0; i < m_parked_count;)
-	{
-		t = m_parked[i];
-		if (GSUtil::HasSharedBits(psm, t->m_TEX0.PSM) && t->Overlaps(bp, bw, psm, r))
-		{
-			DirtyRectByPage(bp, psm, bw, t, r);
-			if (FullRectDirty(t))
-			{
-				m_parked[i] = m_parked[--m_parked_count];
-				delete t;
-				continue;
-			}
-		}
-		i++;
-	}
-}
-
-void GSTextureCache::DeleteParked()
-{
-	u32 i;
-	for (i = 0; i < m_parked_count; i++)
-		delete m_parked[i];
-	m_parked_count = 0;
 }
 
 bool GSTextureCache::ReadQueue(Target* t, const GSVector4i& r, GSDownloadTexture** own, u32* shared_used, PendingRead* out, u32 channels)
@@ -5767,7 +5566,7 @@ void* GSTextureCache::TargetSlot(bool for_snapshot)
 		DiscardSnapshot(slot);
 		p = gs_object_pool_take(&s_target_pool, sizeof(Target));
 	}
-	if (!p && m_parked_count)
+	if (!p && m_park.count)
 	{
 		FlushParked(0, 0xFFFFFFFFu);
 		p = gs_object_pool_take(&s_target_pool, sizeof(Target));

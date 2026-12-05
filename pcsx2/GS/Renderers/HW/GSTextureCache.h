@@ -36,6 +36,7 @@
 #include "GSTCPaletteSource.h"
 #include "GSTCSourceMap.h"
 #include "GSTCTargetFind.h"
+#include "GSTCDrop.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -376,32 +377,22 @@ private:
 	void ReadBatchStore(ReadBatch* b);
 
 	/* Targets taken out of the lists, deleted once the pages of what they
-	 * drew that local memory lacks have been written there. */
-	enum { DROP_BATCH_MAX = 32 };
-	struct DropBatch
-	{
-		ReadBatch reads;
-		Target* target[DROP_BATCH_MAX];
-		/* Per channel and page of memory, the last draw of the newest
-		 * dropped target whose pixels of that channel go there, or -1. */
-		int page_draw[4][GS_MAX_PAGES];
-		u32 count;
-	};
-	/* One batch, 8 KiB of page_draw, kept here and not on the stack: no
-	 * drop starts another, but one that did would get a heap batch. */
-	DropBatch m_drop;
-	bool m_drop_busy = false;
-	DropBatch* DropBegin();
-	void DropEnd(DropBatch* d);
-	void DropInit(DropBatch* d);
-	void DropQueue(DropBatch* d, Target* t);
-	void DropTarget(DropBatch* d, Target* t);
-	void DropFlush(DropBatch* d);
-	u32 DropKeepsPage(DropBatch* d, const Target* t, int px, int py)
-	{
-		gs_fast_list* const lists[2] = {m_dst[0].C(), m_dst[1].C()};
-		return gs_tc_drop_keeps_page(lists, t, px, py, d->page_draw, m_page_read_draw);
-	}
+	 * drew that local memory lacks have been written there (GSTCDrop.c).
+	 * One batch, kept here: no drop starts another. */
+	typedef gs_tc_drop DropBatch;
+	DropBatch m_drop = {};
+	ReadBatch m_drop_reads;
+	gs_tc_drop_env m_drop_env;
+	const gs_tc_drop_env* DropEnv();
+	static void DropReadInit(void* ctx, void* reads);
+	static void DropReadQueue(void* ctx, void* reads, gs_tc_target* t, const int r[4], u32 channels);
+	static void DropReadStore(void* ctx, void* reads);
+	static void DropDestroy(void* ctx, gs_tc_target* t);
+	DropBatch* DropBegin() { return gs_tc_drop_begin(&m_drop, DropEnv()); }
+	void DropEnd(DropBatch* d) { gs_tc_drop_end(d); }
+	void DropQueue(DropBatch* d, Target* t) { gs_tc_drop_queue(d, t, DropEnv()); }
+	void DropTarget(DropBatch* d, Target* t) { gs_tc_drop_target(d, t, DropEnv()); }
+	void DropFlush(DropBatch* d) { gs_tc_drop_flush(d, DropEnv()); }
 	/* Per channel and page of local memory, the last draw of the newest
 	 * target pixels a read put there, or -1: what a target dropped later,
 	 * holding older pixels of the page, must not write over. A read of a
@@ -419,12 +410,13 @@ private:
 	 * what they drew goes to local memory only when something reads that
 	 * memory, the budget wants the room, or the cache is read back whole.
 	 * A write over their pages retires those pages instead. */
-	/* (parked targets are pooled ones: the pool's size bounds them) */
-	Target* m_parked[TARGET_POOL_SIZE];
-	u32 m_parked_count = 0;
-	void ParkTarget(Target* t);
-	void RetireParked(const GSOffset& off, const GSVector4i& r);
-	void DeleteParked();
+	gs_tc_park m_park = {};
+	void ParkTarget(Target* t) { gs_tc_park_target(&m_park, &m_drop, t, DropEnv()); }
+	void RetireParked(const GSOffset& off, const GSVector4i& r)
+	{
+		gs_tc_park_retire(&m_park, off.bp(), off.bw(), off.psm(), r.v, DropEnv());
+	}
+	void DeleteParked() { gs_tc_park_delete(&m_park, DropEnv()); }
 	void InvalidateLocalMemReads(const GSOffset& off, const GSVector4i& r, bool full_flush, ReadBatch* b);
 
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
@@ -486,8 +478,8 @@ public:
 	{
 		return gs_tc_relayout_target(t, tbw, keep_none, draw_rect.v);
 	}
-	static bool FullRectDirty(Target* target, u32 rgba_mask);
-	static bool FullRectDirty(Target* target);
+	static bool FullRectDirty(Target* target, u32 rgba_mask) { return gs_tc_full_rect_dirty_mask(target, rgba_mask); }
+	static bool FullRectDirty(Target* target) { return gs_tc_full_rect_dirty(target); }
 	static bool CanTranslate(u32 bp, u32 bw, u32 spsm, const GSVector4i& r, u32 dbp, u32 dpsm, u32 dbw)
 	{
 		return gs_tc_can_translate(bp, bw, spsm, r.v, dbp, dpsm, dbw);
