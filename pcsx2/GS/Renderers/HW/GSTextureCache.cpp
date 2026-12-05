@@ -90,15 +90,15 @@ GSTextureCache::GSTextureCache()
 	gs_tc_move_scratch_init();
 	/* (the target lists' arrays from the source map's heap: they are
 	 * emptied before it goes, declared after it) */
-	if (m_src.m_heap.base)
+	if (m_src.Heap()->base)
 	{
-		m_dst[0].use_heap(&m_src.m_heap);
-		m_dst[1].use_heap(&m_src.m_heap);
-		m_target_heights.use_heap(&m_src.m_heap);
+		m_dst[0].use_heap(m_src.Heap());
+		m_dst[1].use_heap(m_src.Heap());
+		m_target_heights.use_heap(m_src.Heap());
 		for (u32 i = 0; i < TARGET_SNAPSHOTS; i++)
 		{
-			m_snap[i][0].use_heap(&m_src.m_heap);
-			m_snap[i][1].use_heap(&m_src.m_heap);
+			m_snap[i][0].use_heap(m_src.Heap());
+			m_snap[i][1].use_heap(m_src.Heap());
 		}
 	}
 	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_TC_SCRATCH_SIZE);
@@ -318,7 +318,7 @@ GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, c
 	const u32* const clut = g_gs_renderer->m_mem.m_clut;
 	GSTexture* const gpu_clut = (psm_s.pal > 0) ? g_gs_renderer->m_mem.m_clut.GetGPUTexture() : nullptr;
 	Source* src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, GSVector2i(0, 0), region,
-		region.IsFixedTEX0(TEX0), m_src.m_map[TEX0.TBP0 >> 5]);
+		region.IsFixedTEX0(TEX0), m_src.Map(TEX0.TBP0 >> 5));
 	if (src)
 	{
 		src->Update(r);
@@ -529,10 +529,10 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 		const GSOffset offset(psm_s.info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
 		const u32 region_page = offset.bn(region.GetMinX(), region.GetMinY()) >> 5;
 		if (lookup_page != region_page)
-			src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.m_map[region_page]);
+			src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.Map(region_page));
 	}
 	if (!src)
-		src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.m_map[lookup_page]);
+		src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.Map(lookup_page));
 
 	if (src && src->m_from_target && GSConfig.UserHacks_TextureInsideRt >= GS_TEXINRT_MERGE_TARGETS && GSLocalMemory::GetUnwrappedEndBlockAddress(TEX0.TBP0, TEX0.TBW, TEX0.PSM, r) > src->m_from_target->m_end_block)
 	{
@@ -2748,7 +2748,7 @@ void GSTextureCache::InvalidateVideoMem(const GSOffset& off, const GSVector4i& r
 	{
 		// Remove Source that have same BP as the render target (color&dss)
 		// rendering will dirty the copy
-		auto& list = m_src.m_map[bp >> 5];
+		auto& list = m_src.Map(bp >> 5);
 		for (auto i = list.begin(); i != list.end();)
 		{
 			Source* s = *i;
@@ -2767,7 +2767,7 @@ void GSTextureCache::InvalidateVideoMem(const GSOffset& off, const GSVector4i& r
 			// Detect half of the render target (fix snow engine game)
 			// Target Page (8KB) have always a width of 64 pixels
 			// Half of the Target is TBW/2 pages * 8KB / (1 block * 256B) = 0x10
-			auto& list = m_src.m_map[bbp >> 5];
+			auto& list = m_src.Map(bbp >> 5);
 			for (auto i = list.begin(); i != list.end();)
 			{
 				Source* s = *i;
@@ -2790,7 +2790,7 @@ void GSTextureCache::InvalidateVideoMem(const GSOffset& off, const GSVector4i& r
 
 	off.loopPages(rect, [this, &rect, bp, bw, psm, fbmsk, &found](u32 page)
 	{
-		auto& list = m_src.m_map[page];
+		auto& list = m_src.Map(page);
 		for (auto i = list.begin(); i != list.end();)
 		{
 			Source* s = *i;
@@ -3955,9 +3955,9 @@ void GSTextureCache::InvalidateSourcesFromTarget(const Target* t)
 		InvalidateTemporarySource();
 
 	/* (downwards: a source taken out has the last moved into its place) */
-	for (u32 i = m_src.m_surfaces_count; i-- > 0;)
+	for (u32 i = m_src.Count(); i-- > 0;)
 	{
-		Source* src = m_src.m_surfaces[i];
+		Source* src = m_src.At(i);
 		if (src->m_from_target == t)
 			m_src.RemoveAt(src);
 	}
@@ -3994,9 +3994,9 @@ void GSTextureCache::IncAge()
 	static constexpr int max_preload_age = 30;
 
 	// You can't use m_map[page] because Source* are duplicated on several pages.
-	for (u32 i = m_src.m_surfaces_count; i-- > 0;)
+	for (u32 i = m_src.Count(); i-- > 0;)
 	{
-		Source* s = m_src.m_surfaces[i];
+		Source* s = m_src.At(i);
 
 		if (++s->m_age > ((!s->m_from_hash_cache && s->CanPreload()) ? max_preload_age : max_age))
 			m_src.RemoveAt(s);
@@ -5847,15 +5847,15 @@ void GSTextureCache::TrimSources()
 	u32 i;
 	int over;
 
-	if (m_src.m_surfaces_count <= SOURCE_KEEP)
+	if (m_src.Count() <= SOURCE_KEEP)
 		return;
 	memset(by_age, 0, sizeof(by_age));
-	for (i = 0; i < m_src.m_surfaces_count; i++)
-		by_age[pcsx2_min_i(m_src.m_surfaces[i]->m_age, GS_SOURCE_AGES - 1)]++;
-	over = static_cast<int>(gs_source_trim_age(by_age, GS_SOURCE_AGES, m_src.m_surfaces_count, SOURCE_KEEP));
-	for (i = m_src.m_surfaces_count; i-- > 0;)
+	for (i = 0; i < m_src.Count(); i++)
+		by_age[pcsx2_min_i(m_src.At(i)->m_age, GS_SOURCE_AGES - 1)]++;
+	over = static_cast<int>(gs_source_trim_age(by_age, GS_SOURCE_AGES, m_src.Count(), SOURCE_KEEP));
+	for (i = m_src.Count(); i-- > 0;)
 	{
-		Source* const s = m_src.m_surfaces[i];
+		Source* const s = m_src.At(i);
 		if (pcsx2_min_i(s->m_age, GS_SOURCE_AGES - 1) >= over)
 			m_src.RemoveAt(s);
 	}
@@ -6007,106 +6007,9 @@ void GSTextureCache::Target::UpdateIfDirtyIntersects(const GSVector4i& rc)
 
 /* The page lists' arrays, made now: the arrays come back to the heap as
  * lists empty, for the next to grow into. */
-GSTextureCache::SourceMap::SourceMap()
+void GSTextureCache::SourceMap::Destroy(gs_tc_source* s)
 {
-	if (gs_fast_list_heap_init(&m_heap, PAGE_LIST_HEAP_SIZE))
-		for (u32 i = 0; i < GS_MAX_PAGES; i++)
-			m_map[i].use_heap(&m_heap);
-}
-
-GSTextureCache::SourceMap::~SourceMap()
-{
-	/* (the lists' arrays given back before the heap goes) */
-	for (u32 i = 0; i < GS_MAX_PAGES; i++)
-		m_map[i].clear();
-	gs_fast_list_heap_free(&m_heap);
-}
-
-void GSTextureCache::SourceMap::Add(Source* s, const GIFRegTEX0& TEX0)
-{
-	/* (every source is the pool's: there is room for it) */
-	s->m_surface_index             = m_surfaces_count;
-	m_surfaces[m_surfaces_count++] = s;
-
-	// The source pointer will be stored/duplicated in all m_map[array of pages]
-	GSOffset::PageLooper(s->m_pages).loopPages([this, s](u32 page)
-	{
-		s->m_erase_it[page] = m_map[page].InsertFront(s);
-	});
-}
-
-void GSTextureCache::SourceMap::SwapTexture(GSTexture* old_tex, GSTexture* new_tex)
-{
-	for (u32 i = 0; i < m_surfaces_count; i++)
-	{
-		if (m_surfaces[i]->m_texture == old_tex)
-			m_surfaces[i]->m_texture = new_tex;
-	}
-}
-
-void GSTextureCache::SourceMap::RemoveAll()
-{
-	for (u32 i = 0; i < m_surfaces_count; i++)
-	{
-		Source* const s = m_surfaces[i];
-		if (s->m_from_hash_cache)
-		{
-			gs_tc_hash_release(s->m_from_hash_cache);
-		}
-
-		delete s;
-	}
-
-	m_surfaces_count = 0;
-
-	for (FastList<Source*>& item : m_map)
-	{
-		item.clear();
-	}
-}
-
-/* Takes s out of m_surfaces, the last one into its place. Its index
- * is checked against the list before it is believed: a source already
- * destroyed has none to trust, and is looked for instead. */
-void GSTextureCache::SourceMap::Unlist(Source* s)
-{
-	u32 i = s->m_surface_index;
-	if (i >= m_surfaces_count || m_surfaces[i] != s)
-	{
-		for (i = 0; i < m_surfaces_count && m_surfaces[i] != s; i++)
-			;
-		if (i == m_surfaces_count)
-			return;
-	}
-	m_surfaces[i]                   = m_surfaces[--m_surfaces_count];
-	m_surfaces[i]->m_surface_index = i;
-}
-
-void GSTextureCache::SourceMap::RemoveAt(Source* s)
-{
-	/* A source that has already been destroyed is taken out of the
-	 * structures and left alone. Freeing it again would put its pool slot
-	 * on the free list twice, and the log that led here was the same
-	 * address destroyed over and over until the game stopped. */
-	if (s->m_alive != Source::ALIVE)
-	{
-		Unlist(s);
-		return;
-	}
-
-	Unlist(s);
-
-	GSOffset::PageLooper(s->m_pages).loopPages([this, s](u32 page)
-	{
-		m_map[page].EraseIndex(s->m_erase_it[page]);
-	});
-
-	if (s->m_from_hash_cache)
-	{
-		gs_tc_hash_release(s->m_from_hash_cache);
-	}
-
-	delete s;
+	delete static_cast<Source*>(s);
 }
 
 void GSTextureCache::AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax)

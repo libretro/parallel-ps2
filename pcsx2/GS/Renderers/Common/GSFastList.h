@@ -219,6 +219,9 @@ public:
 	__forceinline FastList() { gs_fast_list_init(&m_l, sizeof(T)); }
 	/* (the C list, for C code that walks it) */
 	__forceinline gs_fast_list* C() { return &m_l; }
+	/* A C list of T as one (it is the class's one member, so the two
+	 * share an address); the C code made it and gives it back */
+	static __forceinline FastList& Of(gs_fast_list* l) { return *reinterpret_cast<FastList*>(l); }
 	__forceinline ~FastList() { gs_fast_list_clear(&m_l); }
 	FastList(const FastList&) = delete;
 	FastList& operator=(const FastList&) = delete;

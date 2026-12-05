@@ -194,15 +194,15 @@ static int popcount(unsigned v)
 int main(int argc, char** argv)
 {
 	static const unsigned masks[] = { 0x0000u, 0x0001u, 0x8421u, 0x00FFu, 0xFFFFu };
-	char *hw, *tc;
+	char *hw, *tc, *sm;
 	const char *s, *e;
 	unsigned stale, leaked, up;
 	int bad = 0;
 	size_t i;
 
-	if (argc != 3)
+	if (argc != 4)
 	{
-		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTextureCache.cpp>\n", argv[0]);
+		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTextureCache.cpp> <GSTCSourceMap.c>\n", argv[0]);
 		return 2;
 	}
 
@@ -227,7 +227,8 @@ int main(int argc, char** argv)
 
 	hw = read_file(argv[1]);
 	tc = read_file(argv[2]);
-	if (!hw || !tc)
+	sm = read_file(argv[3]);
+	if (!hw || !tc || !sm)
 	{
 		fprintf(stderr, "cannot read the sources\n");
 		return 2;
@@ -240,10 +241,10 @@ int main(int argc, char** argv)
 		bad++;
 	}
 
-	s = body(tc, "void GSTextureCache::SourceMap::RemoveAll()", &e);
+	s = body(sm, "void gs_tc_source_map_remove_all(gs_tc_source_map* m, gs_tc_source_destroy_fn destroy)", &e);
 	if (!within(s, e, "gs_tc_hash_release(s->m_from_hash_cache)"))
 	{
-		printf("  SourceMap::RemoveAll does not give hash cache references back\n");
+		printf("  the source map's remove_all does not give hash cache references back\n");
 		bad++;
 	}
 	s = body(tc, "void GSTextureCache::InvalidateTemporarySource()", &e);
@@ -255,6 +256,7 @@ int main(int argc, char** argv)
 
 	free(hw);
 	free(tc);
+	free(sm);
 	printf(bad ? "FAIL\n" : "PASS\n");
 	return bad ? 1 : 0;
 }

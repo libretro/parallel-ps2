@@ -34,6 +34,7 @@
 #include "GSTCTargetUpdate.h"
 #include "GSTCSourceUpdate.h"
 #include "GSTCPaletteSource.h"
+#include "GSTCSourceMap.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -203,31 +204,32 @@ public:
 	static constexpr u32 SOURCE_KEEP = SOURCE_POOL_SIZE / 2;
 
 
+	/* The sources, C's (GSTCSourceMap.c), with the C++ cache's names */
 	class SourceMap
 	{
 	public:
-		/* Every source, in no order: m_surfaces[i] holds
-		 * m_surface_index i, and a source taken out has the last one
-		 * moved into its place, so a walk downwards may take out the
-		 * source it is at and go on. Room for every source the pool
-		 * holds. */
-		Source* m_surfaces[SOURCE_POOL_SIZE];
-		u32 m_surfaces_count = 0;
-		/* (what the page lists' arrays come from: a page a source covers
-		 * is an entry in its list) */
-		static constexpr size_t PAGE_LIST_HEAP_SIZE = 4 * 1024 * 1024;
-		gs_fast_list_heap m_heap;
-		FastList<Source*> m_map[GS_MAX_PAGES];
+		gs_tc_source_map m;
 
-		SourceMap();
-		~SourceMap();
+		SourceMap() { gs_tc_source_map_init(&m); }
+		~SourceMap() { gs_tc_source_map_free(&m); }
+		SourceMap(const SourceMap&) = delete;
+		SourceMap& operator=(const SourceMap&) = delete;
 
-		void Add(Source* s, const GIFRegTEX0& TEX0);
-		void SwapTexture(GSTexture* old_tex, GSTexture* new_tex);
-		void RemoveAll();
-		void RemoveAt(Source* s);
-		void Unlist(Source* s);
+		__fi u32 Count() const { return m.count; }
+		__fi Source* At(u32 i) const { return static_cast<Source*>(m.surfaces[i]); }
+		__fi FastList<Source*>& Map(u32 page) { return FastList<Source*>::Of(&m.map[page]); }
+		__fi gs_fast_list_heap* Heap() { return &m.heap; }
+
+		void Add(Source* s, const GIFRegTEX0& TEX0) { (void)TEX0; gs_tc_source_map_add(&m, s); }
+		void SwapTexture(GSTexture* old_tex, GSTexture* new_tex) { gs_tc_source_map_swap_texture(&m, old_tex, new_tex); }
+		void RemoveAll() { gs_tc_source_map_remove_all(&m, Destroy); }
+		void RemoveAt(Source* s) { gs_tc_source_map_remove_at(&m, s, Destroy); }
+		void Unlist(Source* s) { gs_tc_source_map_unlist(&m, s); }
+
+	private:
+		static void Destroy(gs_tc_source* s);
 	};
+	static_assert(SOURCE_POOL_SIZE == GS_TC_SOURCE_MAP_MAX, "the source map holds every source the pool does");
 
 	struct SurfaceOffset
 	{
