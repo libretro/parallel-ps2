@@ -201,11 +201,13 @@ void GSRendererHW::Reset(bool hardware_reset)
 	 * one wrong. The sources dropped here give their references back.
 	 * A load of a state this instance took gets the targets back as they
 	 * were when it was taken; any other reset or load starts without. */
+	m_display_after_load = false;
 	if (!(m_state_loading && GSSnapshotLoad && g_texture_cache->RestoreTargets(GSSnapshotKey)))
 	{
 		if (m_state_loading)
 			g_texture_cache->TargetsRestored();
 		g_texture_cache->RemoveAll(true, true, false);
+		m_display_after_load = m_state_loading;
 	}
 
 	ResetBase(hardware_reset);
@@ -258,6 +260,7 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 	m_skip_offset = 0;
 
 	VSyncBase(field, registers_written, idle_frame);
+	m_display_after_load = false;
 }
 
 GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
@@ -282,7 +285,7 @@ GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 
 	m_vr_output_tex[index] = NULL;
 
-	if (GSTextureCache::Target* rt = g_texture_cache->LookupDisplayTarget(TEX0, framebufferSize, GetTextureScaleFactor(), false))
+	if (GSTextureCache::Target* rt = g_texture_cache->LookupDisplayTarget(TEX0, framebufferSize, GetTextureScaleFactor(), m_display_after_load))
 	{
 		rt->Update();
 		g_texture_cache->SyncSubTargetsForDisplay(rt);

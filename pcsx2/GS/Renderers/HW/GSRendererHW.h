@@ -41,6 +41,11 @@ public:
 
 private:
 
+	/* A load that gets no targets back starts the next display from GS
+	 * memory, which holds the picture: otherwise it shows only once the
+	 * game draws or uploads it again, and a still screen never does. */
+	bool m_display_after_load = false;
+
 	/* --- VR (GSVR.h) -----------------------------------------------------
 	 * Which depth buffer each frame buffer was last drawn with, so that the
 	 * eyes of a displayed frame find its depth. A game draws its frames

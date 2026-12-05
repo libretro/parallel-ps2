@@ -558,6 +558,25 @@ for after in 0 1; do
 done
 echo "  a state loaded before the guest mapped its TLB: the mappings are the state's"
 
+# A state for disk loaded in a new session, the GS memory holding a picture
+# the game does not draw again: the frame after the load is that picture,
+# from GS memory, where the hardware renderer had no target for it and
+# handed the frontend dupes until the game drew.
+"$SCRATCH/swdraw" --bios "$SCRATCH/depth_states.bin" depth_states
+VN_HASH_IMAGE=1 VN_FRAMES=41 VN_SAVE_STATE=40:"$SCRATCH/still.state" VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/depth_states.bin" \
+	VN_RENDERER=Vulkan timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2 > "$SCRATCH/still_save.log" 2>&1
+VN_HASH_IMAGE=1 VN_FRAMES=1 VN_LOAD_STATE="$SCRATCH/still.state" VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/depth_states.bin" \
+	VN_RENDERER=Vulkan timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2 > "$SCRATCH/still_load.log" 2>&1
+saved=$(sed -n 's/.*image: .*hash \([0-9a-f]*\)$/\1/p' "$SCRATCH/still_save.log")
+loaded=$(sed -n 's/.*image: .*hash \([0-9a-f]*\)$/\1/p' "$SCRATCH/still_load.log")
+if [ -z "$saved" ] || [ "$saved" != "$loaded" ]; then
+	grep -E "frames run|FAIL" "$SCRATCH/still_save.log" "$SCRATCH/still_load.log"
+	rm -rf "$SCRATCH"
+	echo "  FAIL: the frame after a state loaded in a new session is not its picture (${loaded:-none}, not ${saved:-none})"
+	exit 1
+fi
+echo "  a state loaded in a new session: its picture the frame after, from GS memory"
+
 # Palettes drawn into a page with two lines and loaded as a CLUT straight
 # after, as palette effects do: four whose lines all name one texel and
 # two that read along a row (clut_lines), against the two alone
