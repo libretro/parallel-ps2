@@ -118,6 +118,7 @@ int main(void)
 	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
 	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_interlace(-1, 0, &count) && !count, "interlace writes for no disc", 0, (unsigned)count);
+	check(!lrps2_patch_manager_widescreen(-1, 1, &count) && !count, "widescreen writes for no disc", 0, (unsigned)count);
 
 	for (g = 0; g < lrps2_patch_manager_games(); g++)
 	{
@@ -188,6 +189,44 @@ int main(void)
 				check(i0[i].address >= EXE_BEGIN && !(i0[i].address & 3u), "an interlace write is not on a word of the program", i0[i].address, 0);
 				for (k = 0; k < n120; k++)
 					check(i0[i].address != w120[k].address, "the two options write one address", i0[i].address, 0);
+			}
+		}
+		/* Widescreen: its own code apart from the other options', every
+		 * place it patches taken back when it is off, and two factors
+		 * after the code that multiply to one for each aspect. */
+		{
+			size_t nw0 = 0, nw1 = 0, k;
+			unsigned aspect;
+			uint32_t last = 0;
+			lrps2_patch_write_t factors[2];
+			const lrps2_patch_write_t *x0 = lrps2_patch_manager_widescreen((int)g, 0, &nw0);
+			const lrps2_patch_write_t *x1 = lrps2_patch_manager_widescreen((int)g, 1, &nw1);
+			size_t ng1 = 0;
+			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
+			check_list(x0, nw0, 0, 0);
+			check_list(x1, nw1, 1, 1);
+			for (i = 0; x0 && x1 && i < nw1; i++)
+			{
+				if (x1[i].address >= EXE_BEGIN)
+					check(has_address(x0, nw0, x1[i].address), "a place of the widescreen patch is not taken back when off", x1[i].address, 0);
+				else if (x1[i].address > last)
+					last = x1[i].address;
+				for (k = 0; k < n120; k++)
+					check(x1[i].address != w120[k].address, "the two options write one address", x1[i].address, 0);
+				for (k = 0; g1 && k < ng1; k++)
+					check(x1[i].address != g1[k].address, "the two options write one address", x1[i].address, 0);
+			}
+			check(!lrps2_patch_manager_widescreen_factors((int)g, 0, factors)
+					&& !lrps2_patch_manager_widescreen_factors((int)g, 5, factors), "factors for no aspect", (unsigned)g, 0);
+			for (aspect = 1; aspect <= 4; aspect++)
+			{
+				float distance, height;
+				check(lrps2_patch_manager_widescreen_factors((int)g, aspect, factors) == 2, "no factors for an aspect", (unsigned)g, aspect);
+				check(factors[0].address == last + 4 && factors[1].address == last + 8, "the factors are not after the code", factors[0].address, last);
+				memcpy(&distance, &factors[0].value, sizeof(distance));
+				memcpy(&height, &factors[1].value, sizeof(height));
+				check(distance > 0.3f && distance < 1.0f && distance * height > 0.9999f && distance * height < 1.0001f,
+						"the factors of an aspect do not undo each other", factors[0].value, factors[1].value);
 			}
 		}
 		/* The two higher rates patch the same places. */

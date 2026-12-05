@@ -62,6 +62,18 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index,
 		int interlaced, size_t *count);
 
+/* The writes of disc index's Widescreen, enabled or not, and how many
+ * they are. Not enabled, they are the game's own words at the places
+ * the option patches. */
+const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
+		int enabled, size_t *count);
+
+/* The two writes that set disc index's Widescreen to an aspect: 1 for
+ * 16:9, 2 for 16:10, 3 for 21:9, 4 for 32:9. Returns how many it put
+ * in factors, 0 for no disc or another aspect. */
+size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect,
+		lrps2_patch_write_t *factors);
+
 #ifdef __cplusplus
 }
 #endif

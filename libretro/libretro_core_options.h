@@ -1437,6 +1437,24 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "auto"
    },
+   {
+      "pcsx2_patch_rr5_widescreen",
+      "Patch Manager > Ridge Racer V - Widescreen (Restart)",
+      "Widescreen (Restart)",
+      "The game's cameras show a wider view at the chosen aspect instead of a stretched 4:3 one; the HUD, the menus' text and the intro are stretched. Auto follows 'Widescreen hint'.",
+      NULL,
+      "patch_manager",
+      {
+         { "auto", "Auto" },
+         { "disabled", "OFF" },
+         { "16:9", NULL },
+         { "16:10", NULL },
+         { "21:9", NULL },
+         { "32:9", NULL },
+         { NULL, NULL },
+      },
+      "auto"
+   },
    { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },
 };
 

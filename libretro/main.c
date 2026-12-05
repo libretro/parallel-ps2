@@ -219,10 +219,14 @@ static s8 setting_ee_cycle_rate                = 0;
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
+#define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
 /* What the GS takes off its field rate for a non-interlaced picture. */
 #define PATCH_PROGRESSIVE_HZ 0.11f
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
+/* The aspect a game with a Widescreen patch is shown at, as the
+ * Widescreen hint numbers them; 0 for 4:3. */
+static retro_atomic_int_t patch_widescreen;
 static int patch_option_shown             = -1;
 static s8 patch_ee_cycle_rate             = 0;
 static bool setting_fpu_softfloat              = false;
@@ -294,6 +298,8 @@ static void update_patch_visibility(void)
 		option_display.key     = PATCH_GRAPHICS_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_INTERLACE_KEY;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_WIDESCREEN_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
 	}
@@ -1535,6 +1541,8 @@ static void check_variables(bool first_run)
 			setting_hint_widescreen = 2;
 		else if (!strcmp(var.value, "enabled (21:9)"))
 			setting_hint_widescreen = 3;
+		else if (!strcmp(var.value, "enabled (32:9)"))
+			setting_hint_widescreen = 4;
 
 		if (setting_hint_widescreen != setting_hint_widescreen_prev)
 		{
@@ -1956,7 +1964,11 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION))
 		info->geometry.max_width *= 2;
 
-	switch (setting_hint_widescreen)
+	/* A game with a Widescreen patch of its own is shown at that one's
+	 * aspect. */
+	switch (retro_atomic_load_acquire_int(&patch_game_found)
+			? retro_atomic_load_acquire_int(&patch_widescreen)
+			: setting_hint_widescreen)
 	{
 		case 1:
 			info->geometry.aspect_ratio = 16.0f / 9.0f;
@@ -2687,6 +2699,7 @@ bool retro_load_game(const struct retro_game_info* game)
 	/* No game yet: its patches' options are hidden until it is named. */
 	retro_atomic_store_release_int(&patch_game_found, 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, 0);
+	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
 	patch_ee_cycle_rate = 0;
 
@@ -3678,9 +3691,11 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	unsigned fps          = 0;
 	int graphics          = 0;
 	int interlaced        = 1;
+	int widescreen        = 0;
 	size_t count          = 0;
 	size_t i;
 	const lrps2_patch_write_t *writes;
+	lrps2_patch_write_t factors[2];
 	float vblank_hz;
 	s8 cycle_rate;
 
@@ -3705,6 +3720,23 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 			else if (strcmp(var.value, "enabled"))
 				interlaced = !setting_hint_nointerlacing;
 		}
+		/* Auto follows the Widescreen hint. */
+		widescreen = setting_hint_widescreen;
+		var.key    = PATCH_WIDESCREEN_KEY;
+		var.value  = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+		{
+			if (!strcmp(var.value, "disabled"))
+				widescreen = 0;
+			else if (!strcmp(var.value, "16:9"))
+				widescreen = 1;
+			else if (!strcmp(var.value, "16:10"))
+				widescreen = 2;
+			else if (!strcmp(var.value, "21:9"))
+				widescreen = 3;
+			else if (!strcmp(var.value, "32:9"))
+				widescreen = 4;
+		}
 	}
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
@@ -3714,6 +3746,11 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(fps);
 	retro_atomic_store_release_int(&patch_game_found, index >= 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
+	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
+	{
+		retro_atomic_store_release_int(&patch_widescreen, widescreen);
+		pending_update_av_info = true;
+	}
 
 	if (s_option_config.GS.FramerateNTSC != vblank_hz || patch_ee_cycle_rate != cycle_rate)
 	{
@@ -3756,6 +3793,25 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	if (!interlaced && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Interlaced Output off.\n", serial);
+
+	writes = lrps2_patch_manager_widescreen(index, widescreen, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	count = lrps2_patch_manager_widescreen_factors(index, (unsigned)widescreen, factors);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)factors[i].address, (unsigned)factors[i].value);
+		LoadPatchesFromString(line);
+	}
+	if (count)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Widescreen.\n", serial);
 }
 
 void host_on_game_changed(const char* disc_path, const char* elf_override,
@@ -3782,7 +3838,8 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 				setting_hint_nointerlacing,
 				setting_pgs_disable_mipmaps,
 				setting_hint_game_enhancements,
-				setting_hint_widescreen,
+				/* A game with a Widescreen patch of its own takes that one. */
+				lrps2_patch_manager_find(game_serial, game_crc) >= 0 ? 0 : setting_hint_widescreen,
 				setting_hint_uncapped_framerate,
 				setting_hint_language_unlock,
 				fastcdvd);
