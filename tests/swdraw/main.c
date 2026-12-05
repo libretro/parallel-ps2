@@ -4200,6 +4200,13 @@ static int sl_write_bios(const char* path)
 
 	pc = sl_emit(rom, 0, SL_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
 	pc = sl_emit_store64(rom, pc, 8, 0x00, 0, s_display_off ? 0 : s_pmode); /* PMODE                */
+	/* SWDRAW_NTSC: SMODE1 for NTSC where the case sets none, a display
+	 * every renderer shows (tests/pgsgolden). */
+	if (getenv("SWDRAW_NTSC") && !s_smode1_hi && !s_smode1_lo)
+	{
+		s_smode1_hi = 0x7;
+		s_smode1_lo = 0x40834504u;
+	}
 	if (s_smode1_hi || s_smode1_lo)
 		pc = sl_emit_store64(rom, pc, 8, 0x10, s_smode1_hi, s_smode1_lo); /* SMODE1             */
 	if (s_syncv_hi || s_syncv_lo)

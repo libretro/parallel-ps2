@@ -115,6 +115,12 @@ jobs:
       - name: Run the software renderer suite on it
         run: sh tests/swdraw/build.sh
 
+      # Every swdraw case's picture on paraLLEl-GS, against golden ones:
+      # the cases mostly set no video mode, which paraLLEl-GS shows none
+      # for, so its pictures were compared in a few cases only.
+      - name: Run the paraLLEl-GS picture suite on it
+        run: sh tests/pgsgolden/build.sh
+
       # retro_serialize into buffers smaller than the state: nothing past
       # the size given may change. It needs the core, so the suites job
       # skips it.
