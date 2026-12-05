@@ -7,6 +7,8 @@
 #include "GS/GSLocalMemory.h"
 #include "GS/Renderers/Common/GSFastList.h"
 #include "GS/Renderers/HW/GSTCSurface.h"
+#include "GS/Renderers/HW/GSTargetBudget.h"
+#include <cstring>
 
 struct RefSource : gs_tc_source
 {
@@ -33,4 +35,6 @@ public:
 	void RemoveAll();
 	void RemoveAt(RefSource* s);
 	void Unlist(RefSource* s);
+	void Age(int preloading);
+	void Trim(u32 SOURCE_KEEP);
 };

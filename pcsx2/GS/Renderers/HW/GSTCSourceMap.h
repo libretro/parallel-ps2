@@ -61,6 +61,14 @@ void gs_tc_source_map_unlist(gs_tc_source_map* m, gs_tc_source* s);
 void gs_tc_source_map_remove_at(gs_tc_source_map* m, gs_tc_source* s, gs_tc_source_destroy_fn destroy);
 void gs_tc_source_map_remove_all(gs_tc_source_map* m, gs_tc_source_destroy_fn destroy);
 
+/* A frame on: each source a frame older, those unused past a few frames
+ * (a preloadable one not from the hash cache, which costs more to make
+ * again, past thirty) taken out */
+void gs_tc_source_map_age(gs_tc_source_map* m, int preloading, gs_tc_source_destroy_fn destroy);
+/* Past keep sources, the oldest taken out, a whole age at a time and
+ * never those of the frame just ended (GSTargetBudget.c) */
+void gs_tc_source_map_trim(gs_tc_source_map* m, u32 keep, gs_tc_source_destroy_fn destroy);
+
 #ifdef __cplusplus
 }
 #endif

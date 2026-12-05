@@ -35,6 +35,7 @@
 #include "GSTCSourceUpdate.h"
 #include "GSTCPaletteSource.h"
 #include "GSTCSourceMap.h"
+#include "GSTCTargetFind.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -225,6 +226,8 @@ public:
 		void RemoveAll() { gs_tc_source_map_remove_all(&m, Destroy); }
 		void RemoveAt(Source* s) { gs_tc_source_map_remove_at(&m, s, Destroy); }
 		void Unlist(Source* s) { gs_tc_source_map_unlist(&m, s); }
+		void Age(int preloading) { gs_tc_source_map_age(&m, preloading, Destroy); }
+		void Trim(u32 keep) { gs_tc_source_map_trim(&m, keep, Destroy); }
 
 	private:
 		static void Destroy(gs_tc_source* s);
@@ -549,6 +552,12 @@ public:
 	bool HasTargetInHeightCache(u32 bp, u32 fbw, u32 psm, u32 max_age = 0xFFFFFFFFu, bool move_front = true)
 	{
 		return gs_tc_target_height_known(m_target_heights.C(), bp, fbw, psm, max_age, move_front);
+	}
+	/* The target lists as C walks them (which leaves them as they are) */
+	void ListsC(gs_fast_list* out[2]) const
+	{
+		out[0] = const_cast<FastList<Target*>&>(m_dst[0]).C();
+		out[1] = const_cast<FastList<Target*>&>(m_dst[1]).C();
 	}
 	bool Has32BitTarget(u32 bp)
 	{

@@ -1405,14 +1405,7 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 
 GSTextureCache::Target* GSTextureCache::FindTargetOverlap(Target* target, int type, int psm)
 {
-	for (auto t : m_dst[type])
-	{
-		// Only checks that the texure starts at the requested bp, which shares data. Size isn't considered.
-		if (t != target && t->m_TEX0.TBW == target->m_TEX0.TBW && t->m_TEX0.TBP0 >= target->m_TEX0.TBP0 &&
-			t->UnwrappedEndBlock() <= target->UnwrappedEndBlock() && GSUtil::HasCompatibleBits(t->m_TEX0.PSM, psm))
-			return t;
-	}
-	return nullptr;
+	return static_cast<Target*>(gs_tc_find_target_overlap(m_dst[type].C(), target, static_cast<u32>(psm)));
 }
 
 GSTextureCache::Target* GSTextureCache::LookupTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, int type,
@@ -3800,19 +3793,7 @@ bool GSTextureCache::PageMove(u32 SBP, u32 DBP, u32 BW, u32 PSM, int sx, int sy,
 
 GSTextureCache::Target* GSTextureCache::GetExactTarget(u32 BP, u32 BW, int type, u32 end_bp)
 {
-	auto& rts = m_dst[type];
-	for (auto it = rts.begin(); it != rts.end(); ++it) // Iterate targets from MRU to LRU.
-	{
-		Target* t = *it;
-
-		if (t->m_TEX0.TBP0 == BP && t->m_TEX0.TBW == BW && t->UnwrappedEndBlock() >= end_bp)
-		{
-			rts.MoveFront(it.Index());
-			return t;
-		}
-	}
-
-	return nullptr;
+	return static_cast<Target*>(gs_tc_get_exact_target(m_dst[type].C(), BP, BW, end_bp));
 }
 
 // The target that holds page BP as one of its own: BP is a page boundary
@@ -3840,79 +3821,42 @@ GSTextureCache::Target* GSTextureCache::FindPageOwner(u32 BP, u32 BW, u32 PSM, i
 
 bool GSTextureCache::HasTargetAt(u32 BP, u32 BW) const
 {
-	for (int type = 0; type < 2; type++)
-	{
-		for (const Target* t : m_dst[type])
-		{
-			if (t->m_TEX0.TBP0 == BP && t->m_TEX0.TBW == BW)
-				return true;
-		}
-	}
-	return false;
+	gs_fast_list* lists[2];
+	ListsC(lists);
+	return gs_tc_has_target_at(lists, BP, BW);
 }
 
 GSTextureCache::Target* GSTextureCache::GetTargetWithSharedBits(u32 BP, u32 PSM) const
 {
-	auto& rts = m_dst[GSLocalMemory::m_psm[PSM].depth ? DepthStencil : RenderTarget];
-	for (auto it = rts.begin(); it != rts.end(); ++it) // Iterate targets from MRU to LRU.
-	{
-		Target* t = *it;
-		const u32 t_psm = (t->HasValidAlpha()) ? t->m_TEX0.PSM & ~0x1 : t->m_TEX0.PSM;
-		if (GSUtil::HasSharedBits(BP, PSM, t->m_TEX0.TBP0, t_psm))
-			return t;
-	}
-
-	return nullptr;
+	gs_fast_list* lists[2];
+	ListsC(lists);
+	return static_cast<Target*>(gs_tc_target_with_shared_bits(lists, BP, PSM));
 }
 
 GSTextureCache::Target* GSTextureCache::FindDepthTarget(u32 BP) const
 {
-	const auto& dss = m_dst[DepthStencil];
-	for (auto it = dss.begin(); it != dss.end(); ++it)
-	{
-		Target* t = *it;
-		if (t->m_TEX0.TBP0 == BP)
-			return t;
-	}
-
-	return NULL;
+	gs_fast_list* lists[2];
+	ListsC(lists);
+	return static_cast<Target*>(gs_tc_find_depth_target(lists[1], BP));
 }
 
 GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(GSTextureCache::Target* target) const
 {
-	for (int i = 0; i < 2; i++)
-	{
-		for (Target* tgt : m_dst[i])
-		{
-			if (tgt == target)
-				continue;
-
-			if (CheckOverlap(tgt->m_TEX0.TBP0, tgt->m_end_block, target->m_TEX0.TBP0, target->m_end_block))
-				return tgt;
-		}
-	}
-
-	return nullptr;
+	gs_fast_list* lists[2];
+	ListsC(lists);
+	return static_cast<Target*>(gs_tc_find_overlapping(lists, target));
 }
 
 GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(u32 BP, u32 end_bp) const
 {
-	for (int i = 0; i < 2; i++)
-	{
-		for (Target* tgt : m_dst[i])
-		{
-			if (CheckOverlap(tgt->m_TEX0.TBP0, tgt->m_end_block, BP, end_bp))
-				return tgt;
-		}
-	}
-
-	return nullptr;
+	gs_fast_list* lists[2];
+	ListsC(lists);
+	return static_cast<Target*>(gs_tc_find_overlapping_range(lists, BP, end_bp));
 }
 
 GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(u32 BP, u32 BW, u32 PSM, GSVector4i rc) const
 {
-	const u32 end_bp = GSLocalMemory::GetUnwrappedEndBlockAddress(BP, BW, PSM, rc);
-	return FindOverlappingTarget(BP, end_bp);
+	return FindOverlappingTarget(BP, gs_psm_end_block_unwrapped(BP, BW, PSM, rc.z, rc.w));
 }
 
 // Hack: remove Target that are strictly included in current rt. Typically uses for FMV
@@ -3990,17 +3934,7 @@ void GSTextureCache::ReplaceSourceTexture(Source* s, GSTexture* new_texture, flo
 
 void GSTextureCache::IncAge()
 {
-	static constexpr int max_age = 3;
-	static constexpr int max_preload_age = 30;
-
-	// You can't use m_map[page] because Source* are duplicated on several pages.
-	for (u32 i = m_src.Count(); i-- > 0;)
-	{
-		Source* s = m_src.At(i);
-
-		if (++s->m_age > ((!s->m_from_hash_cache && s->CanPreload()) ? max_preload_age : max_age))
-			m_src.RemoveAt(s);
-	}
+	m_src.Age(GSConfig.TexturePreloading);
 	TrimSources();
 
 	gs_tc_hash_age(&m_hash_cache);
@@ -5843,22 +5777,7 @@ void* GSTextureCache::TargetSlot(bool for_snapshot)
 
 void GSTextureCache::TrimSources()
 {
-	unsigned by_age[GS_SOURCE_AGES];
-	u32 i;
-	int over;
-
-	if (m_src.Count() <= SOURCE_KEEP)
-		return;
-	memset(by_age, 0, sizeof(by_age));
-	for (i = 0; i < m_src.Count(); i++)
-		by_age[pcsx2_min_i(m_src.At(i)->m_age, GS_SOURCE_AGES - 1)]++;
-	over = static_cast<int>(gs_source_trim_age(by_age, GS_SOURCE_AGES, m_src.Count(), SOURCE_KEEP));
-	for (i = m_src.Count(); i-- > 0;)
-	{
-		Source* const s = m_src.At(i);
-		if (pcsx2_min_i(s->m_age, GS_SOURCE_AGES - 1) >= over)
-			m_src.RemoveAt(s);
-	}
+	m_src.Trim(SOURCE_KEEP);
 }
 
 

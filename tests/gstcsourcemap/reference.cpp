@@ -104,3 +104,38 @@ void RefSourceMap::RemoveAt(RefSource* s)
 
 	RefDestroy(s);
 }
+
+void RefSourceMap::Age(int preloading)
+{
+	static constexpr int max_age = 3;
+	static constexpr int max_preload_age = 30;
+
+	// You can't use m_map[page] because Source* are duplicated on several pages.
+	for (u32 i = m_surfaces_count; i-- > 0;)
+	{
+		RefSource* s = m_surfaces[i];
+
+		if (++s->m_age > ((!s->m_from_hash_cache && gs_tc_can_preload_size(s->m_TEX0.TW, s->m_TEX0.TH, preloading)) ? max_preload_age : max_age))
+			RemoveAt(s);
+	}
+}
+
+void RefSourceMap::Trim(u32 SOURCE_KEEP)
+{
+	unsigned by_age[GS_SOURCE_AGES];
+	u32 i;
+	int over;
+
+	if (m_surfaces_count <= SOURCE_KEEP)
+		return;
+	memset(by_age, 0, sizeof(by_age));
+	for (i = 0; i < m_surfaces_count; i++)
+		by_age[pcsx2_min_i(m_surfaces[i]->m_age, GS_SOURCE_AGES - 1)]++;
+	over = static_cast<int>(gs_source_trim_age(by_age, GS_SOURCE_AGES, m_surfaces_count, SOURCE_KEEP));
+	for (i = m_surfaces_count; i-- > 0;)
+	{
+		RefSource* const s = m_surfaces[i];
+		if (pcsx2_min_i(s->m_age, GS_SOURCE_AGES - 1) >= over)
+			RemoveAt(s);
+	}
+}

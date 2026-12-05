@@ -3,6 +3,7 @@
 
 #include "GSTCSourceMap.h"
 #include "GSTCHashCache.h"
+#include "GSTargetBudget.h"
 #include "../../GSOffset.h"
 
 void gs_tc_source_map_init(gs_tc_source_map* m)
@@ -112,4 +113,37 @@ void gs_tc_source_map_remove_all(gs_tc_source_map* m, gs_tc_source_destroy_fn de
 	m->count = 0;
 	for (i = 0; i < GS_MAX_PAGES; i++)
 		gs_fast_list_clear(&m->map[i]);
+}
+
+void gs_tc_source_map_age(gs_tc_source_map* m, int preloading, gs_tc_source_destroy_fn destroy)
+{
+	u32 i;
+	/* (the flat list: a source is in several page lists) */
+	for (i = m->count; i-- > 0;)
+	{
+		gs_tc_source* const s = m->surfaces[i];
+		const int max_age = (!s->m_from_hash_cache && gs_tc_can_preload_size(s->m_TEX0.TW, s->m_TEX0.TH, preloading)) ? 30 : 3;
+		if (++s->m_age > max_age)
+			gs_tc_source_map_remove_at(m, s, destroy);
+	}
+}
+
+void gs_tc_source_map_trim(gs_tc_source_map* m, u32 keep, gs_tc_source_destroy_fn destroy)
+{
+	unsigned by_age[GS_SOURCE_AGES];
+	u32 i;
+	int over;
+
+	if (m->count <= keep)
+		return;
+	memset(by_age, 0, sizeof(by_age));
+	for (i = 0; i < m->count; i++)
+		by_age[m->surfaces[i]->m_age < GS_SOURCE_AGES - 1 ? m->surfaces[i]->m_age : GS_SOURCE_AGES - 1]++;
+	over = (int)gs_source_trim_age(by_age, GS_SOURCE_AGES, m->count, keep);
+	for (i = m->count; i-- > 0;)
+	{
+		gs_tc_source* const s = m->surfaces[i];
+		if ((s->m_age < GS_SOURCE_AGES - 1 ? s->m_age : GS_SOURCE_AGES - 1) >= over)
+			gs_tc_source_map_remove_at(m, s, destroy);
+	}
 }

@@ -62,6 +62,8 @@ static void make_source(int k)
 	const gs_offset off = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
 	const bool hashed = rnd(4) == 0;
 	const int tex = (int)rnd(8);
+	const u32 tw = rnd(12), th = rnd(12);
+	const int age = rnd(3) ? (int)rnd(4) : (int)rnd(40);
 	for (int wi = 0; wi < 2; wi++)
 	{
 		RefSource& s = s_src[wi][k];
@@ -72,6 +74,9 @@ static void make_source(int k)
 		s.m_from_hash_cache = hashed ? reinterpret_cast<gs_tc_hash_entry*>(&s_hash[wi][k]) : nullptr;
 		s.m_texture = reinterpret_cast<GS_TC_TEX*>(&s_tex[wi][tex]);
 		s.m_surface_index = rnd(4) ? 0 : rnd(500);
+		s.m_TEX0.TW = tw;
+		s.m_TEX0.TH = th;
+		s.m_age = age;
 	}
 }
 
@@ -113,7 +118,7 @@ int main(int argc, char** argv)
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
 	static gs_tc_source_map cm;
 	static RefSourceMap rm;
-	int i, hits[5] = {0, 0, 0, 0, 0};
+	int i, hits[6] = {0, 0, 0, 0, 0, 0};
 
 	gs_util_init();
 	gs_tc_source_map_init(&cm);
@@ -158,6 +163,27 @@ int main(int argc, char** argv)
 			rm.Unlist(&s_src[1][k]);
 			hits[3]++;
 		}
+		else if (op == 17 && rnd(3) == 0)
+		{
+			/* a frame on, the old ones going; or the oldest past a count */
+			if (rnd(2))
+			{
+				const int pre = (int)rnd(3);
+				gs_tc_source_map_age(&cm, pre, c_destroy);
+				rm.Age(pre);
+			}
+			else
+			{
+				/* (now and then just short of them all: the oldest age alone goes) */
+				const u32 keep = rnd(3) == 0 && cm.count > 24 ? cm.count - 1 - rnd(20) : rnd(2) ? 192 : rnd(64);
+				gs_tc_source_map_trim(&cm, keep, c_destroy);
+				rm.Trim(keep);
+			}
+			for (int j = 0; j < NS; j++)
+				if (s_state[j] == 1 && s_src[0][j].m_alive != GS_TC_SOURCE_ALIVE)
+					s_state[j] = 0;
+			hits[5]++;
+		}
 		else if (op < 19)
 		{
 			const int a = (int)rnd(8), b = (int)rnd(8);
@@ -177,9 +203,9 @@ int main(int argc, char** argv)
 		/* (a ghost's pages stay listed until all go: none made again) */
 	}
 	gs_tc_source_map_free(&cm);
-	CHECK(hits[0] > n / 10 && hits[1] > n / 500 && hits[2] > n / 20 && hits[3] > n / 50 && hits[4] > 2, "(the cases reach every path)", 0);
-	printf("  %d cases: %d added, %d taken out (%d destroyed before), %d unlisted, %d dropped all\n", n, hits[0], hits[2], hits[1],
-		hits[3], hits[4]);
+	CHECK(hits[0] > n / 10 && hits[1] > n / 500 && hits[2] > n / 40 && hits[3] > n / 50 && hits[4] > 2 && hits[5] > n / 100, "(the cases reach every path)", 0);
+	printf("  %d cases: %d added, %d taken out (%d destroyed before), %d unlisted, %d dropped all, %d aged or trimmed\n", n, hits[0],
+		hits[2], hits[1], hits[3], hits[4], hits[5]);
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }
