@@ -777,6 +777,30 @@ static const lrps2_patch_write_t slps20001_gfx[] = {
 	{0x002271D4u, 0x0C03F00Bu}, {0x0021D900u, 0x0C03F000u}
 };
 
+/* Interlaced Output off, SLUS-20002 and SLPS-20001.
+ *
+ * The game draws 640x224 fields and moves every second one down half a
+ * line.  Off asks the GS library for a non-interlaced picture at boot
+ * and keeps the half line at zero, so every vblank shows the same 224
+ * lines and nothing needs deinterlacing.  Video memory has no room for
+ * 448-line buffers: colour takes pages 0-139, depth 140-209 with
+ * textures in its top byte, and textures run from 210 to the end. */
+static const lrps2_patch_write_t slus20002_interlaced[] = {
+	{0x0021DDD0u, 0x24050001u}, {0x002206F8u, 0x24020008u}
+};
+
+static const lrps2_patch_write_t slus20002_progressive[] = {
+	{0x0021DDD0u, 0x24050000u}, {0x002206F8u, 0x24020000u}
+};
+
+static const lrps2_patch_write_t slps20001_interlaced[] = {
+	{0x0021DDD8u, 0x24050001u}, {0x00220740u, 0x24020008u}
+};
+
+static const lrps2_patch_write_t slps20001_progressive[] = {
+	{0x0021DDD8u, 0x24050000u}, {0x00220740u, 0x24020000u}
+};
+
 typedef struct patch_manager_game
 {
 	const char *serial;
@@ -786,6 +810,8 @@ typedef struct patch_manager_game
 	const lrps2_patch_write_t *fps120;
 	const lrps2_patch_write_t *gfx_off;
 	const lrps2_patch_write_t *gfx;
+	const lrps2_patch_write_t *interlaced;
+	const lrps2_patch_write_t *progressive;
 	uint32_t crc;
 	unsigned num_off;
 	unsigned num60;
@@ -793,17 +819,21 @@ typedef struct patch_manager_game
 	unsigned num120;
 	unsigned num_gfx_off;
 	unsigned num_gfx;
+	unsigned num_interlaced;
+	unsigned num_progressive;
 } patch_manager_game_t;
 
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", slps20001_off, slps20001_60, slps20001_90, slps20001_120,
-		slps20001_gfx_off, slps20001_gfx, 0x4F9C7FCFu,
+		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive, 0x4F9C7FCFu,
 		COUNT(slps20001_off), COUNT(slps20001_60), COUNT(slps20001_90), COUNT(slps20001_120),
-		COUNT(slps20001_gfx_off), COUNT(slps20001_gfx)},
+		COUNT(slps20001_gfx_off), COUNT(slps20001_gfx),
+		COUNT(slps20001_interlaced), COUNT(slps20001_progressive)},
 	{"SLUS-20002", slus20002_off, slus20002_60, slus20002_90, slus20002_120,
-		slus20002_gfx_off, slus20002_gfx, 0x06AD9CA0u,
+		slus20002_gfx_off, slus20002_gfx, slus20002_interlaced, slus20002_progressive, 0x06AD9CA0u,
 		COUNT(slus20002_off), COUNT(slus20002_60), COUNT(slus20002_90), COUNT(slus20002_120),
-		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx)}
+		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx),
+		COUNT(slus20002_interlaced), COUNT(slus20002_progressive)}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)
@@ -902,4 +932,18 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, 
 	}
 	*count = games[index].num_gfx_off;
 	return games[index].gfx_off;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int interlaced, size_t *count)
+{
+	*count = 0;
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return NULL;
+	if (interlaced)
+	{
+		*count = games[index].num_interlaced;
+		return games[index].interlaced;
+	}
+	*count = games[index].num_progressive;
+	return games[index].progressive;
 }

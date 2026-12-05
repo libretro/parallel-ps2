@@ -218,6 +218,9 @@ static s8 setting_ee_cycle_rate                = 0;
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
+#define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
+/* What the GS takes off its field rate for a non-interlaced picture. */
+#define PATCH_PROGRESSIVE_HZ 0.11f
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 static int patch_option_shown             = -1;
@@ -289,6 +292,8 @@ static void update_patch_visibility(void)
 		option_display.visible = show;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_GRAPHICS_KEY;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_INTERLACE_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
 	}
@@ -3672,6 +3677,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	const int index       = lrps2_patch_manager_find(serial, game_crc);
 	unsigned fps          = 0;
 	int graphics          = 0;
+	int interlaced        = 1;
 	size_t count          = 0;
 	size_t i;
 	const lrps2_patch_write_t *writes;
@@ -3689,9 +3695,22 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			graphics = !strcmp(var.value, "enabled");
+		/* Auto follows the No Interlacing Hint. */
+		var.key   = PATCH_INTERLACE_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+		{
+			if (!strcmp(var.value, "disabled"))
+				interlaced = 0;
+			else if (strcmp(var.value, "enabled"))
+				interlaced = !setting_hint_nointerlacing;
+		}
 	}
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
+	/* A non-interlaced picture keeps the vertical blank at the same rate. */
+	if (!interlaced)
+		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(fps);
 	retro_atomic_store_release_int(&patch_game_found, index >= 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
@@ -3726,6 +3745,17 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	if (graphics && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Graphics Enhancements.\n", serial);
+
+	writes = lrps2_patch_manager_interlace(index, interlaced, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	if (!interlaced && count)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Interlaced Output off.\n", serial);
 }
 
 void host_on_game_changed(const char* disc_path, const char* elf_override,

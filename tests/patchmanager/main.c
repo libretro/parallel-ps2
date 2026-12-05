@@ -117,6 +117,7 @@ int main(void)
 	check(!lrps2_patch_manager_fps_unlock(-1, 120, &count) && !count, "writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
 	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
+	check(!lrps2_patch_manager_interlace(-1, 0, &count) && !count, "interlace writes for no disc", 0, (unsigned)count);
 
 	for (g = 0; g < lrps2_patch_manager_games(); g++)
 	{
@@ -171,6 +172,22 @@ int main(void)
 					check(has_address(g0, ng0, g1[i].address), "a place of the graphics patch is not taken back when off", g1[i].address, 0);
 				for (k = 0; k < n120; k++)
 					check(g1[i].address != w120[k].address, "the two options write one address", g1[i].address, 0);
+			}
+		}
+		/* Interlaced Output: the same places either way, with different
+		 * words, and none of them another option's. */
+		{
+			size_t ni0 = 0, ni1 = 0, k;
+			const lrps2_patch_write_t *i0 = lrps2_patch_manager_interlace((int)g, 0, &ni0);
+			const lrps2_patch_write_t *i1 = lrps2_patch_manager_interlace((int)g, 1, &ni1);
+			check(i0 && i1 && ni0 && ni0 == ni1, "the interlace lists differ in size", (unsigned)ni0, (unsigned)ni1);
+			for (i = 0; i0 && i1 && i < ni0 && i < ni1; i++)
+			{
+				check(i0[i].address == i1[i].address, "the interlace lists patch different places", i0[i].address, i1[i].address);
+				check(i0[i].value != i1[i].value, "an interlace write changes nothing", i0[i].address, i0[i].value);
+				check(i0[i].address >= EXE_BEGIN && !(i0[i].address & 3u), "an interlace write is not on a word of the program", i0[i].address, 0);
+				for (k = 0; k < n120; k++)
+					check(i0[i].address != w120[k].address, "the two options write one address", i0[i].address, 0);
 			}
 		}
 		/* The two higher rates patch the same places. */

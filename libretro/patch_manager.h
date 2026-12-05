@@ -56,6 +56,12 @@ const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 		int enabled, size_t *count);
 
+/* The writes of disc index's Interlaced Output, interlaced or not, and
+ * how many they are. Interlaced, they are the game's own words at the
+ * places the option patches. */
+const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index,
+		int interlaced, size_t *count);
+
 #ifdef __cplusplus
 }
 #endif
