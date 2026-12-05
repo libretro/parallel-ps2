@@ -389,6 +389,7 @@ private:
 	 * memory, the budget wants the room, or the cache is read back whole.
 	 * A write over their pages retires those pages instead. */
 	gs_tc_park m_park = {};
+	static_assert(TARGET_POOL_SIZE == GS_TC_PARK_MAX, "the parked list and the budget hold every target the pool does");
 	void ParkTarget(Target* t) { gs_tc_park_target(&m_park, &m_drop, t, DropEnv()); }
 	void RetireParked(const GSOffset& off, const GSVector4i& r)
 	{

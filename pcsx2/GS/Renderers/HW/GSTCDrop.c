@@ -4,6 +4,14 @@
 #include "GSTCDrop.h"
 #include "GSTCTargets.h"
 #include "GSTCTranslate.h"
+#include "GSTCTargetFind.h"
+#include "GSTargetBudget.h"
+#include "../Common/GSTextureBase.h"
+#include "../Common/GSTextureFormat.h"
+
+#include <libretro.h>
+
+extern retro_log_printf_t log_cb;
 #include "../../GSPsm.h"
 #include "../../GSUtil.h"
 #include "../../gs_vector.h"
@@ -239,4 +247,122 @@ void gs_tc_park_delete(gs_tc_park* p, const gs_tc_drop_env* env)
 	for (i = 0; i < p->count; i++)
 		env->destroy(env->ctx, p->target[i]);
 	p->count = 0;
+}
+
+/* Every block of t dirty over its valid area */
+static bool tc_all_dirty(const gs_tc_target* t)
+{
+	int v[4], d[4], c[4];
+	tc_get(v, t->m_valid);
+	tc_get(d, gs_dirty_total_rect(t->m_dirty.items, t->m_dirty.count, t->m_TEX0.PSM, v[2] - v[0], v[3] - v[1]));
+	tc_isect(c, d, v);
+	return tc_req(c, v);
+}
+
+void gs_tc_age_targets(gs_tc_park* p, gs_tc_drop* d, int max_age, const gs_tc_drop_env* env)
+{
+	int type;
+	for (type = 0; type < 2; type++)
+	{
+		gs_fast_list* const l = env->lists[type];
+		u16 i = gs_fast_list_first(l);
+		while (i)
+		{
+			gs_tc_target* const t = *(gs_tc_target**)gs_fast_list_data(l, i);
+			const u16 next = gs_fast_list_next(l, i);
+			if (++t->m_age > max_age)
+			{
+				const gs_tc_target* const over = gs_tc_find_overlapping(env->lists, t);
+				if (tc_all_dirty(t))
+				{
+					gs_fast_list_erase(l, i);
+					env->destroy(env->ctx, t);
+				}
+				else if (over)
+				{
+					/* Out of the lists, its texture kept until what it drew
+					 * is read or the room is wanted. */
+					gs_fast_list_erase(l, i);
+					gs_tc_park_target(p, d, t, env);
+				}
+				else
+					t->m_age = 10;
+			}
+			i = next;
+		}
+	}
+}
+
+static gs_target_info_t s_info[GS_TC_PARK_MAX];
+static gs_tc_target* s_tgt[GS_TC_PARK_MAX];
+static unsigned s_order[GS_TC_PARK_MAX];
+
+void gs_tc_enforce_budget(gs_tc_park* p, gs_tc_drop* d, u64 budget, u64* warned_mb, const gs_tc_drop_env* env)
+{
+	unsigned n = 0, count, k;
+	int type;
+
+	if (*env->memory <= budget)
+		return;
+	/* Parked targets are the first to go. */
+	if (p->count)
+	{
+		gs_tc_park_flush(p, d, 0, 0xFFFFFFFFu, env);
+		if (*env->memory <= budget)
+			return;
+	}
+
+	/* Over it: GSTargetBudget.c picks which go, from what each holds. */
+	if (gs_tc_drop_begin(d, env))
+	{
+		for (type = 0; type < 2 && n < GS_TC_PARK_MAX; type++)
+		{
+			gs_fast_list* const l = env->lists[type];
+			u16 i;
+			/* (the pool's targets: never more) */
+			for (i = gs_fast_list_first(l); i && n < GS_TC_PARK_MAX; i = gs_fast_list_next(l, i))
+			{
+				gs_tc_target* const t = *(gs_tc_target**)gs_fast_list_data(l, i);
+				const gs_texture* const tex = (const gs_texture*)t->m_texture;
+				s_info[n].bytes = tex ? (u64)(u32)(tex->m_size.x * tex->m_size.y * (tex->m_format == GS_TEX_UNORM8 ? 1 : 4)) : 0;
+				s_info[n].age = t->m_age;
+				/* Every block of it written since by a transfer; or, one not
+				 * in use, drawn over by a newer target. A target in use that
+				 * a newer one overlaps in part still holds the rest. */
+				s_info[n].superseded = tc_all_dirty(t);
+				if (!s_info[n].superseded && t->m_age > 1)
+				{
+					const gs_tc_target* const over = gs_tc_find_overlapping(env->lists, t);
+					s_info[n].superseded = over && over->m_last_draw > t->m_last_draw;
+				}
+				s_tgt[n++] = t;
+			}
+		}
+		count = gs_target_evict_order(s_info, n, *env->memory, budget, s_order);
+		for (k = 0; k < count; k++)
+		{
+			gs_tc_target* const t = s_tgt[s_order[k]];
+			gs_fast_list* const l = env->lists[t->m_type];
+			u16 i;
+			for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
+				if (*(gs_tc_target**)gs_fast_list_data(l, i) == t)
+				{
+					gs_tc_invalidate_sources_from_target(t);
+					gs_fast_list_erase(l, i);
+					gs_tc_drop_target(d, t, env);
+					break;
+				}
+		}
+		gs_tc_drop_flush(d, env);
+		gs_tc_drop_end(d);
+	}
+
+	/* Once for each size the live set settles at, not every frame. */
+	if (*env->memory > budget && (*env->memory >> 20) != *warned_mb)
+	{
+		*warned_mb = *env->memory >> 20;
+		if (log_cb)
+			log_cb(RETRO_LOG_WARN, "GS: targets still over budget after dropping what could be dropped (%llu MB against %llu MB).\n",
+				(unsigned long long)(*env->memory >> 20), (unsigned long long)(budget >> 20));
+	}
 }

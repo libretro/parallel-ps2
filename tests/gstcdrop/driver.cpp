@@ -33,7 +33,22 @@ static int s_c_read_draw[4][GS_MAX_PAGES];
 static gs_tc_drop s_cdrop;
 static gs_tc_park s_cpark;
 static std::vector<int> s_log[2];
-static char s_tex[2];
+/* a texture each, the bytes it holds counted in the world's memory */
+struct Tex
+{
+	gs_texture base;
+};
+static Tex s_tex[2][NT];
+static u64 s_cmem;
+static int s_warn_c, s_warn_r;
+static int s_warn_world;
+static void warn_any(enum retro_log_level, const char*, ...) { if (s_warn_world) s_warn_r++; else s_warn_c++; }
+retro_log_printf_t log_cb = warn_any;
+static u64 bytes_of(const RefTarget* t)
+{
+	const gs_texture* const x = reinterpret_cast<const gs_texture*>(t->m_texture);
+	return x ? (u64)(u32)(x->m_size.x * x->m_size.y * 4) : 0;
+}
 
 static void log2(int w, int a, int b = 0, int c = 0, int d = 0, int e = 0, int f = 0)
 {
@@ -43,7 +58,7 @@ static void log2(int w, int a, int b = 0, int c = 0, int d = 0, int e = 0, int f
 void RefReadInit() { log2(1, 1); }
 void RefReadQueue(RefTarget* t, const GSVector4i& r, u32 channels) { log2(1, 2, t->id, r.x, r.y, r.z * 64 + r.w, (int)channels); }
 void RefReadStore() { log2(1, 3); }
-void RefDestroy(RefTarget* t) { log2(1, 4, t->id); s_state[t->id] = 0; }
+void RefDestroy(RefTarget* t) { log2(1, 4, t->id); s_state[t->id] = 0; s_ref.m_target_memory_usage -= bytes_of(t); }
 void RefInvalidate(RefTarget* t) { log2(1, 5, t->id); }
 static void c_read_init(void*, void*) { log2(0, 1); }
 static void c_read_queue(void*, void*, gs_tc_target* t, const int r[4], u32 channels)
@@ -51,7 +66,7 @@ static void c_read_queue(void*, void*, gs_tc_target* t, const int r[4], u32 chan
 	log2(0, 2, static_cast<RefTarget*>(t)->id, r[0], r[1], r[2] * 64 + r[3], (int)channels);
 }
 static void c_read_store(void*, void*) { log2(0, 3); }
-static void c_destroy(void*, gs_tc_target* t) { log2(0, 4, static_cast<RefTarget*>(t)->id); }
+static void c_destroy(void*, gs_tc_target* t) { log2(0, 4, static_cast<RefTarget*>(t)->id); s_cmem -= bytes_of(static_cast<RefTarget*>(t)); }
 extern "C" void gs_tc_invalidate_sources_from_target(const gs_tc_target* t) { log2(0, 5, static_cast<const RefTarget*>(t)->id); }
 /* GSTCSurface.c's, which these do not reach */
 extern "C" void gs_tc_target_apply_dirty(gs_tc_target* t) { (void)t; }
@@ -72,6 +87,7 @@ static void make_world()
 	}
 	s_ref.m_parked_count = 0;
 	s_cpark.count = 0;
+	s_cmem = s_ref.m_target_memory_usage = 0;
 	for (int c = 0; c < 4; c++)
 		for (u32 p = 0; p < GS_MAX_PAGES; p++)
 			s_ref.m_page_read_draw[c][p] = s_c_read_draw[c][p] = rnd(4) ? -1 : (int)rnd(40);
@@ -107,7 +123,11 @@ static void make_world()
 			t.m_valid_alpha_low = s[14] % 2;
 			t.m_valid_alpha_high = s[14] % 3 == 0;
 			t.m_valid_rgb = s[14] % 4 != 0;
-			t.m_texture = s[15] % 20 ? reinterpret_cast<GS_TC_TEX*>(&s_tex[wi]) : nullptr;
+			memset(&s_tex[wi][k], 0, sizeof(Tex));
+			s_tex[wi][k].base.m_size.x = t.m_unscaled_size.x;
+			s_tex[wi][k].base.m_size.y = t.m_unscaled_size.y;
+			s_tex[wi][k].base.m_format = static_cast<decltype(s_tex[wi][k].base.m_format)>(GS_TEX_COLOR);
+			t.m_texture = s[15] % 20 ? reinterpret_cast<GS_TC_TEX*>(&s_tex[wi][k].base) : nullptr;
 			for (int n = (int)(s[16] % 4) - 1; n >= 0; n--)
 			{
 				GSDirtyRect dr;
@@ -127,6 +147,8 @@ static void make_world()
 			}
 		}
 		s_clists[s_t[0][k].m_type].InsertFront(&s_t[0][k]);
+		s_cmem += bytes_of(&s_t[0][k]);
+		s_ref.m_target_memory_usage += bytes_of(&s_t[1][k]);
 		s_ref.m_dst[s_t[1][k].m_type].InsertFront(&s_t[1][k]);
 		s_state[k] = 1;
 	}
@@ -158,7 +180,7 @@ static bool same_state()
 	{
 		const RefTarget& a = s_t[0][k];
 		const RefTarget& b = s_t[1][k];
-		if (a.m_valid_alpha_low != b.m_valid_alpha_low || a.m_valid_alpha_high != b.m_valid_alpha_high || a.m_dirty.count != b.m_dirty.count)
+		if (a.m_age != b.m_age || a.m_valid_alpha_low != b.m_valid_alpha_low || a.m_valid_alpha_high != b.m_valid_alpha_high || a.m_dirty.count != b.m_dirty.count)
 			return false;
 		for (size_t n = 0; n < a.m_dirty.count; n++)
 			if (!a.m_dirty.items[n].r.eq(b.m_dirty.items[n].r) || a.m_dirty.items[n].rgba._u32 != b.m_dirty.items[n].rgba._u32
@@ -171,7 +193,7 @@ static bool same_state()
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 60000;
-	int i, hits[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+	int i, hits[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 	gs_util_init();
 	s_env.ctx = nullptr;
@@ -183,6 +205,7 @@ int main(int argc, char** argv)
 	s_env.read_queue = c_read_queue;
 	s_env.read_store = c_read_store;
 	s_env.destroy = c_destroy;
+	s_env.memory = &s_cmem;
 
 	for (i = 0; i < n; i++)
 	{
@@ -276,7 +299,8 @@ int main(int argc, char** argv)
 		{
 			/* a park with the parked list full: dropped now, or destroyed
 			 * when a drop is open already */
-			if (s_state[k] != 1 || s_cpark.count == 0)
+			/* (the two lists alike, or one has gone wrong already) */
+			if (s_state[k] != 1 || s_cpark.count == 0 || s_cpark.count != s_ref.m_parked_count)
 				continue;
 			while (s_cpark.count < GS_TC_PARK_MAX)
 			{
@@ -323,6 +347,31 @@ int main(int argc, char** argv)
 			CHECK(gs_tc_full_rect_dirty_mask(&s_t[0][k], mask) == RefTC::FullRectDirty(&s_t[1][k], mask), "every block dirty", i);
 			hits[6] += gs_tc_full_rect_dirty_mask(&s_t[0][k], mask);
 		}
+		else if (rnd(2))
+		{
+			/* a frame on (the ages up to past the limit now and then), or
+			 * the budget held to */
+			if (rnd(2))
+			{
+				const int max_age = rnd(3) ? 2 : 60;
+				gs_tc_age_targets(&s_cpark, &s_cdrop, max_age, &s_env);
+				s_ref.AgeTargets(max_age);
+				hits[9]++;
+			}
+			else
+			{
+				const u64 budget = rnd(4) ? s_cmem - (s_cmem >> (1 + rnd(4))) : s_cmem + rnd(1000);
+				static u64 wc, wr;
+				s_warn_world = 0;
+				gs_tc_enforce_budget(&s_cpark, &s_cdrop, budget, &wc, &s_env);
+				s_warn_world = 1;
+				s_ref.EnforceTargetBudget(budget);
+				CHECK(wc == s_ref.m_budget_warned_mb && s_warn_c == s_warn_r, "the budget warned", i);
+				wr = s_ref.m_budget_warned_mb;
+				(void)wr;
+				hits[8]++;
+			}
+		}
 		else if (rnd(10) == 0)
 		{
 			gs_tc_park_delete(&s_cpark, &s_env);
@@ -330,16 +379,26 @@ int main(int argc, char** argv)
 			hits[7]++;
 		}
 		CHECK(same_state(), "the readbacks, destruction, parked list and targets", i);
+		CHECK(s_cmem == s_ref.m_target_memory_usage, "the target memory", i);
+		/* (where each target is now: aging and the budget move them) */
+		for (int kk = 0; kk < NT; kk++)
+			if (s_state[kk] != 3)
+				s_state[kk] = 0;
+		for (int type = 0; type < 2; type++)
+			for (RefTarget* t : s_clists[type])
+				s_state[t->id] = 1;
+		for (u32 j = 0; j < s_cpark.count; j++)
+			s_state[static_cast<RefTarget*>(s_cpark.target[j])->id] = 2;
 		for (int kk = 0; kk < NT; kk++)
 			if (s_state[kk] == 3)
 				s_state[kk] = 0;
 		s_log[0].clear();
 		s_log[1].clear();
 	}
-	CHECK(hits[0] > n / 20 && hits[1] > n / 20 && hits[2] > n / 20 && hits[3] > n / 20 && hits[6] > n / 400 && hits[7] > 20,
+	CHECK(hits[0] > n / 20 && hits[1] > n / 20 && hits[2] > n / 20 && hits[3] > n / 20 && hits[6] > n / 400 && hits[7] > 20 && hits[8] > n / 100 && hits[9] > n / 100,
 		"(the cases reach every path)", 0);
-	printf("  %d cases: %d parked, %d flushed, %d retiring writes, %d drop batches, %d readbacks of all, %d all dirty, %d all deleted\n",
-		n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[6], hits[7]);
+	printf("  %d cases: %d parked, %d flushed, %d retiring writes, %d drop batches, %d readbacks of all, %d all dirty, %d all deleted, "
+		"%d budgets, %d frames aged\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[6], hits[7], hits[8], hits[9]);
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

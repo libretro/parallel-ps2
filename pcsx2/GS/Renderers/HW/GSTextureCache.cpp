@@ -60,11 +60,6 @@ static struct gs_scratch s_scratch_merged_queue;
  * by 64 rows of them; made with the cache) */
 #define GS_TC_SCRATCH_PAGES 4096
 
-/* What EnforceTargetBudget weighs: every target the pool holds. */
-static gs_target_info_t s_budget_info[GSTextureCache::TARGET_POOL_SIZE];
-static GSTextureCache::Target* s_budget_target[GSTextureCache::TARGET_POOL_SIZE];
-static unsigned s_budget_order[GSTextureCache::TARGET_POOL_SIZE];
-
 /* --- the pools ----------------------------------------------------------
  * The pool itself is C (GSObjectPool.c). Sources and targets get a pool
  * apiece rather than sharing one by size, so a target can never land in
@@ -3876,41 +3871,7 @@ void GSTextureCache::IncAge()
 	// Toss and recompute sizes after 2 seconds of not being used. Should be sufficient for most loading screens.
 	static constexpr int max_size_age = 120;
 
-	for (int type = 0; type < 2; type++)
-	{
-		auto& list = m_dst[type];
-		for (auto i = list.begin(); i != list.end();)
-		{
-			Target* t = *i;
-
-			if (++t->m_age > max_rt_age)
-			{
-				const Target* overlapping_tgt = FindOverlappingTarget(t);
-				const bool all_dirty = t->m_dirty.GetTotalRect(t->m_TEX0, GSVector2i(t->m_valid.width(), t->m_valid.height())).rintersect(t->m_valid).eq(t->m_valid);
-				if (all_dirty)
-				{
-					i = list.erase(i);
-					delete t;
-				}
-				else if (overlapping_tgt != nullptr)
-				{
-					/* Out of the lists, its texture kept until what it drew
-					 * is read or the room is wanted. */
-					i = list.erase(i);
-					ParkTarget(t);
-				}
-				else
-				{
-					t->m_age = 10;
-					++i;
-				}	
-			}
-			else
-			{
-				++i;
-			}
-		}
-	}
+	gs_tc_age_targets(&m_park, &m_drop, max_rt_age, DropEnv());
 
 	EnforceTargetBudget();
 
@@ -4736,86 +4697,7 @@ u64 GSTextureCache::TargetByteBudget() const
 
 void GSTextureCache::EnforceTargetBudget()
 {
-	const u64 budget = TargetByteBudget();
-	DropBatch* drop;
-	gs_target_info_t* const info = s_budget_info;
-	Target** const tgt = s_budget_target;
-	unsigned* const order = s_budget_order;
-	unsigned n = 0;
-	unsigned count;
-	unsigned i;
-	int type;
-
-	if (m_target_memory_usage <= budget)
-		return;
-
-	/* Parked targets are the first to go. */
-	if (m_park.count)
-	{
-		FlushParked(0, 0xFFFFFFFFu);
-		if (m_target_memory_usage <= budget)
-			return;
-	}
-
-	/* Over it: GSTargetBudget.c picks which go, from what each holds. */
-	if ((drop = DropBegin()))
-	{
-		for (type = 0; type < 2; type++)
-		{
-			for (Target* t : m_dst[type])
-			{
-				const Target* over;
-
-				/* (the pool's targets: never more) */
-				if (n == TARGET_POOL_SIZE)
-					break;
-
-				info[n].bytes = t->m_texture ? t->m_texture->GetMemUsage() : 0;
-				info[n].age = t->m_age;
-				/* Every block of it written since by a transfer; or, one not
-				 * in use, drawn over by a newer target. A target in use that
-				 * a newer one overlaps in part still holds the rest. */
-				info[n].superseded = t->m_dirty.GetTotalRect(t->m_TEX0, GSVector2i(t->m_valid.width(), t->m_valid.height())).rintersect(t->m_valid).eq(t->m_valid);
-				if (!info[n].superseded && t->m_age > 1)
-				{
-					over = FindOverlappingTarget(t);
-					info[n].superseded = over && over->m_last_draw > t->m_last_draw;
-				}
-				tgt[n++] = t;
-			}
-		}
-
-		count = gs_target_evict_order(info, n, m_target_memory_usage, budget, order);
-		for (i = 0; i < count; i++)
-		{
-			Target* t = tgt[order[i]];
-			auto& list = m_dst[t->m_type];
-
-			for (auto it = list.begin(); it != list.end(); ++it)
-			{
-				if (*it == t)
-				{
-					InvalidateSourcesFromTarget(t);
-					list.erase(it);
-					DropTarget(drop, t);
-					break;
-				}
-			}
-		}
-		DropFlush(drop);
-		DropEnd(drop);
-	}
-
-	/* Once for each size the live set settles at, not every frame. */
-	if (m_target_memory_usage > budget && (m_target_memory_usage >> 20) != m_budget_warned_mb)
-	{
-		m_budget_warned_mb = m_target_memory_usage >> 20;
-		log_cb(RETRO_LOG_WARN,
-			"GS: targets still over budget after dropping what could be dropped "
-			"(%llu MB against %llu MB).\n",
-			(unsigned long long)(m_target_memory_usage >> 20),
-			(unsigned long long)(budget >> 20));
-	}
+	gs_tc_enforce_budget(&m_park, &m_drop, TargetByteBudget(), &m_budget_warned_mb, DropEnv());
 }
 
 GSTextureCache::Target* GSTextureCache::Target::Clone() const
@@ -5042,6 +4924,7 @@ const gs_tc_drop_env* GSTextureCache::DropEnv()
 	e->read_queue = DropReadQueue;
 	e->read_store = DropReadStore;
 	e->destroy = DropDestroy;
+	e->memory = &m_target_memory_usage;
 	return e;
 }
 

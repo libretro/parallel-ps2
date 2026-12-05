@@ -43,6 +43,7 @@ typedef struct gs_tc_drop_env
 	void (*read_queue)(void* ctx, void* reads, gs_tc_target* t, const int r[4], u32 channels);
 	void (*read_store)(void* ctx, void* reads);
 	void (*destroy)(void* ctx, gs_tc_target* t);
+	u64* memory; /* the targets' texture memory, counted */
 } gs_tc_drop_env;
 
 #define GS_TC_DROP_MAX 32u
@@ -88,6 +89,15 @@ void gs_tc_park_flush(gs_tc_park* p, gs_tc_drop* d, u32 bp, u32 end_bp, const gs
  * target with nothing left that local memory lacks destroyed */
 void gs_tc_park_retire(gs_tc_park* p, u32 bp, u32 bw, u32 psm, const int r[4], const gs_tc_drop_env* env);
 void gs_tc_park_delete(gs_tc_park* p, const gs_tc_drop_env* env);
+
+/* A frame on: each target a frame older; one unused past max_age goes when
+ * every block of it is dirty, is parked when another overlaps it, and is
+ * kept otherwise, aged back to 10 */
+void gs_tc_age_targets(gs_tc_park* p, gs_tc_drop* d, int max_age, const gs_tc_drop_env* env);
+/* Past budget, the parked targets go, then those GSTargetBudget.c picks
+ * from what each holds; still past it, said once for each size the set
+ * settles at (warned_mb) */
+void gs_tc_enforce_budget(gs_tc_park* p, gs_tc_drop* d, u64 budget, u64* warned_mb, const gs_tc_drop_env* env);
 
 #ifdef __cplusplus
 }

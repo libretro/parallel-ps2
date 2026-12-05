@@ -257,3 +257,130 @@ void RefTC::DeleteParked()
 		RefDestroy(m_parked[i]);
 	m_parked_count = 0;
 }
+
+void RefTC::AgeTargets(int max_rt_age)
+{
+	for (int type = 0; type < 2; type++)
+	{
+		auto& list = m_dst[type];
+		for (auto i = list.begin(); i != list.end();)
+		{
+			RefTarget* t = *i;
+
+			if (++t->m_age > max_rt_age)
+			{
+				const RefTarget* overlapping_tgt = FindOverlappingTarget(t);
+				const bool all_dirty = t->m_dirty.GetTotalRect(t->m_TEX0, GSVector2i(t->m_valid.width(), t->m_valid.height())).rintersect(t->m_valid).eq(t->m_valid);
+				if (all_dirty)
+				{
+					i = list.erase(i);
+					RefDestroy(t);
+				}
+				else if (overlapping_tgt != nullptr)
+				{
+					/* Out of the lists, its texture kept until what it drew
+					 * is read or the room is wanted. */
+					i = list.erase(i);
+					ParkTarget(t);
+				}
+				else
+				{
+					t->m_age = 10;
+					++i;
+				}
+			}
+			else
+			{
+				++i;
+			}
+		}
+	}
+}
+
+static gs_target_info_t s_budget_info[RefTC::TARGET_POOL_SIZE];
+static RefTarget* s_budget_target[RefTC::TARGET_POOL_SIZE];
+static unsigned s_budget_order[RefTC::TARGET_POOL_SIZE];
+
+void RefTC::EnforceTargetBudget(u64 budget_in)
+{
+	const u64 budget = budget_in;
+	DropBatch* drop;
+	gs_target_info_t* const info = s_budget_info;
+	RefTarget** const tgt = s_budget_target;
+	unsigned* const order = s_budget_order;
+	unsigned n = 0;
+	unsigned count;
+	unsigned i;
+	int type;
+
+	if (m_target_memory_usage <= budget)
+		return;
+
+	/* Parked targets are the first to go. */
+	if (m_parked_count)
+	{
+		FlushParked(0, 0xFFFFFFFFu);
+		if (m_target_memory_usage <= budget)
+			return;
+	}
+
+	/* Over it: GSTargetBudget.c picks which go, from what each holds. */
+	if ((drop = DropBegin()))
+	{
+		for (type = 0; type < 2; type++)
+		{
+			for (RefTarget* t : m_dst[type])
+			{
+				const RefTarget* over;
+
+				/* (the pool's targets: never more) */
+				if (n == TARGET_POOL_SIZE)
+					break;
+
+				info[n].bytes = t->m_texture ? t->m_texture->GetMemUsage() : 0;
+				info[n].age = t->m_age;
+				/* Every block of it written since by a transfer; or, one not
+				 * in use, drawn over by a newer target. A target in use that
+				 * a newer one overlaps in part still holds the rest. */
+				info[n].superseded = t->m_dirty.GetTotalRect(t->m_TEX0, GSVector2i(t->m_valid.width(), t->m_valid.height())).rintersect(t->m_valid).eq(t->m_valid);
+				if (!info[n].superseded && t->m_age > 1)
+				{
+					over = FindOverlappingTarget(t);
+					info[n].superseded = over && over->m_last_draw > t->m_last_draw;
+				}
+				tgt[n++] = t;
+			}
+		}
+
+		count = gs_target_evict_order(info, n, m_target_memory_usage, budget, order);
+		for (i = 0; i < count; i++)
+		{
+			RefTarget* t = tgt[order[i]];
+			auto& list = m_dst[t->m_type];
+
+			for (auto it = list.begin(); it != list.end(); ++it)
+			{
+				if (*it == t)
+				{
+					RefInvalidate(t);
+					list.erase(it);
+					DropTarget(drop, t);
+					break;
+				}
+			}
+		}
+		DropFlush(drop);
+		DropEnd(drop);
+	}
+
+	/* Once for each size the live set settles at, not every frame. */
+	if (m_target_memory_usage > budget && (m_target_memory_usage >> 20) != m_budget_warned_mb)
+	{
+		m_budget_warned_mb = m_target_memory_usage >> 20;
+		log_cb(RETRO_LOG_WARN,
+			"GS: targets still over budget after dropping what could be dropped "
+			"(%llu MB against %llu MB).\n",
+			(unsigned long long)(m_target_memory_usage >> 20),
+			(unsigned long long)(budget >> 20));
+	}
+}

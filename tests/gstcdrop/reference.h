@@ -12,6 +12,11 @@
 #include "GS/Renderers/HW/GSTCSurface.h"
 #include "GS/Renderers/HW/GSTCTargets.h"
 #include "GS/Renderers/HW/GSTCTranslate.h"
+#include "GS/Renderers/HW/GSTCTargetFind.h"
+#include "GS/Renderers/HW/GSTargetBudget.h"
+#include "GS/Renderers/Common/GSTexture.h"
+#include <libretro.h>
+extern "C" retro_log_printf_t log_cb;
 
 extern bool g_ref_download;
 
@@ -44,6 +49,16 @@ struct RefTC
 	bool m_drop_busy = false;
 	RefTarget* m_parked[TARGET_POOL_SIZE];
 	u32 m_parked_count = 0;
+	u64 m_target_memory_usage = 0;
+	u64 m_budget_warned_mb = 0;
+	/* (GSTCTargetFind.c's, held to its own C++ elsewhere) */
+	RefTarget* FindOverlappingTarget(RefTarget* t)
+	{
+		gs_fast_list* const lists[2] = {m_dst[0].C(), m_dst[1].C()};
+		return static_cast<RefTarget*>(gs_tc_find_overlapping(lists, t));
+	}
+	void AgeTargets(int max_rt_age);
+	void EnforceTargetBudget(u64 budget);
 
 	u32 DropKeepsPage(DropBatch* d, const RefTarget* t, int px, int py)
 	{
