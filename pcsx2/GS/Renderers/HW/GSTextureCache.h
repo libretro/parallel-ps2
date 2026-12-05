@@ -40,6 +40,7 @@
 #include "GSTCReadback.h"
 #include "GSTCTargetLife.h"
 #include "GSTCMove.h"
+#include "GSTCDisplay.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -344,7 +345,10 @@ private:
 
 	/// Expands a target when the block pointer for a display framebuffer is within another target, but the read offset
 	/// plus the height is larger than the current size of the target.
-	void ScaleTargetForDisplay(Target* t, const GIFRegTEX0& dispfb, int real_w, int real_h);
+	void ScaleTargetForDisplay(Target* t, const GIFRegTEX0& dispfb, int real_w, int real_h)
+	{
+		gs_tc_scale_target_for_display(t, dispfb.TBP0, dispfb.TBW, real_w, real_h, &m_target_memory_usage, m_target_heights.C());
+	}
 
 	/// Resizes the download texture if needed.
 	static bool PrepareDownloadTexture(u32 width, u32 height, GSTexture::Format format, GSDownloadTexture** tex, u32 extent_w = 0, u32 extent_h = 0)
@@ -499,8 +503,13 @@ public:
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_target = true,
 		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr);
 	Target* LookupDisplayTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, bool is_feedback);
-	void SeedSubTargetFromEnclosing(Target* rt);
-	void SyncSubTargetsForDisplay(Target* rt);
+	void SeedSubTargetFromEnclosing(Target* rt) { gs_tc_seed_sub_target(m_dst[RenderTarget].C(), rt, UpdateTargetCtx, this); }
+	void SyncSubTargetsForDisplay(Target* rt) { gs_tc_sync_sub_targets(m_dst[RenderTarget].C(), rt, UpdateTargetCtx, this); }
+	static void UpdateTargetCtx(void* ctx, gs_tc_target* t)
+	{
+		(void)ctx;
+		static_cast<Target*>(t)->Update();
+	}
 
 	/// Looks up a target in the cache, and only returns it if the BP/BW match exactly.
 	Target* GetExactTarget(u32 BP, u32 BW, int type, u32 end_bp);
@@ -542,9 +551,15 @@ public:
 		return gs_tc_has_32bit_target(lists, bp);
 	}
 
-	void InvalidateContainedTargets(u32 start_bp, u32 end_bp, u32 write_psm = PSMCT32);
+	void InvalidateContainedTargets(u32 start_bp, u32 end_bp, u32 write_psm = PSMCT32)
+	{
+		gs_tc_invalidate_contained_targets(DropEnv(), start_bp, end_bp, write_psm);
+	}
 	void InvalidateVideoMemType(int type, u32 bp, u32 write_psm = PSMCT32, u32 write_fbmsk = 0, bool dirty_only = false,
-		const Target* keep = nullptr);
+		const Target* keep = nullptr)
+	{
+		gs_tc_invalidate_type(DropEnv(), type, bp, write_psm, write_fbmsk, dirty_only, keep);
+	}
 	void InvalidateVideoMemSubTarget(GSTextureCache::Target* rt);
 	/* fbmsk: the frame mask of the draw doing the write, 0 for a write of
 	 * every bit; the sources it leaves untouched stay. */
