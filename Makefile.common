@@ -122,6 +122,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCTargetFind.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCDrop.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCReadback.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCTargetLife.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \

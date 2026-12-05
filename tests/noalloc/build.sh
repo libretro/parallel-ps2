@@ -26,7 +26,7 @@ libretro/faulthandler_none.c:
 "
 
 # Calls named like a make that take from a pool made ahead
-POOLED="gs_sw_texture_new gs_sw_texture_new_empty"
+POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create"
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 

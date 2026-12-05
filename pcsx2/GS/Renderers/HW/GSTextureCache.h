@@ -38,6 +38,7 @@
 #include "GSTCTargetFind.h"
 #include "GSTCDrop.h"
 #include "GSTCReadback.h"
+#include "GSTCTargetLife.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -255,12 +256,11 @@ protected:
 	/* Targets as savestates taken in this instance left them, by the
 	 * state's key (SnapshotTargets), each slot replaced oldest first. */
 	enum { TARGET_SNAPSHOTS = 2 };
-	FastList<Target*> m_snap[TARGET_SNAPSHOTS][2];
-	u64 m_snap_key[TARGET_SNAPSHOTS] = {};
-	bool m_snap_used[TARGET_SNAPSHOTS] = {};
-	u32 m_snap_next = 0;
-	bool m_snap_keep = false; /* RemoveAll leaves the snapshots */
-	void DiscardSnapshot(u32 slot);
+	gs_tc_snapshots m_snap;
+	gs_tc_life_env m_life_env;
+	const gs_tc_life_env* LifeEnv();
+	static void LifeRemoveAll(void* ctx);
+	void DiscardSnapshot(u32 slot) { gs_tc_snapshot_discard(LifeEnv(), slot); }
 	u64 m_target_memory_usage = 0;
 	/* The usage, in MB, the over-budget warning last named. */
 	u64 m_budget_warned_mb = 0;
@@ -308,7 +308,7 @@ private:
 	Source* NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
 	/* A target's pool slot, or nullptr with none left: what snapshots and
 	 * parked targets hold goes first, unless it is a snapshot's. */
-	void* TargetSlot(bool for_snapshot);
+	void* TargetSlot(bool for_snapshot) { return gs_tc_target_slot(LifeEnv(), for_snapshot); }
 	/* The oldest sources go, down to SOURCE_KEEP. */
 	void TrimSources();
 	Source* CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, Target* t, bool half_right, int x_offset, int y_offset, const GSVector2i* lod, const GSVector4i* src_range, GSTexture* gpu_clut, SourceRegion region, int page_gather);
@@ -427,11 +427,11 @@ public:
 	void TargetsRestored();
 
 	/* Copies every target, on the GPU, under `key`. */
-	void SnapshotTargets(u64 key);
+	void SnapshotTargets(u64 key) { gs_tc_snapshot_take(LifeEnv(), key); }
 	/* The targets as SnapshotTargets(key) kept them, in place of all the
 	 * cache holds (sources and targets, as RemoveAll); false, and nothing
 	 * changed, when there is no such snapshot. */
-	bool RestoreTargets(u64 key);
+	bool RestoreTargets(u64 key) { return gs_tc_snapshot_restore(LifeEnv(), key); }
 	static void AddDirtyRectTarget(Target* target, GSVector4i rect, u32 psm, u32 bw, RGBAMask rgba)
 	{
 		gs_tc_target_add_dirty(target, rect.v, psm, bw, rgba);

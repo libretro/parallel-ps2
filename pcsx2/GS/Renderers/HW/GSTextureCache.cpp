@@ -65,14 +65,15 @@ static struct gs_scratch s_scratch_merged_queue;
  * apiece rather than sharing one by size, so a target can never land in
  * a slot sized for a source. Made with the first cache, kept after. */
 static gs_object_pool_t s_source_pool;
-static gs_object_pool_t s_target_pool;
+/* (the C target lifecycle makes and copies targets as their C struct) */
+static_assert(sizeof(GSTextureCache::Target) == sizeof(gs_tc_target), "a target is its C struct");
 static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
 	"a palette no source holds is always there to make room");
 
 GSTextureCache::GSTextureCache()
 {
 	gs_object_pool_init(&s_source_pool, sizeof(Source), SOURCE_POOL_SIZE);
-	gs_object_pool_init(&s_target_pool, sizeof(Target), TARGET_POOL_SIZE);
+	gs_tc_target_pool_init(sizeof(Target), TARGET_POOL_SIZE);
 	gs_tc_palette_pools_init();
 	gs_tc_palette_map_init(&m_palette_map, &m_source_memory_usage);
 	/* a hash cache entry for every texture the pools hold */
@@ -90,12 +91,8 @@ GSTextureCache::GSTextureCache()
 		m_dst[0].use_heap(m_src.Heap());
 		m_dst[1].use_heap(m_src.Heap());
 		m_target_heights.use_heap(m_src.Heap());
-		for (u32 i = 0; i < TARGET_SNAPSHOTS; i++)
-		{
-			m_snap[i][0].use_heap(m_src.Heap());
-			m_snap[i][1].use_heap(m_src.Heap());
-		}
 	}
+	gs_tc_snapshots_init(&m_snap, m_src.Heap());
 	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_TC_SCRATCH_SIZE);
 	gs_tc_surface_offset_cache_init(&m_surface_offset_cache);
 	gs_tc_readback_init(&m_rb);
@@ -111,6 +108,7 @@ GSTextureCache::GSTextureCache()
 GSTextureCache::~GSTextureCache()
 {
 	RemoveAll(true, true, true);
+	gs_tc_snapshots_free(&m_snap);
 	gs_tc_readback_release(&m_rb);
 	gs_tc_move_remaps_clear(&m_move_remaps);
 	gs_tc_hash_free(&m_hash_cache);
@@ -184,7 +182,7 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 		gs_tc_move_remaps_clear(&m_move_remaps);
 		ClearPageReadDraws();
 
-		if (!m_snap_keep)
+		if (!m_snap.keep)
 			for (u32 slot = 0; slot < TARGET_SNAPSHOTS; slot++)
 				DiscardSnapshot(slot);
 	}
@@ -197,10 +195,10 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
 
 void GSTextureCache::ReleaseDevice()
 {
-	const bool keep = m_snap_keep;
-	m_snap_keep = false;
+	const bool keep = m_snap.keep;
+	m_snap.keep = false;
 	RemoveAll(true, true, true);
-	m_snap_keep = keep;
+	m_snap.keep = keep;
 	gs_tc_readback_release(&m_rb);
 }
 
@@ -4702,140 +4700,29 @@ void GSTextureCache::EnforceTargetBudget()
 
 GSTextureCache::Target* GSTextureCache::Target::Clone() const
 {
-	const int w = m_texture->GetWidth();
-	const int h = m_texture->GetHeight();
-	GSTextureCache::Target* t;
-	GSTexture* texture;
-	void* const slot = g_texture_cache->TargetSlot(true);
-	if (!slot)
-		return nullptr;
-	texture = (m_type == GSTextureCache::RenderTarget) ?
-				  g_gs_device->CreateRenderTarget(w, h, m_texture->GetFormat(), false) :
-				  g_gs_device->CreateDepthStencil(w, h, m_texture->GetFormat(), false);
-	if (!texture)
-	{
-		gs_object_pool_give(&s_target_pool, slot);
-		return nullptr;
-	}
-
-	g_gs_device->CopyRect(m_texture, texture, GSVector4i(0, 0, w, h), 0, 0);
-
-	t = ::new (slot) GSTextureCache::Target(*this);
-	t->m_texture = texture;
-	return t;
+	return static_cast<GSTextureCache::Target*>(gs_tc_target_clone(g_texture_cache->LifeEnv(), this));
 }
 
-/* The destructor takes a target's texture off the cache's target memory,
- * which a snapshot's never counted in. */
-void GSTextureCache::DiscardSnapshot(u32 slot)
+const gs_tc_life_env* GSTextureCache::LifeEnv()
 {
-	for (int type = 0; type < 2; type++)
-	{
-		for (auto t : m_snap[slot][type])
-		{
-			m_target_memory_usage += t->m_texture->GetMemUsage();
-			delete t;
-		}
-		m_snap[slot][type].clear();
-	}
-	m_snap_used[slot] = false;
+	gs_tc_life_env* const e = &m_life_env;
+	e->drop_env = DropEnv();
+	e->drop = &m_drop;
+	e->park = &m_park;
+	e->snap = &m_snap;
+	e->upscale = g_gs_renderer->GetUpscaleMultiplier();
+	e->remove_all = LifeRemoveAll;
+	return e;
 }
 
-void GSTextureCache::SnapshotTargets(u64 key)
+void GSTextureCache::LifeRemoveAll(void* ctx)
 {
-	const u32 slot = m_snap_next;
-	bool ok = true;
-
-	m_snap_next = (m_snap_next + 1) % TARGET_SNAPSHOTS;
-	DiscardSnapshot(slot);
-
-	/* Back to front, each to the front: the order of the lists, which
-	 * lookups walk, is kept. */
-	for (int type = 0; type < 2 && ok; type++)
-	{
-		for (auto it = m_dst[type].rbegin(); it != m_dst[type].rend(); ++it)
-		{
-			Target* const t = (*it)->Clone();
-			if (!t)
-			{
-				ok = false;
-				break;
-			}
-			m_snap[slot][type].push_front(t);
-		}
-	}
-
-	/* A snapshot missing a target is no snapshot. */
-	if (ok)
-	{
-		m_snap_key[slot]  = key;
-		m_snap_used[slot] = true;
-	}
-	else
-		DiscardSnapshot(slot);
-}
-
-bool GSTextureCache::RestoreTargets(u64 key)
-{
-	u32 slot = TARGET_SNAPSHOTS, i;
-
-	/* The newest with the key, should two have it. */
-	for (i = 1; i <= TARGET_SNAPSHOTS; i++)
-	{
-		const u32 s = (m_snap_next + TARGET_SNAPSHOTS - i) % TARGET_SNAPSHOTS;
-		if (m_snap_used[s] && m_snap_key[s] == key)
-		{
-			slot = s;
-			break;
-		}
-	}
-	if (slot == TARGET_SNAPSHOTS)
-		return false;
-
-	m_snap_keep = true;
-	RemoveAll(true, true, false);
-	m_snap_keep = false;
-
-	/* The snapshot's targets become the cache's: the state is loaded once
-	 * into what follows it, and a second load of it starts without. */
-	for (int type = 0; type < 2; type++)
-	{
-		for (auto it = m_snap[slot][type].rbegin(); it != m_snap[slot][type].rend(); ++it)
-		{
-			Target* const t = *it;
-			m_target_memory_usage += t->m_texture->GetMemUsage();
-			m_dst[type].push_front(t);
-		}
-		m_snap[slot][type].clear();
-	}
-	m_snap_used[slot] = false;
-	return true;
+	static_cast<GSTextureCache*>(ctx)->RemoveAll(true, true, false);
 }
 
 GSTextureCache::Target* GSTextureCache::Target::Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear)
 {
-	const int scaled_w = static_cast<int>(ceilf(static_cast<float>(w) * scale));
-	const int scaled_h = static_cast<int>(ceilf(static_cast<float>(h) * scale));
-	GSTexture* texture;
-	void* const slot = g_texture_cache->TargetSlot(false);
-	if (!slot)
-		return nullptr;
-	texture = (type == GSTextureCache::RenderTarget) ?
-				  g_gs_device->CreateRenderTarget(scaled_w, scaled_h, GSTexture::Format::Color, clear) :
-				  g_gs_device->CreateDepthStencil(scaled_w, scaled_h, GSTexture::Format::DepthStencil, clear);
-	if (!texture)
-	{
-		gs_object_pool_give(&s_target_pool, slot);
-		return nullptr;
-	}
-
-	GSTextureCache::Target* t = ::new (slot) GSTextureCache::Target(TEX0, type, GSVector2i(w, h), scale, texture);
-
-	g_texture_cache->m_target_memory_usage += t->m_texture->GetMemUsage();
-
-	g_texture_cache->m_dst[type].push_front(t);
-
-	return t;
+	return static_cast<GSTextureCache::Target*>(gs_tc_target_create(g_texture_cache->LifeEnv(), TEX0, w, h, scale, type, clear));
 }
 
 /* Where a native pixel's sample sits among the fragments the target's
@@ -4976,35 +4863,13 @@ void GSTextureCache::Source::operator delete(void* p)
 
 void GSTextureCache::Target::operator delete(void* p)
 {
-	if (p)
-		gs_object_pool_give(&s_target_pool, p);
+	gs_tc_target_pool_give(p);
 }
 
 GSTextureCache::Source* GSTextureCache::NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
 {
 	void* const p = gs_object_pool_take(&s_source_pool, sizeof(Source));
 	return p ? ::new (p) Source(TEX0, TEXA) : nullptr;
-}
-
-void* GSTextureCache::TargetSlot(bool for_snapshot)
-{
-	void* p = gs_object_pool_take(&s_target_pool, sizeof(Target));
-	u32 slot;
-
-	if (p || for_snapshot)
-		return p;
-	/* None left: the snapshots go, then the parked targets. */
-	for (slot = 0; slot < TARGET_SNAPSHOTS && !p; slot++)
-	{
-		DiscardSnapshot(slot);
-		p = gs_object_pool_take(&s_target_pool, sizeof(Target));
-	}
-	if (!p && m_park.count)
-	{
-		FlushParked(0, 0xFFFFFFFFu);
-		p = gs_object_pool_take(&s_target_pool, sizeof(Target));
-	}
-	return p;
 }
 
 void GSTextureCache::TrimSources()
@@ -5098,36 +4963,13 @@ void GSTextureCache::Source::UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4
 GSTextureCache::Target::GSTCTarget(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture)
 	: gs_tc_target()
 {
-	m_type = type;
-	m_used = type == GSTextureCache::RenderTarget; // FIXME
-	m_TEX0 = TEX0;
-	m_end_block = m_TEX0.TBP0;
-	m_unscaled_size = unscaled_size;
-	m_scale = scale;
-	m_texture = texture;
-	m_downscaled = scale == 1.0f && g_gs_renderer->GetUpscaleMultiplier() > 1.0f;
-
-	if ((m_TEX0.PSM & 0xf) == PSMCT24)
-	{
-		m_alpha_min = 128;
-		m_alpha_max = 128;
-	}
-	else
-	{
-		m_alpha_min = 0;
-		m_alpha_max = 0;
-	}
-	m_32_bits_fmt |= (GSLocalMemory::m_psm[TEX0.PSM].trbpp != 16);
+	gs_tc_target_construct(this, TEX0, type, unscaled_size.x, unscaled_size.y, scale, texture,
+		g_gs_renderer->GetUpscaleMultiplier() > 1.0f);
 }
 
 GSTextureCache::Target::~GSTCTarget()
 {
-	// Targets should never be shared.
-	if (m_texture)
-	{
-		g_texture_cache->m_target_memory_usage -= m_texture->GetMemUsage();
-		g_gs_device->Recycle(m_texture);
-	}
+	gs_tc_target_release(this, &g_texture_cache->m_target_memory_usage);
 }
 
 /* What the target update (GSTCTargetUpdate.c) takes from the core */
