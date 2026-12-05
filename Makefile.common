@@ -117,6 +117,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCRelayout.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCTargetUpdate.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSourceUpdate.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCPaletteSource.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \

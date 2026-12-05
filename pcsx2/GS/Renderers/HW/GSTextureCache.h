@@ -33,6 +33,7 @@
 #include "GSTCRelayout.h"
 #include "GSTCTargetUpdate.h"
 #include "GSTCSourceUpdate.h"
+#include "GSTCPaletteSource.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
