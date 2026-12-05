@@ -32,6 +32,7 @@
 #include "GSTCTargetOps.h"
 #include "GSTCRelayout.h"
 #include "GSTCTargetUpdate.h"
+#include "GSTCSourceUpdate.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -120,11 +121,6 @@ public:
 class GSTCSource : public gs_tc_source, public GSAlignedClass<32>
 {
 	__fi const gs_tc_surface* AsSurface() const { return reinterpret_cast<const gs_tc_surface*>(static_cast<const gs_tc_source*>(this)); }
-
-	void PreloadLevel(int level);
-
-	void Write(const GSVector4i& r, int layer, const GSOffset& off);
-	void Flush(u32 count, int layer, const GSOffset& off);
 
 public:
 	static constexpr u32 ALIVE = GS_TC_SOURCE_ALIVE;
