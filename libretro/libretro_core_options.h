@@ -1412,7 +1412,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_graphics",
       "Patch Manager > Ridge Racer V - Graphics Enhancements",
       "Graphics Enhancements",
-      "Cars keep their detailed models four times as far and are drawn to twice the distance, and the course is drawn up to four sections further ahead. Costs host performance. Restart content to take effect.",
+      "Cars keep their detailed models four times as far and are drawn to twice the distance, and the course is drawn up to sixteen sections further ahead, so distant buildings appear sooner. Costs host performance. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
