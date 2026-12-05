@@ -39,6 +39,7 @@
 #include "GSTCDrop.h"
 #include "GSTCReadback.h"
 #include "GSTCTargetLife.h"
+#include "GSTCMove.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -286,10 +287,15 @@ public:
 
 private:
 
-	int m_expected_src_bp = -1;
-	int m_remembered_src_bp = -1;
-	int m_expected_dst_bp = -1;
-	int m_remembered_dst_bp = -1;
+	/* A run of strips moved one after another (GSTCMove.h) */
+	gs_tc_move_state m_move_state = {-1, -1, -1, -1};
+	gs_tc_move_env m_move_env;
+	const gs_tc_move_env* MoveEnv();
+	static void MoveUpdate(void* ctx, gs_tc_target* t);
+	static void MoveUpdateIfDirty(void* ctx, gs_tc_target* t, const int rc[4]);
+	static gs_tc_target* MoveTargetFor(void* ctx, GIFRegTEX0 TEX0, const int size[2], float scale, int type, const gs_tc_target* keep);
+	static void MoveInvalidate(void* ctx, u32 bp, u32 bw, u32 psm, const int r[4]);
+	static void MoveShuffleDraw(void* ctx, gs_tc_target* t, const int bbox[4], bool read_ba, bool write_rg);
 
 	/* The remaps MoveInTargets has built (GSTCMoveRemap.h) */
 	gs_tc_move_remaps m_move_remaps = {};
@@ -576,13 +582,25 @@ public:
 	/* (for the C: a target brought up to date) */
 	static void UpdateTarget(gs_tc_target* t) { static_cast<Target*>(t)->Update(); }
 
-	bool Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
+	bool Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h)
+	{
+		return gs_tc_move(MoveEnv(), SBP, SBW, SPSM, sx, sy, DBP, DBW, DPSM, dx, dy, w, h);
+	}
 	/// A local-memory move worked out on the targets holding its source and
 	/// destination, element by element and one sample at a time, as each
 	/// sample's own memory would see it (see MoveTexelsConstants).
-	bool MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
-	bool ShuffleMove(u32 BP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
-	bool PageMove(u32 SBP, u32 DBP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h);
+	bool MoveInTargets(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h)
+	{
+		return gs_tc_move_in_targets(MoveEnv(), SBP, SBW, SPSM, sx, sy, DBP, DBW, DPSM, dx, dy, w, h);
+	}
+	bool ShuffleMove(u32 BP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h)
+	{
+		return gs_tc_shuffle_move(MoveEnv(), BP, BW, PSM, sx, sy, dx, dy, w, h);
+	}
+	bool PageMove(u32 SBP, u32 DBP, u32 BW, u32 PSM, int sx, int sy, int dx, int dy, int w, int h)
+	{
+		return gs_tc_page_move(MoveEnv(), SBP, DBP, BW, PSM, sx, sy, dx, dy, w, h);
+	}
 	static void CopyPages(Target* src, u32 sbw, u32 src_offset, Target* dst, u32 dbw, u32 dst_offset, u32 num_pages,
 		ShaderConvert shader = ShaderConvert::COPY)
 	{

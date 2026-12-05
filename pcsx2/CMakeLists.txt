@@ -403,6 +403,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSTCReadback.h
 	GS/Renderers/HW/GSTCTargetLife.c
 	GS/Renderers/HW/GSTCTargetLife.h
+	GS/Renderers/HW/GSTCMove.c
+	GS/Renderers/HW/GSTCMove.h
 	GS/Renderers/Common/GSStableGroup.c
 	GS/Renderers/Common/GSStableGroup.h
 	GS/Renderers/Common/GSRetireRing.c
