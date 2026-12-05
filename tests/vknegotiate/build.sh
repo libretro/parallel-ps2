@@ -182,6 +182,25 @@ for renderer in Vulkan paraLLEl-GS; do
 	fi
 done
 
+# Sprites each reading the block an earlier one wrote in the same batch,
+# a page or more away: the GS reads the write. paraLLEl-GS took such small
+# sprites for a warp sampling at a bias and drew them all from the frame as
+# it was before the batch, leaving the chain's later blocks black; it now
+# checks their pages for the batch's writes. own_pixel reads its own pixels.
+for c in feedback_chain:101e1e1e feedback_runs:02030303 feedback_own_pixel:101e1e1e; do
+	case_name=${c%%:*}
+	fr=$("$SCRATCH/swdraw" --bios "$SCRATCH/$case_name.bin" $case_name | sed -n 's/^frames //p')
+	for renderer in Vulkan paraLLEl-GS; do
+		if ! VN_FRAMES=${fr:-40} VN_EXPECT_RUN=${c#*:} VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$case_name.bin" VN_RENDERER=$renderer \
+				timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2; then
+			rm -rf "$SCRATCH"
+			echo "  FAIL: $case_name, $renderer: a sprite does not read what the one before it wrote"
+			exit 1
+		fi
+	done
+done
+echo "  feedback chains: each sprite reads the block the one before it wrote"
+
 # A local to host transfer read in two parts with a packet between: the
 # first part holds the top rows, the second the bottom ones, on both
 # renderers. readback_t4hh above reads each transfer whole.

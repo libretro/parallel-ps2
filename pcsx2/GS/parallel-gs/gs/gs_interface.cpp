@@ -1320,6 +1320,41 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 	tracker.mark_texture_read(rect);
 }
 
+// The pages a draw samples, uv_bb, against the frame buffer writes of this
+// render pass: the pass ends only if one of them was written in it.
+void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
+{
+	Reg64<PRIMBits> &prim = registers.prim;
+	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	const uint32_t psm = uint32_t(ctx.tex0.desc.PSM);
+	LocalDataStructure layout = get_data_structure(psm);
+
+	uint32_t stride = uint32_t(ctx.tex0.desc.TBW);
+	if (psm == PSMT4 || psm == PSMT8)
+		stride >>= 1;
+	if (stride == 0 || uv_bb.x < 0 || uv_bb.y < 0)
+	{
+		texture_page_rects_read_full();
+		return;
+	}
+
+	uint32_t min_x = uint32_t(uv_bb.x) >> layout.page_width_log2;
+	uint32_t min_y = uint32_t(uv_bb.y) >> layout.page_height_log2;
+	uint32_t max_x = uint32_t(uv_bb.z) >> layout.page_width_log2;
+	uint32_t max_y = uint32_t(uv_bb.w) >> layout.page_height_log2;
+
+	PageRect rect = {};
+	rect.base_page = uint32_t(ctx.tex0.desc.TBP0) / PGS_BLOCKS_PER_PAGE + min_y * stride + min_x;
+	// A base that is not page aligned straddles one more page.
+	rect.page_width = max_x - min_x + 1 + ((ctx.tex0.desc.TBP0 & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0);
+	rect.page_height = max_y - min_y + 1;
+	rect.page_stride = stride;
+	rect.block_mask = UINT32_MAX;
+	rect.write_mask = UINT32_MAX;
+
+	tracker.mark_texture_read(rect);
+}
+
 void GSInterface::texture_page_rects_read_full()
 {
 	StateTracker::StateTrackerTexture &tex = state_tracker.tex;
@@ -1481,6 +1516,9 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	// the UV BB and rendering BB, we temporarily suspend hazard tracking until we can prove a well-defined
 	// rendering pattern where render region and sampling region is disjoint.
 	bool long_term_cache_texture = true;
+	// Not cached long term, but the pages it samples are checked for this
+	// pass's writes (texture_page_rects_read_uv).
+	bool track_source_pages = false;
 
 	if (feedback_mode == FBFeedbackMode::Sliced)
 	{
@@ -1512,6 +1550,19 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 						std::min<int>(uv_bb.w, bb.w) };
 
 				long_term_cache_texture = (hazard_bb.z + 64 < hazard_bb.x) || (hazard_bb.w + 64 < hazard_bb.y);
+
+				// A sprite sampling 32 or more pixels clear of where it draws is
+				// not a warp sampling at a bias, but a chain reading what an
+				// earlier sprite wrote (a downsample, a blur ping-pong): the GS
+				// reads that write. Its own pages are checked, so the pass ends
+				// only when they were written in it, and warps, sampling a few
+				// pixels away, keep the copy from before the pass.
+				if (!long_term_cache_texture)
+				{
+					int gap = std::max<int>(std::max<int>(uv_bb.x - bb.z, bb.x - uv_bb.z),
+					                        std::max<int>(uv_bb.y - bb.w, bb.y - uv_bb.w));
+					track_source_pages = gap >= 32;
+				}
 			}
 
 			if (long_term_cache_texture && desc.tex1.desc.MMAG)
@@ -1763,6 +1814,10 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		else if (long_term_cache_texture)
 		{
 			texture_page_rects_read_full();
+		}
+		else if (track_source_pages)
+		{
+			texture_page_rects_read_uv(uv_bb);
 		}
 
 		// The render pass might have been flushed, have to requery.
