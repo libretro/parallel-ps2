@@ -41,6 +41,7 @@
 #include "GSTCTargetLife.h"
 #include "GSTCMove.h"
 #include "GSTCDisplay.h"
+#include "GSTCCreate.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -333,7 +334,14 @@ private:
 	}
 
 	bool PreloadTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size, bool is_frame,
-		bool preload, bool preserve_target, const GSVector4i draw_rect, Target* dst, GSTextureCache::Source* src = nullptr);
+		bool preload, bool preserve_target, const GSVector4i draw_rect, Target* dst, GSTextureCache::Source* src = nullptr)
+	{
+		const int sz[2] = {size.x, size.y}, vs[2] = {valid_size.x, valid_size.y};
+		return gs_tc_preload_target(CreateEnv(), TEX0, sz, vs, is_frame, preload, preserve_target, draw_rect.v, dst, src);
+	}
+	gs_tc_create_env m_create_env;
+	const gs_tc_create_env* CreateEnv();
+	static gs_tc_target* CreateLookupDisplay(void* ctx, GIFRegTEX0 TEX0, const int size[2], float scale);
 
 	// Returns scaled texture size.
 	static GSVector2i ScaleRenderTargetSize(const GSVector2i& sz, float scale)
@@ -501,8 +509,17 @@ public:
 		const Target* keep = nullptr, const Target* in_use = nullptr);
 	Target* CreateTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size,float scale, int type, bool used = true, u32 fbmask = 0,
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_target = true,
-		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr);
-	Target* LookupDisplayTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, bool is_feedback);
+		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr)
+	{
+		const int sz[2] = {size.x, size.y}, vs[2] = {valid_size.x, valid_size.y};
+		return static_cast<Target*>(gs_tc_new_target(CreateEnv(), TEX0, sz, vs, scale, type, used, fbmask, is_frame, preload,
+			preserve_target, draw_rc.v, src));
+	}
+	Target* LookupDisplayTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, bool is_feedback)
+	{
+		const int sz[2] = {size.x, size.y};
+		return static_cast<Target*>(gs_tc_lookup_display_target(CreateEnv(), TEX0, sz, scale, is_feedback, GSConfig.PreloadFrameWithGSData));
+	}
 	void SeedSubTargetFromEnclosing(Target* rt) { gs_tc_seed_sub_target(m_dst[RenderTarget].C(), rt, UpdateTargetCtx, this); }
 	void SyncSubTargetsForDisplay(Target* rt) { gs_tc_sync_sub_targets(m_dst[RenderTarget].C(), rt, UpdateTargetCtx, this); }
 	static void UpdateTargetCtx(void* ctx, gs_tc_target* t)
