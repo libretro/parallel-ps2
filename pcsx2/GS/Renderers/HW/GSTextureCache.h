@@ -31,6 +31,7 @@
 #include "GSTCTargets.h"
 #include "GSTCTargetOps.h"
 #include "GSTCRelayout.h"
+#include "GSTCTargetUpdate.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
