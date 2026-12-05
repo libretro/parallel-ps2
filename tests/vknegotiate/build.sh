@@ -727,6 +727,23 @@ if ! grep -q "vknegotiate v2: ok" "$SCRATCH/$c.log" || [ -z "$draws" ] || [ "$dr
 fi
 echo "  two textures drawn in turn: ${sets:-0} descriptor sets a frame for $draws draws"
 
+# Sixteen sprites a frame reading a 16x16 texture whose TEX0 says 512x64
+# at a stride of 64 pixels (texture_wide_stride), on paraLLEl-GS: the
+# texture goes to sampler feedback, which uploads the 16x16 read, not the
+# 512x64 at that stride, pages that run into the frame drawn to (upstream
+# 3a66c19). The frame's compute work was 2610 workgroups, now about 560.
+c=texture_wide_stride
+"$SCRATCH/swdraw" --bios "$SCRATCH/$c.bin" $c
+VN_COUNT_CALLS=1 VN_FRAMES=40 VN_EXPECT_RUN=80102030 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/$c.bin" VN_RENDERER=paraLLEl-GS \
+	timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2 > "$SCRATCH/$c.log" 2>&1 || true
+groups=$(calls "$SCRATCH/$c.log" groups)
+if ! grep -q "vknegotiate v2: ok" "$SCRATCH/$c.log" || [ -z "$groups" ] || [ "$groups" -gt 1200 ]; then
+	rm -rf "$SCRATCH"
+	echo "  FAIL: $c: a frame reading 16x16 of a texture said 512x64 at a 64-pixel stride takes ${groups:-no} workgroups on paraLLEl-GS"
+	exit 1
+fi
+echo "  a texture larger than its stride: $groups workgroups a frame, the region read"
+
 # A texture streamed every frame in uploads larger than a staging block
 # and read through a region clamp neither side of which is a power of
 # two (stream_clamped), on paraLLEl-GS: a steady frame makes no image and

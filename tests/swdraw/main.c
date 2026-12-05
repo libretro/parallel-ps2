@@ -1778,6 +1778,46 @@ static void case_texture_alternate(void)
 	s_expect_run[1] = 0x80405060ul;
 }
 
+/* Sixteen sprites a frame reading a 16x16 texture whose TEX0 says 512x64
+ * at a stride of 64 pixels (TBW 1), as games set a size larger than what
+ * they upload: past its stride the texture holds nothing meaningful, and
+ * its pages, taken at that stride, run into the frame drawn to. The
+ * sprites read only the 16x16 uploaded, 0x80102030; down the left, the
+ * last two over the rows read back. */
+static void case_texture_wide_stride(void)
+{
+	unsigned i, draw, rb;
+	stream_image(0x1000u, 1, 0, 0, 0, 16, 16, 64);
+	for (i = 0; i < 64; i++)
+		qw(0x80102030u, 0x80102030u, 0x80102030u, 0x80102030u);
+	kick(0, s_qw_count, 0);
+	draw = s_qw_count;
+	stream_draw_setup(2 + 16 * 6, 0);
+	qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);
+	qw(0, 0, GS_TEX1_1, 0);
+	for (i = 0; i < 16; i++)
+	{
+		const unsigned x = (i >= 14) ? 192u : 0u;
+		const unsigned y = (i >= 14) ? 224u + (i - 14) * 32u : (i * 32u) & 511u;
+		qw(0x1000u | (1u << 14) | (9u << 26) | (0u << 30), /* TBP0, TBW 1, CT32, TW 9 */
+			2u | (1u << 2) | (1u << 3), GS_TEX0_1, 0);     /* TH 6, TCC, decal */
+		qw(6 | 0x10 | 0x100, 0, GS_PRIM, 0);
+		qw(0, 0, GS_UV, 0);
+		qw((unsigned)XY(x, y), 0, GS_XYZ2, 0);
+		qw((16u << 4) | ((16u << 4) << 16), 0, GS_UV, 0);
+		qw((unsigned)XY(x + 128, y + 32), 0, GS_XYZ2, 0);
+	}
+	rb = s_qw_count;
+	stream_readback(0);
+	s_loop = 1;
+	s_loop_kick = s_kick_count;
+	kick(draw, rb - draw, 1);
+	kick(rb, s_qw_count - rb, 0);
+	readback(512);
+	s_run_frames = 120;
+	s_expect_run[0] = 0x80102030ul;
+}
+
 /* Sixteen 16x16 PSMCT16 textures, each of one grey, drawn as sixteen
  * sprites along the frame's top in one render pass: more textures than
  * a pass of the fixed-array ubershader takes, so it ends at the limit and
@@ -4009,6 +4049,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "stream_ct32",     case_stream_ct32,  "1" },
 	{ "stream_clamped",  case_stream_clamped, "1" },
 	{ "texture_alternate", case_texture_alternate, "1" },
+	{ "texture_wide_stride", case_texture_wide_stride, "1" },
 	{ "mip_shaded",      case_mip_shaded,   "1" },
 	{ "stream_t8",       case_stream_t8,    "1" },
 	{ "stream_t8_flat",  case_stream_t8_flat, "1" },

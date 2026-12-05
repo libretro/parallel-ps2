@@ -70,7 +70,7 @@ CASES="aa1_small aa1_triangle aa1_triangle_2x aa1_line aa1_line_2x mip_tw8 mip_t
 	readback_one_target readback_two_targets reset_readback reset_readback_one scan_alp scan_ct16s scan_fade \
 	scan_field scan_noninterlaced scan_src_alpha sibling_key_after_clut step_depth step_gradients step_gradients_2x \
 	step_lines step_sprites stream_clamped stream_ct24_aem stream_ct32 stream_frame16 stream_t8 stream_t8_flat \
-	stream_target_corners t4_many_palettes t4_small_palettes t4_palettes_rewrite texture_alternate tlb_store \
+	stream_target_corners t4_many_palettes t4_small_palettes t4_palettes_rewrite texture_alternate texture_wide_stride tlb_store \
 	sw_clamp sw_clamp_2x sw_clamp_mixed sw_clamp_mixed_2x sw_zclamp sw_fog_atest sw_fog_atest_2x sw_dither sw_dither_2x sw_mip_round sw_mip_tri sw_mip_lod"
 # (a few again on four rasterizers)
 MT="aa1_triangle mip_tw8 mip_shaded frame_ct32_2x display_large wrap_gradient"

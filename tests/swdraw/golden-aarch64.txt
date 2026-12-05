@@ -116,6 +116,7 @@ t4_many_palettes 397c3585
 t4_small_palettes 6bcf9845
 t4_palettes_rewrite 39f3fb85
 texture_alternate 0d473dc5
+texture_wide_stride 96139dc5
 tlb_store 68a01e24
 sw_clamp c8fdc4a8
 sw_clamp_2x 5db98b9e
