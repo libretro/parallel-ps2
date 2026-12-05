@@ -13,7 +13,7 @@ extern "C" {
 
 /* The low memory a patch keeps code and variables of its own in: below
  * the executable, where neither the kernel nor the game has anything. */
-#define LRPS2_PATCH_CAVE_BEGIN 0x000FE000u
+#define LRPS2_PATCH_CAVE_BEGIN 0x000F8000u
 #define LRPS2_PATCH_CAVE_END   0x00100000u
 
 /* One word written while it differs, at each vertical blank. */
@@ -49,6 +49,12 @@ int lrps2_patch_manager_find(const char *serial, uint32_t crc);
  * patches; NULL and 0 for a rate there is none for. */
 const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 		unsigned fps, size_t *count);
+
+/* The writes of disc index's Graphics Enhancements, enabled or not, and
+ * how many they are. Not enabled, they are the game's own words at the
+ * places the option patches. */
+const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
+		int enabled, size_t *count);
 
 #ifdef __cplusplus
 }

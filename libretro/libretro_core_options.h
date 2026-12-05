@@ -1408,6 +1408,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "disabled"
    },
+   {
+      "pcsx2_patch_rr5_graphics",
+      "Patch Manager > Ridge Racer V - Graphics Enhancements",
+      "Graphics Enhancements",
+      "Draws the course and the cars about twice as far, and every car at its most detailed model instead of a simpler one with distance. With the whole grid in view the cars the game's display list has no room for keep the game's own detail. Restart content to take effect.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", NULL },
+         { "enabled", NULL },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
    { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },
 };
 

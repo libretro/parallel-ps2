@@ -217,6 +217,7 @@ static s8 setting_ee_cycle_rate                = 0;
  * while retro_run waits for its frame; retro_run reads them for the
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
+#define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 static int patch_option_shown             = -1;
@@ -286,6 +287,8 @@ static void update_patch_visibility(void)
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
 		option_display.visible = show;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_GRAPHICS_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
 	}
@@ -3668,6 +3671,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 {
 	const int index       = lrps2_patch_manager_find(serial, game_crc);
 	unsigned fps          = 0;
+	int graphics          = 0;
 	size_t count          = 0;
 	size_t i;
 	const lrps2_patch_write_t *writes;
@@ -3681,6 +3685,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			fps = lrps2_patch_manager_fps(var.value);
+		var.key   = PATCH_GRAPHICS_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			graphics = !strcmp(var.value, "enabled");
 	}
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
@@ -3707,6 +3715,17 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	if (fps)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: FPS Unlock at %u.\n", serial, fps);
+
+	writes = lrps2_patch_manager_graphics(index, graphics, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	if (graphics && count)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Graphics Enhancements.\n", serial);
 }
 
 void host_on_game_changed(const char* disc_path, const char* elf_override,

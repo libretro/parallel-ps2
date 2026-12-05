@@ -40,9 +40,10 @@ static int has_address(const lrps2_patch_write_t *writes, size_t count, uint32_t
 	return 0;
 }
 
-static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned fps)
+static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned fps, int has_code)
 {
 	size_t i, k;
+	uint32_t cave_begin = LRPS2_PATCH_CAVE_END;
 	uint32_t cave_end = LRPS2_PATCH_CAVE_BEGIN;
 	size_t cave_words = 0;
 
@@ -55,7 +56,7 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 		if (writes[i].address < LRPS2_PATCH_CAVE_END)
 			break;
 	}
-	check((i < count) == (fps > 60), "the patch's code and the rate do not go together", fps, (unsigned)count);
+	check((i < count) == (has_code != 0), "the patch's code where there is nothing to run it, or none where there is", fps, (unsigned)count);
 	for (i = 0; i < count; i++)
 	{
 		const uint32_t a = writes[i].address;
@@ -69,10 +70,12 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 			cave_words++;
 			if (a + 4 > cave_end)
 				cave_end = a + 4;
+			if (a < cave_begin)
+				cave_begin = a;
 		}
 	}
-	/* The patch's code is one run from the start of its memory. */
-	check(cave_end - LRPS2_PATCH_CAVE_BEGIN == cave_words * 4, "the patch's code has a hole", cave_end, (unsigned)cave_words);
+	/* The patch's code is one run. */
+	check(!cave_words || cave_end - cave_begin == cave_words * 4, "the patch's code has a hole", cave_end, (unsigned)cave_words);
 	for (i = 0; i < count; i++)
 	{
 		const uint32_t a      = writes[i].address;
@@ -80,11 +83,11 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 		if (!target)
 			continue;
 		if (a >= EXE_BEGIN && cave_words)
-			check(target >= LRPS2_PATCH_CAVE_BEGIN && target < cave_end, "a patched place jumps outside the patch's code", a, target);
+			check(target >= cave_begin && target < cave_end, "a patched place jumps outside the patch's code", a, target);
 		else if (a >= EXE_BEGIN)
 			check(target >= EXE_BEGIN && target < EXE_END, "one of the game's own words jumps out of the game", a, target);
 		else
-			check((target >= LRPS2_PATCH_CAVE_BEGIN && target < cave_end) || (target >= EXE_BEGIN && target < EXE_END),
+			check((target >= cave_begin && target < cave_end) || (target >= EXE_BEGIN && target < EXE_END),
 					"the patch's code jumps nowhere", a, target);
 	}
 }
@@ -113,6 +116,7 @@ int main(void)
 	check(!lrps2_patch_manager_game(lrps2_patch_manager_games(), NULL), "a disc past the last", 0, 0);
 	check(!lrps2_patch_manager_fps_unlock(-1, 120, &count) && !count, "writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
+	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
 
 	for (g = 0; g < lrps2_patch_manager_games(); g++)
 	{
@@ -133,10 +137,10 @@ int main(void)
 		w60  = lrps2_patch_manager_fps_unlock((int)g, 60, &n60);
 		w90  = lrps2_patch_manager_fps_unlock((int)g, 90, &n90);
 		w120 = lrps2_patch_manager_fps_unlock((int)g, 120, &n120);
-		check_list(w0, n0, 0);
-		check_list(w60, n60, 60);
-		check_list(w90, n90, 90);
-		check_list(w120, n120, 120);
+		check_list(w0, n0, 0, 0);
+		check_list(w60, n60, 60, 0);
+		check_list(w90, n90, 90, 1);
+		check_list(w120, n120, 120, 1);
 		if (!w0 || !w60 || !w90 || !w120)
 			continue;
 		/* Off and at the console's own rate nothing of the patch's code
@@ -152,6 +156,22 @@ int main(void)
 		{
 			if (w120[i].address >= EXE_BEGIN)
 				check(has_address(w0, n0, w120[i].address), "a patched place is not taken back when off", w120[i].address, 0);
+		}
+		/* Graphics Enhancements: its own code apart from the rates', and
+		 * every place it patches taken back when it is off. */
+		{
+			size_t ng0 = 0, ng1 = 0, k;
+			const lrps2_patch_write_t *g0 = lrps2_patch_manager_graphics((int)g, 0, &ng0);
+			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
+			check_list(g0, ng0, 0, 0);
+			check_list(g1, ng1, 1, 1);
+			for (i = 0; g0 && g1 && i < ng1; i++)
+			{
+				if (g1[i].address >= EXE_BEGIN)
+					check(has_address(g0, ng0, g1[i].address), "a place of the graphics patch is not taken back when off", g1[i].address, 0);
+				for (k = 0; k < n120; k++)
+					check(g1[i].address != w120[k].address, "the two options write one address", g1[i].address, 0);
+			}
 		}
 		/* The two higher rates patch the same places. */
 		check(n90 == n120, "the higher rates differ in size", (unsigned)n90, (unsigned)n120);
