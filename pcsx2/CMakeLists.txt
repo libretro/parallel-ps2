@@ -385,6 +385,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSTCTargets.h
 	GS/Renderers/HW/GSTCTargetOps.c
 	GS/Renderers/HW/GSTCTargetOps.h
+	GS/Renderers/HW/GSTCRelayout.c
+	GS/Renderers/HW/GSTCRelayout.h
 	GS/Renderers/Common/GSStableGroup.c
 	GS/Renderers/Common/GSStableGroup.h
 	GS/Renderers/Common/GSRetireRing.c

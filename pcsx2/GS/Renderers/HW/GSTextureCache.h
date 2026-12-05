@@ -30,6 +30,7 @@
 #include "GSTCMoveRemap.h"
 #include "GSTCTargets.h"
 #include "GSTCTargetOps.h"
+#include "GSTCRelayout.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -103,7 +104,10 @@ public:
 	void UpdateValidChannels(u32 psm, u32 fbmsk) { gs_tc_target_update_valid_channels(this, psm, fbmsk); }
 
 	/// Resizes target texture, DOES NOT RESCALE.
-	bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true);
+	bool ResizeTexture(int new_unscaled_width, int new_unscaled_height, bool recycle_old = true)
+	{
+		return gs_tc_target_resize_texture_ex(this, new_unscaled_width, new_unscaled_height, recycle_old);
+	}
 
 	/* A target as this one is, on a texture of its own with a GPU copy
 	 * of this one's; nullptr when no texture can be had. Not in any
@@ -458,18 +462,27 @@ public:
 	{
 		gs_tc_target_add_dirty(target, rect.v, psm, bw, rgba);
 	}
-	void ResizeTarget(Target* t, GSVector4i rect, u32 tbp, u32 psm, u32 tbw);
+	void ResizeTarget(Target* t, GSVector4i rect, u32 tbp, u32 psm, u32 tbw) { gs_tc_resize_target(t, rect.v, tbp, psm, tbw); }
 	/* Widens t to new_width within its buffer width, once: the width is
 	 * kept for the next target made there. The area gained loads from
 	 * local memory. */
-	bool WidenTarget(Target* t, int new_width);
+	bool WidenTarget(Target* t, int new_width) { return gs_tc_widen_target(t, new_width); }
 	/* from: a texture in the target's old layout the pages come from,
 	 * converted by shader; the target's own, copied, when NULL. */
-	bool RelayoutTargetWidth(Target* t, u32 new_tbw, int max_height, GSTexture* from = nullptr, ShaderConvert shader = ShaderConvert::COPY);
-	bool CopyTargetPagesInto(Target* t, Target* dst, const GSVector4i& draw_rect, bool keep_under_draw);
+	bool RelayoutTargetWidth(Target* t, u32 new_tbw, int max_height, GSTexture* from = nullptr, ShaderConvert shader = ShaderConvert::COPY)
+	{
+		return gs_tc_relayout_target_width(t, new_tbw, max_height, from, static_cast<int>(shader));
+	}
+	bool CopyTargetPagesInto(Target* t, Target* dst, const GSVector4i& draw_rect, bool keep_under_draw)
+	{
+		return gs_tc_copy_target_pages_into(t, dst, draw_rect.v, keep_under_draw);
+	}
 	/* keep_none: the draw at the width keeps nothing of the target; with
 	 * draw_rect, the pages it covers at that width have nothing to move. */
-	bool RelayoutTarget(Target* t, u32 tbw, bool keep_none = false, const GSVector4i& draw_rect = GSVector4i::zero());
+	bool RelayoutTarget(Target* t, u32 tbw, bool keep_none = false, const GSVector4i& draw_rect = GSVector4i::zero())
+	{
+		return gs_tc_relayout_target(t, tbw, keep_none, draw_rect.v);
+	}
 	static bool FullRectDirty(Target* target, u32 rgba_mask);
 	static bool FullRectDirty(Target* target);
 	static bool CanTranslate(u32 bp, u32 bw, u32 spsm, const GSVector4i& r, u32 dbp, u32 dpsm, u32 dbw)
