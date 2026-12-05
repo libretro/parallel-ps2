@@ -7,7 +7,7 @@
 # hwrandom scores RINIT/RXOR/RGET/RNEXT against
 # tests/vu/lower/random.expected, also with values inlined.
 #
-# hwmul scores ps2f_mul against VMUL and VMULx run on a physical console,
+# hwmul scores ps2f_mul against VMUL and VMULx from two runs on a physical console,
 # values inlined.
 #
 # hwint scores the integer lower ops against tests/vu/lower/integer.expected

@@ -24,6 +24,22 @@
  *   photograph             sha256 F62F86E3382C861BE07B24476A267F9A45C2F40C143389EE1E4EBDFE8DEB5FE2
  *   checksum 74A99055: h = 2166136261; h = (h ^ word) * 16777619 for
  *   each result word, x y z w, in record order.
+ *
+ * A second run on the same console, VUMULTEST2.ELF: eight pairs of
+ * mantissas spread over [1, 2), and the swaps of pairs 1, 4, 5 and 8, as
+ * VMUL and VMULx after 32 and 64 VNOPs: 48 records, record order
+ * VMUL32[0..11], VMULx32[0..11], VMUL64[0..11], VMULx64[0..11]. Pairs 4
+ * and 8 come out one ulp apart in the two orders, so the multiply is
+ * not commutative; round to nearest misses six of the twelve. Same
+ * provenance split: the x lane of records 0-23 is photographed, the rest
+ * reconciled. Its checksum runs over all 32 words of each 128-byte
+ * record (case, opcode, Fs, Ft, the sources before and after, result,
+ * guard DEADBEEF, swapped, group, pair, done, gap, record id, mismatch
+ * bits), each of which kRecord2 rebuilds from the table.
+ *
+ *   payload VUMULTEST2.ELF sha256 4A8BFAEC379BA77D9FFA5CB36597365EA347CD7D47EA7BAF693A2466EF1DEFD4
+ *   photograph             sha256 6A090A77E02E12907B80E3BD130B536DEBBAEA5BD3428C9993E3DBAD2FC2E141
+ *   checksum A0E0FBE5
  */
 
 #include <stdio.h>
@@ -42,6 +58,78 @@ static const unsigned kPairs[7][3] = {
 	{ 0x3F808000u, 0x3F800001u, 0x3F808001u }, /* 5 case 2 swapped */
 	{ 0x43018000u, 0x3F800000u, 0x43018000u }  /* 6 case 1 swapped */
 };
+
+/* Fs, Ft, result, pair (1-8), swapped. */
+static const unsigned kPairs2[12][5] = {
+	{ 0x3FE04998u, 0x3FDECD06u, 0x40433372u, 1, 0 },
+	{ 0x3FF57540u, 0x3FB6C282u, 0x402F3BDAu, 2, 0 },
+	{ 0x3F96042Du, 0x3FCA8F3Cu, 0x3FED6676u, 3, 0 },
+	{ 0x3FA22617u, 0x3FDCCCFEu, 0x400BDA93u, 4, 0 },
+	{ 0x3F8FCD33u, 0x3FB1E8CFu, 0x3FC7DF4Cu, 5, 0 },
+	{ 0x3F8E559Cu, 0x3F8E6E27u, 0x3F9E6175u, 6, 0 },
+	{ 0x3F96B3C2u, 0x3FDD2392u, 0x40022E1Eu, 7, 0 },
+	{ 0x3FAF2D93u, 0x3FBA9995u, 0x3FFF6069u, 8, 0 },
+	{ 0x3FDECD06u, 0x3FE04998u, 0x40433372u, 1, 1 },
+	{ 0x3FDCCCFEu, 0x3FA22617u, 0x400BDA92u, 4, 1 }, /* 4 swapped: one ulp less */
+	{ 0x3FB1E8CFu, 0x3F8FCD33u, 0x3FC7DF4Cu, 5, 1 },
+	{ 0x3FBA9995u, 0x3FAF2D93u, 0x3FFF606Au, 8, 1 }  /* 8 swapped: one ulp more */
+};
+
+/* Word w of second-run record rec, as the console laid it out. */
+static unsigned kRecord2(int rec, int w)
+{
+	const unsigned* p = kPairs2[rec % 12];
+	if (w == 0)  return (unsigned)(rec % 12);
+	if (w == 1)  return ((rec / 12) & 1) ? 0x4BE208D8u : 0x4BE208EAu;
+	if (w == 2)  return p[0];
+	if (w == 3)  return p[1];
+	if (w < 24)  return w < 8 || (w >= 16 && w < 20) ? p[0]
+	                  : (w < 12 || w >= 20) ? p[1] : p[2];
+	if (w == 24) return 0xDEADBEEFu;
+	if (w == 25) return p[4];
+	if (w == 26) return p[3] >= 5;
+	if (w == 27) return p[3];
+	if (w == 28) return 1;
+	if (w == 29) return rec < 24 ? 32 : 64;
+	if (w == 30) return (unsigned)rec;
+	return 0;
+}
+
+static int run2(void)
+{
+	unsigned h = 2166136261u;
+	int rec, w, lane, pass = 0, photo = 0, bad = 0;
+
+	for (rec = 0; rec < 48; rec++)
+		for (w = 0; w < 32; w++)
+			h = (h ^ kRecord2(rec, w)) * 16777619u;
+	if (h != 0xA0E0FBE5u)
+	{
+		printf("hwmul: second table checksum %08X, the console printed A0E0FBE5\n", h);
+		return 1;
+	}
+
+	for (rec = 0; rec < 48; rec++)
+	{
+		const unsigned* p = kPairs2[rec % 12];
+		const unsigned got = ps2f_raw(ps2f_mul(p[0], p[1]));
+		for (lane = 0; lane < 4; lane++)
+		{
+			const int source = (rec < 24 && lane == 0) ? PHOTO : RECONCILED;
+			if (got == p[2])
+			{
+				pass++;
+				photo += source == PHOTO;
+			}
+			else if (bad++ < 8)
+				printf("  run 2 record %2d %s %s lane %d: %08X * %08X console %08X ours %08X (%s)\n",
+				       rec, ((rec / 12) & 1) ? "VMULx" : "VMUL ", rec < 24 ? "32" : "64", lane,
+				       p[0], p[1], p[2], got, source == PHOTO ? "photographed" : "reconciled");
+		}
+	}
+	printf("hwmul: %d/192 result words (%d/24 photographed), checksum A0E0FBE5\n", pass, photo);
+	return pass != 192;
+}
 
 int main(void)
 {
@@ -81,5 +169,5 @@ int main(void)
 		}
 	}
 	printf("hwmul: %d/112 result words (%d/14 photographed), checksum 74A99055\n", pass, photo);
-	return pass != 112;
+	return run2() | (pass != 112);
 }

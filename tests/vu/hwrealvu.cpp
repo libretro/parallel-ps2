@@ -521,13 +521,13 @@ static int run_clip(int* total)
 	return pass != n;
 }
 
-/* VMUL and VMULx as the console ran them (see hwmul.c for the record and
- * its provenance): the instruction words themselves, 4BE208EA and
+/* VMUL and VMULx as the console ran them, both runs (see hwmul.c for
+ * the records and their provenance): the instruction words themselves, 4BE208EA and
  * 4BE208D8, through the upper dispatch table, each source register
  * holding its value in every lane, all four lanes of vf3 checked. */
 static int run_mul(int* total)
 {
-	static const u32 kPairs[7][3] = {
+	static const u32 kPairs[19][3] = {
 		{ 0x3F800000u, 0x40000000u, 0x40000000u },
 		{ 0x3F800000u, 0x43018000u, 0x43017FFFu },
 		{ 0x3F800001u, 0x3F808000u, 0x3F808001u },
@@ -535,12 +535,24 @@ static int run_mul(int* total)
 		{ 0x3F800100u, 0x3F800008u, 0x3F800108u },
 		{ 0x3F808000u, 0x3F800001u, 0x3F808001u },
 		{ 0x43018000u, 0x3F800000u, 0x43018000u },
+		{ 0x3FE04998u, 0x3FDECD06u, 0x40433372u },
+		{ 0x3FF57540u, 0x3FB6C282u, 0x402F3BDAu },
+		{ 0x3F96042Du, 0x3FCA8F3Cu, 0x3FED6676u },
+		{ 0x3FA22617u, 0x3FDCCCFEu, 0x400BDA93u },
+		{ 0x3F8FCD33u, 0x3FB1E8CFu, 0x3FC7DF4Cu },
+		{ 0x3F8E559Cu, 0x3F8E6E27u, 0x3F9E6175u },
+		{ 0x3F96B3C2u, 0x3FDD2392u, 0x40022E1Eu },
+		{ 0x3FAF2D93u, 0x3FBA9995u, 0x3FFF6069u },
+		{ 0x3FDECD06u, 0x3FE04998u, 0x40433372u },
+		{ 0x3FDCCCFEu, 0x3FA22617u, 0x400BDA92u },
+		{ 0x3FB1E8CFu, 0x3F8FCD33u, 0x3FC7DF4Cu },
+		{ 0x3FBA9995u, 0x3FAF2D93u, 0x3FFF606Au },
 	};
 	static const u32 kWords[2] = { 0x4BE208EAu, 0x4BE208D8u };
 	int i, k, lane, pass = 0, n = 0, shown = 0;
 
 	for (k = 0; k < 2; k++)
-		for (i = 0; i < 7; i++)
+		for (i = 0; i < 19; i++)
 		{
 			memset(&vuRegs[0], 0, sizeof(vuRegs[0]));
 			for (lane = 0; lane < 4; lane++)
