@@ -217,11 +217,14 @@ static s8 setting_ee_cycle_rate                = 0;
  * while retro_run waits for its frame; retro_run reads them for the
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
+#define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
 /* What the GS takes off its field rate for a non-interlaced picture. */
 #define PATCH_PROGRESSIVE_HZ 0.11f
+/* The running game's lrps2_patch_title and 1, 0 for a game without
+ * patches. */
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
@@ -287,13 +290,16 @@ static bool setting_show_hw_hacks              = false;
 /* The Patch Manager's options are shown while a game they are for runs. */
 static void update_patch_visibility(void)
 {
-	const int show = retro_atomic_load_acquire_int(&patch_game_found) != 0;
+	const int show = retro_atomic_load_acquire_int(&patch_game_found);
 
 	if (show != patch_option_shown)
 	{
 		struct retro_core_option_display option_display;
+		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
-		option_display.visible = show;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_GRAPHICS_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
@@ -1967,6 +1973,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	/* A game with a Widescreen patch of its own is shown at that one's
 	 * aspect. */
 	switch (retro_atomic_load_acquire_int(&patch_game_found)
+				== LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1
 			? retro_atomic_load_acquire_int(&patch_widescreen)
 			: setting_hint_widescreen)
 	{
@@ -3688,6 +3695,7 @@ bool emu_config_external_gameindex(void)
 static void patch_manager_game_changed(const char *serial, u32 game_crc)
 {
 	const int index       = lrps2_patch_manager_find(serial, game_crc);
+	const int title       = lrps2_patch_manager_title(index);
 	unsigned fps          = 0;
 	int graphics          = 0;
 	int interlaced        = 1;
@@ -3699,7 +3707,15 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	float vblank_hz;
 	s8 cycle_rate;
 
-	if (index >= 0)
+	if (title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)
+	{
+		struct retro_variable var;
+		var.key   = PATCH_TTT_FPS_UNLOCK_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			fps = lrps2_patch_manager_fps(var.value);
+	}
+	else if (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
 	{
 		struct retro_variable var;
 		var.key   = PATCH_FPS_UNLOCK_KEY;
@@ -3744,7 +3760,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	if (!interlaced)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(fps);
-	retro_atomic_store_release_int(&patch_game_found, index >= 0);
+	retro_atomic_store_release_int(&patch_game_found, title + 1);
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
 	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
 	{
@@ -3839,7 +3855,8 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 				setting_pgs_disable_mipmaps,
 				setting_hint_game_enhancements,
 				/* A game with a Widescreen patch of its own takes that one. */
-				lrps2_patch_manager_find(game_serial, game_crc) >= 0 ? 0 : setting_hint_widescreen,
+				lrps2_patch_manager_title(lrps2_patch_manager_find(game_serial, game_crc))
+					== LRPS2_PATCH_TITLE_RIDGE_RACER_V ? 0 : setting_hint_widescreen,
 				setting_hint_uncapped_framerate,
 				setting_hint_language_unlock,
 				fastcdvd);

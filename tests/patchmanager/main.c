@@ -119,6 +119,7 @@ int main(void)
 	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_interlace(-1, 0, &count) && !count, "interlace writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_widescreen(-1, 1, &count) && !count, "widescreen writes for no disc", 0, (unsigned)count);
+	check(lrps2_patch_manager_title(-1) < 0 && lrps2_patch_manager_title((int)lrps2_patch_manager_games()) < 0, "a game for no disc", 0, 0);
 
 	for (g = 0; g < lrps2_patch_manager_games(); g++)
 	{
@@ -131,6 +132,7 @@ int main(void)
 		if (!serial)
 			continue;
 		check(lrps2_patch_manager_find(serial, crc) == (int)g, "a disc is not found by its serial and CRC", (unsigned)g, crc);
+		check(lrps2_patch_manager_title((int)g) >= 0, "a disc of no game", (unsigned)g, 0);
 		/* Another pressing has other code at the patched places. */
 		check(lrps2_patch_manager_find(serial, crc ^ 1u) < 0, "a disc is found with another CRC", (unsigned)g, crc);
 
@@ -159,14 +161,20 @@ int main(void)
 			if (w120[i].address >= EXE_BEGIN)
 				check(has_address(w0, n0, w120[i].address), "a patched place is not taken back when off", w120[i].address, 0);
 		}
+		/* The options below are a game's own: one it has not has no
+		 * writes either way. */
 		/* Graphics Enhancements: its own code apart from the rates', and
 		 * every place it patches taken back when it is off. */
 		{
 			size_t ng0 = 0, ng1 = 0, k;
 			const lrps2_patch_write_t *g0 = lrps2_patch_manager_graphics((int)g, 0, &ng0);
 			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
-			check_list(g0, ng0, 0, 0);
-			check_list(g1, ng1, 1, 1);
+			check((g0 != NULL) == (g1 != NULL) && (ng0 != 0) == (ng1 != 0), "graphics writes one way only", (unsigned)ng0, (unsigned)ng1);
+			if (g0 || g1)
+			{
+				check_list(g0, ng0, 0, 0);
+				check_list(g1, ng1, 1, 1);
+			}
 			for (i = 0; g0 && g1 && i < ng1; i++)
 			{
 				if (g1[i].address >= EXE_BEGIN)
@@ -181,7 +189,7 @@ int main(void)
 			size_t ni0 = 0, ni1 = 0, k;
 			const lrps2_patch_write_t *i0 = lrps2_patch_manager_interlace((int)g, 0, &ni0);
 			const lrps2_patch_write_t *i1 = lrps2_patch_manager_interlace((int)g, 1, &ni1);
-			check(i0 && i1 && ni0 && ni0 == ni1, "the interlace lists differ in size", (unsigned)ni0, (unsigned)ni1);
+			check((i0 != NULL) == (i1 != NULL) && ni0 == ni1, "the interlace lists differ in size", (unsigned)ni0, (unsigned)ni1);
 			for (i = 0; i0 && i1 && i < ni0 && i < ni1; i++)
 			{
 				check(i0[i].address == i1[i].address, "the interlace lists patch different places", i0[i].address, i1[i].address);
@@ -203,8 +211,12 @@ int main(void)
 			const lrps2_patch_write_t *x1 = lrps2_patch_manager_widescreen((int)g, 1, &nw1);
 			size_t ng1 = 0;
 			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
-			check_list(x0, nw0, 0, 0);
-			check_list(x1, nw1, 1, 1);
+			check((x0 != NULL) == (x1 != NULL) && (nw0 != 0) == (nw1 != 0), "widescreen writes one way only", (unsigned)nw0, (unsigned)nw1);
+			if (x0 || x1)
+			{
+				check_list(x0, nw0, 0, 0);
+				check_list(x1, nw1, 1, 1);
+			}
 			for (i = 0; x0 && x1 && i < nw1; i++)
 			{
 				if (x1[i].address >= EXE_BEGIN)
@@ -221,6 +233,11 @@ int main(void)
 			for (aspect = 1; aspect <= 4; aspect++)
 			{
 				float distance, height;
+				if (!x1)
+				{
+					check(!lrps2_patch_manager_widescreen_factors((int)g, aspect, factors), "factors without the option", (unsigned)g, aspect);
+					continue;
+				}
 				check(lrps2_patch_manager_widescreen_factors((int)g, aspect, factors) == 2, "no factors for an aspect", (unsigned)g, aspect);
 				check(factors[0].address == last + 4 && factors[1].address == last + 8, "the factors are not after the code", factors[0].address, last);
 				memcpy(&distance, &factors[0].value, sizeof(distance));

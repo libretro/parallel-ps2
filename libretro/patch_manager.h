@@ -12,7 +12,8 @@ extern "C" {
  * games it knows, offered as core options while one of them runs. */
 
 /* The low memory a patch keeps code and variables of its own in: below
- * the executable, where neither the kernel nor the game has anything. */
+ * the executable, where neither the kernel nor the game has anything.
+ * A patch that keeps more than fits says where in its own comment. */
 #define LRPS2_PATCH_CAVE_BEGIN 0x000F8000u
 #define LRPS2_PATCH_CAVE_END   0x00100000u
 
@@ -40,15 +41,28 @@ int lrps2_patch_manager_ee_cycle_rate(unsigned fps);
 size_t lrps2_patch_manager_games(void);
 const char *lrps2_patch_manager_game(size_t index, uint32_t *crc);
 
+/* The games with patches. A game's options are its own. */
+enum lrps2_patch_title
+{
+	LRPS2_PATCH_TITLE_RIDGE_RACER_V = 0,
+	LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT
+};
+
 /* The index of the disc with this serial and CRC, -1 for a disc without
  * patches or another pressing of one. */
 int lrps2_patch_manager_find(const char *serial, uint32_t crc);
+
+/* The game disc index is a pressing of, -1 for no disc. */
+int lrps2_patch_manager_title(int index);
 
 /* The writes of disc index's FPS Unlock at fps (0 for off) and how many
  * they are. Off, they are the game's own words at the places the option
  * patches; NULL and 0 for a rate there is none for. */
 const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 		unsigned fps, size_t *count);
+
+/* The options below are a game's own: for a disc of a game without the
+ * one asked for there are no writes, NULL and 0. */
 
 /* The writes of disc index's Graphics Enhancements, enabled or not, and
  * how many they are. Not enabled, they are the game's own words at the
