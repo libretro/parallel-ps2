@@ -43,6 +43,7 @@
 #include "GSTCDisplay.h"
 #include "GSTCCreate.h"
 #include "GSTCLookup.h"
+#include "GSTCInvalidate.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -235,6 +236,7 @@ public:
 		void Unlist(Source* s) { gs_tc_source_map_unlist(&m, s); }
 		void Age(int preloading) { gs_tc_source_map_age(&m, preloading, Destroy); }
 		void Trim(u32 keep) { gs_tc_source_map_trim(&m, keep, Destroy); }
+		static gs_tc_source_destroy_fn DestroyFn() { return Destroy; }
 
 	private:
 		static void Destroy(gs_tc_source* s);
@@ -415,7 +417,10 @@ private:
 		gs_tc_park_retire(&m_park, off.bp(), off.bw(), off.psm(), r.v, DropEnv());
 	}
 	void DeleteParked() { gs_tc_park_delete(&m_park, DropEnv()); }
-	void InvalidateLocalMemReads(const GSOffset& off, const GSVector4i& r, bool full_flush, ReadBatch* b);
+	void InvalidateLocalMemReads(const GSOffset& off, const GSVector4i& r, bool full_flush, ReadBatch* b)
+	{
+		gs_tc_invalidate_reads(InvalidateEnv(), off.bp(), off.bw(), off.psm(), r.v, full_flush, b);
+	}
 
 	HashCacheEntry* LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region);
 
@@ -607,7 +612,12 @@ public:
 	void InvalidateVideoMemSubTarget(GSTextureCache::Target* rt);
 	/* fbmsk: the frame mask of the draw doing the write, 0 for a write of
 	 * every bit; the sources it leaves untouched stay. */
-	void InvalidateVideoMem(const GSOffset& off, const GSVector4i& r, bool target = true, const Target* keep = nullptr, u32 fbmsk = 0);
+	void InvalidateVideoMem(const GSOffset& off, const GSVector4i& r, bool target = true, const Target* keep = nullptr, u32 fbmsk = 0)
+	{
+		gs_tc_invalidate_write(InvalidateEnv(), off.bp(), off.bw(), off.psm(), r.v, target, keep, fbmsk);
+	}
+	gs_tc_invalidate_env m_invalidate_env;
+	const gs_tc_invalidate_env* InvalidateEnv();
 	void InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush = false);
 	/* Before local memory in [bp, end_bp] is read: what parked targets drew
 	 * there, written to it. */

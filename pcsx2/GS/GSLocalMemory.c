@@ -209,12 +209,14 @@ void gs_lm_rect_for_page_offset(u32 base_bp, u32 offset_bp, u32 bw, u32 psm, int
 	const u32 page_offset = (offset_bp - base_bp) >> 5;
 	const gs_int2 pgs     = gs_psm[psm].pgs;
 	const u32 valid_bw    = bw > 1 ? bw : 1;
-	const int px          = (int)(page_offset % valid_bw);
-	const int py          = (int)(page_offset / valid_bw);
-	out[0] = pgs.x * px;
-	out[1] = pgs.y * py;
-	out[2] = pgs.x * px + pgs.x;
-	out[3] = pgs.y * py + pgs.y;
+	/* (unsigned: a page before the base wraps round, as the block
+	 * difference does, rather than overflowing) */
+	const u32 px          = page_offset % valid_bw;
+	const u32 py          = page_offset / valid_bw;
+	out[0] = (int)((u32)pgs.x * px);
+	out[1] = (int)((u32)pgs.y * py);
+	out[2] = (int)((u32)pgs.x * px + (u32)pgs.x);
+	out[3] = (int)((u32)pgs.y * py + (u32)pgs.y);
 }
 
 /* texel by texel, rows top to bottom, of r (l, t, r, b) */
