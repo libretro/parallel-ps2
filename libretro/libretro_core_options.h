@@ -1453,6 +1453,8 @@ struct retro_core_option_v2_definition option_defs_us[] = {
          { "32:9", NULL },
          { NULL, NULL },
       },
+      "auto"
+   },
    {
       "pcsx2_patch_ttt_fps_unlock",
       "Patch Manager > Tekken Tag Tournament - FPS Unlock",
@@ -1468,8 +1470,6 @@ struct retro_core_option_v2_definition option_defs_us[] = {
          { NULL, NULL },
       },
       "disabled"
-   },
-      "auto"
    },
    { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },
 };
