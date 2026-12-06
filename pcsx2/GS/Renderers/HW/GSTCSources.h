@@ -64,25 +64,36 @@ typedef struct gs_tc_sources_env
 	void* gpu_clut;           /* the GPU's CLUT texture, or NULL */
 	const gs_tc_hash_read* rd;
 	gs_tc_source** temporary; /* the draw's source kept out of the map */
+	u64* source_memory;
 	u64* target_memory;
 	gs_fast_list* heights;    /* the heights remembered */
 	void (*update_target)(gs_tc_target* t);
 	gs_flat_map_t* offsets;   /* surface offsets found */
+	gs_tc_hash_cache* hash;
+	gs_tc_park* park;         /* targets parked: what they drew is read first */
+	gs_tc_drop* drop;
 	gs_tc_readback* rb;
 	gs_array_t* transfers;    /* the draws' gs_upload_queue, the newest last */
 	bool no_depth;            /* depth emulation off */
 	int tex_in_rt;            /* GSTextureInRtMode */
 	bool cpu_fb_conversion;   /* 4 and 8-bit reads of targets on the CPU */
 	bool indexed4;            /* the device converts a 4-bit view of a target */
+	bool gpu_palette;         /* palettes converted on the GPU */
 	/* Whether a TBP is the draw's frame or depth buffer */
 	bool (*frame_or_z)(void* ctx, u32 tbp);
-	/* The draw's frame's base block, and the draw moved by pages and pixels */
+	/* The draw's frame's base block, its depth buffer's and its frame
+	 * mask, and the draw moved by pages and pixels */
 	u32 (*frame_block)(void* ctx);
+	u32 (*zbuf_block)(void* ctx);
+	u32 (*frame_fbmsk)(void* ctx);
 	void (*offset_draw)(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y);
-	/* A source made for a draw's texture from dst (or local memory, when
-	 * NULL) at an offset, its right half, or its pages gathered */
-	gs_tc_source* (*create)(void* ctx, const struct gs_tc_source_args* a, gs_tc_target* dst, bool half_right, int x_offset,
-		int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
+	/* Whether a TBP is the draw's frame and the texture and frame share
+	 * channels; whether the draw shuffles the channels of t (the
+	 * renderer's to remember) */
+	bool (*frame_shares_texture)(void* ctx, u32 tbp);
+	bool (*channel_shuffle)(void* ctx, gs_tc_target* t);
+	/* The draw, for the hash cache */
+	void (*draw_query)(void* ctx, struct gs_draw_query* q);
 	/* A source of the targets the texture spans, merged */
 	gs_tc_source* (*create_merged)(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
 	void* ctx;
@@ -110,6 +121,13 @@ typedef struct gs_tc_source_args
  * colour (from local memory). palette: its palette attached. */
 gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, bool is_depth,
 	bool palette, bool* as_colour);
+
+/* A source made for a draw's texture: from dst at an offset, its right
+ * half or its pages gathered (sampled in place, copied or converted to
+ * indices), else from local memory (the hash cache's, or a texture to
+ * load); in the map unless kept for the draw. NULL when none can be. */
+gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, gs_tc_target* dst, bool half_right,
+	int x_offset, int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
 
 /* A draw's texture's source (is_color: a colour texture, a depth buffer
  * holding it looked at too), brought up to date: the one in the map, one

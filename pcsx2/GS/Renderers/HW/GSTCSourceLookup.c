@@ -897,7 +897,7 @@ gs_tc_source* gs_tc_lookup_source(const gs_tc_sources_env* e, const gs_tc_source
 
 	if (!src)
 	{
-		src = e->create(e->ctx, a, f.dst, f.half_right, f.x_offset, f.y_offset, f.page_gather, region, gpu_clut);
+		src = gs_tc_create_source(e, a, f.dst, f.half_right, f.x_offset, f.y_offset, f.page_gather, region, gpu_clut);
 		if (!src)
 			return NULL;
 	}

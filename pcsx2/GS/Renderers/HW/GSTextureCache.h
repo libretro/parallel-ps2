@@ -320,7 +320,6 @@ private:
 	void* TargetSlot(bool for_snapshot) { return gs_tc_target_slot(LifeEnv(), for_snapshot); }
 	/* The oldest sources go, down to SOURCE_KEEP. */
 	void TrimSources();
-	Source* CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, Target* t, bool half_right, int x_offset, int y_offset, const GSVector2i* lod, const GSVector4i* src_range, GSTexture* gpu_clut, SourceRegion region, int page_gather);
 	static int ReadEndX(u32 bw, u32 psm, const GSVector4i& r) { return gs_tc_read_end_x(bw, psm, r.v); }
 	static int PagesInTarget(const Target* t, u32 bp, u32 bw, u32 psm, const GSVector4i& r)
 	{
@@ -622,10 +621,13 @@ public:
 	static bool FrameOrZ(void* ctx, u32 tbp);
 	static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
 		const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha);
-	static gs_tc_source* SourceCreate(void* ctx, const gs_tc_source_args* a, gs_tc_target* dst, bool half_right, int x_offset,
-		int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
 	static gs_tc_source* SourceCreateMerged(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
 	static u32 SourceFrameBlock(void* ctx);
+	static u32 SourceZbufBlock(void* ctx);
+	static u32 SourceFrameMask(void* ctx);
+	static bool SourceFrameShares(void* ctx, u32 tbp);
+	static bool SourceChannelShuffle(void* ctx, gs_tc_target* t);
+	static void SourceDrawQuery(void* ctx, gs_draw_query* q);
 	static void SourceOffsetDraw(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y);
 	void InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush = false);
 	/* Before local memory in [bp, end_bp] is read: what parked targets drew

@@ -213,9 +213,10 @@ static u32 c_frame_block(void* ctx)
 	return s_frame_block;
 }
 static void c_offset_draw(void*, s32 fbp, s32 zbp, s32 x, s32 y) { logw(33, fbp, zbp, x, y); }
-static gs_tc_source* c_create(void*, const gs_tc_source_args* a, gs_tc_target* t, bool half_right, int x_offset, int y_offset,
+extern "C" gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, gs_tc_target* t, bool half_right, int x_offset, int y_offset,
 	int page_gather, gs_tc_region region, void* gpu_clut)
 {
+	CHECK(e == &s_env, "the create's cache", 0);
 	logw(39, (long long)a->TEX0.U64 * 3 + (long long)a->TEXA.U64, RefTargetId(t) * 1000 + half_right * 100 + page_gather * 10 + (gpu_clut != nullptr),
 		x_offset * 100000ll + y_offset, (long long)region.bits ^ RefRect(a->r) ^ (a->lod ? a->lod[0] * 31 + a->lod[1] : 5));
 	return create_result();
@@ -418,7 +419,6 @@ int main(int argc, char** argv)
 	s_env.frame_or_z = c_frame_or_z;
 	s_env.frame_block = c_frame_block;
 	s_env.offset_draw = c_offset_draw;
-	s_env.create = c_create;
 	s_env.create_merged = c_create_merged;
 	s_env.ctx = s_ref;
 	g_ref_clut = s_clut;

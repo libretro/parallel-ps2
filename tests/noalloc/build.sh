@@ -17,6 +17,7 @@ pcsx2/GS/Renderers/HW/GSTextureCache.cpp:GSTextureCache::GSTextureCache
 pcsx2/GS/Renderers/HW/GSTCSurface.c:
 pcsx2/GS/Renderers/HW/GSTCSources.c:
 pcsx2/GS/Renderers/HW/GSTCSourceLookup.c:
+pcsx2/GS/Renderers/HW/GSTCSourceCreate.c:
 pcsx2/GS/Renderers/Common/GSDirtyRect.c:
 pcsx2/GS/Renderers/Common/GSTexturePool.c:
 pcsx2/GS/Renderers/SW/GSTextureCacheSW.c:
