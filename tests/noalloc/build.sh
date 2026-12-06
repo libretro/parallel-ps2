@@ -15,6 +15,7 @@ pcsx2/GS/Renderers/HW/GSRendererHWMultiISA.c:gs_renderer_hw_sw_rasterizer_make
 pcsx2/GS/Renderers/HW/GSRendererHW.cpp:gs_renderer_hw_create,GSRendererHW::GSRendererHW
 pcsx2/GS/Renderers/HW/GSTextureCache.cpp:GSTextureCache::GSTextureCache
 pcsx2/GS/Renderers/HW/GSTCSurface.c:
+pcsx2/GS/Renderers/HW/GSTCSources.c:
 pcsx2/GS/Renderers/Common/GSDirtyRect.c:
 pcsx2/GS/Renderers/Common/GSTexturePool.c:
 pcsx2/GS/Renderers/SW/GSTextureCacheSW.c:
@@ -25,8 +26,9 @@ pcsx2/DEV9/net_none.c:
 libretro/faulthandler_none.c:
 "
 
-# Calls named like a make that take from a pool made ahead
-POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create"
+# Calls named like a make that take from a pool made ahead, or make a
+# value (a source's region)
+POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create gs_tc_source_new gs_tc_region_create"
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 

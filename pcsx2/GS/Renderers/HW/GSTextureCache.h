@@ -44,6 +44,7 @@
 #include "GSTCCreate.h"
 #include "GSTCLookup.h"
 #include "GSTCInvalidate.h"
+#include "GSTCSources.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -138,14 +139,11 @@ public:
 
 	GS_TC_SURFACE_METHODS
 
-	/* Made in a slot of a pool fixed at startup (GSTextureCache::
-	 * NewSource), never new: a source is made and destroyed inside a
-	 * draw. Delete gives the slot back. */
-	static void* operator new(size_t size) = delete;
-	static void operator delete(void* p);
-
-	GSTCSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA);
-	~GSTCSource();
+	/* Its C struct, made in a slot of a pool fixed at startup and given
+	 * back by gs_tc_source_new/gs_tc_source_delete (GSTCSources.h): a
+	 * source is made and destroyed inside a draw. */
+	GSTCSource() = delete;
+	~GSTCSource() = delete;
 
 	__fi bool CanPreload() const { return CanPreloadTextureSize(m_TEX0.TW, m_TEX0.TH); }
 	__fi bool IsFromTarget() const { return m_target; }
@@ -618,6 +616,10 @@ public:
 	}
 	gs_tc_invalidate_env m_invalidate_env;
 	const gs_tc_invalidate_env* InvalidateEnv();
+	gs_tc_sources_env m_sources_env;
+	gs_tc_hash_read m_sources_rd;
+	const gs_tc_sources_env* SourcesEnv();
+	static bool FrameOrZ(void* ctx, u32 tbp);
 	void InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush = false);
 	/* Before local memory in [bp, end_bp] is read: what parked targets drew
 	 * there, written to it. */

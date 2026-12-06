@@ -64,7 +64,8 @@ static struct gs_scratch s_scratch_merged_queue;
  * The pool itself is C (GSObjectPool.c). Sources and targets get a pool
  * apiece rather than sharing one by size, so a target can never land in
  * a slot sized for a source. Made with the first cache, kept after. */
-static gs_object_pool_t s_source_pool;
+/* (the C makes and destroys sources as their C struct) */
+static_assert(sizeof(GSTextureCache::Source) == sizeof(gs_tc_source), "a source is its C struct");
 /* (the C target lifecycle makes and copies targets as their C struct) */
 static_assert(sizeof(GSTextureCache::Target) == sizeof(gs_tc_target), "a target is its C struct");
 static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
@@ -72,7 +73,7 @@ static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
 
 GSTextureCache::GSTextureCache()
 {
-	gs_object_pool_init(&s_source_pool, sizeof(Source), SOURCE_POOL_SIZE);
+	gs_tc_source_pool_init(sizeof(Source), SOURCE_POOL_SIZE);
 	gs_tc_target_pool_init(sizeof(Target), TARGET_POOL_SIZE);
 	gs_tc_palette_pools_init();
 	gs_tc_palette_map_init(&m_palette_map, &m_source_memory_usage);
@@ -202,254 +203,47 @@ void GSTextureCache::ReleaseDevice()
 	gs_tc_readback_release(&m_rb);
 }
 
-__ri static GSTextureCache::Source* FindSourceInMap(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA,
-	const GSLocalMemory::psm_t& psm_s, const u32* clut, const GSTexture* gpu_clut, const GSVector2i& compare_lod,
-	const GSTextureCache::SourceRegion& region, u32 fixed_tex0, FastList<GSTextureCache::Source*>& map)
-{
-	for (auto i = map.begin(); i != map.end(); ++i)
-	{
-		GSTextureCache::Source* s = *i;
-
-		if (((TEX0.U32[0] ^ s->m_TEX0.U32[0]) | ((TEX0.U32[1] ^ s->m_TEX0.U32[1]) & 3)) != 0) // TBP0 TBW PSM TW TH
-			continue;
-
-		// Target are converted (AEM & palette) on the fly by the GPU. They don't need extra check
-		if (!s->m_target)
-		{
-			if (psm_s.pal > 0)
-			{
-				// If we're doing GPU CLUT, we don't want to use the CPU-converted version.
-				if (gpu_clut && !s->m_palette)
-					continue;
-
-				// We request a palette texture (psm_s.pal). If the texture was
-				// converted by the CPU (!s->m_palette), we need to ensure
-				// palette content is the same.
-				if (!s->m_palette && !s->ClutMatch(clut, psm_s.pal))
-					continue;
-			}
-			else
-			{
-				// We request a 24/16 bit RGBA texture. Alpha expansion was done by
-				// the CPU.  We need to check that TEXA is identical
-				if (psm_s.fmt > 0 && s->m_TEXA.U64 != TEXA.U64)
-					continue;
-			}
-
-			// When fixed tex0 is used, we must find a matching region texture. The base likely
-			// doesn't contain to the correct region. Bit cheeky here, avoid a logical or by
-			// adding the invalid tex0 bit in.
-			if (((s->m_region.bits | fixed_tex0) != 0) && s->m_region.bits != region.bits)
-				continue;
-
-			// Same base mip texture, but we need to check that MXL was the same as well.
-			// When mipmapping is off, this will be 0,0 vs 0,0.
-			if (s->m_lod != compare_lod)
-				continue;
-		}
-
-		map.MoveFront(i.Index());
-		return s;
-	}
-
-	return nullptr;
-}
-
 GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha, bool palette)
 {
-	if (GSConfig.UserHacks_DisableDepthSupport)
-		return nullptr;
-
-	const SourceRegion region = SourceRegion::Create(TEX0, CLAMP);
-	const GSLocalMemory::psm_t& psm_s = GSLocalMemory::m_psm[TEX0.PSM];
-	// Yes, this can get called with color PSMs that have palettes
-	const u32* const clut = g_gs_renderer->m_mem.m_clut;
-	GSTexture* const gpu_clut = (psm_s.pal > 0) ? g_gs_renderer->m_mem.m_clut.GetGPUTexture() : nullptr;
-	Source* src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, GSVector2i(0, 0), region,
-		region.IsFixedTEX0(TEX0), m_src.Map(TEX0.TBP0 >> 5));
-	if (src)
-	{
-		src->Update(r);
+	gs_tc_source_args a;
+	bool as_colour;
+	a.TEX0 = TEX0;
+	a.TEXA = TEXA;
+	a.CLAMP = CLAMP;
+	memcpy(a.r, r.v, sizeof(a.r));
+	a.linear = linear;
+	Source* const src = static_cast<Source*>(gs_tc_lookup_depth_source(SourcesEnv(), &a, is_depth, palette, &as_colour));
+	if (!as_colour)
 		return src;
-	}
+	/* (it could load junk from local memory, but better than no draw) */
+	return LookupSource(false, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
+}
 
-	Target* dst = nullptr;
+const gs_tc_sources_env* GSTextureCache::SourcesEnv()
+{
+	gs_tc_sources_env* const e = &m_sources_env;
+	m_sources_rd = HashRead(nullptr);
+	e->src = &m_src.m;
+	e->lists[RenderTarget] = m_dst[RenderTarget].C();
+	e->lists[DepthStencil] = m_dst[DepthStencil].C();
+	e->palettes = &m_palette_map;
+	e->clut = g_gs_renderer->m_mem.m_clut;
+	e->gpu_clut = g_gs_renderer->m_mem.m_clut.GetGPUTexture();
+	e->rd = &m_sources_rd;
+	e->temporary = reinterpret_cast<gs_tc_source**>(&m_temporary_source);
+	e->target_memory = &m_target_memory_usage;
+	e->heights = m_target_heights.C();
+	e->update_target = UpdateTarget;
+	e->no_depth = GSConfig.UserHacks_DisableDepthSupport;
+	e->frame_or_z = FrameOrZ;
+	e->ctx = this;
+	return e;
+}
 
-	// Check only current frame, I guess it is only used as a postprocessing effect
-	const u32 bp = TEX0.TBP0;
-	const u32 psm = TEX0.PSM;
-	bool inside_target = false;
-	GSVector4i target_rc(r);
-
-	for (auto t : m_dst[DepthStencil])
-	{
-		if (!t->m_used || (!t->m_dirty.empty() && !is_depth))
-			continue;
-
-		if (GSUtil::HasSharedBits(bp, psm, t->m_TEX0.TBP0, t->m_TEX0.PSM))
-		{
-			if (t->m_age == 0)
-			{
-				// Perfect Match
-				dst = t;
-				inside_target = false;
-				break;
-			}
-			else if (t->m_age == 1)
-			{
-				// Better than nothing (Full Spectrum Warrior)
-				dst = t;
-				inside_target = false;
-			}
-		}
-		else if (!dst && bp >= t->m_TEX0.TBP0 && bp < t->m_end_block)
-		{
-			const GSVector2i page_size = GSLocalMemory::m_psm[t->m_TEX0.PSM].pgs;
-			const bool can_translate = CanTranslate(bp, TEX0.TBW, psm, r, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW);
-			const bool swizzle_match = psm_s.depth == GSLocalMemory::m_psm[t->m_TEX0.PSM].depth;
-			GSVector4i new_rect = r;
-
-			if (linear)
-			{
-				new_rect.z -= 1;
-				new_rect.w -= 1;
-			}
-
-			if (can_translate)
-			{
-				if (swizzle_match)
-				{
-					target_rc = TranslateAlignedRectByPage(t, bp, psm, TEX0.TBW, new_rect);
-				}
-				else
-				{
-					// If it's not page aligned, grab the whole pages it covers, to be safe.
-					if (psm_s.bpp != GSLocalMemory::m_psm[t->m_TEX0.PSM].bpp)
-					{
-						const GSVector2i dst_page_size = psm_s.pgs;
-						target_rc = GSVector4i(target_rc.x / page_size.x, target_rc.y / page_size.y,
-							(target_rc.z + (page_size.x - 1)) / page_size.x,
-							(target_rc.w + (page_size.y - 1)) / page_size.y);
-						target_rc = GSVector4i(target_rc.x * dst_page_size.x, target_rc.y * dst_page_size.y,
-							target_rc.z * dst_page_size.x, target_rc.w * dst_page_size.y);
-					}
-					else
-					{
-						target_rc.x &= ~(page_size.x - 1);
-						target_rc.y &= ~(page_size.y - 1);
-						target_rc.z = (new_rect.z + (page_size.x - 1)) & ~(page_size.x - 1);
-						target_rc.w = (new_rect.w + (page_size.y - 1)) & ~(page_size.y - 1);
-					}
-					target_rc = TranslateAlignedRectByPage(t, bp & ~((1 << 5) - 1), psm, TEX0.TBW, target_rc);
-				}
-
-				if (!target_rc.rempty())
-				{
-					dst = t;
-					inside_target = true;
-				}
-			}
-			if (linear)
-			{
-				new_rect.z += 1;
-				new_rect.w += 1;
-			}
-		}
-	}
-
-	if (dst && psm_s.trbpp != 24 && !dst->HasValidAlpha())
-	{
-		for (Target* t : m_dst[RenderTarget])
-		{
-			if (t->m_age <= 1 && t->m_TEX0.TBP0 == bp && t->m_TEX0.TBW == TEX0.TBW && t->HasValidAlpha())
-			{
-				// Have to update here, because this is a source, it won't Update().
-				if (FullRectDirty(t, 0x7))
-					t->Update();
-				else if (!t->m_valid_rgb || dst->m_unscaled_size != t->m_unscaled_size)
-				{
-					if (dst->m_unscaled_size != t->m_unscaled_size)
-					{
-						t->ResizeTexture(t->m_unscaled_size.x, t->m_unscaled_size.y);
-						t->m_valid = dst->m_valid;
-					}
-
-					CopyRGBFromDepthToColor(t, dst);
-				}
-
-				dst = t;
-
-				if (GSUtil::GetChannelMask(TEX0.PSM) & 0x8)
-					t->UnscaleRTAlpha();
-
-				inside_target = false;
-				break;
-			}
-		}
-	}
-
-	if (!dst && is_depth)
-	{
-		// Retry on the render target (Silent Hill 4)
-		for (auto t : m_dst[RenderTarget])
-		{
-			// FIXME: do I need to allow m_age == 1 as a potential match (as DepthStencil) ???
-			if (t->m_age <= 1 && t->m_used && t->m_dirty.empty() && GSUtil::HasSharedBits(bp, psm, t->m_TEX0.TBP0, t->m_TEX0.PSM))
-			{
-				dst = t;
-				inside_target = false;
-				break;
-			}
-		}
-	}
-
-	if (dst)
-	{
-		// Create a shared texture source
-		src = NewSource(TEX0, TEXA);
-		if (!src)
-			return nullptr;
-		src->m_texture = dst->m_texture;
-		src->m_scale = dst->m_scale;
-		src->m_unscaled_size = dst->m_unscaled_size;
-		src->m_shared_texture = true;
-		src->m_target = true; // So renderer can check if a conversion is required
-		src->m_target_direct = true;
-		src->m_from_target = dst; // avoid complex condition on the renderer
-		src->m_from_target_TEX0 = dst->m_TEX0;
-		src->m_32_bits_fmt = dst->m_32_bits_fmt;
-		src->m_valid_rect = dst->m_valid;
-		src->m_end_block = dst->m_end_block;
-
-		if (inside_target)
-		{
-			// Need to set it up as a region target.
-			src->m_region.SetX(target_rc.x, target_rc.z);
-			src->m_region.SetY(target_rc.y, target_rc.w);
-		}
-
-		if (GSRendererHW::GetInstance()->IsTBPFrameOrZ(dst->m_TEX0.TBP0))
-		{
-			m_temporary_source = src;
-		}
-		else
-		{
-			src->SetPages();
-			m_src.Add(src, TEX0);
-		}
-
-		if (palette)
-		{
-			AttachPaletteToSource(src, psm_s.pal, true, true);
-		}
-	}
-	else
-	{
-		// This is a bit of a worry, since it could load junk from local memory... but it's better than skipping the draw.
-		return is_depth ? LookupSource(false, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha) : nullptr;
-	}
-
-	return src;
+bool GSTextureCache::FrameOrZ(void* ctx, u32 tbp)
+{
+	(void)ctx;
+	return GSRendererHW::GetInstance()->IsTBPFrameOrZ(tbp);
 }
 
 GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha)
@@ -477,10 +271,10 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 		const GSOffset offset(psm_s.info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
 		const u32 region_page = offset.bn(region.GetMinX(), region.GetMinY()) >> 5;
 		if (lookup_page != region_page)
-			src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.Map(region_page));
+			src = static_cast<Source*>(gs_tc_find_source(&m_src.m.map[region_page], &TEX0, &TEXA, clut, gpu_clut, compare_lod.v, region, is_fixed_tex0));
 	}
 	if (!src)
-		src = FindSourceInMap(TEX0, TEXA, psm_s, clut, gpu_clut, compare_lod, region, is_fixed_tex0, m_src.Map(lookup_page));
+		src = static_cast<Source*>(gs_tc_find_source(&m_src.m.map[lookup_page], &TEX0, &TEXA, clut, gpu_clut, compare_lod.v, region, is_fixed_tex0));
 
 	if (src && src->m_from_target && GSConfig.UserHacks_TextureInsideRt >= GS_TEXINRT_MERGE_TARGETS && GSLocalMemory::GetUnwrappedEndBlockAddress(TEX0.TBP0, TEX0.TBW, TEX0.PSM, r) > src->m_from_target->m_end_block)
 	{
@@ -1718,7 +1512,7 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 		int px, py;
 		if (!dTex)
 		{
-			delete src;
+			gs_tc_source_delete(src, &m_source_memory_usage);
 			return nullptr;
 		}
 		m_source_memory_usage += dTex->GetMemUsage();
@@ -1791,7 +1585,7 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 								  g_gs_device->CreateTexture(w, h, tlevels, GSTexture::Format::Color, true);
 			if (!dTex)
 			{
-				delete src;
+				gs_tc_source_delete(src, &m_source_memory_usage);
 				return nullptr;
 			}
 
@@ -2020,7 +1814,7 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 									  source_rect_empty || destX != 0 || destY != 0);
 			if (!dTex)
 			{
-				delete src;
+				gs_tc_source_delete(src, &m_source_memory_usage);
 				return nullptr;
 			}
 
@@ -2113,7 +1907,7 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 			src->m_texture = g_gs_device->CreateTexture(tw, th, tlevels, GSTexture::Format::UNorm8);
 			if (!src->m_texture)
 			{
-				delete src;
+				gs_tc_source_delete(src, &m_source_memory_usage);
 				return nullptr;
 			}
 
@@ -2128,7 +1922,7 @@ GSTextureCache::Source* GSTextureCache::CreateSource(const GIFRegTEX0& TEX0, con
 			src->m_texture = g_gs_device->CreateTexture(tw, th, tlevels, GSTexture::Format::Color);
 			if (!src->m_texture)
 			{
-				delete src;
+				gs_tc_source_delete(src, &m_source_memory_usage);
 				return nullptr;
 			}
 
@@ -2628,12 +2422,6 @@ void GSTextureCache::Read(Source* t, const GSVector4i& r)
 /* --- the pools: objects are made in their slots, and delete gives the
  * slot back (the pools themselves are made with the cache, above) ------ */
 
-void GSTextureCache::Source::operator delete(void* p)
-{
-	if (p)
-		gs_object_pool_give(&s_source_pool, p);
-}
-
 void GSTextureCache::Target::operator delete(void* p)
 {
 	gs_tc_target_pool_give(p);
@@ -2641,8 +2429,7 @@ void GSTextureCache::Target::operator delete(void* p)
 
 GSTextureCache::Source* GSTextureCache::NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
 {
-	void* const p = gs_object_pool_take(&s_source_pool, sizeof(Source));
-	return p ? ::new (p) Source(TEX0, TEXA) : nullptr;
+	return static_cast<Source*>(gs_tc_source_new(&TEX0, &TEXA));
 }
 
 void GSTextureCache::TrimSources()
@@ -2650,69 +2437,6 @@ void GSTextureCache::TrimSources()
 	m_src.Trim(SOURCE_KEEP);
 }
 
-
-GSTextureCache::Source::GSTCSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
-{
-	/* Zero all but the page bits and the map positions, which are 3 KB
-	 * the source clears or fills before it reads them. */
-	gs_tc_source* const s = this;
-	memset(static_cast<void*>(s), 0, offsetof(gs_tc_source, m_valid));
-	memset(reinterpret_cast<u8*>(s) + offsetof(gs_tc_source, m_valid_init), 0,
-		offsetof(gs_tc_source, m_erase_it) - offsetof(gs_tc_source, m_valid_init));
-	m_surface_index = 0;
-	m_end_block = GS_TC_MAX_BP;
-	m_alive = ALIVE;
-	m_alpha_minmax.max = 255u;
-	m_TEX0 = TEX0;
-	m_TEXA = TEXA;
-}
-
-GSTextureCache::Source::~GSTCSource()
-{
-	/* Before any free: is this still a GSTextureCache::Source? A destructor running on
-	 * one that has already been destroyed - the same pointer freed twice,
-	 * which a stale m_temporary_source would do - reads a cleared marker.
-	 * One whose marker is neither ALIVE nor zero was overwritten by
-	 * something else, which is a different bug with a different fix.
-	 * Either way, say so and free nothing: leaking is recoverable and
-	 * corrupting the heap is not. */
-	if (m_alive != ALIVE)
-	{
-		/* Once. This fired thousands of times a second on one address and
-		 * the log was the lockup as much as anything else was. */
-		static bool said = false;
-		if (!said)
-		{
-			said = true;
-			log_cb(RETRO_LOG_ERROR,
-				"GS: destroying a source that is %s (marker 0x%08x, source %p). "
-				"Nothing freed; this is said once.\n",
-				(m_alive == 0) ? "already destroyed" : "not a source at all",
-				m_alive, (void*)this);
-		}
-		return;
-	}
-	m_alive = 0;
-
-	gs_page2tile_map_put(m_p2t);
-	m_p2t = nullptr;
-
-	/* The reference taken in AttachPaletteToSource. The palette itself
-	 * belongs to the map. */
-	if (m_palette_obj)
-	{
-		gs_tc_palette_release(m_palette_obj);
-		m_palette_obj = nullptr;
-	}
-
-	// Shared textures are pointers copy. Therefore no allocation
-	// to recycle.
-	if (!m_shared_texture && !m_from_hash_cache && m_texture)
-	{
-		g_texture_cache->m_source_memory_usage -= m_texture->GetMemUsage();
-		g_gs_device->Recycle(m_texture);
-	}
-}
 
 void GSTextureCache::Source::SetPages()
 {
@@ -2775,7 +2499,7 @@ void GSTextureCache::Target::UpdateIfDirtyIntersects(const GSVector4i& rc)
  * lists empty, for the next to grow into. */
 void GSTextureCache::SourceMap::Destroy(gs_tc_source* s)
 {
-	delete static_cast<Source*>(s);
+	gs_tc_source_delete(s, &g_texture_cache->m_source_memory_usage);
 }
 
 void GSTextureCache::AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax)
@@ -2801,7 +2525,7 @@ void GSTextureCache::InvalidateTemporarySource()
 		gs_tc_hash_release(m_temporary_source->m_from_hash_cache);
 	}
 
-	delete m_temporary_source;
+	gs_tc_source_delete(m_temporary_source, &m_source_memory_usage);
 	m_temporary_source = nullptr;
 }
 
