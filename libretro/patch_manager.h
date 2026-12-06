@@ -33,8 +33,9 @@ unsigned lrps2_patch_manager_fps(const char *value);
 unsigned lrps2_patch_manager_vblank_hz(unsigned fps);
 
 /* The least EE cycle rate setting (EmuConfig.Speedhacks.EECycleRate) a
- * rate needs: the game runs one tick each vertical blank, in less time. */
-int lrps2_patch_manager_ee_cycle_rate(unsigned fps);
+ * rate needs for a title (lrps2_patch_manager_title): the game runs one
+ * turn of its loop each vertical blank, in less time. */
+int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps);
 
 /* How many discs have patches, and the serial and executable CRC of
  * disc index. */

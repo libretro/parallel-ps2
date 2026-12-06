@@ -2034,12 +2034,14 @@ unsigned lrps2_patch_manager_vblank_hz(unsigned fps)
 	return (fps == 60 || fps == 90 || fps == 120) ? fps : 0;
 }
 
-int lrps2_patch_manager_ee_cycle_rate(unsigned fps)
+int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps)
 {
 	if (fps == 120)
 		return 3;
+	/* a turn of this loop that draws a picture between two states and
+	 * steps the logic too is a long one */
 	if (fps == 90)
-		return 2;
+		return title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? 3 : 2;
 	return 0;
 }
 

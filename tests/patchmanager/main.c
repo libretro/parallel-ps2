@@ -106,9 +106,15 @@ int main(void)
 			&& lrps2_patch_manager_vblank_hz(120) == 120, "the vertical blank is not at the rate", 0, 0);
 	/* A tick in less time needs no slower an EE, and the console's own
 	 * rates none faster. */
-	check(!lrps2_patch_manager_ee_cycle_rate(0) && !lrps2_patch_manager_ee_cycle_rate(60), "a faster EE at the console's rate", 0, 0);
-	check(lrps2_patch_manager_ee_cycle_rate(90) > 0
-			&& lrps2_patch_manager_ee_cycle_rate(120) >= lrps2_patch_manager_ee_cycle_rate(90), "the EE is not faster for a higher rate", 0, 0);
+	for (g = 0; g < lrps2_patch_manager_games(); g++)
+	{
+		const int title = lrps2_patch_manager_title((int)g);
+		check(!lrps2_patch_manager_ee_cycle_rate(title, 0) && !lrps2_patch_manager_ee_cycle_rate(title, 60),
+				"a faster EE at the console's rate", (unsigned)g, 0);
+		check(lrps2_patch_manager_ee_cycle_rate(title, 90) > 0
+				&& lrps2_patch_manager_ee_cycle_rate(title, 120) >= lrps2_patch_manager_ee_cycle_rate(title, 90),
+				"the EE is not faster for a higher rate", (unsigned)g, 0);
+	}
 
 	check(lrps2_patch_manager_games() > 0, "no discs", 0, 0);
 	check(lrps2_patch_manager_find(NULL, 0) < 0 && lrps2_patch_manager_find("", 0) < 0

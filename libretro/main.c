@@ -3759,7 +3759,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	/* A non-interlaced picture keeps the vertical blank at the same rate. */
 	if (!interlaced)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
-	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(fps);
+	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
 	retro_atomic_store_release_int(&patch_game_found, title + 1);
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
 	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
