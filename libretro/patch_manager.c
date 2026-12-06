@@ -1233,28 +1233,63 @@ static const lrps2_patch_write_t slps20001_wide[] = {
 	{0x0025CE74u, 0x00000000u}, {0x0023D47Cu, 0x24067900u}, {0x0023D59Cu, 0x34028700u}
 };
 
-/* Interlaced Output off, SLUS-20002 and SLPS-20001.
+/* Interlaced Output, SLUS-20002 and SLPS-20001.
  *
  * The game draws 640x224 fields and moves every second one down half a
- * line.  Off asks the GS library for a non-interlaced picture at boot
- * and keeps the half line at zero, so every vblank shows the same 224
- * lines and nothing needs deinterlacing.  Video memory has no room for
- * 448-line buffers: colour takes pages 0-139, depth 140-209 with
- * textures in its top byte, and textures run from 210 to the end. */
+ * line.  Where it sets that half line, once a picture, a routine at
+ * 0x000FD000 first sets the display for the screen being shown: the GS
+ * library's interlace word, SMODE2 and the display's height in both
+ * display environments, and then the half line.  On is interlaced on
+ * every screen.  Off is non-interlaced with the half line at zero on
+ * every screen but the menus (the game's mode word at 5): a race, a
+ * replay and the intro show the same 224 lines every vblank and need no
+ * deinterlacing, and the menus keep both fields, which their text is
+ * drawn across.  A state made one way follows the option within a
+ * picture.  Video memory has no room for 448-line buffers: colour takes
+ * pages 0-139, depth 140-209 with textures in its top byte, and
+ * textures run from 210 to the end. */
 static const lrps2_patch_write_t slus20002_interlaced[] = {
-	{0x0021DDD0u, 0x24050001u}, {0x002206F8u, 0x24020008u}
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A796u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x24050001u},
+	{0x000FD010u, 0x8784A378u}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A378u},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881C3u}, {0x000FD078u, 0xAC620004u}, {0x002206F0u, 0x0803F400u}
 };
 
 static const lrps2_patch_write_t slus20002_progressive[] = {
-	{0x0021DDD0u, 0x24050000u}, {0x002206F8u, 0x24020000u}
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A796u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x2C850001u},
+	{0x000FD010u, 0x8784A378u}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A378u},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881C3u}, {0x000FD078u, 0xAC620004u}, {0x002206F0u, 0x0803F400u}
 };
 
 static const lrps2_patch_write_t slps20001_interlaced[] = {
-	{0x0021DDD8u, 0x24050001u}, {0x00220740u, 0x24020008u}
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A706u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x24050001u},
+	{0x000FD010u, 0x8784A2FCu}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A2FCu},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881D5u}, {0x000FD078u, 0xAC620004u}, {0x00220738u, 0x0803F400u}
 };
 
 static const lrps2_patch_write_t slps20001_progressive[] = {
-	{0x0021DDD8u, 0x24050000u}, {0x00220740u, 0x24020000u}
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A706u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x2C850001u},
+	{0x000FD010u, 0x8784A2FCu}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A2FCu},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881D5u}, {0x000FD078u, 0xAC620004u}, {0x00220738u, 0x0803F400u}
 };
 
 /* Renderer Optimizations, SLUS-20001.
