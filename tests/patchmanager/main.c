@@ -189,29 +189,31 @@ int main(void)
 					check(g1[i].address != w120[k].address, "the two options write one address", g1[i].address, 0);
 			}
 		}
-		/* Interlaced Output: one routine either way, in the same places
-		 * with a word of its own for each, and none of them another
-		 * option's. */
+		/* Interlaced Output: one routine in every mode, in the same
+		 * places with a word of its own for each, and none of them
+		 * another option's. */
 		{
-			size_t ni0 = 0, ni1 = 0, k, differ = 0;
-			const lrps2_patch_write_t *i0 = lrps2_patch_manager_interlace((int)g, 0, &ni0);
-			const lrps2_patch_write_t *i1 = lrps2_patch_manager_interlace((int)g, 1, &ni1);
-			check((i0 != NULL) == (i1 != NULL) && ni0 == ni1, "the interlace lists differ in size", (unsigned)ni0, (unsigned)ni1);
-			if (i0 && i1)
+			size_t ni[3] = {0, 0, 0}, k, m;
+			const lrps2_patch_write_t *il[3];
+			for (m = 0; m < 3; m++)
+				il[m] = lrps2_patch_manager_interlace((int)g, (int)m, &ni[m]);
+			check((il[0] != NULL) == (il[1] != NULL) && (il[0] != NULL) == (il[2] != NULL)
+					&& ni[0] == ni[1] && ni[0] == ni[2], "the interlace lists differ in size", (unsigned)ni[0], (unsigned)ni[1]);
+			for (m = 0; il[0] && il[1] && il[2] && m < 3; m++)
 			{
-				check_list(i0, ni0, 0, 1);
-				check_list(i1, ni1, 1, 1);
+				const lrps2_patch_write_t *o = il[(m + 1) % 3];
+				size_t differ = 0;
+				check_list(il[m], ni[m], 0, 1);
+				for (i = 0; i < ni[m]; i++)
+				{
+					check(il[m][i].address == o[i].address, "the interlace lists patch different places", il[m][i].address, o[i].address);
+					if (il[m][i].value != o[i].value)
+						differ++;
+					for (k = 0; k < n120; k++)
+						check(il[m][i].address != w120[k].address, "the two options write one address", il[m][i].address, 0);
+				}
+				check(differ != 0, "two interlace modes are the same", (unsigned)m, (unsigned)ni[m]);
 			}
-			for (i = 0; i0 && i1 && i < ni0 && i < ni1; i++)
-			{
-				check(i0[i].address == i1[i].address, "the interlace lists patch different places", i0[i].address, i1[i].address);
-				if (i0[i].value != i1[i].value)
-					differ++;
-				for (k = 0; k < n120; k++)
-					check(i0[i].address != w120[k].address, "the two options write one address", i0[i].address, 0);
-			}
-			if (i0 && i1)
-				check(differ != 0, "the interlace option changes nothing", (unsigned)ni0, (unsigned)differ);
 		}
 		/* Widescreen: its own code apart from the other options', every
 		 * place it patches taken back when it is off, and two factors

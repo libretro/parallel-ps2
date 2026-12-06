@@ -6,6 +6,8 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+int lrps2_patch_fields_shown_whole;
+
 /* FPS Unlock, SLUS-20002 and SLPS-20001.
  *
  * The game's main loop waits for one vertical blank and runs one tick.
@@ -1240,14 +1242,16 @@ static const lrps2_patch_write_t slps20001_wide[] = {
  * 0x000FD000 first sets the display for the screen being shown: the GS
  * library's interlace word, SMODE2 and the display's height in both
  * display environments, and then the half line.  On is interlaced on
- * every screen.  Off is non-interlaced with the half line at zero on
- * every screen but the menus (the game's mode word at 5): a race, a
- * replay and the intro show the same 224 lines every vblank and need no
- * deinterlacing, and the menus keep both fields, which their text is
- * drawn across.  A state made one way follows the option within a
- * picture.  Video memory has no room for 448-line buffers: colour takes
- * pages 0-139, depth 140-209 with textures in its top byte, and
- * textures run from 210 to the end. */
+ * every screen.  Off is non-interlaced with the half line at zero, so
+ * every vblank shows the same 224 lines and needs no deinterlacing; a
+ * renderer that takes several samples to a line fills in the lines in
+ * between, sprites included (lrps2_patch_fields_shown_whole), which
+ * makes whole the text the game draws across two fields.  Under a
+ * renderer that cannot, the menus (the game's mode word at 5) stay
+ * interlaced, for that text.  A state made one way follows the option
+ * within a picture.  Video memory has no room for 448-line buffers:
+ * colour takes pages 0-139, depth 140-209 with textures in its top
+ * byte, and textures run from 210 to the end. */
 static const lrps2_patch_write_t slus20002_interlaced[] = {
 	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A796u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x24050001u},
 	{0x000FD010u, 0x8784A378u}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A378u},
@@ -1260,6 +1264,17 @@ static const lrps2_patch_write_t slus20002_interlaced[] = {
 };
 
 static const lrps2_patch_write_t slus20002_progressive[] = {
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A796u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x24050000u},
+	{0x000FD010u, 0x8784A378u}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A378u},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881C3u}, {0x000FD078u, 0xAC620004u}, {0x002206F0u, 0x0803F400u}
+};
+
+static const lrps2_patch_write_t slus20002_menus[] = {
 	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A796u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x2C850001u},
 	{0x000FD010u, 0x8784A378u}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A378u},
 	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
@@ -1282,6 +1297,17 @@ static const lrps2_patch_write_t slps20001_interlaced[] = {
 };
 
 static const lrps2_patch_write_t slps20001_progressive[] = {
+	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A706u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x24050000u},
+	{0x000FD010u, 0x8784A2FCu}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A2FCu},
+	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
+	{0x000FD030u, 0x00052440u}, {0x000FD034u, 0x00E43823u}, {0x000FD038u, 0x3C04000Du}, {0x000FD03Cu, 0x3484F000u},
+	{0x000FD040u, 0x00E43821u}, {0x000FD044u, 0x3C04FF80u}, {0x000FD048u, 0x34840FFFu}, {0x000FD04Cu, 0x8C6204DCu},
+	{0x000FD050u, 0x00441024u}, {0x000FD054u, 0x00471025u}, {0x000FD058u, 0xAC6204DCu}, {0x000FD05Cu, 0x8C620504u},
+	{0x000FD060u, 0x00441024u}, {0x000FD064u, 0x00471025u}, {0x000FD068u, 0xAC620504u}, {0x000FD06Cu, 0x00001025u},
+	{0x000FD070u, 0x00C1100Bu}, {0x000FD074u, 0x080881D5u}, {0x000FD078u, 0xAC620004u}, {0x00220738u, 0x0803F400u}
+};
+
+static const lrps2_patch_write_t slps20001_menus[] = {
 	{0x000FD000u, 0x8C41000Cu}, {0x000FD004u, 0x9784A706u}, {0x000FD008u, 0x38840005u}, {0x000FD00Cu, 0x2C850001u},
 	{0x000FD010u, 0x8784A2FCu}, {0x000FD014u, 0x10850015u}, {0x000FD018u, 0x000530C0u}, {0x000FD01Cu, 0xA785A2FCu},
 	{0x000FD020u, 0x34A40002u}, {0x000FD024u, 0xAC6404C8u}, {0x000FD028u, 0xAC6404F0u}, {0x000FD02Cu, 0x00053D00u},
@@ -2908,6 +2934,7 @@ typedef struct patch_manager_game
 	const lrps2_patch_write_t *gfx;
 	const lrps2_patch_write_t *interlaced;
 	const lrps2_patch_write_t *progressive;
+	const lrps2_patch_write_t *menus;
 	const lrps2_patch_write_t *wide_off;
 	const lrps2_patch_write_t *wide;
 	uint32_t wide_factors;
@@ -2920,28 +2947,29 @@ typedef struct patch_manager_game
 	unsigned num_gfx;
 	unsigned num_interlaced;
 	unsigned num_progressive;
+	unsigned num_menus;
 	unsigned num_wide_off;
 	unsigned num_wide;
 } patch_manager_game_t;
 
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,
-		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive,
+		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive, slps20001_menus,
 		slps20001_wide_off, slps20001_wide, SLPS20001_WIDE_FACTORS, 0x4F9C7FCFu,
 		COUNT(slps20001_off), COUNT(slps20001_60), COUNT(slps20001_90), COUNT(slps20001_120),
 		COUNT(slps20001_gfx_off), COUNT(slps20001_gfx),
-		COUNT(slps20001_interlaced), COUNT(slps20001_progressive),
+		COUNT(slps20001_interlaced), COUNT(slps20001_progressive), COUNT(slps20001_menus),
 		COUNT(slps20001_wide_off), COUNT(slps20001_wide)},
 	{"SLUS-20001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, slus20001_off, slus20001_off, slus20001_90, slus20001_120,
-		slus20001_gfx_off, slus20001_gfx, NULL, NULL, NULL, NULL, 0, 0x67454C1Eu,
+		slus20001_gfx_off, slus20001_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x67454C1Eu,
 		COUNT(slus20001_off), COUNT(slus20001_off), COUNT(slus20001_90), COUNT(slus20001_120),
-		COUNT(slus20001_gfx_off), COUNT(slus20001_gfx), 0, 0, 0, 0},
+		COUNT(slus20001_gfx_off), COUNT(slus20001_gfx), 0, 0, 0, 0, 0},
 	{"SLUS-20002", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slus20002_off, slus20002_60, slus20002_90, slus20002_120,
-		slus20002_gfx_off, slus20002_gfx, slus20002_interlaced, slus20002_progressive,
+		slus20002_gfx_off, slus20002_gfx, slus20002_interlaced, slus20002_progressive, slus20002_menus,
 		slus20002_wide_off, slus20002_wide, SLUS20002_WIDE_FACTORS, 0x06AD9CA0u,
 		COUNT(slus20002_off), COUNT(slus20002_60), COUNT(slus20002_90), COUNT(slus20002_120),
 		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx),
-		COUNT(slus20002_interlaced), COUNT(slus20002_progressive),
+		COUNT(slus20002_interlaced), COUNT(slus20002_progressive), COUNT(slus20002_menus),
 		COUNT(slus20002_wide_off), COUNT(slus20002_wide)}
 };
 
@@ -3052,15 +3080,20 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, 
 	return games[index].gfx_off;
 }
 
-const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int interlaced, size_t *count)
+const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int mode, size_t *count)
 {
 	*count = 0;
 	if (index < 0 || (size_t)index >= COUNT(games))
 		return NULL;
-	if (interlaced)
+	if (mode == LRPS2_PATCH_INTERLACE_ON)
 	{
 		*count = games[index].num_interlaced;
 		return games[index].interlaced;
+	}
+	if (mode == LRPS2_PATCH_INTERLACE_MENUS)
+	{
+		*count = games[index].num_menus;
+		return games[index].menus;
 	}
 	*count = games[index].num_progressive;
 	return games[index].progressive;

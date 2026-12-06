@@ -3702,6 +3702,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	unsigned fps          = 0;
 	int graphics          = 0;
 	int interlaced        = 1;
+	int whole             = 0;
 	int widescreen        = 0;
 	size_t count          = 0;
 	size_t i;
@@ -3807,7 +3808,12 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
 				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Renderer Optimizations" : "Graphics Enhancements");
 
-	writes = lrps2_patch_manager_interlace(index, interlaced, &count);
+	/* A renderer that takes several samples to a line shows a field
+	 * whole; under another the menus stay interlaced, for their text. */
+	whole  = !interlaced && renderer_is("paraLLEl-GS") && setting_pgs_super_sampling;
+	writes = lrps2_patch_manager_interlace(index,
+			interlaced ? LRPS2_PATCH_INTERLACE_ON
+			: whole ? LRPS2_PATCH_INTERLACE_OFF : LRPS2_PATCH_INTERLACE_MENUS, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
@@ -3815,6 +3821,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 				(unsigned)writes[i].address, (unsigned)writes[i].value);
 		LoadPatchesFromString(line);
 	}
+	lrps2_patch_fields_shown_whole = whole && count;
 	if (!interlaced && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Interlaced Output off.\n", serial);
 

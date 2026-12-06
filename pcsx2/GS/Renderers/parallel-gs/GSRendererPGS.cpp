@@ -20,6 +20,7 @@
 #include <file/file_path.h>
 #include <encodings/crc32.h>
 #include "Config.h"
+#include "../../../../libretro/patch_manager.h"
 #include <stdarg.h>
 #include <stddef.h>
 
@@ -837,6 +838,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 
 	info.anti_blur = GSConfig.PCRTCAntiBlur;
 	info.force_progressive = true;
+	info.fields_shown_whole = lrps2_patch_fields_shown_whole != 0;
 	info.overscan = GSConfig.PCRTCOverscan;
 	info.crtc_offsets = GSConfig.PCRTCOffsets;
 	info.dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;

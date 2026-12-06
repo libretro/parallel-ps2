@@ -5010,6 +5010,8 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	                                    priv_registers.smode2.FFMD &&
 	                                    priv_registers.smode2.INT &&
 	                                    priv_registers.smode1.CMOD != SMODE1Bits::CMOD_PROGRESSIVE;
+	if (info.fields_shown_whole && sampling_rate_y_log2 && !priv_registers.smode2.INT)
+		render_pass.field_aware_rendering = true;
 
 	renderer.set_field_aware_super_sampling(render_pass.field_aware_rendering);
 

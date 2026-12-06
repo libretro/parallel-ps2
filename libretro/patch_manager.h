@@ -72,11 +72,23 @@ const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 		int enabled, size_t *count);
 
-/* The writes of disc index's Interlaced Output, interlaced or not, and
- * how many they are. Interlaced, they are the game's own words at the
- * places the option patches. */
+/* Interlaced Output: off on every screen, on, or off but for the
+ * menus. */
+#define LRPS2_PATCH_INTERLACE_OFF   0
+#define LRPS2_PATCH_INTERLACE_ON    1
+#define LRPS2_PATCH_INTERLACE_MENUS 2
+
+/* The writes of disc index's Interlaced Output in one of the modes
+ * above, and how many they are. */
 const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index,
-		int interlaced, size_t *count);
+		int mode, size_t *count);
+
+/* Nonzero while the running game draws fields and Interlaced Output
+ * shows each of them whole: a renderer that takes more than one sample
+ * to a line then lays a sprite's samples at half-line steps, as it does
+ * for a field, so that a picture drawn across two fields is whole in
+ * one. */
+extern int lrps2_patch_fields_shown_whole;
 
 /* The writes of disc index's Widescreen, enabled or not, and how many
  * they are. Not enabled, they are the game's own words at the places
