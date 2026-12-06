@@ -1475,7 +1475,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_renderer_optimizations",
       "Patch Manager > Tekken Tag Tournament - Renderer Optimizations",
       "Renderer Optimizations",
-      "The game makes the display from its picture in 280 strips at every vertical blank, two draws each. The strips are given to the GS in an order it draws as two draws in all: the same picture from 558 draws fewer a vertical blank, at every FPS Unlock setting. Restart content to take effect.",
+      "The game gives the GS a draw for every pass of every piece of a stage, some thousands a picture, and 560 more at every vertical blank to make the display from the picture in strips. The passes of a stage and the strips are given to the GS in an order it draws as far fewer: the same picture from a fraction of the draws, at every FPS Unlock setting. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
