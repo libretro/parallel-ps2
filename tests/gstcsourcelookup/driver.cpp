@@ -221,7 +221,7 @@ extern "C" gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const g
 		x_offset * 100000ll + y_offset, (long long)region.bits ^ RefRect(a->r) ^ (a->lod ? a->lod[0] * 31 + a->lod[1] : 5));
 	return create_result();
 }
-static gs_tc_source* c_create_merged(void*, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale)
+extern "C" gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env*, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale)
 {
 	logw(40, (long long)TEX0.U64, (long long)TEXA.U64, (long long)region.bits, (long long)(scale * 16));
 	return create_result();
@@ -419,7 +419,6 @@ int main(int argc, char** argv)
 	s_env.frame_or_z = c_frame_or_z;
 	s_env.frame_block = c_frame_block;
 	s_env.offset_draw = c_offset_draw;
-	s_env.create_merged = c_create_merged;
 	s_env.ctx = s_ref;
 	g_ref_clut = s_clut;
 

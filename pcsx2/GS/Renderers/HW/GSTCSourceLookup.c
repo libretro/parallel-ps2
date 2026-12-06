@@ -892,7 +892,7 @@ gs_tc_source* gs_tc_lookup_source(const gs_tc_sources_env* e, const gs_tc_source
 		}
 
 		if (f.tex_merge_rt)
-			src = e->create_merged(e->ctx, TEX0, a->TEXA, region, f.dst->m_scale);
+			src = gs_tc_create_merged_source(e, TEX0, a->TEXA, region, f.dst->m_scale);
 	}
 
 	if (!src)

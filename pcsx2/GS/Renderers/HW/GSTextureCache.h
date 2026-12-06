@@ -425,7 +425,6 @@ private:
 	// TODO: virtual void Write(Source* s, const GSVector4i& r) = 0;
 	// TODO: virtual void Write(Target* t, const GSVector4i& r) = 0;
 
-	Source* CreateMergedSource(GIFRegTEX0 TEX0, GIFRegTEXA TEXA, SourceRegion region, float scale);
 
 public:
 	GSTextureCache();
@@ -621,7 +620,6 @@ public:
 	static bool FrameOrZ(void* ctx, u32 tbp);
 	static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
 		const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha);
-	static gs_tc_source* SourceCreateMerged(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
 	static u32 SourceFrameBlock(void* ctx);
 	static u32 SourceZbufBlock(void* ctx);
 	static u32 SourceFrameMask(void* ctx);

@@ -79,6 +79,7 @@ typedef struct gs_tc_sources_env
 	bool cpu_fb_conversion;   /* 4 and 8-bit reads of targets on the CPU */
 	bool indexed4;            /* the device converts a 4-bit view of a target */
 	bool gpu_palette;         /* palettes converted on the GPU */
+	bool preload_frame;       /* pages no target holds loaded from local memory */
 	/* Whether a TBP is the draw's frame or depth buffer */
 	bool (*frame_or_z)(void* ctx, u32 tbp);
 	/* The draw's frame's base block, its depth buffer's and its frame
@@ -94,8 +95,6 @@ typedef struct gs_tc_sources_env
 	bool (*channel_shuffle)(void* ctx, gs_tc_target* t);
 	/* The draw, for the hash cache */
 	void (*draw_query)(void* ctx, struct gs_draw_query* q);
-	/* A source of the targets the texture spans, merged */
-	gs_tc_source* (*create_merged)(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
 	void* ctx;
 } gs_tc_sources_env;
 
@@ -128,6 +127,14 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
  * load); in the map unless kept for the draw. NULL when none can be. */
 gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, gs_tc_target* dst, bool half_right,
 	int x_offset, int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
+
+/* A source of the targets the texture spans, merged at scale, its pages
+ * no target holds from local memory when preloading; NULL with none */
+gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region,
+	float scale);
+/* The merge's scratch, made with the cache */
+void gs_tc_merged_init(void);
+void gs_tc_merged_free(void);
 
 /* A draw's texture's source (is_color: a colour texture, a depth buffer
  * holding it looked at too), brought up to date: the one in the map, one

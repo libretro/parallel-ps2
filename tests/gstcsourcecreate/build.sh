@@ -34,7 +34,7 @@ C89W=""
 	-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
 	-c "$ROOT/pcsx2/GS/Renderers/HW/GSTCSourceCreate.c" -o "$TMP/c_create.o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
 grep -E "GSTCSource(Create\.c|s\.h):[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
-for u in GS/Renderers/HW/GSTCSourceMap GS/Renderers/HW/GSTargetBudget GS/Renderers/HW/GSTCTranslate GS/GSLocalMemory GS/GSAlphaRange GS/GSWrappedMemory GS/Renderers/HW/GSTCTargets GS/Renderers/Common/GSScratch GS/GSPsm GS/GSTables GS/GSUtil GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSFastList GS/Renderers/HW/GSObjectPool GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do
+for u in GS/Renderers/HW/GSTCSourceMap GS/Renderers/HW/GSTargetBudget GS/Renderers/HW/GSTCTranslate GS/GSLocalMemory GS/GSAlphaRange GS/GSWrappedMemory GS/Renderers/HW/GSTCTargets GS/Renderers/Common/GSScratch GS/GSPsm GS/GSTables GS/GSUtil GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSFastList GS/Renderers/HW/GSObjectPool GS/Renderers/Common/GSStableGroup GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/c_$(basename "$u").o"
 done
 # (the sources' pool and their destruction, real)

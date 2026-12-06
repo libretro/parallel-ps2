@@ -178,6 +178,8 @@ static gs_device_ops s_ops;
 static gs_device s_dev;
 
 extern "C" {
+/* (the merge's local memory reads, which this does not reach) */
+GSLocalMemoryPsm gs_lm_psm_table[64];
 gs_device* g_gs_device_c = &s_dev;
 gs_texture* gs_device_create_render_target(gs_device*, int w, int h, unsigned format, bool clear)
 {

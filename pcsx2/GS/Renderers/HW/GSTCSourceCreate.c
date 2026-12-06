@@ -8,9 +8,14 @@
 #include "GSTCPaletteSource.h"
 #include "GSTCTargetOps.h"
 #include "GSTCTargets.h"
+#include "GSTCTranslate.h"
 #include "../Common/GSDeviceBase.h"
+#include "../Common/GSHWDrawConfig.h"
+#include "../Common/GSScratch.h"
+#include "../Common/GSStableGroup.h"
 #include "../Common/GSTextureFormat.h"
 #include "../../GSDrawQuery.h"
+#include "../../GSLocalMemory.h"
 #include "../../GSOptionEnums.h"
 #include "../../GSPsm.h"
 #include "../../GSUtil.h"
@@ -501,5 +506,367 @@ gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source
 		gs_tc_source_set_pages(src, e->rd->mem, e->rd->preloading);
 		gs_tc_source_map_add(e->src, src);
 	}
+	return src;
+}
+
+/* --- the targets a texture spans, merged --- */
+
+extern gs_lm_psm gs_lm_psm_table[64];
+
+/* Its lists, sized by page counts, not on the stack (GSScratch.h): as
+ * many copies as a merged target can have, 63 pages by 64 rows of them */
+#define MERGED_PAGES 4096
+static struct gs_scratch s_done;
+static struct gs_scratch s_queue;
+
+void gs_tc_merged_init(void)
+{
+	gs_scratch_get(&s_done, MERGED_PAGES / 8);
+	gs_scratch_get(&s_queue, sizeof(gs_multi_stretch_rect) * MERGED_PAGES * 2);
+}
+
+void gs_tc_merged_free(void)
+{
+	gs_scratch_free(&s_done);
+	gs_scratch_free(&s_queue);
+}
+
+/* GSDevice::DrawMultiStretchRects: the batch at once when the device can,
+ * one by one otherwise (masked by the first rect's mask through the plain
+ * copy, as that does) */
+static void draw_rects(const gs_multi_stretch_rect* rects, u32 n, gs_texture* dst, int shader)
+{
+	gs_device* const d = g_gs_device_c;
+	u32 i;
+	if (d->m_ops->draw_multi_stretch_rects)
+	{
+		d->m_ops->draw_multi_stretch_rects(d, rects, n, dst, shader);
+		return;
+	}
+	for (i = 0; i < n; i++)
+	{
+		if (rects[0].wmask.wrgba != 0xf)
+			d->m_ops->stretch_rect_mask(d, rects[i].src, &rects[i].src_rect, dst, &rects[i].dst_rect, rects[0].wmask.wr,
+				rects[0].wmask.wg, rects[0].wmask.wb, rects[0].wmask.wa, GS_SHADER_CONVERT_COPY);
+		else
+			d->m_ops->stretch_rect(d, rects[i].src, &rects[i].src_rect, dst, &rects[i].dst_rect, shader, rects[i].linear);
+	}
+}
+
+/* (GSDevice::SortMultiStretchRects: one source and filter together) */
+static int same_batch(const void* a, const void* b)
+{
+	const gs_multi_stretch_rect* const l = (const gs_multi_stretch_rect*)a;
+	const gs_multi_stretch_rect* const r = (const gs_multi_stretch_rect*)b;
+	return l->src == r->src && l->linear == r->linear;
+}
+
+static void queue_rect(gs_multi_stretch_rect* q, gs_texture* src, const gs_rectf* s, const gs_rectf* d, bool linear)
+{
+	q->src_rect = *s;
+	q->dst_rect = *d;
+	q->src = src;
+	q->linear = linear;
+	q->wmask.key = 0;
+	q->wmask.wrgba = 0xf;
+}
+
+/* A merge under way: local memory's texture for the pages no target holds */
+typedef struct merge
+{
+	const gs_tc_sources_env* e;
+	const GIFRegTEX0* TEX0;
+	const GIFRegTEXA* TEXA;
+	gs_offset lm_off;
+	gs_texture* lmtex;
+	gs_texture_map lmtex_map;
+	bool lmtex_mapped;
+	float scale;
+	int page_width, page_height, tex_width, tex_height;
+	gs_multi_stretch_rect* queue;
+	u32 count;
+} merge;
+
+/* A page of local memory at dst_x, dst_y */
+static void preload_page(merge* m, int dst_x, int dst_y)
+{
+	const gs_lm_psm* const lpsm = &gs_lm_psm_table[m->TEX0->PSM];
+	gs_texture_rect tr;
+	gs_rectf s, d;
+	int rect[4];
+
+	if (!m->lmtex)
+	{
+		m->lmtex = gs_device_create_texture(g_gs_device_c, m->tex_width, m->tex_height, 1, GS_TEX_COLOR, false);
+		if (!m->lmtex)
+			return;
+		m->lmtex_mapped = m->lmtex->m_ops->map(m->lmtex, &m->lmtex_map, NULL, 0) != 0;
+	}
+
+	rect[0] = dst_x;
+	rect[1] = dst_y;
+	rect[2] = imin(dst_x + m->page_width, m->tex_width);
+	rect[3] = imin(dst_y + m->page_height, m->tex_height);
+	if (m->lmtex_mapped)
+		lpsm->rtx(m->e->rd->mem, &m->lm_off, rect,
+			m->lmtex_map.bits + dst_y * m->lmtex_map.pitch + dst_x * (int)sizeof(u32), m->lmtex_map.pitch, m->TEXA);
+	else
+	{
+		/* Slow for DX11 (page_width * 4 still 32-byte aligned for AVX) */
+		const int pitch = m->page_width * (int)sizeof(u32);
+		lpsm->rtx(m->e->rd->mem, &m->lm_off, rect, m->e->rd->scratch, pitch, m->TEXA);
+		memcpy(&tr, rect, sizeof(tr));
+		m->lmtex->m_ops->update(m->lmtex, &tr, m->e->rd->scratch, pitch, 0);
+	}
+
+	/* the texture to the target */
+	rectf(&s, (float)rect[0] / (float)m->lmtex->m_size.x, (float)rect[1] / (float)m->lmtex->m_size.y,
+		(float)rect[2] / (float)m->lmtex->m_size.x, (float)rect[3] / (float)m->lmtex->m_size.y);
+	rectf(&d, (float)rect[0] * m->scale, (float)rect[1] * m->scale, (float)rect[2] * m->scale, (float)rect[3] * m->scale);
+	queue_rect(&m->queue[m->count++], m->lmtex, &s, &d, m->scale != 1.0f);
+}
+
+#define PAGE_DONE(d, n) (((d)[(n) / 8] & (1u << ((n) % 8))) != 0)
+#define SET_DONE(d, n) ((d)[(n) / 8] |= (u8)(1u << ((n) % 8)))
+
+/* The pages of t from page_num (at page_x, page_y) copied in: as many as
+ * its width allows when TBW matches; none when its surface offset is not
+ * to be had */
+static void copy_target(merge* m, gs_tc_target* t, u8* done, int page_num, int page_x, int page_y, u32 start_block,
+	int width_in_pages, int height_in_pages)
+{
+	const GIFRegTEX0* const TEX0 = m->TEX0;
+	const gs_psm_attr* const psm = &gs_psm[TEX0->PSM];
+	const int row_page_increment = TEX0->TBW;
+	gs_texture* const ttex = tex_of(t->m_texture);
+	/* (one page at a time past the TBW) */
+	const bool copy_multiple_pages = t->m_TEX0.TBW == TEX0->TBW && page_x < row_page_increment;
+	int src_rect[4], t_rect[4], b2a[4];
+	int available_pages_x = 1, available_pages_y = 1;
+	int src_x_end, src_y_end, src_y, dst_y, current_copy_page, copy_page_y;
+	bool linear;
+
+	src_rect[0] = 0;
+	src_rect[1] = 0;
+	src_rect[2] = psm->pgs.x;
+	src_rect[3] = psm->pgs.y;
+	if (copy_multiple_pages)
+	{
+		available_pages_x = row_page_increment - page_x;
+		available_pages_y = height_in_pages - page_y;
+		src_rect[2] = available_pages_x * m->page_width;
+		src_rect[3] = available_pages_y * m->page_height;
+	}
+
+	/* From 0, not the valid rect's corner: surface offsets go haywire
+	 * from another (Guitar Hero's player meshes and Aqua Teen Hunger
+	 * Force do not touch the corner) */
+	gs_v4i_storeu(t_rect, t->m_valid);
+	t_rect[0] = 0;
+	t_rect[1] = 0;
+
+	if (start_block > t->m_TEX0.TBP0)
+	{
+		gs_tc_area a, b;
+		gs_tc_surface_offset so;
+		a.psm = TEX0->PSM;
+		a.bp = start_block;
+		a.bw = TEX0->TBW;
+		memcpy(a.rect, src_rect, sizeof(a.rect));
+		b.psm = t->m_TEX0.PSM;
+		b.bp = t->m_TEX0.TBP0;
+		b.bw = t->m_TEX0.TBW;
+		memcpy(b.rect, t_rect, sizeof(b.rect));
+		so = gs_tc_surface_offset_find(m->e->offsets, &a, &b);
+		if (!so.is_valid)
+			return;
+		memcpy(b2a, so.b2a, sizeof(b2a));
+	}
+	else
+	{
+		gs_recti c, bb;
+		memcpy(&c, src_rect, sizeof(c));
+		memcpy(&bb, t_rect, sizeof(bb));
+		gs_recti_clamp_into(&c, &bb);
+		memcpy(b2a, &c, sizeof(b2a));
+	}
+
+	/* What the target has (not past its end) */
+	if (copy_multiple_pages)
+	{
+		available_pages_x = imin(available_pages_x, ((b2a[2] - b2a[0]) + (psm->pgs.x - 1)) / psm->pgs.x);
+		available_pages_y = imin(available_pages_y, ((b2a[3] - b2a[1]) + (psm->pgs.y - 1)) / psm->pgs.y);
+	}
+
+	/* (maybe not a whole page valid) */
+	linear = m->scale != t->m_scale;
+	src_x_end = b2a[2];
+	src_y_end = b2a[3];
+	src_y = b2a[1];
+	dst_y = page_y * m->page_height;
+	current_copy_page = page_num;
+	for (copy_page_y = 0; copy_page_y < available_pages_y; copy_page_y++)
+	{
+		const int wanted_height = imin(m->tex_height - dst_y, m->page_height);
+		const int copy_height = imin(src_y_end - src_y, wanted_height);
+		int src_x = b2a[0];
+		int dst_x = page_x * m->page_width;
+		int row_page = current_copy_page;
+		int copy_page_x;
+		if (src_y >= src_y_end)
+			break;
+		for (copy_page_x = 0; copy_page_x < available_pages_x; copy_page_x++)
+		{
+			if (src_x >= src_x_end)
+				break;
+			if (!PAGE_DONE(done, row_page))
+			{
+				/* (a page not wholly valid) */
+				const int wanted_width = imin(m->tex_width - dst_x, m->page_width);
+				const int copy_width = imin(src_x_end - src_x, wanted_width);
+				gs_rectf s, d;
+				SET_DONE(done, row_page);
+
+				/* The missing parts preloaded (a valid rect not page aligned) */
+				if (m->e->preload_frame && (copy_width < wanted_width || copy_height < wanted_height))
+					preload_page(m, dst_x, dst_y);
+
+				rectf(&s, (float)src_x * t->m_scale / (float)ttex->m_size.x, (float)src_y * t->m_scale / (float)ttex->m_size.y,
+					(float)(src_x + copy_width) * t->m_scale / (float)ttex->m_size.x,
+					(float)(src_y + copy_height) * t->m_scale / (float)ttex->m_size.y);
+				rectf(&d, (float)dst_x * m->scale, (float)dst_y * m->scale, (float)(dst_x + copy_width) * m->scale,
+					(float)(dst_y + copy_height) * m->scale);
+				queue_rect(&m->queue[m->count++], ttex, &s, &d, linear);
+			}
+			row_page++;
+			src_x += m->page_width;
+			dst_x += m->page_width;
+		}
+		current_copy_page += width_in_pages;
+		src_y += m->page_height;
+		dst_y += m->page_height;
+	}
+}
+
+gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale)
+{
+	/* TBW for the width would do but for Destroy All Humans 2: TBW 10,
+	 * sampling 64 through 703, the next row at the end */
+	const int tex_width = imax(64 * (int)TEX0.TBW, gs_tc_region_max_x(region));
+	const int tex_height = gs_tc_region_has_y(region) ? gs_tc_region_max_y(region) - gs_tc_region_min_y(region) : (1 << TEX0.TH);
+	const int scaled_width = (int)((float)tex_width * scale);
+	const int scaled_height = (int)((float)tex_height * scale);
+	const gs_psm_attr* const psm = &gs_psm[TEX0.PSM];
+	/* (the end block the size makes) */
+	const u32 end_block = gs_swizzle_bn(&psm->info, tex_width - 1, tex_height - 1, TEX0.TBP0, TEX0.TBW);
+	const int page_blocks = 32;
+	/* (pages a row: maybe fewer than the width's) */
+	const int page_block_increment = (int)TEX0.TBW * page_blocks;
+	const int width_in_pages = (tex_width + (psm->pgs.x - 1)) / psm->pgs.x;
+	const int height_in_pages = (tex_height + (psm->pgs.y - 1)) / psm->pgs.y;
+	const int num_pages = width_in_pages * height_in_pages;
+	u8* const done = (u8*)gs_scratch_at(&s_done, (size_t)(num_pages + 7) / 8);
+	/* (twice: a page may be preloaded as well) */
+	gs_multi_stretch_rect* const queue =
+		(gs_multi_stretch_rect*)gs_scratch_at(&s_queue, sizeof(gs_multi_stretch_rect) * (size_t)num_pages * 2);
+	u32 start_TBP0 = TEX0.TBP0, current_TBP0 = TEX0.TBP0;
+	int page_x = 0, page_y = 0, page_num;
+	gs_texture* dtex;
+	gs_tc_source* src;
+	gs_offset off;
+	merge m;
+
+	if (!done || !queue)
+		return NULL;
+	memset(done, 0, (size_t)(num_pages + 7) / 8);
+	memset(&m, 0, sizeof(m));
+	m.e = e;
+	m.TEX0 = &TEX0;
+	m.TEXA = &TEXA;
+	m.lm_off = gs_offset_make(&psm->info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
+	m.scale = scale;
+	m.page_width = psm->pgs.x;
+	m.page_height = psm->pgs.y;
+	m.tex_width = tex_width;
+	m.tex_height = tex_height;
+	m.queue = queue;
+
+	/* The texture's pages: the targets over them copied in, batched; the
+	 * others, preloading, from local memory */
+	for (page_num = 0; page_num < num_pages; page_num++)
+	{
+		const u32 this_start_block = current_TBP0;
+		const u32 this_end_block = (current_TBP0 + page_blocks) - 1;
+		bool found = false;
+
+		if (!PAGE_DONE(done, page_num))
+		{
+			gs_fast_list* const l = e->lists[GS_TC_RENDER_TARGET];
+			u16 i;
+			for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
+			{
+				gs_tc_target* const t = *(gs_tc_target**)gs_fast_list_data(l, i);
+				if (this_start_block >= t->m_TEX0.TBP0 && this_end_block <= t->m_end_block &&
+					gs_util_has_compatible_bits(t->m_TEX0.PSM, TEX0.PSM))
+				{
+					/* (no surface offset: the page is left, not preloaded) */
+					copy_target(&m, t, done, page_num, page_x, page_y, this_start_block, width_in_pages, height_in_pages);
+					found = true;
+					break;
+				}
+			}
+			if (!found && e->preload_frame)
+			{
+				SET_DONE(done, page_num);
+				preload_page(&m, page_x * m.page_width, page_y * m.page_height);
+			}
+		}
+
+		current_TBP0 += page_blocks;
+		page_x++;
+		if (page_x == width_in_pages)
+		{
+			start_TBP0 += page_block_increment;
+			current_TBP0 = start_TBP0;
+			page_x = 0;
+			page_y++;
+		}
+	}
+
+	/* (nothing found: none) */
+	if (m.count == 0)
+		return NULL;
+
+	if (m.lmtex_mapped)
+		m.lmtex->m_ops->unmap(m.lmtex);
+
+	/* everything drawn into one target, batched by texture */
+	dtex = gs_device_create_render_target(g_gs_device_c, scaled_width, scaled_height, GS_TEX_COLOR, true);
+	if (!dtex)
+		return NULL;
+	*e->source_memory += tex_bytes(dtex);
+	gs_stable_group(queue, m.count, sizeof(*queue), same_batch);
+	draw_rects(queue, m.count, dtex, GS_SHADER_CONVERT_COPY);
+
+	if (m.lmtex)
+		gs_device_recycle(g_gs_device_c, m.lmtex);
+
+	src = gs_tc_source_new(&TEX0, &TEXA);
+	if (!src)
+	{
+		gs_device_recycle(g_gs_device_c, dtex);
+		return NULL;
+	}
+	src->m_texture = (GS_TC_TEX*)dtex;
+	src->m_scale = scale;
+	src->m_unscaled_size.x = tex_width;
+	src->m_unscaled_size.y = tex_height;
+	src->m_end_block = end_block;
+	src->m_target = true;
+
+	/* Its pages by its size (SetPages would take TW/TH, maybe wrong) */
+	off = gs_offset_make(&psm->info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
+	gs_offset_page_looper(&src->m_pages, &off, 0, 0, tex_width, tex_height);
+	gs_tc_source_map_add(e->src, src);
 	return src;
 }
