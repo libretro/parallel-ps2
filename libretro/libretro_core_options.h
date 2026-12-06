@@ -1459,7 +1459,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_fps_unlock",
       "Patch Manager > Tekken Tag Tournament - FPS Unlock",
       "FPS Unlock",
-      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 the pictures between two steps are drawn from the state between them, a picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 180% and 300% where it is set lower. Restart content to take effect.",
+      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 the pictures between two steps are drawn from the state between them, a picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 300% where it is set lower. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
@@ -1470,6 +1470,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
          { NULL, NULL },
       },
       "disabled"
+   },
+   {
+      "pcsx2_patch_ttt_renderer_optimizations",
+      "Patch Manager > Tekken Tag Tournament - Renderer Optimizations",
+      "Renderer Optimizations",
+      "The game makes the display from its picture in 280 strips at every vertical blank, two draws each. The strips are given to the GS in an order it draws as two draws in all: the same picture from 558 draws fewer a vertical blank, at every FPS Unlock setting. Restart content to take effect.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", NULL },
+         { "enabled", NULL },
+         { NULL, NULL },
+      },
+      "enabled"
    },
    { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },
 };

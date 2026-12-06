@@ -65,7 +65,8 @@ const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 /* The options below are a game's own: for a disc of a game without the
  * one asked for there are no writes, NULL and 0. */
 
-/* The writes of disc index's Graphics Enhancements, enabled or not, and
+/* The writes of disc index's Graphics Enhancements (Ridge Racer V) or
+ * Renderer Optimizations (Tekken Tag Tournament), enabled or not, and
  * how many they are. Not enabled, they are the game's own words at the
  * places the option patches. */
 const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,

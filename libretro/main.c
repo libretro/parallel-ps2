@@ -218,6 +218,7 @@ static s8 setting_ee_cycle_rate                = 0;
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
+#define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
@@ -297,6 +298,8 @@ static void update_patch_visibility(void)
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_TTT_RENDERER_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
@@ -3714,6 +3717,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			fps = lrps2_patch_manager_fps(var.value);
+		var.key   = PATCH_TTT_RENDERER_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			graphics = !strcmp(var.value, "enabled");
 	}
 	else if (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
 	{
@@ -3797,7 +3804,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		LoadPatchesFromString(line);
 	}
 	if (graphics && count)
-		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Graphics Enhancements.\n", serial);
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
+				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Renderer Optimizations" : "Graphics Enhancements");
 
 	writes = lrps2_patch_manager_interlace(index, interlaced, &count);
 	for (i = 0; i < count; i++)
