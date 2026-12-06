@@ -620,6 +620,13 @@ public:
 	gs_tc_hash_read m_sources_rd;
 	const gs_tc_sources_env* SourcesEnv();
 	static bool FrameOrZ(void* ctx, u32 tbp);
+	static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
+		const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha);
+	static gs_tc_source* SourceCreate(void* ctx, const gs_tc_source_args* a, gs_tc_target* dst, bool half_right, int x_offset,
+		int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
+	static gs_tc_source* SourceCreateMerged(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
+	static u32 SourceFrameBlock(void* ctx);
+	static void SourceOffsetDraw(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y);
 	void InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush = false);
 	/* Before local memory in [bp, end_bp] is read: what parked targets drew
 	 * there, written to it. */

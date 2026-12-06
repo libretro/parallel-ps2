@@ -14,8 +14,9 @@
  */
 
 /* The texture cache's sources as objects - made in a pool slot, destroyed
- * with their texture and palette - found in the source map, and a depth
- * buffer's source: one sharing a target's texture. C89. */
+ * with their texture and palette - found in the source map, and looked
+ * up for a draw: a depth buffer's, one sharing a target's texture, and a
+ * texture's, in the map or from a target holding it. C89. */
 
 #ifndef GS_TC_SOURCES_H
 #define GS_TC_SOURCES_H
@@ -23,6 +24,10 @@
 #include "GSTCSourceMap.h"
 #include "GSTCPaletteMap.h"
 #include "GSTCHashCache.h"
+#include "GSTCDrop.h"
+#include "GSTCReadback.h"
+#include "../Common/GSArray.h"
+#include "../Common/GSFlatMap.h"
 #include "../Common/GSFastList.h"
 
 #ifdef __cplusplus
@@ -45,10 +50,14 @@ void gs_tc_source_delete(gs_tc_source* s, u64* memory);
 gs_tc_source* gs_tc_find_source(gs_fast_list* l, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, const u32* clut,
 	const void* gpu_clut, const int lod[2], gs_tc_region region, bool fixed);
 
+struct gs_tc_source_args;
+
 /* What looking up sources takes from the cache and the draw */
 typedef struct gs_tc_sources_env
 {
 	gs_tc_source_map* src;
+	gs_tc_source_destroy_fn src_destroy;
+	const gs_tc_drop_env* drop_env; /* a target dropped */
 	gs_fast_list* lists[2];   /* render targets, depth stencils */
 	gs_tc_palette_map* palettes;
 	const u32* clut;          /* the CLUT */
@@ -58,9 +67,24 @@ typedef struct gs_tc_sources_env
 	u64* target_memory;
 	gs_fast_list* heights;    /* the heights remembered */
 	void (*update_target)(gs_tc_target* t);
+	gs_flat_map_t* offsets;   /* surface offsets found */
+	gs_tc_readback* rb;
+	gs_array_t* transfers;    /* the draws' gs_upload_queue, the newest last */
 	bool no_depth;            /* depth emulation off */
+	int tex_in_rt;            /* GSTextureInRtMode */
+	bool cpu_fb_conversion;   /* 4 and 8-bit reads of targets on the CPU */
+	bool indexed4;            /* the device converts a 4-bit view of a target */
 	/* Whether a TBP is the draw's frame or depth buffer */
 	bool (*frame_or_z)(void* ctx, u32 tbp);
+	/* The draw's frame's base block, and the draw moved by pages and pixels */
+	u32 (*frame_block)(void* ctx);
+	void (*offset_draw)(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y);
+	/* A source made for a draw's texture from dst (or local memory, when
+	 * NULL) at an offset, its right half, or its pages gathered */
+	gs_tc_source* (*create)(void* ctx, const struct gs_tc_source_args* a, gs_tc_target* dst, bool half_right, int x_offset,
+		int y_offset, int page_gather, gs_tc_region region, void* gpu_clut);
+	/* A source of the targets the texture spans, merged */
+	gs_tc_source* (*create_merged)(void* ctx, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale);
 	void* ctx;
 } gs_tc_sources_env;
 
@@ -72,6 +96,11 @@ typedef struct gs_tc_source_args
 	GIFRegCLAMP CLAMP;
 	int r[4];
 	bool linear;
+	const int* lod;        /* the mip levels' range, or NULL */
+	bool possible_shuffle;
+	u32 frame_fbp;         /* the draw's frame, or 0xFFFFFFFF */
+	bool req_color;        /* the texture's colour is read */
+	bool req_alpha;        /* ... its alpha */
 } gs_tc_source_args;
 
 /* A depth buffer's source (is_depth: read as depth) for a draw: the one
@@ -81,6 +110,13 @@ typedef struct gs_tc_source_args
  * colour (from local memory). palette: its palette attached. */
 gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, bool is_depth,
 	bool palette, bool* as_colour);
+
+/* A draw's texture's source (is_color: a colour texture, a depth buffer
+ * holding it looked at too), brought up to date: the one in the map, one
+ * made from a render target holding it - at an offset, a half, its pages
+ * gathered or the targets merged - or from a depth buffer, else one made
+ * from local memory. NULL when the texture is too big or none can be made. */
+gs_tc_source* gs_tc_lookup_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, bool is_color);
 
 #ifdef __cplusplus
 }

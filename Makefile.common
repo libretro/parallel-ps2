@@ -129,6 +129,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCLookup.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCInvalidate.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSources.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSourceLookup.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHwHack.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
