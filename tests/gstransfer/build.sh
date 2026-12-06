@@ -19,7 +19,7 @@
 #
 # Runs the built core: pcsx2_libretro.so/.dll/.dylib at the top of the
 # tree, or LRPS2_CORE. The whole-transfer core is LRPS2_CORE_FULL, or is
-# linked here from the tree's objects, GSTextureCache.cpp built again with
+# linked here from the tree's objects, GSTCCache.c built again with
 # -DGS_TC_FULL_TRANSFERS (GSTR_MAKE_ARGS: the make variables the tree
 # was built with, SANITIZER=address,undefined say). Without a core, or without a Vulkan device
 # (lavapipe will do), the harnesses are still compiled and the run is
@@ -56,8 +56,8 @@ FULL=$LRPS2_CORE_FULL
 if [ -z "$FULL" ]; then
 	# The tree's own compile and link lines, the one object swapped.
 	FULL="$WORK/full_$SO"
-	TC=pcsx2/GS/Renderers/HW/GSTextureCache
-	cmds=$(cd "$ROOT" && make -n $GSTR_MAKE_ARGS -W $TC.cpp $SO 2>/dev/null) || true
+	TC=pcsx2/GS/Renderers/HW/GSTCCache
+	cmds=$(cd "$ROOT" && make -n $GSTR_MAKE_ARGS -W $TC.c $SO 2>/dev/null) || true
 	cc_line=$(printf '%s\n' "$cmds" | grep -e "-o *$TC.o" | head -n 1)
 	ld_line=$(printf '%s\n' "$cmds" | grep -e "-o *$SO" | head -n 1)
 	if [ -z "$cc_line" ] || [ -z "$ld_line" ]; then

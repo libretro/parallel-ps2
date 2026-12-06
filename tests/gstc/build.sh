@@ -34,7 +34,7 @@ ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 	-o "$DIR/hash_keep" "$DIR/hash_keep.c"
 "$DIR/hash_keep" "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHW.cpp" \
-	"$ROOT/pcsx2/GS/Renderers/HW/GSTextureCache.cpp" "$ROOT/pcsx2/GS/Renderers/HW/GSTCSourceMap.c"
+	"$ROOT/pcsx2/GS/Renderers/HW/GSTCCache.c" "$ROOT/pcsx2/GS/Renderers/HW/GSTCSourceMap.c"
 ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 	-o "$DIR/zwrite_colour" "$DIR/zwrite_colour.c"
 "$DIR/zwrite_colour"

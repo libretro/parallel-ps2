@@ -20,7 +20,7 @@
  *  - the shape of the real code: Reset keeps the hash cache, the two ways
  *    a source is dropped wholesale give their references back.
  *
- * Usage: hash_keep <GSRendererHW.cpp> <GSTextureCache.cpp> */
+ * Usage: hash_keep <GSRendererHW.cpp> <GSTCCache.c> <GSTCSourceMap.c> */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -202,7 +202,7 @@ int main(int argc, char** argv)
 
 	if (argc != 4)
 	{
-		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTextureCache.cpp> <GSTCSourceMap.c>\n", argv[0]);
+		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTCCache.c> <GSTCSourceMap.c>\n", argv[0]);
 		return 2;
 	}
 
@@ -247,8 +247,8 @@ int main(int argc, char** argv)
 		printf("  the source map's remove_all does not give hash cache references back\n");
 		bad++;
 	}
-	s = body(tc, "void GSTextureCache::InvalidateTemporarySource()", &e);
-	if (!within(s, e, "gs_tc_hash_release(m_temporary_source->m_from_hash_cache)"))
+	s = body(tc, "void gs_tc_drop_temporary(gs_tc* tc)", &e);
+	if (!within(s, e, "gs_tc_hash_release(tc->temporary->m_from_hash_cache)"))
 	{
 		printf("  the temporary source does not give its reference back\n");
 		bad++;

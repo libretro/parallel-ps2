@@ -32,234 +32,113 @@
 
 GSTextureCache* g_texture_cache = nullptr;
 
-/* What reads go through: up to a whole target, 2048x2048 pixels of four
- * bytes, block aligned and at a vector-aligned pitch, which 2048 already
- * is (GS_TC_SCRATCH_SIZE) */
-static u8* s_unswizzle_buffer;
-
-/* GS_TC_FULL_TRANSFERS builds the core that moves every texture and
- * readback whole, for tests/gstransfer to hold this one's pictures and
- * local memory against. */
-#ifdef GS_TC_FULL_TRANSFERS
-#define GS_TC_PARTIAL_TRANSFERS 0
-#else
-#define GS_TC_PARTIAL_TRANSFERS 1
-#endif
-
-/* The hash cache's entries, in their GSStableMap's nodes. */
-static gs_node_pool_t s_hash_cache_nodes = GS_NODE_POOL_INIT(
-	GS_STABLE_MAP_NODE_SIZE(sizeof(gs_tc_hash_key), sizeof(gs_tc_hash_entry)), 16);
-
-
-/* --- the pools ----------------------------------------------------------
- * The pool itself is C (GSObjectPool.c). Sources and targets get a pool
- * apiece rather than sharing one by size, so a target can never land in
- * a slot sized for a source. Made with the first cache, kept after. */
-/* (the C makes and destroys sources as their C struct) */
+/* (the C makes and destroys sources and targets as their C structs) */
 static_assert(sizeof(GSTextureCache::Source) == sizeof(gs_tc_source), "a source is its C struct");
-/* (the C target lifecycle makes and copies targets as their C struct) */
 static_assert(sizeof(GSTextureCache::Target) == sizeof(gs_tc_target), "a target is its C struct");
 static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
 	"a palette no source holds is always there to make room");
 
-GSTextureCache::GSTextureCache()
+/* --- the renderer, for the C (GSTCCache.h) --- */
+
+/* (the host's context is the renderer) */
+static GSRendererHW* R(void* ctx)
 {
-	gs_tc_source_pool_init(sizeof(Source), SOURCE_POOL_SIZE);
-	gs_tc_target_pool_init(sizeof(Target), TARGET_POOL_SIZE);
-	gs_tc_palette_pools_init();
-	gs_tc_palette_map_init(&m_palette_map, &m_source_memory_usage);
-	/* a hash cache entry for every texture the pools hold */
-	gs_node_pool_reserve(&s_hash_cache_nodes, GS_TEXTURE_OBJECTS);
-	gs_tc_target_ops_init();
-	gs_tc_relayout_bind(&m_target_memory_usage, m_target_heights.C());
-	gs_tc_merged_init();
-	gs_tc_target_update_init();
-	gs_tc_move_scratch_init();
-	/* (the target lists' arrays from the source map's heap: they are
-	 * emptied before it goes, declared after it) */
-	if (m_src.Heap()->base)
-	{
-		m_dst[0].use_heap(m_src.Heap());
-		m_dst[1].use_heap(m_src.Heap());
-		m_target_heights.use_heap(m_src.Heap());
-	}
-	gs_tc_snapshots_init(&m_snap, m_src.Heap());
-	s_unswizzle_buffer = (u8*)memalign_alloc(VECTOR_ALIGNMENT, GS_TC_SCRATCH_SIZE);
-	gs_tc_surface_offset_cache_init(&m_surface_offset_cache);
-	gs_tc_readback_init(&m_rb);
-	/* (all of each now, for none of it mid-game: an entry holds a
-	 * texture, and there are no more than the device's objects) */
-	gs_tc_hash_init(&m_hash_cache, &s_hash_cache_nodes, GS_TEXTURE_OBJECTS);
-	/* (LRPS2_TEST_NO_AUTO_INDEX: every palette expanded, as before, for
-	 * the tests to hold the index textures against) */
-	m_hash_cache.auto_index = !getenv("LRPS2_TEST_NO_AUTO_INDEX");
+	return static_cast<GSRendererHW*>(ctx);
 }
 
+void* GSTextureCache::HostGpuClut(void* ctx)
+{
+	return R(ctx)->m_mem.m_clut.GetGPUTexture();
+}
+
+float GSTextureCache::HostUpscale(void* ctx)
+{
+	return R(ctx)->GetUpscaleMultiplier();
+}
+
+bool GSTextureCache::HostFrameOrZ(void* ctx, u32 tbp)
+{
+	return R(ctx)->IsTBPFrameOrZ(tbp);
+}
+
+u32 GSTextureCache::HostFrameBlock(void* ctx)
+{
+	return R(ctx)->GetCachedCtx()->FRAME.Block();
+}
+
+u32 GSTextureCache::HostZbufBlock(void* ctx)
+{
+	return R(ctx)->GetCachedCtx()->ZBUF.Block();
+}
+
+u32 GSTextureCache::HostFrameMask(void* ctx)
+{
+	return R(ctx)->GetCachedCtx()->FRAME.FBMSK;
+}
+
+bool GSTextureCache::HostFrameShares(void* ctx, u32 tbp)
+{
+	return R(ctx)->IsTBPFrameOrZ(tbp, true) && R(ctx)->ChannelsSharedTEX0FRAME();
+}
+
+bool GSTextureCache::HostChannelShuffle(void* ctx, gs_tc_target* t)
+{
+	return R(ctx)->TestChannelShuffle(static_cast<Target*>(t));
+}
+
+void GSTextureCache::HostDrawQuery(void* ctx, gs_draw_query* q)
+{
+	*q = R(ctx)->DrawQuery();
+}
+
+void GSTextureCache::HostOffsetDraw(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y)
+{
+	R(ctx)->OffsetDraw(fbp_offset, zbp_offset, x, y);
+}
+
+void GSTextureCache::HostShuffleDraw(void* ctx, gs_tc_target* t, const int bbox[4], bool read_ba, bool write_rg)
+{
+	Target* const tgt = static_cast<Target*>(t);
+	GSHWDrawConfig& config = R(ctx)->BeginHLEHardwareDraw(tgt->m_texture, nullptr, tgt->m_scale,
+		tgt->m_texture, tgt->m_scale, GSVector4i(bbox[0], bbox[1], bbox[2], bbox[3]));
+	config.colormask.wrgba = (write_rg ? (1 | 2) : (4 | 8));
+	config.ps.process_ba = read_ba ? 1 : 0;
+	config.ps.process_rg = !read_ba ? 1 : 0;
+	config.ps.process_ba = !write_rg ? 2 : 0;
+	config.ps.process_rg = write_rg ? 2 : 0;
+	config.ps.shuffle_across = true;
+	config.ps.write_rg = write_rg;
+	config.ps.shuffle = true;
+	R(ctx)->EndHLEHardwareDraw(false);
+}
+
+GSTextureCache::GSTextureCache(GSRendererHW* renderer)
+{
+	gs_tc_host h;
+	h.ctx = renderer;
+	h.mem = &renderer->m_mem;
+	h.clut = renderer->m_mem.m_clut;
+	h.transfers = &renderer->m_draw_transfers;
+	h.gpu_clut = HostGpuClut;
+	h.upscale = HostUpscale;
+	h.frame_or_z = HostFrameOrZ;
+	h.frame_block = HostFrameBlock;
+	h.zbuf_block = HostZbufBlock;
+	h.frame_fbmsk = HostFrameMask;
+	h.frame_shares_texture = HostFrameShares;
+	h.channel_shuffle = HostChannelShuffle;
+	h.draw_query = HostDrawQuery;
+	h.offset_draw = HostOffsetDraw;
+	h.shuffle_draw = HostShuffleDraw;
+	gs_tc_init(this, &h);
+}
 
 GSTextureCache::~GSTextureCache()
 {
-	RemoveAll(true, true, true);
-	gs_tc_snapshots_free(&m_snap);
-	gs_tc_readback_release(&m_rb);
-	gs_tc_move_remaps_clear(&m_move_remaps);
-	gs_tc_hash_free(&m_hash_cache);
-	gs_tc_palette_map_free(&m_palette_map);
-	gs_flat_map_free(&m_surface_offset_cache);
-
-	memalign_free(s_unswizzle_buffer);
-	gs_tc_target_ops_free();
-	gs_tc_merged_free();
-	gs_tc_target_update_free();
-	gs_tc_move_scratch_free();
+	gs_tc_free(this);
 }
 
-/* Every target goes to local memory by the drop rule, so that what each
- * page holds is the newest target's, channel by channel, as a target
- * leaving the cache would have put it: a depth buffer over a colour
- * target's pages leaves their alpha to the colour target. The targets
- * stay. The reads of a batch are recorded first and the GPU waited for
- * once; the stores follow in the same order. */
-void GSTextureCache::ReadbackAll()
-{
-	DropBatch* drop;
-	int type;
-
-	FlushParked(0, 0xFFFFFFFFu);
-	if (!(drop = DropBegin()))
-		return;
-	for (type = 0; type < 2; type++)
-	{
-		FastListIterator<Target*> it = m_dst[type].begin();
-		const FastListIterator<Target*> end = m_dst[type].end();
-		for (; it != end; ++it)
-			DropQueue(drop, *it);
-	}
-	ReadBatchStore(&m_drop_reads);
-	DropEnd(drop);
-}
-
-void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
-{
-	if (sources || targets)
-	{
-		/* The temporary source is not in m_surfaces - it is the one source
-		 * that is never Added - so RemoveAll walked straight past it: the
-		 * Source leaked, and with it its texture and its share of a
-		 * palette, every time the cache was purged or destroyed with one
-		 * live. Worse where targets go too, since it holds an
-		 * m_from_target that the loop below is about to delete. */
-		InvalidateTemporarySource();
-
-		m_src.RemoveAll();
-		gs_tc_palette_map_clear(&m_palette_map);
-		m_source_memory_usage = 0;
-	}
-
-	if (targets)
-	{
-		for (int type = 0; type < 2; type++)
-		{
-			for (auto t : m_dst[type])
-				delete t;
-
-			m_dst[type].clear();
-		}
-
-		m_target_heights.clear();
-		gs_flat_map_clear(&m_surface_offset_cache);
-		DeleteParked();
-		m_target_memory_usage = 0;
-		gs_tc_move_remaps_clear(&m_move_remaps);
-		ClearPageReadDraws();
-
-		if (!m_snap.keep)
-			for (u32 slot = 0; slot < TARGET_SNAPSHOTS; slot++)
-				DiscardSnapshot(slot);
-	}
-
-	if (hash_cache)
-	{
-		gs_tc_hash_clear(&m_hash_cache);
-	}
-}
-
-void GSTextureCache::ReleaseDevice()
-{
-	const bool keep = m_snap.keep;
-	m_snap.keep = false;
-	RemoveAll(true, true, true);
-	m_snap.keep = keep;
-	gs_tc_readback_release(&m_rb);
-}
-
-GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha, bool palette)
-{
-	gs_tc_source_args a;
-	bool as_colour;
-	SourceArgs(&a, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-	Source* const src = static_cast<Source*>(gs_tc_lookup_depth_source(SourcesEnv(), &a, is_depth, palette, &as_colour));
-	if (!as_colour)
-		return src;
-	/* (it could load junk from local memory, but better than no draw) */
-	return LookupSource(false, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-}
-
-const gs_tc_sources_env* GSTextureCache::SourcesEnv()
-{
-	gs_tc_sources_env* const e = &m_sources_env;
-	m_sources_rd = HashRead(nullptr);
-	e->src = &m_src.m;
-	e->src_destroy = SourceMap::DestroyFn();
-	e->drop_env = DropEnv();
-	e->lists[RenderTarget] = m_dst[RenderTarget].C();
-	e->lists[DepthStencil] = m_dst[DepthStencil].C();
-	e->palettes = &m_palette_map;
-	e->clut = g_gs_renderer->m_mem.m_clut;
-	e->gpu_clut = g_gs_renderer->m_mem.m_clut.GetGPUTexture();
-	e->rd = &m_sources_rd;
-	e->temporary = reinterpret_cast<gs_tc_source**>(&m_temporary_source);
-	e->source_memory = &m_source_memory_usage;
-	e->target_memory = &m_target_memory_usage;
-	e->heights = m_target_heights.C();
-	e->update_target = UpdateTarget;
-	e->offsets = &m_surface_offset_cache;
-	e->hash = &m_hash_cache;
-	e->park = &m_park;
-	e->drop = &m_drop;
-	e->rb = RB();
-	e->transfers = &GSRendererHW::GetInstance()->m_draw_transfers;
-	e->no_depth = GSConfig.UserHacks_DisableDepthSupport;
-	e->tex_in_rt = static_cast<int>(GSConfig.UserHacks_TextureInsideRt);
-	e->cpu_fb_conversion = GSConfig.UserHacks_CPUFBConversion;
-	e->indexed4 = g_gs_device->Features().indexed4_conversion;
-	e->gpu_palette = GSConfig.GPUPaletteConversion;
-	e->preload_frame = GSConfig.PreloadFrameWithGSData;
-	e->frame_or_z = FrameOrZ;
-	e->frame_block = SourceFrameBlock;
-	e->zbuf_block = SourceZbufBlock;
-	e->frame_fbmsk = SourceFrameMask;
-	e->offset_draw = SourceOffsetDraw;
-	e->frame_shares_texture = SourceFrameShares;
-	e->channel_shuffle = SourceChannelShuffle;
-	e->draw_query = SourceDrawQuery;
-	e->ctx = this;
-	return e;
-}
-
-bool GSTextureCache::FrameOrZ(void* ctx, u32 tbp)
-{
-	(void)ctx;
-	return GSRendererHW::GetInstance()->IsTBPFrameOrZ(tbp);
-}
-
-GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha)
-{
-	gs_tc_source_args a;
-	SourceArgs(&a, TEX0, TEXA, CLAMP, r, lod, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-	return static_cast<Source*>(gs_tc_lookup_source(SourcesEnv(), &a, is_color));
-}
-
-void GSTextureCache::SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
+static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
 	const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha)
 {
 	a->TEX0 = TEX0;
@@ -274,371 +153,35 @@ void GSTextureCache::SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, co
 	a->req_alpha = req_alpha;
 }
 
-u32 GSTextureCache::SourceFrameBlock(void* ctx)
+GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha, bool palette)
 {
-	(void)ctx;
-	return GSRendererHW::GetInstance()->GetCachedCtx()->FRAME.Block();
+	gs_tc_source_args a;
+	bool as_colour;
+	SourceArgs(&a, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
+	Source* const src = static_cast<Source*>(gs_tc_lookup_depth_source(gs_tc_sources_env_of(this), &a, is_depth, palette, &as_colour));
+	if (!as_colour)
+		return src;
+	/* (it could load junk from local memory, but better than no draw) */
+	return LookupSource(false, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
 }
 
-u32 GSTextureCache::SourceZbufBlock(void* ctx)
+GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha)
 {
-	(void)ctx;
-	return GSRendererHW::GetInstance()->GetCachedCtx()->ZBUF.Block();
+	gs_tc_source_args a;
+	SourceArgs(&a, TEX0, TEXA, CLAMP, r, lod, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
+	return static_cast<Source*>(gs_tc_lookup_source(gs_tc_sources_env_of(this), &a, is_color));
 }
 
-u32 GSTextureCache::SourceFrameMask(void* ctx)
+GSTexture* GSTextureCache::LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size)
 {
-	(void)ctx;
-	return GSRendererHW::GetInstance()->GetCachedCtx()->FRAME.FBMSK;
-}
-
-bool GSTextureCache::SourceFrameShares(void* ctx, u32 tbp)
-{
-	(void)ctx;
-	return GSRendererHW::GetInstance()->IsTBPFrameOrZ(tbp, true) && GSRendererHW::GetInstance()->ChannelsSharedTEX0FRAME();
-}
-
-bool GSTextureCache::SourceChannelShuffle(void* ctx, gs_tc_target* t)
-{
-	(void)ctx;
-	return GSRendererHW::GetInstance()->TestChannelShuffle(static_cast<Target*>(t));
-}
-
-void GSTextureCache::SourceDrawQuery(void* ctx, gs_draw_query* q)
-{
-	(void)ctx;
-	*q = g_gs_renderer->DrawQuery();
-}
-
-void GSTextureCache::SourceOffsetDraw(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y)
-{
-	(void)ctx;
-	GSRendererHW::GetInstance()->OffsetDraw(fbp_offset, zbp_offset, x, y);
-}
-
-GSTextureCache::Target* GSTextureCache::FindTargetOverlap(Target* target, int type, int psm)
-{
-	return static_cast<Target*>(gs_tc_find_target_overlap(m_dst[type].C(), target, static_cast<u32>(psm)));
-}
-
-const gs_tc_lookup_env* GSTextureCache::LookupEnv()
-{
-	gs_tc_lookup_env* const e = &m_lookup_env;
-	e->create = CreateEnv();
-	e->heights = m_target_heights.C();
-	e->update_target = UpdateTarget;
-	e->native_palette_draw = GSConfig.UserHacks_NativePaletteDraw;
-	e->hpo_native = GSConfig.UserHacks_HalfPixelOffset == GS_HPO_NATIVE;
-	e->clip_control = g_gs_device->Features().clip_control;
-	return e;
-}
-
-const gs_tc_create_env* GSTextureCache::CreateEnv()
-{
-	gs_tc_create_env* const e = &m_create_env;
-	e->life = LifeEnv();
-	e->transfers = &GSRendererHW::GetInstance()->m_draw_transfers;
-	e->rb = &m_rb;
-	e->offsets = &m_surface_offset_cache;
-	e->no_depth = GSConfig.UserHacks_DisableDepthSupport;
-	e->update = UpdateTargetCtx;
-	e->lookup_display = CreateLookupDisplay;
-	e->ctx = this;
-	return e;
-}
-
-gs_tc_target* GSTextureCache::CreateLookupDisplay(void* ctx, GIFRegTEX0 TEX0, const int size[2], float scale)
-{
-	return static_cast<GSTextureCache*>(ctx)->LookupTarget(TEX0, GSVector2i(size[0], size[1]), scale, RenderTarget, true, 0, true);
-}
-
-const gs_tc_invalidate_env* GSTextureCache::InvalidateEnv()
-{
-	gs_tc_invalidate_env* const e = &m_invalidate_env;
-	e->src = &m_src.m;
-	e->src_destroy = SourceMap::DestroyFn();
-	e->drop_env = DropEnv();
-	e->park = &m_park;
-	e->rb = RB();
-	e->offsets = &m_surface_offset_cache;
-	e->preloading = GSConfig.TexturePreloading;
-	e->partial_off = GSConfig.UserHacks_DisablePartialInvalidation;
-	e->downloads = GSConfig.HWDownloadMode == GS_DOWNLOAD_ENABLED;
-	e->no_depth = GSConfig.UserHacks_DisableDepthSupport;
-	e->update = UpdateTargetCtx;
-	e->ctx = this;
-	return e;
-}
-
-// Goal: retrieve the data from the GPU to the GS memory.
-// Called each time you want to read from the GS memory.
-// full_flush is set when it's a Local->Local stransfer and both src and destination are the same.
-void GSTextureCache::InvalidateLocalMem(const GSOffset& off, const GSVector4i& r, bool full_flush)
-{
-	ReadBatch b;
-	FlushParkedRect(off, r);
-	b.count       = 0;
-	b.shared_used = 0;
-	InvalidateLocalMemReads(off, r, full_flush, &b);
-	ReadBatchStore(&b);
-}
-
-const gs_tc_move_env* GSTextureCache::MoveEnv()
-{
-	gs_tc_move_env* const e = &m_move_env;
-	e->ctx = this;
-	e->lists[0] = m_dst[0].C();
-	e->lists[1] = m_dst[1].C();
-	e->heights = m_target_heights.C();
-	e->offsets = &m_surface_offset_cache;
-	e->remaps = &m_move_remaps;
-	e->state = &m_move_state;
-	e->no_partial_copy = GSConfig.Renderer == GS_RENDERER_DX11 || GSConfig.Renderer == GS_RENDERER_DX12;
-	e->update = MoveUpdate;
-	e->update_if_dirty = MoveUpdateIfDirty;
-	e->target_for = MoveTargetFor;
-	e->invalidate = MoveInvalidate;
-	e->shuffle_draw = MoveShuffleDraw;
-	return e;
-}
-
-void GSTextureCache::MoveUpdate(void* ctx, gs_tc_target* t)
-{
-	(void)ctx;
-	static_cast<Target*>(t)->Update();
-}
-
-void GSTextureCache::MoveUpdateIfDirty(void* ctx, gs_tc_target* t, const int rc[4])
-{
-	(void)ctx;
-	static_cast<Target*>(t)->UpdateIfDirtyIntersects(GSVector4i(rc[0], rc[1], rc[2], rc[3]));
-}
-
-gs_tc_target* GSTextureCache::MoveTargetFor(void* ctx, GIFRegTEX0 TEX0, const int size[2], float scale, int type, const gs_tc_target* keep)
-{
-	GSTextureCache* const tc = static_cast<GSTextureCache*>(ctx);
-	const GSVector2i sz(size[0], size[1]);
-	Target* t = tc->LookupTarget(TEX0, sz, scale, type, true, 0, false, GSConfig.PreloadFrameWithGSData, true, true,
-		GSVector4i::zero(), false, false, false, static_cast<const Target*>(keep));
+	const int sz[2] = {size.x, size.y};
+	int off[2];
+	gs_tc_target* const t = gs_tc_lookup_palette_target(&dst[RenderTarget], CBP, CPSM, CBW, sz,
+		GSConfig.UserHacks_HalfPixelOffset, off, scale, sample);
 	if (!t)
-		t = tc->CreateTarget(TEX0, sz, sz, scale, type);
-	return t;
-}
-
-void GSTextureCache::MoveInvalidate(void* ctx, u32 bp, u32 bw, u32 psm, const int r[4])
-{
-	static_cast<GSTextureCache*>(ctx)->InvalidateVideoMem(g_gs_renderer->m_mem.GetOffset(bp, bw, psm),
-		GSVector4i(r[0], r[1], r[2], r[3]), false);
-}
-
-void GSTextureCache::MoveShuffleDraw(void* ctx, gs_tc_target* t, const int bbox[4], bool read_ba, bool write_rg)
-{
-	Target* const tgt = static_cast<Target*>(t);
-	(void)ctx;
-	GSHWDrawConfig& config = GSRendererHW::GetInstance()->BeginHLEHardwareDraw(tgt->m_texture, nullptr, tgt->m_scale,
-		tgt->m_texture, tgt->m_scale, GSVector4i(bbox[0], bbox[1], bbox[2], bbox[3]));
-	config.colormask.wrgba = (write_rg ? (1 | 2) : (4 | 8));
-	config.ps.process_ba = read_ba ? 1 : 0;
-	config.ps.process_rg = !read_ba ? 1 : 0;
-	config.ps.process_ba = !write_rg ? 2 : 0;
-	config.ps.process_rg = write_rg ? 2 : 0;
-	config.ps.shuffle_across = true;
-	config.ps.write_rg = write_rg;
-	config.ps.shuffle = true;
-	GSRendererHW::GetInstance()->EndHLEHardwareDraw(false);
-}
-
-GSTextureCache::Target* GSTextureCache::GetExactTarget(u32 BP, u32 BW, int type, u32 end_bp)
-{
-	return static_cast<Target*>(gs_tc_get_exact_target(m_dst[type].C(), BP, BW, end_bp));
-}
-
-// The target that holds page BP as one of its own: BP is a page boundary
-// inside it, and the format and width agree, so its rows are the target's
-// rows and the page is at (x, y) of it. Games address part of a buffer
-// through its own base pointer (Tomb Raider Legend runs its night vision
-// over the display 128 pixels at a time, each strip by the pointer to its
-// first page); a target of its own at BP is a leftover of drawing such a
-// strip apart from its buffer, and goes once the buffer has been drawn
-// over since.
-GSTextureCache::Target* GSTextureCache::FindPageOwner(u32 BP, u32 BW, u32 PSM, int& x, int& y, int page_in_draw)
-{
-	u16 stale;
-	Target* const owner = static_cast<Target*>(gs_tc_find_page_owner(m_dst[RenderTarget].C(), BP, BW, PSM, &x, &y, page_in_draw, &stale));
-	if (owner && stale)
-	{
-		/* an older target of the same layout at the draw's base goes */
-		Target* const t = static_cast<Target*>(*static_cast<gs_tc_target**>(gs_fast_list_data(m_dst[RenderTarget].C(), stale)));
-		InvalidateSourcesFromTarget(t);
-		gs_fast_list_erase(m_dst[RenderTarget].C(), stale);
-		delete t;
-	}
-	return owner;
-}
-
-bool GSTextureCache::HasTargetAt(u32 BP, u32 BW) const
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	return gs_tc_has_target_at(lists, BP, BW);
-}
-
-GSTextureCache::Target* GSTextureCache::GetTargetWithSharedBits(u32 BP, u32 PSM) const
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	return static_cast<Target*>(gs_tc_target_with_shared_bits(lists, BP, PSM));
-}
-
-GSTextureCache::Target* GSTextureCache::FindDepthTarget(u32 BP) const
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	return static_cast<Target*>(gs_tc_find_depth_target(lists[1], BP));
-}
-
-GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(GSTextureCache::Target* target) const
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	return static_cast<Target*>(gs_tc_find_overlapping(lists, target));
-}
-
-GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(u32 BP, u32 end_bp) const
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	return static_cast<Target*>(gs_tc_find_overlapping_range(lists, BP, end_bp));
-}
-
-GSTextureCache::Target* GSTextureCache::FindOverlappingTarget(u32 BP, u32 BW, u32 PSM, GSVector4i rc) const
-{
-	return FindOverlappingTarget(BP, gs_psm_end_block_unwrapped(BP, BW, PSM, rc.z, rc.w));
-}
-
-// Hack: remove Target that are strictly included in current rt. Typically uses for FMV
-// For example, game is rendered at 0x800->0x1000, fmv will be uploaded to 0x0->0x2800
-// FIXME In theory, we ought to report the data from the sub rt to the main rt. But let's
-// postpone it for later.
-void GSTextureCache::InvalidateVideoMemSubTarget(GSTextureCache::Target* rt)
-{
-	if (!rt)
-		return;
-
-	auto& list = m_dst[RenderTarget];
-
-	for (auto i = list.begin(); i != list.end();)
-	{
-		Target* t = *i;
-
-		if ((t->m_TEX0.TBP0 > rt->m_TEX0.TBP0) && (t->m_end_block < rt->m_end_block) && (t->m_TEX0.TBW == rt->m_TEX0.TBW) && (t->m_TEX0.TBP0 < t->m_end_block))
-		{
-			// Need to also remove any sources which reference this target.
-			InvalidateSourcesFromTarget(t);
-
-			i = list.erase(i);
-			delete t;
-		}
-		else
-		{
-			++i;
-		}
-	}
-}
-
-void GSTextureCache::InvalidateSourcesFromTarget(const Target* t)
-{
-	/* Same blind spot: this walks m_surfaces, and the temporary source is
-	 * the one source that is not in it. A source made from a target it
-	 * outlives is exactly what this function exists to prevent, and the
-	 * call sites all delete the target immediately after. */
-	if (m_temporary_source && m_temporary_source->m_from_target == t)
-		InvalidateTemporarySource();
-
-	/* (downwards: a source taken out has the last moved into its place) */
-	for (u32 i = m_src.Count(); i-- > 0;)
-	{
-		Source* src = m_src.At(i);
-		if (src->m_from_target == t)
-			m_src.RemoveAt(src);
-	}
-}
-
-void GSTextureCache::ReplaceSourceTexture(Source* s, GSTexture* new_texture, float new_scale,
-	const GSVector2i& new_unscaled_size, HashCacheEntry* hc_entry, bool new_texture_is_shared)
-{
-	if (s->m_from_hash_cache)
-	{
-		gs_tc_hash_release(s->m_from_hash_cache);
-	}
-	else if (!s->m_shared_texture)
-	{
-		m_source_memory_usage -= s->m_texture->GetMemUsage();
-		g_gs_device->Recycle(s->m_texture);
-	}
-
-	s->m_texture = new_texture;
-	s->m_shared_texture = new_texture_is_shared;
-	s->m_from_hash_cache = hc_entry;
-	s->m_unscaled_size = new_unscaled_size;
-	s->m_scale = new_scale;
-
-	if (s->m_from_hash_cache)
-		s->m_from_hash_cache->refcount++;
-	else if (!s->m_shared_texture)
-		m_source_memory_usage += s->m_texture->GetMemUsage();
-}
-
-void GSTextureCache::IncAge()
-{
-	m_src.Age(GSConfig.TexturePreloading);
-	TrimSources();
-
-	gs_tc_hash_age(&m_hash_cache);
-
-	// As of 04/15/2024 this is set to 60 (just 1 second of targets), which should be fine now as it doesn't destroy targets which haven't been covered.
-	// 
-	// For reference, here are some games sensitive to killing old targets:
-	// Original maxage was 4 here, Xenosaga 2 needs at least 240, else it flickers on scene transitions.
-	// FFX (Final Fantasy X) intro scene changes leave the old image untouched for a couple of frames and only then start using it
-	// Disgaea 2 FMV when booting the game through the BIOS
-	static constexpr int max_rt_age = 60;
-
-	// Toss and recompute sizes after 2 seconds of not being used. Should be sufficient for most loading screens.
-	static constexpr int max_size_age = 120;
-
-	gs_tc_age_targets(&m_park, &m_drop, max_rt_age, DropEnv());
-
-	EnforceTargetBudget();
-
-	gs_tc_target_heights_age(m_target_heights.C(), max_size_age);
-}
-
-//Fixme: Several issues in here. Not handling depth stencil, pitch conversion doesnt work.
-/* The end of a read's rect, less a filter's one-texel reach past the
- * read's width: a rect that runs up to the last column and one texel over
- * reads that column's pages, not the first page of the next row. A rect
- * that starts past the width addresses those pages on purpose. */
-/* The pages a read covers, in its own layout: the page rows and columns
- * of r, and the read's page index of each. Every one has to be a page of
- * the target, whole, and clean. */
-GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
-{
-	const gs_draw_query q = g_gs_renderer->DrawQuery();
-	const gs_tc_hash_read rd = HashRead(&q);
-	return gs_tc_hash_lookup(&m_hash_cache, &rd, &TEX0, &TEXA, &paltex, clut, lod ? &lod->x : nullptr, region);
-}
-
-gs_tc_hash_read GSTextureCache::HashRead(const gs_draw_query* q)
-{
-	gs_tc_hash_read rd;
-	rd.mem = &g_gs_renderer->m_mem;
-	rd.q = q;
-	rd.scratch = s_unswizzle_buffer;
-	rd.preloading = GSConfig.TexturePreloading;
-	rd.mipmap_mode = GSConfig.HWMipmapMode;
-	rd.partial = GS_TC_PARTIAL_TRANSFERS;
-	return rd;
+		return nullptr;
+	offset = GSVector2i(off[0], off[1]);
+	return t->m_texture;
 }
 
 /* For the device's allocation failure message: who is holding the video
@@ -651,357 +194,8 @@ const char* GSTextureCacheMemoryUsage(void)
 	snprintf(buf, sizeof(buf),
 		"%llu MB targets (budget %llu), %llu MB sources, %llu MB hashed",
 		(unsigned long long)(g_texture_cache->GetTargetMemoryUsage() >> 20),
-		(unsigned long long)(g_texture_cache->TargetByteBudget() >> 20),
+		(unsigned long long)(gs_tc_target_budget() >> 20),
 		(unsigned long long)(g_texture_cache->GetSourceMemoryUsage() >> 20),
 		(unsigned long long)(g_texture_cache->GetHashCacheMemoryUsage() >> 20));
 	return buf;
-}
-
-u64 GSTextureCache::TargetByteBudget() const
-{
-	const float scale = GSConfig.UpscaleMultiplier > 0.0f ? GSConfig.UpscaleMultiplier : 1.0f;
-	return (u64)((float)VM_SIZE * scale * scale) * TARGET_LIVE_SETS;
-}
-
-void GSTextureCache::EnforceTargetBudget()
-{
-	gs_tc_enforce_budget(&m_park, &m_drop, TargetByteBudget(), &m_budget_warned_mb, DropEnv());
-}
-
-GSTextureCache::Target* GSTextureCache::Target::Clone() const
-{
-	return static_cast<GSTextureCache::Target*>(gs_tc_target_clone(g_texture_cache->LifeEnv(), this));
-}
-
-const gs_tc_life_env* GSTextureCache::LifeEnv()
-{
-	gs_tc_life_env* const e = &m_life_env;
-	e->drop_env = DropEnv();
-	e->drop = &m_drop;
-	e->park = &m_park;
-	e->snap = &m_snap;
-	e->upscale = g_gs_renderer->GetUpscaleMultiplier();
-	e->remove_all = LifeRemoveAll;
-	return e;
-}
-
-void GSTextureCache::LifeRemoveAll(void* ctx)
-{
-	static_cast<GSTextureCache*>(ctx)->RemoveAll(true, true, false);
-}
-
-GSTextureCache::Target* GSTextureCache::Target::Create(GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear)
-{
-	return static_cast<GSTextureCache::Target*>(gs_tc_target_create(g_texture_cache->LifeEnv(), TEX0, w, h, scale, type, clear));
-}
-
-/* Where a native pixel's sample sits among the fragments the target's
- * scale draws for it, from the pixel's first fragment: a draw that keeps
- * the native grid samples the pixel at its first fragment's centre; one
- * moved half a native pixel (the Normal and Native offsets, see SetupIA)
- * samples it at the middle, between two fragments at an even scale,
- * where a linear fetch has their mean. At native the one fragment. */
-float GSTextureCache::NativeSample(const Target* t)
-{
-	return gs_tc_native_sample(t, GSConfig.UserHacks_HalfPixelOffset);
-}
-
-GSTexture* GSTextureCache::LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size)
-{
-	const int sz[2] = {size.x, size.y};
-	int off[2];
-	gs_tc_target* const t = gs_tc_lookup_palette_target(m_dst[RenderTarget].C(), CBP, CPSM, CBW, sz,
-		GSConfig.UserHacks_HalfPixelOffset, off, scale, sample);
-	if (!t)
-		return nullptr;
-	offset = GSVector2i(off[0], off[1]);
-	return t->m_texture;
-}
-
-GSTexture* GSTextureCache::LookupPaletteObject(const u32* clut, u16 pal, bool need_gs_texture)
-{
-	/* The callers want the GS texture, or just to know one could be made.
-	 * The reference is taken and given straight back: the palette stays
-	 * in the map, which owns it, and none of them outlive the draw. */
-	gs_tc_palette* const palette = gs_tc_palette_map_lookup(&m_palette_map, clut, pal, need_gs_texture);
-	if (!palette)
-		return nullptr;
-	gs_tc_palette_release(palette);
-	return static_cast<GSTexture*>(palette->m_tex_palette);
-}
-
-bool GSTextureCache::Read(Target* t, const GSVector4i& r)
-{
-	return gs_tc_read(RB(), t, r.v);
-}
-
-gs_tc_readback* GSTextureCache::RB()
-{
-	m_rb.mem = &g_gs_renderer->m_mem;
-	m_rb.half_pixel_offset = GSConfig.UserHacks_HalfPixelOffset;
-	m_rb.partial = GS_TC_PARTIAL_TRANSFERS != 0;
-	return &m_rb;
-}
-
-/* What dropping takes from the cache (GSTCDrop.c) */
-void GSTextureCache::DropReadInit(void* ctx, void* reads)
-{
-	(void)ctx;
-	static_cast<GSTextureCache::ReadBatch*>(reads)->count = 0;
-	static_cast<GSTextureCache::ReadBatch*>(reads)->shared_used = 0;
-}
-
-void GSTextureCache::DropReadQueue(void* ctx, void* reads, gs_tc_target* t, const int r[4], u32 channels)
-{
-	static_cast<GSTextureCache*>(ctx)->ReadBatchQueue(static_cast<GSTextureCache::ReadBatch*>(reads),
-		static_cast<GSTextureCache::Target*>(t), GSVector4i(r[0], r[1], r[2], r[3]), channels);
-}
-
-void GSTextureCache::DropReadStore(void* ctx, void* reads)
-{
-	static_cast<GSTextureCache*>(ctx)->ReadBatchStore(static_cast<GSTextureCache::ReadBatch*>(reads));
-}
-
-void GSTextureCache::DropDestroy(void* ctx, gs_tc_target* t)
-{
-	(void)ctx;
-	delete static_cast<GSTextureCache::Target*>(t);
-}
-
-const gs_tc_drop_env* GSTextureCache::DropEnv()
-{
-	gs_tc_drop_env* const e = &m_drop_env;
-	e->ctx = this;
-	e->lists[0] = m_dst[0].C();
-	e->lists[1] = m_dst[1].C();
-	e->page_read_draw = m_rb.page_read_draw;
-	e->download = GSConfig.HWDownloadMode == GS_DOWNLOAD_ENABLED;
-	e->reads = &m_drop_reads;
-	e->read_init = DropReadInit;
-	e->read_queue = DropReadQueue;
-	e->read_store = DropReadStore;
-	e->destroy = DropDestroy;
-	e->memory = &m_target_memory_usage;
-	return e;
-}
-
-void GSTextureCache::FlushParked(u32 bp, u32 end_bp)
-{
-	gs_tc_park_flush(&m_park, &m_drop, bp, end_bp, DropEnv());
-}
-
-void GSTextureCache::FlushParkedRect(const GSOffset& off, const GSVector4i& r)
-{
-	if (!m_park.count || r.rempty())
-		return;
-	FlushParked(GSLocalMemory::GetStartBlockAddress(off.bp(), off.bw(), off.psm(), r),
-		GSLocalMemory::GetUnwrappedEndBlockAddress(off.bp(), off.bw(), off.psm(), r));
-}
-
-/* A savestate replaced the pages set in changed: with the cache emptied
- * for the load, every target over them starts from local memory. */
-void GSTextureCache::MemRestored(const u32* changed)
-{
-	gs_tc_pages_restored(&m_rb, changed);
-}
-
-/* The targets go without a readback, local memory about to be replaced:
- * over their pages it is what a target starts from, the state's page or
- * the one it matched. */
-void GSTextureCache::TargetsRestored()
-{
-	gs_fast_list* lists[2];
-	ListsC(lists);
-	gs_tc_pages_restored_targets(&m_rb, lists);
-}
-
-void GSTextureCache::Read(Source* t, const GSVector4i& r)
-{
-	gs_tc_read_source(RB(), t, r.v);
-}
-
-// GSTextureCache::Source
-
-/* --- the pools: objects are made in their slots, and delete gives the
- * slot back (the pools themselves are made with the cache, above) ------ */
-
-void GSTextureCache::Target::operator delete(void* p)
-{
-	gs_tc_target_pool_give(p);
-}
-
-GSTextureCache::Source* GSTextureCache::NewSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
-{
-	return static_cast<Source*>(gs_tc_source_new(&TEX0, &TEXA));
-}
-
-void GSTextureCache::TrimSources()
-{
-	m_src.Trim(SOURCE_KEEP);
-}
-
-
-void GSTextureCache::Source::SetPages()
-{
-	gs_tc_source_set_pages(this, &g_gs_renderer->m_mem, GSConfig.TexturePreloading);
-}
-
-void GSTextureCache::Source::Update(const GSVector4i& rect, int level)
-{
-	const gs_tc_hash_read rd = GSTextureCache::HashRead(nullptr);
-	gs_tc_source_update(this, rect.v, level, &rd);
-}
-
-void GSTextureCache::Source::UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4i& rect, int layer)
-{
-	const gs_tc_hash_read rd = GSTextureCache::HashRead(nullptr);
-	gs_tc_source_update_layer(this, &TEX0, rect.v, layer, &rd);
-}
-
-// GSTextureCache::Target
-
-GSTextureCache::Target::GSTCTarget(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size, float scale, GSTexture* texture)
-	: gs_tc_target()
-{
-	gs_tc_target_construct(this, TEX0, type, unscaled_size.x, unscaled_size.y, scale, texture,
-		g_gs_renderer->GetUpscaleMultiplier() > 1.0f);
-}
-
-GSTextureCache::Target::~GSTCTarget()
-{
-	gs_tc_target_release(this, &g_texture_cache->m_target_memory_usage);
-}
-
-/* What the target update (GSTCTargetUpdate.c) takes from the core */
-static gs_tc_update_env TargetUpdateEnv()
-{
-	gs_tc_update_env e;
-	e.mem = &g_gs_renderer->m_mem;
-	e.scratch = s_unswizzle_buffer;
-	e.no_depth = GSConfig.UserHacks_DisableDepthSupport;
-	e.partial = GS_TC_PARTIAL_TRANSFERS != 0;
-	return e;
-}
-
-void GSTextureCache::Target::Update(bool cannot_scale)
-{
-	const gs_tc_update_env e = TargetUpdateEnv();
-	gs_tc_target_update_dirty(this, cannot_scale, &e);
-}
-
-void GSTextureCache::Target::UpdateIfDirtyIntersects(const GSVector4i& rc)
-{
-	const gs_tc_update_env e = TargetUpdateEnv();
-	gs_tc_target_update_if_dirty_intersects(this, rc.v, &e);
-}
-
-
-// GSTextureCache::SourceMap
-
-/* The page lists' arrays, made now: the arrays come back to the heap as
- * lists empty, for the next to grow into. */
-void GSTextureCache::SourceMap::Destroy(gs_tc_source* s)
-{
-	gs_tc_source_delete(s, &g_texture_cache->m_source_memory_usage);
-}
-
-void GSTextureCache::AttachPaletteToSource(Source* s, u16 pal, bool need_gs_texture, bool update_alpha_minmax)
-{
-	gs_tc_source_attach_palette(s, &m_palette_map, static_cast<const u32*>(g_gs_renderer->m_mem.m_clut), pal,
-		need_gs_texture, update_alpha_minmax);
-}
-
-void GSTextureCache::AttachPaletteToSource(Source* s, GSTexture* gpu_clut)
-{
-	gs_tc_source_attach_gpu_clut(s, gpu_clut);
-}
-
-void GSTextureCache::InvalidateTemporarySource()
-{
-	if (!m_temporary_source)
-		return;
-
-	/* A temporary source holds its hash cache entry as one in m_src does,
-	 * and lets it go the same way, so the entry can age out. */
-	if (m_temporary_source->m_from_hash_cache)
-	{
-		gs_tc_hash_release(m_temporary_source->m_from_hash_cache);
-	}
-
-	gs_tc_source_delete(m_temporary_source, &m_source_memory_usage);
-	m_temporary_source = nullptr;
-}
-
-/* --- the C API (GSRendererHWState.h) --- */
-
-static GSTCTarget* TargetOfC(gs_tc_target* t) { return static_cast<GSTCTarget*>(t); }
-
-gs_tc_target* gs_tc_lookup_target(const GIFRegTEX0* TEX0, gs_point size, float scale, int type)
-{
-	return g_texture_cache->LookupTarget(*TEX0, GSVector2i(size.x, size.y), scale, type);
-}
-
-gs_tc_target* gs_tc_lookup_target_ex(const GIFRegTEX0* TEX0, gs_point size, float scale, int type, bool used,
-	u32 fbmask, bool is_frame, bool preload, bool preserve_rgb, bool preserve_alpha, const int draw_rc[4])
-{
-	return g_texture_cache->LookupTarget(*TEX0, GSVector2i(size.x, size.y), scale, type, used, fbmask, is_frame,
-		preload, preserve_rgb, preserve_alpha, GSVector4i(draw_rc[0], draw_rc[1], draw_rc[2], draw_rc[3]));
-}
-
-gs_tc_target* gs_tc_create_target(const GIFRegTEX0* TEX0, gs_point size, gs_point valid_size, float scale, int type,
-	bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rc[4])
-{
-	return g_texture_cache->CreateTarget(*TEX0, GSVector2i(size.x, size.y), GSVector2i(valid_size.x, valid_size.y),
-		scale, type, used, fbmask, is_frame, preload, preserve_target,
-		GSVector4i(draw_rc[0], draw_rc[1], draw_rc[2], draw_rc[3]));
-}
-
-GSTexture* gs_tc_lookup_palette_object(const u32* clut, u16 pal, bool need_gs_texture)
-{
-	return g_texture_cache->LookupPaletteObject(clut, pal, need_gs_texture);
-}
-
-void gs_tc_invalidate_video_mem_type(int type, u32 bp)
-{
-	g_texture_cache->InvalidateVideoMemType(type, bp);
-}
-
-void gs_tc_invalidate_temporary_source(void)
-{
-	g_texture_cache->InvalidateTemporarySource();
-}
-
-void gs_tc_target_scale_rt_alpha(gs_tc_target* t)
-{
-	TargetOfC(t)->ScaleRTAlpha();
-}
-
-void gs_tc_invalidate_sources_from_target(const gs_tc_target* t)
-{
-	g_texture_cache->InvalidateSourcesFromTarget(static_cast<const GSTextureCache::Target*>(t));
-}
-
-void gs_tc_target_update(gs_tc_target* t, bool cannot_scale)
-{
-	TargetOfC(t)->Update(cannot_scale);
-}
-
-void gs_tc_target_apply_dirty(gs_tc_target* t)
-{
-	TargetOfC(t)->Update();
-}
-
-void gs_tc_flush_parked(u32 bp, u32 end_bp)
-{
-	g_texture_cache->FlushParked(bp, end_bp);
-}
-
-void gs_tc_invalidate_video_mem(const gs_offset* off, const int r[4])
-{
-	g_texture_cache->InvalidateVideoMem(*static_cast<const GSOffset*>(off), GSVector4i(r[0], r[1], r[2], r[3]));
-}
-
-void gs_tc_invalidate_local_mem(const gs_offset* off, const int r[4])
-{
-	g_texture_cache->InvalidateLocalMem(*static_cast<const GSOffset*>(off), GSVector4i(r[0], r[1], r[2], r[3]));
 }

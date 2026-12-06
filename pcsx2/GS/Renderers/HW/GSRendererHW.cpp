@@ -130,7 +130,7 @@ GSRendererHW::GSRendererHW()
 	m_pixel_feedback_ok = g_gs_device && g_gs_device->Features().texture_barrier &&
 		GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
 
-	g_texture_cache = new GSTextureCache();
+	g_texture_cache = new GSTextureCache(this);
 
 	// Hope nothing requires too many draw calls.
 
