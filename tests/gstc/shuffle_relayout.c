@@ -29,12 +29,12 @@
  *     draw holds: a move of the target it comes from frees it. Negative
  *     control: the decision without the in-use guard frees it.
  *
- *  3. The shape of the real code: both relayout branches in LookupTarget
+ *  3. The shape of the real code: both relayout branches in the target lookup
  *     skip the in-use target, the shuffle branch carries the width-1,
  *     same-page and double-width exceptions, and GSRendererHW::Draw hands
  *     the source's target to the render-target and depth lookups.
  *
- * Usage: shuffle_relayout <GSRendererHW.cpp> <GSTextureCache.cpp> */
+ * Usage: shuffle_relayout <GSRendererHW.cpp> <GSTCLookup.c> */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,7 +234,7 @@ int main(int argc, char** argv)
 
 	if (argc != 3)
 	{
-		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTextureCache.cpp>\n", argv[0]);
+		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTCLookup.c>\n", argv[0]);
 		return 2;
 	}
 
@@ -262,20 +262,19 @@ int main(int argc, char** argv)
 		return 2;
 	}
 	printf("real code:\n");
-	lt = body(tc, "GSTextureCache::Target* GSTextureCache::LookupTarget(", &lt_end);
+	lt = body(tc, "static gs_tc_target* find_at_bp(", &lt_end);
 	dr = body(hw, "void GSRendererHW::Draw()", &dr_end);
-	fail += check("LookupTarget found", lt != NULL);
+	fail += check("the lookup at the base pointer found", lt != NULL);
 	fail += check("Draw found", dr != NULL);
 	if (lt)
 	{
-		fail += check("LookupTarget takes in_use", count_in(lt, lt_end, "const Target* in_use)") == 1);
 		fail += check("both relayout branches skip the in-use target",
-			count_in(lt, lt_end, "dst != in_use &&") == 2);
-		fail += check("the shuffle branch skips width 1", count_in(lt, lt_end, "TEX0.TBW > 1 && dst->m_TEX0.TBW > 0 &&") == 1);
+			count_in(lt, lt_end, "t != a->in_use &&") == 2);
+		fail += check("the shuffle branch skips width 1", count_in(lt, lt_end, "TEX0.TBW > 1 && t->m_TEX0.TBW > 0 &&") == 1);
 		fail += check("the shuffle branch skips pages that stay put",
-			count_in(lt, lt_end, "draw_rect.w <= psm_s.pgs.y && draw_rect.z <= narrow") == 1);
+			count_in(lt, lt_end, "a->draw_rect[3] <= psm_s->pgs.y && a->draw_rect[2] <= narrow") == 1);
 		fail += check("the shuffle branch skips the double-width shuffle",
-			count_in(lt, lt_end, "TEX0.TBW == dst->m_TEX0.TBW * 2u && draw_rect.w <= dst->m_unscaled_size.y") == 1);
+			count_in(lt, lt_end, "TEX0.TBW == t->m_TEX0.TBW * 2u && a->draw_rect[3] <= t->m_unscaled_size.y") == 1);
 		fail += check("the shuffle branch moves when neither holds",
 			count_in(lt, lt_end, "if (!same_pages && !double_width)") == 1);
 	}

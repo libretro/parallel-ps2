@@ -42,6 +42,7 @@
 #include "GSTCMove.h"
 #include "GSTCDisplay.h"
 #include "GSTCCreate.h"
+#include "GSTCLookup.h"
 #include "../Common/GSArray.h"
 #include "../Common/GSFlatMap.h"
 #include "../Common/GSStableMap.h"
@@ -506,7 +507,33 @@ public:
 	Target* LookupTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, int type, bool used = true, u32 fbmask = 0,
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_rgb = true, bool preserve_alpha = true,
 		const GSVector4i draw_rc = GSVector4i::zero(), bool is_shuffle = false, bool possible_clear = false, bool preserve_scale = false,
-		const Target* keep = nullptr, const Target* in_use = nullptr);
+		const Target* keep = nullptr, const Target* in_use = nullptr)
+	{
+		gs_tc_lookup_args a;
+		a.TEX0 = TEX0;
+		a.size[0] = size.x;
+		a.size[1] = size.y;
+		a.scale = scale;
+		a.type = type;
+		a.used = used;
+		a.fbmask = fbmask;
+		a.is_frame = is_frame;
+		a.preload = preload;
+		a.preserve_rgb = preserve_rgb;
+		a.preserve_alpha = preserve_alpha;
+		a.draw_rect[0] = draw_rc.x;
+		a.draw_rect[1] = draw_rc.y;
+		a.draw_rect[2] = draw_rc.z;
+		a.draw_rect[3] = draw_rc.w;
+		a.is_shuffle = is_shuffle;
+		a.possible_clear = possible_clear;
+		a.preserve_scale = preserve_scale;
+		a.keep = keep;
+		a.in_use = in_use;
+		return static_cast<Target*>(gs_tc_find_target(LookupEnv(), &a));
+	}
+	gs_tc_lookup_env m_lookup_env;
+	const gs_tc_lookup_env* LookupEnv();
 	Target* CreateTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size,float scale, int type, bool used = true, u32 fbmask = 0,
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_target = true,
 		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr)

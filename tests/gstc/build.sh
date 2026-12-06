@@ -50,4 +50,4 @@ ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 	-o "$DIR/shuffle_relayout" "$DIR/shuffle_relayout.c"
 "$DIR/shuffle_relayout" "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHW.cpp" \
-	"$ROOT/pcsx2/GS/Renderers/HW/GSTextureCache.cpp"
+	"$ROOT/pcsx2/GS/Renderers/HW/GSTCLookup.c"

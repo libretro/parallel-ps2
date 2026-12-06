@@ -409,6 +409,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSTCDisplay.h
 	GS/Renderers/HW/GSTCCreate.c
 	GS/Renderers/HW/GSTCCreate.h
+	GS/Renderers/HW/GSTCLookup.c
+	GS/Renderers/HW/GSTCLookup.h
 	GS/Renderers/Common/GSStableGroup.c
 	GS/Renderers/Common/GSStableGroup.h
 	GS/Renderers/Common/GSRetireRing.c
