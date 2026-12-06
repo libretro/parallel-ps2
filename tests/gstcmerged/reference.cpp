@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 /* The texture cache's merged source as it was in C++ (GSTextureCache.cpp
- * before GSTCSourceCreate.c's), names changed to the test's. */
+ * before GSTCSourceCreate.c's), names changed to the test's, with the two
+ * fixes made since marked. */
 #include "reference.h"
 
 static struct gs_scratch s_scratch_merged_done;
@@ -256,7 +257,12 @@ RefSource* RefTC::CreateMergedSource(GIFRegTEX0 TEX0, GIFRegTEXA TEXA, GSTCSourc
 	// Allocate our render target for drawing everything to.
 	GSTexture* dtex = g_ref_device.CreateRenderTarget(scaled_width, scaled_height, GSTexture::Format::Color, true);
 	if (!dtex)
+	{
+		/* (fixed since: local memory's texture was left behind) */
+		if (lmtex)
+			g_ref_device.Recycle(lmtex);
 		return nullptr;
+	}
 
 	m_source_memory_usage += dtex->GetMemUsage();
 
@@ -270,6 +276,8 @@ RefSource* RefTC::CreateMergedSource(GIFRegTEX0 TEX0, GIFRegTEXA TEXA, GSTCSourc
 	RefSource* src = NewSource(TEX0, TEXA);
 	if (!src)
 	{
+		/* (fixed since: the texture stayed counted) */
+		m_source_memory_usage -= dtex->GetMemUsage();
 		g_ref_device.Recycle(dtex);
 		return nullptr;
 	}

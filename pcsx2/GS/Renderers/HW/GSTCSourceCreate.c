@@ -843,7 +843,12 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	/* everything drawn into one target, batched by texture */
 	dtex = gs_device_create_render_target(g_gs_device_c, scaled_width, scaled_height, GS_TEX_COLOR, true);
 	if (!dtex)
+	{
+		/* (local memory's texture goes with the merge) */
+		if (m.lmtex)
+			gs_device_recycle(g_gs_device_c, m.lmtex);
 		return NULL;
+	}
 	*e->source_memory += tex_bytes(dtex);
 	gs_stable_group(queue, m.count, sizeof(*queue), same_batch);
 	draw_rects(queue, m.count, dtex, GS_SHADER_CONVERT_COPY);
@@ -854,6 +859,8 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	src = gs_tc_source_new(&TEX0, &TEXA);
 	if (!src)
 	{
+		/* (out of the count it went into) */
+		*e->source_memory -= tex_bytes(dtex);
 		gs_device_recycle(g_gs_device_c, dtex);
 		return NULL;
 	}
