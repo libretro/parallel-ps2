@@ -121,7 +121,10 @@ private:
 
 	void ResetStates();
 	void SetupIA(float target_scale, float sx, float sy);
-	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+	{
+		gs_hw_emulate_texture_shuffle_and_fbmask(AsC(), rt, tex);
+	}
 	bool EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only);
 	void EmulateBlending(int rt_alpha_min, int rt_alpha_max, const bool DATE, bool& DATE_PRIMID, bool& DATE_BARRIER, GSTextureCache::Target* rt,
 		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
@@ -227,11 +230,11 @@ public:
 	bool VerifyIndices();
 	void ExpandLineIndices();
 
-	/* Texture-shuffle quad conversion (ported from upstream refactor
-	 * 06616ec98), consuming m_texture_shuffle_info. */
-	template<u32 primclass, bool fst>
-	void ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
-	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	/* the shuffle redrawn as one quad (GSHWShuffle.c) */
+	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+	{
+		gs_hw_convert_sprite_texture_shuffle(AsC(), rt, tex);
+	}
 
 	/* the texture shuffle the draw is, into m_texture_shuffle_info
 	 * (GSHWShuffle.c) */

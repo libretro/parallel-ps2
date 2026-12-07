@@ -9,6 +9,7 @@
 #include "../../GSPsm.h"
 #include "../../gs_rect.h"
 #include "../../gs_vector.h"
+#include "../Common/GSDeviceBase.h"
 
 /* A vector's lanes (the core builds without strict aliasing) */
 #define V4I(v) ((const gs_recti*)&(v))
@@ -428,9 +429,7 @@ static bool next_quad_offset(const shuffle_draw* d, u32 first, const int xy[4], 
 static gs_hw_shuffle_info shuffle_none(void)
 {
 	gs_hw_shuffle_info s;
-	s.type = GS_HW_TS_NONE;
-	s.channels = 0;
-	s.real_16_bit_source = false;
+	memset(&s, 0, sizeof(s));
 	return s;
 }
 
@@ -521,7 +520,6 @@ static gs_hw_shuffle_info detect_shuffle(const gs_renderer_hw* r)
 		return shuffle_none();
 
 	fbmsk16 = gs_hw_mask_32_to_16(CC(r).FRAME.FBMSK);
-	fbmsk16 |= fbmsk16 << 16;
 	rb_mask = ((fbmsk16 & 0xFF) == 0xFF) ? 0 : 0xFFFFFF;
 	ga_mask = (((fbmsk16 >> 8) & 0xFF) == 0xFF) ? 0 : 0xFFFFFF;
 	r_mask = b_mask = rb_mask;
@@ -596,9 +594,9 @@ static gs_hw_shuffle_info detect_shuffle(const gs_renderer_hw* r)
 			ch &= ~(GS_HW_TSC_WRITE_RED | GS_HW_TSC_WRITE_GREEN);
 	}
 
+	out = shuffle_none();
 	out.type = type;
 	out.channels = ch;
-	out.real_16_bit_source = false;
 	return out;
 }
 
@@ -758,4 +756,473 @@ void gs_hw_split_texture_shuffle_draw_rect(const gs_renderer_hw* r, int out[4])
 	out[1] = 0;
 	out[2] = wadd(rc[2], pgs.x - 1) & ~(pgs.x - 1);
 	out[3] = wadd(rc[3], pgs.y - 1) & ~(pgs.y - 1);
+}
+
+/* --- the shuffle drawn ---------------------------------------------------- */
+
+/* x to the nearest integer, halves to the even one (the vector rounding) */
+static float round_even(float x)
+{
+	const double f = floor((double)x);
+	const double d = (double)x - f;
+	if (d > 0.5 || (d == 0.5 && fmod(f, 2.0) != 0.0))
+		return (float)(f + 1.0);
+	return (float)f;
+}
+
+/* x toward zero */
+static float round_trunc(float x)
+{
+	return (float)(x < 0.0f ? ceil((double)x) : floor((double)x));
+}
+
+/* A rect onto the 8 pixel columns a shuffle offsets by to pick its
+ * channels, small offsets games add against the GS's rounding kept */
+static void shift_align_rect(const gs_renderer_hw* r, const float rf[4], int ri[4])
+{
+	const float rf_w = rf[2] - rf[0];
+	int w;
+	if (r->hw.m_texture_shuffle_info.type != GS_HW_TS_TWO_PIXEL || rf_w >= 8.0f)
+	{
+		/* the nearest column, and any vertical shift */
+		float sn[4];
+		int i, off[4];
+		for (i = 0; i < 4; i++)
+			sn[i] = round_even(rf[i] / 8.0f) * 8.0f;
+		trunc4(sn[0], sn[1], sn[2], sn[3], ri);
+		trunc4(0.0f, round_trunc(rf[1] - sn[1]), 0.0f, round_trunc(rf[3] - sn[3]), off);
+		ri[1] = wadd(ri[1], off[1]);
+		ri[3] = wadd(ri[3], off[3]);
+	}
+	else
+	{
+		/* Powerdrome's two pixel shuffle: rects of a pixel or two */
+		trunc4((float)floor(rf[0]), (float)floor(rf[1]), (float)floor(rf[2]), (float)floor(rf[3]), ri);
+		ri[2] = wadd(ri[2], 1);
+		ri[3] = wadd(ri[3], 1);
+	}
+
+	w = wsub(ri[2], ri[0]);
+	if (w >= 8 && (w & 8))
+	{
+		ri[0] &= ~15;
+		ri[2] = wadd(ri[2], 15) & ~15;
+	}
+	else if (ri[0] & 8)
+	{
+		ri[0] = wsub(ri[0], 8);
+		ri[2] = wsub(ri[2], 8);
+	}
+	else if (ri[2] & 8)
+	{
+		ri[0] = wadd(ri[0], 8);
+		ri[2] = wadd(ri[2], 8);
+	}
+}
+
+/* One vertex of the quad, the provoking vertex's attributes kept */
+static void quad_vertex(gs_renderer_hw* r, union gs_vertex* out, const union gs_vertex* def, float x, float y, float u, float v, bool fst)
+{
+	const gs_recti* xyof = V4I(CTX(r)->scissor.xyof);
+	*out = *def;
+	/* (left of or above the offset is negative: the register wraps it) */
+	out->f.XYZ.X = (u16)(xyof->x + (s32)(x * 16.0f));
+	out->f.XYZ.Y = (u16)(xyof->y + (s32)(y * 16.0f));
+	if (fst)
+	{
+		out->f.U = (u16)(u32)(s32)(u * 16.0f);
+		out->f.V = (u16)(u32)(s32)(v * 16.0f);
+	}
+	else
+	{
+		out->f.ST.S = u / (float)(1 << CC(r).TEX0.TW);
+		out->f.ST.T = v / (float)(1 << CC(r).TEX0.TH);
+		out->f.RGBAQ.Q = 1.0f;
+	}
+}
+
+static void halve(int* a, int* b)
+{
+	*a /= 2;
+	*b /= 2;
+}
+
+void gs_hw_convert_sprite_texture_shuffle(gs_renderer_hw* r, gs_tc_target* rt, const gs_tc_source* tex)
+{
+	gs_hw_state* h = &r->hw;
+	struct gs_state* s = &r->gs;
+	const int pc = VT(r).m_primclass;
+	const bool fst = s->PRIM->FST != 0;
+	const bool bilinear = FILTER_LINEAR(r) != 0;
+	const int type = h->m_texture_shuffle_info.type;
+	gs_recti* m = (gs_recti*)&s->m_r;
+	gs_rectf* vmin_p = (gs_rectf*)&s->m_vt.m_min.p;
+	gs_rectf* vmax_p = (gs_rectf*)&s->m_vt.m_max.p;
+	gs_rectf* vmin_t = (gs_rectf*)&s->m_vt.m_min.t;
+	gs_rectf* vmax_t = (gs_rectf*)&s->m_vt.m_max.t;
+	union gs_vertex def;
+	float rf[4];
+	int mr[4], tex_r[4], scissor_r[4];
+	bool half_x = true, half_y = true, half_u = true, half_v = true;
+
+	if (pc != GS_SPRITE_CLASS && pc != GS_TRIANGLE_CLASS)
+		return;
+	/* (the provoking vertex's attributes, for the quad) */
+	def = s->m_vertex.buff[pc == GS_SPRITE_CLASS ? 1 : 2];
+
+	rf[0] = vmin_p->x;
+	rf[1] = vmin_p->y;
+	rf[2] = vmax_p->x;
+	rf[3] = vmax_p->y;
+	shift_align_rect(r, rf, mr);
+	rf[0] = vmin_t->x;
+	rf[1] = vmin_t->y;
+	rf[2] = vmax_t->x;
+	rf[3] = vmax_t->y;
+	shift_align_rect(r, rf, tex_r);
+	{
+		const gs_recti* sc = V4I(CTX(r)->scissor.in);
+		rf[0] = (float)sc->x;
+		rf[1] = (float)sc->y;
+		rf[2] = (float)sc->z;
+		rf[3] = (float)sc->w;
+	}
+	shift_align_rect(r, rf, scissor_r);
+	m->x = mr[0];
+	m->y = mr[1];
+	m->z = mr[2];
+	m->w = mr[3];
+
+	/* which way the shuffle doubled the picture: halve that way */
+	if (h->m_texture_shuffle_info.real_16_bit_source)
+		half_u = half_v = false;
+
+	if (h->m_split_texture_shuffle_pages > 0 || type == GS_HW_TS_TWO_PIXEL || type == GS_HW_TS_HACK_SHUFFLE)
+		half_x = half_y = half_u = half_v = false;
+	else if (type == GS_HW_TS_GAPPED_SWIZZLE)
+	{
+		/* NFS's, its draws skipped by its own fix rather than joined as a
+		 * split: the whole target */
+		half_x = half_y = half_u = half_v = false;
+		m->x = m->y = 0;
+		m->z = rt->m_unscaled_size.x;
+		m->w = rt->m_unscaled_size.y;
+		tex_r[0] = tex_r[1] = 0;
+		tex_r[2] = tex->m_unscaled_size.x;
+		tex_r[3] = tex->m_unscaled_size.y;
+		scissor_r[0] = m->x;
+		scissor_r[1] = m->y;
+		scissor_r[2] = m->z;
+		scissor_r[3] = m->w;
+	}
+	else if (type == GS_HW_TS_SWIZZLE || type == GS_HW_TS_SWIZZLE_TEX32)
+	{
+		if (CC(r).FRAME.FBW == rt->m_TEX0.TBW * 2)
+			half_y = false;
+		else
+			half_x = false;
+		half_u = half_v = false;
+	}
+	else if (CC(r).TEX0.TBP0 != ((u32)CC(r).FRAME.FBP << 5))
+	{
+		/* Not onto its own texture. The widths get batted about (Dogs
+		 * reuses Z at another size for an unrelated draw of FBW 2), the
+		 * valid rect the best guide */
+		const bool tex_tbw_is_wrong =
+			tex->m_target && ((int)(tex->m_from_target_TEX0.TBW * 64) < V4I(tex->m_from_target->m_valid)->z / 2);
+		const u32 draw_bw = (u32)imax(m->z / 64, 1);
+		const bool single_direction_doubled =
+			((m->w > V4I(rt->m_valid)->w) != (m->z > V4I(rt->m_valid)->z)) || (gs_hw_is_single_page_draw(r) && wsub(m->w, m->y) > 32);
+
+		if (tex_tbw_is_wrong || (rt->m_TEX0.TBW % draw_bw) == 0 || single_direction_doubled)
+		{
+			const gs_drawing_context* next = &s->m_env.CTXT[s->m_env.PRIM.CTXT];
+			const u32 clamp_minu = CTX(r)->CLAMP.MINU, clamp_maxu = CTX(r)->CLAMP.MAXU;
+			const int width_diff = (int)next->TEX0.TBW - (int)((CC(r).FRAME.FBW + 1) >> 1);
+			u32 max_tex_draw_width = (u32)imin(m->z, 1 << CC(r).TEX0.TW);
+
+			switch (CTX(r)->CLAMP.WMS)
+			{
+				case CLAMP_REGION_CLAMP:
+					max_tex_draw_width = (u32)imin((int)max_tex_draw_width, (int)clamp_maxu);
+					break;
+				case CLAMP_REGION_REPEAT:
+					max_tex_draw_width = (u32)imin((int)max_tex_draw_width, (int)(clamp_maxu | clamp_minu));
+					break;
+				default:
+					break;
+			}
+
+			/* the next draw tells better, minding channel shuffles and
+			 * single page draws */
+			if (s->m_env.PRIM.TME && next->TEX0.TBP0 == ((u32)CC(r).FRAME.FBP << 5) && gs_psm[next->TEX0.PSM].bpp == 32 &&
+				width_diff >= 0)
+			{
+				/* (0 with both widths 1) */
+				const bool keep_width = width_diff > 0 || (CC(r).FRAME.FBW == 1 && width_diff == 0);
+				/* twice the width of the next draw's texture */
+				if ((!keep_width && max_tex_draw_width >= CC(r).FRAME.FBW * 64) ||
+					(single_direction_doubled && m->z >= V4I(rt->m_valid)->z * 2))
+					half_v = half_y = false;
+				else
+					half_u = half_x = false;
+			}
+			else
+			{
+				const u32 tex_width = tex_tbw_is_wrong ? (u32)V4I(tex->m_from_target->m_valid)->z :
+					tex->m_target ? tex->m_from_target_TEX0.TBW * 64 : max_tex_draw_width;
+				const u32 tex_tbw = tex->m_target ? tex->m_from_target_TEX0.TBW : tex->m_TEX0.TBW;
+				if (((u32)(CC(r).TEX0.TBW * 64) >= tex_width * 2) && tex_tbw != CC(r).TEX0.TBW)
+					half_v = half_y = false;
+				else
+					half_u = half_x = false;
+			}
+		}
+		else
+			half_v = half_y = half_u = half_x = false;
+	}
+	else
+	{
+		/* onto its own texture */
+		const gs_int2 pgs = gs_psm[CC(r).FRAME.PSM].pgs;
+		const u32 draw_page_width = (u32)(wsub(m->z, m->x) / pgs.x);
+		if (draw_page_width != 1 && m->w <= V4I(rt->m_valid)->w &&
+			(m->z > (int)(CC(r).FRAME.FBW * 64) || rt->m_TEX0.TBW < CC(r).FRAME.FBW))
+			half_y = half_v = false;
+		else
+			half_x = half_u = false;
+	}
+
+	if (half_x)
+	{
+		halve(&m->x, &m->z);
+		halve(&scissor_r[0], &scissor_r[2]);
+	}
+	if (half_y)
+	{
+		halve(&m->y, &m->w);
+		halve(&scissor_r[1], &scissor_r[3]);
+	}
+	if (half_u)
+		halve(&tex_r[0], &tex_r[2]);
+	if (half_v)
+		halve(&tex_r[1], &tex_r[3]);
+
+	/* Call of Duty - World at War doubles the height and halves the
+	 * width, the height doubled twice: the source half the draw's height
+	 * makes it wide instead */
+	if (half_v && tex->m_from_target && CC(r).TEX0.TBW == CC(r).FRAME.FBW &&
+		tex->m_from_target->m_TEX0.TBW == (CC(r).TEX0.TBW * 2) && (int)(CC(r).TEX0.TBW * 64) == m->z &&
+		m->w > V4I(tex->m_from_target->m_valid)->w)
+	{
+		m->x *= 2;
+		m->z *= 2;
+		halve(&m->y, &m->w);
+		scissor_r[0] *= 2;
+		scissor_r[2] *= 2;
+		halve(&scissor_r[1], &scissor_r[3]);
+		tex_r[0] *= 2;
+		tex_r[2] *= 2;
+		halve(&tex_r[1], &tex_r[3]);
+	}
+
+	vmin_p->x = (float)m->x;
+	vmin_p->y = (float)m->y;
+	vmax_p->x = (float)m->z;
+	vmax_p->y = (float)m->w;
+	vmin_t->x = (float)tex_r[0];
+	vmin_t->y = (float)tex_r[1];
+	vmax_t->x = (float)tex_r[2];
+	vmax_t->y = (float)tex_r[3];
+	{
+		gs_recti* sc = (gs_recti*)&CTX(r)->scissor.in;
+		sc->x = scissor_r[0];
+		sc->y = scissor_r[1];
+		sc->z = scissor_r[2];
+		sc->w = scissor_r[3];
+	}
+
+	/* the one quad */
+	{
+		union gs_vertex* vb = s->m_vertex.buff;
+		u16* ib = s->m_index.buff;
+		const float x0 = (float)m->x, y0 = (float)m->y, x1 = (float)m->z, y1 = (float)m->w;
+		const float o = bilinear ? 0.5f : 0.0f; /* (bilinear: texel centres) */
+		const float u0 = (float)tex_r[0] + o, v0 = (float)tex_r[1] + o, u1 = (float)tex_r[2] + o, v1 = (float)tex_r[3] + o;
+		u32 nv, ni;
+		if (pc == GS_SPRITE_CLASS)
+		{
+			quad_vertex(r, &vb[0], &def, x0, y0, u0, v0, fst);
+			quad_vertex(r, &vb[1], &def, x1, y1, u1, v1, fst);
+			ib[0] = 0;
+			ib[1] = 1;
+			nv = 2;
+			ni = 2;
+		}
+		else
+		{
+			quad_vertex(r, &vb[0], &def, x0, y0, u0, v0, fst);
+			quad_vertex(r, &vb[1], &def, x1, y0, u1, v0, fst);
+			quad_vertex(r, &vb[2], &def, x0, y1, u0, v1, fst);
+			quad_vertex(r, &vb[3], &def, x1, y1, u1, v1, fst);
+			ib[0] = 0;
+			ib[1] = 1;
+			ib[2] = 2;
+			ib[3] = 1;
+			ib[4] = 2;
+			ib[5] = 3;
+			nv = 4;
+			ni = 6;
+		}
+		s->m_index.tail = ni;
+		s->m_vertex.head = s->m_vertex.tail = s->m_vertex.next = nv;
+	}
+}
+
+#define SHUFFLE_READ 1u
+#define SHUFFLE_WRITE 2u
+
+void gs_hw_emulate_texture_shuffle_and_fbmask(gs_renderer_hw* r, gs_tc_target* rt, const gs_tc_source* tex)
+{
+	gs_hw_state* h = &r->hw;
+	gs_hw_draw_config* c = &h->m_conf;
+	const bool fbmask_emulation = GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
+	const bool barrier = g_gs_device_c->m_features.texture_barrier != 0;
+
+	if (h->m_texture_shuffle_info.type != GS_HW_TS_NONE)
+	{
+		const u32 ch = h->m_texture_shuffle_info.channels;
+		const u32 rd = GS_HW_TSC_RED_TO_BLUE | GS_HW_TSC_RED_COPY | GS_HW_TSC_GREEN_TO_ALPHA | GS_HW_TSC_GREEN_COPY;
+		const u32 ba = GS_HW_TSC_BLUE_TO_RED | GS_HW_TSC_BLUE_COPY | GS_HW_TSC_BLUE_TO_ALPHA | GS_HW_TSC_ALPHA_TO_GREEN |
+			GS_HW_TSC_ALPHA_COPY;
+		const u32 across = GS_HW_TSC_RED_TO_BLUE | GS_HW_TSC_GREEN_TO_ALPHA | GS_HW_TSC_BLUE_TO_RED | GS_HW_TSC_ALPHA_TO_GREEN |
+			GS_HW_TSC_BLUE_TO_ALPHA;
+		u32 process_rg = 0, process_ba = 0, fbmask, rbm, gam;
+
+		c->ps.shuffle = 1;
+		c->ps.dst_fmt = GS_PSM_FMT_32;
+		gs_hw_convert_sprite_texture_shuffle(r, rt, tex);
+
+		/* what the shader reads and writes of each pair */
+		if (ch & rd)
+			process_rg |= SHUFFLE_READ;
+		if (ch & ba)
+			process_ba |= SHUFFLE_READ;
+		if (ch & (GS_HW_TSC_WRITE_RED | GS_HW_TSC_WRITE_GREEN))
+			process_rg |= SHUFFLE_WRITE;
+		if (ch & (GS_HW_TSC_WRITE_BLUE | GS_HW_TSC_WRITE_ALPHA))
+			process_ba |= SHUFFLE_WRITE;
+
+		/* with DATE, green tested for alpha (only then, for fewer shaders) */
+		c->ps.write_rg = (process_rg & SHUFFLE_WRITE) && barrier && CC(r).TEST.DATE;
+		c->ps.real16src = h->m_texture_shuffle_info.real_16_bit_source;
+		c->ps.shuffle_same = (ch & GS_HW_TSC_BLUE_TO_ALPHA) != 0;
+		/* the frame mask as the 16-bit one it is over the two channel
+		 * pairs written: low byte R/B, high G/A */
+		fbmask = gs_hw_mask_32_to_16(CC(r).FRAME.FBMSK & gs_psm[CC(r).FRAME.PSM].fmsk);
+		rbm = fbmask & 0xFF;
+		gam = (fbmask >> 8) & 0xFF;
+
+		c->ps.process_rg = process_rg;
+		c->ps.process_ba = process_ba;
+		c->ps.shuffle_across = (ch & across) != 0;
+		/* (Ace Combat 04's FBMSK of 0 duplicates RG over RGBA: the mask
+		 * not yet trusted alone) */
+		c->colormask.wrgba = 0;
+		if (rbm != 0xFF)
+		{
+			if (process_ba & SHUFFLE_WRITE)
+				c->colormask.wb = 1;
+			if (process_rg & SHUFFLE_WRITE)
+				c->colormask.wr = 1;
+			if (rbm)
+				c->ps.fbmask = 1;
+		}
+		if (gam != 0xFF)
+		{
+			if (process_ba & SHUFFLE_WRITE)
+				c->colormask.wa = 1;
+			if (process_rg & SHUFFLE_WRITE)
+				c->colormask.wg = 1;
+			if (gam)
+				c->ps.fbmask = 1;
+		}
+		if (c->ps.fbmask && fbmask_emulation)
+		{
+			int* fm = (int*)&c->cb_ps.FbMask;
+			fm[0] = (int)rbm;
+			fm[1] = (int)gam;
+			fm[2] = (int)rbm;
+			fm[3] = (int)gam;
+			c->require_one_barrier = true;
+		}
+		else
+			c->ps.fbmask = 0;
+
+		/* alpha dirty on the target, when written */
+		rt->m_valid_alpha_low |= c->colormask.wa;
+		rt->m_valid_alpha_high |= c->colormask.wa;
+
+		/* drawn: no more joining */
+		h->m_split_texture_shuffle_pages = 0;
+		h->m_split_texture_shuffle_pages_high = 0;
+		h->m_split_texture_shuffle_start_FBP = 0;
+		h->m_split_texture_shuffle_start_TBP = 0;
+
+		/* the clamps overridden (more so on D3D) */
+		if (CC(r).CLAMP.WMS > CLAMP_CLAMP)
+			CC(r).CLAMP.WMS = CC(r).CLAMP.WMS == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+		if (CC(r).CLAMP.WMT > CLAMP_CLAMP)
+			CC(r).CLAMP.WMT = CC(r).CLAMP.WMT == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+
+		{
+			const gs_recti* v = V4I(rt->m_valid);
+			int vr[4], t[4];
+			const gs_recti* m = V4I(r->gs.m_r);
+			vr[0] = v->x;
+			vr[1] = v->y;
+			vr[2] = v->z;
+			vr[3] = v->w;
+			t[0] = m->x;
+			t[1] = m->y;
+			t[2] = m->z;
+			t[3] = m->w;
+			rintersect(vr, t, t);
+			r->gs.m_primitive_covers_without_gaps = req(t, vr) ? GS_GAPS_FULL_COVER : GS_GAPS_FOUND;
+		}
+	}
+	else
+	{
+		/* only the unused bits of a 16-bit format masked: no mask */
+		const u32 fmsk = gs_psm[CC(r).FRAME.PSM].fmsk;
+		const u32 fbmask = CC(r).FRAME.FBMSK & fmsk;
+		u32 ff = 0, zero = 0, i;
+		c->ps.dst_fmt = gs_psm[CC(r).FRAME.PSM].fmt;
+		for (i = 0; i < 4; i++)
+		{
+			const u32 b = (fbmask >> (8 * i)) & 0xFF;
+			if (b == ((fmsk >> (8 * i)) & 0xFF))
+				ff |= 1u << i;
+			if (b == 0)
+				zero |= 1u << i;
+		}
+		/* a channel on with any of its bits unmasked */
+		c->colormask.wrgba = ~ff & 0xF;
+		c->ps.fbmask = fbmask_emulation && (~ff & ~zero & 0xF);
+		if (c->ps.fbmask)
+		{
+			int* fm = (int*)&c->cb_ps.FbMask;
+			for (i = 0; i < 4; i++)
+				fm[i] = (int)((fbmask >> (8 * i)) & 0xFF);
+			/* The masked bits of alpha, not blended but written, are as
+			 * good as constant: undefined to read back without a barrier
+			 * between draws, but in practice the same in the target, the
+			 * shader and the cache (the safe way is a barrier a
+			 * primitive, and slow) */
+			if (!r->gs.PRIM->ABE || !(~ff & ~zero & 0x7) || !barrier)
+				c->require_one_barrier = true;
+			else
+				c->require_full_barrier = true;
+		}
+	}
 }

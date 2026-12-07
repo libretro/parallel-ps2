@@ -58,13 +58,26 @@ static gs_renderer_hw* s_r;
 static gs_renderer_hw* s_rs; /* the state each run starts from */
 alignas(32) static GSVertex s_vtx[NV];
 static u16 s_idx[NV];
-static gs_tc_target s_rt, s_rts;
+alignas(32) static GSVertex s_vtxs[NV];
+static u16 s_idxs[NV];
+static gs_tc_target s_rt, s_rts, s_ft;
 static gs_tc_source* s_tex;
+static gs_device s_dev;
+extern "C" {
+gs_device* g_gs_device_c = &s_dev;
+}
 
+/* The state each run starts from, its pointers into itself */
 static void restore(void)
 {
+	const ptrdiff_t ctx = s_rs->gs.m_context - s_rs->gs.m_env.CTXT;
 	memcpy(static_cast<void*>(s_r), s_rs, sizeof(*s_r));
 	memcpy(static_cast<void*>(&s_rt), &s_rts, sizeof(s_rt));
+	memcpy(static_cast<void*>(s_vtx), s_vtxs, sizeof(s_vtx));
+	memcpy(s_idx, s_idxs, sizeof(s_idx));
+	s_r->gs.m_context = &s_r->gs.m_env.CTXT[ctx];
+	s_r->gs.PRIM = &s_r->gs.m_env.PRIM;
+	s_r->gs.m_draw_env = &s_r->gs.m_env;
 }
 
 static void rand_rect(GSVector4i& r, int lo, int hi)
@@ -80,7 +93,8 @@ static void rand_ctx(GSDrawingContext& c)
 {
 	static const u32 fpsm[] = {PSMCT16, PSMCT16S, PSMCT16, PSMCT32, PSMCT24, PSMCT16S};
 	static const u32 tpsm[] = {PSMCT16, PSMCT16S, PSMCT32, PSMT8, PSMCT16};
-	static const u32 fbmsk[] = {0, 0xFFFF, 0x3FFF, 0xFF000000u, 0x00FFFFFFu, 0xFFFF0000u, 0x7, 0xFFFFFFFFu, 0x00FF00FFu, 0x0000FF00u};
+	static const u32 fbmsk[] = {0, 0xFFFF, 0x3FFF, 0xFF000000u, 0x00FFFFFFu, 0xFFFF0000u, 0x7, 0xFFFFFFFFu, 0x00FF00FFu,
+		0x0000FF00u, 0x0F000000u, 0x80000000u, 0x00F00000u};
 	static const u32 minu[] = {0, 7, 8, 0xF, 0x17, 0x3F7, 0x3FF, 1, 3};
 	static const u32 maxu[] = {0, 8, 16, 0x10, 0x20, 0, 7};
 	memset(&c, 0, offsetof(GSDrawingContext, scissor));
@@ -159,6 +173,7 @@ static void make_draw(gs_renderer_hw* r, bool fst)
 	const u32 tw = c.TEX0.TW, th = c.TEX0.TH;
 	const int shape = (int)rn(8);
 	const bool swz = shape == 4 || shape == 5;
+	const bool vflip = swz && !rn(4); /* (swizzles with V running up) */
 	/* (shape 7: one quad 16 wide, region repeat picking a channel by bit 4) */
 	const int nq = shape == 7 ? 1 : 1 + (int)rn(6);
 	const int qw = swz ? 8 : (shape == 7 || (shape == 1 && rn(2))) ? 16 : pickl<int>({8, 16, 8, 32, 2, 64});
@@ -195,12 +210,22 @@ static void make_draw(gs_renderer_hw* r, bool fst)
 			y1 = y0 + 2;
 			u1 = u0 + (rn(3) ? 1 : 0);
 			v1 = v0 + 1;
+			if (!rn(3))
+			{
+				/* (V running up) */
+				v1 = v0;
+				v0 = v0 + 1;
+			}
 		}
 		else if (shape == 6)
 		{
-			/* corners swapped */
+			/* corners swapped, and now and then V running up */
 			int t = x0; x0 = x1; x1 = t;
 			t = u0; u0 = u1; u1 = t;
+			if (rn(2))
+			{
+				t = v0; v0 = v1; v1 = t;
+			}
 		}
 		if (shape == 3 && q == 0)
 		{
@@ -208,6 +233,12 @@ static void make_draw(gs_renderer_hw* r, bool fst)
 			x1 = x0 + 8;
 			u0 = x1;
 			u1 = x0;
+		}
+		if (vflip)
+		{
+			const int t = v0;
+			v0 = v1;
+			v1 = t;
 		}
 		put_vertex(s_vtx[nv], c, x0, y0, u0, v0, fst, tw, th);
 		put_vertex(s_vtx[nv + 1], c, x1, y1, u1, v1, fst, tw, th);
@@ -387,6 +418,51 @@ static void split_draw(gs_renderer_hw* r)
 	}
 }
 
+static bool s_crafted;
+
+/* A shuffle as the draw converts it, onto another texture: widths lined
+ * up the ways that pick which way it halves - the next draw's texture
+ * just the frame's width, and Call of Duty's doubled twice */
+static void convert_case(gs_renderer_hw* r)
+{
+	gs_state& s = r->gs;
+	gs_hw_state& h = r->hw;
+	GSDrawingContext& c = *static_cast<GSDrawingContext*>(s.m_context);
+	const u32 k = 1 + rn(4);
+	const int w = (int)k * 64 * (rn(2) ? 1 : 2), ht = 32 * (1 + (int)rn(8));
+	static const GSHWTextureShuffleType ty[] = {GSHWTextureShuffleType::Copy, GSHWTextureShuffleType::Offset,
+		GSHWTextureShuffleType::RegionRepeat8, GSHWTextureShuffleType::Reverse};
+
+	s_crafted = true;
+	h.m_texture_shuffle_info.type = PICK(ty);
+	h.m_texture_shuffle_info.channels = static_cast<GSHWTextureShuffleChannels>(rn(0x200));
+	h.m_split_texture_shuffle_pages = 0;
+	h.m_cached_ctx.FRAME.FBW = k;
+	h.m_cached_ctx.TEX0.TBW = rn(4) ? k : 2 * k;
+	h.m_cached_ctx.TEX0.TW = 10;
+	h.m_cached_ctx.TEX0.TBP0 = (h.m_cached_ctx.FRAME.FBP << 5) + 32 * (1 + rn(8));
+	s_rts.m_TEX0.TBW = rn(2) ? k : 2 * k + 1;
+	s_rts.m_valid = GSVector4i(0, 0, (int)k * 64 * (1 + (int)rn(2)), 32 * (1 + (int)rn(16)));
+	s_ft.m_TEX0.TBW = rn(4) ? 2 * k : k;
+	s_ft.m_valid = GSVector4i(0, 0, 64 * (int)k, rn(2) ? 16 : 32 * (1 + (int)rn(16)));
+	s_tex->m_from_target = ref_tgt(&s_ft);
+	s_tex->m_target = rn(2);
+	s_tex->m_from_target_TEX0.TBW = rn(2) ? k : 2 * k;
+	c.CLAMP.WMS = rn(2) ? CLAMP_REGION_CLAMP : rn(2);
+	c.CLAMP.MAXU = rn(2) ? 1023 : (u32)w;
+	c.scissor.in = GSVector4i(16 * (int)rn(4), 0, 2048, 2048);
+	/* the next draw's texture: this frame, as wide or wider */
+	s.m_env.PRIM.TME = rn(4) != 0;
+	s.m_env.CTXT[s.m_env.PRIM.CTXT].TEX0.TBP0 = rn(4) ? h.m_cached_ctx.FRAME.FBP << 5 : 0;
+	s.m_env.CTXT[s.m_env.PRIM.CTXT].TEX0.PSM = rn(4) ? PSMCT32 : PSMCT16;
+	s.m_env.CTXT[s.m_env.PRIM.CTXT].TEX0.TBW = ((k + 1) >> 1) + rn(2);
+	s.m_vt.m_primclass = GS_SPRITE_CLASS;
+	s.m_vt.m_min.p = GSVector4(16.0f * (float)rn(4), 0.0f, 0.0f, 0.0f);
+	s.m_vt.m_max.p = GSVector4((float)w, (float)ht, 1.0f, 0.0f);
+	s.m_vt.m_min.t = GSVector4(16.0f * (float)rn(4), 0.0f, 0.0f, 0.0f);
+	s.m_vt.m_max.t = GSVector4((float)w, (float)ht, 0.0f, 0.0f);
+}
+
 static void make_state(void)
 {
 	gs_renderer_hw* r = s_rs;
@@ -398,6 +474,7 @@ static void make_state(void)
 	bool fst;
 
 	memset(static_cast<void*>(r), 0, sizeof(*r));
+	s_crafted = false;
 	s.m_vertex.buff = s_vtx;
 	s.m_index.buff = s_idx;
 	s.m_draw_env = &s.m_env;
@@ -492,20 +569,80 @@ static void make_state(void)
 	if (rn(2))
 		h.m_channel_shuffle_written = GSVector4i(0, 0, 64 * (1 + rn(4)), 32 * (1 + rn(4)));
 
+
+	/* the draw config as an earlier draw left it, and the device */
+	for (size_t k = 0; k < sizeof(h.m_conf); k++)
+		reinterpret_cast<u8*>(&h.m_conf)[k] = (u8)rnd();
+	s_dev.m_features.texture_barrier = rn(2);
+	GSConfig.AccurateBlendingUnit = rn(3) ? GS_BLEND_BASIC : GS_BLEND_MINIMUM;
+	s.m_primitive_covers_without_gaps = (int)rn(4);
+
+	/* the source and the target it came from, the target's sizes */
+	s_rts.m_unscaled_size = GSVector2i(64 * (1 + (int)rn(10)), 32 * (1 + (int)rn(16)));
+	s_rts.m_valid_alpha_low = rn(2);
+	s_rts.m_valid_alpha_high = rn(2);
+	memset(static_cast<void*>(&s_ft), 0, sizeof(s_ft));
+	s_ft.m_TEX0.TBW = rn(6) ? 1 + rn(16) : 0;
+	s_ft.m_valid = GSVector4i(0, 0, 64 * (1 + (int)rn(12)), 32 * (1 + (int)rn(20)));
+	s_tex->m_target = rn(2);
+	s_tex->m_from_target = rn(3) ? ref_tgt(&s_ft) : nullptr;
+	s_tex->m_from_target_TEX0.U64 = ((u64)rnd() << 32) | rnd();
+	s_tex->m_from_target_TEX0.TBW = rn(6) ? 1 + rn(16) : 0;
+	s_tex->m_TEX0.TBW = 1 + rn(16);
+	s_tex->m_unscaled_size = GSVector2i(64 * (1 + (int)rn(10)), 32 * (1 + (int)rn(16)));
+	if (!s_tex->m_from_target)
+		s_tex->m_target = false;
+	if (!rn(4))
+		convert_case(r);
+	memcpy(static_cast<void*>(s_vtxs), s_vtx, sizeof(s_vtx));
+	memcpy(s_idxs, s_idx, sizeof(s_idx));
+	if (!s_crafted && rn(3))
+	{
+		/* (a shuffle detected, as the draw goes on to draw it) */
+		restore();
+		gs_hw_detect_texture_shuffle(s_r);
+		gs_hw_detect_texture_shuffle_second_pass(s_r, &s_rt, s_tex);
+		h.m_texture_shuffle_info = s_r->hw.m_texture_shuffle_info;
+	}
 }
 
 /* --- the comparisons ----------------------------------------------------- */
+
+/* The shuffle info's padding cleared: it is copied or not as the
+ * compiler likes, and means nothing */
+static void canon(gs_renderer_hw* r)
+{
+	unsigned char* p = reinterpret_cast<unsigned char*>(&r->hw.m_texture_shuffle_info);
+	const size_t end = offsetof(GSHWTextureShuffleInfo, real_16_bit_source) + 1;
+	memset(p + end, 0, sizeof(GSHWTextureShuffleInfo) - end);
+}
+
+/* Garbage where the C's locals will be, for a field left unset to show */
+static void __attribute__((noinline)) scribble_stack(void)
+{
+	volatile unsigned char junk[4096];
+	for (size_t i = 0; i < sizeof(junk); i++)
+		junk[i] = 0xA5;
+}
 
 template <typename F, typename G>
 static void both_bool(const char* what, F c, G ref)
 {
 	restore();
+	scribble_stack();
 	const bool a = c(s_r);
+	canon(s_r);
 	std::vector<unsigned char> ca(reinterpret_cast<unsigned char*>(s_r), reinterpret_cast<unsigned char*>(s_r) + sizeof(*s_r));
-	static unsigned char rta[sizeof(gs_tc_target)];
+	static unsigned char rta[sizeof(gs_tc_target)], va[sizeof(s_vtx)];
+	static u16 ia[NV];
 	memcpy(rta, &s_rt, sizeof(s_rt));
+	memcpy(va, s_vtx, sizeof(s_vtx));
+	memcpy(ia, s_idx, sizeof(s_idx));
 	restore();
 	const bool b = ref(ref_of(s_r));
+	canon(s_r);
+	if ((memcmp(va, s_vtx, sizeof(s_vtx)) != 0 || memcmp(ia, s_idx, sizeof(s_idx)) != 0) && s_fails++ < 25)
+		printf("  FAIL: %s leaves the vertices otherwise (case %lu)\n", what, s_case);
 	if (a != b && s_fails++ < 25)
 		printf("  FAIL: %s returns %d, the C++ %d (case %lu)\n", what, a, b, s_case);
 	if (memcmp(ca.data(), s_r, sizeof(*s_r)) != 0 && s_fails++ < 25)
@@ -547,7 +684,7 @@ static void run_case(void)
 	both_bool("NextDrawMatchesShuffle", [](gs_renderer_hw* r) { return gs_hw_next_draw_matches_shuffle(r); },
 		[](GSRendererHW* r) { return r->NextDrawMatchesShuffle(); });
 	both_bool("IsSplitTextureShuffle", [](gs_renderer_hw* r) { return gs_hw_is_split_texture_shuffle(r, &s_rt); },
-		[](GSRendererHW* r) { return r->IsSplitTextureShuffle(&s_rt); });
+		[](GSRendererHW* r) { return r->IsSplitTextureShuffle(ref_tgt(&s_rt)); });
 	both_rect("GetSplitTextureShuffleDrawRect", [](gs_renderer_hw* r, int* o) { gs_hw_split_texture_shuffle_draw_rect(r, o); },
 		[](GSRendererHW* r) { return r->GetSplitTextureShuffleDrawRect(); });
 	both_bool("GetEffectiveTextureShuffleFbmsk",
@@ -557,16 +694,33 @@ static void run_case(void)
 		[](GSRendererHW* r) { r->DetectTextureShuffle(); return true; });
 	both_bool("DetectTextureShuffleSecondPass",
 		[](gs_renderer_hw* r) { gs_hw_detect_texture_shuffle_second_pass(r, &s_rt, s_tex); return true; },
-		[](GSRendererHW* r) { r->DetectTextureShuffleSecondPass(&s_rt, s_tex); return true; });
+		[](GSRendererHW* r) { r->DetectTextureShuffleSecondPass(ref_tgt(&s_rt), ref_src(s_tex)); return true; });
 	both_bool("detect then second pass",
 		[](gs_renderer_hw* r) { gs_hw_detect_texture_shuffle(r); gs_hw_detect_texture_shuffle_second_pass(r, &s_rt, s_tex); return true; },
-		[](GSRendererHW* r) { r->DetectTextureShuffle(); r->DetectTextureShuffleSecondPass(&s_rt, s_tex); return true; });
+		[](GSRendererHW* r) { r->DetectTextureShuffle(); r->DetectTextureShuffleSecondPass(ref_tgt(&s_rt), ref_src(s_tex)); return true; });
+	both_bool("ConvertSpriteTextureShuffle",
+		[](gs_renderer_hw* r) { gs_hw_convert_sprite_texture_shuffle(r, &s_rt, s_tex); return true; },
+		[](GSRendererHW* r) { r->ConvertSpriteTextureShuffle(ref_tgt(&s_rt), ref_src(s_tex)); return true; });
+	both_bool("EmulateTextureShuffleAndFbmask",
+		[](gs_renderer_hw* r) { gs_hw_emulate_texture_shuffle_and_fbmask(r, &s_rt, s_tex); return true; },
+		[](GSRendererHW* r) { r->EmulateTextureShuffleAndFbmask(ref_tgt(&s_rt), ref_src(s_tex)); return true; });
 	both_bool("ChannelShuffleCovered", [](gs_renderer_hw* r) { return gs_hw_channel_shuffle_covered(r); },
 		[](GSRendererHW* r) { return r->ChannelShuffleCovered(); });
 	both_bool("MagnifiesTexture", [](gs_renderer_hw* r) { return gs_hw_magnifies_texture(r); },
 		[](GSRendererHW* r) { return r->MagnifiesTexture(); });
 	both_bool("ShuffleKeepsLayout", [](gs_renderer_hw* r) { return gs_hw_shuffle_keeps_layout(r); },
 		[](GSRendererHW* r) { return r->ShuffleKeepsLayout(); });
+	for (int k = 0; k < 4; k++)
+	{
+		/* (a rect on a page's edges) */
+		const u32 psm = pickl<u32>({PSMCT32, PSMCT16, PSMT8});
+		const GSVector2i pgs = gs_lm_psm_table[psm].pgs;
+		const int px = (int)rn(4) * pgs.x, py = (int)rn(4) * pgs.y;
+		restore();
+		s_r->gs.m_r = GSVector4i(px + (int)rn(3) * 8, py + (int)rn(3) * 4, px + pgs.x - 1 + (int)rn(3), py + pgs.y - 1 + (int)rn(3));
+		const bool a = gs_hw_draw_within_page(s_r, psm);
+		CHECK(a == ref_of(s_r)->DrawWithinPage(psm), "DrawWithinPage (edges)");
+	}
 	{
 		const u32 psm = pickl<u32>({PSMCT32, PSMCT16, PSMT8, PSMT4, PSMZ32});
 		restore();

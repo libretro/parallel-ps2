@@ -8,14 +8,27 @@
 #include "GS/GSState.h"
 #include "GS/GSLocalMemory.h"
 #include "GS/Renderers/HW/GSRendererHWState.h"
+/* (the device: GSDevice over g_gs_device_c, the driver's) */
 
 /* The texture cache's surfaces, as the tests take them */
+class GSTCTarget : public gs_tc_target
+{
+public:
+	GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); }
+};
+class GSTCSource : public gs_tc_source
+{
+public:
+	GSVector4i GetUnscaledRect() const { return GSVector4i::loadh(m_unscaled_size); }
+};
 class GSTextureCache
 {
 public:
-	using Target = gs_tc_target;
-	using Source = gs_tc_source;
+	using Target = GSTCTarget;
+	using Source = GSTCSource;
 };
+static inline GSTCTarget* ref_tgt(gs_tc_target* t) { return static_cast<GSTCTarget*>(t); }
+static inline GSTCSource* ref_src(gs_tc_source* t) { return static_cast<GSTCSource*>(t); }
 
 class GSRendererHW : public GSState, public gs_hw_state
 {
@@ -23,6 +36,12 @@ public:
 	using TextureShuffleType = GSHWTextureShuffleType;
 	using TextureShuffleChannels = GSHWTextureShuffleChannels;
 	using TextureShuffleInfo = GSHWTextureShuffleInfo;
+	enum
+	{
+		SHUFFLE_READ = 1,
+		SHUFFLE_WRITE,
+		SHUFFLE_READWRITE,
+	};
 
 	gs_renderer_hw* AsC() { return reinterpret_cast<gs_renderer_hw*>(static_cast<gs_state*>(this)); }
 
@@ -46,6 +65,10 @@ public:
 	bool DrawWithinPage(u32 psm) const;
 	bool MagnifiesTexture() const;
 	bool ShuffleKeepsLayout() const;
+	template <u32 primclass, bool fst>
+	void ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 };
 
 /* The stand-in over the C renderer's storage (it is never constructed:

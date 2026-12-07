@@ -73,6 +73,12 @@ bool gs_hw_is_split_texture_shuffle(gs_renderer_hw* r, const gs_tc_target* rt);
 void gs_hw_split_texture_shuffle_draw_rect(const gs_renderer_hw* r, int out[4]);
 /* The channels a 16-bit frame's mask keeps, as a 32-bit mask */
 u32 gs_hw_texture_shuffle_fbmsk(const gs_renderer_hw* r);
+/* The shuffle's sprites redrawn as one quad over what it reads and
+ * writes, as 32-bit pixels (m_r, the vertices, the scissor, the bounds) */
+void gs_hw_convert_sprite_texture_shuffle(gs_renderer_hw* r, gs_tc_target* rt, const gs_tc_source* tex);
+/* The draw config for a texture shuffle (converted as above) or for the
+ * frame mask of any other draw */
+void gs_hw_emulate_texture_shuffle_and_fbmask(gs_renderer_hw* r, gs_tc_target* rt, const gs_tc_source* tex);
 /* The rect num_pages pages of a buffer bw pages wide cover */
 void gs_hw_draw_rect_for_pages(u32 bw, u32 psm, u32 num_pages, int out[4]);
 

@@ -842,3 +842,565 @@ bool GSRendererHW::ChannelShuffleCovered() const
 	r += GSVector4i((page % tbw) * m_last_channel_shuffle_pgs.x, (page / tbw) * m_last_channel_shuffle_pgs.y).xyxy();
 	return r.rintersect(m_channel_shuffle_written).eq(r);
 }
+
+template<u32 primclass, bool fst>
+void GSRendererHW::ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+{
+	const GSVector4i xyof = m_context->scissor.xyof.xyxy();
+	const float tw = static_cast<float>(1 << m_cached_ctx.TEX0.TW);
+	const float th = static_cast<float>(1 << m_cached_ctx.TEX0.TH);
+	const bool bilinear = m_vt.IsRealLinear();
+	
+	// Copy the attributes from the provoking vertex.
+	GSVertex v_default = primclass == GS_SPRITE_CLASS ? m_vertex.buff[1] : m_vertex.buff[2];
+
+	const auto SetTexCoords = [&](float u, float v, GSVertex& vtx_out) {
+		if constexpr (fst)
+		{
+			vtx_out.U = static_cast<u32>(static_cast<s32>(u * 16.0f));
+			vtx_out.V = static_cast<u32>(static_cast<s32>(v * 16.0f));
+		}
+		else
+		{
+			vtx_out.ST.S = u / tw;
+			vtx_out.ST.T = v / th;
+			vtx_out.RGBAQ.Q = 1.0f;
+		}
+	};
+
+	const auto SetPosCoords = [&](float x, float y, GSVertex& vtx_out) {
+		/* Left of or above the offset is negative: signed, as the
+		 * 16-bit register wraps it. */
+		vtx_out.XYZ.X = xyof.x + static_cast<s32>(x * 16.0f);
+		vtx_out.XYZ.Y = xyof.y + static_cast<s32>(y * 16.0f);
+	};
+
+	const auto WriteQuad = [&](const GSVector4& xy, GSVector4 uv, GSVertex*& vout, u16*& iout) {
+		if (bilinear)
+		{
+			// Translate to texel center for bilinear.
+			uv += GSVector4(0.5f);
+		}
+
+		if constexpr (primclass == GS_SPRITE_CLASS)
+		{
+			vout[0] = v_default;
+			vout[1] = v_default;
+
+			SetPosCoords(xy.x, xy.y, vout[0]);
+			SetPosCoords(xy.z, xy.w, vout[1]);
+
+			SetTexCoords(uv.x, uv.y, vout[0]);
+			SetTexCoords(uv.z, uv.w, vout[1]);
+
+			iout[0] = 0;
+			iout[1] = 1;
+
+			vout += 2;
+			iout += 2;
+		}
+		else
+		{
+			vout[0] = v_default;
+			vout[1] = v_default;
+			vout[2] = v_default;
+			vout[3] = v_default;
+
+			SetPosCoords(xy.x, xy.y, vout[0]);
+			SetPosCoords(xy.z, xy.y, vout[1]);
+			SetPosCoords(xy.x, xy.w, vout[2]);
+			SetPosCoords(xy.z, xy.w, vout[3]);
+
+			SetTexCoords(uv.x, uv.y, vout[0]);
+			SetTexCoords(uv.z, uv.y, vout[1]);
+			SetTexCoords(uv.x, uv.w, vout[2]);
+			SetTexCoords(uv.z, uv.w, vout[3]);
+
+			iout[0] = 0;
+			iout[1] = 1;
+			iout[2] = 2;
+			iout[3] = 1;
+			iout[4] = 2;
+			iout[5] = 3;
+
+			vout += 4;
+			iout += 6;
+		}
+	};
+
+	// Compensates for the 8 pixel offsetting done by the shuffle to write to specific channels.
+	// Some games also add small offsets to compensate for GS rounding errors with nearest.
+	const auto ShiftAlignRect = [&](const GSVector4& rf) {
+		GSVector4i ri;
+		
+		const float rf_w = rf.z - rf.x;
+		if (m_texture_shuffle_info.type != TextureShuffleType::TwoPixel || rf_w >= 8.0f)
+		{
+			// Snap to nearest column.
+			const GSVector4 rf_snapped = (rf / 8.0f).round<Round_NearestInt>() * 8.0f;
+			ri = GSVector4i(rf_snapped);
+			
+			// Offset in case there is a vertical shift.
+			const GSVector4 rf_offset = (rf - rf_snapped).round<Round_Truncate>();
+			ri = ri.blend32<0xA>(ri + GSVector4i(rf_offset));
+		}
+		else
+		{
+			// Powerdrome two pixel shuffle: rects are only 1 or 2 pixels so use a different
+			// heuristic to adjust the coords. Should not be used for other shuffles.
+			ri = GSVector4i(rf.floor()) + GSVector4i(0, 0, 1, 1);
+		}
+
+		const int w = ri.width();
+		if (w >= 8 && (w & 8))
+		{
+			ri = ri.ralign<Align_Outside>(GSVector2i(16, 1));
+		}
+		else if (ri.x & 8)
+		{
+			ri.x -= 8;
+			ri.z -= 8;
+		}
+		else if (ri.z & 8)
+		{
+			ri.x += 8;
+			ri.z += 8;
+		}
+		return ri;
+	};
+
+	m_r = ShiftAlignRect(m_vt.m_min.p.xyxy(m_vt.m_max.p));
+	GSVector4i tex_r = ShiftAlignRect(m_vt.m_min.t.xyxy(m_vt.m_max.t));
+	GSVector4i scissor_r = ShiftAlignRect(GSVector4(m_context->scissor.in));
+
+
+	// Heuristics for determining the region to use for the shuffle.
+	bool half_x = true;
+	bool half_y = true;
+	bool half_u = true;
+	bool half_v = true;
+
+	if (m_texture_shuffle_info.real_16_bit_source)
+	{
+		half_u = false;
+		half_v = false;
+	}
+
+	if (m_split_texture_shuffle_pages > 0 ||
+		m_texture_shuffle_info.type == TextureShuffleType::TwoPixel ||
+		m_texture_shuffle_info.type == TextureShuffleType::HackShuffle)
+	{
+		half_x = false;
+		half_y = false;
+		half_u = false;
+		half_v = false;
+	}
+	else if (m_texture_shuffle_info.type == TextureShuffleType::GappedSwizzle)
+	{
+		// Currently, this shuffle is done with the NFS CRC hack.
+		// It is a split texture shuffle, but the draws are skipped with the hack instead of
+		// being combined in the usual way, so we need to adjust the draw rect here.
+		half_x = false;
+		half_y = false;
+		half_u = false;
+		half_v = false;
+
+		m_r = rt->GetUnscaledRect();
+		tex_r = tex->GetUnscaledRect();
+		scissor_r = m_r;
+
+	}
+	else if (m_texture_shuffle_info.type == TextureShuffleType::Swizzle ||
+	    m_texture_shuffle_info.type == TextureShuffleType::SwizzleTex32)
+	{
+		if (m_cached_ctx.FRAME.FBW == rt->m_TEX0.TBW * 2)
+		{
+			half_y = false;
+		}
+		else
+		{
+			half_x = false;
+		}
+
+		half_u = false;
+		half_v = false;
+	}
+	else if (m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block())
+	{
+		// Handle non-recursive draws.
+		// No super source of truth here, since the width can get batted around, the valid is probably our best bet.
+		// Dogs will reuse the Z in a different size format for a completely unrelated draw with an FBW of 2,
+		// then go back to using it in full width.
+
+		const bool tex_tbw_is_wrong =
+			tex->m_target &&
+			(static_cast<int>(tex->m_from_target_TEX0.TBW * 64) < tex->m_from_target->m_valid.z / 2);
+
+		const u32 draw_bw = pcsx2_max_i(m_r.z / 64, 1);
+
+		const bool single_direction_doubled =
+			((m_r.w > rt->m_valid.w) != (m_r.z > rt->m_valid.z)) ||
+			(IsSinglePageDraw() && m_r.height() > 32);
+
+		if (tex_tbw_is_wrong || (rt->m_TEX0.TBW % draw_bw) == 0 || single_direction_doubled)
+		{
+			u32 max_tex_draw_width = pcsx2_min_i(m_r.z, 1 << m_cached_ctx.TEX0.TW);
+
+			const u32 clamp_minu = m_context->CLAMP.MINU;
+			const u32 clamp_maxu = m_context->CLAMP.MAXU;
+
+			switch (m_context->CLAMP.WMS)
+			{
+				case CLAMP_REGION_CLAMP:
+					max_tex_draw_width = pcsx2_min_i(max_tex_draw_width, clamp_maxu);
+					break;
+				case CLAMP_REGION_REPEAT:
+					max_tex_draw_width = pcsx2_min_i(max_tex_draw_width, (clamp_maxu | clamp_minu));
+					break;
+				default:
+					break;
+			}
+
+			const int width_diff =
+				static_cast<int>(m_env.CTXT[m_env.PRIM.CTXT].TEX0.TBW) -
+				static_cast<int>((m_cached_ctx.FRAME.FBW + 1) >> 1);
+			
+			// We can check the future for a clue as this can be more accurate,
+			// be careful of different draws like channel shuffles or single page draws.
+			if (m_env.PRIM.TME && m_env.CTXT[m_env.PRIM.CTXT].TEX0.TBP0 == m_cached_ctx.FRAME.Block() &&
+				GSLocalMemory::m_psm[m_env.CTXT[m_env.PRIM.CTXT].TEX0.PSM].bpp == 32 && width_diff >= 0)
+			{
+				// width_diff will be zero is both are BW == 1, so be careful of that.
+				const bool keep_width = width_diff > 0 || (m_cached_ctx.FRAME.FBW == 1 && width_diff == 0);
+
+				// Draw is double width and the draw is twice the width of the next draws texture.
+				if ((!keep_width && max_tex_draw_width >= m_cached_ctx.FRAME.FBW * 64) ||
+					(single_direction_doubled && m_r.z >= rt->m_valid.z * 2))
+				{
+					half_v = false;
+					half_y = false;
+				}
+				else
+				{
+					half_u = false;
+					half_x = false;
+				}
+			}
+			else
+			{
+				const u32 tex_width =
+					tex_tbw_is_wrong ? tex->m_from_target->m_valid.z :
+					tex->m_target ? tex->m_from_target_TEX0.TBW * 64 :
+					max_tex_draw_width;
+
+				const u32 tex_tbw = tex->m_target ? tex->m_from_target_TEX0.TBW : tex->m_TEX0.TBW;
+
+				if ((m_cached_ctx.TEX0.TBW * 64 >= tex_width * 2) && (tex_tbw != m_cached_ctx.TEX0.TBW))
+				{
+					half_v = false;
+					half_y = false;
+				}
+				else
+				{
+					half_u = false;
+					half_x = false;
+				}
+			}
+		}
+		else
+		{
+			half_v = false;
+			half_y = false;
+			half_u = false;
+			half_x = false;
+		}
+	}
+	else
+	{
+		// Handle recursive draws.
+
+		const GSVector2i& frame_pgs = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs;
+
+		const u32 draw_page_width = m_r.width() / frame_pgs.x;
+
+		if (draw_page_width != 1 && (m_r.w <= rt->m_valid.w) &&
+			((m_r.z > static_cast<int>(m_cached_ctx.FRAME.FBW * 64)) || (rt->m_TEX0.TBW < m_cached_ctx.FRAME.FBW)))
+		{
+			half_y = false;
+			half_v = false;
+		}
+		else
+		{
+			half_x = false;
+			half_u = false;
+		}
+	}
+
+
+	if (half_x)
+	{
+		m_r.x /= 2;
+		m_r.z /= 2;
+		scissor_r.x /= 2;
+		scissor_r.z /= 2;
+	}
+
+	if (half_y)
+	{
+		m_r.y /= 2;
+		m_r.w /= 2;
+		scissor_r.y /= 2;
+		scissor_r.w /= 2;
+	}
+
+	if (half_u)
+	{
+		tex_r.x /= 2;
+		tex_r.z /= 2;
+	}
+
+	if (half_v)
+	{
+		tex_r.y /= 2;
+		tex_r.w /= 2;
+	}
+
+	// Special case used in Call of Duty - World at War where it doubles the height and halves the width,
+	// but the height is double doubled. Check the height of the original texture,
+	// if it's half of the draw height, then make it wide instead.
+	if (half_v && tex->m_from_target && m_cached_ctx.TEX0.TBW == m_cached_ctx.FRAME.FBW &&
+		tex->m_from_target->m_TEX0.TBW == (m_cached_ctx.TEX0.TBW * 2) &&
+		static_cast<int>(m_cached_ctx.TEX0.TBW * 64) == m_r.z &&
+		m_r.w > tex->m_from_target->m_valid.w)
+	{
+		m_r.x *= 2;
+		m_r.z *= 2;
+		m_r.y /= 2;
+		m_r.w /= 2;
+
+		scissor_r.x *= 2;
+		scissor_r.z *= 2;
+		scissor_r.y /= 2;
+		scissor_r.w /= 2;
+
+		tex_r.x *= 2;
+		tex_r.z *= 2;
+		tex_r.y /= 2;
+		tex_r.w /= 2;
+
+	}
+
+
+	m_vt.m_min.p.x = static_cast<float>(m_r.x);
+	m_vt.m_min.p.y = static_cast<float>(m_r.y);
+	m_vt.m_max.p.x = static_cast<float>(m_r.z);
+	m_vt.m_max.p.y = static_cast<float>(m_r.w);
+
+	m_vt.m_min.t.x = static_cast<float>(tex_r.x);
+	m_vt.m_min.t.y = static_cast<float>(tex_r.y);
+	m_vt.m_max.t.x = static_cast<float>(tex_r.z);
+	m_vt.m_max.t.y = static_cast<float>(tex_r.w);
+
+	m_context->scissor.in = scissor_r;
+
+	m_index.tail = 0;
+	m_vertex.head = m_vertex.tail = m_vertex.next = 0;
+
+	GSVertex* vout = m_vertex.buff;
+	u16* iout = m_index.buff;
+
+	WriteQuad(GSVector4(m_r), GSVector4(tex_r), vout, iout);
+
+	m_index.tail = iout - m_index.buff;
+	m_vertex.head = m_vertex.tail = m_vertex.next = vout - m_vertex.buff;
+}
+
+void GSRendererHW::ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+{
+	if (m_vt.m_primclass == GS_SPRITE_CLASS)
+	{
+		if (PRIM->FST)
+		{
+			ConvertSpriteTextureShuffleImpl<GS_SPRITE_CLASS, true>(rt, tex);
+		}
+		else
+		{
+			ConvertSpriteTextureShuffleImpl<GS_SPRITE_CLASS, false>(rt, tex);
+		}
+	}
+	else if (m_vt.m_primclass == GS_TRIANGLE_CLASS)
+	{
+		if (PRIM->FST)
+		{
+			ConvertSpriteTextureShuffleImpl<GS_TRIANGLE_CLASS, true>(rt, tex);
+		}
+		else
+		{
+			ConvertSpriteTextureShuffleImpl<GS_TRIANGLE_CLASS, false>(rt, tex);
+		}
+	}
+	else
+	{
+	}
+}
+
+void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+{
+	// Uncomment to disable texture shuffle emulation.
+	// m_texture_shuffle_info.Disable();
+
+	const bool enable_fbmask_emulation = GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
+	const GSDevice::FeatureSupport features = g_gs_device->Features();
+
+	if (m_texture_shuffle_info)
+	{
+		m_conf.ps.shuffle = 1;
+		m_conf.ps.dst_fmt = GSLocalMemory::PSM_FMT_32;
+
+		u32 process_rg = 0;
+		u32 process_ba = 0;
+		bool shuffle_across = true;
+
+		ConvertSpriteTextureShuffle(rt, tex);
+
+		// Derive the per-channel shader flags from the classifier result
+		// instead of the old conversion out-params.
+		if (m_texture_shuffle_info.channels & TextureShuffleChannels_ReadRedGreen)
+			process_rg |= SHUFFLE_READ;
+		if (m_texture_shuffle_info.channels & TextureShuffleChannels_ReadBlueAlpha)
+			process_ba |= SHUFFLE_READ;
+		if (m_texture_shuffle_info.channels & TextureShuffleChannels_WriteRedGreen)
+			process_rg |= SHUFFLE_WRITE;
+		if (m_texture_shuffle_info.channels & TextureShuffleChannels_WriteBlueAlpha)
+			process_ba |= SHUFFLE_WRITE;
+		shuffle_across = (m_texture_shuffle_info.channels & TextureShuffleChannels_ShuffleAcross) != 0;
+
+		// If date is enabled you need to test the green channel instead of the alpha channel.
+		// Only enable this code in DATE mode to reduce the number of shaders.
+		m_conf.ps.write_rg = (process_rg & SHUFFLE_WRITE) && features.texture_barrier && m_cached_ctx.TEST.DATE;
+		m_conf.ps.real16src = m_texture_shuffle_info.real_16_bit_source;
+		m_conf.ps.shuffle_same = m_texture_shuffle_info.SameGroupShuffle();
+		// Please bang my head against the wall!
+		// 1/ Reduce the frame mask to a 16 bit format
+		const u32 m = m_cached_ctx.FRAME.FBMSK & GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
+
+		// fbmask is converted to a 16bit version to represent the 2 32bit channels it's writing to.
+		// The lower 8 bits represents the Red/Blue channels, the top 8 bits is Green/Alpha, depending on write_ba.
+		const u32 fbmask = ((m >> 3) & 0x1F) | ((m >> 6) & 0x3E0) | ((m >> 9) & 0x7C00) | ((m >> 16) & 0x8000);
+		// r = rb mask, g = ga mask
+		const GSVector2i rb_ga_mask = GSVector2i(fbmask & 0xFF, (fbmask >> 8) & 0xFF);
+
+		m_conf.ps.process_rg = process_rg;
+		m_conf.ps.process_ba = process_ba;
+		m_conf.ps.shuffle_across = shuffle_across;
+		// Ace Combat 04 sets FBMSK to 0 for the shuffle, duplicating RG across RGBA.
+		// Given how touchy texture shuffles are, I'm not ready to make it 100% dependent on the real FBMSK yet.
+		// TODO: Remove this if, and see what breaks.
+		m_conf.colormask.wrgba = 0;
+
+		// 2 Select the new mask
+		if (rb_ga_mask.r != 0xFF)
+		{
+			if (process_ba & SHUFFLE_WRITE)
+				m_conf.colormask.wb = 1;
+
+			if (process_rg & SHUFFLE_WRITE)
+				m_conf.colormask.wr = 1;
+			if (rb_ga_mask.r)
+				m_conf.ps.fbmask = 1;
+		}
+
+		if (rb_ga_mask.g != 0xFF)
+		{
+			if (process_ba & SHUFFLE_WRITE)
+				m_conf.colormask.wa = 1;
+
+			if (process_rg & SHUFFLE_WRITE)
+				m_conf.colormask.wg = 1;
+			if (rb_ga_mask.g)
+				m_conf.ps.fbmask = 1;
+		}
+
+		if (m_conf.ps.fbmask && enable_fbmask_emulation)
+		{
+			m_conf.cb_ps.FbMask.r = rb_ga_mask.r;
+			m_conf.cb_ps.FbMask.g = rb_ga_mask.g;
+			m_conf.cb_ps.FbMask.b = rb_ga_mask.r;
+			m_conf.cb_ps.FbMask.a = rb_ga_mask.g;
+
+			m_conf.require_one_barrier = true;
+		}
+		else
+		{
+			m_conf.ps.fbmask = 0;
+		}
+
+		// Set dirty alpha on target, but only if we're actually writing to it.
+		rt->m_valid_alpha_low |= m_conf.colormask.wa;
+		rt->m_valid_alpha_high |= m_conf.colormask.wa;
+
+		// Once we draw the shuffle, no more buffering.
+		m_split_texture_shuffle_pages = 0;
+		m_split_texture_shuffle_pages_high = 0;
+		m_split_texture_shuffle_start_FBP = 0;
+		m_split_texture_shuffle_start_TBP = 0;
+
+		// Get rid of any clamps, we're basically overriding this (more of an issue for D3D).
+		if (m_cached_ctx.CLAMP.WMS > CLAMP_CLAMP)
+			m_cached_ctx.CLAMP.WMS = m_cached_ctx.CLAMP.WMS == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+		if (m_cached_ctx.CLAMP.WMT > CLAMP_CLAMP)
+			m_cached_ctx.CLAMP.WMT = m_cached_ctx.CLAMP.WMT == CLAMP_REGION_CLAMP ? CLAMP_CLAMP : CLAMP_REPEAT;
+
+		m_primitive_covers_without_gaps = rt->m_valid.rintersect(m_r).eq(rt->m_valid) ? NoGapsType::FullCover : NoGapsType::GapsFound;
+	}
+	else
+	{
+		m_conf.ps.dst_fmt = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmt;
+
+		// Don't allow only unused bits on 16bit format to enable fbmask,
+		// let's set the mask to 0 in such cases.
+		int fbmask = static_cast<int>(m_cached_ctx.FRAME.FBMSK);
+		const int fbmask_r = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
+		fbmask &= fbmask_r;
+		const GSVector4i fbmask_v = GSVector4i::load(fbmask);
+		const GSVector4i fbmask_vr = GSVector4i::load(fbmask_r);
+		const int ff_fbmask = fbmask_v.eq8(fbmask_vr).mask();
+		const int zero_fbmask = fbmask_v.eq8(GSVector4i::zero()).mask();
+
+		m_conf.colormask.wrgba = ~ff_fbmask; // Enable channel if at least 1 bit is 0
+
+		m_conf.ps.fbmask = enable_fbmask_emulation && (~ff_fbmask & ~zero_fbmask & 0xF);
+
+		if (m_conf.ps.fbmask)
+		{
+			m_conf.cb_ps.FbMask = fbmask_v.u8to32();
+			// Only alpha is special here, I think we can take a very unsafe shortcut
+			// Alpha isn't blended on the GS but directly copyied into the RT.
+			//
+			// Behavior is clearly undefined however there is a high probability that
+			// it will work. Masked bit will be constant and normally the same everywhere
+			// RT/FS output/Cached value.
+			//
+			// Just to be sure let's add a new safe hack for unsafe access :)
+			//
+			// Here the GL spec quote to emphasize the unexpected behavior.
+			/*
+			   - If a texel has been written, then in order to safely read the result
+			   a texel fetch must be in a subsequent Draw separated by the command
+
+			   void TextureBarrier(void);
+
+			   TextureBarrier() will guarantee that writes have completed and caches
+			   have been invalidated before subsequent Draws are executed.
+			 */
+			// No blending so hit unsafe path.
+			if (!PRIM->ABE || !(~ff_fbmask & ~zero_fbmask & 0x7) || !g_gs_device->Features().texture_barrier)
+				m_conf.require_one_barrier = true;
+			else
+			{
+				// The safe and accurate path (but slow)
+				m_conf.require_full_barrier = true;
+			}
+		}
+	}
+}
