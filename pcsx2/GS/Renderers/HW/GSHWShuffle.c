@@ -1226,3 +1226,222 @@ void gs_hw_emulate_texture_shuffle_and_fbmask(gs_renderer_hw* r, gs_tc_target* r
 		}
 	}
 }
+
+/* --- channel shuffles ----------------------------------------------------- */
+
+/* ChannelFetch, the shaders' */
+#define CH_NONE 0
+#define CH_RED 1
+#define CH_GREEN 2
+#define CH_BLUE 3
+#define CH_ALPHA 4
+#define CH_GXBY 6
+
+/* What a channel shuffle the shaders know reads, or CH_NONE; -1 for one
+ * they do not (test: nothing set) */
+static int channel_of(gs_renderer_hw* r, const gs_tc_target* src, bool test_only)
+{
+	gs_hw_draw_config* c = &r->hw.m_conf;
+	const GIFRegCLAMP cl = CC(r).CLAMP;
+
+	if (((const gs_texture*)src->m_texture)->m_type == GS_TEXTYPE_DEPTH_STENCIL && !src->m_32_bits_fmt)
+	{
+		/* Urban Chaos copies depth to green, Tales of Abyss to alpha
+		 * (green masked) */
+		if (test_only)
+			return CH_NONE;
+		if ((CC(r).FRAME.FBMSK & 0x00FF0000) == 0x00FF0000)
+			c->ps.tales_of_abyss_hle = 1;
+		else
+			c->ps.urban_chaos_hle = 1;
+		return CH_NONE;
+	}
+	if (r->gs.m_index.tail <= 64 && cl.WMT == 3)
+		/* Blood Will Tell's, some other effect (Tales of Abyss and Tekken 5
+		 * would land here, but go above) */
+		return -1;
+	if (cl.WMS == 3 && (cl.MAXU & 0x8) == 8)
+	{
+		/* MGS3, Killzone */
+		if (test_only)
+			return CH_NONE;
+		c->ps.channel = ((cl.WMT != 3 && (r->gs.m_vertex.buff[r->gs.m_index.buff[0]].f.V & 0x20) == 0) ||
+			(cl.WMT == 3 && (cl.MAXV & 0x2) == 0)) ? CH_BLUE : CH_ALPHA;
+		return CH_NONE;
+	}
+	if (cl.WMS == 3 && (cl.MINU & 0x8) == 0)
+	{
+		/* red or green by V: 0-1 likely the top, red; 2-3 the bottom
+		 * (depending on the texture's base) */
+		const bool green = r->gs.PRIM->FST && (r->gs.m_vertex.buff[0].f.V & 32);
+		if (test_only)
+			return CH_NONE;
+		if (green && (CC(r).FRAME.FBMSK & 0x00FFFFFF) == 0x00FFFFFF)
+		{
+			/* Terminator 3: blue's low bits from green's high (the CLUT
+			 * could tell too) */
+			const int blue_mask = (int)(CC(r).FRAME.FBMSK >> 24);
+			int blue_shift = -1;
+			switch (blue_mask)
+			{
+				case 0xFE: blue_shift = 1; break;
+				case 0xFC: blue_shift = 2; break;
+				case 0xF8: blue_shift = 3; break;
+				case 0xF0: blue_shift = 4; break;
+				case 0xE0: blue_shift = 5; break;
+				case 0xC0: blue_shift = 6; break;
+				case 0x80: blue_shift = 7; break;
+				default: break;
+			}
+			if (blue_shift >= 0)
+			{
+				int* cs = (int*)&c->cb_ps.ChannelShuffle;
+				cs[0] = blue_mask;
+				cs[1] = blue_shift;
+				cs[2] = ~blue_mask & 0xFF;
+				cs[3] = 8 - blue_shift;
+				c->ps.channel = CH_GXBY;
+				CC(r).FRAME.FBMSK = 0x00FFFFFF;
+			}
+			else
+				c->ps.channel = CH_GREEN;
+		}
+		else
+			/* Pop's red */
+			c->ps.channel = green ? CH_GREEN : CH_RED;
+		return CH_NONE;
+	}
+	{
+		/* The lowest UV tells the channel (Ape Escape 2, Everybody's
+		 * Tennis and Golf, Okage, Valkyrie Profile 2), the draw page
+		 * aligned against false ones. (Both the UV's block in its page and
+		 * the draw's must be the first: the C++ compared them over four
+		 * lanes, the draw's other two 0.) */
+		const gs_psm_attr* t_psm = &gs_psm[CC(r).TEX0.PSM];
+		const gs_psm_attr* f_psm = &gs_psm[CC(r).FRAME.PSM];
+		const gs_rectf* mt = V4F(VT(r).m_min.t);
+		const gs_recti* m = V4I(r->gs.m_r);
+		int uv[4], mr[4];
+		int ch = CH_NONE;
+		trunc4(mt->x, mt->y, 0.0f, 0.0f, uv);
+		mr[0] = m->x;
+		mr[1] = m->y;
+		mr[2] = m->z;
+		mr[3] = m->w;
+		if (gs_lm_page_aligned_mask(src->m_TEX0.PSM, mr) == 0xffff && uv[0] / t_psm->bs.x == 0 && uv[1] / t_psm->bs.y == 0 &&
+			(m->x & (f_psm->pgs.x - 1)) / f_psm->bs.x == 0 && (m->y & (f_psm->pgs.y - 1)) / f_psm->bs.y == 0)
+		{
+			if (uv[0] == 0 && uv[1] == 0)
+				ch = CH_RED;
+			else if (uv[0] == 0 && uv[1] == 2)
+				ch = CH_GREEN;
+			else if (uv[0] == 8 && uv[1] == 0)
+				ch = CH_BLUE;
+			else if (uv[0] == 8 && uv[1] == 2)
+				ch = CH_ALPHA;
+		}
+		if (ch == CH_NONE)
+			return -1;
+		if (!test_only)
+			c->ps.channel = ch;
+		return CH_NONE;
+	}
+}
+
+bool gs_hw_emulate_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src, bool test_only)
+{
+	gs_hw_state* h = &r->hw;
+	gs_hw_draw_config* c = &h->m_conf;
+	/* A whole buffer copied page by page (Tomb Raider Legend) is drawn
+	 * as one sprite over the target, each page landing on its own
+	 * whatever the sprites within it did; any other draw must be an
+	 * identity */
+	const bool page_copy = gs_hw_is_page_copy(r);
+	float* off = (float*)&c->cb_ps.ChannelOffset;
+
+	if (!gs_hw_is_channel_shuffle_identity(r, !page_copy) || channel_of(r, src, test_only) < 0)
+	{
+		if (!test_only)
+			r->gs.m_channel_shuffle = false;
+		return false;
+	}
+	if (test_only)
+		return true;
+
+	/* a channel shuffle, really: the source drawn as itself */
+	c->tex = (gs_texture*)src->m_texture;
+
+	/* The fetch goes by position in the source; a texture starting on a
+	 * later page of it (Tomb Raider Legend's night vision reads the
+	 * display a 128-pixel strip at a time, Ridge Racer V its blocks a
+	 * page at a time) has that page's place added */
+	off[0] = off[1] = off[2] = off[3] = 0.0f;
+	if (CC(r).TEX0.TBP0 > src->m_TEX0.TBP0 && src->m_TEX0.TBW > 0)
+	{
+		const u32 page = (CC(r).TEX0.TBP0 - src->m_TEX0.TBP0) >> 5;
+		const gs_int2 pgs = gs_psm[src->m_TEX0.PSM].pgs;
+		off[0] = (float)((page % src->m_TEX0.TBW) * (u32)pgs.x) * src->m_scale;
+		off[1] = (float)((page / src->m_TEX0.TBW) * (u32)pgs.y) * src->m_scale;
+	}
+
+	/* Sprites with gaps drawn as they are: by position they land right,
+	 * and the gaps are another draw's (Ridge Racer V fills them with a
+	 * minifying pass, no shuffle). A page copy is whole by construction
+	 * whatever its sprites (Tomb Raider Legend mixes widths), done at
+	 * once below, the draws that follow skipped */
+	h->m_channel_shuffle_page_copy = page_copy;
+	h->m_channel_shuffle_partial = r->gs.m_primitive_covers_without_gaps == GS_GAPS_FOUND && !page_copy;
+	if (h->m_channel_shuffle_partial)
+		return true;
+
+	/* One sprite over what it covers (the whole target for a page copy):
+	 * the sprites' own coordinates add nothing to a fetch by position */
+	{
+		union gs_vertex* v = r->gs.m_vertex.buff;
+		gs_recti* m = (gs_recti*)&r->gs.m_r;
+		gs_recti* w = (gs_recti*)&h->m_channel_shuffle_written;
+		const u32 ofx = CTX(r)->XYOFFSET.OFX, ofy = CTX(r)->XYOFFSET.OFY;
+		int rc[4], wr[4];
+		if (page_copy)
+		{
+			rc[0] = rc[1] = 0;
+			rc[2] = rc[3] = 1024;
+		}
+		else
+		{
+			rc[0] = m->x;
+			rc[1] = m->y;
+			rc[2] = m->z;
+			rc[3] = m->w;
+		}
+		v[0].f.XYZ.X = (u16)(ofx + ((u32)rc[0] << 4));
+		v[1].f.XYZ.X = (u16)(ofx + ((u32)rc[2] << 4));
+		v[0].f.XYZ.Y = (u16)(ofy + ((u32)rc[1] << 4));
+		v[1].f.XYZ.Y = (u16)(ofy + ((u32)rc[3] << 4));
+		m->x = rc[0];
+		m->y = rc[1];
+		m->z = rc[2];
+		m->w = rc[3];
+		wr[0] = w->x;
+		wr[1] = w->y;
+		wr[2] = w->z;
+		wr[3] = w->w;
+		gs_hw_joined_rect(wr, rc, wr);
+		w->x = wr[0];
+		w->y = wr[1];
+		w->z = wr[2];
+		w->w = wr[3];
+	}
+	r->gs.m_vertex.head = r->gs.m_vertex.tail = r->gs.m_vertex.next = 2;
+	r->gs.m_index.tail = 2;
+	r->gs.m_primitive_covers_without_gaps = GS_GAPS_FULL_COVER;
+	return true;
+}
+
+bool gs_hw_test_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src)
+{
+	/* (the second test here and now: it may be another source) */
+	const bool shuffle = r->gs.m_channel_shuffle || gs_hw_is_possible_channel_shuffle(r);
+	r->gs.m_channel_shuffle = shuffle && gs_hw_emulate_channel_shuffle(r, src, true);
+	return r->gs.m_channel_shuffle;
+}

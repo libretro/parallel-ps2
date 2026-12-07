@@ -17,6 +17,7 @@
 
 #include "reference.h"
 #include "GS/Renderers/HW/GSHWShuffle.h"
+#include "GS/Renderers/HW/GSHWEmulate.h"
 
 EmuGSOptions GSConfig;
 int gs_state_n;
@@ -53,7 +54,7 @@ static unsigned long s_case;
 			printf("  FAIL: %s (case %lu)\n", (what), s_case);                          \
 	} while (0)
 
-#define NV 64
+#define NV 128
 static gs_renderer_hw* s_r;
 static gs_renderer_hw* s_rs; /* the state each run starts from */
 alignas(32) static GSVertex s_vtx[NV];
@@ -63,6 +64,7 @@ static u16 s_idxs[NV];
 static gs_tc_target s_rt, s_rts, s_ft;
 static gs_tc_source* s_tex;
 static gs_device s_dev;
+static gs_texture s_rt_tex;
 extern "C" {
 gs_device* g_gs_device_c = &s_dev;
 }
@@ -94,7 +96,8 @@ static void rand_ctx(GSDrawingContext& c)
 	static const u32 fpsm[] = {PSMCT16, PSMCT16S, PSMCT16, PSMCT32, PSMCT24, PSMCT16S};
 	static const u32 tpsm[] = {PSMCT16, PSMCT16S, PSMCT32, PSMT8, PSMCT16};
 	static const u32 fbmsk[] = {0, 0xFFFF, 0x3FFF, 0xFF000000u, 0x00FFFFFFu, 0xFFFF0000u, 0x7, 0xFFFFFFFFu, 0x00FF00FFu,
-		0x0000FF00u, 0x0F000000u, 0x80000000u, 0x00F00000u};
+		0x0000FF00u, 0x0F000000u, 0x80000000u, 0x00F00000u, 0xFEFFFFFFu, 0xF0FFFFFFu, 0x80FFFFFFu, 0x00FF0000u,
+		0xFCFFFFFFu, 0xF8FFFFFFu, 0xE0FFFFFFu, 0xC0FFFFFFu};
 	static const u32 minu[] = {0, 7, 8, 0xF, 0x17, 0x3F7, 0x3FF, 1, 3};
 	static const u32 maxu[] = {0, 8, 16, 0x10, 0x20, 0, 7};
 	memset(&c, 0, offsetof(GSDrawingContext, scissor));
@@ -304,10 +307,19 @@ static void make_draw(gs_renderer_hw* r, bool fst)
 static void channel_shuffle_draw(gs_renderer_hw* r)
 {
 	const GSDrawingContext& c = *static_cast<const GSDrawingContext*>(r->gs.m_context);
-	const int nq = 1 + (int)rn(4);
+	/* (now and then 32 sprites, the most Blood Will Tell's test allows,
+	 * or one more) */
+	const int nq = rn(4) ? 1 + (int)rn(4) : 32 + (int)rn(2);
 	float pmin[2] = {1e9f, 1e9f}, pmax[2] = {-1e9f, -1e9f};
 	r->hw.m_cached_ctx.TEX0.PSM = PSMT8;
 	r->gs.m_vt.m_primclass = GS_SPRITE_CLASS;
+	if (!rn(3))
+	{
+		/* Terminator 3's: red or green by V, blue's low bits masked */
+		r->hw.m_cached_ctx.CLAMP.WMS = 3;
+		r->hw.m_cached_ctx.CLAMP.MINU &= ~8u;
+		r->hw.m_cached_ctx.FRAME.FBMSK = (pickl<u32>({0xFE, 0xFC, 0xF8, 0xF0, 0xE0, 0xC0, 0x80, 0xFF, 0x7F}) << 24) | 0xFFFFFF;
+	}
 	for (int q = 0; q < nq; q++)
 	{
 		int u = (int)rn(32) * 8, v = (int)rn(64) * 2;
@@ -463,6 +475,28 @@ static void convert_case(gs_renderer_hw* r)
 	s.m_vt.m_max.t = GSVector4((float)w, (float)ht, 0.0f, 0.0f);
 }
 
+/* A channel shuffle picked by its lowest UV: no other test's clamps, the
+ * draw on page boundaries, UV at a channel's corner or off it */
+static void channel_case(gs_renderer_hw* r)
+{
+	gs_state& s = r->gs;
+	gs_hw_state& h = r->hw;
+	static const int uvs[][2] = {{0, 0}, {0, 2}, {8, 0}, {8, 2}, {1, 0}, {0, 1}, {16, 0}, {0, 16}, {8, 3}, {24, 2}};
+	const int k = (int)rn(sizeof(uvs) / sizeof(uvs[0]));
+	const int px = 64 * (int)rn(4) + (rn(5) ? 0 : 8 * (int)rn(8)), py = 32 * (int)rn(4) + (rn(5) ? 0 : 4 * (int)rn(8));
+
+	s_crafted = true;
+	s.m_env.PRIM.FST = 0; /* (an identity, without the sprites to check) */
+	h.m_cached_ctx.CLAMP.WMS = rn(3);
+	h.m_cached_ctx.CLAMP.WMT = rn(4) ? rn(3) : 3;
+	h.m_cached_ctx.TEX0.PSM = rn(4) ? PSMT8 : PSMCT32;
+	h.m_cached_ctx.FRAME.PSM = PSMCT32;
+	s_rts.m_TEX0.PSM = PSMCT32;
+	s.m_r = GSVector4i(px, py, px + 64 * (1 + (int)rn(3)), py + 32 * (1 + (int)rn(3)) + (rn(6) ? 0 : 1));
+	s.m_vt.m_min.t = GSVector4((float)uvs[k][0] + (rn(6) ? 0.0f : 0.5f), (float)uvs[k][1], 0.0f, 0.0f);
+	s.m_index.tail = rn(2) ? 66 : 2;
+}
+
 static void make_state(void)
 {
 	gs_renderer_hw* r = s_rs;
@@ -497,7 +531,7 @@ static void make_state(void)
 	s.m_vt.m_alpha.valid = true;
 	s.m_vt.m_alpha.min = (int)rn(256);
 	s.m_vt.m_alpha.max = s.m_vt.m_alpha.min + (int)rn(256 - s.m_vt.m_alpha.min);
-	rand_rect(s.m_r, -8, 700);
+	rand_rect(s.m_r, 0, 700); /* (a draw rect is in the scissor: never negative) */
 	if (rn(2))
 		s.m_r = GSVector4i(rn(4) * 32, rn(4) * 32, rn(4) * 32 + 64 * (1 + rn(2)), rn(4) * 32 + 32 * (1 + rn(2)));
 
@@ -574,6 +608,20 @@ static void make_state(void)
 	for (size_t k = 0; k < sizeof(h.m_conf); k++)
 		reinterpret_cast<u8*>(&h.m_conf)[k] = (u8)rnd();
 	s_dev.m_features.texture_barrier = rn(2);
+	s_dev.m_features.clip_control = rn(2);
+	s_rt_tex.m_type = static_cast<GSTextureType>(rn(3) ? GS_TEXTYPE_RENDER_TARGET : GS_TEXTYPE_DEPTH_STENCIL);
+	s_rts.m_texture = reinterpret_cast<GSTexture*>(&s_rt_tex);
+	s_rts.m_scale = (float)(1 + rn(4));
+	s.m_channel_shuffle = rn(4) == 0;
+	h.m_channel_shuffle_written = GSVector4i(0, 0, 0, 0) + h.m_channel_shuffle_written;
+	if (rn(3))
+	{
+		/* (depth past what the Z format holds) */
+		static const float zs[] = {16777215.0f, 16777216.0f, 65535.0f, 65536.0f, 4294967040.0f, 3e9f, 0.0f};
+		s.m_vt.m_max.p = GSVector4(s.m_vt.m_max.p.x, s.m_vt.m_max.p.y, PICK(zs), s.m_vt.m_max.p.w);
+	}
+	h.m_cached_ctx.TEST.U64 = ((u64)rnd() << 32) | rnd();
+	h.m_cached_ctx.ZBUF.PSM = rn(2) ? PSMZ32 : pickl<u32>({PSMZ24, PSMZ16, PSMZ16S, PSMCT32});
 	GSConfig.AccurateBlendingUnit = rn(3) ? GS_BLEND_BASIC : GS_BLEND_MINIMUM;
 	s.m_primitive_covers_without_gaps = (int)rn(4);
 
@@ -594,6 +642,8 @@ static void make_state(void)
 		s_tex->m_target = false;
 	if (!rn(4))
 		convert_case(r);
+	else if (!rn(4))
+		channel_case(r);
 	memcpy(static_cast<void*>(s_vtxs), s_vtx, sizeof(s_vtx));
 	memcpy(s_idxs, s_idx, sizeof(s_idx));
 	if (!s_crafted && rn(3))
@@ -704,6 +754,26 @@ static void run_case(void)
 	both_bool("EmulateTextureShuffleAndFbmask",
 		[](gs_renderer_hw* r) { gs_hw_emulate_texture_shuffle_and_fbmask(r, &s_rt, s_tex); return true; },
 		[](GSRendererHW* r) { r->EmulateTextureShuffleAndFbmask(ref_tgt(&s_rt), ref_src(s_tex)); return true; });
+	both_bool("TestChannelShuffle", [](gs_renderer_hw* r) { return gs_hw_test_channel_shuffle(r, &s_rt); },
+		[](GSRendererHW* r) { return r->TestChannelShuffle(ref_tgt(&s_rt)); });
+	both_bool("EmulateChannelShuffle(test)", [](gs_renderer_hw* r) { return gs_hw_emulate_channel_shuffle(r, &s_rt, true); },
+		[](GSRendererHW* r) { return r->EmulateChannelShuffle(ref_tgt(&s_rt), true); });
+	both_bool("EmulateChannelShuffle", [](gs_renderer_hw* r) { return gs_hw_emulate_channel_shuffle(r, &s_rt, false); },
+		[](GSRendererHW* r) { return r->EmulateChannelShuffle(ref_tgt(&s_rt), false); });
+	both_bool("EmulateZbuffer", [](gs_renderer_hw* r) { gs_hw_emulate_zbuffer(r, &s_rt); return true; },
+		[](GSRendererHW* r) { r->EmulateZbuffer(ref_tgt(&s_rt)); return true; });
+	both_bool("EmulateZbuffer(no ds)", [](gs_renderer_hw* r) { gs_hw_emulate_zbuffer(r, nullptr); return true; },
+		[](GSRendererHW* r) { r->EmulateZbuffer(nullptr); return true; });
+	for (int pass = 0; pass < 2; pass++)
+	{
+		restore();
+		float aa = (float)rn(300), ab = aa;
+		GSHWDrawConfig::PSSelector pa = static_cast<GSHWDrawConfig::PSSelector&>(s_r->hw.m_conf.ps), pb = pa;
+		u32 ta = static_cast<u32>(pa.atst);
+		gs_hw_emulate_atst(s_r, &aa, &ta, pass != 0);
+		ref_of(s_r)->EmulateATST(ab, pb, pass != 0);
+		CHECK(memcmp(&aa, &ab, sizeof(aa)) == 0 && ta == static_cast<u32>(pb.atst), pass ? "EmulateATST(pass 2)" : "EmulateATST");
+	}
 	both_bool("ChannelShuffleCovered", [](gs_renderer_hw* r) { return gs_hw_channel_shuffle_covered(r); },
 		[](GSRendererHW* r) { return r->ChannelShuffleCovered(); });
 	both_bool("MagnifiesTexture", [](gs_renderer_hw* r) { return gs_hw_magnifies_texture(r); },

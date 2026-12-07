@@ -69,6 +69,10 @@ public:
 	void ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	bool EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only);
+	bool TestChannelShuffle(GSTextureCache::Target* src);
+	void EmulateZbuffer(const GSTextureCache::Target* ds);
+	void EmulateATST(float& AREF, GSHWDrawConfig::PSSelector& ps, bool pass_2);
 };
 
 /* The stand-in over the C renderer's storage (it is never constructed:

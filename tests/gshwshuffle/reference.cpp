@@ -1404,3 +1404,317 @@ void GSRendererHW::EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GS
 		}
 	}
 }
+
+void GSRendererHW::EmulateZbuffer(const GSTextureCache::Target* ds)
+{
+	if (ds && m_cached_ctx.TEST.ZTE)
+	{
+		m_conf.depth.ztst = m_cached_ctx.TEST.ZTST;
+		// AA1: Z is not written on lines since coverage is always less than 0x80.
+		m_conf.depth.zwe = (m_cached_ctx.ZBUF.ZMSK || (PRIM->AA1 && m_vt.m_primclass == GS_LINE_CLASS)) ? 0 : 1;
+	}
+	else
+	{
+		m_conf.depth.ztst = ZTST_ALWAYS;
+	}
+
+	// On the real GS we appear to do clamping on the max z value the format allows.
+	// Clamping is done after rasterization.
+	const u32 max_z = 0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8);
+	const bool clamp_z = static_cast<u32>(GSVector4i(m_vt.m_max.p).z) > max_z;
+
+	m_conf.cb_vs.max_depth = GSVector2i(0xFFFFFFFF);
+	/* No clamp: the most depth there is, so a shader that writes depth
+	 * whether it clamps or not (Vulkan's dynamic one) writes it as it was. */
+	m_conf.cb_ps.TA_MaxDepth_Af.z = 1.0f;
+	m_conf.ps.zclamp = 0;
+
+	if (clamp_z)
+	{
+		if (m_vt.m_primclass == GS_SPRITE_CLASS || m_vt.m_primclass == GS_POINT_CLASS)
+		{
+			m_conf.cb_vs.max_depth = GSVector2i(max_z);
+		}
+		else if (!m_cached_ctx.ZBUF.ZMSK)
+		{
+			m_conf.cb_ps.TA_MaxDepth_Af.z = static_cast<float>(max_z) * (g_gs_device->Features().clip_control ? 0x1p-32f : 0x1p-24f);
+			m_conf.ps.zclamp = 1;
+		}
+	}
+}
+
+bool GSRendererHW::TestChannelShuffle(GSTextureCache::Target* src)
+{
+	// We have to do the second test early here, because it might be a different source.
+	const bool shuffle = m_channel_shuffle || IsPossibleChannelShuffle();
+
+	// This is a little redundant since it'll get called twice, but the only way to stop us wasting time on copies.
+	m_channel_shuffle = (shuffle && EmulateChannelShuffle(src, true));
+	return m_channel_shuffle;
+}
+
+bool GSRendererHW::EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only)
+{
+	// A copy of a whole buffer page by page (Tomb Raider Legend) is done
+	// below as one sprite over the whole target, which lands each page on
+	// its own whatever the sprites did within a page; any other draw has
+	// to be an identity.
+	const bool page_copy = IsPageCopy();
+	if (!IsChannelShuffleIdentity(!page_copy))
+	{
+		if (test_only)
+			return false;
+
+		m_channel_shuffle = false;
+		return false;
+	}
+
+	if ((src->m_texture->GetType() == GSTexture::Type::DepthStencil) && !src->m_32_bits_fmt)
+	{
+		// So far 2 games hit this code path. Urban Chaos and Tales of Abyss
+		// UC: will copy depth to green channel
+		// ToA: will copy depth to alpha channel
+		if ((m_cached_ctx.FRAME.FBMSK & 0x00FF0000) == 0x00FF0000)
+		{
+			// Green channel is masked
+			if (test_only)
+				return true;
+
+			m_conf.ps.tales_of_abyss_hle = 1;
+		}
+		else
+		{
+			if (test_only)
+				return true;
+
+			m_conf.ps.urban_chaos_hle = 1;
+		}
+	}
+	else if (m_index.tail <= 64 && m_cached_ctx.CLAMP.WMT == 3)
+	{
+		// Blood will tell. I think it is channel effect too but again
+		// implemented in a different way. I don't want to add more CRC stuff. So
+		// let's disable channel when the signature is different
+		//
+		// Note: Tales Of Abyss and Tekken5 could hit this path too. Those games are
+		// handled above.
+		if (test_only)
+			return false;
+
+		m_channel_shuffle = false;
+		return false;
+	}
+	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MAXU & 0x8) == 8))
+	{
+		// MGS3/Kill Zone
+		if (test_only)
+			return true;
+
+		const ChannelFetch channel_select = ((m_cached_ctx.CLAMP.WMT != 3 && (m_vertex.buff[m_index.buff[0]].V & 0x20) == 0) || (m_cached_ctx.CLAMP.WMT == 3 && ((m_cached_ctx.CLAMP.MAXV & 0x2) == 0))) ? ChannelFetch_BLUE : ChannelFetch_ALPHA;
+
+		m_conf.ps.channel = channel_select;
+	}
+	else if (m_cached_ctx.CLAMP.WMS == 3 && ((m_cached_ctx.CLAMP.MINU & 0x8) == 0))
+	{
+		// Read either Red or Green. Let's check the V coordinate. 0-1 is likely top so
+		// red. 2-3 is likely bottom so green (actually depends on texture base pointer offset)
+		const bool green = PRIM->FST && (m_vertex.buff[0].V & 32);
+		if (green && (m_cached_ctx.FRAME.FBMSK & 0x00FFFFFF) == 0x00FFFFFF)
+		{
+			// Typically used in Terminator 3
+			const int blue_mask = m_cached_ctx.FRAME.FBMSK >> 24;
+			int blue_shift = -1;
+
+			// Note: potentially we could also check the value of the clut
+			switch (blue_mask)
+			{
+				case 0xFE: blue_shift = 1; break;
+				case 0xFC: blue_shift = 2; break;
+				case 0xF8: blue_shift = 3; break;
+				case 0xF0: blue_shift = 4; break;
+				case 0xE0: blue_shift = 5; break;
+				case 0xC0: blue_shift = 6; break;
+				case 0x80: blue_shift = 7; break;
+				case 0xFF:
+				default:                   break;
+			}
+
+			if (blue_shift >= 0)
+			{
+				const int green_mask = ~blue_mask & 0xFF;
+				const int green_shift = 8 - blue_shift;
+
+				if (test_only)
+					return true;
+
+				m_conf.cb_ps.ChannelShuffle = GSVector4i(blue_mask, blue_shift, green_mask, green_shift);
+				m_conf.ps.channel = ChannelFetch_GXBY;
+				m_cached_ctx.FRAME.FBMSK = 0x00FFFFFF;
+			}
+			else
+			{
+				if (test_only)
+					return true;
+
+				m_conf.ps.channel = ChannelFetch_GREEN;
+			}
+		}
+		else if (green)
+		{
+			if (test_only)
+				return true;
+
+			m_conf.ps.channel = ChannelFetch_GREEN;
+		}
+		else
+		{
+			// Pop
+			if (test_only)
+				return true;
+
+			m_conf.ps.channel = ChannelFetch_RED;
+		}
+	}
+	else
+	{
+		// We can use the minimum UV to work out which channel it's grabbing.
+		// Used by Ape Escape 2, Everybody's Tennis/Golf, Okage, and Valkyrie Profile 2.
+		// Page align test to limit false detections (there is a few).
+		GSVector4i min_uv = GSVector4i(m_vt.m_min.t.upld(GSVector4::zero()));
+		ChannelFetch channel = ChannelFetch_NONE;
+		const GSLocalMemory::psm_t& t_psm = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM];;
+		const GSLocalMemory::psm_t& f_psm = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM];
+		GSVector4i block_offset = GSVector4i(min_uv.x / t_psm.bs.x, min_uv.y / t_psm.bs.y).xyxy();
+		GSVector4i m_r_block_offset = GSVector4i((m_r.x & (f_psm.pgs.x - 1)) / f_psm.bs.x, (m_r.y & (f_psm.pgs.y - 1)) / f_psm.bs.y);
+
+		// Adjust it back to the page boundary
+		min_uv.x -= block_offset.x * t_psm.bs.x;
+		min_uv.y -= block_offset.y * t_psm.bs.y;
+
+		if (GSLocalMemory::IsPageAligned(src->m_TEX0.PSM, m_r) &&
+			block_offset.eq(m_r_block_offset))
+		{
+			if (min_uv.eq(GSVector4i::cxpr(0, 0, 0, 0)))
+				channel = ChannelFetch_RED;
+			else if (min_uv.eq(GSVector4i::cxpr(0, 2, 0, 0)))
+				channel = ChannelFetch_GREEN;
+			else if (min_uv.eq(GSVector4i::cxpr(8, 0, 0, 0)))
+				channel = ChannelFetch_BLUE;
+			else if (min_uv.eq(GSVector4i::cxpr(8, 2, 0, 0)))
+				channel = ChannelFetch_ALPHA;
+		}
+
+		if (channel != ChannelFetch_NONE)
+		{
+			if (test_only)
+				return true;
+
+			m_conf.ps.channel = channel;
+		}
+		else
+		{
+			if (test_only)
+				return false;
+
+			m_channel_shuffle = false;
+			return false;
+		}
+	}
+
+	// Effect is really a channel shuffle effect so let's cheat a little
+	m_conf.tex = src->m_texture;
+
+	// The fetch is by position in the source target; a texture that
+	// starts on a later page of it (Tomb Raider Legend's night vision
+	// reads the display a 128-pixel strip at a time, Ridge Racer V its
+	// blocks one page at a time) has that page's position to add.
+	GSVector4 offset = GSVector4::zero();
+	if (m_cached_ctx.TEX0.TBP0 > src->m_TEX0.TBP0 && src->m_TEX0.TBW > 0)
+	{
+		const u32 page = (m_cached_ctx.TEX0.TBP0 - src->m_TEX0.TBP0) >> 5;
+		const GSVector2i& pgs = GSLocalMemory::m_psm[src->m_TEX0.PSM].pgs;
+		offset = GSVector4(static_cast<float>((page % src->m_TEX0.TBW) * pgs.x), static_cast<float>((page / src->m_TEX0.TBW) * pgs.y), 0.0f, 0.0f) * src->m_scale;
+	}
+	m_conf.cb_ps.ChannelOffset = offset;
+
+	// Sprites with gaps between them are drawn as they are: the fetch
+	// reads by position, so they land right, and what fills the gaps is
+	// some other draw's business (Ridge Racer V fills them with a
+	// minifying pass that is not a shuffle at all). A page-by-page copy
+	// is whole by construction, whatever shapes the sprites come in
+	// (Tomb Raider Legend mixes widths), and the one sprite below does
+	// every page of it at once, so the draws that follow are skipped.
+	m_channel_shuffle_page_copy = page_copy;
+	m_channel_shuffle_partial = m_primitive_covers_without_gaps == NoGapsType::GapsFound && !page_copy;
+	if (m_channel_shuffle_partial)
+		return true;
+
+	// Replace the draw with one sprite over what it covers: the fetch is
+	// by position, so the sprites' own coordinates have nothing to add. A
+	// page copy is the whole target at once, for the draws it stands in for.
+	{
+		GSVertex* s = &m_vertex.buff[0];
+		GSVector4i r;
+		if (page_copy)
+			r = GSVector4i(0, 0, 1024, 1024);
+		else
+			r = m_r;
+		s[0].XYZ.X = static_cast<u16>(m_context->XYOFFSET.OFX + (r.x << 4));
+		s[1].XYZ.X = static_cast<u16>(m_context->XYOFFSET.OFX + (r.z << 4));
+		s[0].XYZ.Y = static_cast<u16>(m_context->XYOFFSET.OFY + (r.y << 4));
+		s[1].XYZ.Y = static_cast<u16>(m_context->XYOFFSET.OFY + (r.w << 4));
+		m_r = r;
+		m_channel_shuffle_written = JoinedRect(m_channel_shuffle_written, r);
+	}
+	m_vertex.head = m_vertex.tail = m_vertex.next = 2;
+	m_index.tail = 2;
+
+	m_primitive_covers_without_gaps = NoGapsType::FullCover;
+
+	return true;
+}
+
+void GSRendererHW::EmulateATST(float& AREF, GSHWDrawConfig::PSSelector& ps, bool pass_2)
+{
+	static const u32 inverted_atst[] = {ATST_ALWAYS, ATST_NEVER, ATST_GEQUAL, ATST_GREATER, ATST_NOTEQUAL, ATST_LESS, ATST_LEQUAL, ATST_EQUAL};
+
+	if (!m_cached_ctx.TEST.ATE)
+		return;
+
+	// Check for pass 2, otherwise do pass 1.
+	const int atst = pass_2 ? inverted_atst[m_cached_ctx.TEST.ATST] : m_cached_ctx.TEST.ATST;
+	const float aref = static_cast<float>(m_cached_ctx.TEST.AREF);
+
+	switch (atst)
+	{
+		case ATST_LESS:
+			AREF = aref - 0.1f;
+			ps.atst = GSShader::PS_ATST::LEQUAL;
+			break;
+		case ATST_LEQUAL:
+			AREF = aref - 0.1f + 1.0f;
+			ps.atst = GSShader::PS_ATST::LEQUAL;
+			break;
+		case ATST_GEQUAL:
+			AREF = aref - 0.1f;
+			ps.atst = GSShader::PS_ATST::GEQUAL;
+			break;
+		case ATST_GREATER:
+			AREF = aref - 0.1f + 1.0f;
+			ps.atst = GSShader::PS_ATST::GEQUAL;
+			break;
+		case ATST_EQUAL:
+			AREF = aref;
+			ps.atst = GSShader::PS_ATST::EQUAL;
+			break;
+		case ATST_NOTEQUAL:
+			AREF = aref;
+			ps.atst = GSShader::PS_ATST::NOTEQUAL;
+			break;
+		case ATST_NEVER: // Draw won't be done so no need to implement it in shader
+		case ATST_ALWAYS:
+		default:
+			ps.atst = GSShader::PS_ATST::NONE;
+			break;
+	}
+}

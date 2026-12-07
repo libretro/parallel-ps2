@@ -79,6 +79,12 @@ void gs_hw_convert_sprite_texture_shuffle(gs_renderer_hw* r, gs_tc_target* rt, c
 /* The draw config for a texture shuffle (converted as above) or for the
  * frame mask of any other draw */
 void gs_hw_emulate_texture_shuffle_and_fbmask(gs_renderer_hw* r, gs_tc_target* rt, const gs_tc_source* tex);
+/* Whether the draw is a channel shuffle of src the shaders can do (test
+ * only), or the draw config set for it and the draw made one sprite over
+ * what it covers; one that is not leaves m_channel_shuffle off */
+bool gs_hw_emulate_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src, bool test_only);
+/* Whether the draw is a channel shuffle of src, into m_channel_shuffle */
+bool gs_hw_test_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src);
 /* The rect num_pages pages of a buffer bw pages wide cover */
 void gs_hw_draw_rect_for_pages(u32 bw, u32 psm, u32 num_pages, int out[4]);
 

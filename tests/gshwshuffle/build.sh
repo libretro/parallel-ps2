@@ -1,5 +1,6 @@
 #!/bin/sh
-# The hardware renderer's shuffle tests (GS/Renderers/HW/GSHWShuffle.c)
+# The hardware renderer's shuffle tests and draw set-up (GS/Renderers/HW/
+# GSHWShuffle.c, GSHWEmulate.c)
 # held to the C++ they replace (reference.cpp, kept as it was) on random
 # draws laid out as texture and channel shuffles and as plain draws: what
 # each returns and what it leaves in the renderer. The C built as C89.
@@ -31,10 +32,12 @@ trap 'rm -rf "$TMP"' EXIT
 CF="-O1 -g -DNDEBUG -DPCSX2_CORE -fno-strict-aliasing $ARCH $SAN"
 C89W=""
 "$CC" --version 2>/dev/null | grep -q clang && C89W=-Wno-c99-extensions
-"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
-	-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
-	-c "$ROOT/pcsx2/GS/Renderers/HW/GSHWShuffle.c" -o "$TMP/c_GSHWShuffle.o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
-grep -E "GSHWShuffle\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
+for f in GSHWShuffle GSHWEmulate; do
+	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
+		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
+		-c "$ROOT/pcsx2/GS/Renderers/HW/$f.c" -o "$TMP/c_$f.o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
+	grep -E "$f\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
+done
 for u in GS/GSDrawQuery GS/GSPsm GS/GSTables GS/GSUtil GS/GSLocalMemory GS/GSLocalMemoryMaps GS/GSPage2Tile \
 	GS/GSOffset GS/GSWrappedMemory GS/GSAlphaRange GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy \
 	GS/Renderers/Common/GSScratch GS/Renderers/Common/GSDirtyRect; do

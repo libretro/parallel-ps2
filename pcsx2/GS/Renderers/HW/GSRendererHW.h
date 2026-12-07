@@ -20,6 +20,7 @@
 #include "../SW/GSTextureCacheSW.h"
 #include "GSRendererHWState.h"
 #include "GSHWShuffle.h"
+#include "GSHWEmulate.h"
 #include "../../GSState.h"
 #include "../../MultiISA.h"
 
@@ -125,7 +126,10 @@ private:
 	{
 		gs_hw_emulate_texture_shuffle_and_fbmask(AsC(), rt, tex);
 	}
-	bool EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only);
+	bool EmulateChannelShuffle(GSTextureCache::Target* src, bool test_only)
+	{
+		return gs_hw_emulate_channel_shuffle(AsC(), src, test_only);
+	}
 	void EmulateBlending(int rt_alpha_min, int rt_alpha_max, const bool DATE, bool& DATE_PRIMID, bool& DATE_BARRIER, GSTextureCache::Target* rt,
 		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
 	void CleanupDraw(bool invalidate_temp_src);
@@ -146,8 +150,14 @@ private:
 	bool CopyWholeTargetForRuns();
 	void RefreshRunsCopy(u32 vmin, u32 vmax);
 
-	void EmulateZbuffer(const GSTextureCache::Target* ds);
-	void EmulateATST(float& AREF, GSHWDrawConfig::PSSelector& ps, bool pass_2);
+	/* the depth and alpha tests (GSHWEmulate.c) */
+	void EmulateZbuffer(const GSTextureCache::Target* ds) { gs_hw_emulate_zbuffer(AsC(), ds); }
+	void EmulateATST(float& AREF, GSHWDrawConfig::PSSelector& ps, bool pass_2)
+	{
+		u32 atst = static_cast<u32>(ps.atst);
+		gs_hw_emulate_atst(AsC(), &AREF, &atst, pass_2);
+		ps.atst = static_cast<GSShader::PS_ATST>(atst);
+	}
 
 	void SetTCOffset();
 
@@ -270,7 +280,7 @@ public:
 	bool CanDrawRuns();
 
 	/// Called by the texture cache to know for certain whether there is a channel shuffle.
-	bool TestChannelShuffle(GSTextureCache::Target* src);
+	bool TestChannelShuffle(GSTextureCache::Target* src) { return gs_hw_test_channel_shuffle(AsC(), src); }
 
 	/// Returns true if the Frame and TEX0 are sharing channels
 	bool ChannelsSharedTEX0FRAME();

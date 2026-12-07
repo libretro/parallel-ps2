@@ -16,6 +16,7 @@ pcsx2/GS/Renderers/HW/GSRendererHW.cpp:gs_renderer_hw_create,GSRendererHW::GSRen
 pcsx2/GS/Renderers/HW/GSTextureCache.cpp:
 pcsx2/GS/Renderers/HW/GSTCCache.c:gs_tc_init
 pcsx2/GS/Renderers/HW/GSHWShuffle.c:
+pcsx2/GS/Renderers/HW/GSHWEmulate.c:
 pcsx2/GS/Renderers/HW/GSTCSurface.c:
 pcsx2/GS/Renderers/HW/GSTCSources.c:
 pcsx2/GS/Renderers/HW/GSTCSourceLookup.c:

@@ -359,6 +359,7 @@ set(pcsx2GSSources
 	GS/Renderers/Common/GSVertexTrace.c
 	GS/Renderers/HW/GSHwHack.c
 	GS/Renderers/HW/GSHWShuffle.c
+	GS/Renderers/HW/GSHWEmulate.c
 	GS/Renderers/HW/GSRendererHWCPU.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
@@ -500,6 +501,7 @@ set(pcsx2GSHeaders
 	GS/Renderers/Common/vr_glsl_body.h
 	GS/Renderers/HW/GSRendererHWState.h
 	GS/Renderers/HW/GSHWShuffle.h
+	GS/Renderers/HW/GSHWEmulate.h
 	GS/Renderers/HW/GSRendererHW.h
 	GS/Renderers/HW/GSTextureCache.h
 	GS/Renderers/HW/GSVertexHW.h
