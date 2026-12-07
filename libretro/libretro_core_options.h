@@ -1426,7 +1426,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_interlaced_output",
       "Patch Manager > Ridge Racer V - Interlaced Output (Restart)",
       "Interlaced Output (Restart)",
-      "Off, the game shows the same 224 lines every vertical blank instead of two half-line-shifted fields, so the picture is stable and needs no deinterlacing; upscaling and super sampling then add the lines in between. With paraLLEl-GS and super sampling that takes in text and the HUD, which the game draws across two fields; under other renderers the menus keep their two fields for it. Auto follows 'No Interlacing Hint'.",
+      "Off, the game shows the same 224 lines every vertical blank instead of two half-line-shifted fields, so the picture is stable and needs no deinterlacing; upscaling and super sampling then add the lines in between. With paraLLEl-GS super sampling, or a hardware renderer above native resolution, that takes in text and the HUD, which the game draws across two fields; otherwise the menus keep their two fields for it. Auto follows 'No Interlacing Hint'.",
       NULL,
       "patch_manager",
       {

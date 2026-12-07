@@ -255,6 +255,9 @@ typedef struct gs_hw_state
 	PCSX2_LANG_TYPE(GSDrawingContext*, gs_drawing_context*) m_scissor_moved;
 	/* the sprites' edges sit on native pixels */
 	bool m_sprite_edges_snapped;
+	/* The draw's sprites take their rows two to a line: a field shown
+	 * whole (see the sample map's NativeOffset). */
+	bool m_field_rows;
 
 	GIFRegFRAME m_split_clear_start;
 	GIFRegZBUF m_split_clear_start_Z;

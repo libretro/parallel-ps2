@@ -12,6 +12,16 @@ int gs_sprite_snap_edge(int v, int o)
    return n + o;
 }
 
+int gs_sprite_snap_edge_half(int v, int o)
+{
+   const int e = v - o;
+   const int n = -((-e) & ~7);
+
+   if (n + o > 0xffff)
+      return ((0xffff - o) & ~7) + o;
+   return n + o;
+}
+
 float gs_sprite_fit_nearest(float u_lo, float u_hi, int p_lo, int p_hi)
 {
    /* Coordinates this close to a texel boundary are on it: the GS takes

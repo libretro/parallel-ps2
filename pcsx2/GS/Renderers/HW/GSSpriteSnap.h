@@ -23,6 +23,10 @@ extern "C" {
  * edge gives up are never drawn. */
 int gs_sprite_snap_edge(int v, int o);
 
+/* The same for a field shown whole, where the rows of the window come
+ * two to a line: the edge moves up to the next half line. */
+int gs_sprite_snap_edge_half(int v, int o);
+
 /* A sprite sampled nearest: natively each pixel reads the texel under
  * its position, the pixel's top left corner. Drawn scaled, the fragments
  * of a pixel sit across it, and a coordinate that puts a texel boundary

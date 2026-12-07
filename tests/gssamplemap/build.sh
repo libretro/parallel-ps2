@@ -5,3 +5,7 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 	-o "$DIR/native_grid" "$DIR/native_grid.c" -lm
 "$DIR/native_grid"
+${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
+	-I"$DIR/../../pcsx2/GS/Renderers/HW" \
+	-o "$DIR/half_rows" "$DIR/half_rows.c" "$DIR/../../pcsx2/GS/Renderers/HW/GSSpriteSnap.c" -lm
+"$DIR/half_rows"

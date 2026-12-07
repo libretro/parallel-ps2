@@ -84,10 +84,11 @@ const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index,
 		int mode, size_t *count);
 
 /* Nonzero while the running game draws fields and Interlaced Output
- * shows each of them whole: a renderer that takes more than one sample
- * to a line then lays a sprite's samples at half-line steps, as it does
- * for a field, so that a picture drawn across two fields is whole in
- * one. */
+ * shows each of them whole: a renderer that draws several rows to a
+ * line then gives a sprite's rows between two lines what the field half
+ * a line down would read (paraLLEl-GS with super sampling, the hardware
+ * renderers above native size), so that a picture drawn across two
+ * fields is whole in one. */
 extern int lrps2_patch_fields_shown_whole;
 
 /* The writes of disc index's Widescreen, enabled or not, and how many

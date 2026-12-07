@@ -3808,9 +3808,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
 				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Renderer Optimizations" : "Graphics Enhancements");
 
-	/* A renderer that takes several samples to a line shows a field
-	 * whole; under another the menus stay interlaced, for their text. */
-	whole  = !interlaced && renderer_is("paraLLEl-GS") && setting_pgs_super_sampling;
+	/* A renderer that draws several rows to a line shows a field whole;
+	 * under another the menus stay interlaced, for their text. */
+	whole  = !interlaced && (renderer_is("paraLLEl-GS") ? setting_pgs_super_sampling != 0
+			: (!is_software_setting(setting_renderer) && setting_upscale_multiplier > 1));
 	writes = lrps2_patch_manager_interlace(index,
 			interlaced ? LRPS2_PATCH_INTERLACE_ON
 			: whole ? LRPS2_PATCH_INTERLACE_OFF : LRPS2_PATCH_INTERLACE_MENUS, &count);

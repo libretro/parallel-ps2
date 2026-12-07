@@ -369,7 +369,8 @@ layout(std140, set = 0, binding = 1) uniform cb1
 	float RcpScaleFactor;
 	float RtScaleFactor;
 	// Fragments the draw's native pixel grid starts at: half a native pixel
-	// under the half-pixel offset that aligns the draw to native.
+	// under the half-pixel offset that aligns the draw to native. With 4096
+	// added, the sample map's native pixels are half a line tall.
 	float NativeOffset;
 };
 
@@ -838,8 +839,17 @@ vec4 sample_color(vec2 st)
 			float ts = 1.0f / RcpScaleFactor;
 			vec2 frag = gl_FragCoord.xy;
 			// The native pixel is the draw's: its grid starts NativeOffset fragments
-			// in, where a half-pixel offset aligned to native puts the draw.
-			vec2 d = floor((frag - NativeOffset) / s) * s + NativeOffset + 0.5f - frag;
+			// in, where a half-pixel offset aligned to native puts the draw. A field
+			// shown whole has two rows of them to a line, the second reading what
+			// the field half a line down would: the offset then comes 4096 up.
+			float no = NativeOffset;
+			vec2 sn = vec2(s, s);
+			if (no >= 2048.0f)
+			{
+				no -= 4096.0f;
+				sn.y = s * 0.5f;
+			}
+			vec2 d = floor((frag - no) / sn) * sn + no + 0.5f - frag;
 			vec2 st_n = uv.xy + dFdx(uv.xy) * d.x + dFdy(uv.xy) * d.y;
 			ivec2 texel = ivec2(floor(st_n * WH.xy));
 			ivec2 size = ivec2(WH.xy);

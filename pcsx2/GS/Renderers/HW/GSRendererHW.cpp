@@ -23,6 +23,7 @@
 
 #include "GSRendererHW.h"
 #include "GSSpriteSnap.h"
+#include "../../../../libretro/patch_manager.h"
 #include "../../GSUtil.h"
 #include "../../GSVR.h"
 
@@ -2594,8 +2595,16 @@ void GSRendererHW::SnapSpriteEdges(bool centre_linear)
 
 		y0 = (int)a->XYZ.Y - oy;
 		y1 = (int)b->XYZ.Y - oy;
-		ny0 = gs_sprite_snap_edge(a->XYZ.Y, oy) - oy;
-		ny1 = gs_sprite_snap_edge(b->XYZ.Y, oy) - oy;
+		if (m_field_rows)
+		{
+			ny0 = gs_sprite_snap_edge_half(a->XYZ.Y, oy) - oy;
+			ny1 = gs_sprite_snap_edge_half(b->XYZ.Y, oy) - oy;
+		}
+		else
+		{
+			ny0 = gs_sprite_snap_edge(a->XYZ.Y, oy) - oy;
+			ny1 = gs_sprite_snap_edge(b->XYZ.Y, oy) - oy;
+		}
 		if (y0 != y1)
 		{
 			const float f0 = (float)(ny0 - y0) / (float)(y1 - y0);
@@ -2871,6 +2880,7 @@ void GSRendererHW::Draw()
 	else
 		m_r = m_r.blend8(m_r + GSVector4i::cxpr(0, 0, 1, 1), (m_r.xyxy() == m_r.zwzw()));
 	m_sprite_edges_snapped = false;
+	m_field_rows = false;
 	m_r_no_scissor = m_r;
 	m_r = m_r.rintersect(context->scissor.in);
 
@@ -3368,6 +3378,13 @@ void GSRendererHW::Draw()
 		!(IsPossibleChannelShuffle() && (!src || src->m_target || m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)) &&
 		!(src && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16))
 	{
+		/* A field shown whole: a sprite that takes more texel rows than it
+		 * has lines gives the rows in between to the lines drawn between
+		 * the field's. Its edges then sit on half lines and the sample map
+		 * takes native pixels half a line tall, the second row of them
+		 * reading what the field half a line down would. */
+		m_field_rows = lrps2_patch_fields_shown_whole && PRIM->TME && IsSampleMapDraw(src) &&
+			(m_vt.m_max.t.y - m_vt.m_min.t.y) > 1.5f * (m_vt.m_max.p.y - m_vt.m_min.p.y);
 		/* Magnifying through the filter, where the shader does not take the
 		 * native taps (an indexed read takes them magnified too). */
 		SnapSpriteEdges(PRIM->TME && m_vt.IsLinear() && MagnifiesTexture() && !(src && src->m_palette));
@@ -5874,6 +5891,10 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	 * position, not through the map's texture. */
 	m_conf.ps.sample_map = ((tex->m_scaled_indexed && tex->m_palette && !target_region) || IsSampleMapDraw(tex)) &&
 		!bilinear && !need_mipmap && !m_conf.ps.tex_is_fb;
+	/* The map's native pixels half a line tall: 4096 on the grid's offset
+	 * (see tfx's NativeOffset). */
+	if (m_conf.ps.sample_map && m_field_rows)
+		m_conf.cb_ps.ScaleFactor.w += 4096.0f;
 	/* (an index texture: every one with GPU palette conversion, and those
 	 * the hash cache indexed because they came with a second palette) */
 	const bool indexed = GSConfig.GPUPaletteConversion
