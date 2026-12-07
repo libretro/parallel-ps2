@@ -19,6 +19,7 @@
 #include "../Common/GSRenderer.h"
 #include "../SW/GSTextureCacheSW.h"
 #include "GSRendererHWState.h"
+#include "GSHWShuffle.h"
 #include "../../GSState.h"
 #include "../../MultiISA.h"
 
@@ -147,23 +148,32 @@ private:
 
 	void SetTCOffset();
 
-	bool IsSinglePageDraw() const;
-	bool NextDrawColClip() const;
-	bool IsPossibleChannelShuffle() const;
-	bool IsChannelShuffleIdentity(bool position) const;
-	bool IsPageCopy() const;
-	bool NextDrawMatchesShuffle() const;
-	bool IsSplitTextureShuffle(GSTextureCache::Target* rt);
-	GSVector4i GetSplitTextureShuffleDrawRect() const;
-	u32 GetEffectiveTextureShuffleFbmsk() const;
+	/* the shuffle tests (GSHWShuffle.c) */
+	bool IsSinglePageDraw() const { return gs_hw_is_single_page_draw(AsC()); }
+	bool NextDrawColClip() const { return gs_hw_next_draw_col_clip(AsC()); }
+	bool IsPossibleChannelShuffle() const { return gs_hw_is_possible_channel_shuffle(AsC()); }
+	bool IsChannelShuffleIdentity(bool position) const { return gs_hw_is_channel_shuffle_identity(AsC(), position); }
+	bool IsPageCopy() const { return gs_hw_is_page_copy(AsC()); }
+	bool NextDrawMatchesShuffle() const { return gs_hw_next_draw_matches_shuffle(AsC()); }
+	bool IsSplitTextureShuffle(GSTextureCache::Target* rt) { return gs_hw_is_split_texture_shuffle(AsC(), rt); }
+	GSVector4i GetSplitTextureShuffleDrawRect() const
+	{
+		GSVector4i r;
+		gs_hw_split_texture_shuffle_draw_rect(AsC(), r.v);
+		return r;
+	}
+	u32 GetEffectiveTextureShuffleFbmsk() const { return gs_hw_texture_shuffle_fbmsk(AsC()); }
 
-	// --- Texture shuffle classification (ported from upstream refactor 06616ec98). ---
 	using TextureShuffleType = GSHWTextureShuffleType;
 	using TextureShuffleChannels = GSHWTextureShuffleChannels;
 	using TextureShuffleInfo = GSHWTextureShuffleInfo;
 
-
-	static GSVector4i GetDrawRectForPages(u32 bw, u32 psm, u32 num_pages);
+	static GSVector4i GetDrawRectForPages(u32 bw, u32 psm, u32 num_pages)
+	{
+		GSVector4i r;
+		gs_hw_draw_rect_for_pages(bw, psm, num_pages, r.v);
+		return r;
+	}
 	bool TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool only_next_draw);
 
 	bool IsSplitClearActive() const;
@@ -183,11 +193,16 @@ private:
 	/* the game's fixes: skip this draw (GSHwHack.c) */
 	bool IsBadFrame() { return gs_renderer_hw_is_bad_frame(AsC()); }
 
-	bool ChannelShuffleCovered() const;
-	static GSVector4i JoinedRect(const GSVector4i& a, const GSVector4i& b);
-	bool DrawWithinPage(u32 psm) const;
-	bool MagnifiesTexture() const;
-	bool ShuffleKeepsLayout() const;
+	bool ChannelShuffleCovered() const { return gs_hw_channel_shuffle_covered(AsC()); }
+	static GSVector4i JoinedRect(const GSVector4i& a, const GSVector4i& b)
+	{
+		GSVector4i r;
+		gs_hw_joined_rect(a.v, b.v, r.v);
+		return r;
+	}
+	bool DrawWithinPage(u32 psm) const { return gs_hw_draw_within_page(AsC(), psm); }
+	bool MagnifiesTexture() const { return gs_hw_magnifies_texture(AsC()); }
+	bool ShuffleKeepsLayout() const { return gs_hw_shuffle_keeps_layout(AsC()); }
 
 	/* The copy of the render target the draw reads (HandleTextureHazards),
 	 * for RenderRuns (gs_hw_runs_copy) */
@@ -204,6 +219,7 @@ public:
 	void UpdateRenderFixes() { gs_renderer_hw_update_render_fixes(AsC()); }
 	/* the renderer as C sees it */
 	gs_renderer_hw* AsC() { return reinterpret_cast<gs_renderer_hw*>(static_cast<gs_state*>(this)); }
+	const gs_renderer_hw* AsC() const { return reinterpret_cast<const gs_renderer_hw*>(static_cast<const gs_state*>(this)); }
 
 	bool CanUpscale();
 	float GetUpscaleMultiplier();
@@ -217,14 +233,14 @@ public:
 	void ConvertSpriteTextureShuffleImpl(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
 
-	/* Texture-shuffle detection (ported from upstream refactor 06616ec98).
-	 * Populates m_texture_shuffle_info; not yet consumed (stage 3 rewires
-	 * the conversion onto it). */
-	static u32 Convert32BitTo16BitMask(u32 m);
-	template<u32 primclass, bool fst>
-	TextureShuffleInfo DetectTextureShuffleImpl();
-	void DetectTextureShuffle();
-	void DetectTextureShuffleSecondPass(GSTextureCache::Target* rt, GSTextureCache::Source* tex);
+	/* the texture shuffle the draw is, into m_texture_shuffle_info
+	 * (GSHWShuffle.c) */
+	static u32 Convert32BitTo16BitMask(u32 m) { return gs_hw_mask_32_to_16(m); }
+	void DetectTextureShuffle() { gs_hw_detect_texture_shuffle(AsC()); }
+	void DetectTextureShuffleSecondPass(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
+	{
+		gs_hw_detect_texture_shuffle_second_pass(AsC(), rt, tex);
+	}
 	bool IsSampleMapDraw(const GSTextureCache::Source* tex);
 	GSVector4 RealignTargetTextureCoordinate(const GSTextureCache::Source* tex);
 	GSVector4i ComputeBoundingBox(const GSVector2i& rtsize, float rtscale);
