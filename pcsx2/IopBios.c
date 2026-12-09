@@ -34,6 +34,8 @@
 #include "IopMem.h"
 #include "IopBios.h"
 #include "IopHw.h"
+#include "../libretro/ttt_fastio.h"
+#include "../libretro/ttt_fastio_profile.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m)&S_IFMT) == S_IFREG)
@@ -1048,6 +1050,90 @@ static int loadcore_RegisterLibraryEntries_HLE(void)
 	return 0;
 }
 
+/* The Fast I/O adapter observes registration, then returns zero so the
+ * original SIFCMD implementation still executes. This is independent of
+ * System HLE Emulation and never replaces an RPC protocol or transfer. */
+static bool s_ttt_fast_io_supported;
+static bool s_ttt_fast_io_enabled;
+void irxSetTTTFastIO(bool supported, bool enabled)
+{
+ s_ttt_fast_io_supported = supported;
+ s_ttt_fast_io_enabled = supported && enabled;
+}
+static u8* irxTTTFastIORam(void)
+{
+ u32 page;
+ uptr base;
+ if (!psxMemRLUT || !(base = psxMemRLUT[0]))
+  return NULL;
+ for (page = 1; page < (ps2_exposed_iop_ram >> 16); page++)
+  if (psxMemRLUT[page] != base + (page << 16))
+   return NULL;
+ return (u8*)base;
+}
+static bool irxTTTFastIOApply(u32 base)
+{
+ u8* code;
+ u8* ram = irxTTTFastIORam();
+ u32 check, limit;
+ bool large;
+ if (!ram || !psxCpu || (base & 3) || base >= ps2_exposed_iop_ram ||
+  TTT_FASTIO_MODULE_SIZE > ps2_exposed_iop_ram - base)
+  return false;
+ code = ram + base;
+ /* The verified initializer sets file-read datapattern to2048 bytes.
+  * A state carrying an unsupported raw mode keeps the original cap. */
+ large = s_ttt_fast_io_enabled && code[0x11b602u] == 0;
+ check = large ? TTT_FASTIO_NEW_CHECK : TTT_FASTIO_OLD_CHECK;
+ limit = large ? TTT_FASTIO_NEW_LIMIT : TTT_FASTIO_OLD_LIMIT;
+ /* Same-instance runahead normally restores the cap already desired.
+  * No write needs authorization and no code snapshot/hash is needed. */
+ if (ttt_fastio_word(code + TTT_FASTIO_CHECK) == check &&
+  ttt_fastio_word(code + TTT_FASTIO_LIMIT) == limit)
+  return true;
+ if (!ttt_fastio_matches(code, base, &ttt_fastio_profile))
+  return false;
+ if (ttt_fastio_word(code + TTT_FASTIO_CHECK) != check)
+ {
+  memcpy(code + TTT_FASTIO_CHECK, &check, 4);
+  memcpy(code + TTT_FASTIO_LIMIT, &limit, 4);
+  psxCpu->Clear(base + TTT_FASTIO_CHECK, 1);
+  psxCpu->Clear(base + TTT_FASTIO_LIMIT, 1);
+ }
+ return true;
+}
+static int sifcmd_RegisterRpc_FastIO(void)
+{
+ u32 bases[TTT_FASTIO_MAX_MODULES], base;
+ unsigned count, i;
+ u8* ram;
+ if (!s_ttt_fast_io_enabled || a1 != 0x80000601u || a2 < 0xd0u)
+  return 0;
+ ram = irxTTTFastIORam();
+ if (!ram)
+  return 0;
+ base = (a2 - 0xd0u) & 0x1fffffffu;
+ count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
+ for (i = 0; i < count; i++)
+  if (bases[i] == base)
+   irxTTTFastIOApply(base);
+ return 0;
+}
+void irxRestoreTTTFastIO(void)
+{
+ u32 bases[TTT_FASTIO_MAX_MODULES];
+ unsigned count, i;
+ u8* ram;
+ if (!s_ttt_fast_io_supported)
+  return;
+ ram = irxTTTFastIORam();
+ if (!ram)
+  return;
+ count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
+ for (i = 0; i < count; i++)
+  irxTTTFastIOApply(bases[i]);
+}
+
 static void loadcore_RegisterLibraryEntries_DEBUG(void)
 {
 }
@@ -1130,6 +1216,8 @@ bool irxHLEIsTimed(irxHLE hle)
 
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
 {
+ if (s_ttt_fast_io_enabled && name0 == IRX_SIFCMD0 && name1 == IRX_SIFCMD1 && index == 17)
+  return sifcmd_RegisterRpc_FastIO;
 	if (s_module_hle_enabled && name0 == IRX_W('s', 'y', 's', 'c') &&
 		name1 == IRX_W('l', 'i', 'b', 0))
 	{

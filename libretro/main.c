@@ -221,6 +221,8 @@ static s8 setting_ee_cycle_rate                = 0;
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
 #define PATCH_TTT_EXPANSION_KEY "pcsx2_patch_ttt_expansion_ram"
 static bool setting_ttt_expansion_auto = true;
+#define PATCH_TTT_FAST_IO_KEY "pcsx2_patch_ttt_fast_io"
+static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
@@ -303,6 +305,8 @@ static void update_patch_visibility(void)
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_EXPANSION_KEY;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_TTT_FAST_IO_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_TTT_RENDERER_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
@@ -618,6 +622,11 @@ static void check_variables(bool first_run)
 		setting_ttt_expansion_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			setting_ttt_expansion_auto = !strcmp(var.value, "Auto");
+		var.key = PATCH_TTT_FAST_IO_KEY;
+		setting_ttt_fast_io_auto = true;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			setting_ttt_fast_io_auto = !strcmp(var.value, "Auto");
+		irxSetTTTFastIO(false, false);
 		cdvdSetTTTCache(false);
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
@@ -3675,6 +3684,7 @@ bool retro_unserialize(const void* data, size_t size)
 		 * identity change runs ApplySettings, whose config diff can reset
 		 * the EE recompiler and execution caches. */
 		vm_refresh_running_game_after_state_load();
+		irxRestoreTTTFastIO();
 	}
 
 	/* Paused until the next retro_run, which presents the frame the
@@ -3835,6 +3845,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 			LoadPatchesFromString(line);
 		}
 	}
+	irxSetTTTFastIO(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT,
+		lrps2_patch_manager_fast_io(index, setting_ttt_fast_io_auto ? "Auto" : "OFF",
+			EmuConfig.Speedhacks.fastCDVD));
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{

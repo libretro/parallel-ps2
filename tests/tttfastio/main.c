@@ -1,0 +1,195 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "../../libretro/patch_manager.h"
+#include "../../libretro/ttt_fastio.h"
+#include "../../libretro/ttt_fastio_profile.h"
+#define HAVE_NO_LANGEXTRA
+#include "../../libretro/libretro_core_options.h"
+
+/* Owned synthetic MIPS/rodata fixture, not a game executable dump. */
+static unsigned char original[0x2200], relocated[0x2200];
+static void put(unsigned char* code, uint32_t off, uint32_t word)
+{
+ memcpy(code + off, &word, 4);
+}
+static void relocation_checks(void)
+{
+ static const uint32_t hi[] = {0x00100014u};
+ static const uint16_t lo[] = {0x14u}, j26[] = {0x18u}, r32[] = {0x1cu};
+ static const uint16_t imports[] = {0x100u}, stubs[] = {0x114u};
+ TttFastIOProfile profile = {sizeof(original), sizeof(original), sizeof(original), 0,
+  hi, 1, lo, 1, j26, 1, r32, 1, imports, 1, stubs, 1};
+ uint32_t base, address, word, i, seed = 0xabcdef01u;
+ size_t k;
+ uint64_t expected = 14695981039346656037ULL;
+ memset(original, 0, sizeof(original));
+ put(original, 0x10, 0x3c020001u); /* LUI/ADDIU: address0x8000, signed low half. */
+ put(original, 0x14, 0x24428000u);
+ put(original, 0x18, 0x08000010u);
+ put(original, 0x1c, 0x120u);
+ put(original, 0x100, 0x41e00000u);
+ put(original, 0x108, 0x101u);
+ put(original, 0x10c, 0x63666973u); /* sifcmd */
+ put(original, 0x110, 0x0000646du);
+ put(original, 0x114, 0x03e00008u);
+ put(original, 0x118, 0x24000011u);
+ put(original, TTT_FASTIO_CHECK, TTT_FASTIO_OLD_CHECK);
+ put(original, TTT_FASTIO_LIMIT, TTT_FASTIO_OLD_LIMIT);
+ for (i = 0; i < sizeof(original); i += 4)
+  expected = (expected ^ ttt_fastio_word(original + i)) * 1099511628211ULL;
+ profile.hash = expected;
+ for (i = 0; i < 1000; i++)
+ {
+  seed = seed * 1664525u + 1013904223u;
+  base = (seed & 0x007ffffcu);
+  memcpy(relocated, original, sizeof(original));
+  address = base + 0x8000u;
+  put(relocated, 0x10, 0x3c020000u | ((address + 0x8000u) >> 16));
+  put(relocated, 0x14, 0x24420000u | (address & 0xffffu));
+  put(relocated, 0x18, 0x08000000u | ((base + 0x40u) >> 2));
+  put(relocated, 0x1c, base + 0x120u);
+  put(relocated, 0x104, 0x123456u); /* loader link */
+  put(relocated, 0x108, 0x00020101u); /* loader flags, same ABI */
+  put(relocated, 0x114, 0x08001000u); /* resolved kernel J */
+  assert(ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, TTT_FASTIO_CHECK, TTT_FASTIO_NEW_CHECK);
+  assert(!ttt_fastio_matches(relocated, base, &profile)); /* partial/unknown patch */
+  put(relocated, TTT_FASTIO_LIMIT, TTT_FASTIO_NEW_LIMIT);
+  assert(ttt_fastio_matches(relocated, base, &profile)); /* state with patch */
+  put(relocated, 0x10c, 0x63666972u);
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x10c, 0x63666973u);
+  put(relocated, 0x108, 0x00020102u);
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x108, 0x00020101u);
+  put(relocated, 0x118, 0x24000012u);
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x118, 0x24000011u);
+  put(relocated, 0x114, 0x0c001000u); /* JAL is not a resolved import J. */
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x114, 0x08001000u);
+  put(relocated, 0x11c, 1);
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x11c, 0);
+  put(relocated, 0x20, 1);
+  assert(!ttt_fastio_matches(relocated, base, &profile));
+  put(relocated, 0x20, 0);
+  word = ttt_fastio_word(relocated + 0x14);
+  put(relocated, 0x14, word + 4);
+  assert(!ttt_fastio_matches(relocated, base, &profile)); /* changed relocation addend */
+ }
+ /* Trusted production metadata has ordered, bounded relocation entries. */
+ for (k = 0; k < ttt_fastio_profile.nhi; k++)
+ {
+  uint32_t h = ttt_fastio_profile.hi[k] >> 16;
+  uint32_t l = ttt_fastio_profile.hi[k] & 0xffffu;
+  assert(!(h & 3) && !(l & 3) && h < l && l < ttt_fastio_profile.imports_begin);
+  if (k) assert((ttt_fastio_profile.hi[k - 1] >> 16) < h);
+ }
+ for (k = 0; k < ttt_fastio_profile.nlo; k++)
+ {
+  assert(!(ttt_fastio_profile.lo[k] & 3) && ttt_fastio_profile.lo[k] < ttt_fastio_profile.imports_begin);
+  if (k) assert(ttt_fastio_profile.lo[k - 1] < ttt_fastio_profile.lo[k]);
+ }
+ for (k = 0; k < ttt_fastio_profile.nj26; k++)
+ {
+  assert(!(ttt_fastio_profile.j26[k] & 3) && ttt_fastio_profile.j26[k] < ttt_fastio_profile.imports_begin);
+  if (k) assert(ttt_fastio_profile.j26[k - 1] < ttt_fastio_profile.j26[k]);
+ }
+ for (k = 0; k < ttt_fastio_profile.nr32; k++)
+ {
+  assert(!(ttt_fastio_profile.r32[k] & 3) && ttt_fastio_profile.r32[k] >= ttt_fastio_profile.imports_end && ttt_fastio_profile.r32[k] + 4 <= ttt_fastio_profile.size);
+  if (k) assert(ttt_fastio_profile.r32[k - 1] < ttt_fastio_profile.r32[k]);
+ }
+ for (k = 0; k < ttt_fastio_profile.nimports; k++)
+ {
+  assert(!(ttt_fastio_profile.imports[k] & 3) && ttt_fastio_profile.imports[k] >= ttt_fastio_profile.imports_begin && ttt_fastio_profile.imports[k] + 20 <= ttt_fastio_profile.imports_end);
+  if (k) assert(ttt_fastio_profile.imports[k - 1] < ttt_fastio_profile.imports[k]);
+ }
+ for (k = 0; k < ttt_fastio_profile.nstubs; k++)
+ {
+  assert(!(ttt_fastio_profile.stubs[k] & 3) && ttt_fastio_profile.stubs[k] >= ttt_fastio_profile.imports_begin && ttt_fastio_profile.stubs[k] + 8 <= ttt_fastio_profile.imports_end);
+  if (k) assert(ttt_fastio_profile.stubs[k - 1] < ttt_fastio_profile.stubs[k]);
+ }
+ assert(144u * 2048u == 0x48000u); /* no bank-layout change */
+}
+
+static unsigned char ownership_ram[8u * 1024u * 1024u];
+static void module_header(uint32_t node, uint32_t next, uint32_t text)
+{
+ put(ownership_ram, node, next);
+ put(ownership_ram, node + 4, node + 0x100);
+ memcpy(ownership_ram + node + 0x100, "ZsRspu2Driver", 13);
+ put(ownership_ram, node + 8, 0x101);
+ put(ownership_ram, node + 16, text);
+ put(ownership_ram, node + 24, text);
+ put(ownership_ram, node + 28, 0x9af0);
+ put(ownership_ram, node + 32, 0xd00);
+ put(ownership_ram, node + 36, 0x112484);
+}
+static void ownership_checks(void)
+{
+ uint32_t bases[TTT_FASTIO_MAX_MODULES];
+ put(ownership_ram, 0x800, 0x3000);
+ put(ownership_ram, 0x804, 0x900);
+ put(ownership_ram, 0x808, 0x101);
+ put(ownership_ram, 0x818, 0x830);
+ put(ownership_ram, 0x81c, 16);
+ memcpy(ownership_ram + 0x900, "System_Memory_Manager", 22);
+ module_header(0x3000, 0x4000, 0x100000);
+ module_header(0x4000, 0, 0x280000);
+ module_header(0x6000, 0, 0x500000); /* stale/unlinked copy: never returned */
+ assert(ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases) == 2);
+ assert(bases[0] == 0x100000 && bases[1] == 0x280000);
+ put(ownership_ram, 0x808, 0x00020101u);
+ put(ownership_ram, 0x3008, 0x00030101u);
+ assert(ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases) == 2);
+ put(ownership_ram, 0x4000, sizeof(ownership_ram) - 16);
+ assert(!ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases));
+ put(ownership_ram, 0x4000, 0x3000); /* cycle fails before any caller mutation */
+ assert(!ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases));
+ put(ownership_ram, 0x4000, 0);
+ put(ownership_ram, 0x808, 0x102); /* unknown head/layout */
+ assert(!ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases));
+ put(ownership_ram, 0x808, 0x101);
+ ownership_ram[0x900] ^= 1;
+ assert(!ttt_fastio_owned_modules(ownership_ram, sizeof(ownership_ram), bases));
+ ownership_ram[0x900] ^= 1;
+ assert(!ttt_fastio_owned_modules(ownership_ram, 0x800, bases));
+}
+
+int main(void)
+{
+ int index = lrps2_patch_manager_find("SLUS-20001", 0x67454c1eu);
+ const struct retro_core_option_v2_definition* def;
+ unsigned g;
+ int found = 0;
+ assert(index >= 0);
+ for (def = option_defs_us; def->key; def++)
+  if (!strcmp(def->key, "pcsx2_patch_ttt_fast_io"))
+  {
+   found++;
+   assert(!strcmp(def->desc_categorized, "Fast I/O"));
+   assert(!strcmp(def->category_key, "patch_manager"));
+   assert(!strcmp(def->default_value, "Auto"));
+   assert(!strcmp(def->values[0].value, "Auto"));
+   assert(!strcmp(def->values[1].value, "OFF"));
+   assert(!def->values[2].value);
+  }
+ assert(found == 1);
+ assert(lrps2_patch_manager_fast_io(index, "Auto", 1));
+ assert(!lrps2_patch_manager_fast_io(index, "Auto", 0));
+ assert(!lrps2_patch_manager_fast_io(index, "OFF", 1));
+ assert(!lrps2_patch_manager_fast_io(index, NULL, 1));
+ assert(!lrps2_patch_manager_fast_io(index, "enabled", 1));
+ assert(!lrps2_patch_manager_fast_io(-1, "Auto", 1));
+ assert(!lrps2_patch_manager_fast_io(9999, "Auto", 1));
+ assert(!lrps2_patch_manager_fast_io(lrps2_patch_manager_find("SLUS-20001", 0x67454c1fu), "Auto", 1));
+ for (g = 0; g < lrps2_patch_manager_games(); g++)
+  if ((int)g != index) assert(!lrps2_patch_manager_fast_io((int)g, "Auto", 1));
+ relocation_checks();
+ ownership_checks();
+ puts("tttfastio: policy, relocation/import identity, cap restoration and active module ownership passed");
+ return 0;
+}

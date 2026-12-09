@@ -3213,3 +3213,8 @@ const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t
 	*count = 2;
 	return ttt_expansion_boot;
 }
+
+int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
+{
+ return ttt_expansion_supported(index) && fast_cdvd && value && !strcmp(value, "Auto");
+}
