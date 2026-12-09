@@ -417,6 +417,11 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
  *   vectors, with such a word is drawn whole as it is. A camera that
  *   jumps is a cut: the pictures up to the second step after it are
  *   drawn from the newest state.
+ * - Each floor cell's first matrix is interpolated as a whole. Its
+ *   coefficients can cross zero as the view turns; a scalar jump guard
+ *   on only the first eight coefficients mixed two views and opened gaps
+ *   between adjacent cells. Finite-value checks, cell identity matching
+ *   and the whole-camera cut guard still apply.
  * - The ground is drawn in parts (up to 128 are put between two
  *   states): each with the view, its turn, its place and its corners
  *   as seen in its record, and the matrix the plants on it are drawn
@@ -811,8 +816,8 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F9550u, 0x26B50001u}, {0x000F9554u, 0x00061040u}, {0x000F9558u, 0x10400008u}, {0x000F955Cu, 0x3C0201FAu},
 	{0x000F9560u, 0x000615C2u}, {0x000F9564u, 0x304200FFu}, {0x000F9568u, 0x2442FF9Cu}, {0x000F956Cu, 0x2C42003Bu},
 	{0x000F9570u, 0x50400017u}, {0x000F9574u, 0x26B50001u}, {0x000F9578u, 0x3C0201FAu}, {0x000F957Cu, 0x3442DBF0u},
-	{0x000F9580u, 0x12E20005u}, {0x000F9584u, 0x44860800u}, {0x000F9588u, 0x2EA20008u}, {0x000F958Cu, 0x54400107u},
-	{0x000F9590u, 0x02C02025u}, {0x000F9594u, 0x44860800u}, {0x000F9598u, 0x44870000u}, {0x000F959Cu, 0x0005103Cu},
+	{0x000F9580u, 0x12E20005u}, {0x000F9584u, 0x44860800u}, {0x000F9588u, 0x00000000u}, {0x000F958Cu, 0x00000000u},
+	{0x000F9590u, 0x00000000u}, {0x000F9594u, 0x44860800u}, {0x000F9598u, 0x44870000u}, {0x000F959Cu, 0x0005103Cu},
 	{0x000F95A0u, 0x46010001u}, {0x000F95A4u, 0x0007183Cu}, {0x000F95A8u, 0x0002103Eu}, {0x000F95ACu, 0x00431025u},
 	{0x000F95B0u, 0x46040002u}, {0x000F95B4u, 0x26940008u}, {0x000F95B8u, 0x46010000u}, {0x000F95BCu, 0xE4A00000u},
 	{0x000F95C0u, 0xFE82FFF8u}, {0x000F95C4u, 0x00000000u}, {0x000F95C8u, 0x26B50001u}, {0x000F95CCu, 0x00000000u},
@@ -1395,8 +1400,8 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F9550u, 0x26B50001u}, {0x000F9554u, 0x00061040u}, {0x000F9558u, 0x10400008u}, {0x000F955Cu, 0x3C0201FAu},
 	{0x000F9560u, 0x000615C2u}, {0x000F9564u, 0x304200FFu}, {0x000F9568u, 0x2442FF9Cu}, {0x000F956Cu, 0x2C42003Bu},
 	{0x000F9570u, 0x50400017u}, {0x000F9574u, 0x26B50001u}, {0x000F9578u, 0x3C0201FAu}, {0x000F957Cu, 0x3442DBF0u},
-	{0x000F9580u, 0x12E20005u}, {0x000F9584u, 0x44860800u}, {0x000F9588u, 0x2EA20008u}, {0x000F958Cu, 0x54400107u},
-	{0x000F9590u, 0x02C02025u}, {0x000F9594u, 0x44860800u}, {0x000F9598u, 0x44870000u}, {0x000F959Cu, 0x0005103Cu},
+	{0x000F9580u, 0x12E20005u}, {0x000F9584u, 0x44860800u}, {0x000F9588u, 0x00000000u}, {0x000F958Cu, 0x00000000u},
+	{0x000F9590u, 0x00000000u}, {0x000F9594u, 0x44860800u}, {0x000F9598u, 0x44870000u}, {0x000F959Cu, 0x0005103Cu},
 	{0x000F95A0u, 0x46010001u}, {0x000F95A4u, 0x0007183Cu}, {0x000F95A8u, 0x0002103Eu}, {0x000F95ACu, 0x00431025u},
 	{0x000F95B0u, 0x46040002u}, {0x000F95B4u, 0x26940008u}, {0x000F95B8u, 0x46010000u}, {0x000F95BCu, 0xE4A00000u},
 	{0x000F95C0u, 0xFE82FFF8u}, {0x000F95C4u, 0x00000000u}, {0x000F95C8u, 0x26B50001u}, {0x000F95CCu, 0x00000000u},

@@ -12,6 +12,7 @@
 #define EXE_END   0x02000000u
 
 static int failures;
+int check_ttt_floor(void);
 
 static void check(int ok, const char *what, unsigned a, unsigned b)
 {
@@ -315,6 +316,7 @@ int main(void)
 			check(w90[i].address == w120[i].address, "the higher rates patch different places", w90[i].address, w120[i].address);
 	}
 
+	failures += check_ttt_floor();
 	if (failures)
 	{
 		printf("patchmanager: %d failure(s)\n", failures);

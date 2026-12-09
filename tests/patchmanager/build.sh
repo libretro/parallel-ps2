@@ -34,7 +34,7 @@ trap 'rm -rf "$TMP"' EXIT
 build() { # output, extra flags
 	"$CC" -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long \
 		$2 -I "$ROOT/libretro" -I "$ROOT/patch_manager" $LDSTATIC -o "$TMP/$1$EXE" \
-		"$DIR/main.c" "$ROOT/patch_manager/patch_manager.c"
+		"$DIR/main.c" "$DIR/floor.c" "$ROOT/patch_manager/patch_manager.c"
 }
 
 build patchmanager "-O2 -g $SANFLAGS"
