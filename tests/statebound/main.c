@@ -72,6 +72,7 @@ typedef size_t retro_get_memory_size_t(unsigned);
 static char s_system_dir[1024];
 static const char* s_memory = "32MB";
 static bool s_memory_option_seen;
+static bool s_expansion_option_seen;
 
 /* GetProcAddress already returns a function pointer; POSIX dlsym returns
  * an object pointer, copied across as lrps2_smoke does. */
@@ -133,6 +134,11 @@ static bool sb_environment(unsigned cmd, void* data)
 						!strcmp(def->values[0].value, "32MB") &&
 						!strcmp(def->values[1].value, "128MB + 8MB IOP (TOOL)") &&
 						def->values[2].value == NULL;
+			for (def = opts->definitions; def->key; def++)
+				if (!strcmp(def->key, "pcsx2_patch_ttt_expansion_ram"))
+					s_expansion_option_seen = !strcmp(def->desc_categorized, "Expansion RAM Enhancements") &&
+											  !strcmp(def->default_value, "Auto") && !strcmp(def->values[0].value, "Auto") &&
+											  !strcmp(def->values[1].value, "Off") && def->values[2].value == NULL;
 			return true;
 		}
 		case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
@@ -393,7 +399,7 @@ int main(int argc, char** argv)
 	set_poll(sb_poll);
 	set_input(sb_input);
 	init_fn();
-	if (!s_memory_option_seen)
+	if (!s_memory_option_seen || !s_expansion_option_seen)
 		return 6;
 	if (!load_game(NULL))
 	{

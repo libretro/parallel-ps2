@@ -42,6 +42,7 @@
 #include "MechaMg.h"
 #include "cdvd_iso.h"
 #include "IsoFS/iso9660.h"
+#include "../../libretro/ttt_xram.h"
 
 /* TODO/FIXME - forward declaration */
 
@@ -66,6 +67,52 @@ static u32 s_mecha_version = 0;
 
 /* EmuConfig.Speedhacks.fastCDVD, from cdvdApplySettings */
 static bool s_fast_cdvd;
+static bool s_ttt_cache;
+static bool s_ttt_cache_media;
+PCSX2_STATIC_ASSERT(TTT_XRAM_RESERVED_END < PS2MEM_TOTAL_RAM, "TTT cache exceeds TOOL RAM");
+bool cdvdTTTCacheEnabled(void) { return s_ttt_cache; }
+static void cdvdClearTTTCache(void)
+{
+	if (s_ttt_cache && eeMem)
+		ttt_xram_clear(eeMem->Main);
+	s_ttt_cache_media = false;
+}
+void cdvdSetTTTCache(bool enabled)
+{
+	enabled = enabled && ps2_exposed_ram == PS2MEM_TOTAL_RAM &&
+			  ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM;
+	if (enabled != s_ttt_cache || (enabled && !s_ttt_cache_media))
+	{
+		if (enabled)
+		{
+			isofs_file_t archive;
+			enabled = eeMem && isofs_file_open(&archive, NULL, "TEKKEN.BIN;1") &&
+					  ttt_xram_build_filter(eeMem->Main, archive.entry.lba, archive.length / 2048u);
+		}
+		s_ttt_cache = enabled;
+		cdvdClearTTTCache();
+		s_ttt_cache_media = enabled;
+	}
+}
+static const u8* cdvdTTTSector(u32 sector)
+{
+	return s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvd.BlockSize == 2048 && eeMem ?
+			   ttt_xram_get(eeMem->Main, sector) :
+			   NULL;
+}
+static int cdvdReadTrackCached(u32 sector, int mode)
+{
+	if (cdvdTTTSector(sector))
+	{
+		cdvd.nextSectorsBuffered = 1;
+		(*(u32*)(eeMem->Main + TTT_XRAM_STATS))++;
+		return 0;
+	}
+	if (s_ttt_cache && s_ttt_cache_media && mode == CDVD_MODE_2048 && cdvd.BlockSize == 2048 &&
+		ttt_xram_eligible(eeMem->Main, sector))
+		(*(u32*)(eeMem->Main + TTT_XRAM_STATS + 4))++;
+	return DoCDVDreadTrack(sector, mode);
+}
 
 void cdvdApplySettings(bool fast_cdvd)
 {
@@ -620,6 +667,7 @@ static void cdvdDetectDisk(void)
 
 s32 cdvdCtrlTrayOpen(void)
 {
+	cdvdClearTTTCache();
 	if (cdvd.Status & CDVD_STATUS_TRAY_OPEN)
 		return 0x80;
 
@@ -818,6 +866,7 @@ static void cdvdMgIds(MechaMgIds* ids)
 
 void cdvdReset(void)
 {
+	cdvdClearTTTCache();
 	memset(&cdvd, 0, sizeof(cdvd));
 
 	cdvd.DiscType = CDVD_TYPE_NODISC;
@@ -922,6 +971,7 @@ bool cdvdFreeze(SaveStateBase *s)
 
 void cdvdNewDiskCB(void)
 {
+	cdvdClearTTTCache();
 	DoCDVDresetDiskTypeCache();
 	cdvdDetectDisk();
 
@@ -1257,8 +1307,15 @@ void cdvdReadInterrupt(void)
 			if (cdvd.SectorCnt > 0 && cdvd.nextSectorsBuffered && cdvdDmaReady()
 					&& cdvdBlockDataOffset() + cdvdModeBytes(cdvd.ReadMode) <= (u32)cdvd.BlockSize)
 				dest = &iopMem->Main[HW_DMA3_MADR & (ps2_exposed_iop_ram - 1)] + cdvdBlockDataOffset();
-			while ((cdvd.ReadErr = DoCDVDgetBuffer(dest)), cdvd.ReadErr == -2) { }
-			direct = cdvd.ReadErr == 0 && dest != cdr.Transfer;
+			if (!cdvdTTTSector(cdvd.CurrentSector))
+			{
+				while ((cdvd.ReadErr = DoCDVDgetBuffer(dest)), cdvd.ReadErr == -2)
+				{
+				}
+				if (cdvd.ReadErr == 0 && s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvd.BlockSize == 2048)
+					ttt_xram_put(eeMem->Main, cdvd.CurrentSector, dest);
+				direct = cdvd.ReadErr == 0 && dest != cdr.Transfer;
+			}
 		}
 
 		if (cdvd.ReadErr == -1)
@@ -1267,7 +1324,7 @@ void cdvdReadInterrupt(void)
 
 			if (cdvd.CurrentRetryCnt <= cdvd.RetryCntMax)
 			{
-				cdvd.ReadErr = DoCDVDreadTrack(cdvd.CurrentSector, cdvd.ReadMode);
+				cdvd.ReadErr = cdvdReadTrackCached(cdvd.CurrentSector, cdvd.ReadMode);
 				CDVDREAD_INT(cdvd.ReadTime);
 			}
 
@@ -1279,7 +1336,9 @@ void cdvdReadInterrupt(void)
 
 	if (cdvd.SectorCnt > 0 && cdvd.nextSectorsBuffered)
 	{
-		if (cdvdReadSector(direct ? NULL : cdr.Transfer) == -1)
+		const u8* cached = cdvdTTTSector(cdvd.CurrentSector);
+		if (cdvdReadSector(direct ? NULL : cached ? cached :
+													cdr.Transfer) == -1)
 		{
 			/* This means that the BCR/DMA hasn't finished yet, and rather than fire off the */
 			/* sector-finished notice too early (which might overwrite game data) we delay a */
@@ -1330,7 +1389,7 @@ void cdvdReadInterrupt(void)
 
 	cdvd.CurrentRetryCnt = 0;
 	cdvd.Reading = 1;
-	cdvd.ReadErr = DoCDVDreadTrack(cdvd.CurrentSector, cdvd.ReadMode);
+	cdvd.ReadErr = cdvdReadTrackCached(cdvd.CurrentSector, cdvd.ReadMode);
 	if (cdvd.nextSectorsBuffered)
 		CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
 	else
@@ -1361,6 +1420,13 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 	cdvd.RotSpeed = cdvdRotationTime(mode);
 
 	cdvd.ReadTime = cdvdBlockReadTime(mode);
+	if (cdvdTTTSector(newsector))
+	{
+		/* Cached data still goes through the normal DMA and completion IRQ. */
+		cdvdUpdateStatus(CDVD_STATUS_SEEK);
+		cdvd.nextSectorsBuffered = 1;
+		return (cdvd.BlockSize / 4) * 12;
+	}
 
 	if (cdvd.Spinning && transition_to_CLV)
 	{
@@ -1928,7 +1994,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */
 			/* (ie, not using the hard drive) */
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = cdvdReadTrackCached(cdvd.SeekToSector, cdvd.ReadMode);
 
 			/* Set the reading block flag.  If a seek is pending then SeekCompleted will */
 			/* take priority in the handler anyway.  If the read is contiguous then */
@@ -2013,7 +2079,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */
 			/* (ie, not using the hard drive) */
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = cdvdReadTrackCached(cdvd.SeekToSector, cdvd.ReadMode);
 
 			/* Set the reading block flag.  If a seek is pending then SeekCompleted will */
 			/* take priority in the handler anyway.  If the read is contiguous then */
@@ -2095,7 +2161,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */
 			/* (ie, not using the hard drive) */
-			cdvd.ReadErr = DoCDVDreadTrack(cdvd.SeekToSector, cdvd.ReadMode);
+			cdvd.ReadErr = cdvdReadTrackCached(cdvd.SeekToSector, cdvd.ReadMode);
 
 			/* Set the reading block flag.  If a seek is pending then SeekCompleted will */
 			/* take priority in the handler anyway.  If the read is contiguous then */

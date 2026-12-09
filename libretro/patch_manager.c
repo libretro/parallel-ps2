@@ -3174,3 +3174,42 @@ size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect, lrps2_
 	memcpy(&factors[1].value, &height, sizeof(height));
 	return 2;
 }
+
+/* USA startup: InitHeap(_end=0x01fcdef0, size=-1). An explicit
+ * 0x32110 bytes ends its heap at 32MiB, reserving the cache above it.
+ * GetMemorySize also reports the retail allocation limit to the game.
+ * InitMainThread also keeps the main stack at its retail 31..32MiB.
+ * Some retail BIOSes reject a stack above their own memory limit.
+ * Original words checked against SLUS_200.01, CRC 67454C1E. */
+static const lrps2_patch_write_t ttt_expansion_boot[] = {
+	{0x003572d0u, 0x3c0501f0u}, {0x003572e4u, 0x24a50000u},
+	{0x00357308u, 0x3c050003u}, {0x00357310u, 0x34a52110u},
+	{0x00400640u, 0x3c020200u}, {0x00400644u, 0x00000000u}};
+static int ttt_expansion_supported(int index)
+{
+	return index >= 0 && (size_t)index < COUNT(games) && games[index].crc == 0x67454c1eu &&
+		   !strcmp(games[index].serial, "SLUS-20001");
+}
+int lrps2_patch_manager_expansion(int index, const char* value,
+	uint32_t ee_ram, uint32_t iop_ram)
+{
+	return ttt_expansion_supported(index) &&
+		   value && !strcmp(value, "Auto") && ee_ram == 0x08000000u && iop_ram == 0x00800000u;
+}
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index))
+		return NULL;
+	*count = COUNT(ttt_expansion_boot);
+	return ttt_expansion_boot;
+}
+
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index))
+		return NULL;
+	*count = 2;
+	return ttt_expansion_boot;
+}

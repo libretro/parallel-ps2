@@ -97,6 +97,14 @@ extern int lrps2_patch_fields_shown_whole;
 const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
 		int enabled, size_t *count);
 
+/* Restart-only, exact disc plus active TOOL RAM. Unknown values stay off. */
+int lrps2_patch_manager_expansion(int index, const char* value,
+	uint32_t ee_ram, uint32_t iop_ram);
+/* Retail BIOS stack compatibility in TOOL mode, independent of caching. */
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count);
+/* Boot writes reserve the cache from the game's EE heap. */
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count);
+
 /* The two writes that set disc index's Widescreen to an aspect: 1 for
  * 16:9, 2 for 16:10, 3 for 21:9, 4 for 32:9. Returns how many it put
  * in factors, 0 for no disc or another aspect. */

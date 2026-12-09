@@ -218,6 +218,8 @@ static s8 setting_ee_cycle_rate                = 0;
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
+#define PATCH_TTT_EXPANSION_KEY "pcsx2_patch_ttt_expansion_ram"
+static bool setting_ttt_expansion_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
@@ -298,6 +300,8 @@ static void update_patch_visibility(void)
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_TTT_EXPANSION_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_TTT_RENDERER_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
@@ -609,6 +613,11 @@ static void check_variables(bool first_run)
 					sizeof(s_option_config.BaseFilenames.Bios));
 		}
 
+		var.key = PATCH_TTT_EXPANSION_KEY;
+		setting_ttt_expansion_auto = true;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			setting_ttt_expansion_auto = !strcmp(var.value, "Auto");
+		cdvdSetTTTCache(false);
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
 			var.value && !strcmp(var.value, "128MB + 8MB IOP (TOOL)"));
@@ -3306,7 +3315,7 @@ static bool state_write(void* dst, size_t size, bool zero_gap)
 	saveme->fixed = true;
 
 	if (ps2_exposed_ram != PS2MEM_MAIN_RAM)
-		SaveState_FreezeTag(saveme, "TOOL128");
+		SaveState_FreezeTag(saveme, cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128");
 	SaveState_FreezeBios(saveme);
 	SaveState_FreezeInternals(saveme);
 
@@ -3410,13 +3419,18 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	 * place, and the PAD and GS defrosts read through const pointers. The
 	 * const_cast is discharged by that, and it saves copying the whole
 	 * state on every load. */
-	/* Reject a different memory layout before changing any live state. */
-	if ((size >= 8 && !memcmp(data, "TOOL128", 8)) !=
-		(ps2_exposed_ram != PS2MEM_MAIN_RAM))
+	/* Reject incompatible allocation ownership before changing live RAM. */
+	if (ps2_exposed_ram != PS2MEM_MAIN_RAM)
+	{
+		const char* tag = cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128";
+		if (size < 32 || memcmp(data, tag, 8))
+			return false;
+	}
+	else if (size >= 8 && (!memcmp(data, "TOOL128", 8) || !memcmp(data, "TTTXRAM", 8)))
 		return false;
-	SaveState_Init(&loadme, (u8 *)(void *)(data), size, size, false);
+	SaveState_Init(&loadme, (u8*)(void*)(data), size, size, false);
 	if (ps2_exposed_ram != PS2MEM_MAIN_RAM &&
-		!SaveState_FreezeTag(&loadme, "TOOL128"))
+		!SaveState_FreezeTag(&loadme, cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128"))
 		return false;
 
 	/* The virtual mappings follow the TLB: when the state brings entries
@@ -3798,6 +3812,24 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		pending_update_av_info = true;
 	}
 
+	/* Latch the option at content load; actual memory, not a pending UI
+  * value, decides whether the expansion exists. The heap reservation is
+  * applied at the ELF entry as well as after state loads. */
+	cdvdSetTTTCache(lrps2_patch_manager_expansion(index,
+		setting_ttt_expansion_auto ? "Auto" : "Off", ps2_exposed_ram, ps2_exposed_iop_ram));
+	if (title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
+		ps2_exposed_ram == PS2MEM_TOTAL_RAM)
+	{
+		writes = cdvdTTTCacheEnabled() ? lrps2_patch_manager_expansion_boot(index, &count) :
+										 lrps2_patch_manager_expansion_stack(index, &count);
+		for (i = 0; i < count; i++)
+		{
+			char line[48];
+			snprintf(line, sizeof(line), "patch=2,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+			LoadPatchesFromString(line);
+		}
+	}
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{

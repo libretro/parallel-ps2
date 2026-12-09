@@ -12,6 +12,7 @@
 
 #include "../../pcsx2/CDVD/CDVD.c"
 
+EEVM_MemoryAllocMess* eeMem;
 u32 BiosVersion = 0x0220;
 u32 BiosRegion = 2;
 bool BiosIsArcade;

@@ -158,6 +158,9 @@ extern cdvdStruct cdvd;
 
 extern void cdvdReadLanguageParams(u8* config);
 
+/* Patch Manager's restart-only SLUS-20001 expansion cache. */
+void cdvdSetTTTCache(bool enabled);
+bool cdvdTTTCacheEnabled(void);
 extern void cdvdReset(void);
 extern void cdvdVsync(void);
 extern void cdvdActionInterrupt(void);

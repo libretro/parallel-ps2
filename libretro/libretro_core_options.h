@@ -1486,6 +1486,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
+      "pcsx2_patch_ttt_expansion_ram",
+      "Patch Manager > Tekken Tag Tournament - Expansion RAM Enhancements",
+      "Expansion RAM Enhancements",
+      "Auto uses a 64MB cache of fighter, stage and other EE-loaded data sectors in expanded EE RAM when System Memory is 128MB + 8MB IOP (TOOL). Sectors read before can be served without optical seeks; first reads keep the normal drive path. Applies to the supported USA disc. Restart content to apply changes. Save states require the same expansion setting.",
+      NULL,
+      "patch_manager",
+      {
+         { "Auto", NULL },
+         { "Off", NULL },
+         { NULL, NULL },
+      },
+      "Auto"
+   },
+   {
       "pcsx2_patch_ttt_renderer_optimizations",
       "Patch Manager > Tekken Tag Tournament - Renderer Optimizations",
       "Renderer Optimizations",
