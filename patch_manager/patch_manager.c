@@ -10,7 +10,7 @@ int lrps2_patch_fields_shown_whole;
 
 #include "ridge_racer_v/patches.h"
 
-#include "slus20001/patches.h"
+#include "ttt/patches.h"
 
 typedef struct patch_manager_game
 {

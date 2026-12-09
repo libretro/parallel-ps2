@@ -75,14 +75,14 @@ the legacy world transform while regenerating its projection and lighting. Inval
 
 ## Building and testing
 
-Sources are in `patch_manager/slus20001/pose/`. `generated.h` contains
+Sources are in `patch_manager/ttt/pose/`. `generated.h` contains
 hook addresses; `generated.inc` is an initializer fragment shared by both
 rate tables. Regenerate with GNU mipsel GCC/binutils (checked with GCC
 12.4):
 
 ```sh
-python3 patch_manager/slus20001/pose/build.py
-python3 patch_manager/slus20001/pose/build.py --check
+python3 patch_manager/ttt/pose/build.py
+python3 patch_manager/ttt/pose/build.py --check
 bash tests/tttpose/build.sh
 SANITIZER=address,undefined bash tests/tttpose/build.sh
 bash tests/patchmanager/build.sh
@@ -107,7 +107,7 @@ They contain no game, BIOS or captured asset payload.
 
 ## Native presentation math
 
-`patch_manager/slus20001/native_pose.c` compiles the same bounded pose
+`patch_manager/ttt/native_pose.c` compiles the same bounded pose
 algorithm as C and uses SSE2 or NEON for four matrix rows at a time.
 Code Optimizations substitutes three call/jump words. Two fingerprinted
 BREAK instructions in existing alignment space identify the service;

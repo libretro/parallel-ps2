@@ -42,7 +42,7 @@
 #include "MechaMg.h"
 #include "cdvd_iso.h"
 #include "IsoFS/iso9660.h"
-#include "../../patch_manager/slus20001/expansion_ram.h"
+#include "../../patch_manager/ttt/expansion_ram.h"
 
 /* TODO/FIXME - forward declaration */
 

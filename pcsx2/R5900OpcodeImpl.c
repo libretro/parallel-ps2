@@ -24,8 +24,8 @@
 #include "GSVideoMode.h"
 #include "CDVD/CDVD.h"
 #include "ps2/BiosTools.h"
-#include "../patch_manager/slus20001/native_pose.h"
-#include "../patch_manager/slus20001/pose/generated.h"
+#include "../patch_manager/ttt/native_pose.h"
+#include "../patch_manager/ttt/pose/generated.h"
 
 /* The three instructions that mark the EE thread list, matched against the
  * code stream to find where it lives. Only this scan uses them. */

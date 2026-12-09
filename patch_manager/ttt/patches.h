@@ -404,7 +404,7 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
  *   guarded interpolation below. The helper shares the original immutable
  *   current snapshot and restores render fields after the same DMA fence;
  *   it adds no entries to the already tightly bounded restore log.
- *   Source, generator and ABI stubs: patch_manager/slus20001/pose/.
+ *   Source, generator and ABI stubs: patch_manager/ttt/pose/.
  * - The loop's call of its first draw stage (0x357808) goes to the
  *   patch, which gives the draw the state for the picture's time, and
  *   its call of the logic (0x357838) to the part that puts the state

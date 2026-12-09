@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "../../patch_manager/patch_manager.h"
-#include "../../patch_manager/slus20001/pose/generated.h"
+#include "../../patch_manager/ttt/pose/generated.h"
 
 /* Where an executable's code and data can be: above the low memory the
  * patches keep their own code in, inside the console's 32 MB. */

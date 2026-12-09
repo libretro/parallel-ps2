@@ -29,8 +29,8 @@ pcsx2/GS/Renderers/Common/GSBuddy.c:gs_buddy_init,gs_buddy_alloc_sanitized
 pcsx2/GS/GSRingHeap.c:gs_ring_buffer_create,gs_ring_heap_init
 pcsx2/DEV9/net_none.c:
 libretro/faulthandler_none.c:
-patch_manager/slus20001/native_pose.c:
-patch_manager/slus20001/pose/guest.c:
+patch_manager/ttt/native_pose.c:
+patch_manager/ttt/pose/guest.c:
 "
 
 # Calls named like a make that take from a pool made ahead, or make a

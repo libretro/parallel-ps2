@@ -17,7 +17,7 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/disk_list.c
    ${CMAKE_SOURCE_DIR}/libretro/patches.c
    ${CMAKE_SOURCE_DIR}/patch_manager/patch_manager.c
-   ${CMAKE_SOURCE_DIR}/patch_manager/slus20001/native_pose.c
+   ${CMAKE_SOURCE_DIR}/patch_manager/ttt/native_pose.c
    ${CMAKE_SOURCE_DIR}/libretro/USB.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/compat/compat_strl.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/compat/compat_posix_string.c
@@ -216,7 +216,7 @@ if(LRPS2_SMOKE_GATE)
 endif()
 
 if(MSVC)
- set_source_files_properties(${CMAKE_SOURCE_DIR}/patch_manager/slus20001/native_pose.c PROPERTIES COMPILE_OPTIONS "/fp:strict")
+ set_source_files_properties(${CMAKE_SOURCE_DIR}/patch_manager/ttt/native_pose.c PROPERTIES COMPILE_OPTIONS "/fp:strict")
 else()
- set_source_files_properties(${CMAKE_SOURCE_DIR}/patch_manager/slus20001/native_pose.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
+ set_source_files_properties(${CMAKE_SOURCE_DIR}/patch_manager/ttt/native_pose.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 endif()

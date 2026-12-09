@@ -1,8 +1,8 @@
 #include "Common.h"
 #include "R5900.h"
 #include "Memory.h"
-#include "../../patch_manager/slus20001/native_pose.h"
-#include "../../patch_manager/slus20001/pose/generated.h"
+#include "../../patch_manager/ttt/native_pose.h"
+#include "../../patch_manager/ttt/pose/generated.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -2,8 +2,8 @@
 #define main pose_fixture_main
 #include "../tttpose/main.c"
 #undef main
-#include "../../patch_manager/slus20001/pose/generated.h"
-#include "../../patch_manager/slus20001/native_pose.h"
+#include "../../patch_manager/ttt/pose/generated.h"
+#include "../../patch_manager/ttt/native_pose.h"
 #include <stddef.h>
 void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
 static unsigned unprotect_calls;

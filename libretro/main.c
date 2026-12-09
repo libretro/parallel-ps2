@@ -60,7 +60,7 @@
 #include "../pcsx2/GameDatabase.h"
 #include "patches.h"
 #include "../patch_manager/patch_manager.h"
-#include "../patch_manager/slus20001/native_pose.h"
+#include "../patch_manager/ttt/native_pose.h"
 #include "vtlb.h"
 #include "disk_list.h"
 #include "../pcsx2/Patch.h"

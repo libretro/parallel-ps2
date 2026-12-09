@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 unsigned char *pose_test_ram;
-#include "../../patch_manager/slus20001/pose/guest.c"
+#include "../../patch_manager/ttt/pose/guest.c"
 static unsigned char before[2][0x8800];
 static unsigned char legacy_extra[2][64][64];
 static void identity(float *m)
