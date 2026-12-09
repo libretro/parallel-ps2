@@ -51,7 +51,7 @@ current raw guest SP every time. It preserves the exact strict boundaries,
 clobbered `a0`/`v1`, and the eight- or ten-instruction path and return delay slot.
 Unknown implementations and calls crossing an event/timeslice remain LLE.
 
-Thirty-two fixed verification entries retain the 40-byte routine and up to 256
+Thirty-two fixed verification entries retain the matched routine and up to 256
 bytes from its import header through the calling stub. Every hit compares both
 snapshots. Checking the entire import span detects a nearer replacement header
 as well as changed names, versions, ordinals and resolved jump targets. This
@@ -63,11 +63,36 @@ needed.
 
 A diagnostic 3,600-run trace contained approximately 435,000 context queries.
 That identifies a useful investigation target, not a frame-time improvement.
-Interrupt suspend/resume, hardware accesses and dispatch still execute LLE.
+Interrupt dispatch remains LLE; the guarded adapters below never dispatch an IRQ.
 
 Export names and import ABI versions are documented in the
 [PS2SDK INTRMAN header](https://israpps.github.io/ps2sdk/intrman_8h.html).
 Executable matching and cycle counts come from the verified guest instructions.
+
+### INTRMAN interrupt suspend/resume
+
+`CpuSuspendIntr` (export 17) and `CpuResumeIntr` (export 18) support verified
+INTRMAN 1.2 implementations. Suspend uses the normal destructive I_CTRL read,
+which clears the controller, and optionally writes the previous full value to
+caller-provided RAM. It preserves the `-102` return when the old value is zero.
+Resume writes the caller's full value through the normal I_CTRL hardware path.
+The adapters preserve registers, RAM writes/JIT invalidation, both suspend
+branches, and complete guest instruction counts. Hardware accesses occur at the
+corresponding instruction points rather than being replaced with backing-word
+edits. The interpreter's import delay slot is included in that accounting.
+
+Calls with pending enabled interrupts remain LLE, including a resume that could
+schedule an exception or an earlier branch. So do calls crossing an event or
+timeslice, cache-isolated/PS1 accesses, and suspend output pointers outside safe
+aligned RAM or overlapping the active code/import identity. Fallback performs no
+I/O and leaves the caller's state untouched. Interrupt dispatch and other kernel
+module functions continue to run LLE.
+
+The shared verification cache tags entries by export and checks the full
+implementation-specific routine length (up to 44 bytes). This prevents reuse
+across different exports at a replaced stub. Its fixed snapshots are still
+needed to detect modified code and import identities without a backward scan.
+No payload buffer, lock, gameplay allocation or savestate block is introduced.
 
 ## Extending support
 

@@ -30,3 +30,11 @@ static const u32 fill_helper[] = {
 static const u32 query_context[] = {
 	0x03a02021u, 0x3c030000u, 0x24635b30u, 0x0083102bu, 0x10400003u, 0x00000000u, 0x2463f800u, 0x0064102bu, 0x03e00008u, 0x00000000u
 };
+
+static const u32 suspend_interrupts[] = {
+	0x3c02bf80u, 0x34421078u, 0x8c430000u, 0x10800002u, 0x00000000u, 0xac830000u, 0x14600002u, 0x00001021u, 0x2402ff9au, 0x03e00008u, 0x00000000u
+};
+
+static const u32 resume_interrupts[] = {
+	0x3c02bf80u, 0x34421078u, 0xac440000u, 0x03e00008u, 0x00001021u
+};

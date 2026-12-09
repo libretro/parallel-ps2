@@ -1,7 +1,51 @@
 /* Reuse the surrounding-machine stubs, not the legacy transcript tests. */
 #define main legacy_iopcore_main
+#define iopMemRead32_slow legacy_read32
+#define iopMemWrite32 legacy_write32
 #include "../iopcore/main.cpp"
 #undef main
+#undef iopMemRead32_slow
+#undef iopMemWrite32
+/* Route the real interpreter and HLE through the same I_CTRL semantics.
+ * Trace instruction-time register effects as well as final machine state. */
+struct Access { u32 addr, value, cycle, guest_pc, code, v0, v1, write; };
+static Access s_accesses[8];
+static unsigned s_access_count;
+static bool s_trace_access;
+static void record_access(u32 addr, u32 value, bool write)
+{
+	if (!s_trace_access) return;
+	if(s_access_count>=8) { fprintf(stderr,"too many IOP accesses\n"); exit(1); }
+	Access* a=&s_accesses[s_access_count++];
+	a->addr=addr&0x1fffffff; a->value=value; a->cycle=psxRegs.cycle;
+	a->guest_pc=psxRegs.pc; a->code=psxRegs.code;
+	a->v0=psxRegs.GPR.n.v0; a->v1=psxRegs.GPR.n.v1; a->write=write;
+}
+extern "C" u32 iopMemRead32_slow(u32 addr)
+{
+	if ((addr&0x1fffffff)==HW_ICTRL)
+	{
+		u32 value=psxHu32(HW_ICTRL);
+		record_access(addr,value,false); psxHu32(HW_ICTRL)=0;
+		return value;
+	}
+	return legacy_read32(addr);
+}
+extern "C" void iopMemWrite32(u32 addr, u32 value)
+{
+	record_access(addr,value,true);
+	if ((addr&0x1fffffff)==HW_ICTRL)
+	{
+		psxHu32(HW_ICTRL)=value; iopTestIntc(); return;
+	}
+	u32 phys=addr&0x1fffffff;
+	const uptr page=psxMemRLUT[phys>>16];
+	if (page && phys<ps2_exposed_iop_ram && !(phys&3))
+		memcpy((void*)(page+(phys&0xffff)),&value,4);
+	else
+		legacy_write32(addr,value);
+	psxCpu->Clear(phys&~3u,1);
+}
 #include "fixtures.h"
 #define HAVE_NO_LANGEXTRA
 #include "../../libretro/libretro_core_options.h"
@@ -17,6 +61,7 @@ static void put(u32 addr, u32 word) { memcpy(s_mem + addr, &word, 4); }
 static void setup(bool copy, u32 length, u32 dest, u32 source)
 {
 	unsigned i;
+	s_access_count=0; s_trace_access=false;
 	memset(&psxRegs, 0, sizeof(psxRegs));
 	memset(iopHw, 0, sizeof(iopHw));
 	for (i = 0; i < MEMSIZE; i++) s_mem[i] = (u8)(i * 13 + (i >> 5));
@@ -129,6 +174,114 @@ static void query_rejected(const char* label)
 	require(!memcmp(&before,&psxRegs,sizeof(before)),"context fallback changed CPU");
 	require(!memcmp(memory,s_mem,MEMSIZE),"context fallback changed RAM");
 }
+static void setup_interrupt(bool resume, u32 state, u32 arg)
+{
+	setup(false,64,0x8000,0);
+	memcpy(s_mem+0x3200,suspend_interrupts,sizeof(suspend_interrupts));
+	memcpy(s_mem+0x3300,resume_interrupts,sizeof(resume_interrupts));
+	put(0x508,0x00020102); memcpy(s_mem+0x50c,"intrman",8);
+	put(0x514,resume?0x08000cc0:0x08000c80); put(0x518,resume?0x24000012:0x24000011);
+	psxRegs.GPR.n.a0=arg; psxRegs.CP0.n.Status=0x401;
+	psxHu32(HW_ICTRL)=state; psxHu32(HW_IREG)=0xa55a; psxHu32(HW_IMASK)=0;
+	memset(&cpuRegs,0,sizeof(cpuRegs)); cpuRegs.cycle=1000; cpuRegs.nextEventCycle=20000000;
+	retro_atomic_store_release_int(&eeEventTestIsActive,1); iopEventAction=false;
+	s_trace_access=true;
+}
+static void interrupt_differential(bool resume, u32 state, u32 arg)
+{
+	psxRegisters expected;
+	cpuRegisters ee;
+	u8 memory[MEMSIZE], hw[sizeof(iopHw)];
+	Access accesses[8]; unsigned count;
+	setup_interrupt(resume,state,arg); irxSetHLEEnabled(false); run();
+	expected=psxRegs; ee=cpuRegs; memcpy(memory,s_mem,MEMSIZE); memcpy(hw,iopHw,sizeof(hw));
+	count=s_access_count; memcpy(accesses,s_accesses,count*sizeof(Access));
+	require(count==(resume||!arg?1u:2u),"unexpected LLE hardware access count");
+	setup_interrupt(resume,state,arg); irxSetHLEEnabled(true); step();
+	require(psxRegs.pc==0xc000,"interrupt call did not use HLE");
+	require(!memcmp(&expected,&psxRegs,sizeof(expected)),"interrupt CPU state differs from LLE");
+	require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"interrupt EE scheduler differs from LLE");
+	require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"interrupt RAM/hardware differs from LLE");
+	require(count==s_access_count && !memcmp(accesses,s_accesses,count*sizeof(Access)),"interrupt access order/timing/registers differ");
+	require(!iopEventAction,"no-pending-IRQ path scheduled an interrupt");
+	setup_interrupt(resume,state,arg); irxSetHLEEnabled(true);
+	psxRegs.pc=0x51c; psxRegs.code=resume?0x24000012:0x24000011;
+	psxRegs.cycle+=2; psxRegs.iopCycleEE-=16;
+	irxHLE handler=irxImportHLE(0x72746e69,0x006e616d,resume?18:17);
+	require(handler && irxHLEIsTimed(handler) && handler()==2,"JIT interrupt hook rejected");
+	expected.iopNextEventCycle=1000000;
+	require(!memcmp(&expected,&psxRegs,sizeof(expected)),"JIT interrupt CPU state differs");
+	require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"JIT interrupt RAM/hardware differs");
+	require(count==s_access_count && !memcmp(accesses,s_accesses,count*sizeof(Access)),"JIT interrupt access sequence differs");
+	require(!memcmp(&ee,&cpuRegs,sizeof(ee)) && !iopEventAction,"JIT no-pending-IRQ path changed scheduler");
+}
+static void interrupt_rejected(bool resume, const char* message)
+{
+	psxRegisters before;
+	cpuRegisters ee;
+	u8 memory[MEMSIZE], hw[sizeof(iopHw)];
+	psxRegs.pc=0x51c; psxRegs.code=resume?0x24000012:0x24000011;
+	before=psxRegs; ee=cpuRegs; memcpy(memory,s_mem,MEMSIZE); memcpy(hw,iopHw,sizeof(hw));
+	irxHLE handler=irxImportHLE(0x72746e69,0x006e616d,resume?18:17);
+	require(handler && handler()==0,message);
+	require(!memcmp(&before,&psxRegs,sizeof(before)),"interrupt fallback changed CPU");
+	require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"interrupt fallback changed EE");
+	require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"interrupt fallback changed RAM/hardware");
+	require(!s_access_count && !iopEventAction,"interrupt fallback performed I/O or scheduled IRQ");
+}
+static void interrupt_tests(void)
+{
+	const u32 states[]={0,1,2,0xffffffff};
+	const u32 outputs[]={0,0x8000,0x80008000,0x80000000};
+	unsigned i,j,r;
+	for(i=0;i<4;i++) for(j=0;j<4;j++) {
+		interrupt_differential(false,states[i],outputs[j]);
+		interrupt_differential(true,states[i],states[j]);
+	}
+	for(r=0;r<2;r++) {
+		bool resume=r!=0;
+		setup_interrupt(resume,1,resume?1:0x8000); irxSetHLEEnabled(false);
+		require(!irxImportHLE(0x72746e69,0x006e616d,resume?18:17),"Off installed interrupt HLE");
+		irxSetHLEEnabled(true);
+		put(0x508,0x00020103); interrupt_rejected(resume,"unknown interrupt module version used HLE");
+		setup_interrupt(resume,1,resume?1:0x8000); put(resume?0x3300:0x3200,0);
+		interrupt_rejected(resume,"changed interrupt code used HLE");
+		setup_interrupt(resume,1,resume?1:0x8000); psxRegs.iopNextEventCycle=124;
+		interrupt_rejected(resume,"interrupt call crossed event");
+		setup_interrupt(resume,1,resume?1:0x8000); psxRegs.iopCycleEE=1;
+		interrupt_rejected(resume,"interrupt call crossed timeslice");
+		setup_interrupt(resume,1,resume?1:0x8000); psxHu32(HW_IMASK)=0xffff;
+		interrupt_rejected(resume,"pending interrupt used HLE");
+		setup_interrupt(resume,0,resume?1:0x8000); psxHu32(HW_IMASK)=0xffff;
+		interrupt_rejected(resume,"pending disabled interrupt used HLE");
+		setup_interrupt(resume,1,resume?1:0x8000); psxRegs.CP0.n.Status|=0x10000;
+		interrupt_rejected(resume,"cache isolation used interrupt HLE");
+		setup_interrupt(resume,1,resume?1:0x8000); psxHu32(HW_ICFG)=8;
+		interrupt_rejected(resume,"PS1 clock used interrupt HLE");
+		setup_interrupt(resume,1,resume?1:0x8000); iopIsDelaySlot=1;
+		interrupt_rejected(resume,"delay-slot interrupt used HLE");
+	}
+	irxSetHLEEnabled(true);
+	for(i=0;i<6;i++) {
+		if(i%3==2) setup_query(0x5600);
+		else setup_interrupt(i%3==1,1,i%3==1?1:0x8000);
+		step(); require(psxRegs.pc==0xc000,"shared INTRMAN cache mixed export implementations");
+	}
+	setup_interrupt(false,1,0x8000); step();
+	setup_interrupt(false,1,0x8000); put(0x3200,0);
+	interrupt_rejected(false,"cached suspend implementation accepted replaced code");
+	setup_interrupt(true,1,1); step();
+	setup_interrupt(true,1,1); put(0x508,0x00020103);
+	interrupt_rejected(true,"cached resume implementation accepted unknown version");
+	setup_interrupt(false,1,0x8000); put(0x900,0x08000c80); put(0x904,0x24000011);
+	psxRegs.pc=0x900; step();
+	require(psxRegs.pc==0xc000 && psxHu32(HW_ICTRL)==0 && iopMemRead32(0x8000)==1,
+		"uncached long import span lost suspend target/output");
+	const u32 bad_outputs[]={0x8001,0x1f801078,0x200000,0x3200,0x500,0x80000514};
+	for(i=0;i<sizeof(bad_outputs)/sizeof(bad_outputs[0]);i++) {
+		setup_interrupt(false,1,bad_outputs[i]); interrupt_rejected(false,"unsafe suspend output used HLE");
+	}
+}
 int main(void)
 {
 	unsigned i, n, offset;
@@ -189,6 +342,7 @@ int main(void)
 	setup_query(0x5600); put(0x900,0x08000c00); put(0x904,0x24000017);
 	put(0x508,0x00020103); psxRegs.pc=0x900; step();
 	require(psxRegs.pc==0x3000,"long context import span accepted unknown version");
+	interrupt_tests();
 	/* Cached/uncached RAM aliases must retain their register arithmetic. */
 	differential(true,64,0x80008000,0xa0006000);
 	setup(true,64,0x8000,0x6000); irxSetHLEEnabled(false);
@@ -253,5 +407,15 @@ int main(void)
 	psxRegs.GPR.n.a0=0x700000; psxRegs.GPR.n.a1=0x600000; psxRegs.GPR.n.a2=64;
 	psxRegs.pc=0x51c; psxRegs.code=0x2400000c;
 	require(upper()==0,"retail mode accepted TOOL address");
+	setup_interrupt(false,1,0x700000); memcpy(toolram,s_mem,MEMSIZE);
+	ps2_exposed_iop_ram=8u*1024u*1024u;
+	psxRegs.pc=0x514; step();
+	require(psxRegs.pc==0xc000 && psxHu32(HW_ICTRL)==0 &&
+		iopMemRead32(0x700000)==1,"suspend state output failed in upper TOOL RAM");
+	ps2_exposed_iop_ram=2u*1024u*1024u; psxHu32(HW_ICTRL)=1;
+	psxRegs.GPR.n.a0=0x700000; psxRegs.pc=0x51c; psxRegs.code=0x24000011;
+	irxHLE suspend=irxImportHLE(0x72746e69,0x006e616d,17);
+	require(suspend && suspend()==0 && psxHu32(HW_ICTRL)==1,
+		"retail upper suspend pointer performed a destructive read");
 	fclose(s_out); printf("iophle: %u checks passed\n",checks); return 0;
 }

@@ -1116,11 +1116,14 @@ static bool s_module_hle_enabled;
 static int sysclib_memcpy_HLE(void);
 static int sysclib_memset_HLE(void);
 static int intrman_QueryIntrContext_HLE(void);
+static int intrman_CpuSuspendIntr_HLE(void);
+static int intrman_CpuResumeIntr_HLE(void);
 
 bool irxHLEIsTimed(irxHLE hle)
 {
 	return hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE ||
-		hle == intrman_QueryIntrContext_HLE;
+		hle == intrman_QueryIntrContext_HLE ||
+		hle == intrman_CpuSuspendIntr_HLE || hle == intrman_CpuResumeIntr_HLE;
 }
 
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
@@ -1133,8 +1136,15 @@ irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
 		if (index == 14)
 			return sysclib_memset_HLE;
 	}
-	if (s_module_hle_enabled && name0 == IRX_INTRMAN0 && name1 == IRX_INTRMAN1 && index == 23)
-		return intrman_QueryIntrContext_HLE;
+	if (s_module_hle_enabled && name0 == IRX_INTRMAN0 && name1 == IRX_INTRMAN1)
+	{
+		if (index == 17)
+			return intrman_CpuSuspendIntr_HLE;
+		if (index == 18)
+			return intrman_CpuResumeIntr_HLE;
+		if (index == 23)
+			return intrman_QueryIntrContext_HLE;
+	}
 	if (name0 == IRX_SYSMEM0 && name1 == IRX_SYSMEM1)
 	{
 		if (index == 14)
@@ -1341,20 +1351,20 @@ typedef struct IrxHLECodeCache
  * at once. Eviction only repeats verification; it never broadens support. */
 static IrxHLECodeCache s_hle_code[8];
 
-typedef struct IrxHLEQueryCache
+typedef struct IrxHLEIntrmanCache
 {
-	u32 stub, target, table, span;
-	u8 body[40];
+	u32 stub, target, table, span, index;
+	u8 body[44];
 	u8 imports[256];
-} IrxHLEQueryCache;
-static IrxHLEQueryCache s_hle_query_code[32];
+} IrxHLEIntrmanCache;
+static IrxHLEIntrmanCache s_hle_intrman_code[32];
 
 void irxSetHLEEnabled(bool enabled)
 {
 	s_module_hle_enabled = enabled;
 	memset(s_jstub_cache, 0, sizeof(s_jstub_cache));
 	memset(s_hle_code, 0, sizeof(s_hle_code));
-	memset(s_hle_query_code, 0, sizeof(s_hle_query_code));
+	memset(s_hle_intrman_code, 0, sizeof(s_hle_intrman_code));
 }
 
 /* No RAM mirrors, hardware, wraparound or noncontiguous test/host maps. */
@@ -1593,38 +1603,40 @@ static int sysclib_memset_HLE(void)
 	return sysclib_memory_HLE(false);
 }
 
-/* INTRMAN 1.2 QueryIntrContext: this implementation tests the raw guest SP
- * against its interrupt-stack bounds. It also clobbers a0 and v1, even
- * though the ABI only advertises the boolean return. No kernel state is
- * cached or replaced, and interrupt dispatch remains LLE. */
-static int intrman_QueryIntrContext_HLE(void)
+/* Version and executable matching shared by the small INTRMAN adapters.
+ * Fixed snapshots verify the complete import identity on every hit. */
+static bool irxHLEIntrmanResolve(u32 index, u32 size, u64 fingerprint,
+	bool* is_interp, u32* resolved_target, u32* resolved_table, u32* resolved_stub)
 {
-	u32 stub, table, jump, target, cycles, extra, top, value, span;
+	u32 stub, table, jump, target, span;
 	bool interp;
 	u8 *body, *imports;
-	IrxHLEQueryCache* entry;
+	IrxHLEIntrmanCache* entry;
 	if (!s_module_hle_enabled || iopIsDelaySlot || (psxHu32(HW_ICFG) & 8))
 		return 0;
 	interp = psxRegs.code >> 26 == 2;
-	extra = interp ? 1 : 0;
 	stub = pc - (interp ? 4 : 8);
-	entry = &s_hle_query_code[((stub >> 2) * 0x9e3779b9u) >> 27];
-	if (entry->stub == stub)
+	entry = &s_hle_intrman_code[((stub >> 2) * 0x9e3779b9u) >> 27];
+	if (entry->stub == stub && entry->index == index)
 	{
 		imports = irxHLERam(entry->table, entry->span);
-		body = irxHLERam(entry->target, 40);
+		body = irxHLERam(entry->target, size);
 		/* The complete header-to-stub span includes the resolved J and
 		 * ordinal. It also detects a nearer header inserted into that
 		 * span. These snapshots replace a repeated backward scan, not
 		 * the requirement to check module identity and code every call. */
 		if (imports && body && !memcmp(entry->imports, imports, entry->span) &&
-			!memcmp(entry->body, body, 40))
-			goto query_verified;
+			!memcmp(entry->body, body, size))
+		{
+			target = entry->target;
+			table = entry->table;
+			goto intrman_verified;
+		}
 	}
 	if (!irxHLERam(stub, 8))
 		return 0;
 	jump = iopMemRead32(stub);
-	if (jump >> 26 != 2 || iopMemRead32(stub + 4) != 0x24000017)
+	if (jump >> 26 != 2 || iopMemRead32(stub + 4) != (0x24000000u | index))
 		return 0;
 	table = irxImportTableAddr(stub + 4);
 	if (table > stub || !irxHLERam(table, 20) || iopMemRead32(table) != 0x41e00000 ||
@@ -1632,22 +1644,42 @@ static int intrman_QueryIntrContext_HLE(void)
 		iopMemRead32(table + 12) != IRX_INTRMAN0 || iopMemRead32(table + 16) != IRX_INTRMAN1)
 		return 0;
 	target = ((stub + 4) & 0xf0000000) | ((jump & 0x03ffffff) << 2);
-	body = irxHLERam(target, 40);
+	body = irxHLERam(target, size);
 	if (!body)
 		return 0;
-	if (irxHLEFingerprint(body, 40, false) != 0x8e4d4391a5d423abULL)
+	if (irxHLEFingerprint(body, size, false) != fingerprint)
 		return 0;
 	span = stub + 8 - table;
 	if (span <= sizeof(entry->imports) && (imports = irxHLERam(table, span)) != NULL)
 	{
 		entry->stub = stub;
+		entry->index = index;
 		entry->target = target;
 		entry->table = table;
 		entry->span = span;
-		memcpy(entry->body, body, 40);
+		memcpy(entry->body, body, size);
 		memcpy(entry->imports, imports, span);
 	}
-query_verified:
+intrman_verified:
+	if (is_interp)
+		*is_interp = interp;
+	if (resolved_target)
+		*resolved_target = target;
+	if (resolved_table)
+		*resolved_table = table;
+	if (resolved_stub)
+		*resolved_stub = stub;
+	return true;
+}
+
+/* INTRMAN 1.2 QueryIntrContext recomputes the raw-SP range test. */
+static int intrman_QueryIntrContext_HLE(void)
+{
+	u32 cycles, extra, top, value;
+	bool interp;
+	if (!irxHLEIntrmanResolve(23, 40, 0x8e4d4391a5d423abULL, &interp, NULL, NULL, NULL))
+		return 0;
+	extra = interp ? 1 : 0;
 	/* Both constants are part of the verified implementation fingerprint. */
 	top = 0x5b30;
 	value = sp;
@@ -1674,4 +1706,79 @@ query_verified:
 	if (interp)
 		iopEventTest();
 	return 2;
+}
+
+/* Preserve destructive I_CTRL reads and normal register/memory write
+ * paths. Pending IRQs stay LLE: resume can otherwise request a branch or
+ * enter an exception within the call. All validation precedes I/O. */
+static int intrman_interrupt_HLE(bool resume)
+{
+	u32 target, table, stub, output, state, cycles, extra, done;
+	bool interp;
+	/* Reject the common IRQ-context fallback before scanning/verifying
+	 * module code. These backing-word checks have no device side effects. */
+	if ((psxRegs.CP0.n.Status & 0x10000) ||
+		(psxHu32(HW_IREG) & psxHu32(HW_IMASK)))
+		return 0;
+	if (!irxHLEIntrmanResolve(resume ? 18 : 17, resume ? 20 : 44,
+		resume ? 0x088b48b1524b34bcULL : 0x544a74de518f8bf0ULL, &interp, &target, &table, &stub))
+		return 0;
+	output = a0;
+	state = psxHu32(HW_ICTRL);
+	if (!resume && output && ((output & 3) || !irxHLERam(output, 4) ||
+		irxHLEOverlap(output, 4, target, 44) ||
+		irxHLEOverlap(output, 4, table, stub + 8 - table)))
+		return 0;
+	extra = interp ? 1 : 0;
+	cycles = (resume ? 5 : 9 + (output ? 1 : 0) + (state ? 0 : 1)) + extra;
+	if ((s32)(psxRegs.iopNextEventCycle - psxRegs.cycle) <= (s32)cycles ||
+		psxRegs.iopCycleEE <= (s32)(cycles * 8))
+		return 0;
+
+	/* Reach the third instruction, the hardware access, including the
+	 * interpreter's not-yet-executed import delay slot. Use the actual
+	 * device path rather than editing the backing word. */
+	done = 3 + extra;
+	psxRegs.cycle += done;
+	psxRegs.iopCycleEE -= done * 8;
+	v0 = 0xbf801078;
+	pc = target + 12;
+	if (resume)
+	{
+		psxRegs.code = 0xac440000;
+		iopMemWrite32(0xbf801078, output);
+	}
+	else
+	{
+		psxRegs.code = 0x8c430000;
+		state = iopMemRead32(0xbf801078);
+		psxRegs.GPR.n.v1 = state;
+		if (output)
+		{
+			psxRegs.cycle += 3;
+			psxRegs.iopCycleEE -= 24;
+			done += 3;
+			pc = target + 24;
+			psxRegs.code = 0xac830000;
+			iopMemWrite32(output, state);
+		}
+	}
+	v0 = resume || state ? 0 : (u32)-102;
+	pc = ra;
+	psxRegs.code = resume ? 0x00001021 : 0;
+	psxRegs.cycle += cycles - done;
+	psxRegs.iopCycleEE -= (cycles - done) * 8;
+	if (interp)
+		iopEventTest();
+	return 2;
+}
+
+static int intrman_CpuSuspendIntr_HLE(void)
+{
+	return intrman_interrupt_HLE(false);
+}
+
+static int intrman_CpuResumeIntr_HLE(void)
+{
+	return intrman_interrupt_HLE(true);
 }
