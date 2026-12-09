@@ -1814,6 +1814,11 @@ static int timrman_GetTimerCounter_HLE(void)
 	if (!irxHLEModuleResolve(IRX_W('t', 'i', 'm', 'r'), IRX_W('m', 'a', 'n', 0),
 		0x0101, 10, 48, 0x6c38f816b2c92335ULL, &interp, &target, NULL, NULL))
 		return 0;
+	/* A native backend may hand only the import stub to the interpreter.
+	 * That does not establish interpreter timing for the target routine.
+	 * Keep such mixed paths native until their MMIO contract is verified. */
+	if (interp && psxCpu != &psxInt)
+		return 0;
 	extra = interp ? 1 : 0;
 	cycles = 9 + extra;
 	if ((s32)(psxRegs.iopNextEventCycle - psxRegs.cycle) <= (s32)cycles ||

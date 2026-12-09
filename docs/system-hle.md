@@ -110,6 +110,9 @@ six-instruction branch block before the load. Both finish nine routine cycles.
 The interpreter's pending import delay slot is included separately. Counter
 values therefore retain each backend's existing clock behavior. It does not cache a counter
 value, emulate a timer in host wall time, or replace interrupt dispatch.
+Only the direct x86 HLE entry and pure interpreter execution use this adapter.
+A native backend handing just its import stub to the interpreter stays LLE
+until that backend's counter-read clock is independently verified.
 Other IDs, unknown implementations/ABIs, pending enabled IRQs, cache isolation,
 PS1 mode and event/timeslice crossings fall back without reading hardware.
 

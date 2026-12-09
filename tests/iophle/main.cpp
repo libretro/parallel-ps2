@@ -327,7 +327,7 @@ static void timer_differential(u32 id, u32 start=100)
  require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"timer RAM/hardware differs from LLE");
  require(count==s_access_count && !memcmp(accesses,s_accesses,count*sizeof(Access)),"timer access width/timestamp/registers differ");
  setup_timer(id,start); irxSetHLEEnabled(true);
- psxRegs.pc=0x51c; psxRegs.code=0x2400000a;
+ psxRegs.pc=0x51c; psxRegs.code=0x2400000a; psxCpu=&psxRec;
  psxRegs.cycle+=2; psxRegs.iopCycleEE-=16;
  irxHLE handler=irxImportHLE(0x726d6974,0x006e616d,10);
  require(handler && irxHLEIsTimed(handler) && handler()==2,"JIT timer hook rejected");
@@ -362,8 +362,24 @@ static void timer_rejected(const char* label)
  require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"timer fallback changed RAM/hardware");
  require(!s_access_count && !iopEventAction,"timer fallback performed I/O or scheduled IRQ");
 }
+static void timer_handoff_rejected(void)
+{
+ setup_timer(0xbf801100u>>2); irxSetHLEEnabled(true);
+ psxCpu=&psxRec; psxRegs.pc=0x518; psxRegs.code=0x08000d00;
+ psxRegisters before=psxRegs;
+ cpuRegisters ee=cpuRegs;
+ u8 memory[MEMSIZE], hw[sizeof(iopHw)];
+ memcpy(memory,s_mem,MEMSIZE); memcpy(hw,iopHw,sizeof(hw));
+ irxHLE handler=irxImportHLE(0x726d6974,0x006e616d,10);
+ require(handler && handler()==0,"mixed native/interpreter timer handoff used HLE");
+ require(!memcmp(&before,&psxRegs,sizeof(before)),"timer handoff fallback changed CPU");
+ require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"timer handoff fallback changed scheduler");
+ require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"timer handoff fallback changed RAM/hardware");
+ require(!s_access_count && !iopEventAction,"timer handoff fallback performed I/O");
+}
 static void timer_tests(void)
 {
+ timer_handoff_rejected();
  const u32 addresses[]={0xbf801100,0xbf801110,0xbf801120,0xbf801480,0xbf801490,0xbf8014a0};
  unsigned i,j;
  for(i=0;i<6;i++) for(j=0;j<4;j++) timer_differential((addresses[i]>>2)|(j<<30));
