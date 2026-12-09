@@ -71,11 +71,13 @@ suspends hits until the supported disc is identified again.
 ## Feasibility findings
 
 The supplied brainstorming text is not an executable specification.
-The ordinary archive loader does not decompress its files. EE-loaded
+The outer archive loader does not decompress its entries; this does not
+mean every entry is uncompressed. Motion data uses a separate packed
+delta/run-length bitstream decoded during gameplay at `0x00363D00`. EE-loaded
 files generally have the first 2 KiB XOR-descrambled. A small custom
 LZSS-style decoder at `0x00364448` is used for an image embedded in the
-executable during boot. There is no verified recurring archive
-inflation bottleneck to optimize. See the independent
+executable during boot. That LZSS routine is not a verified recurring archive
+inflation bottleneck. See the independent
 [format investigation](https://github.com/adanft/TekkenTagDecomp/blob/main/docs/systems/files.md).
 No code from that project was incorporated into this implementation.
 

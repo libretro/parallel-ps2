@@ -3894,7 +3894,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	if (graphics && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
-				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Renderer Optimizations" : "Graphics Enhancements");
+				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Code Optimizations" : "Graphics Enhancements");
 
 	/* A renderer that draws several rows to a line shows a field whole;
 	 * under another the menus stay interlaced, for their text. */

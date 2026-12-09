@@ -1362,7 +1362,12 @@ static const lrps2_patch_write_t slps20001_menus[] = {
 	{0x00220738u, 0x0803F400u}
 };
 
-/* Renderer Optimizations, SLUS-20001.
+/* Code Optimizations, SLUS-20001.
+ * The LZSS copy loop uses an end pointer and its branch delay slot,
+ * reducing eight instructions per byte to five. No wider loads/stores
+ * are used: short distances intentionally read bytes just written.
+ * The decoder currently has one verified embedded-image boot caller.
+ *
  *
  * The game makes the display from its picture in strips at every
  * vertical blank, a copy of eight lines and then a blend of the lines
@@ -1411,7 +1416,15 @@ static const lrps2_patch_write_t slps20001_menus[] = {
  * past the FPS Unlock's; its one variable, the cycle count when a block
  * was last put in order, is at 0x000FFEFC. */
 static const lrps2_patch_write_t slus20001_gfx_off[] = {
-	{0x00398E3Cu, 0x080D0C0Au}, {0x00341CD0u, 0x27BDFF80u}, {0x00341CD4u, 0x24050070u}
+	{0x00398E3Cu, 0x080D0C0Au}, {0x00341CD0u, 0x27BDFF80u}, {0x00341CD4u, 0x24050070u},
+	/* LZSS copy: forward byte stores preserve distance-1 overlap. */
+	{0x003644BCu, 0x10C0000Eu},
+	{0x003644D4u, 0x254A0001u},
+	{0x003644D8u, 0x25080001u},
+	{0x003644DCu, 0x0146102Au},
+	{0x003644E0u, 0xA0A30000u},
+	{0x003644E4u, 0x24A50001u},
+	{0x003644E8u, 0x1440FFF9u}
 };
 
 static const lrps2_patch_write_t slus20001_gfx[] = {
@@ -1717,7 +1730,15 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
 	{0x000FF2B0u, 0x27BD0020u}, {0x000FF2B4u, 0x27BDFF80u}, {0x000FF2B8u, 0x080D0736u}, {0x000FF2BCu, 0x24050070u},
 	{0x000FF2C0u, 0x0000000Au}, {0x000FF2C4u, 0x0000000Bu}, {0x000FF2C8u, 0x0000000Du}, {0x000FF2CCu, 0x0000000Eu},
 	{0x000FF2D0u, 0x3C23D70Au}, {0x000FF2D4u, 0x41800000u}, {0x00398E3Cu, 0x0803FC9Cu}, {0x00341CD0u, 0x0803FCA6u},
-	{0x00341CD4u, 0x00000000u}
+	{0x00341CD4u, 0x00000000u},
+	/* LZSS copy: forward byte stores preserve distance-1 overlap. */
+	{0x003644BCu, 0x00A63021u},
+	{0x003644D4u, 0x25080001u},
+	{0x003644D8u, 0x24A50001u},
+	{0x003644DCu, 0x14A6FFFCu},
+	{0x003644E0u, 0xA0A3FFFFu},
+	{0x003644E4u, 0x10000007u},
+	{0x003644E8u, 0x29220002u}
 };
 
 /* FPS Unlock, SLUS-20001.

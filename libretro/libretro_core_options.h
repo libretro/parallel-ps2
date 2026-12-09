@@ -1529,9 +1529,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
    },
    {
       "pcsx2_patch_ttt_renderer_optimizations",
-      "Patch Manager > Tekken Tag Tournament - Renderer Optimizations",
-      "Renderer Optimizations",
-      "The game gives the GS a draw for every pass of every piece of a stage, some thousands a picture, and 560 more at every vertical blank to make the display from the picture in strips. The passes of a stage and the strips are given to the GS in an order it draws as far fewer: the same picture from a fraction of the draws, at every FPS Unlock setting. Restart content to take effect.",
+      "Patch Manager > Tekken Tag Tournament - Code Optimizations",
+      "Code Optimizations",
+      "Optimizes boot-image LZSS decoding and batches rendering work. The game gives the GS a draw for every pass of every piece of a stage, some thousands a picture, and 560 more at every vertical blank to make the display from the picture in strips. The passes of a stage and the strips are given to the GS in an order it draws as far fewer: the same picture from a fraction of the draws, at every FPS Unlock setting. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
