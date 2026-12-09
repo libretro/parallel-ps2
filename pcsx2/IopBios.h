@@ -55,7 +55,9 @@ void irxImportName(u32 table, u32* name0, u32* name1);
 /* Restart-only, global module HLE; existing host: services are independent. */
 void irxSetHLEEnabled(bool enabled);
 /* Patch Manager's independent, restart-only game-specific read cap. */
-void irxSetTTTFastIO(bool supported, bool enabled);
+u32 irxGetTTTFastIOState(void);
+void irxSetTTTFastIOState(u32 state);
+void irxSetTTTFastIO(bool supported, bool enabled, bool expansion);
 void irxRestoreTTTFastIO(void);
 bool irxHLEIsTimed(irxHLE hle);
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index);

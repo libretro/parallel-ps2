@@ -6,12 +6,15 @@
  * It carries the frame a drain left for the next retro_run (MTGSOwner.h),
  * the audio queued and not yet handed to the frontend with where that
  * frame's audio ends (audio_queue.h), and the IPU slice decoders' state
- * outside ipu_cmd (ipu_decode_state.h).
+ * outside ipu_cmd (ipu_decode_state.h), and whether the expansion-only
+ * IOP bank allocation has already been attempted. The last value keeps
+ * failed-allocation fallback deterministic across state loads/runahead.
  *
  * It is the last thing in the state and ends in a footer - its size, a
  * version and a magic - so a state is recognised as having one from its
  * last bytes, and a state written before it existed loads as it did,
- * with the block's contents set to an idle machine's. Fixed size, so
+ * with the block's contents set to an idle machine's. Version 1 extensions
+ * remain readable and default to no expansion allocation attempt. Fixed size, so
  * retro_serialize_size stays the same from frame to frame. */
 #ifndef LRPS2_STATE_EXT_H
 #define LRPS2_STATE_EXT_H

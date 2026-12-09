@@ -4,6 +4,7 @@
 #include "state_ext.h"
 #include "audio_queue.h"
 #include "../pcsx2/MTGSOwner.h"
+#include "../pcsx2/IopBios.h"
 #include "../pcsx2/IPU/ipu_decode_state.h"
 
 /* Room for the queued audio a state carries: the pending frame's, at
@@ -12,7 +13,7 @@
  * not taking audio, and then the oldest is kept. */
 #define STATE_EXT_AUDIO   16384
 
-#define STATE_EXT_VERSION 1
+#define STATE_EXT_VERSION 2
 #define STATE_EXT_MAGIC   "LRPS2EXT"
 
 /* Offsets into the block. Every value is a 32-bit word in the host's
@@ -29,7 +30,11 @@
 #define EXT_W_IPU_BDEC    7
 #define EXT_NWORDS        8
 #define EXT_AUDIO         (EXT_WORDS + EXT_NWORDS * 4)
-#define EXT_FOOTER        (EXT_AUDIO + STATE_EXT_AUDIO)
+/* Version 2 appends the loader-attempt state after the existing payload,
+ * retaining every version-1 field/audio offset for backward reads. */
+#define EXT_FAST_IO_STATE (EXT_AUDIO + STATE_EXT_AUDIO)
+#define EXT_V1_SIZE       (EXT_FAST_IO_STATE + 16)
+#define EXT_FOOTER        (EXT_FAST_IO_STATE + 4)
 #define EXT_SIZE          (EXT_FOOTER + 16)
 
 static void put32(unsigned char *p, uint32_t v) { memcpy(p, &v, 4); }
@@ -61,6 +66,7 @@ void state_ext_write(void *dst)
 	put32(w + 4 * EXT_W_IPU_IDEC,     (uint32_t)ipu_decode.idec_ready);
 	put32(w + 4 * EXT_W_IPU_BDEC,     (uint32_t)ipu_decode.bdec_ready);
 
+	put32(p + EXT_FAST_IO_STATE, irxGetTTTFastIOState());
 	put32(p + EXT_FOOTER,     (uint32_t)EXT_SIZE);
 	put32(p + EXT_FOOTER + 4, STATE_EXT_VERSION);
 	memcpy(p + EXT_FOOTER + 8, STATE_EXT_MAGIC, 8);
@@ -69,20 +75,26 @@ void state_ext_write(void *dst)
 /* The block at the end of the state, or NULL. */
 static const unsigned char *state_ext_find(const void *state, size_t size)
 {
-	const unsigned char *end = (const unsigned char*)state + size;
-
-	if (size < EXT_SIZE)
-		return NULL;
-	if (memcmp(end - 8, STATE_EXT_MAGIC, 8)
-	 || get32(end - 16) != EXT_SIZE
-	 || get32(end - 12) != STATE_EXT_VERSION)
-		return NULL;
-	return end - EXT_SIZE;
+ const unsigned char *end;
+ uint32_t stored_size, version;
+ if (size < 16)
+  return NULL;
+ end = (const unsigned char*)state + size;
+ if (memcmp(end - 8, STATE_EXT_MAGIC, 8))
+  return NULL;
+ stored_size = get32(end - 16);
+ version = get32(end - 12);
+ if (!((version == 1 && stored_size == EXT_V1_SIZE) ||
+       (version == STATE_EXT_VERSION && stored_size == EXT_SIZE)) ||
+  size < stored_size)
+  return NULL;
+ return end - stored_size;
 }
 
 size_t state_ext_strip(const void *state, size_t size)
 {
-	return state_ext_find(state, size) ? size - EXT_SIZE : size;
+ const unsigned char *p = state_ext_find(state, size);
+ return p ? (size_t)(p - (const unsigned char*)state) : size;
 }
 
 void state_ext_read(const void *state, size_t size)
@@ -91,6 +103,8 @@ void state_ext_read(const void *state, size_t size)
 	const unsigned char *w;
 	uint32_t audio;
 
+	/* Old or extension-free states predate enlarged allocation attempts. */
+	irxSetTTTFastIOState(0);
 	if (!p)
 	{
 		mtgs_pending.pending  = 0;
@@ -100,6 +114,8 @@ void state_ext_read(const void *state, size_t size)
 		ipu_decode.bdec_ready = 1;
 		return;
 	}
+	if (get32((const unsigned char*)state + size - 12) == STATE_EXT_VERSION)
+		irxSetTTTFastIOState(get32(p + EXT_FAST_IO_STATE));
 	w = p + EXT_WORDS;
 	memcpy(mtgs_pending.regs, p + EXT_REGS, sizeof(mtgs_pending.regs));
 	mtgs_pending.pending           = get32(w + 4 * EXT_W_PENDING) != 0;

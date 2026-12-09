@@ -9,6 +9,7 @@ u32 ps2_exposed_ram = PS2MEM_TOTAL_RAM;
 u32 ps2_exposed_iop_ram = PS2MEM_TOTAL_IOP_RAM;
 psxRegisters psxRegs;
 static unsigned backend_reads;
+static unsigned archive_opens;
 int DoCDVDreadTrack(u32 sector, int mode)
 {
 	(void)sector;
@@ -32,6 +33,7 @@ bool isofs_file_open(isofs_file_t* f, const isofs_dir_t* d, const char* name)
 {
 	(void)d;
 	(void)name;
+	archive_opens++;
 	f->entry.lba = 24;
 	f->length = 307849u * 2048u;
 	return true;
@@ -107,11 +109,47 @@ int main(void)
 	assert(!cdvdTTTSector(24));
 	cdvdSetTTTCache(true);
 	assert(!cdvdTTTSector(24));
+	/* Autoload restores cache bytes before host eligibility. No ISO access,
+	 * filter rebuild, tag clear or counter reset may occur on this path. */
+	ttt_xram_put(eeMem->Main, 24, sector);
+	*(u32*)(eeMem->Main + TTT_XRAM_STATS) = 123;
+	*(u32*)(eeMem->Main + TTT_XRAM_STATS + 4) = 456;
+	{
+		unsigned opens_before = archive_opens;
+		EEVM_MemoryAllocMess* saved_mem = eeMem;
+		s_ttt_cache = false;
+		s_ttt_cache_media = false;
+		assert(cdvdRestoreTTTCache());
+		assert(cdvdTTTCacheEnabled());
+		assert(!memcmp(cdvdTTTSector(24), sector, 2048));
+		assert(ttt_xram_eligible(eeMem->Main, 24));
+		assert(!ttt_xram_eligible(eeMem->Main, 60));
+		cdvdSetTTTCache(true);
+		assert(archive_opens == opens_before);
+		assert(!memcmp(cdvdTTTSector(24), sector, 2048));
+		assert(*(u32*)(eeMem->Main + TTT_XRAM_STATS) == 123);
+		assert(*(u32*)(eeMem->Main + TTT_XRAM_STATS + 4) == 456);
+		/* Failed restoration leaves the host flags and cache bytes intact. */
+		s_ttt_cache = false;
+		s_ttt_cache_media = false;
+		ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
+		assert(!cdvdRestoreTTTCache() && !s_ttt_cache && !s_ttt_cache_media);
+		ps2_exposed_iop_ram = PS2MEM_TOTAL_IOP_RAM;
+		ps2_exposed_ram = PS2MEM_MAIN_RAM;
+		assert(!cdvdRestoreTTTCache() && !s_ttt_cache && !s_ttt_cache_media);
+		ps2_exposed_ram = PS2MEM_TOTAL_RAM;
+		eeMem = NULL;
+		assert(!cdvdRestoreTTTCache() && !s_ttt_cache && !s_ttt_cache_media);
+		eeMem = saved_mem;
+		assert(cdvdRestoreTTTCache());
+		assert(!memcmp(cdvdTTTSector(24), sector, 2048));
+		assert(archive_opens == opens_before);
+	}
 	assert(!ttt_xram_build_filter(eeMem->Main, TTT_XRAM_SECTORS - 1, 2));
 	ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
 	cdvdSetTTTCache(true);
 	assert(!cdvdTTTCacheEnabled());
 	free(eeMem);
-	puts("tttxram: policy, heap reservation, sector bytes, alias eviction, modes, reset and fallback passed");
+	puts("tttxram: policy, heap reservation, sector bytes, alias eviction, modes, reset, state restoration and fallback passed");
 	return 0;
 }

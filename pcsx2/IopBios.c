@@ -34,7 +34,7 @@
 #include "IopMem.h"
 #include "IopBios.h"
 #include "IopHw.h"
-#include "../libretro/ttt_fastio.h"
+#include "../libretro/ttt_fastio_expansion.h"
 #include "../libretro/ttt_fastio_profile.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
@@ -649,9 +649,19 @@ static void ioman_freefd(int fd)
 	ioman_fd_close(&ioman_fds[fd]);
 }
 
+static bool s_ttt_fast_io_allocation_attempted;
+u32 irxGetTTTFastIOState(void)
+{
+ return s_ttt_fast_io_allocation_attempted ? 1u : 0u;
+}
+void irxSetTTTFastIOState(u32 state)
+{
+ s_ttt_fast_io_allocation_attempted = (state & 1u) != 0;
+}
 void irxIomanReset(void)
 {
 	int i;
+ s_ttt_fast_io_allocation_attempted = false;
 	for (i = 0; i < IOMAN_MAXFDS; i++)
 		ioman_fd_close(&ioman_fds[i]);
 }
@@ -1055,8 +1065,11 @@ static int loadcore_RegisterLibraryEntries_HLE(void)
  * System HLE Emulation and never replaces an RPC protocol or transfer. */
 static bool s_ttt_fast_io_supported;
 static bool s_ttt_fast_io_enabled;
-void irxSetTTTFastIO(bool supported, bool enabled)
+static bool s_ttt_fast_io_expansion;
+static int sysmem_AllocSysMemory_FastIO(void);
+void irxSetTTTFastIO(bool supported, bool enabled, bool expansion)
 {
+ s_ttt_fast_io_expansion = supported && enabled && expansion;
  s_ttt_fast_io_supported = supported;
  s_ttt_fast_io_enabled = supported && enabled;
 }
@@ -1071,29 +1084,57 @@ static u8* irxTTTFastIORam(void)
    return NULL;
  return (u8*)base;
 }
-static bool irxTTTFastIOApply(u32 base)
+static bool irxTTTFastIOApply(u32 base, bool registration)
 {
  u8* code;
  u8* ram = irxTTTFastIORam();
- u32 check, limit;
- bool large;
+ u32 check, limit, bank, old_check, old_limit;
+ bool large, expanded, upgrade;
+ unsigned i;
  if (!ram || !psxCpu || (base & 3) || base >= ps2_exposed_iop_ram ||
   TTT_FASTIO_MODULE_SIZE > ps2_exposed_iop_ram - base)
   return false;
  code = ram + base;
- /* The verified initializer sets file-read datapattern to2048 bytes.
-  * A state carrying an unsupported raw mode keeps the original cap. */
  large = s_ttt_fast_io_enabled && code[0x11b602u] == 0;
- check = large ? TTT_FASTIO_NEW_CHECK : TTT_FASTIO_OLD_CHECK;
- limit = large ? TTT_FASTIO_NEW_LIMIT : TTT_FASTIO_OLD_LIMIT;
- /* Same-instance runahead normally restores the cap already desired.
-  * No write needs authorization and no code snapshot/hash is needed. */
- if (ttt_fastio_word(code + TTT_FASTIO_CHECK) == check &&
-  ttt_fastio_word(code + TTT_FASTIO_LIMIT) == limit)
+ /* A same-cap state needs no authorization or writes. A geometry hint
+  * chooses that no-op path; full allocation/code proof precedes mutations. */
+ expanded = ttt_fastio_word(code + ttt_fastio_bank_offsets[0]) ==
+  ttt_fastio_bank_word(0, 0);
+ /* Geometry changes only before this module registers its file service.
+  * Loaded states retain their owned geometry, including queued DMA counts. */
+ upgrade = registration && large && s_ttt_fast_io_expansion && !expanded &&
+  base >= 48u && ttt_fastio_heap(ram, ps2_exposed_iop_ram,
+   base - 48u, TTT_FASTIO_EXPANDED_BLOCK, NULL);
+ check = large ? (s_ttt_fast_io_expansion && (expanded || upgrade) ?
+  TTT_FASTIO_WIDE_CHECK : TTT_FASTIO_NEW_CHECK) : TTT_FASTIO_OLD_CHECK;
+ limit = large ? (s_ttt_fast_io_expansion && (expanded || upgrade) ?
+  TTT_FASTIO_WIDE_LIMIT : TTT_FASTIO_NEW_LIMIT) : TTT_FASTIO_OLD_LIMIT;
+ old_check = ttt_fastio_word(code + TTT_FASTIO_CHECK);
+ old_limit = ttt_fastio_word(code + TTT_FASTIO_LIMIT);
+ if (!upgrade && old_check == check && old_limit == limit)
   return true;
- if (!ttt_fastio_matches(code, base, &ttt_fastio_profile))
+ if (expanded)
+ {
+  if (!ttt_fastio_expanded_geometry(ram, ps2_exposed_iop_ram, base) ||
+   !((old_check == TTT_FASTIO_WIDE_CHECK && old_limit == TTT_FASTIO_WIDE_LIMIT) ||
+   (old_check == TTT_FASTIO_NEW_CHECK && old_limit == TTT_FASTIO_NEW_LIMIT) ||
+   (old_check == TTT_FASTIO_OLD_CHECK && old_limit == TTT_FASTIO_OLD_LIMIT)) ||
+   ttt_fastio_fingerprint_geometry(code, base, &ttt_fastio_profile, 1) != ttt_fastio_profile.hash)
+   return false;
+ }
+ else if (!ttt_fastio_matches(code, base, &ttt_fastio_profile))
   return false;
- if (ttt_fastio_word(code + TTT_FASTIO_CHECK) != check)
+ if (upgrade)
+ {
+  bank = base - 48u + TTT_FASTIO_ORIGINAL_BLOCK;
+  for (i = 0; i < 15u; i++)
+  {
+   u32 word = ttt_fastio_bank_word(i, bank);
+   memcpy(code + ttt_fastio_bank_offsets[i], &word, 4);
+   psxCpu->Clear(base + ttt_fastio_bank_offsets[i], 1);
+  }
+ }
+ if (old_check != check)
  {
   memcpy(code + TTT_FASTIO_CHECK, &check, 4);
   memcpy(code + TTT_FASTIO_LIMIT, &limit, 4);
@@ -1101,6 +1142,38 @@ static bool irxTTTFastIOApply(u32 base)
   psxCpu->Clear(base + TTT_FASTIO_LIMIT, 1);
  }
  return true;
+}
+/* A timed control-flow adapter skips only the verified J/LI import edge.
+ * The allocation itself always runs in the native guest SYSMEM routine.
+ * Returning zero after changing a1 would be unsafe with cached JIT GPRs. */
+static int sysmem_AllocSysMemory_FastIO(void)
+{
+ u8* ram;
+ bool interp;
+ u32 stub, extra;
+ if (!s_ttt_fast_io_expansion || s_ttt_fast_io_allocation_attempted ||
+  a0 != 0 || a1 != 0x11cca4u || a2 != 0 || ra != 0x14e70u ||
+  iopIsDelaySlot || (psxHu32(HW_ICFG) & 8))
+  return 0;
+ interp = psxRegs.code >> 26 == 2;
+ if (interp && psxCpu != &psxInt) return 0;
+ stub = pc - (interp ? 4u : 8u);
+ if (stub != 0x154f4u) return 0;
+ extra = interp ? 1u : 0u;
+ if ((s32)(psxRegs.iopNextEventCycle - psxRegs.cycle) <= (s32)extra ||
+  psxRegs.iopCycleEE <= (s32)(extra * 8u) ||
+  (psxHu32(0x1078) && (psxHu32(0x1070) & psxHu32(0x1074)))) return 0;
+ ram = irxTTTFastIORam();
+ if (!ram || !ttt_fastio_allocation_context(ram, ps2_exposed_iop_ram,
+  psxRegs.GPR.n.s4, sp)) return 0;
+ s_ttt_fast_io_allocation_attempted = true;
+ a1 += TTT_FASTIO_EXTRA_BYTES;
+ pc = 0xb1cu;
+ psxRegs.code = 0x24000004u;
+ psxRegs.cycle += extra;
+ psxRegs.iopCycleEE -= extra * 8u;
+ if (interp) iopEventTest();
+ return 2;
 }
 static int sifcmd_RegisterRpc_FastIO(void)
 {
@@ -1116,7 +1189,11 @@ static int sifcmd_RegisterRpc_FastIO(void)
  count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
  for (i = 0; i < count; i++)
   if (bases[i] == base)
-   irxTTTFastIOApply(base);
+   irxTTTFastIOApply(base,
+    ((ra & 0x1fffffffu) == base + 0x874u) &&
+    (((pc - (psxRegs.code >> 26 == 2 ? 4u : 8u)) & 0x1fffffffu) == base + 0x99c4u) &&
+    !ttt_fastio_word(ram + base + 0x11b684u) &&
+    !ttt_fastio_word(ram + base + 0x11b68cu));
  return 0;
 }
 void irxRestoreTTTFastIO(void)
@@ -1131,7 +1208,7 @@ void irxRestoreTTTFastIO(void)
   return;
  count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
  for (i = 0; i < count; i++)
-  irxTTTFastIOApply(bases[i]);
+  irxTTTFastIOApply(bases[i], false);
 }
 
 static void loadcore_RegisterLibraryEntries_DEBUG(void)
@@ -1208,7 +1285,7 @@ static int timrman_GetTimerCounter_HLE(void);
 
 bool irxHLEIsTimed(irxHLE hle)
 {
-	return hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE ||
+	return hle == sysmem_AllocSysMemory_FastIO || hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE ||
 		hle == intrman_QueryIntrContext_HLE ||
 		hle == intrman_CpuSuspendIntr_HLE || hle == intrman_CpuResumeIntr_HLE ||
 		hle == timrman_GetTimerCounter_HLE;
@@ -1216,6 +1293,8 @@ bool irxHLEIsTimed(irxHLE hle)
 
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
 {
+ if (s_ttt_fast_io_expansion && name0 == IRX_SYSMEM0 && name1 == IRX_SYSMEM1 && index == 4)
+  return sysmem_AllocSysMemory_FastIO;
  if (s_ttt_fast_io_enabled && name0 == IRX_SIFCMD0 && name1 == IRX_SIFCMD1 && index == 17)
   return sifcmd_RegisterRpc_FastIO;
 	if (s_module_hle_enabled && name0 == IRX_W('s', 'y', 's', 'c') &&

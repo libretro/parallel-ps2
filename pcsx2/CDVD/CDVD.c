@@ -71,6 +71,18 @@ static bool s_ttt_cache;
 static bool s_ttt_cache_media;
 PCSX2_STATIC_ASSERT(TTT_XRAM_RESERVED_END < PS2MEM_TOTAL_RAM, "TTT cache exceeds TOOL RAM");
 bool cdvdTTTCacheEnabled(void) { return s_ttt_cache; }
+/* Only after a validated TTTXRAM state has restored the same game's RAM.
+ * Its sector tags, filter and payload already occupy their final storage;
+ * rebuilding them would clear the snapshot and could disturb a pending read. */
+bool cdvdRestoreTTTCache(void)
+{
+	if (!eeMem || ps2_exposed_ram != PS2MEM_TOTAL_RAM ||
+		ps2_exposed_iop_ram != PS2MEM_TOTAL_IOP_RAM)
+		return false;
+	s_ttt_cache = true;
+	s_ttt_cache_media = true;
+	return true;
+}
 static void cdvdClearTTTCache(void)
 {
 	if (s_ttt_cache && eeMem)

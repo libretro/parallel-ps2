@@ -626,7 +626,7 @@ static void check_variables(bool first_run)
 		setting_ttt_fast_io_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			setting_ttt_fast_io_auto = !strcmp(var.value, "Auto");
-		irxSetTTTFastIO(false, false);
+		irxSetTTTFastIO(false, false, false);
 		cdvdSetTTTCache(false);
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
@@ -3415,6 +3415,8 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	u32     entry_before;
 	u32 eeload_main_before;
 	u32 eeload_exec_before;
+	bool restore_ttt_cache = false;
+	const char* memory_tag = NULL;
 	size = state_ext_strip(data, size);
 	usb_end = size;
 	size = USBStateStrip(data, size);
@@ -3436,15 +3438,30 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	/* Reject incompatible allocation ownership before changing live RAM. */
 	if (ps2_exposed_ram != PS2MEM_MAIN_RAM)
 	{
-		const char* tag = cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128";
-		if (size < 32 || memcmp(data, tag, 8))
+		memory_tag = cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128";
+		if (size < 32)
 			return false;
+		if (memcmp(data, memory_tag, 8))
+		{
+			/* An autoload can precede the game's cache setup. The live ELF
+			 * must be unidentified or the supported game still loading. Its
+			 * snapshot CPU block must also prove the game before RAM changes. */
+			restore_ttt_cache = !cdvdTTTCacheEnabled() && !g_GameStarted &&
+				(!ElfCRC || (g_GameLoading && lrps2_patch_manager_expansion(
+					lrps2_patch_manager_find(DiscSerial, ElfCRC), "Auto",
+					ps2_exposed_ram, ps2_exposed_iop_ram))) &&
+				setting_ttt_expansion_auto && ps2_exposed_ram == PS2MEM_TOTAL_RAM &&
+				ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM && !memcmp(data, "TTTXRAM", 8);
+			if (!restore_ttt_cache)
+				return false;
+			memory_tag = "TTTXRAM";
+		}
 	}
 	else if (size >= 8 && (!memcmp(data, "TOOL128", 8) || !memcmp(data, "TTTXRAM", 8)))
 		return false;
 	SaveState_Init(&loadme, (u8*)(void*)(data), size, size, false);
 	if (ps2_exposed_ram != PS2MEM_MAIN_RAM &&
-		!SaveState_FreezeTag(&loadme, cdvdTTTCacheEnabled() ? "TTTXRAM" : "TOOL128"))
+		!SaveState_FreezeTag(&loadme, memory_tag))
 		return false;
 
 	/* The virtual mappings follow the TLB: when the state brings entries
@@ -3471,6 +3488,11 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 			"at offset %d (tag '%.31s')\n", __func__, loadme.idx, loadme.tagspace);
 		return false;
 	}
+
+	if (restore_ttt_cache && (!(g_GameStarted || g_GameLoading) ||
+		!lrps2_patch_manager_expansion(lrps2_patch_manager_find(DiscSerial, ElfCRC),
+			"Auto", ps2_exposed_ram, ps2_exposed_iop_ram)))
+		return false;
 
 	if (keep_code && (g_GameStarted != started_before || g_GameLoading != loading_before
 			|| ElfEntry != entry_before || g_eeloadMain != eeload_main_before
@@ -3564,6 +3586,8 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	USBStateRead(data, usb_end);
 	FWStateRead(data, fw_end);
 	state_ext_read(data, full_size);
+	if (restore_ttt_cache && !cdvdRestoreTTTCache())
+		return false;
 	return true;
 }
 
@@ -3847,7 +3871,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	irxSetTTTFastIO(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT,
 		lrps2_patch_manager_fast_io(index, setting_ttt_fast_io_auto ? "Auto" : "OFF",
-			EmuConfig.Speedhacks.fastCDVD));
+			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
+		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{

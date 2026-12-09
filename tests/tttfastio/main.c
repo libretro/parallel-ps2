@@ -2,13 +2,13 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../libretro/patch_manager.h"
-#include "../../libretro/ttt_fastio.h"
+#include "../../libretro/ttt_fastio_expansion.h"
 #include "../../libretro/ttt_fastio_profile.h"
 #define HAVE_NO_LANGEXTRA
 #include "../../libretro/libretro_core_options.h"
 
 /* Owned synthetic MIPS/rodata fixture, not a game executable dump. */
-static unsigned char original[0x2200], relocated[0x2200];
+static unsigned char original[0x2400], relocated[0x2400];
 static void put(unsigned char* code, uint32_t off, uint32_t word)
 {
  memcpy(code + off, &word, 4);
@@ -159,6 +159,92 @@ static void ownership_checks(void)
  assert(!ttt_fastio_owned_modules(ownership_ram, 0x800, bases));
 }
 
+static void loader_identity_checks(void)
+{
+ uint64_t expected;
+ memset(original, 0, sizeof(original));
+ put(original, 0x100, 0x41e00000u);
+ put(original, 0x108, 0x101u);
+ put(original, 0x10c, 0x6d737973u); /* sysmem */
+ put(original, 0x110, 0x00006d65u);
+ put(original, 0x114, 0x03e00008u);
+ put(original, 0x118, 0x24000004u);
+ expected = ttt_fastio_loader_hash(original);
+ put(original, 0x104, 0x10203040u);
+ put(original, 0x108, 0x00020101u);
+ put(original, 0x114, 0x080002c7u);
+ assert(ttt_fastio_loader_hash(original) == expected);
+ put(original, 0x10c, 0x6d737972u);
+ assert(ttt_fastio_loader_hash(original) != expected);
+ put(original, 0x10c, 0x6d737973u);
+ put(original, 0x108, 0x00020102u);
+ assert(ttt_fastio_loader_hash(original) != expected);
+ put(original, 0x108, 0x00020101u);
+ put(original, 0x118, 0x24000005u);
+ assert(ttt_fastio_loader_hash(original) != expected);
+ put(original, 0x118, 0x24000004u);
+ put(original, 0x114, 0x0c0002c7u);
+ assert(ttt_fastio_loader_hash(original) != expected);
+ put(original, 0x114, 0x080002c7u);
+ put(original, 0x11c, 1u);
+ assert(ttt_fastio_loader_hash(original) != expected);
+}
+
+static uint32_t descriptor(uint32_t start, uint32_t bytes, unsigned allocated)
+{
+ return ((bytes >> 8) << 17) | ((start >> 8) << 1) | allocated;
+}
+static void expansion_checks(void)
+{
+ uint32_t largest = 0, bank = 0x208000u;
+ unsigned i;
+ TttFastIOProfile profile = {sizeof(original), sizeof(original), sizeof(original), 0,
+  NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0};
+ memset(ownership_ram, 0, sizeof(ownership_ram));
+ put(ownership_ram, 0x1504, 0x150c);
+ put(ownership_ram, 0x1508, descriptor(0, 0x10000, 1));
+ put(ownership_ram, 0x150c, 0x1514);
+ put(ownership_ram, 0x1510, descriptor(0x10000, TTT_FASTIO_EXPANDED_BLOCK, 1));
+ put(ownership_ram, 0x1518, descriptor(0x22cd00, 0x7fff00 - 0x22cd00, 0));
+ assert(ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram),
+  0x10000, TTT_FASTIO_EXPANDED_BLOCK, &largest));
+ assert(largest == 0x7fff00 - 0x22cd00);
+ assert(!ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram),
+  0x10000, TTT_FASTIO_ORIGINAL_BLOCK, NULL));
+ put(ownership_ram, 0x1510, descriptor(0x10000, TTT_FASTIO_EXPANDED_BLOCK, 0));
+ assert(!ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram),
+  0x10000, TTT_FASTIO_EXPANDED_BLOCK, NULL));
+ put(ownership_ram, 0x1510, descriptor(0x10100, TTT_FASTIO_EXPANDED_BLOCK, 1));
+ assert(!ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram), 0, 0, NULL));
+ put(ownership_ram, 0x1510, descriptor(0x10000, TTT_FASTIO_EXPANDED_BLOCK, 1));
+ put(ownership_ram, 0x1514, 0x1504);
+ assert(!ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram), 0, 0, NULL));
+ put(ownership_ram, 0x1514, sizeof(ownership_ram) - 4u);
+ assert(!ttt_fastio_heap_layout(ownership_ram, sizeof(ownership_ram), 0, 0, NULL));
+ assert(!ttt_fastio_kernel_profile(ownership_ram, sizeof(ownership_ram)));
+ memset(original, 0, sizeof(original));
+ put(original, TTT_FASTIO_CHECK, TTT_FASTIO_OLD_CHECK);
+ put(original, TTT_FASTIO_LIMIT, TTT_FASTIO_OLD_LIMIT);
+ for (i = 0; i < 15u; i++) put(original, ttt_fastio_bank_offsets[i], ttt_fastio_old_bank_words[i]);
+ profile.hash = ttt_fastio_fingerprint(original, 0, &profile);
+ memcpy(relocated, original, sizeof(original));
+ for (i = 0; i < 15u; i++) put(relocated, ttt_fastio_bank_offsets[i], ttt_fastio_bank_word(i, bank));
+ put(relocated, TTT_FASTIO_CHECK, TTT_FASTIO_WIDE_CHECK);
+ put(relocated, TTT_FASTIO_LIMIT, TTT_FASTIO_WIDE_LIMIT);
+ assert(ttt_fastio_bank_geometry(relocated, bank));
+ assert(!ttt_fastio_bank_geometry(relocated, bank + 256u));
+ assert(ttt_fastio_fingerprint_geometry(relocated, 0, &profile, 1) == profile.hash);
+ assert(!ttt_fastio_matches(relocated, 0, &profile)); /* wide cap needs owned wide banks */
+ for (i = 0; i < 15u; i++)
+ {
+  put(relocated, ttt_fastio_bank_offsets[i], ttt_fastio_bank_word(i, bank) ^ 1u);
+  assert(!ttt_fastio_bank_geometry(relocated, bank));
+  put(relocated, ttt_fastio_bank_offsets[i], ttt_fastio_bank_word(i, bank));
+ }
+ assert((TTT_FASTIO_BANK_BYTES >> 4) <= 0xffffu);
+ assert(TTT_FASTIO_EXTRA_BYTES == 2u * TTT_FASTIO_BANK_BYTES);
+}
+
 int main(void)
 {
  int index = lrps2_patch_manager_find("SLUS-20001", 0x67454c1eu);
@@ -190,6 +276,8 @@ int main(void)
   if ((int)g != index) assert(!lrps2_patch_manager_fast_io((int)g, "Auto", 1));
  relocation_checks();
  ownership_checks();
- puts("tttfastio: policy, relocation/import identity, cap restoration and active module ownership passed");
+ expansion_checks();
+ loader_identity_checks();
+ puts("tttfastio: policy, relocation/import identity, cap restoration, module/heap ownership and expanded geometry passed");
  return 0;
 }

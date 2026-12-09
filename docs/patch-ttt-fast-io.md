@@ -16,7 +16,7 @@ The bank addresses, alternating-bank logic, read count/byte bookkeeping, error
 handling, SIF/SPU2 DMA completion checks, stream thread and audio rings stay.
 The verified initializer uses the 2048-byte file datapattern; registration and
 state restoration retain the original cap for an unsupported raw datapattern.
-There is no new allocation, payload copy, buffer layout or audio latency.
+This base tier adds no allocation, payload copy, buffer layout or audio latency.
 
 Two module-relative words change:
 
@@ -61,7 +61,7 @@ For import tables, only loader-owned link pointers, upper loader flags and
 resolved J targets are canonicalized. Module names, low ABI versions, ordinal
 delay slots and terminators remain checked. The profile stores relocation
 offsets and a fingerprint, not guest executable bytes. Only the original cap
-or this exact patched cap is accepted before mutation. Unknown code stays LLE.
+or an exact supported patched cap is accepted before mutation. Unknown code stays LLE.
 
 State loads re-derive game identity first, then inspect only linked owned
 module instances and reapply or restore the cap. Buffer addresses and layout
@@ -79,18 +79,64 @@ the existing 64MiB EE sector cache either enabled or disabled. On cache hits,
 the cache can eliminate backend reads/seeks while the larger cap reduces
 remaining driver command overhead. Cold misses still follow the drive.
 
-There is no proven free allocation in the expanded IOP heap for still larger
-banks: the kernel may allocate that memory. Nor is it safe to prefetch through
-a backend that still lends its pending sector buffer to DMA. Larger guest
-banks or cache read-ahead need separate ownership and pending-transfer proofs;
-this patch keeps the verified bank bound instead of assuming unused memory.
+With all four prerequisites active (Fast I/O Auto, Fast CD/DVD Access,
+actual 128MB EE + 8MB IOP memory, and Expansion RAM Enhancements), a separately
+verified tier can use two dedicated 512 KiB file banks and 256-sector chunks.
+It first recognizes the exact SYS1.1 and MODLOAD1.1 implementations/layout
+captured from the supported USA boot. Other kernels retain the base tier.
+
+At the verified MODLOAD relocatable-image AllocSysMemory call, the core checks
+the complete borrowed RSPU2DRV input IRX, parsed FileInfo, import identity,
+loader code and the complete bounded SYSMEM descriptor chain. The staging
+image must itself have an allocated native block, and enough free memory must
+exist for the larger module block. Only this call's size argument increases
+by 1 MiB. FileInfo, the input IRX and ModuleInfo text/data/BSS sizes stay intact.
+The real native allocator still runs: a timed adapter handles only the import
+J/LI control-flow edge. It never calls a guest interpreter reentrantly.
+
+The native allocation grows from 0x11CD00 to 0x21CD00 bytes. The two appended
+banks begin at the allocated module header +0x11CD00 and +0x19CD00. Before
+changing geometry, the core proves that exact allocated extent and the full
+existing driver fingerprint. Geometry changes are restricted to its original
+registration call before any file count/remaining bytes exist. Three file-bank
+base pairs (0x2140/44, 0x2228/2C, 0x2290/94) and three bank-stride groups
+(0x2134/38/3C, 0x221C/20/24, 0x2284/88/8C) move file reads, EE SIF payloads and
+SPU uploads together. The original movie area, packet header at 0x11B160,
+audio rings, completion tests and alternating-bank logic are preserved.
+No host payload buffer or copy is introduced.
+
+Allocation failure gets only one enlargement attempt. The verified game
+caller retries the original IRX allocation; that retry receives its original
+size and the base 144 tier. Unknown profiles, insufficient memory and unsafe
+handoff contexts also retain the base path. The attempt bit is serialized in
+the version 2 state extension; version 1 states remain readable. An actual IOP
+reset clears it. The native allocator retains ownership of the complete module block.
+
+An expanded state retains its allocated banks/geometry when Fast I/O is OFF.
+Only future caps return to 128 sectors; an already-queued 256-sector read/DMA
+keeps its count and buffers. Loading an original-geometry state does not
+upgrade it during an in-flight operation. Exact geometry and allocation proof
+precede every write; immutable fingerprinting canonicalizes only those proven
+bank words. Existing TOOL/cache allocation tags still reject incompatible
+memory/cache state configurations. An early autoload also verifies the live
+content and restored game identity before enabling an existing TTTXRAM cache;
+its payload, tags and counters are restored in place without clearing them.
+
+In one deterministic normal-input route, the expanded tier reduced the
+7,675,860-byte file from 27 to 15 transfers with identical disc payload bytes.
+Its boot loading phase stayed 91 frames. The measured match-loading phase
+changed from 396 to 391 frames, and the complete ready marker from 1243 to 1238
+(about 83ms earlier at 60Hz). This is a small sequence-specific result, not a
+large or universal loading-time improvement or a fight-FPS claim.
 
 ## Validation
 
 `sh tests/tttfastio/build.sh` checks metadata, policy, relocation carry cases,
 import identity, ordered/bounded profile metadata, original/patched cap
 recognition and module-list ownership (including two linked instances and a
-stale unlinked copy). The accompanying report records real-disc request and
+stale unlinked copy), plus heap extent/descriptor safety, expanded pointer/stride
+identity and fingerprint canonicalization. `tests/stateext` covers attempt-bit
+replay, version 1 compatibility and malformed state extensions. The accompanying report records real-disc request and
 payload comparisons, System Memory/cache/fast-drive combinations, state
 restoration and build checks. The independent [loader format investigation](https://github.com/adanft/TekkenTagDecomp/blob/main/docs/systems/files.md)
 provides background; no code from that project is incorporated here.
