@@ -91,6 +91,44 @@ static void rejected(const char* label)
 	require(!memcmp(&before,&psxRegs,sizeof(before)), "fallback modified CPU state");
 	require(!memcmp(memory,s_mem,MEMSIZE), "fallback modified RAM");
 }
+static void setup_query(u32 stack)
+{
+	setup(false,64,0x8000,0);
+	memcpy(s_mem+0x3000,query_context,sizeof(query_context));
+	put(0x508,0x00020102); memcpy(s_mem+0x50c,"intrman",8);
+	put(0x514,0x08000c00); put(0x518,0x24000017);
+	psxRegs.GPR.n.sp=stack;
+}
+static void query_differential(u32 stack)
+{
+	psxRegisters expected;
+	u8 memory[MEMSIZE];
+	setup_query(stack); irxSetHLEEnabled(false); run();
+	expected=psxRegs; memcpy(memory,s_mem,MEMSIZE);
+	setup_query(stack); irxSetHLEEnabled(true); step();
+	require(psxRegs.pc==0xc000,"context query did not use HLE");
+	require(!memcmp(&expected,&psxRegs,sizeof(expected)),"context query CPU differs from LLE");
+	require(!memcmp(memory,s_mem,MEMSIZE),"context query changed RAM");
+	setup_query(stack); irxSetHLEEnabled(true);
+	psxRegs.pc=0x51c; psxRegs.code=0x24000017;
+	psxRegs.cycle+=2; psxRegs.iopCycleEE-=16;
+	irxHLE handler=irxImportHLE(0x72746e69,0x006e616d,23);
+	require(handler && irxHLEIsTimed(handler) && handler()==2,"JIT context query rejected");
+	expected.iopNextEventCycle=1000000;
+	require(!memcmp(&expected,&psxRegs,sizeof(expected)),"JIT context query CPU differs");
+	require(!memcmp(memory,s_mem,MEMSIZE),"JIT context query changed RAM");
+}
+static void query_rejected(const char* label)
+{
+	psxRegisters before;
+	u8 memory[MEMSIZE];
+	psxRegs.pc=0x51c; psxRegs.code=0x24000017;
+	before=psxRegs; memcpy(memory,s_mem,MEMSIZE);
+	irxHLE handler=irxImportHLE(0x72746e69,0x006e616d,23);
+	require(handler && handler()==0,label);
+	require(!memcmp(&before,&psxRegs,sizeof(before)),"context fallback changed CPU");
+	require(!memcmp(memory,s_mem,MEMSIZE),"context fallback changed RAM");
+}
 int main(void)
 {
 	unsigned i, n, offset;
@@ -106,6 +144,51 @@ int main(void)
 		if (!strcmp(option_defs_us[i].key,"pcsx2_hle_emulation")) break;
 	require(option_defs_us[i].key && !strcmp(option_defs_us[i].category_key,"system") &&
 		!strcmp(option_defs_us[i].default_value,"disabled"),"HLE option must default Off under System");
+	for (i=0x5200;i<=0x5c00;i++) query_differential(i);
+	query_differential(0); query_differential(0xffffffff);
+	query_differential(0x80005331); query_differential(0xa0005b30);
+	setup_query(0x5600); irxSetHLEEnabled(false);
+	require(!irxImportHLE(0x72746e69,0x006e616d,23),"Off installed context HLE");
+	irxSetHLEEnabled(true);
+	put(0x508,0x00020101); query_rejected("unknown intrman version used HLE");
+	setup_query(0x5600); put(0x3000,0); query_rejected("changed intrman code used HLE");
+	setup_query(0x5600); psxRegs.iopNextEventCycle=124; query_rejected("context query crossed event");
+	setup_query(0x5600); psxRegs.iopCycleEE=1; query_rejected("context query crossed timeslice");
+	setup_query(0x5600); psxHu32(HW_ICFG)=8; query_rejected("PS1 context query used HLE");
+	setup_query(0x5600); iopIsDelaySlot=1; query_rejected("delay-slot context query used HLE");
+	setup_query(0x5600); psxHu32(0x1078)=1; psxHu32(0x1070)=1; psxHu32(0x1074)=1;
+	query_rejected("context query ignored asserted IRQ");
+	setup_query(0x5600); irxSetHLEEnabled(true); step();
+	setup_query(0x5600); put(0x3000,0); step();
+	require(psxRegs.pc==0x3000,"context code cache accepted changed code");
+	setup_query(0x5600); step(); require(psxRegs.pc==0xc000,"context code cache failed after restoration");
+	setup_query(0x5600); irxSetHLEEnabled(true); step();
+	setup_query(0x5600); put(0x508,0x00020101); step();
+	require(psxRegs.pc==0x3000,"context identity cache accepted new ABI version");
+	setup_query(0x5600); irxSetHLEEnabled(true);
+	put(0x554,0x08000c00); put(0x558,0x24000017); psxRegs.pc=0x554; step();
+	require(psxRegs.pc==0xc000,"later context import failed");
+	setup_query(0x5600);
+	put(0x554,0x08000c00); put(0x558,0x24000017); psxRegs.pc=0x554;
+	put(0x540,0x41e00000); put(0x544,0); put(0x548,0x00020103);
+	memcpy(s_mem+0x54c,"intrman",8); step();
+	require(psxRegs.pc==0x3000,"context cache accepted a nearer unknown-version header");
+	for (i=0;i<=64;i++)
+	{
+		u32 table=0x1000+(i&63)*0x80;
+		setup_query(0x5600);
+		put(table,0x41e00000); put(table+4,0); put(table+8,0x00020102);
+		memcpy(s_mem+table+12,"intrman",8);
+		put(table+20,0x08000c00); put(table+24,0x24000017);
+		psxRegs.pc=table+20; step();
+		require(psxRegs.pc==0xc000,"context cache eviction changed support");
+	}
+	/* Longer import spans use uncached verification, retaining support. */
+	setup_query(0x5600); put(0x900,0x08000c00); put(0x904,0x24000017);
+	psxRegs.pc=0x900; step(); require(psxRegs.pc==0xc000,"long context import span failed");
+	setup_query(0x5600); put(0x900,0x08000c00); put(0x904,0x24000017);
+	put(0x508,0x00020103); psxRegs.pc=0x900; step();
+	require(psxRegs.pc==0x3000,"long context import span accepted unknown version");
 	/* Cached/uncached RAM aliases must retain their register arithmetic. */
 	differential(true,64,0x80008000,0xa0006000);
 	setup(true,64,0x8000,0x6000); irxSetHLEEnabled(false);

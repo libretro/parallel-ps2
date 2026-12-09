@@ -1115,10 +1115,12 @@ u32 irxImportTableAddr(u32 entrypc)
 static bool s_module_hle_enabled;
 static int sysclib_memcpy_HLE(void);
 static int sysclib_memset_HLE(void);
+static int intrman_QueryIntrContext_HLE(void);
 
 bool irxHLEIsTimed(irxHLE hle)
 {
-	return hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE;
+	return hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE ||
+		hle == intrman_QueryIntrContext_HLE;
 }
 
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
@@ -1131,6 +1133,8 @@ irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
 		if (index == 14)
 			return sysclib_memset_HLE;
 	}
+	if (s_module_hle_enabled && name0 == IRX_INTRMAN0 && name1 == IRX_INTRMAN1 && index == 23)
+		return intrman_QueryIntrContext_HLE;
 	if (name0 == IRX_SYSMEM0 && name1 == IRX_SYSMEM1)
 	{
 		if (index == 14)
@@ -1337,11 +1341,20 @@ typedef struct IrxHLECodeCache
  * at once. Eviction only repeats verification; it never broadens support. */
 static IrxHLECodeCache s_hle_code[8];
 
+typedef struct IrxHLEQueryCache
+{
+	u32 stub, target, table, span;
+	u8 body[40];
+	u8 imports[256];
+} IrxHLEQueryCache;
+static IrxHLEQueryCache s_hle_query_code[32];
+
 void irxSetHLEEnabled(bool enabled)
 {
 	s_module_hle_enabled = enabled;
 	memset(s_jstub_cache, 0, sizeof(s_jstub_cache));
 	memset(s_hle_code, 0, sizeof(s_hle_code));
+	memset(s_hle_query_code, 0, sizeof(s_hle_query_code));
 }
 
 /* No RAM mirrors, hardware, wraparound or noncontiguous test/host maps. */
@@ -1578,4 +1591,87 @@ static int sysclib_memcpy_HLE(void)
 static int sysclib_memset_HLE(void)
 {
 	return sysclib_memory_HLE(false);
+}
+
+/* INTRMAN 1.2 QueryIntrContext: this implementation tests the raw guest SP
+ * against its interrupt-stack bounds. It also clobbers a0 and v1, even
+ * though the ABI only advertises the boolean return. No kernel state is
+ * cached or replaced, and interrupt dispatch remains LLE. */
+static int intrman_QueryIntrContext_HLE(void)
+{
+	u32 stub, table, jump, target, cycles, extra, top, value, span;
+	bool interp;
+	u8 *body, *imports;
+	IrxHLEQueryCache* entry;
+	if (!s_module_hle_enabled || iopIsDelaySlot || (psxHu32(HW_ICFG) & 8))
+		return 0;
+	interp = psxRegs.code >> 26 == 2;
+	extra = interp ? 1 : 0;
+	stub = pc - (interp ? 4 : 8);
+	entry = &s_hle_query_code[((stub >> 2) * 0x9e3779b9u) >> 27];
+	if (entry->stub == stub)
+	{
+		imports = irxHLERam(entry->table, entry->span);
+		body = irxHLERam(entry->target, 40);
+		/* The complete header-to-stub span includes the resolved J and
+		 * ordinal. It also detects a nearer header inserted into that
+		 * span. These snapshots replace a repeated backward scan, not
+		 * the requirement to check module identity and code every call. */
+		if (imports && body && !memcmp(entry->imports, imports, entry->span) &&
+			!memcmp(entry->body, body, 40))
+			goto query_verified;
+	}
+	if (!irxHLERam(stub, 8))
+		return 0;
+	jump = iopMemRead32(stub);
+	if (jump >> 26 != 2 || iopMemRead32(stub + 4) != 0x24000017)
+		return 0;
+	table = irxImportTableAddr(stub + 4);
+	if (table > stub || !irxHLERam(table, 20) || iopMemRead32(table) != 0x41e00000 ||
+		(iopMemRead32(table + 8) & 0xffff) != 0x0102 ||
+		iopMemRead32(table + 12) != IRX_INTRMAN0 || iopMemRead32(table + 16) != IRX_INTRMAN1)
+		return 0;
+	target = ((stub + 4) & 0xf0000000) | ((jump & 0x03ffffff) << 2);
+	body = irxHLERam(target, 40);
+	if (!body)
+		return 0;
+	if (irxHLEFingerprint(body, 40, false) != 0x8e4d4391a5d423abULL)
+		return 0;
+	span = stub + 8 - table;
+	if (span <= sizeof(entry->imports) && (imports = irxHLERam(table, span)) != NULL)
+	{
+		entry->stub = stub;
+		entry->target = target;
+		entry->table = table;
+		entry->span = span;
+		memcpy(entry->body, body, 40);
+		memcpy(entry->imports, imports, span);
+	}
+query_verified:
+	/* Both constants are part of the verified implementation fingerprint. */
+	top = 0x5b30;
+	value = sp;
+	cycles = (value < top ? 10 : 8) + extra;
+	if ((s32)(psxRegs.iopNextEventCycle - psxRegs.cycle) <= (s32)cycles ||
+		psxRegs.iopCycleEE <= (s32)(cycles * 8) ||
+		(psxHu32(0x1078) && (psxHu32(0x1070) & psxHu32(0x1074))))
+		return 0;
+	a0 = value;
+	if (value < top)
+	{
+		psxRegs.GPR.n.v1 = top - 2048;
+		v0 = value > top - 2048;
+	}
+	else
+	{
+		psxRegs.GPR.n.v1 = top;
+		v0 = 0;
+	}
+	pc = ra;
+	psxRegs.code = 0;
+	psxRegs.cycle += cycles;
+	psxRegs.iopCycleEE -= cycles * 8;
+	if (interp)
+		iopEventTest();
+	return 2;
 }

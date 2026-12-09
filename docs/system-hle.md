@@ -9,7 +9,7 @@ modules, exports, versions, implementations and unsafe individual calls execute
 their original LLE code. A module can mix HLE and LLE functions. Existing `host:`
 filesystem services are independent of this option.
 
-## Initial implementation
+## Supported implementations
 
 The first adapter handles SYSCLIB `memcpy` (export 12) and `memset` (export 14)
 for import ABI version 1.1 (`0x0101`) and the verified wrapper/helper instruction
@@ -41,6 +41,33 @@ The required guest copy writes directly into destination RAM. The small code
 snapshots remain because they detect changed guest code without hashing it on
 every call. No intermediate payload buffer or extra guest-memory copy is added.
 JIT invalidation covers both destination writes and the saved-RA stack store.
+
+### INTRMAN context query
+
+`QueryIntrContext` (export 23) also has an adapter for import ABI 1.2 and one
+verified implementation. This is a read-only stack-range query, not an HLE
+replacement for interrupt dispatch. The adapter recomputes the result from the
+current raw guest SP every time. It preserves the exact strict boundaries,
+clobbered `a0`/`v1`, and the eight- or ten-instruction path and return delay slot.
+Unknown implementations and calls crossing an event/timeslice remain LLE.
+
+Thirty-two fixed verification entries retain the 40-byte routine and up to 256
+bytes from its import header through the calling stub. Every hit compares both
+snapshots. Checking the entire import span detects a nearer replacement header
+as well as changed names, versions, ordinals and resolved jump targets. This
+avoids repeating the backward header scan on a hot call. Longer import spans
+use uncached verification; eviction only repeats verification. These copies
+prove that code and module identity are unchanged; they never cache the answer
+or add a guest payload copy. No new savestate block or gameplay allocation is
+needed.
+
+A diagnostic 3,600-run trace contained approximately 435,000 context queries.
+That identifies a useful investigation target, not a frame-time improvement.
+Interrupt suspend/resume, hardware accesses and dispatch still execute LLE.
+
+Export names and import ABI versions are documented in the
+[PS2SDK INTRMAN header](https://israpps.github.io/ps2sdk/intrman_8h.html).
+Executable matching and cycle counts come from the verified guest instructions.
 
 ## Extending support
 
