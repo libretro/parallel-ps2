@@ -520,3 +520,35 @@ void mvu_addsub_counters(u32* out4)
 	out4[2] = microVU1.addsubRecElided;
 	out4[3] = microVU1.addsubRecTotal;
 }
+
+/* Complete a recognized native program through the same provider boundary.
+ * VU memory/registers and retired cycles have already been published by its
+ * owner. Non-MTVU cycle stealing must keep EE and VU0 clocks together. */
+void lrps2_vu1_native_complete(u32 used_cycles)
+{
+	mVU1clearlpStateJIT();
+	if (EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Gamefixes.FullVU0SyncHack)
+		vuRegs[1].nextBlockCycles = 0;
+	if (THREAD_VU1)
+		mVUEBit();
+	else
+	{
+		u32 skipped = C89_MIN(used_cycles, 3000u) * EmuConfig.Speedhacks.EECycleSkip;
+		vuRegs[0].VI[REG_VPU_STAT].UL &= ~0x100u;
+		cpuRegs.cycle += skipped;
+		vuRegs[0].cycle += skipped;
+		if (vuRegs[1].flags & VUFLAG_INTCINTERRUPT)
+		{
+			vuRegs[1].flags &= ~VUFLAG_INTCINTERRUPT;
+			hwIntcIrq(7);
+		}
+	}
+}
+
+/* A fresh complete-program boundary has no pending pipeline hazards.
+ * An interrupted/continued program retains the normal recompiler. */
+int lrps2_vu1_native_ready(void)
+{
+	static const microRegInfo idle = {0};
+	return memcmp(&microVU1.prog.lpState, &idle, sizeof(idle)) == 0;
+}

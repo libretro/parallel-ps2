@@ -5,7 +5,7 @@ patch tables, native helpers and generated guest code belong in per-game
 folders:
 
 - `ttt/`: Tekken Tag Tournament USA, including expansion RAM,
-  Fast I/O, Code Optimizations and FPS presentation helpers.
+  Fast I/O, Code Optimizations, native VU1 batches and FPS presentation helpers.
 - `ridge_racer_v/`: Ridge Racer V tables shared by its supported serials.
 
 `patch_manager.h` is the public interface; `libretro/patch_manager.h` is a

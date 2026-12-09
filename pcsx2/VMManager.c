@@ -23,6 +23,7 @@
 #include <retro_atomic.h>
 #include <features/features_cpu.h>
 #include "VMManager.h"
+#include "../patch_manager/ttt/native_vu1.h"
 #include "GS/Renderers/Common/GSCodeReserve.h"
 
 
@@ -1012,6 +1013,7 @@ static void UpdateCPUImplementations(void)
 		log_cb(RETRO_LOG_INFO, "arm64 VU1 rec: microVU1 (native codegen) is the default provider.\n");
 	}
 #endif
+	lrps2_ttt_vu1_rebind();
 }
 
 void vm_clear_cpu_execution_caches(void)
