@@ -42,7 +42,7 @@
 #define SCOPED_STACK_FRAME_WIN_END()
 #endif
 
-#define SCOPED_STACK_FRAME_BEGIN(m_offset) \
+#define XE_STACK_FRAME_BEGIN(m_offset, win_begin) \
 	(m_offset) = sizeof(void*); \
 	xe_push64_r(5); \
 	(m_offset) += sizeof(void*); \
@@ -52,17 +52,44 @@
 	xe_push64_r(14); \
 	xe_push64_r(15); \
 	(m_offset) += 40; \
-	SCOPED_STACK_FRAME_WIN_BEGIN(m_offset) \
+	win_begin(m_offset) \
 	xe_add64_ri(4, (-((16 - ((m_offset) % 16)) % 16)))
 
-#define SCOPED_STACK_FRAME_END(m_offset) \
+#define XE_STACK_FRAME_END(m_offset, win_end) \
 	xe_add64_ri(4, ((16 - ((m_offset) % 16)) % 16)); \
-	SCOPED_STACK_FRAME_WIN_END() \
+	win_end() \
 	xe_pop64_r(15); \
 	xe_pop64_r(14); \
 	xe_pop64_r(13); \
 	xe_pop64_r(12); \
 	xe_pop64_r(3); \
 	xe_pop64_r(5)
+
+/* The scalar IOP emits no SIMD instructions. Its ordinary ABI calls preserve
+ * nonvolatile XMM registers themselves, so only GPRs and shadow space are
+ * needed here. EE/VU code still uses the full frame above. */
+#if XE_FRAME_WIN64
+#define XE_SCALAR_WIN_BEGIN(m_offset) \
+	xe_push64_r(7); \
+	xe_push64_r(6); \
+	xe_sub64_ri(4, 32); \
+	(m_offset) += 48;
+#define XE_SCALAR_WIN_END() \
+	xe_add64_ri(4, 32); \
+	xe_pop64_r(6); \
+	xe_pop64_r(7);
+#else
+#define XE_SCALAR_WIN_BEGIN(m_offset)
+#define XE_SCALAR_WIN_END()
+#endif
+
+#define SCOPED_STACK_FRAME_BEGIN(m_offset) \
+	XE_STACK_FRAME_BEGIN(m_offset, SCOPED_STACK_FRAME_WIN_BEGIN)
+#define SCOPED_STACK_FRAME_END(m_offset) \
+	XE_STACK_FRAME_END(m_offset, SCOPED_STACK_FRAME_WIN_END)
+#define SCOPED_SCALAR_FRAME_BEGIN(m_offset) \
+	XE_STACK_FRAME_BEGIN(m_offset, XE_SCALAR_WIN_BEGIN)
+#define SCOPED_SCALAR_FRAME_END(m_offset) \
+	XE_STACK_FRAME_END(m_offset, XE_SCALAR_WIN_END)
 
 #endif

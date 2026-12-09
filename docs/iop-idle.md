@@ -55,3 +55,27 @@ eligible entries. No guest payload copy is removed or added. Win64 saves
 additional nonvolatile GPRs and XMM6-XMM15 in that frame; benefits can therefore
 differ from SysV. Report whole-core timings rather than inferring FPS gains
 from the number of skipped entries or saved register copies.
+
+## Scalar Win64 IOP entry frame
+
+The IOP's emitted arithmetic, memory and dispatch paths use GPRs. Its shared
+allocator uses X86TYPE_PSX rather than the EE vector-register paths. Interpreter,
+GTE, memory, HLE and event helpers are ordinary ABI calls: if their compiled C
+uses nonvolatile XMM registers, the helpers preserve those registers themselves.
+The IOP entry therefore uses a scalar frame that retains nonvolatile GPRs,
+32 bytes of Win64 shadow space and call alignment without saving XMM6-XMM15.
+EE/VU entry points retain the full SIMD-preserving frame. SysV emitted frames
+are unchanged. Adding direct SIMD use to the IOP would require revisiting this
+contract before using any nonvolatile vector register.
+
+Each native IOP entry removes ten 16-byte stores and ten 16-byte loads
+(320 bytes of architectural stack traffic), plus 160 bytes of frame capacity.
+This describes register-save traffic, not game-data copies or DRAM bandwidth.
+The idle shortcut and this frame change are complementary: the smaller frame
+helps calls that still require native IOP execution.
+
+The emitter suite exercises both frame types. Its scalar fixture touches all
+four shadow-space slots in a nested Win64 call, checks call alignment, clobbers
+nonvolatile GPRs inside the generated frame, and verifies that all ten
+nonvolatile XMM values reach the caller unchanged. The full-frame fixture still
+overwrites all sixteen vector registers and requires their restoration.

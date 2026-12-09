@@ -41,3 +41,8 @@ if "$DIR/emitter_frame_sysv" > /dev/null; then
 	exit 1
 fi
 echo "  ok: the SysV frame, which keeps none, fails it"
+
+# The scalar IOP frame preserves nonvolatile XMMs by leaving them untouched.
+${CC:-cc} -std=gnu89 -Wall -Wno-unused-function -O1 -mno-red-zone $SANFLAGS \
+ -DTEST_SCALAR_FRAME -I "$ROOT" -o "$DIR/emitter_frame" "$DIR/frame.c"
+"$DIR/emitter_frame"

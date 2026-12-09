@@ -165,13 +165,13 @@ static const void* _DynGen_EnterRecompiledCode(void)
 
 	{ /* Properly scope the frame prologue/epilogue */
 		int m_offset;
-		SCOPED_STACK_FRAME_BEGIN(m_offset);
+		SCOPED_SCALAR_FRAME_BEGIN(m_offset);
 
 		xe_jmp_to(iopDispatcherReg);
 
 		/* Save an exit point */
 		iopExitRecompiledCode = x86Ptr;
-		SCOPED_STACK_FRAME_END(m_offset);
+		SCOPED_SCALAR_FRAME_END(m_offset);
 	}
 
 	xe_ret();
