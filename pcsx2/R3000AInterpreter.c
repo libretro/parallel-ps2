@@ -138,8 +138,16 @@ void psxJ(void)
 {
 	/* check for iop module import table magic (C.71: cached resolution) */
 	u32 delayslot = iopMemRead32(psxRegs.pc);
-	if (delayslot >> 16 == 0x2400 && irxImportExecCached(psxRegs.pc, delayslot & 0xffff))
-		return;
+	if (delayslot >> 16 == 0x2400)
+	{
+		int handled = irxImportExecCached(psxRegs.pc, delayslot & 0xffff);
+		if (handled)
+		{
+			if (handled == 2)
+				branch2 = true;
+			return;
+		}
+	}
 
 	doBranch(_JumpTarget_);
 }

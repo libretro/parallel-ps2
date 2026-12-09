@@ -33,6 +33,7 @@
 #include "R5900.h" /* for g_GameStarted */
 #include "IopMem.h"
 #include "IopBios.h"
+#include "IopHw.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m)&S_IFMT) == S_IFREG)
@@ -1111,8 +1112,25 @@ u32 irxImportTableAddr(u32 entrypc)
 #define IRX_SIFCMD0   IRX_W('s', 'i', 'f', 'c')
 #define IRX_SIFCMD1   IRX_W('m', 'd', 0, 0)
 
+static bool s_module_hle_enabled;
+static int sysclib_memcpy_HLE(void);
+static int sysclib_memset_HLE(void);
+
+bool irxHLEIsTimed(irxHLE hle)
+{
+	return hle == sysclib_memcpy_HLE || hle == sysclib_memset_HLE;
+}
+
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index)
 {
+	if (s_module_hle_enabled && name0 == IRX_W('s', 'y', 's', 'c') &&
+		name1 == IRX_W('l', 'i', 'b', 0))
+	{
+		if (index == 12)
+			return sysclib_memcpy_HLE;
+		if (index == 14)
+			return sysclib_memset_HLE;
+	}
 	if (name0 == IRX_SYSMEM0 && name1 == IRX_SYSMEM1)
 	{
 		if (index == 14)
@@ -1300,4 +1318,264 @@ int irxImportExecCached(u32 stubpc, u16 index)
 	if (e->hle)
 		return e->hle();
 	return 0;
+}
+
+/* Optional module HLE. This first adapter covers the SYSCLIB 1.1
+ * memcpy/memset implementation identified below, not every function in
+ * SYSCLIB. Stateful modules (PADMAN, MCMAN, etc.) continue to run LLE.
+ * Names and versions alone are not sufficient: revalidate executable
+ * fingerprints on every call, including after a state load or relink. */
+typedef struct IrxHLECodeCache
+{
+	u32 target, helper;
+	bool copy;
+	u8 wrapper[0x68];
+	u8 body[0x7c];
+} IrxHLECodeCache;
+
+/* A direct-mapped cache for the small number of implementations resident
+ * at once. Eviction only repeats verification; it never broadens support. */
+static IrxHLECodeCache s_hle_code[8];
+
+void irxSetHLEEnabled(bool enabled)
+{
+	s_module_hle_enabled = enabled;
+	memset(s_jstub_cache, 0, sizeof(s_jstub_cache));
+	memset(s_hle_code, 0, sizeof(s_hle_code));
+}
+
+/* No RAM mirrors, hardware, wraparound or noncontiguous test/host maps. */
+static u8* irxHLERam(u32 addr, u32 size)
+{
+	u32 phys = addr & 0x1fffffff;
+	u32 page, last;
+	uptr base;
+	if (!size || phys >= ps2_exposed_iop_ram ||
+		size > ps2_exposed_iop_ram - phys || !psxMemRLUT)
+		return NULL;
+	base = psxMemRLUT[0];
+	if (!base)
+		return NULL;
+	last = (phys + size - 1) >> 16;
+	for (page = phys >> 16; page <= last; page++)
+	{
+		if (psxMemRLUT[page] != base + (page << 16))
+			return NULL;
+	}
+	return (u8*)base + phys;
+}
+
+static bool irxHLEOverlap(u32 left, u32 count, u32 right, u32 size)
+{
+	left &= 0x1fffffff;
+	right &= 0x1fffffff;
+	return left < right + size && right < left + count;
+}
+
+/* Fingerprints of instruction words, with relocation fields removed from
+ * the wrapper's JAL and J. Their actual destinations are checked too.
+ * A new module revision gets its own adapter and differential tests. */
+static u64 irxHLEFingerprint(const u8* code, u32 size, bool wrapper)
+{
+	u64 hash = 14695981039346656037ULL;
+	u32 off, word;
+	for (off = 0; off < size; off += 4)
+	{
+		memcpy(&word, code + off, sizeof(word));
+		if (wrapper && (off == 0x24 || off == 0x2c))
+			word &= 0xfc000000;
+		hash = (hash ^ word) * 1099511628211ULL;
+	}
+	return hash;
+}
+
+/* Keep the verified bytes: these copies let a fast byte comparison reject
+ * guest modifications and state replacements without hashing every call.
+ * Nothing borrows guest code beyond the synchronous check. */
+static bool irxHLECodeMatches(u32 target, u32 helper, const u8* wrapper,
+	const u8* body, bool copy)
+{
+	u32 wrapper_size = copy ? 0x68 : 0x60;
+	u32 helper_size = copy ? 0x7c : 0x60;
+	IrxHLECodeCache* entry = &s_hle_code[((target >> 2) * 0x9e3779b9u) >> 29];
+	if (entry->target == target && entry->helper == helper && entry->copy == copy &&
+		!memcmp(entry->wrapper, wrapper, wrapper_size) &&
+		!memcmp(entry->body, body, helper_size))
+		return true;
+	if (irxHLEFingerprint(wrapper, wrapper_size, true) !=
+		(copy ? 0x7d56dbc8f3711360ULL : 0x4211d40f8edd510fULL) ||
+		irxHLEFingerprint(body, helper_size, false) !=
+		(copy ? 0x1daf427fc73332e7ULL : 0x6ecb247df3a28bbeULL))
+		return false;
+	entry->target = target;
+	entry->helper = helper;
+	entry->copy = copy;
+	memcpy(entry->wrapper, wrapper, wrapper_size);
+	memcpy(entry->body, body, helper_size);
+	return true;
+}
+
+static int sysclib_memory_HLE(bool copy)
+{
+	u32 stub, table, target, helper, jump, n, words, rem, groups;
+	u32 dst, src, stack, cycles, extra, scale, value, t1, t2, t3, t4;
+	u32 wrapper_size, helper_size, return_offset;
+	bool interp, aligned;
+	u8 *destination, *source, *saved_ra, *wrapper, *helper_code;
+
+	if (!s_module_hle_enabled || iopIsDelaySlot ||
+		(psxRegs.CP0.n.Status & 0x10000) || (psxHu32(HW_ICFG) & 8))
+		return 0;
+	n = a2;
+	/* Tiny calls cost less in the JIT; long calls must remain preemptible. */
+	if (n < 16 || n > 16384)
+		return 0;
+	interp = psxRegs.code >> 26 == 2;
+	extra = interp ? 1 : 0; /* interpreter has not executed the stub delay slot */
+	stub = pc - (interp ? 4 : 8);
+	if (!irxHLERam(stub, 8))
+		return 0;
+	jump = iopMemRead32(stub);
+	if (jump >> 26 != 2 || iopMemRead32(stub + 4) !=
+		(0x24000000u | (copy ? 12 : 14)))
+		return 0;
+	/* Refind the nearest header: a module replacement may leave an older
+	 * cached header intact while inserting a new identity before the stub. */
+	table = irxImportTableAddr(stub + 4);
+	if (table > stub || !irxHLERam(table, 20) || iopMemRead32(table) != 0x41e00000 ||
+		(iopMemRead32(table + 8) & 0xffff) != 0x0101 ||
+		iopMemRead32(table + 12) != IRX_W('s', 'y', 's', 'c') ||
+		iopMemRead32(table + 16) != IRX_W('l', 'i', 'b', 0))
+		return 0;
+	target = ((stub + 4) & 0xf0000000) | ((jump & 0x03ffffff) << 2);
+	wrapper_size = copy ? 0x68 : 0x60;
+	helper_size = copy ? 0x7c : 0x60;
+	return_offset = copy ? 0x58 : 0x50;
+	wrapper = irxHLERam(target, wrapper_size);
+	if (!wrapper)
+		return 0;
+	jump = iopMemRead32(target + 0x24);
+	helper = ((target + 0x28) & 0xf0000000) | ((jump & 0x03ffffff) << 2);
+	helper_code = irxHLERam(helper, helper_size);
+	jump = iopMemRead32(target + 0x2c);
+	if (!helper_code || (((target + 0x30) & 0xf0000000) |
+		((jump & 0x03ffffff) << 2)) != target + return_offset ||
+		!irxHLECodeMatches(target, helper, wrapper, helper_code, copy))
+		return 0;
+
+	dst = a0;
+	src = a1;
+	stack = sp - 8;
+	destination = irxHLERam(dst, n);
+	source = copy ? irxHLERam(src, n) : NULL;
+	saved_ra = irxHLERam(stack, 4);
+	if (!destination || (copy && !source) || !saved_ra || (sp & 3) ||
+		!dst || (copy && irxHLEOverlap(dst, n, src, n)) ||
+		irxHLEOverlap(dst, n, stack, 4) ||
+		(copy && irxHLEOverlap(src, n, stack, 4)))
+		return 0;
+	/* Writes must not change instructions that the LLE call would execute,
+	 * or the import identity while it is being used. */
+	if (irxHLEOverlap(dst, n, target, wrapper_size) ||
+		irxHLEOverlap(dst, n, helper, helper_size) ||
+		irxHLEOverlap(dst, n, table, stub + 8 - table) ||
+		irxHLEOverlap(stack, 4, target, wrapper_size) ||
+		irxHLEOverlap(stack, 4, helper, helper_size) ||
+		irxHLEOverlap(stack, 4, table, stub + 8 - table))
+		return 0;
+
+	aligned = copy ? ((dst | src | n) & 3) == 0 :
+		(src == 0 && ((dst | n) & 3) == 0);
+	words = n >> 2;
+	rem = words & 3;
+	groups = words >> 2;
+	if (aligned)
+		cycles = 27 + (copy ? 7 : 5) * rem +
+			(copy ? 12 : 7) * groups + (rem ? 2 : 0);
+	else if (copy)
+		cycles = 16 + 6 * n;
+	else
+		cycles = (src ? 12 : 16) + 4 * n;
+	cycles += extra;
+	scale = 8; /* PS1 clock mode was rejected above. */
+	/* Do not step across a scheduled interrupt, counter update or EE/IOP
+	 * timeslice. LLE can yield within the routine; this atomic host call
+	 * cannot. Also reject an already asserted hardware interrupt. */
+	if ((s32)(psxRegs.iopNextEventCycle - psxRegs.cycle) <= (s32)cycles ||
+		psxRegs.iopCycleEE <= (s32)(cycles * scale) ||
+		(psxHu32(0x1078) && (psxHu32(0x1070) & psxHu32(0x1074))))
+		return 0;
+
+	/* Preserve the wrapper's observable stack store and caller-clobbered
+	 * register values, not just its ABI return. Borrow RAM synchronously:
+	 * the required guest copy writes directly into its final destination. */
+	t1 = t2 = t3 = t4 = 0;
+	if (copy && aligned)
+	{
+		if (groups)
+		{
+			memcpy(&t1, source + n - 16, 4);
+			memcpy(&t2, source + n - 12, 4);
+			memcpy(&t3, source + n - 8, 4);
+			memcpy(&t4, source + n - 4, 4);
+		}
+		else
+			memcpy(&t1, source + n - 4, 4);
+	}
+	value = ra;
+	memcpy(saved_ra, &value, 4);
+	psxCpu->Clear((stack & 0x1fffffff) & ~3u, 1);
+	if (copy)
+		memcpy(destination, source, n);
+	else
+		memset(destination, src & 255, n);
+	psxCpu->Clear((dst & 0x1fffffff) & ~3u, ((dst & 3) + n + 3) >> 2);
+	v0 = dst;
+	if (aligned)
+	{
+		a0 = dst + n;
+		a2 = words;
+		psxRegs.GPR.n.v1 = rem;
+		psxRegs.GPR.n.t0 = words;
+		if (copy)
+		{
+			a1 = src + n;
+			psxRegs.GPR.n.t1 = t1;
+			if (groups)
+			{
+				psxRegs.GPR.n.t2 = t2;
+				psxRegs.GPR.n.t3 = t3;
+				psxRegs.GPR.n.t4 = t4;
+			}
+		}
+	}
+	else
+	{
+		a2 = 0;
+		if (copy)
+		{
+			a1 = src + n;
+			psxRegs.GPR.n.v1 = dst + n;
+		}
+	}
+	/* The final JR delay slot restores SP; the saved RA is unchanged. */
+	pc = ra;
+	psxRegs.code = 0x27bd0018;
+	psxRegs.cycle += cycles;
+	psxRegs.iopCycleEE -= cycles * scale;
+	if (interp)
+		iopEventTest();
+	/* No scheduled event was skipped; the JIT normally leaves its earlier
+	 * deadline intact until due, unlike the interpreter's branch checks. */
+	return 2;
+}
+
+static int sysclib_memcpy_HLE(void)
+{
+	return sysclib_memory_HLE(true);
+}
+
+static int sysclib_memset_HLE(void)
+{
+	return sysclib_memory_HLE(false);
 }

@@ -384,3 +384,7 @@ tests/stdlib/.probe.cpp
 /tests/mtvu/mtvu.exe
 /tests/mvuarena/mvuarena
 /tests/mvuarena/mvuarena.exe
+
+/tests/iophle/.obj/
+/tests/iophle/iophle_test
+/tests/iophle/iophle_test.exe

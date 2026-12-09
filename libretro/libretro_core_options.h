@@ -160,6 +160,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "32MB"
    },
    {
+      "pcsx2_hle_emulation",
+      "System > HLE Emulation",
+      "HLE Emulation",
+      "Experimental host implementations of supported IOP module functions. Matches module versions and implementations; unsupported calls automatically use normal low-level emulation. Applies to all games and memory sizes. Restart content to apply changes.",
+      NULL,
+      "system",
+      {
+         { "disabled", "Off" },
+         { "enabled", "On" },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
+   {
       "pcsx2_fastboot",
       "System > Fast Boot (Restart)",
       "Fast Boot (Restart)",

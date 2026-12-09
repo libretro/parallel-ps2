@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-typedef int (*irxHLE)(void); /* return 1 if handled, otherwise 0 */
+typedef int (*irxHLE)(void); /* 0: LLE, 1: legacy HLE, 2: cycle-accounted HLE */
 typedef void (*irxDEBUG)(void);
 
 u32 irxImportTableAddr(u32 entrypc);
@@ -52,6 +52,9 @@ u32 irxImportTableAddr(u32 entrypc);
  * constant regardless of what the padding held; the lookups take those
  * two words. No string is built anywhere on this path. */
 void irxImportName(u32 table, u32* name0, u32* name1);
+/* Restart-only, global module HLE; existing host: services are independent. */
+void irxSetHLEEnabled(bool enabled);
+bool irxHLEIsTimed(irxHLE hle);
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index);
 irxDEBUG irxImportDebug(u32 name0, u32 name1, u16 index);
 int irxImportExec(u32 import_table, u16 index);

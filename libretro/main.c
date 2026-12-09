@@ -44,6 +44,7 @@
 #include "../pcsx2/COP0.h"
 #include "../pcsx2/Elfheader.h"
 #include "../pcsx2/R3000A.h"
+#include "../pcsx2/IopBios.h"
 #include "../pcsx2/R5900.h"
 #include "../pcsx2/VUmicro.h"
 #include "../pcsx2/vtlb.h"
@@ -621,6 +622,10 @@ static void check_variables(bool first_run)
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
 			var.value && !strcmp(var.value, "128MB + 8MB IOP (TOOL)"));
+
+		var.key = "pcsx2_hle_emulation";
+		irxSetHLEEnabled(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+			var.value && !strcmp(var.value, "enabled"));
 
 		var.key = "pcsx2_fastboot";
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)

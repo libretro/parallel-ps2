@@ -621,7 +621,20 @@ static void psxRecompileIrxImport(void)
 	xe_mov32_mi(&psxRegs.pc, psxpc);
 	_psxFlushCall(FLUSH_NODESTROY);
 
-	if (hle)
+	if (irxHLEIsTimed(hle))
+	{
+		/* Account the prefix and import stub before the timed handler.
+		 * A rejected call restores this provisional charge: the normal
+		 * branch tail will charge the complete LLE block instead. */
+		xe_add32_mi(&psxRegs.cycle, s_psxBlockCycles);
+		xe_sub32_mi(&psxRegs.iopCycleEE, s_psxBlockCycles * 8);
+		xe_fastcall0(hle);
+		xe_test32_rr(XE_AX, XE_AX);
+		xe_jcc_to(Jcc_NotZero, iopDispatcherReg);
+		xe_sub32_mi(&psxRegs.cycle, s_psxBlockCycles);
+		xe_add32_mi(&psxRegs.iopCycleEE, s_psxBlockCycles * 8);
+	}
+	else
 	{
 		xe_fastcall0(hle);
 		xe_test32_rr(XE_AX, XE_AX);
