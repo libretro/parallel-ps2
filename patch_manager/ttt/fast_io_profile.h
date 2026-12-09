@@ -2,6 +2,7 @@
  * These are metadata, not copies of guest executable instructions. */
 #ifndef LRPS2_TTT_FAST_IO_PROFILE_H
 #define LRPS2_TTT_FAST_IO_PROFILE_H
+#include "fast_io.h"
 static const uint32_t ttt_fastio_hi[] = {
 	0x00180020u, 0x00340038u, 0x00440048u, 0x004c0050u, 0x00740078u, 0x00b000b8u, 0x0354035cu, 0x03c403ccu,
 	0x03dc03e4u, 0x03f403fcu, 0x04100418u, 0x042c0434u, 0x0444044cu, 0x045c0464u, 0x0474047cu, 0x04a804b0u,
