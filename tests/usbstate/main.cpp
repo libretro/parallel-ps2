@@ -458,3 +458,5 @@ int main()
 	printf(s_bad ? "FAIL\n" : "PASS\n");
 	return s_bad ? 1 : 0;
 }
+
+#include "../retail_memory.h"

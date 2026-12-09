@@ -706,3 +706,5 @@ int main(int argc, char** argv)
 		fclose(s_out);
 	return failures != 0;
 }
+
+#include "../retail_memory.h"

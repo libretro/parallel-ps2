@@ -110,7 +110,7 @@ static __fi tDMA_TAG* SPRdmaGetAddr(u32 addr, bool write)
 	/* FIXME: Why??? DMA uses physical addresses */
 	addr &= 0x1ffffff0;
 
-	if (addr < PS2MEM_MAIN_RAM)
+	if (addr < ps2_exposed_ram)
 		return (tDMA_TAG*)&eeMem->Main[addr];
 	else if (addr < 0x10000000)
 		return (tDMA_TAG*)(write ? eeMem->ZeroWrite : eeMem->ZeroRead);
@@ -148,8 +148,8 @@ static u32 SPRdmaContiguousQwc(u32 addr)
 
 	addr &= 0x1ffffff0;
 
-	if (addr < PS2MEM_MAIN_RAM)
-		return (PS2MEM_MAIN_RAM - addr) >> 4;
+	if (addr < ps2_exposed_ram)
+		return (ps2_exposed_ram - addr) >> 4;
 	if (addr < 0x10000000)
 	{
 		left = (0x10000000 - addr) >> 4;

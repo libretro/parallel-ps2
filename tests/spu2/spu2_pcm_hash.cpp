@@ -889,3 +889,5 @@ int main(int argc, char **argv)
 		       (int)(sizeof(scen) / sizeof(scen[0])), bad);
 	return bad != 0;
 }
+
+#include "../retail_memory.h"

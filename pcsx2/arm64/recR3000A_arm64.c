@@ -46,10 +46,10 @@ static bool   s_ok       = false;
 
 static INLINE u32 Norm(u32 a) { return a & 0x1fffffff; }
 
-/* Direct-mapped block cache for the 2 MB IOP RAM (hot region) + asm block-linking
+/* Direct-mapped block cache for the exposed IOP RAM (hot region) + asm block-linking
  * (block-to-block tail-chaining), mirroring the EE recompiler. ROM/scratchpad
  * fall back to the hash. */
-#define kRamBytes 0x00200000u
+#define kRamBytes ps2_exposed_iop_ram
 
 /* C.41: chained blocks keep the 80-byte frame (and x19) live and enter the
  * successor's body directly; only the return to recExecuteBlock pops the
@@ -65,7 +65,7 @@ static INLINE void LutClearAll(void) { if (s_lut) memzero_pages(s_lut, (size_t)k
  * RAM store lands in recClearIOP, so the common case (word with no compiled
  * code on it) must be a single bit test, not a hash lookup. Bits can go
  * stale after a block is erased; the slow path self-cleans them. */
-static u8 s_covered[kRamWords >> 3];
+static u8 s_covered[(PS2MEM_TOTAL_IOP_RAM >> 2) >> 3];
 static INLINE void CoverRange(u32 ns, u32 ne)
 {
 	u32 w;
@@ -314,7 +314,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			            : (op == 0x21 || op == 0x25) ? ((uint64_t)(&iopMemRead16))
 			            : ((uint64_t)(&iopMemRead8));
 			/* C.36 fastmem: IOP main RAM is the first 8MB of physical
-			 * space (2MB mirrored 4x into one contiguous host buffer),
+			 * space (retail 2MB mirrored 4x, or TOOL 8MB),
 			 * and iopMemRead* only does LUT bookkeeping to reach it — the
 			 * top runtime hotspot after the C.35 event gate (iopMemRead32
 			 * 6.8% self). Inline the RAM read and keep the helper call
@@ -328,7 +328,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				a64_and_imm(m, A64_W(1), A64_W(0), 0x1fffffff); /* physical address */
 				a64_cmp_imm(m, A64_W(1), 0x00800000);
 				a64_b_cond(m, &slow, A64_HS);
-				a64_and_imm(m, A64_W(1), A64_W(1), 0x1fffff); /* 2MB mirror fold */
+				a64_and_imm(m, A64_W(1), A64_W(1), (ps2_exposed_iop_ram - 1)); /* retail mirror or TOOL RAM */
 				a64_mov_imm(m, A64_X(2), ((uint64_t)(iopMem->Main)));
 				switch (op)
 				{
@@ -756,11 +756,13 @@ static BlockFn CompileBlock(u32 pc)
 	BlockFn fn;
 	u32 ns, ne;
 	u32 cov;
+	if (pc == 0xbfc4a000u)
+		psxRegs.GPR.n.a0 = ps2_exposed_iop_ram >> 20;
 	if (s_code_pos + 8192 > kCodeCacheSize || !a64_blocks_room(&s_blocks, 0, kBlockPages))
 	{
 		a64_blocks_clear(&s_blocks);
 		LutClearAll();
-		memset(s_covered, 0, sizeof(s_covered));
+		memset(s_covered, 0, kRamWords >> 3);
 		s_code_pos = 0;
 	}
 
@@ -888,7 +890,7 @@ static void recResetIOP(void)
 {
 	a64_blocks_clear(&s_blocks);
 	LutClearAll();
-	memset(s_covered, 0, sizeof(s_covered));
+	memset(s_covered, 0, kRamWords >> 3);
 	s_code_pos = 0;
 }
 
@@ -965,7 +967,7 @@ static s32 recExecuteBlock(s32 eeCycles)
 static void recShutdown(void)
 {
 	a64_blocks_clear(&s_blocks);
-	memset(s_covered, 0, sizeof(s_covered));
+	memset(s_covered, 0, kRamWords >> 3);
 	if (s_code) { memjit_free(s_code, kCodeCacheSize); s_code = NULL; }
 	free(s_lut);
 	s_lut = NULL;

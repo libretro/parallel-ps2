@@ -582,3 +582,5 @@ extern "C" void recXORI(void) { reached("recXORI"); }
 	extern "C" void intPSUBW(void) { reached("intPSUBW"); }
 	extern "C" void intPXOR(void) { reached("intPXOR"); }
 	extern "C" void intQFSRV(void) { reached("intQFSRV"); }
+
+#include "../retail_memory.h"

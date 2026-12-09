@@ -39,7 +39,7 @@ u8* usb_iop_ram(void)
 
 PCSX2_ALIGN(__pagealignsize) u8 iopHw[PS2MEM_IOP_HARDWARE];
 
-/* IOP main memory (2MB), in the main map. */
+/* IOP main memory backing (up to 8MB), in the main map. */
 #define IOP_MEMORY_RESERVE_SIZE pcsx2_page_align(sizeof(IopVM_MemoryAllocMess))
 
 void iop_memory_assign(const VirtualMemoryManager* main_map)
@@ -66,20 +66,21 @@ void iop_memory_reset(void)
 {
 	int i;
 
-	memset(iopMem, 0, IOP_MEMORY_RESERVE_SIZE);
+	memset(iopMem->Main, 0, ps2_exposed_iop_ram);
+	memset((u8*)iopMem + PS2MEM_TOTAL_IOP_RAM, 0, IOP_MEMORY_RESERVE_SIZE - PS2MEM_TOTAL_IOP_RAM);
 	memset(psxMemWLUT, 0, 0x2000 * sizeof(uptr) * 2);	/* clears both allocations, RLUT and WLUT */
 
 	/* Trick!  We're accessing RLUT here through WLUT, since it's the non-const pointer. */
 	/* So the ones with a 0x2000 prefixed are RLUT tables. */
 
-	/* Map IOP main memory, which is Read/Write, and mirrored three times */
+	/* Map 8MB of IOP physical space: retail 2MB mirrors or TOOL 8MB. */
 	/* at 0x0, 0x8000, and 0xa000: */
 	for (i = 0; i < 0x0080; i++)
 	{
-		psxMemWLUT[i + 0x0000] = (uptr)&iopMem->Main[(i & 0x1f) << 16];
+		psxMemWLUT[i + 0x0000] = (uptr)&iopMem->Main[(i & ((ps2_exposed_iop_ram >> 16) - 1)) << 16];
 
 		/* RLUTs, accessed through WLUT. */
-		psxMemWLUT[i + 0x2000] = (uptr)&iopMem->Main[(i & 0x1f) << 16];
+		psxMemWLUT[i + 0x2000] = (uptr)&iopMem->Main[(i & ((ps2_exposed_iop_ram >> 16) - 1)) << 16];
 	}
 
 	/* A few single-page allocations for things we store in special locations. */

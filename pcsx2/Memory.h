@@ -52,16 +52,16 @@
 /* or other conflict will result in the operating system picking a preferred address for the mapping. */
 
 /* The host memory map: where each piece sits in the main and code maps. */
-#define HOSTMEM_EEMEM_OFFSET        0x00000000 /* PS2 main memory, SPR and ROMs (~40.5MB, rounded up to 64MB) */
+#define HOSTMEM_EEMEM_OFFSET        0x00000000 /* EE RAM backing, SPR and ROMs (less than 144MB) */
 #if defined(__SWITCH2__)
-#define HOSTMEM_IOPMEM_OFFSET       0x03000000
-#define HOSTMEM_VUMEM_OFFSET        0x03400000
-#define HOSTMEM_BUMP_OFFSET         0x03800000
-#define HOSTMEM_MAIN_SIZE           0x04800000
+#define HOSTMEM_IOPMEM_OFFSET       0x09000000
+#define HOSTMEM_VUMEM_OFFSET        0x09c00000
+#define HOSTMEM_BUMP_OFFSET         0x0a000000
+#define HOSTMEM_MAIN_SIZE           0x0b000000
 #else
 #define HOSTMEM_MAIN_SIZE           0x14000000
-#define HOSTMEM_IOPMEM_OFFSET       0x04000000 /* IOP main memory and ROMs */
-#define HOSTMEM_VUMEM_OFFSET        0x08000000 /* VU0 and VU1 memory */
+#define HOSTMEM_IOPMEM_OFFSET       0x09000000 /* IOP main memory and ROMs */
+#define HOSTMEM_VUMEM_OFFSET        0x0a000000 /* VU0 and VU1 memory */
 #define HOSTMEM_BUMP_OFFSET         0x10000000 /* bump allocator: the rest of the main map */
 #endif
 

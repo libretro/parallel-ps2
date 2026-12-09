@@ -106,20 +106,20 @@ int sif_ee_to_fifo(sifFifo *f, DMACh *ch, u32 num, int qwc)
 
 void sif_iop_read(void *dst, u32 addr, u32 bytes)
 {
-	const u32 off   = addr & (PS2MEM_IOP_RAM - 1);
-	const u32 first = (bytes < PS2MEM_IOP_RAM - off) ? bytes : PS2MEM_IOP_RAM - off;
+	const u32 off   = addr & (ps2_exposed_iop_ram - 1);
+	const u32 first = (bytes < ps2_exposed_iop_ram - off) ? bytes : ps2_exposed_iop_ram - off;
 	memcpy(dst, &iopMem->Main[off], first);
 	memcpy((u8*)dst + first, &iopMem->Main[0], bytes - first);
 }
 
 void sif_iop_to_fifo(sifFifo *f, u32 addr, int words)
 {
-	u32 off = addr & (PS2MEM_IOP_RAM - 1);
+	u32 off = addr & (ps2_exposed_iop_ram - 1);
 	u32 tmp[FIFO_SIF_W];
 
 	if (words <= 0)
 		return;
-	if (off + ((u32)words << 2) <= PS2MEM_IOP_RAM)
+	if (off + ((u32)words << 2) <= ps2_exposed_iop_ram)
 	{
 		sif_fifo_write(f, &iopMem->Main[off], words);
 		return;
@@ -130,19 +130,19 @@ void sif_iop_to_fifo(sifFifo *f, u32 addr, int words)
 		const int n = words < FIFO_SIF_W ? words : FIFO_SIF_W;
 		sif_iop_read(tmp, off, (u32)n << 2);
 		sif_fifo_write(f, tmp, n);
-		off    = (off + ((u32)n << 2)) & (PS2MEM_IOP_RAM - 1);
+		off    = (off + ((u32)n << 2)) & (ps2_exposed_iop_ram - 1);
 		words -= n;
 	}
 }
 
 void sif_fifo_to_iop(sifFifo *f, u32 addr, int words)
 {
-	u32 off = addr & (PS2MEM_IOP_RAM - 1);
+	u32 off = addr & (ps2_exposed_iop_ram - 1);
 	u32 tmp[FIFO_SIF_W];
 
 	if (words <= 0)
 		return;
-	if (off + ((u32)words << 2) <= PS2MEM_IOP_RAM)
+	if (off + ((u32)words << 2) <= ps2_exposed_iop_ram)
 	{
 		sif_fifo_read(f, &iopMem->Main[off], words);
 		return;
@@ -151,11 +151,11 @@ void sif_fifo_to_iop(sifFifo *f, u32 addr, int words)
 	{
 		const int n     = words < FIFO_SIF_W ? words : FIFO_SIF_W;
 		const u32 bytes = (u32)n << 2;
-		const u32 first = (bytes < PS2MEM_IOP_RAM - off) ? bytes : PS2MEM_IOP_RAM - off;
+		const u32 first = (bytes < ps2_exposed_iop_ram - off) ? bytes : ps2_exposed_iop_ram - off;
 		sif_fifo_read(f, tmp, n);
 		memcpy(&iopMem->Main[off], tmp, first);
 		memcpy(&iopMem->Main[0], (u8*)tmp + first, bytes - first);
-		off    = (off + bytes) & (PS2MEM_IOP_RAM - 1);
+		off    = (off + bytes) & (ps2_exposed_iop_ram - 1);
 		words -= n;
 	}
 }

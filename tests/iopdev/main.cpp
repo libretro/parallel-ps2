@@ -149,7 +149,7 @@ static const u32 s_regions[] = {
 
 static void mix_memory(void)
 {
-	mix_bytes(iopMem->Main, sizeof(iopMem->Main));
+	mix_bytes(iopMem->Main, (2u * 1024u * 1024u));
 	mix_bytes(iopMem->P, sizeof(iopMem->P));
 	mix_bytes(iopMem->Sif, sizeof(iopMem->Sif));
 	mix_bytes(&eeHw[0xf200], 0x80);
@@ -437,7 +437,7 @@ static void pgif_run(FILE* out)
 		mix_pgif();
 		if (i % 6000 == 0)
 		{
-			mix_bytes(iopMem->Main, sizeof(iopMem->Main));
+			mix_bytes(iopMem->Main, (2u * 1024u * 1024u));
 			fprintf(out, "pgif %d: %016llx\n", i, s_hash);
 		}
 	}
@@ -553,3 +553,5 @@ int main(int argc, char** argv)
 	free(eeMem);
 	return failures != 0;
 }
+
+#include "../retail_memory.h"

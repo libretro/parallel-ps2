@@ -92,7 +92,7 @@ typedef a64_block BlockRec; /* manual: C.60, validates its source at entry; its 
  * a threshold keeps the ~240 pages that are cleared exactly once -- overlay
  * loads -- on the cheaper protected path, paying nothing per entry.) */
 #define kManualClears (4)
-#define kRamPages (0x02000000 >> 12)
+#define kRamPages (PS2MEM_TOTAL_RAM >> 12)
 static u32 s_page_clears[kRamPages]; /* per RAM page */
 
 /* C.63 A/B toggles (cached: these are read per compiled instruction). */
@@ -119,10 +119,10 @@ static INLINE bool RangeIsManual(u32 ns, u32 ne)
 	return false;
 }
 
-/* Direct-mapped block cache for the 32 MB EE RAM (the hot region): O(1) array
+/* Direct-mapped block cache for the exposed EE RAM (the hot region): O(1) array
  * index instead of a hash lookup per block. ROM/scratchpad fall back to the
  * hash. (Foundation for cheaper block-ending; full block-linking is future.) */
-#define kRamBytes (0x02000000)
+#define kRamBytes (ps2_exposed_ram)
 #define kRamWords (kRamBytes >> 2)
 static BlockFn*      s_lut      = NULL;
 
@@ -3619,8 +3619,8 @@ static void EmitChainEpilogue(a64_emit* m)
 	 * chain that jumped to the compile-time successor instead would never
 	 * deliver those. What can go is the arithmetic around it:
 	 * * mask + RAM range check collapse into one Tst. np = pc & 0x1fffffff
-	 * is in RAM (< 32 MB) exactly when pc has no bits set in 0x1e000000.
-	 * * the index is then a plain bitfield extract of pc (bits 2..24).
+	 * is in RAM when pc has no bits set in (0x20000000 - exposed RAM).
+	 * * the index is then a plain bitfield extract of pc (bits 2..26).
 	 * * s_lut never moves after eeJitReserve, so materialize its VALUE
 	 * instead of the address of the pointer variable: same 4-instruction
 	 * movz/movk chain, but the load of the pointer goes away. (A literal
@@ -3630,10 +3630,10 @@ static void EmitChainEpilogue(a64_emit* m)
 	 * block exit -- the hot EE loops are many tiny blocks, so their tails are
 	 * a real part of what they execute. */
 	a64_ldr(m, A64_W(1), RegsField(&cpuRegs.pc)); /* pc (may have been redirected by the event test) */
-	a64_tst_imm(m, A64_W(1), 0x1e000000); /* outside the 32 MB RAM window? */
+	a64_tst_imm(m, A64_W(1), (0x20000000u - ps2_exposed_ram)); /* outside exposed RAM? */
 	a64_b_cond(m, s_blk_ret, A64_NE); /* -> return to the dispatcher */
 	a64_mov_imm(m, A64_X(0), ((uint64_t)(s_lut))); /* the LUT base itself, materialized */
-	a64_ubfx(m, A64_W(2), A64_W(1), 2, 23); /* idx = (pc & 0x01ffffff) >> 2 */
+	a64_ubfx(m, A64_W(2), A64_W(1), 2, 25); /* index within the 128 MB backing */
 	a64_ldr(m, A64_X(3), a64_mem_ext(A64_X(0), A64_W(2), A64_UXTW, 3)); /* fn = s_lut[idx] */
 	a64_cbz(m, A64_X(3), s_blk_ret); /* uncompiled -> return */
 	a64_add_imm(m, A64_X(3), A64_X(3), kChainEntryOffset); /* skip the successor's prologue */
@@ -4548,7 +4548,7 @@ void eeJitReserve_arm64(void)
 	{
 		s_lut = (BlockFn*)calloc(kRamWords, sizeof(BlockFn));
 	}
-	memset(s_page_clears, 0, sizeof(s_page_clears)); /* C.60 */
+	memset(s_page_clears, 0, (ps2_exposed_ram >> 12) * sizeof(s_page_clears[0])); /* C.60 */
 	s_ok = s_ok && s_code && s_lut;
 	log_cb(RETRO_LOG_INFO, "arm64 EE rec (C.7): %s.\n", s_ok ? "native ALU+mem+branch+FPU-mov+MMI+muldiv JIT (block-linking)" : "FAILED");
 }
@@ -4562,7 +4562,7 @@ void eeJitReset_arm64(void)
 	 * machine reset on the frontend's thread among them. The pages that
 	 * had gone manual start counting again. */
 	mmap_ResetBlockTracking();
-	memset(s_page_clears, 0, sizeof(s_page_clears));
+	memset(s_page_clears, 0, (ps2_exposed_ram >> 12) * sizeof(s_page_clears[0]));
 	LutClearAll();
 	s_code_pos = 0;
 	/* C.50: the code these sites point at is about to be overwritten. Faulting

@@ -609,6 +609,10 @@ static void check_variables(bool first_run)
 					sizeof(s_option_config.BaseFilenames.Bios));
 		}
 
+		var.key = "pcsx2_system_memory";
+		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+			var.value && !strcmp(var.value, "128MB + 8MB IOP (TOOL)"));
+
 		var.key = "pcsx2_fastboot";
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 		{
@@ -3235,8 +3239,8 @@ size_t retro_serialize_size(void)
 	 * Most of it goes to the GIF paths' buffered data (gifPathFreeze),
 	 * whose size depends on the moment the state is taken. */
 	size_t size   = _8mb;
-	size         += PS2MEM_MAIN_RAM;
-	size         += PS2MEM_IOP_RAM;
+	size         += ps2_exposed_ram;
+	size         += ps2_exposed_iop_ram;
 	size         += PS2MEM_HARDWARE;
 	size         += PS2MEM_IOP_HARDWARE;
 	size         += PS2MEM_SCRATCH;
@@ -3301,11 +3305,13 @@ static bool state_write(void* dst, size_t size, bool zero_gap)
 	SaveState_Init(saveme, (u8 *)dst, 0, size - ext - usb - fw, true);
 	saveme->fixed = true;
 
+	if (ps2_exposed_ram != PS2MEM_MAIN_RAM)
+		SaveState_FreezeTag(saveme, "TOOL128");
 	SaveState_FreezeBios(saveme);
 	SaveState_FreezeInternals(saveme);
 
-	SaveState_FreezeMem(saveme, eeMem->Main, sizeof(eeMem->Main));
-	SaveState_FreezeMem(saveme, iopMem->Main, sizeof(iopMem->Main));
+	SaveState_FreezeMem(saveme, eeMem->Main, ps2_exposed_ram);
+	SaveState_FreezeMem(saveme, iopMem->Main, ps2_exposed_iop_ram);
 	SaveState_FreezeMem(saveme, eeHw, sizeof(eeHw));
 	SaveState_FreezeMem(saveme, iopHw, sizeof(iopHw));
 	SaveState_FreezeMem(saveme, eeMem->Scratch, sizeof(eeMem->Scratch));
@@ -3404,7 +3410,14 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	 * place, and the PAD and GS defrosts read through const pointers. The
 	 * const_cast is discharged by that, and it saves copying the whole
 	 * state on every load. */
+	/* Reject a different memory layout before changing any live state. */
+	if ((size >= 8 && !memcmp(data, "TOOL128", 8)) !=
+		(ps2_exposed_ram != PS2MEM_MAIN_RAM))
+		return false;
 	SaveState_Init(&loadme, (u8 *)(void *)(data), size, size, false);
+	if (ps2_exposed_ram != PS2MEM_MAIN_RAM &&
+		!SaveState_FreezeTag(&loadme, "TOOL128"))
+		return false;
 
 	/* The virtual mappings follow the TLB: when the state brings entries
 	 * other than the ones the guest has set up, those come out of the
@@ -3438,13 +3451,13 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	if (!keep_code)
 		vm_clear_cpu_execution_caches();
 	if (keep_code)
-		state_read_code(&loadme, eeMem->Main, sizeof(eeMem->Main), state_clear_ee_ram);
+		state_read_code(&loadme, eeMem->Main, ps2_exposed_ram, state_clear_ee_ram);
 	else
-		SaveState_FreezeMem(&loadme, eeMem->Main, sizeof(eeMem->Main));
+		SaveState_FreezeMem(&loadme, eeMem->Main, ps2_exposed_ram);
 	if (keep_code)
-		state_read_code(&loadme, iopMem->Main, sizeof(iopMem->Main), state_clear_iop_ram);
+		state_read_code(&loadme, iopMem->Main, ps2_exposed_iop_ram, state_clear_iop_ram);
 	else
-		SaveState_FreezeMem(&loadme, iopMem->Main, sizeof(iopMem->Main));
+		SaveState_FreezeMem(&loadme, iopMem->Main, ps2_exposed_iop_ram);
 	SaveState_FreezeMem(&loadme, eeHw, sizeof(eeHw));
 	SaveState_FreezeMem(&loadme, iopHw, sizeof(iopHw));
 	if (keep_code)
@@ -3652,9 +3665,9 @@ bool retro_unserialize(const void* data, size_t size)
 
 size_t retro_get_memory_size(unsigned id)
 {
-	/* This only works because Scratch comes right after Main in eeMem */
+	/* Expose only contiguous active RAM; Scratch follows the 128MB backing. */
 	if (RETRO_MEMORY_SYSTEM_RAM == id)
-		return PS2MEM_MAIN_RAM + PS2MEM_SCRATCH;
+		return ps2_exposed_ram;
 	return 0;
 }
 

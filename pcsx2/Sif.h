@@ -207,7 +207,7 @@ extern void ReadFifoSingleWord(void);
  * (that address is then raised the same way).  qwc may be 0: the address
  * is still checked, as the DMAC does before every burst.
  *
- * The IOP side addresses its 2 MiB of RAM by byte; a run that crosses the
+ * The IOP side addresses its selected RAM size by byte; a run that crosses the
  * top wraps to the bottom, as the address decode does. */
 extern int  sif_fifo_to_ee(sifFifo *f, DMACh *ch, u32 num, int qwc);
 extern int  sif_ee_to_fifo(sifFifo *f, DMACh *ch, u32 num, int qwc);

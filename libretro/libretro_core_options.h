@@ -146,6 +146,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "enabled"
    },
    {
+      "pcsx2_system_memory",
+      "System > System Memory",
+      "System Memory",
+      "Select system memory size. TOOL mode provides 128MB EE RAM and 8MB IOP RAM. Restart content to apply changes.",
+      NULL,
+      "system",
+      {
+         { "32MB", NULL },
+         { "128MB + 8MB IOP (TOOL)", NULL },
+         { NULL, NULL },
+      },
+      "32MB"
+   },
+   {
       "pcsx2_fastboot",
       "System > Fast Boot (Restart)",
       "Fast Boot (Restart)",

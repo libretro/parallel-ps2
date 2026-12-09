@@ -134,6 +134,15 @@ PCSX2_STATIC_ASSERT(VU_MEMORY_RESERVE_SIZE <= HOSTMEM_BUMP_OFFSET - HOSTMEM_VUME
 #endif
 
 EEVM_MemoryAllocMess* eeMem = NULL;
+u32 ps2_exposed_ram = PS2MEM_MAIN_RAM;
+u32 ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
+
+void memSetExtraMemMode(bool mode)
+{
+	ps2_exposed_ram = mode ? PS2MEM_TOTAL_RAM : PS2MEM_MAIN_RAM;
+	ps2_exposed_iop_ram = mode ? PS2MEM_TOTAL_IOP_RAM : PS2MEM_IOP_RAM;
+}
+
 PCSX2_ALIGN(__pagealignsize) u8 eeHw[PS2MEM_HARDWARE];
 
 static void ee_memory_assign(const VirtualMemoryManager* main_map)
@@ -306,9 +315,9 @@ static void memMapPhy(void)
 	uint i;
 
 	/* Main memory, mirrored on the first 256MB? */
-	vtlb_MapBlock(eeMem->Main,	0x00000000,PS2MEM_MAIN_RAM, 0);
+	vtlb_MapBlock(eeMem->Main,	0x00000000,ps2_exposed_ram, 0);
 	/* High memory, uninstalled on the configuration we emulate */
-	vtlb_MapHandler(null_handler, PS2MEM_MAIN_RAM, 0x10000000 - PS2MEM_MAIN_RAM);
+	vtlb_MapHandler(null_handler, ps2_exposed_ram, 0x10000000 - ps2_exposed_ram);
 
 	/* Various ROMs (all read-only) */
 	vtlb_MapBlock(eeMem->ROM,	0x1fc00000, PS2MEM_ROM, 0);
@@ -317,7 +326,7 @@ static void memMapPhy(void)
 
 	/* IOP memory (used by the EE BIOS kernel during initial hardware
 	 * initialization; applications are supposed to use the thread-safe SIF) */
-	vtlb_MapBlock(iopMem->Main,0x1c000000,0x00800000, 0);
+	vtlb_MapBlock(iopMem->Main,0x1c000000,0x00800000, ps2_exposed_iop_ram);
 
 	/* Generic handlers; these fall back to the mem* functions */
 	vtlb_MapHandler(tlb_fallback_7,0x14000000, _64kb);
@@ -564,7 +573,9 @@ static void ee_memory_reset(void)
 {
 	u32 page;
 
-	memset(eeMem, 0, EE_MEMORY_RESERVE_SIZE);
+	/* Leave unexposed backing untouched in retail mode. */
+	memset(eeMem->Main, 0, ps2_exposed_ram);
+	memset((u8*)eeMem + PS2MEM_TOTAL_RAM, 0, EE_MEMORY_RESERVE_SIZE - PS2MEM_TOTAL_RAM);
 
 	/* Ideally the vtlb would be initialized once and later resets would
 	 * only clear its mappings, but the rest of the emulator is not set up

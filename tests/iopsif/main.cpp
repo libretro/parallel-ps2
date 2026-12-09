@@ -724,6 +724,38 @@ static void fixes(void)
 }
 #endif
 
+
+#ifndef IOPSIF_CXX_TREE
+static void tool_memory(void)
+{
+ sifFifo f;
+ u32 words[8], got[8];
+ unsigned i;
+ ps2_exposed_ram = PS2MEM_TOTAL_RAM;
+ ps2_exposed_iop_ram = PS2MEM_TOTAL_IOP_RAM;
+ expect(dmaGetAddr(0x07000000, false) == (tDMA_TAG*)(eeMem->Main + 0x07000000),
+  "TOOL EE DMA reaches RAM above 32MB");
+ expect(dmaContiguousQwc(0x07fffff0) == 1, "TOOL EE DMA stops at 128MB");
+ for (i = 0; i < 8; i++) words[i] = 0x12340000 + i;
+ memset(&f, 0, sizeof(f));
+ memset(iopMem->Main, 0, 32);
+ sif_fifo_write(&f, words, 8);
+ sif_fifo_to_iop(&f, 0x600000, 8);
+ expect(!memcmp(iopMem->Main + 0x600000, words, 32), "SIF writes upper TOOL IOP RAM");
+ expect(*(u32*)iopMem->Main == 0, "upper IOP DMA does not alias retail RAM");
+ sif_iop_to_fifo(&f, 0x600000, 8);
+ sif_fifo_read(&f, got, 8);
+ expect(!memcmp(got, words, 32), "SIF reads upper TOOL IOP RAM");
+ sif_fifo_write(&f, words, 8);
+ sif_fifo_to_iop(&f, 0x7ffff0, 8);
+ sif_iop_read(got, 0x7ffff0, 32);
+ expect(!memcmp(got, words, 32), "TOOL SIF wraps at 8MB");
+ expect(!memcmp(iopMem->Main, words + 4, 16), "TOOL SIF wraps to RAM start");
+ ps2_exposed_ram = PS2MEM_MAIN_RAM;
+ ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
+}
+#endif
+
 int main(int argc, char** argv)
 {
 	FILE* out;
@@ -740,6 +772,7 @@ int main(int argc, char** argv)
 	fclose(out);
 #ifndef IOPSIF_CXX_TREE
 	fixes();
+	tool_memory();
 	free(eeMem);
 	free(iopMem);
 	return s_failed;
@@ -749,3 +782,5 @@ int main(int argc, char** argv)
 	return 0;
 #endif
 }
+
+#include "../retail_memory.h"

@@ -1063,3 +1063,5 @@ int main(void)
 	printf("%s\n", s_bad ? "FAILED" : "all ok");
 	return s_bad ? 1 : 0;
 }
+
+#include "../retail_memory.h"

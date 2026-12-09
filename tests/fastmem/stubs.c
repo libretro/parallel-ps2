@@ -75,3 +75,5 @@ void* memreserve_at(void* hint, size_t len) { return VirtualAlloc(hint, len, MEM
 bool memcommit(void* addr, size_t len) { return VirtualAlloc(addr, len, MEM_COMMIT, PAGE_READWRITE) != NULL; }
 void memrelease(void* addr, size_t len) { (void)len; VirtualFree(addr, 0, MEM_RELEASE); }
 #endif
+
+#include "../retail_memory.h"

@@ -778,6 +778,17 @@ void intSYSCALL(void)
 
 	switch (call)
 	{
+		case 0x7f: /* GetMemorySize */
+			if (ps2_exposed_ram != PS2MEM_MAIN_RAM)
+			{
+				cpuRegs.GPR.n.v0.UL[0] = ps2_exposed_ram;
+				return;
+			}
+			break;
+		case 0x3c: /* RFU060: default heap end */
+			if (ps2_exposed_ram != PS2MEM_MAIN_RAM && cpuRegs.GPR.n.a1.UL[0] == 0xffffffffu)
+				cpuRegs.GPR.n.a1.UL[0] = ps2_exposed_ram - cpuRegs.GPR.n.a2.SL[0];
+			break;
 		case SetGsCrt:
 		{
 			/* Function "SetGsCrt(Interlace, Mode, Field)" */

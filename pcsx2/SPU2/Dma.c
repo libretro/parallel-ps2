@@ -25,10 +25,10 @@
 
 /* The DMA pointers point into IOP RAM at MADR, and the guest's extent
  * after MADR is its own. A copy to or from IOP RAM goes by offset and
- * wraps at the end of RAM, as MADR & 0x1fffff does. */
+ * wraps at the end of RAM, as MADR & (ps2_exposed_iop_ram - 1) does. */
 static u32 spu2_iop_offset(const void* p)
 {
-	return (u32)(((uintptr_t)p - (uintptr_t)iopMem->Main) & (PS2MEM_IOP_RAM - 1));
+	return (u32)(((uintptr_t)p - (uintptr_t)iopMem->Main) & (ps2_exposed_iop_ram - 1));
 }
 
 static void spu2_from_iop(void* dst, const void* src, u32 halfwords)
@@ -39,7 +39,7 @@ static void spu2_from_iop(void* dst, const void* src, u32 halfwords)
 
 	while (bytes)
 	{
-		const u32 n = pcsx2_min_u(bytes, PS2MEM_IOP_RAM - off);
+		const u32 n = pcsx2_min_u(bytes, ps2_exposed_iop_ram - off);
 		memcpy(out, iopMem->Main + off, n);
 		out   += n;
 		bytes -= n;
@@ -55,7 +55,7 @@ static void spu2_to_iop(void* dst, const void* src, u32 halfwords)
 
 	while (bytes)
 	{
-		const u32 n = pcsx2_min_u(bytes, PS2MEM_IOP_RAM - off);
+		const u32 n = pcsx2_min_u(bytes, ps2_exposed_iop_ram - off);
 		memcpy(iopMem->Main + off, in, n);
 		in    += n;
 		bytes -= n;
@@ -82,7 +82,7 @@ void V_Core_AutoDMAReadBuffer(V_Core *c, int mode)
 	/* addressing, but new PCSX2s have dynamic memory addressing). */
 	if (c->DMAPtr == NULL)
 	{
-		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & 0x1fffff];
+		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & (ps2_exposed_iop_ram - 1)];
 		c->InputDataProgress = 0;
 	}
 
@@ -177,7 +177,7 @@ void V_Core_FinishDMAwrite(V_Core *c)
 	u32 TDA;
 
 	if (!c->DMAPtr)
-		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & 0x1fffff];
+		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & (ps2_exposed_iop_ram - 1)];
 
 	c->DMAICounter = c->ReadSize;
 
@@ -296,7 +296,7 @@ void V_Core_FinishDMAread(V_Core *c)
 	}
 
 	if (c->DMAPtr == NULL)
-		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & 0x1fffff];
+		c->DMAPtr = (u16*)&iopMem->Main[MADR(c) & (ps2_exposed_iop_ram - 1)];
 
 	buff1size = (buff1end - c->ActiveTSA);
 	spu2_to_iop(c->DMARPtr, GetMemPtr(c->ActiveTSA), buff1size);

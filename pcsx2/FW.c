@@ -252,7 +252,7 @@ static int iop_ram_offset(u32 address, u32* off)
 	const u32 phys = address & 0x1fffffffu;
 	if (phys >= 0x00800000u)
 		return 0;
-	*off = phys & (PS2MEM_IOP_RAM - 1);
+	*off = phys & (ps2_exposed_iop_ram - 1);
 	return 1;
 }
 
@@ -264,7 +264,7 @@ int fw_host_iop_read(u32 address, void* data, u32 size)
 		u32 off, n;
 		if (!iop_ram_offset(address, &off))
 			return 0;
-		n = PS2MEM_IOP_RAM - off;
+		n = ps2_exposed_iop_ram - off;
 		if (n > size)
 			n = size;
 		memcpy(d, iopMem->Main + off, n);
@@ -283,7 +283,7 @@ int fw_host_iop_write(u32 address, const void* data, u32 size)
 		u32 off, n;
 		if (!iop_ram_offset(address, &off))
 			return 0;
-		n = PS2MEM_IOP_RAM - off;
+		n = ps2_exposed_iop_ram - off;
 		if (n > size)
 			n = size;
 		memcpy(iopMem->Main + off, s, n);

@@ -51,6 +51,9 @@ static __fi void execI(void)
 
 static void doBranch(s32 tar)
 {
+	/* IOPBOOT takes its memory size in megabytes. */
+	if ((u32)tar == 0xbfc4a000u)
+		psxRegs.GPR.n.a0 = ps2_exposed_iop_ram >> 20;
 	iopIsDelaySlot = 1;
 	branch2 = true;
 	branchPC = tar;

@@ -1097,7 +1097,7 @@ static void rpsxLoad(int size, int sign)
 	xe_fwd_set8(is_ram_read);
 
 	/* read from psM directly */
-	xe_and32_ri(XE_ARG1, 0x1fffff);
+	xe_and32_ri(XE_ARG1, (ps2_exposed_iop_ram - 1));
 
 	xe_complexaddr(addr, 0 /* rax */, iopMem->Main, XE_ARG1);
 	switch (size)
@@ -1209,7 +1209,7 @@ static void rpsxLoadUnaligned(int isLeft)
 	xe_fastcall0(iopMemRead32);
 	 xe_fwd_jmp8(done);
 	xe_fwd_set8(is_ram_read);
-	xe_and32_ri(XE_ARG1, 0x1fffff);
+	xe_and32_ri(XE_ARG1, (ps2_exposed_iop_ram - 1));
 	{ struct e_mem xm; xe_complexaddr(xm, 0 /* rax */, iopMem->Main, XE_ARG1); xe_mov32_rmem(XE_AX, xm); }
 	xe_fwd_set8(done);
 	/* EAX holds the aligned word; arg1regd is dead from here on. */

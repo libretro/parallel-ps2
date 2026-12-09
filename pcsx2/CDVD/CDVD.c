@@ -954,7 +954,7 @@ static void mechaDecryptBytes(u32 madr, int size)
 	int doShift = (cdvd.decSet) & 2;
 	int i;
 
-	u8* curval = &iopMem->Main[madr & 0x1fffff];
+	u8* curval = &iopMem->Main[madr & (ps2_exposed_iop_ram - 1)];
 	for (i = 0; i < size; ++i, ++curval)
 	{
 		if (doXor)
@@ -1008,7 +1008,7 @@ static int cdvdReadSector(const u8* src)
 	}
 
 	/* DMAs use physical addresses (air) */
-	mdest = &iopMem->Main[HW_DMA3_MADR & 0x1fffff];
+	mdest = &iopMem->Main[HW_DMA3_MADR & (ps2_exposed_iop_ram - 1)];
 
 	/* if raw dvd sector 'fill in the blanks' */
 	if (cdvd.BlockSize == 2064)
@@ -1256,7 +1256,7 @@ void cdvdReadInterrupt(void)
 			u8* dest = cdr.Transfer;
 			if (cdvd.SectorCnt > 0 && cdvd.nextSectorsBuffered && cdvdDmaReady()
 					&& cdvdBlockDataOffset() + cdvdModeBytes(cdvd.ReadMode) <= (u32)cdvd.BlockSize)
-				dest = &iopMem->Main[HW_DMA3_MADR & 0x1fffff] + cdvdBlockDataOffset();
+				dest = &iopMem->Main[HW_DMA3_MADR & (ps2_exposed_iop_ram - 1)] + cdvdBlockDataOffset();
 			while ((cdvd.ReadErr = DoCDVDgetBuffer(dest)), cdvd.ReadErr == -2) { }
 			direct = cdvd.ReadErr == 0 && dest != cdr.Transfer;
 		}
@@ -2105,7 +2105,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 		}
 		case N_CD_GET_TOC: /* CdGetToc & cdvdman_call19 */
 			/* Param[0] is 0 for CdGetToc and any value for cdvdman_call19 */
-			CDVD->getTOC(&iopMem->Main[HW_DMA3_MADR & 0x1fffff]);
+			CDVD->getTOC(&iopMem->Main[HW_DMA3_MADR & (ps2_exposed_iop_ram - 1)]);
 			cdvdSetIrq((1 << Irq_CommandComplete));
 			HW_DMA3_CHCR &= ~0x01000000;
 			psxDmaInterrupt(3);

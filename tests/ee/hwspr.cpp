@@ -335,3 +335,5 @@ int main(int argc, char** argv)
 
 	return pass != cases;
 }
+
+#include "../retail_memory.h"

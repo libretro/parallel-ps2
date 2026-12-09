@@ -684,7 +684,7 @@ static bool vtlb_GetMainMemoryOffsetFromPtr(uptr ptr, u32* mainmem_offset, u32* 
 	if (ptr >= (uptr)eeMem->Main && page_end <= (uptr)eeMem->ZeroRead)
 	{
 		const u32 eemem_offset = (u32)(ptr - (uptr)eeMem->Main);
-		const bool writeable   = ((eemem_offset < PS2MEM_MAIN_RAM) ? (mmap_GetRamPageInfo(eemem_offset) != ProtMode_Write) : true);
+		const bool writeable   = ((eemem_offset < ps2_exposed_ram) ? (mmap_GetRamPageInfo(eemem_offset) != ProtMode_Write) : true);
 		*mainmem_offset        = (eemem_offset + HOSTMEM_EEMEM_OFFSET);
 		*mainmem_size          = (offsetof(EEVM_MemoryAllocMess, ZeroRead) - eemem_offset);
 		prot->m_read           = true;
@@ -1359,7 +1359,7 @@ typedef struct vtlb_PageProtectionInfo
 	vtlb_ProtectionMode Mode;
 } vtlb_PageProtectionInfo;
 
-static PCSX2_ALIGN(16) vtlb_PageProtectionInfo m_PageProtectInfo[PS2MEM_MAIN_RAM >> __pageshift];
+static PCSX2_ALIGN(16) vtlb_PageProtectionInfo m_PageProtectInfo[PS2MEM_TOTAL_RAM >> __pageshift];
 
 
 /* returns: */
@@ -1374,7 +1374,7 @@ vtlb_ProtectionMode mmap_GetRamPageInfo(u32 paddr)
 	ptr     = (uptr)PSM(paddr);
 	rampage = ptr - (uptr)eeMem->Main;
 
-	if (!ptr || rampage >= PS2MEM_MAIN_RAM)
+	if (!ptr || rampage >= ps2_exposed_ram)
 		return ProtMode_NotRequired; /* not in ram, no tracking done ... */
 
 	rampage >>= __pageshift;
@@ -1397,7 +1397,7 @@ void mmap_MarkCountedRamPage(u32 paddr)
 	/* Defensive: PSM() can yield a pointer outside Main (handler-mapped page, */
 	/* TLB-remapped, SPR) -- protecting a page outside Main both corrupts */
 	/* m_PageProtectInfo (OOB) and mprotects unrelated host memory. */
-	if (!ptr || rampage < 0 || rampage >= (int)(PS2MEM_MAIN_RAM >> __pageshift))
+	if (!ptr || rampage < 0 || rampage >= (int)(ps2_exposed_ram >> __pageshift))
 	{
 		return;
 	}
@@ -1458,8 +1458,8 @@ void mmap_UnprotectRamRange(u32 paddr, u32 size)
 
 	paddr &= ~__pagemask;
 	end = paddr + size;
-	if (end > PS2MEM_MAIN_RAM)
-		end = PS2MEM_MAIN_RAM;
+	if (end > ps2_exposed_ram)
+		end = ps2_exposed_ram;
 
 	for (offset = paddr; offset < end; offset += __pagesize)
 	{
@@ -1477,7 +1477,7 @@ static bool vtlb_PageFaultHandler(const retro_fault_info_t* info)
 		uptr offset = (ptr - (uptr)eeMem->Main);
 		/* Only main RAM has protection state; a direct-mapped pointer
 		 * elsewhere (ROM, scratchpad) would index past the table. */
-		if (ptr && offset < PS2MEM_MAIN_RAM && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
+		if (ptr && offset < ps2_exposed_ram && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
 		{
 			mmap_ClearCpuBlock(offset);
 			return true;
@@ -1488,7 +1488,7 @@ static bool vtlb_PageFaultHandler(const retro_fault_info_t* info)
 	{
 		/* get bad virtual address */
 		uptr offset = info->addr - (uptr)eeMem->Main;
-		if (offset >= PS2MEM_MAIN_RAM)
+		if (offset >= ps2_exposed_ram)
 		{
 			return false;
 		}
@@ -1510,14 +1510,14 @@ void mmap_ResetBlockTracking(void)
 	mode.m_write = true;
 	mode.m_exec  = false;
 	if (eeMem)
-		mprotect(eeMem->Main, PS2MEM_MAIN_RAM, host_prot(mode));
+		mprotect(eeMem->Main, ps2_exposed_ram, host_prot(mode));
 	/* A fastmem view of a page is write-protected only while the page is
 	 * in ProtMode_Write: only mmap_MarkCountedRamPage protects one, and a
 	 * view mapped later takes its protection from the mode. So only those
 	 * pages' views need their protection taken off. */
 	if ((emu_hot & EMU_HOT_FASTMEM))
 	{
-		for (page = 0; page < (PS2MEM_MAIN_RAM >> __pageshift); page++)
+		for (page = 0; page < (ps2_exposed_ram >> __pageshift); page++)
 			if (m_PageProtectInfo[page].Mode == ProtMode_Write)
 				vtlb_UpdateFastmemProtection(page << __pageshift, __pagesize, mode);
 	}

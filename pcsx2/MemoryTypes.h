@@ -20,6 +20,8 @@
 /* The sizes as macros, so a C translation unit can read them; the scoped
  * constants below keep every existing Ps2MemSize:: user working. */
 #define PS2MEM_MAIN_RAM      (_32mb)
+#define PS2MEM_TOTAL_RAM     (_1mb * 128)
+#define PS2MEM_TOTAL_IOP_RAM (_1mb * 8)
 #define PS2MEM_ROM           (_1mb * 4)
 #define PS2MEM_ROM1          (_1mb * 4)
 #define PS2MEM_ROM2          (0x00080000)
@@ -53,7 +55,7 @@ typedef u128 mem128_t;
 
 typedef struct EEVM_MemoryAllocMess
 {
-	u8 Main[PS2MEM_MAIN_RAM];			/* Main memory (hard-wired to 32MB) */
+	u8 Main[PS2MEM_TOTAL_RAM];			/* Retail or TOOL main memory. */
 	u8 Scratch[PS2MEM_SCRATCH];		/* Scratchpad! */
 	u8 ROM[PS2MEM_ROM];				/* Boot rom (4MB) */
 	u8 ROM1[PS2MEM_ROM1];				/* DVD player (4MB) */
@@ -70,7 +72,7 @@ typedef struct EEVM_MemoryAllocMess
 
 typedef struct IopVM_MemoryAllocMess
 {
-	u8 Main[PS2MEM_IOP_RAM];			/* Main memory (hard-wired to 2MB) */
+	u8 Main[PS2MEM_TOTAL_IOP_RAM];		/* Retail or TOOL IOP memory. */
 	u8 P[_64kb];							/* I really have no idea what this is... --air */
 	u8 Sif[0x100];							/* a few special SIF/SBUS registers (likely not needed) */
 } IopVM_MemoryAllocMess;
@@ -89,6 +91,10 @@ extern "C" {
 #endif
 	PCSX2_ALIGN(__pagealignsize) extern u8 eeHw[PS2MEM_HARDWARE];
 	PCSX2_ALIGN(__pagealignsize) extern u8 iopHw[PS2MEM_IOP_HARDWARE];
+	extern u32 ps2_exposed_ram;
+	extern u32 ps2_exposed_iop_ram;
+	/* Set before resetting mappings and recompilers; restart-only. */
+	void memSetExtraMemMode(bool mode);
 	extern EEVM_MemoryAllocMess* eeMem;
 	extern IopVM_MemoryAllocMess* iopMem;
 #ifdef __cplusplus

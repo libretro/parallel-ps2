@@ -66,8 +66,12 @@ typedef void retro_simple_t(void);
 typedef bool retro_load_game_t(const struct retro_game_info*);
 typedef size_t retro_serialize_size_t(void);
 typedef bool retro_serialize_t(void*, size_t);
+typedef void* retro_get_memory_data_t(unsigned);
+typedef size_t retro_get_memory_size_t(unsigned);
 
 static char s_system_dir[1024];
+static const char* s_memory = "32MB";
+static bool s_memory_option_seen;
 
 /* GetProcAddress already returns a function pointer; POSIX dlsym returns
  * an object pointer, copied across as lrps2_smoke does. */
@@ -115,6 +119,22 @@ static bool sb_environment(unsigned cmd, void* data)
 	struct retro_variable* var;
 	switch (cmd)
 	{
+		case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+		case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+		{
+			const struct retro_core_options_v2* opts = cmd == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 ?
+				(const struct retro_core_options_v2*)data :
+				((const struct retro_core_options_v2_intl*)data)->us;
+			const struct retro_core_option_v2_definition* def = opts->definitions;
+			for (; def->key; def++)
+				if (!strcmp(def->key, "pcsx2_system_memory"))
+					s_memory_option_seen = !strcmp(def->desc_categorized, "System Memory") &&
+						!strcmp(def->default_value, "32MB") &&
+						!strcmp(def->values[0].value, "32MB") &&
+						!strcmp(def->values[1].value, "128MB + 8MB IOP (TOOL)") &&
+						def->values[2].value == NULL;
+			return true;
+		}
 		case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
 			*(int*)data = s_ctx;
 			return true;
@@ -140,6 +160,7 @@ static bool sb_environment(unsigned cmd, void* data)
 			var->value = NULL;
 			if      (!strcmp(var->key, "pcsx2_bios"))     var->value = "lrps2_statebound.bin";
 			else if (!strcmp(var->key, "pcsx2_renderer")) var->value = "Software (SW)";
+			else if (!strcmp(var->key, "pcsx2_system_memory")) var->value = s_memory;
 			else if (!strcmp(var->key, "pcsx2_fastboot")) var->value = "disabled";
 			else if (!strcmp(var->key, "pcsx2_shared_memory_cards")) var->value = "enabled";
 			return var->value != NULL;
@@ -201,13 +222,25 @@ static int sb_write_bios(const char* path)
 	FILE* f;
 	unsigned pc, loop, wait;
 	memset(rom, 0, sizeof(rom));
-	pc = sb_emit(rom, 0, SB_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
+	pc = 0;
+	/* Distinguish the upper IOP bank from the retail mirror through EE loads. */
+	pc = sb_emit(rom, pc, SB_LUI(8, 0xBC1F));
+	pc = sb_emit(rom, pc, SB_ORI(9, 0, 0x11));
+	pc = sb_emit(rom, pc, SB_SW(9, 0, 8));
+	pc = sb_emit(rom, pc, SB_LUI(10, 0xBC7F));
+	pc = sb_emit(rom, pc, SB_ORI(9, 0, 0x22));
+	pc = sb_emit(rom, pc, SB_SW(9, 0, 10));
+	pc = sb_emit(rom, pc, SB_LW(9, 0, 8));
+	pc = sb_emit(rom, pc, 0);
+	pc = sb_emit(rom, pc, SB_LUI(10, 0xA000));
+	pc = sb_emit(rom, pc, SB_SW(9, 0x1000, 10));
+	pc = sb_emit(rom, pc, SB_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
 	pc = sb_emit_store64(rom, pc, 8, 0x00, 0, 0xFF25u);              /* PMODE: RC1, alpha FF    */
 	pc = sb_emit_store64(rom, pc, 8, 0x20, 0, 1u);                   /* SMODE2: interlaced      */
 	pc = sb_emit_store64(rom, pc, 8, 0x70, 0, 10u << 9);             /* DISPFB1: 640 wide       */
 	pc = sb_emit_store64(rom, pc, 8, 0x80, 2559u | (447u << 12),     /* DISPLAY1                */
 		636u | (50u << 12) | (3u << 23));
-	pc = sb_emit(rom, pc, SB_LUI(11, 0xA010));                       /* t3 = RAM 0x100000       */
+	pc = sb_emit(rom, pc, SB_LUI(11, strcmp(s_memory, "32MB") ? 0xA700 : 0xA010));                       /* t3 = RAM 0x100000       */
 	pc = sb_emit_store64(rom, pc, 11, 0x00, 0x10000000u, 0x8001u);   /* GIFtag: NLOOP 1, EOP, NREG 1 */
 	pc = sb_emit_store64(rom, pc, 11, 0x08, 0, 0xEu);                /* REGS: A+D               */
 	pc = sb_emit_store64(rom, pc, 11, 0x10, 0, 0);                   /* data                    */
@@ -218,7 +251,7 @@ static int sb_write_bios(const char* path)
 	pc = sb_emit(rom, pc, SB_SW(9, 0, 10));
 	pc = sb_emit(rom, pc, SB_LUI(13, 0xB000));                       /* t5 = GIF DMA channel    */
 	pc = sb_emit(rom, pc, SB_ORI(13, 13, 0xA000));
-	pc = sb_emit(rom, pc, SB_LUI(12, 0x0010));                       /* t4 = MADR 0x100000      */
+	pc = sb_emit(rom, pc, SB_LUI(12, strcmp(s_memory, "32MB") ? 0x0700 : 0x0010));                       /* t4 = MADR 0x100000      */
 	pc = sb_emit(rom, pc, SB_ORI(14, 0, 2));                         /* t6 = QWC 2              */
 	pc = sb_emit(rom, pc, SB_ORI(15, 0, 0x101));                     /* t7 = CHCR: DIR | STR    */
 	loop = pc;
@@ -289,7 +322,10 @@ int main(int argc, char** argv)
 	retro_serialize_size_t* state_size;
 	retro_serialize_t* save;
 	retro_serialize_t* load;
-	unsigned char *buf, *ref;
+	unsigned char *buf, *ref, *ram;
+	retro_get_memory_data_t* memory_data;
+	retro_get_memory_size_t* memory_size;
+	size_t ram_size;
 	size_t full, end, size, past;
 	unsigned step, refused = 0, fit = 0, overran = 0;
 	int frame, failed = 0;
@@ -308,6 +344,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	strcpy(s_system_dir, argv[2]);
+	if (argc > 3)
+		s_memory = "128MB + 8MB IOP (TOOL)";
 	sprintf(path, "%s/pcsx2", s_system_dir);
 	sb_mkdir(path);
 	sprintf(path, "%s/pcsx2/bios", s_system_dir);
@@ -348,12 +386,15 @@ int main(int argc, char** argv)
 	}
 
 	set_environment(sb_environment);
+
 	set_video(sb_video);
 	set_audio(sb_audio);
 	set_audio_batch(sb_audio_batch);
 	set_poll(sb_poll);
 	set_input(sb_input);
 	init_fn();
+	if (!s_memory_option_seen)
+		return 6;
 	if (!load_game(NULL))
 	{
 		fprintf(stderr, "statebound: retro_load_game failed\n");
@@ -362,6 +403,15 @@ int main(int argc, char** argv)
 	for (frame = 0; frame < SB_FRAMES; frame++)
 		run();
 
+	memory_data = (retro_get_memory_data_t*)sb_sym(h, "retro_get_memory_data");
+	memory_size = (retro_get_memory_size_t*)sb_sym(h, "retro_get_memory_size");
+	ram = (unsigned char*)memory_data(RETRO_MEMORY_SYSTEM_RAM);
+	ram_size = memory_size(RETRO_MEMORY_SYSTEM_RAM);
+	if (!ram || ram_size != (argc > 3 ? 128u : 32u) * 1024u * 1024u)
+		return 4;
+	if (ram[0x1000] != (argc > 3 ? 0x11 : 0x22))
+		return 5;
+	ram[ram_size - 1] = 0x5a;
 	full = state_size();
 	end  = full + SB_STEP;
 	buf  = (unsigned char*)malloc(end);
@@ -460,6 +510,17 @@ int main(int argc, char** argv)
 			}
 		}
 	}
+	/* Last byte of active RAM survives a state round trip in both modes. */
+	ram[ram_size - 1] = 0;
+	if (!load(ref, full) || ram[ram_size - 1] != 0x5a)
+		failed = 1;
+	/* Changing only the memory-layout tag must reject before touching RAM. */
+	memcpy(buf, ref, full);
+	memset(buf, 0, 32);
+	memcpy(buf, argc > 3 ? "BIOS" : "TOOL128", argc > 3 ? 4 : 8);
+	ram[ram_size - 1] = 0x33;
+	if (load(buf, full) || ram[ram_size - 1] != 0x33)
+		failed = 1;
 	printf("statebound: the gap is cleared for disk and left for runahead\n");
 	free(ref);
 

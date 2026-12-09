@@ -3,6 +3,7 @@
 #pragma once
 
 #include "common/Pcsx2Types.h"
+#include "pcsx2/MemoryTypes.h"
 #include <libretro.h>
 
 #ifdef __cplusplus
@@ -10,7 +11,7 @@ extern "C" {
 #endif
 
 /* IOP RAM, which the OHCI controller reads its lists and buffers from. */
-#define USB_IOP_RAM_SIZE (2 * 1024 * 1024)
+#define USB_IOP_RAM_SIZE ps2_exposed_iop_ram
 u8* usb_iop_ram(void); /* IopMem.cpp */
 
 /* Raises the controller's IOP interrupt, cycles from now. IopIrq.cpp */

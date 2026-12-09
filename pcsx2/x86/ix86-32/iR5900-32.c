@@ -67,7 +67,7 @@ static struct CodeReserve recMem;
 static int recMemAssigned = 0;
 static u8* recRAMCopy = NULL;
 static u8* recLutReserve_RAM = NULL;
-static const size_t recLutSize = (PS2MEM_MAIN_RAM + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) * XE_WORDSIZE / 4;
+#define recLutSize ((ps2_exposed_ram + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) * XE_WORDSIZE / 4)
 
 static BASEBLOCK* recRAM = NULL; /* and the ptr to the blocks here */
 static BASEBLOCK* recROM = NULL; /* and here */
@@ -568,14 +568,14 @@ static void recAlloc(void)
 	BASEBLOCK* basepos;
 	int i;
 	if (!recRAMCopy)
-		recRAMCopy = (u8*)memalign_alloc(4096, PS2MEM_MAIN_RAM);
+		recRAMCopy = (u8*)memalign_alloc(4096, ps2_exposed_ram);
 
 	if (!recRAM)
 		recLutReserve_RAM = (u8*)memalign_alloc(4096, recLutSize);
 
 	basepos = (BASEBLOCK*)recLutReserve_RAM;
 	recRAM = basepos;
-	basepos += (PS2MEM_MAIN_RAM / 4);
+	basepos += (ps2_exposed_ram / 4);
 	recROM = basepos;
 	basepos += (PS2MEM_ROM / 4);
 	recROM1 = basepos;
@@ -586,7 +586,7 @@ static void recAlloc(void)
 	for (i = 0; i < 0x10000; i++)
 		recLUT_SetPage(recLUT, 0, s_invalidBlockLUT, 0, i, 0);
 
-	for (i = 0x0000; i < (int)(PS2MEM_MAIN_RAM / 0x10000); i++)
+	for (i = 0x0000; i < (int)(ps2_exposed_ram / 0x10000); i++)
 	{
 		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x0000, i, i);
 		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x2000, i, i);
@@ -626,8 +626,8 @@ static void recAlloc(void)
 	}
 }
 
-PCSX2_ALIGN(16) static u16 manual_page[PS2MEM_MAIN_RAM >> 12];
-PCSX2_ALIGN(16) static u8 manual_counter[PS2MEM_MAIN_RAM >> 12];
+PCSX2_ALIGN(16) static u16 manual_page[PS2MEM_TOTAL_RAM >> 12];
+PCSX2_ALIGN(16) static u8 manual_counter[PS2MEM_TOTAL_RAM >> 12];
 
 /* The dispatcher every entry of the block lookup table held at the last
  * reset; 0 when the table's contents are unknown (not yet allocated, or
@@ -688,8 +688,8 @@ static void recResetRaw(void)
 	mmap_ResetBlockTracking();
 	vtlb_ClearLoadStoreInfo();
 
-	memset(manual_page, 0, sizeof(manual_page));
-	memset(manual_counter, 0, sizeof(manual_counter));
+	memset(manual_page, 0, (ps2_exposed_ram >> 12) * sizeof(manual_page[0]));
+	memset(manual_counter, 0, (ps2_exposed_ram >> 12) * sizeof(manual_counter[0]));
 
 	x86Ptr = (u8*)(recMem.baseptr);
 	recPtr = x86Ptr;
@@ -2240,7 +2240,7 @@ StartRecomp:
 
 	s_pCurBlockEx->size = (pc - startpc) >> 2;
 
-	if (HWADDR(pc) <= PS2MEM_MAIN_RAM)
+	if (HWADDR(pc) <= ps2_exposed_ram)
 	{
 		BASEBLOCKEX* oldBlock;
 		int i;
@@ -2256,10 +2256,10 @@ StartRecomp:
 				break;
 			/* A block whose last instruction is a branch in the final word of a */
 			/* page ends one instruction into the next page, so a block sitting in */
-			/* the last page of RAM can extend past PS2MEM_MAIN_RAM. recRAMCopy */
-			/* is exactly PS2MEM_MAIN_RAM bytes, so bound the compare to it. */
+			/* the last page of RAM can extend past ps2_exposed_ram. recRAMCopy */
+			/* is exactly ps2_exposed_ram bytes, so bound the compare to it. */
 			cmpsize = MIN_U32(oldBlock->size * 4,
-					PS2MEM_MAIN_RAM - oldBlock->startpc);
+					ps2_exposed_ram - oldBlock->startpc);
 			if (memcmp(&recRAMCopy[oldBlock->startpc], PSM(oldBlock->startpc),
 					cmpsize))
 			{

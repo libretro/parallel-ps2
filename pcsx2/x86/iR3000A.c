@@ -804,8 +804,8 @@ void psxRecompileCodeConst3(R3000AFNPTR constcode, R3000AFNPTR_INFO constscode, 
 
 static u8* m_recBlockAlloc = NULL;
 
-static const uint m_recBlockAllocSize =
-	(((PS2MEM_IOP_RAM + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) / 4) * sizeof(BASEBLOCK));
+#define m_recBlockAllocSize \
+	(((ps2_exposed_iop_ram + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) / 4) * sizeof(BASEBLOCK))
 
 static void recReserve(void)
 {
@@ -831,7 +831,7 @@ static void recAlloc(void)
 
 	curpos = m_recBlockAlloc;
 	recRAM = (BASEBLOCK*)curpos;
-	curpos += (PS2MEM_IOP_RAM / 4) * sizeof(BASEBLOCK);
+	curpos += (ps2_exposed_iop_ram / 4) * sizeof(BASEBLOCK);
 	recROM = (BASEBLOCK*)curpos;
 	curpos += (PS2MEM_ROM / 4) * sizeof(BASEBLOCK);
 	recROM1 = (BASEBLOCK*)curpos;
@@ -855,7 +855,7 @@ void recResetIOP(void)
 	/* code reserves have no reset state */
 
 	iopClearRecLUT((BASEBLOCK*)m_recBlockAlloc,
-		(((PS2MEM_IOP_RAM + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) / 4)));
+		(((ps2_exposed_iop_ram + PS2MEM_ROM + PS2MEM_ROM1 + PS2MEM_ROM2) / 4)));
 
 	for (i = 0; i < 0x10000; i++)
 		recLUT_SetPage(psxRecLUT, 0, 0, 0, i, 0);
@@ -865,14 +865,13 @@ void recResetIOP(void)
 	/* The bottom 2 bits of PC are always zero, so we <<14 to "compress" */
 	/* the pc indexer into it's lower common denominator. */
 
-	/* We're only mapping 20 pages here in 4 places. */
-	/* 0x80 comes from : (PS2MEM_IOP_RAM / 0x10000) * 4 */
+	/* Map the 8MB physical window, folding retail aliases onto 2MB. */
 
 	for (i = 0; i < 0x80; i++)
 	{
-		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x0000, i, i & 0x1f);
-		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x8000, i, i & 0x1f);
-		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0xa000, i, i & 0x1f);
+		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x0000, i, i & ((ps2_exposed_iop_ram >> 16) - 1));
+		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0x8000, i, i & ((ps2_exposed_iop_ram >> 16) - 1));
+		recLUT_SetPage(psxRecLUT, psxhwLUT, recRAM, 0xa000, i, i & ((ps2_exposed_iop_ram >> 16) - 1));
 	}
 
 	for (i = 0x1fc0; i < 0x2000; i++)
@@ -1203,6 +1202,10 @@ static void iopRecRecompile(const u32 startpc)
 {
 	u32 i;
 	u32 willbranch3 = 0;
+
+	/* As upstream, override IOPBOOT once its entry is compiled. */
+	if (startpc == 0xbfc4a000u)
+		psxRegs.GPR.n.a0 = ps2_exposed_iop_ram >> 20;
 
 	/* Inject IRX hack */
 	if (startpc == 0x1630 && strlen(EmuConfig.CurrentIRX) > 3)

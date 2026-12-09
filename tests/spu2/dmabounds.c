@@ -92,12 +92,12 @@ static void check_adma_wrap(void)
 	V_Core* c = &Cores[0];
 
 	reset();
-	memset(&iopMem->Main[PS2MEM_IOP_RAM - 0x100], 0x11, 0x100);
+	memset(&iopMem->Main[ps2_exposed_iop_ram - 0x100], 0x11, 0x100);
 	memset(&iopMem->Main[0], 0x22, 0x200);
 	c->AutoDMACtrl   = 1;
 	c->InputPosWrite = 0;
 	c->InputDataLeft = 0x100;
-	c->DMAPtr        = (u16*)&iopMem->Main[PS2MEM_IOP_RAM - 0x100];
+	c->DMAPtr        = (u16*)&iopMem->Main[ps2_exposed_iop_ram - 0x100];
 	V_Core_AutoDMAReadBuffer(c, 0);
 	CHECK(spu_bytes_are(0x2000, 0x100, 0x11) && spu_bytes_are(0x2080, 0x100, 0x22),
 		"auto-DMA from the end of IOP RAM goes on from its start");
@@ -128,23 +128,23 @@ static void check_plain_wrap(void)
 	int untouched = 1;
 
 	reset();
-	memset(&iopMem->Main[PS2MEM_IOP_RAM - 0x100], 0x11, 0x100);
+	memset(&iopMem->Main[ps2_exposed_iop_ram - 0x100], 0x11, 0x100);
 	memset(&iopMem->Main[0], 0x22, 0x400);
 	c->TSA = 0x4000;
-	V_Core_DoDMAwrite(c, (u16*)&iopMem->Main[PS2MEM_IOP_RAM - 0x100], 0x200);
+	V_Core_DoDMAwrite(c, (u16*)&iopMem->Main[ps2_exposed_iop_ram - 0x100], 0x200);
 	CHECK(spu_bytes_are(0x4000, 0x100, 0x11) && spu_bytes_are(0x4080, 0x200, 0x22),
 		"DMA from the end of IOP RAM goes on from its start");
 
 	reset();
 	memset(GetMemPtr(0x5000), 0x44, 0x400);
 	c->TSA = 0x5000;
-	V_Core_DoDMAread(c, (u16*)&iopMem->Main[PS2MEM_IOP_RAM - 0x100], 0x200);
+	V_Core_DoDMAread(c, (u16*)&iopMem->Main[ps2_exposed_iop_ram - 0x100], 0x200);
 	V_Core_FinishDMAread(c);
 	for (i = 0; i < sizeof(iopMem->P); i++)
 		if (iopMem->P[i] != 0x33)
 			untouched = 0;
 	CHECK(untouched, "DMA to the end of IOP RAM writes nothing after it");
-	CHECK(iopMem->Main[PS2MEM_IOP_RAM - 1] == 0x44 && iopMem->Main[0] == 0x44
+	CHECK(iopMem->Main[ps2_exposed_iop_ram - 1] == 0x44 && iopMem->Main[0] == 0x44
 		&& iopMem->Main[0x2ff] == 0x44 && iopMem->Main[0x300] == 0x33,
 		"and goes on from its start");
 }
@@ -258,6 +258,10 @@ int main(void)
 	check_adma_wrap();
 	check_adma_extent();
 	check_plain_wrap();
+	ps2_exposed_iop_ram = PS2MEM_TOTAL_IOP_RAM;
+	check_adma_wrap();
+	check_plain_wrap();
+	ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
 	check_reverb();
 	check_freeze();
 	check_freeze_round_trip();
@@ -266,3 +270,5 @@ int main(void)
 	printf(failures ? "spu2 dmabounds: FAILED (%d)\n" : "spu2 dmabounds: ok\n", failures);
 	return failures != 0;
 }
+
+#include "../retail_memory.h"

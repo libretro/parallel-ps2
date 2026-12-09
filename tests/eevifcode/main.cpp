@@ -402,3 +402,5 @@ int main(int argc, char** argv)
 	free(eeMem);
 	return 0;
 }
+
+#include "../retail_memory.h"

@@ -404,3 +404,5 @@ int main(int argc, char** argv)
 	       total, NOPS);
 	return failures != 0;
 }
+
+#include "../retail_memory.h"

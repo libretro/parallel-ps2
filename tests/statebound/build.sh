@@ -33,3 +33,6 @@ if ! timeout 300 "$DIR/statebound" "$CORE" "$SCRATCH"; then
 	echo "  FAIL: a state written past the size it was given"
 	exit 1
 fi
+
+# Exercise the larger memory payload and the memory-layout guard too.
+timeout 300 "$DIR/statebound" "$CORE" "$SCRATCH" tool
