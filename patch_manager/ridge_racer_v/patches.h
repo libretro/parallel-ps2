@@ -1,7 +1,7 @@
 /* Ridge Racer V: SLUS-20002 and SLPS-20001 enhancement tables. */
 #ifndef LRPS2_PATCH_RIDGE_RACER_V_H
 #define LRPS2_PATCH_RIDGE_RACER_V_H
-#include "../../libretro/patch_manager.h"
+#include "../patch_manager.h"
 
 /* FPS Unlock, SLUS-20002 and SLPS-20001.
  *

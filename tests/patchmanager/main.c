@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "patch_manager.h"
-#include "patch_manager/ttt_pose/generated.h"
+#include "../../patch_manager/patch_manager.h"
+#include "../../patch_manager/slus20001/pose/generated.h"
 
 /* Where an executable's code and data can be: above the low memory the
  * patches keep their own code in, inside the console's 32 MB. */
@@ -116,9 +116,16 @@ static void check_pose(const lrps2_patch_write_t *w, size_t n, unsigned fps)
 			&& word_at(w, n, 0xF8D80u) == TTT_POSE_POST_JUMP, "missing pose post hook", fps, 0);
 	check(word_at(w, n, 0xFA128u) == TTT_POSE_RESTORE_JUMP
 			&& word_at(w, n, 0xFA12Cu) == 0, "missing fenced pose restore", fps, 0);
-	check(word_at(w, n, 0xF8424u) == 0x3C040008u
-			&& word_at(w, n, 0xF9D9Cu) == 0x3C040008u
-			&& word_at(w, n, 0xF9F5Cu) == 0x3C040008u, "pose snapshot version not reset", fps, 0);
+	check(word_at(w, n, 0xFA3C4u) == 0x80000228u &&
+      word_at(w, n, 0xFA3D4u) == 0x80000220u &&
+      word_at(w, n, 0xF8B74u) == 0x3454C200u &&
+      word_at(w, n, 0xF8BE4u) == 0x3631DFF9u &&
+      word_at(w, n, 0xF949Cu) == 0x3442DFF9u &&
+      word_at(w, n, 0xFA100u) == 0x3442C201u,
+      "palette snapshots and log overlap reserved affine storage", 0, 0);
+	check(word_at(w, n, 0xF8424u) == 0x3C040009u
+			&& word_at(w, n, 0xF9D9Cu) == 0x3C040009u
+			&& word_at(w, n, 0xF9F5Cu) == 0x3C040009u, "pose snapshot version not reset", fps, 0);
 	for (i = 0; i < n; i++)
 		check(w[i].address < TTT_POSE_CODE_END || w[i].address >= TTT_POSE_STATE_END,
 				"constant patch overwrites mutable pose state", w[i].address, fps);

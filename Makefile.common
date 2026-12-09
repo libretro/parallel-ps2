@@ -212,7 +212,8 @@ SOURCES_C += \
 	$(LIBRETRO_DIR)/disk_list.c \
 	$(LIBRETRO_DIR)/audio_queue.c \
 	$(LIBRETRO_DIR)/patches.c \
-	$(LIBRETRO_DIR)/patch_manager.c \
+	$(CORE_DIR)/patch_manager/patch_manager.c \
+	$(CORE_DIR)/patch_manager/slus20001/native_pose.c \
 	$(LIBRETRO_DIR)/state_ext.c \
 	$(LIBRETRO_DIR)/USB.c
 

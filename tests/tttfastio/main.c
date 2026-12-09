@@ -1,9 +1,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../libretro/patch_manager.h"
-#include "../../libretro/ttt_fastio_expansion.h"
-#include "../../libretro/ttt_fastio_profile.h"
+#include "../../patch_manager/patch_manager.h"
+#include "../../patch_manager/slus20001/fast_io_expansion.h"
+#include "../../patch_manager/slus20001/fast_io_profile.h"
 #define HAVE_NO_LANGEXTRA
 #include "../../libretro/libretro_core_options.h"
 

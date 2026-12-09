@@ -1,0 +1,260 @@
+/* Built-in enhancement patches, offered per game as core options. */
+
+#include <string.h>
+
+#include "patch_manager.h"
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+int lrps2_patch_fields_shown_whole;
+
+#include "ridge_racer_v/patches.h"
+
+#include "slus20001/patches.h"
+
+typedef struct patch_manager_game
+{
+	const char *serial;
+	int title;
+	const lrps2_patch_write_t *off;
+	const lrps2_patch_write_t *fps60;
+	const lrps2_patch_write_t *fps90;
+	const lrps2_patch_write_t *fps120;
+	const lrps2_patch_write_t *gfx_off;
+	const lrps2_patch_write_t *gfx;
+	const lrps2_patch_write_t *interlaced;
+	const lrps2_patch_write_t *progressive;
+	const lrps2_patch_write_t *menus;
+	const lrps2_patch_write_t *wide_off;
+	const lrps2_patch_write_t *wide;
+	uint32_t wide_factors;
+	uint32_t crc;
+	unsigned num_off;
+	unsigned num60;
+	unsigned num90;
+	unsigned num120;
+	unsigned num_gfx_off;
+	unsigned num_gfx;
+	unsigned num_interlaced;
+	unsigned num_progressive;
+	unsigned num_menus;
+	unsigned num_wide_off;
+	unsigned num_wide;
+} patch_manager_game_t;
+
+static const patch_manager_game_t games[] = {
+	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,
+		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive, slps20001_menus,
+		slps20001_wide_off, slps20001_wide, SLPS20001_WIDE_FACTORS, 0x4F9C7FCFu,
+		COUNT(slps20001_off), COUNT(slps20001_60), COUNT(slps20001_90), COUNT(slps20001_120),
+		COUNT(slps20001_gfx_off), COUNT(slps20001_gfx),
+		COUNT(slps20001_interlaced), COUNT(slps20001_progressive), COUNT(slps20001_menus),
+		COUNT(slps20001_wide_off), COUNT(slps20001_wide)},
+	{"SLUS-20001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, slus20001_off, slus20001_off, slus20001_90, slus20001_120,
+		slus20001_gfx_off, slus20001_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x67454C1Eu,
+		COUNT(slus20001_off), COUNT(slus20001_off), COUNT(slus20001_90), COUNT(slus20001_120),
+		COUNT(slus20001_gfx_off), COUNT(slus20001_gfx), 0, 0, 0, 0, 0},
+	{"SLUS-20002", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slus20002_off, slus20002_60, slus20002_90, slus20002_120,
+		slus20002_gfx_off, slus20002_gfx, slus20002_interlaced, slus20002_progressive, slus20002_menus,
+		slus20002_wide_off, slus20002_wide, SLUS20002_WIDE_FACTORS, 0x06AD9CA0u,
+		COUNT(slus20002_off), COUNT(slus20002_60), COUNT(slus20002_90), COUNT(slus20002_120),
+		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx),
+		COUNT(slus20002_interlaced), COUNT(slus20002_progressive), COUNT(slus20002_menus),
+		COUNT(slus20002_wide_off), COUNT(slus20002_wide)}
+};
+
+unsigned lrps2_patch_manager_fps(const char *value)
+{
+	if (!value)
+		return 0;
+	if (!strcmp(value, "60"))
+		return 60;
+	if (!strcmp(value, "90"))
+		return 90;
+	if (!strcmp(value, "120"))
+		return 120;
+	return 0;
+}
+
+unsigned lrps2_patch_manager_vblank_hz(unsigned fps)
+{
+	return (fps == 60 || fps == 90 || fps == 120) ? fps : 0;
+}
+
+int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps)
+{
+	if (fps == 120)
+		return 3;
+	/* a turn of this loop that draws a picture between two states and
+	 * steps the logic too is a long one */
+	if (fps == 90)
+		return title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? 3 : 2;
+	return 0;
+}
+
+size_t lrps2_patch_manager_games(void)
+{
+	return COUNT(games);
+}
+
+const char *lrps2_patch_manager_game(size_t index, uint32_t *crc)
+{
+	if (index >= COUNT(games))
+		return NULL;
+	if (crc)
+		*crc = games[index].crc;
+	return games[index].serial;
+}
+
+int lrps2_patch_manager_find(const char *serial, uint32_t crc)
+{
+	size_t i;
+
+	if (!serial)
+		return -1;
+	for (i = 0; i < COUNT(games); i++)
+	{
+		if (games[i].crc == crc && !strcmp(games[i].serial, serial))
+			return (int)i;
+	}
+	return -1;
+}
+
+int lrps2_patch_manager_title(int index)
+{
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return -1;
+	return games[index].title;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
+		unsigned fps, size_t *count)
+{
+	const patch_manager_game_t *game;
+
+	*count = 0;
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return NULL;
+	game = &games[index];
+	switch (fps)
+	{
+		case 0:
+			*count = game->num_off;
+			return game->off;
+		case 60:
+			*count = game->num60;
+			return game->fps60;
+		case 90:
+			*count = game->num90;
+			return game->fps90;
+		case 120:
+			*count = game->num120;
+			return game->fps120;
+		default:
+			break;
+	}
+	return NULL;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, size_t *count)
+{
+	*count = 0;
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return NULL;
+	if (enabled)
+	{
+		*count = games[index].num_gfx;
+		return games[index].gfx;
+	}
+	*count = games[index].num_gfx_off;
+	return games[index].gfx_off;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int mode, size_t *count)
+{
+	*count = 0;
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return NULL;
+	if (mode == LRPS2_PATCH_INTERLACE_ON)
+	{
+		*count = games[index].num_interlaced;
+		return games[index].interlaced;
+	}
+	if (mode == LRPS2_PATCH_INTERLACE_MENUS)
+	{
+		*count = games[index].num_menus;
+		return games[index].menus;
+	}
+	*count = games[index].num_progressive;
+	return games[index].progressive;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index, int enabled, size_t *count)
+{
+	*count = 0;
+	if (index < 0 || (size_t)index >= COUNT(games))
+		return NULL;
+	if (enabled)
+	{
+		*count = games[index].num_wide;
+		return games[index].wide;
+	}
+	*count = games[index].num_wide_off;
+	return games[index].wide_off;
+}
+
+size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect, lrps2_patch_write_t *factors)
+{
+	/* 16:9, 16:10, 21:9 and 32:9 over 4:3. */
+	static const float wider[4] = {
+		(16.0f / 9.0f) / (4.0f / 3.0f), (16.0f / 10.0f) / (4.0f / 3.0f),
+		(21.0f / 9.0f) / (4.0f / 3.0f), (32.0f / 9.0f) / (4.0f / 3.0f)
+	};
+	float distance;
+	float height;
+
+	if (index < 0 || (size_t)index >= COUNT(games) || aspect < 1 || aspect > 4
+			|| !games[index].num_wide)
+		return 0;
+	height   = wider[aspect - 1];
+	distance = 1.0f / height;
+	factors[0].address = games[index].wide_factors;
+	factors[1].address = games[index].wide_factors + 4;
+	memcpy(&factors[0].value, &distance, sizeof(distance));
+	memcpy(&factors[1].value, &height, sizeof(height));
+	return 2;
+}
+
+static int ttt_expansion_supported(int index)
+{
+	return index >= 0 && (size_t)index < COUNT(games) && games[index].crc == 0x67454c1eu &&
+		   !strcmp(games[index].serial, "SLUS-20001");
+}
+int lrps2_patch_manager_expansion(int index, const char* value,
+	uint32_t ee_ram, uint32_t iop_ram)
+{
+	return ttt_expansion_supported(index) &&
+		   value && !strcmp(value, "Auto") && ee_ram == 0x08000000u && iop_ram == 0x00800000u;
+}
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index))
+		return NULL;
+	*count = COUNT(ttt_expansion_boot);
+	return ttt_expansion_boot;
+}
+
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index))
+		return NULL;
+	*count = 2;
+	return ttt_expansion_boot;
+}
+
+int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
+{
+ return ttt_expansion_supported(index) && fast_cdvd && value && !strcmp(value, "Auto");
+}

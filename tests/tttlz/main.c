@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../libretro/patch_manager.h"
+#include "../../patch_manager/patch_manager.h"
 #define HAVE_NO_LANGEXTRA
 #include "../../libretro/libretro_core_options.h"
 static unsigned char actual[4096], expected[4096];

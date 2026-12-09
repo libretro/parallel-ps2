@@ -5,8 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 unsigned char *pose_test_ram;
-#include "../../libretro/patch_manager/ttt_pose/guest.c"
+#include "../../patch_manager/slus20001/pose/guest.c"
 static unsigned char before[2][0x8800];
+static unsigned char legacy_extra[2][64][64];
 static void identity(float *m)
 {
    unsigned i;
@@ -31,6 +32,8 @@ static void make_pose(unsigned side, int older)
    memset(MEM(dest), 0, 0x8800);
    MEM(dest)[0x127] = 1;
    U32(dest + 0x20) = side;
+   U32(0x1FAB068u + U16(dest + 0x22u) * 4u) = 0x100000u;
+   U32(0x100004u) = 64u;
    zrot(root, older ? -0.25f : 0.25f, 0);
    root[12] = (older ? 0.0f : 5.0f) + side * 500.0f;
    memcpy(MEM(dest + 0x560), root, 64);
@@ -89,7 +92,7 @@ static void baseline(unsigned hz, unsigned phase)
             float a = *(float *)MEM(previous(s) + off + 4 * k),
                   b = *(float *)MEM(fighter(s) + off + 4 * k);
             v.f = a + t * (b - a);
-            if (v.u != U32(fighter(s) + off + 4 * k))
+            if (v.u != U32(fighter(s) + off + 4 * k) && log + 8u <= LOG_END)
             {
                U32(log) = fighter(s) + off + 4 * k;
                U32(log + 4) = U32(fighter(s) + off + 4 * k);
@@ -100,7 +103,7 @@ static void baseline(unsigned hz, unsigned phase)
       }
       memcpy(MEM(previous(s)), before[s], sizeof(before[s]));
    }
-   assert(log < LOG_END);
+   assert(log <= LOG_END);
    U32(0xFFF10) = log;
    U32(0xFFF0C) = 1;
 }
@@ -109,7 +112,7 @@ static float length_error(unsigned s)
    unsigned j, k;
    float error = 0, d[3], n;
    uint32_t f = fighter(s);
-   for (j = 0; j < NODES; j++)
+   for (j = 0; j < 98u; j++)
    {
       unsigned p = j ? (j - 1) / 2 : ROOT;
       for (k = 0; k < 3; k++)
@@ -131,7 +134,13 @@ static void replay_case(unsigned hz, unsigned phase)
    baseline(hz, phase);
    old_error = length_error(0);
    initial = U32(0xFFF10);
+   for (s = 0; s < 2; s++)
+      for (j = 98; j < NODES; j++)
+         memcpy(legacy_extra[s][j - 98], matrix(fighter(s), j), 64);
    ttt_pose_apply();
+   for (s = 0; s < 2; s++)
+      for (j = 98; j < NODES; j++)
+         assert(!memcmp(legacy_extra[s][j - 98], matrix(fighter(s), j), 64));
    assert(cache.valid[0] && cache.valid[1]);
    assert(U32(0xFFF10) == initial);
    for (s = 0; s < 2; s++)
@@ -144,7 +153,7 @@ static void replay_case(unsigned hz, unsigned phase)
       for (j = 0; j < NODES; j++)
       {
          const float *m = matrix(fighter(s), j);
-         for (k = 0; k < 3; k++)
+         for (k = 0; j < 98u && k < 3; k++)
             assert(pose_abs(m[k * 4] * m[k * 4] + m[k * 4 + 1] * m[k * 4 + 1] +
                             m[k * 4 + 2] * m[k * 4 + 2] - 1) < 0.00005f);
          assert(!memcmp(MEM(fighter(s) + 0xDB0 + j * 0xC0),
@@ -307,6 +316,31 @@ int main(void)
       assert(!memcmp(saved, MEM(fighter(0) + 0x560), 64));
       assert(!ttt_pose_restores[0] && !ttt_pose_restores[1]);
    }
+   /* Model-specific counts include the procedural skin/shadow palette. */
+   for (i = 0; i <= 64; i++)
+   {
+      unsigned side;
+      setup(120, 60);
+      U32(0x100004u) = i;
+      ttt_pose_prepare();
+      assert(cache.valid[0] && cache.valid[1]);
+      assert(ttt_pose_counts[0] == 98u + i && ttt_pose_counts[1] == 98u + i);
+      baseline(120, 60);
+      ttt_pose_apply();
+      ttt_pose_restore();
+      /* Legacy log owns untouched joints beyond this model's count. */
+      for (side = 0; side < 2; side++)
+         assert(!memcmp(MEM(fighter(side) + 0xDB0), before[side] + 0xDB0,
+                        (98u + i) * 0xC0u));
+   }
+   setup(120, 60);
+   U32(0x100004u) = 65u;
+   ttt_pose_prepare();
+   assert(!cache.valid[0] && !cache.valid[1]);
+   setup(120, 60);
+   U32(0x1FAB068u) = 0x1FFFFFCu;
+   ttt_pose_prepare();
+   assert(!cache.valid[0] && !cache.valid[1]);
    setup(120, 60);
    U32(0xFFF18) = 0x70000u | 123;
    ttt_pose_restores[0] = ttt_pose_restores[1] = MAGIC;

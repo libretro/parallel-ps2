@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "../../pcsx2/CDVD/CDVD.c"
-#include "../../libretro/patch_manager.h"
+#include "../../patch_manager/patch_manager.h"
 
 EEVM_MemoryAllocMess* eeMem;
 u32 ps2_exposed_ram = PS2MEM_TOTAL_RAM;

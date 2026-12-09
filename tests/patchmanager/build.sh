@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Patch Manager's tables (libretro/patch_manager.c): the option's
+# The Patch Manager's tables (patch_manager/patch_manager.c): the option's
 # values, the lookup of a disc by serial and executable CRC, and the
 # shape of every list of writes - aligned, unique, the patch's own code
 # one run from the start of its low memory, and every jump a patched
@@ -33,8 +33,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 build() { # output, extra flags
 	"$CC" -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long \
-		$2 -I "$ROOT/libretro" $LDSTATIC -o "$TMP/$1$EXE" \
-		"$DIR/main.c" "$ROOT/libretro/patch_manager.c"
+		$2 -I "$ROOT/libretro" -I "$ROOT/patch_manager" $LDSTATIC -o "$TMP/$1$EXE" \
+		"$DIR/main.c" "$ROOT/patch_manager/patch_manager.c"
 }
 
 build patchmanager "-O2 -g $SANFLAGS"

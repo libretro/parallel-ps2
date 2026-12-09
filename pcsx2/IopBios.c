@@ -34,8 +34,8 @@
 #include "IopMem.h"
 #include "IopBios.h"
 #include "IopHw.h"
-#include "../libretro/ttt_fastio_expansion.h"
-#include "../libretro/ttt_fastio_profile.h"
+#include "../patch_manager/slus20001/fast_io_expansion.h"
+#include "../patch_manager/slus20001/fast_io_profile.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m)&S_IFMT) == S_IFREG)

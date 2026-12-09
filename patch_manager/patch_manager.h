@@ -1,0 +1,120 @@
+#ifndef LRPS2_PATCH_MANAGER_H
+#define LRPS2_PATCH_MANAGER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The Patch Manager: enhancement patches built into the core for the
+ * games it knows, offered as core options while one of them runs. */
+
+/* The low memory a patch keeps code and variables of its own in: below
+ * the executable, where neither the kernel nor the game has anything.
+ * A patch that keeps more than fits says where in its own comment. */
+#define LRPS2_PATCH_CAVE_BEGIN 0x000F8000u
+#define LRPS2_PATCH_CAVE_END   0x00100000u
+
+/* One word written while it differs, at each vertical blank. */
+typedef struct lrps2_patch_write
+{
+	uint32_t address;
+	uint32_t value;
+} lrps2_patch_write_t;
+
+/* The pictures a second of an FPS Unlock option's value: 60, 90, 120,
+ * or 0 for off and for anything else. */
+unsigned lrps2_patch_manager_fps(const char *value);
+
+/* The emulated vertical blank's rate in Hz for an FPS Unlock setting,
+ * 0 for the console's own. */
+unsigned lrps2_patch_manager_vblank_hz(unsigned fps);
+
+/* The least EE cycle rate setting (EmuConfig.Speedhacks.EECycleRate) a
+ * rate needs for a title (lrps2_patch_manager_title): the game runs one
+ * turn of its loop each vertical blank, in less time. */
+int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps);
+
+/* How many discs have patches, and the serial and executable CRC of
+ * disc index. */
+size_t lrps2_patch_manager_games(void);
+const char *lrps2_patch_manager_game(size_t index, uint32_t *crc);
+
+/* The games with patches. A game's options are its own. */
+enum lrps2_patch_title
+{
+	LRPS2_PATCH_TITLE_RIDGE_RACER_V = 0,
+	LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT
+};
+
+/* The index of the disc with this serial and CRC, -1 for a disc without
+ * patches or another pressing of one. */
+int lrps2_patch_manager_find(const char *serial, uint32_t crc);
+
+/* The game disc index is a pressing of, -1 for no disc. */
+int lrps2_patch_manager_title(int index);
+
+/* The writes of disc index's FPS Unlock at fps (0 for off) and how many
+ * they are. Off, they are the game's own words at the places the option
+ * patches; NULL and 0 for a rate there is none for. */
+const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
+		unsigned fps, size_t *count);
+
+/* The options below are a game's own: for a disc of a game without the
+ * one asked for there are no writes, NULL and 0. */
+
+/* The writes of disc index's Graphics Enhancements (Ridge Racer V) or
+ * Code Optimizations (Tekken Tag Tournament), enabled or not, and
+ * how many they are. Not enabled, they are the game's own words at the
+ * places the option patches. */
+const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
+		int enabled, size_t *count);
+
+/* Interlaced Output: off on every screen, on, or off but for the
+ * menus. */
+#define LRPS2_PATCH_INTERLACE_OFF   0
+#define LRPS2_PATCH_INTERLACE_ON    1
+#define LRPS2_PATCH_INTERLACE_MENUS 2
+
+/* The writes of disc index's Interlaced Output in one of the modes
+ * above, and how many they are. */
+const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index,
+		int mode, size_t *count);
+
+/* Nonzero while the running game draws fields and Interlaced Output
+ * shows each of them whole: a renderer that draws several rows to a
+ * line then gives a sprite's rows between two lines what the field half
+ * a line down would read (paraLLEl-GS with super sampling, the hardware
+ * renderers above native size), so that a picture drawn across two
+ * fields is whole in one. */
+extern int lrps2_patch_fields_shown_whole;
+
+/* The writes of disc index's Widescreen, enabled or not, and how many
+ * they are. Not enabled, they are the game's own words at the places
+ * the option patches. */
+const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
+		int enabled, size_t *count);
+
+/* Restart-only, exact disc plus active TOOL RAM. Unknown values stay off. */
+int lrps2_patch_manager_expansion(int index, const char* value,
+	uint32_t ee_ram, uint32_t iop_ram);
+/* Restart-only, exact disc and active Fast CD/DVD Access setting. */
+int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd);
+/* Retail BIOS stack compatibility in TOOL mode, independent of caching. */
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count);
+/* Boot writes reserve the cache from the game's EE heap. */
+const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count);
+
+/* The two writes that set disc index's Widescreen to an aspect: 1 for
+ * 16:9, 2 for 16:10, 3 for 21:9, 4 for 32:9. Returns how many it put
+ * in factors, 0 for no disc or another aspect. */
+size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect,
+		lrps2_patch_write_t *factors);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

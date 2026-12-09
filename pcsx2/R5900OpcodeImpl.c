@@ -24,6 +24,8 @@
 #include "GSVideoMode.h"
 #include "CDVD/CDVD.h"
 #include "ps2/BiosTools.h"
+#include "../patch_manager/slus20001/native_pose.h"
+#include "../patch_manager/slus20001/pose/generated.h"
 
 /* The three instructions that mark the EE thread list, matched against the
  * code stream to find where it lives. Only this scan uses them. */
@@ -940,7 +942,21 @@ void intSYSCALL(void)
 	cpuException(0x20, cpuRegs.branch);
 }
 
+void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
+uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t, uint32_t, unsigned char *, size_t);
+
 void intBREAK(void) {
+	if (!cpuRegs.branch && lrps2_ttt_pose_break_hook &&
+		(cpuRegs.code == TTT_POSE_BREAK_ENTRY || cpuRegs.code == TTT_POSE_BREAK_POST))
+	{
+		u32 next = lrps2_ttt_pose_break_hook(cpuRegs.pc, cpuRegs.code,
+			eeMem ? eeMem->Main : NULL, ps2_exposed_ram);
+		if (next)
+		{
+			cpuRegs.pc = next;
+			return;
+		}
+	}
 	cpuRegs.pc -= 4;
 	cpuException(0x24, cpuRegs.branch);
 }

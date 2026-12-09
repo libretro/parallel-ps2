@@ -1,15 +1,8 @@
-/* Built-in enhancement patches, offered per game as core options. */
-
-#include <string.h>
-
-#include "patch_manager.h"
-#include "patch_manager/ttt_pose/generated.h"
-
-#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
-
-int lrps2_patch_fields_shown_whole;
-
-#include "../patch_manager/ridge_racer_v/patches.h"
+/* Tekken Tag Tournament: SLUS-20001, executable CRC 67454C1E. */
+#ifndef LRPS2_PATCH_SLUS20001_H
+#define LRPS2_PATCH_SLUS20001_H
+#include "../patch_manager.h"
+#include "pose/generated.h"
 
 /* Code Optimizations, SLUS-20001.
  * The LZSS copy loop uses an end pointer and its branch delay slot,
@@ -411,7 +404,7 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
  *   guarded interpolation below. The helper shares the original immutable
  *   current snapshot and restores render fields after the same DMA fence;
  *   it adds no entries to the already tightly bounded restore log.
- *   Source, generator and ABI stubs: patch_manager/ttt_pose/.
+ *   Source, generator and ABI stubs: patch_manager/slus20001/pose/.
  * - The loop's call of its first draw stage (0x357808) goes to the
  *   patch, which gives the draw the state for the picture's time, and
  *   its call of the logic (0x357838) to the part that puts the state
@@ -540,7 +533,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F83F0u, 0x00001025u}, {0x000F83F4u, 0x00000000u}, {0x000F83F8u, 0x8CC200B4u}, {0x000F83FCu, 0x1462FFFBu},
 	{0x000F8400u, 0x00000000u}, {0x000F8404u, 0x1000FFEAu}, {0x000F8408u, 0x8CC300B8u}, {0x000F840Cu, 0x00000000u},
 	{0x000F8410u, 0x3C02005Fu}, {0x000F8414u, 0x3C08000Fu}, {0x000F8418u, 0x94425C18u}, {0x000F841Cu, 0x3508FF18u},
-	{0x000F8420u, 0x8D030000u}, {0x000F8424u, 0x3C040008u}, {0x000F8428u, 0x27BDFEE0u}, {0x000F842Cu, 0x00441025u},
+	{0x000F8420u, 0x8D030000u}, {0x000F8424u, 0x3C040009u}, {0x000F8428u, 0x27BDFEE0u}, {0x000F842Cu, 0x00441025u},
 	{0x000F8430u, 0xFFBF0118u}, {0x000F8434u, 0xFFBE0110u}, {0x000F8438u, 0xFFB70108u}, {0x000F843Cu, 0xFFB60100u},
 	{0x000F8440u, 0xFFB500F8u}, {0x000F8444u, 0xFFB400F0u}, {0x000F8448u, 0xFFB300E8u}, {0x000F844Cu, 0xFFB200E0u},
 	{0x000F8450u, 0xFFB100D8u}, {0x000F8454u, 0x10620022u}, {0x000F8458u, 0xFFB000D0u}, {0x000F845Cu, 0xAD000014u},
@@ -657,14 +650,14 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F8B40u, 0x3C020010u}, {0x000F8B44u, 0x24020002u}, {0x000F8B48u, 0x3C03000Fu}, {0x000F8B4Cu, 0x3463FF2Cu},
 	{0x000F8B50u, 0xAC620000u}, {0x000F8B54u, 0x240B0001u}, {0x000F8B58u, 0x3C020010u}, {0x000F8B5Cu, 0xC446A3E8u},
 	{0x000F8B60u, 0x3C020010u}, {0x000F8B64u, 0xC445A404u}, {0x000F8B68u, 0x3C020010u}, {0x000F8B6Cu, 0x245EA2E8u},
-	{0x000F8B70u, 0x3C02000Cu}, {0x000F8B74u, 0x3454C000u}, {0x000F8B78u, 0x3C020043u}, {0x000F8B7Cu, 0xAFBE00B4u},
+	{0x000F8B70u, 0x3C02000Cu}, {0x000F8B74u, 0x3454C200u}, {0x000F8B78u, 0x3C020043u}, {0x000F8B7Cu, 0xAFBE00B4u},
 	{0x000F8B80u, 0x3C18000Au}, {0x000F8B84u, 0x24573400u}, {0x000F8B88u, 0x0160A825u}, {0x000F8B8Cu, 0x3C030075u},
 	{0x000F8B90u, 0x34633900u}, {0x000F8B94u, 0x12E30390u}, {0x000F8B98u, 0x8FC2000Cu}, {0x000F8B9Cu, 0x3C0301FAu},
 	{0x000F8BA0u, 0x3463DBF0u}, {0x000F8BA4u, 0x12E300A4u}, {0x000F8BA8u, 0x00000000u}, {0x000F8BACu, 0x3057FFFFu},
 	{0x000F8BB0u, 0x12E0005Fu}, {0x000F8BB4u, 0x8FA200B4u}, {0x000F8BB8u, 0x03C21823u}, {0x000F8BBCu, 0x04610002u},
 	{0x000F8BC0u, 0x00031083u}, {0x000F8BC4u, 0x24420003u}, {0x000F8BC8u, 0x00021083u}, {0x000F8BCCu, 0x240FFFFFu},
 	{0x000F8BD0u, 0x004F7806u}, {0x000F8BD4u, 0x31EF0001u}, {0x000F8BD8u, 0x3C11000Du}, {0x000F8BDCu, 0x0000B025u},
-	{0x000F8BE0u, 0x24100010u}, {0x000F8BE4u, 0x3631FFF9u}, {0x000F8BE8u, 0xAFAF00A0u}, {0x000F8BECu, 0x8FCE0008u},
+	{0x000F8BE0u, 0x24100010u}, {0x000F8BE4u, 0x3631DFF9u}, {0x000F8BE8u, 0xAFAF00A0u}, {0x000F8BECu, 0x8FCE0008u},
 	{0x000F8BF0u, 0x8FC20000u}, {0x000F8BF4u, 0x8FD90004u}, {0x000F8BF8u, 0x02CE7018u}, {0x000F8BFCu, 0x16A00088u},
 	{0x000F8C00u, 0x01C27021u}, {0x000F8C04u, 0x8FA200A0u}, {0x000F8C08u, 0x1040000Au}, {0x000F8C0Cu, 0x24130001u},
 	{0x000F8C10u, 0x001910C0u}, {0x000F8C14u, 0x02821021u}, {0x000F8C18u, 0x0051102Bu}, {0x000F8C1Cu, 0x10400005u},
@@ -803,7 +796,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F9460u, 0x15C6FFFBu}, {0x000F9464u, 0xAD42FFFCu}, {0x000F9468u, 0x24A80001u}, {0x000F946Cu, 0x110F014Cu},
 	{0x000F9470u, 0x00806025u}, {0x000F9474u, 0x8FA200A0u}, {0x000F9478u, 0x26100150u}, {0x000F947Cu, 0x26310058u},
 	{0x000F9480u, 0x00471021u}, {0x000F9484u, 0x1320FF82u}, {0x000F9488u, 0xAFA200A0u}, {0x000F948Cu, 0x8FA900BCu},
-	{0x000F9490u, 0x0240F025u}, {0x000F9494u, 0x24190001u}, {0x000F9498u, 0x3C02000Du}, {0x000F949Cu, 0x3442FFF9u},
+	{0x000F9490u, 0x0240F025u}, {0x000F9494u, 0x24190001u}, {0x000F9498u, 0x3C02000Du}, {0x000F949Cu, 0x3442DFF9u},
 	{0x000F94A0u, 0x8FB100B0u}, {0x000F94A4u, 0x0122482Bu}, {0x000F94A8u, 0x24020001u}, {0x000F94ACu, 0x0049C80Au},
 	{0x000F94B0u, 0x00009025u}, {0x000F94B4u, 0x00008025u}, {0x000F94B8u, 0x2413000Eu}, {0x000F94BCu, 0xAFB500A0u},
 	{0x000F94C0u, 0xAFB600A4u}, {0x000F94C4u, 0x00124080u}, {0x000F94C8u, 0x0308B021u}, {0x000F94CCu, 0x0000A825u},
@@ -947,7 +940,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F9D60u, 0xFFB00010u}, {0x000F9D64u, 0x8C420008u}, {0x000F9D68u, 0x1440005Fu}, {0x000F9D6Cu, 0x3C030006u},
 	{0x000F9D70u, 0x3C05000Fu}, {0x000F9D74u, 0x34A5FF00u}, {0x000F9D78u, 0x8CA20000u}, {0x000F9D7Cu, 0x2444003Cu},
 	{0x000F9D80u, 0x2C83005Bu}, {0x000F9D84u, 0x38660001u}, {0x000F9D88u, 0xACA40000u}, {0x000F9D8Cu, 0x14600070u},
-	{0x000F9D90u, 0xACA60004u}, {0x000F9D94u, 0x3C03005Fu}, {0x000F9D98u, 0x94635C18u}, {0x000F9D9Cu, 0x3C040008u},
+	{0x000F9D90u, 0xACA60004u}, {0x000F9D94u, 0x3C03005Fu}, {0x000F9D98u, 0x94635C18u}, {0x000F9D9Cu, 0x3C040009u},
 	{0x000F9DA0u, 0x2442FFE2u}, {0x000F9DA4u, 0x00641825u}, {0x000F9DA8u, 0xACA30018u}, {0x000F9DACu, 0x11000016u},
 	{0x000F9DB0u, 0xACA20000u}, {0x000F9DB4u, 0x3C02000Fu}, {0x000F9DB8u, 0x3442FF08u}, {0x000F9DBCu, 0x24030001u},
 	{0x000F9DC0u, 0xAC430000u}, {0x000F9DC4u, 0x3C020035u}, {0x000F9DC8u, 0x244278F0u}, {0x000F9DCCu, 0x0040F809u},
@@ -975,7 +968,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000F9F20u, 0x3C02000Fu}, {0x000F9F24u, 0x3442FF14u}, {0x000F9F28u, 0xAC400000u}, {0x000F9F2Cu, 0x3C05000Fu},
 	{0x000F9F30u, 0x34A5FF00u}, {0x000F9F34u, 0x8CA20000u}, {0x000F9F38u, 0x2444003Cu}, {0x000F9F3Cu, 0x2C83005Bu},
 	{0x000F9F40u, 0x38660001u}, {0x000F9F44u, 0xACA40000u}, {0x000F9F48u, 0x1060FF92u}, {0x000F9F4Cu, 0xACA60004u},
-	{0x000F9F50u, 0x3C06005Fu}, {0x000F9F54u, 0x94C35C18u}, {0x000F9F58u, 0xDFBF0058u}, {0x000F9F5Cu, 0x3C040008u},
+	{0x000F9F50u, 0x3C06005Fu}, {0x000F9F54u, 0x94C35C18u}, {0x000F9F58u, 0xDFBF0058u}, {0x000F9F5Cu, 0x3C040009u},
 	{0x000F9F60u, 0x2463FFFFu}, {0x000F9F64u, 0x3063FFFFu}, {0x000F9F68u, 0x00642025u}, {0x000F9F6Cu, 0xDFBE0050u},
 	{0x000F9F70u, 0xDFB70048u}, {0x000F9F74u, 0xDFB60040u}, {0x000F9F78u, 0xDFB50038u}, {0x000F9F7Cu, 0xDFB40030u},
 	{0x000F9F80u, 0xDFB30028u}, {0x000F9F84u, 0xDFB20020u}, {0x000F9F88u, 0xDFB10018u}, {0x000F9F8Cu, 0xDFB00010u},
@@ -1002,7 +995,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000FA0D0u, 0x10600008u}, {0x000FA0D4u, 0x3C02000Fu}, {0x000FA0D8u, 0x8C820000u}, {0x000FA0DCu, 0x8C851000u},
 	{0x000FA0E0u, 0x00451025u}, {0x000FA0E4u, 0x30420100u}, {0x000FA0E8u, 0x1440FFF9u}, {0x000FA0ECu, 0x2463FFFFu},
 	{0x000FA0F0u, 0x3C02000Fu}, {0x000FA0F4u, 0x3442FF10u}, {0x000FA0F8u, 0x8C460000u}, {0x000FA0FCu, 0x3C02000Cu},
-	{0x000FA100u, 0x3442C001u}, {0x000FA104u, 0x00C2182Bu}, {0x000FA108u, 0x14600007u}, {0x000FA10Cu, 0x2442FFFFu},
+	{0x000FA100u, 0x3442C201u}, {0x000FA104u, 0x00C2182Bu}, {0x000FA108u, 0x14600007u}, {0x000FA10Cu, 0x2442FFFFu},
 	{0x000FA110u, 0x8C450004u}, {0x000FA114u, 0x8C440000u}, {0x000FA118u, 0x24420008u}, {0x000FA11Cu, 0x0046182Bu},
 	{0x000FA120u, 0x1460FFFBu}, {0x000FA124u, 0xAC850000u}, {0x000FA128u, TTT_POSE_RESTORE_JUMP}, {0x000FA12Cu, 0x00000000u},
 	{0x000FA130u, 0x8C430008u}, {0x000FA134u, 0x1060FF0Eu}, {0x000FA138u, 0xAC400000u}, {0x000FA13Cu, 0x0C03E066u},
@@ -1046,7 +1039,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x000FA390u, 0x00000000u}, {0x000FA394u, 0x00000080u}, {0x000FA398u, 0x0076D530u}, {0x000FA39Cu, 0x00000018u},
 	{0x000FA3A0u, 0x00000160u}, {0x000FA3A4u, 0x80000200u}, {0x000FA3A8u, 0x01FADBF0u}, {0x000FA3ACu, 0x00000030u},
 	{0x000FA3B0u, 0x00000000u}, {0x000FA3B4u, 0x00000060u}, {0x000FA3B8u, 0x00879420u}, {0x000FA3BCu, 0x00000010u},
-	{0x000FA3C0u, 0x00000040u}, {0x000FA3C4u, 0x80000220u}, {0x000FA3C8u, 0x00884EE0u}, {0x000FA3CCu, 0x00000010u},
+	{0x000FA3C0u, 0x00000040u}, {0x000FA3C4u, 0x80000228u}, {0x000FA3C8u, 0x00884EE0u}, {0x000FA3CCu, 0x00000010u},
 	{0x000FA3D0u, 0x00000040u}, {0x000FA3D4u, 0x80000220u}, {0x000FA3D8u, 0x00000000u}, {0x000FA3DCu, 0x00000000u},
 	{0x000FA3E0u, 0x3E000000u}, {0x000FA3E4u, 0x3F000000u}, {0x000FA3E8u, 0xBF800000u}, {0x000FA3ECu, 0x3C360B60u},
 	{0x000FA3F0u, 0x3E800000u}, {0x000FA3F4u, 0x44FA0000u}, {0x000FA3F8u, 0x43480000u}, {0x000FA3FCu, 0x40200000u},
@@ -1054,7 +1047,7 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x00357C10u, 0x0C03E874u}, {0x00357BF8u, 0x0C03E87Eu}, {0x003578CCu, 0x0C03E856u}, {0x003578D4u, 0x0C03E860u},
 	{0x003578DCu, 0x0C03E86Au}, {0x0039E268u, 0x0803E893u}, {0x0039E26Cu, 0x00000000u}, {0x0039E294u, 0x3C020010u},
 	{0x0039E298u, 0x8C42FF38u},
-#include "patch_manager/ttt_pose/generated.inc"
+#include "pose/generated.inc"
 };
 
 static const lrps2_patch_write_t slus20001_120[] = {
@@ -1124,7 +1117,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F83F0u, 0x00001025u}, {0x000F83F4u, 0x00000000u}, {0x000F83F8u, 0x8CC200B4u}, {0x000F83FCu, 0x1462FFFBu},
 	{0x000F8400u, 0x00000000u}, {0x000F8404u, 0x1000FFEAu}, {0x000F8408u, 0x8CC300B8u}, {0x000F840Cu, 0x00000000u},
 	{0x000F8410u, 0x3C02005Fu}, {0x000F8414u, 0x3C08000Fu}, {0x000F8418u, 0x94425C18u}, {0x000F841Cu, 0x3508FF18u},
-	{0x000F8420u, 0x8D030000u}, {0x000F8424u, 0x3C040008u}, {0x000F8428u, 0x27BDFEE0u}, {0x000F842Cu, 0x00441025u},
+	{0x000F8420u, 0x8D030000u}, {0x000F8424u, 0x3C040009u}, {0x000F8428u, 0x27BDFEE0u}, {0x000F842Cu, 0x00441025u},
 	{0x000F8430u, 0xFFBF0118u}, {0x000F8434u, 0xFFBE0110u}, {0x000F8438u, 0xFFB70108u}, {0x000F843Cu, 0xFFB60100u},
 	{0x000F8440u, 0xFFB500F8u}, {0x000F8444u, 0xFFB400F0u}, {0x000F8448u, 0xFFB300E8u}, {0x000F844Cu, 0xFFB200E0u},
 	{0x000F8450u, 0xFFB100D8u}, {0x000F8454u, 0x10620022u}, {0x000F8458u, 0xFFB000D0u}, {0x000F845Cu, 0xAD000014u},
@@ -1241,14 +1234,14 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F8B40u, 0x3C020010u}, {0x000F8B44u, 0x24020002u}, {0x000F8B48u, 0x3C03000Fu}, {0x000F8B4Cu, 0x3463FF2Cu},
 	{0x000F8B50u, 0xAC620000u}, {0x000F8B54u, 0x240B0001u}, {0x000F8B58u, 0x3C020010u}, {0x000F8B5Cu, 0xC446A3E8u},
 	{0x000F8B60u, 0x3C020010u}, {0x000F8B64u, 0xC445A404u}, {0x000F8B68u, 0x3C020010u}, {0x000F8B6Cu, 0x245EA2E8u},
-	{0x000F8B70u, 0x3C02000Cu}, {0x000F8B74u, 0x3454C000u}, {0x000F8B78u, 0x3C020043u}, {0x000F8B7Cu, 0xAFBE00B4u},
+	{0x000F8B70u, 0x3C02000Cu}, {0x000F8B74u, 0x3454C200u}, {0x000F8B78u, 0x3C020043u}, {0x000F8B7Cu, 0xAFBE00B4u},
 	{0x000F8B80u, 0x3C18000Au}, {0x000F8B84u, 0x24573400u}, {0x000F8B88u, 0x0160A825u}, {0x000F8B8Cu, 0x3C030075u},
 	{0x000F8B90u, 0x34633900u}, {0x000F8B94u, 0x12E30390u}, {0x000F8B98u, 0x8FC2000Cu}, {0x000F8B9Cu, 0x3C0301FAu},
 	{0x000F8BA0u, 0x3463DBF0u}, {0x000F8BA4u, 0x12E300A4u}, {0x000F8BA8u, 0x00000000u}, {0x000F8BACu, 0x3057FFFFu},
 	{0x000F8BB0u, 0x12E0005Fu}, {0x000F8BB4u, 0x8FA200B4u}, {0x000F8BB8u, 0x03C21823u}, {0x000F8BBCu, 0x04610002u},
 	{0x000F8BC0u, 0x00031083u}, {0x000F8BC4u, 0x24420003u}, {0x000F8BC8u, 0x00021083u}, {0x000F8BCCu, 0x240FFFFFu},
 	{0x000F8BD0u, 0x004F7806u}, {0x000F8BD4u, 0x31EF0001u}, {0x000F8BD8u, 0x3C11000Du}, {0x000F8BDCu, 0x0000B025u},
-	{0x000F8BE0u, 0x24100010u}, {0x000F8BE4u, 0x3631FFF9u}, {0x000F8BE8u, 0xAFAF00A0u}, {0x000F8BECu, 0x8FCE0008u},
+	{0x000F8BE0u, 0x24100010u}, {0x000F8BE4u, 0x3631DFF9u}, {0x000F8BE8u, 0xAFAF00A0u}, {0x000F8BECu, 0x8FCE0008u},
 	{0x000F8BF0u, 0x8FC20000u}, {0x000F8BF4u, 0x8FD90004u}, {0x000F8BF8u, 0x02CE7018u}, {0x000F8BFCu, 0x16A00088u},
 	{0x000F8C00u, 0x01C27021u}, {0x000F8C04u, 0x8FA200A0u}, {0x000F8C08u, 0x1040000Au}, {0x000F8C0Cu, 0x24130001u},
 	{0x000F8C10u, 0x001910C0u}, {0x000F8C14u, 0x02821021u}, {0x000F8C18u, 0x0051102Bu}, {0x000F8C1Cu, 0x10400005u},
@@ -1387,7 +1380,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F9460u, 0x15C6FFFBu}, {0x000F9464u, 0xAD42FFFCu}, {0x000F9468u, 0x24A80001u}, {0x000F946Cu, 0x110F014Cu},
 	{0x000F9470u, 0x00806025u}, {0x000F9474u, 0x8FA200A0u}, {0x000F9478u, 0x26100150u}, {0x000F947Cu, 0x26310058u},
 	{0x000F9480u, 0x00471021u}, {0x000F9484u, 0x1320FF82u}, {0x000F9488u, 0xAFA200A0u}, {0x000F948Cu, 0x8FA900BCu},
-	{0x000F9490u, 0x0240F025u}, {0x000F9494u, 0x24190001u}, {0x000F9498u, 0x3C02000Du}, {0x000F949Cu, 0x3442FFF9u},
+	{0x000F9490u, 0x0240F025u}, {0x000F9494u, 0x24190001u}, {0x000F9498u, 0x3C02000Du}, {0x000F949Cu, 0x3442DFF9u},
 	{0x000F94A0u, 0x8FB100B0u}, {0x000F94A4u, 0x0122482Bu}, {0x000F94A8u, 0x24020001u}, {0x000F94ACu, 0x0049C80Au},
 	{0x000F94B0u, 0x00009025u}, {0x000F94B4u, 0x00008025u}, {0x000F94B8u, 0x2413000Eu}, {0x000F94BCu, 0xAFB500A0u},
 	{0x000F94C0u, 0xAFB600A4u}, {0x000F94C4u, 0x00124080u}, {0x000F94C8u, 0x0308B021u}, {0x000F94CCu, 0x0000A825u},
@@ -1531,7 +1524,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F9D60u, 0xFFB00010u}, {0x000F9D64u, 0x8C420008u}, {0x000F9D68u, 0x1440005Fu}, {0x000F9D6Cu, 0x3C030006u},
 	{0x000F9D70u, 0x3C05000Fu}, {0x000F9D74u, 0x34A5FF00u}, {0x000F9D78u, 0x8CA20000u}, {0x000F9D7Cu, 0x2444003Cu},
 	{0x000F9D80u, 0x2C830079u}, {0x000F9D84u, 0x38660001u}, {0x000F9D88u, 0xACA40000u}, {0x000F9D8Cu, 0x14600070u},
-	{0x000F9D90u, 0xACA60004u}, {0x000F9D94u, 0x3C03005Fu}, {0x000F9D98u, 0x94635C18u}, {0x000F9D9Cu, 0x3C040008u},
+	{0x000F9D90u, 0xACA60004u}, {0x000F9D94u, 0x3C03005Fu}, {0x000F9D98u, 0x94635C18u}, {0x000F9D9Cu, 0x3C040009u},
 	{0x000F9DA0u, 0x2442FFC4u}, {0x000F9DA4u, 0x00641825u}, {0x000F9DA8u, 0xACA30018u}, {0x000F9DACu, 0x11000016u},
 	{0x000F9DB0u, 0xACA20000u}, {0x000F9DB4u, 0x3C02000Fu}, {0x000F9DB8u, 0x3442FF08u}, {0x000F9DBCu, 0x24030001u},
 	{0x000F9DC0u, 0xAC430000u}, {0x000F9DC4u, 0x3C020035u}, {0x000F9DC8u, 0x244278F0u}, {0x000F9DCCu, 0x0040F809u},
@@ -1559,7 +1552,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000F9F20u, 0x3C02000Fu}, {0x000F9F24u, 0x3442FF14u}, {0x000F9F28u, 0xAC400000u}, {0x000F9F2Cu, 0x3C05000Fu},
 	{0x000F9F30u, 0x34A5FF00u}, {0x000F9F34u, 0x8CA20000u}, {0x000F9F38u, 0x2444003Cu}, {0x000F9F3Cu, 0x2C830079u},
 	{0x000F9F40u, 0x38660001u}, {0x000F9F44u, 0xACA40000u}, {0x000F9F48u, 0x1060FF92u}, {0x000F9F4Cu, 0xACA60004u},
-	{0x000F9F50u, 0x3C06005Fu}, {0x000F9F54u, 0x94C35C18u}, {0x000F9F58u, 0xDFBF0058u}, {0x000F9F5Cu, 0x3C040008u},
+	{0x000F9F50u, 0x3C06005Fu}, {0x000F9F54u, 0x94C35C18u}, {0x000F9F58u, 0xDFBF0058u}, {0x000F9F5Cu, 0x3C040009u},
 	{0x000F9F60u, 0x2463FFFFu}, {0x000F9F64u, 0x3063FFFFu}, {0x000F9F68u, 0x00642025u}, {0x000F9F6Cu, 0xDFBE0050u},
 	{0x000F9F70u, 0xDFB70048u}, {0x000F9F74u, 0xDFB60040u}, {0x000F9F78u, 0xDFB50038u}, {0x000F9F7Cu, 0xDFB40030u},
 	{0x000F9F80u, 0xDFB30028u}, {0x000F9F84u, 0xDFB20020u}, {0x000F9F88u, 0xDFB10018u}, {0x000F9F8Cu, 0xDFB00010u},
@@ -1586,7 +1579,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000FA0D0u, 0x10600008u}, {0x000FA0D4u, 0x3C02000Fu}, {0x000FA0D8u, 0x8C820000u}, {0x000FA0DCu, 0x8C851000u},
 	{0x000FA0E0u, 0x00451025u}, {0x000FA0E4u, 0x30420100u}, {0x000FA0E8u, 0x1440FFF9u}, {0x000FA0ECu, 0x2463FFFFu},
 	{0x000FA0F0u, 0x3C02000Fu}, {0x000FA0F4u, 0x3442FF10u}, {0x000FA0F8u, 0x8C460000u}, {0x000FA0FCu, 0x3C02000Cu},
-	{0x000FA100u, 0x3442C001u}, {0x000FA104u, 0x00C2182Bu}, {0x000FA108u, 0x14600007u}, {0x000FA10Cu, 0x2442FFFFu},
+	{0x000FA100u, 0x3442C201u}, {0x000FA104u, 0x00C2182Bu}, {0x000FA108u, 0x14600007u}, {0x000FA10Cu, 0x2442FFFFu},
 	{0x000FA110u, 0x8C450004u}, {0x000FA114u, 0x8C440000u}, {0x000FA118u, 0x24420008u}, {0x000FA11Cu, 0x0046182Bu},
 	{0x000FA120u, 0x1460FFFBu}, {0x000FA124u, 0xAC850000u}, {0x000FA128u, TTT_POSE_RESTORE_JUMP}, {0x000FA12Cu, 0x00000000u},
 	{0x000FA130u, 0x8C430008u}, {0x000FA134u, 0x1060FF0Eu}, {0x000FA138u, 0xAC400000u}, {0x000FA13Cu, 0x0C03E066u},
@@ -1630,7 +1623,7 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x000FA390u, 0x00000000u}, {0x000FA394u, 0x00000080u}, {0x000FA398u, 0x0076D530u}, {0x000FA39Cu, 0x00000018u},
 	{0x000FA3A0u, 0x00000160u}, {0x000FA3A4u, 0x80000200u}, {0x000FA3A8u, 0x01FADBF0u}, {0x000FA3ACu, 0x00000030u},
 	{0x000FA3B0u, 0x00000000u}, {0x000FA3B4u, 0x00000060u}, {0x000FA3B8u, 0x00879420u}, {0x000FA3BCu, 0x00000010u},
-	{0x000FA3C0u, 0x00000040u}, {0x000FA3C4u, 0x80000220u}, {0x000FA3C8u, 0x00884EE0u}, {0x000FA3CCu, 0x00000010u},
+	{0x000FA3C0u, 0x00000040u}, {0x000FA3C4u, 0x80000228u}, {0x000FA3C8u, 0x00884EE0u}, {0x000FA3CCu, 0x00000010u},
 	{0x000FA3D0u, 0x00000040u}, {0x000FA3D4u, 0x80000220u}, {0x000FA3D8u, 0x00000000u}, {0x000FA3DCu, 0x00000000u},
 	{0x000FA3E0u, 0x3E000000u}, {0x000FA3E4u, 0x3F000000u}, {0x000FA3E8u, 0xBF800000u}, {0x000FA3ECu, 0x3C088888u},
 	{0x000FA3F0u, 0x3E800000u}, {0x000FA3F4u, 0x44FA0000u}, {0x000FA3F8u, 0x43480000u}, {0x000FA3FCu, 0x40200000u},
@@ -1638,221 +1631,8 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x00357C10u, 0x0C03E874u}, {0x00357BF8u, 0x0C03E87Eu}, {0x003578CCu, 0x0C03E856u}, {0x003578D4u, 0x0C03E860u},
 	{0x003578DCu, 0x0C03E86Au}, {0x0039E268u, 0x0803E893u}, {0x0039E26Cu, 0x00000000u}, {0x0039E294u, 0x3C020010u},
 	{0x0039E298u, 0x8C42FF38u},
-#include "patch_manager/ttt_pose/generated.inc"
+#include "pose/generated.inc"
 };
-
-typedef struct patch_manager_game
-{
-	const char *serial;
-	int title;
-	const lrps2_patch_write_t *off;
-	const lrps2_patch_write_t *fps60;
-	const lrps2_patch_write_t *fps90;
-	const lrps2_patch_write_t *fps120;
-	const lrps2_patch_write_t *gfx_off;
-	const lrps2_patch_write_t *gfx;
-	const lrps2_patch_write_t *interlaced;
-	const lrps2_patch_write_t *progressive;
-	const lrps2_patch_write_t *menus;
-	const lrps2_patch_write_t *wide_off;
-	const lrps2_patch_write_t *wide;
-	uint32_t wide_factors;
-	uint32_t crc;
-	unsigned num_off;
-	unsigned num60;
-	unsigned num90;
-	unsigned num120;
-	unsigned num_gfx_off;
-	unsigned num_gfx;
-	unsigned num_interlaced;
-	unsigned num_progressive;
-	unsigned num_menus;
-	unsigned num_wide_off;
-	unsigned num_wide;
-} patch_manager_game_t;
-
-static const patch_manager_game_t games[] = {
-	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,
-		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive, slps20001_menus,
-		slps20001_wide_off, slps20001_wide, SLPS20001_WIDE_FACTORS, 0x4F9C7FCFu,
-		COUNT(slps20001_off), COUNT(slps20001_60), COUNT(slps20001_90), COUNT(slps20001_120),
-		COUNT(slps20001_gfx_off), COUNT(slps20001_gfx),
-		COUNT(slps20001_interlaced), COUNT(slps20001_progressive), COUNT(slps20001_menus),
-		COUNT(slps20001_wide_off), COUNT(slps20001_wide)},
-	{"SLUS-20001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, slus20001_off, slus20001_off, slus20001_90, slus20001_120,
-		slus20001_gfx_off, slus20001_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x67454C1Eu,
-		COUNT(slus20001_off), COUNT(slus20001_off), COUNT(slus20001_90), COUNT(slus20001_120),
-		COUNT(slus20001_gfx_off), COUNT(slus20001_gfx), 0, 0, 0, 0, 0},
-	{"SLUS-20002", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slus20002_off, slus20002_60, slus20002_90, slus20002_120,
-		slus20002_gfx_off, slus20002_gfx, slus20002_interlaced, slus20002_progressive, slus20002_menus,
-		slus20002_wide_off, slus20002_wide, SLUS20002_WIDE_FACTORS, 0x06AD9CA0u,
-		COUNT(slus20002_off), COUNT(slus20002_60), COUNT(slus20002_90), COUNT(slus20002_120),
-		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx),
-		COUNT(slus20002_interlaced), COUNT(slus20002_progressive), COUNT(slus20002_menus),
-		COUNT(slus20002_wide_off), COUNT(slus20002_wide)}
-};
-
-unsigned lrps2_patch_manager_fps(const char *value)
-{
-	if (!value)
-		return 0;
-	if (!strcmp(value, "60"))
-		return 60;
-	if (!strcmp(value, "90"))
-		return 90;
-	if (!strcmp(value, "120"))
-		return 120;
-	return 0;
-}
-
-unsigned lrps2_patch_manager_vblank_hz(unsigned fps)
-{
-	return (fps == 60 || fps == 90 || fps == 120) ? fps : 0;
-}
-
-int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps)
-{
-	if (fps == 120)
-		return 3;
-	/* a turn of this loop that draws a picture between two states and
-	 * steps the logic too is a long one */
-	if (fps == 90)
-		return title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? 3 : 2;
-	return 0;
-}
-
-size_t lrps2_patch_manager_games(void)
-{
-	return COUNT(games);
-}
-
-const char *lrps2_patch_manager_game(size_t index, uint32_t *crc)
-{
-	if (index >= COUNT(games))
-		return NULL;
-	if (crc)
-		*crc = games[index].crc;
-	return games[index].serial;
-}
-
-int lrps2_patch_manager_find(const char *serial, uint32_t crc)
-{
-	size_t i;
-
-	if (!serial)
-		return -1;
-	for (i = 0; i < COUNT(games); i++)
-	{
-		if (games[i].crc == crc && !strcmp(games[i].serial, serial))
-			return (int)i;
-	}
-	return -1;
-}
-
-int lrps2_patch_manager_title(int index)
-{
-	if (index < 0 || (size_t)index >= COUNT(games))
-		return -1;
-	return games[index].title;
-}
-
-const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
-		unsigned fps, size_t *count)
-{
-	const patch_manager_game_t *game;
-
-	*count = 0;
-	if (index < 0 || (size_t)index >= COUNT(games))
-		return NULL;
-	game = &games[index];
-	switch (fps)
-	{
-		case 0:
-			*count = game->num_off;
-			return game->off;
-		case 60:
-			*count = game->num60;
-			return game->fps60;
-		case 90:
-			*count = game->num90;
-			return game->fps90;
-		case 120:
-			*count = game->num120;
-			return game->fps120;
-		default:
-			break;
-	}
-	return NULL;
-}
-
-const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, size_t *count)
-{
-	*count = 0;
-	if (index < 0 || (size_t)index >= COUNT(games))
-		return NULL;
-	if (enabled)
-	{
-		*count = games[index].num_gfx;
-		return games[index].gfx;
-	}
-	*count = games[index].num_gfx_off;
-	return games[index].gfx_off;
-}
-
-const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int mode, size_t *count)
-{
-	*count = 0;
-	if (index < 0 || (size_t)index >= COUNT(games))
-		return NULL;
-	if (mode == LRPS2_PATCH_INTERLACE_ON)
-	{
-		*count = games[index].num_interlaced;
-		return games[index].interlaced;
-	}
-	if (mode == LRPS2_PATCH_INTERLACE_MENUS)
-	{
-		*count = games[index].num_menus;
-		return games[index].menus;
-	}
-	*count = games[index].num_progressive;
-	return games[index].progressive;
-}
-
-const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index, int enabled, size_t *count)
-{
-	*count = 0;
-	if (index < 0 || (size_t)index >= COUNT(games))
-		return NULL;
-	if (enabled)
-	{
-		*count = games[index].num_wide;
-		return games[index].wide;
-	}
-	*count = games[index].num_wide_off;
-	return games[index].wide_off;
-}
-
-size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect, lrps2_patch_write_t *factors)
-{
-	/* 16:9, 16:10, 21:9 and 32:9 over 4:3. */
-	static const float wider[4] = {
-		(16.0f / 9.0f) / (4.0f / 3.0f), (16.0f / 10.0f) / (4.0f / 3.0f),
-		(21.0f / 9.0f) / (4.0f / 3.0f), (32.0f / 9.0f) / (4.0f / 3.0f)
-	};
-	float distance;
-	float height;
-
-	if (index < 0 || (size_t)index >= COUNT(games) || aspect < 1 || aspect > 4
-			|| !games[index].num_wide)
-		return 0;
-	height   = wider[aspect - 1];
-	distance = 1.0f / height;
-	factors[0].address = games[index].wide_factors;
-	factors[1].address = games[index].wide_factors + 4;
-	memcpy(&factors[0].value, &distance, sizeof(distance));
-	memcpy(&factors[1].value, &height, sizeof(height));
-	return 2;
-}
 
 /* USA startup: InitHeap(_end=0x01fcdef0, size=-1). An explicit
  * 0x32110 bytes ends its heap at 32MiB, reserving the cache above it.
@@ -1864,36 +1644,4 @@ static const lrps2_patch_write_t ttt_expansion_boot[] = {
 	{0x003572d0u, 0x3c0501f0u}, {0x003572e4u, 0x24a50000u},
 	{0x00357308u, 0x3c050003u}, {0x00357310u, 0x34a52110u},
 	{0x00400640u, 0x3c020200u}, {0x00400644u, 0x00000000u}};
-static int ttt_expansion_supported(int index)
-{
-	return index >= 0 && (size_t)index < COUNT(games) && games[index].crc == 0x67454c1eu &&
-		   !strcmp(games[index].serial, "SLUS-20001");
-}
-int lrps2_patch_manager_expansion(int index, const char* value,
-	uint32_t ee_ram, uint32_t iop_ram)
-{
-	return ttt_expansion_supported(index) &&
-		   value && !strcmp(value, "Auto") && ee_ram == 0x08000000u && iop_ram == 0x00800000u;
-}
-const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count)
-{
-	*count = 0;
-	if (!ttt_expansion_supported(index))
-		return NULL;
-	*count = COUNT(ttt_expansion_boot);
-	return ttt_expansion_boot;
-}
-
-const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count)
-{
-	*count = 0;
-	if (!ttt_expansion_supported(index))
-		return NULL;
-	*count = 2;
-	return ttt_expansion_boot;
-}
-
-int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
-{
- return ttt_expansion_supported(index) && fast_cdvd && value && !strcmp(value, "Auto");
-}
+#endif

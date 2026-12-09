@@ -8,5 +8,5 @@ FLAGS="${SANFLAGS:-}"
 [ -n "${SANITIZER:-}" ] && FLAGS="-fsanitize=$SANITIZER -fno-sanitize-recover=all"
 ${CC:-cc} -std=gnu89 -O1 -g -D__LIBRETRO__ -Werror=declaration-after-statement \
  $FLAGS -I"$ROOT" -I"$ROOT/libretro" -I"$ROOT/libretro/libretro-common/include" \
- "$DIR/main.c" "$ROOT/libretro/patch_manager.c" -o "$TMP/test"
+ "$DIR/main.c" "$ROOT/patch_manager/patch_manager.c" -o "$TMP/test"
 "$TMP/test"

@@ -3,49 +3,72 @@
  * See docs/patch-ttt-pose.md for hook ownership, bounds and regeneration. */
 #include <stddef.h>
 #include <stdint.h>
-#ifdef TTT_POSE_HOST_TEST
+#if defined(TTT_POSE_HOST_TEST) || defined(TTT_POSE_NATIVE)
 #include <math.h>
+#ifdef TTT_POSE_NATIVE
+static unsigned char *pose_native_ram;
+#define MEM(a) (pose_native_ram + (uint32_t)(a))
+#else
 extern unsigned char *pose_test_ram;
 #define MEM(a) (pose_test_ram + (uint32_t)(a))
+#endif
+#ifndef POSE_SQRT
 #define POSE_SQRT(x) ((float)sqrt((double)(x)))
+#endif
 #else
 #define MEM(a) ((unsigned char *)(uintptr_t)(a))
 extern float ttt_pose_sqrt(float);
 #define POSE_SQRT(x) ttt_pose_sqrt(x)
 #endif
 #include "affine.h"
-#define NODES 98u
-#define ROOT 98u
+#ifndef POSE_API
+#define POSE_API
+#endif
+#define NODES 162u
+#define ROOT 162u
 #define NONE 255u
-#define LOG_BEGIN 0xCC000u
-#define LOG_END 0xDFFF8u
-#define OLD0 0xCAD00u
+#define LOG_BEGIN 0xCC200u
+#define LOG_END 0xDE000u
+#define OLD0 0xCAF00u
 #define MAGIC 0x504F5345u
-#define VERSION 0x80000u
+#define VERSION 0x90000u
+#define POSE0 0xDE000u
 #define U32(a) (*(uint32_t *)MEM(a))
 #define U16(a) (*(uint16_t *)MEM(a))
 typedef struct pose_cache
 {
-   float affine1[NODES + 1][12];
+   float affine1[99][12];
    uint32_t magic, tag, phase, hz;
    unsigned char valid[2], parent[2][NODES], head[2][NODES + 1], next[2][NODES],
        kind[2][NODES];
    float lighting[2][12];
 } pose_cache;
+#ifdef TTT_POSE_NATIVE
+#include "generated.h"
+#define cache (*(pose_cache *)MEM(TTT_POSE_CACHE_BEGIN))
+#define ttt_pose_restores ((uint32_t *)MEM(TTT_POSE_FLAGS))
+#define ttt_pose_counts ((uint32_t *)MEM(TTT_POSE_COUNTS))
+typedef char pose_native_layout[(sizeof(pose_cache) == TTT_POSE_CACHE_SIZE) ? 1 : -1];
+#else
 static pose_cache cache;
 uint32_t ttt_pose_restores[2];
-typedef char pose_size_check[(OLD0 + 99u * 48u < LOG_BEGIN) ? 1 : -1];
+uint32_t ttt_pose_counts[2];
+#endif
+typedef char pose_size_check[(OLD0 + 64u * 48u < LOG_BEGIN &&
+    POSE0 + (NODES + 1u) * 48u <= 0xE0000u) ? 1 : -1];
 static uint32_t fighter(unsigned s)
 {
    return s ? 0x884EE0u : 0x879640u;
 }
 static uint32_t previous(unsigned s)
 {
-   return s ? 0xC24D0u : 0xB9EF0u;
+   return s ? 0xC26D0u : 0xB9EF0u;
 }
 static float *cached_words(unsigned s, unsigned j)
 {
-   return s ? cache.affine1[j] : (float *)MEM(OLD0 + j * 48u);
+   if (!s)
+      return (float *)MEM(POSE0 + j * 48u);
+   return j < 99u ? cache.affine1[j] : (float *)MEM(OLD0 + (j - 99u) * 48u);
 }
 static void cache_matrix(unsigned s, unsigned j, const float *m)
 {
@@ -103,9 +126,9 @@ static int light(float *out, uint32_t f)
                           m[8 + r] * inv[c * 4 + 2];
    return 1;
 }
-void ttt_pose_prepare(void)
+POSE_API void ttt_pose_prepare(void)
 {
-   unsigned s, j, k, depth, changed;
+   unsigned s, i, j, k, n, depth, changed;
    uint32_t f, p, a, b;
    float m[16], old[16], dot, t, lit[12];
    ttt_pose_transform cur, older;
@@ -119,6 +142,7 @@ void ttt_pose_prepare(void)
    if ((cache.tag & 0xFFFF0000u) != VERSION)
    {
       ttt_pose_restores[0] = ttt_pose_restores[1] = 0;
+      ttt_pose_counts[0] = ttt_pose_counts[1] = 0;
       return;
    }
    /* Menus, loading, entrances and camera transitions keep the legacy
@@ -138,8 +162,22 @@ void ttt_pose_prepare(void)
       if (!MEM(f)[0x127] || !MEM(p)[0x127] ||
           U32(f + 0x1Cu) != U32(p + 0x1Cu) || U32(f + 0x20u) != U32(p + 0x20u))
          continue;
+      /* The palette includes up to 64 model-specific procedural joints. */
+      k = U16(f + 0x22u);
+      if (k >= 6u)
+         continue;
+      a = U32(0x1FAB068u + k * 4u);
+      if (a < 0x100000u || a > 0x1FFFFF8u || (a & 3u))
+         continue;
+      n = U32(a + 4u);
+      if (n > 64u)
+         continue;
+      n += 98u;
+      ttt_pose_counts[s] = n;
       changed = 0;
-      for (j = 0; j <= NODES && !changed; j++)
+      for (i = 0; i <= n && !changed; i++)
+      {
+         j = i == n ? ROOT : i;
          for (k = 0; k < 16; k++)
             if (((const uint32_t *)matrix(f, j))[k] !=
                 ((const uint32_t *)matrix(p, j))[k])
@@ -147,9 +185,10 @@ void ttt_pose_prepare(void)
                changed = 1;
                break;
             }
+      }
       if (!changed)
          continue;
-      for (j = 0; j < NODES; j++)
+      for (j = 0; j < n; j++)
       {
          a = U32(f + 0xDB0u + j * 0xC0u + 0xB0u);
          b = U32(p + 0xDB0u + j * 0xC0u + 0xB0u);
@@ -157,28 +196,37 @@ void ttt_pose_prepare(void)
             break;
          if (a == f + 0x560u)
             k = ROOT;
-         else if (a >= f + 0xDB0u && a < f + 0xDB0u + NODES * 0xC0u &&
+         else if (a >= f + 0xDB0u && a < f + 0xDB0u + n * 0xC0u &&
                   !((a - f - 0xDB0u) % 0xC0u))
             k = (a - f - 0xDB0u) / 0xC0u;
          else
             break;
          cache.parent[s][j] = (unsigned char)k;
       }
-      if (j != NODES)
+      if (j != n)
          continue;
-      for (j = 0; j < NODES; j++)
+      for (j = 0; j < n; j++)
       {
          k = j;
          depth = 0;
-         while (k != ROOT && ++depth <= 16)
+         while (k != ROOT && ++depth <= NODES)
             k = cache.parent[s][k];
          if (k != ROOT)
             break;
       }
-      if (j != NODES)
+      if (j != n)
          continue;
-      for (j = 0; j <= NODES; j++)
+      for (i = 0; i <= n; i++)
       {
+         j = i == n ? ROOT : i;
+         /* Procedural accessory joints keep the legacy world pose. Rebuild
+          * their projection/lighting without feeding blended spring poses
+          * into the next simulation update. */
+         if (j >= 98u && j != ROOT)
+         {
+            cache.kind[s][j] = 2;
+            continue;
+         }
          if (!relative(m, p, s, j))
          {
             if (j == ROOT)
@@ -235,7 +283,7 @@ void ttt_pose_prepare(void)
       save:
          cache_matrix(s, j, m);
       }
-      if (j != NODES + 1)
+      if (i != n + 1)
          continue;
       for (k = 0; k < 3; k++)
          if (pose_abs(older.t[k] - cur.t[k]) > 1024.0f)
@@ -246,7 +294,7 @@ void ttt_pose_prepare(void)
          cache.lighting[s][k] += t * (lit[k] - cache.lighting[s][k]);
       for (j = 0; j <= NODES; j++)
          cache.head[s][j] = NONE;
-      for (j = NODES; j > 0; j--)
+      for (j = n; j > 0; j--)
       {
          k = cache.parent[s][j - 1];
          cache.next[s][j - 1] = cache.head[s][k];
@@ -297,19 +345,19 @@ static int stage(unsigned s, unsigned j, const float *parent)
    {
       load_cached(s, j, local);
       pose_mul(world, parent, local);
-      if (!emit(s, 0, world, 16, 0))
-         return 0;
-      pose_mul(derived, (const float *)MEM(0x4334C0u), world);
-      if (!emit(s, 0, derived, 16, 0))
-         return 0;
-      for (c = 0; c < 3; c++)
-         for (r = 0; r < 4; r++)
-            derived[c * 4 + r] = lighting[r] * world[c * 4] +
-                                 lighting[4 + r] * world[c * 4 + 1] +
-                                 lighting[8 + r] * world[c * 4 + 2];
-      if (!emit(s, 0, derived, 12, 0))
-         return 0;
    }
+   if (!emit(s, 0, world, 16, 0))
+      return 0;
+   pose_mul(derived, (const float *)MEM(0x4334C0u), world);
+   if (!emit(s, 0, derived, 16, 0))
+      return 0;
+   for (c = 0; c < 3; c++)
+      for (r = 0; r < 4; r++)
+         derived[c * 4 + r] = lighting[r] * world[c * 4] +
+                              lighting[4 + r] * world[c * 4 + 1] +
+                              lighting[8 + r] * world[c * 4 + 2];
+   if (!emit(s, 0, derived, 12, 0))
+      return 0;
    cache_matrix(s, j, world);
    child = cache.head[s][j];
    while (child != NONE)
@@ -343,8 +391,7 @@ static void side_commit(unsigned s)
    const float *lighting = cache.lighting[s];
    load_cached(s, ROOT, world);
    emit(s, 0x560u, world, 16, 1);
-   for (j = 0; j < NODES; j++)
-      if (cache.kind[s][j] != 2)
+   for (j = 0; j < ttt_pose_counts[s]; j++)
       {
          load_cached(s, j, world);
          emit(s, 0xDB0u + j * 0xC0u, world, 16, 1);
@@ -358,7 +405,7 @@ static void side_commit(unsigned s)
          emit(s, 0xDB0u + j * 0xC0u + 128u, derived, 12, 1);
       }
 }
-void ttt_pose_apply(void)
+POSE_API void ttt_pose_apply(void)
 {
    unsigned s;
    if (cache.magic != MAGIC || cache.tag != U32(0xFFF18u) ||
@@ -385,12 +432,13 @@ void ttt_pose_apply(void)
 /* entry.S implements this with integer copies after the guest's DMA fence. */
 void ttt_pose_restore(void)
 {
-   unsigned s, j, k, off, count;
+   unsigned s, i, j, k, off, count;
    for (s = 0; s < 2; s++)
       if (ttt_pose_restores[s] == MAGIC)
       {
-         for (j = 0; j <= NODES; j++)
+         for (i = 0; i <= ttt_pose_counts[s]; i++)
          {
+            j = i == ttt_pose_counts[s] ? ROOT : i;
             off = j == ROOT ? 0x560u : 0xDB0u + j * 0xC0u;
             count = j == ROOT ? 16u : 44u;
             for (k = 0; k < count; k++)

@@ -1049,3 +1049,10 @@ clean:
 	rm -f $(TARGET) $(TARGET_TMP) .build-tag
 
 .PHONY: clean
+
+# Native pose interpolation preserves the portable C reference's multiply/add order.
+ifeq (,$(findstring msvc,$(platform)))
+$(CORE_DIR)/patch_manager/slus20001/native_pose.o: CFLAGS += -fno-fast-math -ffp-contract=off
+else
+$(CORE_DIR)/patch_manager/slus20001/native_pose.o: CFLAGS += /fp:strict
+endif

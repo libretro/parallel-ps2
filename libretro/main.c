@@ -59,7 +59,9 @@
 #include "../pcsx2/VMManager.h"
 #include "../pcsx2/GameDatabase.h"
 #include "patches.h"
-#include "patch_manager.h"
+#include "../patch_manager/patch_manager.h"
+#include "../patch_manager/slus20001/native_pose.h"
+#include "vtlb.h"
 #include "disk_list.h"
 #include "../pcsx2/Patch.h"
 
@@ -2739,6 +2741,8 @@ bool retro_load_game(const struct retro_game_info* game)
 	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
 	patch_ee_cycle_rate = 0;
+	lrps2_ttt_pose_configure(0, 0);
+	lrps2_ttt_pose_write_range = mmap_UnprotectRamRange;
 
 	option_config_defaults();
 	/* No disc, no ELF, the source by the file name, fast boot by the
@@ -3097,6 +3101,8 @@ void retro_unload_game(void)
 	cpu_thread = NULL;
 	vm_set_vm_thread(NULL);
 	libretro_teardown_cpu_thread();
+	lrps2_ttt_pose_configure(0, 0);
+	lrps2_ttt_pose_write_range = NULL;
 	s_python1_content = false;
 
 	retro_set_region(RETRO_REGION_NTSC); /* set back to default */
@@ -3873,12 +3879,14 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		lrps2_patch_manager_fast_io(index, setting_ttt_fast_io_auto ? "Auto" : "OFF",
 			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM);
+	lrps2_ttt_pose_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
+		(fps == 90 || fps == 120), graphics);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
-				(unsigned)writes[i].address, (unsigned)writes[i].value);
+				(unsigned)writes[i].address, (unsigned)lrps2_ttt_pose_patch_word(writes[i].address, writes[i].value));
 		LoadPatchesFromString(line);
 	}
 	if (fps)

@@ -20,6 +20,7 @@ static int pose_finite(float x)
 {
    return x >= -10000000.0f && x <= 10000000.0f;
 }
+#ifndef POSE_MUL_OVERRIDE
 static void pose_mul(float *d, const float *a, const float *b)
 {
    unsigned c, r;
@@ -28,6 +29,9 @@ static void pose_mul(float *d, const float *a, const float *b)
          d[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
                         a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
 }
+#else
+#define pose_mul POSE_MUL_OVERRIDE
+#endif
 static int pose_inverse(float *d, const float *m)
 {
    float det, k;

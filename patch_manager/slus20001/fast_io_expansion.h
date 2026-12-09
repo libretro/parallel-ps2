@@ -1,6 +1,6 @@
 #ifndef LRPS2_TTT_FAST_IO_EXPANSION_H
 #define LRPS2_TTT_FAST_IO_EXPANSION_H
-#include "ttt_fastio.h"
+#include "fast_io.h"
 
 #define TTT_FASTIO_BANK_BYTES 0x80000u
 #define TTT_FASTIO_EXTRA_BYTES 0x100000u

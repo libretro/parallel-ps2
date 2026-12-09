@@ -180,7 +180,21 @@ ttt_pose_restore_bridge:
  nop
  li $t1,0x87a3f0
  li $t2,0xbaca0
+ lui $t5,%hi(ttt_pose_counts+0)
+ lw $t5,%lo(ttt_pose_counts+0)($t5)
+ addiu $t6,$t5,-98
+ sltiu $t6,$t6,65
+ bne $t6,$zero,.Lcount0
+ nop
+ lui $t5,%hi(ttt_pose_counts+4)
+ lw $t5,%lo(ttt_pose_counts+4)($t5)
+ addiu $t6,$t5,-98
+ sltiu $t6,$t6,65
+ bne $t6,$zero,.Lcount1
+ nop
  li $t5,98
+.Lcount1:
+.Lcount0:
 .Ljoint0:
  li $t3,44
 .Lword0:
@@ -209,7 +223,7 @@ ttt_pose_restore_bridge:
  bne $t1,$t6,.Lskip1
  nop
  li $t1,0x885440
- li $t2,0xc2a30
+ li $t2,0xc2c30
  li $t3,16
 .Lroot1:
  lw $t4,0($t2)
@@ -224,7 +238,7 @@ ttt_pose_restore_bridge:
  bne $t3,$zero,.Lroot1
  nop
  li $t1,0x885c90
- li $t2,0xc3280
+ li $t2,0xc3480
  li $t5,98
 .Ljoint1:
  li $t3,44
