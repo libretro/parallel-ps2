@@ -1487,7 +1487,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_fps_unlock",
       "Patch Manager > Tekken Tag Tournament - FPS Unlock",
       "FPS Unlock",
-      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 the pictures between two steps are drawn from the state between them, a picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 300% where it is set lower. Restart content to take effect.",
+      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 combat pictures between two steps interpolate fighter joint rotations and positions while preserving the joint hierarchy; other scene data uses guarded interpolation. A picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 300% where it is set lower. Restart content to take effect.",
       NULL,
       "patch_manager",
       {

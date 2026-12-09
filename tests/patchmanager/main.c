@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "patch_manager.h"
+#include "patch_manager/ttt_pose/generated.h"
 
 /* Where an executable's code and data can be: above the low memory the
  * patches keep their own code in, inside the console's 32 MB. */
@@ -90,6 +91,38 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 			check((target >= cave_begin && target < cave_end) || (target >= EXE_BEGIN && target < EXE_END),
 					"the patch's code jumps nowhere", a, target);
 	}
+}
+
+static uint32_t word_at(const lrps2_patch_write_t *w, size_t n, uint32_t a)
+{
+	size_t i;
+	for (i = 0; i < n; i++)
+		if (w[i].address == a)
+			return w[i].value;
+	return 0;
+}
+
+static void check_pose(const lrps2_patch_write_t *w, size_t n, unsigned fps)
+{
+	size_t i;
+	if (fps < 90)
+	{
+		check(!has_address(w, n, TTT_POSE_ENTRY), "pose helper active at retail rate", fps, 0);
+		return;
+	}
+	check(TTT_POSE_STATE_END <= 0xFE000u, "pose cache overlaps code optimization", TTT_POSE_STATE_END, 0);
+	check(word_at(w, n, 0x357808u) == TTT_POSE_ENTRY_CALL, "missing pose entry", fps, 0);
+	check(word_at(w, n, 0xF84D8u) == TTT_POSE_POST_JUMP
+			&& word_at(w, n, 0xF8D80u) == TTT_POSE_POST_JUMP, "missing pose post hook", fps, 0);
+	check(word_at(w, n, 0xFA128u) == TTT_POSE_RESTORE_JUMP
+			&& word_at(w, n, 0xFA12Cu) == 0, "missing fenced pose restore", fps, 0);
+	check(word_at(w, n, 0xF8424u) == 0x3C040008u
+			&& word_at(w, n, 0xF9D9Cu) == 0x3C040008u
+			&& word_at(w, n, 0xF9F5Cu) == 0x3C040008u, "pose snapshot version not reset", fps, 0);
+	for (i = 0; i < n; i++)
+		check(w[i].address < TTT_POSE_CODE_END || w[i].address >= TTT_POSE_STATE_END,
+				"constant patch overwrites mutable pose state", w[i].address, fps);
+	check(word_at(w, n, TTT_POSE_ENTRY + 4u) == 0xFFA40010u, "EE64 ABI save became an O32 macro", fps, 0);
 }
 
 int main(void)
@@ -261,6 +294,13 @@ int main(void)
 				check(distance > 0.3f && distance < 1.0f && distance * height > 0.9999f && distance * height < 1.0001f,
 						"the factors of an aspect do not undo each other", factors[0].value, factors[1].value);
 			}
+		}
+		if (lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)
+		{
+			check_pose(w0, n0, 0);
+			check_pose(w60, n60, 60);
+			check_pose(w90, n90, 90);
+			check_pose(w120, n120, 120);
 		}
 		/* The two higher rates patch the same places. */
 		check(n90 == n120, "the higher rates differ in size", (unsigned)n90, (unsigned)n120);
