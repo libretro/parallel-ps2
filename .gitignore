@@ -388,3 +388,6 @@ tests/stdlib/.probe.cpp
 /tests/iophle/.obj/
 /tests/iophle/iophle_test
 /tests/iophle/iophle_test.exe
+
+/tests/iopidle/iopidle_test
+/tests/iopidle/iopidle_test.exe

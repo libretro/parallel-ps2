@@ -25,6 +25,7 @@
 #include "BaseblockEx.h"
 #include "../R5900OpcodeTables.h"
 #include "../IopBios.h"
+#include "../IopIdle.h"
 #include "../IopHw.h"
 #include "../Common.h"
 #include "../VirtualMemory.h"
@@ -101,6 +102,10 @@ static void iopClearRecLUT(BASEBLOCK* base, int count);
 /* ===================================================================================================== */
 
 static void iopRecRecompile(const u32 startpc);
+static s32 recExecuteBlock(s32 eeCycles);
+static s32 recExecuteIdle(s32 eeCycles);
+static IopIdleEntry s_idle_entries[8];
+
 
 /* Recompiled code buffer for EE recompiler dispatchers! */
 PCSX2_ALIGN(__pagesize) static u8 iopRecDispatchers[__pagesize];
@@ -864,6 +869,8 @@ static void recAlloc(void)
 void recResetIOP(void)
 {
 	int i;
+	memset(s_idle_entries, 0, sizeof(s_idle_entries));
+	psxRec.ExecuteBlock = recExecuteBlock;
 	recAlloc();
 	/* code reserves have no reset state */
 
@@ -920,6 +927,8 @@ void recResetIOP(void)
 
 static void recShutdown(void)
 {
+	memset(s_idle_entries, 0, sizeof(s_idle_entries));
+	psxRec.ExecuteBlock = recExecuteBlock;
 	code_reserve_release(&recMem);
 	recMemAssigned = 0;
 
@@ -963,6 +972,27 @@ static __noinline s32 recExecuteBlock(s32 eeCycles)
 	((void(*)(void))iopEnterRecompiledCode)();
 
 	return psxRegs.iopBreak + psxRegs.iopCycleEE;
+}
+
+/* Installed only after compiling an eligible pure idle block. WaitLoop
+ * disabled therefore retains the original entry point and its exact cost. */
+static s32 recExecuteIdle(s32 eeCycles)
+{
+	u32 idle_pc = psxRegs.pc;
+	IopIdleEntry* entry = &s_idle_entries[((idle_pc >> 2) * 0x9e3779b9u) >> 29];
+	u32 delta;
+	if (entry->compiled && entry->guest_pc == idle_pc &&
+		iopIdleMatches(entry, idle_pc, PSX_GETBLOCK(idle_pc)->m_pFnptr) &&
+		iopIdleFinishDelta(psxRegs.cycle, psxRegs.iopNextEventCycle, eeCycles, &delta))
+	{
+		/* The emitted WaitLoop block would consume this budget and exit
+		 * before iopEventTest, touching no GPR, device, memory or guest PC. */
+		psxRegs.iopBreak = 0;
+		psxRegs.cycle += delta;
+		psxRegs.iopCycleEE = eeCycles - (s32)(delta << 3);
+		return psxRegs.iopCycleEE;
+	}
+	return recExecuteBlock(eeCycles);
 }
 
 /* Returns the offset to the next instruction after any cleared memory */
@@ -1408,6 +1438,22 @@ StartRecomp:
 			{ s32* xslot; xe_jcc32_slot(Jcc_Unconditional, 0, xslot); BaseBlocks_Link(&recBlocks, HWADDR(s_nEndBlock), xslot); }
 			psxbranch = 3;
 		}
+	}
+
+	/* Cache only the exact two-instruction RAM loop whose native block
+	 * already uses WaitLoop. The compiled identity is the proof: normal
+	 * invalidation revokes it, and whole-cache reset drops all entries.
+	 * Re-reading guest instructions would duplicate that validity check. */
+	if (EmuConfig.Speedhacks.WaitLoop && s_nBlockFF && s_branchTo == startpc &&
+		s_psxBlockCycles == 2 && s_pCurBlockEx->size == 2 &&
+		(startpc & 0x1fffffff) <= ps2_exposed_iop_ram - 8u &&
+		(startpc & 0x1fffffff) != 0x1630 && !(psxHu32(HW_ICFG) & 8) &&
+		iopIdleSelfJump(startpc, iopMemRead32(startpc), iopMemRead32(startpc + 4)))
+	{
+		IopIdleEntry* entry = &s_idle_entries[((startpc >> 2) * 0x9e3779b9u) >> 29];
+		entry->guest_pc = startpc;
+		entry->compiled = s_pCurBlock->m_pFnptr;
+		psxRec.ExecuteBlock = recExecuteIdle;
 	}
 
 	s_pCurBlockEx->x86size = x86Ptr - recPtr;
