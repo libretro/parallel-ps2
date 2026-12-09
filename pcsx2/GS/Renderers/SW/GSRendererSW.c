@@ -2017,10 +2017,13 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 
 	scissor = context->scissor.in;
 	{
-		/* right/bottom should be exclusive so +1 */
+		/* AA1's far edge can draw floor(max) + 1. Include that pixel in
+		 * worker assignment and page ownership as well as the interior. */
+		const int fringe = s->PRIM->AA1 &&
+			(vt->m_primclass == GS_LINE_CLASS || vt->m_primclass == GS_TRIANGLE_CLASS);
 		const gs_vec4i mn = v_ffloor(vt_bits(vt->m_min.p));
 		const gs_vec4i mx = v_ffloor(vt_bits(vt->m_max.p));
-		bbox = gs_v4i_add32(gs_v4i_cvtt_i32(gs_v4i_upl64v(mn, mx)), gs_v4i_set4(0, 0, 1, 1));
+		bbox = gs_v4i_add32(gs_v4i_cvtt_i32(gs_v4i_upl64v(mn, mx)), gs_v4i_set4(0, 0, 1 + fringe, 1 + fringe));
 	}
 
 	r = gs_v4i_rintersect(bbox, scissor);

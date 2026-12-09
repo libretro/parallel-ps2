@@ -358,6 +358,21 @@ static void case_aa1_small(void)
 	ad(GS_XYZ2, 0, XY(180, 400));
 }
 
+/* AA1's lower fringe reaches row 16, across the worker-band boundary,
+ * although every vertex is above it. A PRIM change flushes each narrow
+ * batch separately so an unrelated larger bbox cannot hide the error. */
+static void case_aa1_band_edges(void)
+{
+	ad_common();
+	ad(GS_PRIM, 0, 1 | 0x40 | 0x80);
+	ad(GS_XYZ2, 0, XY(16, 15.75));
+	ad(GS_XYZ2, 0, XY(24, 15.75));
+	ad(GS_PRIM, 0, 3 | 0x40 | 0x80);
+	ad(GS_XYZ2, 0, XY(40, 12));
+	ad(GS_XYZ2, 0, XY(48, 12));
+	ad(GS_XYZ2, 0, XY(40, 15.75));
+}
+
 /* An antialiased line the length of the scissor's diagonal. */
 static void case_aa1_line(void)
 {
@@ -4045,6 +4060,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "sw_mip_round",    case_sw_mip_round,  "1" },
 	{ "sw_mip_tri",      case_sw_mip_tri,    "1" },
 	{ "sw_mip_lod",      case_sw_mip_lod,    "1" },
+	{ "aa1_band_edges",  case_aa1_band_edges, "1" },
 	{ "aa1_small",       case_aa1_small,    "1" },
 	{ "stream_ct32",     case_stream_ct32,  "1" },
 	{ "stream_clamped",  case_stream_clamped, "1" },
