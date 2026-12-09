@@ -1,28 +1,48 @@
 /* Reuse the surrounding-machine stubs, not the legacy transcript tests. */
 #define main legacy_iopcore_main
+#define iopMemRead16_slow legacy_read16
 #define iopMemRead32_slow legacy_read32
 #define iopMemWrite32 legacy_write32
 #include "../iopcore/main.cpp"
 #undef main
+#undef iopMemRead16_slow
 #undef iopMemRead32_slow
 #undef iopMemWrite32
 /* Route the real interpreter and HLE through the same I_CTRL semantics.
  * Trace instruction-time register effects as well as final machine state. */
-struct Access { u32 addr, value, cycle, guest_pc, code, v0, v1, write; };
+struct Access { u32 addr, value, cycle, guest_pc, code, v0, v1, write, width; };
 static Access s_accesses[8];
 static unsigned s_access_count;
 static bool s_trace_access;
-static void record_access(u32 addr, u32 value, bool write)
+static void record_access(u32 addr, u32 value, bool write, u32 width=32)
 {
 	if (!s_trace_access) return;
 	if(s_access_count>=8) { fprintf(stderr,"too many IOP accesses\n"); exit(1); }
 	Access* a=&s_accesses[s_access_count++];
 	a->addr=addr&0x1fffffff; a->value=value; a->cycle=psxRegs.cycle;
 	a->guest_pc=psxRegs.pc; a->code=psxRegs.code;
-	a->v0=psxRegs.GPR.n.v0; a->v1=psxRegs.GPR.n.v1; a->write=write;
+	a->width=width; a->v0=psxRegs.GPR.n.v0; a->v1=psxRegs.GPR.n.v1; a->write=write;
+}
+static bool counter_address(u32 addr)
+{
+ addr &= 0x1fffffff;
+ return addr==0x1f801100 || addr==0x1f801110 || addr==0x1f801120 ||
+  addr==0x1f801480 || addr==0x1f801490 || addr==0x1f8014a0;
+}
+extern "C" u16 iopMemRead16_slow(u32 addr)
+{
+ if (counter_address(addr)) {
+  u16 value=(u16)(psxRegs.cycle*0x10201u+addr);
+  record_access(addr,value,false,16); return value;
+ }
+ return legacy_read16(addr);
 }
 extern "C" u32 iopMemRead32_slow(u32 addr)
 {
+ if (counter_address(addr)) {
+  u32 value=psxRegs.cycle*0x10201u+addr;
+  record_access(addr,value,false); return value;
+ }
 	if ((addr&0x1fffffff)==HW_ICTRL)
 	{
 		u32 value=psxHu32(HW_ICTRL);
@@ -282,6 +302,105 @@ static void interrupt_tests(void)
 		setup_interrupt(false,1,bad_outputs[i]); interrupt_rejected(false,"unsafe suspend output used HLE");
 	}
 }
+static void setup_timer(u32 id, u32 start=100)
+{
+ setup_interrupt(false,1,0);
+ memcpy(s_mem+0x3400,timer_counter,sizeof(timer_counter));
+ put(0x508,0x00020101); memcpy(s_mem+0x50c,"timrman",8);
+ put(0x514,0x08000d00); put(0x518,0x2400000a);
+ psxRegs.GPR.n.a0=id; psxRegs.cycle=start; psxRegs.iopNextEventCycle=start+999900;
+}
+static void timer_differential(u32 id, u32 start=100)
+{
+ psxRegisters expected;
+ cpuRegisters ee;
+ u8 memory[MEMSIZE], hw[sizeof(iopHw)];
+ Access accesses[8]; unsigned count;
+ setup_timer(id,start); irxSetHLEEnabled(false); run();
+ expected=psxRegs; ee=cpuRegs; memcpy(memory,s_mem,MEMSIZE); memcpy(hw,iopHw,sizeof(hw));
+ count=s_access_count; memcpy(accesses,s_accesses,sizeof(accesses));
+ require(count==1,"timer LLE did not issue exactly one counter read");
+ setup_timer(id,start); irxSetHLEEnabled(true); step();
+ require(psxRegs.pc==0xc000,"timer call did not use HLE");
+ require(!memcmp(&expected,&psxRegs,sizeof(expected)),"timer CPU differs from LLE");
+ require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"timer EE scheduler differs from LLE");
+ require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"timer RAM/hardware differs from LLE");
+ require(count==s_access_count && !memcmp(accesses,s_accesses,count*sizeof(Access)),"timer access width/timestamp/registers differ");
+ setup_timer(id,start); irxSetHLEEnabled(true);
+ psxRegs.pc=0x51c; psxRegs.code=0x2400000a;
+ psxRegs.cycle+=2; psxRegs.iopCycleEE-=16;
+ irxHLE handler=irxImportHLE(0x726d6974,0x006e616d,10);
+ require(handler && irxHLEIsTimed(handler) && handler()==2,"JIT timer hook rejected");
+ /* Native x86's first branch block charges six cycles before MMIO;
+  * the interpreter's load is timestamped one cycle later. */
+ accesses[0].cycle--;
+ accesses[0].value=accesses[0].cycle*0x10201u+accesses[0].addr;
+ if(accesses[0].width==16) accesses[0].value=(u16)accesses[0].value;
+ expected.GPR.n.v0=accesses[0].value;
+ expected.iopNextEventCycle=start+999900;
+ if (memcmp(&expected,&psxRegs,sizeof(expected))) {
+  const u32* e=(const u32*)&expected; const u32* a=(const u32*)&psxRegs;
+  for(unsigned k=0;k<sizeof(expected)/4;k++) if(e[k]!=a[k])
+   fprintf(stderr,"timer id=%x word=%u expected=%x actual=%x\n",id,k,e[k],a[k]);
+ }
+ require(!memcmp(&expected,&psxRegs,sizeof(expected)),"JIT timer CPU differs");
+ require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"JIT timer scheduler differs");
+ require(count==s_access_count && !memcmp(accesses,s_accesses,count*sizeof(Access)),"JIT timer access differs");
+ require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"JIT timer RAM/hardware differs");
+}
+static void timer_rejected(const char* label)
+{
+ psxRegisters before;
+ cpuRegisters ee;
+ u8 memory[MEMSIZE], hw[sizeof(iopHw)];
+ psxRegs.pc=0x51c; psxRegs.code=0x2400000a;
+ before=psxRegs; ee=cpuRegs; memcpy(memory,s_mem,MEMSIZE); memcpy(hw,iopHw,sizeof(hw));
+ irxHLE handler=irxImportHLE(0x726d6974,0x006e616d,10);
+ require(handler && handler()==0,label);
+ require(!memcmp(&before,&psxRegs,sizeof(before)),"timer fallback changed CPU");
+ require(!memcmp(&ee,&cpuRegs,sizeof(ee)),"timer fallback changed EE");
+ require(!memcmp(memory,s_mem,MEMSIZE) && !memcmp(hw,iopHw,sizeof(hw)),"timer fallback changed RAM/hardware");
+ require(!s_access_count && !iopEventAction,"timer fallback performed I/O or scheduled IRQ");
+}
+static void timer_tests(void)
+{
+ const u32 addresses[]={0xbf801100,0xbf801110,0xbf801120,0xbf801480,0xbf801490,0xbf8014a0};
+ unsigned i,j;
+ for(i=0;i<6;i++) for(j=0;j<4;j++) timer_differential((addresses[i]>>2)|(j<<30));
+ for(i=0;i<6;i++) { timer_differential(addresses[i]>>2,0); timer_differential(addresses[i]>>2,0xfffffffc); }
+ setup_timer(addresses[0]>>2); irxSetHLEEnabled(false);
+ require(!irxImportHLE(0x726d6974,0x006e616d,10),"Off installed timer HLE");
+ irxSetHLEEnabled(true);
+ for(i=0;i<12;i++) {
+  setup_timer(addresses[0]>>2); put(0x3400+i*4,timer_counter[i]^1);
+  timer_rejected("changed timer implementation used HLE");
+ }
+ setup_timer(addresses[0]>>2); put(0x508,0x00020102); timer_rejected("unknown timer version used HLE");
+ setup_timer(addresses[0]>>2); put(0x50c,0); timer_rejected("wrong timer module used HLE");
+ setup_timer(addresses[0]>>2); put(0x518,0x24000008); timer_rejected("wrong timer ordinal used HLE");
+ setup_timer(addresses[0]>>2); psxRegs.iopNextEventCycle=109; timer_rejected("timer crossed event");
+ setup_timer(addresses[0]>>2); psxRegs.iopCycleEE=72; timer_rejected("timer crossed EE budget");
+ setup_timer(addresses[0]>>2); psxHu32(HW_IMASK)=0xffff; timer_rejected("timer ignored pending IRQ");
+ setup_timer(addresses[0]>>2); psxRegs.CP0.n.Status|=0x10000; timer_rejected("cache isolation used timer HLE");
+ setup_timer(addresses[0]>>2); psxHu32(HW_ICFG)=8; timer_rejected("PS1 mode used timer HLE");
+ setup_timer(addresses[0]>>2); iopIsDelaySlot=1; timer_rejected("delay-slot timer used HLE");
+ const u32 bad_ids[]={0,0xffffffff,0x8000>>2,0xbf801104>>2,0x9f801100>>2,0xbf8014b0>>2};
+ for(i=0;i<sizeof(bad_ids)/sizeof(bad_ids[0]);i++) {
+  setup_timer(bad_ids[i]); timer_rejected("non-counter timer ID used HLE");
+ }
+ setup_timer(addresses[0]>>2); irxSetHLEEnabled(true); step();
+ setup_timer(addresses[0]>>2); put(0x3400,0); timer_rejected("cached timer code accepted replacement");
+ setup_timer(addresses[0]>>2); step(); require(psxRegs.pc==0xc000,"restored timer code rejected");
+ setup_timer(addresses[0]>>2); put(0x508,0x00020102); timer_rejected("cached timer identity accepted new version");
+ setup_timer(addresses[0]>>2); put(0x900,0x08000d00); put(0x904,0x2400000a);
+ psxRegs.pc=0x900; step(); require(psxRegs.pc==0xc000,"long timer import span rejected");
+ for(i=0;i<6;i++) {
+  if(i%3==0) setup_timer(addresses[0]>>2);
+  else if(i%3==1) setup_query(0x5600);
+  else setup_interrupt(true,1,1);
+  step(); require(psxRegs.pc==0xc000,"shared module verification cache mixed adapters");
+ }
+}
 int main(void)
 {
 	unsigned i, n, offset;
@@ -343,6 +462,7 @@ int main(void)
 	put(0x508,0x00020103); psxRegs.pc=0x900; step();
 	require(psxRegs.pc==0x3000,"long context import span accepted unknown version");
 	interrupt_tests();
+	timer_tests();
 	/* Cached/uncached RAM aliases must retain their register arithmetic. */
 	differential(true,64,0x80008000,0xa0006000);
 	setup(true,64,0x8000,0x6000); irxSetHLEEnabled(false);

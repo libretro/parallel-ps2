@@ -94,6 +94,32 @@ across different exports at a replaced stub. Its fixed snapshots are still
 needed to detect modified code and import identities without a backward scan.
 No payload buffer, lock, gameplay allocation or savestate block is introduced.
 
+### TIMRMAN counter reads
+
+`GetTimerCounter` (export 10) supports import ABI 1.1 and one verified
+implementation. The [PS2SDK TIMRMAN header](https://ps2dev.github.io/ps2sdk/timrman_8h.html)
+identifies that export; executable matching and register/cycle effects come
+from the guest routine. This adapter is global under System HLE Emulation,
+independent of Tekken Tag, Patch Manager and the selected System Memory size.
+
+Only the six exact encoded counter-register IDs are handled. Counters 0-2 use
+the existing 16-bit hardware read and counters 3-5 the existing 32-bit read.
+The adapter preserves each backend's existing read timestamp: the interpreter
+reaches the seventh instruction, while native x86 has charged its first
+six-instruction branch block before the load. Both finish nine routine cycles.
+The interpreter's pending import delay slot is included separately. Counter
+values therefore retain each backend's existing clock behavior. It does not cache a counter
+value, emulate a timer in host wall time, or replace interrupt dispatch.
+Other IDs, unknown implementations/ABIs, pending enabled IRQs, cache isolation,
+PS1 mode and event/timeslice crossings fall back without reading hardware.
+
+The shared small-module verification cache now tags module name, ABI, export,
+body size and fingerprint, and still compares executable bytes and the complete
+header-to-stub span on every hit. Its fixed snapshots are identity proofs;
+no guest payload copy, gameplay allocation or emulated-state field is added.
+Differential tests cover every counter width, cycle-dependent read values,
+interpreter/JIT accounting, changed code/import identity and safe fallback.
+
 ## Extending support
 
 Add each supported ABI/version and implementation deliberately, with a matching

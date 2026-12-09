@@ -38,3 +38,7 @@ static const u32 suspend_interrupts[] = {
 static const u32 resume_interrupts[] = {
 	0x3c02bf80u, 0x34421078u, 0xac440000u, 0x03e00008u, 0x00001021u
 };
+
+static const u32 timer_counter[] = {
+	0x3c02bf80u, 0x3442147fu, 0x00042080u, 0x0044102bu, 0x10400004u, 0x00000000u, 0x8c820000u, 0x03e00008u, 0x00000000u, 0x94820000u, 0x03e00008u, 0x00000000u
+};
