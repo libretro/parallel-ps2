@@ -89,8 +89,13 @@
 #else
 #define PCSX2_SA_CAT_(a, b) a##b
 #define PCSX2_SA_CAT(a, b)  PCSX2_SA_CAT_(a, b)
+#if defined(__GNUC__) || defined(__clang__)
+#define PCSX2_SA_UNUSED __attribute__((unused))
+#else
+#define PCSX2_SA_UNUSED
+#endif
 #define PCSX2_STATIC_ASSERT(cond, msg) \
-	typedef char PCSX2_SA_CAT(pcsx2_static_assert_, __LINE__)[(cond) ? 1 : -1]
+	typedef char PCSX2_SA_CAT(pcsx2_static_assert_, __LINE__)[(cond) ? 1 : -1] PCSX2_SA_UNUSED
 #endif
 
 /* alignas is C++11 and C11; these headers are also read by C sources. */
