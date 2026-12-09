@@ -16,5 +16,7 @@ case "$("$CC" -dumpmachine)" in
 esac
 FLAGS="${SANFLAGS:-}"
 [ -z "${SANITIZER:-}" ] || FLAGS="-fsanitize=$SANITIZER -fno-sanitize-recover=all"
-"$CC" -std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-function -O1 -g $STATIC $FLAGS -ffp-contract=off "$DIR/main.c" "$DIR/../../patch_manager/ttt/native_pose.c" -lm -o "$TMP/test.exe"
-$RUN "$TMP/test.exe"
+for MATRIX_FLAGS in "" "-DTTT_POSE_NO_SIMD"; do
+ "$CC" -std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-function -O1 -g $STATIC $FLAGS $MATRIX_FLAGS -ffp-contract=off "$DIR/main.c" "$DIR/../../patch_manager/ttt/native_pose.c" -lm -o "$TMP/test.exe"
+ $RUN "$TMP/test.exe"
+done

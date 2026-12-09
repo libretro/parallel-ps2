@@ -16,13 +16,11 @@
 #include <intrin.h>
 #endif
 #endif
-#if !defined(TTT_POSE_NO_SIMD) &&                                              \
-    (defined(POSE_NATIVE_SSE) || defined(POSE_NATIVE_NEON))
 /* Four rows at once; same non-fused, left-associated sum as the portable C reference. */
 static void pose_native_mul(float *d, const float *a, const float *b)
 {
    unsigned c;
-#ifdef POSE_NATIVE_SSE
+#if defined(POSE_NATIVE_SSE) && !defined(TTT_POSE_NO_SIMD)
    __m128 a0 = _mm_loadu_ps(a), a1 = _mm_loadu_ps(a + 4),
           a2 = _mm_loadu_ps(a + 8), a3 = _mm_loadu_ps(a + 12), v;
    for (c = 0; c < 4; c++)
@@ -33,7 +31,7 @@ static void pose_native_mul(float *d, const float *a, const float *b)
       v = _mm_add_ps(v, _mm_mul_ps(a3, _mm_set1_ps(b[c * 4 + 3])));
       _mm_storeu_ps(d + c * 4, v);
    }
-#else
+#elif defined(POSE_NATIVE_NEON) && !defined(TTT_POSE_NO_SIMD)
    float32x4_t a0 = vld1q_f32(a), a1 = vld1q_f32(a + 4), a2 = vld1q_f32(a + 8),
                a3 = vld1q_f32(a + 12), v;
    for (c = 0; c < 4; c++)
@@ -44,10 +42,15 @@ static void pose_native_mul(float *d, const float *a, const float *b)
       v = vaddq_f32(v, vmulq_f32(a3, vdupq_n_f32(b[c * 4 + 3])));
       vst1q_f32(d + c * 4, v);
    }
+#else
+   unsigned r;
+   for (c = 0; c < 4; c++)
+      for (r = 0; r < 4; r++)
+         d[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
+                        a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
 #endif
 }
 #define POSE_MUL_OVERRIDE pose_native_mul
-#endif
 /* EE SQRT rounds to nearest even when normal EE arithmetic uses chop.
  * Do not let a host cast of double sqrt inherit that chop rounding. */
 static float pose_native_sqrt(float x)
