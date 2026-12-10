@@ -398,7 +398,7 @@ static char* cdvdStrip(char* s)
 	return s;
 }
 
-int GetPS2ElfName(char* name, size_t size)
+static int cdvd_read_boot_elf(char* name, size_t size, int* region, int verbose, int* truncated)
 {
 	int           retype = 0;
 	isofs_file_t* file;
@@ -406,7 +406,9 @@ int GetPS2ElfName(char* name, size_t size)
 
 	if (size)
 		name[0] = '\0';
-	s_disc_region = -1;
+	(*region) = -1;
+	if (truncated)
+		*truncated = 0;
 
 	/* the file holds a sector buffer: off the stack */
 	if (!(file = (isofs_file_t*)malloc(sizeof(*file))))
@@ -432,43 +434,75 @@ int GetPS2ElfName(char* name, size_t size)
 
 		if (!*value && !isofs_file_eof(file))
 		{ /* Some games have a character on the last line of the file, don't print the error in those cases. */
-			log_cb(RETRO_LOG_WARN, "(SYSTEM.CNF) Unusual or malformed entry in SYSTEM.CNF ignored:\n" );
-			log_cb(RETRO_LOG_INFO, "%s =\n", key);
+			if (verbose)
+				log_cb(RETRO_LOG_WARN, "(SYSTEM.CNF) Unusual or malformed entry in SYSTEM.CNF ignored:\n" );
+			if (verbose)
+				log_cb(RETRO_LOG_INFO, "%s =\n", key);
 			continue;
 		}
 
 		if (!strcmp(key, "BOOT2"))
 		{
-			log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Detected PS2 Disc = %s\n", value);
-			strlcpy(name, value, size);
+			if (verbose)
+				log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Detected PS2 Disc = %s\n", value);
+			if (strlcpy(name, value, size) >= size && truncated)
+				*truncated = 1;
 			retype = 2;
 		}
 		else if (!strcmp(key, "BOOT"))
 		{
-			log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Detected PSX/PSone Disc = %s\n", value);
-			strlcpy(name, value, size);
+			if (verbose)
+				log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Detected PSX/PSone Disc = %s\n", value);
+			if (strlcpy(name, value, size) >= size && truncated)
+				*truncated = 1;
 			retype = 1;
 		}
 		else if (!strcmp(key, "VMODE"))
 		{
-			log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Disc region type = %s\n", value);
-			s_disc_region = !strcmp(value, "PAL") ? 1 : 0;
+			if (verbose)
+				log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Disc region type = %s\n", value);
+			(*region) = !strcmp(value, "PAL") ? 1 : 0;
 		}
-		else if (!strcmp(key, "VER"))
+		else if (!strcmp(key, "VER") && verbose)
 			log_cb(RETRO_LOG_INFO, "(SYSTEM.CNF) Software version = %s\n", value);
 	}
 	free(file);
 
 	if( retype == 0 )
 	{
-		s_disc_region = -1;
+		(*region) = -1;
 		return 0;
 	}
 
 	/* Recognized disc without a VMODE line: NTSC, matching what the
 	 * upstream plumbing does with an absent value. */
-	if (s_disc_region < 0)
-		s_disc_region = 0;
+	if ((*region) < 0)
+		(*region) = 0;
 
 	return retype;
+}
+
+int GetPS2ElfName(char* name, size_t size)
+{
+ return cdvd_read_boot_elf(name, size, &s_disc_region, 1, NULL);
+}
+
+/* Boot-time planning only: do not publish a disc region or log a second
+ * detection before the normal ELF-loading path has run. */
+int cdvdProbeBootElf(char* name, size_t size, int* region)
+{
+ int parsed_region, truncated, type;
+ if (region)
+  *region = -1;
+ if (!name || !size)
+  return 0;
+ type = cdvd_read_boot_elf(name, size, &parsed_region, 0, &truncated);
+ if (truncated)
+ {
+  name[0] = '\0';
+  return 0;
+ }
+ if (region)
+  *region = parsed_region;
+ return type;
 }

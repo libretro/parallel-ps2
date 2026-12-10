@@ -181,6 +181,10 @@ extern void cdvdApplySettings(bool fast_cdvd);
 /* The disc's boot ELF from SYSTEM.CNF into name (size bytes): 2 a PS2
  * disc (BOOT2), 1 a PS1 disc (BOOT), 0 none. */
 extern int GetPS2ElfName(char* name, size_t size);
+/* Boot-time query with the same type codes, without publishing region,
+ * serial or ELF globals or emitting detection logs. region: -1/0/1.
+ * A truncated path is rejected; outputs are empty/unknown on failure. */
+int cdvdProbeBootElf(char* name, size_t size, int* region);
 /* Re-reads the disc's serial and ELF CRC; elfoverride, when not NULL or
  * empty, names the ELF to take the CRC of instead. */
 extern void cdvdReloadElfInfo(const char* elfoverride);

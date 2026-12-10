@@ -335,3 +335,22 @@ GS dithering applies to 16-bit color output. The PSMCT24 main scene
 already stores eight bits per RGB channel. Progressive VESA scanout does
 not itself change the game's dithering setting, and no new dithering
 change is required by the observed shadow path.
+
+## Non-publishing boot query checkpoint
+
+`cdvdProbeBootElf` reads SYSTEM.CNF's boot path and region without
+publishing the region or emitting normal detection logs. The original
+`GetPS2ElfName` uses the same parser with its existing publication/logging
+behaviour. The probe rejects truncated paths and returns empty/unknown
+outputs for failures; this avoids accepting a clipped title identity.
+It is intended for paused boot-time planning, not the gameplay path.
+
+The `cdvdbootprobe` suite passes 66 checks per C/C++ run on Linux,
+native Windows/MinGW, AArch64/qemu, Apple-shaped Clang and ASan/UBSan.
+Synthetic file reads cover PS2/PS1 boot entries, whitespace, absent VMODE,
+malformed/empty/missing files, truncation and allocation failure. Queries
+preserve the previously published region; normal loading still updates
+it. A control using the normal lookup as the probe fails 15 checks.
+The parser still streams through one existing temporary sector-buffer
+object; no ELF or disc slurp or new per-frame copy is introduced.
+The new query is not yet a title/CRC/fingerprint latch or option activation.
