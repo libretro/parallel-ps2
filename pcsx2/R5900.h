@@ -413,6 +413,8 @@ extern void Deci2Reset(void);
 extern "C"
 #endif
 void cpuTlbMiss(u32 addr, u32 bd, u32 excode);
+void cpuTlbMod(u32 addr, u32 bd);
+u32 cpuStoreAddress(void);
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -38,6 +38,7 @@ static int s_fail;
 
 static int s_clears;
 static int s_lone, s_overlapping;
+static int s_ro_id = -1;
 static int s_clear_cross;
 static unsigned char s_cleared[WIN_PAGES];
 static void tlbmap_clear(u32 addr, u32 size)
@@ -55,6 +56,17 @@ R5900cpu intCpu;
 R5900cpu* Cpu = &intCpu;
 void intSetBranch(void) { abort(); }
 void intDoBranch(u32 target) { (void)target; abort(); }
+
+/* The interpreter side of a read-only store: which store is executing,
+ * and what it raised. */
+static u32 s_store_addr;
+static int s_mods;
+static u32 s_mod_addr;
+static int s_cancels;
+u32 cpuStoreAddress(void) { return s_store_addr; }
+void cpuTlbMod(u32 addr, u32 bd) { (void)bd; s_mods++; s_mod_addr = addr; }
+static void tlbmap_cancel(void) { s_cancels++; }
+R5900cpu recCpu;
 PCSX2_ALIGN(__pagealignsize) u8 eeHw[PS2MEM_HARDWARE];
 
 static vtlb_virt_t s_unmapped[WIN_PAGES];
@@ -72,6 +84,7 @@ static u32 rnd(void)
 /* The model: what an entry maps a page to, written from the R5900 manual
  * rather than from COP0.c. 1 with *paddr for RAM, 2 with *off for the
  * scratchpad, 0 when it does not map the page. */
+static int s_model_ro;
 static int model_maps(const tlbs* t, u32 page, u32* paddr, u32* off)
 {
 	const u32 pagesize = (t->Mask + 1) << 12;   /* one half */
@@ -93,11 +106,13 @@ static int model_maps(const tlbs* t, u32 page, u32* paddr, u32* off)
 		if (!(t->EntryLo0 & 2))
 			return 0;
 		*paddr = t->PFN0 + (va - vpn2);
+		s_model_ro = !(t->EntryLo0 & 4);
 		return 1;
 	}
 	if (!(t->EntryLo1 & 2))
 		return 0;
 	*paddr = t->PFN1 + (va - vpn2 - pagesize);
+	s_model_ro = !(t->EntryLo1 & 4);
 	return 1;
 }
 
@@ -108,7 +123,7 @@ static void check_window(const char* what, int step)
 	int bad = 0;
 	for (page = 0; page < WIN_PAGES && bad < 4; page++)
 	{
-		int i, n = 0, kind = 0;
+		int i, n = 0, kind = 0, ro = 0;
 		u32 paddr = 0, off = 0;
 		vtlb_virt_t want;
 		for (i = 0; i < 48; i++)
@@ -124,6 +139,7 @@ static void check_window(const char* what, int step)
 				kind = k;
 				paddr = p2;
 				off = o2;
+				ro = k == 1 && s_model_ro;
 			}
 		}
 		if (n > 1)
@@ -132,6 +148,26 @@ static void check_window(const char* what, int step)
 			want = s_unmapped[page];
 		else if (kind == 2)
 			want = vtlb_virt_from_ptr((uptr)eeMem->Scratch + off, page << 12);
+		else if (ro)
+		{
+			/* D clear: the read-only handler, given the physical page. */
+			const vtlb_virt_t v = vtlbdata.vmap[page];
+			const u32 va = page << 12;
+			if (!vtlb_virt_is_handler(v, va) || vtlb_virt_paddr(v, va) != paddr ||
+				vtlb_virt_id(v) == vtlb_virt_id(s_unmapped[0]))
+			{
+				CHECK(0, "%s step %d: page %08X is not read-only onto %08X", what, step, va, paddr);
+				bad++;
+			}
+			else if (s_ro_id < 0)
+				s_ro_id = (int)vtlb_virt_id(v);
+			else if ((int)vtlb_virt_id(v) != s_ro_id)
+			{
+				CHECK(0, "%s step %d: page %08X has another handler", what, step, va);
+				bad++;
+			}
+			want = v;
+		}
 		else
 			want = vtlb_virt_make(vtlbdata.pmap[paddr >> 12], paddr, page << 12);
 		if (vtlbdata.vmap[page] != want)
@@ -168,12 +204,14 @@ static void random_entry_regs(void)
 	const u32 pfn1 = (rnd() % 0x2000) & ~(pm >> 12);
 	const u32 v0   = (rnd() % 4) != 0;
 	const u32 v1   = (rnd() % 4) != 0;
+	const u32 d0   = (rnd() % 3) != 0;
+	const u32 d1   = (rnd() % 3) != 0;
 	const int scratch = (rnd() % 16) == 0;
 
 	cpuRegs.CP0.n.PageMask = scratch ? 0 : pm;
 	cpuRegs.CP0.n.EntryHi  = (scratch ? (vpn2 & ~0x3fffu) : vpn2) | asid;
-	cpuRegs.CP0.n.EntryLo0 = (pfn0 << 6) | (v0 << 1) | g | (scratch ? 0x80000000u : 0);
-	cpuRegs.CP0.n.EntryLo1 = (pfn1 << 6) | (v1 << 1) | g;
+	cpuRegs.CP0.n.EntryLo0 = (pfn0 << 6) | (d0 << 2) | (v0 << 1) | g | (scratch ? 0x80000000u : 0);
+	cpuRegs.CP0.n.EntryLo1 = (pfn1 << 6) | (d1 << 2) | (v1 << 1) | g;
 }
 
 static void set_asid(u32 asid)
@@ -191,6 +229,8 @@ int main(void)
 		return 2;
 	emu_hot = EMU_HOT_FASTMEM | EMU_HOT_EEREC;
 	intCpu.Clear = tlbmap_clear;
+	intCpu.CancelInstruction = tlbmap_cancel;
+	recCpu.Clear = tlbmap_clear;
 
 	if (!vtlb_Core_Alloc())
 	{
@@ -199,6 +239,8 @@ int main(void)
 	}
 	vtlb_Init();
 	vtlb_MapBlock(eeMem->Main, 0, PS2MEM_MAIN_RAM, 0);
+	/* kseg1, as memMapKernelMem sets it up: read-only pages read through it */
+	vtlb_VMap(0xA0000000, 0x00000000, PS2MEM_MAIN_RAM);
 	memcpy(s_unmapped, vtlbdata.vmap, sizeof(s_unmapped));
 	cpuRegs.CP0.n.EntryHi = 1;
 
@@ -343,6 +385,50 @@ int main(void)
 			COP0_TLBRemap(before, before_asid);
 			check_window("load", step);
 		}
+	}
+
+	/* Stores to a page with D clear. */
+	{
+		const u32 va = 0x00700000u, pa = 0x00123000u;
+		u32* ram = (u32*)(eeMem->Main + pa);
+		for (i = 0; i < 48; i++)
+		{
+			memset(&tlb[i], 0, sizeof(tlb[i]));
+		}
+		vtlb_VUnmapTLB(0, WIN_PAGES << 12);
+		WriteCP0EntryHi(va | 1);
+		cpuRegs.CP0.n.Index = 0;
+		cpuRegs.CP0.n.PageMask = 0;
+		cpuRegs.CP0.n.EntryLo0 = ((pa >> 12) << 6) | 0x3;  /* V, G, D clear */
+		cpuRegs.CP0.n.EntryLo1 = 0x1;
+		intTLBWI();
+		ram[1] = 0x11111111u;
+
+		CHECK(vtlb_memRead32(va + 4) == 0x11111111u, "a read-only page reads its RAM");
+
+		s_store_addr = va + 4; s_mods = 0; s_cancels = 0;
+		vtlb_memWrite32(va + 4, 0x22222222u);
+		CHECK(s_mods == 1 && s_mod_addr == va + 4 && s_cancels == 1,
+			"the interpreted store raises TLB Modified at its address");
+		CHECK(ram[1] == 0x11111111u, "the faulting store does not write");
+
+		s_store_addr = 0x00100000u; s_mods = 0;
+		vtlb_memWrite32(va + 4, 0x33333333u);
+		CHECK(s_mods == 0 && ram[1] == 0x33333333u, "a write from the emulator itself goes through");
+
+		Cpu = &recCpu;
+		s_store_addr = va + 4; s_mods = 0;
+		vtlb_memWrite32(va + 4, 0x44444444u);
+		CHECK(s_mods == 0 && ram[1] == 0x44444444u, "under a recompiler the store goes through");
+		Cpu = &intCpu;
+
+		/* Setting D makes it a plain RAM page again. */
+		cpuRegs.CP0.n.EntryLo0 |= 0x4;
+		intTLBWI();
+		s_store_addr = va + 4; s_mods = 0;
+		vtlb_memWrite32(va + 4, 0x55555555u);
+		CHECK(s_mods == 0 && ram[1] == 0x55555555u, "with D set the store writes");
+		CHECK(!vtlb_virt_is_handler(vtlbdata.vmap[va >> 12], va), "with D set the page is RAM again");
 	}
 
 	CHECK(s_clear_cross == 0, "%d clears crossed a 64K boundary", s_clear_cross);

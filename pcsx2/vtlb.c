@@ -55,6 +55,7 @@ static vtlbHandler vtlbHandlerCount = 0;
 static vtlbHandler DefaultPhyHandler;
 static vtlbHandler UnmappedVirtHandler;
 static vtlbHandler UnmappedPhyHandler;
+static vtlbHandler ReadOnlyVirtHandler; /* TLB pages with D clear */
 
 typedef struct FastmemVirtualMapping
 {
@@ -497,6 +498,51 @@ static void vtlbUnmappedPWrite64(u32 addr, mem64_t data) { }
 static void vtlbUnmappedPWriteLg(u32 addr, const r128* data) { (void)addr; (void)data; }
 #else
 static void TAKES_R128 vtlbUnmappedPWriteLg(u32 addr, r128 data) { }
+#endif
+
+/* Pages a TLB entry maps with V set and D clear. Reads go to the physical
+ * page through the kseg1 window (RAM or a hardware register handler alike);
+ * a store raises TLB Modified in the interpreter. The recompilers cannot
+ * raise an exception from a load or store yet (vtlb_Miss is interpreter-
+ * only for the same reason), so under them the store goes through as it
+ * always did. The handler is given the physical address; the virtual one
+ * the exception reports comes from the store being interpreted. */
+static int vtlbReadOnlyStoreFault(u32 paddr)
+{
+	u32 vaddr;
+	vtlb_virt_t vmv;
+	if (Cpu != &intCpu)
+		return 0;
+	/* Only the store being interpreted faults. A write from the emulator
+	 * itself (a patch or cheat, an HLE helper) lands here too, and is told
+	 * apart by the instruction's address not reaching this page. */
+	vaddr = cpuStoreAddress();
+	vmv   = vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+	if (!vtlb_virt_is_handler(vmv, vaddr) || vtlb_virt_id(vmv) != ReadOnlyVirtHandler ||
+		((vtlb_virt_paddr(vmv, vaddr) ^ paddr) & ~(u32)VTLB_PAGE_MASK))
+		return 0;
+	cpuTlbMod(vaddr, cpuRegs.branch);
+	Cpu->CancelInstruction();
+	return 1;
+}
+
+#define VTLB_RO_PHYS(addr) (0xA0000000u | (addr))
+#define VTLB_RO_IN_RANGE(addr) ((addr) < 0x20000000u)
+
+static mem8_t  vtlbReadOnlyVRead8(u32 addr)  { return VTLB_RO_IN_RANGE(addr) ? vtlb_memRead8(VTLB_RO_PHYS(addr)) : 0; }
+static mem16_t vtlbReadOnlyVRead16(u32 addr) { return VTLB_RO_IN_RANGE(addr) ? vtlb_memRead16(VTLB_RO_PHYS(addr)) : 0; }
+static mem32_t vtlbReadOnlyVRead32(u32 addr) { return VTLB_RO_IN_RANGE(addr) ? vtlb_memRead32(VTLB_RO_PHYS(addr)) : 0; }
+static mem64_t vtlbReadOnlyVRead64(u32 addr) { return VTLB_RO_IN_RANGE(addr) ? vtlb_memRead64(VTLB_RO_PHYS(addr)) : 0; }
+static RETURNS_R128 vtlbReadOnlyVReadLg(u32 addr) { return VTLB_RO_IN_RANGE(addr) ? vtlb_memRead128(VTLB_RO_PHYS(addr)) : r128_zero(); }
+
+static void vtlbReadOnlyVWrite8(u32 addr, mem8_t data)   { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite8(VTLB_RO_PHYS(addr), data); }
+static void vtlbReadOnlyVWrite16(u32 addr, mem16_t data) { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite16(VTLB_RO_PHYS(addr), data); }
+static void vtlbReadOnlyVWrite32(u32 addr, mem32_t data) { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite32(VTLB_RO_PHYS(addr), data); }
+static void vtlbReadOnlyVWrite64(u32 addr, mem64_t data) { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite64(VTLB_RO_PHYS(addr), data); }
+#if PCSX2_MINGW_R128_BY_PTR
+static void vtlbReadOnlyVWriteLg(u32 addr, const r128* data) { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite128(VTLB_RO_PHYS(addr), data); }
+#else
+static void TAKES_R128 vtlbReadOnlyVWriteLg(u32 addr, r128 data) { if (!vtlbReadOnlyStoreFault(addr) && VTLB_RO_IN_RANGE(addr)) vtlb_memWrite128(VTLB_RO_PHYS(addr), data); }
 #endif
 /* clang-format on */
 
@@ -1086,12 +1132,19 @@ void vtlb_VMapUnmap(u32 vaddr, u32 size)
  * one, leaves the code on the pages it keeps. A clear covers a run of
  * changed pages and stops at every 64K boundary, since recClear looks up
  * and translates only the first address of what it is given. */
-static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int unmap)
+#define VTLB_RUN_MAP       0
+#define VTLB_RUN_UNMAP     1
+#define VTLB_RUN_READ_ONLY 2
+
+static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 {
+	const int unmap = run_mode == VTLB_RUN_UNMAP;
 	u32 run_start = 0;
 	u32 run_size  = 0;
 
-	if (unmap)
+	/* A read-only page has no fastmem view: its stores must reach the
+	 * handler, and fastmem's write protection belongs to SMC detection. */
+	if (run_mode != VTLB_RUN_MAP)
 		vtlb_RemoveFastmemMappings(vaddr, size);
 	else if ((emu_hot & EMU_HOT_FASTMEM))
 	{
@@ -1117,6 +1170,12 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int unmap)
 
 		if (unmap)
 			vmv = vtlb_virt_make(vtlb_phys_from_handler(UnmappedVirtHandler), vaddr, vaddr);
+		else if (run_mode == VTLB_RUN_READ_ONLY)
+		{
+			vmv = vtlb_virt_make(vtlb_phys_from_handler(ReadOnlyVirtHandler), paddr, vaddr);
+			if (vtlbdata.ppmap && !(vaddr & 0x80000000))
+				vtlbdata.ppmap[vaddr >> VTLB_PAGE_BITS] = paddr & ~VTLB_PAGE_MASK;
+		}
 		else
 		{
 			if (paddr >= VTLB_PMAP_SZ)
@@ -1145,14 +1204,14 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int unmap)
 		Cpu->Clear(run_start, run_size / 4);
 }
 
-void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size)
+void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size, int read_only)
 {
-	vtlb_VSetTLBRun(vaddr, paddr, size, 0);
+	vtlb_VSetTLBRun(vaddr, paddr, size, read_only ? VTLB_RUN_READ_ONLY : VTLB_RUN_MAP);
 }
 
 void vtlb_VUnmapTLB(u32 vaddr, u32 size)
 {
-	vtlb_VSetTLBRun(vaddr, 0, size, 1);
+	vtlb_VSetTLBRun(vaddr, 0, size, VTLB_RUN_UNMAP);
 }
 
 /* vtlb_Init -- Clears vtlb handlers and memory mappings. */
@@ -1176,6 +1235,7 @@ void vtlb_Init(void)
 	UnmappedVirtHandler = vtlb_RegisterHandler(VTLB_BuildUnmappedHandler(vtlbUnmappedV));
 	UnmappedPhyHandler = vtlb_RegisterHandler(VTLB_BuildUnmappedHandler(vtlbUnmappedP));
 	DefaultPhyHandler = vtlb_RegisterHandler(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	ReadOnlyVirtHandler = vtlb_RegisterHandler(VTLB_BuildUnmappedHandler(vtlbReadOnlyV));
 
 	/* done ! */
 

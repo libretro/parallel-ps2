@@ -209,14 +209,37 @@ static int cpuTlbMissMatchesInvalid(u32 addr)
 	return 0;
 }
 
-void cpuTlbMiss(u32 addr, u32 bd, u32 excode)
+/* BadVAddr, Context and EntryHi's VPN2 for a TLB exception at addr; the
+ * ASID stays. */
+static void cpuTlbExceptionRegs(u32 addr)
 {
-	const int invalid = cpuTlbMissMatchesInvalid(addr);
-
 	cpuRegs.CP0.n.BadVAddr = addr;
 	cpuRegs.CP0.n.Context &= 0xFF80000F;
 	cpuRegs.CP0.n.Context |= (addr >> 9) & 0x007FFFF0;
 	cpuRegs.CP0.n.EntryHi = (addr & 0xFFFFE000) | (cpuRegs.CP0.n.EntryHi & 0x1FFF);
+}
+
+/* TLB Modified: a store to a page whose entry has V set and D clear. It
+ * goes to the general vector like any exception other than a refill. */
+void cpuTlbMod(u32 addr, u32 bd)
+{
+	cpuTlbExceptionRegs(addr);
+	cpuRegs.pc -= 4;
+	cpuException(EXC_CODE_Mod, bd);
+}
+
+/* The virtual address the instruction being interpreted stores to: every
+ * EE store (SB..SQ, SWL/SWR/SDL/SDR, SC, SWC1, SQC2) is base + offset. */
+u32 cpuStoreAddress(void)
+{
+	return cpuRegs.GPR.r[_Rs_].UL[0] + (s32)(s16)_Imm_;
+}
+
+void cpuTlbMiss(u32 addr, u32 bd, u32 excode)
+{
+	const int invalid = cpuTlbMissMatchesInvalid(addr);
+
+	cpuTlbExceptionRegs(addr);
 
 	cpuRegs.pc -= 4;
 	cpuException(excode, bd);

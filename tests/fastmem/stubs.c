@@ -30,6 +30,8 @@ retro_log_printf_t log_cb = log_stub;
 
 void UnmapTLB(const tlbs* t, int i) { (void)t; (void)i; unreached("UnmapTLB"); }
 void cpuTlbMiss(u32 addr, u32 bd, u32 excode) { (void)addr; (void)bd; (void)excode; unreached("cpuTlbMiss"); }
+void cpuTlbMod(u32 addr, u32 bd) { (void)addr; (void)bd; unreached("cpuTlbMod"); }
+u32 cpuStoreAddress(void) { unreached("cpuStoreAddress"); return 0; }
 void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, u32 guest_addr,
 	u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register,
 	u8 size_in_bits, int is_signed, int is_load, int is_fpr) { unreached("vtlb_DynBackpatchLoadStore"); }

@@ -204,6 +204,7 @@ static void cop0_tlb_map_entry(const tlbs *t)
 {
 	u32 first, count, page;
 	u32 run_v = 0, run_p = 0, run_n = 0;
+	int run_ro = 0;
 
 	if (t->S)
 	{
@@ -217,24 +218,27 @@ static void cop0_tlb_map_entry(const tlbs *t)
 	for (page = first; page != first + count; page++)
 	{
 		u32 paddr;
-		if (cop0_tlb_maps_page(t, page, &paddr) &&
-			run_n && page == run_v + run_n && paddr == run_p + (run_n << 12))
+		/* D clear: readable, and a store raises TLB Modified. */
+		const int ro = !(((page - first) <= t->Mask ? t->EntryLo0 : t->EntryLo1) & 0x4);
+		if (cop0_tlb_maps_page(t, page, &paddr) && run_n && ro == run_ro &&
+			page == run_v + run_n && paddr == run_p + (run_n << 12))
 		{
 			run_n++;
 			continue;
 		}
 		if (run_n)
-			vtlb_VMapTLB(run_v << 12, run_p, run_n << 12);
+			vtlb_VMapTLB(run_v << 12, run_p, run_n << 12, run_ro);
 		run_n = 0;
 		if (cop0_tlb_maps_page(t, page, &paddr))
 		{
-			run_v = page;
-			run_p = paddr;
-			run_n = 1;
+			run_v  = page;
+			run_p  = paddr;
+			run_ro = ro;
+			run_n  = 1;
 		}
 	}
 	if (run_n)
-		vtlb_VMapTLB(run_v << 12, run_p, run_n << 12);
+		vtlb_VMapTLB(run_v << 12, run_p, run_n << 12, run_ro);
 }
 
 /* Takes away the mappings of an entry that no longer translates (rewritten,
