@@ -447,16 +447,25 @@ static bool chd_write(hdd_image_t* img, uint64_t offset, const uint8_t* src, uin
 
 		if (!ovl_present(img, block))
 		{
-			/* The rest of the block, from the CHD, written with it. */
+			/* The rest of the block, from the CHD, written with it; a
+			 * write covering the whole block goes out from src as is. */
 			uint32_t have = OVL_BLOCK;
 			if (block * OVL_BLOCK + have > img->size)
 				have = (uint32_t)(img->size - block * OVL_BLOCK);
-			memset(img->ovl_block, 0, OVL_BLOCK);
-			if (n != have && !chd_read_base(img, block * OVL_BLOCK, img->ovl_block, have))
-				return false;
-			memcpy(img->ovl_block + in, src, n);
-			if (!pwrite_at(img->ovl, block_at, img->ovl_block, have))
-				return false;
+			if (in == 0 && n == have)
+			{
+				if (!pwrite_at(img->ovl, block_at, src, have))
+					return false;
+			}
+			else
+			{
+				memset(img->ovl_block, 0, OVL_BLOCK);
+				if (n != have && !chd_read_base(img, block * OVL_BLOCK, img->ovl_block, have))
+					return false;
+				memcpy(img->ovl_block + in, src, n);
+				if (!pwrite_at(img->ovl, block_at, img->ovl_block, have))
+					return false;
+			}
 			img->ovl_map[block >> 3] |= (uint8_t)(1u << (block & 7));
 			if (img->ovl_dirty_lo == img->ovl_dirty_hi)
 			{

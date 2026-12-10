@@ -41,6 +41,7 @@ static void ata_reset_begin(ata_state_t* ata)
 	ata_write_buf_drop(&ata->writeQueue, ata->currentWrite);
 	ata->currentWrite = NULL;
 	ata->wrStaged     = 0;
+	ata->wrStageHead  = 0;
 	ata->wrFinishing  = false;
 	ata_pre_cmd_execute_device_diag(ata);
 }

@@ -233,11 +233,13 @@ typedef struct ata_state
 	int wrTransferred;
 
 	/* The DMA write command's data (EE thread): where currentWrite starts
-	 * in it, the bytes in buffers, the bytes waiting in wrStage for one,
-	 * and whether the guest has sent it all and it ends once they land. */
+	 * in it, the bytes in buffers, the bytes waiting in wrStage for one
+	 * (from wrStageHead on, so taking from the front moves nothing), and
+	 * whether the guest has sent it all and it ends once they land. */
 	int wrBase;
 	int wrLanded;
 	int wrStaged;
+	int wrStageHead;
 	bool wrFinishing;
 	uint8_t wrStage[ATA_WRITE_STAGE_BYTES];
 

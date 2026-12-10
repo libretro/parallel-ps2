@@ -60,6 +60,7 @@ static void ata_drq_cmd_dma_data_from_host(ata_state_t* ata)
 	ata->wrBase              = 0;
 	ata->wrLanded            = 0;
 	ata->wrStaged            = 0;
+	ata->wrStageHead         = 0;
 	ata->wrFinishing         = false;
 
 	ata->regStatus &= ~ATA_STAT_BUSY;
@@ -200,12 +201,9 @@ void ata_write_pump(ata_state_t* ata)
 {
 	if (ata->wrStaged)
 	{
-		const int n = ata_write_place(ata, ata->wrStage, ata->wrStaged);
-		if (n)
-		{
-			ata->wrStaged -= n;
-			memmove(ata->wrStage, ata->wrStage + n, (size_t)ata->wrStaged);
-		}
+		const int n = ata_write_place(ata, ata->wrStage + ata->wrStageHead, ata->wrStaged);
+		ata->wrStaged    -= n;
+		ata->wrStageHead  = ata->wrStaged ? ata->wrStageHead + n : 0;
 	}
 	if (ata->wrFinishing && !ata->wrStaged)
 	{
@@ -244,7 +242,14 @@ void ata_write_dma8_mem(ata_state_t* ata, uint8_t* pMem, int size)
 					log_cb(RETRO_LOG_ERROR, "DEV9: ATA: DMA write past the SPEED FIFO\n");
 					n = ATA_WRITE_STAGE_BYTES - ata->wrStaged;
 				}
-				memcpy(ata->wrStage + ata->wrStaged, pMem + placed, (size_t)n);
+				/* Only when the tail has no room is what waits moved
+				 * back to the front. */
+				if (ata->wrStageHead + ata->wrStaged + n > ATA_WRITE_STAGE_BYTES)
+				{
+					memmove(ata->wrStage, ata->wrStage + ata->wrStageHead, (size_t)ata->wrStaged);
+					ata->wrStageHead = 0;
+				}
+				memcpy(ata->wrStage + ata->wrStageHead + ata->wrStaged, pMem + placed, (size_t)n);
 				ata->wrStaged += n;
 			}
 		}

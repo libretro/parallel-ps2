@@ -794,13 +794,16 @@ void smap_readDMA8Mem(u32* pMem, int size)
 		dev9Ru32(SMAP_R_RXFIFO_RD_PTR) = SMAP_FIFO_PTR(dev9Ru32(SMAP_R_RXFIFO_RD_PTR));
 
 		log_cb(RETRO_LOG_DEBUG, "DEV9:  * * SMAP DMA READ START: rd_ptr=%d, wr_ptr=%d\n", dev9Ru32(SMAP_R_RXFIFO_RD_PTR), dev9.rxfifo_wr_ptr);
+		/* Out of the 16 KB FIFO in runs up to its end. */
 		while (size > 0)
 		{
-			memcpy(pMem, dev9.rxfifo + dev9Ru32(SMAP_R_RXFIFO_RD_PTR), sizeof(*pMem));
-			pMem++;
-			dev9Ru32(SMAP_R_RXFIFO_RD_PTR) = (dev9Ru32(SMAP_R_RXFIFO_RD_PTR) + 4) & 16383;
-
-			size -= 4;
+			const u32 smap_dma_rd  = dev9Ru32(SMAP_R_RXFIFO_RD_PTR);
+			const int smap_dma_run = (int)sizeof(dev9.rxfifo) - (int)smap_dma_rd < size
+				? (int)sizeof(dev9.rxfifo) - (int)smap_dma_rd : size;
+			memcpy(pMem, dev9.rxfifo + smap_dma_rd, (size_t)smap_dma_run);
+			pMem = (u32*)((u8*)pMem + smap_dma_run);
+			dev9Ru32(SMAP_R_RXFIFO_RD_PTR) = (smap_dma_rd + (u32)smap_dma_run) & 16383;
+			size -= smap_dma_run;
 		}
 		log_cb(RETRO_LOG_DEBUG, "DEV9:  * * SMAP DMA READ END:   rd_ptr=%d, wr_ptr=%d\n", dev9Ru32(SMAP_R_RXFIFO_RD_PTR), dev9.rxfifo_wr_ptr);
 
@@ -815,15 +818,16 @@ void smap_writeDMA8Mem(u32* pMem, int size)
 		dev9Ru32(SMAP_R_TXFIFO_WR_PTR) = SMAP_FIFO_PTR(dev9Ru32(SMAP_R_TXFIFO_WR_PTR));
 
 		log_cb(RETRO_LOG_DEBUG, "DEV9:  * * SMAP DMA WRITE START: wr_ptr=%d, rd_ptr=%d\n", dev9Ru32(SMAP_R_TXFIFO_WR_PTR), dev9.txfifo_rd_ptr);
+		/* Into the 16 KB FIFO in runs up to its end. */
 		while (size > 0)
 		{
-			int value = *pMem;
-			/* 	value=(value<<24)|(value>>24)|((value>>8)&0xFF00)|((value<<8)&0xFF0000); */
-			pMem++;
-
-			memcpy(dev9.txfifo + dev9Ru32(SMAP_R_TXFIFO_WR_PTR), &value, sizeof(value));
-			dev9Ru32(SMAP_R_TXFIFO_WR_PTR) = (dev9Ru32(SMAP_R_TXFIFO_WR_PTR) + 4) & 16383;
-			size -= 4;
+			const u32 smap_dma_wr  = dev9Ru32(SMAP_R_TXFIFO_WR_PTR);
+			const int smap_dma_run = (int)sizeof(dev9.txfifo) - (int)smap_dma_wr < size
+				? (int)sizeof(dev9.txfifo) - (int)smap_dma_wr : size;
+			memcpy(dev9.txfifo + smap_dma_wr, pMem, (size_t)smap_dma_run);
+			pMem = (u32*)((u8*)pMem + smap_dma_run);
+			dev9Ru32(SMAP_R_TXFIFO_WR_PTR) = (smap_dma_wr + (u32)smap_dma_run) & 16383;
+			size -= smap_dma_run;
 		}
 		log_cb(RETRO_LOG_DEBUG, "DEV9:  * * SMAP DMA WRITE END:   wr_ptr=%d, rd_ptr=%d\n", dev9Ru32(SMAP_R_TXFIFO_WR_PTR), dev9.txfifo_rd_ptr);
 
