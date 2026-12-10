@@ -299,6 +299,7 @@ static void setup_programs(void)
 #endif
 #ifdef TTT_VU1_NATIVE
 static float mesh_positions[TTT_VU1_MESH_MAX_VERTICES][4];
+static struct spherical_cache mesh_cache;
 static void mesh_setup(unsigned top, unsigned count)
 {
 	unsigned i, c;
@@ -474,6 +475,50 @@ static void mesh_spherical_clipped(void)
 		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 		assert(_mm_getcsr() == saved);
 	}
+}
+static void mesh_spherical_angular(void)
+{
+	unsigned i, saved = _mm_getcsr();
+	mesh_setup(0, 4);
+	wr(memory, 4);
+	wr(memory + 5 * 16, 4);
+	memset(memory + 22 * 16, 0, 6 * 16);
+	wr(memory + 22 * 16, 0x200);
+	wr(memory + 27 * 16, 32769);
+	memcpy(memory + 28 * 16, memory + 6 * 16, 4 * 16);
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 255);
+	memcpy(before_memory, memory, sizeof(memory));
+	memcpy(before_vu, vu, sizeof(vu));
+	assert(batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache) == 97);
+	assert(batch050_angular_prepared(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
+	/* The mode bit makes the wrap branch unconditional, even when its
+  * sign-mask result is zero. The fourth vertex leaves clip history. */
+	assert(fl(memory + (267 + 9) * 16) == 1);
+	assert(_mm_getcsr() == saved && rd(vu + 512 + 26 * 16) == 0xb4);
+	memcpy(vu, before_vu, sizeof(vu));
+	memcpy(memory, before_memory, sizeof(memory));
+	setf(vu + 21 * 16, 1.25f);
+	setf(vu + 21 * 16 + 4, .5f);
+	setf(vu + 21 * 16 + 8, 1.75f);
+	for (i = 0; i < 4; i++)
+		memset(memory + (8 + 4 * i) * 16, 0, 12);
+	assert(batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache) == 97);
+	assert(batch050_angular_prepared(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
+	/* Equal reflected X/Z magnitudes give ratio zero: EATAN is pi/4. */
+	assert(rd(vu + 512 + 23 * 16) == 0x3f490fdbu);
+	assert(_mm_getcsr() == saved);
+	memcpy(vu, before_vu, sizeof(vu));
+	memcpy(memory, before_memory, sizeof(memory));
+	setf(vu + 21 * 16, .25f);
+	setf(vu + 21 * 16 + 4, 1.5f);
+	setf(vu + 21 * 16 + 8, .75f);
+	memset(memory + 20 * 16, 0, 12);
+	memcpy(before_vu, vu, sizeof(vu));
+	memcpy(before_memory, memory, sizeof(memory));
+	assert(!batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
+	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+	assert(_mm_getcsr() == saved);
 }
 static void mesh_variants(void)
 {
@@ -838,6 +883,7 @@ int main(void)
 		mesh_variants();
 		mesh_unlit();
 		mesh_spherical_clipped();
+		mesh_spherical_angular();
 		mesh_reflection();
 		mesh_projected();
 		textured_packet();
