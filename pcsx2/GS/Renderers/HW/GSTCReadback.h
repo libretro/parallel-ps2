@@ -36,6 +36,7 @@ typedef struct gs_tc_pending_read
 {
 	struct gs_download_texture* dl;
 	GIFRegTEX0 TEX0;
+	u32 base_block; /* physical address; TEX0 retains its hardware width */
 	int tr[4];  /* in the target */
 	int drc[4]; /* in the download texture */
 	u32 write_mask;
@@ -70,6 +71,9 @@ typedef struct gs_tc_readback
 	int page_read_draw[4][GS_MAX_PAGES];
 	/* The pages a savestate put into local memory no target has taken */
 	u32 restored[GS_MAX_PAGES / 32];
+	/* Separate banks preserve the legacy row strides and borrowed views. */
+	int upper_page_read_draw[4][GS_MAX_PAGES];
+	u32 upper_restored[GS_MAX_PAGES / 32];
 	/* set before each use */
 	gs_local_memory* mem;
 	int half_pixel_offset;
@@ -100,6 +104,7 @@ void gs_tc_page_reads_clear(gs_tc_readback* rb);
 void gs_tc_page_reads_stamp(gs_tc_readback* rb, const GIFRegTEX0* TEX0, const int r[4], int draw, u32 channels);
 /* The pages set in changed restored from a savestate */
 void gs_tc_pages_restored(gs_tc_readback* rb, const u32* changed);
+void gs_tc_page_reads_stamp_at(gs_tc_readback* rb, const GIFRegTEX0* TEX0, u32 bp, const int r[4], int draw, u32 channels);
 /* ... every page the targets of lists hold valid, as they go unread */
 void gs_tc_pages_restored_targets(gs_tc_readback* rb, gs_fast_list* const lists[2]);
 /* Whether a page of r at bp holds restored memory no target has taken;

@@ -37,6 +37,7 @@ typedef struct gs_tc_drop_env
 	void* ctx;
 	gs_fast_list* lists[2];
 	int (*page_read_draw)[GS_MAX_PAGES];
+	int (*upper_page_read_draw)[GS_MAX_PAGES];
 	bool download; /* readbacks on: what a dropped target drew is kept */
 	void* reads;
 	void (*read_init)(void* ctx, void* reads);
@@ -54,6 +55,8 @@ typedef struct gs_tc_drop
 	/* Per channel and page of memory, the last draw of the newest dropped
 	 * target whose pixels of that channel go there, or -1 */
 	int page_draw[4][GS_MAX_PAGES];
+	int upper_page_draw[4][GS_MAX_PAGES];
+	bool upper_ready;
 	bool busy;
 } gs_tc_drop;
 
