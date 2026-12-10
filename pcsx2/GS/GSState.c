@@ -253,7 +253,8 @@ void gs_state_init(struct gs_state* s)
 	gs_present_init(&s->m_present, s, &s_present_ops, &s->PCRTCDisplays, &s->m_scanmask_used, &gs_state_n,
 		&gs_state_transfer_n);
 
-	memset(GS_STATE_LM(s)->m_vm8, 0, GS_LOCAL_MEMORY_SIZE);
+	/* Local memory's owner already cleared its full backing at creation.
+	 * Do not clear the first four MiB a second time here. */
 
 	s->m_v.f.RGBAQ.Q = 1.0f;
 	gs_array_init(&s->m_draw_transfers, sizeof(gs_upload_queue));
@@ -3052,14 +3053,19 @@ void gs_state_transfer(struct gs_state* s, const u8* mem, u32 size)
 int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 {
 	gs_state_parts parts;
+	const u32 bytes = GS_STATE_LM(s)->m_vm_bytes;
+	const u32 required = gs_state_size_for_memory(bytes);
+
+	if (!fd || !required)
+		return -1;
 
 	if (sizeonly)
 	{
-		fd->size = (int)gs_state_size();
+		fd->size = (int)required;
 		return 0;
 	}
 
-	if (!fd->data || fd->size < (int)gs_state_size())
+	if (!fd->data || fd->size < (int)required)
 		return -1;
 
 	gs_state_flush(s, GS_FLUSH_SAVESTATE);
@@ -3074,7 +3080,7 @@ int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 		gss_readback_texture_cache(s);
 
 	parts = gs_state_get_parts(s);
-	gs_state_write(fd->data, &parts);
+	gs_state_write_for_memory(fd->data, (size_t)fd->size, &parts, bytes);
 
 	return 0;
 }
@@ -3082,17 +3088,23 @@ int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 int gs_state_defrost(struct gs_state* s, const freezeData* fd)
 {
 	gs_state_parts parts;
+	const u32 bytes = GS_STATE_LM(s)->m_vm_bytes;
+	const u32 required = gs_state_size_for_memory(bytes);
 	u32 i;
 
 	if (!fd || !fd->data || fd->size == 0)
 		return -1;
 
-	if (fd->size < (int)gs_state_size())
+	if (!required || fd->size < (int)required)
 		return -1;
 
 	parts = gs_state_get_parts(s);
 
-	if (gs_state_version(fd->data) > GS_STATE_VERSION)
+	/* Keep the existing older-state reader for four MiB. Expanded states
+	 * must match both version and memory size before a flush or reset. */
+	if ((bytes == GS_STATE_BASE_MEMORY_BYTES && gs_state_version(fd->data) > GS_STATE_VERSION)
+		|| (bytes != GS_STATE_BASE_MEMORY_BYTES
+			&& !gs_state_validate_for_memory(fd->data, (size_t)fd->size, bytes)))
 	{
 		log_cb(RETRO_LOG_ERROR, "GS: Savestate version is incompatible.  Load aborted.\n");
 		return -1;
@@ -3107,8 +3119,11 @@ int gs_state_defrost(struct gs_state* s, const freezeData* fd)
 	/* The renderer hears which pages of local memory changed: one that
 	 * already held what the state does was left alone */
 	{
-		u32 changed[GS_MAX_PAGES / 32];
-		gs_state_read(fd->data, &parts, changed);
+		u32 changed[GS_STATE_EXTENDED_MEMORY_BYTES / GS_PAGE_SIZE / 32];
+		if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+			gs_state_read(fd->data, &parts, changed);
+		else
+			gs_state_read_for_memory(fd->data, (size_t)fd->size, &parts, changed, bytes);
 		s->m_mem_restores++;
 		if (s->m_ops && s->m_ops->mem_restored)
 			s->m_ops->mem_restored(GSS_SELF(s), changed);

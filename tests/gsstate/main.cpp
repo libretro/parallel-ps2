@@ -381,6 +381,97 @@ static const char* const s_mode_name[4] = {
 	"software, last provoking vertex", "hardware, last provoking vertex",
 	"software, first, segmented auto flush", "hardware, first, segmented auto flush"};
 
+/* The actual renderer-facing entry points, not just the codec: validate
+ * before reset/flush, round-trip both banks, and publish upper page bits. */
+static unsigned memory_resets, memory_callbacks;
+static u32 memory_changed[32];
+static void memory_reset(GSState* gs, bool hardware)
+{
+ memory_resets++;
+ gs_state_reset_base(gs, hardware);
+}
+static void memory_restored(GSState* gs, const u32* changed)
+{
+ memory_callbacks++;
+ memset(memory_changed, 0, sizeof(memory_changed));
+ memcpy(memory_changed, changed, gs->m_mem.m_vm_bytes / GS_PAGE_SIZE / 8);
+}
+static int memory_states(void)
+{
+ int errors = 0;
+ unsigned i;
+ Bench* gs = new Bench();
+ gs_state_ops ops = {};
+ freezeData fd = {};
+ const u32 large = GS_STATE_EXTENDED_MEMORY_BYTES;
+ void* before = malloc(sizeof(*gs));
+ ops.reset = memory_reset;
+ ops.mem_restored = memory_restored;
+ gs->m_ops = &ops;
+ gs->SetRegsMem(s_regs);
+ gs_local_memory_deinit(&gs->m_mem);
+ if (!gs_local_memory_init_for_size(&gs->m_mem, large)) abort();
+ gs->m_mem.m_clut32 = gs->m_mem.m_clut;
+#define MEMORY_CHECK(c) do { if (!(c)) { errors++; \
+ printf("FAIL: gsstate memory line %d: %s\n", __LINE__, #c); } } while (0)
+ MEMORY_CHECK(gs->Freeze(&fd, true) == 0);
+ MEMORY_CHECK(fd.size == (int)gs_state_size_for_memory(large));
+ if (fd.size != (int)gs_state_size_for_memory(large))
+ { free(before); delete gs; return errors ? errors : 1; }
+ fd.data = (u8*)malloc(fd.size);
+ if (!before || !fd.data) abort();
+ for (i = 0; i < large; i++) gs->m_mem.m_vm8[i] = (u8)((i >> 13) ^ i);
+ MEMORY_CHECK(gs->Freeze(&fd, false) == 0);
+ MEMORY_CHECK(gs_state_version(fd.data) == GS_STATE_EXTENDED_VERSION);
+ MEMORY_CHECK(gs_state_validate_for_memory(fd.data, (size_t)fd.size, large));
+ const u32 payload = (u32)fd.size - large - 4 * (sizeof(GIFTag) + sizeof(u32)) - sizeof(float);
+ memset(gs->m_mem.m_vm8, 0, large);
+ memory_resets = memory_callbacks = 0;
+ MEMORY_CHECK(gs->Defrost(&fd) == 0);
+ MEMORY_CHECK(memory_resets == 1 && memory_callbacks == 1);
+ MEMORY_CHECK(!memcmp(gs->m_mem.m_vm8, fd.data + payload, large));
+ for (i = 0; i < 32; i++) MEMORY_CHECK(memory_changed[i] == 0xffffffffu);
+ MEMORY_CHECK(gs->Defrost(&fd) == 0);
+ for (i = 0; i < 32; i++) MEMORY_CHECK(memory_changed[i] == 0);
+ gs->m_mem.m_vm8[GS_STATE_BASE_MEMORY_BYTES + 7 * GS_PAGE_SIZE + 31] ^= 0x55;
+ MEMORY_CHECK(gs->Defrost(&fd) == 0);
+ for (i = 0; i < 32; i++) MEMORY_CHECK(memory_changed[i] == (i == 16 ? 0x80u : 0));
+ MEMORY_CHECK(!memcmp(gs->m_mem.m_vm8, fd.data + payload, large));
+ /* Bad headers and truncation must not even reset the renderer. */
+ for (i = 0; i < 5; i++)
+ {
+  const int saved_size = fd.size;
+  u32 version = GS_STATE_EXTENDED_VERSION, bytes = large;
+  if (i == 0) fd.size--;
+  if (i == 1) version = GS_STATE_VERSION;
+  if (i == 2) bytes = GS_STATE_BASE_MEMORY_BYTES;
+  if (i == 3) fd.size = 1;
+  if (i == 4) fd.size = -1;
+  memcpy(fd.data, &version, 4); memcpy(fd.data + 4, &bytes, 4);
+  memory_resets = memory_callbacks = 0;
+  memcpy(before, gs, sizeof(*gs));
+  MEMORY_CHECK(gs->Defrost(&fd) == -1);
+  MEMORY_CHECK(memory_resets == 0 && memory_callbacks == 0);
+  MEMORY_CHECK(!memcmp(before, gs, sizeof(*gs)));
+  MEMORY_CHECK(!memcmp(gs->m_mem.m_vm8, fd.data + payload, large));
+  fd.size = saved_size;
+ }
+ /* A four-MiB renderer must reject the full eight-MiB state as well. */
+ gs_local_memory_deinit(&gs->m_mem);
+ if (!gs_local_memory_init(&gs->m_mem)) abort();
+ gs->m_mem.m_clut32 = gs->m_mem.m_clut;
+ u32 version = GS_STATE_EXTENDED_VERSION;
+ memcpy(fd.data, &version, 4);
+ memory_resets = memory_callbacks = 0;
+ MEMORY_CHECK(gs->Defrost(&fd) == -1);
+ MEMORY_CHECK(memory_resets == 0 && memory_callbacks == 0);
+ MEMORY_CHECK(gs->Freeze(&fd, true) == 0);
+ MEMORY_CHECK(fd.size == GSState::GetSaveStateSize());
+ free(fd.data); free(before); delete gs;
+#undef MEMORY_CHECK
+ printf("gsstate owned-memory round trip: %s\n", errors ? "FAIL" : "ok");
+ return errors;
+}
 int main(int argc, char** argv)
 {
 	const int seeds = SEEDS;
@@ -397,6 +488,7 @@ int main(int argc, char** argv)
 	ops.invalidate_video_mem = op_inv_video;
 	ops.invalidate_local_mem = op_inv_local;
 	ops.mem_restored = op_mem_restored;
+ fails += memory_states();
 
 	for (mode = 0; mode < 4; mode++)
 	{
@@ -571,7 +663,7 @@ int main(int argc, char** argv)
 
 	if (fails)
 	{
-		printf("FAIL: gsstate: %d of 4 modes differ (%u draws)\n", fails, draws);
+		printf("FAIL: gsstate: %d failures across state checks and 4 GIF modes (%u draws)\n", fails, draws);
 		return 1;
 	}
 	printf("gsstate: ok, %u draws\n", draws);

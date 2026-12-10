@@ -141,8 +141,9 @@ struct gs_state_ops
 	 * [0, 1]. NULL, or false, where there is none. */
 	bool          (*get_vr_depth)(gs_state_self* gs, GS_STATE_TEX* color, GS_STATE_TEX** depth, bool* encoded, float* z_scale);
 	/* A savestate has replaced local memory: `changed` has a bit set for
-	 * each page (GS_MAX_PAGES) whose contents it changed. The others hold
-	 * what they held, so what a renderer made from them can stay. */
+	 * each owned page (m_vm_bytes / GS_PAGE_SIZE) whose contents changed.
+	 * The others hold what they held, so their cached data can stay.
+	 * The bitmap is borrowed only for this synchronous callback. */
 	void          (*mem_restored)(gs_state_self* gs, const u32* changed);
 	/* A savestate taken in this instance (GSSnapshotSave): keep a copy
 	 * of what is drawn on the GPU under the key. */
@@ -370,8 +371,8 @@ extern int gs_state_transfer_n;
 #define GS_STATE_VT(s)   ((struct gs_vertex_trace*)&(s)->m_vt)
 #define GS_STATE_CTX(s)  ((gs_drawing_context*)(s)->m_context)
 
-/* Everything but m_mem, which its owner has made (C++: GSLocalMemory's
- * constructor) */
+/* Everything but m_mem, which its owner has made and zeroed (C++:
+ * GSLocalMemory's constructor). Creation only; reset uses the reset API. */
 /* m_mem made and dropped, around gs_state_init and gs_state_deinit */
 void gs_state_mem_init(struct gs_state* s);
 void gs_state_mem_deinit(struct gs_state* s);

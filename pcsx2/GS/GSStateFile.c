@@ -252,11 +252,11 @@ void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
 	gs_state_read_memory(data, s, changed, GS_STATE_BASE_MEMORY_BYTES);
 }
 
-int gs_state_read_for_memory(const u8* data, size_t size, const gs_state_parts* s, u32* changed, u32 bytes)
+int gs_state_validate_for_memory(const u8* data, size_t size, u32 bytes)
 {
 	const u32 required = gs_state_size_for_memory(bytes);
 	u32 version, saved_bytes;
-	if (!data || !s || !changed || !required || size < required)
+	if (!data || !required || size < required)
 		return 0;
 	version = gs_state_version(data);
 	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
@@ -274,6 +274,13 @@ int gs_state_read_for_memory(const u8* data, size_t size, const gs_state_parts* 
 		if (saved_bytes != bytes)
 			return 0;
 	}
+	return 1;
+}
+
+int gs_state_read_for_memory(const u8* data, size_t size, const gs_state_parts* s, u32* changed, u32 bytes)
+{
+	if (!s || !changed || !gs_state_validate_for_memory(data, size, bytes))
+		return 0;
 	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
 		gs_state_read(data, s, changed);
 	else

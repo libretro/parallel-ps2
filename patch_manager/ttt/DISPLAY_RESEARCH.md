@@ -159,7 +159,8 @@ bank, and the extension must leave reserved-bit behaviour unchanged OFF.
 
 The checked GS-state codec supports explicit four/eight-MiB layouts.
 Version 8 remains byte-compatible; version 9 adds a memory-size word.
-Renderer entry points have not yet been switched to the extended codec.
+The common GS-state entry points now select the codec from owned memory.
+paraLLEl-GS still has a separate four-MiB-only state implementation.
 State layout must be validated before any restore mutation. Boot identity,
 exact code fingerprints, reset, state loads and unsupported configurations
 must all agree on the latched memory layout before the option is exposed.
@@ -259,3 +260,33 @@ There is no new allocation or copy in this helper. The table pointers
 are borrowed from process-lifetime swizzle tables. The broader renderer
 integration still needs full-width internal depth/target identities,
 matching cache/page bounds and save/load invalidation before activation.
+
+## Common GS-state integration checkpoint
+
+The common `gs_state_freeze` / `gs_state_defrost` entry points now derive
+size and codec from owned backing (`m_vm_bytes`). Four-MiB output stays
+version 8 and retains the older-layout reader. Eight-MiB output uses
+version 9 with the checked memory-size header. Invalid expanded layouts
+are rejected before flushing/resetting, and the callback bitmap has room
+for 1024 independent pages. Its synchronous borrow contract now states
+that the page count follows owned memory. Renderer cache consumers still
+need matching expanded bounds before the eight-MiB layout is activated.
+
+The actual entry points were exercised with real eight-MiB wrapped
+backing, a full-memory round trip, an unchanged reload, an upper-only
+page change, truncated/negative lengths, incompatible headers and an
+eight-MiB state rejected by a four-MiB instance. Rejection checks compare
+the entire GS object and memory and require zero renderer resets/callbacks.
+Linux ASan/UBSan, native Windows/MinGW, AArch64/qemu and Apple-shaped
+Clang runs passed, together with the existing 5178-draw packet oracle.
+The original entry-point implementation fails the new size-query test.
+The separate legacy codec oracle still passes 2,002,401 comparisons.
+
+Creation no longer repeats the first four-MiB clear already performed by
+local-memory allocation. Both constructor paths were checked: C++ owns a
+fresh GSLocalMemory; software C creates local memory immediately before
+GS-state initialization. This removes one 4,194,304-byte boot-time zero
+write, without changing reset behaviour. State snapshots still copy the
+owned memory because serialized output must outlive the live GS state;
+no additional staging buffer, allocation or per-frame copy was added.
+This checkpoint does not activate expanded memory or complete the option.
