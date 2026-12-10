@@ -898,7 +898,6 @@ bool vm_change_disc(CDVD_SourceType source, const char* path)
 
 static void InitializeCPUProviders(void)
 {
-	/* arm64 has no x86 recompilers / SSE VIF unpack; the interpreters are used. */
 #ifndef ARCH_ARM64
 	recCpu.Reserve();
 	psxRec.Reserve();
@@ -909,8 +908,7 @@ static void InitializeCPUProviders(void)
 	dVifReserve(0);
 	dVifReserve(1);
 #else
-	/* arm64: reserve the IOP recompiler (psxRec, Phase C.2b) and the EE */
-	/* recompiler (recCpu, Phase C.3) so their code caches/self-tests come up. */
+	/* Reserve the ARM64 EE and IOP code caches. */
 	psxRec.Reserve();
 	recCpu.Reserve();
 	/* C.28-4: the armsx2 microVU1 transplant is the default VU1 provider. */
@@ -918,11 +916,7 @@ static void InitializeCPUProviders(void)
 	vucpu_rec_vu1_reserve();
 	/* C.30-1: microVU0 for VU0 micro programs (VCALLMS/VCALLMSR). */
 	vucpu_rec_vu0_reserve();
-	/* The MTVU worker thread is normally spawned by vucpu_rec_vu1_reserve() */
-	/* (x86/microVU.c), which doesn't exist in this build -- with vuThread */
-	/* enabled the EE would push to vu1Thread's ring and wait on its WorkSema */
-	/* forever (boot hang / black screen). The worker runs VU1 through */
-	/* CpuVU1->Execute(), so it works with the VU interpreter provider too. */
+	/* Keep worker initialization idempotent across provider fallbacks. */
 	mtvu_open();
 	/* arm64 VIF unpack dynarec (C.19, NEON port transplanted from ARMSX2). */
 	dVifReserve(0);
@@ -971,9 +965,6 @@ static void UpdateCPUImplementations(void)
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = CHECK_IOPREC ? &psxRec : &psxInt;
 #else
-	/* arm64: IOP uses the arm64 recompiler (Phase C.2b). EE uses the arm64 EE */
-	/* recompiler (Phase C.3) when CHECK_EEREC is set; C.3-1 blocks call the */
-	/* interpreter so behaviour is identical while the JIT plumbing runs. */
 	Cpu    = CHECK_EEREC ? &recCpu : &intCpu;
 	psxCpu = &psxRec;
 #endif
@@ -1305,32 +1296,10 @@ void vm_initialize_cpu_info(void)
 #if defined(__linux__) || defined(_WIN32)
 static void SetMTVUAndAffinityControlDefault(Pcsx2Config* c)
 {
-	/* arm64 MTVU status: the worker thread spawns (InitializeCPUProviders) and */
-	/* sets VPU_STAT busy around interpreter VU1 programs (MTVU.c), which makes */
-	/* MTVU produce correct XGKICK output. However, games driving a CONTINUOUS */
-	/* VU1 program (an endless microprogram streaming XGKICK packets, e.g. GT3's */
-	/* arcade attract) deadlock the one-packet-per-program MTVU handoff with the */
-	/* VU1 INTERPRETER: the worker drip-feeds gsPack mid-program until path1's */
-	/* 9MB buffer fills (gif_path_copy -> WaitGS(true) with an empty */
-	/* gsPackQueue), while MTGS sits in semaXGkick.Wait() for a program end that */
-	/* never comes. Needs a partial-packet flush protocol (or a VU recompiler */
-	/* with upstream's XGKICK handling) -- until C.28-4 MTVU was opt-in */
-	/* (helps VU-light titles; MMX7 verified pixel-identical). */
-	/* C.28-4: with microVU1 as the default VU1 provider (native codegen, */
-	/* verified register-exact against the interpreter), MTVU and instant VU1 are */
-	/* safe defaults again -- the C.13c livelock and the 3M-cycle-budget wall */
-	/* were interpreter-provider problems, and microVU1 is now the only VU1 */
-	/* provider. */
 	const bool mtvu = vm_mtvu_hardware_allowed() && vm_mtvu_menu_default;
 	log_cb(RETRO_LOG_INFO, "%s\n", mtvu ? "  MTVU enabled (pcsx2_mtvu; requires >= 3 physical cores)."
 	                     : "  MTVU disabled.");
 	c->Speedhacks.vuThread = mtvu;
-	/* Instant VU1 assumes the VU1 provider finishes a program quickly (x86 */
-	/* microVU). With the VU1 INTERPRETER, a continuous microprogram (endless */
-	/* loop streaming XGKICK -- GT3's arcade attract) burns the full */
-	/* vu1RunCycles=3M budget on EVERY kick: the EE thread spends seconds per */
-	/* frame inside InterpVU1::Execute and the frontend appears hung. Run VU1 */
-	/* in small interleaved slices instead (upstream's non-instant scheduling). */
 	log_cb(RETRO_LOG_INFO, "  Instant VU1 enabled (microVU1 native provider).\n");
 	c->Speedhacks.vu1Instant = true;
 	/* Fastmem follows the same shape as MTVU: this default-setter can run

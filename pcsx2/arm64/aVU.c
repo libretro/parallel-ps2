@@ -2,20 +2,7 @@
  * SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
  * SPDX-License-Identifier: GPL-3.0+ */
 
-/* ARM64 microVU recompiler — recompiler shell (Phase 7, task 7.2c).
- *
- * This is the ARM64 counterpart to pcsx2/x86/microVU.c. It holds the
- * arch-neutral recompiler housekeeping: the microVU0/1 globals and providers,
- * program/block-cache management (mVUinit/mVUreset/mVUclose/mVUclear + the
- * mVUcreateProg/mVUcacheProg/mVUcmpProg/mVUsearchProg cache search) and the
- * the vuRegs[0]/1 recompiler providers.
- *
- * The dispatcher + helper-thunk codegen (mVUdispatcherAB/CD, mVUGenerateWaitMTVU/
- * CopyPipelineState/CompareState — task 7.2d) lives further down, and the full
- * block compiler (mVUcompile + entry points mVUblockFetch/mVUentryGet/
- * mVUcompileJIT) is included from aVU_Compile.inl near the bottom. The microVU rec
- * still stays *unselected* on ARM64 (VMManager pins CpuIntVU0/1) until 7.8, so the
- * compiled block code is not executed yet — but it is fully emitted for real. */
+/* ARM64 microVU compiler, code-cache management, dispatchers and VU providers. */
 
 #include "arm64/aVU.h"
 #include "common/Pcsx2Defs.h"
@@ -1133,12 +1120,8 @@ static void mVUemitExactMulStub(microVU* mVU)
 }
 
 /* ------------------------------------------------------------------
- * ARM64 port of microVU_Execute.inl 23-315. This pins the final ARM64 microVU
- * ABI. All five generators below emit into the armAsm opened by
- * mVUgenerateDispatchers (one emitter session for the whole dispatcher
- * block, finalised once). microVU is still unselected on ARM64 (VMManager pins
- * CpuIntVU0/1), so the emitted code is not executed yet — but it compiles for
- * real and pins the register/entry contract every later Phase-7 task builds on.
+ * ARM64 microVU dispatcher ABI. The generators emit into one armAsm
+ * session opened and finalized by mVUgenerateDispatchers.
  *
  * Entry contract (mVUdispatcherAB = mVU->startFunct), called from C as
  * ((void(*)(u32 startPC, u32 cycles))startFunct)(startPC, cycles):

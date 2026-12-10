@@ -954,18 +954,10 @@ set(pcsx2USBHeaders
 set(pcsx2ZipToolsSources)
 set(pcsx2ZipToolsHeaders)
 
-# aarch64 (arm64 port, Phase B): drop the x86 recompiler sources (EE/IOP/VU
-# dynarec, recVTLB, SSE VIF unpack). They have no arm64 backend yet and the
-# interpreters are used instead; a hardware renderer (paraLLEl-GS) avoids the
-# x86 GS SW rasterizer codegen. Emptied here so the lists below expand to
-# nothing on aarch64 while x86_64 is unaffected.
+# Select the ARM64 recompilers and NEON VIF unpack sources.
 if(NOT _M_X86 AND NOT NINTENDO_SWITCH2)
 	# CpuState.c lives under x86/ but only defines the EE/IOP/FPU register
 	# state (cpuRegs/psxRegs/fpuRegs) that the interpreter needs too, so keep it.
-	# Everything else here is the x86 recompiler; arm64 provides its own
-	# recompilers (recR3000A/recR5900/recVU1) plus the NEON VIF unpack dynarec
-	# transplanted from ARMSX2 (C.19: AsmHelpers + Vif_UnpackNEON +
-	# Vif_Dynarec_arm64, replacing the former RecStubs.cpp reference routing).
 	# JitHash.c is portable: on non-x86 it compiles to the exported
 	# pcsx2_jithash_dump stub that libretro/main.c calls unconditionally
 	# from retro_deinit. Dropping it from this list is an aarch64 link error.
