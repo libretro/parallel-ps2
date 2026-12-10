@@ -113,6 +113,64 @@ bool elf_identify_iso(struct isofs_file* f, u32* crc, u32* entry)
 	return elf_identify(elf_read_iso, f, f->length, crc, entry);
 }
 
+bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
+	const elf_word_fingerprint* words, u32 count)
+{
+	ELF_HEADER h;
+	u32 seen[4] = {0, 0, 0, 0};
+	u32 sum, entry, i, j;
+	if (!f || !words || !count || count > 128 || f->length < sizeof(h))
+		return false;
+	for (j = 0; j < count; j++)
+		if (words[j].address & 3u)
+			return false;
+	if (isofs_file_seek(f, 0) != 0 || isofs_file_read(f, &h, sizeof(h)) != sizeof(h))
+		return false;
+	if (memcmp(h.e_ident, "\177ELF\1\1\1", 7) || h.e_type != 2 || h.e_machine != 8
+		|| h.e_version != 1 || h.e_ehsize != sizeof(h) || h.e_phentsize != 32 || !h.e_phnum
+		|| h.e_phoff > f->length || h.e_phnum > (f->length - h.e_phoff) / 32)
+		return false;
+	if (isofs_file_seek(f, 0) != 0 || !elf_identify_iso(f, &sum, &entry) || sum != crc)
+		return false;
+	for (i = 0; i < h.e_phnum; i++)
+	{
+		u32 p[8]; /* type, offset, vaddr, paddr, filesz, memsz, flags, align */
+		u32 at = h.e_phoff + i * 32;
+		if (isofs_file_seek(f, at) != at || isofs_file_read(f, p, sizeof(p)) != sizeof(p))
+			return false;
+		if (p[0] != 1)
+			continue;
+		if (p[1] > f->length || p[4] > f->length - p[1] || p[4] > p[5]
+			|| p[5] > 0xffffffffu - p[2])
+			return false;
+		for (j = 0; j < count; j++)
+		{
+			u32 delta, value;
+			if (words[j].address < p[2])
+			{
+				if (p[5] && p[2] - words[j].address < 4)
+					return false;
+				continue;
+			}
+			delta = words[j].address - p[2];
+			if (delta >= p[5])
+				continue;
+			/* A second mapping, even BSS, makes the loaded word ambiguous. */
+			if ((seen[j / 32] & (1u << (j & 31))) || delta > p[4] || p[4] - delta < 4)
+				return false;
+			at = p[1] + delta;
+			if (isofs_file_seek(f, at) != at || isofs_file_read(f, &value, 4) != 4
+				|| value != words[j].value)
+				return false;
+			seen[j / 32] |= 1u << (j & 31);
+		}
+	}
+	for (j = 0; j < count; j++)
+		if (!(seen[j / 32] & (1u << (j & 31))))
+			return false;
+	return true;
+}
+
 bool elf_identify_host(const char* path, u32* crc, u32* entry)
 {
 	bool   ok;

@@ -51,6 +51,17 @@ extern char LastELF[];
 
 /* The CRC and entry point of an ELF on the disc, or at a host path. */
 bool elf_identify_iso(struct isofs_file* f, u32* crc, u32* entry);
+typedef struct elf_word_fingerprint
+{
+	u32 address;
+	u32 value;
+} elf_word_fingerprint;
+/* Paused boot-time verification. Checks ELF32 little-endian MIPS load
+ * mappings, the existing CRC and up to 128 file-backed virtual words.
+ * Does not publish ELF globals; the caller owns f and its changed cursor.
+ * Missing, overlapping or BSS-only word mappings fail closed. */
+bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
+	const elf_word_fingerprint* words, u32 count);
 bool elf_identify_host(const char* path, u32* crc, u32* entry);
 /* The same of the ELF a boot path names: "host:" and a host path, or a
  * disc path as SYSTEM.CNF gives it ("cdrom0:\\SLUS_123.45;1"), whose

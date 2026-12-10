@@ -354,3 +354,25 @@ it. A control using the normal lookup as the probe fails 15 checks.
 The parser still streams through one existing temporary sector-buffer
 object; no ELF or disc slurp or new per-frame copy is introduced.
 The new query is not yet a title/CRC/fingerprint latch or option activation.
+## Boot ELF word-verification checkpoint
+
+`elf_verify_iso_words` checks a little-endian ELF32 MIPS executable,
+its existing CRC and up to 128 aligned virtual words through file-backed
+PT_LOAD mappings. Missing, BSS-only, overlapping, truncated and overflowing
+mappings fail closed. It borrows the caller's file object and changes its
+cursor; it does not publish ElfCRC, ElfEntry or LastELF. CRC computation
+uses the existing reusable 64-KiB streaming buffer, with no full-image copy.
+
+`display_fingerprints.h` records 71 original file-backed words at the
+verified USA progressive/viewport/shadow prototype locations. A private
+mapped-file harness accepted all 71 in SLUS_200.01 with CRC 67454C1E and
+rejected a mismatched expected word. This is not a complete MAX Z24 patch
+set, a cryptographic file signature, a boot latch, or renderer activation.
+PAL/Japanese fingerprints are not supplied.
+
+The synthetic `elffingerprint` suite passes 39 checks per C/C++ run on
+Linux, native Windows/MinGW, AArch64/qemu, Apple-shaped Clang and ASan/UBSan.
+It includes two compensating file-word changes that preserve the XOR CRC
+but fail the word checks, plus malformed mappings, short reads and global
+identity preservation. The existing real-IsoFS identification suite also
+passes. The new strict validation does not alter normal ELF identification.
