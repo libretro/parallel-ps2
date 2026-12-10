@@ -391,6 +391,26 @@ static int finite_vec(const void* p)
 #endif
 }
 
+/* Projection columns alone may carry an eight-bit larger depth range.
+ * Keep the original bounds on X, Y and W and on every other vector. */
+static int finite_projection_vec(const unsigned char* p)
+{
+#ifdef TTT_VU1_SCALAR
+	unsigned c;
+	for (c = 0; c < 4; c++)
+		if ((rd(p + c * 4) & 0x7fffffffu) > (c == 2 ? 0x52800000u : 0x4e800000u))
+			return 0;
+	return 1;
+#elif defined(TTT_VU1_NEON)
+	static const uint32_t limits[4] = {0x4e800000u, 0x4e800000u, 0x52800000u, 0x4e800000u};
+	uint32x4_t x = vandq_u32(vld1q_u32((const uint32_t*)p), vdupq_n_u32(0x7fffffffu));
+	return !vmaxvq_u32(vcgtq_u32(x, vld1q_u32(limits)));
+#else
+	__m128i x = _mm_and_si128(_mm_loadu_si128((const __m128i*)p), _mm_set1_epi32(0x7fffffff));
+	return !_mm_movemask_epi8(_mm_cmpgt_epi32(x, _mm_set_epi32(0x4e800000, 0x52800000, 0x4e800000, 0x4e800000)));
+#endif
+}
+
 static int finite_bound(const unsigned char* p)
 {
 	unsigned a = rd(p) & 0x7fffffffu;
@@ -687,7 +707,7 @@ static int batch3a2_prepare(const unsigned char* vu, const unsigned char* mem, u
 	if (total > TTT_VU1_MESH_MAX_VERTICES || out_end > 1024u || d + step3 + 3u > 1024u || p + 4u > 1024u)
 		return 0;
 	for (i = 10; i < 14; i++)
-		if (!finite_vec(vu + i * 16u))
+		if (!finite_projection_vec(vu + i * 16u))
 			return 0;
 	for (i = 28; i < 32; i++)
 		if (!finite_vec(vu + i * 16u))
@@ -944,8 +964,11 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
   * recompiler for an incoming history not covered by the empty fast path. */
 	if (!total && rd(vu + 512u + 18u * 16u))
 		return 0;
-	for (i = 2; i < 14; i++)
+	for (i = 2; i < 10; i++)
 		if (!finite_vec(vu + i * 16u))
+			return 0;
+	for (i = 10; i < 14; i++)
+		if (!finite_projection_vec(vu + i * 16u))
 			return 0;
 	if (!finite_vec(vu + 31u * 16u))
 		return 0;
@@ -1088,8 +1111,11 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
   * recompiler for an incoming history not covered by the empty fast path. */
 	if (!total && rd(vu + 512u + 18u * 16u))
 		return 0;
-	for (i = 2; i < 14; i++)
+	for (i = 2; i < 10; i++)
 		if (!finite_vec(vu + i * 16u))
+			return 0;
+	for (i = 10; i < 14; i++)
+		if (!finite_projection_vec(vu + i * 16u))
 			return 0;
 	if (!finite_vec(vu + 31u * 16u))
 		return 0;

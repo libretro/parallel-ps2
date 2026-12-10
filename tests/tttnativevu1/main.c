@@ -956,6 +956,44 @@ static void mesh_rejects(void)
 }
 #endif
 
+#ifdef TTT_VU1_NATIVE
+static void projection_depth_range(void)
+{
+	unsigned c, i, skin;
+	static const unsigned bad[] = {0x52800001u, 0x7f800000u, 0x7fc00000u, 0xff800000u};
+	for (skin = 0; skin < 2; skin++)
+	{
+		if (skin)
+			textured_setup(0, 1);
+		else
+			mesh_setup(0, 1);
+		/* Exact powers of two: projected Z is 2^32 / 2^16 and
+		 * FTOI4 must publish 2^20. */
+		wr(vu + 13 * 16 + 8, 0x4f800000u);
+		wr(vu + 13 * 16 + 12, 0x47800000u);
+		assert(skin ? batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]) :
+			batch050_prepare(vu, memory, 0, &mesh_positions[0][0]));
+		assert(skin ? batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]) :
+			batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+		assert(rd(memory + 269 * 16 + 8) == 1048576u);
+	}
+	for (c = 0; c < 4; c++)
+	{
+		unsigned char v[16];
+		memset(v, 0, sizeof(v));
+		wr(v + c * 4, c == 2 ? 0x52800000u : 0x4e800000u);
+		assert(finite_projection_vec(v));
+		wr(v + c * 4, c == 2 ? 0x52800001u : 0x4e800001u);
+		assert(!finite_projection_vec(v));
+		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		{
+			wr(v + c * 4, bad[i]);
+			assert(!finite_projection_vec(v));
+		}
+	}
+}
+#endif
+
 int main(void)
 {
 #ifdef TTT_VU1_NATIVE
@@ -988,6 +1026,7 @@ int main(void)
 		mesh_projected();
 		textured_packet();
 		textured_rejects();
+		projection_depth_range();
 	}
 	ttt_fp_restore(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
