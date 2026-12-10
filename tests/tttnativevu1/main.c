@@ -418,6 +418,33 @@ static void mesh_packet(void)
 	memcpy(&cycles, vu + 1080, 8);
 	assert(cycles == 23 && fl(vu + 1120) == .5f);
 }
+/* Direct-color meshes must bypass lighting and color conversion, even
+ * when lower-priority projected/lighting flags are present. */
+static void mesh_unlit(void)
+{
+	unsigned top, flags, i, saved = _mm_getcsr();
+	uint64_t cycles;
+	for (top = 0; top <= 512; top += 512)
+		for (flags = 0x10; flags <= 0x150; flags += 0x140)
+		{
+			mesh_setup(top, 4);
+			wr(memory + top * 16, flags);
+			wr(memory + (top + 6) * 16, 0x7fc01234u);
+			memcpy(before_memory, memory, sizeof(memory));
+			assert(batch050_prepare(vu, memory, top, &mesh_positions[0][0]) == 17);
+			assert(batch050_prepared(vu, memory, top, &mesh_positions[0][0]));
+			for (i = 0; i < 4; i++)
+				assert(!memcmp(memory + (top + 268 + 3 * i) * 16, before_memory + (top + 6 + 4 * i) * 16, 16));
+			assert(rd(vu + 512 + 11 * 16) == 0x10 && rd(vu + 512 + 26 * 16) == 0xda);
+			assert(!memcmp(memory, before_memory, (top + 262) * 16));
+			assert(!memcmp(vu + 18 * 16, before_memory + (top + 8) * 16, 16));
+			assert(!memcmp(vu + 19 * 16, before_memory + (top + 4) * 16, 16));
+			assert(!memcmp(vu + 25 * 16, before_memory + (top + 2) * 16, 16));
+			assert(!memcmp(vu + 26 * 16, before_memory + (top + 3) * 16, 16));
+			memcpy(&cycles, vu + 1080, 8);
+			assert(cycles == 171 && _mm_getcsr() == saved);
+		}
+}
 static void mesh_variants(void)
 {
 	unsigned i;
@@ -779,6 +806,7 @@ int main(void)
 		mesh_packet();
 		mesh_rejects();
 		mesh_variants();
+		mesh_unlit();
 		mesh_reflection();
 		mesh_projected();
 		textured_packet();
