@@ -47,6 +47,12 @@ u64 gs_fzb_key(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF)
 		| ((u64)FRAME->PSM << 24) | ((u64)ZBUF->PSM << 30);
 }
 
+u64 gs_fzb_key_for_memory(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 bytes)
+{
+	return gs_fzb_key(FRAME, ZBUF)
+		| ((u64)(gs_zbuf_page_for_memory(ZBUF, bytes) >> 9) << 36);
+}
+
 /* Where a buffer at bp starts, from one at 0, in the units of a row */
 static u32 gs_po4_base(u32 psm, u32 bp, u32 bw)
 {
@@ -55,10 +61,11 @@ static u32 gs_po4_base(u32 psm, u32 bp, u32 bw)
 	return (gs_offset_pa(&ob, 0, 0) - gs_offset_pa(&o0, 0, 0)) << (gs_psm[psm].bpp >> 5);
 }
 
-GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 base[2])
+static __fi GSPixelOffset4* gs_pixel_offset4_get_memory(gs_po4_pool* pool, const GIFRegFRAME* FRAME,
+	const GIFRegZBUF* ZBUF, u32 base[2], u32 bytes)
 {
 	const u32 fpsm = FRAME->PSM, zpsm = ZBUF->PSM, bw = FRAME->FBW;
-	const u32 key = fpsm | (zpsm << 6) | (bw << 12);
+	const u32 key = fpsm | (zpsm << 6) | (bw << 12) | ((bytes == 2u * VM_SIZE) << 18);
 	GSPixelOffset4* off;
 	gs_offset fo, zo, fo0, zo0;
 	gs_pa_helper fr, zr;
@@ -67,6 +74,11 @@ GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME
 
 	base[0] = gs_po4_base(fpsm, FRAME->FBP << 5, bw);
 	base[1] = gs_po4_base(zpsm, ZBUF->ZBP << 5, bw);
+	/* The table contains offsets from page zero. Add the upper bank in
+	 * its pixel units, then the table's bpp-dependent normalization. */
+	if (bytes == 2u * VM_SIZE && (gs_zbuf_page_for_memory(ZBUF, bytes) & 512u))
+		base[1] += ((VM_SIZE / GS_PAGE_SIZE)
+			<< (gs_psm[zpsm].info.page_shift_x + gs_psm[zpsm].info.page_shift_y)) << (gs_psm[zpsm].bpp >> 5);
 
 	if (pool->count && pool->entries[pool->last].key == key)
 		return &pool->entries[pool->last];
@@ -89,8 +101,19 @@ GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME
 	zo = gs_offset_make(&gs_psm[zpsm].info, 0, bw, zpsm);
 	for (i = 0; i < 2048; i++)
 	{
-		off->row[i].x = (int)(gs_offset_pa(&fo, 0, i) << fs);
-		off->row[i].y = (int)(gs_offset_pa(&zo, 0, i) << zs);
+		if (bytes == 2u * VM_SIZE)
+		{
+			gs_pa_memory_helper f, z;
+			gs_pa_init_for_memory(&f, &fo, 0, i, bytes);
+			gs_pa_init_for_memory(&z, &zo, 0, i, bytes);
+			off->row[i].x = (int)(gs_pa_value_for_memory(&f, 0) << fs);
+			off->row[i].y = (int)(gs_pa_value_for_memory(&z, 0) << zs);
+		}
+		else
+		{
+			off->row[i].x = (int)(gs_offset_pa(&fo, 0, i) << fs);
+			off->row[i].y = (int)(gs_offset_pa(&zo, 0, i) << zs);
+		}
 	}
 
 	/* every fourth x along row 0 of a 2048-wide buffer at 0, from x = 0 */
@@ -107,6 +130,19 @@ GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME
 
 	pool->last = pool->count++;
 	return off;
+}
+
+GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 base[2])
+{
+	return gs_pixel_offset4_get_memory(pool, FRAME, ZBUF, base, VM_SIZE);
+}
+
+GSPixelOffset4* gs_pixel_offset4_get_for_memory(gs_po4_pool* pool, const GIFRegFRAME* FRAME,
+	const GIFRegZBUF* ZBUF, u32 base[2], u32 bytes)
+{
+	if (bytes != VM_SIZE && bytes != 2u * VM_SIZE)
+		return NULL;
+	return gs_pixel_offset4_get_memory(pool, FRAME, ZBUF, base, bytes);
 }
 
 int gs_p2t_cache_init(gs_p2t_cache* c)

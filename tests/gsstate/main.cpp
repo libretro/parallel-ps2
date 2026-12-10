@@ -412,6 +412,7 @@ static int memory_states(void)
  gs_local_memory_deinit(&gs->m_mem);
  if (!gs_local_memory_init_for_size(&gs->m_mem, large)) abort();
  gs->m_mem.m_clut32 = gs->m_mem.m_clut;
+ gs->m_env.CTXT[0].ZBUF.U64 = 0x31000200u;
 #define MEMORY_CHECK(c) do { if (!(c)) { errors++; \
  printf("FAIL: gsstate memory line %d: %s\n", __LINE__, #c); } } while (0)
  MEMORY_CHECK(gs->Freeze(&fd, true) == 0);
@@ -429,6 +430,9 @@ static int memory_states(void)
  memory_resets = memory_callbacks = 0;
  MEMORY_CHECK(gs->Defrost(&fd) == 0);
  MEMORY_CHECK(memory_resets == 1 && memory_callbacks == 1);
+ MEMORY_CHECK(gs->m_env.CTXT[0].ZBUF.ZBP == 0);
+ MEMORY_CHECK(gs->m_env.CTXT[0].offset.zb.bp() == 16384);
+ MEMORY_CHECK(gs->m_env.CTXT[0].offset.fzbase[1] == VM_SIZE / 2u);
  MEMORY_CHECK(!memcmp(gs->m_mem.m_vm8, fd.data + payload, large));
  for (i = 0; i < 32; i++) MEMORY_CHECK(memory_changed[i] == 0xffffffffu);
  MEMORY_CHECK(gs->Defrost(&fd) == 0);

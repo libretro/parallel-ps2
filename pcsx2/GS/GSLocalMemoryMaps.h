@@ -61,7 +61,7 @@ typedef struct GSPixelOffset4
 	gs_int2 row[2048];
 	gs_int2 col[512];
 #endif
-	u32 key; /* FRAME.PSM | ZBUF.PSM << 6 | FRAME.FBW << 12 */
+	u32 key; /* FRAME.PSM | ZBUF.PSM << 6 | FRAME.FBW << 12 | extended << 18 */
 } GSPixelOffset4;
 
 /* The tables in use, made when local memory is: as many as a game draws
@@ -108,9 +108,14 @@ void gs_po4_pool_free(gs_po4_pool* pool);
  * NULL if the pool has none and no room for them: the bases are set all
  * the same, and the caller clears the pool once nothing reads it. */
 GSPixelOffset4* gs_pixel_offset4_get(gs_po4_pool* pool, const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 base[2]);
+/* Explicit layout; invalid sizes return NULL without changing pool/bases.
+ * Expanded row tables are distinct from legacy tables in the same pool. */
+GSPixelOffset4* gs_pixel_offset4_get_for_memory(gs_po4_pool* pool, const GIFRegFRAME* FRAME,
+	const GIFRegZBUF* ZBUF, u32 base[2], u32 bytes);
 
 /* FRAME and ZBUF's fields the tables and bases come from, as one key */
 u64 gs_fzb_key(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF);
+u64 gs_fzb_key_for_memory(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 bytes);
 /* The tiles of TEX0's texture by page, a reference the caller gives back
  * with gs_page2tile_map_put. Made the first time and kept while there is
  * room, held or not; when there is none, those no texture holds go, and

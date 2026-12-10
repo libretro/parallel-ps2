@@ -290,3 +290,48 @@ write, without changing reset behaviour. State snapshots still copy the
 owned memory because serialized output must outlive the live GS state;
 no additional staging buffer, allocation or per-frame copy was added.
 This checkpoint does not activate expanded memory or complete the option.
+
+## Depth-bank decoding and table identity checkpoint
+
+The common context-offset path now interprets reserved ZBUF bit 9 as an
+upper-bank selector only with explicitly owned eight-MiB backing. This is
+an emulator extension convention, not a feature of the PS2 GS. The actual
+ZBP bitfield remains nine bits; four-MiB decoding ignores the extra bit,
+and raw register bytes remain available to state files unchanged.
+
+The size-aware frame/depth key puts the bank distinction in unused key
+bit 36. Explicit eight-MiB paired pixel-offset tables have a separate
+pool key (bit 18), generate rows with the full-memory helper, and add the
+upper depth base in their normalized units. Invalid memory sizes leave
+pool and returned bases untouched. Legacy callers retain the original
+four-MiB helper and keys. No new table allocation occurs during lookup.
+
+The `gsdepth8` suite passes 1,464,664 checks per C/C++ run on Linux,
+native Windows/MinGW, AArch64/qemu, Apple-shaped Clang and ASan/UBSan.
+It checks every nine-bit page and six-bit format combination for key
+identity, and reconstructs pixel addresses from prepared row/column
+pairs for Z32/Z24/Z16/Z16S at two widths. The real GS-state round-trip
+also checks the restored upper depth offset and normalized base. The
+previous context implementation fails those two added checks. The
+5178-draw packet oracle and legacy pixel hash remain unchanged.
+The legacy paired-table function is still 840 bytes with GCC -O2; its
+bytes differ, so no byte-identical-code or frame-time claim is made.
+
+This completes common offset preparation only. GSdx target identities,
+cache/page bounds, software scanline masks and paraLLEl-GS decoding still
+need matching integration before expanded rendering is enabled.
+
+## Dithering observation
+
+A 24-frame USA gameplay trace recorded 23,520 PSMCT24 scene draws and
+96 PSMCT16S shadow draws. Every sampled draw had DTHE=0 and DIMX=0:
+GS dithering was disabled in both passes. The software renderer's trace
+reads the drawing environment associated with each draw, including any
+previous environment retained for deferred draws. This capture used the
+supplied gameplay state and existing 120-FPS configuration; it is not an
+exhaustive test of every stage, menu or effect.
+
+GS dithering applies to 16-bit color output. The PSMCT24 main scene
+already stores eight bits per RGB channel. Progressive VESA scanout does
+not itself change the game's dithering setting, and no new dithering
+change is required by the observed shadow path.

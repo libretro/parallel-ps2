@@ -1007,6 +1007,14 @@ REG_END2
 #endif
 REG_END2
 
+/* Expanded backing uses reserved ZBUF bit 9 as an opt-in bank bit.
+ * Keep the hardware bitfield nine bits wide; four-MiB decoding ignores
+ * the reserved bit and the raw register remains intact for state files. */
+static INLINE u32 gs_zbuf_page_for_memory(const GIFRegZBUF* z, u32 bytes)
+{
+	return z->ZBP | (bytes == 2u * VM_SIZE ? z->U32[0] & 0x200u : 0u);
+}
+
 REG64_SET(GIFReg)
 	GIFRegALPHA      ALPHA;
 	GIFRegBITBLTBUF  BITBLTBUF;

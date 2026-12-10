@@ -198,11 +198,13 @@ static INLINE bool gss_is_auto_flush_draw(const struct gs_state* s)
 static void gss_ctx_offsets(struct gs_state* s, gs_drawing_context* c, const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF,
 	bool fb, bool zb)
 {
+	const u32 bytes = GS_STATE_LM(s)->m_vm_bytes;
 	if (fb)
 		c->offset.fb = gs_offset_make(&GSS_PSM(FRAME->PSM)->info, FRAME->FBP << 5, FRAME->FBW, FRAME->PSM);
 	if (zb)
-		c->offset.zb = gs_offset_make(&GSS_PSM(ZBUF->PSM)->info, ZBUF->ZBP << 5, FRAME->FBW, ZBUF->PSM);
-	c->offset.fzb4 = gs_pixel_offset4_get(&GS_STATE_LM(s)->m_po4, FRAME, ZBUF, c->offset.fzbase);
+		c->offset.zb = gs_offset_make(&GSS_PSM(ZBUF->PSM)->info,
+			gs_zbuf_page_for_memory(ZBUF, bytes) << 5, FRAME->FBW, ZBUF->PSM);
+	c->offset.fzb4 = gs_pixel_offset4_get_for_memory(&GS_STATE_LM(s)->m_po4, FRAME, ZBUF, c->offset.fzbase, bytes);
 }
 
 static void gss_reset_handlers_c(struct gs_state* s);
