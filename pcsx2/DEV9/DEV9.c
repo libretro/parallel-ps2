@@ -1070,9 +1070,22 @@ void DEV9readDMA8Mem(u32* pMem, int size)
 		if (dev9.xfr_ctrl & SPD_XFR_DMAEN &&
 			!(dev9.xfr_ctrl & SPD_XFR_WRITE))
 		{
-			HDDWriteFIFO();
-			IOPReadFIFO(size);
-			ata_read_dma8_mem(dev9.ata, (u8*)pMem, size);
+			/* A block larger than the 8 KB FIFO goes through it in
+			 * rounds, refilled from the disk between them. */
+			int dev9_dma_done = 0;
+			while (dev9_dma_done < size)
+			{
+				int dev9_dma_step;
+				HDDWriteFIFO();
+				dev9_dma_step = dev9.fifo_bytes_write - dev9.fifo_bytes_read;
+				if (dev9_dma_step > size - dev9_dma_done)
+					dev9_dma_step = size - dev9_dma_done;
+				if (dev9_dma_step <= 0) /* nothing read yet: underflow, as before */
+					dev9_dma_step = size - dev9_dma_done;
+				IOPReadFIFO(dev9_dma_step);
+				ata_read_dma8_mem(dev9.ata, (u8*)pMem + dev9_dma_done, dev9_dma_step);
+				dev9_dma_done += dev9_dma_step;
+			}
 			FIFOIntr();
 		}
 	}
@@ -1096,9 +1109,22 @@ void DEV9writeDMA8Mem(u32* pMem, int size)
 		if (dev9.xfr_ctrl & SPD_XFR_DMAEN &&
 			dev9.xfr_ctrl & SPD_XFR_WRITE)
 		{
-			IOPWriteFIFO(size);
-			ata_write_dma8_mem(dev9.ata, (u8*)pMem, size);
-			HDDReadFIFO();
+			/* A block larger than the 8 KB FIFO goes through it in
+			 * rounds, drained to the disk between them. */
+			int dev9_dma_done = 0;
+			while (dev9_dma_done < size)
+			{
+				int dev9_dma_step = SPD_DBUF_AVAIL_MAX * 512
+					- (dev9.fifo_bytes_write - dev9.fifo_bytes_read);
+				if (dev9_dma_step > size - dev9_dma_done)
+					dev9_dma_step = size - dev9_dma_done;
+				if (dev9_dma_step <= 0) /* FIFO full: overflow, as before */
+					dev9_dma_step = size - dev9_dma_done;
+				IOPWriteFIFO(dev9_dma_step);
+				ata_write_dma8_mem(dev9.ata, (u8*)pMem + dev9_dma_done, dev9_dma_step);
+				HDDReadFIFO();
+				dev9_dma_done += dev9_dma_step;
+			}
 			FIFOIntr();
 		}
 	}
