@@ -19,6 +19,9 @@ extern "C" {
 #endif
 
 #define GS_STATE_VERSION 8
+#define GS_STATE_EXTENDED_VERSION 9
+#define GS_STATE_BASE_MEMORY_BYTES 4194304u
+#define GS_STATE_EXTENDED_MEMORY_BYTES 8388608u
 
 /* The registers at the start of GSDrawingEnvironment */
 typedef struct gs_env_regs
@@ -47,12 +50,22 @@ typedef struct gs_state_parts
 	gs_drawing_regs* ctx[2];
 	union gs_vertex* v;
 	gs_transfer* tr;
-	u8* vm;          /* GS_LOCAL_MEMORY_SIZE bytes */
+	u8* vm;          /* 4 MiB for legacy calls, bytes for the sized calls */
 	GIFPath* path;   /* four */
 	float* q;
 } gs_state_parts;
 
 u32 gs_state_size(void);
+/* Explicit extended-memory states. The legacy 4 MiB layout stays version
+ * 8, byte for byte; 8 MiB uses version 9 with a memory-size word after
+ * the version. Unsupported sizes, short buffers and a different active
+ * layout fail before any state is changed. changed holds bytes / 8192
+ * bits. The sized reader accepts versions 8 and 9; the legacy reader
+ * below retains older layouts. The caller owns the memory and quiesces
+ * its consumers. */
+u32 gs_state_size_for_memory(u32 bytes);
+int gs_state_write_for_memory(u8* data, size_t size, const gs_state_parts* s, u32 bytes);
+int gs_state_read_for_memory(const u8* data, size_t size, const gs_state_parts* s, u32* changed, u32 bytes);
 /* The state into data (gs_state_size bytes). The paths' tags take their
  * loops and registers back first, as a saved tag holds them. */
 void gs_state_write(u8* data, const gs_state_parts* s);

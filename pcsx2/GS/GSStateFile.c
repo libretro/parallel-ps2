@@ -31,7 +31,7 @@ u32 gs_state_size(void)
 		+ 8 + 8 + 4 + 4 + 8          /* RGBAQ, ST, UV, FOG, XYZ */
 		+ GS_STATE_REG               /* (obsolete) */
 		+ 2 * sizeof(int)            /* the transfer's x, y */
-		+ GS_LOCAL_MEMORY_SIZE
+		+ GS_STATE_BASE_MEMORY_BYTES
 		+ 4 * (sizeof(GIFTag) + sizeof(u32))
 		+ sizeof(float));
 }
@@ -53,15 +53,17 @@ static void put_ctx(u8** d, const gs_drawing_regs* c)
 	put(d, &c->ZBUF, GS_STATE_REG);
 }
 
-void gs_state_write(u8* data, const gs_state_parts* s)
+static __fi void gs_state_write_memory(u8* data, const gs_state_parts* s, u32 bytes)
 {
 	const gs_env_regs* e = s->env;
-	const u32 version    = GS_STATE_VERSION;
+	const u32 version    = bytes == GS_STATE_BASE_MEMORY_BYTES ? GS_STATE_VERSION : GS_STATE_EXTENDED_VERSION;
 	u8* d                = data;
 	int i;
 	u32 j;
 
 	put(&d, &version, sizeof(version));
+	if (version == GS_STATE_EXTENDED_VERSION)
+		put(&d, &bytes, sizeof(bytes));
 	put(&d, &e->PRIM, GS_STATE_REG);
 	put(&d, &e->PRMODECONT, GS_STATE_REG);
 	put(&d, &e->TEXCLUT, GS_STATE_REG);
@@ -90,7 +92,7 @@ void gs_state_write(u8* data, const gs_state_parts* s)
 	d += GS_STATE_REG;
 	put(&d, &s->tr->x, sizeof(int));
 	put(&d, &s->tr->y, sizeof(int));
-	put(&d, s->vm, GS_LOCAL_MEMORY_SIZE);
+	put(&d, s->vm, bytes);
 
 	for (i = 0; i < 4; i++)
 	{
@@ -109,6 +111,32 @@ void gs_state_write(u8* data, const gs_state_parts* s)
 	put(&d, s->q, sizeof(float));
 }
 
+void gs_state_write(u8* data, const gs_state_parts* s)
+{
+	gs_state_write_memory(data, s, GS_STATE_BASE_MEMORY_BYTES);
+}
+
+u32 gs_state_size_for_memory(u32 bytes)
+{
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+		return gs_state_size();
+	if (bytes == GS_STATE_EXTENDED_MEMORY_BYTES)
+		return gs_state_size() + bytes - GS_STATE_BASE_MEMORY_BYTES + sizeof(u32);
+	return 0;
+}
+
+int gs_state_write_for_memory(u8* data, size_t size, const gs_state_parts* s, u32 bytes)
+{
+	const u32 required = gs_state_size_for_memory(bytes);
+	if (!data || !s || !required || size < required)
+		return 0;
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+		gs_state_write(data, s);
+	else
+		gs_state_write_memory(data, s, GS_STATE_EXTENDED_MEMORY_BYTES);
+	return 1;
+}
+
 u32 gs_state_version(const u8* data)
 {
 	u32 version;
@@ -116,7 +144,7 @@ u32 gs_state_version(const u8* data)
 	return version;
 }
 
-void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
+static __fi void gs_state_read_memory(const u8* data, const gs_state_parts* s, u32* changed, u32 bytes)
 {
 	gs_env_regs* e  = s->env;
 	const u8* d     = data;
@@ -125,6 +153,8 @@ void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
 	int i;
 
 	d += sizeof(u32);
+	if (bytes == GS_STATE_EXTENDED_MEMORY_BYTES)
+		d += sizeof(u32);
 	get(&e->PRIM, &d, GS_STATE_REG);
 	if (version <= 6)
 		d += GS_STATE_REG; /* PRMODE */
@@ -181,8 +211,8 @@ void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
 
 	/* A page at a time: one that already holds what the state does is
 	 * left alone */
-	memset(changed, 0, (GS_MAX_PAGES / 32) * sizeof(u32));
-	for (page = 0; page < GS_MAX_PAGES; page++)
+	memset(changed, 0, (bytes / GS_PAGE_SIZE / 32) * sizeof(u32));
+	for (page = 0; page < bytes / GS_PAGE_SIZE; page++)
 	{
 		u8* const dst = s->vm + page * GS_PAGE_SIZE;
 		if (memcmp(dst, d, GS_PAGE_SIZE) != 0)
@@ -215,6 +245,40 @@ void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
 	}
 
 	get(s->q, &d, sizeof(float));
+}
+
+void gs_state_read(const u8* data, const gs_state_parts* s, u32* changed)
+{
+	gs_state_read_memory(data, s, changed, GS_STATE_BASE_MEMORY_BYTES);
+}
+
+int gs_state_read_for_memory(const u8* data, size_t size, const gs_state_parts* s, u32* changed, u32 bytes)
+{
+	const u32 required = gs_state_size_for_memory(bytes);
+	u32 version, saved_bytes;
+	if (!data || !s || !changed || !required || size < required)
+		return 0;
+	version = gs_state_version(data);
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+	{
+		/* The sized API accepts the modern legacy layout only. Older
+		 * layouts remain the existing caller's responsibility. */
+		if (version != GS_STATE_VERSION)
+			return 0;
+	}
+	else
+	{
+		if (version != GS_STATE_EXTENDED_VERSION)
+			return 0;
+		memcpy(&saved_bytes, data + sizeof(u32), sizeof(saved_bytes));
+		if (saved_bytes != bytes)
+			return 0;
+	}
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+		gs_state_read(data, s, changed);
+	else
+		gs_state_read_memory(data, s, changed, GS_STATE_EXTENDED_MEMORY_BYTES);
+	return 1;
 }
 
 /* A Q a state brought back, made one the handlers could have: a zero (its
