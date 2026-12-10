@@ -136,7 +136,7 @@ static void drop_sources_at(const gs_tc_invalidate_env* e, u32 page, u32 bp, u32
 		i = gs_fast_list_next(l, i);
 		if (write_leaves_source(psm, fbmsk, s->m_TEX0.PSM))
 			continue;
-		if (gs_util_has_shared_bits_bp(bp, psm, s->m_TEX0.TBP0, s->m_TEX0.PSM) ||
+		if (gs_util_has_shared_bits_bp(bp, psm, s->m_base_block, s->m_TEX0.PSM) ||
 			(from_target && gs_util_has_shared_bits_bp(bp, psm, s->m_from_target_TEX0.TBP0, s->m_TEX0.PSM) && s->m_target))
 			gs_tc_source_map_remove_at(e->src, s, e->src_destroy);
 	}
@@ -196,7 +196,7 @@ static bool write_page(void* ctx, u32 page)
 		else
 		{
 			/* A render target read as a texture */
-			bool b = w->bp == s->m_TEX0.TBP0 || w->bp == s->m_from_target_TEX0.TBP0;
+			bool b = w->bp == s->m_base_block || w->bp == s->m_from_target_TEX0.TBP0;
 			if (!b)
 				b = gs_tc_surface_overlaps((const gs_tc_surface*)s, w->bp, w->bw, w->psm, w->rect);
 			if (b)
@@ -265,12 +265,12 @@ void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 			i = gs_fast_list_next(l, i);
 
 			/* Not overlapping the write, or the caller's own */
-			if ((bp < t->m_TEX0.TBP0 && end_bp < t->m_TEX0.TBP0) || bp > gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) || t == keep)
+			if ((bp < t->m_base_block && end_bp < t->m_base_block) || bp > gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) || t == keep)
 				continue;
 
 			if (gs_util_has_shared_bits(psm, t->m_TEX0.PSM))
 			{
-				if (bp == t->m_TEX0.TBP0 && gs_util_has_compatible_bits(psm, t->m_TEX0.PSM) &&
+				if (bp == t->m_base_block && gs_util_has_compatible_bits(psm, t->m_TEX0.PSM) &&
 					bw == (t->m_TEX0.TBW > 1u ? (u32)t->m_TEX0.TBW : 1u))
 				{
 					/* Quadrant draws placed by page (Final Fantasy X) */
@@ -311,13 +311,13 @@ static void read_rect(const gs_tc_invalidate_env* e, gs_tc_target* t, u32 bp, u3
 {
 	const gs_int2 page_size = gs_psm[t->m_TEX0.PSM].pgs;
 	if (full_flush || t->readbacks_since_draw > 1 ||
-		!gs_tc_can_translate(bp, bw, psm, r, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW))
+		!gs_tc_can_translate(bp, bw, psm, r, t->m_base_block, t->m_TEX0.PSM, t->m_TEX0.TBW))
 	{
 		gs_v4i_storeu(out, t->m_drawn_since_read);
 		return;
 	}
 	if (gs_psm[psm].depth == gs_psm[t->m_TEX0.PSM].depth)
-		gs_tc_translate_rect_by_page(out, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm, bw, r, true);
+		gs_tc_translate_rect_by_page(out, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm, bw, r, true);
 	else
 	{
 		/* Not page aligned: the whole pages it covers, to be safe. */
@@ -346,13 +346,13 @@ static void read_rect(const gs_tc_invalidate_env* e, gs_tc_target* t, u32 bp, u3
 			a.bw = bw;
 			memcpy(a.rect, r, sizeof(a.rect));
 			b.psm = t->m_TEX0.PSM;
-			b.bp = t->m_TEX0.TBP0;
+			b.bp = t->m_base_block;
 			b.bw = t->m_TEX0.TBW;
 			gs_v4i_storeu(b.rect, t->m_valid);
 			so = gs_tc_surface_offset_find(e->offsets, &a, &b);
 			memcpy(nr, so.b2a, sizeof(nr));
 		}
-		gs_tc_translate_rect_by_page(out, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp & ~((1u << 5) - 1),
+		gs_tc_translate_rect_by_page(out, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp & ~((1u << 5) - 1),
 			psm, bw, nr, true);
 	}
 }
@@ -375,7 +375,7 @@ static bool page_dirty(void* ctx, u32 page)
 {
 	dirty_pages* const d = (dirty_pages*)ctx;
 	int pr[4];
-	gs_lm_rect_for_page_offset(d->t->m_TEX0.TBP0, page * GS_BLOCKS_PER_PAGE, d->t->m_TEX0.TBW, d->t->m_TEX0.PSM, pr);
+	gs_lm_rect_for_page_offset(d->t->m_base_block, page * GS_BLOCKS_PER_PAGE, d->t->m_TEX0.TBW, d->t->m_TEX0.PSM, pr);
 	if (!rect_isect_is(d->dirty, pr, pr))
 	{
 		d->only_dirty = false;
@@ -418,8 +418,8 @@ void gs_tc_invalidate_reads(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 
 				/* Not at or inside this texture: probably not what is wanted */
 				bpp_match = gs_psm[t->m_TEX0.PSM].bpp == gs_psm[psm].bpp && (gs_util_channel_mask(psm) & gs_util_channel_mask(t->m_TEX0.PSM));
-				expecting_this_tex = bpp_match && (((read_start & ~page_mask) == t->m_TEX0.TBP0) ||
-					(bp >= t->m_TEX0.TBP0 && ((read_end + page_mask) & ~page_mask) <= ((t->m_end_block + page_mask) & ~page_mask)));
+				expecting_this_tex = bpp_match && (((read_start & ~page_mask) == t->m_base_block) ||
+					(bp >= t->m_base_block && ((read_end + page_mask) & ~page_mask) <= ((t->m_end_block + page_mask) & ~page_mask)));
 				if (!expecting_this_tex)
 					continue;
 
@@ -453,7 +453,7 @@ void gs_tc_invalidate_reads(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 					/* Drawn over what is read: the target brought up to date
 					 * first, the reads before it stored (it reads local memory) */
 					rect_isect(isect, dirty_rect, targetr);
-					if (t->m_TEX0.TBP0 == bp && !rect_empty(isect))
+					if (t->m_base_block == bp && !rect_empty(isect))
 					{
 						gs_tc_read_batch_store(e->rb, b);
 						e->update(e->ctx, t);
@@ -464,7 +464,7 @@ void gs_tc_invalidate_reads(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 					/* Getaway (J) keeps a Z texture at 0x2800, then the next
 					 * frame a reflection map there: not expecting Z, the
 					 * render targets are looked at too. */
-					z_found = read_start >= t->m_TEX0.TBP0 && read_end <= t->m_end_block && gs_psm[psm].depth == gs_psm[t->m_TEX0.PSM].depth;
+					z_found = read_start >= t->m_base_block && read_end <= t->m_end_block && gs_psm[psm].depth == gs_psm[t->m_TEX0.PSM].depth;
 
 					gs_v4i_storeu(drawn, t->m_drawn_since_read);
 					if (did_read && rect_isect_is(draw_rect, drawn, drawn))
@@ -487,7 +487,7 @@ void gs_tc_invalidate_reads(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 		for (i = gs_fast_list_last(rts); i; i = gs_fast_list_prev(rts, i))
 		{
 			gs_tc_target* const t = TC_ITEM(rts, i);
-			const bool exact_bp = t->m_TEX0.TBP0 == bp;
+			const bool exact_bp = t->m_base_block == bp;
 			int targetr[4], dirty_rect[4], drawn[4], valid[4];
 
 			if (t->m_32_bits_fmt && t->m_TEX0.PSM > PSMCT24)
@@ -496,11 +496,11 @@ void gs_tc_invalidate_reads(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 			if (pass == 0)
 			{
 				const bool bpp_match = gs_psm[t->m_TEX0.PSM].bpp == gs_psm[psm].bpp && (gs_util_channel_mask(psm) & gs_util_channel_mask(t->m_TEX0.PSM));
-				const bool exact_mem_match = (read_start & ~page_mask) == (t->m_TEX0.TBP0 & ~page_mask) &&
+				const bool exact_mem_match = (read_start & ~page_mask) == (t->m_base_block & ~page_mask) &&
 					((read_end + page_mask) & ~page_mask) == ((t->m_end_block + page_mask) & ~page_mask);
 				const bool expecting_this_tex = exact_mem_match || (bpp_match && bw == t->m_TEX0.TBW &&
-					(((read_start & ~page_mask) == t->m_TEX0.TBP0) ||
-					(bp >= t->m_TEX0.TBP0 && ((read_end + page_mask) & ~page_mask) <= ((t->m_end_block + page_mask) & ~page_mask))));
+					(((read_start & ~page_mask) == t->m_base_block) ||
+					(bp >= t->m_base_block && ((read_end + page_mask) & ~page_mask) <= ((t->m_end_block + page_mask) & ~page_mask))));
 				if (!expecting_this_tex)
 					continue;
 			}

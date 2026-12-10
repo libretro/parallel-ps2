@@ -306,7 +306,7 @@ public:
 	static GSVector4i TranslateAlignedRectByPage(Target* t, u32 sbp, u32 spsm, u32 sbw, const GSVector4i& src_r, bool is_invalidation = false)
 	{
 		GSVector4i r;
-		gs_tc_translate_rect_by_page(r.v, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, sbp, spsm, sbw, src_r.v, is_invalidation);
+		gs_tc_translate_rect_by_page(r.v, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, sbp, spsm, sbw, src_r.v, is_invalidation);
 		return r;
 	}
 	static void DirtyRectByPage(u32 sbp, u32 spsm, u32 sbw, Target* t, const GSVector4i& src_r)

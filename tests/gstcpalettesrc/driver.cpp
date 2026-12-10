@@ -164,9 +164,13 @@ static void make_targets(u32 cbp)
 			t.m_type = GS_TC_RENDER_TARGET;
 			t.m_used = s[0] % 6 != 0;
 			t.m_TEX0.U64 = 0;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.PSM = s_psms[s[1] % 5];
 			/* (at the CLUT, a few pages before it, or anywhere) */
 			t.m_TEX0.TBP0 = s[2] % 3 == 0 ? cbp : s[2] % 3 == 1 ? (cbp - (s[3] % 4) * 32 - (s[3] >> 4) % 32) & 0x3fff : s[3] % 16384;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = s[4] % 6;
 			t.m_end_block = (t.m_TEX0.TBP0 + (s[5] % 3 ? 640 : s[5] % 128)) & 0x3fff;
 			t.m_scale = s[6] % 3 == 0 ? 1.0f : s[6] % 3 == 1 ? 2.0f : 3.0f;
@@ -276,6 +280,8 @@ int main(int argc, char** argv)
 			}
 			/* (both worlds' choices the same) */
 			s_w[1].s.m_TEX0 = s_w[0].s.m_TEX0;
+			s_w[1].s.m_base_block = s_w[1].s.m_TEX0.TBP0;
+			s_w[1].s.m_block_shift = 14;
 			s_w[1].t[k].m_alpha_min = s_w[0].t[k].m_alpha_min;
 			s_w[1].t[k].m_alpha_max = s_w[0].t[k].m_alpha_max;
 			s_w[1].t[k].m_valid_alpha_low = s_w[0].t[k].m_valid_alpha_low;

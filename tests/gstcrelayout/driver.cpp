@@ -180,9 +180,13 @@ static void make_targets()
 			t.id = k;
 			t.m_type = depth ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET;
 			t.m_TEX0.U64 = 0;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.PSM = depth ? (s[1] % 2 ? PSMZ32 : PSMZ16) : (s[1] % 4 == 0 ? PSMCT16 : s[1] % 4 == 1 ? PSMCT24 : PSMCT32);
 			/* (most page aligned, after the base, so one can take another's pages) */
 			t.m_TEX0.TBP0 = base + (s[2] % 6 ? (s[2] % 48) << 5 : s[2] % 1536);
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			/* (now and then a wide one, its end far on: big enough relaid to pass the texture limit) */
 			t.m_TEX0.TBW = s[3] % 13 ? s[3] % 11 : 32 + s[3] % 32;
 			t.m_end_block = (t.m_TEX0.TBP0 + 31 + (s[3] % 13 ? s[4] % 2048 : 8000 + s[4] % 8000)) & 0x3fff;
@@ -372,7 +376,11 @@ int main(int argc, char** argv)
 						{
 							const u32 bp = y->m_TEX0.TBP0;
 							y->m_TEX0.TBP0 = x->m_TEX0.TBP0;
+							y->m_base_block = y->m_TEX0.TBP0;
+							y->m_block_shift = 14;
 							x->m_TEX0.TBP0 = bp;
+							x->m_base_block = x->m_TEX0.TBP0;
+							x->m_block_shift = 14;
 						}
 					}
 				}

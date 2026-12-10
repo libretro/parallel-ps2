@@ -313,7 +313,7 @@ gs_tc_surface_offset gs_tc_surface_offset_in_target(gs_flat_map_t* cache, u32 bp
 	a.bw = bw;
 	memcpy(a.rect, r, sizeof(a.rect));
 	b.psm = t->m_TEX0.PSM;
-	b.bp = t->m_TEX0.TBP0;
+	b.bp = t->m_base_block;
 	b.bw = t->m_TEX0.TBW;
 	gs_v4i_storeu(b.rect, *(const gs_vec4i*)(const void*)&t->m_valid);
 	so = gs_tc_surface_offset_find(cache, &a, &b);
@@ -405,11 +405,11 @@ static bool tc_dirty_by_block(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	for (by = blocks[1]; by < blocks[3]; by += s_info->bs.y)
 		for (bx = blocks[0]; bx < blocks[2]; bx += s_info->bs.x)
 		{
-			const u32 rel = (gs_swizzle_bn(&s_info->info, bx, by, sbp, sbw) - t->m_TEX0.TBP0) & (GS_MAX_BLOCKS - 1);
+			const u32 rel = (gs_swizzle_bn(&s_info->info, bx, by, sbp, sbw) - t->m_base_block) & (GS_MAX_BLOCKS - 1);
 			const u32 page = rel >> 5;
 			int px = -1, py = 0, x, y, ox, oy;
 			int part[4];
-			if (t->m_TEX0.TBP0 + rel > end)
+			if (t->m_base_block + rel > end)
 				continue;
 			for (y = 0; y < t_info->pgs.y && px < 0; y += t_info->bs.y)
 				for (x = 0; x < t_info->pgs.x; x += t_info->bs.x)
@@ -442,7 +442,7 @@ void gs_tc_dirty_rect_by_page(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	const u32 rgba = gs_util_channel_mask(spsm);
 	int src_width = tc_max((int)(sbw * 64), 64);
 	int in_rect[4];
-	u32 target_bp = t->m_TEX0.TBP0;
+	u32 target_bp = t->m_base_block;
 	int block_offset = (int)sbp - (int)target_bp;
 	int src_pg_width, dst_pg_width, page_offset, start_page, horizontal_pages;
 	int x_offset = 0, y_offset = 0;
@@ -454,7 +454,7 @@ void gs_tc_dirty_rect_by_page(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 		return;
 
 	/* the whole target: all of it dirty */
-	if (gs_psm_start_block(sbp, sbw, spsm, src_r[0], src_r[1]) <= t->m_TEX0.TBP0
+	if (gs_psm_start_block(sbp, sbw, spsm, src_r[0], src_r[1]) <= t->m_base_block
 		&& gs_psm_end_block(sbp, sbw, spsm, src_r[2], src_r[3]) >= gs_tc_surface_unwrapped_end((const gs_tc_surface*)t))
 	{
 		/* (FIXME: wrong where the valid area is smaller than the dirty

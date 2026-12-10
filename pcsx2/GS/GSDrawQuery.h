@@ -103,6 +103,8 @@ int gs_draw_covers_without_gaps(const gs_draw_query* q);
 /* The draw state reads what it draws: a texture at its frame's or Z
  * buffer's address, sharing bits with what is written there */
 bool gs_draw_reads_own_target(const gs_draw_query* q);
+/* Expanded backing must not alias upper-bank depth onto a low texture. */
+bool gs_draw_reads_own_target_for_memory(const gs_draw_query* q, u32 bytes);
 /* The primitive prim, from the vertex in hand (v, first) and the indices
  * of the n - 1 before it, reads only the pixels it writes: a sprite, or
  * a triangle writing alpha alone, each vertex's texel its pixel */

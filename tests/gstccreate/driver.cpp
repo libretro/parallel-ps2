@@ -289,6 +289,8 @@ static void make_world()
 			t.m_TEX0.PSM = p;
 			t.m_TEX0.TBW = family ? (s[1] % 5 ? bw : 1 + s[1] % 10) : 1 + s[1] % 10;
 			t.m_TEX0.TBP0 = (base + (family ? (s[2] % 12) * 32 * (s[2] % 3 ? bw : 1) + (s[2] % 7 == 0 ? 32 : 0) : (s[2] % 40) * 32)) & 0x3fff;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_scale = s[3] % 5 ? scale : s_scales[s[3] % 4];
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[4] % 10));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[5] % 16));
@@ -354,6 +356,8 @@ static void make_world()
 		RefSource& src = w->src;
 		memset(static_cast<gs_tc_source*>(&src), 0, sizeof(gs_tc_source));
 		src.m_TEX0.TBP0 = w->t[sq[0] % NT].m_TEX0.TBP0;
+		src.m_base_block = src.m_TEX0.TBP0;
+		src.m_block_shift = 14;
 		src.m_target = sq[1] % 3 != 0;
 		src.m_from_target = reinterpret_cast<decltype(src.m_from_target)>(&w->t[sq[2] % NT]);
 		src.m_texture = w->t[sq[2] % NT].m_texture;

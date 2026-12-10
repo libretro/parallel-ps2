@@ -650,7 +650,7 @@ public:
 		return gs_draw_is_pixel_feedback_prim(&q, &m_v, prim, buff, n);
 	}
 	/* The draw state reads what it draws */
-	bool IsAutoFlushDraw() { const gs_draw_query q = DrawQuery(); return gs_draw_reads_own_target(&q); }
+	bool IsAutoFlushDraw() { const gs_draw_query q = DrawQuery(); return gs_draw_reads_own_target_for_memory(&q, m_mem.m_vm_bytes); }
 
 	GSVertexTrace::VertexAlpha& GetAlphaMinMax()
 	{

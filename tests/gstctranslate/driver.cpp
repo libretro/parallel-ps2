@@ -162,11 +162,15 @@ int main(int argc, char** argv)
 				memset(&t, 0, sizeof(t));
 				gs_dirty_rect_list_init(&t.m_dirty);
 				t.m_TEX0.U64 = 0;
+				t.m_base_block = t.m_TEX0.TBP0;
+				t.m_block_shift = 14;
 				t.m_TEX0.PSM = dpsm;
 				t.m_TEX0.TBP0 = b_bp;
+				t.m_base_block = t.m_TEX0.TBP0;
+				t.m_block_shift = 14;
 				t.m_TEX0.TBW = dbw;
 				gs_v4i_storeu(&t.m_valid, gs_v4i_loadu(br.v));
-				rt.m_TEX0 = t.m_TEX0;
+				rt.m_TEX0 = t.m_TEX0;rt.m_TEX0 = t.m_TEX0;
 				rt.m_valid = br;
 				for (k = 0; k < nd; k++)
 				{
@@ -205,12 +209,16 @@ int main(int argc, char** argv)
 		const GSVector4i r = rnd(2) ? small_rect(spsm) : any_rect(spsm);
 		memset(&t, 0, sizeof(t));
 		t.m_TEX0.U64 = 0;
+		t.m_base_block = t.m_TEX0.TBP0;
+		t.m_block_shift = 14;
 		t.m_TEX0.PSM = tpsm;
 		t.m_TEX0.TBP0 = tbp;
+		t.m_base_block = t.m_TEX0.TBP0;
+		t.m_block_shift = 14;
 		t.m_TEX0.TBW = tbw;
 		t.m_end_block = (tbp + 32 * (1 + rnd(64)) - 1) & 0x3fff;
 		gs_v4i_storeu(&t.m_valid, gs_v4i_loadu(valid.v));
-		rt.m_TEX0 = t.m_TEX0;
+		rt.m_TEX0 = t.m_TEX0;rt.m_TEX0 = t.m_TEX0;
 		rt.m_end_block = t.m_end_block;
 		rt.m_valid = valid;
 		g_ref_added.clear();

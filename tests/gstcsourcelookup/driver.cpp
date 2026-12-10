@@ -281,6 +281,8 @@ static void make_world(u32 base, u32 bw)
 			const u32 tbw = s[1] % 4 ? bw : (s[1] % 3 ? 15 + (s[1] >> 4) % 4 : 1 + (s[1] >> 8) % 10);
 			const u32 off = (s[2] % 6) * 32 + (s[2] % 9 == 0 ? (s[3] % 4) * 4 : 0);
 			t.m_TEX0 = tex0((base + off) & 0x3fff, tbw, p, 0, 0);
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			/* (a wide one's half down inside it) */
 			t.m_unscaled_size.x = tbw >= 15 && s[11] % 2 ? (int)tbw * 64 : 64 * (1 + (int)(s[3] % 6));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[4] % 10));
@@ -315,6 +317,8 @@ static void make_world(u32 base, u32 bw)
 			memset(static_cast<gs_tc_source*>(&src), 0, sizeof(gs_tc_source));
 			src.m_alive = GS_TC_SOURCE_ALIVE;
 			src.m_TEX0 = tex0(T.m_TEX0.TBP0, s[2] % 3 ? T.m_TEX0.TBW : 1 + s[2] % 8, p, 6 + s[3] % 3, 5 + (s[3] >> 4) % 3);
+			src.m_base_block = src.m_TEX0.TBP0;
+			src.m_block_shift = 14;
 			src.m_TEXA.U64 = s[4] % 3;
 			src.m_target = s[5] % 3 != 0;
 			src.m_target_direct = s[5] % 2;

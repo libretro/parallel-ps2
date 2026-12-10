@@ -71,6 +71,7 @@ typedef struct gs_transfer_overlap
 #define GS_FLUSH_DOWNLOADFIFO (1 << 9)
 
 int gs_transfer_overlap_flush(const gs_transfer_overlap* o, bool req_write, bool req_read);
+int gs_transfer_overlap_flush_for_memory(const gs_transfer_overlap* o, bool req_write, bool req_read, u32 bytes);
 
 /* The local-to-local move of BITBLTBUF, TRXPOS, TRXREG */
 void gs_local_memory_move(gs_local_memory* mem, const GIFRegBITBLTBUF* blit, const GIFRegTRXPOS* pos,

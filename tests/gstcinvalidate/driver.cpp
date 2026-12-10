@@ -190,6 +190,8 @@ static void make_world()
 			t.m_TEX0.PSM = p;
 			t.m_TEX0.TBW = s[1] % 3 ? bw : 1 + s[1] % 10;
 			t.m_TEX0.TBP0 = (base + (s[2] % 6) * 32 + (s[2] % 7 == 0 ? s[3] % 32 : 0)) & 0x3fff;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[4] % 8));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[5] % 12));
 			t.m_end_block = gs_psm_end_block(t.m_TEX0.TBP0, t.m_TEX0.TBW, p, t.m_unscaled_size.x, t.m_unscaled_size.y);
@@ -235,6 +237,8 @@ static void make_world()
 			src.id = k;
 			src.m_alive = GS_TC_SOURCE_ALIVE;
 			src.m_TEX0.TBP0 = sbp;
+			src.m_base_block = src.m_TEX0.TBP0;
+			src.m_block_shift = 14;
 			src.m_TEX0.TBW = sbw;
 			src.m_TEX0.PSM = p;
 			src.m_TEX0.TW = 6 + s[4] % 5;

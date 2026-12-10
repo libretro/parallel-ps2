@@ -983,12 +983,11 @@ int gs_draw_covers_without_gaps(const gs_draw_query* q)
 	return (gaps == GS_GAPS_FOUND) ? GS_GAPS_SPRITE_NONE : gaps;
 }
 
-bool gs_draw_reads_own_target(const gs_draw_query* q)
+static INLINE bool gs_draw_reads_target_at_depth(const gs_draw_query* q, u32 zbuf_bp)
 {
 	const gs_drawing_regs* c = q->ctx;
 	const u32 frame_mask     = gs_psm[c->FRAME.PSM].fmsk;
 	const u32 frame_bp       = (u32)c->FRAME.FBP << 5;
-	const u32 zbuf_bp        = (u32)c->ZBUF.ZBP << 5;
 	bool frame_hit, z_needed, zbuf_hit;
 
 	if (!q->prim->TME)
@@ -1008,6 +1007,16 @@ bool gs_draw_reads_own_target(const gs_draw_query* q)
 	return (frame_hit || zbuf_hit) &&
 		gs_util_has_shared_bits_bp(frame_hit ? frame_bp : zbuf_bp, frame_hit ? (u32)c->FRAME.PSM : (u32)c->ZBUF.PSM,
 			c->TEX0.TBP0, c->TEX0.PSM);
+}
+
+bool gs_draw_reads_own_target(const gs_draw_query* q)
+{
+	return gs_draw_reads_target_at_depth(q, (u32)q->ctx->ZBUF.ZBP << 5);
+}
+
+bool gs_draw_reads_own_target_for_memory(const gs_draw_query* q, u32 bytes)
+{
+	return gs_draw_reads_target_at_depth(q, gs_zbuf_page_for_memory(&q->ctx->ZBUF, bytes) << 5);
 }
 
 bool gs_draw_is_pixel_feedback_prim(const gs_draw_query* q, const void* cur, u32 prim, const u32* buff, int n)

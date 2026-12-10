@@ -170,7 +170,7 @@ void gs_tc_source_update(gs_tc_source* s, const int rect[4], int level, const gs
 	if (memcmp(cut, region_r, sizeof(cut)) == 0)
 		s->m_complete_layers |= (u8)(1u << level);
 
-	off = gs_offset_make(&psm->attr.info, s->m_TEX0.TBP0, s->m_TEX0.TBW, s->m_TEX0.PSM);
+	off = gs_offset_make(&psm->attr.info, s->m_base_block, s->m_TEX0.TBW, s->m_TEX0.PSM);
 	gs_bn_init(&bn, &off, r[0], r[1]);
 	if (!s->m_valid_init)
 	{
@@ -205,11 +205,15 @@ void gs_tc_source_update_layer(gs_tc_source* s, const GIFRegTEX0* TEX0, const in
 	const gs_tc_hash_read* rd)
 {
 	GIFRegTEX0 old;
+	u32 old_base;
 	if (layer > 6 || s->m_target || TEX0->U64 == s->m_layer_TEX0[layer].U64)
 		return;
 	old = s->m_TEX0;
+	old_base = s->m_base_block;
 	s->m_layer_TEX0[layer] = *TEX0;
 	s->m_TEX0 = *TEX0;
+	s->m_base_block = TEX0->TBP0;
 	gs_tc_source_update(s, rect, layer, rd);
 	s->m_TEX0 = old;
+	s->m_base_block = old_base;
 }

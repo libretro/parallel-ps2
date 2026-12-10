@@ -235,8 +235,12 @@ static void make_targets(int many)
 			t.m_age = 7;
 			t.m_type = depth ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET;
 			t.m_TEX0.U64 = 0;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.PSM = psm;
 			t.m_TEX0.TBP0 = (s[1] % 512) << 5;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = 1 + s[2] % 10;
 			t.m_end_block = (t.m_TEX0.TBP0 + 31 + s[3] % 4096) & 0x3fff;
 			t.m_scale = s[4] % 3 == 0 ? 1.0f : s[4] % 3 == 1 ? 2.0f : 1.5f;

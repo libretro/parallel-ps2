@@ -3,6 +3,9 @@
 #include <string.h>
 #include "GS/GSLocalMemoryMaps.h"
 #include "GS/GSOffset.h"
+#include "GS/GSDrawQuery.h"
+#include "GS/GSUtil.h"
+#include "GS/GSTransfer.h"
 #ifdef __cplusplus
 #include "GS/parallel-gs/gs/gs_registers.hpp"
 #endif
@@ -49,12 +52,119 @@ static void tables(u32 psm, u32 width)
   CHECK(!memcmp(&pool, &before, sizeof(pool)) && base[0] == 123 && base[1] == 456);
  }
 }
+static void feedback_banks(void)
+{
+ gs_draw_query q;
+ gs_drawing_regs c;
+ GIFRegPRIM prim;
+ unsigned page, bank;
+ memset(&q, 0, sizeof(q)); memset(&c, 0, sizeof(c)); prim.U64 = 0;
+ q.ctx = &c; q.prim = &prim; prim.TME = 1;
+ c.FRAME.PSM = PSMCT32; c.FRAME.FBMSK = 0;
+ c.TEX0.PSM = PSMZ32; c.ZBUF.PSM = PSMZ32;
+ for (page = 0; page < 512; page++) for (bank = 0; bank < 2; bank++)
+ {
+  c.ZBUF.U32[0] = page | (bank << 9) | ((u32)PSMZ32 << 24);
+  c.FRAME.FBP = page ^ 256u;
+  c.TEX0.TBP0 = page << 5;
+  CHECK(gs_draw_reads_own_target(&q));
+  CHECK(gs_draw_reads_own_target_for_memory(&q, VM_SIZE));
+  CHECK(gs_draw_reads_own_target_for_memory(&q, 2u * VM_SIZE) == !bank);
+  c.ZBUF.ZMSK = 1;
+  CHECK(!gs_draw_reads_own_target_for_memory(&q, 2u * VM_SIZE));
+  c.ZBUF.ZMSK = 0;
+  /* A genuine framebuffer feedback must survive an upper-bank ZBUF. */
+  c.FRAME.FBP = page; c.FRAME.FBMSK = 0;
+  c.TEX0.PSM = PSMCT32;
+  CHECK(gs_draw_reads_own_target_for_memory(&q, 2u * VM_SIZE));
+  c.TEX0.PSM = PSMZ32;
+ }
+}
+
+static void mark_blocks(unsigned char* pages, u32 bp, u32 bw, u32 psm, const int* r)
+{
+ gs_offset o = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
+ int x, y, dx = 1 << o.swz.block_shift_x, dy = 1 << o.swz.block_shift_y;
+ memset(pages, 0, 1024);
+ for (y = r[1] & ~(dy - 1); y < r[3]; y += dy)
+  for (x = r[0] & ~(dx - 1); x < r[2]; x += dx)
+   pages[(gs_offset_bn_nowrap(&o, x, y) >> 5) & 1023u] = 1;
+}
+static u32 overlap_random(u32* seed)
+{
+ *seed = *seed * 1664525u + 1013904223u;
+ return *seed;
+}
+static void physical_overlaps(void)
+{
+ static const u32 formats[] = {PSMCT32, PSMCT16S, PSMT8, PSMT4, PSMZ24, PSMZ16S};
+ unsigned a, b, i, j;
+ u32 seed = 0x8cacc001u;
+ int page[4] = {0, 0, 64, 32}, wide[4] = {0, 0, 128, 32};
+ for (a = 0; a < 1024; a++) for (b = 0; b < 1024; b++)
+  CHECK(gs_psm_has_overlap_for_memory(a * 32u, 1, PSMCT32, page,
+   b * 32u, 1, PSMZ24, page, 2u * VM_SIZE) == (a == b));
+ CHECK(gs_psm_has_overlap_for_memory(1023u * 32u, 2, PSMCT32, wide, 0, 1, PSMZ24, page, 2u * VM_SIZE));
+ CHECK(!gs_psm_has_overlap_for_memory(1023u * 32u, 2, PSMCT32, wide, 512u * 32u, 1, PSMZ24, page, 2u * VM_SIZE));
+ for (i = 0; i < 2000; i++)
+ {
+  unsigned char ap[1024], bp[1024];
+  u32 base[2], width[2], psm[2];
+  int r[2][4], hit = 0;
+  for (j = 0; j < 2; j++)
+  {
+   base[j] = overlap_random(&seed) & 32767u;
+   width[j] = overlap_random(&seed) % 33u;
+   psm[j] = formats[overlap_random(&seed) % 6u];
+   r[j][0] = (int)(overlap_random(&seed) & 1023u);
+   r[j][1] = (int)(overlap_random(&seed) & 1023u);
+   r[j][2] = r[j][0] + 1 + (int)(overlap_random(&seed) & 255u);
+   r[j][3] = r[j][1] + 1 + (int)(overlap_random(&seed) & 255u);
+  }
+  mark_blocks(ap, base[0], width[0], psm[0], r[0]);
+  mark_blocks(bp, base[1], width[1], psm[1], r[1]);
+  for (j = 0; j < 1024; j++) hit |= ap[j] && bp[j];
+  a = (unsigned)gs_psm_has_overlap_for_memory(base[0], width[0], psm[0], r[0], base[1], width[1], psm[1], r[1], 2u * VM_SIZE);
+  CHECK(!hit || a);
+  CHECK(a == (unsigned)gs_psm_has_overlap_for_memory(base[1], width[1], psm[1], r[1], base[0], width[0], psm[0], r[0], 2u * VM_SIZE));
+ }
+}
+static void transfer_banks(void)
+{
+ gs_transfer_overlap o;
+ gs_drawing_regs c;
+ GIFRegBITBLTBUF blit;
+ GIFRegTRXPOS pos;
+ GIFRegTRXREG reg;
+ gs_recti rect;
+ memset(&o, 0, sizeof(o)); memset(&c, 0, sizeof(c));
+ blit.U64 = pos.U64 = reg.U64 = 0;
+ rect.x = rect.y = 0; rect.z = 64; rect.w = 32;
+ o.blit = &blit; o.pos = &pos; o.reg = &reg; o.prev_ctx = &c; o.draw_rect = &rect; o.index_count = 1;
+ c.FRAME.FBW = 1; c.FRAME.PSM = PSMCT32; c.FRAME.FBMSK = 0xffffffffu;
+ c.ZBUF.U64 = 512u | ((u64)PSMZ32 << 24);
+ blit.DBW = 1; blit.DPSM = PSMZ32; reg.RRW = 64; reg.RRH = 32;
+ CHECK(gs_transfer_overlap_flush(&o, true, false) == GS_FLUSH_UPLOADDIRTYZBUF);
+ CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, VM_SIZE) == GS_FLUSH_UPLOADDIRTYZBUF);
+ CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, 2u * VM_SIZE) == 0);
+ blit.DBP = 511u * 32u; blit.DBW = 2; reg.RRW = 128;
+ CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, 2u * VM_SIZE) == GS_FLUSH_UPLOADDIRTYZBUF);
+ blit.DBP = 0; blit.DBW = 1; reg.RRW = 64;
+ c.ZBUF.U32[0] = 1023u | ((u32)PSMZ32 << 24);
+ rect.z = 128;
+ CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, 2u * VM_SIZE) == GS_FLUSH_UPLOADDIRTYZBUF);
+ o.index_count = 0;
+ CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, 2u * VM_SIZE) == 0);
+}
+
 int main(void)
 {
  GIFRegFRAME f;
  GIFRegZBUF z;
  unsigned p, fmt;
- gs_tables_init(); gs_psm_init();
+ gs_tables_init(); gs_psm_init(); gs_util_init();
+ feedback_banks();
+ physical_overlaps(); transfer_banks();
  for (p = 0; p < 512; p++) for (fmt = 0; fmt < 64; fmt++)
  {
   u64 low, high;

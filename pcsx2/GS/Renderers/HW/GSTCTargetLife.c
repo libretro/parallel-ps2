@@ -35,6 +35,8 @@ void gs_tc_target_construct(gs_tc_target* t, GIFRegTEX0 TEX0, int type, int w, i
 	t->m_type = type;
 	t->m_used = type == GS_TC_RENDER_TARGET;
 	t->m_TEX0 = TEX0;
+	t->m_base_block = TEX0.TBP0;
+	t->m_block_shift = 14;
 	t->m_end_block = TEX0.TBP0;
 	t->m_unscaled_size.x = w;
 	t->m_unscaled_size.y = h;

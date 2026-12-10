@@ -46,8 +46,12 @@ static void make_target(RefTarget* t, u32 near)
 {
 	t->m_dirty.clear();
 	t->m_TEX0.U64 = 0;
+	t->m_base_block = t->m_TEX0.TBP0;
+	t->m_block_shift = 14;
 	t->m_TEX0.PSM = s_psms[rnd(7)];
 	t->m_TEX0.TBP0 = any_bp(near);
+	t->m_base_block = t->m_TEX0.TBP0;
+	t->m_block_shift = 14;
 	t->m_TEX0.TBW = rnd(10) ? 1 + rnd(10) : 0;
 	t->m_type = gs_psm[t->m_TEX0.PSM].depth ? 1 : 0;
 	t->m_unscaled_size = GSVector2i((int)(t->m_TEX0.TBW ? t->m_TEX0.TBW : 1) * 64, 32 * (1 + (int)rnd(12)));

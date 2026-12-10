@@ -246,6 +246,7 @@ bool gs_tc_read_queue(gs_tc_readback* rb, gs_tc_target* t, const int r[4], struc
 
 	out->dl = *dltex;
 	out->TEX0 = TEX0;
+	out->base_block = t->m_base_block;
 	memcpy(out->tr, tr, sizeof(tr));
 	memcpy(out->drc, drc, sizeof(drc));
 	out->write_mask = write_mask;
@@ -315,6 +316,52 @@ static u32 tc_read_channels(u32 m)
 		| ((m & 0xFF000000u) ? 8u : 0u);
 }
 
+/* Expanded backing always uses the explicit row mask, including builds
+ * without repeated virtual mappings. The transfer fast path remains four-MiB. */
+static bool tc_store_expanded(gs_tc_readback* rb, const gs_tc_pending_read* p, const u8* bits, u32 pitch)
+{
+	const GIFRegTEX0 TEX0 = p->TEX0;
+	const int* const tr = p->tr;
+	gs_offset off;
+	int x, y;
+	if (TEX0.PSM != PSMCT32 && TEX0.PSM != PSMCT24 && TEX0.PSM != PSMZ32 && TEX0.PSM != PSMZ24 &&
+		TEX0.PSM != PSMCT16 && TEX0.PSM != PSMCT16S && TEX0.PSM != PSMZ16 && TEX0.PSM != PSMZ16S)
+		return false;
+	off = gs_offset_make(&gs_lm_psm_table[TEX0.PSM].attr.info, p->base_block, TEX0.TBW, TEX0.PSM);
+	if (TEX0.PSM == PSMCT32 || TEX0.PSM == PSMZ32 || TEX0.PSM == PSMCT24 || TEX0.PSM == PSMZ24)
+	{
+		u32* const vm = GS_LM_VM32(rb->mem);
+		for (y = tr[1]; y < tr[3]; y++)
+		{
+			const u32* const src = (const u32*)(bits + (size_t)(y - tr[1]) * pitch);
+			gs_pa_memory_helper pa;
+			if (!gs_pa_init_for_memory(&pa, &off, 0, y, rb->mem->m_vm_bytes))
+				return false;
+			for (x = tr[0]; x < tr[2]; x++)
+			{
+				u32* const dst = &vm[gs_pa_value_for_memory(&pa, x)];
+				*dst = (*dst & ~p->write_mask) | (src[x - tr[0]] & p->write_mask);
+			}
+		}
+	}
+	else if (TEX0.PSM == PSMCT16 || TEX0.PSM == PSMCT16S || TEX0.PSM == PSMZ16 || TEX0.PSM == PSMZ16S)
+	{
+		u16* const vm = GS_LM_VM16(rb->mem);
+		for (y = tr[1]; y < tr[3]; y++)
+		{
+			const u16* const src = (const u16*)(bits + (size_t)(y - tr[1]) * pitch);
+			gs_pa_memory_helper pa;
+			if (!gs_pa_init_for_memory(&pa, &off, 0, y, rb->mem->m_vm_bytes))
+				return false;
+			for (x = tr[0]; x < tr[2]; x++)
+				vm[gs_pa_value_for_memory(&pa, x)] = src[x - tr[0]];
+		}
+	}
+	else
+		return false;
+	return true;
+}
+
 bool gs_tc_read_store(gs_tc_readback* rb, const gs_tc_pending_read* p)
 {
 	struct gs_download_texture* const dl = p->dl;
@@ -326,14 +373,25 @@ bool gs_tc_read_store(gs_tc_readback* rb, const gs_tc_pending_read* p)
 	u32 pitch;
 	int x, y;
 
+	if (rb->mem->m_vm_bytes == 2u * VM_SIZE &&
+		!gs_tc_surface_address_valid(&TEX0, p->base_block, rb->mem->m_vm_bytes))
+		return false;
 	dl->m_ops->flush(dl);
 	rc = tc_rect(p->drc);
 	if (!dl->m_ops->map(dl, &rc))
 		return false;
-	off = gs_offset_make(&gs_lm_psm_table[TEX0.PSM].attr.info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
 	bits = (u8*)dl->m_map_pointer;
 	pitch = dl->m_current_pitch;
 
+	if (rb->mem->m_vm_bytes == 2u * VM_SIZE)
+	{
+		const bool ok = tc_store_expanded(rb, p, bits, pitch);
+		dl->m_ops->unmap(dl);
+		if (ok)
+			gs_tc_page_reads_stamp_at(rb, &TEX0, p->base_block, tr, p->last_draw, tc_read_channels(p->write_mask));
+		return ok;
+	}
+	off = gs_offset_make(&gs_lm_psm_table[TEX0.PSM].attr.info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
 	if (!(rb->partial && tc_store_image(rb->mem, bits, pitch, tr, TEX0.TBP0, TEX0.TBW, TEX0.PSM, p->write_mask)))
 		switch (TEX0.PSM)
 		{
@@ -417,7 +475,7 @@ void gs_tc_read_source(gs_tc_readback* rb, gs_tc_source* s, const int r[4])
 	dl->m_ops->flush(dl);
 	if (dl->m_ops->map(dl, &dr))
 	{
-		const gs_offset off = gs_offset_make(&gs_lm_psm_table[s->m_TEX0.PSM].attr.info, s->m_TEX0.TBP0, s->m_TEX0.TBW, s->m_TEX0.PSM);
+		const gs_offset off = gs_offset_make(&gs_lm_psm_table[s->m_TEX0.PSM].attr.info, s->m_base_block, s->m_TEX0.TBW, s->m_TEX0.PSM);
 		u32* const vm = GS_LM_VM32(rb->mem);
 		for (y = tr[1]; y < tr[3]; y++)
 		{
@@ -469,12 +527,20 @@ void gs_tc_page_reads_clear(gs_tc_readback* rb)
 {
 	u32 i;
 	for (i = 0; i < 4 * GS_MAX_PAGES; i++)
+		{
 		rb->page_read_draw[i >> 9][i & (GS_MAX_PAGES - 1)] = -1;
+		rb->upper_page_read_draw[i >> 9][i & (GS_MAX_PAGES - 1)] = -1;
+	}
 }
 
 /* Every page r touches, one read in part included: an older target then
  * keeps the rest of it to itself rather than write over the newer part. */
 void gs_tc_page_reads_stamp(gs_tc_readback* rb, const GIFRegTEX0* TEX0, const int r[4], int draw, u32 channels)
+{
+	gs_tc_page_reads_stamp_at(rb, TEX0, TEX0->TBP0, r, draw, channels);
+}
+
+void gs_tc_page_reads_stamp_at(gs_tc_readback* rb, const GIFRegTEX0* TEX0, u32 bp, const int r[4], int draw, u32 channels)
 {
 	const gs_int2 pgs = gs_psm[TEX0->PSM].pgs;
 	const u32 tbw = TEX0->TBW > 1u ? (u32)TEX0->TBW : 1u;
@@ -486,10 +552,13 @@ void gs_tc_page_reads_stamp(gs_tc_readback* rb, const GIFRegTEX0* TEX0, const in
 	for (py = r[1] / pgs.y; py < (r[3] + pgs.y - 1) / pgs.y; py++)
 		for (px = r[0] / pgs.x; px < (r[2] + pgs.x - 1) / pgs.x; px++)
 		{
-			const u32 page = ((TEX0->TBP0 >> 5) + (u32)py * tbw + (u32)px) & (GS_MAX_PAGES - 1);
+			const u32 mask = rb->mem && rb->mem->m_vm_bytes == 2u * VM_SIZE ? 1023u : 511u;
+			const u32 page = ((bp >> 5) + (u32)py * tbw + (u32)px) & mask;
+			int (*const stamps)[GS_MAX_PAGES] = (page & 512u) ? rb->upper_page_read_draw : rb->page_read_draw;
+			const u32 index = page & 511u;
 			for (c = 0; c < 4; c++)
-				if ((channels & (1u << c)) && rb->page_read_draw[c][page] < draw)
-					rb->page_read_draw[c][page] = draw;
+				if ((channels & (1u << c)) && stamps[c][index] < draw)
+					stamps[c][index] = draw;
 		}
 }
 
@@ -498,12 +567,16 @@ void gs_tc_pages_restored(gs_tc_readback* rb, const u32* changed)
 	u32 i;
 	for (i = 0; i < GS_MAX_PAGES / 32; i++)
 		rb->restored[i] |= changed[i];
+	if (rb->mem && rb->mem->m_vm_bytes == 2u * VM_SIZE)
+		for (i = 0; i < GS_MAX_PAGES / 32; i++)
+			rb->upper_restored[i] |= changed[GS_MAX_PAGES / 32 + i];
 }
 
 /* The targets go without a readback, local memory about to be replaced:
  * over their pages it is what a target starts from. */
 void gs_tc_pages_restored_targets(gs_tc_readback* rb, gs_fast_list* const lists[2])
 {
+	const u32 mask = rb->mem && rb->mem->m_vm_bytes == 2u * VM_SIZE ? 1023u : 511u;
 	int type, px, py;
 	u16 i;
 	for (type = 0; type < 2; type++)
@@ -517,14 +590,16 @@ void gs_tc_pages_restored_targets(gs_tc_readback* rb, gs_fast_list* const lists[
 			for (py = v[1] / pgs.y; py < (v[3] + pgs.y - 1) / pgs.y; py++)
 				for (px = v[0] / pgs.x; px < (v[2] + pgs.x - 1) / pgs.x; px++)
 				{
-					const u32 page = ((t->m_TEX0.TBP0 >> 5) + (u32)py * tbw + (u32)px) & (GS_MAX_PAGES - 1);
-					rb->restored[page >> 5] |= 1u << (page & 31);
+					const u32 page = ((t->m_base_block >> 5) + (u32)py * tbw + (u32)px) & mask;
+					u32* const restored = (page & 512u) ? rb->upper_restored : rb->restored;
+					restored[(page & 511u) >> 5] |= 1u << (page & 31);
 				}
 		}
 }
 
 bool gs_tc_take_restored_pages(gs_tc_readback* rb, u32 bp, u32 bw, u32 psm, const int r[4])
 {
+	const u32 mask = rb->mem && rb->mem->m_vm_bytes == 2u * VM_SIZE ? 1023u : 511u;
 	const gs_int2 pgs = gs_psm[psm].pgs;
 	const u32 tbw = bw > 1u ? bw : 1u;
 	bool any = false;
@@ -535,10 +610,12 @@ bool gs_tc_take_restored_pages(gs_tc_readback* rb, u32 bp, u32 bw, u32 psm, cons
 	for (py = r[1] / pgs.y; py < (r[3] + pgs.y - 1) / pgs.y; py++)
 		for (px = r[0] / pgs.x; px < (r[2] + pgs.x - 1) / pgs.x; px++)
 		{
-			const u32 page = ((bp >> 5) + (u32)py * tbw + (u32)px) & (GS_MAX_PAGES - 1);
-			if (rb->restored[page >> 5] & (1u << (page & 31)))
+			const u32 page = ((bp >> 5) + (u32)py * tbw + (u32)px) & mask;
+			u32* const restored = (page & 512u) ? rb->upper_restored : rb->restored;
+			const u32 word = (page & 511u) >> 5;
+			if (restored[word] & (1u << (page & 31)))
 			{
-				rb->restored[page >> 5] &= ~(1u << (page & 31));
+				restored[word] &= ~(1u << (page & 31));
 				any = true;
 			}
 		}

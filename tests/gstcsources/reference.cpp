@@ -269,6 +269,8 @@ void RefSource::Init(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
 	m_alive = ALIVE;
 	m_alpha_minmax.max = 255u;
 	m_TEX0 = TEX0;
+	m_base_block = m_TEX0.TBP0;
+	m_block_shift = 14;
 	m_TEXA = TEXA;
 }
 

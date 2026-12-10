@@ -696,7 +696,7 @@ bool gs_hw_is_split_texture_shuffle(gs_renderer_hw* r, const gs_tc_target* rt)
 	num_pages = CTX(r)->FRAME.FBW * pages_high;
 	/* Jurassic - The Hunted redoes one row of a split 512 high, not 448 */
 	rt_half = (u32)((((wsub(valid->w, valid->y) / gs_psm[rt->m_TEX0.PSM].pgs.y) / 2) * (int)rt->m_TEX0.TBW) +
-		(int)(rt->m_TEX0.TBP0 >> 5));
+		(int)(rt->m_base_block >> 5));
 	/* the next draw's FRAME and TEX0 in line (the offset Draw took off put
 	 * back; no wrap); Jak 3 splits a 128x128 texture of width 256 by its
 	 * lower half, then 2 pages on */
@@ -725,7 +725,7 @@ bool gs_hw_is_split_texture_shuffle(gs_renderer_hw* r, const gs_tc_target* rt)
 	vertical_pages = pages_high;
 	total_pages = num_pages;
 	/* past half way with the next draw at the half: drawing over */
-	if (n->FRAME.FBP == rt_half && num_pages > (rt_half - (rt->m_TEX0.TBP0 >> 5)))
+	if (n->FRAME.FBP == rt_half && num_pages > (rt_half - (rt->m_base_block >> 5)))
 	{
 		vertical_pages = (u32)((wsub(valid->w, valid->y) / gs_psm[rt->m_TEX0.PSM].pgs.y) / 2);
 		total_pages = vertical_pages * rt->m_TEX0.TBW;
@@ -1376,9 +1376,9 @@ bool gs_hw_emulate_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src, bool te
 	 * display a 128-pixel strip at a time, Ridge Racer V its blocks a
 	 * page at a time) has that page's place added */
 	off[0] = off[1] = off[2] = off[3] = 0.0f;
-	if (CC(r).TEX0.TBP0 > src->m_TEX0.TBP0 && src->m_TEX0.TBW > 0)
+	if (CC(r).TEX0.TBP0 > src->m_base_block && src->m_TEX0.TBW > 0)
 	{
-		const u32 page = (CC(r).TEX0.TBP0 - src->m_TEX0.TBP0) >> 5;
+		const u32 page = (CC(r).TEX0.TBP0 - src->m_base_block) >> 5;
 		const gs_int2 pgs = gs_psm[src->m_TEX0.PSM].pgs;
 		off[0] = (float)((page % src->m_TEX0.TBW) * (u32)pgs.x) * src->m_scale;
 		off[1] = (float)((page / src->m_TEX0.TBW) * (u32)pgs.y) * src->m_scale;

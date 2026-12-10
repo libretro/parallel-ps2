@@ -519,10 +519,50 @@ suite passes all 20 controls when both cores come from matching CMake
 objects, rather than a stale shared Makefile reference. These controls
 explain the failures; the original full run still did not pass.
 
-GSdx eight-MiB integration remains unfinished. Its target cache stores
-base pointers through TEX0's fourteen-bit TBP0, and fixed four-MiB wrap
-and page-list bounds remain in both hardware and software paths. Merely
-decoding the extra ZBUF bank bit or doubling the allocation would alias
-upper-bank depth onto lower memory. The cache needs a separate physical
-base representation and memory-aware overlap/readback/invalidation paths;
-software drawing also needs matching row, JIT and page-list bounds.
+GSdx eight-MiB integration remains unfinished. The cache now has a
+separate physical base alongside the unchanged fourteen-bit TEX0 image.
+The surface prefix retains its original member offsets; its block shift
+uses old padding. Target/source pool entries remain 1184/3472 bytes.
+Readback and retirement keep upper-bank stamps separately, preserving
+legacy row strides and borrowed views. Eight-MiB stores write directly
+into the existing mapped destination with the expanded address helper;
+PSMCT24/PSMZ24 preserve the unused byte. Four-MiB stores retain their old
+transfer path. Wrapped target matching is limited to expanded surfaces;
+legacy nonwrapped matching stays unchanged.
+
+This checkpoint does not activate expanded GSdx rendering. Physical
+lookup/creation arguments, upper-bank texture uploads, transfer addressing
+and software row/JIT/page-list bounds still need integration. Merely
+doubling allocation or decoding the extra ZBUF bit is insufficient.
+The public Display Enhancements option and replacement of the old USA
+no-interlacing hint patch remain pending that work and game validation.
+
+The physical feedback suite performs 2620672 C / 2817280 C++ checks,
+including all 512 possible Z pages in both banks and real boundary
+crossings. Cache address tests check 41488 cases; readback tests check
+2244 cases across eight colour/depth formats, bank/wrap boundaries,
+padded pitches, byte preservation and restored-page consumption. A
+retirement negative control using a single bank fails the new upper-bank
+channel/stamp checks while its original 60000 cases still pass.
+All 28 cache suites and 52 production MinGW/Apple syntax checks pass.
+The shuffle fixture now initializes physical backing wherever it changes
+TEX0; its 60000-draw C/C++ comparison passes on Linux, ARM64 and MinGW.
+
+All 20 paired Vulkan picture/full-state comparisons at 1x/2x match the
+control. Idle default-four-MiB ABBA timing against exact parent
+6e8791da85006393d5d5f5af87457f68c3669338 covers cold, list-only, warm and
+fresh-state lanes: 600 measured frames after 120 warm-up frames, identical
+profiler instrumentation, lavapipe with four workers. Some candidate
+medians and tails are higher (fresh-state medians about 0.584/0.585 ms
+versus 0.578/0.583 ms). All measured runs have zero 60/90/120-Hz budget
+overruns and zero steady pipeline creation calls. These mixed synthetic
+results establish neither a speedup nor eight-MiB gameplay performance.
+
+The complete checkpoint suite run records 262 passes and six failures.
+The owned shuffle fixture is corrected and passes separately. The PGS
+failure is a source-archive Git-reference lookup in grid_fold; the entire
+PGS suite passes separately with a read-only exact-parent Git reference.
+Exact-parent controls reproduce d3dshader,
+gldevice, iopglue and vkdevice failures, with identical observed shader/
+device hashes. The original complete run remains a failing run; separate
+controls and follow-up checks must not be presented as an all-green run.

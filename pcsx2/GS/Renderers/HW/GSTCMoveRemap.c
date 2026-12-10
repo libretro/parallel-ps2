@@ -103,14 +103,14 @@ bool gs_tc_move_word_target(const gs_tc_target* t)
 {
 	const u32 psm = t->m_TEX0.PSM;
 	return (psm == PSMCT32 || psm == PSMCT24 || psm == PSMZ32 || psm == PSMZ24) && t->m_TEX0.TBW > 0
-		&& (t->m_TEX0.TBP0 & 31u) == 0 && t->m_texture && t->m_scale >= 1.0f && t->m_scale == (float)(int)t->m_scale;
+		&& (t->m_base_block & 31u) == 0 && t->m_texture && t->m_scale >= 1.0f && t->m_scale == (float)(int)t->m_scale;
 }
 
 /* The target pixel holding a word, false when the target does not */
 static bool tc_move_pixel_of_word(const gs_tc_target* t, const u16* inverse, u32 word, int* x, int* y)
 {
 	const u32 tbw = t->m_TEX0.TBW;
-	const u32 page = ((word >> 11) - (t->m_TEX0.TBP0 >> 5)) & 511u;
+	const u32 page = ((word >> 11) - (t->m_base_block >> 5)) & 511u;
 	const u32 in = inverse[word & 2047u];
 	*x = (int)((page % tbw) * 64 + (in & 63u));
 	*y = (int)((page / tbw) * 32 + (in >> 6));
@@ -311,10 +311,10 @@ gs_tc_move_remap* gs_tc_move_remap_build(gs_tc_move_remaps* m, const u32 move[12
 	memcpy(slot->dst_rect, drect, sizeof(drect));
 	memcpy(slot->src_rect, srect, sizeof(srect));
 	memcpy(slot->move, move, sizeof(slot->move));
-	slot->src_tex0[0] = src->m_TEX0.TBP0;
+	slot->src_tex0[0] = src->m_base_block;
 	slot->src_tex0[1] = src->m_TEX0.TBW;
 	slot->src_tex0[2] = src->m_TEX0.PSM;
-	slot->dst_tex0[0] = dst->m_TEX0.TBP0;
+	slot->dst_tex0[0] = dst->m_base_block;
 	slot->dst_tex0[1] = dst->m_TEX0.TBW;
 	slot->dst_tex0[2] = dst->m_TEX0.PSM;
 	slot->last_use = m->clock;

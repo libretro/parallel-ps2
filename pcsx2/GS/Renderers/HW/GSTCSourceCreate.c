@@ -110,10 +110,10 @@ static bool gather_pages(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			gs_texture* const sTex = tex_of(dst->m_texture);
 			u32 n;
 			int sx, sy;
-			if (block < dst->m_TEX0.TBP0 || block >= gs_tc_surface_unwrapped_end((const gs_tc_surface*)dst) || px * pgs.x >= w ||
+			if (block < dst->m_base_block || block >= gs_tc_surface_unwrapped_end((const gs_tc_surface*)dst) || px * pgs.x >= w ||
 				py * pgs.y >= h)
 				continue;
-			n = (block - dst->m_TEX0.TBP0) >> 5;
+			n = (block - dst->m_base_block) >> 5;
 			sx = (int)((n % tbw) * (u32)pgs.x);
 			sy = (int)((n / tbw) * (u32)pgs.y);
 			if (sx + pgs.x > dst->m_unscaled_size.x || sy + pgs.y > dst->m_unscaled_size.y)
@@ -153,7 +153,7 @@ static bool gather_pages(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		src->m_alpha_minmax.min = a->TEXA.AEM ? 0 : a->TEXA.TA0;
 		src->m_alpha_minmax.max = a->TEXA.TA0;
 	}
-	if (e->frame_or_z(e->ctx, dst->m_TEX0.TBP0))
+	if (e->frame_or_z(e->ctx, dst->m_base_block))
 		*e->temporary = src;
 	return true;
 }
@@ -181,7 +181,7 @@ static void at_offset(const gs_tc_sources_env* e, const gs_tc_source_args* a, gs
 
 	/* (the draw's own buffer: gone after the draw, before the write
 	 * invalidates it) */
-	if (e->frame_or_z(e->ctx, dst->m_TEX0.TBP0))
+	if (e->frame_or_z(e->ctx, dst->m_base_block))
 		*e->temporary = src;
 
 	src->m_scale = dst->m_scale;
@@ -305,7 +305,7 @@ static bool from_target(const gs_tc_sources_env* e, const gs_tc_source_args* a, 
 		src->m_32_bits_fmt = dst->m_32_bits_fmt;
 
 		/* (the draw's own buffer: gone after the draw) */
-		if (e->frame_or_z(e->ctx, dst->m_TEX0.TBP0) || channel_shuffle)
+		if (e->frame_or_z(e->ctx, dst->m_base_block) || channel_shuffle)
 			*e->temporary = src;
 		else
 		{
@@ -665,7 +665,7 @@ static void copy_target(merge* m, gs_tc_target* t, u8* done, int page_num, int p
 	t_rect[0] = 0;
 	t_rect[1] = 0;
 
-	if (start_block > t->m_TEX0.TBP0)
+	if (start_block > t->m_base_block)
 	{
 		gs_tc_area a, b;
 		gs_tc_surface_offset so;
@@ -674,7 +674,7 @@ static void copy_target(merge* m, gs_tc_target* t, u8* done, int page_num, int p
 		a.bw = TEX0->TBW;
 		memcpy(a.rect, src_rect, sizeof(a.rect));
 		b.psm = t->m_TEX0.PSM;
-		b.bp = t->m_TEX0.TBP0;
+		b.bp = t->m_base_block;
 		b.bw = t->m_TEX0.TBW;
 		memcpy(b.rect, t_rect, sizeof(b.rect));
 		so = gs_tc_surface_offset_find(m->e->offsets, &a, &b);
@@ -806,7 +806,7 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 			for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
 			{
 				gs_tc_target* const t = *(gs_tc_target**)gs_fast_list_data(l, i);
-				if (this_start_block >= t->m_TEX0.TBP0 && this_end_block <= t->m_end_block &&
+				if (this_start_block >= t->m_base_block && this_end_block <= t->m_end_block &&
 					gs_util_has_compatible_bits(t->m_TEX0.PSM, TEX0.PSM))
 				{
 					/* (no surface offset: the page is left, not preloaded) */

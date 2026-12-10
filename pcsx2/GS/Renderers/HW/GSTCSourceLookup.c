@@ -89,7 +89,7 @@ static bool valid_bits(gs_tc_target* t, u32 psm, const gs_tc_source_args* a)
 
 static void translate(int out[4], const gs_tc_target* t, u32 bp, u32 psm, u32 bw, const int r[4])
 {
-	gs_tc_translate_rect_by_page(out, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm, bw, r, false);
+	gs_tc_translate_rect_by_page(out, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm, bw, r, false);
 }
 
 /* r's whole pages of psm, in t's pages (page_size) */
@@ -206,8 +206,8 @@ static bool block_in_page(gs_tc_target* t, u32 bp, u32 psm, const int r[4], int*
 {
 	const gs_psm_attr* const info = &gs_psm[psm];
 	const gs_int2 pgs = info->pgs, bs = info->bs;
-	const u32 boff = (bp - t->m_TEX0.TBP0) & PAGE_MASK;
-	const u32 page = (bp - t->m_TEX0.TBP0) >> 5;
+	const u32 boff = (bp - t->m_base_block) & PAGE_MASK;
+	const u32 page = (bp - t->m_base_block) >> 5;
 	const u32 tbw = t->m_TEX0.TBW > 1u ? (u32)t->m_TEX0.TBW : 1u;
 	int ox = -1, oy = 0, x, y;
 	bool clear = r[0] >= 0 && r[1] >= 0 && r[2] <= pgs.x && r[3] <= pgs.y;
@@ -285,7 +285,7 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		}
 	}
 
-	if (bp > t->m_TEX0.TBP0)
+	if (bp > t->m_base_block)
 	{
 		int new_rect[4];
 		gs_tc_surface_offset so;
@@ -297,7 +297,7 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		}
 		/* At a valid offset in the target (Jak's eyes, Xenosaga 3's last
 		 * dungeon, The Getaway's pause menu) */
-		if (gs_tc_can_translate(bp, bw, src_psm, new_rect, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW))
+		if (gs_tc_can_translate(bp, bw, src_psm, new_rect, t->m_base_block, t->m_TEX0.PSM, t->m_TEX0.TBW))
 		{
 			const gs_int2 page_size = gs_psm[t->m_TEX0.PSM].pgs;
 			int valid[4];
@@ -328,7 +328,7 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 					return NEXT;
 			}
 			take(f, t, rect[0], rect[1]);
-			return t->m_TEX0.TBP0 == a->frame_fbp && ps ? DONE : NEXT;
+			return t->m_base_block == a->frame_fbp && ps ? DONE : NEXT;
 		}
 
 		so = gs_tc_surface_offset_in_target(e->offsets, bp, bw, src_psm, new_rect, t);
@@ -339,7 +339,7 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			return NEXT;
 		/* (on: an exact match may follow, a frame drawn inside a frame) */
 		take(f, t, so.b2a[0], so.b2a[1]);
-		return t->m_TEX0.TBP0 == a->frame_fbp && ps ? DONE : NEXT;
+		return t->m_base_block == a->frame_fbp && ps ? DONE : NEXT;
 	}
 	else
 	{
@@ -351,19 +351,19 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		const gs_int2 page_size = gs_psm[src_psm].pgs;
 		const gs_offset o = gs_offset_make(&gs_psm[src_psm].info, bp, bw, psm);
 		const int min_x = gs_tc_region_min_x(region), min_y = gs_tc_region_min_y(region);
-		if (bp < t->m_TEX0.TBP0 && gs_tc_region_has_x(region) && gs_tc_region_has_y(region) &&
+		if (bp < t->m_base_block && gs_tc_region_has_x(region) && gs_tc_region_has_y(region) &&
 			(min_x & (page_size.x - 1)) == 0 && (min_y & (page_size.y - 1)) == 0 &&
-			gs_offset_bn(&o, min_x, min_y) == t->m_TEX0.TBP0)
+			gs_offset_bn(&o, min_x, min_y) == t->m_base_block)
 		{
 			take(f, t, -min_x, -min_y);
 			/* Catwoman offsets the frame as well (a page apart) */
 			if (e->frame_block(e->ctx) == TEX0.TBP0)
 			{
-				const s32 page_offset = ((s32)t->m_TEX0.TBP0 - (s32)TEX0.TBP0) >> 5;
+				const s32 page_offset = ((s32)t->m_base_block - (s32)TEX0.TBP0) >> 5;
 				e->offset_draw(e->ctx, page_offset, page_offset, f->x_offset, f->y_offset);
 				return DONE;
 			}
-			return t->m_TEX0.TBP0 == a->frame_fbp && ps ? DONE : NEXT;
+			return t->m_base_block == a->frame_fbp && ps ? DONE : NEXT;
 		}
 		/* Guitar Hero III's crowd textures, merged */
 		if (e->tex_in_rt >= GS_TEXINRT_MERGE_TARGETS && !f->tex_merge_rt)
@@ -374,7 +374,7 @@ static int inside_target(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			f->tex_merge_rt = true;
 			/* (one inside is better) */
 			f->found_t = false;
-			return t->m_TEX0.TBP0 == a->frame_fbp && ps ? DONE : NEXT;
+			return t->m_base_block == a->frame_fbp && ps ? DONE : NEXT;
 		}
 	}
 	return NEXT;
@@ -407,28 +407,28 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		 * makes them (Baldur's Gate: Dark Alliance; not Tomb Raider:
 		 * Legend's offset). A read at a block inside a page of a
 		 * page-aligned target, kept to that page, is looked at below. */
-		if (((bp & PAGE_MASK) != (t->m_TEX0.TBP0 & PAGE_MASK)) && (bp & PAGE_MASK) &&
-			!((t->m_TEX0.TBP0 & PAGE_MASK) == 0 && psm == t->m_TEX0.PSM && psm_s->bpp == 32 && !ps && req_rect[0] >= 0 &&
+		if (((bp & PAGE_MASK) != (t->m_base_block & PAGE_MASK)) && (bp & PAGE_MASK) &&
+			!((t->m_base_block & PAGE_MASK) == 0 && psm == t->m_TEX0.PSM && psm_s->bpp == 32 && !ps && req_rect[0] >= 0 &&
 				req_rect[1] >= 0 && req_rect[2] <= psm_s->pgs.x && req_rect[3] <= psm_s->pgs.y))
 			continue;
 
 		/* Without the CPU conversion, a 4-bit read only looks at a 32-bit
 		 * target holding the texture's first page */
 		if (psm == PSMT4 && !e->cpu_fb_conversion &&
-			(tpsm->bpp != 32 || bp < t->m_TEX0.TBP0 || bp >= unwrapped_end(t) || ((bp - t->m_TEX0.TBP0) & PAGE_MASK)))
+			(tpsm->bpp != 32 || bp < t->m_base_block || bp >= unwrapped_end(t) || ((bp - t->m_base_block) & PAGE_MASK)))
 			continue;
 
 		/* What is needed there, and not where an offset target already
 		 * found is more likely (Tomb Raider: Legend, Project Snowblind) */
 		if (!overlaps(t, bp, bw, psm, bbr) ||
-			(f->found_t && f->dst->m_TEX0.TBP0 >= bp && (gs_state_n - f->dst->m_last_draw) < (gs_state_n - t->m_last_draw)))
+			(f->found_t && f->dst->m_base_block >= bp && (gs_state_n - f->dst->m_last_draw) < (gs_state_n - t->m_last_draw)))
 			continue;
 
 		width_match = (imax(64, (int)(bw * 64u)) >> psm_s->info.page_shift_x) ==
 		              (imax(64, (int)(t->m_TEX0.TBW * 64u)) >> tpsm->info.page_shift_x);
 
 		/* Its base written by the EE since the draws: no use */
-		if (bp == t->m_TEX0.TBP0 && t->m_dirty.count != 0 && gs_util_channel_mask(psm) == gs_util_channel_mask(t->m_TEX0.PSM) &&
+		if (bp == t->m_base_block && t->m_dirty.count != 0 && gs_util_channel_mask(psm) == gs_util_channel_mask(t->m_TEX0.PSM) &&
 			e->transfers->count > 0)
 		{
 			int total[4], valid[4];
@@ -448,7 +448,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		t_psm = (t->m_valid_alpha_low | t->m_valid_alpha_high) ? (u32)(t->m_TEX0.PSM & ~0x1)
 		                                                        : (t->m_TEX0.PSM == PSMCT32 ? (u32)PSMCT24 : t->m_TEX0.PSM);
 		rect_clean = gs_util_has_same_swizzle_bits(psm, t_psm) || (t_psm == PSMCT32 && psm_s->bpp == 16 && ps);
-		tex_overlaps = bp >= t->m_TEX0.TBP0 && bp < unwrapped_end(t);
+		tex_overlaps = bp >= t->m_base_block && bp < unwrapped_end(t);
 		real_fmt_match = (psm_s->trbpp == 16) == (t->m_32_bits_fmt == false);
 		if (rect_clean && tex_overlaps && t->m_dirty.count != 0 && width_match)
 		{
@@ -467,9 +467,9 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			 * where surface offsets are wrong (PSMT8H at 0x1c80 of a C32
 			 * at 0x1d80, 0,128 -> 128,256: 0,0 -> 128,128, not 0,128 ->
 			 * 128,128) */
-			if (bp > t->m_TEX0.TBP0)
+			if (bp > t->m_base_block)
 			{
-				if (gs_tc_can_translate(bp, bw, psm, new_rect, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW))
+				if (gs_tc_can_translate(bp, bw, psm, new_rect, t->m_base_block, t->m_TEX0.PSM, t->m_TEX0.TBW))
 				{
 					static const int zero[4] = {0, 0, 0, 0};
 					if (psm_s->depth == tpsm->depth)
@@ -490,7 +490,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 					aa.bw = bw;
 					memcpy(aa.rect, new_rect, sizeof(aa.rect));
 					ab.psm = t->m_TEX0.PSM;
-					ab.bp = t->m_TEX0.TBP0;
+					ab.bp = t->m_base_block;
 					ab.bw = t->m_TEX0.TBW;
 					gs_v4i_storeu(ab.rect, t->m_valid);
 					so = gs_tc_surface_offset_find(e->offsets, &aa, &ab);
@@ -527,7 +527,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		else
 		{
 			rect_clean = t->m_dirty.count == 0;
-			if (!ps && a->frame_fbp != t->m_TEX0.TBP0 && rect_clean && bp == t->m_TEX0.TBP0 &&
+			if (!ps && a->frame_fbp != t->m_base_block && rect_clean && bp == t->m_base_block &&
 				gs_util_has_compatible_bits(psm, t->m_TEX0.PSM) && width_match && real_fmt_match && !f->tex_merge_rt &&
 				overlaps(t, bp, bw, psm, req_rect))
 				gs_tc_resize_target(t, req_rect, bp, psm, bw);
@@ -535,11 +535,11 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 
 		/* Inside the target at another width, straddling its rows: probably
 		 * a bad overlapping target */
-		if (t->m_TEX0.TBP0 != a->frame_fbp && !ps && bp > t->m_TEX0.TBP0 && overlaps(t, bp, bw, psm, req_rect) &&
+		if (t->m_base_block != a->frame_fbp && !ps && bp > t->m_base_block && overlaps(t, bp, bw, psm, req_rect) &&
 			gs_util_channel_mask(psm) == gs_util_channel_mask(t->m_TEX0.PSM) && !width_match)
 		{
 			int new_rect[4];
-			const int page_offset = ((int)bp - (int)t->m_TEX0.TBP0) >> 5;
+			const int page_offset = ((int)bp - (int)t->m_base_block) >> 5;
 			int start_page, src_page_width, dst_page_width;
 			memcpy(new_rect, req_rect, sizeof(new_rect));
 			if (a->linear)
@@ -554,7 +554,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			{
 				const u32 read_start = gs_psm_start_block(bp, bw, psm, new_rect[0], new_rect[1]);
 				const u32 read_end = gs_psm_end_block(bp, bw, psm, new_rect[2], new_rect[3]);
-				if (read_start > t->m_TEX0.TBP0 && read_end < t->m_end_block)
+				if (read_start > t->m_base_block && read_end < t->m_end_block)
 				{
 					i = drop(e, l, i, t);
 					continue;
@@ -570,8 +570,8 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			int d[4];
 			u32 dirty_start, dirty_end;
 			dirty_total(t, t->m_unscaled_size.x, t->m_unscaled_size.y, d);
-			dirty_start = gs_psm_start_block(t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM, d[0], d[1]);
-			dirty_end = gs_psm_end_block_unwrapped(t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM, d[2], d[3]);
+			dirty_start = gs_psm_start_block(t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, d[0], d[1]);
+			dirty_end = gs_psm_end_block_unwrapped(t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, d[2], d[3]);
 			overlapping_dirty = read_start <= dirty_end && read_end >= dirty_start;
 			if (overlapping_dirty && (psm == PSMT8 || psm == PSMT4))
 				continue;
@@ -596,7 +596,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 				for (j = gs_fast_list_first(ds); j; j = gs_fast_list_next(ds, j))
 				{
 					gs_tc_target* const dm = TC_ITEM(ds, j);
-					if (dm->m_TEX0.TBP0 != t->m_TEX0.TBP0 || !dm->m_valid_rgb)
+					if (dm->m_base_block != t->m_base_block || !dm->m_valid_rgb)
 						continue;
 					/* (none to copy to: what is valid is read back) */
 					gs_tc_copy_rgb_from_depth(t, dm, e->update_target, e->target_memory, e->heights);
@@ -607,7 +607,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		}
 
 		/* A match, unless one was already found in the target */
-		if (((!t_clean && can_convert) || t_clean || !overlapping_dirty) && gs_util_has_shared_bits_bp(bp, psm, t->m_TEX0.TBP0, t_psm))
+		if (((!t_clean && can_convert) || t_clean || !overlapping_dirty) && gs_util_has_shared_bits_bp(bp, psm, t->m_base_block, t_psm))
 		{
 			if (f->found_t && (bw != t->m_TEX0.TBW || t->m_TEX0.PSM != psm))
 				continue;
@@ -635,7 +635,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 				 * a 4-bit one from its first page) */
 				if (!ps && TEX0.PSM == PSMT8 && (tpsm->bpp != 32 || outside_target))
 					continue;
-				if (TEX0.PSM == PSMT4 && (ps || tpsm->bpp != 32 || outside_target || bp != t->m_TEX0.TBP0))
+				if (TEX0.PSM == PSMT4 && (ps || tpsm->bpp != 32 || outside_target || bp != t->m_base_block))
 					continue;
 
 				if (!valid_bits(t, psm, a) && !(ps && psm_s->bpp == 16 && tpsm->bpp == 32) &&
@@ -653,7 +653,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 				 * out at the target's width. A 16-bit target's pages read as
 				 * 16 bits are its own whatever the draw, so a shuffle (of a
 				 * 32-bit target) does not stop it. */
-				f->page_gather = (bp == t->m_TEX0.TBP0 && psm == t->m_TEX0.PSM && bw != t->m_TEX0.TBW && bw > 0 &&
+				f->page_gather = (bp == t->m_base_block && psm == t->m_TEX0.PSM && bw != t->m_TEX0.TBW && bw > 0 &&
 				                     t->m_drawn_at_width && psm_s->bpp >= 16 && (!ps || !t->m_32_bits_fmt) &&
 				                     ((r[3] - 1) / psm_s->pgs.y > 0 ||
 				                         (gs_tc_read_end_x(bw, psm, r) - 1) / psm_s->pgs.x >= (int)t->m_TEX0.TBW) &&
@@ -669,7 +669,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		/* Half the render target down (the Snowblind engine): a page is 64
 		 * pixels wide, so TBW/2 pages of 8KB are 0x10 blocks a TBW. (The
 		 * 4-bit conversion reads from a page, not a half.) */
-		else if (t->m_TEX0.TBW >= 16 && gs_util_has_shared_bits_bp(bp, psm, t->m_TEX0.TBP0 + t->m_TEX0.TBW * 0x10u, t->m_TEX0.PSM) &&
+		else if (t->m_TEX0.TBW >= 16 && gs_util_has_shared_bits_bp(bp, psm, t->m_base_block + t->m_TEX0.TBW * 0x10u, t->m_TEX0.PSM) &&
 			(psm != PSMT4 || e->cpu_fb_conversion))
 		{
 			if (!valid_bits(t, psm, a) && !(ps && psm_s->bpp == 16 && tpsm->bpp == 32))
@@ -684,7 +684,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		 * address page rows down (the base before the target); Haunting
 		 * Ground reads each half of a half-height glow buffer by its own
 		 * base (inside). */
-		else if (bp != t->m_TEX0.TBP0 && psm == t->m_TEX0.PSM && bw == t->m_TEX0.TBW && bw > 0 && psm_s->bpp == 32 &&
+		else if (bp != t->m_base_block && psm == t->m_TEX0.PSM && bw == t->m_TEX0.TBW && bw > 0 && psm_s->bpp == 32 &&
 			t->m_age <= 1 && newer(f, t))
 		{
 			const gs_int2 pgs = psm_s->pgs;
@@ -694,11 +694,11 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			const u32 rect_bp = page_y >= 0 && page_x >= 0 ? gs_offset_bn(&o, page_x, page_y) : 0;
 			u32 page;
 			int tx, ty;
-			if (rect_bp < t->m_TEX0.TBP0 || rect_bp >= unwrapped_end(t) || ((rect_bp - t->m_TEX0.TBP0) & PAGE_MASK))
+			if (rect_bp < t->m_base_block || rect_bp >= unwrapped_end(t) || ((rect_bp - t->m_base_block) & PAGE_MASK))
 				continue;
 			if (!valid_bits(t, psm, a))
 				continue;
-			page = (rect_bp - t->m_TEX0.TBP0) >> 5;
+			page = (rect_bp - t->m_base_block) >> 5;
 			tx = (int)((page % bw) * (u32)pgs.x) - page_x;
 			ty = (int)((page / bw) * (u32)pgs.y) - page_y;
 			if (!clean_in_target(t, r, tx, ty))
@@ -706,7 +706,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			take(f, t, tx, ty);
 			f->page_gather = 0;
 		}
-		else if (bp > t->m_TEX0.TBP0 && bp < unwrapped_end(t) && psm == t->m_TEX0.PSM && ((bp - t->m_TEX0.TBP0) & PAGE_MASK) != 0 &&
+		else if (bp > t->m_base_block && bp < unwrapped_end(t) && psm == t->m_TEX0.PSM && ((bp - t->m_base_block) & PAGE_MASK) != 0 &&
 			psm_s->bpp == 32 && t->m_age <= 1 && newer(f, t) && !ps)
 		{
 			int tx, ty;
@@ -723,7 +723,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		 * page of the target where its width put it, gathered at the
 		 * read's width (a bloom pyramid drawn two pages wide, read back a
 		 * page wide a level at a time) */
-		else if (bp != t->m_TEX0.TBP0 && psm == t->m_TEX0.PSM && bw != t->m_TEX0.TBW && bw > 0 && psm_s->bpp >= 16 &&
+		else if (bp != t->m_base_block && psm == t->m_TEX0.PSM && bw != t->m_TEX0.TBW && bw > 0 && psm_s->bpp >= 16 &&
 			(!ps || !t->m_32_bits_fmt) && t->m_age <= 1 && newer(f, t) && gs_tc_pages_in_target(t, bp, bw, psm, r))
 		{
 			if (!valid_bits(t, psm, a))
@@ -736,7 +736,7 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		 * channel shuffles and lookups not indexed */
 		else if (e->tex_in_rt >= GS_TEXINRT_INSIDE_TARGETS &&
 			(gs_psm[color_psm].bpp >= 16 || (ps && gs_psm[color_psm].bpp == 8 && tpsm->bpp == 32)) && t->m_age <= 1 &&
-			newer(f, t) && gs_tc_can_translate(bp, bw, psm, bbr, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW))
+			newer(f, t) && gs_tc_can_translate(bp, bw, psm, bbr, t->m_base_block, t->m_TEX0.PSM, t->m_TEX0.TBW))
 		{
 			if (!valid_bits(t, psm, a) && !(ps && psm_s->bpp == 16 && tpsm->bpp == 32))
 				continue;
@@ -747,13 +747,13 @@ static void walk_targets(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 		 * conversion works in page addresses, and needs only the page the
 		 * texture starts on. A 4-bit read the same, where the device can. */
 		else if (!e->cpu_fb_conversion && (psm == PSMT8 || (psm == PSMT4 && !ps && e->indexed4)) && tpsm->bpp == 32 &&
-			bp > t->m_TEX0.TBP0 && bp < unwrapped_end(t) && ((bp - t->m_TEX0.TBP0) & PAGE_MASK) == 0 && t->m_age <= 1 &&
+			bp > t->m_base_block && bp < unwrapped_end(t) && ((bp - t->m_base_block) & PAGE_MASK) == 0 && t->m_age <= 1 &&
 			newer(f, t))
 		{
 			const u32 pgw = t->m_TEX0.TBW > 1u ? (u32)t->m_TEX0.TBW : 1u;
-			const u32 first_page = (bp - t->m_TEX0.TBP0) >> 5;
+			const u32 first_page = (bp - t->m_base_block) >> 5;
 			const u32 last_page =
-				(umin(gs_psm_end_block_unwrapped(bp, bw, psm, req_rect[2], req_rect[3]), unwrapped_end(t)) - t->m_TEX0.TBP0) >> 5;
+				(umin(gs_psm_end_block_unwrapped(bp, bw, psm, req_rect[2], req_rect[3]), unwrapped_end(t)) - t->m_base_block) >> 5;
 			int pages_rect[4];
 			/* (a shuffle fetches a colour channel: the alpha need not be) */
 			if (ps ? !t->m_valid_rgb : !valid_bits(t, psm, a))

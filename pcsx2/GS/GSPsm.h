@@ -71,6 +71,10 @@ u32 gs_psm_end_block_unwrapped(u32 bp, u32 bw, u32 psm, int r, int b);
 /* Whether two rectangles share a page, local memory wrapping around */
 int gs_psm_has_overlap(u32 src_bp, u32 src_bw, u32 src_psm, const int* src_rect,
 	u32 dst_bp, u32 dst_bw, u32 dst_psm, const int* dst_rect);
+/* Conservative physical page ranges, with the selected memory wrapping.
+ * Invalid shapes overlap conservatively; the four-MiB path is unchanged. */
+int gs_psm_has_overlap_for_memory(u32 src_bp, u32 src_bw, u32 src_psm, const int* src_rect,
+	u32 dst_bp, u32 dst_bw, u32 dst_psm, const int* dst_rect, u32 bytes);
 
 #ifdef __cplusplus
 }

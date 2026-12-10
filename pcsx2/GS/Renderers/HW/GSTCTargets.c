@@ -48,9 +48,9 @@ bool gs_tc_pages_in_target(const gs_tc_target* t, u32 bp, u32 bw, u32 psm, const
 	if (r[2] <= r[0] || r[3] <= r[1] || r[0] < 0 || r[1] < 0)
 		return false;
 	/* the read's base on a page of the target, before it or after */
-	if (bp < t->m_TEX0.TBP0 && ((t->m_TEX0.TBP0 - bp) & (GS_BLOCKS_PER_PAGE - 1)))
+	if (bp < t->m_base_block && ((t->m_base_block - bp) & (GS_BLOCKS_PER_PAGE - 1)))
 		return false;
-	if (bp >= t->m_TEX0.TBP0 && ((bp - t->m_TEX0.TBP0) & (GS_BLOCKS_PER_PAGE - 1)))
+	if (bp >= t->m_base_block && ((bp - t->m_base_block) & (GS_BLOCKS_PER_PAGE - 1)))
 		return false;
 	for (py = py0; py <= py1; py++)
 		for (px = px0; px <= px1; px++)
@@ -58,9 +58,9 @@ bool gs_tc_pages_in_target(const gs_tc_target* t, u32 bp, u32 bw, u32 psm, const
 			const u32 block = bp + (u32)(py * (int)bw + px) * GS_BLOCKS_PER_PAGE;
 			u32 n;
 			int page[4];
-			if (block < t->m_TEX0.TBP0 || block >= tc_end(t))
+			if (block < t->m_base_block || block >= tc_end(t))
 				return false;
-			n = (block - t->m_TEX0.TBP0) >> 5;
+			n = (block - t->m_base_block) >> 5;
 			page[0] = (int)((n % tbw) * pgs.x);
 			page[1] = (int)((n / tbw) * pgs.y);
 			page[2] = page[0] + pgs.x;
@@ -105,7 +105,7 @@ bool gs_tc_has_32bit_target(gs_fast_list* const lists[2], u32 bp)
 		for (i = gs_fast_list_first(lists[type]); i; i = gs_fast_list_next(lists[type], i))
 		{
 			const gs_tc_target* const t = TC_AT(lists[type], i);
-			if (bp == t->m_TEX0.TBP0 && t->m_32_bits_fmt)
+			if (bp == t->m_base_block && t->m_32_bits_fmt)
 			{
 				/* (looked up again soon) */
 				gs_fast_list_move_front(lists[type], i);
@@ -155,14 +155,14 @@ gs_tc_target* gs_tc_find_page_owner(gs_fast_list* rts, u32 BP, u32 BW, u32 PSM, 
 	{
 		gs_tc_target* const t = TC_AT(rts, i);
 		u32 page, tbw;
-		if (t->m_TEX0.PSM != PSM || BW == 0 || BP < t->m_TEX0.TBP0 || BP >= tc_end(t))
+		if (t->m_TEX0.PSM != PSM || BW == 0 || BP < t->m_base_block || BP >= tc_end(t))
 			continue;
-		if (!one_page && (t->m_TEX0.TBW != BW || BP == t->m_TEX0.TBP0))
+		if (!one_page && (t->m_TEX0.TBW != BW || BP == t->m_base_block))
 			continue;
-		if ((BP - t->m_TEX0.TBP0) & (GS_BLOCKS_PER_PAGE - 1))
+		if ((BP - t->m_base_block) & (GS_BLOCKS_PER_PAGE - 1))
 			continue;
-		page = ((BP - t->m_TEX0.TBP0) >> 5) + (one_page ? (u32)page_in_draw : 0u);
-		if (one_page && t->m_TEX0.TBW == BW && page_in_draw == 0 && BP == t->m_TEX0.TBP0)
+		page = ((BP - t->m_base_block) >> 5) + (one_page ? (u32)page_in_draw : 0u);
+		if (one_page && t->m_TEX0.TBW == BW && page_in_draw == 0 && BP == t->m_base_block)
 			continue;
 		tbw = t->m_TEX0.TBW ? t->m_TEX0.TBW : 1u;
 		*x = (int)((page % tbw) * pgs.x);
@@ -181,7 +181,7 @@ gs_tc_target* gs_tc_find_page_owner(gs_fast_list* rts, u32 BP, u32 BW, u32 PSM, 
 	for (i = gs_fast_list_first(rts); i; i = gs_fast_list_next(rts, i))
 	{
 		const gs_tc_target* const t = TC_AT(rts, i);
-		if (t == owner || t->m_TEX0.TBP0 != BP)
+		if (t == owner || t->m_base_block != BP)
 			continue;
 		if (t->m_TEX0.PSM != PSM || t->m_TEX0.TBW != BW || t->m_last_draw >= owner->m_last_draw)
 			return NULL;
@@ -203,7 +203,7 @@ u32 gs_tc_drop_keeps_page(gs_fast_list* const lists[2], const gs_tc_target* t, i
 {
 	const gs_int2 pgs = gs_psm[t->m_TEX0.PSM].pgs;
 	const u32 tbw = t->m_TEX0.TBW ? t->m_TEX0.TBW : 1u;
-	const u32 page_bp = t->m_TEX0.TBP0 + ((u32)py * tbw + (u32)px) * GS_BLOCKS_PER_PAGE;
+	const u32 page_bp = t->m_base_block + ((u32)py * tbw + (u32)px) * GS_BLOCKS_PER_PAGE;
 	int page_rect[4], in_t[4];
 	u32 channels = tc_held_channels(t);
 	size_t k;

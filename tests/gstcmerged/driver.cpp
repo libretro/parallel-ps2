@@ -242,6 +242,8 @@ static void make_world(u32 base, u32 bw, RefTC* ref)
 			t.m_type = GS_TC_RENDER_TARGET;
 			/* (at the texture's pages, its width or another) */
 			t.m_TEX0 = tex0((base + (s[1] % 6) * 32 * (s[1] % 3 ? 1 : bw)) & 0x3fff, s[2] % 3 ? bw : 1 + s[2] % 8, p, 0, 0);
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[3] % 8));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[4] % 12));
 			t.m_end_block = gs_psm_end_block(t.m_TEX0.TBP0, t.m_TEX0.TBW, p, t.m_unscaled_size.x, t.m_unscaled_size.y);

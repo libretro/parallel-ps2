@@ -102,7 +102,7 @@ void gs_tc_target_update_dirty(gs_tc_target* t, bool cannot_scale, const gs_tc_u
 
 	/* The dirty area loads from local memory: parked targets' pixels
 	 * there go to it first. */
-	gs_tc_flush_parked(t->m_TEX0.TBP0, gs_tc_surface_unwrapped_end((const gs_tc_surface*)t));
+	gs_tc_flush_parked(t->m_base_block, gs_tc_surface_unwrapped_end((const gs_tc_surface*)t));
 
 	w = tr[2] - tr[0];
 	h = tr[3] - tr[1];
@@ -132,7 +132,7 @@ void gs_tc_target_update_dirty(gs_tc_target* t, bool cannot_scale, const gs_tc_u
 
 	TEXA.U64 = 0;
 	TEXA.TA1 = 0x80;
-	off = gs_offset_make(&psm->info, t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM);
+	off = gs_offset_make(&psm->info, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM);
 	alpha.min = 255;
 	alpha.max = 0;
 

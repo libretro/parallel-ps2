@@ -19,7 +19,7 @@ float gs_tc_native_sample(const gs_tc_target* t, int half_pixel_offset)
 static bool tc_palette_in(const gs_tc_target* t, u32 CBP, const int size[2], int off[2])
 {
 	const gs_psm_attr* const info = &gs_psm[t->m_TEX0.PSM];
-	const u32 rel = CBP - t->m_TEX0.TBP0;
+	const u32 rel = CBP - t->m_base_block;
 	const u32 page = rel >> 5;
 	const u32 tbw = t->m_TEX0.TBW > 1u ? (u32)t->m_TEX0.TBW : 1u;
 	u32 nblocks;
@@ -81,14 +81,14 @@ gs_tc_target* gs_tc_lookup_palette_target(gs_fast_list* rts, u32 CBP, u32 CPSM, 
 				continue;
 			if (pass == 0)
 			{
-				if (t->m_TEX0.TBP0 != CBP || t->m_TEX0.PSM != CPSM || (CBW != 0 && t->m_TEX0.TBW != CBW))
+				if (t->m_base_block != CBP || t->m_TEX0.PSM != CPSM || (CBW != 0 && t->m_TEX0.TBW != CBW))
 					continue;
 				off[0] = off[1] = 0;
 			}
 			/* Through the target's texture, laid out as the target is; a
 			 * target past the end of memory wraps, its end block below its
 			 * base, so the palette is in it up to its unwrapped end. */
-			else if (!(t->m_TEX0.TBP0 < CBP && gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) >= CBP)
+			else if (!(t->m_base_block < CBP && gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) >= CBP)
 				|| !gs_util_has_same_swizzle_bits(CPSM, t->m_TEX0.PSM) || !tc_palette_in(t, CBP, size, off))
 				continue;
 

@@ -191,7 +191,7 @@ static INLINE void gss_readback_texture_cache(struct gs_state* s)
 static INLINE bool gss_is_auto_flush_draw(const struct gs_state* s)
 {
 	const gs_draw_query q = gs_state_draw_query(s);
-	return gs_draw_reads_own_target(&q) != 0;
+	return gs_draw_reads_own_target_for_memory(&q, GS_STATE_LM(s)->m_vm_bytes) != 0;
 }
 
 /* The offsets of a context's frame and Z buffers, from its registers */
@@ -937,7 +937,7 @@ void gs_state_check_write_overlap(struct gs_state* s, bool req_write, bool req_r
 	o.th          = s->m_context->TEX0.TH;
 
 	/* (one flush draws the queue: whatever else it touched is gone) */
-	reason = gs_transfer_overlap_flush(&o, req_write, req_read);
+	reason = gs_transfer_overlap_flush_for_memory(&o, req_write, req_read, GS_STATE_LM(s)->m_vm_bytes);
 	if (reason)
 		gs_state_flush(s, reason);
 

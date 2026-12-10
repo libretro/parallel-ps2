@@ -297,6 +297,8 @@ static void make_world(u32 base)
 			t.m_dirty.clear();
 			t.m_type = gs_psm[p].depth ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET;
 			t.m_TEX0 = tex0((base + (s[1] % 4) * 32) & 0x3fff, 1 + s[2] % 10, p, 0, 0);
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[3] % 8));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[4] % 12));
 			t.m_end_block = gs_psm_end_block(t.m_TEX0.TBP0, t.m_TEX0.TBW, p, t.m_unscaled_size.x, t.m_unscaled_size.y);

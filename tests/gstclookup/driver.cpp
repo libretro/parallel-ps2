@@ -286,6 +286,8 @@ static void make_world()
 			t.m_TEX0.PSM = p;
 			t.m_TEX0.TBW = s[1] % 3 ? bw : s[1] % 5 == 0 ? bw * 2 : 1 + s[1] % 10;
 			t.m_TEX0.TBP0 = (base + (s[2] % 4) * 32 * (s[2] % 3 ? 1 : bw)) & 0x3fff;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_scale = s[3] % 4 ? scale : s_scales[s[3] % 4];
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[4] % 10));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[5] % 16));

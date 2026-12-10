@@ -552,6 +552,8 @@ static void make_state(void)
 
 	memset(static_cast<void*>(&s_rts), 0, sizeof(s_rts));
 	s_rts.m_TEX0.TBP0 = rn(3) ? s.m_context->FRAME.FBP << 5 : rn(8) << 5;
+	s_rts.m_base_block = s_rts.m_TEX0.TBP0;
+	s_rts.m_block_shift = 14;
 	s_rts.m_TEX0.TBW = rn(6) ? 1 + rn(10) : 0;
 	s_rts.m_TEX0.PSM = rn(2) ? PSMCT32 : PSMCT16;
 	s_rts.m_valid = GSVector4i(0, 0, 64 * (1 + rn(10)), rn(2) ? 448 : 32 * rn(20));

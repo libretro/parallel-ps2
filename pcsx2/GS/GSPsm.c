@@ -168,3 +168,48 @@ int gs_psm_has_overlap(u32 src_bp, u32 src_bw, u32 src_psm, const int* src_rect,
 	}
 	return src_start < dst_end && dst_start < src_end;
 }
+
+/* Bounding page interval before wrapping. The swizzle permutes blocks
+ * inside a page; an unaligned base can also touch the following page. */
+static int gs_psm_physical_page_span(u32 bp, u32 bw, u32 psm, const int* r, u32* start, u64* count)
+{
+	gs_offset o;
+	u32 x0, x1, y0, y1;
+	u64 first, end;
+	if (r[0] >= r[2] || r[1] >= r[3])
+		return 0;
+	if (psm >= 64 || !gs_psm[psm].info.block_swizzle || r[0] < 0 || r[1] < 0)
+		return -1;
+	o = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
+	x0 = (u32)r[0] >> o.swz.page_shift_x;
+	x1 = ((u32)r[2] - 1u) >> o.swz.page_shift_x;
+	y0 = (u32)r[1] >> o.swz.page_shift_y;
+	y1 = ((u32)r[3] - 1u) >> o.swz.page_shift_y;
+	first = (u64)(bp >> 5) + (u64)y0 * (u32)o.bw_pg + x0;
+	end = (u64)(bp >> 5) + (u64)y1 * (u32)o.bw_pg + x1 + 1u + ((bp & 31u) != 0);
+	*start = (u32)first;
+	*count = end - first;
+	return 1;
+}
+
+int gs_psm_has_overlap_for_memory(u32 src_bp, u32 src_bw, u32 src_psm, const int* src_rect,
+	u32 dst_bp, u32 dst_bw, u32 dst_psm, const int* dst_rect, u32 bytes)
+{
+	u32 a, b, ae, be;
+	u64 ac, bc;
+	int av, bv;
+	if (bytes == VM_SIZE)
+		return gs_psm_has_overlap(src_bp, src_bw, src_psm, src_rect, dst_bp, dst_bw, dst_psm, dst_rect);
+	if (bytes != 2u * VM_SIZE)
+		return 1;
+	av = gs_psm_physical_page_span(src_bp, src_bw, src_psm, src_rect, &a, &ac);
+	bv = gs_psm_physical_page_span(dst_bp, dst_bw, dst_psm, dst_rect, &b, &bc);
+	if (!av || !bv)
+		return 0;
+	if (av < 0 || bv < 0 || ac >= 1024u || bc >= 1024u)
+		return 1;
+	a &= 1023u; b &= 1023u;
+	ae = a + (u32)ac; be = b + (u32)bc;
+	return (a < be && b < ae) || (ae > 1024u && b < ae - 1024u) ||
+		(be > 1024u && a < be - 1024u);
+}

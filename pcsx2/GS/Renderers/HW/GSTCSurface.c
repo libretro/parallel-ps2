@@ -45,7 +45,7 @@ static INLINE u32 tc_valid_end_block(gs_tc_target* t)
 {
 	int v[4];
 	tc_store(*tc_valid(t), v);
-	return gs_psm_end_block(t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM, v[2], v[3]);
+	return gs_psm_end_block(t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, v[2], v[3]);
 }
 
 bool gs_tc_surface_inside(const gs_tc_surface* s, u32 bp, u32 bw, u32 psm, const int r[4])
@@ -62,7 +62,7 @@ bool gs_tc_surface_inside(const gs_tc_surface* s, u32 bp, u32 bw, u32 psm, const
 	const u32 page_mask = (1 << 5) - 1;
 	const u32 start_block = gs_offset_bn_nowrap(&off, r[0], r[1]) & ~page_mask;
 	const u32 end_block = gs_offset_bn_nowrap(&off, r[2] - 1, r[3] - 1) | page_mask;
-	return start_block >= s->m_TEX0.TBP0 && end_block <= gs_tc_surface_unwrapped_end(s);
+	return start_block >= s->m_base_block && end_block <= gs_tc_surface_unwrapped_end(s);
 }
 
 bool gs_tc_surface_overlaps(const gs_tc_surface* s, u32 bp, u32 bw, u32 psm, const int r[4])
@@ -93,11 +93,14 @@ bool gs_tc_surface_overlaps(const gs_tc_surface* s, u32 bp, u32 bw, u32 psm, con
 		end_block = was;
 	}
 
+	if (s->m_block_shift == 15)
+		return gs_tc_surface_range_overlaps(s, start_block, end_block);
+
 	/* Wrapping around to the beginning of memory. */
-	if (end_block > GS_MAX_BLOCKS && bp < s->m_end_block && s->m_end_block < s->m_TEX0.TBP0)
+	if (end_block > GS_MAX_BLOCKS && bp < s->m_end_block && s->m_end_block < s->m_base_block)
 		bp += GS_MAX_BLOCKS;
 
-	return gs_tc_check_overlap(s->m_TEX0.TBP0, gs_tc_surface_unwrapped_end(s), start_block, end_block);
+	return gs_tc_check_overlap(s->m_base_block, gs_tc_surface_unwrapped_end(s), start_block, end_block);
 }
 
 void gs_tc_target_update_valid_channels(gs_tc_target* t, u32 psm, u32 fbmsk)

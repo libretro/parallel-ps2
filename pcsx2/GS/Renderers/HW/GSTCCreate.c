@@ -75,7 +75,7 @@ static void transfer_rect(const gs_tc_create_env* e, const gs_upload_queue* q, c
 	if (gs_tc_can_translate(q->blit.DBP, q->blit.DBW, dpsm, r, TEX0.TBP0, TEX0.PSM, TEX0.TBW))
 	{
 		if (gs_psm[dpsm].depth == gs_psm[TEX0.PSM].depth)
-			gs_tc_translate_rect_by_page(out, dst->m_TEX0.TBP0, dst->m_end_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM,
+			gs_tc_translate_rect_by_page(out, dst->m_base_block, dst->m_end_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM,
 				q->blit.DBP, dpsm, q->blit.DBW, r, true);
 		else
 		{
@@ -95,7 +95,7 @@ static void transfer_rect(const gs_tc_create_env* e, const gs_upload_queue* q, c
 				nr[2] = (nr[2] + (pg.x - 1)) & ~(pg.x - 1);
 				nr[3] = (nr[3] + (pg.y - 1)) & ~(pg.y - 1);
 			}
-			gs_tc_translate_rect_by_page(out, dst->m_TEX0.TBP0, dst->m_end_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM,
+			gs_tc_translate_rect_by_page(out, dst->m_base_block, dst->m_end_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM,
 				q->blit.DBP & ~((1u << 5) - 1), dpsm, q->blit.DBW, nr, true);
 		}
 	}
@@ -198,7 +198,7 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 	const u32 bw = dst->m_TEX0.TBW > 1u ? (u32)dst->m_TEX0.TBW : 1u;
 	/* (a signed page distance, as the bit-fields promote, taken unsigned
 	 * with the width) */
-	const int diff = (int)t->m_TEX0.TBP0 - (int)dst->m_TEX0.TBP0;
+	const int diff = (int)t->m_base_block - (int)dst->m_base_block;
 	const u32 t_end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)t);
 	const u32 dst_end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)dst);
 	const gs_int2 pg = gs_psm[t->m_TEX0.PSM].pgs;
@@ -211,7 +211,7 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 		return OVERLAP_PARK;
 
 	/* The second half of a double buffer overwritten: the first half kept. */
-	if (((((t_end + 1) - t->m_TEX0.TBP0) >> 1) + t->m_TEX0.TBP0) == dst->m_TEX0.TBP0)
+	if (((((t_end + 1) - t->m_base_block) >> 1) + t->m_base_block) == dst->m_base_block)
 	{
 		int v[4];
 		gs_v4i_storeu(v, t->m_valid);
@@ -220,11 +220,11 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 		return OVERLAP_HALVED;
 	}
 	/* Behind it and engulfing it: dst shrunk to grow in the draw. */
-	if (!(dst->m_TEX0.TBP0 < t->m_TEX0.TBP0 && (dst_end + 1) > t->m_TEX0.TBP0))
+	if (!(dst->m_base_block < t->m_base_block && (dst_end + 1) > t->m_base_block))
 		return OVERLAP_KEEP;
 
-	rt_pages = (int)(((t_end + 1) - t->m_TEX0.TBP0) >> 5);
-	overlapping_pages = imin(rt_pages, (int)((dst_end + 1) - t->m_TEX0.TBP0) >> 5);
+	rt_pages = (int)(((t_end + 1) - t->m_base_block) >> 5);
+	overlapping_pages = imin(rt_pages, (int)((dst_end + 1) - t->m_base_block) >> 5);
 	overlapping_pages_height = (int)((((u32)overlapping_pages + (bw - 1)) / bw) * (u32)pg.y);
 	if (overlapping_pages_height == 0)
 		return OVERLAP_KEEP;
@@ -352,7 +352,7 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 		if (gs_tc_take_restored_pages(e->rb, TEX0.TBP0, TEX0.TBW, TEX0.PSM, newrect))
 			preload = true;
 
-		if (!is_frame && !preload && !(src && src->m_TEX0.TBP0 == dst->m_TEX0.TBP0))
+		if (!is_frame && !preload && !(src && src->m_base_block == dst->m_base_block))
 		{
 			gs_v4i_storeu(dv, dst->m_valid);
 			if ((preserve_target || !rect_eq(draw_rect, dv)) && e->transfers->count > 0)
@@ -392,7 +392,7 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 
 			gs_v4i_storeu(dvalid, dst->m_valid);
 			if (dst == t || t->m_TEX0.PSM != dst->m_TEX0.PSM ||
-				!gs_tc_surface_overlaps((const gs_tc_surface*)t, dst->m_TEX0.TBP0, dst->m_TEX0.TBW, dst->m_TEX0.PSM, dvalid))
+				!gs_tc_surface_overlaps((const gs_tc_surface*)t, dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, dvalid))
 			{
 				i = next;
 				continue;
@@ -446,7 +446,7 @@ gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const
 		for (j = gs_fast_list_first(rev); j; j = gs_fast_list_next(rev, j))
 		{
 			gs_tc_target* const r = TC_ITEM(rev, j);
-			if (r->m_TEX0.TBP0 == dst->m_TEX0.TBP0 && gs_psm[r->m_TEX0.PSM].bpp == gs_psm[dst->m_TEX0.PSM].bpp)
+			if (r->m_base_block == dst->m_base_block && gs_psm[r->m_TEX0.PSM].bpp == gs_psm[dst->m_TEX0.PSM].bpp)
 			{
 				if (!r->m_valid_rgb)
 					r->m_was_dst_matched = true;

@@ -126,7 +126,7 @@ static gs_tc_target* find_at_bp(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 		gs_tc_target* const t = TC_ITEM(l, i);
 		bool can_use = true;
 
-		if (TEX0.TBP0 != t->m_TEX0.TBP0)
+		if (TEX0.TBP0 != t->m_base_block)
 		{
 			i = gs_fast_list_next(l, i);
 			continue;
@@ -224,7 +224,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 	while (i)
 	{
 		gs_tc_target* const t = TC_ITEM(l, i);
-		if (!(bp == t->m_TEX0.TBP0 && t->m_end_block >= bp))
+		if (!(bp == t->m_base_block && t->m_end_block >= bp))
 		{
 			i = gs_fast_list_next(l, i);
 			continue;
@@ -249,7 +249,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 		gs_tc_target* const t = TC_ITEM(l, i);
 		int r[4];
 		rect_set(r, 0, 0, a->size[0], a->size[1]);
-		if (!(t->m_TEX0.TBP0 <= bp && bp <= t->m_end_block && gs_tc_surface_inside((const gs_tc_surface*)t, bp, TEX0.TBW, TEX0.PSM, r)))
+		if (!(t->m_base_block <= bp && bp <= t->m_end_block && gs_tc_surface_inside((const gs_tc_surface*)t, bp, TEX0.TBW, TEX0.PSM, r)))
 		{
 			i = gs_fast_list_next(l, i);
 			continue;
@@ -278,7 +278,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 	for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
 	{
 		gs_tc_target* const t = TC_ITEM(l, i);
-		if (bp == t->m_TEX0.TBP0 && TEX0.TBW == t->m_TEX0.TBW)
+		if (bp == t->m_base_block && TEX0.TBW == t->m_TEX0.TBW)
 			return t;
 	}
 	return NULL;
@@ -361,7 +361,7 @@ static gs_tc_target* fit_found(const gs_tc_lookup_env* e, const gs_tc_lookup_arg
 			{
 				gs_tc_target* const m = TC_ITEM(ds, i);
 				int mv[4];
-				if (m->m_TEX0.TBP0 != TEX0.TBP0 || !m->m_valid_rgb)
+				if (m->m_base_block != TEX0.TBP0 || !m->m_valid_rgb)
 					continue;
 				dst->m_was_dst_matched = true;
 				dst->m_TEX0.TBW = m->m_TEX0.TBW;
@@ -473,7 +473,7 @@ static gs_tc_target* from_other_kind(const gs_tc_lookup_env* e, const gs_tc_look
 		 * is fine, but the renderer does not rearrange a reinterpreted
 		 * target) narrower and possibly cleared: Burnout uploads more,
 		 * Transformers shows rubbish. */
-		if (TEX0.TBP0 != t->m_TEX0.TBP0 || !t->m_valid_rgb || (!a->is_shuffle && t->m_TEX0.TBW < TEX0.TBW && a->possible_clear))
+		if (TEX0.TBP0 != t->m_base_block || !t->m_valid_rgb || (!a->is_shuffle && t->m_TEX0.TBW < TEX0.TBW && a->possible_clear))
 		{
 			i = gs_fast_list_next(rev, i);
 			continue;

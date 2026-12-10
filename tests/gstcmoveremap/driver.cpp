@@ -100,8 +100,12 @@ static void make_target(int k)
 	RefTarget& r = s_rt[k];
 	memset(&t, 0, sizeof(t));
 	t.m_TEX0.U64 = 0;
+	t.m_base_block = t.m_TEX0.TBP0;
+	t.m_block_shift = 14;
 	t.m_TEX0.PSM = s_tpsm[rnd(6)];
 	t.m_TEX0.TBP0 = (rnd(8) ? rnd(0x200) << 5 : rnd(0x4000)) & 0x3fff;
+	t.m_base_block = t.m_TEX0.TBP0;
+	t.m_block_shift = 14;
 	t.m_TEX0.TBW = rnd(10) ? 1 + rnd(10) : 0;
 	t.m_unscaled_size.x = (int)(t.m_TEX0.TBW ? t.m_TEX0.TBW : 1) * 64;
 	t.m_unscaled_size.y = 32 * (1 + (int)rnd(16));
@@ -111,7 +115,7 @@ static void make_target(int k)
 	t.m_texture = rnd(16) ? reinterpret_cast<GS_TC_TEX*>(&t) : nullptr;
 	t.m_scale = rnd(4) ? 1.0f : rnd(2) ? 2.0f : 1.5f;
 	t.m_type = gs_psm[t.m_TEX0.PSM].depth ? 1 : 0;
-	r.m_TEX0 = t.m_TEX0;
+	r.m_TEX0 = t.m_TEX0;r.m_TEX0 = t.m_TEX0;
 	r.m_valid = valid;
 	r.m_unscaled_size = GSVector2i(t.m_unscaled_size.x, t.m_unscaled_size.y);
 	r.m_texture = t.m_texture;

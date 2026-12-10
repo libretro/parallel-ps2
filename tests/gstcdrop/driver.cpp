@@ -109,6 +109,8 @@ static void make_world()
 			t.m_type = psm >= PSMZ32 ? 1 : 0;
 			t.m_TEX0.PSM = psm;
 			t.m_TEX0.TBP0 = (base + (s[1] % 24) * 32 + (s[1] % 7 == 0 ? s[2] % 32 : 0)) & 0x3fff;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = 1 + s[3] % 10;
 			/* (now and then one of more pages than a read takes) */
 			t.m_unscaled_size.x = s[4] % 9 == 0 ? 1024 * (1 + (int)(s[4] % 2)) : 64 * (1 + (int)(s[4] % 10));
@@ -188,6 +190,48 @@ static bool same_state()
 				return false;
 	}
 	return true;
+}
+
+/* Bank identity survives retirement even when TEX0 is identical. */
+static gs_tc_target s_eight_target[2];
+static gs_tc_drop s_eight_drop;
+static int s_eight_low[4][GS_MAX_PAGES], s_eight_high[4][GS_MAX_PAGES];
+static u32 s_eight_channels[2];
+static void eight_read_init(void* ctx, void* reads) { (void)ctx; (void)reads; }
+static void eight_read_queue(void* ctx, void* reads, gs_tc_target* t, const int r[4], u32 channels)
+{ (void)ctx; (void)reads; (void)r; s_eight_channels[t->m_base_block >> 14] = channels; }
+static void check_eight_drops(void)
+{
+ gs_tc_drop_env e;
+ gs_fast_list list[2];
+ static gs_texture texture;
+ unsigned i;
+ memset(&e,0,sizeof(e));memset(&s_eight_drop,0,sizeof(s_eight_drop));
+ memset(s_eight_target,0,sizeof(s_eight_target));
+ memset(s_eight_low,0xff,sizeof(s_eight_low));memset(s_eight_high,0xff,sizeof(s_eight_high));
+ memset(s_eight_channels,0,sizeof(s_eight_channels));
+ for(i=0;i<2;i++)
+ {
+  gs_tc_target* t=&s_eight_target[i];
+  gs_fast_list_init(&list[i],sizeof(t));
+  t->m_TEX0.TBW=1;t->m_TEX0.PSM=PSMCT32;t->m_base_block=i*16384u;t->m_block_shift=15;t->m_end_block=t->m_base_block+31u;
+  t->m_valid_rgb=t->m_valid_alpha_low=t->m_valid_alpha_high=true;
+  t->m_last_draw=i?10:20;t->m_texture=(GSTexture*)(void*)&texture;
+  t->m_valid.x=0;t->m_valid.y=0;t->m_valid.z=64;t->m_valid.w=32;t->m_drawn_since_read=t->m_valid;
+ }
+ for(i=0;i<2;i++){gs_tc_target* t=&s_eight_target[i];CHECK(gs_fast_list_insert_front(&list[0],&t),"eight-MiB target list",i);}
+ e.lists[0]=&list[0];e.lists[1]=&list[1];e.page_read_draw=s_eight_low;e.upper_page_read_draw=s_eight_high;
+ e.download=true;e.read_init=eight_read_init;e.read_queue=eight_read_queue;
+ s_eight_high[0][0]=30;
+ CHECK(gs_tc_drop_begin(&s_eight_drop,&e)!=NULL,"eight-MiB drop begins",0);
+ gs_tc_drop_queue(&s_eight_drop,&s_eight_target[0],&e);
+ gs_tc_drop_queue(&s_eight_drop,&s_eight_target[1],&e);
+ CHECK(s_eight_channels[0]==15,"lower target keeps every channel",0);
+ CHECK(s_eight_channels[1]==14,"upper target excludes only its newer read channel",0);
+ CHECK(s_eight_drop.page_draw[1][0]==20,"lower draw stamp independent",0);
+ CHECK(s_eight_drop.upper_page_draw[1][0]==10,"upper draw stamp independent",0);
+ gs_tc_drop_end(&s_eight_drop);
+ for(i=0;i<2;i++)gs_fast_list_clear(&list[i]);
 }
 
 int main(int argc, char** argv)
@@ -399,6 +443,7 @@ int main(int argc, char** argv)
 		"(the cases reach every path)", 0);
 	printf("  %d cases: %d parked, %d flushed, %d retiring writes, %d drop batches, %d readbacks of all, %d all dirty, %d all deleted, "
 		"%d budgets, %d frames aged\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[6], hits[7], hits[8], hits[9]);
+	check_eight_drops();
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

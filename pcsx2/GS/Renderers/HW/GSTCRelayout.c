@@ -204,7 +204,7 @@ bool gs_tc_widen_target(gs_tc_target* t, int new_width)
 	tc_dirty(t, old_width, 0, new_width, height, gs_util_channel_mask(t->m_TEX0.PSM));
 	tc_set(r, old_width, 0, new_width, height);
 	gs_tc_target_update_validity(t, r, true);
-	tc_remember_size(t, t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM, new_width, height);
+	tc_remember_size(t, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, new_width, height);
 	return true;
 }
 
@@ -230,7 +230,7 @@ bool gs_tc_copy_target_pages_into(gs_tc_target* t, gs_tc_target* dst, const int 
 
 	if (!t->m_texture || !dst->m_texture || t->m_scale != dst->m_scale || t->m_TEX0.PSM != dst->m_TEX0.PSM
 		|| gs_psm[t->m_TEX0.PSM].bpp != 32 || tc_is_depth(tc_tex(t->m_texture))
-		|| t->m_TEX0.TBP0 < dst->m_TEX0.TBP0 || ((t->m_TEX0.TBP0 - dst->m_TEX0.TBP0) & (GS_BLOCKS_PER_PAGE - 1)))
+		|| t->m_base_block < dst->m_base_block || ((t->m_base_block - dst->m_base_block) & (GS_BLOCKS_PER_PAGE - 1)))
 		return false;
 
 	/* A channel t holds that dst has not drawn: dst's other pages take
@@ -260,7 +260,7 @@ bool gs_tc_copy_target_pages_into(gs_tc_target* t, gs_tc_target* dst, const int 
 	tc_set(dst_size, 0, 0, dst->m_unscaled_size.x, dst->m_unscaled_size.y);
 	rows = (u32)((t->m_unscaled_size.y + pgs.y - 1) / pgs.y);
 	pages = rows * src_tbw;
-	rel0 = (t->m_TEX0.TBP0 - dst->m_TEX0.TBP0) >> 5;
+	rel0 = (t->m_base_block - dst->m_base_block) >> 5;
 	/* The first pass finds the pages dst takes; the second copies them,
 	 * once dst is valid over them: a page past what dst drew is dst's
 	 * from here, read back with it, so what dst's validity grows over
@@ -389,7 +389,7 @@ bool gs_tc_relayout_target_width(gs_tc_target* t, u32 new_tbw, int max_height, G
 	u32 rows_old, pages, rows_new, p, run;
 
 	if (old_tbw == new_tbw || old_tbw == 0 || new_tbw == 0 || !t->m_texture || tc_is_depth(tc_tex(t->m_texture))
-		|| gs_psm[t->m_TEX0.PSM].bpp != 32 || (t->m_TEX0.TBP0 & (GS_BLOCKS_PER_PAGE - 1)))
+		|| gs_psm[t->m_TEX0.PSM].bpp != 32 || (t->m_base_block & (GS_BLOCKS_PER_PAGE - 1)))
 		return false;
 
 	gs_tc_target_apply_dirty(t);
@@ -460,7 +460,7 @@ bool gs_tc_relayout_target_width(gs_tc_target* t, u32 new_tbw, int max_height, G
 	t->m_valid = tc_v(v);
 	gs_tc_target_update_validity(t, v, true);
 	t->m_drawn_since_read = t->m_valid;
-	tc_remember_size(t, t->m_TEX0.TBP0, new_tbw, t->m_TEX0.PSM, new_unscaled[0], new_unscaled[1]);
+	tc_remember_size(t, t->m_base_block, new_tbw, t->m_TEX0.PSM, new_unscaled[0], new_unscaled[1]);
 	return true;
 }
 
@@ -487,7 +487,7 @@ bool gs_tc_relayout_target(gs_tc_target* t, u32 tbw, bool keep_none, const int d
 	 * nothing the width can address beyond it); the box around them at the
 	 * new width can take in more, which would grow it at every change of
 	 * width otherwise. */
-	pages = (int)((gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) - t->m_TEX0.TBP0) >> 5) + 1;
+	pages = (int)((gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) - t->m_base_block) >> 5) + 1;
 	if (pages > old_tbw * rows)
 		pages = old_tbw * rows;
 	if (pages < 1)

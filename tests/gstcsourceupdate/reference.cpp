@@ -109,10 +109,16 @@ void RefSource::UpdateLayer(const GIFRegTEX0& TEX0, const GSVector4i& rect, int 
 
 	m_layer_TEX0[layer] = TEX0;
 	m_TEX0 = TEX0;
+	m_base_block = m_TEX0.TBP0;
+	m_block_shift = 14;
 
 	Update(rect, layer);
 
 	m_TEX0 = old_TEX0;
+
+	m_base_block = m_TEX0.TBP0;
+
+	m_block_shift = 14;
 }
 
 void RefSource::Write(const GSVector4i& r, int layer, const GSOffset& off)

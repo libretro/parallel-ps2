@@ -80,7 +80,7 @@ static void copy_scaled(gs_texture* s, gs_texture* d, const int r[4], float scal
 static int row_offset(const gs_tc_target* a, const gs_tc_target* b)
 {
 	const u32 bw = a->m_TEX0.TBW ? a->m_TEX0.TBW : 1u;
-	const u32 page_offset = (b->m_TEX0.TBP0 - a->m_TEX0.TBP0) >> 5;
+	const u32 page_offset = (b->m_base_block - a->m_base_block) >> 5;
 	if (page_offset % bw)
 		return -1;
 	return (int)(page_offset / bw) * gs_psm[a->m_TEX0.PSM].pgs.y;
@@ -107,7 +107,7 @@ void gs_tc_seed_sub_target(gs_fast_list* rts, gs_tc_target* rt, gs_tc_update_fn 
 			continue;
 		/* Enclosing: before rt and over its base, in the same layout, so
 		 * rows translate one to one. */
-		if (t->m_TEX0.TBP0 >= rt->m_TEX0.TBP0 || rt->m_TEX0.TBP0 > gs_tc_surface_unwrapped_end((const gs_tc_surface*)t))
+		if (t->m_base_block >= rt->m_base_block || rt->m_base_block > gs_tc_surface_unwrapped_end((const gs_tc_surface*)t))
 			continue;
 		if (t->m_TEX0.TBW != rt->m_TEX0.TBW || t->m_TEX0.PSM != rt->m_TEX0.PSM)
 			continue;
@@ -164,7 +164,7 @@ void gs_tc_sync_sub_targets(gs_fast_list* rts, gs_tc_target* rt, gs_tc_update_fn
 
 		if (t == rt)
 			continue;
-		if (t->m_TEX0.TBP0 <= rt->m_TEX0.TBP0 || t->m_TEX0.TBP0 > gs_tc_surface_unwrapped_end((const gs_tc_surface*)rt))
+		if (t->m_base_block <= rt->m_base_block || t->m_base_block > gs_tc_surface_unwrapped_end((const gs_tc_surface*)rt))
 			continue;
 		if (t->m_TEX0.TBW != rt->m_TEX0.TBW || t->m_TEX0.PSM != rt->m_TEX0.PSM)
 			continue;
@@ -262,7 +262,7 @@ void gs_tc_scale_target_for_display(gs_tc_target* t, u32 disp_tbp0, u32 disp_tbw
 	 * shorter than both: the display of the lower one matches it in part
 	 * and reads past it (Neo Contra's intro FMVs flicker). The target is
 	 * grown to what is read of it. */
-	const int delta = (int)(disp_tbp0 - t->m_TEX0.TBP0);
+	const int delta = (int)(disp_tbp0 - t->m_base_block);
 	gs_texture* const old_texture = tex_of(t);
 	const float scale = t->m_scale;
 	const int old_width = t->m_unscaled_size.x;
@@ -309,7 +309,7 @@ void gs_tc_scale_target_for_display(gs_tc_target* t, u32 disp_tbp0, u32 disp_tbw
 			needed_height, rgba);
 
 	/* The size, for the targets made here next. */
-	gs_tc_target_size(heights, t->m_TEX0.TBP0, t->m_TEX0.TBW, t->m_TEX0.PSM, 0, needed_height, true, size);
+	gs_tc_target_size(heights, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, 0, needed_height, true, size);
 }
 
 /* The first target of the other kind at t's base, in its bits a pixel,
@@ -320,7 +320,7 @@ static void unmatch(gs_fast_list* rev, const gs_tc_target* t)
 	for (j = gs_fast_list_first(rev); j; j = gs_fast_list_next(rev, j))
 	{
 		gs_tc_target* const r = TC_ITEM(rev, j);
-		if (r->m_TEX0.TBP0 == t->m_TEX0.TBP0 && gs_psm[r->m_TEX0.PSM].bpp == gs_psm[t->m_TEX0.PSM].bpp)
+		if (r->m_base_block == t->m_base_block && gs_psm[r->m_TEX0.PSM].bpp == gs_psm[t->m_TEX0.PSM].bpp)
 		{
 			r->m_was_dst_matched = false;
 			return;
@@ -340,7 +340,7 @@ void gs_tc_invalidate_contained_targets(const gs_tc_drop_env* e, u32 start_bp, u
 		{
 			gs_tc_target* const t = TC_ITEM(l, i);
 			const u16 next = gs_fast_list_next(l, i);
-			if (start_bp != t->m_TEX0.TBP0 && (t->m_TEX0.TBP0 < start_bp || gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) > end_bp))
+			if (start_bp != t->m_base_block && (t->m_base_block < start_bp || gs_tc_surface_unwrapped_end((const gs_tc_surface*)t) > end_bp))
 			{
 				i = next;
 				continue;
@@ -377,7 +377,7 @@ void gs_tc_invalidate_type(const gs_tc_drop_env* e, int type, u32 bp, u32 write_
 		bool alpha_low, alpha_high, rgb;
 
 		/* (the caller's own target, just drawn to, stays) */
-		if (bp != t->m_TEX0.TBP0 || (dirty_only && t->m_dirty.count == 0) || t == keep)
+		if (bp != t->m_base_block || (dirty_only && t->m_dirty.count == 0) || t == keep)
 			continue;
 
 		alpha_low = t->m_valid_alpha_low && (p->trbpp == 24 || (p->trbpp == 32 && (write_fbmsk & 0x0F000000u) == 0x0F000000u));

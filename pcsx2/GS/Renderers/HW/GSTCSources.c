@@ -47,6 +47,8 @@ gs_tc_source* gs_tc_source_new(const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
 	s->m_alive = GS_TC_SOURCE_ALIVE;
 	s->m_alpha_minmax.max = 255u;
 	s->m_TEX0 = *TEX0;
+	s->m_base_block = TEX0->TBP0;
+	s->m_block_shift = 14;
 	s->m_TEXA = *TEXA;
 	return s;
 }
@@ -161,11 +163,11 @@ static bool rect_in_target(const gs_tc_source_args* a, const gs_tc_target* t, in
 		new_rect[2] -= 1;
 		new_rect[3] -= 1;
 	}
-	if (!gs_tc_can_translate(bp, bw, psm, a->r, t->m_TEX0.TBP0, t->m_TEX0.PSM, t->m_TEX0.TBW))
+	if (!gs_tc_can_translate(bp, bw, psm, a->r, t->m_base_block, t->m_TEX0.PSM, t->m_TEX0.TBW))
 		return false;
 
 	if (psm_s->depth == gs_psm[t->m_TEX0.PSM].depth)
-		gs_tc_translate_rect_by_page(target_rc, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm,
+		gs_tc_translate_rect_by_page(target_rc, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM, bp, psm,
 			bw, new_rect, false);
 	else
 	{
@@ -187,7 +189,7 @@ static bool rect_in_target(const gs_tc_source_args* a, const gs_tc_target* t, in
 			nr[2] = (new_rect[2] + (page_size.x - 1)) & ~(page_size.x - 1);
 			nr[3] = (new_rect[3] + (page_size.y - 1)) & ~(page_size.y - 1);
 		}
-		gs_tc_translate_rect_by_page(target_rc, t->m_TEX0.TBP0, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM,
+		gs_tc_translate_rect_by_page(target_rc, t->m_base_block, t->m_end_block, t->m_TEX0.TBW, t->m_TEX0.PSM,
 			bp & ~((1u << 5) - 1), psm, bw, nr, false);
 	}
 	return target_rc[0] < target_rc[2] && target_rc[1] < target_rc[3];
@@ -235,7 +237,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 		if (!t->m_used || (t->m_dirty.count != 0 && !is_depth))
 			continue;
 
-		if (gs_util_has_shared_bits_bp(bp, psm, t->m_TEX0.TBP0, t->m_TEX0.PSM))
+		if (gs_util_has_shared_bits_bp(bp, psm, t->m_base_block, t->m_TEX0.PSM))
 		{
 			if (t->m_age == 0)
 			{
@@ -251,7 +253,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 				inside_target = false;
 			}
 		}
-		else if (!dst && bp >= t->m_TEX0.TBP0 && bp < t->m_end_block && rect_in_target(a, t, target_rc))
+		else if (!dst && bp >= t->m_base_block && bp < t->m_end_block && rect_in_target(a, t, target_rc))
 		{
 			dst = t;
 			inside_target = true;
@@ -266,7 +268,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 			gs_tc_target* const t = TC_ITEM(rts, i);
 			const bool same_size =
 				dst->m_unscaled_size.x == t->m_unscaled_size.x && dst->m_unscaled_size.y == t->m_unscaled_size.y;
-			if (t->m_age > 1 || t->m_TEX0.TBP0 != bp || t->m_TEX0.TBW != a->TEX0.TBW || !valid_alpha(t))
+			if (t->m_age > 1 || t->m_base_block != bp || t->m_TEX0.TBW != a->TEX0.TBW || !valid_alpha(t))
 				continue;
 
 			/* (a source: it is not brought up to date later) */
@@ -297,7 +299,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 		{
 			gs_tc_target* const t = TC_ITEM(rts, i);
 			if (t->m_age <= 1 && t->m_used && t->m_dirty.count == 0 &&
-				gs_util_has_shared_bits_bp(bp, psm, t->m_TEX0.TBP0, t->m_TEX0.PSM))
+				gs_util_has_shared_bits_bp(bp, psm, t->m_base_block, t->m_TEX0.PSM))
 			{
 				dst = t;
 				inside_target = false;
@@ -336,7 +338,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 		gs_tc_region_set_y(&src->m_region, target_rc[1], target_rc[3]);
 	}
 
-	if (e->frame_or_z(e->ctx, dst->m_TEX0.TBP0))
+	if (e->frame_or_z(e->ctx, dst->m_base_block))
 		*e->temporary = src;
 	else
 	{

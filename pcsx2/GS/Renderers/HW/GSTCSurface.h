@@ -188,12 +188,37 @@ typedef struct gs_tc_hash_entry
 	u32 m_end_block;         /* hint of the surface area */ \
 	bool m_32_bits_fmt;      /* to detect 32 bits read as a 16 bits texture */ \
 	bool m_was_dst_matched; \
-	bool m_shared_texture;
+	bool m_shared_texture; \
+	u8 m_block_shift; /* 14 or 15, using existing prefix padding */ \
+	u32 m_base_block; /* physical base, independent of TEX0 field width */
 
 typedef struct gs_tc_surface
 {
 	GS_TC_SURFACE_FIELDS
 } gs_tc_surface;
+
+static INLINE u32 gs_tc_surface_block_count(const gs_tc_surface* s)
+{
+	return s->m_block_shift == 15 ? 2u * GS_MAX_BLOCKS : GS_MAX_BLOCKS;
+}
+
+static INLINE bool gs_tc_surface_address_valid(const GIFRegTEX0* reg, u32 bp, u32 bytes)
+{
+	return reg && (bytes == VM_SIZE || bytes == 2u * VM_SIZE) && bp < (bytes >> 8) &&
+		(bp & (GS_MAX_BLOCKS - 1u)) == reg->TBP0;
+}
+
+/* A raw TEX0 remains a hardware register. Its physical address is
+ * published separately, only after the backing and low bits agree. */
+static INLINE bool gs_tc_surface_set_backing(gs_tc_surface* s, u32 bp, u32 bytes)
+{
+	if (!s || !gs_tc_surface_address_valid(&s->m_TEX0, bp, bytes))
+		return false;
+	s->m_base_block = bp;
+	s->m_block_shift = bytes == 2u * VM_SIZE ? 15 : 14;
+	return true;
+}
+
 
 /* A render target or depth buffer: a surface, then its own */
 typedef struct gs_tc_target
@@ -316,10 +341,27 @@ void gs_tc_source_set_pages(gs_tc_source* s, gs_local_memory* mem, int preloadin
 
 /* Whether the surface wraps past the end of local memory, and its end
  * block not wrapped at 0x3fff, for overlap tests */
-static INLINE bool gs_tc_surface_wraps(const gs_tc_surface* s) { return s->m_end_block < s->m_TEX0.TBP0; }
+static INLINE bool gs_tc_surface_wraps(const gs_tc_surface* s) { return s->m_end_block < s->m_base_block; }
 static INLINE u32 gs_tc_surface_unwrapped_end(const gs_tc_surface* s)
 {
-	return s->m_end_block + (gs_tc_surface_wraps(s) ? GS_MAX_BLOCKS : 0);
+	return s->m_end_block + (gs_tc_surface_wraps(s) ? gs_tc_surface_block_count(s) : 0);
+}
+
+/* Only the expanded backing uses circular range matching. Preserve the
+ * legacy four-MiB nonwrapped comparison, including its conservative misses. */
+static INLINE bool gs_tc_surface_range_overlaps(const gs_tc_surface* s, u32 bp, u32 end)
+{
+	const u32 count = gs_tc_surface_block_count(s);
+	u64 a_size, b_size;
+	u32 a, b;
+	if (s->m_block_shift != 15)
+		return gs_tc_check_overlap(s->m_base_block, s->m_end_block, bp, end);
+	a = s->m_base_block;
+	a_size = s->m_end_block >= a ? (u64)s->m_end_block - a + 1u : (u64)count - a + s->m_end_block + 1u;
+	b = bp & (count - 1u);
+	b_size = end >= bp ? (u64)end - bp + 1u : (u64)count - b + (end & (count - 1u)) + 1u;
+	return a_size >= count || b_size >= count ||
+		((b - a) & (count - 1u)) < a_size || ((a - b) & (count - 1u)) < b_size;
 }
 
 /* Whether the surface holds the whole of r of a buffer at bp, bw, psm

@@ -168,6 +168,8 @@ static RefTarget* spare(int wi, GIFRegTEX0 TEX0, const int size[2], float scale,
 	t->m_dirty.clear();
 	t->id = w->next_target++;
 	t->m_TEX0 = TEX0;
+	t->m_base_block = t->m_TEX0.TBP0;
+	t->m_block_shift = 14;
 	t->m_type = type;
 	t->m_scale = scale;
 	t->m_unscaled_size.x = size[0];
@@ -267,11 +269,15 @@ static void make_world()
 			t.m_TEX0.PSM = psm;
 			/* (mostly a page apart, now and then off a page) */
 			t.m_TEX0.TBP0 = (base + (s[1] % 20) * 32 + (s[1] % 11 == 0 ? 8 : 0)) & 0x3fff;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = s[2] % 4 ? 1 + s[2] % 10 : 1;
 			/* (now and then at another's base, in its format, another width) */
 			if (k && s[12] % 6 == 0)
 			{
 				t.m_TEX0.TBP0 = w->t[k - 1].m_TEX0.TBP0;
+				t.m_base_block = t.m_TEX0.TBP0;
+				t.m_block_shift = 14;
 				t.m_TEX0.PSM = w->t[k - 1].m_TEX0.PSM;
 				t.m_type = w->t[k - 1].m_type;
 				t.m_TEX0.TBW = w->t[k - 1].m_TEX0.TBW % 10 + 1;

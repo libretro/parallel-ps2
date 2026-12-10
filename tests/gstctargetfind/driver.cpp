@@ -51,6 +51,8 @@ static void make_targets()
 			t.m_type = type;
 			t.m_TEX0.PSM = psm;
 			t.m_TEX0.TBP0 = bp;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = bw;
 			t.m_end_block = end;
 			t.m_valid_alpha_low = la;

@@ -294,10 +294,10 @@ GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 		scale = rt->m_scale;
 
 		m_vr_output_tex[index] = t;
-		m_vr_output_bp[index] = rt->m_TEX0.TBP0;
+		m_vr_output_bp[index] = rt->m_base_block;
 		m_vr_output_scale[index] = rt->m_scale;
 
-		const int delta = TEX0.TBP0 - rt->m_TEX0.TBP0;
+		const int delta = TEX0.TBP0 - rt->m_base_block;
 		if (delta > 0 && curFramebuffer.FBW != 0)
 		{
 			const int pages = delta >> 5u;
@@ -1834,14 +1834,14 @@ void GSRendererHW::Draw()
 			g_texture_cache->WidenTarget(owner, page_x + m_r.z);
 		if (owner && (m_r.x < 0 || m_r.y < 0 || page_x + m_r.z > owner->m_unscaled_size.x || page_y + m_r.w > owner->m_unscaled_size.y))
 			owner = nullptr;
-		const u32 blocks = owner ? (m_cached_ctx.FRAME.Block() - owner->m_TEX0.TBP0) : 0;
+		const u32 blocks = owner ? (m_cached_ctx.FRAME.Block() - owner->m_base_block) : 0;
 		const bool move_depth = owner && !no_ds;
 		if (move_depth && (m_cached_ctx.ZBUF.Block() < blocks || !g_texture_cache->HasTargetAt(m_cached_ctx.ZBUF.Block() - blocks, owner->m_TEX0.TBW)))
 			owner = nullptr;
 		if (owner && (page_x != 0 || page_y != 0 || owner->m_TEX0.TBW != m_cached_ctx.FRAME.FBW))
 		{
 			OffsetDraw(0, 0, page_x, page_y);
-			SetNewFRAME(owner->m_TEX0.TBP0, owner->m_TEX0.TBW, m_cached_ctx.FRAME.PSM);
+			SetNewFRAME(owner->m_base_block, owner->m_TEX0.TBW, m_cached_ctx.FRAME.PSM);
 			if (move_depth)
 				SetNewZBUF(m_cached_ctx.ZBUF.Block() - blocks, m_cached_ctx.ZBUF.PSM);
 			const GSVector4i offset = GSVector4i(page_x, page_y).xyxy();
@@ -2291,7 +2291,7 @@ void GSRendererHW::Draw()
 	// This upscaling hack is for games which construct P8 textures by drawing a bunch of small sprites in C32,
 	// then reinterpreting it as P8. We need to keep the off-screen intermediate textures at native resolution,
 	// but not propagate that through to the normal render targets. Test Case: Crash Wrath of Cortex.
-	if (no_ds && src && !m_channel_shuffle && src->m_from_target && (GSConfig.UserHacks_NativePaletteDraw || (src->m_from_target->m_downscaled && scale_draw <= 1)) && src->m_scale == 1.0f && (src->m_TEX0.PSM == PSMT8 || src->m_TEX0.TBP0 == m_cached_ctx.FRAME.Block()))
+	if (no_ds && src && !m_channel_shuffle && src->m_from_target && (GSConfig.UserHacks_NativePaletteDraw || (src->m_from_target->m_downscaled && scale_draw <= 1)) && src->m_scale == 1.0f && (src->m_TEX0.PSM == PSMT8 || src->m_base_block == m_cached_ctx.FRAME.Block()))
 		target_scale = 1.0f;
 
 	if (!m_process_texture && tex_is_rt)
@@ -2376,12 +2376,12 @@ void GSRendererHW::Draw()
 
 		if (m_channel_shuffle)
 		{
-			m_last_channel_shuffle_fbp = rt->m_TEX0.TBP0;
+			m_last_channel_shuffle_fbp = rt->m_base_block;
 			m_last_channel_shuffle_tbw = rt->m_TEX0.TBW;
 			m_last_channel_shuffle_pgs = GSLocalMemory::m_psm[rt->m_TEX0.PSM].pgs;
 
 			// If it's a new target, we don't know where the end is as it's starting on a shuffle, so just do every shuffle following.
-			m_last_channel_shuffle_end_block = (rt->m_last_draw >= s_n) ? (GS_MAX_BLOCKS - 1) : (rt->m_end_block < rt->m_TEX0.TBP0 ? (rt->m_end_block + GS_MAX_BLOCKS) : rt->m_end_block);
+			m_last_channel_shuffle_end_block = (rt->m_last_draw >= s_n) ? (GS_MAX_BLOCKS - 1) : (rt->m_end_block < rt->m_base_block ? (rt->m_end_block + GS_MAX_BLOCKS) : rt->m_end_block);
 		}
 	}
 
@@ -2453,16 +2453,16 @@ void GSRendererHW::Draw()
 			m_last_channel_shuffle_fbmsk = m_context->FRAME.FBMSK;
 			if (rt)
 			{
-				m_last_channel_shuffle_fbp = rt->m_TEX0.TBP0;
+				m_last_channel_shuffle_fbp = rt->m_base_block;
 				m_last_channel_shuffle_tbw = rt->m_TEX0.TBW;
 				m_last_channel_shuffle_pgs = GSLocalMemory::m_psm[rt->m_TEX0.PSM].pgs;
 				// Urban Chaos goes from Z16 to C32, so let's just use the rt's original end block.
 				if (!src->m_from_target || GSLocalMemory::m_psm[src->m_from_target_TEX0.PSM].bpp != GSLocalMemory::m_psm[rt->m_TEX0.PSM].bpp)
 					m_last_channel_shuffle_end_block = rt->m_end_block;
 				else
-					m_last_channel_shuffle_end_block = (rt->m_TEX0.TBP0 + (src->m_from_target->m_end_block - src->m_from_target_TEX0.TBP0));
+					m_last_channel_shuffle_end_block = (rt->m_base_block + (src->m_from_target->m_end_block - src->m_from_target_TEX0.TBP0));
 
-				if (m_last_channel_shuffle_end_block < rt->m_TEX0.TBP0)
+				if (m_last_channel_shuffle_end_block < rt->m_base_block)
 					m_last_channel_shuffle_end_block += GS_MAX_BLOCKS;
 
 				// if the RT is bigger, then use that instead.
@@ -2616,11 +2616,13 @@ void GSRendererHW::Draw()
 					rt->m_valid_alpha_high = false;
 			}
 			rt->m_TEX0 = FRAME_TEX0;
+			rt->m_base_block = FRAME_TEX0.TBP0;
 		}
 
 		if (ds && (!is_possible_mem_clear || ds->m_TEX0.PSM != ZBUF_TEX0.PSM || (rt && ds->m_TEX0.TBW != rt->m_TEX0.TBW)))
 		{
 			ds->m_TEX0 = ZBUF_TEX0;
+			ds->m_base_block = ZBUF_TEX0.TBP0;
 		}
 	}
 	else if (!m_texture_shuffle_info)
@@ -2688,7 +2690,7 @@ void GSRendererHW::Draw()
 					mask._u32 = preserve_rt_color ? 0x7 : 0;
 					mask.c.a |= preserve_rt_alpha;
 					g_texture_cache->AddDirtyRectTarget(rt, GSVector4i(rt->m_valid.x, rt->m_valid.w, rt->m_valid.z, new_h), rt->m_TEX0.PSM, rt->m_TEX0.TBW, mask);
-					g_texture_cache->GetTargetSize(rt->m_TEX0.TBP0, rt->m_TEX0.TBW, rt->m_TEX0.PSM, 0, new_h);
+					g_texture_cache->GetTargetSize(rt->m_base_block, rt->m_TEX0.TBW, rt->m_TEX0.PSM, 0, new_h);
 				}
 
 				rt->ResizeValidity(rt->GetUnscaledRect());
@@ -2876,9 +2878,9 @@ void GSRendererHW::Draw()
 
 	// Invalidation of old targets when changing to double-buffering.
 	if (old_rt)
-		g_texture_cache->InvalidateVideoMemType(GSTextureCache::RenderTarget, old_rt->m_TEX0.TBP0);
+		g_texture_cache->InvalidateVideoMemType(GSTextureCache::RenderTarget, old_rt->m_base_block);
 	if (old_ds)
-		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, old_ds->m_TEX0.TBP0);
+		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, old_ds->m_base_block);
 
 	if ((fm & fm_mask) != fm_mask && rt)
 	{
@@ -4366,7 +4368,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		src_target = rt;
 	}
 	// Be careful of single page channel shuffles where depth is the source but it's not going to the same place, we can't read this directly.
-	else if (ds && m_conf.tex == m_conf.ds && (!m_channel_shuffle || !rt || (int)(m_cached_ctx.FRAME.Block() - rt->m_TEX0.TBP0) == (int)(m_cached_ctx.ZBUF.Block() - ds->m_TEX0.TBP0)))
+	else if (ds && m_conf.tex == m_conf.ds && (!m_channel_shuffle || !rt || (int)(m_cached_ctx.FRAME.Block() - rt->m_base_block) == (int)(m_cached_ctx.ZBUF.Block() - ds->m_base_block)))
 	{
 		// GL, Vulkan (in General layout), not DirectX!
 		const bool can_read_current_depth_buffer = g_gs_device->Features().test_and_sample_depth;
@@ -5941,8 +5943,8 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 				for (GSDirtyRect& rc : src_target->m_dirty)
 				{
 					const GSVector4i dirty_rect = rc.GetDirtyRect(src_target->m_TEX0, false);
-					const u32 dirty_start_bp = GSLocalMemory::GetStartBlockAddress(src_target->m_TEX0.TBP0, src_target->m_TEX0.TBW, src_target->m_TEX0.PSM, dirty_rect);
-					const u32 dirty_end_bp = GSLocalMemory::GetEndBlockAddress(src_target->m_TEX0.TBP0, src_target->m_TEX0.TBW, src_target->m_TEX0.PSM, dirty_rect);
+					const u32 dirty_start_bp = GSLocalMemory::GetStartBlockAddress(src_target->m_base_block, src_target->m_TEX0.TBW, src_target->m_TEX0.PSM, dirty_rect);
+					const u32 dirty_end_bp = GSLocalMemory::GetEndBlockAddress(src_target->m_base_block, src_target->m_TEX0.TBW, src_target->m_TEX0.PSM, dirty_rect);
 
 					if (start_bp < dirty_end_bp && end_bp > dirty_start_bp)
 					{
@@ -6169,7 +6171,7 @@ bool GSRendererHW::FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GS
 	const GSVector2i pgs = GSLocalMemory::m_psm[PSMCT32].pgs;
 	const u32 fbw = m_cached_ctx.FRAME.FBW;
 	const u32 tbw = pcsx2_max_u(rt->m_TEX0.TBW, 1u);
-	const u32 tpage = rt->m_TEX0.TBP0 >> 5;
+	const u32 tpage = rt->m_base_block >> 5;
 	GSTexture* fill;
 	GSVector4i pr;
 	u32 n = 0;
@@ -6183,7 +6185,7 @@ bool GSRendererHW::FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GS
 	int y;
 
 	if ((rt->m_TEX0.PSM != PSMCT32 && rt->m_TEX0.PSM != PSMCT24) || !rt->m_texture ||
-		rt->m_texture->GetFormat() != GSTexture::Format::Color || (rt->m_TEX0.TBP0 & (GS_BLOCKS_PER_PAGE - 1)) ||
+		rt->m_texture->GetFormat() != GSTexture::Format::Color || (rt->m_base_block & (GS_BLOCKS_PER_PAGE - 1)) ||
 		(!keep_alpha && rt->m_rt_alpha_scale))
 		return false;
 
@@ -6378,9 +6380,9 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 			}
 			// If the full size is an odd width and it's trying to do half (in the case of FF7 DoC it goes from 7 to 4), we need to recalculate our end check.
 			if ((m_cached_ctx.FRAME.FBW * 2) == (tgt->m_TEX0.TBW + 1))
-				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_TEX0.TBP0, tgt->m_TEX0.TBW + 1, tgt->m_TEX0.PSM, target_rect);
+				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_base_block, tgt->m_TEX0.TBW + 1, tgt->m_TEX0.PSM, target_rect);
 			else
-				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_TEX0.TBP0, (m_cached_ctx.FRAME.FBW == (tgt->m_TEX0.TBW / 2)) ? tgt->m_TEX0.TBW : m_cached_ctx.FRAME.FBW, tgt->m_TEX0.PSM, target_rect);
+				end_block = GSLocalMemory::GetUnwrappedEndBlockAddress(tgt->m_base_block, (m_cached_ctx.FRAME.FBW == (tgt->m_TEX0.TBW / 2)) ? tgt->m_TEX0.TBW : m_cached_ctx.FRAME.FBW, tgt->m_TEX0.PSM, target_rect);
 
 			// Siren double half clears horizontally with half FBW instead of vertically.
 			// We could use the FBW here, but using the rectangle seems a bit safer, because changing FBW

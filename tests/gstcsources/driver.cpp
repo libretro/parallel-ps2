@@ -242,6 +242,8 @@ static void make_world(u32 base, u32 bw)
 			t.m_dirty.clear();
 			t.m_type = gs_psm[p].depth ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET;
 			t.m_TEX0 = tex0((base + (s[1] % 5) * 32 + (s[1] % 7 == 0 ? s[2] % 32 : 0)) & 0x3fff, s[2] % 3 ? bw : 1 + s[2] % 8, p, 0, 0);
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[3] % 6));
 			t.m_unscaled_size.y = 32 * (1 + (int)(s[4] % 10));
 			t.m_end_block = gs_psm_end_block(t.m_TEX0.TBP0, t.m_TEX0.TBW, p, t.m_unscaled_size.x, t.m_unscaled_size.y);
@@ -269,6 +271,8 @@ static void make_world(u32 base, u32 bw)
 			memset(static_cast<gs_tc_source*>(&src), 0, sizeof(gs_tc_source));
 			src.m_alive = GS_TC_SOURCE_ALIVE;
 			src.m_TEX0 = tex0((base + (s[1] % 5) * 32) & 0x3fff, s[2] % 3 ? bw : 1 + s[2] % 8, p, 6 + s[3] % 3, 6 + (s[3] >> 4) % 3);
+			src.m_base_block = src.m_TEX0.TBP0;
+			src.m_block_shift = 14;
 			src.m_TEXA.U64 = s[4] % 3;
 			src.m_target = s[5] % 4 == 0;
 			src.m_palette = s[5] % 3 == 0 ? reinterpret_cast<GS_TC_TEX*>(&w->tex[0]) : nullptr;

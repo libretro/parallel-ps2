@@ -40,6 +40,7 @@ gs_tc_drop* gs_tc_drop_begin(gs_tc_drop* d, const gs_tc_drop_env* env)
 	d->busy = true;
 	env->read_init(env->ctx, env->reads);
 	d->count = 0;
+	d->upper_ready = false;
 	for (i = 0; i < 4 * GS_MAX_PAGES; i++)
 		d->page_draw[i >> 9][i & (GS_MAX_PAGES - 1)] = -1;
 	return d;
@@ -57,7 +58,9 @@ void gs_tc_drop_end(gs_tc_drop* d)
 void gs_tc_drop_queue(gs_tc_drop* d, gs_tc_target* t, const gs_tc_drop_env* env)
 {
 	const gs_int2 pgs = gs_psm[t->m_TEX0.PSM].pgs;
-	u8 keep[GS_MAX_PAGES];
+	u8 keep[2 * GS_MAX_PAGES];
+	const bool expanded = t->m_block_shift == 15;
+	const u32 page_limit = expanded ? 2u * GS_MAX_PAGES : GS_MAX_PAGES;
 	int v[4], r[4], px, py, run, px0, px1, py0, py1, n;
 	u32 run_channels, all;
 
@@ -72,8 +75,16 @@ void gs_tc_drop_queue(gs_tc_drop* d, gs_tc_target* t, const gs_tc_drop_env* env)
 	py1 = (r[3] + pgs.y - 1) / pgs.y;
 	px0 = r[0] / pgs.x;
 	px1 = (r[2] + pgs.x - 1) / pgs.x;
-	if ((py1 - py0) * (px1 - px0) > (int)GS_MAX_PAGES)
+	if ((py1 - py0) * (px1 - px0) > (int)page_limit)
 		return;
+
+	if (expanded && !d->upper_ready)
+	{
+		u32 i;
+		for (i = 0; i < 4 * GS_MAX_PAGES; i++)
+			d->upper_page_draw[i >> 9][i & (GS_MAX_PAGES - 1)] = -1;
+		d->upper_ready = true;
+	}
 
 	/* Every page keeping the same channels goes in one read. */
 	n = 0;
@@ -81,7 +92,12 @@ void gs_tc_drop_queue(gs_tc_drop* d, gs_tc_target* t, const gs_tc_drop_env* env)
 	for (py = py0; py < py1; py++)
 		for (px = px0; px < px1; px++)
 		{
-			keep[n] = (u8)gs_tc_drop_keeps_page(env->lists, t, px, py, d->page_draw, env->page_read_draw);
+			const u32 tbw = t->m_TEX0.TBW ? t->m_TEX0.TBW : 1u;
+			const u32 page = ((t->m_base_block >> 5) + (u32)py * tbw + (u32)px) & 1023u;
+			const bool upper = expanded && (page & 512u);
+			keep[n] = (u8)gs_tc_drop_keeps_page(env->lists, t, px, py,
+				upper ? d->upper_page_draw : d->page_draw,
+				upper ? env->upper_page_read_draw : env->page_read_draw);
 			all = (n == 0) ? keep[n] : (all == keep[n] ? all : 0xFFFFFFFFu);
 			n++;
 		}
@@ -197,7 +213,7 @@ void gs_tc_park_flush(gs_tc_park* p, gs_tc_drop* d, u32 bp, u32 end_bp, const gs
 	for (i = 0; i < p->count;)
 	{
 		gs_tc_target* const t = p->target[i];
-		if (gs_tc_check_overlap(t->m_TEX0.TBP0, gs_tc_surface_unwrapped_end((const gs_tc_surface*)t), bp, end_bp))
+		if (gs_tc_check_overlap(t->m_base_block, gs_tc_surface_unwrapped_end((const gs_tc_surface*)t), bp, end_bp))
 		{
 			p->target[i] = p->target[--p->count];
 			p->target[p->count] = t;

@@ -333,19 +333,19 @@ bool gs_tc_move(const gs_tc_move_env* e, u32 SBP, u32 SBW, u32 SPSM, int sx, int
 			/* A strip of pages: the next one of a run is expected. */
 			if (w == p->pgs.x)
 			{
-				st->expected_src_bp = (int)gs_psm_start_block(src->m_TEX0.TBP0, src->m_TEX0.TBW, src->m_TEX0.PSM, sx + w, 0);
-				st->expected_dst_bp = (int)gs_psm_start_block(dst->m_TEX0.TBP0, dst->m_TEX0.TBW, dst->m_TEX0.PSM, dx + w, 0);
+				st->expected_src_bp = (int)gs_psm_start_block(src->m_base_block, src->m_TEX0.TBW, src->m_TEX0.PSM, sx + w, 0);
+				st->expected_dst_bp = (int)gs_psm_start_block(dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, dx + w, 0);
 			}
 			else
 			{
-				st->expected_src_bp = (int)gs_psm_start_block(src->m_TEX0.TBP0, src->m_TEX0.TBW, src->m_TEX0.PSM, 0, sy + h);
-				st->expected_dst_bp = (int)gs_psm_start_block(dst->m_TEX0.TBP0, dst->m_TEX0.TBW, dst->m_TEX0.PSM, 0, dy + h);
+				st->expected_src_bp = (int)gs_psm_start_block(src->m_base_block, src->m_TEX0.TBW, src->m_TEX0.PSM, 0, sy + h);
+				st->expected_dst_bp = (int)gs_psm_start_block(dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, 0, dy + h);
 			}
 
-			if ((u32)st->expected_src_bp < gs_tc_surface_unwrapped_end((const gs_tc_surface*)src) && (u32)st->expected_src_bp >= src->m_TEX0.TBP0)
+			if ((u32)st->expected_src_bp < gs_tc_surface_unwrapped_end((const gs_tc_surface*)src) && (u32)st->expected_src_bp >= src->m_base_block)
 			{
-				st->remembered_src_bp = (int)src->m_TEX0.TBP0;
-				st->remembered_dst_bp = (int)dst->m_TEX0.TBP0;
+				st->remembered_src_bp = (int)src->m_base_block;
+				st->remembered_dst_bp = (int)dst->m_base_block;
 			}
 			else /* (not in the source: none) */
 				state_clear(st);
@@ -369,7 +369,7 @@ static gs_tc_target* word_target(gs_fast_list* l, const u32 tex0[3])
 	for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
 	{
 		gs_tc_target* const t = TC_ITEM(l, i);
-		if (t->m_TEX0.TBP0 == tex0[0] && t->m_TEX0.TBW == tex0[1] && t->m_TEX0.PSM == tex0[2] && gs_tc_move_word_target(t))
+		if (t->m_base_block == tex0[0] && t->m_TEX0.TBW == tex0[1] && t->m_TEX0.PSM == tex0[2] && gs_tc_move_word_target(t))
 			return t;
 	}
 	return NULL;
@@ -627,7 +627,7 @@ bool gs_tc_shuffle_move(const gs_tc_move_env* e, u32 BP, u32 BW, u32 PSM, int sx
 	for (i = gs_fast_list_first(rts); i; i = gs_fast_list_next(rts, i))
 	{
 		gs_tc_target* const t = TC_ITEM(rts, i);
-		if (t->m_TEX0.PSM == PSMCT32 && BP >= t->m_TEX0.TBP0 && BP <= t->m_end_block)
+		if (t->m_TEX0.PSM == PSMCT32 && BP >= t->m_base_block && BP <= t->m_end_block)
 		{
 			int r[4];
 			gs_tc_surface_offset so;
@@ -707,9 +707,9 @@ bool gs_tc_page_move(const gs_tc_move_env* e, u32 SBP, u32 DBP, u32 BW, u32 PSM,
 			if (t->m_TEX0.PSM != PSM)
 				continue;
 			end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)t);
-			if (t->m_TEX0.TBP0 <= SBP && src_block_end <= end)
+			if (t->m_base_block <= SBP && src_block_end <= end)
 				stgt = t;
-			if (t->m_TEX0.TBP0 <= DBP && dst_block_end <= end)
+			if (t->m_base_block <= DBP && dst_block_end <= end)
 				dtgt = t;
 			if (stgt && dtgt)
 				break;
@@ -719,12 +719,12 @@ bool gs_tc_page_move(const gs_tc_move_env* e, u32 SBP, u32 DBP, u32 BW, u32 PSM,
 		return false;
 
 	/* Not to a target's pages off their boundaries. */
-	if (((SBP - stgt->m_TEX0.TBP0) % GS_BLOCKS_PER_PAGE) != 0 || ((DBP - dtgt->m_TEX0.TBP0) % GS_BLOCKS_PER_PAGE) != 0)
+	if (((SBP - stgt->m_base_block) % GS_BLOCKS_PER_PAGE) != 0 || ((DBP - dtgt->m_base_block) % GS_BLOCKS_PER_PAGE) != 0)
 		return false;
 
 	/* (from the targets' own base pointers) */
-	gs_tc_copy_pages(stgt, stgt->m_TEX0.TBW, ((SBP - stgt->m_TEX0.TBP0) / GS_BLOCKS_PER_PAGE) + src_page_offset,
-		dtgt, dtgt->m_TEX0.TBW, ((DBP - dtgt->m_TEX0.TBP0) / GS_BLOCKS_PER_PAGE) + dst_page_offset, num_pages,
+	gs_tc_copy_pages(stgt, stgt->m_TEX0.TBW, ((SBP - stgt->m_base_block) / GS_BLOCKS_PER_PAGE) + src_page_offset,
+		dtgt, dtgt->m_TEX0.TBW, ((DBP - dtgt->m_base_block) / GS_BLOCKS_PER_PAGE) + dst_page_offset, num_pages,
 		GS_SHADER_CONVERT_COPY);
 	return true;
 }

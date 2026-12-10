@@ -189,6 +189,8 @@ static void make_targets()
 			t.m_type = (psm >= PSMZ32 && psm <= PSMZ16S) || s[1] % 7 == 0 ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET;
 			t.m_TEX0.PSM = psm;
 			t.m_TEX0.TBP0 = s[2] % 16384;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_scale = s[4] % 3 == 0 ? 1.0f : s[4] % 3 == 1 ? 2.0f : 1.5f;
 			t.m_half_pixel_shift = s[4] % 2;
 			t.m_unscaled_size.x = s[5] % 25 == 0 ? 2560 : 64 * (1 + (int)(s[5] % 8));
@@ -326,6 +328,8 @@ int main(int argc, char** argv)
 			{
 				memset(static_cast<gs_tc_source*>(&s_w[wi].s), 0, sizeof(gs_tc_source));
 				s_w[wi].s.m_TEX0 = s_w[0].t[k].m_TEX0;
+				s_w[wi].s.m_base_block = s_w[wi].s.m_TEX0.TBP0;
+				s_w[wi].s.m_block_shift = 14;
 				s_w[wi].s.m_TEX0.PSM = PSMCT32;
 				s_w[wi].s.m_texture = rnd(10) ? reinterpret_cast<GS_TC_TEX*>(&(wi ? t1 : t0)->base) : nullptr;
 			}

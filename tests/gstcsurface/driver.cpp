@@ -167,6 +167,8 @@ static void test_targets(int n)
 			c.m_dirty.push_back(d);
 		}
 		c.m_TEX0 = r.m_TEX0;
+		c.m_base_block = c.m_TEX0.TBP0;
+		c.m_block_shift = 14;
 		c.m_unscaled_size = r.m_unscaled_size;
 		c.m_age = r.m_age;
 		c.m_end_block = r.m_end_block;
@@ -197,6 +199,8 @@ static void test_targets(int n)
 						r.m_TEX0.TBP0 = (lo + (int)rnd_n(3) - 1) & 0x3fff;
 						r.m_end_block = (hi + (int)rnd_n(3) - 1) & 0x3fff;
 						c.m_TEX0 = r.m_TEX0;
+						c.m_base_block = c.m_TEX0.TBP0;
+						c.m_block_shift = 14;
 						c.m_end_block = r.m_end_block;
 					}
 					CHECK(gs_tc_surface_inside(GS_TC_TARGET_SURFACE(&c), bp, bw, psm, rect.v) == r.Inside(bp, bw, psm, rect), "Inside", i);
@@ -439,6 +443,8 @@ static void test_sources(int n, gs_local_memory* lm)
 		r.m_from_hash_cache = rnd_n(4) ? nullptr : (void*)&r;
 		r.m_region = rnd_n(2) ? RefTC::SourceRegion() : rnd_ref_region();
 		c->m_TEX0 = r.m_TEX0;
+		c->m_base_block = c->m_TEX0.TBP0;
+		c->m_block_shift = 14;
 		c->m_from_target_TEX0 = r.m_from_target_TEX0;
 		c->m_target = r.m_target;
 		c->m_from_hash_cache = (gs_tc_hash_entry*)r.m_from_hash_cache;

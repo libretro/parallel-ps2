@@ -137,8 +137,12 @@ static void make_targets(bool multi, bool clip)
 			t.id = k;
 			t.m_type = s[0] % 4 ? 0 : 1;
 			t.m_TEX0.U64 = 0;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.PSM = (s[1] % 3) == 0 ? PSMCT16 : PSMCT32;
 			t.m_TEX0.TBP0 = (s[2] % 64) << 5;
+			t.m_base_block = t.m_TEX0.TBP0;
+			t.m_block_shift = 14;
 			t.m_TEX0.TBW = s[3] % 9;
 			t.m_scale = s[4] % 3 == 0 ? 1.0f : s[4] % 3 == 1 ? 2.0f : 1.5f;
 			t.m_unscaled_size.x = 64 * (1 + (int)(s[5] % 8));

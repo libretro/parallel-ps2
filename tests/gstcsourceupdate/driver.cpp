@@ -165,8 +165,12 @@ static void make_source(int case_no)
 		x.m_from_target = s[3] % 3 == 0 ? reinterpret_cast<GSTCTarget*>(&w->from) : nullptr;
 		x.m_age = 9;
 		x.m_TEX0.U64 = 0;
+		x.m_base_block = x.m_TEX0.TBP0;
+		x.m_block_shift = 14;
 		x.m_TEX0.PSM = psm;
 		x.m_TEX0.TBP0 = s[4] % 16384;
+		x.m_base_block = x.m_TEX0.TBP0;
+		x.m_block_shift = 14;
 		x.m_TEX0.TBW = 1 + s[5] % 16;
 		/* (mostly small enough to go block by block; some preloaded; some past 11) */
 		x.m_TEX0.TW = s[6] % 7 == 0 ? 9 + s[6] % 4 : 2 + s[6] % 8;

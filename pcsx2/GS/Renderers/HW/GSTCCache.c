@@ -204,6 +204,7 @@ const gs_tc_drop_env* gs_tc_drop_env_of(gs_tc* tc)
 	e->lists[0] = &tc->dst[0];
 	e->lists[1] = &tc->dst[1];
 	e->page_read_draw = tc->rb.page_read_draw;
+	e->upper_page_read_draw = tc->rb.upper_page_read_draw;
 	e->download = GSConfig.HWDownloadMode == GS_DOWNLOAD_ENABLED;
 	e->reads = &tc->drop_reads;
 	e->read_init = read_init;
@@ -536,8 +537,8 @@ void gs_tc_drop_sub_targets(gs_tc* tc, const gs_tc_target* rt)
 	{
 		gs_tc_target* const t = TC_ITEM(l, i);
 		const u16 next = gs_fast_list_next(l, i);
-		if (t->m_TEX0.TBP0 > rt->m_TEX0.TBP0 && t->m_end_block < rt->m_end_block && t->m_TEX0.TBW == rt->m_TEX0.TBW &&
-			t->m_TEX0.TBP0 < t->m_end_block)
+		if (t->m_base_block > rt->m_base_block && t->m_end_block < rt->m_end_block && t->m_TEX0.TBW == rt->m_TEX0.TBW &&
+			t->m_base_block < t->m_end_block)
 		{
 			/* (the sources it made go with it) */
 			gs_tc_drop_sources_of(tc, t);

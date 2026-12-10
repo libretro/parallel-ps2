@@ -10,6 +10,8 @@ RefTarget::RefTarget(GIFRegTEX0 TEX0, int type, const GSVector2i& unscaled_size,
 	m_type = type;
 	m_used = type == GS_TC_RENDER_TARGET; // FIXME
 	m_TEX0 = TEX0;
+	m_base_block = m_TEX0.TBP0;
+	m_block_shift = 14;
 	m_end_block = m_TEX0.TBP0;
 	m_unscaled_size = unscaled_size;
 	m_scale = scale;
