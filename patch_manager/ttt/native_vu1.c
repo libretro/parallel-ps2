@@ -284,6 +284,7 @@ static unsigned mesh_clip(unsigned clip, const float* v, float w)
 	return ((clip << 6) | spread[positive] | ((unsigned)spread[negative] << 1)) & 0xffffffu;
 #endif
 }
+#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 static unsigned reflection_mac(const float* x, unsigned mask)
 {
 	unsigned j, m = 0;
@@ -297,11 +298,13 @@ static unsigned reflection_mac(const float* x, unsigned mask)
 		}
 	return m;
 }
+#endif
 struct spherical_cache
 {
 	float reciprocal[TTT_VU1_MESH_MAX_VERTICES + 3u];
 	float angle[TTT_VU1_MESH_MAX_VERTICES + 3u];
 };
+#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Evaluate independent vertices together. Each lane retains the original
  * sequential powers and sum, with no reassociation or fused operations. */
 static void reflection_angles(float* values, unsigned count)
@@ -347,10 +350,14 @@ static void reflection_angles(float* values, unsigned count)
 	}
 #endif
 }
+#endif
 #include "native_mesh050.inl"
+#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 #define TTT_SPHERICAL_ANGULAR
 #include "native_mesh050.inl"
 #undef TTT_SPHERICAL_ANGULAR
+#endif
+
 
 static int finite_vec(const void* p)
 {
@@ -838,6 +845,7 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	return 1;
 }
 
+#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Check the angular denominator before publication and return its ratio. */
 static int spherical_angular_safe(const unsigned char* vu, const unsigned char* input, float r, float* ratio)
 {
@@ -873,6 +881,7 @@ static int spherical_angular_safe(const unsigned char* vu, const unsigned char* 
 
 	return 1;
 }
+#endif
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
@@ -1016,6 +1025,7 @@ done:
 	return result;
 }
 
+#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Extended preflight retains projections and visible reciprocal lengths,
  * then evaluates their arctangents together. Direct spherical endings and
  * mixed projected batches keep the original flag linker. Bit 64 identifies
@@ -1174,6 +1184,7 @@ done:
 	return result;
 }
 
+#endif
 /* ARM keeps visible spherical batches on its original flag linker. The
  * clipped-only preflight rejects the first visible vertex before publication. */
 static int batch050_prepare_native(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions, struct spherical_cache* cache, int angular)
