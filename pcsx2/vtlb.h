@@ -83,6 +83,8 @@ extern void vtlb_DynV2P(void);
 extern void vtlb_VMap(u32 vaddr,u32 paddr,u32 sz);
 extern void vtlb_VMapBuffer(u32 vaddr,void* buffer,u32 sz);
 extern void vtlb_VMapUnmap(u32 vaddr,u32 sz);
+extern void vtlb_VMapTLB(u32 vaddr,u32 paddr,u32 sz);
+extern void vtlb_VUnmapTLB(u32 vaddr,u32 sz);
 
 extern void vtlb_ClearLoadStoreInfo(void);
 /* The fastmem backpatch table, sized with the recompiler's code cache

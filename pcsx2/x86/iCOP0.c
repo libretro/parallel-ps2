@@ -82,58 +82,10 @@ void recBC0TL(void)
 	{ uint8_t* bslot_; xe_fwd_jcc32(Jcc_NotEqual, bslot_); recDoBranchImm(branchTo, bslot_, 1, 0); }
 }
 
-/* TLBR copies one TLB entry into the CP0 registers. It is pure register */
-/* shuffling -- no mapping state is touched -- so unlike the other three TLB */
-/* ops it does not need to call into COP0.c at all. */
+/* TLBR loads EntryHi, whose ASID decides which entries translate, so it
+ * goes through the interpreter's WriteCP0EntryHi like TLBWI/TLBWR do. */
+void recTLBR(void) { recCall(intTLBR); }
 
-/*   PageMask = tlb[i].PageMask */
-/*   EntryHi  = tlb[i].EntryHi & ~(tlb[i].PageMask | 0x1f00) */
-/*   EntryLo0 = (tlb[i].EntryLo0 & ~1) | ((tlb[i].EntryHi >> 12) & 1) */
-/*   EntryLo1 = (tlb[i].EntryLo1 & ~1) | ((tlb[i].EntryHi >> 12) & 1) */
-
-/* The whole sequence fits in eax, ecx and edx: rcx holds &tlb[i] so rax is */
-/* free as a scratch, and the G bit is computed once into edx and reused by */
-/* both EntryLo halves. */
-void recTLBR(void)
-{
-	_freeX86reg(XE_AX);
-	_freeX86reg(XE_CX);
-	_freeX86reg(XE_DX);
-
-	xe_mov32_rm(XE_AX, &cpuRegs.CP0.n.Index);
-	xe_and32_ri(XE_AX, 0x3f);
-	/* Three-operand IMUL, which only started encoding correctly in 661ebc9; */
-	/* before that it emitted PACKSSDW. */
-	xe_imul32_rri(XE_AX, XE_AX, (s32)sizeof(tlbs));
-	/* xLoadFarAddr, not xMOV: xMOV(reg64, imm) has no 64-bit immediate form */
-	/* and silently truncates a host pointer to a sign-extended dword. tlb is */
-	/* a global in the shared object, which loads above 4GB on Windows. */
-	xe_lea_far(XE_CX, tlb);
-	xe_add64_rr(XE_CX, XE_AX);
-
-	/* PageMask, then reuse it to build the EntryHi mask in place. */
-	xe_mov32_rbd(XE_AX, XE_CX, offsetof(tlbs, PageMask));
-	xe_mov32_mr(&cpuRegs.CP0.n.PageMask, XE_AX);
-	xe_or32_ri(XE_AX, 0x1f00);
-	xe_not32_r(XE_AX);
-	xe_and32_rbd(XE_AX, XE_CX, offsetof(tlbs, EntryHi));
-	xe_mov32_mr(&cpuRegs.CP0.n.EntryHi, XE_AX);
-
-	/* G bit, shared by both EntryLo halves. */
-	xe_mov32_rbd(XE_DX, XE_CX, offsetof(tlbs, EntryHi));
-	xe_shr32_ri(XE_DX, 12);
-	xe_and32_ri(XE_DX, 1);
-
-	xe_mov32_rbd(XE_AX, XE_CX, offsetof(tlbs, EntryLo0));
-	xe_and32_ri(XE_AX, ~1);
-	xe_or32_rr(XE_AX, XE_DX);
-	xe_mov32_mr(&cpuRegs.CP0.n.EntryLo0, XE_AX);
-
-	xe_mov32_rbd(XE_AX, XE_CX, offsetof(tlbs, EntryLo1));
-	xe_and32_ri(XE_AX, ~1);
-	xe_or32_rr(XE_AX, XE_DX);
-	xe_mov32_mr(&cpuRegs.CP0.n.EntryLo1, XE_AX);
-}
 /* TLBP searches the 48 TLB entries for one matching EntryHi and reports its */
 /* index, or 0x80000000 if none matches. Like TLBR it touches no mapping state */
 /* and no GPRs, so the whole search can be emitted rather than called. */
@@ -425,6 +377,11 @@ void recMTC0(void)
 				xe_fastcall1_i(WriteCP0Status, g_cpuConstRegs[_Rt_].UL[0]);
 				break;
 
+			case 10: /* EntryHi: an ASID change remaps the TLB */
+				iFlushCall(FLUSH_INTERPRETER);
+				xe_fastcall1_i(WriteCP0EntryHi, g_cpuConstRegs[_Rt_].UL[0]);
+				break;
+
 			case 16:
 				iFlushCall(FLUSH_INTERPRETER);
 				xe_fastcall1_i(WriteCP0Config, g_cpuConstRegs[_Rt_].UL[0]);
@@ -492,6 +449,12 @@ void recMTC0(void)
 				  xe_add64_ri(XE_AX, sbc_); }
 				xe_mov64_mr(&cpuRegs.cycle, XE_AX); /* update cycles */
 				xe_fastcall0(WriteCP0Status);
+				break;
+
+			case 10: /* EntryHi: an ASID change remaps the TLB */
+				_eeMoveGPRtoR64(XE_ARG1, _Rt_, 1);
+				iFlushCall(FLUSH_INTERPRETER);
+				xe_fastcall0(WriteCP0EntryHi);
 				break;
 
 			case 16:

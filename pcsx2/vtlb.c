@@ -1080,6 +1080,81 @@ void vtlb_VMapUnmap(u32 vaddr, u32 size)
 	}
 }
 
+/* TLB writes go through these rather than vtlb_VMap/vtlb_VMapUnmap so that
+ * compiled code is dropped only where a page's translation actually changes:
+ * rewriting an entry with what it already holds, or with an overlapping
+ * one, leaves the code on the pages it keeps. A clear covers a run of
+ * changed pages and stops at every 64K boundary, since recClear looks up
+ * and translates only the first address of what it is given. */
+static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int unmap)
+{
+	u32 run_start = 0;
+	u32 run_size  = 0;
+
+	if (unmap)
+		vtlb_RemoveFastmemMappings(vaddr, size);
+	else if ((emu_hot & EMU_HOT_FASTMEM))
+	{
+		u32 fm_vaddr = vaddr;
+		u32 fm_paddr = paddr;
+		u32 fm_size  = size;
+		for (; fm_size > 0; fm_vaddr += VTLB_PAGE_SIZE, fm_paddr += VTLB_PAGE_SIZE, fm_size -= VTLB_PAGE_SIZE)
+		{
+			u32 hoffset, hsize;
+			PageProtectionMode mode;
+			/* Unchanged pages return early inside: no host remap. */
+			if (vtlb_GetMainMemoryOffset(fm_paddr, &hoffset, &hsize, &mode))
+				vtlb_CreateFastmemMapping(fm_vaddr, hoffset, mode);
+			else
+				vtlb_RemoveFastmemMapping(fm_vaddr);
+		}
+	}
+
+	for (; size > 0; vaddr += VTLB_PAGE_SIZE, paddr += VTLB_PAGE_SIZE, size -= VTLB_PAGE_SIZE)
+	{
+		vtlb_virt_t vmv;
+		vtlb_virt_t* slot = &vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+
+		if (unmap)
+			vmv = vtlb_virt_make(vtlb_phys_from_handler(UnmappedVirtHandler), vaddr, vaddr);
+		else
+		{
+			if (paddr >= VTLB_PMAP_SZ)
+				vmv = vtlb_virt_make(vtlb_phys_from_handler(UnmappedPhyHandler), paddr, vaddr);
+			else
+				vmv = vtlb_virt_make(vtlbdata.pmap[paddr >> VTLB_PAGE_BITS], paddr, vaddr);
+			if (vtlbdata.ppmap && !(vaddr & 0x80000000))
+				vtlbdata.ppmap[vaddr >> VTLB_PAGE_BITS] = paddr & ~VTLB_PAGE_MASK;
+		}
+
+		if (run_size && (*slot == vmv || !(vaddr & 0xFFFF)))
+		{
+			Cpu->Clear(run_start, run_size / 4);
+			run_size = 0;
+		}
+		if (*slot != vmv)
+		{
+			if (!run_size)
+				run_start = vaddr;
+			run_size += VTLB_PAGE_SIZE;
+			*slot = vmv;
+		}
+	}
+
+	if (run_size)
+		Cpu->Clear(run_start, run_size / 4);
+}
+
+void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size)
+{
+	vtlb_VSetTLBRun(vaddr, paddr, size, 0);
+}
+
+void vtlb_VUnmapTLB(u32 vaddr, u32 size)
+{
+	vtlb_VSetTLBRun(vaddr, 0, size, 1);
+}
+
 /* vtlb_Init -- Clears vtlb handlers and memory mappings. */
 void vtlb_Init(void)
 {

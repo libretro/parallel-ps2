@@ -3426,6 +3426,7 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	u32 eeload_exec_before;
 	bool restore_ttt_cache = false;
 	const char* memory_tag = NULL;
+	u32 asid_before_load;
 	size = state_ext_strip(data, size);
 	usb_end = size;
 	size = USBStateStrip(data, size);
@@ -3477,20 +3478,16 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	 * other than the ones the guest has set up, those come out of the
 	 * mappings and the state's go in. */
 	memcpy(s_tlb_before_load, tlb, sizeof(s_tlb_before_load));
+	asid_before_load = cpuRegs.CP0.n.EntryHi & 0xff;
 	started_before = g_GameStarted;
 	loading_before = g_GameLoading;
 	entry_before = ElfEntry;
 	eeload_main_before = g_eeloadMain;
 	eeload_exec_before = g_eeloadExec;
 	ok = SaveState_FreezeBios(&loadme) && SaveState_FreezeInternals(&loadme);
-	if (memcmp(s_tlb_before_load, tlb, sizeof(s_tlb_before_load)) != 0)
-	{
-		for (i = 0; i < 48; i++)
-			if (memcmp(&s_tlb_before_load[i], &tlb[i], sizeof(tlb[i])) != 0)
-				UnmapTLB(&s_tlb_before_load[i], i);
-		for (i = 0; i < 48; i++)
-			MapTLB(&tlb[i], i);
-	}
+	if ((cpuRegs.CP0.n.EntryHi & 0xff) != asid_before_load ||
+		memcmp(s_tlb_before_load, tlb, sizeof(s_tlb_before_load)) != 0)
+		COP0_TLBRemap(s_tlb_before_load, asid_before_load);
 	if (!ok)
 	{
 		log_cb(RETRO_LOG_ERROR, "%s: CPU or subsystem block rejected "
