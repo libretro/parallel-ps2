@@ -766,6 +766,138 @@ done:
 	return result;
 }
 
+/* Flat skinning has no division: bounded input and palette values prove
+ * all arithmetic finite. Validate the borrows without staging vertices. */
+static int batch320_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top)
+{
+	unsigned p = top, segments = 0, total = 0, n, tag, out_end, i, j, c, id[2], checked[32] = {0};
+	if (top > 798u || !finite_bound(vu + 512u + 21u * 16u) || !finite_vec(vu + 31u * 16u))
+		return 0;
+	for (;;)
+	{
+		if (++segments > TTT_VU1_MAX_SEGMENTS || p + 6u > top + 225u)
+			return 0;
+		tag = rd(mem + (p + 5u) * 16u) & 65535u;
+		n = tag & 32767u;
+		if (n > TTT_VU1_MAX_VERTICES || p + 6u + 5u * n > top + 225u)
+			return 0;
+		total += n;
+		p += 6u + 5u * n;
+		if (!n || (tag & 32768u))
+			break;
+	}
+	out_end = top + 225u + (segments - (n == 0)) * 5u + total * 3u + (n ? 3u : 8u);
+	if (total > TTT_VU1_MAX_VERTICES || out_end > 1024u)
+		return 0;
+	p = top;
+	for (i = 0; i < segments; i++)
+	{
+		n = rd(mem + (p + 5u) * 16u) & 32767u;
+		p += 6u;
+		for (j = 0; j < n; j++, p += 5u)
+		{
+			if (!finite_vec(mem + (p + 3u) * 16u) || !finite_vec(mem + (p + 4u) * 16u))
+				return 0;
+			id[0] = rd(mem + p * 16u + 8u) & 65535u;
+			id[1] = rd(mem + p * 16u + 12u) & 65535u;
+			for (c = 0; c < 2; c++)
+			{
+				unsigned palette = id[c] & 1023u, row, bit = 1u << (palette & 31u);
+				if (checked[palette >> 5] & bit)
+					continue;
+				checked[palette >> 5] |= bit;
+				for (row = 0; row < 4; row++)
+				{
+					unsigned q = (palette - 1u + row) & 1023u;
+					if ((q >= top + 225u && q < out_end) || !finite_vec(mem + q * 16u))
+						return 0;
+				}
+			}
+		}
+	}
+	return 1;
+}
+static int batch320_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top)
+{
+	float* v = (float*)vu;
+	float current[4], acc[4];
+	unsigned p = top, d = top + 225u, advance = 8, total = 0, segments = 0, n, tag, i, c, lastn, id[2], clip = rd(vu + 512 + 18 * 16), csr = _mm_getcsr();
+	_mm_setcsr(0xffc0);
+	memcpy(current, vu + 16 * 16, 16);
+	memcpy(acc, vu + 1024, 16);
+	wr(vu + 512 + 7 * 16, top + 228u);
+	for (;;)
+	{
+		segments++;
+		for (c = 0; c < 3; c++)
+			clip = mesh_clip(clip, v + 31 * 4, v[3]);
+		for (c = 0; c < 4; c++)
+			v[20 * 4 + c] = mul(v[1 * 4 + c], fl(vu + 512 + 21 * 16));
+		convert(v, 20, 20, 1);
+		for (c = 0; c < 4; c++)
+		{
+			load(v, 24 + c, mem, p + 1u + c);
+			store(mem, d + 3u + c, v, 24 + c);
+		}
+		tag = rd(mem + (p + 5u) * 16u) & 65535u;
+		n = tag & 32767u;
+		lastn = n;
+		total += n;
+		load(v, 24, mem, p + 5u);
+		store(mem, d + 7u, v, 24);
+		p += 6u;
+		for (i = 0; i < n; i++)
+		{
+			/* The first write is the previous vertex; VI7 skips the prefix. */
+			convert(current, 0, 0, 16);
+			memcpy(mem + (d + 2u) * 16u, current, 16);
+			store(mem, d, v, 0);
+			store(mem, d + 1u, v, 20);
+			id[0] = rd(mem + p * 16u + 8u) & 65535u;
+			id[1] = rd(mem + p * 16u + 12u) & 65535u;
+			/* The final MADDw writes the position, leaving this partial in ACC. */
+			transform_pair(acc, mem, id[0] - 1u, (const float*)(mem + (p + 3u) * 16u), 4, id[1] - 1u, (const float*)(mem + (p + 4u) * 16u), 3);
+			for (c = 0; c < 4; c++)
+				current[c] = add(acc[c], mul(fl(mem + ((id[1] + 2u) & 1023u) * 16u + c * 4u), fl(mem + (p + 4u) * 16u + 12u)));
+			if (i + 1u == n)
+			{
+				load(v, 14, mem, p + 3u);
+				load(v, 15, mem, p + 4u);
+				for (c = 0; c < 4; c++)
+				{
+					load(v, 10 + c, mem, id[0] - 1u + c);
+					load(v, 24 + c, mem, id[1] - 1u + c);
+				}
+				wr(vu + 512 + 10 * 16, (id[0] - 1u) & 65535u);
+				wr(vu + 512 + 11 * 16, (id[1] - 1u) & 65535u);
+			}
+			p += 5u;
+			d += advance;
+			advance = 3;
+		}
+		advance = 8;
+		if (!n || (tag & 32768u))
+			break;
+	}
+	convert(current, 0, 0, 16);
+	memcpy(vu + 16 * 16, current, 16);
+	memcpy(mem + (d + 2u) * 16u, current, 16);
+	store(mem, d, v, 0);
+	store(mem, d + 1u, v, 20);
+	memcpy(vu + 1024, acc, 16);
+	wr(vu + 512 + 4 * 16, 8);
+	wr(vu + 512 + 5 * 16, p);
+	wr(vu + 512 + 6 * 16, d);
+	wr(vu + 512 + 8 * 16, 0);
+	wr(vu + 512 + 9 * 16, tag);
+	wr(vu + 512 + 18 * 16, clip);
+	for (c = 0; c < 4; c++)
+		wr(vu + 1152 + c * 4, clip);
+	setup_cycles(vu, 20u * total + 18u * segments + 12u - (lastn ? 0u : 2u), 0x352u);
+	_mm_setcsr(csr);
+	return 1;
+}
+
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
@@ -907,19 +1039,22 @@ static int try_native(u32 cycles)
 	float positions[TTT_VU1_MESH_MAX_VERTICES][4];
 	VURegs* vu = &vuRegs[1];
 	pc = vu->VI[REG_TPC].UL;
-	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
+	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
 		!EmuConfig.Speedhacks.vuFlagHack || CHECK_XGKICKHACK || CHECK_VU_EXACTMUL || CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTDIV ||
 		(EmuConfig.Cpu.VU1FPCR.bitmask & 0xFFFFu) != 0xFFC0u || !vu->Mem || !vu->Micro)
 		return 0;
 	if (!THREAD_VU1 && !(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100u))
 		return 0;
+	if (pc == 0x320u && (vu->VI[12].UL & 65535u) != 32767u)
+		return 0;
 	if (pc == 0x564u && rd(&vu->VI[REG_I].UL) != 0x43000000u)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
+		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x320u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
 			return 0;
 	if ((pc == 0x32u && XXH64(vu->Micro + 0x190u, 19u * 8u, 0) != 0x8300432DD6672492ULL) ||
 		(pc == 0x50u && XXH64(vu->Micro + 0x280u, 102u * 8u, 0) != 0xB24F701299A0C875ULL) ||
+		(pc == 0x320u && XXH64(vu->Micro + 0x1900u, 52u * 8u, 0) != 0xA7334FA514B2DC55ULL) ||
 		(pc == 0x55au && XXH64(vu->Micro + 0x2AD0u, 6u * 8u, 0) != 0x844492542A0C6ABBULL) ||
 		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL))
 		return 0;
@@ -928,6 +1063,8 @@ static int try_native(u32 cycles)
 	top = THREAD_VU1 ? vu1Thread.vifRegs.top : vif1Regs.top;
 	/* Validate every borrow and division before XGKICK publishes anything.
   * Prepared projected positions avoid recomputing that validated work. */
+	if (pc == 0x320u && !batch320_prepare((const unsigned char*)vu, vu->Mem, top))
+		return 0;
 	if (pc == 0x564u && !batch564_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]))
 		return 0;
 	if (pc == 0x50u)
@@ -941,7 +1078,12 @@ static int try_native(u32 cycles)
 	before = vu->cycle;
 	csr = _mm_getcsr();
 	_mm_setcsr(EmuConfig.Cpu.VU1FPCR.bitmask);
-	if (pc == 0x50u)
+	if (pc == 0x320u)
+	{
+		mVU_XGKICK_(vu->VI[7].UL);
+		(void)batch320_prepared((unsigned char*)vu, vu->Mem, top);
+	}
+	else if (pc == 0x50u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
 		(void)batch050_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);

@@ -95,6 +95,93 @@ static void packet(void)
 	assert(!memcmp(memory, before_memory, (126 + 225) * 16));
 	assert(!memcmp(memory + 365 * 16, before_memory + 365 * 16, sizeof(memory) - 365 * 16));
 }
+static void flat_packet(void)
+{
+	unsigned i, p, saved = _mm_getcsr();
+	uint64_t cycles;
+	setup(2);
+	wr(vu + 512 + 18 * 16, 0x2a);
+	memcpy(before_vu, vu, sizeof(vu));
+	assert(batch320_prepare(vu, memory, 126));
+	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+	assert(batch320_prepared(vu, memory, 126));
+	assert(_mm_getcsr() == saved);
+	for (i = 0; i < 2; i++)
+	{
+		p = (126 + 233 + i * 3) * 16;
+		assert(rd(memory + p) == 0 && rd(memory + p + 4) == 0 && rd(memory + p + 8) == 0 && fl(memory + p + 12) == 1);
+		assert(rd(memory + p + 16) == 128 && rd(memory + p + 28) == 128);
+		assert(rd(memory + p + 32) == 1024 + i * 64 && rd(memory + p + 36) == 2048);
+		assert(rd(memory + p + 40) == 4096 && rd(memory + p + 44) == 16);
+	}
+	assert(rd(memory + (126 + 227) * 16) == 16);
+	assert(rd(vu + 512 + 5 * 16) == 142 && rd(vu + 512 + 6 * 16) == 362);
+	assert(rd(vu + 512 + 7 * 16) == 354 && rd(vu + 512 + 26 * 16) == 0x352);
+	assert(fl(vu + 1024) == 68 && fl(vu + 1036) == .5f);
+	for (i = 0; i < 4; i++)
+		assert(rd(vu + 1152 + i * 4) == 0xa80000);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 70);
+	assert(!memcmp(memory, before_memory, (126 + 225) * 16));
+	setup(0);
+	assert(batch320_prepare(vu, memory, 126));
+	assert(batch320_prepared(vu, memory, 126));
+	assert(rd(vu + 512 + 6 * 16) == 351 && rd(vu + 16 * 16 + 12) == 64);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 28);
+	setup(2);
+	wr(memory + (126 + 5) * 16, 2);
+	memcpy(memory + 143 * 16, memory + 127 * 16, 5 * 16);
+	wr(memory + 147 * 16, 32768);
+	assert(batch320_prepare(vu, memory, 126));
+	assert(batch320_prepared(vu, memory, 126));
+	assert(rd(vu + 512 + 5 * 16) == 148 && rd(vu + 512 + 6 * 16) == 362);
+	assert(rd(vu + 24 * 16) == 32768);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 86);
+	setup(1);
+	wr(memory + 132 * 16 + 8, 0);
+	for (i = 0; i < 4; i++)
+		memset(memory + ((1023 + i) & 1023) * 16, 0, 16);
+	for (i = 0; i < 4; i++)
+		setf(memory + ((1023 + i) & 1023) * 16 + i * 4, 1);
+	assert(batch320_prepare(vu, memory, 126));
+	assert(batch320_prepared(vu, memory, 126));
+	assert(rd(vu + 512 + 10 * 16) == 65535 && rd(memory + 359 * 16 + 32) == 1024);
+	setup(1);
+	wr(memory + 133 * 16, 0x7fc00000);
+	wr(memory + 134 * 16, 0x7f800000);
+	setf(memory + 135 * 16 + 12, 0);
+	setf(memory + 136 * 16 + 12, 0);
+	assert(batch320_prepare(vu, memory, 126));
+	assert(batch320_prepared(vu, memory, 126));
+	assert(rd(vu + 16 * 16 + 12) == 0);
+}
+static void flat_rejects(void)
+{
+	unsigned i, saved = _mm_getcsr();
+	for (i = 0; i < 7; i++)
+	{
+		setup(1);
+		if (i == 0)
+			wr(memory + 131 * 16, 0x8000u | 44u);
+		if (i == 1)
+			wr(memory + 132 * 16 + 8, 352);
+		if (i == 2)
+			wr(memory, 0x7fc00000);
+		if (i == 3)
+			wr(memory + 135 * 16, 0x7fc00000);
+		if (i == 4)
+			wr(vu + 512 + 21 * 16, 0x7fc00000);
+		if (i == 5)
+			wr(vu + 31 * 16, 0x7fc00000);
+		memcpy(before_vu, vu, sizeof(vu));
+		memcpy(before_memory, memory, sizeof(memory));
+		assert(!batch320_prepare(vu, memory, i == 6 ? 799 : 126));
+		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+		assert(_mm_getcsr() == saved);
+	}
+}
 static void segments(void)
 {
 	uint64_t cycles;
@@ -567,6 +654,8 @@ int main(void)
 	{
 		_mm_setcsr((saved & ~0x6000u) | (r << 13) | 0x20u);
 		packet();
+		flat_packet();
+		flat_rejects();
 		rejects();
 		empty();
 		segments();
