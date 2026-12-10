@@ -202,3 +202,36 @@ at all three rates without duplicate frames in the measured runs. The
 runs imported the private progressive gameplay state. These are output
 and cadence smoke tests, not physical-GPU performance results, expanded
 memory validation, or proof of camera/pose equivalence across all scenes.
+
+## Isolated 512x512 shadow prototype
+
+An executable-verified private experiment retains the original 448-line
+scene and relocates the shadow target to pages 140..203, inside space
+freed by removing the old field-copy draw. This is a safe isolated
+four-MiB test layout, not the final 480-line expanded-memory layout.
+
+The shadow projection numerator is constructed by `lui at,0x4380` at
+`0x34250C`; changing its immediate to 0x4400 doubles 256.0 to 512.0.
+The suspected literal at `0x5F57F4` is unrelated and is left unchanged.
+The texture descriptor is constructed at `0x356C2C`/`0x356C38`:
+`0x20A13940` becomes `0x64A21180`, with the upper word still 0xE.
+This selects page 140, TBW 8, PSMCT16S, TW/TH 9. FRAME becomes
+`0x0A08008C`; XYOFFSET becomes `0x0000700000007000`; the full/inset
+scissors become `0x01FF000001FF0000` / `0x01FE000101FE0001`.
+Clear coordinates change consistently to the 0x7000..0x9000 rectangle.
+
+The private software-renderer run cold-booted through gameplay with an
+intact HUD and visible shadows. A subsequent 50-frame gameplay trace
+recorded 100 clear draws, 100 geometry draws into the enlarged target,
+and 1339 draws sampling TEX0 `0x0000000E64A21180`. Depth writes remain
+masked for this pass. This verifies target generation and consumption;
+it does not establish Z24, eight-MiB operation, all-stage compatibility,
+or the final production option. No production shadow patch is enabled.
+
+Private paraLLEl-GS/lavapipe state-import smoke tests also completed at
+60/90/120 FPS. Each booted 150 frames, imported the private prototype
+state and ran 600 more: 750 presented images, zero duplicates, 640x448.
+First/last probes agreed on 60000/90000/120000 mHz and SMODE2.INT=0.
+All reached gameplay. This does not establish phase-by-phase camera/pose
+equivalence or physical-GPU cost. The original software state and these
+experiments are research inputs, not distributable game artifacts.
