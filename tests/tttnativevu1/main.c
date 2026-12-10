@@ -453,6 +453,73 @@ static void mesh_reflection(void)
 		assert(!memcmp(memory, before_memory, sizeof(memory)));
 	}
 }
+static void projected_setup(void)
+{
+	unsigned i;
+	mesh_setup(0, 1);
+	wr(memory, 0x100);
+	for (i = 0; i < 3; i++)
+		setf(memory + 9 * 16 + i * 4, .5f);
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 255);
+	setf(vu + 16 * 16 + 12, 1.5f);
+}
+static void mesh_projected(void)
+{
+	unsigned i;
+	uint64_t cycles;
+	projected_setup();
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 9);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(fl(memory + 267 * 16) == .25f && fl(memory + 267 * 16 + 4) == .5f);
+	assert(fl(memory + 267 * 16 + 8) == 1);
+	assert(rd(memory + 268 * 16) == 64 && rd(memory + 268 * 16 + 12) == 255);
+	assert(rd(memory + 269 * 16) == 8 && rd(memory + 269 * 16 + 4) == 8);
+	assert(rd(memory + 269 * 16 + 8) == 0 && rd(memory + 269 * 16 + 12) == 0);
+	assert(rd(vu + 16 * 16 + 12) == 24);
+	assert(fl(vu + 22 * 16 + 12) == 2);
+	assert(rd(vu + 512 + 16 * 16) == 192 && rd(vu + 512 + 17 * 16) == 0);
+	assert(rd(vu + 512 + 11 * 16) == 0x100 && rd(vu + 512 + 26 * 16) == 0x126);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 95);
+	projected_setup();
+	setf(vu + 13 * 16 + 12, -1);
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 9);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(fl(vu + 19 * 16 + 8) == 16);
+	assert(rd(memory + 269 * 16 + 12) == 65535);
+	assert(rd(vu + 512 + 17 * 16) == 16 && rd(vu + 512 + 16 * 16) == 194);
+	for (i = 0; i < 4; i++)
+		assert(rd(vu + 1136 + i * 4) == 16 && rd(vu + 1168 + i * 4) == 0x10ff);
+	projected_setup();
+	setf(memory + 9 * 16 + 8, -3);
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 9);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(memory + 269 * 16 + 12) == 0);
+	assert((rd(vu + 512 + 18 * 16) & 32u) != 0);
+	mesh_setup(0, 1);
+	wr(memory, 0x140);
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 1);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(vu + 512 + 11 * 16) == 0x40 && rd(vu + 512 + 26 * 16) == 0xb4);
+	for (i = 0; i < 4; i++)
+	{
+		projected_setup();
+		if (i == 0)
+			wr(vu + 1168, 0);
+		if (i == 1)
+			wr(vu + 1172, 0);
+		if (i == 2)
+			wr(vu + 1140, 1);
+		if (i == 3)
+			wr(vu + 16 * 16 + 12, 0x7fc00000);
+		memcpy(before_vu, vu, sizeof(vu));
+		memcpy(before_memory, memory, sizeof(memory));
+		assert(!batch050_prepare(vu, memory, 0, &mesh_positions[0][0]));
+		assert(!memcmp(vu, before_vu, sizeof(vu)));
+		assert(!memcmp(memory, before_memory, sizeof(memory)));
+	}
+}
 static void mesh_rejects(void)
 {
 	unsigned i, saved = _mm_getcsr();
@@ -510,6 +577,7 @@ int main(void)
 		mesh_rejects();
 		mesh_variants();
 		mesh_reflection();
+		mesh_projected();
 	}
 	_mm_setcsr(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
