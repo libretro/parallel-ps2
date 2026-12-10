@@ -1,4 +1,4 @@
-/* Whole VU1 lit/environment-mapped mesh and two-matrix skinning batches.
+/* Whole VU1 mesh and two-matrix skinning batches, identified by microcode.
  * The VU owner borrows inputs and matrices until this call returns. Output
  * goes directly to architectural VU memory. The existing GIF snapshot stays:
  * the asynchronous GS consumer can outlive the next reuse of this buffer.
@@ -262,8 +262,10 @@ static unsigned mesh_clip(unsigned clip, const float* v, float w)
 }
 static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
 {
-	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0, csr, dispatch_cycles = 0;
+	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0, csr;
+	int cycle_adjust = 0;
 	float *v = (float*)vu, normal[4], pos[4], lit[4], color[4], acc[4], screen[4], xyz[4], uv[4], q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
+	float delta[3], sum, reciprocal = fl(vu + 512 + 23 * 16), oldp = fl(vu + 1124), tx, tz;
 	uint64_t cyc;
 	csr = _mm_getcsr();
 	_mm_setcsr(0xffc0);
@@ -298,11 +300,14 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 		d += 5;
 		/* Taken dispatch branches skip checks; the environment body also
 		 * executes four fewer instruction pairs per vertex. */
-		if (flags & 1u)
-			dispatch_cycles += 24u + 4u * n;
+		if (flags & 8u)
+			cycle_adjust += 27 * (int)n - 32;
+		else if (flags & 1u)
+			cycle_adjust -= 24 + 4 * (int)n;
 		else if (flags & 0x40u)
-			dispatch_cycles += 4;
-		wr(vu + 512 + 11 * 16, (flags & 1u) ? 1u : flags & 0x40u);
+			cycle_adjust -= 4;
+		wr(vu + 512 + 11 * 16, (flags & 8u) ? 8u : (flags & 1u) ? 1u :
+																  flags & 0x40u);
 		if (flags & 1u)
 		{
 			for (c = 0; c < 4; c++)
@@ -312,6 +317,88 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 		}
 		for (i = 0; i < n; i++)
 		{
+			if (flags & 8u)
+			{
+				for (c = 0; c < 3; c++)
+					delta[c] = v[21 * 4 + c] - fl(mem + (p + 3u) * 16u + c * 4u);
+				delta[1] = mul(delta[1], v[31 * 4 + 3]);
+				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
+				oldp = reciprocal;
+				reciprocal = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(sum))));
+				memcpy(pos, positions + vertex * 4, 16);
+				vertex++;
+				memcpy(v + 15 * 4, pos, 16);
+				load(v, 20, mem, p);
+				load(v, 18, mem, p + 2);
+				v[20 * 4 + 3] = mul((float)(int32_t)rd(v + 20 * 4 + 3), v[8 * 4 + 3]);
+				v[23 * 4] = add(v[0], v[3 * 4 + 3]);
+				v[23 * 4 + 2] = v[0] - v[2 * 4 + 3];
+				v[19 * 4] = add(v[0], v[2 * 4 + 3]);
+				v[19 * 4 + 2] = add(v[0], v[3 * 4 + 3]);
+				memcpy(v + 27 * 4, v + 1 * 4, 16);
+				v[16 * 4 + 3] = add(add(v[6 * 4 + 3], v[0]), mul(v[5 * 4 + 3], pos[3]));
+				oldq = q;
+				q = dv(v[3], pos[3]);
+				color[0] = v[20 * 4 + 3];
+				color[1] = color[2] = color[3] = 0;
+				convert(color, 0, 0, 1);
+				wr(v + 20 * 4 + 3, rd(color));
+				for (c = 0; c < 3; c++)
+					v[16 * 4 + c] = mul(pos[c], q);
+				tx = add(mul(v[23 * 4], delta[0]), mul(v[19 * 4], delta[2]));
+				tz = add(mul(v[23 * 4 + 2], delta[0]), mul(v[19 * 4 + 2], delta[2]));
+				for (c = 0; c < 4; c++)
+				{
+					acc[c] = mul(v[31 * 4 + c], v[16 * 4 + c]);
+					v[17 * 4 + c] = acc[c] - mul(v[27 * 4 + c], v[3]);
+				}
+				v[22 * 4] = tx;
+				v[22 * 4 + 1] = delta[1];
+				v[22 * 4 + 2] = tz;
+				if (v[16 * 4 + 3] > v[9 * 4 + 2])
+					v[16 * 4 + 3] = v[9 * 4 + 2];
+				acc[0] = mul(v[23 * 4], v[18 * 4]);
+				acc[2] = mul(v[23 * 4 + 2], v[18 * 4]);
+				clip = mesh_clip(clip, v + 17 * 4, v[1 * 4 + 3]);
+				if (v[16 * 4 + 3] <= v[0])
+					v[16 * 4 + 3] = v[0];
+				load(v, 14, mem, p + 7);
+				convert(v, 16, 16, 16);
+				v[26 * 4] = reciprocal;
+				for (c = 0; c < 3; c++)
+					v[25 * 4 + c] = mul(v[22 * 4 + c], reciprocal);
+				v[26 * 4 + 1] = mul(v[25 * 4 + 1], v[18 * 4 + 1]);
+				v[26 * 4 + 2] = mul(v[25 * 4 + 2], v[18 * 4 + 2]);
+				if (!(clip & 0x3ffffu))
+				{
+					acc[0] = add(mul(v[25 * 4], v[18 * 4]), mul(v[1 * 4], v[26 * 4 + 1]));
+					v[26 * 4] = add(acc[0], mul(v[1 * 4], v[26 * 4 + 2]));
+					for (c = 0; c < 3; c++)
+					{
+						v[18 * 4 + c] = add(v[18 * 4 + c], v[18 * 4 + c]);
+						acc[c] = add(v[c] - v[25 * 4 + c], mul(v[18 * 4 + c], v[26 * 4]));
+					}
+					for (c = 0; c < 3; c++)
+						v[26 * 4 + c] = add(acc[c], mul(v[1 * 4 + c], v[3]));
+					v[24 * 4 + 2] = mul(v[1 * 4 + 2], q);
+					v[26 * 4 + 3] = mul(v[9 * 4 + 3], q);
+					v[26 * 4 + 1] = mul(v[1 * 4 + 1], v[26 * 4 + 2]);
+				}
+				else
+					cycle_adjust -= 15;
+				for (c = 0; c < 2; c++)
+					v[24 * 4 + c] = mul(v[26 * 4 + c], v[26 * 4 + 3]);
+				store(mem, d, v, 24);
+				store(mem, d + 1, v, 20);
+				store(mem, d + 2, v, 16);
+				wr(vu + 512 + 3 * 16, d);
+				wr(vu + 512 + 2 * 16, rd(v + 16 * 4 + 3) & 65535u);
+				wr(vu + 512 + 1 * 16, ((clip & 0x3ffffu) ? 32768u : 0u) | (rd(v + 16 * 4 + 3) & 65535u));
+				wr(mem + (d + 2u) * 16u + 12u, rd(vu + 512 + 1 * 16));
+				p += 4;
+				d += 3;
+				continue;
+			}
 			if (flags & 1u)
 			{
 				memcpy(pos, positions + vertex * 4, 16);
@@ -446,11 +533,18 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	wr(vu + 512 + 9 * 16, header);
 	wr(vu + 512 + 10 * 16, flags);
 	wr(vu + 512 + 18 * 16, clip);
-	wr(vu + 512 + 26 * 16, (lastn && (flags & 1u)) ? 0x193u : 0xb4u);
+	wr(vu + 512 + 26 * 16, (lastn && (flags & 8u)) ? 0x16cu : (lastn && (flags & 1u)) ? 0x193u :
+																						0xb4u);
 	memcpy(vu + 512 + 22 * 16, &q, 4);
 	memcpy(vu + 1120, &oldq, 4);
+	memcpy(vu + 512 + 23 * 16, &reciprocal, 4);
+	memcpy(vu + 1124, &oldp, 4);
 	memcpy(&cyc, vu + 1080, 8);
-	cyc += 37 * total + 57 * segments + 6 - (lastn ? 0 : 40) - dispatch_cycles;
+	cyc += 37 * total + 57 * segments + 6 - (lastn ? 0 : 40);
+	if (cycle_adjust < 0)
+		cyc -= (unsigned)-cycle_adjust;
+	else
+		cyc += (unsigned)cycle_adjust;
 	memcpy(vu + 1080, &cyc, 8);
 	_mm_setcsr(csr);
 	return 1;
@@ -598,12 +692,12 @@ done:
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
- * Return 2 when the additional environment microcode must be verified. */
+ * Return validity plus signature bits: 2 environment, 4 reflection. */
 static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
 {
-	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0;
+	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0, reflection = 0;
 	unsigned csr;
-	float input[4], w;
+	float input[4], w, delta[3], length;
 	int result = 0;
 	if (top > 768u)
 		return 0;
@@ -614,9 +708,14 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 		flags = rd(mem + p * 16u) & 65535u;
 		header = rd(mem + (p + 5u) * 16u) & 65535u;
 		n = header & 32767u;
-		if ((flags & ~0x2c1u) || n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
+		if ((flags & ~0x2c9u) || n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
+			return 0;
+		/* The clipped branch still multiplies UV by this carried scale. */
+		if (n && (flags & 8u) && !finite_bound(mem + (p + 3u) * 16u + 12u))
 			return 0;
 		total += n;
+		if (n && (flags & 8u))
+			reflection = 1;
 		if (n && (flags & 1u))
 			environment = 1;
 		p += 6u + 4u * n;
@@ -634,6 +733,8 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 			return 0;
 	if (!finite_vec(vu + 31u * 16u))
 		return 0;
+	if (reflection && !finite_vec(vu + 21u * 16u))
+		return 0;
 	if (environment)
 	{
 		for (i = 28; i < 31; i++)
@@ -647,6 +748,7 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 	p = top;
 	for (j = 0; j < segments; j++)
 	{
+		flags = rd(mem + p * 16u) & 65535u;
 		n = rd(mem + (p + 5u) * 16u) & 32767u;
 		p += 6u;
 		for (i = 0; i < n; i++, p += 4u)
@@ -659,6 +761,21 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 					goto done;
 				input[c] = fl(mem + (p + 3u) * 16u + c * 4u);
 			}
+			if (flags & 8u)
+			{
+				/* Normals <= 2^20 keep reflected UV products finite even
+				 * at the other 2^30 input bounds. Bound the reciprocal too. */
+				for (c = 0; c < 3; c++)
+				{
+					delta[c] = fl(vu + 21u * 16u + c * 4u) - input[c];
+					if ((rd(mem + (p + 2u) * 16u + c * 4u) & 0x7fffffffu) > 0x49800000u)
+						goto done;
+				}
+				delta[1] = mul(delta[1], fl(vu + 31u * 16u + 12u));
+				length = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
+				if (!(length >= 0.0000000000009094947017729282379150390625f))
+					goto done;
+			}
 			input[3] = 1;
 			transform_pair(positions + vertex * 4u, vu, 10, input, 4, 0, NULL, 0);
 			w = positions[vertex * 4u + 3u];
@@ -667,7 +784,7 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 			vertex++;
 		}
 	}
-	result = environment ? 2 : 1;
+	result = 1 | (environment ? 2 : 0) | (reflection ? 4 : 0);
 done:
 	_mm_setcsr(csr);
 	return result;
@@ -727,7 +844,8 @@ static int try_native(u32 cycles)
 	if (pc == 0x50u)
 	{
 		i = batch050_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]);
-		if (!i || (i == 2u && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL))
+		if (!i || ((i & 2u) && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL) ||
+			((i & 4u) && XXH64(vu->Micro + 0x940u, 70u * 8u, 0) != 0xF91BCA4AAF2B5E19ULL))
 			return 0;
 	}
 	before = vu->cycle;
@@ -775,7 +893,7 @@ static void native_execute(u32 cycles)
 			return;
 		}
 		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
-		if ((rd(vu->Mem + top * 16u) & ~0x2c1u & 65535u) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
+		if ((rd(vu->Mem + top * 16u) & ~0x2c9u & 65535u) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
 		{
 			vucpu_rec_vu1.Execute(cycles);
 			return;

@@ -92,7 +92,7 @@ int main(void)
 		memory[5 * 16] = 63;
 		wrapped->Execute(3000000); /* oversized */
 		memory[5 * 16] = 1;
-		memory[0] = 8;
+		memory[0] = 2;
 		wrapped->Execute(3000000); /* specialized variant */
 		vuRegs[1].Mem = NULL;
 		wrapped->Execute(3000000);

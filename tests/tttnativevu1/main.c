@@ -361,7 +361,7 @@ static void mesh_variants(void)
 	setf(vu + 9 * 16, 2);
 	setf(vu + 9 * 16 + 12, .25f);
 	setf(vu + 8 * 16 + 12, .5f);
-	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 2);
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 3);
 	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
 	assert(fl(memory + 267 * 16) == 1.25f);
 	assert(fl(memory + 267 * 16 + 4) == .75f);
@@ -385,6 +385,74 @@ static void mesh_variants(void)
 		assert(!memcmp(memory, before_memory, sizeof(memory)));
 	}
 }
+static void reflection_setup(void)
+{
+	mesh_setup(0, 1);
+	wr(memory, 8);
+	setf(memory + 9 * 16, 0);
+	setf(memory + 9 * 16 + 4, 0);
+	setf(memory + 9 * 16 + 8, 1);
+	setf(memory + 8 * 16, 1);
+	setf(memory + 8 * 16 + 4, 0);
+	setf(memory + 8 * 16 + 8, 0);
+	wr(memory + 3 * 16 + 12, 0);
+	setf(vu + 31 * 16 + 12, 1);
+	setf(vu + 2 * 16 + 12, 1);
+	setf(vu + 9 * 16 + 12, .5f);
+	setf(vu + 512 + 23 * 16, .25f);
+	setf(vu + 1124, .125f);
+}
+static void mesh_reflection(void)
+{
+	unsigned i;
+	uint64_t cycles;
+	reflection_setup();
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 5);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(fl(memory + 267 * 16) == 0);
+	assert(fl(memory + 267 * 16 + 4) == .5f);
+	assert(fl(memory + 267 * 16 + 8) == 1);
+	assert(rd(memory + 268 * 16) == 64);
+	assert(rd(memory + 268 * 16 + 4) == 96);
+	assert(rd(memory + 268 * 16 + 8) == 128);
+	assert(rd(memory + 268 * 16 + 12) == 255);
+	assert(fl(vu + 512 + 23 * 16) == 1);
+	assert(fl(vu + 1124) == .25f);
+	assert(fl(vu + 18 * 16) == 2);
+	assert(fl(vu + 1024) == -1);
+	assert(rd(vu + 512 + 11 * 16) == 8);
+	assert(rd(vu + 512 + 26 * 16) == 0x16c);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 95);
+	reflection_setup();
+	setf(memory + 9 * 16, 3);
+	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 5);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(fl(memory + 267 * 16) == 0);
+	assert(fl(memory + 267 * 16 + 4) == 0);
+	assert(fl(memory + 267 * 16 + 8) == 0);
+	assert((rd(memory + 269 * 16 + 12) & 32768u) != 0);
+	assert(fl(vu + 18 * 16) == 1);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 80);
+	for (i = 0; i < 4; i++)
+	{
+		reflection_setup();
+		if (i == 0)
+			wr(vu + 21 * 16, 0x7fc00000);
+		if (i == 1)
+			setf(memory + 9 * 16 + 8, 0);
+		if (i == 2)
+			setf(memory + 8 * 16, 2097152);
+		if (i == 3)
+			wr(memory + 3 * 16 + 12, 0x7fc00000);
+		memcpy(before_vu, vu, sizeof(vu));
+		memcpy(before_memory, memory, sizeof(memory));
+		assert(!batch050_prepare(vu, memory, 0, &mesh_positions[0][0]));
+		assert(!memcmp(vu, before_vu, sizeof(vu)));
+		assert(!memcmp(memory, before_memory, sizeof(memory)));
+	}
+}
 static void mesh_rejects(void)
 {
 	unsigned i, saved = _mm_getcsr();
@@ -392,7 +460,7 @@ static void mesh_rejects(void)
 	{
 		mesh_setup(0, 2);
 		if (i == 0)
-			wr(memory, 8);
+			wr(memory, 2);
 		if (i == 1)
 			wr(memory + 5 * 16, 0x807fu);
 		if (i == 2)
@@ -406,7 +474,7 @@ static void mesh_rejects(void)
 		if (i == 7)
 		{
 			wr(memory + 5 * 16, 2);
-			wr(memory + 14 * 16, 8);
+			wr(memory + 14 * 16, 2);
 			wr(memory + 19 * 16, 32768u);
 		}
 		if (i == 8)
@@ -441,6 +509,7 @@ int main(void)
 		mesh_packet();
 		mesh_rejects();
 		mesh_variants();
+		mesh_reflection();
 	}
 	_mm_setcsr(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
