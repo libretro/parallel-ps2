@@ -109,7 +109,7 @@ static void mVUupdateFlags(mV, int reg, int regT1in, int regT2in, int modXYZW)
 	 * even). The VuOverflowHack GameDB entries are hereby harmless
 	 * no-ops; the exact pattern/event machinery still upgrades the
 	 * detector under the accuracy options. */
-	if (sFLAG.doFlag && mVU->ovfDetectOK)
+	if ((sFLAG.doFlag || (mVU->index && mFLAG.doFlag)) && mVU->ovfDetectOK)
 	{
 		PCSX2_ALIGN(16) static const u32 sse4_compvals[2][4] = {
 			{0x7f7fffff, 0x7f7fffff, 0x7f7fffff, 0x7f7fffff}, /* 1111 */
@@ -144,7 +144,8 @@ static void mVUupdateFlags(mV, int reg, int regT1in, int regT2in, int modXYZW)
 		xe_and32_ri(gprT2, AND_XYZW); /* Grab "Is FLT_MAX" bits from the previous calculation */
 		 xe_fwd_jcc32(Jcc_Zero, oJMP);
 
-		xe_or32_ri(sReg, 0x820000);
+		if (sFLAG.doFlag)
+			xe_or32_ri(sReg, 0x820000);
 		if (mFLAG.doFlag)
 		{
 			xe_shl32_ri(gprT2, 12); /* Add the results to the MAC Flag */

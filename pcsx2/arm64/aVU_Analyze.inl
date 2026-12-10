@@ -376,35 +376,7 @@ static __fi void mVUanalyzeR2(mV, int Ft, bool canBeNOP)
 /* ------------------------------------------------------------------
  * Sflag - Status Flag Opcodes
  * ------------------------------------------------------------------ */
-static __ri void flagSet(mV, bool setMacFlag)
-{
-	int curPC;
-	int calcOPS = 0;
-	int i, j;
-	curPC = iPC;
-
-	/* Check which ops need to do the flag settings, also check for runs of ops as they can do multiple calculations to get the sticky status flags (VP2)
-	 * Make sure we get the last 4 calculations (Bloody Roar 3, possibly others) */
-	for (i = mVUcount, j = 0; i > 0; i--, j++)
-	{
-		j += mVUstall;
-		incPC(-2);
-
-		if (calcOPS >= 4 && mVUup.VF_write.reg)
-			break;
-
-		if (sFLAG.doFlag && (j >= 3))
-		{
-			if (setMacFlag)
-				mFLAG.doFlag = 1;
-			sFLAG.doNonSticky = 1;
-			calcOPS++;
-		}
-	}
-
-	iPC = curPC;
-	setCode();
-}
+#include "../microVU/microVU_FlagDeps.inl"
 
 static __ri void mVUanalyzeSflag(mV, int It)
 {

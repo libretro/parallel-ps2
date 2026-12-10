@@ -284,7 +284,6 @@ static unsigned mesh_clip(unsigned clip, const float* v, float w)
 	return ((clip << 6) | spread[positive] | ((unsigned)spread[negative] << 1)) & 0xffffffu;
 #endif
 }
-#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 static unsigned reflection_mac(const float* x, unsigned mask)
 {
 	unsigned j, m = 0;
@@ -298,13 +297,31 @@ static unsigned reflection_mac(const float* x, unsigned mask)
 		}
 	return m;
 }
-#endif
+/* A completed VU program flushes one STATUS instance to all four slots.
+ * These shaders do not read STATUS; finite nonzero divisions clear no new
+ * exceptions. Reject stale or exceptional input before using that contract. */
+static int batch050_status_ready(const unsigned char* vu)
+{
+	unsigned status = rd(vu + 1168), arch, i;
+	if (status & 0xc0000u)
+		return 0;
+	arch = (status & 0xffff0000u) >> 14;
+	arch |= (status & 0xf00u) ? 1u : 0u;
+	arch |= (status & 0xf000u) ? 2u : 0u;
+	arch |= (status & 0xfu) ? 64u : 0u;
+	arch |= (status & 0xf0u) ? 128u : 0u;
+	if (rd(vu + 512 + 16 * 16) != arch)
+		return 0;
+	for (i = 1; i < 4; i++)
+		if (rd(vu + 1168 + i * 4) != status)
+			return 0;
+	return 1;
+}
 struct spherical_cache
 {
 	float reciprocal[TTT_VU1_MESH_MAX_VERTICES + 3u];
 	float angle[TTT_VU1_MESH_MAX_VERTICES + 3u];
 };
-#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Evaluate independent vertices together. Each lane retains the original
  * sequential powers and sum, with no reassociation or fused operations. */
 static void reflection_angles(float* values, unsigned count)
@@ -350,13 +367,10 @@ static void reflection_angles(float* values, unsigned count)
 	}
 #endif
 }
-#endif
 #include "native_mesh050.inl"
-#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 #define TTT_SPHERICAL_ANGULAR
 #include "native_mesh050.inl"
 #undef TTT_SPHERICAL_ANGULAR
-#endif
 
 
 static int finite_vec(const void* p)
@@ -845,13 +859,12 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	return 1;
 }
 
-#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Check the angular denominator before publication and return its ratio. */
 static int spherical_angular_safe(const unsigned char* vu, const unsigned char* input, float r, float* ratio)
 {
 	unsigned c, j;
 	float delta[3], norm[3], reflected[3], unit[3], sum, dot, normal;
-	if ((rd(vu + 1168) & 255u) != 255u || (rd(vu + 1168) & 0xc0000u))
+	if ((rd(vu + 1168) & 0xc0000u))
 		return 0;
 	for (j = 1; j < 4; j++)
 		if (rd(vu + 1168 + j * 4) != rd(vu + 1168) || rd(vu + 1136 + j * 4) != rd(vu + 1136))
@@ -881,7 +894,6 @@ static int spherical_angular_safe(const unsigned char* vu, const unsigned char* 
 
 	return 1;
 }
-#endif
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
@@ -939,9 +951,9 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 		return 0;
 	if (projected)
 	{
-		/* Sticky flags can include earlier pipeline intermediates. Keep
-		 * unsaturated startup histories on the original flag machinery. */
-		if ((rd(vu + 1168) & 255u) != 255u || !finite_bound(vu + 16u * 16u + 12u))
+		/* STATUS is carried unchanged; only the projected arithmetic and
+		 * the MAC instances consumed by the shader need validation here. */
+		if (!finite_bound(vu + 16u * 16u + 12u))
 			return 0;
 		for (i = 1; i < 4; i++)
 			if (rd(vu + 1168 + i * 4u) != rd(vu + 1168) || rd(vu + 1136 + i * 4u) != rd(vu + 1136))
@@ -1025,7 +1037,6 @@ done:
 	return result;
 }
 
-#if !defined(TTT_VU1_NEON) || defined(TTT_VU1_TEST)
 /* Extended preflight retains projections and visible reciprocal lengths,
  * then evaluates their arctangents together. Direct spherical endings and
  * mixed projected batches keep the original flag linker. Bit 64 identifies
@@ -1084,9 +1095,9 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
 		return 0;
 	if (projected)
 	{
-		/* Sticky flags can include earlier pipeline intermediates. Keep
-		 * unsaturated startup histories on the original flag machinery. */
-		if ((rd(vu + 1168) & 255u) != 255u || !finite_bound(vu + 16u * 16u + 12u))
+		/* STATUS is carried unchanged; only the projected arithmetic and
+		 * the MAC instances consumed by the shader need validation here. */
+		if (!finite_bound(vu + 16u * 16u + 12u))
 			return 0;
 		for (i = 1; i < 4; i++)
 			if (rd(vu + 1168 + i * 4u) != rd(vu + 1168) || rd(vu + 1136 + i * 4u) != rd(vu + 1136))
@@ -1184,18 +1195,11 @@ done:
 	return result;
 }
 
-#endif
-/* ARM keeps visible spherical batches on its original flag linker. The
- * clipped-only preflight rejects the first visible vertex before publication. */
+/* Both backends now keep unread STATUS independent of MAC dependencies. */
 static int batch050_prepare_native(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions, struct spherical_cache* cache, int angular)
 {
-#ifdef TTT_VU1_NEON
-	(void)cache;
-	(void)angular;
-#else
 	if (angular)
 		return batch050_angular_prepare(vu, mem, top, positions, cache);
-#endif
 	return batch050_prepare(vu, mem, top, positions);
 }
 
@@ -1249,6 +1253,8 @@ static int try_native(u32 cycles)
 		(pc == 0x55au && XXH64(vu->Micro + 0x2AD0u, 6u * 8u, 0) != 0x844492542A0C6ABBULL) ||
 		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL))
 		return 0;
+	if (pc == 0x50u && !batch050_status_ready((const unsigned char*)vu))
+		return 0;
 	if (!lrps2_vu1_native_ready())
 		return 0;
 	top = THREAD_VU1 ? vu1Thread.vifRegs.top : vif1Regs.top;
@@ -1287,11 +1293,9 @@ static int try_native(u32 cycles)
 	else if (pc == 0x50u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
-#ifndef TTT_VU1_NEON
 		if (i & 64u)
 			(void)batch050_angular_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0], &mesh_cache);
 		else
-#endif
 			(void)batch050_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);
 	}
 	else if (pc == 0x564u)

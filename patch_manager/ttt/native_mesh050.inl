@@ -9,7 +9,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0;
 	ttt_fp_state csr;
 	int cycle_adjust = 0;
-	unsigned mac = 0, status = rd(vu + 1168), arch, endpc, projected_ran = 0;
+	unsigned mac = 0, endpc, projected_ran = 0;
 	float *v = (float*)vu, normal[4], pos[4], lit[4], color[4], acc[4], screen[4], xyz[4], uv[4], q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
 	float delta[3], sum, reciprocal = fl(vu + 512 + 23 * 16), oldp = fl(vu + 1124), tx, tz;
 	uint64_t cyc;
@@ -261,7 +261,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 #ifdef TTT_SPHERICAL_ANGULAR
 			if (flags & 4u)
 			{
-				unsigned angular_vertex = 0, swap = 0, sx = 0, sz = 0, raw_mac = 0, azimuth_flags = 0;
+				unsigned angular_vertex = 0, swap = 0, sx = 0, sz = 0, azimuth_flags = 0;
 				for (c = 0; c < 3; c++)
 					delta[c] = v[21 * 4 + c] - fl(mem + (p + 3u) * 16u + c * 4u);
 				memcpy(pos, positions + vertex++ * 4, 16);
@@ -311,9 +311,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 					for (c = 0; c < 4; c++)
 						wr(v + 26 * 4 + c, rd(v + 18 * 4 + c) & 0x7fffffffu);
 					swap = (rd(v + 26 * 4) & 0x7fffffffu) < (rd(v + 26 * 4 + 2) & 0x7fffffffu);
-					for (c = 0; c < 4; c++)
-						normal[c] = v[18 * 4 + c] - (swap ? v[0] : v[c]);
-					raw_mac = reflection_mac(normal, 15);
+
 					sx = (rd(v + 18 * 4) & 0x80000000u) != 0;
 					sz = (rd(v + 18 * 4 + 2) & 0x80000000u) != 0;
 					if (swap)
@@ -342,10 +340,9 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 						acc[c] = mul(v[18 * 4 + c], v[9 * 4 + 3]);
 						uv[c] = add(acc[c], mul(v[4 + c], v[9 * 4 + 3]));
 					}
-					/* Match the original outgoing instances at a regular lit
-                     * tail. Direct spherical endings retain the linker. */
+					/* Only MAC is consumed by this program. STATUS remains
+                     * unchanged under the recompiler's separate dependency scan. */
 					azimuth_flags = reflection_mac(acc, 12);
-					status = (status & 0xfff000ffu) | (((sz || swap) ? azimuth_flags : raw_mac) << 8);
 					if (!sz)
 						mac = azimuth_flags;
 					projected_ran = 1;
@@ -463,7 +460,6 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 						mac |= 8u >> c;
 					v[22 * 4 + c] = add(v[c], v[3]);
 				}
-				status = (status & 0xfff000ffu) | mac | (mac << 8);
 				projected_ran = 1;
 
 				oldq = q;
@@ -576,20 +572,14 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 		if (header & 32768)
 			break;
 	}
-	/* No consumer observes intermediate flag instances during this borrow. */
+	/* Publish MAC only. The matched program never consumes STATUS, and
+     * admission proved its fresh incoming STATUS representation consistent. */
 	if (projected_ran)
 	{
-		arch = (status & 0xffff0000u) >> 14;
-		arch |= (status & 0xf00u) ? 1u : 0u;
-		arch |= (status & 0xf000u) ? 2u : 0u;
-		arch |= (status & 0xfu) ? 64u : 0u;
-		arch |= (status & 0xf0u) ? 128u : 0u;
-		wr(vu + 512 + 16 * 16, arch);
 		wr(vu + 512 + 17 * 16, mac);
 		for (c = 0; c < 4; c++)
 		{
 			wr(vu + 1136 + c * 4, mac);
-			wr(vu + 1168 + c * 4, status);
 		}
 	}
 

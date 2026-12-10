@@ -538,11 +538,10 @@ static void mesh_spherical_angular(void)
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(ttt_fp_get() == saved);
 }
-/* Exercise the arithmetic reference's negative-X and Z-correction exits.
- * Host admission must retain the ARM linker for both visible cases. */
-static void mesh_spherical_status(unsigned negative_z)
+/* Neither MAC-dependent exit makes the unread STATUS flag live. */
+static void mesh_spherical_status(unsigned negative_z, unsigned initial_status)
 {
-	unsigned i, expected;
+	unsigned i;
 	mesh_setup(0, 4);
 	wr(memory, 4);
 	wr(memory + 5 * 16, 4);
@@ -557,26 +556,48 @@ static void mesh_spherical_status(unsigned negative_z)
 	setf(vu + 9 * 16 + 12, 1);
 	for (i = 0; i < 4; i++)
 	{
-		wr(vu + 1168 + i * 4, 255);
+		wr(vu + 1168 + i * 4, initial_status);
 		setf(memory + (8 + 4 * i) * 16, negative_z ? 1 : 0);
 		setf(memory + (8 + 4 * i) * 16 + 4, negative_z ? 0 : 1);
 		setf(memory + (8 + 4 * i) * 16 + 8, 0);
 		setf(memory + (8 + 4 * i) * 16 + 12, -1);
 	}
+	wr(vu + 512 + 16 * 16, initial_status ? 0xc0 : 0);
+	assert(batch050_status_ready(vu));
 	memcpy(before_vu, vu, sizeof(vu));
 	memcpy(before_memory, memory, sizeof(memory));
-#ifdef TTT_VU1_NEON
-	assert(!batch050_prepare_native(vu, memory, 0, &mesh_positions[0][0], &mesh_cache, 1));
-#else
 	assert(batch050_prepare_native(vu, memory, 0, &mesh_positions[0][0], &mesh_cache, 1) == 97);
-#endif
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache) == 97);
 	assert(batch050_angular_prepared(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
-	expected = negative_z ? 0xc0ffu : 0x90ffu;
-	assert(rd(vu + 512 + 16 * 16) == 0xc2);
+	assert(rd(vu + 512 + 16 * 16) == (initial_status ? 0xc0u : 0u));
 	for (i = 0; i < 4; i++)
-		assert(rd(vu + 1168 + i * 4) == expected);
+		assert(rd(vu + 1168 + i * 4) == initial_status);
+}
+static void mesh_status_boundary(void)
+{
+	unsigned i;
+	mesh_setup(0, 1);
+	assert(batch050_status_ready(vu));
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 0xff);
+	assert(!batch050_status_ready(vu));
+	wr(vu + 512 + 16 * 16, 0xc0);
+	assert(batch050_status_ready(vu));
+	for (i = 1; i < 4; i++)
+	{
+		wr(vu + 1168 + i * 4, 0x10ff);
+		assert(!batch050_status_ready(vu));
+		wr(vu + 1168 + i * 4, 0xff);
+	}
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 0xc00ff);
+	wr(vu + 512 + 16 * 16, 0xf0);
+	assert(!batch050_status_ready(vu));
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 0x300ff);
+	wr(vu + 512 + 16 * 16, 0xcc);
+	assert(batch050_status_ready(vu));
 }
 static void mesh_variants(void)
 {
@@ -709,6 +730,7 @@ static void projected_setup(void)
 		setf(memory + 9 * 16 + i * 4, .5f);
 	for (i = 0; i < 4; i++)
 		wr(vu + 1168 + i * 4, 255);
+	wr(vu + 512 + 16 * 16, 0xc0);
 	setf(vu + 16 * 16 + 12, 1.5f);
 }
 static void mesh_projected(void)
@@ -735,9 +757,9 @@ static void mesh_projected(void)
 	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
 	assert(fl(vu + 19 * 16 + 8) == 16);
 	assert(rd(memory + 269 * 16 + 12) == 65535);
-	assert(rd(vu + 512 + 17 * 16) == 16 && rd(vu + 512 + 16 * 16) == 194);
+	assert(rd(vu + 512 + 17 * 16) == 16 && rd(vu + 512 + 16 * 16) == 192);
 	for (i = 0; i < 4; i++)
-		assert(rd(vu + 1136 + i * 4) == 16 && rd(vu + 1168 + i * 4) == 0x10ff);
+		assert(rd(vu + 1136 + i * 4) == 16 && rd(vu + 1168 + i * 4) == 0xff);
 	projected_setup();
 	setf(memory + 9 * 16 + 8, -3);
 	assert(batch050_prepare(vu, memory, 0, &mesh_positions[0][0]) == 9);
@@ -766,6 +788,17 @@ static void mesh_projected(void)
 		assert(!memcmp(vu, before_vu, sizeof(vu)));
 		assert(!memcmp(memory, before_memory, sizeof(memory)));
 	}
+	projected_setup();
+	for (i = 0; i < 4; i++)
+		wr(vu + 1168 + i * 4, 0);
+	wr(vu + 512 + 16 * 16, 0);
+	assert(batch050_status_ready(vu));
+	assert(batch050_prepare_native(vu, memory, 0, &mesh_positions[0][0], &mesh_cache, 0) == 9);
+	assert(batch050_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(vu + 512 + 16 * 16) == 0);
+	for (i = 0; i < 4; i++)
+		assert(rd(vu + 1168 + i * 4) == 0);
+
 }
 static void textured_setup(unsigned top, unsigned count)
 {
@@ -946,8 +979,11 @@ int main(void)
 		mesh_unlit();
 		mesh_spherical_clipped();
 		mesh_spherical_angular();
-		mesh_spherical_status(0);
-		mesh_spherical_status(1);
+		mesh_status_boundary();
+		mesh_spherical_status(0, 0xff);
+		mesh_spherical_status(0, 0);
+		mesh_spherical_status(1, 0xff);
+		mesh_spherical_status(1, 0);
 		mesh_reflection();
 		mesh_projected();
 		textured_packet();

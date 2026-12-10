@@ -121,7 +121,7 @@ static void mVUupdateFlags(mV, a64r reg, a64r regT1in, a64r regT2in, bool modXYZ
 	 * mul-family scoped. arm64 carries the threshold detector only;
 	 * the exact pattern/event machinery under the accuracy options
 	 * is x86-only for now (arm64 accuracy-parity ledger). */
-	if (sFLAG.doFlag && mVU->ovfDetectOK)
+	if ((sFLAG.doFlag || (mVU->index && mFLAG.doFlag)) && mVU->ovfDetectOK)
 	{
 		a64_label oJMP = A64_LABEL_INIT;
 		/* Calculate overflow */
@@ -133,7 +133,8 @@ static void mVUupdateFlags(mV, a64r reg, a64r regT1in, a64r regT2in, bool modXYZ
 		a64_and_imm(armAsm, gprT2, gprT2, AND_XYZW); /* Grab "Is FLT_MAX" bits from the previous calculation */
 		a64_cbz(armAsm, gprT2, &oJMP);
 
-		a64_orr_imm(armAsm, sReg, sReg, 0x820000);
+		if (sFLAG.doFlag)
+			a64_orr_imm(armAsm, sReg, sReg, 0x820000);
 		if (mFLAG.doFlag)
 		{
 			a64_lsl_imm(armAsm, gprT2, gprT2, 12); /* Add the results to the MAC Flag */
