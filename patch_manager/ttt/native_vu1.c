@@ -307,6 +307,8 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 			cycle_adjust -= 24 + 4 * (int)n;
 		else if (flags & 0x10u)
 			cycle_adjust -= 20 + 5 * (int)n;
+		else if (flags & 4u)
+			cycle_adjust -= 16;
 		else if (flags & 0x40u)
 			cycle_adjust -= 4;
 		else if (flags & 0x100u)
@@ -320,6 +322,13 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 			for (c = 0; c < 4; c++)
 				color[c] = mul(v[4 + c], fl(vu + 512 + 21 * 16));
 			color[3] = mul(color[3], v[8 * 4 + 3]);
+			convert(color, 0, 0, 1);
+		}
+		if ((flags & 4u) && !(flags & 0x19u))
+		{
+			memcpy(uv, v + 24 * 4, 16);
+			for (c = 0; c < 4; c++)
+				color[c] = mul(v[4 + c], fl(vu + 512 + 21 * 16));
 			convert(color, 0, 0, 1);
 		}
 		for (i = 0; i < n; i++)
@@ -501,6 +510,64 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				d += 3;
 				continue;
 			}
+
+			/* prepare() proved that every spherical vertex takes the clipped
+			 * branch. The arctangent path and its delayed flags stay on LLE. */
+			if (flags & 4u)
+			{
+				for (c = 0; c < 3; c++)
+					delta[c] = v[21 * 4 + c] - fl(mem + (p + 3u) * 16u + c * 4u);
+				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
+				oldp = reciprocal;
+				reciprocal = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(sum))));
+				memcpy(pos, positions + vertex++ * 4, 16);
+				acc[3] = add(v[6 * 4 + 3], v[0]);
+				screen[3] = add(acc[3], mul(v[5 * 4 + 3], pos[3]));
+				oldq = q;
+				q = dv(v[3], pos[3]);
+				for (c = 0; c < 3; c++)
+				{
+					screen[c] = mul(pos[c], q);
+					acc[c] = v[c] - v[3];
+					xyz[c] = add(acc[c], mul(v[31 * 4 + c], screen[c]));
+					delta[c] = mul(delta[c], reciprocal);
+				}
+				if (screen[3] > v[9 * 4 + 2])
+					screen[3] = v[9 * 4 + 2];
+				if (screen[3] <= v[0])
+					screen[3] = v[0];
+				clip = mesh_clip(clip, xyz, v[3]);
+				convert(screen, 0, 0, 16);
+				uv[2] = v[4 + 2];
+				for (c = 0; c < 3; c++)
+					uv[c] = mul(uv[c], q);
+				memcpy(mem + d * 16u, uv, 16);
+				memcpy(mem + (d + 1u) * 16u, color, 16);
+				memcpy(mem + (d + 2u) * 16u, screen, 16);
+				wr(mem + (d + 2u) * 16u + 12u, 32768u | (rd(screen + 3) & 65535u));
+				if (i + 1u == n)
+				{
+					memcpy(v + 15 * 4, pos, 16);
+					memcpy(v + 16 * 4, screen, 16);
+					memcpy(v + 17 * 4, xyz, 12);
+					memcpy(v + 20 * 4, color, 16);
+					memcpy(v + 22 * 4, delta, 12);
+					v[22 * 4 + 3] = reciprocal;
+					memcpy(v + 24 * 4, uv, 16);
+					load(v, 18, mem, p + 2);
+					load(v, 14, mem, p + 7);
+					for (c = 1; c < 3; c++)
+						v[26 * 4 + c] = mul(v[18 * 4 + c], delta[c]);
+					wr(vu + 512 + 1 * 16, 32768u | (rd(screen + 3) & 65535u));
+					wr(vu + 512 + 2 * 16, rd(screen + 3) & 65535u);
+					wr(vu + 512 + 3 * 16, d);
+					wr(vu + 512 + 11 * 16, 0x400u);
+				}
+				cycle_adjust += 6;
+				p += 4;
+				d += 3;
+				continue;
+			}
 			if ((flags & 0x100u) && !(flags & 0x40u))
 			{
 				memcpy(pos, positions + vertex * 4, 16);
@@ -657,6 +724,8 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 			endpc = 0x193u;
 		else if (flags & 0x10u)
 			endpc = 0xdau;
+		else if (flags & 4u)
+			endpc = 0x246u;
 		else if ((flags & 0x100u) && !(flags & 0x40u))
 			endpc = 0x126u;
 	}
@@ -1156,12 +1225,13 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
- * Return validity plus signature bits: 2 environment, 4 reflection, 8 projected, 16 unlit. */
+ * Return validity plus signature bits: 2 environment, 4 reflection, 8 projected, 16 unlit, 32 clipped spherical. */
 static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
 {
-	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0, reflection = 0, projected = 0, unlit = 0;
+	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0, reflection = 0, projected = 0, unlit = 0, spherical = 0;
 	unsigned csr;
-	float input[4], w, delta[3], length;
+	float input[4], w, delta[3], length, xyz[4], q;
+	unsigned clip = 0;
 	int result = 0;
 	if (top > 768u)
 		return 0;
@@ -1172,16 +1242,22 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 		flags = rd(mem + p * 16u) & 65535u;
 		header = rd(mem + (p + 5u) * 16u) & 65535u;
 		n = header & 32767u;
-		if ((flags & ~0x3d9u) || n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
+		if ((flags & ~0x3ddu) || n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
 			return 0;
 		/* The clipped branch still multiplies UV by this carried scale. */
 		if (n && (flags & 8u) && !finite_bound(mem + (p + 3u) * 16u + 12u))
 			return 0;
 		total += n;
-		if (n && (flags & 0x100u) && !(flags & 0x59u))
+		if (n && (flags & 0x100u) && !(flags & 0x5du))
 			projected = 1;
 		if (n && (flags & 0x10u) && !(flags & 9u))
 			unlit = 1;
+		if (n && (flags & 4u) && !(flags & 0x19u))
+		{
+			spherical = 1;
+			if (!finite_bound(mem + (p + 5u) * 16u) || !finite_bound(mem + (p + 5u) * 16u + 4u))
+				return 0;
+		}
 		if (n && (flags & 8u))
 			reflection = 1;
 		if (n && (flags & 1u))
@@ -1211,7 +1287,7 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 			if (rd(vu + 1168 + i * 4u) != rd(vu + 1168) || rd(vu + 1136 + i * 4u) != rd(vu + 1136))
 				return 0;
 	}
-	if (reflection && !finite_vec(vu + 21u * 16u))
+	if ((reflection || spherical) && !finite_vec(vu + 21u * 16u))
 		return 0;
 	if (environment)
 	{
@@ -1221,6 +1297,10 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 		if (!finite_bound(vu + 512u + 21u * 16u))
 			return 0;
 	}
+	if (spherical && !finite_bound(vu + 512u + 21u * 16u))
+		return 0;
+	if (spherical && projected)
+		return 0;
 	csr = _mm_getcsr();
 	_mm_setcsr(0xffc0);
 	p = top;
@@ -1228,6 +1308,9 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 	{
 		flags = rd(mem + p * 16u) & 65535u;
 		n = rd(mem + (p + 5u) * 16u) & 32767u;
+		if (spherical)
+			for (i = 0; i < 3; i++)
+				clip = mesh_clip(clip, (const float*)(vu + 31u * 16u), fl(vu + 12u));
 		p += 6u;
 		for (i = 0; i < n; i++, p += 4u)
 		{
@@ -1239,7 +1322,7 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 					goto done;
 				input[c] = fl(mem + (p + 3u) * 16u + c * 4u);
 			}
-			if (flags & 8u)
+			if ((flags & 8u) || ((flags & 4u) && !(flags & 0x19u)))
 			{
 				/* Normals <= 2^20 keep reflected UV products finite even
 				 * at the other 2^30 input bounds. Bound the reciprocal too. */
@@ -1249,7 +1332,8 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 					if ((rd(mem + (p + 2u) * 16u + c * 4u) & 0x7fffffffu) > 0x49800000u)
 						goto done;
 				}
-				delta[1] = mul(delta[1], fl(vu + 31u * 16u + 12u));
+				if (flags & 8u)
+					delta[1] = mul(delta[1], fl(vu + 31u * 16u + 12u));
 				length = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
 				if (!(length >= 0.0000000000009094947017729282379150390625f))
 					goto done;
@@ -1259,10 +1343,23 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 			w = positions[vertex * 4u + 3u];
 			if (!(w >= 0.00000095367431640625f || w <= -0.00000095367431640625f))
 				goto done;
+			if (spherical)
+			{
+				/* Carried UV is repeatedly scaled; |Q| <= 1 bounds the product.
+				 * Reject before publication if any spherical vertex is visible. */
+				if ((flags & 4u) && !(flags & 0x19u) && !(w >= 1 || w <= -1))
+					goto done;
+				q = dv(fl(vu + 12u), w);
+				for (c = 0; c < 3; c++)
+					xyz[c] = add(fl(vu + c * 4u) - fl(vu + 12u), mul(fl(vu + 31u * 16u + c * 4u), mul(positions[vertex * 4u + c], q)));
+				clip = mesh_clip(clip, xyz, fl(vu + 12u));
+				if ((flags & 4u) && !(flags & 0x19u) && !(clip & 0x3ffffu))
+					goto done;
+			}
 			vertex++;
 		}
 	}
-	result = 1 | (environment ? 2 : 0) | (reflection ? 4 : 0) | (projected ? 8 : 0) | (unlit ? 16 : 0);
+	result = 1 | (environment ? 2 : 0) | (reflection ? 4 : 0) | (projected ? 8 : 0) | (unlit ? 16 : 0) | (spherical ? 32 : 0);
 done:
 	_mm_setcsr(csr);
 	return result;
@@ -1333,7 +1430,8 @@ static int try_native(u32 cycles)
 		if (!i || ((i & 2u) && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL) ||
 			((i & 4u) && XXH64(vu->Micro + 0x940u, 70u * 8u, 0) != 0xF91BCA4AAF2B5E19ULL) ||
 			((i & 8u) && XXH64(vu->Micro + 0x810u, 38u * 8u, 0) != 0xEA194F179F12303DULL) ||
-			((i & 16u) && XXH64(vu->Micro + 0x5B0u, 36u * 8u, 0) != 0x483B0C4890E824DDULL))
+			((i & 16u) && XXH64(vu->Micro + 0x5B0u, 36u * 8u, 0) != 0x483B0C4890E824DDULL) ||
+			((i & 32u) && XXH64(vu->Micro + 0xDE0u, 138u * 8u, 0) != 0xFD46E593FF79CEFFULL))
 			return 0;
 	}
 	before = vu->cycle;
@@ -1391,7 +1489,7 @@ static void native_execute(u32 cycles)
 			return;
 		}
 		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
-		if ((pc == 0x50u && (rd(vu->Mem + top * 16u) & ~0x3d9u & 65535u)) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
+		if ((pc == 0x50u && (rd(vu->Mem + top * 16u) & ~0x3ddu & 65535u)) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
 		{
 			vucpu_rec_vu1.Execute(cycles);
 			return;

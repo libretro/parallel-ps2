@@ -445,6 +445,36 @@ static void mesh_unlit(void)
 			assert(cycles == 171 && _mm_getcsr() == saved);
 		}
 }
+/* A native spherical batch must never enter its arctangent branch.
+ * Rejection leaves all architectural state and borrowed input intact. */
+static void mesh_spherical_clipped(void)
+{
+	unsigned top, i, saved = _mm_getcsr();
+	uint64_t cycles;
+	for (top = 0; top <= 512; top += 512)
+	{
+		mesh_setup(top, 4);
+		wr(memory + top * 16, 4);
+		for (i = 0; i < 4; i++)
+			setf(memory + (top + 9 + 4 * i) * 16, 3);
+		memcpy(before_memory, memory, sizeof(memory));
+		assert(batch050_prepare(vu, memory, top, &mesh_positions[0][0]) == 33);
+		assert(batch050_prepared(vu, memory, top, &mesh_positions[0][0]));
+		assert(rd(vu + 512 + 26 * 16) == 0x246 && rd(vu + 512 + 11 * 16) == 0x400);
+		for (i = 0; i < 4; i++)
+			assert(rd(memory + (top + 269 + 3 * i) * 16 + 12) == 32780u);
+		assert(!memcmp(memory, before_memory, (top + 262) * 16));
+		memcpy(&cycles, vu + 1080, 8);
+		assert(cycles == 219 && _mm_getcsr() == saved);
+		mesh_setup(top, 4);
+		wr(memory + top * 16, 4);
+		memcpy(before_memory, memory, sizeof(memory));
+		memcpy(before_vu, vu, sizeof(vu));
+		assert(!batch050_prepare(vu, memory, top, &mesh_positions[0][0]));
+		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+		assert(_mm_getcsr() == saved);
+	}
+}
 static void mesh_variants(void)
 {
 	unsigned i;
@@ -807,6 +837,7 @@ int main(void)
 		mesh_rejects();
 		mesh_variants();
 		mesh_unlit();
+		mesh_spherical_clipped();
 		mesh_reflection();
 		mesh_projected();
 		textured_packet();
