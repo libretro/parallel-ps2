@@ -607,6 +607,120 @@ static void mesh_projected(void)
 		assert(!memcmp(memory, before_memory, sizeof(memory)));
 	}
 }
+static void textured_setup(unsigned top, unsigned count)
+{
+	unsigned i;
+	mesh_setup(top, count);
+	for (i = 0; i < 3; i++)
+		setf(vu + (28 + i) * 16 + i * 4, 1);
+	setf(vu + 16 * 16 + 12, .5f);
+	setf(vu + 20 * 16, 16);
+	setf(vu + 20 * 16 + 4, 32);
+	setf(vu + 20 * 16 + 8, 64);
+	setf(vu + 512 + 21 * 16, 128);
+	wr(vu + 512 + 13 * 16, 32768);
+	for (i = 0; i < count; i++)
+	{
+		setf(memory + (top + 9 + i * 4) * 16, .25f + .25f * (float)i);
+		setf(memory + (top + 9 + i * 4) * 16 + 4, .5f + .25f * (float)i);
+		setf(memory + (top + 9 + i * 4) * 16 + 8, .75f + .125f * (float)i);
+	}
+}
+static void textured_packet(void)
+{
+	unsigned i, p, saved = _mm_getcsr();
+	uint64_t cycles;
+	textured_setup(0, 2);
+	memcpy(before_vu, vu, sizeof(vu));
+	memcpy(before_memory, memory, sizeof(memory));
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(_mm_getcsr() == saved);
+	for (i = 0; i < 2; i++)
+	{
+		p = (267 + i * 3) * 16;
+		assert(fl(memory + p) == .25f + .25f * (float)i);
+		assert(fl(memory + p + 4) == .5f + .25f * (float)i && fl(memory + p + 8) == 1);
+		assert(rd(memory + p + 16) == 16 && rd(memory + p + 20) == 32 && rd(memory + p + 28) == 128);
+		assert(rd(memory + p + 32) == 4 + i * 4 && rd(memory + p + 36) == 8 + i * 4);
+		assert(rd(memory + p + 40) == 12 + i * 2 && rd(memory + p + 44) == 0);
+	}
+	assert(rd(vu + 512 + 5 * 16) == 14 && rd(vu + 512 + 6 * 16) == 270);
+	assert(rd(vu + 512 + 4 * 16) == 8 && rd(vu + 512 + 3 * 16) == 3);
+	assert(rd(vu + 512 + 26 * 16) == 0x3a2 && rd(vu + 17 * 16 + 12) == 8);
+	assert(fl(vu + 16 * 16 + 12) == .5f && fl(vu + 1024) == .5f);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 72);
+	textured_setup(0, 1);
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(vu + 512 + 6 * 16) == 267 && rd(vu + 512 + 3 * 16) == 8);
+	assert(rd(memory + 269 * 16) == 4);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 56);
+	textured_setup(0, 0);
+	wr(vu + 512 + 4 * 16, 7);
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(vu + 512 + 6 * 16) == 259 && rd(vu + 512 + 4 * 16) == 7);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 38);
+	textured_setup(0, 2);
+	wr(memory + 5 * 16, 2);
+	memcpy(memory + 15 * 16, memory + 1 * 16, 5 * 16);
+	wr(memory + 19 * 16, 32768);
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(vu + 512 + 5 * 16) == 20 && rd(vu + 512 + 6 * 16) == 270);
+	assert(rd(memory + 268 * 16) == 0 && rd(memory + 268 * 16 + 12) == 128);
+	memcpy(&cycles, vu + 1080, 8);
+	assert(cycles == 87);
+	textured_setup(0, 3);
+	setf(memory + 9 * 16, 3);
+	wr(vu + 512 + 18 * 16, 0xffffff);
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(memory + 269 * 16 + 12) == 32768);
+	assert(rd(memory + 272 * 16 + 12) == 65535 && rd(memory + 275 * 16 + 12) == 65535);
+	assert(rd(vu + 512 + 11 * 16) == 32768 && rd(vu + 512 + 18 * 16) == 4096);
+	textured_setup(512, TTT_VU1_MESH_MAX_VERTICES);
+	assert(batch3a2_prepare(vu, memory, 512, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 512, &mesh_positions[0][0]));
+	textured_setup(0, 1);
+	wr(vu + 20 * 16, 0x7fc00000);
+	wr(vu + 20 * 16 + 4, 0xffc00000);
+	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
+	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
+	assert(rd(memory + 268 * 16) == 0x7fffffff && rd(memory + 268 * 16 + 4) == 0x80000000);
+}
+static void textured_rejects(void)
+{
+	unsigned i, saved = _mm_getcsr();
+	for (i = 0; i < 8; i++)
+	{
+		textured_setup(0, 1);
+		if (i == 0)
+			setf(vu + 13 * 16 + 12, 0);
+		if (i == 1)
+			wr(vu + 16 * 16, 0x7fc00000);
+		if (i == 2)
+			wr(vu + 18 * 16, 0x7fc00000);
+		if (i == 3)
+			wr(vu + 25 * 16, 0x7fc00000);
+		if (i == 4)
+			wr(vu + 28 * 16, 0x7f800000);
+		if (i == 5)
+			wr(memory + 9 * 16, 0x7fc00000);
+		if (i == 6)
+			wr(memory + 5 * 16, 0x8000u | 63u);
+		memcpy(before_vu, vu, sizeof(vu));
+		memcpy(before_memory, memory, sizeof(memory));
+		assert(!batch3a2_prepare(vu, memory, i == 7 ? 768 : 0, &mesh_positions[0][0]));
+		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+		assert(_mm_getcsr() == saved);
+	}
+}
 static void mesh_rejects(void)
 {
 	unsigned i, saved = _mm_getcsr();
@@ -667,6 +781,8 @@ int main(void)
 		mesh_variants();
 		mesh_reflection();
 		mesh_projected();
+		textured_packet();
+		textured_rejects();
 	}
 	_mm_setcsr(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");

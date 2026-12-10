@@ -86,10 +86,13 @@ int main(void)
 		vuRegs[1].VI[12].UL = 32767;
 		vuRegs[1].VI[REG_TPC].UL = 0x320;
 		wrapped->Execute(3000000); /* unknown flat program signature */
+		vuRegs[1].VI[REG_TPC].UL = 0x3a2;
+		memory[5 * 16] = 1;
+		wrapped->Execute(3000000); /* unknown textured program signature */
 		vuRegs[1].VI[REG_TPC].UL = 0x50;
 		memory[5 * 16] = 1;
 		wrapped->Execute(3000000); /* nonempty, unknown mesh signature */
-		assert(executes == 7 && !kicks && !ends);
+		assert(executes == 8 && !kicks && !ends);
 		memory[5 * 16] = 0;
 		wrapped->Execute(3000000); /* empty */
 		memory[5 * 16] = 63;
@@ -100,7 +103,7 @@ int main(void)
 		vuRegs[1].Mem = NULL;
 		wrapped->Execute(3000000);
 		vuRegs[1].Mem = memory;
-		assert(executes == 11 && !kicks && !ends);
+		assert(executes == 12 && !kicks && !ends);
 	}
 	lrps2_ttt_vu1_configure(1);
 	assert(waits == 1 && CpuVU1 == wrapped);

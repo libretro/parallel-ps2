@@ -898,6 +898,212 @@ static int batch320_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	return 1;
 }
 
+/* Validate the full input/output borrow and retain the projections needed
+ * to prove every reciprocal safe before any previous packet is published. */
+static int batch3a2_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
+{
+	unsigned p = top, d = top + 256u, segments = 0, total = 0, n, tag, i, j, c, vertex = 0, step2 = 8, step3 = 3, advance, out_end = 0, csr;
+	float input[4], w;
+	int result = 0;
+	if (top > 768u || !finite_bound(vu + 512u + 21u * 16u))
+		return 0;
+	for (;;)
+	{
+		if (++segments > TTT_VU1_MESH_MAX_SEGMENTS || p + 10u > 1024u || p + 6u > top + 256u)
+			return 0;
+		tag = rd(mem + (p + 5u) * 16u) & 65535u;
+		n = tag & 32767u;
+		if (n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
+			return 0;
+		if (d + 11u > out_end)
+			out_end = d + 11u;
+		total += n;
+		for (i = 0; i < n; i++)
+		{
+			if (d + 3u > out_end)
+				out_end = d + 3u;
+			advance = step3;
+			step3 = step2;
+			step2 = 3;
+			d += advance;
+		}
+		step2 = 8;
+		p += 6u + 4u * n;
+		if (!n || (tag & 32768u))
+			break;
+	}
+	if (total > TTT_VU1_MESH_MAX_VERTICES || out_end > 1024u || d + step3 + 3u > 1024u || p + 4u > 1024u)
+		return 0;
+	for (i = 10; i < 14; i++)
+		if (!finite_vec(vu + i * 16u))
+			return 0;
+	for (i = 28; i < 32; i++)
+		if (!finite_vec(vu + i * 16u))
+			return 0;
+	if (!finite_vec(vu + 16 * 16) || !finite_vec(vu + 18 * 16) || !finite_vec(vu + 21 * 16) || !finite_vec(vu + 25 * 16))
+		return 0;
+	csr = _mm_getcsr();
+	_mm_setcsr(0xffc0);
+	p = top;
+	for (j = 0; j < segments; j++)
+	{
+		n = rd(mem + (p + 5u) * 16u) & 32767u;
+		p += 6u;
+		for (i = 0; i < n; i++, p += 4u)
+		{
+			for (c = 0; c < 3; c++)
+			{
+				if (!finite_bound(mem + (p + 3u) * 16u + c * 4u))
+					goto done;
+				input[c] = fl(mem + (p + 3u) * 16u + c * 4u);
+			}
+			input[3] = 1;
+			transform_pair(positions + vertex * 4u, vu, 10, input, 4, 0, NULL, 0);
+			w = positions[vertex * 4u + 3u];
+			if (!(w >= 0.00000095367431640625f || w <= -0.00000095367431640625f))
+				goto done;
+			vertex++;
+		}
+	}
+	result = 1;
+done:
+	_mm_setcsr(csr);
+	return result;
+}
+static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
+{
+	const float* v = (const float*)vu;
+	float current[4], fixed[4], clipvec[4], raw_uv[4], uv[4], previous_uv[4], position[4], prefetch[4], offset[4], colour[4], acc[4], texture[4];
+	float q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
+	unsigned p = top, d = top + 256u, segments = 0, total = 0, vertex = 0, n, tag, i, c, lastn, last_header = top, step2 = 8, step3 = 3, advance = rd(vu + 512 + 4 * 16), clip = 0, adc, masked = rd(vu + 512 + 11 * 16), csr = _mm_getcsr();
+	_mm_setcsr(0xffc0);
+	memcpy(current, vu + 16 * 16, 16);
+	memcpy(fixed, vu + 17 * 16, 16);
+	memcpy(clipvec, vu + 18 * 16, 16);
+	memcpy(uv, vu + 25 * 16, 16);
+	memcpy(previous_uv, vu + 26 * 16, 16);
+	memcpy(position, vu + 15 * 16, 16);
+	memcpy(colour, vu + 20 * 16, 16);
+	for (c = 0; c < 4; c++)
+		offset[c] = add(v[c], v[3]);
+	for (;;)
+	{
+		segments++;
+		last_header = p;
+		/* Header input is disjoint from all output and stays immutable. */
+		memcpy(mem + (d + 6u) * 16u, mem + (p + 1u) * 16u, 5u * 16u);
+		colour[3] = mul(v[1 * 4 + 3], fl(vu + 512 + 21 * 16));
+		convert(colour, 0, 0, 1);
+		tag = rd(mem + (p + 5u) * 16u) & 65535u;
+		n = tag & 32767u;
+		lastn = n;
+		total += n;
+		memcpy(raw_uv, mem + (p + 5u) * 16u, 16);
+		memcpy(prefetch, mem + (p + 9u) * 16u, 16);
+		p += 6u;
+		for (i = 0; i < n; i++)
+		{
+			advance = step3;
+			step3 = step2;
+			step2 = 3;
+			memcpy(position, positions + vertex * 4u, 16);
+			vertex++;
+			clip = mesh_clip(clip, clipvec, v[3]);
+			memcpy(mem + (d + 2u) * 16u, fixed, 16);
+			memcpy(mem + d * 16u, previous_uv, 16);
+			memcpy(mem + (d + 1u) * 16u, colour, 16);
+			raw_uv[2] = mul(v[1 * 4 + 2], v[3]);
+			transform_pair(texture, vu, 28, (const float*)(mem + (p + 3u) * 16u), 3, 0, NULL, 0);
+			oldq = q;
+			q = dv(v[3], position[3]);
+			for (c = 0; c < 2; c++)
+				raw_uv[c] = add(texture[c], mul(v[21 * 4 + c], v[3]));
+			adc = (clip & 0x3ffffu) ? 65535u : 0u;
+			masked = adc & rd(vu + 512 + 13 * 16);
+			for (c = 0; c < 4; c++)
+			{
+				acc[c] = mul(v[31 * 4 + c], current[c]);
+				clipvec[c] = acc[c] - mul(offset[c], v[1 * 4 + 3]);
+			}
+			/* The unused final prefetch can alias a written prefix. Capture
+			 * it here, before the final two output vertices are flushed. */
+			if (i + 1u == n)
+				memcpy(prefetch, mem + (p + 7u) * 16u, 16);
+			memcpy(fixed, current, 16);
+			convert(fixed, 0, 0, 16);
+#ifdef TTT_VU1_SCALAR
+			for (c = 0; c < 4; c++)
+				previous_uv[c] = mul(uv[c], v[3]);
+#else
+			_mm_storeu_ps(previous_uv, _mm_mul_ps(_mm_loadu_ps(uv), _mm_set1_ps(v[3])));
+#endif
+			wr(mem + (d + 2u) * 16u + 12u, masked);
+			for (c = 0; c < 3; c++)
+			{
+				current[c] = mul(position[c], q);
+				uv[c] = mul(raw_uv[c], q);
+			}
+			p += 4u;
+			d += advance;
+		}
+		step2 = 8;
+		if (!n || (tag & 32768u))
+			break;
+	}
+	/* Two vertices remain in flight when the guest reaches its end bit. */
+	clip = mesh_clip(clip, clipvec, v[3]);
+	memcpy(mem + (d + 2u) * 16u, fixed, 16);
+	memcpy(mem + d * 16u, previous_uv, 16);
+	memcpy(mem + (d + 1u) * 16u, colour, 16);
+	for (c = 0; c < 4; c++)
+	{
+		acc[c] = mul(v[31 * 4 + c], current[c]);
+		clipvec[c] = acc[c] - mul(offset[c], v[1 * 4 + 3]);
+	}
+	memcpy(fixed, current, 16);
+	convert(fixed, 0, 0, 16);
+	wr(mem + (d + 2u) * 16u + 12u, (clip & 0x3ffffu) ? 65535u : 0u);
+	clip = mesh_clip(clip, clipvec, v[3]);
+	d += step3;
+	memcpy(mem + (d + 2u) * 16u, fixed, 16);
+	memcpy(mem + d * 16u, uv, 16);
+	memcpy(mem + (d + 1u) * 16u, colour, 16);
+	adc = (clip & 0x3ffffu) ? 65535u : 0u;
+	wr(mem + (d + 2u) * 16u + 12u, adc);
+	/* Only this owner can observe the register bank during the batch. */
+	memcpy(vu + 14 * 16, prefetch, 16);
+	memcpy(vu + 15 * 16, position, 16);
+	memcpy(vu + 16 * 16, current, 16);
+	memcpy(vu + 17 * 16, fixed, 16);
+	memcpy(vu + 18 * 16, clipvec, 16);
+	memcpy(vu + 19 * 16, mem + (last_header + 4u) * 16u, 16);
+	memcpy(vu + 20 * 16, colour, 16);
+	memcpy(vu + 23 * 16, mem + (last_header + 3u) * 16u, 16);
+	memcpy(vu + 24 * 16, raw_uv, 16);
+	memcpy(vu + 25 * 16, uv, 16);
+	memcpy(vu + 26 * 16, previous_uv, 16);
+	memcpy(vu + 27 * 16, offset, 16);
+	memcpy(vu + 1024, acc, 16);
+	wr(vu + 512 + 1 * 16, adc);
+	wr(vu + 512 + 2 * 16, step2);
+	wr(vu + 512 + 3 * 16, step3);
+	wr(vu + 512 + 4 * 16, advance);
+	wr(vu + 512 + 5 * 16, p);
+	wr(vu + 512 + 6 * 16, d);
+	wr(vu + 512 + 7 * 16, top + 262u);
+	wr(vu + 512 + 8 * 16, 0);
+	wr(vu + 512 + 9 * 16, tag);
+	wr(vu + 512 + 11 * 16, masked);
+	wr(vu + 512 + 18 * 16, clip);
+	for (c = 0; c < 4; c++)
+		wr(vu + 1152 + c * 4, clip);
+	memcpy(vu + 512 + 22 * 16, &q, 4);
+	memcpy(vu + 1120, &oldq, 4);
+	setup_cycles(vu, 16u * total + 17u * segments + 23u - (lastn ? 0u : 2u), 0x3a2u);
+	_mm_setcsr(csr);
+	return 1;
+}
+
 /* At most 256 input quadwords, disjoint from output at top + 262.
  * Keep validated projections to avoid doing their matrix multiply twice.
  * No VU state or output is changed before the complete batch is accepted.
@@ -1039,22 +1245,23 @@ static int try_native(u32 cycles)
 	float positions[TTT_VU1_MESH_MAX_VERTICES][4];
 	VURegs* vu = &vuRegs[1];
 	pc = vu->VI[REG_TPC].UL;
-	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
+	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x3a2u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
 		!EmuConfig.Speedhacks.vuFlagHack || CHECK_XGKICKHACK || CHECK_VU_EXACTMUL || CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTDIV ||
 		(EmuConfig.Cpu.VU1FPCR.bitmask & 0xFFFFu) != 0xFFC0u || !vu->Mem || !vu->Micro)
 		return 0;
 	if (!THREAD_VU1 && !(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100u))
 		return 0;
-	if (pc == 0x320u && (vu->VI[12].UL & 65535u) != 32767u)
+	if ((pc == 0x320u || pc == 0x3a2u) && (vu->VI[12].UL & 65535u) != 32767u)
 		return 0;
 	if (pc == 0x564u && rd(&vu->VI[REG_I].UL) != 0x43000000u)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x320u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
+		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x320u || pc == 0x3a2u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
 			return 0;
 	if ((pc == 0x32u && XXH64(vu->Micro + 0x190u, 19u * 8u, 0) != 0x8300432DD6672492ULL) ||
 		(pc == 0x50u && XXH64(vu->Micro + 0x280u, 102u * 8u, 0) != 0xB24F701299A0C875ULL) ||
 		(pc == 0x320u && XXH64(vu->Micro + 0x1900u, 52u * 8u, 0) != 0xA7334FA514B2DC55ULL) ||
+		(pc == 0x3a2u && XXH64(vu->Micro + 0x1D10u, 56u * 8u, 0) != 0xECB42746D24C29A7ULL) ||
 		(pc == 0x55au && XXH64(vu->Micro + 0x2AD0u, 6u * 8u, 0) != 0x844492542A0C6ABBULL) ||
 		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL))
 		return 0;
@@ -1064,6 +1271,8 @@ static int try_native(u32 cycles)
 	/* Validate every borrow and division before XGKICK publishes anything.
   * Prepared projected positions avoid recomputing that validated work. */
 	if (pc == 0x320u && !batch320_prepare((const unsigned char*)vu, vu->Mem, top))
+		return 0;
+	if (pc == 0x3a2u && !batch3a2_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]))
 		return 0;
 	if (pc == 0x564u && !batch564_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]))
 		return 0;
@@ -1082,6 +1291,11 @@ static int try_native(u32 cycles)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
 		(void)batch320_prepared((unsigned char*)vu, vu->Mem, top);
+	}
+	else if (pc == 0x3a2u)
+	{
+		mVU_XGKICK_(vu->VI[7].UL);
+		(void)batch3a2_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);
 	}
 	else if (pc == 0x50u)
 	{
@@ -1113,10 +1327,10 @@ static void native_start(u32 pc) { vucpu_rec_vu1.SetStartPC(pc); }
 static void native_execute(u32 cycles)
 {
 	VURegs* vu = &vuRegs[1];
-	unsigned top, n;
+	unsigned top, n, pc = vu->VI[REG_TPC].UL;
 	/* Most mesh calls are empty or use specialized programs. Keep their
 	 * fallback outside the prepared kernel's larger stack frame. */
-	if (vu->VI[REG_TPC].UL == 0x50u)
+	if (pc == 0x50u || pc == 0x3a2u)
 	{
 		top = THREAD_VU1 ? vu1Thread.vifRegs.top : vif1Regs.top;
 		if (!vu->Mem || top > 768u)
@@ -1125,7 +1339,7 @@ static void native_execute(u32 cycles)
 			return;
 		}
 		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
-		if ((rd(vu->Mem + top * 16u) & ~0x3c9u & 65535u) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
+		if ((pc == 0x50u && (rd(vu->Mem + top * 16u) & ~0x3c9u & 65535u)) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
 		{
 			vucpu_rec_vu1.Execute(cycles);
 			return;
