@@ -103,9 +103,46 @@ must not be shipped as a cross-renderer game patch without reconciliation.
 
 `GetVerticalFrequencyMilliHz` returns a fixed 60000 for VESA, bypassing
 the NTSC rate used by the FPS Patch Manager. Frontend FPS reporting alone
-does not fix this. Private frequency probes at 90000 and 120000 mHz pass
-the movie path and enter gameplay; this does not establish interpolation,
-audio or all-stage timing correctness.
+does not fix this. The NTSC setting also includes a 0.11-Hz compensation
+for the counter's progressive NTSC adjustment; that compensation must not
+be carried into the VESA rate.
+
+The three USA movie files (file ids 14-16) contain 640x448 MPEG-2 video.
+Their sequence headers declare 30 FPS. Sorting their unique video PES
+presentation timestamps gives exactly 3000 ticks per picture on a 90-kHz
+clock, with 2034, 848 and 1350 timestamped pictures respectively. A bounded
+logical-sector stream from the first file also probes as 30/1 with FFmpeg.
+This evidence does not support automatically changing the movie cadence to
+29.97 just because the DTV-480p counter path returns 59940 mHz.
+
+Private software-renderer runs exercised all three movies at emulated
+60000, 90000 and 120000 mHz, with the full-height PSMCT24 prototype. All
+nine runs drained their picture queues and accounted for every timestamped
+picture. The probe derives the read index from `(write - count + size) %
+size`; it includes the final advance when playback becomes inactive.
+It compares those advances with cumulative stereo frames accepted by the
+libretro audio callback at 48 kHz. During steady playback, the relative
+cadence stays within a fixed sampling phase: 16.67 ms at 60 Hz,
+22.21..44.44 ms at 90 Hz, and 16.67..33.33 ms at 120 Hz. These are offsets
+from the probe's first observation, not measurements of audible lip sync.
+No accumulating rate error was observed over any complete movie.
+
+The movie's SPU2 voices retain pitch 0xEB3 in the sampled runs: nominal
+44.1-kHz source playback, distinct from the core's 48-kHz output callback.
+The soundtrack path uses prerecorded ADPCM streams/samples. Neither its
+pitch nor its source data needs to change merely because scanout is VESA.
+Absolute audio/video start alignment, output-device latency, renderer
+equivalence, state loads and longer repeated-playback behaviour remain
+unverified. These experiments do not establish all-stage interpolation
+correctness or a completed expanded-memory feature.
+
+The intended title-specific policy is exact 60000 mHz with FPS Unlock off
+or at 60, and 90000/120000 mHz for the corresponding unlock settings. The
+frontend must report that same cadence, including the off/60 case. This
+is an intentional emulated cadence, not a claim that hardware VESA1-A
+outputs 90/120 Hz. It must be gated by the validated, latched enhancement
+configuration; OFF, unsupported titles and other video modes retain their
+existing timing. The production integration is not yet enabled.
 
 GSdx has four-MiB wrap constants shared with fixed array capacities. Its
 internal target descriptors also store bases in TEX0.TBP0, which is only
