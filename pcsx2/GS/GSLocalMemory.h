@@ -38,6 +38,7 @@
  */
 
 #define GS_LOCAL_MEMORY_SIZE (1024 * 1024 * 4)
+#define GS_LOCAL_MEMORY_EXTENDED_SIZE (1024 * 1024 * 8)
 
 typedef struct gs_local_memory
 {
@@ -48,6 +49,9 @@ typedef struct gs_local_memory
 	gs_p2t_cache m_p2tmap;
 	/* the palette as read out (GSClut.h's buff32): 8- and 4-bit texels */
 	const u32* m_clut32;
+	/* Allocation ownership only; address consumers still use their own
+	 * wrap bounds. Zero when no backing is owned. */
+	u32 m_vm_bytes;
 } gs_local_memory;
 
 /* A format's readers and writers, of one pixel or texel: by place (x, y in
@@ -81,6 +85,11 @@ extern const gs_lm_pixel_fns gs_lm_pixel[64];
 
 /* The memory, zeroed, and the maps empty; zero if it cannot be had */
 int gs_local_memory_init(gs_local_memory* mem);
+/* Explicit backing size on a fresh/deinitialized object, before any
+ * consumer is started. Only 4/8 MiB
+ * are accepted. Invalid sizes leave mem untouched. This does not change
+ * pixel addressing, cache bounds or the renderer's active layout. */
+int gs_local_memory_init_for_size(gs_local_memory* mem, u32 bytes);
 void gs_local_memory_deinit(gs_local_memory* mem);
 
 /* A rectangle (left, top, right, bottom) of the buffer off names read as

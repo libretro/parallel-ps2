@@ -171,25 +171,60 @@ const gs_lm_pixel_fns gs_lm_pixel[64] = {
 
 /* ---- the memory ---- */
 
-int gs_local_memory_init(gs_local_memory* mem)
+static __fi int gs_local_memory_init_size(gs_local_memory* mem, u32 bytes)
 {
-	if (!gs_p2t_cache_init(&mem->m_p2tmap) || !gs_po4_pool_init(&mem->m_po4))
-		return 0;
+	mem->m_vm8 = NULL;
+	mem->m_vm_bytes = 0;
 	mem->m_clut32 = NULL;
+	mem->m_po4.entries = NULL;
+	gs_po4_pool_clear(&mem->m_po4);
+	if (!gs_p2t_cache_init(&mem->m_p2tmap))
+	{
+		gs_p2t_cache_free(&mem->m_p2tmap);
+		return 0;
+	}
+	if (!gs_po4_pool_init(&mem->m_po4))
+	{
+		gs_po4_pool_free(&mem->m_po4);
+		gs_p2t_cache_free(&mem->m_p2tmap);
+		return 0;
+	}
 	gs_local_memory_populate_transfers();
 
-	mem->m_vm8 = (u8*)GSAllocateWrappedMemory(GS_LOCAL_MEMORY_SIZE, 4);
+	mem->m_vm8 = (u8*)GSAllocateWrappedMemory(bytes, 4);
 	if (!mem->m_vm8)
+	{
+		gs_po4_pool_free(&mem->m_po4);
+		gs_p2t_cache_free(&mem->m_p2tmap);
 		return 0;
-	memset(mem->m_vm8, 0, GS_LOCAL_MEMORY_SIZE);
+	}
+	mem->m_vm_bytes = bytes;
+	memset(mem->m_vm8, 0, bytes);
 	return 1;
+}
+
+int gs_local_memory_init(gs_local_memory* mem)
+{
+	return gs_local_memory_init_size(mem, GS_LOCAL_MEMORY_SIZE);
+}
+
+int gs_local_memory_init_for_size(gs_local_memory* mem, u32 bytes)
+{
+	if (!mem)
+		return 0;
+	if (bytes == GS_LOCAL_MEMORY_SIZE)
+		return gs_local_memory_init(mem);
+	if (bytes == GS_LOCAL_MEMORY_EXTENDED_SIZE)
+		return gs_local_memory_init_size(mem, GS_LOCAL_MEMORY_EXTENDED_SIZE);
+	return 0;
 }
 
 void gs_local_memory_deinit(gs_local_memory* mem)
 {
 	if (mem->m_vm8)
-		GSFreeWrappedMemory(mem->m_vm8, GS_LOCAL_MEMORY_SIZE, 4);
+		GSFreeWrappedMemory(mem->m_vm8, mem->m_vm_bytes, 4);
 	mem->m_vm8 = NULL;
+	mem->m_vm_bytes = 0;
 	gs_po4_pool_free(&mem->m_po4);
 	gs_p2t_cache_free(&mem->m_p2tmap);
 }
