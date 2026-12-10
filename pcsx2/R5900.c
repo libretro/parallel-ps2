@@ -175,8 +175,44 @@ void cpuException(u32 code, u32 bd)
 		cpuRegs.pc = 0xBFC00200 + offset;
 }
 
+/* An access misses the vtlb either because no TLB entry matches the
+ * address (TLB Refill, vector 0x000) or because an entry matches but the
+ * V bit of the half it selects is clear (TLB Invalid, vector 0x180). Both
+ * carry the same ExcCode; only the vector differs. MapTLB never maps a
+ * page whose V bit is clear, so both cases land here and the entry has to
+ * be looked up to tell them apart. Linux relies on the second one: its
+ * refill handler installs not-present PTEs, and do_page_fault() is only
+ * reached through the general vector. Only the miss path pays for this. */
+static int cpuTlbMissMatchesInvalid(u32 addr)
+{
+	const u32 asid = cpuRegs.CP0.n.EntryHi & 0xff;
+	int i;
+
+	for (i = 0; i < 48; i++)
+	{
+		const tlbs *t = &tlb[i];
+
+		if (t->S)
+			continue;
+		if ((((addr >> 13) & ~t->Mask) << 13) != t->VPN2)
+			continue;
+		if (!t->G && (t->ASID & 0xff) != asid)
+			continue;
+
+		/* The bit above the page offset picks EntryLo0 or EntryLo1:
+		 * bit 12 for 4K pages, bit 14 for 16K, and so on. */
+		if (addr & ((t->Mask + 1) << 12))
+			return !(t->EntryLo1 & 0x2);
+		return !(t->EntryLo0 & 0x2);
+	}
+
+	return 0;
+}
+
 void cpuTlbMiss(u32 addr, u32 bd, u32 excode)
 {
+	const int invalid = cpuTlbMissMatchesInvalid(addr);
+
 	cpuRegs.CP0.n.BadVAddr = addr;
 	cpuRegs.CP0.n.Context &= 0xFF80000F;
 	cpuRegs.CP0.n.Context |= (addr >> 9) & 0x007FFFF0;
@@ -184,6 +220,13 @@ void cpuTlbMiss(u32 addr, u32 bd, u32 excode)
 
 	cpuRegs.pc -= 4;
 	cpuException(excode, bd);
+
+	/* cpuException picked the refill vector for ExcCode 2/3 (or already
+	 * moved to 0x180 because EXL was set). A matching entry with V clear
+	 * is TLB Invalid: same ExcCode, general vector. With ERL set the
+	 * exception went to the reset vector instead; leave that alone. */
+	if (invalid && cpuRegs.CP0.n.Status.b.ERL == 0)
+		cpuRegs.pc = (cpuRegs.pc & ~0x1ffu) | 0x180;
 }
 
 int cpuGetCycles(void)
