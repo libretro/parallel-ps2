@@ -461,7 +461,7 @@ static void mesh_unlit(void)
 			assert(cycles == 171 && ttt_fp_get() == saved);
 		}
 }
-/* A native spherical batch must never enter its arctangent branch.
+/* The clipped-only preflight must never enter the arctangent branch.
  * Rejection leaves all architectural state and borrowed input intact. */
 static void mesh_spherical_clipped(void)
 {
@@ -475,6 +475,7 @@ static void mesh_spherical_clipped(void)
 		for (i = 0; i < 4; i++)
 			setf(memory + (top + 9 + 4 * i) * 16, 3);
 		memcpy(before_memory, memory, sizeof(memory));
+		assert(batch050_prepare_native(vu, memory, top, &mesh_positions[0][0], &mesh_cache, 1) == 33);
 		assert(batch050_prepare(vu, memory, top, &mesh_positions[0][0]) == 33);
 		assert(batch050_prepared(vu, memory, top, &mesh_positions[0][0]));
 		assert(rd(vu + 512 + 26 * 16) == 0x246 && rd(vu + 512 + 11 * 16) == 0x400);
@@ -536,6 +537,46 @@ static void mesh_spherical_angular(void)
 	assert(!batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(ttt_fp_get() == saved);
+}
+/* Exercise the arithmetic reference's negative-X and Z-correction exits.
+ * Host admission must retain the ARM linker for both visible cases. */
+static void mesh_spherical_status(unsigned negative_z)
+{
+	unsigned i, expected;
+	mesh_setup(0, 4);
+	wr(memory, 4);
+	wr(memory + 5 * 16, 4);
+	memset(memory + 22 * 16, 0, 6 * 16);
+	wr(memory + 22 * 16, 0x200);
+	wr(memory + 27 * 16, 32769);
+	memcpy(memory + 28 * 16, memory + 6 * 16, 4 * 16);
+	setf(vu + 21 * 16, negative_z ? -.75f : 1.25f);
+	setf(vu + 21 * 16 + 4, 1.5f);
+	setf(vu + 21 * 16 + 8, negative_z ? 1.75f : -.25f);
+	setf(vu + 9 * 16 + 4, .1591549f);
+	setf(vu + 9 * 16 + 12, 1);
+	for (i = 0; i < 4; i++)
+	{
+		wr(vu + 1168 + i * 4, 255);
+		setf(memory + (8 + 4 * i) * 16, negative_z ? 1 : 0);
+		setf(memory + (8 + 4 * i) * 16 + 4, negative_z ? 0 : 1);
+		setf(memory + (8 + 4 * i) * 16 + 8, 0);
+		setf(memory + (8 + 4 * i) * 16 + 12, -1);
+	}
+	memcpy(before_vu, vu, sizeof(vu));
+	memcpy(before_memory, memory, sizeof(memory));
+#ifdef TTT_VU1_NEON
+	assert(!batch050_prepare_native(vu, memory, 0, &mesh_positions[0][0], &mesh_cache, 1));
+#else
+	assert(batch050_prepare_native(vu, memory, 0, &mesh_positions[0][0], &mesh_cache, 1) == 97);
+#endif
+	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+	assert(batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache) == 97);
+	assert(batch050_angular_prepared(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
+	expected = negative_z ? 0xc0ffu : 0x90ffu;
+	assert(rd(vu + 512 + 16 * 16) == 0xc2);
+	for (i = 0; i < 4; i++)
+		assert(rd(vu + 1168 + i * 4) == expected);
 }
 static void mesh_variants(void)
 {
@@ -905,6 +946,8 @@ int main(void)
 		mesh_unlit();
 		mesh_spherical_clipped();
 		mesh_spherical_angular();
+		mesh_spherical_status(0);
+		mesh_spherical_status(1);
 		mesh_reflection();
 		mesh_projected();
 		textured_packet();

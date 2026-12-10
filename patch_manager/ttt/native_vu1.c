@@ -1174,6 +1174,20 @@ done:
 	return result;
 }
 
+/* ARM keeps visible spherical batches on its original flag linker. The
+ * clipped-only preflight rejects the first visible vertex before publication. */
+static int batch050_prepare_native(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions, struct spherical_cache* cache, int angular)
+{
+#ifdef TTT_VU1_NEON
+	(void)cache;
+	(void)angular;
+#else
+	if (angular)
+		return batch050_angular_prepare(vu, mem, top, positions, cache);
+#endif
+	return batch050_prepare(vu, mem, top, positions);
+}
+
 
 #endif /* TTT_VU1_NATIVE */
 
@@ -1237,16 +1251,8 @@ static int try_native(u32 cycles)
 		return 0;
 	if (pc == 0x50u)
 	{
-		if ((rd(vu->Mem + top * 16u) & 0x1du) == 4u && !CHECK_VUADDSUBHACK)
-			i = batch050_angular_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0], &mesh_cache);
-		else
-			i = batch050_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]);
-#ifdef TTT_VU1_NEON
-		/* ARM spherical exit-status instances are not yet matched across
-		 * tested program histories. Keep that boundary on the recompiler. */
-		if (i & 32u)
-			return 0;
-#endif
+		i = batch050_prepare_native((const unsigned char*)vu, vu->Mem, top, &positions[0][0], &mesh_cache,
+			(rd(vu->Mem + top * 16u) & 0x1du) == 4u && !CHECK_VUADDSUBHACK);
 		if (!i || ((i & 2u) && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL) ||
 			((i & 4u) && XXH64(vu->Micro + 0x940u, 70u * 8u, 0) != 0xF91BCA4AAF2B5E19ULL) ||
 			((i & 8u) && XXH64(vu->Micro + 0x810u, 38u * 8u, 0) != 0xEA194F179F12303DULL) ||
@@ -1270,9 +1276,11 @@ static int try_native(u32 cycles)
 	else if (pc == 0x50u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
+#ifndef TTT_VU1_NEON
 		if (i & 64u)
 			(void)batch050_angular_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0], &mesh_cache);
 		else
+#endif
 			(void)batch050_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);
 	}
 	else if (pc == 0x564u)
@@ -1311,15 +1319,6 @@ static void native_execute(u32 cycles)
 			vucpu_rec_vu1.Execute(cycles);
 			return;
 		}
-#ifdef TTT_VU1_NEON
-		/* Avoid preparing the usual spherical-first fallback. A later
-		 * spherical segment is rejected by the complete metadata check. */
-		if (pc == 0x50u && (rd(vu->Mem + top * 16u) & 0x1du) == 4u)
-		{
-			vucpu_rec_vu1.Execute(cycles);
-			return;
-		}
-#endif
 		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
 		if ((pc == 0x50u && (rd(vu->Mem + top * 16u) & ~0x3ddu & 65535u)) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
 		{
