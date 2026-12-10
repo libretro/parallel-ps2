@@ -171,10 +171,12 @@ static int s_queue_locked;
 static PFN_vkGetInstanceProcAddr gipa;
 
 /* VN_COUNT_PIPELINES: the core's lookups go through these, so its
- * pipeline creation is counted by the thread that does it. */
+ * pipeline creation is counted by the thread that does it. Creation
+ * calls include linking a sibling; the core reports those separately. */
 static PFN_vkGetDeviceProcAddr       vn_real_gdpa;
 /* VN_COUNT_ALLOCS (corealloc.h) */
 #include "corealloc.h"
+#include "pipeline_threads.h"
 
 static PFN_vkCreateComputePipelines  vn_real_ccp;
 static PFN_vkCreateGraphicsPipelines vn_real_cgp;
@@ -194,7 +196,7 @@ static void vn_count_pipes(uint32_t n, int graphics)
 	char name[32] = "";
 	pthread_getname_np(pthread_self(), name, sizeof(name));
 	/* (PGS-Variant: the shading variants a frame found unbuilt) */
-	if (!strncmp(name, "PGS-Compile", 11) || !strncmp(name, "PGS-Variant", 11))
+	if (vn_pipeline_compile_thread(name))
 	{
 		__sync_fetch_and_add(&vn_pipes_compile, (long)n);
 		if (graphics)
