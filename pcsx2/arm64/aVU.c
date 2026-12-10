@@ -890,6 +890,35 @@ static void rec_vu0_execute(u32 cycles)
 	}
 }
 
+/* Native batches retire through the same provider boundary as ARM microVU.
+ * Borrowed VU input/output stays on its owner; only a fresh program boundary
+ * can bypass the register/pipeline allocator. */
+int lrps2_vu1_native_ready(void)
+{
+	static const microRegInfo idle = {0};
+	return memcmp(&microVU1.prog.lpState, &idle, sizeof(idle)) == 0;
+}
+void lrps2_vu1_native_complete(u32 used_cycles)
+{
+	mVU1clearlpStateJIT();
+	if (EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Gamefixes.FullVU0SyncHack)
+		vuRegs[1].nextBlockCycles = 0;
+	if (THREAD_VU1)
+		mVUEBit();
+	else
+	{
+		u32 skipped = (used_cycles < 3000u ? used_cycles : 3000u) * EmuConfig.Speedhacks.EECycleSkip;
+		vuRegs[0].VI[REG_VPU_STAT].UL &= ~0x100u;
+		cpuRegs.cycle += skipped;
+		vuRegs[0].cycle += skipped;
+		if (vuRegs[1].flags & VUFLAG_INTCINTERRUPT)
+		{
+			vuRegs[1].flags &= ~VUFLAG_INTCINTERRUPT;
+			hwIntcIrq(7);
+		}
+	}
+}
+
 static void rec_vu1_execute(u32 cycles)
 {
 	if (!THREAD_VU1)

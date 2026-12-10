@@ -51,7 +51,7 @@ int main(void)
 	lrps2_ttt_vu1_configure(0);
 	assert(waits == 0 && CpuVU1 == &vucpu_rec_vu1);
 	lrps2_ttt_vu1_configure(1);
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 	wrapped = CpuVU1;
 	assert(wrapped != &vucpu_rec_vu1 && waits == 1 && !wrapped->is_interpreter);
 	wrapped->SetStartPC(0x1234);
@@ -63,7 +63,7 @@ int main(void)
 	assert(starts == 1 && executes == 1 && clears == 1 && resets == 1 && resumes == 1 && shuts == 1 && !kicks && !ends);
 	{
 		unsigned i;
-		EmuConfig.Cpu.VU1FPCR.bitmask = 0xFFC0;
+		EmuConfig.Cpu.VU1FPCR = fpcr_emu_default();
 		EmuConfig.Speedhacks.vuFlagHack = 1;
 		vuRegs[0].VI[REG_VPU_STAT].UL = 0x100;
 		vuRegs[1].VI[REG_TPC].UL = 0x564;

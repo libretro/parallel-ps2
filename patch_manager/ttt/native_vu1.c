@@ -7,7 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#if defined(__x86_64__) || defined(_M_X64)
+#include "native_vu1_simd.h"
+#if defined(TTT_VU1_SSE2) || defined(TTT_VU1_NEON)
 #define TTT_VU1_NATIVE 1
 /* 225 input quadwords, a six-quadword header, five per vertex. */
 #define TTT_VU1_MAX_VERTICES ((225u - 6u) / 5u)
@@ -15,7 +16,6 @@
 /* A mesh record has six header quadwords and four per vertex. */
 #define TTT_VU1_MESH_MAX_VERTICES ((256u - 6u) / 4u)
 #define TTT_VU1_MESH_MAX_SEGMENTS (256u / 10u + 1u)
-#include <emmintrin.h>
 static unsigned rd(const void* p)
 {
 	unsigned x;
@@ -59,6 +59,13 @@ static void transform_pair(float* out, const unsigned char* memory, unsigned bas
 			z = add(z, mul(fl(memory + ((base1 + j) & 1023) * 16 + c * 4), input1[j]));
 		out[c] = z;
 	}
+#elif defined(TTT_VU1_NEON)
+	float32x4_t z = vmulq_n_f32(vld1q_f32((const float*)(memory + (base0 & 1023) * 16)), input0[0]);
+	for (j = 1; j < count0; j++)
+		z = vaddq_f32(z, vmulq_n_f32(vld1q_f32((const float*)(memory + ((base0 + j) & 1023) * 16)), input0[j]));
+	for (j = 0; j < count1; j++)
+		z = vaddq_f32(z, vmulq_n_f32(vld1q_f32((const float*)(memory + ((base1 + j) & 1023) * 16)), input1[j]));
+	vst1q_f32(out, z);
 #else
 	__m128 z = _mm_mul_ps(_mm_loadu_ps((const float*)(memory + (base0 & 1023) * 16)), _mm_set1_ps(input0[0]));
 	for (j = 1; j < count0; j++)
@@ -85,6 +92,16 @@ static void convert(float* v, unsigned dst, unsigned src, float scale)
 			result = (uint32_t)(int32_t)z;
 		wr(v + dst * 4 + c, result);
 	}
+#elif defined(TTT_VU1_NEON)
+	float32x4_t z = vld1q_f32(v + src * 4);
+	uint32x4_t bits, overflow, saturation, converted;
+	if (scale != 1)
+		z = vmulq_n_f32(z, scale);
+	bits = vreinterpretq_u32_f32(z);
+	overflow = vcgeq_u32(vandq_u32(bits, vdupq_n_u32(0x7fffffffu)), vdupq_n_u32(0x4f000000u));
+	saturation = vbslq_u32(vceqq_u32(vandq_u32(bits, vdupq_n_u32(0x80000000u)), vdupq_n_u32(0)), vdupq_n_u32(0x7fffffffu), vdupq_n_u32(0x80000000u));
+	converted = vreinterpretq_u32_s32(vcvtq_s32_f32(z));
+	vst1q_u32((uint32_t*)(v + dst * 4), vbslq_u32(overflow, saturation, converted));
 #else
 	__m128 z = _mm_loadu_ps(v + src * 4);
 	__m128i mask;
@@ -101,12 +118,13 @@ static void convert(float* v, unsigned dst, unsigned src, float scale)
 static int batch564_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
 {
 	float* v = (float*)vu;
-	unsigned i, j, c, n, header, p = top, d = (top + 225) & 1023, advance = 8, segments = 0, total = 0, lastn = 0, vertex = 0, last_input = 0, last_header = 0, csr = _mm_getcsr();
+	unsigned i, j, c, n, header, p = top, d = (top + 225) & 1023, advance = 8, segments = 0, total = 0, lastn = 0, vertex = 0, last_input = 0, last_header = 0;
+	ttt_fp_state csr = ttt_fp_get();
 	float normal[4], pos[4], light[4], q = 0, oldq = fl(vu + 1120), acc[4];
 	unsigned id0 = rd(vu + 512 + 10 * 16), id1 = rd(vu + 512 + 11 * 16);
 	q = fl(vu + 512 + 22 * 16);
 	memcpy(acc, vu + 1024, 16);
-	_mm_setcsr(0xffc0);
+	ttt_fp_enter();
 	wr(vu + 512 + 7 * 16, (top + 228) & 65535);
 	wr(vu + 512 + 18 * 16, 0);
 	for (;;)
@@ -231,7 +249,7 @@ static int batch564_prepared(unsigned char* __restrict vu, unsigned char* __rest
 		memcpy(vu + 1080, &cyc, 8);
 	}
 	memset(vu + 1152, 0, 16);
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }
 /* The common mesh path borrows complete input records. Its final packets
@@ -251,6 +269,12 @@ static unsigned mesh_clip(unsigned clip, const float* v, float w)
 			clip |= 2u << (2 * c);
 	}
 	return clip;
+#elif defined(TTT_VU1_NEON)
+	static const unsigned positive_bits[4] = {1, 4, 16, 0}, negative_bits[4] = {2, 8, 32, 0};
+	float32x4_t value = vld1q_f32(v), bound = vdupq_n_f32(w < 0 ? -w : w);
+	uint32x4_t positive = vandq_u32(vcgtq_f32(value, bound), vld1q_u32(positive_bits));
+	uint32x4_t negative = vandq_u32(vcltq_f32(value, vnegq_f32(bound)), vld1q_u32(negative_bits));
+	return ((clip << 6) | vaddvq_u32(vorrq_u32(positive, negative))) & 0xffffffu;
 #else
 	static const unsigned char spread[8] = {0, 1, 4, 5, 16, 17, 20, 21};
 	__m128 value = _mm_loadu_ps(v);
@@ -297,6 +321,18 @@ static void reflection_angles(float* values, unsigned count)
 		}
 		values[i] = add(result, fl(&pi));
 	}
+#elif defined(TTT_VU1_NEON)
+	for (i = 0; i < count; i += 4)
+	{
+		float32x4_t ratio = vld1q_f32(values + i), power = ratio, result = vmulq_n_f32(ratio, fl(coefficients));
+		for (j = 1; j < 8; j++)
+		{
+			power = vmulq_f32(power, ratio);
+			power = vmulq_f32(power, ratio);
+			result = vaddq_f32(result, vmulq_n_f32(power, fl(coefficients + j)));
+		}
+		vst1q_f32(values + i, vaddq_f32(result, vdupq_n_f32(fl(&pi))));
+	}
 #else
 	for (i = 0; i < count; i += 4)
 	{
@@ -325,6 +361,9 @@ static int finite_vec(const void* p)
 		if ((rd(b + c * 4) & 0x7fffffffu) > 0x4e800000u)
 			return 0;
 	return 1;
+#elif defined(TTT_VU1_NEON)
+	uint32x4_t x = vandq_u32(vld1q_u32((const uint32_t*)p), vdupq_n_u32(0x7fffffffu));
+	return !vmaxvq_u32(vcgtq_u32(x, vdupq_n_u32(0x4e800000u)));
 #else
 	__m128i x = _mm_and_si128(_mm_loadu_si128(p), _mm_set1_epi32(0x7fffffff));
 	return !_mm_movemask_epi8(_mm_cmpgt_epi32(x, _mm_set1_epi32(0x4e800000)));
@@ -348,12 +387,12 @@ static void setup_cycles(unsigned char* vu, unsigned cycles, unsigned pc)
 }
 static int batch032(unsigned char* vu, const unsigned char* mem, unsigned top)
 {
-	unsigned csr;
+	ttt_fp_state csr;
 	float z;
 	if (top > 1008 || !finite_bound(mem + (top + 10) * 16 + 12))
 		return 0;
-	csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	z = add(fl(vu + 8), fl(mem + (top + 10) * 16 + 12));
 	memcpy(vu + 10 * 16, mem + top * 16, 64);
 	memcpy(vu + 2 * 16, mem + (top + 4) * 16, 48);
@@ -364,7 +403,7 @@ static int batch032(unsigned char* vu, const unsigned char* mem, unsigned top)
 	wr(vu + 512 + 5 * 16, top);
 	wr(vu + 512 + 7 * 16, 0x306);
 	setup_cycles(vu, 19, 0x45);
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }
 static void batch55a(unsigned char* vu, const unsigned char* mem)
@@ -378,7 +417,8 @@ static void batch55a(unsigned char* vu, const unsigned char* mem)
  * Prepared positions retain checked work across the publishing boundary. */
 static int batch564_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
 {
-	unsigned p = top, seg = 0, total = 0, n, tag, s, out_end, id[2], i, j, c, csr = _mm_getcsr(), vertex = 0, checked[32] = {0};
+	unsigned p = top, seg = 0, total = 0, n, tag, s, out_end, id[2], i, j, c, vertex = 0, checked[32] = {0};
+	ttt_fp_state csr = ttt_fp_get();
 	float w;
 	int result = 0;
 	if (top > 798)
@@ -407,7 +447,7 @@ static int batch564_prepare(const unsigned char* vu, const unsigned char* mem, u
 	for (i = 5; i < 10; i++)
 		if (!finite_vec(vu + i * 16))
 			return 0;
-	_mm_setcsr(0xffc0);
+	ttt_fp_enter();
 	p = top;
 	for (s = 0; s < seg; s++)
 	{
@@ -451,7 +491,7 @@ static int batch564_prepare(const unsigned char* vu, const unsigned char* mem, u
 	}
 	result = 1;
 done:
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return result;
 }
 
@@ -510,8 +550,9 @@ static int batch320_prepared(unsigned char* __restrict vu, unsigned char* __rest
 {
 	float* v = (float*)vu;
 	float current[4], acc[4];
-	unsigned p = top, d = top + 225u, advance = 8, total = 0, segments = 0, n, tag, i, c, lastn, id[2], clip = rd(vu + 512 + 18 * 16), csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	unsigned p = top, d = top + 225u, advance = 8, total = 0, segments = 0, n, tag, i, c, lastn, id[2], clip = rd(vu + 512 + 18 * 16);
+	ttt_fp_state csr = ttt_fp_get();
+	ttt_fp_enter();
 	memcpy(current, vu + 16 * 16, 16);
 	memcpy(acc, vu + 1024, 16);
 	wr(vu + 512 + 7 * 16, top + 228u);
@@ -583,7 +624,7 @@ static int batch320_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	for (c = 0; c < 4; c++)
 		wr(vu + 1152 + c * 4, clip);
 	setup_cycles(vu, 20u * total + 18u * segments + 12u - (lastn ? 0u : 2u), 0x352u);
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }
 
@@ -591,7 +632,8 @@ static int batch320_prepared(unsigned char* __restrict vu, unsigned char* __rest
  * to prove every reciprocal safe before any previous packet is published. */
 static int batch3a2_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
 {
-	unsigned p = top, d = top + 256u, segments = 0, total = 0, n, tag, i, j, c, vertex = 0, step2 = 8, step3 = 3, advance, out_end = 0, csr;
+	unsigned p = top, d = top + 256u, segments = 0, total = 0, n, tag, i, j, c, vertex = 0, step2 = 8, step3 = 3, advance, out_end = 0;
+	ttt_fp_state csr;
 	float input[4], w;
 	int result = 0;
 	if (top > 768u || !finite_bound(vu + 512u + 21u * 16u))
@@ -631,8 +673,8 @@ static int batch3a2_prepare(const unsigned char* vu, const unsigned char* mem, u
 			return 0;
 	if (!finite_vec(vu + 16 * 16) || !finite_vec(vu + 18 * 16) || !finite_vec(vu + 21 * 16) || !finite_vec(vu + 25 * 16))
 		return 0;
-	csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	p = top;
 	for (j = 0; j < segments; j++)
 	{
@@ -656,7 +698,7 @@ static int batch3a2_prepare(const unsigned char* vu, const unsigned char* mem, u
 	}
 	result = 1;
 done:
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return result;
 }
 static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
@@ -664,8 +706,9 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	const float* v = (const float*)vu;
 	float current[4], fixed[4], clipvec[4], raw_uv[4], uv[4], previous_uv[4], position[4], prefetch[4], offset[4], colour[4], acc[4], texture[4];
 	float q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
-	unsigned p = top, d = top + 256u, segments = 0, total = 0, vertex = 0, n, tag, i, c, lastn, last_header = top, step2 = 8, step3 = 3, advance = rd(vu + 512 + 4 * 16), clip = 0, adc, masked = rd(vu + 512 + 11 * 16), csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	unsigned p = top, d = top + 256u, segments = 0, total = 0, vertex = 0, n, tag, i, c, lastn, last_header = top, step2 = 8, step3 = 3, advance = rd(vu + 512 + 4 * 16), clip = 0, adc, masked = rd(vu + 512 + 11 * 16);
+	ttt_fp_state csr = ttt_fp_get();
+	ttt_fp_enter();
 	memcpy(current, vu + 16 * 16, 16);
 	memcpy(fixed, vu + 17 * 16, 16);
 	memcpy(clipvec, vu + 18 * 16, 16);
@@ -723,6 +766,8 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 #ifdef TTT_VU1_SCALAR
 			for (c = 0; c < 4; c++)
 				previous_uv[c] = mul(uv[c], v[3]);
+#elif defined(TTT_VU1_NEON)
+			vst1q_f32(previous_uv, vmulq_n_f32(vld1q_f32(uv), v[3]));
 #else
 			_mm_storeu_ps(previous_uv, _mm_mul_ps(_mm_loadu_ps(uv), _mm_set1_ps(v[3])));
 #endif
@@ -789,7 +834,7 @@ static int batch3a2_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	memcpy(vu + 512 + 22 * 16, &q, 4);
 	memcpy(vu + 1120, &oldq, 4);
 	setup_cycles(vu, 16u * total + 17u * segments + 23u - (lastn ? 0u : 2u), 0x3a2u);
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }
 
@@ -835,7 +880,7 @@ static int spherical_angular_safe(const unsigned char* vu, const unsigned char* 
 static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
 {
 	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0, reflection = 0, projected = 0, unlit = 0, spherical = 0;
-	unsigned csr;
+	ttt_fp_state csr;
 	float input[4], w, delta[3], length, xyz[4], q;
 	unsigned clip = 0;
 	int result = 0;
@@ -907,8 +952,8 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 		return 0;
 	if (spherical && projected)
 		return 0;
-	csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	p = top;
 	for (j = 0; j < segments; j++)
 	{
@@ -967,7 +1012,7 @@ static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, u
 	}
 	result = 1 | (environment ? 2 : 0) | (reflection ? 4 : 0) | (projected ? 8 : 0) | (unlit ? 16 : 0) | (spherical ? 32 : 0);
 done:
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return result;
 }
 
@@ -978,7 +1023,7 @@ done:
 static int batch050_angular_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions, struct spherical_cache* cache)
 {
 	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0, reflection = 0, projected = 0, unlit = 0, spherical = 0;
-	unsigned csr;
+	ttt_fp_state csr;
 	float input[4], w, delta[3], length = 0, xyz[4], q;
 	unsigned clip = 0, angular = 0, angular_tail;
 	int result = 0;
@@ -1051,8 +1096,8 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
 		return 0;
 	if (spherical && projected)
 		return 0;
-	csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	if (spherical)
 		for (i = 0; i < TTT_VU1_MESH_MAX_VERTICES + 3u; i++)
 			cache->angle[i] = 0;
@@ -1111,7 +1156,7 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
 					if (!angular_tail)
 						goto done;
 					angular = 1;
-					cache->reciprocal[vertex] = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(length))));
+					cache->reciprocal[vertex] = dv(1, ttt_sqrt(length));
 					if (!spherical_angular_safe(vu, mem + p * 16u, cache->reciprocal[vertex], cache->angle + vertex))
 						goto done;
 				}
@@ -1125,7 +1170,7 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
 		reflection_angles(cache->angle, total);
 	result = 1 | (environment ? 2 : 0) | (reflection ? 4 : 0) | (projected ? 8 : 0) | (unlit ? 16 : 0) | (spherical ? 32 : 0) | (angular ? 64 : 0);
 done:
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return result;
 }
 
@@ -1152,7 +1197,8 @@ typedef char vu1_layout_check[(sizeof(VURegs) == 1680 && offsetof(VURegs, VF) ==
 static int native_enabled;
 static int try_native(u32 cycles)
 {
-	unsigned top, i, csr, pc;
+	unsigned top, i, pc;
+	ttt_fp_state csr;
 	u64 before;
 	float positions[TTT_VU1_MESH_MAX_VERTICES][4];
 	struct spherical_cache mesh_cache;
@@ -1160,7 +1206,7 @@ static int try_native(u32 cycles)
 	pc = vu->VI[REG_TPC].UL;
 	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x3a2u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
 		!EmuConfig.Speedhacks.vuFlagHack || CHECK_XGKICKHACK || CHECK_VU_EXACTMUL || CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTDIV ||
-		(EmuConfig.Cpu.VU1FPCR.bitmask & 0xFFFFu) != 0xFFC0u || !vu->Mem || !vu->Micro)
+		!ttt_fp_compatible(EmuConfig.Cpu.VU1FPCR.bitmask) || !vu->Mem || !vu->Micro)
 		return 0;
 	if (!THREAD_VU1 && !(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100u))
 		return 0;
@@ -1195,6 +1241,12 @@ static int try_native(u32 cycles)
 			i = batch050_angular_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0], &mesh_cache);
 		else
 			i = batch050_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]);
+#ifdef TTT_VU1_NEON
+		/* ARM spherical exit-status instances are not yet matched across
+		 * tested program histories. Keep that boundary on the recompiler. */
+		if (i & 32u)
+			return 0;
+#endif
 		if (!i || ((i & 2u) && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL) ||
 			((i & 4u) && XXH64(vu->Micro + 0x940u, 70u * 8u, 0) != 0xF91BCA4AAF2B5E19ULL) ||
 			((i & 8u) && XXH64(vu->Micro + 0x810u, 38u * 8u, 0) != 0xEA194F179F12303DULL) ||
@@ -1203,8 +1255,8 @@ static int try_native(u32 cycles)
 			return 0;
 	}
 	before = vu->cycle;
-	csr = _mm_getcsr();
-	_mm_setcsr(EmuConfig.Cpu.VU1FPCR.bitmask);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	if (pc == 0x320u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
@@ -1232,14 +1284,14 @@ static int try_native(u32 cycles)
 	{
 		if (!batch032((unsigned char*)vu, vu->Mem, top))
 		{
-			_mm_setcsr(csr);
+			ttt_fp_restore(csr);
 			return 0;
 		}
 	}
 	else
 		batch55a((unsigned char*)vu, vu->Mem);
 	lrps2_vu1_native_complete((u32)(vu->cycle - before));
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }
 static void native_shutdown(void) { vucpu_rec_vu1.Shutdown(); }
@@ -1259,6 +1311,15 @@ static void native_execute(u32 cycles)
 			vucpu_rec_vu1.Execute(cycles);
 			return;
 		}
+#ifdef TTT_VU1_NEON
+		/* Avoid preparing the usual spherical-first fallback. A later
+		 * spherical segment is rejected by the complete metadata check. */
+		if (pc == 0x50u && (rd(vu->Mem + top * 16u) & 0x1du) == 4u)
+		{
+			vucpu_rec_vu1.Execute(cycles);
+			return;
+		}
+#endif
 		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
 		if ((pc == 0x50u && (rd(vu->Mem + top * 16u) & ~0x3ddu & 65535u)) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
 		{

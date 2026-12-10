@@ -6,14 +6,15 @@ static int batch050_angular_prepared(unsigned char* __restrict vu, unsigned char
 static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
 #endif
 {
-	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0, csr;
+	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0;
+	ttt_fp_state csr;
 	int cycle_adjust = 0;
 	unsigned mac = 0, status = rd(vu + 1168), arch, endpc, projected_ran = 0;
 	float *v = (float*)vu, normal[4], pos[4], lit[4], color[4], acc[4], screen[4], xyz[4], uv[4], q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
 	float delta[3], sum, reciprocal = fl(vu + 512 + 23 * 16), oldp = fl(vu + 1124), tx, tz;
 	uint64_t cyc;
-	csr = _mm_getcsr();
-	_mm_setcsr(0xffc0);
+	csr = ttt_fp_get();
+	ttt_fp_enter();
 	xyz[3] = 0;
 	memcpy(acc, vu + 1024, 16);
 	wr(vu + 512 + 7 * 16, base);
@@ -84,7 +85,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				delta[1] = mul(delta[1], v[31 * 4 + 3]);
 				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
 				oldp = reciprocal;
-				reciprocal = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(sum))));
+				reciprocal = dv(1, ttt_sqrt(sum));
 				memcpy(pos, positions + vertex * 4, 16);
 				vertex++;
 				memcpy(v + 15 * 4, pos, 16);
@@ -283,7 +284,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				if (clip & 0x3ffffu)
 				{
 					sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
-					reciprocal = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(sum))));
+					reciprocal = dv(1, ttt_sqrt(sum));
 				}
 				else
 					reciprocal = cache->reciprocal[vertex - 1u];
@@ -395,7 +396,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 					delta[c] = v[21 * 4 + c] - fl(mem + (p + 3u) * 16u + c * 4u);
 				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
 				oldp = reciprocal;
-				reciprocal = dv(1, _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(sum))));
+				reciprocal = dv(1, ttt_sqrt(sum));
 				memcpy(pos, positions + vertex++ * 4, 16);
 				acc[3] = add(v[6 * 4 + 3], v[0]);
 				screen[3] = add(acc[3], mul(v[5 * 4 + 3], pos[3]));
@@ -496,6 +497,11 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 #ifdef TTT_VU1_SCALAR
 			for (c = 0; c < 4; c++)
 				normal[c] = normal[c] <= v[0] ? v[0] : normal[c];
+#elif defined(TTT_VU1_NEON)
+			{
+				float32x4_t x = vld1q_f32(normal), zero = vdupq_n_f32(0);
+				vst1q_f32(normal, vbslq_f32(vcgtq_f32(x, zero), x, zero));
+			}
 #else
 			_mm_storeu_ps(normal, _mm_max_ps(_mm_loadu_ps(normal), _mm_setzero_ps()));
 #endif
@@ -525,6 +531,12 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				acc[c] = mul(lit[c], color[c]);
 			for (c = 0; c < 4; c++)
 				color[c] = add(acc[c], mul(c == 3 ? v[0] : v[4 + c], v[8 * 4 + c]));
+#elif defined(TTT_VU1_NEON)
+			{
+				float32x4_t input = vcvtq_f32_s32(vld1q_s32((const int32_t*)(mem + p * 16))), bias = vsetq_lane_f32(v[0], vld1q_f32(v + 4), 3);
+				vst1q_f32(acc, vmulq_f32(vld1q_f32(lit), input));
+				vst1q_f32(color, vaddq_f32(vld1q_f32(acc), vmulq_f32(bias, vld1q_f32(v + 8 * 4))));
+			}
 #else
 			_mm_storeu_ps(color, _mm_cvtepi32_ps(_mm_loadu_si128((const __m128i*)(mem + p * 16))));
 			_mm_storeu_ps(acc, _mm_mul_ps(_mm_loadu_ps(lit), _mm_loadu_ps(color)));
@@ -618,6 +630,6 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	else
 		cyc += (unsigned)cycle_adjust;
 	memcpy(vu + 1080, &cyc, 8);
-	_mm_setcsr(csr);
+	ttt_fp_restore(csr);
 	return 1;
 }

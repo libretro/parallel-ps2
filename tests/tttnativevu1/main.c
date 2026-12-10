@@ -3,6 +3,15 @@
 #include <assert.h>
 #include <stdio.h>
 #ifdef TTT_VU1_NATIVE
+static ttt_fp_state test_rounding(ttt_fp_state saved, unsigned mode)
+{
+#ifdef TTT_VU1_NEON
+	unsigned arm_mode = mode == 1 ? 2 : (mode == 2 ? 1 : mode);
+	return (saved & ~((uint64_t)3u << 22)) | ((uint64_t)arm_mode << 22) | ((uint64_t)0x08000010u << 32);
+#else
+	return (saved & ~0x6000u) | (mode << 13) | 0x20u;
+#endif
+}
 static unsigned char vu[1680], memory[16384], before_vu[1680], before_memory[16384];
 static float positions[44][4];
 static void setf(void* p, float x) { memcpy(p, &x, 4); }
@@ -74,13 +83,14 @@ static void setup(unsigned count)
 }
 static void packet(void)
 {
-	unsigned i, p, csr = _mm_getcsr();
+	unsigned i, p;
+	ttt_fp_state csr = ttt_fp_get();
 	uint64_t cycles;
 	setup(2);
 	assert(batch564_prepare(vu, memory, 126, &positions[0][0]));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(batch564_prepared(vu, memory, 126, &positions[0][0]));
-	assert(_mm_getcsr() == csr);
+	assert(ttt_fp_get() == csr);
 	for (i = 0; i < 2; i++)
 	{
 		p = (126 + 233 + i * 3) * 16;
@@ -97,7 +107,8 @@ static void packet(void)
 }
 static void flat_packet(void)
 {
-	unsigned i, p, saved = _mm_getcsr();
+	unsigned i, p;
+	ttt_fp_state saved = ttt_fp_get();
 	uint64_t cycles;
 	setup(2);
 	wr(vu + 512 + 18 * 16, 0x2a);
@@ -105,7 +116,7 @@ static void flat_packet(void)
 	assert(batch320_prepare(vu, memory, 126));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(batch320_prepared(vu, memory, 126));
-	assert(_mm_getcsr() == saved);
+	assert(ttt_fp_get() == saved);
 	for (i = 0; i < 2; i++)
 	{
 		p = (126 + 233 + i * 3) * 16;
@@ -159,7 +170,8 @@ static void flat_packet(void)
 }
 static void flat_rejects(void)
 {
-	unsigned i, saved = _mm_getcsr();
+	unsigned i;
+	ttt_fp_state saved = ttt_fp_get();
 	for (i = 0; i < 7; i++)
 	{
 		setup(1);
@@ -179,7 +191,7 @@ static void flat_rejects(void)
 		memcpy(before_memory, memory, sizeof(memory));
 		assert(!batch320_prepare(vu, memory, i == 6 ? 799 : 126));
 		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 	}
 }
 static void segments(void)
@@ -229,13 +241,13 @@ static void conversion(void)
 }
 static void rejects(void)
 {
-	unsigned csr = _mm_getcsr();
+	ttt_fp_state csr = ttt_fp_get();
 	setup(2);
 	setf(memory + 3 * 16 + 12, 0);
 	setf(memory + 18 * 16 + 12, 0);
 	memcpy(before_memory, memory, sizeof(memory));
 	assert(!batch564_prepare(vu, memory, 126, &positions[0][0]));
-	assert(_mm_getcsr() == csr && !memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
+	assert(ttt_fp_get() == csr && !memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	setup(2);
 	wr(memory + 4 * 16, 0x7fc00000u);
 	assert(!batch564_prepare(vu, memory, 126, &positions[0][0]));
@@ -267,7 +279,8 @@ static void setup_programs(void)
 {
 	static const unsigned dest[15] = {10, 11, 12, 13, 2, 3, 4, 5, 6, 7, 8, 28, 29, 30, 21};
 	static const unsigned src[15] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15};
-	unsigned j, c, csr = _mm_getcsr();
+	unsigned j, c;
+	ttt_fp_state csr = ttt_fp_get();
 	uint64_t cycles = 19;
 	setup(2);
 	for (j = 0; j < 16; j++)
@@ -284,7 +297,7 @@ static void setup_programs(void)
 	memcpy(before_vu + 1080, &cycles, 8);
 	assert(batch032(vu, memory, 126));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-	assert(_mm_getcsr() == csr);
+	assert(ttt_fp_get() == csr);
 	assert(!batch032(vu, memory, 1009));
 	wr(memory + 136 * 16 + 12, 0x7fc00000);
 	assert(!batch032(vu, memory, 126) && !memcmp(vu, before_vu, sizeof(vu)));
@@ -294,7 +307,7 @@ static void setup_programs(void)
 	wr(before_vu + 512 + 26 * 16, 0x560);
 	cycles = 25;
 	memcpy(before_vu + 1080, &cycles, 8);
-	assert(!memcmp(vu, before_vu, sizeof(vu)) && _mm_getcsr() == csr);
+	assert(!memcmp(vu, before_vu, sizeof(vu)) && ttt_fp_get() == csr);
 }
 #endif
 #ifdef TTT_VU1_NATIVE
@@ -354,16 +367,17 @@ static void mesh_setup(unsigned top, unsigned count)
 }
 static void mesh_packet(void)
 {
-	unsigned top, i, c, base, out, saved = _mm_getcsr();
+	unsigned top, i, c, base, out;
+	ttt_fp_state saved = ttt_fp_get();
 	uint64_t cycles;
 	for (top = 0; top <= 512; top += 512)
 	{
 		mesh_setup(top, 4);
 		memcpy(before_memory, memory, sizeof(memory));
 		assert(batch050_prepare(vu, memory, top, &mesh_positions[0][0]));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 		assert(batch050_prepared(vu, memory, top, &mesh_positions[0][0]));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 		base = top + 262;
 		assert(!memcmp(memory + base * 16, before_memory + (top + 1) * 16, 80));
 		for (i = 0; i < 4; i++)
@@ -423,7 +437,8 @@ static void mesh_packet(void)
  * when lower-priority projected/lighting flags are present. */
 static void mesh_unlit(void)
 {
-	unsigned top, flags, i, saved = _mm_getcsr();
+	unsigned top, flags, i;
+	ttt_fp_state saved = ttt_fp_get();
 	uint64_t cycles;
 	for (top = 0; top <= 512; top += 512)
 		for (flags = 0x10; flags <= 0x150; flags += 0x140)
@@ -443,14 +458,15 @@ static void mesh_unlit(void)
 			assert(!memcmp(vu + 25 * 16, before_memory + (top + 2) * 16, 16));
 			assert(!memcmp(vu + 26 * 16, before_memory + (top + 3) * 16, 16));
 			memcpy(&cycles, vu + 1080, 8);
-			assert(cycles == 171 && _mm_getcsr() == saved);
+			assert(cycles == 171 && ttt_fp_get() == saved);
 		}
 }
 /* A native spherical batch must never enter its arctangent branch.
  * Rejection leaves all architectural state and borrowed input intact. */
 static void mesh_spherical_clipped(void)
 {
-	unsigned top, i, saved = _mm_getcsr();
+	unsigned top, i;
+	ttt_fp_state saved = ttt_fp_get();
 	uint64_t cycles;
 	for (top = 0; top <= 512; top += 512)
 	{
@@ -466,19 +482,20 @@ static void mesh_spherical_clipped(void)
 			assert(rd(memory + (top + 269 + 3 * i) * 16 + 12) == 32780u);
 		assert(!memcmp(memory, before_memory, (top + 262) * 16));
 		memcpy(&cycles, vu + 1080, 8);
-		assert(cycles == 219 && _mm_getcsr() == saved);
+		assert(cycles == 219 && ttt_fp_get() == saved);
 		mesh_setup(top, 4);
 		wr(memory + top * 16, 4);
 		memcpy(before_memory, memory, sizeof(memory));
 		memcpy(before_vu, vu, sizeof(vu));
 		assert(!batch050_prepare(vu, memory, top, &mesh_positions[0][0]));
 		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 	}
 }
 static void mesh_spherical_angular(void)
 {
-	unsigned i, saved = _mm_getcsr();
+	unsigned i;
+	ttt_fp_state saved = ttt_fp_get();
 	mesh_setup(0, 4);
 	wr(memory, 4);
 	wr(memory + 5 * 16, 4);
@@ -495,7 +512,7 @@ static void mesh_spherical_angular(void)
 	/* The mode bit makes the wrap branch unconditional, even when its
   * sign-mask result is zero. The fourth vertex leaves clip history. */
 	assert(fl(memory + (267 + 9) * 16) == 1);
-	assert(_mm_getcsr() == saved && rd(vu + 512 + 26 * 16) == 0xb4);
+	assert(ttt_fp_get() == saved && rd(vu + 512 + 26 * 16) == 0xb4);
 	memcpy(vu, before_vu, sizeof(vu));
 	memcpy(memory, before_memory, sizeof(memory));
 	setf(vu + 21 * 16, 1.25f);
@@ -507,7 +524,7 @@ static void mesh_spherical_angular(void)
 	assert(batch050_angular_prepared(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
 	/* Equal reflected X/Z magnitudes give ratio zero: EATAN is pi/4. */
 	assert(rd(vu + 512 + 23 * 16) == 0x3f490fdbu);
-	assert(_mm_getcsr() == saved);
+	assert(ttt_fp_get() == saved);
 	memcpy(vu, before_vu, sizeof(vu));
 	memcpy(memory, before_memory, sizeof(memory));
 	setf(vu + 21 * 16, .25f);
@@ -518,7 +535,7 @@ static void mesh_spherical_angular(void)
 	memcpy(before_memory, memory, sizeof(memory));
 	assert(!batch050_angular_prepare(vu, memory, 0, &mesh_positions[0][0], &mesh_cache));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-	assert(_mm_getcsr() == saved);
+	assert(ttt_fp_get() == saved);
 }
 static void mesh_variants(void)
 {
@@ -730,7 +747,8 @@ static void textured_setup(unsigned top, unsigned count)
 }
 static void textured_packet(void)
 {
-	unsigned i, p, saved = _mm_getcsr();
+	unsigned i, p;
+	ttt_fp_state saved = ttt_fp_get();
 	uint64_t cycles;
 	textured_setup(0, 2);
 	memcpy(before_vu, vu, sizeof(vu));
@@ -738,7 +756,7 @@ static void textured_packet(void)
 	assert(batch3a2_prepare(vu, memory, 0, &mesh_positions[0][0]));
 	assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
 	assert(batch3a2_prepared(vu, memory, 0, &mesh_positions[0][0]));
-	assert(_mm_getcsr() == saved);
+	assert(ttt_fp_get() == saved);
 	for (i = 0; i < 2; i++)
 	{
 		p = (267 + i * 3) * 16;
@@ -798,7 +816,8 @@ static void textured_packet(void)
 }
 static void textured_rejects(void)
 {
-	unsigned i, saved = _mm_getcsr();
+	unsigned i;
+	ttt_fp_state saved = ttt_fp_get();
 	for (i = 0; i < 8; i++)
 	{
 		textured_setup(0, 1);
@@ -820,12 +839,13 @@ static void textured_rejects(void)
 		memcpy(before_memory, memory, sizeof(memory));
 		assert(!batch3a2_prepare(vu, memory, i == 7 ? 768 : 0, &mesh_positions[0][0]));
 		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 	}
 }
 static void mesh_rejects(void)
 {
-	unsigned i, saved = _mm_getcsr();
+	unsigned i;
+	ttt_fp_state saved = ttt_fp_get();
 	for (i = 0; i < 9; i++)
 	{
 		mesh_setup(0, 2);
@@ -857,7 +877,7 @@ static void mesh_rejects(void)
 		memcpy(before_memory, memory, sizeof(memory));
 		assert(!batch050_prepare(vu, memory, i == 6 ? 769 : 0, &mesh_positions[0][0]));
 		assert(!memcmp(vu, before_vu, sizeof(vu)) && !memcmp(memory, before_memory, sizeof(memory)));
-		assert(_mm_getcsr() == saved);
+		assert(ttt_fp_get() == saved);
 	}
 }
 #endif
@@ -865,10 +885,11 @@ static void mesh_rejects(void)
 int main(void)
 {
 #ifdef TTT_VU1_NATIVE
-	unsigned r, saved = _mm_getcsr();
+	unsigned r;
+	ttt_fp_state saved = ttt_fp_get();
 	for (r = 0; r < 4; r++)
 	{
-		_mm_setcsr((saved & ~0x6000u) | (r << 13) | 0x20u);
+		ttt_fp_restore(test_rounding(saved, r));
 		packet();
 		flat_packet();
 		flat_rejects();
@@ -889,7 +910,7 @@ int main(void)
 		textured_packet();
 		textured_rejects();
 	}
-	_mm_setcsr(saved);
+	ttt_fp_restore(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
 #else
 	puts("tttnativevu1: unsupported hosts retain the original VU provider");

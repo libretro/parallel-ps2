@@ -1937,7 +1937,7 @@ mVUop(mVU_XITOP)
  * XGkick
  * ------------------------------------------------------------------ */
 
-static void mVU_XGKICK_(u32 addr)
+void mVU_XGKICK_(u32 addr)
 {
 	u32 diff;
 	u32 size;
