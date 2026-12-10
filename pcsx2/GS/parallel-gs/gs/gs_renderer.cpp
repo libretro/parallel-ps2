@@ -1528,6 +1528,9 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 {
 	drain_compilation_tasks();
 	stop_variant_builder();
+#ifdef ENABLE_PCSX2_PROFILER
+	pcsx2_profile_pipeline_handover_reset();
+#endif
 
 	/* The _no16 variants go without 8-bit storage too. */
 	has_16bit = device_->get_device_features().vk11_features.storageBuffer16BitAccess &&
@@ -1888,6 +1891,10 @@ GSRenderer::~GSRenderer()
 	flush_submit(0);
 	drain_compilation_tasks();
 	stop_variant_builder();
+#ifdef ENABLE_PCSX2_PROFILER
+	LOGI("Pipeline handovers: %llu results returned to their owning programs.\n",
+	     static_cast<unsigned long long>(pcsx2_profile_pipeline_handover_count()));
+#endif
 	if (upload_ring.gathered || upload_ring.without_room)
 		LOGI("Uploads: %llu gathered in the upload ring, %llu without room there.\n",
 		     static_cast<unsigned long long>(upload_ring.gathered),
@@ -2658,7 +2665,7 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 	constants.coarse_fb_width = int(align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
 	constants.coarse_primitive_list_stride = int(num_primitives);
 	constants.fb_color_page = int(inst.fb.frame.desc.FBP);
-	constants.fb_depth_page = int(inst.fb.z.desc.ZBP);
+	constants.fb_depth_page = int(inst.fb.z.desc.page(vram_size));
 	constants.fb_page_stride = int(inst.fb.frame.desc.FBW);
 	constants.bindless_base = int(bindless_base);
 
@@ -3119,7 +3126,7 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
                                                 uint32_t depth_psm, uint32_t instance)
 {
 	const RenderPass::Instance &inst = rp.instances[instance];
-	PageRect z_rect = compute_page_rect(inst.fb.z.desc.ZBP * PGS_BLOCKS_PER_PAGE,
+	PageRect z_rect = compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 	                                inst.base_x, inst.base_y, inst.coarse_tiles_width << rp.coarse_tile_size_log2,
 	                                inst.coarse_tiles_height << rp.coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 	                                depth_psm);
@@ -3333,7 +3340,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 
 	uint32_t variant_flags = 0;
 
-	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.FBP == inst.fb.z.desc.ZBP;
+	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.FBP == inst.fb.z.desc.page(vram_size);
 	uint32_t first_primitive_index_z_sensitive = UINT32_MAX;
 	uint32_t last_primitive_index_single_step = 0;
 	uint32_t last_primitive_index_z_sensitive = 0;
@@ -3843,7 +3850,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 		             1u << rp.coarse_tile_size_log2,
 		             inst.fb.frame.desc.FBP * PGS_PAGE_ALIGNMENT_BYTES,
 		             psm_to_str(inst.fb.frame.desc.PSM),
-		             (inst.z_sensitive ? inst.fb.z.desc.ZBP * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
+		             (inst.z_sensitive ? inst.fb.z.desc.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
 		             psm_to_str(depth_psm),
 		             reason_to_str(rp.flush_reason));
 
@@ -3928,7 +3935,7 @@ static bool instance_has_hazard(const RenderPass::Instance &a, const RenderPass:
 
 static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances],
                                          const RenderPass::Instance *instance,
-                                         uint32_t num_instances, uint32_t coarse_tile_size_log2)
+                                         uint32_t num_instances, uint32_t coarse_tile_size_log2, uint32_t vram_size)
 {
 	PageRect fb_rects[MaxRenderPassInstances];
 	PageRect z_rects[MaxRenderPassInstances];
@@ -3946,7 +3953,7 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 
 		if (inst.z_sensitive)
 		{
-			z_rects[i] = compute_page_rect(inst.fb.z.desc.ZBP * PGS_BLOCKS_PER_PAGE,
+			z_rects[i] = compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 			                               inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
 			                               inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 			                               inst.fb.z.desc.PSM);
@@ -4083,7 +4090,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 		{
 			uint8_t hazard_mask[MaxRenderPassInstances];
 			bool has_hazards = compute_instance_hazard_mask(
-					hazard_mask, rp.instances, rp.num_instances, rp.coarse_tile_size_log2);
+					hazard_mask, rp.instances, rp.num_instances, rp.coarse_tile_size_log2, vram_size);
 
 			if (has_hazards)
 			{

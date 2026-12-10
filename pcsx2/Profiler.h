@@ -91,6 +91,10 @@ extern PCSX2_PROFILE_TLS u64 pcsx2_profile_last;
 u64  pcsx2_profile_now_ns(void);
 /* Every 60 frames, prints the breakdown and starts the next. */
 void pcsx2_profile_frame_end(void);
+/* Profiler-only pipeline ownership events; no release-build storage/work. */
+void pcsx2_profile_pipeline_handover(void);
+void pcsx2_profile_pipeline_handover_reset(void);
+u64 pcsx2_profile_pipeline_handover_count(void);
 
 #ifdef __cplusplus
 }

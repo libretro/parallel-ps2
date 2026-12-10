@@ -85,6 +85,12 @@ int main(void)
 	vm[large - 1] = 0x4A;
 
 	CHECK(gs_state_size_for_memory(small) == gs_state_size());
+ CHECK(gs_state_wire_version_for_memory(small) == 8);
+ CHECK(gs_state_wire_version_for_memory(large) == 9);
+ CHECK(gs_state_header_size_for_memory(small) == 4);
+ CHECK(gs_state_header_size_for_memory(large) == 8);
+ CHECK(!gs_state_wire_version_for_memory(0));
+ CHECK(!gs_state_header_size_for_memory(large + 1));
 	CHECK(size == gs_state_size() + small + sizeof(u32));
 	CHECK(!gs_state_size_for_memory(0));
 	CHECK(!gs_state_size_for_memory(small + 1));

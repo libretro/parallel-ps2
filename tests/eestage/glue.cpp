@@ -9,6 +9,7 @@
 #include "Common.h"
 #include "Config.h"
 #include "R5900.h"
+#include "MemoryTypes.h"
 #include "Elfheader.h"
 #include "ps2/BiosTools.h"
 #include "vtlb.h"
@@ -18,6 +19,8 @@
 
 alignas(16) cpuRegisters cpuRegs;
 R5900cpu* Cpu = &intCpu;
+/* intBREAK names EE RAM even when its optional pose hook is disabled. */
+EEVM_MemoryAllocMess* eeMem;
 retro_atomic_int_t eeEventTestIsActive;
 bool g_SkipBiosHack;
 extern "C" { bool g_GameStarted; bool g_GameLoading; s32 EEsCycle; u64 EEoCycle; }

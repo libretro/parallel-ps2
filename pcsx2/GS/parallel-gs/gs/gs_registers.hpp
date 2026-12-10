@@ -6,6 +6,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
+#include "../../GSDepthAddress.h"
 
 namespace ParallelGS
 {
@@ -149,6 +151,19 @@ struct ZBUFBits
 	enum { PSM_MSB = 3 << 4 };
 
 	inline bool compat(const ZBUFBits &other) const { return ZBP == other.ZBP && PSM == other.PSM; }
+	inline uint32_t page(uint32_t bytes) const
+	{
+		uint32_t raw;
+		memcpy(&raw, this, sizeof(raw));
+		return gs_depth_page_decode(raw, bytes);
+	}
+	inline bool compat_for_memory(const ZBUFBits &other, uint32_t bytes) const
+	{
+		uint32_t a, b;
+		memcpy(&a, this, sizeof(a));
+		memcpy(&b, &other, sizeof(b));
+		return gs_depth_compatible_decode(a, b, bytes) != 0;
+	}
 };
 
 struct BITBLTBUFBits

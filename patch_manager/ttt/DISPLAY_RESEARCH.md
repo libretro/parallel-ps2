@@ -376,3 +376,153 @@ It includes two compensating file-word changes that preserve the XOR CRC
 but fail the word checks, plus malformed mappings, short reads and global
 identity preservation. The existing real-IsoFS identification suite also
 passes. The new strict validation does not alter normal ELF identification.
+
+## paraLLEl-GS eight-MiB backend validation (in progress)
+
+The renderer already specializes shader VRAM masks from its configured
+memory size. The missing depth-bank decoding is now shared with the common
+GS code, including depth compatibility, alias and hazard checks. Register
+bitfields remain hardware sized; reserved ZBUF bit 9 is interpreted only
+with an explicitly selected eight-MiB backing. Four-MiB operation ignores
+that bit as before. Readback staging is reserved once for the selected size.
+
+The paraLLEl-GS state wrapper now sizes, writes and validates the existing
+version-8/four-MiB or version-9/eight-MiB state representation before reading
+registers. It uploads only changed VRAM runs, retaining the existing
+unchanged-page/super-sample preservation. State snapshots still copy VRAM
+because they outlive live renderer memory. The scalar register decoders
+borrow raw words through fixed-size memcpy, without new staging buffers.
+
+Private profiler builds exercise eight MiB; normal builds remain four MiB.
+Synthetic Z32, Z24 and Z16S draws leave 32 samples in each physical bank
+with eight MiB, versus 64 in the lower bank with four MiB. The Z24 case
+first writes Z32 and then verifies that Z24 preserves its nonzero high
+storage byte. Reversed bank ordering and repeated draws are also covered.
+Immediate state round trips are byte exact, and an eight-MiB state loaded
+into a fresh process restores both banks. Cold, list-only and warm cache
+controls also preserve the resulting VRAM. Tested frame threads create no
+compute/graphics pipelines or render passes, and counted core/build-ahead
+heap allocations are zero. Driver allocations are outside that heap count.
+
+Profiler-only atomic instrumentation counts pipeline results returned to
+their owning programs; this is separate from build-ahead pipeline counts
+and dynamic-ubershader sibling dispatches. It introduces no release-build
+counter. Synthetic scanout here is 640x224: these tests establish memory,
+depth and state handling, not the game's final 640x480 VESA mode. Full-suite
+and idle ABBA timing acceptance are pending. No new option, startup latch,
+GSdx support or complete game Z24 conversion is claimed by this checkpoint.
+
+A private real-game AUTO-memory prototype also imports the previously
+verified progressive USA fight state into the eight-MiB renderer, moving
+the original Z16S buffer from page 150 to page 512. After 120 gameplay
+frames, the saved state retains ZBUF `0x3A000200` and all five patched
+scene templates; the upper 75 depth pages have changed from their imported
+contents. The first and 120th RGB captures are byte identical to the
+four-MiB progressive prototype. A separate 240-frame run also produces
+640x480 images without duplicates or frame-thread pipeline creation.
+This is one fight on lavapipe, using state import rather than a verified
+startup latch. Additional 240-frame comparisons at 90 and 120 FPS report
+the requested VESA cadence at both ends and produce identical first,
+120th and 240th captures between four and eight MiB. All 150 colour pages
+and all 75 relocated Z16S pages are also byte identical at each rate.
+Neither rate duplicates frames or creates pipelines on frame threads.
+These comparisons support unchanged camera/pose interpolation output in
+this fight; they are not all-stage, long-session or MAX validation.
+
+Further MAX audit identifies the file-backed zmax floats at `0x5F5174`
+(262140) and `0x5F5178` (196604), read at `0x38DAD0`/`0x38DB04`.
+The 196608 float built at `0x38DAC4` is the far plane, not another zmax.
+VU1 also has a depth guard-band scale at `0x4FA7C0` (`0x380000FD`),
+and VU0 initializes its own scale through `0x342E40`/`0x342E64`.
+The matching microprogram listings test projected depth against this
+guard band before FTOI4. Raising projection depth alone would therefore
+change clipping. Effects include a 65000 comparison at `0x345B74`,
+projected-depth-dependent sprite sizing and depth bias in the same path,
+and separate 65000 immediate values including `0x3A214C`/`0x3A21F4`.
+These are audit locations, not a validated MAX patch list or evidence
+that changing only the ZBUF format increases useful scene precision.
+
+A private cold-boot Z24 experiment multiplies the two projection zmax
+floats by 256 and divides the VU0/VU1 guard-band scales by 256. Its first
+version loses floor geometry: object packet construction also reads the
+writable scale at `0x5F6940`, with a reset literal at `0x5F5708` used by
+`0x341F28`/`0x342FA8`. Scaling those too restores the floor in the temple
+fight. The resulting saved ZBUF is `0x31000200`; 241040 non-clear stored
+depth values exceed 65535, with maximum 1093001 and all 256 lower-byte
+values represented. This establishes additional pre-quantization precision
+in that capture, not correctness of every effect. Original-depth AUTO
+keeps the floor intact in the same cold-boot scenario.
+
+Depth-dependent effect thresholds, sizing and bias remain a separate
+audit. A private trampoline experiment uses the gap `0x000FDD00` to
+`0x000FE000`, between the current pose state end and renderer patch code.
+That gap is zero in the captured AUTO/90/120 states; this is limited
+evidence, not a general code-cave reservation. Final integration needs an
+explicit non-overlap assertion against both patch layouts and must not
+reuse the isolated prototype's dummy DMA buffer inside renderer patch
+code. None of these experimental MAX writes are enabled in normal builds.
+
+MAX also affects the host native VU provider. Its original finite-vector
+guard caps every component at 2^30. In an eight-frame MAX FX probe,
+6800 mesh calls with larger projected Z all fell back, as did 1104
+textured skinning calls. Keeping the original bounds on X/Y/W and on
+non-projection vectors, while admitting projected Z through 2^38,
+restores native acceptance to 6675/6800 and 966/1104 respectively.
+Remaining fallback checks are retained. The counters use GDB and are
+correctness evidence, not timing measurements. For the first captured
+batch of each kind, the adjusted native computation matches the original
+recompiler in all 1680 VU-register bytes and 16384 VU-memory bytes.
+Frames 1 and 120 from a separate 120-frame MAX FX run are byte-identical
+to the fallback reference, with no duplicate pictures or frame pipeline
+creation. Synthetic power-of-two depth and rejection-boundary cases pass
+in SIMD and scalar builds on x86, ARM64 and MinGW, plus ASan/UBSan.
+
+The FPS matrix interpolator requires a separate audit. The captured MAX
+matrix at 0x433440 has word 14 equal to 0x4F800A2C (4296300544), outside
+its exponent range 100..158; all four captured AUTO camera matrices pass.
+A private MAX-only overlay expands that range to 100..166 for Z lanes,
+retaining the original range for other lanes. An independent integer MIPS
+model checks 16384 register/branch/delay-slot vectors, including both
+90/120 tables. The overlay stays installed and its general guard executes
+in 240-frame 90/120 state-import runs: exact requested cadence, no dupes,
+no frame pipeline creation. A narrower 120-frame probe at 120 Hz does not
+observe the newly admitted exponent range, however. Thus the out-of-range
+matrix word alone does not establish a gameplay interpolation failure;
+outer change detection may bypass a static projection matrix. Camera
+motion and a real enlarged-Z guard hit remain unverified. The overlay is
+not in the shipped patch tables.
+
+Idle synthetic ABBA comparisons of the PGS backend against ef07010c
+cover cold, list-only, warm and fresh-state runs, 600 measured frames per
+run after 120 warm-up frames. Both use identical profiler hooks and
+lavapipe with four workers. Parent/candidate p50 and p99 ranges overlap;
+no measured frame exceeds the 60/90/120-Hz budgets. Candidate maxima are
+slightly higher in cold/warm runs (largest 2.485 ms versus 2.334 ms across
+the corresponding parent controls), so this is not evidence of a speedup.
+These are default-four-MiB synthetic results, not eight-MiB game timings.
+A second ABBA batch updates both controls with the native-only checkpoint
+31c78d28f, making that revision the exact parent. Its steady p50 values
+span 1.316..1.353 ms for the candidate and 1.322..1.347 ms for the parent;
+maxima reach 2.664 ms and 3.875 ms respectively, with zero measured budget
+overruns. Tails and warm-up remain mixed; neither batch establishes a
+speedup. Both batches are retained rather than selecting the faster one.
+The complete suite run finishes with failures: many are TSan address-space
+startup or Wine failures. Exact-parent controls also fail gldevice,
+iopcore, iopglue and vkdevice; d3dshader has the same observed hash on
+parent and candidate under working Wine. All 15 TSan startup failures pass
+with ASLR disabled for each test process. GL/Vulkan observed log hashes
+match the exact parent despite the failing stored oracles. The shared
+stateext shell script has CRLF line endings; its candidate test passes
+with only those line endings normalized in memory. The missing eestage
+EE-memory fixture symbol is supplied and its suite passes. The transfer
+suite passes all 20 controls when both cores come from matching CMake
+objects, rather than a stale shared Makefile reference. These controls
+explain the failures; the original full run still did not pass.
+
+GSdx eight-MiB integration remains unfinished. Its target cache stores
+base pointers through TEX0's fourteen-bit TBP0, and fixed four-MiB wrap
+and page-list bounds remain in both hardware and software paths. Merely
+decoding the extra ZBUF bank bit or doubling the allocation would alias
+upper-bank depth onto lower memory. The cache needs a separate physical
+base representation and memory-aware overlap/readback/invalidation paths;
+software drawing also needs matching row, JIT and page-list bounds.

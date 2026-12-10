@@ -1124,6 +1124,56 @@ static void case_points(void)
 	s_expect_run[0] = 0x78563412ul;
 }
 
+/* Reserved depth-bank bit ignored by hardware/4 MiB; selected by 8 MiB.
+ * Two runs with the same format must remain distinct when the bank changes.
+ * tests/pgs8 checks these fixtures against the saved physical VRAM banks. */
+static void depth_bank_points(unsigned psm, int reverse)
+{
+	unsigned x, y, pass;
+	s_smode1_hi = 7; s_smode1_lo = 0x40834504u; s_smode2 = 0;
+	qw((74 + (psm == 1 ? 66 : 0)) | 0x8000u, 0x10000000u, 0xEu, 0);
+	qw(1, 0, GS_PRMODECONT, 0);
+	qw(1u << 16, 0, GS_FRAME_1, 0);                        /* FBP 0, FBW 1, PSMCT32 */
+	qw(((psm == 1 ? 0u : psm) << 24) | (reverse ? 512u : 0u), 0, GS_ZBUF_1, 0);
+	qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);          /* ZTE, ZTST always */
+	qw(0, 0, GS_XYOFFSET, 0);
+	qw(63u << 16, 31u << 16, GS_SCISSOR, 0);
+	qw(0x78563412u, 0x3f800000u, GS_RGBAQ, 0);
+	qw(0, 0, GS_PRIM, 0);                                  /* point */
+	qw(1u << 16, 0, GS_BITBLTBUF, 0);                      /* SBP 0, SBW 1, PSMCT32 */
+	/* Z24 must preserve a nonzero storage byte previously written as Z32. */
+	for (pass = 0; pass < (psm == 1 ? 2u : 1u); pass++)
+	{
+		unsigned format = psm == 1 && pass == 0 ? 0u : psm;
+		unsigned depth = psm == 1 && pass == 0 ? 0xababcdefu :
+			(psm == 10 ? 0x3456u : 0x123456u);
+		if (pass)
+			qw((format << 24) | (reverse ? 512u : 0u), 0, GS_ZBUF_1, 0);
+		for (y = 0; y < 8; y++)
+			for (x = 0; x < 8; x++)
+			{
+				if (y == 4 && x == 0)
+					qw((format << 24) | (reverse ? 0u : 512u), 0, GS_ZBUF_1, 0);
+				qw((unsigned)XY(8 + x, 8 + y), depth, GS_XYZ2, 0);
+			}
+	}
+	kick(0, s_qw_count, 0);
+	qw(3 | 0x8000u, 0x10000000u, 0xEu, 0);
+	qw(8u | (8u << 16), 0, GS_TRXPOS, 0);                  /* from 8,8 */
+	qw(8, 8, GS_TRXREG, 0);
+	qw(1, 0, GS_TRXDIR, 0);                                /* local to host */
+	kick(s_qw_count - 4, 4, 5);
+	readback(16);
+	s_run_frames = 60;
+	s_expect_run[0] = 0x78563412ul;
+}
+
+static void case_depth_bank32(void) { depth_bank_points(0, 0); }
+static void case_depth_bank24(void) { depth_bank_points(1, 0); }
+static void case_depth_bank16s(void) { depth_bank_points(10, 0); }
+static void case_depth_bank_reverse(void) { depth_bank_points(0, 1); }
+static void case_depth_bank_loop(void) { depth_bank_points(0, 0); s_loop = 1; s_loop_kick = 0; }
+
 /* The points on a display the renderer scans out, as a BIOS sets it:
  * NTSC, the interlaced field mode the reset leaves (deinterlaced), or
  * not interlaced; both read circuits merged by PMODE.ALP or by the
@@ -4134,6 +4184,11 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "many_sprites",    case_many_sprites, "1" },
 	{ "present",         case_present,       "1" },
 	{ "points",          case_points,        "1" },
+ { "depth_bank32", case_depth_bank32, "1" },
+ { "depth_bank24", case_depth_bank24, "1" },
+ { "depth_bank16s", case_depth_bank16s, "1" },
+ { "depth_bank_reverse", case_depth_bank_reverse, "1" },
+ { "depth_bank_loop", case_depth_bank_loop, "1" },
 	{ "scan_field",      case_scan_field,    "1" },
 	{ "scan_noninterlaced", case_scan_noninterlaced, "1" },
 	{ "scan_alp",        case_scan_alp,      "1" },

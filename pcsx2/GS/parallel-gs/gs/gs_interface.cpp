@@ -72,8 +72,8 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	 * local memory's) */
 	transfer_state.host_to_local_payload.reserve(vram_size / sizeof(uint64_t));
 	/* (a readback read in parts, held until it is read: at most
-	 * MaxReadbackBytes) */
-	if (!transfer_state.fifo_readback.reserve(MaxReadbackBytes))
+	 * the selected VRAM size) */
+	if (!transfer_state.fifo_readback.reserve(vram_size))
 		return false;
 
 	if (!renderer.init(device, options))
@@ -289,7 +289,7 @@ void GSInterface::flush_render_pass(FlushReason reason)
 					pass.sampling_rate_x_log2 = 0;
 					pass.sampling_rate_y_log2 = 0;
 				}
-				else if (inst.z_write && inst.zbuf.desc.ZBP == inst.frame.desc.FBP)
+				else if (inst.z_write && inst.zbuf.desc.page(vram_size) == inst.frame.desc.FBP)
 				{
 					// If we're doing color/Z aliasing like this, we're not doing normal rendering,
 					// and any super sampling state is likely to get clobbered hard either way.
@@ -1060,13 +1060,13 @@ void GSInterface::check_frame_buffer_state()
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_FB_BIT))
 	{
 		assert(render_pass.instances[render_pass.current_instance].frame.desc.compat(ctx.frame.desc));
-		assert(render_pass.instances[render_pass.current_instance].zbuf.desc.compat(ctx.zbuf.desc));
+		assert(render_pass.instances[render_pass.current_instance].zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
 		return;
 	}
 
 	RenderPassState::Instance *inst = &render_pass.instances[render_pass.current_instance];
 	bool fb_delta = !inst->frame.desc.compat(ctx.frame.desc);
-	bool z_delta = !inst->zbuf.desc.compat(ctx.zbuf.desc);
+	bool z_delta = !inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
 
 	if (render_pass.primitive_count && (fb_delta || (z_delta && inst->z_sensitive)))
 	{
@@ -1083,7 +1083,7 @@ void GSInterface::check_frame_buffer_state()
 			{
 				RenderPassState::Instance &test_inst = render_pass.instances[instance];
 				if (test_inst.frame.desc.compat(ctx.frame.desc) &&
-				    (!test_inst.z_sensitive || test_inst.zbuf.desc.compat(ctx.zbuf.desc)))
+				    (!test_inst.z_sensitive || test_inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size)))
 				{
 					render_pass.current_instance = instance;
 					break;
@@ -1142,7 +1142,7 @@ void GSInterface::check_frame_buffer_state()
 		state_tracker.texflush_counter++;
 
 	assert(inst->frame.desc.compat(ctx.frame.desc));
-	assert(inst->zbuf.desc.compat(ctx.zbuf.desc));
+	assert(inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
 }
 
 uint32_t GSInterface::find_or_place_unique_state_vector(const StateVector &state)
@@ -2238,7 +2238,7 @@ PageRect GSInterface::compute_z_rect() const
 
 	PageRect page = {};
 
-	page.base_page = inst.zbuf.desc.ZBP;
+	page.base_page = inst.zbuf.desc.page(vram_size);
 	page.page_width = bb_page.z - bb_page.x + 1;
 	page.page_height = bb_page.w - bb_page.y + 1;
 
@@ -2247,7 +2247,7 @@ PageRect GSInterface::compute_z_rect() const
 	// It assumes we'll need sub-block tracking.
 	if (page.page_width == 1 && page.page_height == 1)
 	{
-		return compute_page_rect(inst.zbuf.desc.ZBP * PGS_BLOCKS_PER_PAGE,
+		return compute_page_rect(inst.zbuf.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 		                         inst.bb.x, inst.bb.y, inst.bb.z - inst.bb.x + 1,
 		                         inst.bb.w - inst.bb.y + 1, inst.frame.desc.FBW,
 		                         inst.zbuf.desc.PSM | ZBUFBits::PSM_MSB);
@@ -2414,7 +2414,7 @@ void GSInterface::update_color_feedback_state()
 
 	const bool equal_address_color = tbp0 == ctx.frame.desc.FBP * PGS_BLOCKS_PER_PAGE;
 	// Only consider feedbacks if we're actually Z sensitive, i.e. there is a depth buffer to read in the first place.
-	const bool equal_address_depth = tbp0 == ctx.zbuf.desc.ZBP * PGS_BLOCKS_PER_PAGE &&
+	const bool equal_address_depth = tbp0 == ctx.zbuf.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE &&
 	                                 (inst.z_sensitive || state_is_z_sensitive());
 
 	if (equal_address_color)
@@ -2470,7 +2470,7 @@ void GSInterface::update_color_feedback_state()
 			// Only accept existing Z writes in the render pass if we keep appending to it,
 			// i.e. there are no FB pointer changes. Otherwise, we may falsely consider it a feedback.
 			existing_z_write = inst.frame.desc.compat(ctx.frame.desc) &&
-			                   inst.zbuf.desc.compat(ctx.zbuf.desc);
+			                   inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
 		}
 
 		// Cannot rely on existing_z_write fully since this is called before we commit Z-state.
@@ -2511,7 +2511,7 @@ void GSInterface::update_color_feedback_state()
 
 			if (is_potential_depth_feedback)
 			{
-				uint32_t safe_depth_pages = ctx.zbuf.desc.ZBP - render_pass.potential_feedback.base_page;
+				uint32_t safe_depth_pages = ctx.zbuf.desc.page(vram_size) - render_pass.potential_feedback.base_page;
 				safe_depth_pages &= vram_size / PGS_PAGE_ALIGNMENT_BYTES - 1;
 				num_safe_pages = std::min<uint32_t>(num_safe_pages, safe_depth_pages);
 			}
@@ -3524,7 +3524,7 @@ void GSInterface::init_transfer()
 		// that was never allocated. Bound it by what a transfer can actually
 		// address -- the whole of local memory -- and treat anything past that
 		// as an empty readback, which the zero-fill path below already covers.
-		const uint32_t max_readback_bytes = MaxReadbackBytes;
+		const uint32_t max_readback_bytes = vram_size;
 
 		uint64_t wide_bytes = (uint64_t)transfer_state.copy.trxreg.desc.RRW *
 		                      (uint64_t)transfer_state.copy.trxreg.desc.RRH *

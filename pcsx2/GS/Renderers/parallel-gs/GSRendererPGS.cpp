@@ -531,6 +531,9 @@ bool GSRendererPGS::Init()
 
 	GSOptions opts = {};
 	opts.vram_size = GSLocalMemory::m_vmsize;
+#if defined(ENABLE_PCSX2_PROFILER) && defined(LRPS2_TEST_PGS_VRAM_BYTES)
+	opts.vram_size = LRPS2_TEST_PGS_VRAM_BYTES;
+#endif
 
 	auto parsed                 = parse_super_sampling_options(GSConfig.PGSSuperSampling);
 	opts.super_sampling         = parsed.super_sampling;
@@ -590,9 +593,9 @@ void GSRendererPGS::UpdateConfig()
 	iface.set_hacks(hacks);
 }
 
-int GSRendererPGS::GetSaveStateSize()
+int GSRendererPGS::GetSaveStateSize() const
 {
-	return GSState::GetSaveStateSize();
+	return static_cast<int>(gs_state_size_for_memory(iface.get_vram_size()));
 }
 
 static void write_data(u8*& dst, const void* src, size_t size)
@@ -621,6 +624,9 @@ static void read_reg(const u8*& src, T &t)
 
 int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 {
+	const u32 bytes = iface.get_vram_size();
+	if (!data || !GetSaveStateSize())
+		return -1;
 	if (sizeonly)
 	{
 		data->size = GetSaveStateSize();
@@ -630,12 +636,16 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 	if (!data->data || data->size < GetSaveStateSize())
 		return -1;
 
-	const void *vram = iface.map_vram_read(0, GSLocalMemory::m_vmsize);
+	const void *vram = iface.map_vram_read(0, bytes);
+	if (!vram)
+		return -1;
 	auto &regs = iface.get_register_state();
 
 	u8 *ptr = data->data;
 
-	write_reg(ptr, GSState::STATE_VERSION);
+	write_reg(ptr, gs_state_wire_version_for_memory(bytes));
+	if (gs_state_header_size_for_memory(bytes) == 2 * sizeof(u32))
+		write_reg(ptr, bytes);
 	write_reg(ptr, regs.prim);
 	write_reg(ptr, regs.prmodecont);
 	write_reg(ptr, regs.texclut);
@@ -682,7 +692,7 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 	write_reg(ptr, uint32_t(0));
 	write_reg(ptr, uint32_t(0));
 
-	write_data(ptr, vram, GSLocalMemory::m_vmsize);
+	write_data(ptr, vram, bytes);
 
 	// 4 GIF paths
 	for (int i = 0; i < 4; i++)
@@ -700,10 +710,11 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 
 int GSRendererPGS::Defrost(freezeData* data)
 {
-	if (!data || !data->data || data->size == 0)
+	const u32 bytes = iface.get_vram_size();
+	if (!data || !data->data || data->size <= 0)
 		return -1;
 
-	if (data->size < GetSaveStateSize())
+	if (!gs_state_validate_for_memory(data->data, static_cast<size_t>(data->size), bytes))
 		return -1;
 
 	const u8* ptr = data->data;
@@ -712,11 +723,12 @@ int GSRendererPGS::Defrost(freezeData* data)
 	u32 version;
 	read_reg(ptr, version);
 
-	if (version != GSState::STATE_VERSION)
+	if (version != gs_state_wire_version_for_memory(bytes))
 	{
 		log_cb(RETRO_LOG_ERROR, "GS: Savestate version is incompatible.  Load aborted.\n");
 		return -1;
 	}
+	ptr += gs_state_header_size_for_memory(bytes) - sizeof(u32);
 
 	read_reg(ptr, regs.prim);
 	read_reg(ptr, regs.prmodecont);
@@ -768,17 +780,17 @@ int GSRendererPGS::Defrost(freezeData* data)
 	 * keeps its texture cache and super samples, and is not uploaded. */
 	{
 		const u8* next = ptr;
-		const u8* cur = static_cast<const u8*>(iface.map_vram_read(0, GSLocalMemory::m_vmsize));
+		const u8* cur = static_cast<const u8*>(iface.map_vram_read(0, bytes));
 		size_t offset = 0, size;
 
-		while (cur && (offset = pgs_next_changed_run(cur, next, GSLocalMemory::m_vmsize, PageSize,
-				offset, &size)) < GSLocalMemory::m_vmsize)
+		while (cur && (offset = pgs_next_changed_run(cur, next, bytes, PageSize,
+				offset, &size)) < bytes)
 		{
 			memcpy(iface.map_vram_write(offset, size), next + offset, size);
 			iface.end_vram_write(offset, size);
 			offset += size;
 		}
-		ptr += GSLocalMemory::m_vmsize;
+		ptr += bytes;
 	}
 
 	// 4 GIF paths: the tag as Freeze wrote it, NLOOP counting what was

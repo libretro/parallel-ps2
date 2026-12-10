@@ -85,7 +85,7 @@ void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp
                                     uint32_t pages_in_vram, bool &color_feedback, bool &depth_feedback)
 {
 	uint32_t fb_base_page = frame.FBP;
-	uint32_t z_base_page = z.ZBP;
+	uint32_t z_base_page = z.page(pages_in_vram * PGS_PAGE_ALIGNMENT_BYTES);
 
 	uint32_t psm = uint32_t(tex0.PSM);
 	uint32_t row_length_64 = uint32_t(tex0.TBW);

@@ -64,6 +64,8 @@ u32 gs_state_size(void);
  * below retains older layouts. The caller owns the memory and quiesces
  * its consumers. */
 u32 gs_state_size_for_memory(u32 bytes);
+u32 gs_state_wire_version_for_memory(u32 bytes);
+u32 gs_state_header_size_for_memory(u32 bytes);
 /* Check the sized wire layout without changing registers, memory or caches.
  * Renderer entry points call this before flushing/resetting their state. */
 int gs_state_validate_for_memory(const u8* data, size_t size, u32 bytes);

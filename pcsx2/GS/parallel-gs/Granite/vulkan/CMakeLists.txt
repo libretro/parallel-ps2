@@ -21,6 +21,9 @@ add_granite_internal_lib(granite-vulkan
         vulkan_common.hpp)
 
 target_include_directories(granite-vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(PROFILER)
+    target_compile_definitions(granite-vulkan PRIVATE ENABLE_PCSX2_PROFILER)
+endif()
 
 if (${CMAKE_BUILD_TYPE} MATCHES "Debug")
     target_compile_definitions(granite-vulkan PUBLIC VULKAN_DEBUG)

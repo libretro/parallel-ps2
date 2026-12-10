@@ -63,7 +63,7 @@ private:
 	uint32_t last_base_width  = 0;
 	uint32_t last_base_height = 0;
 
-	static int GetSaveStateSize();
+	int GetSaveStateSize() const;
 };
 
 /* The one renderer object (gs_pgs_open, GSBackend.h), which the op

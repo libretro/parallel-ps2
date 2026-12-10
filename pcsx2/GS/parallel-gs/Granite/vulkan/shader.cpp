@@ -23,6 +23,9 @@
 #define NOMINMAX
 #include "shader.hpp"
 #include "device.hpp"
+#ifdef ENABLE_PCSX2_PROFILER
+extern "C" void pcsx2_profile_pipeline_handover(void);
+#endif
 
 using namespace Util;
 
@@ -376,6 +379,9 @@ Pipeline Program::take_staged_pipeline(Hash hash)
 
 void Program::stage_pipeline(Hash hash, const Pipeline &pipeline)
 {
+#ifdef ENABLE_PCSX2_PROFILER
+	pcsx2_profile_pipeline_handover();
+#endif
 	if (pipelines.find(hash) || staged.find(hash))
 		destroy_pipeline(pipeline);
 	else

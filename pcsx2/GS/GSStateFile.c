@@ -125,6 +125,24 @@ u32 gs_state_size_for_memory(u32 bytes)
 	return 0;
 }
 
+u32 gs_state_wire_version_for_memory(u32 bytes)
+{
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+		return GS_STATE_VERSION;
+	if (bytes == GS_STATE_EXTENDED_MEMORY_BYTES)
+		return GS_STATE_EXTENDED_VERSION;
+	return 0;
+}
+
+u32 gs_state_header_size_for_memory(u32 bytes)
+{
+	if (bytes == GS_STATE_BASE_MEMORY_BYTES)
+		return sizeof(u32);
+	if (bytes == GS_STATE_EXTENDED_MEMORY_BYTES)
+		return 2u * sizeof(u32);
+	return 0;
+}
+
 int gs_state_write_for_memory(u8* data, size_t size, const gs_state_parts* s, u32 bytes)
 {
 	const u32 required = gs_state_size_for_memory(bytes);

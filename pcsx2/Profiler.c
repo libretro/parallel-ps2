@@ -25,6 +25,24 @@
 #include <time.h>
 #endif
 #include <libretro.h>
+#include <retro_atomic.h>
+
+static retro_atomic_int_t s_pipeline_handovers = RETRO_ATOMIC_INT_INITIALIZER(0);
+
+void pcsx2_profile_pipeline_handover(void)
+{
+	retro_atomic_fetch_add_int(&s_pipeline_handovers, 1);
+}
+
+void pcsx2_profile_pipeline_handover_reset(void)
+{
+	retro_atomic_store_release_int(&s_pipeline_handovers, 0);
+}
+
+u64 pcsx2_profile_pipeline_handover_count(void)
+{
+	return (u32)retro_atomic_load_acquire_int(&s_pipeline_handovers);
+}
 
 u64 pcsx2_profile_zone_ticks[PCSX2_ZONE_COUNT];
 u64 pcsx2_profile_zone_calls[PCSX2_ZONE_COUNT];

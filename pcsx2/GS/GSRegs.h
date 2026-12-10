@@ -29,6 +29,7 @@
 #define GS_MAX_COLUMNS (VM_SIZE / GS_COLUMN_SIZE)
 
 #include <retro_inline.h>
+#include "GSDepthAddress.h"
 
 #include "common/Pcsx2Defs.h"
 #ifdef __cplusplus
@@ -1012,7 +1013,7 @@ REG_END2
  * the reserved bit and the raw register remains intact for state files. */
 static INLINE u32 gs_zbuf_page_for_memory(const GIFRegZBUF* z, u32 bytes)
 {
-	return z->ZBP | (bytes == 2u * VM_SIZE ? z->U32[0] & 0x200u : 0u);
+	return gs_depth_page_decode(z->U32[0], bytes);
 }
 
 REG64_SET(GIFReg)
