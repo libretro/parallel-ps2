@@ -235,3 +235,27 @@ First/last probes agreed on 60000/90000/120000 mHz and SMODE2.INT=0.
 All reached gameplay. This does not establish phase-by-phase camera/pose
 equivalence or physical-GPU cost. The original software state and these
 experiments are research inputs, not distributable game artifacts.
+
+## Explicit-memory pixel addressing checkpoint
+
+`GSOffset.h` now provides a separate `gs_pa_memory_helper` row walker,
+prepared by `gs_pa_init_for_memory`. It accepts only four/eight MiB and
+rejects invalid sizes without modifying the helper. It preserves upper
+bank bits before applying the selected wrap mask, including PSMT4's
+nibble-address units, and masks final addresses on all platforms.
+The existing helpers, layouts and callers are unchanged. This API is
+not yet used to activate an expanded renderer.
+
+The `gsoffset8` suite uses the real swizzle tables for all eight swizzle
+families, aligned/unaligned bases, both banks, end-of-memory wrap,
+nonzero scan origins and actual Z24 stores preserving the high byte.
+Each C/C++ run checks 6,519,798 conditions. Linux, MinGW/native Windows,
+AArch64/qemu, Apple-shaped Clang and ASan/UBSan runs passed. A forced
+four-MiB-mask negative control fails 1,111,398 conditions. The legacy
+pixel suite retains hash `81daaa5b1dbdeff3`. GCC -O2 generated identical
+legacy `.text` for GSOffset.c and GSLocalMemory.c before/after this change.
+
+There is no new allocation or copy in this helper. The table pointers
+are borrowed from process-lifetime swizzle tables. The broader renderer
+integration still needs full-width internal depth/target identities,
+matching cache/page bounds and save/load invalidation before activation.

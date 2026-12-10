@@ -217,6 +217,40 @@ static GS_OFS_INLINE u32 gs_offset_pa(const gs_offset* o, int x, int y)
 	return gs_pa_value(&h, x);
 }
 
+/* Explicit-memory scans for expanded backing. The legacy helper and its
+ * layout stay unchanged: existing callers retain their four-MiB wrapping
+ * and wrapped-mapping fast path. Validate once when preparing a row, not
+ * for each pixel. This helper always wraps at the selected memory size,
+ * including on platforms without repeated virtual mappings. Addresses
+ * remain in the format's pixel units (nibbles for PSMT4). */
+typedef struct gs_pa_memory_helper
+{
+	const int* row;
+	u32 base, pxor, mask;
+} gs_pa_memory_helper;
+
+static GS_OFS_INLINE int gs_pa_init_for_memory(gs_pa_memory_helper* h,
+	const gs_offset* o, int x, int y, u32 bytes)
+{
+	const gs_swizzle_info* s = &o->swz;
+	u32 base, mask;
+	if (bytes != VM_SIZE && bytes != 2u * VM_SIZE)
+		return 0;
+	mask = ((bytes / GS_PAGE_SIZE) << (s->page_shift_x + s->page_shift_y)) - 1u;
+	base = (u32)o->bp << (s->page_shift_x + s->page_shift_y - 5);
+	base += ((u32)(y & ~s->page_mask_y) * (u32)o->bw_pg) << s->page_shift_x;
+	h->row = s->pixel_swizzle_row[y & s->pixel_row_mask]->value + x;
+	h->base = (base & mask) + (u32)s->pixel_swizzle_col[y & s->page_mask_y];
+	h->pxor = s->pixel_address_xor;
+	h->mask = mask;
+	return 1;
+}
+
+static GS_OFS_INLINE u32 gs_pa_value_for_memory(const gs_pa_memory_helper* h, int x)
+{
+	return ((h->base + (u32)h->row[x]) ^ h->pxor) & h->mask;
+}
+
 /* The block number and pixel address of (x, y) in a buffer of the swizzle */
 static GS_OFS_INLINE u32 gs_swizzle_bn(const gs_swizzle_info* s, int x, int y, u32 bp, u32 bw)
 {
