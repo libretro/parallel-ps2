@@ -214,6 +214,45 @@ static void drop_target(const gs_tc_drop_env* de, gs_fast_list* l, u16 i, gs_tc_
 	de->destroy(de->ctx, t);
 }
 
+/* Expanded backing has a physical page domain larger than the legacy
+ * source index. Walk the bounded source pool and its unwrapped page rows;
+ * invalidate a whole overlapping source rather than aliasing its tiles.
+ * The four-MiB indexed/partial-invalidation path stays unchanged. */
+static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u32 bw,
+	u32 psm, const int rect[4], u32 fbmsk)
+{
+	const gs_offset off = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
+	gs_page_looper pages;
+	gs_page_rows rows;
+	u32 written[32], start, end, pos, i;
+	if (rect_empty(rect))
+		return;
+	memset(written, 0, sizeof(written));
+	gs_offset_page_looper(&pages, &off, rect[0], rect[1], rect[2], rect[3]);
+	gs_page_rows_init(&rows, &pages);
+	while (gs_page_rows_next(&rows, &start, &end))
+		for (pos = start; pos < end; pos++)
+			written[(pos & 1023u) >> 5] |= 1u << (pos & 31u);
+	for (i = e->src->count; i-- > 0;)
+	{
+		gs_tc_source* const source = e->src->surfaces[i];
+		bool overlaps = false;
+		if (write_leaves_source(psm, fbmsk, source->m_TEX0.PSM) ||
+			!gs_util_has_shared_bits(psm, source->m_TEX0.PSM))
+			continue;
+		gs_page_rows_init(&rows, &source->m_pages);
+		while (!overlaps && gs_page_rows_next(&rows, &start, &end))
+			for (pos = start; pos < end; pos++)
+				if (written[(pos & 1023u) >> 5] & (1u << (pos & 31u)))
+				{
+					overlaps = true;
+					break;
+				}
+		if (overlaps)
+			gs_tc_source_map_remove_at(e->src, source, e->src_destroy);
+	}
+}
+
 void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 psm, const int rect[4], bool target,
 	const gs_tc_target* keep, u32 fbmsk)
 {
@@ -224,7 +263,13 @@ void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 	RGBAMask rgba;
 	int type;
 
-	if (!target)
+	if (e->rb && e->rb->mem && e->rb->mem->m_vm_bytes == 2u * VM_SIZE)
+	{
+		invalidate_expanded_sources(e, bp, bw, psm, rect, fbmsk);
+		if (!target)
+			return;
+	}
+	else if (!target)
 	{
 		/* Sources at the base pointer of the draw's buffers: the draw
 		 * dirties them */
@@ -243,7 +288,8 @@ void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 	w.psm = psm;
 	w.fbmsk = fbmsk;
 	w.rect = rect;
-	each_page(bp, bw, psm, rect, write_page, &w);
+	if (!(e->rb && e->rb->mem && e->rb->mem->m_vm_bytes == 2u * VM_SIZE))
+		each_page(bp, bw, psm, rect, write_page, &w);
 
 	if (!target)
 		return;

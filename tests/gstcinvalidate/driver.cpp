@@ -16,6 +16,7 @@
 
 #include "reference.h"
 #include "GS/Renderers/HW/GSTCInvalidate.h"
+#include "GS/GSLocalMemory.h"
 #include <libretro.h>
 
 bool g_ref_partial_off;
@@ -314,6 +315,48 @@ static void state(std::vector<long long>& v, int wi)
 	}
 }
 
+/* Same low register bits, different physical pages. Test real map insertion
+ * and erasure too: a modulo-512 index must not select the opposite bank. */
+static void expanded_pages()
+{
+	static gs_local_memory mem;
+	const int rect[4] = {0, 0, 64, 32};
+	mem.m_vm_bytes = 2u * VM_SIZE;
+	s_w[0].rb.mem = &mem;
+	for (u32 page = 0; page < 1024; page++)
+		for (u32 mode = 0; mode < 3; mode++)
+		{
+			gs_tc_source_map_remove_all(&s_w[0].map, src_destroy);
+			for (u32 j = 0; j < 4; j++)
+			{
+				RefSource& source = s_w[0].s[j];
+				const u32 bp = (j == 1 ? page ^ 512u : page) << 5;
+				const u32 psm = j < 2 ? PSMCT32 : j == 2 ? PSMT8H : PSMT4HL;
+				const gs_offset off = gs_offset_make(&gs_psm[psm].info, bp, 1, psm);
+				memset(static_cast<gs_tc_source*>(&source), 0, sizeof(gs_tc_source));
+				source.id = (int)j;
+				source.m_alive = GS_TC_SOURCE_ALIVE;
+				source.m_TEX0.TBP0 = bp;
+				source.m_TEX0.TBW = 1;
+				source.m_TEX0.PSM = psm;
+				source.m_base_block = bp;
+				source.m_block_shift = 15;
+				gs_offset_page_looper(&source.m_pages, &off, 0, 0, 64, 32);
+				gs_tc_source_map_add(&s_w[0].map, &source);
+			}
+			gs_tc_invalidate_write(&s_env, page << 5, 1, mode == 0 ? PSMZ24 : PSMZ32,
+				rect, false, nullptr, mode == 1 ? 0xff000000u : 0);
+			CHECK(s_w[0].s[0].m_alive == 0, "expanded written page invalidated", page);
+			CHECK(s_w[0].s[1].m_alive == GS_TC_SOURCE_ALIVE, "expanded opposite bank retained", page);
+			CHECK((s_w[0].s[2].m_alive != 0) == (mode != 2), "expanded high byte mask", page);
+			CHECK((s_w[0].s[3].m_alive != 0) == (mode != 2), "expanded high nibble mask", page);
+			CHECK(s_w[0].map.count == (mode == 2 ? 1u : 3u), "expanded map removal", page);
+		}
+	gs_tc_source_map_remove_all(&s_w[0].map, src_destroy);
+	s_w[0].rb.mem = nullptr;
+	printf("  expanded: 1024 physical pages, opposite-bank isolation and byte/nibble masks\n");
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
@@ -467,6 +510,7 @@ int main(int argc, char** argv)
 	CHECK(hits[3] > n / 20 && hits[4] > n / 100 && hits[5] > n / 400 && hits[6] > n / 50 && hits[7] > n / 400, "(the cases reach every path)", 0);
 	printf("  %d cases: %d draws' writes, %d uploads, %d reads; %d sources gone, %d targets gone, %d updates, %d reads queued, "
 		"%d hash entries given back\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7]);
+	expanded_pages();
 	for (int wi = 0; wi < 2; wi++)
 	{
 		gs_tc_source_map_free(&s_w[wi].map);

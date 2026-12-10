@@ -566,3 +566,68 @@ Exact-parent controls reproduce d3dshader,
 gldevice, iopglue and vkdevice failures, with identical observed shader/
 device hashes. The original complete run remains a failing run; separate
 controls and follow-up checks must not be presented as an all-green run.
+
+The fdfc5c700 checkpoint export omitted GSTCDrop.h and GSTCReadback.h.
+Its complete research snapshot had those declarations, but its committed
+tree did not build. Correction 469140ec0 restores the eight omitted lines.
+A full source-archive comparison now matches every validated production
+source, with only a trimmed trailing blank line in a test. A clean CMake
+core build and the readback/retirement/address tests pass on that corrected
+tree. The combined 0015-0016 mailbox includes the required correction.
+
+Expanded source invalidation now avoids indexing the legacy 512-page
+source map with an upper-bank page. It builds a 1024-page write bitmap,
+walks the bounded source pool's unwrapped page rows and discards whole
+overlapping sources, respecting shared channels and high-byte/nibble
+masks. This conservative expanded path trades partial tile retention for
+correct physical-bank invalidation. It allocates no new buffers. The old
+four-MiB indexed and partial invalidation paths remain in place.
+The regression covers every physical page, its opposite-bank alias and
+three byte/nibble mask cases: 15360 assertions alongside the original
+40000 C/C++ cases. Linux ASan/UBSan, ARM64 and MinGW pass. Restoring the
+old code produces an ASan out-of-bounds read in drop_sources_at.
+
+The isolated change builds from exact parent 469140ec0 and passes all 20
+paired Vulkan image/full-state checks at 1x/2x against a matching CMake
+whole-transfer reference. Idle four-MiB ABBA timing uses the same quiet
+profiler object on both sides, 600 measured frames after 120 warm-up frames
+in cold/list-only/warm/fresh-state lanes. Distributions overlap with mixed
+tails; all measured runs have zero 60/90/120-Hz budget overruns and zero
+steady pipeline creations. This is off-path synthetic evidence, not an
+eight-MiB game-performance result.
+The full run reports 263 suite passes and five failures. The D3D shader,
+GL/Vulkan device hashes and IOP glue missing symbol reproduce the earlier
+exact-parent controls. The fifth is gstransfer's attempt to link a Makefile
+reference without Makefile objects in the CMake archive; the separate
+matching-reference run passes all 20 controls. Skipped optional checks
+remain recorded in the complete log. This is not an all-green full run.
+
+Separate private hardware integration now completes the captured USA
+AUTO fight in GSdx at true VESA 60/90/120 Hz. The harness sets the internal
+VESA rate before state import, reapplies the selected FPS patches and
+reads back the actual GS mode/frequency. Each run produces 240 post-import
+images without duplicates. Audio counts are exactly 192000/128000/96000
+samples at 48 kHz respectively; frames 1/120/240 match the corresponding
+four-MiB control byte for byte. The saved GS state confirms wire version 9,
+eight MiB and Z16S at page 512. Code Optimizations enabled also passes the
+120-Hz image comparison and timing/audio checks; a parallel-gs run at that
+setting has the same post-import cadence and sample count. Earlier runs
+which only selected FPS Unlock without setting VESA timing are retained
+as image comparisons, not cadence proofs.
+
+The private MAX FX capture contains Z24 at page 512, values beyond 65535
+and all 256 low-byte values. It retains scene RGB24 and the 16-bit shadow
+format. GSdx still reports five render-thread pipeline builds and GPU
+memory pressure in that capture, so that path is not ready to ship.
+A separate bank-only ZBUF offset mask fix passes 55296 register checks in
+both contexts on Linux/ARM64/MinGW; its old mask fails 6144 checks. A typed
+invalidation experiment preserves a discarded expanded target's valid
+pixels after merging pending CPU uploads. It passes overlapping Z32,
+Z16S and repeated-bank probes; Z24's depth bits are correct in both banks,
+but its unused-byte oracle still fails as it does on the parent renderer.
+A mixed CPU/GPU probe confirms preserved depth while also exposing a
+colour-coherency failure on both GSdx parent and prototype; parallel-gs
+passes that probe. These findings remain separate from this isolated
+source-invalidation commit. Software eight-MiB rendering, broader transfer
+addressing, MAX FX warm-up and the public option/removal of the old USA
+hint patch remain unfinished.
