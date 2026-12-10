@@ -138,3 +138,17 @@ modes, serialized cache layout, write barriers and corrupt adjacency.
 `tests/tttnativebreak` checks the real CPU BREAK dispatcher, exact register
 preservation, fallback and delay-slot exceptions. The pose fixture covers
 all model counts 98..162 and exhausted legacy logs.
+
+## Camera matrix coherence
+
+The FPS table groups the 256-byte camera block at 0x433400 as four
+16-word matrices with a 64-byte stride. This preserves its snapshot size
+and order while using the existing complete-matrix interpolation path.
+Scalar discontinuity rejection is inappropriate for these coefficients:
+a smooth camera turn can cross zero, and mixing a newer rotation term
+with blended translation makes stationary fighters jump on intermediate
+frames when their poses are projected again. The existing whole-camera
+cut guard, numeric checks, restore log and DMA fence remain in place.
+This applies to both 90 and 120 Hz, with native pose math enabled or off.
+The patchmanager camera regression executes the shipped guest loop and
+checks all 64 coefficients, snapshot advancement and exact restore entries.

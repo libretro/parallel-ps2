@@ -179,3 +179,72 @@ int check_ttt_floor(void)
    }
    return failures;
 }
+
+/* Camera turns may cross zero without being cuts. Run the shipped generic
+ * interpolation loop over all four matrices, using its actual descriptor. */
+int check_ttt_camera(void)
+{
+   static const unsigned rates[2] = {90, 120};
+   static const float fractions[3] = {0.33333334f, 0.5f, 0.66666669f};
+   const lrps2_patch_write_t *writes;
+   size_t count, i;
+   unsigned rate, part, word, steps;
+   int failures = 0;
+   int game = lrps2_patch_manager_find("SLUS-20001", 0x67454C1Eu);
+   for (rate = 0; rate < 2; rate++)
+   {
+      memset(memory, 0, sizeof(memory));
+      writes = lrps2_patch_manager_fps_unlock(game, rates[rate], &count);
+      for (i = 0; i < count; i++)
+         if (writes[i].address < sizeof(memory)) write32(writes[i].address, writes[i].value);
+      if (read32(0xFA2E8) != 0x433400 || read32(0xFA2EC) != 16 ||
+          read32(0xFA2F0) != 64 || read32(0xFA2F4) != 4)
+      {
+         printf("camera: %u Hz descriptor does not cover four complete matrices\n", rates[rate]);
+         failures++;
+      }
+      for (part = 0; part < 3; part++)
+      {
+         memset(regs, 0, sizeof(regs));
+         memset(fp, 0, sizeof(fp));
+         for (word = 0; word < 64; word++)
+         {
+            float older = (word & 1) ? -380.0f : 186.0f;
+            float newer = (word & 1) ? -463.0f : -94.0f;
+            write32(0x200100 + word * 4, as_bits(older));
+            write32(0x200500 + word * 4, as_bits(newer));
+         }
+         regs[13] = 0x200100;
+         regs[14] = 0x200500;
+         regs[15] = 0xFA2E8;
+         regs[16] = 16;
+         regs[19] = read32(0xFA2EC) * read32(0xFA2F4);
+         regs[30] = 0xCC200;
+         regs[29] = 0x200A00;
+         fp[4] = as_bits(fractions[part]);
+         pc = 0xF8C50;
+         next_pc = pc + 4;
+         condition = 0;
+         for (steps = 0; steps < 10000 && pc != 0xF8D14; steps++)
+            if (!step()) { printf("camera: unsupported instruction at %08X\n", pc); return 1; }
+         for (word = 0; word < 64; word++)
+         {
+            float older = (word & 1) ? -380.0f : 186.0f;
+            float newer = (word & 1) ? -463.0f : -94.0f;
+            float expected = older + (newer - older) * fractions[part];
+            float error = as_float(read32(0x200500 + word * 4)) - expected;
+            if (error < 0) error = -error;
+            if (steps == 10000 || error > 0.00001f || regs[30] != 0xCC400 ||
+                read32(0x200100 + word * 4) != as_bits(newer) ||
+                read32(0xCC200 + word * 8) != 0x200500 + word * 4 ||
+                read32(0xCC204 + word * 8) != as_bits(newer))
+            {
+               printf("camera: %u Hz fraction %u coefficient %u is not a restorable common-phase blend\n",
+                      rates[rate], part, word);
+               failures++;
+            }
+         }
+      }
+   }
+   return failures;
+}
