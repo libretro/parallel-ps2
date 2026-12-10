@@ -434,35 +434,25 @@ void intTLBWR(void)
 	WriteTLB(cpuRegs.CP0.n.Random & 0x3f);
 }
 
+/* TLBP looks EntryHi up in the 48 entries: VPN2 is bits 13..31 and ASID
+ * bits 0..7, and an entry's PageMask widens what VPN2 has to match. Index
+ * is the matching entry, or 0x80000000 when none does. */
 void intTLBP(void)
 {
+	const u32 hi   = cpuRegs.CP0.n.EntryHi;
+	const u32 asid = hi & 0xff;
 	int i;
 
-	union
-	{
-		struct
-		{
-			u32 VPN2 : 19;
-			u32 VPN2X : 2;
-			u32 G : 3;
-			u32 ASID : 8;
-		} s;
-		u32 u;
-	} EntryHi32;
-
-	EntryHi32.u = cpuRegs.CP0.n.EntryHi;
-
-	cpuRegs.CP0.n.Index = 0xFFFFFFFF;
+	cpuRegs.CP0.n.Index = 0x80000000;
 	for (i = 0; i < 48; i++)
 	{
-		if (tlb[i].VPN2 == ((~tlb[i].Mask) & (EntryHi32.s.VPN2)) && ((tlb[i].G & 1) || ((tlb[i].ASID & 0xff) == EntryHi32.s.ASID)))
+		if (tlb[i].VPN2 == (hi & ~((tlb[i].Mask << 13) | 0x1FFFu)) &&
+			((tlb[i].G & 1) || (tlb[i].ASID & 0xff) == asid))
 		{
 			cpuRegs.CP0.n.Index = i;
 			break;
 		}
 	}
-	if (cpuRegs.CP0.n.Index == 0xFFFFFFFF)
-		cpuRegs.CP0.n.Index = 0x80000000;
 }
 
 void intMFC0(void)

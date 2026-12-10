@@ -286,6 +286,33 @@ int main(void)
 		}
 	}
 
+	/* TLBP against the model: the first entry whose VPN2 matches under its
+	 * PageMask and that is global or of EntryHi's ASID. */
+	{
+	const u32 saved_hi = cpuRegs.CP0.n.EntryHi;
+	for (step = 0; step < 20000; step++)
+	{
+		const u32 hi = ((rnd() % (WIN_PAGES * 4096u)) & ~0x1FFFu) | (1 + rnd() % 3);
+		u32 want = 0x80000000u;
+		for (i = 0; i < 48; i++)
+		{
+			const u32 span_mask = ((tlb[i].Mask << 13) | 0x1FFFu);
+			if ((tlb[i].VPN2 & ~span_mask) == (hi & ~span_mask) &&
+				((tlb[i].G & 1) || (tlb[i].ASID & 0xff) == (hi & 0xff)))
+			{
+				want = (u32)i;
+				break;
+			}
+		}
+		cpuRegs.CP0.n.EntryHi = hi; /* TLBP reads it; the vtlb is not involved */
+		intTLBP();
+		CHECK(cpuRegs.CP0.n.Index == want, "TLBP of %08X gave %08X, not %08X", hi, cpuRegs.CP0.n.Index, want);
+		if (cpuRegs.CP0.n.Index != want)
+			break;
+	}
+	cpuRegs.CP0.n.EntryHi = saved_hi;
+	}
+
 	/* Rewriting entries with what they hold: no clear, no host call. */
 	{
 		int clears = s_clears, maps = tlbmap_host_maps, unmaps = tlbmap_host_unmaps;

@@ -90,10 +90,9 @@ void recTLBR(void) { recCall(intTLBR); }
 /* index, or 0x80000000 if none matches. Like TLBR it touches no mapping state */
 /* and no GPRs, so the whole search can be emitted rather than called. */
 
-/* EntryHi is a bitfield: VPN2 is bits 0..18, then VPN2X:2 and G:3, putting */
-/* ASID at bits 24..31. The interpreter seeds Index with 0xFFFFFFFF and */
-/* rewrites it to 0x80000000 when nothing matched; seeding with 0x80000000 */
-/* directly is equivalent and drops the second test. */
+/* EntryHi holds VPN2 in bits 13..31 and the ASID in bits 0..7; an entry's
+ * PageMask widens the VPN2 match. Index is seeded with 0x80000000, the
+ * no-match answer. */
 
 /* Registers: RCX walks the table, R10D is the loop counter, R8D and R9D hold */
 /* the two EntryHi fields across the whole loop, EAX and EDX are scratch. All */
@@ -109,10 +108,8 @@ void recTLBP(void)
 	_freeX86reg(10);
 
 	xe_mov32_rm(XE_AX, &cpuRegs.CP0.n.EntryHi);
-	xe_mov32_rr(8, XE_AX);
-	xe_and32_ri(8, 0x7FFFF); /* VPN2 */
+	xe_mov32_rr(8, XE_AX); /* EntryHi; VPN2 is masked per entry */
 	xe_mov32_rr(9, XE_AX);
-	xe_shr32_ri(9, 24);
 	xe_and32_ri(9, 0xFF); /* ASID */
 
 	xe_mov32_mi(&cpuRegs.CP0.n.Index, 0x80000000);
@@ -128,8 +125,10 @@ void recTLBP(void)
 		uint8_t* found;
 		uint8_t* next2;
 		uint8_t* done;
-		/* tlb[i].VPN2 == ((~tlb[i].Mask) & VPN2) */
+		/* tlb[i].VPN2 == (EntryHi & ~((tlb[i].Mask << 13) | 0x1FFF)) */
 		xe_mov32_rbd(XE_AX, XE_CX, offsetof(tlbs, Mask));
+		xe_shl32_ri(XE_AX, 13);
+		xe_or32_ri(XE_AX, 0x1FFF);
 		xe_not32_r(XE_AX);
 		xe_and32_rr(XE_AX, 8);
 		xe_cmp32_rbd(XE_AX, XE_CX, offsetof(tlbs, VPN2));
