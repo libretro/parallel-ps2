@@ -1,0 +1,127 @@
+# Tekken Tag Tournament display research
+
+This records verified constraints for a future Display Enhancements option.
+It does not describe an implemented option. The supported research target is
+USA SLUS-20001, executable CRC `67454C1E`. PAL and Japanese builds have not
+been verified.
+
+## Requested behaviour
+
+- `AUTO` (default): activate only with the global no-interlacing hint.
+- `AUTO (MAX)`: the same activation condition, with a Z24 upgrade.
+- `OFF`: preserve the original game and renderer behaviour.
+
+Both AUTO modes are intended to use 8 MiB of GS memory and VESA1-A
+640x480 progressive output. Preserve PSMCT24 in both modes. The initially
+requested PSMCT32 conversion was withdrawn after the texture-sharing
+failure below was demonstrated. Keep the global hint; remove Tekken's old
+hint patch only when the replacement is complete. Configuration and memory
+layout must be latched before GS construction, with restart required.
+
+## What the USA game actually uses
+
+The initial `Gfx_Init` calls at `0x398940` set up 640x224 display buffers.
+Those calls do not establish the scene rendering resolution. The scene
+templates at `0x518BF8`, `0x518C00` and `0x518C08` select:
+
+- FRAME `0x010A0000`: base page 0, width 640, PSMCT24.
+- XYOFFSET `0x0000720000006C00`: vertical origin for 448 lines.
+- SCISSOR `0x01BF0000027F0000`: 640x448.
+
+Gameplay draw tracing in the supplied state confirms ZBUF
+`0x3A0000D2`: PSMZ16S, page 210, writes enabled. Z24/Z32 register writes
+also occur in setup/display passes with depth writes masked; their presence
+does not establish the scene's depth precision.
+
+A 24-frame trace with the existing 120-FPS configuration sampled 700,602
+referenced vertex entries. Of these, 336 exceeded 65535, all exactly
+`0xFFFFFF`. This is evidence for an effectively 16-bit scene-depth range
+in that capture, not proof covering every stage, effect or camera distance.
+
+The local matching decompilation identifies `Cam_SetDistance` at
+`0x38DA28`. Its projection calls use zmax 262140 and 196604, near 64 and
+far 196608. VU programs use FTOI4; packed XYZF discards four fractional
+bits. Changing ZBUF format or scaling already quantized integers alone
+does not establish additional useful precision. MAX needs consistent
+projection, clipping, clear, comparison and fixed-depth effect handling.
+
+## Why PSMCT32 is not a harmless upgrade
+
+The game stores textures in bytes that PSMCT24 framebuffer writes spare.
+Indexed gameplay tracing confirms:
+
+| Format | Texture block | CLUT block |
+| --- | ---: | ---: |
+| PSMT4HL | `0x0000` | `0x3F7A` |
+| PSMT4HH | `0x0000` | `0x3F75` |
+| PSMT8H | `0x0A00` | `0x3FC8` |
+
+Changing scene FRAME and initialization colour formats to PSMCT32 in the
+private prototype visibly corrupts HUD and menu graphics. At one gameplay
+checkpoint, 35,118 of 307,200 RGB pixels differ; the audio hashes agree.
+The 3D scene remains intact. Retaining PSMCT24 preserves this sharing and
+already provides 24-bit RGB. PSMCT32 would add stored alpha, not RGB
+precision, and would require verified texture relocation/conversion.
+
+## Progressive geometry prototype
+
+The old hint patch is not a complete progressive conversion. It changes
+the ResetGraph FFMD argument and display-buffer height while retaining
+interlace INT=1. It also changes the second display environment's base.
+
+A private software-renderer prototype selects VESA1-A (`0x1A`), with
+SMODE2.INT=0. Physical FIELD remains fixed. Movies still need alternating
+software decode phases; the 90/120-FPS patches already supply such a phase.
+Their handler changes and 60-FPS restoration writes must compose with the
+new display patch.
+
+The field-copy drawing payload can be replaced with an empty EOP GIF tag
+while retaining setup and DMA completion. Removing the whole display-chain
+kick stalls the render queue. This is not equivalent to disabling frontend
+deinterlacing.
+
+The full-height prototype changes the static scene templates' XYOFFSET Y
+from `0x7200` to `0x7100`, SCISSOR Y1 from 447 to 479, and ten clear strips
+from Y `0x7200..0x8E00` to `0x7100..0x8F00`. The scene and HUD move down
+16 pixels and additional vertical scene area is available. This fills the
+480-line viewport rather than stretching the original 448-line image.
+Runtime templates at `0x518A20/30` and `0x518AA0/B0` are initially zero in
+the ELF and are populated from the static templates; do not fingerprint
+their later values as original executable data.
+
+For this four-MiB feasibility experiment only, Z16S moves to page 150.
+Colour uses 150 pages and depth 75, leaving textures beginning at page 280
+intact. This is not the final expanded-memory layout or a validated map of
+all resource lifetimes. Z24/Z32 use 150 pages at this resolution, including
+the storage byte not used for Z24 precision.
+
+GSdx's existing VESA baseline and PS2SDK's VESA offsets differ. A private
+alignment workaround removes the cropped HUD and black bottom strip, but
+must not be shipped as a cross-renderer game patch without reconciliation.
+
+## Timing and memory integration still required
+
+`GetVerticalFrequencyMilliHz` returns a fixed 60000 for VESA, bypassing
+the NTSC rate used by the FPS Patch Manager. Frontend FPS reporting alone
+does not fix this. Private frequency probes at 90000 and 120000 mHz pass
+the movie path and enter gameplay; this does not establish interpolation,
+audio or all-stage timing correctness.
+
+GSdx has four-MiB wrap constants shared with fixed array capacities. Its
+internal target descriptors also store bases in TEX0.TBP0, which is only
+14 bits and truncates an upper-bank address. Internal full-width bases,
+cache identity, overlap, invalidation, readback and software JIT masks
+must agree; widening the guest TEX0 field would corrupt adjacent fields.
+
+paraLLEl-GS already accepts a VRAM size and derives many buffer/shader masks
+from it. Integration, register decoding, readback bounds and its separate
+save-state implementation still assume four MiB in relevant places.
+The ZBUF page field is nine bits. Allocation alone cannot expose an upper
+bank, and the extension must leave reserved-bit behaviour unchanged OFF.
+
+The checked GS-state codec supports explicit four/eight-MiB layouts.
+Version 8 remains byte-compatible; version 9 adds a memory-size word.
+Renderer entry points have not yet been switched to the extended codec.
+State layout must be validated before any restore mutation. Boot identity,
+exact code fingerprints, reset, state loads and unsupported configurations
+must all agree on the latched memory layout before the option is exposed.
