@@ -82,6 +82,7 @@ s64 PSXCLK = 36864000;
 alignas(4096) u8 iopHw[PS2MEM_IOP_HARDWARE];
 static IopVM_MemoryAllocMess s_iopmem;
 IopVM_MemoryAllocMess* iopMem = &s_iopmem;
+u32 ps2_exposed_iop_ram = PS2MEM_IOP_RAM;
 static uptr s_rlut[0x10000];
 const uptr* psxMemRLUT = s_rlut;
 bool g_SkipBiosHack;
@@ -389,7 +390,9 @@ static void walk(void)
 	psxDma6(0x4000, 4, 0x01000000);
 	HW_DMA8_CHCR = 0x01000201;
 	psxDma8(0x8000, 0x00020010, 0x01000201);
+	note("dma8 madr %x", HW_DMA8_MADR);
 	psxDma8(0x8000, 0x00020010, 0x01000200);
+	note("dma8 madr %x", HW_DMA8_MADR);
 	psxDma8(0x8000, 0x00020010, 0x00000000);
 	psxDma9(0, 0, 0);
 	psxDma10(0, 0, 0);

@@ -3,7 +3,10 @@
 # against the transcript the C++ they were converted from made
 # (expected.txt). See main.cpp. With IOPGLUE_TREE=<a checkout of the C++
 # tree> it builds there instead and writes the transcript out, which is
-# how expected.txt was made.
+# how expected.txt was made. It has since moved on from that C++ where
+# behaviour was fixed on purpose (DMA8 leaves MADR past its block and
+# invalidates what a DEV9 read wrote over); IOPGLUE_UPDATE=1 rewrites it
+# from this tree after such a change.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=${IOPGLUE_TREE:-$(CDPATH= cd -- "$DIR/../.." && pwd)}
@@ -49,8 +52,9 @@ if [ -n "$IOPGLUE_TREE" ]; then
 fi
 GOT="$DIR/.got.txt"
 "$DIR/iopglue_test" "$GOT"
+[ -n "$IOPGLUE_UPDATE" ] && { cp "$GOT" "$DIR/expected.txt"; rm -f "$GOT"; echo "updated $DIR/expected.txt"; exit 0; }
 if diff -u "$DIR/expected.txt" "$GOT"; then
-	echo "iopglue: ok, $(wc -l < "$DIR/expected.txt") lines as the C++ made them"
+	echo "iopglue: ok, $(wc -l < "$DIR/expected.txt") lines as expected"
 	rm -f "$GOT"
 else
 	echo "iopglue: FAIL"

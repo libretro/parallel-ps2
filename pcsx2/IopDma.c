@@ -123,15 +123,23 @@ void psxDma6(u32 madr, u32 bcr, u32 chcr)
 void psxDma8(u32 madr, u32 bcr, u32 chcr)
 {
 	const int size = (bcr >> 16) * (bcr & 0xFFFF) * 8;
+	/* The block in bytes (DEV9 halves size). */
+	const u32 dev9_dma_bytes = (u32)size >> 1;
 
 	switch (chcr & 0x01000201)
 	{
 		case 0x01000201: /* cpu to dev9 transfer */
 			DEV9writeDMA8Mem((u32*)&iopMem->Main[madr & (ps2_exposed_iop_ram - 1)], size);
+			/* MADR ends past the block, as on hardware: PS2 Linux's
+			 * dmarelay.irx programs it once and sends blocks back to back. */
+			HW_DMA8_MADR = madr + dev9_dma_bytes;
 			break;
 
 		case 0x01000200: /* dev9 to cpu transfer */
 			DEV9readDMA8Mem((u32*)&iopMem->Main[madr & (ps2_exposed_iop_ram - 1)], size);
+			/* What the disk wrote over may have been compiled. */
+			psxCpu->Clear(madr, dev9_dma_bytes >> 2);
+			HW_DMA8_MADR = madr + dev9_dma_bytes;
 			break;
 
 		default:
