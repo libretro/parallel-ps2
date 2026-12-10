@@ -88,11 +88,15 @@ int main(void)
 			&& g.Dithering == 3 && g.GetSkipCountFunctionId == -1 && g.OverrideTextureBarriers == -1
 			&& g.SWExtraThreads == 2 && g.SWExtraThreadsHeight == 4
 			&& g.FramerateNTSC == EMU_GS_DEFAULT_FRAME_RATE_NTSC && g.FrameratePAL == EMU_GS_DEFAULT_FRAME_RATE_PAL
+			&& g.VesaVblankMilliHz == 0
 			&& !g.ManualUserHacks && !g.UserHacks_AlignSpriteX && g.UserHacks_HalfPixelOffset == GS_HPO_OFF,
 			"GS defaults: automatic renderer at native resolution, no user hacks");
 		check(emu_gs_hardware_renderer(&g), "the automatic renderer counts as hardware");
 		h = g;
 		check(emu_gs_equal(&g, &h), "a copy is equal");
+		h.VesaVblankMilliHz = 120000;
+		check(!emu_gs_equal(&g, &h), "a VESA enhancement rate counts");
+		h = g;
 		h.FrameratePAL = 50.5f;
 		check(!emu_gs_equal(&g, &h), "the frame rate counts");
 		h = g;

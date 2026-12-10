@@ -275,6 +275,14 @@ u32 emu_config_default_framerate_mhz(bool pal)
 	return (u32)((pal ? EMU_GS_DEFAULT_FRAME_RATE_PAL : EMU_GS_DEFAULT_FRAME_RATE_NTSC) * 1000.0f);
 }
 
+u32 emu_config_vesa_framerate_mhz(void)
+{
+	const u32 rate = EmuConfig.GS.VesaVblankMilliHz;
+	/* Only the measured enhancement cadences are supported. Zero and
+	 * invalid configuration retain the pre-existing VESA rate. */
+	return rate == 60000 || rate == 90000 || rate == 120000 ? rate : 60000;
+}
+
 u64 emu_fpcr_set_fpu(void)
 {
 	const FPControlRegister prev = fpcr_get_current();

@@ -145,6 +145,7 @@ void emu_gs_defaults(EmuGSOptions* o)
 bool emu_gs_equal(const EmuGSOptions* a, const EmuGSOptions* b)
 {
 	return GS_EQU(FramerateNTSC) && GS_EQU(FrameratePAL)
+		&& GS_EQU(VesaVblankMilliHz)
 		&& GS_EQU(bitset)
 		&& GS_EQU(InterlaceMode)
 		&& GS_EQU(Renderer) && GS_EQU(UpscaleMultiplier)

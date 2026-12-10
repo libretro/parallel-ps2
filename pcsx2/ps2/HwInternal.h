@@ -77,6 +77,9 @@ extern bool emu_config_vusync_hack(void);
 /* The PAL or NTSC frame rate the user set, and the default, in mHz
  * (Counters.c). */
 extern u32 emu_config_framerate_mhz(bool pal);
+/* VESA's internal enhancement rate; zero/invalid configuration uses
+ * the original 60000 mHz. Never includes NTSC's progressive adjustment. */
+extern u32 emu_config_vesa_framerate_mhz(void);
 extern u32 emu_config_default_framerate_mhz(bool pal);
 /* The user's launch arguments for the game (R5900.c's EELOAD hooks). */
 extern const char* emu_config_game_args(void);

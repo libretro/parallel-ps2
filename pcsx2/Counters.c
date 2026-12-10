@@ -380,8 +380,9 @@ u32 GetVerticalFrequencyMilliHz(void)
 		case GS_VIDEOMODE_HDTV_1080I:
 		case GS_VIDEOMODE_HDTV_720P:
 		case GS_VIDEOMODE_SDTV_576P:
-		case GS_VIDEOMODE_VESA:
 			return 60000;
+		case GS_VIDEOMODE_VESA:
+			return emu_config_vesa_framerate_mhz();
 		case GS_VIDEOMODE_UNINITIALIZED:
 			/* SetGsCrt hasn't executed yet: seed from the boot region so
 			 * pre-init cycle math is computed against the rate the BIOS

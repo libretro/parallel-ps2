@@ -9,10 +9,11 @@ been verified.
 
 - `AUTO` (default): activate only with the global no-interlacing hint.
 - `AUTO (MAX)`: the same activation condition, with a Z24 upgrade.
+- `AUTO (MAX FX)`: MAX plus a 512x512 PSMCT16S fighter-shadow target.
 - `OFF`: preserve the original game and renderer behaviour.
 
-Both AUTO modes are intended to use 8 MiB of GS memory and VESA1-A
-640x480 progressive output. Preserve PSMCT24 in both modes. The initially
+All three AUTO modes are intended to use 8 MiB of GS memory and VESA1-A
+640x480 progressive output. Preserve PSMCT24 in all three modes. The initially
 requested PSMCT32 conversion was withdrawn after the texture-sharing
 failure below was demonstrated. Keep the global hint; remove Tekken's old
 hint patch only when the replacement is complete. Configuration and memory
@@ -162,3 +163,42 @@ Renderer entry points have not yet been switched to the extended codec.
 State layout must be validated before any restore mutation. Boot identity,
 exact code fingerprints, reset, state loads and unsupported configurations
 must all agree on the latched memory layout before the option is exposed.
+
+## Shadow enhancement constraints
+
+The traced fighter-shadow target uses FRAME `0x0A0401CA`: page 458,
+FBW 4, PSMCT16S. Its 256x256 footprint is 128 KiB. The setup packet at
+`0x46B180` selects XYOFFSET 0x7800 on both axes, a 0..255 scissor,
+and a 1..254 inset scissor after clearing. Depth writes are masked.
+Later texture sampling uses the same base with TW/TH 8. This is a
+geometry-rendered shadow mask, not a downsample of the scene image.
+
+The approved MAX FX target remains PSMCT16S, preserving its swizzle and
+alpha semantics, and increases to 512x512 (512 KiB). It must be relocated:
+expanding at page 458 would overwrite allocations above the original
+16-page target and wrap the four-MiB address space. Target allocation,
+FRAME, TEX0, scissor, clear coordinates and projection scale must agree.
+The drafted decompilation is not sufficient evidence for patch constants;
+each changed instruction/data word needs executable verification.
+No resized shadow implementation is enabled yet.
+
+The inspected lens-flare path draws nine textured sprites into the main
+framebuffer. The inspected specular paths use vertex lighting and
+highlight/environment-map passes. No separate bloom or downsampled
+specular target was found in these paths; this is not an exhaustive claim
+about every effect or stage.
+
+## Counter and renderer validation checkpoint
+
+An internal VESA rate override now accepts exact 60000/90000/120000 mHz;
+zero or invalid values preserve the original 60000-mHz VESA behaviour.
+Other video modes are unchanged. The actual counter save/load path
+recomputes rates from the current configuration. The frontend does not
+yet activate this field or expose Display Enhancements.
+
+Private paraLLEl-GS Vulkan/lavapipe experiments presented 640x480 output
+at all three rates without duplicate frames in the measured runs. The
+60-Hz run cold-booted through character selection and gameplay; 90/120-Hz
+runs imported the private progressive gameplay state. These are output
+and cadence smoke tests, not physical-GPU performance results, expanded
+memory validation, or proof of camera/pose equivalence across all scenes.
