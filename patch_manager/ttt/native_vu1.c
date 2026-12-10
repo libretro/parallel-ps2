@@ -1,4 +1,4 @@
-/* Whole VU1 lit two-matrix batches, identified by executable microcode.
+/* Whole VU1 lit/environment-mapped mesh and two-matrix skinning batches.
  * The VU owner borrows inputs and matrices until this call returns. Output
  * goes directly to architectural VU memory. The existing GIF snapshot stays:
  * the asynchronous GS consumer can outlive the next reuse of this buffer.
@@ -12,6 +12,9 @@
 /* 225 input quadwords, a six-quadword header, five per vertex. */
 #define TTT_VU1_MAX_VERTICES ((225u - 6u) / 5u)
 #define TTT_VU1_MAX_SEGMENTS 20u
+/* A mesh record has six header quadwords and four per vertex. */
+#define TTT_VU1_MESH_MAX_VERTICES ((256u - 6u) / 4u)
+#define TTT_VU1_MESH_MAX_SEGMENTS (256u / 10u + 1u)
 #include <emmintrin.h>
 static unsigned rd(const void* p)
 {
@@ -231,6 +234,228 @@ static int batch564_prepared(unsigned char* __restrict vu, unsigned char* __rest
 	_mm_setcsr(csr);
 	return 1;
 }
+/* The common mesh path borrows complete input records. Its final packets
+ * are written directly to VU memory; the GIF publication keeps its existing
+ * asynchronous snapshot. prepare() proves all bounds and denominators first. */
+static unsigned mesh_clip(unsigned clip, const float* v, float w)
+{
+#ifdef TTT_VU1_SCALAR
+	unsigned c;
+	float b = w < 0 ? -w : w;
+	clip = (clip << 6) & 0xffffff;
+	for (c = 0; c < 3; c++)
+	{
+		if (v[c] > b)
+			clip |= 1u << (2 * c);
+		if (v[c] < -b)
+			clip |= 2u << (2 * c);
+	}
+	return clip;
+#else
+	static const unsigned char spread[8] = {0, 1, 4, 5, 16, 17, 20, 21};
+	__m128 value = _mm_loadu_ps(v);
+	__m128 bound = _mm_set1_ps(w < 0 ? -w : w);
+	unsigned positive = (unsigned)_mm_movemask_ps(_mm_cmpgt_ps(value, bound)) & 7u;
+	unsigned negative = (unsigned)_mm_movemask_ps(_mm_cmplt_ps(value, _mm_sub_ps(_mm_setzero_ps(), bound))) & 7u;
+	return ((clip << 6) | spread[positive] | ((unsigned)spread[negative] << 1)) & 0xffffffu;
+#endif
+}
+static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __restrict mem, unsigned top, const float* __restrict positions)
+{
+	unsigned p = top, d = top + 262, base = d, segments = 0, total = 0, vertex = 0, n, header, flags, i, c, lastn = 0, clip = 0, csr, dispatch_cycles = 0;
+	float *v = (float*)vu, normal[4], pos[4], lit[4], color[4], acc[4], screen[4], xyz[4], uv[4], q = fl(vu + 512 + 22 * 16), oldq = fl(vu + 1120);
+	uint64_t cyc;
+	csr = _mm_getcsr();
+	_mm_setcsr(0xffc0);
+	xyz[3] = 0;
+	memcpy(acc, vu + 1024, 16);
+	wr(vu + 512 + 7 * 16, base);
+	for (;;)
+	{
+		segments++;
+		flags = rd(mem + p * 16) & 65535;
+		header = rd(mem + (p + 5) * 16) & 65535;
+		n = header & 32767;
+		lastn = n;
+		total += n;
+		for (i = 0; i < 3; i++)
+			clip = mesh_clip(clip, v + 31 * 4, v[3]);
+		load(v, 20, mem, p + 1);
+		load(v, 25, mem, p + 2);
+		load(v, 26, mem, p + 3);
+		load(v, 19, mem, p + 4);
+		load(v, 24, mem, p + 5);
+		store(mem, d, v, 20);
+		store(mem, d + 1, v, 25);
+		store(mem, d + 2, v, 26);
+		store(mem, d + 3, v, 19);
+		store(mem, d + 4, v, 24);
+		load(v, 14, mem, p + 9);
+		load(v, 18, mem, p + 8);
+		p += 6;
+		if (!n)
+			break;
+		d += 5;
+		/* Taken dispatch branches skip checks; the environment body also
+		 * executes four fewer instruction pairs per vertex. */
+		if (flags & 1u)
+			dispatch_cycles += 24u + 4u * n;
+		else if (flags & 0x40u)
+			dispatch_cycles += 4;
+		wr(vu + 512 + 11 * 16, (flags & 1u) ? 1u : flags & 0x40u);
+		if (flags & 1u)
+		{
+			for (c = 0; c < 4; c++)
+				color[c] = mul(v[4 + c], fl(vu + 512 + 21 * 16));
+			color[3] = mul(color[3], v[8 * 4 + 3]);
+			convert(color, 0, 0, 1);
+		}
+		for (i = 0; i < n; i++)
+		{
+			if (flags & 1u)
+			{
+				memcpy(pos, positions + vertex * 4, 16);
+				vertex++;
+				transform_pair(lit, (const unsigned char*)v, 28, (const float*)(mem + (p + 2u) * 16u), 3, 0, NULL, 0);
+				acc[3] = add(mul(v[28 * 4 + 3], fl(mem + (p + 2u) * 16u)), mul(v[29 * 4 + 3], fl(mem + (p + 2u) * 16u + 4u)));
+				screen[3] = add(add(v[6 * 4 + 3], v[0]), mul(v[5 * 4 + 3], pos[3]));
+				if (screen[3] > v[9 * 4 + 2])
+					screen[3] = v[9 * 4 + 2];
+				if (screen[3] <= v[0])
+					screen[3] = v[0];
+				oldq = q;
+				q = dv(v[3], pos[3]);
+				memcpy(uv, mem + (p + 1u) * 16u, 16);
+				uv[2] = v[1 * 4 + 2];
+				for (c = 0; c < 2; c++)
+				{
+					lit[c] = mul(lit[c], v[9 * 4]);
+					uv[c] = add(lit[c], v[9 * 4 + 3]);
+				}
+				for (c = 0; c < 3; c++)
+				{
+					acc[c] = v[c] - v[3];
+					screen[c] = mul(pos[c], q);
+					xyz[c] = add(acc[c], mul(v[31 * 4 + c], screen[c]));
+					uv[c] = mul(uv[c], q);
+				}
+				convert(screen, 0, 0, 16);
+				clip = mesh_clip(clip, xyz, v[1 * 4 + 3]);
+				memcpy(mem + d * 16u, uv, 16);
+				memcpy(mem + (d + 1u) * 16u, color, 16);
+				memcpy(mem + (d + 2u) * 16u, screen, 16);
+				wr(mem + (d + 2u) * 16u + 12u, ((clip & 0x3ffffu) ? 32768u : 0u) | (rd(screen + 3) & 65535u));
+				if (i + 1u == n)
+				{
+					memcpy(v + 15 * 4, pos, 16);
+					memcpy(v + 16 * 4, screen, 16);
+					memcpy(v + 17 * 4, xyz, 12);
+					memcpy(v + 20 * 4, color, 16);
+					memcpy(v + 24 * 4, uv, 16);
+					memcpy(v + 25 * 4, lit, 16);
+					load(v, 14, mem, p + 7);
+					load(v, 18, mem, p + 2);
+					wr(vu + 512 + 3 * 16, d);
+					wr(vu + 512 + 2 * 16, rd(screen + 3) & 65535u);
+					wr(vu + 512 + 1 * 16, rd(mem + (d + 2u) * 16u + 12u));
+				}
+				p += 4;
+				d += 3;
+				continue;
+			}
+			transform_pair(normal, (const unsigned char*)v, 2, (const float*)(mem + (p + 2u) * 16u), 3, 0, NULL, 0);
+#ifdef TTT_VU1_SCALAR
+			for (c = 0; c < 4; c++)
+				normal[c] = normal[c] <= v[0] ? v[0] : normal[c];
+#else
+			_mm_storeu_ps(normal, _mm_max_ps(_mm_loadu_ps(normal), _mm_setzero_ps()));
+#endif
+			memcpy(pos, positions + vertex * 4, 16);
+			vertex++;
+			transform_pair(lit, (const unsigned char*)v, 5, normal, 3, 0, NULL, 0);
+			lit[3] = mul(v[3], v[8 * 4 + 3]);
+			screen[3] = add(add(v[6 * 4 + 3], v[0]), mul(v[5 * 4 + 3], pos[3]));
+			if (screen[3] > v[9 * 4 + 2])
+				screen[3] = v[9 * 4 + 2];
+			if (screen[3] <= v[0])
+				screen[3] = v[0];
+			oldq = q;
+			q = dv(v[3], pos[3]);
+			memcpy(uv, mem + (p + 1u) * 16u, 16);
+			uv[2] = v[1 * 4 + 2];
+			for (c = 0; c < 3; c++)
+			{
+				screen[c] = mul(pos[c], q);
+				uv[c] = mul(uv[c], q);
+				xyz[c] = add(v[c] - v[3], mul(v[31 * 4 + c], screen[c]));
+			}
+#ifdef TTT_VU1_SCALAR
+			for (c = 0; c < 4; c++)
+				color[c] = (float)(int32_t)rd(mem + p * 16 + c * 4);
+			for (c = 0; c < 4; c++)
+				acc[c] = mul(lit[c], color[c]);
+			for (c = 0; c < 4; c++)
+				color[c] = add(acc[c], mul(c == 3 ? v[0] : v[4 + c], v[8 * 4 + c]));
+#else
+			_mm_storeu_ps(color, _mm_cvtepi32_ps(_mm_loadu_si128((const __m128i*)(mem + p * 16))));
+			_mm_storeu_ps(acc, _mm_mul_ps(_mm_loadu_ps(lit), _mm_loadu_ps(color)));
+			_mm_storeu_ps(color, _mm_add_ps(_mm_loadu_ps(acc), _mm_mul_ps(_mm_set_ps(v[0], v[6], v[5], v[4]), _mm_loadu_ps(v + 8 * 4))));
+#endif
+			for (c = 0; c < 3; c++)
+				if (color[c] > v[9 * 4 + 2])
+					color[c] = v[9 * 4 + 2];
+			convert(color, 0, 0, 1);
+			convert(screen, 0, 0, 16);
+			clip = mesh_clip(clip, xyz, v[1 * 4 + 3]);
+			memcpy(mem + d * 16u, uv, 16);
+			memcpy(mem + (d + 1u) * 16u, color, 16);
+			memcpy(mem + (d + 2u) * 16u, screen, 16);
+			wr(mem + (d + 2u) * 16u + 12u, ((clip & 0x3ffffu) ? 32768u : 0u) | (rd(screen + 3) & 65535u));
+			/* Intermediate registers are private until this segment ends.
+			 * Publish its final register view once; output was written in place. */
+			if (i + 1u == n)
+			{
+				memcpy(v + 15 * 4, pos, 16);
+				memcpy(v + 16 * 4, screen, 16);
+				memcpy(v + 17 * 4, xyz, 12);
+				memcpy(v + 19 * 4, normal, 16);
+				memcpy(v + 20 * 4, color, 16);
+				memcpy(v + 24 * 4, uv, 16);
+				for (c = 0; c < 4; c++)
+					v[26 * 4 + c] = c == 3 ? v[0] : v[4 + c];
+				load(v, 14, mem, p + 7);
+				load(v, 18, mem, p + 6);
+				wr(vu + 512 + 3 * 16, d);
+				wr(vu + 512 + 2 * 16, rd(screen + 3) & 65535u);
+				wr(vu + 512 + 1 * 16, rd(mem + (d + 2u) * 16u + 12u));
+			}
+			p += 4;
+			d += 3;
+		}
+		if (header & 32768)
+			break;
+	}
+	for (c = 0; c < 4; c++)
+	{
+		v[256 + c] = acc[c];
+		wr(vu + 1152 + c * 4, clip);
+	}
+	wr(vu + 512 + 5 * 16, p);
+	wr(vu + 512 + 6 * 16, d);
+	wr(vu + 512 + 8 * 16, 0);
+	wr(vu + 512 + 9 * 16, header);
+	wr(vu + 512 + 10 * 16, flags);
+	wr(vu + 512 + 18 * 16, clip);
+	wr(vu + 512 + 26 * 16, (lastn && (flags & 1u)) ? 0x193u : 0xb4u);
+	memcpy(vu + 512 + 22 * 16, &q, 4);
+	memcpy(vu + 1120, &oldq, 4);
+	memcpy(&cyc, vu + 1080, 8);
+	cyc += 37 * total + 57 * segments + 6 - (lastn ? 0 : 40) - dispatch_cycles;
+	memcpy(vu + 1080, &cyc, 8);
+	_mm_setcsr(csr);
+	return 1;
+}
+
 static int finite_vec(const void* p)
 {
 #ifdef TTT_VU1_SCALAR
@@ -370,6 +595,84 @@ done:
 	return result;
 }
 
+/* At most 256 input quadwords, disjoint from output at top + 262.
+ * Keep validated projections to avoid doing their matrix multiply twice.
+ * No VU state or output is changed before the complete batch is accepted.
+ * Return 2 when the additional environment microcode must be verified. */
+static int batch050_prepare(const unsigned char* vu, const unsigned char* mem, unsigned top, float* positions)
+{
+	unsigned p = top, segments = 0, total = 0, n, header, flags, i, j, c, vertex = 0, environment = 0;
+	unsigned csr;
+	float input[4], w;
+	int result = 0;
+	if (top > 768u)
+		return 0;
+	for (;;)
+	{
+		if (++segments > TTT_VU1_MESH_MAX_SEGMENTS || p + 10u > 1024u || p + 6u > top + 256u)
+			return 0;
+		flags = rd(mem + p * 16u) & 65535u;
+		header = rd(mem + (p + 5u) * 16u) & 65535u;
+		n = header & 32767u;
+		if ((flags & ~0x2c1u) || n > TTT_VU1_MESH_MAX_VERTICES || p + 6u + 4u * n > top + 256u)
+			return 0;
+		total += n;
+		if (n && (flags & 1u))
+			environment = 1;
+		p += 6u + 4u * n;
+		if (!n || (header & 32768u))
+			break;
+	}
+	if (total > TTT_VU1_MESH_MAX_VERTICES || top + 262u + segments * 5u + total * 3u > 1024u)
+		return 0;
+	/* With no vertex, only three header CLIPs run. Preserve the general
+  * recompiler for an incoming history not covered by the empty fast path. */
+	if (!total && rd(vu + 512u + 18u * 16u))
+		return 0;
+	for (i = 2; i < 14; i++)
+		if (!finite_vec(vu + i * 16u))
+			return 0;
+	if (!finite_vec(vu + 31u * 16u))
+		return 0;
+	if (environment)
+	{
+		for (i = 28; i < 31; i++)
+			if (!finite_vec(vu + i * 16u))
+				return 0;
+		if (!finite_bound(vu + 512u + 21u * 16u))
+			return 0;
+	}
+	csr = _mm_getcsr();
+	_mm_setcsr(0xffc0);
+	p = top;
+	for (j = 0; j < segments; j++)
+	{
+		n = rd(mem + (p + 5u) * 16u) & 32767u;
+		p += 6u;
+		for (i = 0; i < n; i++, p += 4u)
+		{
+			if (!finite_vec(mem + (p + 1u) * 16u) || !finite_vec(mem + (p + 2u) * 16u))
+				goto done;
+			for (c = 0; c < 3; c++)
+			{
+				if (!finite_bound(mem + (p + 3u) * 16u + c * 4u))
+					goto done;
+				input[c] = fl(mem + (p + 3u) * 16u + c * 4u);
+			}
+			input[3] = 1;
+			transform_pair(positions + vertex * 4u, vu, 10, input, 4, 0, NULL, 0);
+			w = positions[vertex * 4u + 3u];
+			if (!(w >= 0.00000095367431640625f || w <= -0.00000095367431640625f))
+				goto done;
+			vertex++;
+		}
+	}
+	result = environment ? 2 : 1;
+done:
+	_mm_setcsr(csr);
+	return result;
+}
+
 
 #endif /* TTT_VU1_NATIVE */
 
@@ -395,10 +698,10 @@ static int try_native(u32 cycles)
 {
 	unsigned top, i, csr, pc;
 	u64 before;
-	float positions[TTT_VU1_MAX_VERTICES][4];
+	float positions[TTT_VU1_MESH_MAX_VERTICES][4];
 	VURegs* vu = &vuRegs[1];
 	pc = vu->VI[REG_TPC].UL;
-	if (!native_enabled || (pc != 0x32u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
+	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
 		!EmuConfig.Speedhacks.vuFlagHack || CHECK_XGKICKHACK || CHECK_VU_EXACTMUL || CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTDIV ||
 		(EmuConfig.Cpu.VU1FPCR.bitmask & 0xFFFFu) != 0xFFC0u || !vu->Mem || !vu->Micro)
 		return 0;
@@ -407,9 +710,10 @@ static int try_native(u32 cycles)
 	if (pc == 0x564u && rd(&vu->VI[REG_I].UL) != 0x43000000u)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || (pc == 0x564u && vu->VF[1].UL[i] != 0x3F800000u))
+		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
 			return 0;
 	if ((pc == 0x32u && XXH64(vu->Micro + 0x190u, 19u * 8u, 0) != 0x8300432DD6672492ULL) ||
+		(pc == 0x50u && XXH64(vu->Micro + 0x280u, 102u * 8u, 0) != 0xB24F701299A0C875ULL) ||
 		(pc == 0x55au && XXH64(vu->Micro + 0x2AD0u, 6u * 8u, 0) != 0x844492542A0C6ABBULL) ||
 		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL))
 		return 0;
@@ -420,10 +724,21 @@ static int try_native(u32 cycles)
   * Prepared projected positions avoid recomputing that validated work. */
 	if (pc == 0x564u && !batch564_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]))
 		return 0;
+	if (pc == 0x50u)
+	{
+		i = batch050_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]);
+		if (!i || (i == 2u && XXH64(vu->Micro + 0xB70u, 39u * 8u, 0) != 0x2A59A89626E23AE1ULL))
+			return 0;
+	}
 	before = vu->cycle;
 	csr = _mm_getcsr();
 	_mm_setcsr(EmuConfig.Cpu.VU1FPCR.bitmask);
-	if (pc == 0x564u)
+	if (pc == 0x50u)
+	{
+		mVU_XGKICK_(vu->VI[7].UL);
+		(void)batch050_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);
+	}
+	else if (pc == 0x564u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
 		(void)batch564_prepared((unsigned char*)vu, vu->Mem, top, &positions[0][0]);
@@ -447,6 +762,25 @@ static void native_reset(void) { vucpu_rec_vu1.Reset(); }
 static void native_start(u32 pc) { vucpu_rec_vu1.SetStartPC(pc); }
 static void native_execute(u32 cycles)
 {
+	VURegs* vu = &vuRegs[1];
+	unsigned top, n;
+	/* Most mesh calls are empty or use specialized programs. Keep their
+	 * fallback outside the prepared kernel's larger stack frame. */
+	if (vu->VI[REG_TPC].UL == 0x50u)
+	{
+		top = THREAD_VU1 ? vu1Thread.vifRegs.top : vif1Regs.top;
+		if (!vu->Mem || top > 768u)
+		{
+			vucpu_rec_vu1.Execute(cycles);
+			return;
+		}
+		n = rd(vu->Mem + (top + 5u) * 16u) & 32767u;
+		if ((rd(vu->Mem + top * 16u) & ~0x2c1u & 65535u) || !n || n > TTT_VU1_MESH_MAX_VERTICES)
+		{
+			vucpu_rec_vu1.Execute(cycles);
+			return;
+		}
+	}
 	if (!try_native(cycles))
 		vucpu_rec_vu1.Execute(cycles);
 }
