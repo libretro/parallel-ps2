@@ -391,21 +391,35 @@ static bool tc_dirty_by_block(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	const gs_psm_attr* const s_info = &gs_psm[spsm];
 	const gs_psm_attr* const t_info = &gs_psm[t->m_TEX0.PSM];
 	const u32 tbw = t->m_TEX0.TBW ? t->m_TEX0.TBW : 1u;
+	const gs_offset source_offset = gs_offset_make(&s_info->info, sbp, sbw, spsm);
 	const u32 end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)t);
 	const u32 rgba = gs_util_channel_mask(spsm);
 	int blocks[4];
 	int nblocks, bx, by;
+	u32 block_mask = GS_MAX_BLOCKS - 1;
 
 	tc_align_out(blocks, src_r, s_info->bs);
 	nblocks = ((blocks[2] - blocks[0]) / s_info->bs.x) * ((blocks[3] - blocks[1]) / s_info->bs.y);
-	if (s_info->depth || !gs_util_has_same_swizzle_bits(spsm, t->m_TEX0.PSM) || (sbw ? sbw : 1u) == tbw
+	/* Colour and depth have matching pixels within a block, but different
+	 * block numbers within a page. Translate small cross-type writes by
+	 * physical block even when both buffer widths match. */
+	if (src_r[0] >= 0 && src_r[1] >= 0 && sbw && t->m_TEX0.TBW && !(t->m_base_block & 31u) &&
+		s_info->depth != t_info->depth &&
+		gs_util_has_same_swizzle_bits(spsm & ~0x30u, t->m_TEX0.PSM & ~0x30u))
+	{
+		if (nblocks <= 0 || nblocks > 64)
+			return false;
+		if (t->m_block_shift == 15)
+			block_mask = 2u * GS_MAX_BLOCKS - 1;
+	}
+	else if (s_info->depth || !gs_util_has_same_swizzle_bits(spsm, t->m_TEX0.PSM) || (sbw ? sbw : 1u) == tbw
 		|| nblocks <= 0 || nblocks > 64)
 		return false;
 
 	for (by = blocks[1]; by < blocks[3]; by += s_info->bs.y)
 		for (bx = blocks[0]; bx < blocks[2]; bx += s_info->bs.x)
 		{
-			const u32 rel = (gs_swizzle_bn(&s_info->info, bx, by, sbp, sbw) - t->m_base_block) & (GS_MAX_BLOCKS - 1);
+			const u32 rel = (gs_offset_bn_nowrap(&source_offset, bx, by) - t->m_base_block) & block_mask;
 			const u32 page = rel >> 5;
 			int px = -1, py = 0, x, y, ox, oy;
 			int part[4];
@@ -451,6 +465,11 @@ void gs_tc_dirty_rect_by_page(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	bool address_offset, width_okay;
 
 	if (tc_rempty(src_r))
+		return;
+
+	/* Resolve small cross-type writes before legacy wrapped range tests. */
+	if (t->m_block_shift == 15 && src_info->depth != dst_info->depth &&
+		tc_dirty_by_block(sbp, spsm, sbw, t, src_r))
 		return;
 
 	/* the whole target: all of it dirty */

@@ -219,7 +219,7 @@ static void drop_target(const gs_tc_drop_env* de, gs_fast_list* l, u16 i, gs_tc_
  * invalidate a whole overlapping source rather than aliasing its tiles.
  * The four-MiB indexed/partial-invalidation path stays unchanged. */
 static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u32 bw,
-	u32 psm, const int rect[4], u32 fbmsk)
+	u32 psm, const int rect[4], bool cpu_write, u32 fbmsk)
 {
 	const gs_offset off = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
 	gs_page_looper pages;
@@ -236,19 +236,60 @@ static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u
 	for (i = e->src->count; i-- > 0;)
 	{
 		gs_tc_source* const source = e->src->surfaces[i];
-		bool overlaps = false;
+		bool overlaps = false, lower_only = true;
+		const u32 half_bp = bp + bw * 0x10u;
+		const bool replace_base = !cpu_write && (source->m_base_block == bp ||
+			(bw >= 16 && half_bp < 16384 && source->m_base_block == half_bp));
 		if (write_leaves_source(psm, fbmsk, source->m_TEX0.PSM) ||
 			!gs_util_has_shared_bits(psm, source->m_TEX0.PSM))
 			continue;
 		gs_page_rows_init(&rows, &source->m_pages);
-		while (!overlaps && gs_page_rows_next(&rows, &start, &end))
-			for (pos = start; pos < end; pos++)
-				if (written[(pos & 1023u) >> 5] & (1u << (pos & 31u)))
+		while (gs_page_rows_next(&rows, &start, &end))
+		{
+			if (end > GS_MAX_PAGES)
+				lower_only = false;
+			if (!overlaps)
+				for (pos = start; pos < end; pos++)
+					if (written[(pos & 1023u) >> 5] & (1u << (pos & 31u)))
+					{
+						overlaps = true;
+						break;
+					}
+		}
+		if (!overlaps)
+			continue;
+		/* Writes away from the base may keep a normal texture whose physical
+		 * domain fits the legacy tile bitmap. Upper/cross-bank textures,
+		 * target snapshots and hash entries still go as whole sources. */
+		if (lower_only && !replace_base && !source->m_target && !source->m_from_hash_cache &&
+			!(e->partial_off && source->m_repeating))
+		{
+			if (source->m_valid_init && !gs_tc_can_preload_size(source->m_TEX0.TW, source->m_TEX0.TH, e->preloading))
+			{
+				if (source->m_repeating && !source->m_p2t)
+					memset(source->m_valid, 0, sizeof(source->m_valid));
+				else
 				{
-					overlaps = true;
-					break;
+					gs_page_rows_init(&rows, &source->m_pages);
+					while (gs_page_rows_next(&rows, &start, &end))
+						for (pos = start; pos < end; pos++)
+							if (written[pos >> 5] & (1u << (pos & 31u)))
+							{
+								if (source->m_repeating)
+								{
+									const gs_int2* k = source->m_p2t->entries + source->m_p2t->first[pos];
+									const gs_int2* const ke = source->m_p2t->entries + source->m_p2t->first[pos + 1];
+									for (; k != ke; k++)
+										source->m_valid[k->x] &= (u32)k->y;
+								}
+								else
+									source->m_valid[pos] = 0;
+							}
 				}
-		if (overlaps)
+			}
+			source->m_complete_layers = 0;
+		}
+		else
 			gs_tc_source_map_remove_at(e->src, source, e->src_destroy);
 	}
 }
@@ -265,7 +306,7 @@ void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 p
 
 	if (e->rb && e->rb->mem && e->rb->mem->m_vm_bytes == 2u * VM_SIZE)
 	{
-		invalidate_expanded_sources(e, bp, bw, psm, rect, fbmsk);
+		invalidate_expanded_sources(e, bp, bw, psm, rect, target, fbmsk);
 		if (!target)
 			return;
 	}

@@ -357,6 +357,100 @@ static void expanded_pages()
 	printf("  expanded: 1024 physical pages, opposite-bank isolation and byte/nibble masks\n");
 }
 
+
+static void expanded_cpu_pages()
+{
+ static gs_local_memory mem;
+ FastList<RefTarget*> empty[2];
+ gs_tc_drop_env drop = s_cenv;
+ gs_tc_invalidate_env env = s_env;
+ gs_tc_park park = {};
+ drop.lists[0] = empty[0].C(); drop.lists[1] = empty[1].C();
+ env.drop_env = &drop; env.park = &park; env.preloading = 0; env.partial_off = false;
+ mem.m_vm_bytes = 2u * VM_SIZE; s_w[0].rb.mem = &mem;
+ const int rect[4] = {0,0,64,32};
+ for (u32 page=0;page<1024;page++)
+ {
+  gs_tc_source_map_remove_all(&s_w[0].map,src_destroy);
+  RefSource& source = s_w[0].s[0];
+  memset(static_cast<gs_tc_source*>(&source),0,sizeof(gs_tc_source));
+  source.id=0; source.m_alive=GS_TC_SOURCE_ALIVE; source.m_base_block=page<<5;
+  source.m_block_shift=15; source.m_TEX0.TBP0=source.m_base_block;
+  source.m_TEX0.TBW=1; source.m_TEX0.PSM=PSMCT32;
+  source.m_TEX0.TW=6; source.m_TEX0.TH=5; source.m_valid_init=true;
+  memset(source.m_valid,0xff,sizeof(source.m_valid)); source.m_complete_layers=1;
+  const gs_offset off=gs_offset_make(&gs_psm[PSMCT32].info,page<<5,1,PSMCT32);
+  gs_offset_page_looper(&source.m_pages,&off,0,0,64,32);
+  gs_tc_source_map_add(&s_w[0].map,&source);
+  gs_tc_invalidate_write(&env,page<<5,1,PSMCT32,rect,true,nullptr,0);
+  CHECK((source.m_alive!=0)==(page<512),"CPU lower texture retained / upper removed",page);
+  if(page<512)
+  {
+   CHECK(source.m_complete_layers==0,"CPU complete mip layers invalid",page);
+   for(u32 j=0;j<512;j++) CHECK(source.m_valid[j]==(j==page?0u:0xffffffffu),"CPU only written page invalid",page);
+  }
+ }
+ gs_tc_source_map_remove_all(&s_w[0].map,src_destroy); s_w[0].rb.mem=nullptr;
+
+ s_w[0].rb.mem=&mem;
+ for (u32 page=1;page<512;page++)
+ {
+  RefSource& source=s_w[0].s[0];
+  memset(static_cast<gs_tc_source*>(&source),0,sizeof(gs_tc_source));
+  source.id=0;source.m_alive=GS_TC_SOURCE_ALIVE;source.m_base_block=(page-1)<<5;source.m_block_shift=15;
+  source.m_TEX0.TBP0=source.m_base_block;source.m_TEX0.TBW=2;source.m_TEX0.PSM=PSMCT32;
+  source.m_TEX0.TW=7;source.m_TEX0.TH=5;source.m_valid_init=true;source.m_complete_layers=1;
+  memset(source.m_valid,0xff,sizeof(source.m_valid));
+  const gs_offset off=gs_offset_make(&gs_psm[PSMCT32].info,source.m_base_block,2,PSMCT32);
+  gs_offset_page_looper(&source.m_pages,&off,0,0,128,32);
+  gs_tc_source_map_add(&s_w[0].map,&source);
+  gs_tc_invalidate_write(&env,page<<5,1,PSMCT32,rect,false,nullptr,0);
+  CHECK(source.m_alive!=0,"draw away from lower texture base retains source",page);
+  CHECK(source.m_complete_layers==0 && source.m_valid[page]==0 && source.m_valid[page-1]==0xffffffffu,"draw invalidates only written page",page);
+  gs_tc_source_map_remove_all(&s_w[0].map,src_destroy);
+ }
+ s_w[0].rb.mem=nullptr;
+
+ s_w[0].rb.mem=&mem;
+ for (u32 mode=0;mode<7;mode++)
+ {
+  RefSource& source=s_w[0].s[0];
+  const u32 base=mode==6?511u:1u, written=base+1;
+  memset(static_cast<gs_tc_source*>(&source),0,sizeof(gs_tc_source));
+  source.id=0;source.m_alive=GS_TC_SOURCE_ALIVE;source.m_base_block=base<<5;source.m_block_shift=15;
+  source.m_TEX0.TBP0=source.m_base_block;source.m_TEX0.TBW=2;source.m_TEX0.PSM=PSMCT32;
+  source.m_TEX0.TW=7;source.m_TEX0.TH=5;source.m_valid_init=true;source.m_complete_layers=1;
+  source.m_repeating=mode<=2;source.m_target=mode==4;
+  if(mode==5)source.m_from_hash_cache=reinterpret_cast<gs_tc_hash_entry*>(&s_w[0].hash[0]);
+  if(mode==1)
+  {
+   for(u32 j=0;j<=512;j++)s_w[0].p2t.first[j]=j<=written?0:1;
+   s_w[0].entries[0].x=7;s_w[0].entries[0].y=(int)~8u;
+   s_w[0].p2t.entries=reinterpret_cast<const GSVector2i*>(s_w[0].entries);
+   source.m_p2t=&s_w[0].p2t;
+  }
+  memset(source.m_valid,0xff,sizeof(source.m_valid));
+  const gs_offset off=gs_offset_make(&gs_psm[PSMCT32].info,source.m_base_block,2,PSMCT32);
+  gs_offset_page_looper(&source.m_pages,&off,0,0,128,32);
+  gs_tc_source_map_add(&s_w[0].map,&source);
+  env.partial_off=mode==2;env.preloading=mode==3?GS_PRELOAD_FULL:0;
+  gs_tc_invalidate_write(&env,written<<5,1,PSMCT32,rect,false,nullptr,0);
+  const bool keep=mode==0||mode==1||mode==3;
+  CHECK((source.m_alive!=0)==keep,"repeating/hash/target/cross-bank eligibility",mode);
+  if(keep)
+  {
+   CHECK(source.m_complete_layers==0,"retained layer made incomplete",mode);
+   for(u32 j=0;j<512;j++)
+   {
+    const u32 expected=mode==0?0u:mode==1&&j==7?~8u:0xffffffffu;
+    CHECK(source.m_valid[j]==expected,"repeated page-to-tile masks or preload retention",mode);
+   }
+  }
+  gs_tc_source_map_remove_all(&s_w[0].map,src_destroy);
+ }
+ s_w[0].rb.mem=nullptr;
+ printf("  expanded CPU uploads: lower-page tile retention and upper-page whole invalidation\n");
+}
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
@@ -511,6 +605,7 @@ int main(int argc, char** argv)
 	printf("  %d cases: %d draws' writes, %d uploads, %d reads; %d sources gone, %d targets gone, %d updates, %d reads queued, "
 		"%d hash entries given back\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7]);
 	expanded_pages();
+	expanded_cpu_pages();
 	for (int wi = 0; wi < 2; wi++)
 	{
 		gs_tc_source_map_free(&s_w[wi].map);
