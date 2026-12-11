@@ -128,8 +128,10 @@ static PCSX2_ALIGN(64) u64 g_gs_idle_ticks;
 static PCSX2_ALIGN(64) u64 g_ee_wait_ticks;
 #endif
 
-/* How long retro_run waits on an empty ring before it dupes a frame. */
+/* How long retro_run waits on an empty ring before it looks whether the
+ * EE is still running (mtgs_wait_or_wedge). */
 #define MTGS_WEDGE_MS 1000
+
 
 /* See MTGSOwner.h. */
 struct mtgs_frame mtgs_pending;
@@ -409,6 +411,29 @@ static void mtgs_drain_mtvu_program(void)
 	}
 }
 
+/* Waits for the ring's next work. Gives up (0) only when the EE made no
+ * progress at all for a whole MTGS_WEDGE_MS: a wedge. An EE that runs,
+ * however slowly -- the first frame of a boot on a loaded host, an
+ * emulator under qemu -- reaches its vsync, and the wait goes on for it:
+ * a dupe in its place would put every later frame into a later
+ * retro_run, so what the frontend is shown, and what runahead, rewind
+ * and netplay replay, would hang on the host's speed. The EE's cycle
+ * count is read from here unsynchronised; any change will do. */
+static int mtgs_wait_or_wedge(void)
+{
+	u32 seen = *(volatile const u32*)&cpuRegs.cycle;
+	for (;;)
+	{
+		u32 now;
+		if (work_eventcount_wait_timed(&s_sem_event, MTGS_WEDGE_MS))
+			return 1;
+		now = *(volatile const u32*)&cpuRegs.cycle;
+		if (now == seen)
+			return 0;
+		seen = now;
+	}
+}
+
 bool mtgs_main_loop(bool flush_all)
 {
 	for (;;)
@@ -426,17 +451,16 @@ bool mtgs_main_loop(bool flush_all)
 			/* The frontend thread must never park unboundedly: a wedged
 			 * producer degrades to duped frames with a live frontend,
 			 * never a frozen process. A dupe puts the frame it stood in
-			 * for into a later retro_run, so the bound is long enough
-			 * that only a wedge reaches it: a second with nothing at all
-			 * in the ring, not an EE busy recompiling or a slow build. */
+			 * for into a later retro_run, so only a wedge gets one: an EE
+			 * that has stopped, not one that is slow (mtgs_wait_or_wedge). */
 #ifdef ENABLE_PCSX2_PROFILER
 			const u64  t0  = pcsx2_profile_now_ticks();
-			const bool got = work_eventcount_wait_timed(&s_sem_event, MTGS_WEDGE_MS);
+			const bool got = mtgs_wait_or_wedge() != 0;
 			g_gs_idle_ticks += pcsx2_profile_now_ticks() - t0;
 			if (!got)
 				return false;
 #else
-			if (!work_eventcount_wait_timed(&s_sem_event, MTGS_WEDGE_MS))
+			if (!mtgs_wait_or_wedge())
 				return false;
 #endif
 		}
