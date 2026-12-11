@@ -476,21 +476,6 @@ int lrps2_ingame_patches(const char *serial,
 				LOAD_PATCHES(patches);
 				log_cb(RETRO_LOG_INFO, "[PATCH] [Tales of Legendia (NTSC-U)]: No-interlacing patch applied.\n");
 			}
-			/* Tekken Tag Tournament (NTSC-U) [CRC: 67454C1E] */
-			else if (!strcmp(serial, "SLUS-20001")) 
-			{
-				static const char *const patches[] = {
-					"patch=0,EE,20398960,extended,0000382D",
-					"patch=0,EE,20398AF0,extended,0000502D",
-					"patch=0,EE,10398AE0,extended,240701C0",
-					"patch=0,EE,20398AF0,extended,0000502D",
-					"patch=0,EE,10398B10,extended,240701C0",
-					"patch=0,EE,10398B38,extended,240701C0",
-					"patch=0,EE,20398B48,extended,0000502D"
-				};
-				LOAD_PATCHES(patches);
-				log_cb(RETRO_LOG_INFO, "[PATCH] [Tekken Tag Tournament (NTSC-U)]: Full-height backbuffer (FRAME) patch applied.\n");
-			}
 			/* Tekken 5 (NTSC-U) [CRC: 652050D2] */
 			else if (!strcmp(serial, "SLUS-21059")) 
 			{

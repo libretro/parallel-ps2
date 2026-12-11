@@ -85,6 +85,11 @@ extern const gs_lm_pixel_fns gs_lm_pixel[64];
 
 /* The memory, zeroed, and the maps empty; zero if it cannot be had */
 int gs_local_memory_init(gs_local_memory* mem);
+/* Startup-only allocation plan, published before renderer construction.
+ * Defaults to four MiB. Rejecting a size leaves the plan unchanged;
+ * explicit-size allocation and already-owned mappings are unaffected. */
+int gs_local_memory_set_boot_size(u32 bytes);
+u32 gs_local_memory_boot_size(void);
 /* Explicit backing size on a fresh/deinitialized object, before any
  * consumer is started. Only 4/8 MiB
  * are accepted. Invalid sizes leave mem untouched. This does not change
@@ -606,6 +611,18 @@ public:
 	static u32 GetUnwrappedEndBlockAddress(u32 bp, u32 bw, u32 psm, GSVector4i rect)
 	{
 		return gs_psm_end_block_unwrapped(bp, bw, psm, rect.z, rect.w);
+	}
+	u32 GetStartBlockAddressForMemory(u32 bp, u32 bw, u32 psm, GSVector4i rect) const
+	{
+		return gs_psm_start_block_for_memory(bp, bw, psm, rect.x, rect.y, m_vm_bytes);
+	}
+	u32 GetEndBlockAddressForMemory(u32 bp, u32 bw, u32 psm, GSVector4i rect) const
+	{
+		return gs_psm_end_block_for_memory(bp, bw, psm, rect.z, rect.w, m_vm_bytes);
+	}
+	u32 GetUnwrappedEndBlockAddressForMemory(u32 bp, u32 bw, u32 psm, GSVector4i rect) const
+	{
+		return gs_psm_end_block_unwrapped_for_memory(bp, bw, psm, rect.z, rect.w, m_vm_bytes);
 	}
 	static GSVector4i GetRectForPageOffset(u32 base_bp, u32 offset_bp, u32 bw, u32 psm)
 	{

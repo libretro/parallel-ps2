@@ -43,6 +43,8 @@ typedef struct gs_tc_lookup_env
 typedef struct gs_tc_lookup_args
 {
 	GIFRegTEX0 TEX0;
+	u32 base_block; /* physical identity; never encoded through TBP0 */
+	u32 vm_bytes;
 	int size[2];
 	float scale;
 	int type;

@@ -137,9 +137,12 @@ void gs_device_recycle(gs_device* dev, gs_texture* t) { logw(world_of(dev), 2, i
 /* the cache's and the readback's, which these reach only so far */
 void gs_tc_invalidate_sources_from_target(const gs_tc_target* t) { logw(cur(), 5, tid(t)); }
 void gs_tc_target_apply_dirty(gs_tc_target* t) { (void)t; }
+static u32 s_restore_bp;
+static unsigned s_restore_queries;
 bool gs_tc_take_restored_pages(gs_tc_readback* rb, u32 bp, u32 bw, u32 psm, const int r[4])
 {
 	(void)rb;
+	s_restore_bp=bp;s_restore_queries++;
 	logw(cur(), 10, bp, bw, psm, r[0] * 100000ll + r[1], r[2] * 100000ll + r[3]);
 	return s_restored;
 }
@@ -420,6 +423,31 @@ static void state(std::vector<long long>& v, int wi)
 	}
 }
 
+static void check_upper_depth_preload(void)
+{
+ static gs_tc_target target;
+ static gs_tc_readback rb;
+ static gs_local_memory mem;
+ gs_tc_create_env e;
+ gs_tc_life_env life;
+ gs_tc_drop_env drop;
+ GIFRegTEX0 tex0;
+ int size[2]={640,480}, rect[4]={0,0,640,480};
+ unsigned queries=s_restore_queries;
+ memset(&e,0,sizeof(e));memset(&life,0,sizeof(life));memset(&drop,0,sizeof(drop));
+ memset(&mem,0,sizeof(mem));memset(&rb,0,sizeof(rb));mem.m_vm_bytes=2u*VM_SIZE;rb.mem=&mem;
+ life.drop_env=&drop;e.life=&life;e.rb=&rb;
+ tex0.U64=0;tex0.TBW=10;tex0.PSM=PSMZ24;
+ gs_tc_target_construct(&target,tex0,GS_TC_DEPTH_STENCIL,640,480,1.0f,NULL,false);
+ CHECK(gs_tc_surface_set_backing((gs_tc_surface*)&target,16384u,2u*VM_SIZE),"upper preload physical address",0);
+ CHECK(!gs_tc_preload_target(&e,tex0,size,size,false,false,true,rect,&target,NULL),"upper preload does not borrow a lower uploaded-clear marker",0);
+ CHECK(target.m_end_block==21183u,"upper preload retains physical extent",0);
+ CHECK(target.m_dirty.count==1 && target.m_dirty.items[0].rgba._u32==7,"upper preload queues real depth bytes",0);
+ CHECK(s_restore_queries==queries+1 && s_restore_bp==16384u,"upper preload queries the physical restored pages",0);
+ tex0.PSM=PSMCT24;
+ CHECK(gs_tc_new_target_at(NULL,tex0,size,size,1.0f,GS_TC_RENDER_TARGET,true,0,false,false,true,rect,NULL,16384u,2u*VM_SIZE)==NULL,"unsupported upper colour preload is rejected",0);
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 30000;
@@ -576,6 +604,7 @@ int main(int argc, char** argv)
 		"(the cases reach every path)", 0);
 	printf("  %d cases: %d made, %d not, %d display found or made, %d not; %d copies, %d masked stretches, %d stretches, %d targets parked or gone\n",
 		n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[7], hits[6]);
+	check_upper_depth_preload();
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

@@ -21,12 +21,14 @@ retro_log_printf_t log_cb = quiet;
 EmuGSOptions GSConfig;
 bool GSSnapshotSave = false;
 u64 GSSnapshotKey = 0;
+bool GSSnapshotLoad = false;
 int m_disp_fb_sprite_blits = 0;
 static bool s_hw;
 bool GSIsHardwareRenderer(void) { return s_hw; }
 static gs_device s_dev;
 gs_device* g_gs_device_c = &s_dev;
 void gs_device_clear_current(gs_device* dev) { (void)dev; }
+void gs_device_clear_current_for_replay(gs_device* dev) { (void)dev; }
 struct gs_texture* gs_device_create_clut_target(int width) { (void)width; return NULL; }
 bool gs_device_update_clut_texture(struct gs_texture*, float, float, u32, u32, struct gs_texture*, u32, u32) { return false; }
 struct gs_texture* gs_gsdx_lookup_palette_source(u32, u32, u32, int*, int*, float*, float*, int, int) { return NULL; }
@@ -476,6 +478,53 @@ static int memory_states(void)
  printf("gsstate owned-memory round trip: %s\n", errors ? "FAIL" : "ok");
  return errors;
 }
+/* Bank-only writes must update both the scalar and grouped-pixel offsets.
+ * Feed the real A+D handler in both contexts, including a return to bank 0. */
+static int bank_register_offsets()
+{
+ int errors = 0;
+ unsigned checks = 0;
+ const u32 formats[3] = {PSMZ32, PSMZ24, PSMZ16S};
+ for (u32 large = 0; large < 2; large++)
+ {
+  Bench* gs = new Bench();
+  gs_state_ops ops = {};
+  gs->m_ops = &ops;
+  gs->SetRegsMem(s_regs);
+  gs_local_memory_deinit(&gs->m_mem);
+  if (!gs_local_memory_init_for_size(&gs->m_mem, large ? 2u * VM_SIZE : VM_SIZE)) abort();
+  gs->m_mem.m_clut32 = gs->m_mem.m_clut;
+  for (u32 context = 0; context < 2; context++)
+  {
+   s_qw = s_npk = 0;
+   put64(tag(1, false, 0, 0, 1, 0xe) | 0x8000u, 0xe);
+   ad(0x4c + context, 1u << 16);
+   gs->Transfer(s_buf, s_qw);
+   for (u32 format = 0; format < 3; format++)
+    for (u32 page = 0; page < 512; page++)
+     for (u32 visit = 0; visit < 3; visit++)
+     {
+      const u32 bank = visit == 1 ? 512u : 0u;
+      const u32 expected_page = page + (large ? bank : 0u);
+      s_qw = s_npk = 0;
+      put64(tag(1, false, 0, 0, 1, 0xe) | 0x8000u, 0xe);
+      ad(0x4e + context, page | bank | ((u64)formats[format] << 24));
+      gs->Transfer(s_buf, s_qw);
+      const gs_drawing_context& c = gs->m_env.CTXT[context];
+#define BANK_CHECK(value) do { checks++; if (!(value)) { \
+ if (errors++ < 10) printf("FAIL bank offsets: size %u context %u page %u visit %u: %s\n", large, context, page, visit, #value); } } while (0)
+      BANK_CHECK(c.offset.zb.bp() == (expected_page << 5));
+      BANK_CHECK(c.offset.fzbase[1] == expected_page * (GS_PAGE_SIZE / 2u));
+      BANK_CHECK(c.ZBUF.ZBP == page && (c.ZBUF.U32[0] & 1023u) == page + bank);
+#undef BANK_CHECK
+     }
+  }
+  delete gs;
+ }
+ printf("  bank-register offsets: %u checks, %d failures\n", checks, errors);
+ return errors;
+}
+
 int main(int argc, char** argv)
 {
 	const int seeds = SEEDS;
@@ -493,6 +542,7 @@ int main(int argc, char** argv)
 	ops.invalidate_local_mem = op_inv_local;
 	ops.mem_restored = op_mem_restored;
  fails += memory_states();
+ fails += bank_register_offsets();
 
 	for (mode = 0; mode < 4; mode++)
 	{

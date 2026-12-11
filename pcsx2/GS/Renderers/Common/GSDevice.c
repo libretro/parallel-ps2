@@ -338,7 +338,14 @@ void gs_device_retire_present_texture(gs_device* dev, gs_texture* t)
 	gs_retire_add(&dev->m_retired_present, t, dev->m_present_age, dev->m_sync_waits, retired_present_free);
 }
 
-void gs_device_clear_current(gs_device* dev)
+/* A savestate this instance took is loaded (GSSnapshotLoad: runahead,
+ * preemptive frames). The frames since it are run again, the next one
+ * on the frame shown, so what was presented stays as it is: the merge
+ * and the deinterlacers' targets are drawn into again as they were the
+ * first time, and the fields the deinterlacers keep are the ones those
+ * frames had. Dropping them would make them every frame and leave the
+ * frame shown without the fields before it. Only what is current goes. */
+void gs_device_clear_current_for_replay(gs_device* dev)
 {
 	dev->m_current = NULL;
 
@@ -348,6 +355,11 @@ void gs_device_clear_current(gs_device* dev)
 	 * out, nothing would free it: the pool's purge sees only the pool. */
 	dev_free_texture(dev->m_colclip_rt);
 	dev->m_colclip_rt = NULL;
+}
+
+void gs_device_clear_current(gs_device* dev)
+{
+	gs_device_clear_current_for_replay(dev);
 
 	/* The frontend may still be showing one of these: it replays the last
 	 * frame while the core is paused, and a savestate load or a reset

@@ -259,6 +259,20 @@ int main(int argc, char** argv)
 		CHECK(known > n / 100 && grown > n / 10, "(sizes reach every answer)", 0);
 	}
 
+	/* Height hints retain the independent physical bank bit. */
+	{
+		gs_fast_list heights;
+		int size[2];
+		gs_fast_list_init(&heights, sizeof(gs_tc_target_height));
+		gs_tc_target_size_at(&heights, 0, 10, PSMZ24, 640, 448, true, size);
+		gs_tc_target_size_at(&heights, 16384, 10, PSMZ24, 640, 480, true, size);
+		gs_tc_target_size_at(&heights, 0, 10, PSMZ24, 0, 0, false, size);
+		CHECK(size[0] == 640 && size[1] == 448, "lower-bank height independent", 0);
+		gs_tc_target_size_at(&heights, 16384, 10, PSMZ24, 0, 0, false, size);
+		CHECK(size[0] == 640 && size[1] == 480, "upper-bank height independent", 0);
+		gs_fast_list_clear(&heights);
+	}
+
 	/* depth as colour */
 	for (i = 0; i < n; i++)
 	{

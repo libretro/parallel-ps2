@@ -155,6 +155,10 @@ struct gs_state_ops
 	bool          (*can_draw_runs)(gs_state_self* gs);
 };
 
+/* Savestates whose deinterlacer place is kept (m_snap_mad_key): the
+ * most frames RetroArch's preemptive frames go back, and some over */
+#define GS_STATE_MAD_SNAPSHOTS 8
+
 /* The registers a draw's flush tests for change since the draw began */
 enum
 {
@@ -318,6 +322,16 @@ struct gs_state
 	/* A savestate is being loaded: the reset it makes is the start of
 	 * that */
 	bool m_state_loading;
+	/* The adaptive deinterlacer's place in its ring of fields at each of
+	 * the last savestates this instance took (GSSnapshotSave), under
+	 * their keys. A load of one puts it back, so the fields run again
+	 * after it fill the slots they filled the first time and the history
+	 * they are read with is the one they had: runahead and preemptive
+	 * frames replay frames on every frame shown. */
+	u64 m_snap_mad_key[GS_STATE_MAD_SNAPSHOTS];
+	int m_snap_mad_buffer[GS_STATE_MAD_SNAPSHOTS];
+	u8  m_snap_mad_used[GS_STATE_MAD_SNAPSHOTS];
+	u8  m_snap_mad_next;
 
 	bool m_mipmap;
 	bool m_texflush_flag;

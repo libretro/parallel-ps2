@@ -45,6 +45,8 @@ static INLINE u32 tc_valid_end_block(gs_tc_target* t)
 {
 	int v[4];
 	tc_store(*tc_valid(t), v);
+	if (t->m_block_shift == 15)
+		return gs_psm_end_block_for_memory(t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, v[2], v[3], 2u * VM_SIZE);
 	return gs_psm_end_block(t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, v[2], v[3]);
 }
 

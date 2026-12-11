@@ -335,6 +335,22 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 	const gs_tc_drop_env* const de = e->life->drop_env;
 	int hw_clear = HW_CLEAR_UNKNOWN, type;
 
+	if (dst->m_block_shift == 15 && dst->m_base_block >= GS_MAX_BLOCKS && psm_s->depth && valid_draw_size && supported_fmt)
+	{
+		int newrect[4], valid[4];
+		RGBAMask rgba;
+		/* Transfer records carry hardware-width addresses. They cannot
+		 * seed an upper-bank depth target. Restore its actual backing;
+		 * later dirty uploads use the memory-aware texture reader. */
+		rect_set(newrect, 0, 0, size[0], size[1]);
+		rect_set(valid, 0, 0, valid_size[0], valid_size[1]);
+		gs_tc_target_update_validity(dst, valid, true);
+		gs_tc_take_restored_pages(e->rb, dst->m_base_block, TEX0.TBW, TEX0.PSM, newrect);
+		rgba._u32 = gs_util_channel_mask(TEX0.PSM);
+		gs_tc_target_add_dirty(dst, newrect, TEX0.PSM, TEX0.TBW, rgba);
+		return false;
+	}
+
 	if (valid_draw_size && supported_fmt)
 	{
 		int newrect[4], valid[4], dv[4];
@@ -412,9 +428,9 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 	return hw_clear == HW_CLEAR_YES;
 }
 
-gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
+static gs_tc_target* tc_new_target_at(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
 	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
-	gs_tc_source* src)
+	gs_tc_source* src, u32 physical_bp, u32 bytes)
 {
 	gs_tc_target* dst;
 	bool was_clear;
@@ -423,7 +439,7 @@ gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const
 	if (!(0 < size[0] && 0 < size[1]))
 		return NULL;
 
-	dst = gs_tc_target_create(e->life, TEX0, size[0], size[1], scale, type, true);
+	dst = gs_tc_target_create_at(e->life, TEX0, size[0], size[1], scale, type, true, physical_bp, bytes);
 	if (!dst)
 		return NULL;
 
@@ -513,6 +529,25 @@ gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const
 	return dst;
 }
 
+gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
+	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
+	gs_tc_source* src)
+{
+	return tc_new_target_at(e, TEX0, size, valid_size, scale, type, used, fbmask, is_frame, preload, preserve_target,
+		draw_rect, src, TEX0.TBP0, VM_SIZE);
+}
+
+gs_tc_target* gs_tc_new_target_at(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
+	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
+	gs_tc_source* src, u32 bp, u32 bytes)
+{
+	if (!gs_tc_surface_address_valid(&TEX0, bp, bytes) ||
+		(bytes == 2u * VM_SIZE && bp >= GS_MAX_BLOCKS && (!gs_psm[TEX0.PSM].depth || type != GS_TC_DEPTH_STENCIL)))
+		return NULL;
+	return tc_new_target_at(e, TEX0, size, valid_size, scale, type, used, fbmask, is_frame, preload, preserve_target,
+		draw_rect, src, bp, bytes);
+}
+
 gs_tc_target* gs_tc_lookup_display_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], float scale,
 	bool is_feedback, bool preload)
 {
@@ -523,5 +558,8 @@ gs_tc_target* gs_tc_lookup_display_target(const gs_tc_create_env* e, GIFRegTEX0 
 	/* None: one made if the frame was uploaded. */
 	if (!is_feedback && !gs_tc_display_uploaded(e->transfers, TEX0, size[0], size[1]))
 		return NULL;
+	if (e->rb && e->rb->mem && e->rb->mem->m_vm_bytes == 2u * VM_SIZE)
+		return gs_tc_new_target_at(e, TEX0, size, size, scale, GS_TC_RENDER_TARGET, true, 0, true, preload, true, none, NULL,
+			TEX0.TBP0, 2u * VM_SIZE);
 	return gs_tc_new_target(e, TEX0, size, size, scale, GS_TC_RENDER_TARGET, true, 0, true, preload, true, none, NULL);
 }

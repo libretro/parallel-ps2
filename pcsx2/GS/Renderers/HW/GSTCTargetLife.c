@@ -136,6 +136,23 @@ gs_tc_target* gs_tc_target_create(const gs_tc_life_env* e, GIFRegTEX0 TEX0, int 
 	return t;
 }
 
+gs_tc_target* gs_tc_target_create_at(const gs_tc_life_env* e, GIFRegTEX0 TEX0, int w, int h, float scale, int type,
+	bool clear, u32 bp, u32 bytes)
+{
+	gs_tc_target* t;
+	if (!gs_tc_surface_address_valid(&TEX0, bp, bytes))
+		return NULL;
+	t = gs_tc_target_create(e, TEX0, w, h, scale, type, clear);
+	if (t)
+	{
+		/* The GS owns the list. Creation's device callbacks are finished;
+		 * no consumer observes this new node until its address is complete. */
+		gs_tc_surface_set_backing((gs_tc_surface*)t, bp, bytes);
+		t->m_end_block = bp;
+	}
+	return t;
+}
+
 gs_tc_target* gs_tc_target_clone(const gs_tc_life_env* e, const gs_tc_target* t)
 {
 	const gs_texture* const src = (const gs_texture*)t->m_texture;

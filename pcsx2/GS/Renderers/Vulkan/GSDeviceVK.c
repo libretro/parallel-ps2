@@ -5084,11 +5084,15 @@ static VkPipeline vkd_get_tfx_pipeline_missed(gs_device_vk* dev, const gs_vk_pip
 			pipeline = vkd_get_tfx_sibling(dev, p,
 				dev->test_pipelines == 3
 					|| (dev->optional_extensions.vk_ext_graphics_pipeline_library && !dev->gpl_failed));
-			if (pipeline != VK_NULL_HANDLE
-				&& (gs_flat_map_find(&dev->tfx_pending, p, sizeof(*p), gs_key_hash(p, sizeof(*p)))
-					|| (vkd_pipeline_warm_queue(dev, p, 0)
-						&& gs_flat_map_insert(&dev->tfx_pending, p, gs_key_hash(p, sizeof(*p)), &inserted))))
+			if (pipeline != VK_NULL_HANDLE)
+			{
+				/* A ready sibling draws correctly even when specialization
+				 * cannot be queued yet. Backpressure defers that work. */
+				if (!gs_flat_map_find(&dev->tfx_pending, p, sizeof(*p), gs_key_hash(p, sizeof(*p))) &&
+					vkd_pipeline_warm_queue(dev, p, 0))
+					gs_flat_map_insert(&dev->tfx_pending, p, gs_key_hash(p, sizeof(*p)), &inserted);
 				goto sibling;
+			}
 		}
 	}
 
@@ -5852,7 +5856,13 @@ fail:
 static bool vkd_pipeline_warm_queue(gs_device_vk* dev, const gs_vk_pipeline_selector* sel, u32 dynamic)
 {
 	vkd_warm_job job;
-	if (!dev->warm || dev->jobs_in_flight >= PIPELINE_JOBS)
+	u32 limit = PIPELINE_JOBS;
+#if defined(ENABLE_PCSX2_PROFILER) && defined(LRPS2_TEST_VK_PIPELINE_JOB_LIMIT)
+	/* Exercise backpressure with unchanged rings and result accounting. */
+	if (LRPS2_TEST_VK_PIPELINE_JOB_LIMIT > 0 && LRPS2_TEST_VK_PIPELINE_JOB_LIMIT < PIPELINE_JOBS)
+		limit = LRPS2_TEST_VK_PIPELINE_JOB_LIMIT;
+#endif
+	if (!dev->warm || dev->jobs_in_flight >= limit)
 		return false;
 	memset(&job, 0, sizeof(job));
 	job.sel     = *sel;

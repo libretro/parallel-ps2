@@ -203,9 +203,30 @@ static __fi int gs_local_memory_init_size(gs_local_memory* mem, u32 bytes)
 	return 1;
 }
 
+/* Startup planning is published before a renderer is constructed. Existing
+ * memories keep their own backing size through destruction. */
+static u32 s_boot_memory_bytes = GS_LOCAL_MEMORY_SIZE;
+
+int gs_local_memory_set_boot_size(u32 bytes)
+{
+	if (bytes != GS_LOCAL_MEMORY_SIZE && bytes != GS_LOCAL_MEMORY_EXTENDED_SIZE)
+		return 0;
+	s_boot_memory_bytes = bytes;
+	return 1;
+}
+
+u32 gs_local_memory_boot_size(void)
+{
+	return s_boot_memory_bytes;
+}
+
 int gs_local_memory_init(gs_local_memory* mem)
 {
-	return gs_local_memory_init_size(mem, GS_LOCAL_MEMORY_SIZE);
+#if defined(ENABLE_PCSX2_PROFILER) && defined(LRPS2_TEST_GSDX_VRAM_BYTES)
+	return gs_local_memory_init_size(mem, LRPS2_TEST_GSDX_VRAM_BYTES);
+#else
+	return gs_local_memory_init_size(mem, gs_local_memory_boot_size());
+#endif
 }
 
 int gs_local_memory_init_for_size(gs_local_memory* mem, u32 bytes)
@@ -213,7 +234,7 @@ int gs_local_memory_init_for_size(gs_local_memory* mem, u32 bytes)
 	if (!mem)
 		return 0;
 	if (bytes == GS_LOCAL_MEMORY_SIZE)
-		return gs_local_memory_init(mem);
+		return gs_local_memory_init_size(mem, GS_LOCAL_MEMORY_SIZE);
 	if (bytes == GS_LOCAL_MEMORY_EXTENDED_SIZE)
 		return gs_local_memory_init_size(mem, GS_LOCAL_MEMORY_EXTENDED_SIZE);
 	return 0;
@@ -265,6 +286,34 @@ static u8* gs_lm_read_texels(const gs_local_memory* mem, gs_lm_read_texel_fn rt,
 	return dst;
 }
 
+/* Low-bank reads entirely below four MiB retain the block decoder.
+ * Upper-bank or crossing reads write expanded texels directly into the
+ * caller's mapped/staging buffer, with one address mask prepared per row. */
+static bool gs_lm_texture_fits_legacy_bank(const gs_offset* off, const int r[4])
+{
+	u64 last;
+	if (off->bp < 0 || off->bp >= (int)GS_MAX_BLOCKS || r[0] < 0 || r[1] < 0 || r[2] <= r[0] || r[3] <= r[1])
+		return false;
+	last = (u64)(u32)off->bp +
+		(u64)(((u32)r[3] - 1u) >> off->swz.page_shift_y) * (u32)off->bw_pg * GS_BLOCKS_PER_PAGE +
+		(u64)(((u32)r[2] - 1u) >> off->swz.page_shift_x) * GS_BLOCKS_PER_PAGE + GS_BLOCKS_PER_PAGE - 1u;
+	return last < GS_MAX_BLOCKS;
+}
+
+static void gs_lm_read_texture_expanded(gs_local_memory* mem, const gs_offset* off, const int r[4], u8* dst, int dstpitch,
+	const GIFRegTEXA* TEXA)
+{
+	const gs_lm_read_texel_addr_fn read = gs_lm_pixel[off->psm].rta;
+	int x, y;
+	for (y = r[1]; y < r[3]; y++, dst += dstpitch)
+	{
+		gs_pa_memory_helper pa;
+		gs_pa_init_for_memory(&pa, off, 0, y, 2u * VM_SIZE);
+		for (x = r[0]; x < r[2]; x++)
+			((u32*)dst)[x - r[0]] = read(mem, gs_pa_value_for_memory(&pa, x), TEXA);
+	}
+}
+
 void gs_local_memory_read_texture(gs_local_memory* mem, const gs_offset* off, const int r[4], u8* dst, int dstpitch,
 	const GIFRegTEXA* TEXA)
 {
@@ -275,6 +324,12 @@ void gs_local_memory_read_texture(gs_local_memory* mem, const gs_offset* off, co
 	GIFRegTEX0 TEX0;
 	int cr[4], aligned, empty, y;
 	u8* crdst;
+
+	if (mem->m_vm_bytes == 2u * VM_SIZE && !gs_lm_texture_fits_legacy_bank(off, r))
+	{
+		gs_lm_read_texture_expanded(mem, off, r, dst, dstpitch, TEXA);
+		return;
+	}
 
 	if (right - left >= bx && bottom - top >= by && !(left & (bx - 1)) && !(top & (by - 1))
 		&& !(right & (bx - 1)) && !(bottom & (by - 1)))

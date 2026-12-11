@@ -68,7 +68,7 @@ u32 GSTextureCache::HostFrameBlock(void* ctx)
 
 u32 GSTextureCache::HostZbufBlock(void* ctx)
 {
-	return R(ctx)->GetCachedCtx()->ZBUF.Block();
+	return gs_zbuf_block_for_memory(&R(ctx)->GetCachedCtx()->ZBUF, R(ctx)->m_mem.m_vm_bytes);
 }
 
 u32 GSTextureCache::HostFrameMask(void* ctx)

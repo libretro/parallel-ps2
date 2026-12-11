@@ -13,6 +13,10 @@ GS_DEPTH_INLINE uint32_t gs_depth_page_mask(uint32_t bytes)
 {
 	return bytes == 8388608u ? 1023u : 511u;
 }
+GS_DEPTH_INLINE uint32_t gs_depth_block_mask(uint32_t bytes)
+{
+	return bytes == 8388608u ? 32767u : 16383u;
+}
 GS_DEPTH_INLINE uint32_t gs_depth_page_decode(uint32_t raw, uint32_t bytes)
 {
 	return raw & gs_depth_page_mask(bytes);

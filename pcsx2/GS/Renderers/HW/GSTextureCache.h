@@ -334,10 +334,12 @@ public:
 	Target* LookupTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, int type, bool used = true, u32 fbmask = 0,
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_rgb = true, bool preserve_alpha = true,
 		const GSVector4i draw_rc = GSVector4i::zero(), bool is_shuffle = false, bool possible_clear = false, bool preserve_scale = false,
-		const Target* keep = nullptr, const Target* in_use = nullptr)
+		const Target* keep = nullptr, const Target* in_use = nullptr, u32 physical_bp = 0xffffffffu)
 	{
 		gs_tc_lookup_args a;
 		a.TEX0 = TEX0;
+		a.base_block = physical_bp == 0xffffffffu ? (u32)TEX0.TBP0 : physical_bp;
+		a.vm_bytes = host.mem->m_vm_bytes;
 		a.size[0] = size.x;
 		a.size[1] = size.y;
 		a.scale = scale;
@@ -361,9 +363,12 @@ public:
 	}
 	Target* CreateTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size,float scale, int type, bool used = true, u32 fbmask = 0,
 		bool is_frame = false, bool preload = GSConfig.PreloadFrameWithGSData, bool preserve_target = true,
-		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr)
+		const GSVector4i draw_rc = GSVector4i::zero(), GSTextureCache::Source* src = nullptr, u32 physical_bp = 0xffffffffu)
 	{
 		const int sz[2] = {size.x, size.y}, vs[2] = {valid_size.x, valid_size.y};
+		if (host.mem->m_vm_bytes == 2u * VM_SIZE)
+			return static_cast<Target*>(gs_tc_new_target_at(gs_tc_create_env_of(this), TEX0, sz, vs, scale, type, used, fbmask, is_frame, preload,
+				preserve_target, draw_rc.v, src, physical_bp == 0xffffffffu ? (u32)TEX0.TBP0 : physical_bp, host.mem->m_vm_bytes));
 		return static_cast<Target*>(gs_tc_new_target(gs_tc_create_env_of(this), TEX0, sz, vs, scale, type, used, fbmask, is_frame, preload,
 			preserve_target, draw_rc.v, src));
 	}
@@ -421,11 +426,16 @@ public:
 	GSVector2i GetTargetSize(u32 bp, u32 fbw, u32 psm, s32 min_width, s32 min_height, bool can_expand = true)
 	{
 		int size[2];
-		gs_tc_target_size(&heights, bp, fbw, psm, min_width, min_height, can_expand, size);
+		if (host.mem->m_vm_bytes == 2u * VM_SIZE)
+			gs_tc_target_size_at(&heights, bp, fbw, psm, min_width, min_height, can_expand, size);
+		else
+			gs_tc_target_size(&heights, bp, fbw, psm, min_width, min_height, can_expand, size);
 		return GSVector2i(size[0], size[1]);
 	}
 	bool HasTargetInHeightCache(u32 bp, u32 fbw, u32 psm, u32 max_age = 0xFFFFFFFFu, bool move_front = true)
 	{
+		if (host.mem->m_vm_bytes == 2u * VM_SIZE)
+			return gs_tc_target_height_known_at(&heights, bp, fbw, psm, max_age, move_front);
 		return gs_tc_target_height_known(&heights, bp, fbw, psm, max_age, move_front);
 	}
 	/* The target lists as C walks them (which leaves them as they are) */

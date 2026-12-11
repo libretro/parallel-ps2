@@ -54,6 +54,7 @@ static void sayf(const char* fmt, unsigned long a, unsigned long b, unsigned lon
 /* --- what GSRenderer.c calls ---------------------------------------------- */
 
 EmuGSOptions GSConfig;
+bool GSSnapshotLoad;
 gs_device* g_gs_device_c = (gs_device*)(void*)&s_failed; /* (any pointer) */
 static unsigned long s_cpu;
 static struct gs_state s_hw, s_sw;
@@ -89,6 +90,7 @@ void gs_present_vsync(gs_present* p, u32 field, bool written, bool idle) { sayf(
 bool gs_present_idle_frame(const gs_present* p) { (void)p; return s_idle != 0; }
 void gs_present_purge_pool(void) { say("purge_pool"); }
 void gs_device_clear_current(gs_device* dev) { say(dev == g_gs_device_c ? "clear_current" : "clear_current(?)"); }
+void gs_device_clear_current_for_replay(gs_device* dev) { say(dev == g_gs_device_c ? "clear_current_for_replay" : "clear_current_for_replay(?)"); }
 void gs_clut_gpu_create(gs_clut* c) { say(c == &s_hw.m_mem.m_clut.m_c || c == &s_sw.m_mem.m_clut.m_c ? "clut_create" : "clut_create(?)"); }
 void gs_clut_gpu_release(gs_clut* c) { say(c == &s_hw.m_mem.m_clut.m_c || c == &s_sw.m_mem.m_clut.m_c ? "clut_release" : "clut_release(?)"); }
 void gs_pcrtc_reset(gs_pcrtc* p, const GSPrivRegSet* regs)
@@ -250,6 +252,10 @@ static void test_ops(const struct gs_state_ops* ops, bool full)
 	LOG_IS("freeze(1)", "size");
 	CHECK(r->freeze((int)FREEZE_LOAD, &fd) == 9, "load's result");
 	LOG_IS("clear_current defrost", "load: the current textures dropped first");
+	GSSnapshotLoad = true;
+	CHECK(r->freeze((int)FREEZE_LOAD, &fd) == 9, "same-instance load's result");
+	LOG_IS("clear_current_for_replay defrost", "a load of this instance's state: the present chain kept");
+	GSSnapshotLoad = false;
 	CHECK(r->freeze(42, &fd) == 0, "nothing else");
 	LOG_IS("", "nothing done for an unknown mode");
 

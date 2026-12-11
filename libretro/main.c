@@ -222,6 +222,7 @@ static s8 setting_ee_cycle_rate                = 0;
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
+#define PATCH_TTT_DISPLAY_KEY "pcsx2_patch_ttt_display_enhancements"
 #define PATCH_TTT_EXPANSION_KEY "pcsx2_patch_ttt_expansion_ram"
 static bool setting_ttt_expansion_auto = true;
 #define PATCH_TTT_FAST_IO_KEY "pcsx2_patch_ttt_fast_io"
@@ -306,6 +307,8 @@ static void update_patch_visibility(void)
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_TTT_DISPLAY_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_EXPANSION_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
@@ -621,6 +624,19 @@ static void check_variables(bool first_run)
 					sizeof(s_option_config.BaseFilenames.Bios));
 		}
 
+		{
+			int display = LRPS2_PATCH_DISPLAY_DEFAULT;
+			int hint = setting_hint_nointerlacing;
+			var.key = PATCH_TTT_DISPLAY_KEY;
+			var.value = NULL;
+			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+				display = lrps2_patch_manager_display_mode(var.value);
+			var.key = "pcsx2_nointerlacing_hint";
+			var.value = NULL;
+			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+				hint = !strcmp(var.value, "enabled");
+			lrps2_patch_manager_display_request(display, hint);
+		}
 		var.key = PATCH_TTT_EXPANSION_KEY;
 		setting_ttt_expansion_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -1872,7 +1888,8 @@ static bool RETRO_CALLCONV set_eject_state(bool ejected)
 	}
 	else
 	{
-		vm_change_disc(CDVD_SOURCE_ISO, disk_list_path((unsigned)image_index));
+		if (!vm_change_disc(CDVD_SOURCE_ISO, disk_list_path((unsigned)image_index)))
+			return false;
 		cdvdCtrlTrayClose();
 	}
 
@@ -3668,6 +3685,12 @@ bool retro_unserialize(const void* data, size_t size)
 	bool have_backup = false, ok;
 	bool same_instance;
 
+	if (!state_ext_display_compatible(data, size, lrps2_patch_manager_display_active()))
+	{
+		log_cb(RETRO_LOG_ERROR, "%s: state display mode differs from the boot configuration.\n", __func__);
+		return false;
+	}
+
 	state_quiesce();
 
 	/* A state is applied block by block, so one that fails partway has
@@ -3691,6 +3714,14 @@ bool retro_unserialize(const void* data, size_t size)
 	GSSnapshotLoad = same_instance;
 	ok = state_read(data, size, same_instance);
 	GSSnapshotLoad = false;
+ /* Existing enhanced states keep their game progress and mutable templates.
+  * Upgrade only verified immutable display code while both CPUs are parked. */
+ if (ok && lrps2_patch_manager_display_active())
+  ok = lrps2_patch_manager_display_resume(
+   lrps2_patch_manager_find("SLUS-20001", ElfCRC),
+   lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
+   state_clear_ee_ram);
+
 	if (!ok)
 	{
 		if (have_backup && state_read(backup, backup_size, false))
@@ -3776,6 +3807,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	int interlaced        = 1;
 	int whole             = 0;
 	int widescreen        = 0;
+	const int display = title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? lrps2_patch_manager_display_active() : 0;
+	unsigned vesa_mhz;
 	size_t count          = 0;
 	size_t i;
 	const lrps2_patch_write_t *writes;
@@ -3839,19 +3872,23 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	/* A non-interlaced picture keeps the vertical blank at the same rate. */
 	if (!interlaced)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
+	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
 	retro_atomic_store_release_int(&patch_game_found, title + 1);
-	retro_atomic_store_release_int(&patch_fps_unlock, (int)fps);
+	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
+	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
 	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
 	{
 		retro_atomic_store_release_int(&patch_widescreen, widescreen);
 		pending_update_av_info = true;
 	}
 
-	if (s_option_config.GS.FramerateNTSC != vblank_hz || patch_ee_cycle_rate != cycle_rate)
+	if (s_option_config.GS.FramerateNTSC != vblank_hz || patch_ee_cycle_rate != cycle_rate ||
+		s_option_config.GS.VesaVblankMilliHz != vesa_mhz)
 	{
 		patch_ee_cycle_rate                    = cycle_rate;
 		s_option_config.GS.FramerateNTSC       = vblank_hz;
+		s_option_config.GS.VesaVblankMilliHz   = vesa_mhz;
 		s_option_config.Speedhacks.EECycleRate = effective_ee_cycle_rate();
 		vm_apply_settings();
 		pending_update_av_info = true;
@@ -3882,12 +3919,31 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
 	lrps2_ttt_pose_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
 		(fps == 90 || fps == 120), graphics);
+	writes = lrps2_patch_manager_display_boot(index, display, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=0,EE,%08X,word,%08X",
+			(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	writes = lrps2_patch_manager_display_periodic(index, display, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+			(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	if (display)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, VESA 640x480 at %u mHz.\n", serial, display, vesa_mhz);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
-				(unsigned)writes[i].address, (unsigned)lrps2_ttt_pose_patch_word(writes[i].address, writes[i].value));
+				(unsigned)writes[i].address, (unsigned)lrps2_patch_manager_display_fps_word(display, writes[i].address,
+					lrps2_ttt_pose_patch_word(writes[i].address, writes[i].value)));
 		LoadPatchesFromString(line);
 	}
 	if (fps)

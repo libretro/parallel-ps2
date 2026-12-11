@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 
 #include "reference.h"
 #include "GS/Renderers/HW/GSTCTranslate.h"
@@ -23,7 +24,7 @@ extern "C" void gs_tc_target_add_dirty(gs_tc_target* t, const int r[4], u32 psm,
 		s_c_added.push_back({v, psm, bw, rgba._u32});
 }
 
-static unsigned long s_rng = 4242;
+static u64 s_rng = 4242; /* 64-bit on Windows too. */
 static int s_fails;
 
 static unsigned rnd(unsigned n)
@@ -79,13 +80,67 @@ static bool same(const GSVector4i& a, const int b[4])
 	return a.x == b[0] && a.y == b[1] && a.z == b[2] && a.w == b[3];
 }
 
+
+/* Independent page block layouts; depth toggles physical block bits 3/4.
+ * Check every pixel, rather than comparing against the old page heuristic. */
+static void depth_pixel_uploads()
+{
+ static const u32 formats[4] = {0, 1, 2, 10};
+ static const unsigned blocks32[32] = {0,1,4,5,16,17,20,21,2,3,6,7,18,19,22,23,8,9,12,13,24,25,28,29,10,11,14,15,26,27,30,31};
+ static const unsigned blocks16[32] = {0,2,8,10,1,3,9,11,4,6,12,14,5,7,13,15,16,18,24,26,17,19,25,27,20,22,28,30,21,23,29,31};
+ static const unsigned blocks16s[32] = {0,2,16,18,1,3,17,19,8,10,24,26,9,11,25,27,4,6,20,22,5,7,21,23,12,14,28,30,13,15,29,31};
+ unsigned checks = 0;
+ for (unsigned f = 0; f < 4; f++)
+ for (unsigned reverse = 0; reverse < 2; reverse++)
+ for (unsigned bank = 0; bank < 2; bank++)
+ {
+  const unsigned* const blocks = f < 2 ? blocks32 : f == 2 ? blocks16 : blocks16s;
+  const unsigned bw = f < 2 ? 8 : 16, height = f < 2 ? 32 : 64, cols = 64 / bw;
+  for (unsigned y = 0; y < height; y++)
+  for (unsigned x = 0; x < 64; x++)
+  {
+   gs_tc_target t = {};
+   t.m_TEX0.PSM = formats[f] | (reverse ? 48u : 0u);
+   t.m_TEX0.TBW = 1;
+   t.m_base_block = bank * 16384u;
+   t.m_block_shift = bank ? 15 : 14;
+   t.m_end_block = t.m_base_block + 31;
+   const int valid[4] = {0,0,64,(int)height};
+   gs_v4i_storeu(&t.m_valid, gs_v4i_loadu(valid));
+   const int rect[4] = {(int)x,(int)y,(int)x+1,(int)y+1};
+   const unsigned target_block = blocks[(y / 8) * cols + x / bw] ^ 24;
+   unsigned dest = 0; while (blocks[dest] != target_block) dest++;
+   const int dx = (int)(dest % cols * bw + x % bw), dy = (int)(dest / cols * 8 + y % 8);
+   s_c_added.clear();
+   gs_tc_dirty_rect_by_page(t.m_base_block, formats[f] | (reverse ? 0u : 48u), 1, &t, rect);
+   CHECK(s_c_added.size() == 1, "depth pixel maps once", checks);
+   if (s_c_added.size() == 1)
+    CHECK(s_c_added[0].r.eq(GSVector4i(dx,dy,dx+1,dy+1)), "depth pixel physical block", checks);
+   checks++;
+  }
+ }
+
+ for (unsigned bank = 0; bank < 2; bank++)
+ {
+  gs_tc_target t = {};
+  t.m_TEX0.PSM = PSMCT32; t.m_TEX0.TBW = 1;
+  t.m_base_block = bank * 16384; t.m_block_shift = 15; t.m_end_block = t.m_base_block + 31;
+  const int rect[4] = {0,0,64,32};
+  gs_v4i_storeu(&t.m_valid, gs_v4i_loadu(rect));
+  s_c_added.clear();
+  gs_tc_dirty_rect_by_page((bank ^ 1) * 16384, PSMZ32, 1, &t, rect);
+  CHECK(s_c_added.empty(), "cross-type opposite bank remains clean", bank);
+ }
+ printf("  independent cross-type pixel uploads: %u checks\n", checks);
+}
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 200000;
 	gs_flat_map_t cache;
 	int i, valid = 0, translated = 0, dirty_hits = 0;
 
-	gs_util_init(); /* (the psm table, and the swizzle and channel tables) */
+	gs_util_init();
+ depth_pixel_uploads(); /* (the psm table, and the swizzle and channel tables) */
 	for (i = 0; i < 64; i++)
 	{
 		RefLM::m_psm[i].pgs = GSVector2i(gs_psm[i].pgs.x, gs_psm[i].pgs.y);
@@ -229,7 +284,43 @@ int main(int argc, char** argv)
 		for (size_t k = 0; ok && k < s_c_added.size(); k++)
 			ok = g_ref_added[k].r.eq(s_c_added[k].r) && g_ref_added[k].psm == s_c_added[k].psm
 				&& g_ref_added[k].bw == s_c_added[k].bw && g_ref_added[k].rgba == s_c_added[k].rgba;
-		CHECK(ok, "dirty rectangles by page", i);
+
+        if (!ok && gs_psm[spsm].depth != gs_psm[tpsm].depth &&
+            gs_util_has_same_swizzle_bits(spsm & ~0x30u, tpsm & ~0x30u))
+        {
+            /* The old heuristic is wrong for these cross-type writes.
+             * Compare physical pixel coverage independently of its rectangles. */
+            const gs_psm_attr& sp = gs_psm[spsm];
+            const int nx = ((r.z + sp.bs.x - 1) & ~(sp.bs.x - 1)) - (r.x & ~(sp.bs.x - 1));
+            const int ny = ((r.w + sp.bs.y - 1) & ~(sp.bs.y - 1)) - (r.y & ~(sp.bs.y - 1));
+            const int blocks = nx / sp.bs.x * (ny / sp.bs.y);
+            if (blocks > 0 && blocks <= 64 && !r.rempty())
+            {
+                std::vector<u32> expected, observed;
+                const u32 pixels = 2048u / sp.bpp;
+                const u32 mask = GS_MAX_BLOCKS * pixels - 1;
+                const u32 end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)&t);
+                for (int y = r.y; y < r.w; y++)
+                for (int x = r.x; x < r.z; x++)
+                {
+                    const u32 pa = gs_swizzle_pa(&sp.info, x, y, sbp, sbw) & mask;
+                    const u32 rel = (pa / pixels - tbp) & (GS_MAX_BLOCKS - 1);
+                    if (tbp + rel <= end) expected.push_back(pa);
+                }
+                bool metadata = true;
+                for (const RefAdded& d : s_c_added)
+                {
+                    metadata &= d.psm == tpsm && d.bw == tbw && d.rgba == gs_util_channel_mask(spsm);
+                    for (int y = d.r.y; y < d.r.w; y++)
+                    for (int x = d.r.x; x < d.r.z; x++)
+                        observed.push_back(gs_swizzle_pa(&gs_psm[tpsm].info, x, y, tbp, tbw) & mask);
+                }
+                std::sort(expected.begin(), expected.end()); expected.erase(std::unique(expected.begin(), expected.end()), expected.end());
+                std::sort(observed.begin(), observed.end()); observed.erase(std::unique(observed.begin(), observed.end()), observed.end());
+                ok = metadata && observed == expected;
+            }
+        }
+        CHECK(ok, "dirty rectangles by page / physical cross-type pixels", i);
 		dirtied += !s_c_added.empty();
 		whole += s_c_added.size() == 1 && s_c_added[0].r.eq(valid);
 	}

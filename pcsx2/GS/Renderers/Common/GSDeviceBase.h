@@ -318,6 +318,7 @@ void gs_device_generate_expansion_index_buffer(void* buffer);
 
 /* The present chain */
 void gs_device_clear_current(gs_device* dev);
+void gs_device_clear_current_for_replay(gs_device* dev);
 void gs_device_retire_present_texture(gs_device* dev, gs_texture* t);
 bool gs_device_resize_render_target(gs_device* dev, gs_texture** t, int w, int h, bool preserve_contents,
 	bool recycle, bool defer_destroy);

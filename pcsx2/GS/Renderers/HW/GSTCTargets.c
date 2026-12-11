@@ -286,10 +286,9 @@ static gs_tc_target_height* tc_height_find(gs_fast_list* heights, u32 key, u16* 
 	return NULL;
 }
 
-void gs_tc_target_size(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_w, s32 min_h, bool can_expand,
+static void tc_target_size_key(gs_fast_list* heights, u32 key, s32 min_w, s32 min_h, bool can_expand,
 	int out[2])
 {
-	const u32 key = tc_height_key(bp, fbw, psm);
 	u16 i;
 	gs_tc_target_height* const e = tc_height_find(heights, key, &i);
 	if (e)
@@ -319,15 +318,33 @@ void gs_tc_target_size(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_
 	out[1] = min_h;
 }
 
-bool gs_tc_target_height_known(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, u32 max_age, bool move_front)
+static bool tc_target_height_known_key(gs_fast_list* heights, u32 key, u32 max_age, bool move_front)
 {
 	u16 i;
-	const gs_tc_target_height* const e = tc_height_find(heights, tc_height_key(bp, fbw, psm), &i);
+	const gs_tc_target_height* const e = tc_height_find(heights, key, &i);
 	if (!e || e->age > max_age)
 		return false;
 	if (move_front)
 		gs_fast_list_move_front(heights, i);
 	return true;
+}
+
+/* Keep the legacy fourteen-bit wrapping API separate from physical banks. */
+void gs_tc_target_size(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_w, s32 min_h, bool can_expand, int out[2])
+{
+	tc_target_size_key(heights, tc_height_key(bp, fbw, psm), min_w, min_h, can_expand, out);
+}
+void gs_tc_target_size_at(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_w, s32 min_h, bool can_expand, int out[2])
+{
+	tc_target_size_key(heights, tc_height_key(bp, fbw, psm) | ((bp & 0x4000u) << 12), min_w, min_h, can_expand, out);
+}
+bool gs_tc_target_height_known(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, u32 max_age, bool move_front)
+{
+	return tc_target_height_known_key(heights, tc_height_key(bp, fbw, psm), max_age, move_front);
+}
+bool gs_tc_target_height_known_at(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, u32 max_age, bool move_front)
+{
+	return tc_target_height_known_key(heights, tc_height_key(bp, fbw, psm) | ((bp & 0x4000u) << 12), max_age, move_front);
 }
 
 void gs_tc_target_heights_age(gs_fast_list* heights, u32 max_age)

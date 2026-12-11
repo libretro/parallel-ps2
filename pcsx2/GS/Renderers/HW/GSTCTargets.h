@@ -84,6 +84,9 @@ void gs_tc_target_size(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_
 /* Whether the buffer has a size kept no older than max_age frames */
 bool gs_tc_target_height_known(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, u32 max_age, bool move_front);
 /* A frame on: entries max_age old go, the rest age */
+/* Expanded-backing variants retain physical block bit fourteen. */
+void gs_tc_target_size_at(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, s32 min_w, s32 min_h, bool can_expand, int out[2]);
+bool gs_tc_target_height_known_at(gs_fast_list* heights, u32 bp, u32 fbw, u32 psm, u32 max_age, bool move_front);
 void gs_tc_target_heights_age(gs_fast_list* heights, u32 max_age);
 
 /* A depth read back (normalised; clip_control: 32-bit, else 24) as the

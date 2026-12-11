@@ -311,7 +311,12 @@ void gs_state_reset_base(struct gs_state* s, bool hardware_reset)
 	 * the current display texture. The constructor resets too, with
 	 * hardware_reset false, so it never reaches this. */
 	if (hardware_reset && g_gs_device_c)
-		gs_device_clear_current(g_gs_device_c);
+	{
+		if (s->m_state_loading && GSSnapshotLoad)
+			gs_device_clear_current_for_replay(g_gs_device_c);
+		else
+			gs_device_clear_current(g_gs_device_c);
+	}
 
 	gs_state_flush(s, GS_FLUSH_RESET);
 
@@ -2615,7 +2620,9 @@ GSS_INLINE void gss_reg_zbuf(struct gs_state* s, const GIFReg* RESTRICT r, int i
 	else
 		ZBUF.PSM |= 0x30;
 
-	if ((c->ZBUF.U32[0] ^ ZBUF.U32[0]) & 0x3f0001ff) /* ZBP PSM */
+	/* The expanded bank bit changes the physical offsets too. */
+	if ((c->ZBUF.U32[0] ^ ZBUF.U32[0]) &
+		(GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE ? 0x3f0003ffu : 0x3f0001ffu)) /* ZBP PSM */
 		gss_ctx_offsets(s, c, &c->FRAME, &ZBUF, false, true);
 
 	c->ZBUF = ZBUF;
@@ -3080,6 +3087,14 @@ int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 		s->m_ops->snapshot_targets(GSS_SELF(s), GSSnapshotKey);
 	else
 		gss_readback_texture_cache(s);
+	if (GSSnapshotSave && g_gs_device_c)
+	{
+		const u32 slot = s->m_snap_mad_next;
+		s->m_snap_mad_key[slot]    = GSSnapshotKey;
+		s->m_snap_mad_buffer[slot] = g_gs_device_c->m_mad_buffer;
+		s->m_snap_mad_used[slot]   = 1;
+		s->m_snap_mad_next         = (u8)((slot + 1) % GS_STATE_MAD_SNAPSHOTS);
+	}
 
 	parts = gs_state_get_parts(s);
 	gs_state_write_for_memory(fd->data, (size_t)fd->size, &parts, bytes);
@@ -3159,6 +3174,21 @@ int gs_state_defrost(struct gs_state* s, const freezeData* fd)
 	gss_apply_tex0(s, s->PRIM->CTXT, s->m_context->TEX0);
 
 	gs_pcrtc_reset((gs_pcrtc*)&s->PCRTCDisplays, s->m_regs);
+
+	/* A state this instance took: the deinterlacer goes back to where its
+	 * ring of fields was then. The fields since are in the slots after
+	 * that, and are drawn into them again as they replay. */
+	if (GSSnapshotLoad && g_gs_device_c)
+	{
+		for (i = 0; i < GS_STATE_MAD_SNAPSHOTS; i++)
+		{
+			if (s->m_snap_mad_used[i] && s->m_snap_mad_key[i] == GSSnapshotKey)
+			{
+				g_gs_device_c->m_mad_buffer = s->m_snap_mad_buffer[i];
+				break;
+			}
+		}
+	}
 
 	return 0;
 }

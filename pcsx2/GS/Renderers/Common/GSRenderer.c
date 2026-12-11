@@ -21,6 +21,7 @@
 #include "GSRenderer.h"
 #include "../../GSBackend.h"
 #include "../../../FreezeTypes.h"
+#include "../../../GS.h" /* GSSnapshotLoad */
 #include "../Common/GSDeviceBase.h"
 #include "../SW/GSTextureCacheSW.h"
 #include "../SW/GSRendererSW.h"
@@ -112,8 +113,12 @@ static int gsdx_op_freeze(int mode, freezeData* data)
 	if (mode == (int)FREEZE_LOAD)
 	{
 		/* Defrost does no hardware reset (it would clear local memory just
-		 * before it is overwritten), so the current textures go here. */
-		gs_device_clear_current(g_gs_device_c);
+		 * before it is overwritten), so the current textures go here; a
+		 * state this instance took keeps them for the frames run again. */
+		if (GSSnapshotLoad)
+			gs_device_clear_current_for_replay(g_gs_device_c);
+		else
+			gs_device_clear_current(g_gs_device_c);
 		return gs_state_defrost(R, data);
 	}
 	return 0;

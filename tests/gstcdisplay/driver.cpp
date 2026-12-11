@@ -106,7 +106,11 @@ gs_texture* gs_device_create_depth_stencil(gs_device* dev, int w, int h, unsigne
 }
 void gs_device_recycle(gs_device* dev, gs_texture* t) { logw(world_of(dev), 2, id_of(t)); }
 void gs_tc_invalidate_sources_from_target(const gs_tc_target* t) { logw(&s_w[0], 5, static_cast<const RefTarget*>(t)->id); }
-void gs_tc_target_apply_dirty(gs_tc_target* t) { (void)t; }
+void gs_tc_target_apply_dirty(gs_tc_target* t)
+{
+ if (t->m_block_shift == 15 && t->m_dirty.count)
+ { logw(&s_w[0], 94); t->m_dirty.count = 0; }
+}
 }
 static void op_copy(gs_device* d, gs_texture* s, gs_texture* t, const gs_recti* r, u32 x, u32 y)
 {
@@ -277,6 +281,63 @@ static void state(std::vector<long long>& v, int wi)
 
 static RefTarget* pick(int wi, int k) { return s_w[wi].alive[k] ? &s_w[wi].t[k] : nullptr; }
 
+/* A typed invalidation cannot discard the unaffected pixels of an
+ * expanded target. Download callbacks must finish before source/destruction. */
+static void preserve_init(void*, void*) { logw(&s_w[0], 91); }
+static void preserve_queue(void*, void*, gs_tc_target* t, const int r[4], u32 channels)
+{
+ CHECK(t->m_dirty.count == 0, "CPU uploads merged before read", 0);
+ logw(&s_w[0], 92, t->m_base_block, channels, r[0] * 1000 + r[1], r[2] * 1000 + r[3]);
+}
+static void preserve_store(void*, void*) { logw(&s_w[0], 93); }
+static void expanded_type_drop()
+{
+ gs_tc_drop_env env = {};
+ env.lists[0] = s_clists[0].C();
+ env.lists[1] = s_clists[1].C();
+ env.destroy = c_destroy;
+ env.read_init = preserve_init;
+ env.read_queue = preserve_queue;
+ env.read_store = preserve_store;
+ for (u32 shift = 14; shift <= 15; shift++)
+  for (u32 bank = 0; bank < 2; bank++)
+   for (int type = 0; type < 2; type++)
+    for (u32 dirty = 0; dirty < 2; dirty++)
+    for (u32 channels = 0; channels < 16; channels++)
+    {
+     RefTarget& target = s_w[0].t[0];
+     s_clists[0].clear(); s_clists[1].clear();
+     memset(static_cast<gs_tc_target*>(&target), 0, sizeof(gs_tc_target));
+     target.id = 0;
+     target.m_base_block = bank << 14;
+     target.m_block_shift = (u8)shift;
+     target.m_TEX0.PSM = type ? PSMZ32 : PSMCT32;
+     target.m_valid_rgb = (channels & 7) != 0;
+     target.m_valid_alpha_low = (channels & 8) != 0;
+     target.m_valid.x = target.m_valid.y = 8;
+     target.m_valid.z = 16; target.m_valid.w = 12;
+     target.m_dirty.count = dirty;
+     s_w[0].alive[0] = true;
+     s_clists[type].push_front(&target);
+     s_w[0].log.clear();
+     gs_tc_invalidate_type(&env, type, target.m_base_block, PSMCT32, 0, false, nullptr);
+     const bool reads = shift == 15 && channels != 0;
+     const size_t first = reads && dirty ? 6u : 0u;
+     CHECK(s_w[0].log.size() == (reads ? 30u + first : 12u), "typed drop callback count", channels);
+     CHECK(!s_w[0].alive[0] && s_clists[type].empty(), "typed drop releases target", channels);
+     if (reads && s_w[0].log.size() == 30 + first)
+     {
+      CHECK(!dirty || s_w[0].log[0] == 94, "dirty upload applied first", channels);
+      CHECK(s_w[0].log[first + 0] == 91 && s_w[0].log[first + 6] == 92 && s_w[0].log[first + 12] == 93 &&
+       s_w[0].log[first + 18] == 5 && s_w[0].log[first + 24] == 7, "read finishes before destruction", channels);
+      CHECK(s_w[0].log[first + 7] == target.m_base_block && s_w[0].log[first + 8] ==
+       ((channels & 7 ? 7u : 0u) | (channels & 8 ? 8u : 0u)), "physical base and valid channels queued", channels);
+      CHECK(s_w[0].log[first + 9] == 8008 && s_w[0].log[first + 10] == 16012, "valid rectangle preserved", channels);
+     }
+    }
+ printf("  expanded typed drops: bank identity, valid channels and read-before-destroy order\n");
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 60000;
@@ -410,6 +471,7 @@ int main(int argc, char** argv)
 	printf("  %d cases: %d seeds, %d syncs, %d display frames uploaded, %d not, %d grown for display, %d contained, %d by type; "
 		"%d copies, %d stretches, %d targets gone, %d textures made\n",
 		n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7], hits[8], hits[9], hits[10]);
+	expanded_type_drop();
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

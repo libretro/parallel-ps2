@@ -45,7 +45,7 @@ static bool s_nativeres;
 #define RFBW RFRAME.FBW
 #define RFPSM RFRAME.PSM
 #define RFBMSK RFRAME.FBMSK
-#define RZBP ((u32)RZBUF.ZBP << 5)
+#define RZBP gs_zbuf_block_for_memory(&RZBUF, GS_STATE_LM(&r->gs)->m_vm_bytes)
 #define RZMSK RZBUF.ZMSK
 
 /* A vector's lanes (the core builds without strict aliasing) */

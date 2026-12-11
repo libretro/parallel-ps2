@@ -162,6 +162,9 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 	u32 fm, zm;
 	bool fwrite, ftest, zwrite, ztest;
 
+	if (GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE)
+		return false;
+
 	memset(&data, 0, sizeof(data));
 	/* (without the vertices made with the renderer there is no drawing) */
 	if (((s->m_vertex.next + 1) & ~1u) > r->hw.m_sw_vertex_capacity)
@@ -172,7 +175,7 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 	{
 		const gs_recti* rr = (const gs_recti*)&s->m_r;
 		const u32 fbp = (u32)cc->FRAME.FBP << 5;
-		const u32 zbp = (u32)cc->ZBUF.ZBP << 5;
+		const u32 zbp = gs_zbuf_block_for_memory(&cc->ZBUF, GS_STATE_LM(s)->m_vm_bytes);
 
 		gs_tc_flush_parked(fbp, gs_psm_end_block_unwrapped(fbp, cc->FRAME.FBW, cc->FRAME.PSM, rr->z, rr->w));
 		if (!cc->ZBUF.ZMSK || cc->TEST.ZTE)

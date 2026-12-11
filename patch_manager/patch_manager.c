@@ -8,9 +8,67 @@
 
 int lrps2_patch_fields_shown_whole;
 
+/* No frontend configuration or verified boot yet: no activation. */
+static int s_display_requested;
+static int s_display_hint;
+static int s_display_active;
+
+void lrps2_patch_manager_display_request(int mode, int no_interlacing_hint)
+{
+	s_display_requested = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
+	s_display_hint = no_interlacing_hint != 0;
+}
+
+int lrps2_patch_manager_display_hint(void)
+{
+	return s_display_hint;
+}
+
+int lrps2_patch_manager_display_requested(void)
+{
+	return s_display_requested;
+}
+
+void lrps2_patch_manager_display_latch(int mode)
+{
+	s_display_active = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
+}
+
+int lrps2_patch_manager_display_active(void)
+{
+	return s_display_active;
+}
+
+
+int lrps2_patch_manager_display_mode(const char* value)
+{
+	if (value)
+	{
+		if (!strcmp(value, "AUTO"))
+			return LRPS2_PATCH_DISPLAY_AUTO;
+		if (!strcmp(value, "AUTO (MAX)"))
+			return LRPS2_PATCH_DISPLAY_AUTO_MAX;
+		if (!strcmp(value, "AUTO (MAX FX)"))
+			return LRPS2_PATCH_DISPLAY_AUTO_MAX_FX;
+	}
+	return LRPS2_PATCH_DISPLAY_OFF;
+}
+
+int lrps2_patch_manager_display_select(int requested, int hint,
+	int verified_boot, int supported_renderer)
+{
+	if (requested < LRPS2_PATCH_DISPLAY_AUTO || requested > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ||
+		!hint || !verified_boot || !supported_renderer)
+		return LRPS2_PATCH_DISPLAY_OFF;
+	return requested;
+}
+
+
 #include "ridge_racer_v/patches.h"
 
 #include "ttt/patches.h"
+#include "ttt/display_patches.h"
+#include "ttt/display_resume.h"
 
 typedef struct patch_manager_game
 {
@@ -257,4 +315,82 @@ const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 {
  return ttt_expansion_supported(index) && fast_cdvd && value && !strcmp(value, "Auto");
+}
+
+
+const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index))
+		return NULL;
+	if (mode == LRPS2_PATCH_DISPLAY_AUTO)
+	{
+		*count = COUNT(ttt_display_boot_1);
+		return ttt_display_boot_1;
+	}
+	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX)
+	{
+		*count = COUNT(ttt_display_boot_2);
+		return ttt_display_boot_2;
+	}
+	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+	{
+		*count = COUNT(ttt_display_boot_3);
+		return ttt_display_boot_3;
+	}
+	return NULL;
+}
+
+const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count)
+{
+	*count = 0;
+	if (!ttt_expansion_supported(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+		return NULL;
+	*count = COUNT(ttt_display_periodic);
+	return ttt_display_periodic;
+}
+
+int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
+ size_t size, void (*clear)(uint32_t address, uint32_t bytes))
+{
+ size_t i;
+ uint32_t current;
+ if (!ttt_expansion_supported(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+  return 1;
+ if (!ram || !clear) return 0;
+ for (i = 0; i < COUNT(ttt_display_resume_words); i++)
+ {
+  const ttt_display_resume_word* p = &ttt_display_resume_words[i];
+  if (p->address > size || size - p->address < 4u) return 0;
+  memcpy(&current, ram + p->address, 4);
+  if (current != p->original && current != p->value) return 0;
+ }
+ for (i = 0; i < COUNT(ttt_display_resume_words); i++)
+ {
+  const ttt_display_resume_word* p = &ttt_display_resume_words[i];
+  memcpy(&current, ram + p->address, 4);
+  if (current == p->value) continue;
+  clear(p->address, 4u);
+  memcpy(ram + p->address, &p->value, 4);
+ }
+ return 1;
+}
+
+uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32_t value)
+{
+	if (mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+	{
+		if (address == 0x0039E294u)
+			return 0x8E020018u;
+		if (address == 0x0039E298u)
+			return 0;
+	}
+	return value;
+}
+
+unsigned lrps2_patch_manager_display_hz(int mode, unsigned fps)
+{
+	if (!fps && mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+		return 60;
+	return fps;
 }

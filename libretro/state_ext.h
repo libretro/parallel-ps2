@@ -7,14 +7,18 @@
  * the audio queued and not yet handed to the frontend with where that
  * frame's audio ends (audio_queue.h), and the IPU slice decoders' state
  * outside ipu_cmd (ipu_decode_state.h), and whether the expansion-only
- * IOP bank allocation has already been attempted. The last value keeps
+ * IOP bank allocation has already been attempted. That value keeps
  * failed-allocation fallback deterministic across state loads/runahead.
+ * Version 3 also records the boot-latched display patch mode; the loader
+ * compares it before changing the machine, rather than restoring a mode
+ * into backing allocated for a different configuration.
  *
  * It is the last thing in the state and ends in a footer - its size, a
  * version and a magic - so a state is recognised as having one from its
  * last bytes, and a state written before it existed loads as it did,
  * with the block's contents set to an idle machine's. Version 1 extensions
- * remain readable and default to no expansion allocation attempt. Fixed size, so
+ * remain readable and default to no expansion allocation attempt. Versions
+ * 1 and 2 have the original display mode. Fixed size, so
  * retro_serialize_size stays the same from frame to frame. */
 #ifndef LRPS2_STATE_EXT_H
 #define LRPS2_STATE_EXT_H
@@ -35,6 +39,10 @@ void state_ext_write(void *dst);
 /* The size of the state without its extension block: size itself when
  * the state has none. */
 size_t state_ext_strip(const void *state, size_t size);
+
+/* Reject a different restart-time display mode before any machine writes.
+ * Legacy untagged states are compatible only with the original mode. */
+int state_ext_display_compatible(const void *state, size_t size, int active_mode);
 
 /* Loads the block at the end of a state of size bytes, or an idle
  * machine's values when it has none. EE paused. */

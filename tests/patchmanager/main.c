@@ -134,11 +134,162 @@ static void check_pose(const lrps2_patch_write_t *w, size_t n, unsigned fps)
 	check(word_at(w, n, TTT_POSE_ENTRY + 4u) == 0xFFA40010u, "EE64 ABI save became an O32 macro", fps, 0);
 }
 
+static void check_display_policy(void)
+{
+	static const char* values[] = {"OFF", "AUTO", "AUTO (MAX)", "AUTO (MAX FX)"};
+	int mode, hint, verified, renderer;
+
+	/* Requests are configuration; only the paused boot owner may latch them.
+	 * A later configuration change must not change an allocated GS domain. */
+	check(!lrps2_patch_manager_display_requested() && !lrps2_patch_manager_display_hint()
+		&& !lrps2_patch_manager_display_active(), "unconfigured display is off", 0, 0);
+	for (mode = -1; mode <= 4; mode++)
+	{
+		lrps2_patch_manager_display_latch(LRPS2_PATCH_DISPLAY_AUTO_MAX);
+		lrps2_patch_manager_display_request(mode, -7);
+		check(lrps2_patch_manager_display_requested() == (mode >= 0 && mode <= 3 ? mode : 0),
+			"request validates mode", (unsigned)mode, 0);
+		check(lrps2_patch_manager_display_hint() == 1, "hint normalizes true", (unsigned)mode, 0);
+		check(lrps2_patch_manager_display_active() == LRPS2_PATCH_DISPLAY_AUTO_MAX,
+			"request preserves boot latch", (unsigned)mode, 0);
+		lrps2_patch_manager_display_latch(mode);
+		check(lrps2_patch_manager_display_active() == (mode >= 0 && mode <= 3 ? mode : 0),
+			"latch validates mode", (unsigned)mode, 0);
+	}
+	lrps2_patch_manager_display_request(LRPS2_PATCH_DISPLAY_AUTO, 0);
+	check(!lrps2_patch_manager_display_hint(), "hint disabled", 0, 0);
+	lrps2_patch_manager_display_latch(0);
+	lrps2_patch_manager_display_request(0, 0);
+	check(LRPS2_PATCH_DISPLAY_DEFAULT == LRPS2_PATCH_DISPLAY_AUTO, "display default", 0, 0);
+	check(lrps2_patch_manager_display_mode(NULL) == 0, "missing display value off", 0, 0);
+	check(lrps2_patch_manager_display_mode("Auto") == 0, "unknown display value off", 0, 0);
+	check(lrps2_patch_manager_display_mode("ON (MAX)") == 0, "obsolete display value off", 0, 0);
+	for (mode = 0; mode < 4; mode++)
+	{
+		check(lrps2_patch_manager_display_mode(values[mode]) == mode, "display values", (unsigned)mode, 0);
+		for (hint = 0; hint < 2; hint++)
+			for (verified = 0; verified < 2; verified++)
+				for (renderer = 0; renderer < 2; renderer++)
+					check(lrps2_patch_manager_display_select(mode, hint, verified, renderer) ==
+						(hint && verified && renderer ? mode : 0), "display activation gates", (unsigned)mode, 0);
+	}
+	check(lrps2_patch_manager_display_select(-1, 1, 1, 1) == 0, "negative display mode off", 0, 0);
+	check(lrps2_patch_manager_display_select(4, 1, 1, 1) == 0, "unknown display mode off", 0, 0);
+}
+
+static void check_display_tables(void)
+{
+	const int usa = lrps2_patch_manager_find("SLUS-20001", 0x67454C1Eu);
+	const lrps2_patch_write_t *boot, *periodic, *fps;
+	size_t n, pn, fn, i, j;
+	int mode, index;
+	unsigned rate;
+	for (index = -1; index < (int)lrps2_patch_manager_games() + 1; index++)
+		for (mode = -1; mode < 5; mode++)
+		{
+			const int enabled = index == usa && mode >= 1 && mode <= 3;
+			boot = lrps2_patch_manager_display_boot(index, mode, &n);
+			periodic = lrps2_patch_manager_display_periodic(index, mode, &pn);
+			check((boot != NULL) == enabled && (n != 0) == enabled, "display boot gate", (unsigned)index, (unsigned)mode);
+			check((periodic != NULL) == enabled && (pn != 0) == enabled, "display periodic gate", (unsigned)index, (unsigned)mode);
+			if (!enabled)
+				continue;
+			check(pn == 16, "empty copy descriptor count", (unsigned)pn, 0);
+			check(word_at(boot, n, 0x39894Cu) == 0x282Du && word_at(boot, n, 0x398954u) == 0x2406001Au,
+				"true progressive VESA setup", (unsigned)mode, 0);
+			check(word_at(boot, n, 0x50D010u) == (mode == 1 ? 0x3A000200u : 0x31000200u),
+				"upper-bank depth format", (unsigned)mode, 0);
+			check(!has_address(boot, n, 0x398AD8u) && !has_address(boot, n, 0x50D0C0u),
+				"display changes colour/high-byte HUD storage", (unsigned)mode, 0);
+			check(word_at(periodic, pn, 0xFDDC0u) == 0x8000u && word_at(periodic, pn, 0x518B34u) == 0xFDDC0u,
+				"copy handshake packet", (unsigned)mode, 0);
+			for (i = 0; i < n; i++)
+			{
+				const uint32_t a = boot[i].address;
+				check(!(a & 3) && ((a >= 0xFDD00u && a < 0xFDDC0u) || (a >= 0xFDDD0u && a < 0xFDE80u) || (a >= EXE_BEGIN && a < EXE_END)),
+					"display write outside owned memory", a, (unsigned)mode);
+				for (j = 0; j < i; j++)
+					check(a != boot[j].address, "duplicate display write", a, (unsigned)mode);
+				for (j = 0; j < pn; j++)
+					check(a != periodic[j].address, "display boot overlaps mutable copy descriptors", a, (unsigned)mode);
+			}
+			check(TTT_POSE_STATE_END <= 0xFDD00u && 0xFDE80u <= 0xFE000u, "display cave overlaps pose/native code", 0, 0);
+			if (mode >= 2)
+			{
+				check(word_at(boot, n, 0xFDD04u) == 0x3442E8FFu && word_at(boot, n, 0xFDD24u) == 0x356BE800u,
+					"cutoff and fixed effect depth use different fractional boundaries", (unsigned)mode, 0);
+				for (i = 0; i < 6; i++)
+				{
+					const uint32_t stub = 0xFDD00u + (uint32_t)i * 32u;
+					const uint32_t back = jump_target(stub + 12u, word_at(boot, n, stub + 12u));
+					check(back >= EXE_BEGIN && back < EXE_END && has_address(boot, n, back - 8u),
+						"effect trampoline return outside patched pair", stub, back);
+				}
+			}
+			check(has_address(boot, n, 0x46B1A0u) == (mode == 3), "shadow changes only MAX FX", (unsigned)mode, 0);
+			if (mode == 3)
+				check(word_at(boot, n, 0x46B1A0u) == 0x0A0800D2u && word_at(boot, n, 0x356C38u) == 0x34E71A40u,
+					"shadow target/sample addresses disagree", 0, 0);
+		}
+	for (mode = 0; mode <= 3; mode++)
+	{
+		check(lrps2_patch_manager_display_hz(mode, 0) == (mode ? 60u : 0u), "default display cadence/AV mismatch", (unsigned)mode, 0);
+		for (rate = 60; rate <= 120; rate += 30)
+			check(lrps2_patch_manager_display_hz(mode, rate) == rate, "display changes explicit FPS cadence", (unsigned)mode, rate);
+	}
+	for (rate = 60; rate <= 120; rate += 30)
+	{
+		fps = lrps2_patch_manager_fps_unlock(usa, rate, &fn);
+		for (i = 0; i < fn; i++)
+			for (mode = 0; mode <= 3; mode++)
+			{
+				const uint32_t a = fps[i].address;
+				const uint32_t expected = mode && a == 0x39E294u ? 0x8E020018u : mode && a == 0x39E298u ? 0 : fps[i].value;
+				check(lrps2_patch_manager_display_fps_word(mode, a, fps[i].value) == expected,
+					"display/FPS composition changes unrelated words", a, rate);
+			}
+	}
+}
+
+static void check_display_overlay_collisions(void)
+{
+	static const unsigned rates[] = {0, 60, 90, 120};
+	const int index = lrps2_patch_manager_find("SLUS-20001", 0x67454C1Eu);
+	const lrps2_patch_write_t *boot, *other;
+	size_t n, count, i, j, r;
+	int mode, enabled;
+	for (mode = 1; mode <= 3; mode++)
+	{
+		boot = lrps2_patch_manager_display_boot(index, mode, &n);
+		for (r = 0; r < sizeof(rates) / sizeof(rates[0]); r++)
+		{
+			other = lrps2_patch_manager_fps_unlock(index, rates[r], &count);
+			for (i = 0; i < count; i++)
+				for (j = 0; j < n; j++)
+					if (other[i].address == boot[j].address)
+						check(lrps2_patch_manager_display_fps_word(mode, other[i].address, other[i].value) == boot[j].value,
+							"FPS patch overwrites display/movie setup", other[i].address, rates[r]);
+		}
+		for (enabled = 0; enabled < 2; enabled++)
+		{
+			other = lrps2_patch_manager_graphics(index, enabled, &count);
+			for (i = 0; i < count; i++)
+				for (j = 0; j < n; j++)
+					if (other[i].address == boot[j].address)
+						check(other[i].value == boot[j].value,
+							"Code Optimizations overwrites display setup", other[i].address, (unsigned)enabled);
+		}
+	}
+}
+
 int main(void)
 {
 	size_t g;
 	size_t count;
 
+	check_display_policy();
+	check_display_tables();
+	check_display_overlay_collisions();
 	check(lrps2_patch_manager_fps("60") == 60 && lrps2_patch_manager_fps("90") == 90
 			&& lrps2_patch_manager_fps("120") == 120, "a rate's value is not read", 0, 0);
 	check(!lrps2_patch_manager_fps(NULL) && !lrps2_patch_manager_fps("disabled")
