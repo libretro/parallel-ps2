@@ -3,10 +3,11 @@
 #include "display_resume.h"
 /* Mapped immutable code upgrade; no mutable templates or live replay state. */
 static const ttt_display_resume_word ttt_pal_display_resume_words[] = {
+ {0x003DDEC8u,0x03C0302Du,0x27C60010u},
  {0x003DDD50u,0x24040048u,0x24040050u},
  {0x003DDDDCu,0x24020048u,0x24020050u},
- {0x003DDE14u,0x27D10120u,0x27D10140u},
- {0x003DDE3Cu,0x27D10120u,0x27D10140u},
+ {0x003DDE14u,0x27D10120u,0x27D10150u},
+ {0x003DDE3Cu,0x27D10120u,0x27D10150u},
  {0x003DDED8u,0x24030480u,0x24030500u},
  {0x003DDEECu,0x24050048u,0x24050050u},
  {0x003DDF64u,0x24070120u,0x24070140u},

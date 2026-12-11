@@ -210,6 +210,20 @@ int main(void)
    lrps2_patch_manager_display_latch((int)mode);
    assert(lrps2_patch_manager_display_apply_boot(crcs[p],ram,sizeof(ram),install));
    assert(read_value(0xfde88u,4)==(output?3u:2u));
+   /* Execute the real clipping instructions: GS draws content sixteen
+    * lines below the logical row coordinates. Keep the viewport exactly
+    * four 80-line rows, reaching the inside of the frame at line 475. */
+   {
+    uint32_t shift = p >= 2 ? 0x1138u : p == 1 ? (uint32_t)-0xa0 : 0u;
+    unsigned route;
+    for(route=0;route<2;route++) {
+     r[30]=139u;r[6]=0;r[17]=0;
+     step((uint32_t)read_value((route?0x3dcd04u:0x3dccdcu)+shift,4));
+     step((uint32_t)read_value(0x3dcd90u+shift,4));
+     assert(r[6]==155u && r[17]==r[6]+4u*80u);
+    }
+   }
+
    for(c=0;c<2;c++)for(j=0;j<2;j++) {
     bytes=packet(BASE,xyz,4,2,j);memcpy(expected,ram+BASE,bytes);
     for(i=0;i<8;i++) {

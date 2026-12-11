@@ -632,7 +632,11 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   const ttt_display_resume_word* p = &words[i];
   if (p->address > size || size - p->address < 4u) return 0;
   memcpy(&current, ram + p->address, 4);
-  if (current != p->original && current != p->value) return 0;
+  /* The first height fix used a 320-line logical bottom without the
+   * GS's sixteen-line draw offset. Accept only that exact middle version. */
+  if (current != p->original && current != p->value &&
+      !(p->original == 0x27D10120u && p->value == 0x27D10150u &&
+        current == 0x27D10140u)) return 0;
  }
  /* All immutable code and resume words have been checked. Upgrade only
   * the known old descriptor loads and panel tail call, while paused. */

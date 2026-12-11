@@ -9,11 +9,12 @@
 #define TTT_PAL_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
+ {0x003DDEC8u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DDD50u, 0x24040050u},
  {0x003DDDDCu, 0x24020050u},
- {0x003DDE14u, 0x27D10140u},
- {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDE14u, 0x27D10150u},
+ {0x003DDE3Cu, 0x27D10150u},
  {0x003DDED8u, 0x24030500u},
  {0x003DDEECu, 0x24050050u},
  {0x003DDF64u, 0x24070140u},
@@ -136,11 +137,12 @@ static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
  {0x0051CE40u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
+ {0x003DDEC8u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DDD50u, 0x24040050u},
  {0x003DDDDCu, 0x24020050u},
- {0x003DDE14u, 0x27D10140u},
- {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDE14u, 0x27D10150u},
+ {0x003DDE3Cu, 0x27D10150u},
  {0x003DDED8u, 0x24030500u},
  {0x003DDEECu, 0x24050050u},
  {0x003DDF64u, 0x24070140u},
@@ -314,11 +316,12 @@ static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_3[] = {
+ {0x003DDEC8u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DDD50u, 0x24040050u},
  {0x003DDDDCu, 0x24020050u},
- {0x003DDE14u, 0x27D10140u},
- {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDE14u, 0x27D10150u},
+ {0x003DDE3Cu, 0x27D10150u},
  {0x003DDED8u, 0x24030500u},
  {0x003DDEECu, 0x24050050u},
  {0x003DDF64u, 0x24070140u},

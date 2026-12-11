@@ -463,3 +463,16 @@ These words belong to every progressive quality level, including VESA
 AUTO, and remain untouched with Display Enhancements OFF or Stock output.
 Old enhanced savestates accept exactly the original or upgraded words;
 unknown words reject the load before any repair.
+
+### Command-list fill and GS clip coordinates
+
+The 80-line rows themselves cover the frame, but the row builder adds
+sixteen lines when it forms GS Y coordinates. Its SCISSOR window used
+unadjusted logical top/bottom coordinates, clipping the last sixteen
+lines and exposing the stage inside the frame. Add sixteen to both clip
+edges, keeping the content viewport exactly 320 lines and all row/scroll
+geometry unchanged. Both wrap paths use the same physical bottom. This
+needs three guest instruction changes per executable family, no extra
+primitive, shader, code cave, allocation or packet copy. Resume recognizes
+the original 288-line and previous 320-line clip instructions before
+upgrading to the corrected physical bottom; unknown instructions fail.

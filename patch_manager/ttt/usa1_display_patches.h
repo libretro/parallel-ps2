@@ -5,11 +5,12 @@
 #define TTT_USA1_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_usa1_display_boot_1[] = {
+ {0x003DCCF0u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DCB78u, 0x24040050u},
  {0x003DCC04u, 0x24020050u},
- {0x003DCC3Cu, 0x27D10140u},
- {0x003DCC64u, 0x27D10140u},
+ {0x003DCC3Cu, 0x27D10150u},
+ {0x003DCC64u, 0x27D10150u},
  {0x003DCD00u, 0x24030500u},
  {0x003DCD14u, 0x24050050u},
  {0x003DCD8Cu, 0x24070140u},
@@ -132,11 +133,12 @@ static const lrps2_patch_write_t ttt_usa1_display_boot_1[] = {
  {0x005189C0u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_usa1_display_boot_2[] = {
+ {0x003DCCF0u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DCB78u, 0x24040050u},
  {0x003DCC04u, 0x24020050u},
- {0x003DCC3Cu, 0x27D10140u},
- {0x003DCC64u, 0x27D10140u},
+ {0x003DCC3Cu, 0x27D10150u},
+ {0x003DCC64u, 0x27D10150u},
  {0x003DCD00u, 0x24030500u},
  {0x003DCD14u, 0x24050050u},
  {0x003DCD8Cu, 0x24070140u},
@@ -310,11 +312,12 @@ static const lrps2_patch_write_t ttt_usa1_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_usa1_display_boot_3[] = {
+ {0x003DCCF0u, 0x27C60010u},
  /* Four 80-line command rows fill the progressive viewport. */
  {0x003DCB78u, 0x24040050u},
  {0x003DCC04u, 0x24020050u},
- {0x003DCC3Cu, 0x27D10140u},
- {0x003DCC64u, 0x27D10140u},
+ {0x003DCC3Cu, 0x27D10150u},
+ {0x003DCC64u, 0x27D10150u},
  {0x003DCD00u, 0x24030500u},
  {0x003DCD14u, 0x24050050u},
  {0x003DCD8Cu, 0x24070140u},

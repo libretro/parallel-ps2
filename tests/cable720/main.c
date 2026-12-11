@@ -63,6 +63,12 @@ int main(void)
    uint32_t shift = c >= 2 ? 0x1138u : c == 1 ? (uint32_t)-0xa0 : 0u;
    uint32_t row = 0x3dcc18u + shift, height = 0x3dd02cu + shift;
    assert(get(row) == 0x24040050u && get(height) == 0x2407016au);
+   put(0x3dccdcu+shift,0x27d10140u);put(0x3dcd04u+shift,0x27d10140u);
+   put(0x3dcd90u+shift,0x03c0302du);
+   assert(lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
+   assert(get(0x3dccdcu+shift)==0x27d10150u && get(0x3dcd04u+shift)==0x27d10150u);
+   assert(get(0x3dcd90u+shift)==0x27c60010u);
+
    put(row, 0x24040048u);put(height, 0xdeadbeefu);writes = 0;
    assert(!lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
    assert(!writes && get(row) == 0x24040048u);
