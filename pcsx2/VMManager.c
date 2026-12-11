@@ -704,8 +704,8 @@ static void PrepareDisplayBacking(void)
   !elf_verify_iso_word_profiles(&file, ttt_display_boot_profiles,
    (u32)(sizeof(ttt_display_boot_profiles) / sizeof(ttt_display_boot_profiles[0])), &selected))
   return;
- if ((ttt_display_boot_profiles[selected].crc == TTT_DISPLAY_USA_CRC && strncmp(base, "SLUS_200.01", 11)) ||
-  (ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && strncmp(base, "SCES_500.01", 11))) return;
+ if (((ttt_display_boot_profiles[selected].crc == TTT_DISPLAY_USA_CRC || ttt_display_boot_profiles[selected].crc == 0xE84C9242u) && strncmp(base, "SLUS_200.01", 11)) ||
+  ((ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && ttt_display_boot_profiles[selected].crc != 0xE84C9242u) && strncmp(base, "SCES_500.01", 11))) return;
  mode = lrps2_patch_manager_display_select(requested, hint, 1, renderer);
  if (mode && gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE))
  {

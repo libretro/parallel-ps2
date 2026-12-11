@@ -15,10 +15,11 @@ static int s_display_active;
 static int s_output_requested = LRPS2_DISPLAY_OUTPUT_VESA;
 static int s_output_active;
 static uint32_t s_display_crc;
+static int ttt_display_usa1(void) { return s_display_crc == 0xE84C9242u; }
 static int ttt_display_pal(void) { return s_display_crc == 0x0DD8941Cu || s_display_crc == 0xD07E8F35u; }
 void lrps2_patch_manager_display_profile(uint32_t crc)
 {
- s_display_crc = crc == 0x67454C1Eu || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
+ s_display_crc = crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
 }
 int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
 {
@@ -27,7 +28,7 @@ int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
 int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc)
 {
  if (!serial) return 0;
- if (!strcmp(serial, "SLUS-20001") && crc == 0x67454C1Eu) return 1;
+ if (!strcmp(serial, "SLUS-20001") && (crc == 0x67454C1Eu || crc == 0xE84C9242u)) return 1;
  return !strcmp(serial, "SCES-50001") && (crc == 0x0DD8941Cu || crc == 0xD07E8F35u);
 }
 
@@ -53,9 +54,9 @@ uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t valu
  /* SetGsCrt mode 0x50, same 640x480 framebuffer and 2x horizontal
   * CRTC magnification. Centre 1280 clocks in the 1440-clock DTV area:
   * DX=232+(1440-1280)/2=312; DY=35. VESA keeps its verified offsets. */
- if (address == (ttt_display_pal() ? 0x003993C4u : 0x00398954u)) return 0x24060050u;
- if (address == (ttt_display_pal() ? 0x003F7CFCu : 0x003F6B4Cu)) return 0x26450023u;
- if (address == (ttt_display_pal() ? 0x003F7D24u : 0x003F6B74u)) return 0x64E30138u;
+ if (address == (ttt_display_pal() ? 0x003993C4u : ttt_display_usa1() ? 0x003988CCu : 0x00398954u)) return 0x24060050u;
+ if (address == (ttt_display_pal() ? 0x003F7CFCu : ttt_display_usa1() ? 0x003F6AACu : 0x003F6B4Cu)) return 0x26450023u;
+ if (address == (ttt_display_pal() ? 0x003F7D24u : ttt_display_usa1() ? 0x003F6AD4u : 0x003F6B74u)) return 0x64E30138u;
  return value;
 }
 
@@ -124,6 +125,8 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
 #include "ttt/pal_display_resume.h"
+#include "ttt/usa1_display_patches.h"
+#include "ttt/usa1_display_resume.h"
 
 typedef struct patch_manager_game
 {
@@ -399,7 +402,7 @@ int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 
 static int ttt_display_supported_index(int index)
 {
- return ttt_display_pal() ? index < 0 : ttt_expansion_supported(index);
+ return ttt_display_pal() || ttt_display_usa1() ? index < 0 : ttt_expansion_supported(index);
 }
 
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
@@ -409,18 +412,18 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 		return NULL;
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO)
 	{
-		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_1) : COUNT(ttt_display_boot_1);
-		return ttt_display_pal() ? ttt_pal_display_boot_1 : ttt_display_boot_1;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_1) : ttt_display_usa1() ? COUNT(ttt_usa1_display_boot_1) : COUNT(ttt_display_boot_1);
+		return ttt_display_pal() ? ttt_pal_display_boot_1 : ttt_display_usa1() ? ttt_usa1_display_boot_1 : ttt_display_boot_1;
 	}
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX)
 	{
-		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_2) : COUNT(ttt_display_boot_2);
-		return ttt_display_pal() ? ttt_pal_display_boot_2 : ttt_display_boot_2;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_2) : ttt_display_usa1() ? COUNT(ttt_usa1_display_boot_2) : COUNT(ttt_display_boot_2);
+		return ttt_display_pal() ? ttt_pal_display_boot_2 : ttt_display_usa1() ? ttt_usa1_display_boot_2 : ttt_display_boot_2;
 	}
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 	{
-		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_3) : COUNT(ttt_display_boot_3);
-		return ttt_display_pal() ? ttt_pal_display_boot_3 : ttt_display_boot_3;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_3) : ttt_display_usa1() ? COUNT(ttt_usa1_display_boot_3) : COUNT(ttt_display_boot_3);
+		return ttt_display_pal() ? ttt_pal_display_boot_3 : ttt_display_usa1() ? ttt_usa1_display_boot_3 : ttt_display_boot_3;
 	}
 	return NULL;
 }
@@ -430,8 +433,8 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int m
 	*count = 0;
 	if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 		return NULL;
-	*count = ttt_display_pal() ? COUNT(ttt_pal_display_periodic) : COUNT(ttt_display_periodic);
-	return ttt_display_pal() ? ttt_pal_display_periodic : ttt_display_periodic;
+	*count = ttt_display_pal() ? COUNT(ttt_pal_display_periodic) : ttt_display_usa1() ? COUNT(ttt_usa1_display_periodic) : COUNT(ttt_display_periodic);
+	return ttt_display_pal() ? ttt_pal_display_periodic : ttt_display_usa1() ? ttt_usa1_display_periodic : ttt_display_periodic;
 }
 
 static int ttt_display_apply_words(uint32_t crc, int boot,
@@ -474,8 +477,8 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
 {
  size_t i;
  uint32_t current;
- const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_resume_words;
- const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : COUNT(ttt_display_resume_words);
+ const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
+ const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
  if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
   return 1;
  if (!ram || !clear) return 0;

@@ -1522,7 +1522,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_display_enhancements",
       "Patch Manager > Tekken Tag Tournament - Display Enhancements",
       "Display Enhancements",
-      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) selects DTV 480p, and Progressive (VESA) selects VESA 640x480. Both progressive paths use full-height 640x480 rendering and 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows. OFF retains the original display. Supports the verified USA disc and both European revisions with Vulkan and paraLLEl-GS. Restart content to apply changes. Save states require the same display mode.",
+      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) selects DTV 480p, and Progressive (VESA) selects VESA 640x480. Both progressive paths use full-height 640x480 rendering and 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows. OFF retains the original display. Supports both verified USA revisions and both European revisions with Vulkan and paraLLEl-GS. Restart content to apply changes. Save states require the same display mode.",
       NULL,
       "patch_manager",
       {

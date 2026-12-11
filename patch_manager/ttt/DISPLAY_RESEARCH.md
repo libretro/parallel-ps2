@@ -1,9 +1,10 @@
 # Tekken Tag Tournament Display Enhancements
 
-Implemented display targets: USA SLUS-20001 CRC `67454C1E`, and European
-SCES-50001 CRCs `0DD8941C` / `D07E8F35`, with 111 verified file-backed
-word fingerprints per code family. Other USA revisions and Japanese/Korean
-display profiles remain unsupported. PAL details are in PAL_DISPLAY_RESEARCH.md.
+Implemented display targets: USA SLUS-20001 CRCs `67454C1E` / `E84C9242`,
+and European SCES-50001 CRCs `0DD8941C` / `D07E8F35`, with 111 verified
+file-backed word fingerprints per code family. Japanese/Korean display
+profiles remain unsupported. Details are in PAL_DISPLAY_RESEARCH.md and
+USA1_DISPLAY_RESEARCH.md.
 This is a game patch coupled to renderer support, rather than a frontend
 deinterlacing switch.
 
