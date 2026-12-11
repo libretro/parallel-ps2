@@ -8,11 +8,13 @@
 #include "../../libretro/libretro_core_options.h"
 static unsigned char actual[4096], expected[4096];
 static uint32_t words[12], regs[32];
+static uint32_t test_crc;
 static uint32_t patch_word(int enabled, uint32_t address, uint32_t fallback)
 {
  size_t n, i;
- int index = lrps2_patch_manager_find("SLUS-20001", 0x67454c1eu);
+ int index = lrps2_patch_manager_find("SLUS-20001", test_crc);
  const lrps2_patch_write_t* w = lrps2_patch_manager_graphics(index, enabled, &n);
+ if(test_crc==0xE84C9242u)address-=0x88u;
  for (i = 0; i < n; i++) if (w[i].address == address) return w[i].value;
  return fallback;
 }
@@ -32,13 +34,15 @@ int main(void)
 {
  static const uint32_t original[8] = {0x91030000u,0x254a0001u,0x25080001u,0x0146102au,
   0xa0a30000u,0x24a50001u,0x1440fff9u,0u};
- unsigned dist, len, i, pc, steps, cases = 0;
+ unsigned dist, len, i, pc, steps, region, cases = 0;
  const struct retro_core_option_v2_definition* def;
  int found = 0;
  for (def = option_defs_us; def->key; def++)
   if (!strcmp(def->key, "pcsx2_patch_ttt_renderer_optimizations"))
   { assert(!strcmp(def->desc_categorized, "Code Optimizations")); found++; }
  assert(found == 1); /* Persistent option key keeps existing settings. */
+ for(region=0;region<2;region++){
+ test_crc=region?0xE84C9242u:0x67454C1Eu;
  assert(patch_word(1, 0x3644bcu, 0) == 0x00a63021u); /* end = dst + len */
  assert(patch_word(0, 0x3644bcu, 0) == 0x10c0000eu);
  for (i = 0; i < 8; i++)
@@ -69,6 +73,7 @@ int main(void)
   assert(steps == 5 * len);
   assert(regs[5] == 2048 + len && regs[8] == 2048 + len - dist);
   assert(!memcmp(actual, expected, sizeof(actual))); cases++;
+ }
  }
  printf("tttlz: %u distance/length cases, byte guards, delay slots, undo and option name passed\n", cases);
  return 0;

@@ -30,6 +30,10 @@ extern float ttt_pose_sqrt(float);
 #define LOG_BEGIN 0xCC200u
 #define LOG_END 0xDE000u
 #define OLD0 0xCAF00u
+/* Regional adapters change only verified game-owned data addresses. */
+#ifndef POSE_GAME_ADDR
+#define POSE_GAME_ADDR(a) (a)
+#endif
 #define MAGIC 0x504F5345u
 #define VERSION 0x90000u
 #define POSE0 0xDE000u
@@ -58,7 +62,7 @@ typedef char pose_size_check[(OLD0 + 64u * 48u < LOG_BEGIN &&
     POSE0 + (NODES + 1u) * 48u <= 0xE0000u) ? 1 : -1];
 static uint32_t fighter(unsigned s)
 {
-   return s ? 0x884EE0u : 0x879640u;
+   return s ? POSE_GAME_ADDR(0x884EE0u) : POSE_GAME_ADDR(0x879640u);
 }
 static uint32_t previous(unsigned s)
 {
@@ -147,10 +151,10 @@ POSE_API void ttt_pose_prepare(void)
    }
    /* Menus, loading, entrances and camera transitions keep the legacy
     * path. Spend the additional pose work on live combat only. */
-   if (U32(0x5F5C20u) != 0x00080004u)
+   if (U32(POSE_GAME_ADDR(0x5F5C20u)) != 0x00080004u)
       return;
    if ((cache.hz != 90 && cache.hz != 120) || !cache.phase ||
-       cache.phase >= cache.hz || cache.tag != (VERSION | U16(0x5F5C18u)) ||
+       cache.phase >= cache.hz || cache.tag != (VERSION | U16(POSE_GAME_ADDR(0x5F5C18u))) ||
        !U32(0xFFF08u) || U32(0xFFF0Cu) || ttt_pose_restores[0] ||
        ttt_pose_restores[1])
       return;
@@ -166,7 +170,7 @@ POSE_API void ttt_pose_prepare(void)
       k = U16(f + 0x22u);
       if (k >= 6u)
          continue;
-      a = U32(0x1FAB068u + k * 4u);
+      a = U32(POSE_GAME_ADDR(0x1FAB068u) + k * 4u);
       if (a < 0x100000u || a > 0x1FFFFF8u || (a & 3u))
          continue;
       n = U32(a + 4u);
@@ -348,7 +352,7 @@ static int stage(unsigned s, unsigned j, const float *parent)
    }
    if (!emit(s, 0, world, 16, 0))
       return 0;
-   pose_mul(derived, (const float *)MEM(0x4334C0u), world);
+   pose_mul(derived, (const float *)MEM(POSE_GAME_ADDR(0x4334C0u)), world);
    if (!emit(s, 0, derived, 16, 0))
       return 0;
    for (c = 0; c < 3; c++)
@@ -395,7 +399,7 @@ static void side_commit(unsigned s)
       {
          load_cached(s, j, world);
          emit(s, 0xDB0u + j * 0xC0u, world, 16, 1);
-         pose_mul(derived, (const float *)MEM(0x4334C0u), world);
+         pose_mul(derived, (const float *)MEM(POSE_GAME_ADDR(0x4334C0u)), world);
          emit(s, 0xDB0u + j * 0xC0u + 64u, derived, 16, 1);
          for (c = 0; c < 3; c++)
             for (r = 0; r < 4; r++)

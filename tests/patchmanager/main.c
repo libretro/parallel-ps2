@@ -455,7 +455,7 @@ int main(void)
 						"the factors of an aspect do not undo each other", factors[0].value, factors[1].value);
 			}
 		}
-		if (lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)
+		if (crc == 0x67454C1Eu) /* USA 1.00 is covered by usa1features. */
 		{
 			check_pose(w0, n0, 0);
 			check_pose(w60, n60, 60);

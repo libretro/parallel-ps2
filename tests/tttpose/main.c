@@ -32,7 +32,7 @@ static void make_pose(unsigned side, int older)
    memset(MEM(dest), 0, 0x8800);
    MEM(dest)[0x127] = 1;
    U32(dest + 0x20) = side;
-   U32(0x1FAB068u + U16(dest + 0x22u) * 4u) = 0x100000u;
+   U32(POSE_GAME_ADDR(0x1FAB068u) + U16(dest + 0x22u) * 4u) = 0x100000u;
    U32(0x100004u) = 64u;
    zrot(root, older ? -0.25f : 0.25f, 0);
    root[12] = (older ? 0.0f : 5.0f) + side * 500.0f;
@@ -58,12 +58,12 @@ static void setup(unsigned hz, unsigned phase)
    memset(&cache, 0, sizeof(cache));
    memset(ttt_pose_restores, 0, sizeof(ttt_pose_restores));
    U32(0xF8478) = 0x24030000u | hz;
-   U16(0x5F5C18) = 123;
+   U16(POSE_GAME_ADDR(0x5F5C18)) = 123;
    U32(0xFFF18) = VERSION | 123;
    U32(0xFFF00) = phase;
    U32(0xFFF08) = 1;
-   U32(0x5F5C20) = 0x00080004u;
-   identity((float *)MEM(0x4334C0));
+   U32(POSE_GAME_ADDR(0x5F5C20)) = 0x00080004u;
+   identity((float *)MEM(POSE_GAME_ADDR(0x4334C0)));
    for (s = 0; s < 2; s++)
    {
       make_pose(s, 1);
@@ -246,7 +246,7 @@ int main(void)
    ttt_pose_restore();
    assert(!memcmp(before[0], MEM(fighter(0)), sizeof(before[0])));
    setup(120, 60);
-   ((float *)MEM(0x4334C0))[14] = 16400000.0f;
+   ((float *)MEM(POSE_GAME_ADDR(0x4334C0)))[14] = 16400000.0f;
    ttt_pose_prepare();
    baseline(120, 60);
    ttt_pose_apply();
@@ -310,7 +310,7 @@ int main(void)
    {
       unsigned char saved[64];
       memcpy(saved, MEM(fighter(0) + 0x560), 64);
-      U32(0x4334C0) = 0x7FC00000u;
+      U32(POSE_GAME_ADDR(0x4334C0)) = 0x7FC00000u;
       ttt_pose_apply();
       assert(!cache.valid[0] && !cache.valid[1]);
       assert(!memcmp(saved, MEM(fighter(0) + 0x560), 64));
@@ -338,7 +338,7 @@ int main(void)
    ttt_pose_prepare();
    assert(!cache.valid[0] && !cache.valid[1]);
    setup(120, 60);
-   U32(0x1FAB068u) = 0x1FFFFFCu;
+   U32(POSE_GAME_ADDR(0x1FAB068u)) = 0x1FFFFFCu;
    ttt_pose_prepare();
    assert(!cache.valid[0] && !cache.valid[1]);
    setup(120, 60);
@@ -348,7 +348,7 @@ int main(void)
    assert(cache.magic == 0);
    assert(!ttt_pose_restores[0] && !ttt_pose_restores[1]);
    setup(120, 60);
-   U32(0x5F5C20) = 0x00070004u;
+   U32(POSE_GAME_ADDR(0x5F5C20)) = 0x00070004u;
    ttt_pose_prepare();
    assert(cache.magic == 0);
    setup(120, 0);

@@ -4042,7 +4042,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
-	lrps2_ttt_pose_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
+	lrps2_ttt_pose_profile(game_crc);
+	lrps2_ttt_pose_configure((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u) &&
 		(fps == 90 || fps == 120), graphics);
 	/* Typed display writes are owned by the actual game-entry hook and
 	 * recurring callback, so a pre-entry autoload cannot lose them when

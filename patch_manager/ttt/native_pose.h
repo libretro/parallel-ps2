@@ -13,6 +13,7 @@ extern "C"
    extern uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t, uint32_t,
                                                 unsigned char *, size_t);
    /* Configure while the EE is quiescent; the EE owns all calls during play. */
+   void lrps2_ttt_pose_profile(uint32_t crc);
    void lrps2_ttt_pose_configure(int supported, int enabled);
    uint32_t lrps2_ttt_pose_patch_word(uint32_t address, uint32_t word);
    /* pc is the advanced EE PC, as passed to intBREAK. Zero means normal BREAK.

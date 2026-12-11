@@ -311,7 +311,11 @@ int main(void)
  assert(!lrps2_patch_manager_fast_io(9999, "Auto", 1));
  assert(!lrps2_patch_manager_fast_io(lrps2_patch_manager_find("SLUS-20001", 0x67454c1fu), "Auto", 1));
  for (g = 0; g < lrps2_patch_manager_games(); g++)
-  if ((int)g != index) assert(!lrps2_patch_manager_fast_io((int)g, "Auto", 1));
+ {
+  uint32_t crc;
+  const char* serial=lrps2_patch_manager_game(g,&crc);
+  assert(lrps2_patch_manager_fast_io((int)g,"Auto",1)==lrps2_patch_manager_ttt_fast_io_supported(serial,crc));
+ }
  regional_policy_checks();
  relocation_checks();
  ownership_checks();

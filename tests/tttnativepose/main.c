@@ -1,3 +1,5 @@
+static unsigned test_game_bias;
+#define POSE_GAME_ADDR(a) ((a) - test_game_bias)
 /* Reuse the synthetic pose fixture; never a disc/BIOS/asset capture. */
 #define main pose_fixture_main
 #include "../tttpose/main.c"
@@ -5,6 +7,14 @@
 #include "../../patch_manager/ttt/pose/generated.h"
 #include "../../patch_manager/ttt/native_pose.h"
 #include <stddef.h>
+#include "../../patch_manager/ttt/pose/generated_usa1.h"
+static const uint32_t usa2_entry_marker = TTT_POSE_BREAK_ENTRY;
+static const uint32_t usa2_post_marker = TTT_POSE_BREAK_POST;
+#undef TTT_POSE_BREAK_ENTRY
+#undef TTT_POSE_BREAK_POST
+#define TTT_POSE_BREAK_ENTRY (test_game_bias ? TTT_USA1_POSE_BREAK_ENTRY : usa2_entry_marker)
+#define TTT_POSE_BREAK_POST (test_game_bias ? TTT_USA1_POSE_BREAK_POST : usa2_post_marker)
+
 void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
 static unsigned unprotect_calls;
 static void unprotect_test(uint32_t a, uint32_t n)
@@ -78,7 +88,7 @@ static void run_native(unsigned hz, unsigned phase)
    assert(_mm_getcsr() == call_csr);
    _mm_setcsr(saved_csr);
 #endif
-   assert(next == 0x357BD0u);
+   assert(next == (test_game_bias ? 0x357B78u : 0x357BD0u));
    for (s = 0; s < 2; s++)
    {
       assert(
@@ -98,9 +108,14 @@ static void run_native(unsigned hz, unsigned phase)
 }
 int main(void)
 {
+   unsigned region;
    lrps2_ttt_pose_write_range = unprotect_test;
    pose_test_ram = (unsigned char *)calloc(1, 0x2000000);
    assert(pose_test_ram);
+   for (region = 0; region < 2; region++)
+   {
+   test_game_bias = region ? 0x100u : 0u;
+   lrps2_ttt_pose_profile(region ? 0xE84C9242u : 0x67454C1Eu);
 #if defined(__SSE2__) || defined(_M_X64)
    for (test_round = 0; test_round < 4; test_round++)
 #endif
@@ -110,19 +125,19 @@ int main(void)
       run_native(90, 60);
    }
    lrps2_ttt_pose_configure(0, 1);
-   assert(lrps2_ttt_pose_patch_word(0x357808, TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_game_bias ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           TTT_POSE_ENTRY_CALL);
    assert(!lrps2_ttt_pose_service(TTT_POSE_NATIVE_ENTRY + 4,
                                   TTT_POSE_BREAK_ENTRY, pose_test_ram,
                                   0x2000000));
    lrps2_ttt_pose_configure(1, 0);
-   assert(lrps2_ttt_pose_patch_word(0x357808, TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_game_bias ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           TTT_POSE_ENTRY_CALL);
    assert(lrps2_ttt_pose_service(TTT_POSE_NATIVE_ENTRY + 4,
                                  TTT_POSE_BREAK_ENTRY, pose_test_ram,
                                  0x2000000) == TTT_POSE_ENTRY);
    lrps2_ttt_pose_configure(1, 1);
-   assert(lrps2_ttt_pose_patch_word(0x357808, TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_game_bias ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           (0x0C000000u | (TTT_POSE_NATIVE_ENTRY >> 2)));
    assert(lrps2_ttt_pose_patch_word(0xF84D8, TTT_POSE_POST_JUMP) ==
           (0x08000000u | (TTT_POSE_NATIVE_POST >> 2)));
@@ -141,7 +156,7 @@ int main(void)
    baseline(120, 60);
    MEM(TTT_POSE_CACHE_BEGIN)[offsetof(pose_cache, next)] = 0;
    assert(lrps2_ttt_pose_service(TTT_POSE_NATIVE_POST + 4, TTT_POSE_BREAK_POST,
-                                 pose_test_ram, 0x2000000) == 0x357BD0u);
+                                 pose_test_ram, 0x2000000) == (test_game_bias ? 0x357B78u : 0x357BD0u));
    assert(!U32(TTT_POSE_CACHE_BEGIN + offsetof(pose_cache, magic)) &&
           !U32(TTT_POSE_FLAGS));
    U32(TTT_POSE_NATIVE_ENTRY) ^= 64;
@@ -149,6 +164,12 @@ int main(void)
                                   TTT_POSE_BREAK_ENTRY, pose_test_ram,
                                   0x2000000));
    assert(unprotect_calls);
+   setup(120,60);install();
+   lrps2_ttt_pose_profile(region ? 0x67454C1Eu : 0xE84C9242u);
+   assert(!lrps2_ttt_pose_service(TTT_POSE_NATIVE_ENTRY+4,TTT_POSE_BREAK_ENTRY,pose_test_ram,0x2000000));
+   lrps2_ttt_pose_profile(region ? 0xE84C9242u : 0x67454C1Eu);
+
+   }
    free(pose_test_ram);
    puts("tttnativepose: scalar/SIMD pose equivalence, guest-RAM state, "
         "protocol gates, fallback and corrupt adjacency passed");

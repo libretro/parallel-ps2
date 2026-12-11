@@ -1,6 +1,6 @@
 # Tekken Tag Tournament: fighter pose interpolation
 
-The USA executable (SLUS-20001, CRC 67454C1E) uses this helper during
+The USA executables (SLUS-20001, CRCs 67454C1E and E84C9242) use this helper during
 active combat when FPS Unlock is 90 or 120. There is no additional
 option. OFF and 60 retain their existing patches and execute no helper.
 System Memory, HLE Emulation, Expansion RAM Enhancements, Fast I/O and
@@ -152,3 +152,9 @@ cut guard, numeric checks, restore log and DMA fence remain in place.
 This applies to both 90 and 120 Hz, with native pose math enabled or off.
 The patchmanager camera regression executes the shipped guest loop and
 checks all 64 coefficients, snapshot advancement and exact restore entries.
+
+USA 1.00 uses a separately rebuilt guest body and service-marker pair.
+Its game-owned data addresses are 256 bytes lower; the host adapter
+selects that bias while the EE is quiescent. Synthetic native/scalar
+fixtures cover both profiles, and the USA 2.00 generated body stays
+byte-identical. See patch_manager/ttt/USA1_FEATURES_RESEARCH.md.

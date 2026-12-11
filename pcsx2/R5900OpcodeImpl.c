@@ -14,6 +14,7 @@
  */
 
 
+#include "../patch_manager/ttt/pose/generated_usa1.h"
 #include "Common.h"
 
 #include <string.h>
@@ -947,7 +948,8 @@ uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t, uint32_t, unsigned char *, size_
 
 void intBREAK(void) {
 	if (!cpuRegs.branch && lrps2_ttt_pose_break_hook &&
-		(cpuRegs.code == TTT_POSE_BREAK_ENTRY || cpuRegs.code == TTT_POSE_BREAK_POST))
+		(cpuRegs.code == TTT_POSE_BREAK_ENTRY || cpuRegs.code == TTT_POSE_BREAK_POST ||
+         cpuRegs.code == TTT_USA1_POSE_BREAK_ENTRY || cpuRegs.code == TTT_USA1_POSE_BREAK_POST))
 	{
 		u32 next = lrps2_ttt_pose_break_hook(cpuRegs.pc, cpuRegs.code,
 			eeMem ? eeMem->Main : NULL, ps2_exposed_ram);

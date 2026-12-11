@@ -144,6 +144,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/cache_heap.h"
 #include "ttt/fast_io_builds.h"
 #include "ttt/patches.h"
+#include "ttt/usa1_feature_patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
@@ -198,7 +199,11 @@ static const patch_manager_game_t games[] = {
 		COUNT(slus20002_off), COUNT(slus20002_60), COUNT(slus20002_90), COUNT(slus20002_120),
 		COUNT(slus20002_gfx_off), COUNT(slus20002_gfx),
 		COUNT(slus20002_interlaced), COUNT(slus20002_progressive), COUNT(slus20002_menus),
-		COUNT(slus20002_wide_off), COUNT(slus20002_wide)}
+		COUNT(slus20002_wide_off), COUNT(slus20002_wide)},
+ {"SLUS-20001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_usa1_off, ttt_usa1_off, ttt_usa1_90, ttt_usa1_120,
+  ttt_usa1_gfx_off, ttt_usa1_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xE84C9242u,
+  COUNT(ttt_usa1_off), COUNT(ttt_usa1_off), COUNT(ttt_usa1_90), COUNT(ttt_usa1_120),
+  COUNT(ttt_usa1_gfx_off), COUNT(ttt_usa1_gfx), 0, 0, 0, 0, 0}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)
@@ -424,7 +429,7 @@ int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 
 static int ttt_display_supported_index(int index)
 {
- return ttt_display_pal() || ttt_display_usa1() ? index < 0 : ttt_expansion_supported(index);
+ return ttt_display_pal() || ttt_display_usa1() ? index < 0 || ((size_t)index < COUNT(games) && games[index].crc == s_display_crc) : ttt_expansion_supported(index);
 }
 
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
@@ -829,9 +834,9 @@ uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32
 {
 	if (mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 	{
-		if (address == 0x0039E294u)
+		if (address == (ttt_display_usa1() ? 0x0039E20Cu : 0x0039E294u))
 			return 0x8E020018u;
-		if (address == 0x0039E298u)
+		if (address == (ttt_display_usa1() ? 0x0039E210u : 0x0039E298u))
 			return 0;
 	}
 	return value;
