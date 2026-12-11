@@ -275,6 +275,12 @@ u32 emu_config_default_framerate_mhz(bool pal)
 	return (u32)((pal ? EMU_GS_DEFAULT_FRAME_RATE_PAL : EMU_GS_DEFAULT_FRAME_RATE_NTSC) * 1000.0f);
 }
 
+u32 emu_config_cable_framerate_mhz(void)
+{
+ const u32 rate = EmuConfig.GS.VesaVblankMilliHz;
+ return rate == 60000 || rate == 90000 || rate == 120000 ? rate : 59940;
+}
+
 u32 emu_config_vesa_framerate_mhz(void)
 {
 	const u32 rate = EmuConfig.GS.VesaVblankMilliHz;

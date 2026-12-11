@@ -70,7 +70,7 @@ void state_ext_write(void *dst)
 	put32(w + 4 * EXT_W_IPU_BDEC,     (uint32_t)ipu_decode.bdec_ready);
 
 	put32(p + EXT_FAST_IO_STATE, irxGetTTTFastIOState());
-	put32(p + EXT_DISPLAY_MODE, (uint32_t)lrps2_patch_manager_display_active());
+	put32(p + EXT_DISPLAY_MODE, (uint32_t)lrps2_patch_manager_display_state_mode());
 	put32(p + EXT_FOOTER,     (uint32_t)EXT_SIZE);
 	put32(p + EXT_FOOTER + 4, STATE_EXT_VERSION);
 	memcpy(p + EXT_FOOTER + 8, STATE_EXT_MAGIC, 8);
@@ -111,7 +111,9 @@ int state_ext_display_compatible(const void *state, size_t size, int active_mode
 	/* A present but unsupported/corrupt extension is not a legacy state. */
 	if (!p && size >= 8 && !memcmp((const unsigned char*)state + size - 8, STATE_EXT_MAGIC, 8))
 		return 0;
-	if (active_mode < LRPS2_PATCH_DISPLAY_OFF || active_mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+	if (active_mode < LRPS2_PATCH_DISPLAY_OFF ||
+  ((active_mode & ~LRPS2_DISPLAY_STATE_CABLE) > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) ||
+  active_mode == LRPS2_DISPLAY_STATE_CABLE)
 		return 0;
 	if (p && get32((const unsigned char*)state + size - 12) == STATE_EXT_VERSION)
 		stored_mode = get32(p + EXT_DISPLAY_MODE);

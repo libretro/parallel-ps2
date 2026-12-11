@@ -468,18 +468,19 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "Automatic"
    },
    {
-      "pcsx2_nointerlacing_hint",
-      "Video > No Interlacing Hint (Restart)",
-      "No Interlacing Hint (Restart)",
-      "If enabled, will look in the internal database if a patch is available for the game to turn the image into either a non-interlaced, full frame, or progressive scan video signal, and/or a combination of all the above. Image will be more stable and Deinterlacing can be turned off.",
+      "pcsx2_display_output_hint",
+      "Video > Display Output Hint (Restart)",
+      "Display Output Hint (Restart)",
+      "Requests original output, cable progressive scan or VESA output where supported by the game patch. Tekken Display Enhancements AUTO follows this selection. Other game patches use their supported non-interlaced mode. Restart content to apply changes.",
       NULL,
       "video",
       {
-         { "enabled", NULL },
-         { "disabled", NULL },
+         { "Stock", NULL },
+         { "Progressive (Cable)", NULL },
+         { "Progressive (VESA)", NULL },
          { NULL, NULL },
       },
-      "enabled"
+      "Progressive (VESA)"
    },
    {
       "pcsx2_disable_interlace_offset",
@@ -1521,7 +1522,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_display_enhancements",
       "Patch Manager > Tekken Tag Tournament - Display Enhancements",
       "Display Enhancements",
-      "AUTO follows No Interlacing Hint at content load and enables full-height 640x480 progressive output with 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows. OFF retains the original display. Supports the verified USA disc with Vulkan and paraLLEl-GS. Restart content to apply changes. Save states require the same display mode.",
+      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) selects DTV 480p, and Progressive (VESA) selects VESA 640x480. Both progressive paths use full-height 640x480 rendering and 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows. OFF retains the original display. Supports the verified USA disc with Vulkan and paraLLEl-GS. Restart content to apply changes. Save states require the same display mode.",
       NULL,
       "patch_manager",
       {

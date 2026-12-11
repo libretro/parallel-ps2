@@ -147,6 +147,17 @@ int lrps2_patch_manager_display_mode(const char* value);
 int lrps2_patch_manager_display_select(int requested, int hint,
 	int verified_boot, int supported_renderer);
 /* Configured before boot; active is latched by the paused boot owner. */
+enum lrps2_display_output_hint {
+ LRPS2_DISPLAY_OUTPUT_STOCK = 0,
+ LRPS2_DISPLAY_OUTPUT_CABLE = 1,
+ LRPS2_DISPLAY_OUTPUT_VESA = 2
+};
+#define LRPS2_DISPLAY_STATE_CABLE 8
+int lrps2_patch_manager_output_mode(const char* value);
+void lrps2_patch_manager_output_request(int output);
+int lrps2_patch_manager_output_active(void);
+int lrps2_patch_manager_display_state_mode(void);
+uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t value);
 void lrps2_patch_manager_display_request(int mode, int no_interlacing_hint);
 int lrps2_patch_manager_display_hint(void);
 int lrps2_patch_manager_display_requested(void);

@@ -182,8 +182,9 @@ typedef struct EmuGSOptions
 
 	float FramerateNTSC;
 	float FrameratePAL;
-	/* Internal, validated enhancement configuration; zero keeps legacy
-	 * VESA timing. Exact mHz, independent of NTSC compensation. */
+	/* Internal, validated progressive enhancement cadence. Zero keeps
+	 * legacy VESA 60 Hz and cable 59.94 Hz. Exact mHz, independent of
+	 * NTSC compensation; the field name is retained for configuration ABI. */
 	u32 VesaVblankMilliHz;
 
 	GSInterlaceMode InterlaceMode;

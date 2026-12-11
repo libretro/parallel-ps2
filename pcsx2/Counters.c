@@ -389,6 +389,7 @@ u32 GetVerticalFrequencyMilliHz(void)
 			 * would have programmed. */
 			return BootRegionIsPAL() ? DEFAULT_FRAME_RATE_PAL_MHZ : DEFAULT_FRAME_RATE_NTSC_MHZ;
 		case GS_VIDEOMODE_SDTV_480P:
+   return emu_config_cable_framerate_mhz();
 		default:
 			/* Pass NTSC vertical frequency value when unknown video mode is detected. */
 			break;

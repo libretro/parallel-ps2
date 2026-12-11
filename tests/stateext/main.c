@@ -18,6 +18,7 @@ static size_t loaded_size;
 static uint32_t iop_state;
 static int display_mode;
 int lrps2_patch_manager_display_active(void){return display_mode;}
+int lrps2_patch_manager_display_state_mode(void){return display_mode;}
 static unsigned discarded, checks;
 static void require(int ok,const char* why)
 {
@@ -118,6 +119,13 @@ int main(void)
  }
  put32(buffer+PREFIX+size-20,4);
  for(mode=0;mode<4;mode++)require(!state_ext_display_compatible(buffer,PREFIX+size,mode),"unknown stored mode accepted");
+ /* Cable and VESA states have identical backing sizes but distinct CRT modes. */
+ for(mode=9;mode<=11;mode++){
+  display_mode=mode;setup(1);state_ext_write(buffer+PREFIX);
+  for(other=0;other<12;other++)require(state_ext_display_compatible(buffer,PREFIX+size,other)==(mode==other),"cable output state mismatch accepted");
+ }
+ display_mode=1;setup(1);state_ext_write(buffer+PREFIX);
+ for(other=9;other<=11;other++)require(!state_ext_display_compatible(buffer,PREFIX+size,other),"VESA state accepted as cable");
  /* Version 2 retains the loader-attempt flag but has no display tag. */
  v2size=size-4;memcpy(old,buffer,PREFIX+size-20);
  put32(old+PREFIX+v2size-16,(uint32_t)v2size);

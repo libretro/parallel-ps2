@@ -12,6 +12,36 @@ int lrps2_patch_fields_shown_whole;
 static int s_display_requested;
 static int s_display_hint;
 static int s_display_active;
+static int s_output_requested = LRPS2_DISPLAY_OUTPUT_VESA;
+static int s_output_active;
+
+int lrps2_patch_manager_output_mode(const char* value)
+{
+ if (!value || !strcmp(value, "Progressive (VESA)")) return LRPS2_DISPLAY_OUTPUT_VESA;
+ if (!strcmp(value, "Progressive (Cable)")) return LRPS2_DISPLAY_OUTPUT_CABLE;
+ return LRPS2_DISPLAY_OUTPUT_STOCK;
+}
+void lrps2_patch_manager_output_request(int output)
+{
+ s_output_requested = output >= LRPS2_DISPLAY_OUTPUT_STOCK && output <= LRPS2_DISPLAY_OUTPUT_VESA ? output : LRPS2_DISPLAY_OUTPUT_STOCK;
+}
+int lrps2_patch_manager_output_active(void) { return s_output_active; }
+int lrps2_patch_manager_display_state_mode(void)
+{
+ return s_display_active | (s_display_active && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? LRPS2_DISPLAY_STATE_CABLE : 0);
+}
+uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t value)
+{
+ if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE) return value;
+ /* SetGsCrt mode 0x50, same 640x480 framebuffer and 2x horizontal
+  * CRTC magnification. Centre 1280 clocks in the 1440-clock DTV area:
+  * DX=232+(1440-1280)/2=312; DY=35. VESA keeps its verified offsets. */
+ if (address == 0x00398954u) return 0x24060050u;
+ if (address == 0x003F6B4Cu) return 0x26450023u;
+ if (address == 0x003F6B74u) return 0x64E30138u;
+ return value;
+}
+
 
 void lrps2_patch_manager_display_request(int mode, int no_interlacing_hint)
 {
@@ -32,6 +62,7 @@ int lrps2_patch_manager_display_requested(void)
 void lrps2_patch_manager_display_latch(int mode)
 {
 	s_display_active = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
+ s_output_active = s_display_active ? s_output_requested : LRPS2_DISPLAY_OUTPUT_STOCK;
 }
 
 int lrps2_patch_manager_display_active(void)

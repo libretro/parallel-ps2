@@ -269,6 +269,7 @@ static s8 setting_hint_uncapped_framerate      = 0;
 static s8 internal_setting_region              = RETRO_REGION_NTSC;
 static s8 setting_trilinear_filtering          = 0;
 static bool setting_hint_nointerlacing         = true;
+static int setting_hint_display_output = LRPS2_DISPLAY_OUTPUT_VESA;
 static bool setting_pcrtc_antiblur             = true;
 static bool setting_enable_cheats              = false;
 static bool setting_dev9_hdd                   = false;
@@ -465,7 +466,7 @@ static bool update_option_visibility(void)
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = "pcsx2_pcrtc_antiblur";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
-		option_display.key     = "pcsx2_nointerlacing_hint";
+		option_display.key     = "pcsx2_display_output_hint";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = "pcsx2_pcrtc_screen_offsets";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
@@ -648,10 +649,19 @@ static void check_variables(bool first_run)
 			var.value = NULL;
 			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 				display = lrps2_patch_manager_display_mode(var.value);
-			var.key = "pcsx2_nointerlacing_hint";
+			var.key = "pcsx2_display_output_hint";
 			var.value = NULL;
 			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-				hint = !strcmp(var.value, "enabled");
+				setting_hint_display_output = lrps2_patch_manager_output_mode(var.value);
+			else
+			{
+				var.key = "pcsx2_nointerlacing_hint";
+				var.value = NULL;
+				if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+					setting_hint_display_output = !strcmp(var.value, "enabled") ? LRPS2_DISPLAY_OUTPUT_VESA : LRPS2_DISPLAY_OUTPUT_STOCK;
+			}
+			hint = setting_hint_display_output != LRPS2_DISPLAY_OUTPUT_STOCK;
+			lrps2_patch_manager_output_request(setting_hint_display_output);
 			lrps2_patch_manager_display_request(display, hint);
 		}
 		var.key = PATCH_TTT_EXPANSION_KEY;
@@ -804,12 +814,9 @@ static void check_variables(bool first_run)
 			}
 		}
 
-		var.key = "pcsx2_nointerlacing_hint";
-		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 		{
 			bool hint_nointerlacing_prev = setting_hint_nointerlacing;
-			setting_hint_nointerlacing = !strcmp(var.value, "enabled");
-
+			setting_hint_nointerlacing = setting_hint_display_output != LRPS2_DISPLAY_OUTPUT_STOCK;
 			if (first_run || setting_hint_nointerlacing != hint_nointerlacing_prev)
 				updated = true;
 		}
@@ -3737,7 +3744,7 @@ bool retro_unserialize(const void* data, size_t size)
 	bool have_backup = false, ok;
 	bool same_instance;
 
-	if (!state_ext_display_compatible(data, size, lrps2_patch_manager_display_active()))
+	if (!state_ext_display_compatible(data, size, lrps2_patch_manager_display_state_mode()))
 	{
 		log_cb(RETRO_LOG_ERROR, "%s: state display mode differs from the boot configuration.\n", __func__);
 		return false;
@@ -3994,7 +4001,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	{
 		char line[48];
 		snprintf(line, sizeof(line), "patch=0,EE,%08X,word,%08X",
-			(unsigned)writes[i].address, (unsigned)writes[i].value);
+			(unsigned)writes[i].address, (unsigned)lrps2_patch_manager_display_output_word(writes[i].address, writes[i].value));
 		LoadPatchesFromString(line);
 	}
 	writes = lrps2_patch_manager_display_periodic(index, display, &count);
@@ -4006,7 +4013,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		LoadPatchesFromString(line);
 	}
 	if (display)
-		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, VESA 640x480 at %u mHz.\n", serial, display, vesa_mhz);
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, %s 640x480 at %u mHz.\n", serial, display, lrps2_patch_manager_output_active() == LRPS2_DISPLAY_OUTPUT_CABLE ? "DTV 480p" : "VESA", vesa_mhz);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{

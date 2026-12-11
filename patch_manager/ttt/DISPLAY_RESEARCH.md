@@ -251,3 +251,52 @@ old build's controls. Neither reached the ending file-2D guard. They are
 not counted as successful full-playthrough tests or fixed by this work;
 keep the FPS setting matched when using slot 79. The fixed callback race
 was reproduced independently at the user's original 120-FPS setting.
+
+## Display Output Hint: cable 480p and VESA
+
+The global option is now `Display Output Hint (Restart)` with `Stock`,
+`Progressive (Cable)` and `Progressive (VESA)`. The default is VESA, as
+explicitly selected by the user. Stock and Display Enhancements OFF leave
+the USA display code and four-MiB allocation unchanged. Older frontends
+that supply only `pcsx2_nointerlacing_hint` still map enabled to VESA and
+disabled to Stock. Other legacy game patches retain their supported
+non-interlaced conversion; the hint does not invent VESA support for them.
+
+USA CRC 67454C1E now has two genuine progressive outputs. Cable selects
+SetGsCrt mode 0x50 (DTV 480p); VESA keeps mode 0x1A. These mode identifiers
+and the DTV active-area origin are corroborated by ps2sdk graph_mode.c:
+https://github.com/ps2dev/ps2sdk/blob/master/ee/graph/src/graph_mode.c
+
+Both paths retain full 640x480 rendering, PSMCT24 and the existing eight-MiB
+layout/quality upgrades. Cable centres its 1280-clock display in the
+1440-clock DTV area: DX=232+(1440-1280)/2=312, DY=35, MAGH=1,
+DW=1279, DH=479. The framebuffer is 640 pixels wide; the DTV timing envelope
+does not imply a new 720-pixel render buffer. VESA retains DX=276, DY=34.
+Cold runtime captures confirm these registers on Vulkan and paraLLEl-GS.
+SMODE2.INT is zero on both. FFMD remains one; FFMD does not turn a
+non-interlaced scanout into field rendering.
+
+The verified boot plan supplies exact 60000/90000/120000-mHz cable cadence,
+using the existing internal progressive-rate field. With no override,
+ordinary DTV 480p retains 59940 mHz. Unsupported override rates also retain
+that original default. No renderer source or shader changes are required.
+
+Save-state display tags distinguish cable modes 9/10/11 from existing
+VESA modes 1/2/3 despite identical memory sizes. Matching states load;
+cross-output states are rejected before EE RAM changes. Existing VESA
+state identities remain valid. No state is silently converted between CRT
+modes. Mode/geometry changes remain restart-only.
+
+Validation: twelve cold runtime cases across both renderers, including
+Stock, OFF, cable AUTO, VESA AUTO, cable MAX at 90 FPS, and cable MAX FX at
+120 FPS, with native optimizations enabled. Four actual state-load cases
+cover matching and cross-output rejection; rejection preserves all 32 MiB
+of EE RAM. Ten touched-unit MinGW/Apple shapes and C89/sanitizer plus
+MinGW/Wine output-policy tests pass. These are boot and state checks, not
+an exhaustive scene-by-scene gameplay or performance claim. The regional
+display reimplementation and PS3-style HUD work remain separate unfinished
+work. The old PAL database entry has not been called a progressive port.
+
+No payload copy or staging was introduced or removed: three output-specific
+boot words compose with the existing verified patch tables. Existing
+emulation snapshots retain their original lifetime requirements.
