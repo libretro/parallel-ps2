@@ -113,6 +113,15 @@ int lrps2_patch_manager_ttt_widescreen_apply(uint32_t crc,
  const unsigned char* ram, size_t size,
  void (*write_word)(uint32_t address, uint32_t value));
 
+/* CPU/paused-owner TOOL compatibility. Validates the complete known SDK
+ * startup sequence before changing the two stack-argument instructions.
+ * A live stack and the heap policy are never changed by this helper. */
+void lrps2_patch_manager_ttt_retail_stack_configure(const char* serial,
+ uint32_t crc, int tool);
+int lrps2_patch_manager_ttt_retail_stack_apply(uint32_t crc,
+ const unsigned char* ram, size_t size,
+ void (*write_word)(uint32_t address, uint32_t value));
+
 /* Restart-time display request. AUTO variants require the global hint,
  * an exactly verified boot executable and a supported renderer. */
 #define LRPS2_PATCH_DISPLAY_OFF 0

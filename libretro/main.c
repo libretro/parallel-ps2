@@ -3414,8 +3414,10 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
  state_clear_ee_ram(address, 4u);
  memcpy(eeMem->Main + address, &value, 4);
 }
-static void patch_manager_apply_ttt_wide(void)
+static void patch_manager_apply_ttt(void)
 {
+ lrps2_patch_manager_ttt_retail_stack_apply(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch);
  lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch);
 }
@@ -3748,8 +3750,7 @@ bool retro_unserialize(const void* data, size_t size)
    state_clear_ee_ram);
 
  if (ok)
-  lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
-   ps2_exposed_ram, state_write_ee_patch);
+  patch_manager_apply_ttt();
 
 	if (!ok)
 	{
@@ -3912,8 +3913,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		fps = 0;
 		graphics = 0;
 	}
+	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
 	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
-	SetPatchManagerApply(ttt_wide >= 0 ? patch_manager_apply_ttt_wide : NULL);
+	SetPatchManagerApply(ttt_wide >= 0 ? patch_manager_apply_ttt : NULL);
 
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
