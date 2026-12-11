@@ -56,6 +56,7 @@
 #include "../common/WindowInfo.h"
 #include "../pcsx2/GS/GSVR.h"
 #include "../pcsx2/GS/GSEntry.h"
+#include "../pcsx2/Gif_Unit.h"
 #include "../pcsx2/GS/GSLibretroHooks.h"
 #include "../pcsx2/VMManager.h"
 #include "../pcsx2/GameDatabase.h"
@@ -3846,6 +3847,16 @@ bool retro_unserialize(const void* data, size_t size)
 		 * the EE recompiler and execution caches. */
 		vm_refresh_running_game_after_state_load();
 		irxRestoreTTTFastIO();
+  {
+   const unsigned char* movie = lrps2_patch_manager_display_movie_resume(
+    eeMem->Main, ps2_exposed_ram,
+    !gifUnit.gifPath[0].gifTag.isValid && !gifUnit.gifPath[1].gifTag.isValid &&
+    !gifUnit.gifPath[2].gifTag.isValid, state_clear_ee_ram);
+   /* state_read/GSfreeze and the ring drain have parked both producers.
+    * This complete register-only packet is consumed synchronously, with
+    * no draw, pipeline creation, extra snapshot or retained RAM borrow. */
+   if (movie) GSgifTransfer(movie, 7u);
+  }
 	}
 
 	/* Paused until the next retro_run, which presents the frame the

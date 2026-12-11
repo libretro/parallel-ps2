@@ -7,6 +7,7 @@
 #define TTT_CABLE_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_cable_67454c1e[] = {
+ {0x0039D494u, 0x2406000Cu},
  {0x000FDE84u, 0x45168000u},
  {0x000FDE90u, 0x0004402Bu},
  {0x000FDE94u, 0x000840C0u},
@@ -152,6 +153,7 @@ static const lrps2_patch_write_t ttt_cable_67454c1e[] = {
  {0x00454350u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_e84c9242[] = {
+ {0x0039D40Cu, 0x2406000Cu},
  {0x000FDE84u, 0x45168000u},
  {0x000FDE90u, 0x0004402Bu},
  {0x000FDE94u, 0x000840C0u},
@@ -297,6 +299,7 @@ static const lrps2_patch_write_t ttt_cable_e84c9242[] = {
  {0x00454250u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_0dd8941c[] = {
+ {0x0039DF24u, 0x2406000Cu},
  {0x000FDE84u, 0x45168000u},
  {0x000FDE90u, 0x0004402Bu},
  {0x000FDE94u, 0x000840C0u},
@@ -442,6 +445,7 @@ static const lrps2_patch_write_t ttt_cable_0dd8941c[] = {
  {0x00458700u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_d07e8f35[] = {
+ {0x0039DF24u, 0x2406000Cu},
  {0x000FDE84u, 0x45168000u},
  {0x000FDE90u, 0x0004402Bu},
  {0x000FDE94u, 0x000840C0u},
@@ -593,11 +597,12 @@ typedef struct ttt_cable_display_profile
  size_t count, code_count;
  uint32_t crt_mode, crt_dy, crt_dx, crt_dw, clear_first, dx;
  uint32_t panel_commit, panel_original;
+ uint32_t movie_frame_code;
 } ttt_cable_display_profile;
 static const ttt_cable_display_profile ttt_cable_profiles[] = {
- {0x67454C1Eu, ttt_cable_67454c1e, (sizeof(ttt_cable_67454c1e) / sizeof(ttt_cable_67454c1e[0])), 131u, 0x00398954u, 0x003F6B4Cu, 0x003F6B74u, 0x003F6AE8u, 0x0050D110u, 0xE8u, 0x003DC734u, 0x080E6594u},
- {0xE84C9242u, ttt_cable_e84c9242, (sizeof(ttt_cable_e84c9242) / sizeof(ttt_cable_e84c9242[0])), 131u, 0x003988CCu, 0x003F6AACu, 0x003F6AD4u, 0x003F6A48u, 0x0050D010u, 0xE8u, 0x003DC694u, 0x080E6572u},
- {0x0DD8941Cu, ttt_cable_0dd8941c, (sizeof(ttt_cable_0dd8941c) / sizeof(ttt_cable_0dd8941c[0])), 131u, 0x003993C4u, 0x003F7CFCu, 0x003F7D24u, 0x003F7C98u, 0x00511490u, 0xD8u, 0x003DD854u, 0x080E6838u},
- {0xD07E8F35u, ttt_cable_d07e8f35, (sizeof(ttt_cable_d07e8f35) / sizeof(ttt_cable_d07e8f35[0])), 131u, 0x003993C4u, 0x003F7CFCu, 0x003F7D24u, 0x003F7C98u, 0x00511490u, 0xD8u, 0x003DD854u, 0x080E6838u},
+ {0x67454C1Eu, ttt_cable_67454c1e, (sizeof(ttt_cable_67454c1e) / sizeof(ttt_cable_67454c1e[0])), 132u, 0x00398954u, 0x003F6B4Cu, 0x003F6B74u, 0x003F6AE8u, 0x0050D110u, 0xE8u, 0x003DC734u, 0x080E6594u, 0x0039D494u},
+ {0xE84C9242u, ttt_cable_e84c9242, (sizeof(ttt_cable_e84c9242) / sizeof(ttt_cable_e84c9242[0])), 132u, 0x003988CCu, 0x003F6AACu, 0x003F6AD4u, 0x003F6A48u, 0x0050D010u, 0xE8u, 0x003DC694u, 0x080E6572u, 0x0039D40Cu},
+ {0x0DD8941Cu, ttt_cable_0dd8941c, (sizeof(ttt_cable_0dd8941c) / sizeof(ttt_cable_0dd8941c[0])), 132u, 0x003993C4u, 0x003F7CFCu, 0x003F7D24u, 0x003F7C98u, 0x00511490u, 0xD8u, 0x003DD854u, 0x080E6838u, 0x0039DF24u},
+ {0xD07E8F35u, ttt_cable_d07e8f35, (sizeof(ttt_cable_d07e8f35) / sizeof(ttt_cable_d07e8f35[0])), 132u, 0x003993C4u, 0x003F7CFCu, 0x003F7D24u, 0x003F7C98u, 0x00511490u, 0xD8u, 0x003DD854u, 0x080E6838u, 0x0039DF24u},
 };
 #endif

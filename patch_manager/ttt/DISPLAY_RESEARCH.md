@@ -647,3 +647,32 @@ as resolved. Existing already-reordered stage buffers in an older mid-scene
 savestate are not reconstructed; load before stage construction (as in105)
 or reload the scene. The guard does not change original/OFF behavior or
 add regional graphics-stack support.
+
+
+### Movie target stride and initialized-state repair (USA1 FMV state)
+
+The movie constructor derives FRAME_1.FBW from the coded movie width,
+while Cable DISPFB reads the 768-pixel (FBW12) display layout. Movie source
+BITBLTBUF/TEX0 remain FBW10 for640coded pixels and must remain so. Set only
+the destination FRAME constructor argument to12 in Cable. Independent
+retail patterns identify USA2/USA1/PAL call delay slots39D494/39D40C/39DF24
+(the last shared by both PAL executables), calling the FRAME register writer.
+Their original SRA a2,a2,6 words are fingerprinted; VESA retains them.
+
+An initialized FMV state also contains its persistent seven-qword setup
+and the GS's old active context. Updating RAM alone removes much wrapping
+but leaves a stale partial strip. While both producers and the ring are
+parked, recognize the exact mode2 movie packet, patch only FRAME_1 from
+010A0000 to010C0000 and synchronously replay its register-only setup through
+the shared GS entry point. This rebinds both renderers without a draw or
+shader/pipeline work. No insertion into a partial GIF tag is permitted.
+Unknown, truncated, inactive, already-current and OFF/VESA packets are left
+alone. The borrowed guest packet is consumed before EE resume; no packet
+snapshot, allocation or retained pointer is added. Source textures, coded
+dimensions and movie decoding remain original.
+
+USA1 supplied-state and cold-playback captures establish the stride mismatch
+and repair. Regional mapping is independently fingerprinted and tested;
+regional movie runtime coverage is reported with the mailbox. Old complete
+Cable code prefixes migrate the known old constructor instruction after
+full validation, rejecting unknown code before any writes.

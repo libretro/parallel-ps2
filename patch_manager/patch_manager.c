@@ -606,6 +606,54 @@ static void ttt_crowd_resume(unsigned char* ram, size_t size,
  }
 }
 
+/* A loaded FMV may retain the old setup in RAM and in the GS. Return a
+ * borrowed seven-qword, register-only packet for immediate synchronous
+ * replay after the CPUs/ring are parked. Never insert into a partial tag.
+ * Constructors use the display stride; coded texture widths stay original. */
+const unsigned char* lrps2_patch_manager_display_movie_resume(unsigned char* ram,
+ size_t size, int packet_boundary, void (*clear)(uint32_t, uint32_t))
+{
+ static const uint32_t profiles[][4] = {
+  {0x67454C1Eu,0x0039D494u,0x008BF040u,0x005F5C20u},
+  {0xE84C9242u,0x0039D40Cu,0x008BEF40u,0x005F5B20u},
+  {0x0DD8941Cu,0x0039DF24u,0x008C2F40u,0x005F9B20u},
+  {0xD07E8F35u,0x0039DF24u,0x008C2F40u,0x005F9B20u}
+ };
+ static const uint32_t setup[28] = {
+  0x00008006u,0x10000000u,14u,0u,1u,0u,26u,0u,
+  0x010A0000u,0u,76u,0u,0u,0u,71u,0u,
+  0x02CF0000u,0u,64u,0u,0u,0u,24u,0u,5u,0u,8u,0u
+ };
+ const uint32_t* p = NULL;
+ unsigned i;
+ uint32_t value, pitch = 0x010C0000u;
+ uint16_t mode;
+ if (!ram || !clear || !packet_boundary || !s_display_active ||
+     s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE) return NULL;
+ for (i = 0; i < COUNT(profiles); i++)
+  if (profiles[i][0] == s_display_crc) p = profiles[i];
+ if (!p || p[1] > size || size - p[1] < 4u ||
+     p[2] > size || size - p[2] < sizeof(setup) ||
+     p[3] > size || size - p[3] < 2u) return NULL;
+ memcpy(&value, ram + p[1], 4);
+ memcpy(&mode, ram + p[3], 2);
+ if (value != 0x2406000Cu || mode != 2u) return NULL;
+ for (i = 0; i < COUNT(setup); i++)
+ {
+  memcpy(&value, ram + p[2] + i * 4u, 4);
+  /* SCISSOR Y comes from the movie's coded height. Preserve that
+   * bounded inclusive range; it is not the display's storage stride. */
+  if (i == 17u)
+  {
+   if (value & 0xFC00FFFFu) return NULL;
+  }
+  else if (value != setup[i]) return NULL;
+ }
+ clear(p[2] + 32u, 4u);
+ memcpy(ram + p[2] + 32u, &pitch, 4);
+ return ram + p[2];
+}
+
 /* Mode 5 deliberately skips the second mesh group at character select.
  * Progressive output exposes that group's old waist boundary. The boot
  * instruction enables both groups only on that mode's existing path.
@@ -645,7 +693,7 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
 {
  size_t i;
  uint32_t current, descriptor_low, descriptor_high;
- int cable_legacy = 0, ui_modern = 0;
+ int cable_legacy = 0, ui_modern = 0, movie_pitch_legacy = 0;
  const ttt_ui_profile* ui;
  unsigned ui_flags;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
@@ -696,6 +744,11 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
    if (p->address > size || size - p->address < 4u) return 0;
    memcpy(&current, ram + p->address, 4);
    if (current == p->value) continue;
+   if (p->address == s_display_cable->movie_frame_code && current == 0x00063183u)
+   {
+    movie_pitch_legacy = 1;
+    continue;
+   }
    if (ui_modern && current == ttt_ui_override(ui, p->address, p->value)) continue;
    if (cable_legacy && ((p->address == 0x000FDF38u && current == 0x8D2C0008u) ||
        (p->address == 0x000FDF3Cu && current == 0x8D2D000Cu) ||
@@ -732,6 +785,12 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
    clear(p->address, 4u);
    memcpy(ram + p->address, &p->value, 4);
   }
+ if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE && movie_pitch_legacy && !cable_legacy)
+ {
+  const uint32_t pitch_code = 0x2406000Cu;
+  clear(s_display_cable->movie_frame_code, 4u);
+  memcpy(ram + s_display_cable->movie_frame_code, &pitch_code, 4);
+ }
  for (i = 0; i < count; i++)
  {
   const ttt_display_resume_word* p = &words[i];

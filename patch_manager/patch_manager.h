@@ -136,6 +136,10 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count);
 /* Paused state-load owner only. Validate every immutable word before any
  * write; invalidate changed code through clear before replacing it. */
+/* Paused state repair only. A non-NULL seven-qword packet borrows RAM;
+ * consume it synchronously before resuming the EE or reusing its storage. */
+const unsigned char* lrps2_patch_manager_display_movie_resume(unsigned char* ram,
+ size_t size, int packet_boundary, void (*clear)(uint32_t, uint32_t));
 int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  size_t size, void (*clear)(uint32_t address, uint32_t bytes));
 
