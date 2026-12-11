@@ -101,6 +101,10 @@ extern "C" {
 extern size_t    LoadedPatchCount(void);
 extern IniPatch* LoadedPatch(size_t i);
 
+/* CPU-owner-only callback for guarded built-in patches, after pnach writes.
+ * NULL detaches it. No allocation or cross-thread publication is implied. */
+extern void SetPatchManagerApply(void (*apply)(void));
+
 /* Applies every loaded patch whose place is in place_mask, a set of
  * (1u << place) bits, in load order. */
 extern void ApplyLoadedPatches(unsigned place_mask);

@@ -738,6 +738,15 @@ IniPatch* LoadedPatch(size_t i)
 	return &s_patches[i];
 }
 
+/* Configured by the CPU's game-change owner. Called on that same owner
+ * after ordinary pnach writes, so a guarded Patch Manager hook sees the
+ * complete instruction group. No frontend callback runs here. */
+static void (*s_manager_apply)(void);
+void SetPatchManagerApply(void (*apply)(void))
+{
+ s_manager_apply = apply;
+}
+
 void ApplyLoadedPatches(unsigned place_mask)
 {
 	size_t i;
@@ -747,6 +756,7 @@ void ApplyLoadedPatches(unsigned place_mask)
 		if (place >= 0 && place < _PPT_END_MARKER && (place_mask & (1u << place)))
 			_ApplyPatch(&s_patches[i]);
 	}
+ if (s_manager_apply) s_manager_apply();
 }
 
 static void _ApplyDynaPatch(const struct dyna_patch* patch, u32 address)

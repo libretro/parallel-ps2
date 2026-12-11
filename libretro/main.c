@@ -231,10 +231,15 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
+#define PATCH_TTT_WIDESCREEN_KEY "pcsx2_patch_ttt_widescreen"
 /* What the GS takes off its field rate for a non-interlaced picture. */
 #define PATCH_PROGRESSIVE_HZ 0.11f
 /* The running game's lrps2_patch_title and 1, 0 for a game without
  * patches. */
+/* A recognized projection routine does not imply support for the USA
+ * game-loop, display, or I/O patches. Keep their options hidden until
+ * those per-build profiles are verified independently. */
+#define PATCH_GAME_TTT_WIDE_ONLY 3
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
@@ -314,7 +319,11 @@ static void update_patch_visibility(void)
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_FAST_IO_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_TTT_WIDESCREEN_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1 || show == PATCH_GAME_TTT_WIDE_ONLY;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_TTT_RENDERER_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
@@ -2023,7 +2032,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	/* A game with a Widescreen patch of its own is shown at that one's
 	 * aspect. */
 	switch (retro_atomic_load_acquire_int(&patch_game_found)
-				== LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1
+				> 0
 			? retro_atomic_load_acquire_int(&patch_widescreen)
 			: setting_hint_widescreen)
 	{
@@ -3394,6 +3403,16 @@ static void state_clear_ee_ram(u32 addr, u32 bytes)
 	mmap_UnprotectRamRange(addr, bytes);
 	Cpu->Clear(addr, bytes / 4);
 }
+static void state_write_ee_patch(uint32_t address, uint32_t value)
+{
+ state_clear_ee_ram(address, 4u);
+ memcpy(eeMem->Main + address, &value, 4);
+}
+static void patch_manager_apply_ttt_wide(void)
+{
+ lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch);
+}
 static void state_clear_ee_scratch(u32 addr, u32 bytes) { Cpu->Clear(0x70000000u + addr, bytes / 4); }
 static void state_clear_iop_ram(u32 addr, u32 bytes)    { psxCpu->Clear(addr, bytes / 4); }
 static void state_clear_vu0_micro(u32 addr, u32 bytes)  { CpuVU0->Clear(addr, bytes); }
@@ -3722,6 +3741,10 @@ bool retro_unserialize(const void* data, size_t size)
    lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
    state_clear_ee_ram);
 
+ if (ok)
+  lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
+   ps2_exposed_ram, state_write_ee_patch);
+
 	if (!ok)
 	{
 		if (have_backup && state_read(backup, backup_size, false))
@@ -3801,7 +3824,9 @@ bool emu_config_external_gameindex(void)
 static void patch_manager_game_changed(const char *serial, u32 game_crc)
 {
 	const int index       = lrps2_patch_manager_find(serial, game_crc);
-	const int title       = lrps2_patch_manager_title(index);
+	const int ttt_wide = lrps2_patch_manager_ttt_widescreen_find(serial, game_crc);
+	const int ttt_title = lrps2_patch_manager_ttt_widescreen_title(serial);
+	const int title       = ttt_title ? LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT : lrps2_patch_manager_title(index);
 	unsigned fps          = 0;
 	int graphics          = 0;
 	int interlaced        = 1;
@@ -3827,6 +3852,13 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			graphics = !strcmp(var.value, "enabled");
+		var.key = PATCH_TTT_WIDESCREEN_KEY;
+		var.value = NULL;
+		if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var))
+			var.value = NULL;
+		widescreen = (int)lrps2_patch_manager_ttt_widescreen_aspect(serial,
+			game_crc, var.value, (unsigned)setting_hint_widescreen);
+
 	}
 	else if (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
 	{
@@ -3868,13 +3900,23 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		}
 	}
 
+ /* A widescreen-only profile must not activate USA FPS/native patches. */
+	if (index < 0)
+	{
+		fps = 0;
+		graphics = 0;
+	}
+	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
+	SetPatchManagerApply(ttt_wide >= 0 ? patch_manager_apply_ttt_wide : NULL);
+
+
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
 	/* A non-interlaced picture keeps the vertical blank at the same rate. */
 	if (!interlaced)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
-	retro_atomic_store_release_int(&patch_game_found, title + 1);
+	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_WIDE_ONLY : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
 	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
@@ -4025,7 +4067,7 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 				setting_hint_game_enhancements,
 				/* A game with a Widescreen patch of its own takes that one. */
 				lrps2_patch_manager_title(lrps2_patch_manager_find(game_serial, game_crc))
-					== LRPS2_PATCH_TITLE_RIDGE_RACER_V ? 0 : setting_hint_widescreen,
+					>= 0 ? 0 : setting_hint_widescreen,
 				setting_hint_uncapped_framerate,
 				setting_hint_language_unlock,
 				fastcdvd);

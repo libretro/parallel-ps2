@@ -1484,6 +1484,24 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "auto"
    },
    {
+      "pcsx2_patch_ttt_widescreen",
+      "Patch Manager > Tekken Tag Tournament - Widescreen (Restart)",
+      "Widescreen (Restart)",
+      "Widens the 3D camera view while preserving vertical field of view. Supports the verified USA, European, Japanese and Korean executable revisions. HUD, menus and movies retain their original layout and stretch with the output aspect. Auto follows 'Widescreen hint'. Restart content to apply changes.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", "OFF" },
+         { "auto", "Auto" },
+         { "16:9", NULL },
+         { "16:10", NULL },
+         { "32:9", NULL },
+         { "21:9", NULL },
+         { NULL, NULL },
+      },
+      "auto"
+   },
+   {
       "pcsx2_patch_ttt_fps_unlock",
       "Patch Manager > Tekken Tag Tournament - FPS Unlock",
       "FPS Unlock",

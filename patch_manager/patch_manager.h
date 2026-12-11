@@ -97,6 +97,22 @@ extern int lrps2_patch_fields_shown_whole;
 const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
 		int enabled, size_t *count);
 
+/* Tekken widescreen has its own verified per-executable sites. Configure
+ * on the paused game-change owner; apply on the EE patch owner or paused
+ * state-load owner. write_word must invalidate changed EE code. A known
+ * CRC with unexpected instructions returns 0 without any writes. */
+int lrps2_patch_manager_ttt_widescreen_find(const char* serial, uint32_t crc);
+/* Recognized title serial is distinct from a supported executable. Auto
+ * follows a valid hint; unsupported executable/aspect requests stay stock. */
+int lrps2_patch_manager_ttt_widescreen_title(const char* serial);
+unsigned lrps2_patch_manager_ttt_widescreen_aspect(const char* serial,
+ uint32_t crc, const char* value, unsigned hint);
+void lrps2_patch_manager_ttt_widescreen_configure(const char* serial,
+ uint32_t crc, unsigned aspect);
+int lrps2_patch_manager_ttt_widescreen_apply(uint32_t crc,
+ const unsigned char* ram, size_t size,
+ void (*write_word)(uint32_t address, uint32_t value));
+
 /* Restart-time display request. AUTO variants require the global hint,
  * an exactly verified boot executable and a supported renderer. */
 #define LRPS2_PATCH_DISPLAY_OFF 0

@@ -4219,18 +4219,6 @@ int lrps2_ingame_patches(const char *serial,
 						break;
 				}
 			}
-			/* Tekken Tag Tournament (NTSC-U) [CRC: 67454C1E] */
-			else if (!strcmp(serial, "SLUS-20001")) 
-			{
-				static const char *const patches[] = {
-					"patch=0,EE,90402148,extended,0c1007f8",
-					"patch=0,EE,2034b014,extended,3c013f40",
-					"patch=0,EE,2034b018,extended,44810000",
-					"patch=0,EE,2034b020,extended,4600c602"
-				};
-				LOAD_PATCHES(patches);
-				log_cb(RETRO_LOG_INFO, "[PATCH] [Tekken Tag Tournament (NTSC-U)]: 16:9 (Hor+) Widescreen patch applied.\n");
-			}
 			/* Tekken 4 (NTSC-U) [CRC: 833FE0A4] */
 			else if (!strcmp(serial, "SLUS-20328")) 
 			{
@@ -4770,17 +4758,6 @@ int lrps2_ingame_patches(const char *serial,
 						}
 						break;
 				}
-			}
-			/* Tekken Tag Tournament (PAL) [CRC: 0DD8941C] */
-			else if (!strcmp(serial, "SCES-50001")) 
-			{
-				static const char *const patches[] = {
-					"patch=1,EE,0034b014,word,3c013f40",
-					"patch=1,EE,0034b018,word,44810000",
-					"patch=1,EE,0034b020,word,4600c602"
-				};
-				LOAD_PATCHES(patches);
-				log_cb(RETRO_LOG_INFO, "[PATCH] [Tekken Tag Tournament (PAL)]: 16:9 (Hor+) Widescreen patch applied.\n");
 			}
 		}
 		else if (!strncmp("SLES-", serial, strlen("SLES-")))
@@ -5652,29 +5629,6 @@ int lrps2_ingame_patches(const char *serial,
 				};
 				LOAD_PATCHES(patches);
 				log_cb(RETRO_LOG_INFO, "[PATCH] [Street Fighter EX3 (NTSC-J)]: 16:9 (Hor+) Widescreen patch applied.\n");
-			}
-			/* Tekken Tag Tournament (NTSC-J) [CRC: 06979F19 / 40DA9BB8] */
-			else if (!strcmp(serial, "SLPS-20015"))
-			{
-				if (     game_crc == 0x06979F19) 
-				{
-					static const char *const patches[] = {
-						"patch=1,EE,0034b004,word,3C013F4E",
-						"patch=1,EE,0034b008,word,44810000",
-						"patch=1,EE,0034b010,word,4600c602"
-					};
-					LOAD_PATCHES(patches);
-				}
-				else if (game_crc == 0x40DA9BB8) 
-				{
-					static const char *const patches[] = {
-						"patch=1,EE,0040AF4C,word,3c013f40",
-						"patch=1,EE,0040AF50,word,44810000",
-						"patch=1,EE,0040AF58,word,4600c602"
-					};
-					LOAD_PATCHES(patches);
-				}
-				log_cb(RETRO_LOG_INFO, "[PATCH] [Tekken Tag Tournament (NTSC-J)]: 16:9 (Hor+) Widescreen patch applied.\n");
 			}
 			/* Zettai Zetsumei Toshi (NTSC-J) [CRC: 3E359E0B] */
 			else if (!strcmp(serial, "SLPS-25113"))

@@ -114,6 +114,14 @@ static void test_log(enum retro_log_level level, const char* fmt, ...)
 extern "C" retro_log_printf_t log_cb = test_log;
 
 
+static unsigned manager_calls;
+static bool manager_saw_patch;
+static void check_manager_owner(void)
+{
+ manager_calls++;
+ manager_saw_patch = vtlb_memRead32(0x100u) == 0x12345678u;
+}
+
 int main(int argc, char** argv)
 {
 	const char* path = (argc > 1) ? argv[1] : "bin/resources/GameIndex.yaml";
@@ -262,6 +270,19 @@ int main(int argc, char** argv)
 			(int)(sizeof(cases) / sizeof(cases[0])) - case_fails,
 			(int)(sizeof(cases) / sizeof(cases[0])));
 	}
+
+ /* The manager hook must see the completed pnach writes, on the same
+  * patch owner, and detaching it must stop all calls. */
+ ForgetLoadedPatches();
+ LoadPatchesFromString("patch=1,EE,00000100,word,12345678");
+ SetPatchManagerApply(check_manager_owner);
+ ApplyLoadedPatches(1u << PPT_CONTINUOUSLY);
+ if (manager_calls != 1 || !manager_saw_patch) g_errors++;
+ SetPatchManagerApply(nullptr);
+ ApplyLoadedPatches(1u << PPT_CONTINUOUSLY);
+ if (manager_calls != 1) g_errors++;
+ ForgetLoadedPatches();
+ printf("dbparse: guarded manager callback ordering and detach checked\n");
 
 	return (g_errors != 0 || file_lines == 0);
 }

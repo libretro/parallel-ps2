@@ -66,6 +66,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 
 #include "ridge_racer_v/patches.h"
 
+#include "ttt/widescreen.h"
 #include "ttt/patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
