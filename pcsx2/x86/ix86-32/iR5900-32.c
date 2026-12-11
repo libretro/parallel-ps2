@@ -773,6 +773,11 @@ static void recLink(u32 newpc, s32* slot)
 	}
 }
 
+/* recAlloc's tables and recResetRaw's routes are made (see recAlloc) */
+static int s_recLutBuilt;
+static u32 s_recLutBuiltRam;
+static BASEBLOCK* s_recLutBuiltBase;
+
 static void recAlloc(void)
 {
 	BASEBLOCK* basepos;
@@ -792,6 +797,16 @@ static void recAlloc(void)
 	basepos += (PS2MEM_ROM1 / 4);
 	recROM2 = basepos;
 	basepos += (PS2MEM_ROM2 / 4);
+
+	/* The tables below follow the memory and the virtual map, not the
+	 * blocks: a reset (the code cache full) keeps them, and with them the
+	 * routes recVMapChanged has kept since. Made again only when the
+	 * recompiler is set up anew (recShutdown) or the RAM size changed. */
+	if (s_recLutBuilt && s_recLutBuiltRam == ps2_exposed_ram && s_recLutBuiltBase == recRAM)
+		goto inst_cache;
+	s_recLutBuilt     = 0;
+	s_recLutBuiltRam  = ps2_exposed_ram;
+	s_recLutBuiltBase = recRAM;
 
 	for (i = 0; i < REC_PAGES; i++)
 		recLUT_SetPage4K((u32)i, s_invalidBlockLUT, 0);
@@ -830,6 +845,7 @@ static void recAlloc(void)
 		recLUT_SetStatic(recROM2, 0xa000, i, i - 0x1e40);
 	}
 
+inst_cache:
 	if (s_pInstCache == NULL)
 	{
 		s_nInstCacheSize = EEINST_CACHE_ROOM;
@@ -900,15 +916,20 @@ static void recResetRaw(void)
 	vtlb_ClearLoadStoreInfo();
 	recTlbSitesClear();
 
-	/* The TLB's segments routed by what it maps now (recAlloc set them as
-	 * the segments map them), and kept so as it changes. No block or link
-	 * is listed: claiming memory clears nothing, unlinking scans nothing. */
+	/* The TLB's segments routed by what it maps now, when recAlloc made
+	 * its tables anew (it set them as the segments map them), and kept so
+	 * as it changes. No block or link is listed: claiming memory clears
+	 * nothing, unlinking scans nothing. */
+	if (!s_recLutBuilt)
 	{
 		u32 page;
 		memset(s_frameOwner, 0, sizeof(s_frameOwner));
 		memset(s_frameMappers, 0, sizeof(s_frameMappers));
-		for (page = 0; page < REC_PAGES; page++)
+		for (page = 0; page < 0x80000u; page++) /* kuseg */
 			recRoutePage(page);
+		for (page = 0xC0000u; page < REC_PAGES; page++) /* kseg2, kseg3 */
+			recRoutePage(page);
+		s_recLutBuilt = 1;
 	}
 	vtlb_VMapChanged = recVMapChanged;
 
@@ -925,6 +946,7 @@ static void recResetRaw(void)
 static void recShutdown(void)
 {
 	vtlb_VMapChanged = NULL;
+	s_recLutBuilt    = 0; /* the map is not followed any more */
 	code_reserve_release(&recMem);
 	vtlb_ReleaseLoadStoreInfo();
 	recTlbSitesRelease();
