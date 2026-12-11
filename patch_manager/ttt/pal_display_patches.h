@@ -9,6 +9,8 @@
 #define TTT_PAL_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
+ {0x003BED58u, 0x2406014Bu},
+ {0x003BED60u, 0x240701B1u},
  {0x00444300u, 0x71006C00u},
  {0x00444310u, 0x71009400u},
  {0x00444320u, 0x8F006C00u},
@@ -143,6 +145,8 @@ static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
  {0x0051CE40u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
+ {0x003BED58u, 0x2406014Bu},
+ {0x003BED60u, 0x240701B1u},
  {0x00444300u, 0x71006C00u},
  {0x00444310u, 0x71009400u},
  {0x00444320u, 0x8F006C00u},
@@ -328,6 +332,8 @@ static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_3[] = {
+ {0x003BED58u, 0x2406014Bu},
+ {0x003BED60u, 0x240701B1u},
  {0x00444300u, 0x71006C00u},
  {0x00444310u, 0x71009400u},
  {0x00444320u, 0x8F006C00u},

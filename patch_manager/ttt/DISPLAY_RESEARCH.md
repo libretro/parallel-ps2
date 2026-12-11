@@ -609,3 +609,17 @@ The helper remains bounded to 1024-byte scalar packets and validates the
 entire span before mutation. It grows from 576 to 624 bytes, with no new
 allocation or packet copy. Complete previous helper versions are accepted
 for paused savestate upgrades; damaged installations fail before writes.
+
+
+### Title carousel clipping (slot106)
+
+Stock rendering clips the title carousel to logical GS rows315..417,
+leaving the outer entries half hidden by the scrolling effect. Progressive
+output moves the 2D vertices down16lines relative to the stock draw offset,
+but the title call retained its old SCISSOR limits. Add16 to both Y limits
+(331..433), preserving the102-line span and all menu animation positions.
+Only two immediate operands in the title routine change; other clipping
+calls, alpha gradients and UI geometry are untouched. USA2.00 slot106
+matches the stock-resolution OFF mask with this correction. Independent
+USA1/PAL fingerprinting and exact old-state upgrades cover four CRCs.
+No extra guest instruction, host callback, allocation or copy is added.
