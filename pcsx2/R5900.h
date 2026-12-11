@@ -408,14 +408,17 @@ extern void Deci2Reset(void);
 #ifdef __cplusplus
 }
 #endif
-/* Memory.c's unmapped-page handlers raise it. */
+/* Memory.c's unmapped-page handlers raise them. */
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
 void cpuTlbMiss(u32 addr, u32 bd, u32 excode);
 void cpuTlbMod(u32 addr, u32 bd);
 u32 cpuStoreAddress(void);
 int cpuInsnIsStore(u32 code);
+#ifdef __cplusplus
+}
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
