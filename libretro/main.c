@@ -3274,7 +3274,13 @@ void retro_run(void)
 		return;
 	}
 
-	if ((enum vm_state)retro_atomic_load_acquire_int(&cpu_thread_state) == VM_STATE_PAUSED)
+	/* By the VM's state, which this thread sets (the load left it
+	 * Paused, cpu_thread_pause sets it, cpu_thread_resume clears it), not
+	 * by cpu_thread_state, the CPU thread's copy of it: on the first
+	 * retro_run that thread may not have looked at the state yet, the
+	 * copy is not Paused, the EE was not resumed, and nothing came but a
+	 * dupe a second later -- every frame after it a retro_run late. */
+	if (vm_get_state() == VM_STATE_PAUSED)
 	{
 		pad_input_latch();
 		cpu_thread_resume();
