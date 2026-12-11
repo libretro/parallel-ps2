@@ -60,6 +60,16 @@ typedef struct elf_word_fingerprint
  * mappings, the existing CRC and up to 128 file-backed virtual words.
  * Does not publish ELF globals; the caller owns f and its changed cursor.
  * Missing, overlapping or BSS-only word mappings fail closed. */
+typedef struct elf_word_profile
+{
+ u32 crc;
+ const elf_word_fingerprint* words;
+ u32 count;
+} elf_word_profile;
+/* Identify once, then verify the matching profile's mapped words. No
+ * ELF globals are published. Success writes the selected profile index. */
+bool elf_verify_iso_word_profiles(struct isofs_file* f,
+ const elf_word_profile* profiles, u32 count, u32* selected);
 bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
 	const elf_word_fingerprint* words, u32 count);
 bool elf_identify_host(const char* path, u32* crc, u32* entry);

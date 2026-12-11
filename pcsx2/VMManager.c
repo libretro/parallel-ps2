@@ -681,6 +681,7 @@ static void PrepareDisplayBacking(void)
  const char* base;
  char* p;
  int mode;
+ u32 selected;
 
  if (!lrps2_patch_manager_display_select(requested, hint, 1, renderer) ||
   CDVDsys_GetSourceType() != CDVD_SOURCE_ISO || s_elf_override[0])
@@ -691,20 +692,26 @@ static void PrepareDisplayBacking(void)
  for (p = boot_elf; *p; p++)
   if (*p == '/' || *p == 0x5C || *p == ':')
    base = p + 1;
- if (strncmp(base, "SLUS_200.01", 11) || (base[11] && base[11] != ';'))
+ if ((strncmp(base, "SLUS_200.01", 11) && strncmp(base, "SCES_500.01", 11)) || (base[11] && base[11] != ';'))
   return;
- /* The BIOS ignores the boot file's version suffix. The original USA
-  * pressing is the only supported image; do not infer regional support. */
+ /* The BIOS ignores the boot file's version suffix. Identify once and
+  * select only an exact executable/fingerprint profile. */
  p = strrchr(boot_elf, ';');
  if (p)
   *p = 0;
  if (strlcat(boot_elf, ";1", sizeof(boot_elf)) >= sizeof(boot_elf) ||
   !isofs_file_open(&file, NULL, boot_elf) ||
-  !elf_verify_iso_words(&file, TTT_DISPLAY_USA_CRC, ttt_display_usa_words, TTT_DISPLAY_USA_WORD_COUNT))
+  !elf_verify_iso_word_profiles(&file, ttt_display_boot_profiles,
+   (u32)(sizeof(ttt_display_boot_profiles) / sizeof(ttt_display_boot_profiles[0])), &selected))
   return;
+ if ((ttt_display_boot_profiles[selected].crc == TTT_DISPLAY_USA_CRC && strncmp(base, "SLUS_200.01", 11)) ||
+  (ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && strncmp(base, "SCES_500.01", 11))) return;
  mode = lrps2_patch_manager_display_select(requested, hint, 1, renderer);
  if (mode && gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE))
+ {
+  lrps2_patch_manager_display_profile(ttt_display_boot_profiles[selected].crc);
   lrps2_patch_manager_display_latch(mode);
+ }
 }
 
 bool vm_initialize(const VMBootParameters* boot_params)
@@ -713,6 +720,7 @@ bool vm_initialize(const VMBootParameters* boot_params)
 	static char bios_path[PCSX2_PATH_MAX];
 	gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE);
 	lrps2_patch_manager_display_latch(LRPS2_PATCH_DISPLAY_OFF);
+ lrps2_patch_manager_display_profile(0);
 	retro_atomic_store_release_int(&s_state, (int)VM_STATE_INITIALIZING);
 	s_vm_thread_id = sthread_get_current_thread_id();
 
@@ -865,6 +873,7 @@ void vm_shutdown(void)
 
 	mtgs_wait_for_close();
 	lrps2_patch_manager_display_latch(LRPS2_PATCH_DISPLAY_OFF);
+ lrps2_patch_manager_display_profile(0);
 	gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE);
 
 	PADshutdown();
@@ -1141,6 +1150,7 @@ void vm_game_starting_on_cpu_thread(void)
 {
 	UpdateRunningGame(false, true, false);
 	ApplyLoadedPatches((1u << PPT_ONCE_ON_LOAD) | (1u << PPT_COMBINED_0_1));
+	host_on_game_boot();
 }
 
 static void CheckForCPUConfigChanges(const Pcsx2Config* old_config)

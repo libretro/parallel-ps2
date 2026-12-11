@@ -36,6 +36,9 @@ const char* host_content_name(void);
 void* host_read_resource_file(const char* filename, int64_t* size);
 
 /* The running game changed; its serial is empty when none runs. */
+/* Actual ELF entry, even when a pre-entry state already published its
+ * identity. CPU owner only; this hook must not change VM settings. */
+void host_on_game_boot(void);
 void host_on_game_changed(const char* disc_path, const char* elf_override,
 	const char* game_serial, u32 game_crc);
 

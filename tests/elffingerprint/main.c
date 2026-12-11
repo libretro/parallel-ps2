@@ -6,6 +6,7 @@
 #include "CDVD/IsoFS/iso9660.h"
 static u8 image[2048], original[2048];
 static unsigned checks, failures, short_word;
+static u32 bytes_read;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; \
  printf("elffingerprint line %d: %s\n", __LINE__, #c); } } while (0)
 #ifdef __cplusplus
@@ -19,6 +20,7 @@ s32 isofs_file_read(isofs_file_t* f, void* dst, s32 len)
 {
  u32 n = (u32)len; if (n > f->length - f->offset) n = f->length - f->offset;
  if (short_word && n == 4) n--;
+ bytes_read += n;
  memcpy(dst, image + f->offset, n); f->offset += n; return (s32)n;
 }
 #ifdef __cplusplus
@@ -57,6 +59,29 @@ int main(void)
  memcpy(original, image, sizeof(image)); f->length = sizeof(image);
  ElfCRC = 123; ElfEntry = 456; strcpy(LastELF, "unchanged");
  CHECK(verify(f, words, 128)); CHECK(verify(f, words, 1));
+ {
+  elf_word_profile profiles[3];u32 selected=99;
+  profiles[0].crc=crc()^1u;profiles[0].words=words;profiles[0].count=128;
+  profiles[1]=profiles[0];profiles[1].crc=crc();
+  profiles[2]=profiles[0];profiles[2].crc=crc()^2u;
+  bytes_read=0;
+  CHECK(elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==1);
+  CHECK(bytes_read<=sizeof(image)+1024u);
+  CHECK(ElfCRC==123 && ElfEntry==456 && !strcmp(LastELF,"unchanged"));
+  profiles[2].crc=profiles[1].crc;bytes_read=0;selected=99;
+  CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==99 && !bytes_read);
+  profiles[2].crc=crc()^2u;profiles[1].crc=crc()^4u;
+  CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==99);
+  profiles[1].crc=crc();profiles[1].words=NULL;
+  CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==99);
+  profiles[1].words=words;
+  CHECK(!elf_verify_iso_word_profiles(f,profiles,0,&selected));
+  CHECK(!elf_verify_iso_word_profiles(f,profiles,17,&selected));
+  CHECK(!elf_verify_iso_word_profiles(f,NULL,3,&selected));
+  words[0].value^=1;CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));words[0].value^=1;
+  CHECK(selected==99);
+ }
+
  CHECK(!elf_verify_iso_words(f, crc() ^ 1, words, 128));
  CHECK(!verify(f, words, 129)); CHECK(!verify(f, words, 0));
  CHECK(!elf_verify_iso_words(NULL, crc(), words, 1));

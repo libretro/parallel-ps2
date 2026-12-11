@@ -1,7 +1,9 @@
 # Tekken Tag Tournament Display Enhancements
 
-Implemented target: USA SLUS-20001, ELF CRC `67454C1E`, with 100 verified
-file-backed word fingerprints. PAL and Japanese executables are unsupported.
+Implemented display targets: USA SLUS-20001 CRC `67454C1E`, and European
+SCES-50001 CRCs `0DD8941C` / `D07E8F35`, with 111 verified file-backed
+word fingerprints per code family. Other USA revisions and Japanese/Korean
+display profiles remain unsupported. PAL details are in PAL_DISPLAY_RESEARCH.md.
 This is a game patch coupled to renderer support, rather than a frontend
 deinterlacing switch.
 
@@ -16,13 +18,14 @@ Patch Manager / Display Enhancements offers:
 | AUTO (MAX FX) | PSMCT24 | PSMZ24 | 512x512 PSMCT16S |
 | OFF | Original | Original | Original |
 
-AUTO modes activate only when the no-interlacing hint is enabled at content
-load and the verified USA executable is loaded from a disc image using
-Vulkan GSdx or paraLLEl-GS. They select eight MiB of GS memory before renderer
-construction and VESA1-A 640x480 progressive output. Unsupported titles,
-renderers, ELF overrides and OFF retain four MiB and receive no display writes.
-Changing mode or hint requires restarting content. The old USA hint patch is
-removed; the global hint and other games' patches remain.
+AUTO modes follow Display Output Hint at content load. Stock and OFF retain
+four MiB and receive no display writes. Progressive (Cable) selects DTV 480p;
+Progressive (VESA), the default, selects VESA1-A 640x480. Supported progressive
+profiles allocate eight MiB before renderer construction and build a full
+640x480 framebuffer. Unsupported images, renderers and external ELF overrides
+retain the original path. Changing mode or hint requires restarting content.
+The old USA and PAL serial-only hint patches are removed. Other games keep
+their existing supported non-interlaced conversions.
 
 Save-state extensions record the active display mode. A mismatched mode is
 rejected before quiescing or changing emulated state. Older states are treated
@@ -293,9 +296,9 @@ Stock, OFF, cable AUTO, VESA AUTO, cable MAX at 90 FPS, and cable MAX FX at
 cover matching and cross-output rejection; rejection preserves all 32 MiB
 of EE RAM. Ten touched-unit MinGW/Apple shapes and C89/sanitizer plus
 MinGW/Wine output-policy tests pass. These are boot and state checks, not
-an exhaustive scene-by-scene gameplay or performance claim. The regional
-display reimplementation and PS3-style HUD work remain separate unfinished
-work. The old PAL database entry has not been called a progressive port.
+an exhaustive scene-by-scene gameplay or performance claim. Additional regional display ports and PS3-style HUD work remain unfinished.
+The PAL database entry was removed after its separate progressive
+reimplementation; see PAL_DISPLAY_RESEARCH.md.
 
 No payload copy or staging was introduced or removed: three output-specific
 boot words compose with the existing verified patch tables. Existing

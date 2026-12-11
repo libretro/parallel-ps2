@@ -14,6 +14,23 @@ static int s_display_hint;
 static int s_display_active;
 static int s_output_requested = LRPS2_DISPLAY_OUTPUT_VESA;
 static int s_output_active;
+static uint32_t s_display_crc;
+static int ttt_display_pal(void) { return s_display_crc == 0x0DD8941Cu || s_display_crc == 0xD07E8F35u; }
+void lrps2_patch_manager_display_profile(uint32_t crc)
+{
+ s_display_crc = crc == 0x67454C1Eu || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
+}
+int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
+{
+ return !s_display_active || (s_display_crc && crc == s_display_crc);
+}
+int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc)
+{
+ if (!serial) return 0;
+ if (!strcmp(serial, "SLUS-20001") && crc == 0x67454C1Eu) return 1;
+ return !strcmp(serial, "SCES-50001") && (crc == 0x0DD8941Cu || crc == 0xD07E8F35u);
+}
+
 
 int lrps2_patch_manager_output_mode(const char* value)
 {
@@ -36,9 +53,9 @@ uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t valu
  /* SetGsCrt mode 0x50, same 640x480 framebuffer and 2x horizontal
   * CRTC magnification. Centre 1280 clocks in the 1440-clock DTV area:
   * DX=232+(1440-1280)/2=312; DY=35. VESA keeps its verified offsets. */
- if (address == 0x00398954u) return 0x24060050u;
- if (address == 0x003F6B4Cu) return 0x26450023u;
- if (address == 0x003F6B74u) return 0x64E30138u;
+ if (address == (ttt_display_pal() ? 0x003993C4u : 0x00398954u)) return 0x24060050u;
+ if (address == (ttt_display_pal() ? 0x003F7CFCu : 0x003F6B4Cu)) return 0x26450023u;
+ if (address == (ttt_display_pal() ? 0x003F7D24u : 0x003F6B74u)) return 0x64E30138u;
  return value;
 }
 
@@ -105,6 +122,8 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
+#include "ttt/pal_display_patches.h"
+#include "ttt/pal_display_resume.h"
 
 typedef struct patch_manager_game
 {
@@ -378,25 +397,30 @@ int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 }
 
 
+static int ttt_display_supported_index(int index)
+{
+ return ttt_display_pal() ? index < 0 : ttt_expansion_supported(index);
+}
+
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
 {
 	*count = 0;
-	if (!ttt_expansion_supported(index))
+	if (!ttt_display_supported_index(index))
 		return NULL;
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO)
 	{
-		*count = COUNT(ttt_display_boot_1);
-		return ttt_display_boot_1;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_1) : COUNT(ttt_display_boot_1);
+		return ttt_display_pal() ? ttt_pal_display_boot_1 : ttt_display_boot_1;
 	}
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX)
 	{
-		*count = COUNT(ttt_display_boot_2);
-		return ttt_display_boot_2;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_2) : COUNT(ttt_display_boot_2);
+		return ttt_display_pal() ? ttt_pal_display_boot_2 : ttt_display_boot_2;
 	}
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 	{
-		*count = COUNT(ttt_display_boot_3);
-		return ttt_display_boot_3;
+		*count = ttt_display_pal() ? COUNT(ttt_pal_display_boot_3) : COUNT(ttt_display_boot_3);
+		return ttt_display_pal() ? ttt_pal_display_boot_3 : ttt_display_boot_3;
 	}
 	return NULL;
 }
@@ -404,10 +428,45 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count)
 {
 	*count = 0;
-	if (!ttt_expansion_supported(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+	if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 		return NULL;
-	*count = COUNT(ttt_display_periodic);
-	return ttt_display_periodic;
+	*count = ttt_display_pal() ? COUNT(ttt_pal_display_periodic) : COUNT(ttt_display_periodic);
+	return ttt_display_pal() ? ttt_pal_display_periodic : ttt_display_periodic;
+}
+
+static int ttt_display_apply_words(uint32_t crc, int boot,
+ const unsigned char* ram, size_t size,
+ void (*write_word)(uint32_t address, uint32_t value))
+{
+ const lrps2_patch_write_t* words;
+ size_t count, i;
+ uint32_t current, want;
+ int index;
+ if (!s_display_active || !s_display_crc || crc != s_display_crc) return 1;
+ if (!ram || !write_word) return 0;
+ index = ttt_display_pal() ? -1 : lrps2_patch_manager_find("SLUS-20001", crc);
+ words = boot ? lrps2_patch_manager_display_boot(index, s_display_active, &count) :
+  lrps2_patch_manager_display_periodic(index, s_display_active, &count);
+ if (!words || !count) return 0;
+ for (i = 0; i < count; i++)
+  if (words[i].address > size || size - words[i].address < 4u) return 0;
+ for (i = 0; i < count; i++)
+ {
+  want = boot ? lrps2_patch_manager_display_output_word(words[i].address, words[i].value) : words[i].value;
+  memcpy(&current, ram + words[i].address, 4);
+  if (current != want) write_word(words[i].address, want);
+ }
+ return 1;
+}
+int lrps2_patch_manager_display_apply_boot(uint32_t crc, const unsigned char* ram,
+ size_t size, void (*write_word)(uint32_t address, uint32_t value))
+{
+ return ttt_display_apply_words(crc, 1, ram, size, write_word);
+}
+int lrps2_patch_manager_display_apply_periodic(uint32_t crc, const unsigned char* ram,
+ size_t size, void (*write_word)(uint32_t address, uint32_t value))
+{
+ return ttt_display_apply_words(crc, 0, ram, size, write_word);
 }
 
 int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
@@ -415,19 +474,28 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
 {
  size_t i;
  uint32_t current;
- if (!ttt_expansion_supported(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+ const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_resume_words;
+ const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : COUNT(ttt_display_resume_words);
+ if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
   return 1;
  if (!ram || !clear) return 0;
- for (i = 0; i < COUNT(ttt_display_resume_words); i++)
+ if (ttt_display_pal() && mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
  {
-  const ttt_display_resume_word* p = &ttt_display_resume_words[i];
+  if (size < 0x00356C3Cu) return 0;
+  memcpy(&current, ram + 0x00356C38u, 4);
+  if (current != 0x34E71B80u) return 0;
+ }
+
+ for (i = 0; i < count; i++)
+ {
+  const ttt_display_resume_word* p = &words[i];
   if (p->address > size || size - p->address < 4u) return 0;
   memcpy(&current, ram + p->address, 4);
   if (current != p->original && current != p->value) return 0;
  }
- for (i = 0; i < COUNT(ttt_display_resume_words); i++)
+ for (i = 0; i < count; i++)
  {
-  const ttt_display_resume_word* p = &ttt_display_resume_words[i];
+  const ttt_display_resume_word* p = &words[i];
   memcpy(&current, ram + p->address, 4);
   if (current == p->value) continue;
   clear(p->address, 4u);

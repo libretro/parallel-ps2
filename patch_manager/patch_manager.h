@@ -153,6 +153,16 @@ enum lrps2_display_output_hint {
  LRPS2_DISPLAY_OUTPUT_VESA = 2
 };
 #define LRPS2_DISPLAY_STATE_CABLE 8
+int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc);
+void lrps2_patch_manager_display_profile(uint32_t crc);
+int lrps2_patch_manager_display_crc_compatible(uint32_t crc);
+/* Boot and recurring ownership are separate: initialization is never
+ * repeated by a frame callback, including after a pre-entry autoload. */
+int lrps2_patch_manager_display_apply_boot(uint32_t crc, const unsigned char* ram,
+ size_t size, void (*write_word)(uint32_t address, uint32_t value));
+int lrps2_patch_manager_display_apply_periodic(uint32_t crc, const unsigned char* ram,
+ size_t size, void (*write_word)(uint32_t address, uint32_t value));
+
 int lrps2_patch_manager_output_mode(const char* value);
 void lrps2_patch_manager_output_request(int output);
 int lrps2_patch_manager_output_active(void);

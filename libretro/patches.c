@@ -727,19 +727,6 @@ int lrps2_ingame_patches(const char *serial,
 				LOAD_PATCHES(patches);
 				log_cb(RETRO_LOG_INFO, "[PATCH] [Soulcalibur III (PAL)]: Progressive scan mode (480p) enabled at startup.\n");
 			}
-			/* Tekken Tag Tournament (PAL) [CRC: 0DD8941C] */
-			else if (!strcmp(serial, "SCES-50001")) 
-			{
-				static const char *const patches[] = {
-					"patch=0,EE,203993D0,extended,0000382D",
-					"patch=0,EE,10399580,extended,240700E0",
-					"patch=0,EE,103995A8,extended,240701C0",
-					"patch=0,EE,203995B8,extended,0000502D",
-					"patch=0,EE,2039DDE8,extended,0000382D"
-				};
-				LOAD_PATCHES(patches);
-				log_cb(RETRO_LOG_INFO, "[PATCH] [Tekken Tag Tournament (PAL)]: Full-height backbuffer patch applied.\n");
-			}
 			/* Tekken 4 (PAL) */
 			else if (!strcmp(serial, "SCES-50878"))
 			{

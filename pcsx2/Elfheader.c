@@ -113,12 +113,12 @@ bool elf_identify_iso(struct isofs_file* f, u32* crc, u32* entry)
 	return elf_identify(elf_read_iso, f, f->length, crc, entry);
 }
 
-bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
+static bool elf_verify_iso_mapped_words(struct isofs_file* f,
 	const elf_word_fingerprint* words, u32 count)
 {
 	ELF_HEADER h;
 	u32 seen[4] = {0, 0, 0, 0};
-	u32 sum, entry, i, j;
+	u32 i, j;
 	if (!f || !words || !count || count > 128 || f->length < sizeof(h))
 		return false;
 	for (j = 0; j < count; j++)
@@ -129,8 +129,6 @@ bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
 	if (memcmp(h.e_ident, "\177ELF\1\1\1", 7) || h.e_type != 2 || h.e_machine != 8
 		|| h.e_version != 1 || h.e_ehsize != sizeof(h) || h.e_phentsize != 32 || !h.e_phnum
 		|| h.e_phoff > f->length || h.e_phnum > (f->length - h.e_phoff) / 32)
-		return false;
-	if (isofs_file_seek(f, 0) != 0 || !elf_identify_iso(f, &sum, &entry) || sum != crc)
 		return false;
 	for (i = 0; i < h.e_phnum; i++)
 	{
@@ -169,6 +167,36 @@ bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
 		if (!(seen[j / 32] & (1u << (j & 31))))
 			return false;
 	return true;
+}
+
+bool elf_verify_iso_word_profiles(struct isofs_file* f,
+ const elf_word_profile* profiles, u32 count, u32* selected)
+{
+ u32 crc, entry, i, j;
+ if (!f || !profiles || !count || count > 16u) return false;
+ for (i = 0; i < count; i++)
+ {
+  if (!profiles[i].words || !profiles[i].count || profiles[i].count > 128u) return false;
+  for (j = 0; j < i; j++) if (profiles[j].crc == profiles[i].crc) return false;
+ }
+ if (isofs_file_seek(f, 0) != 0 || !elf_identify_iso(f, &crc, &entry)) return false;
+ for (i = 0; i < count; i++)
+  if (profiles[i].crc == crc)
+  {
+   if (!elf_verify_iso_mapped_words(f, profiles[i].words, profiles[i].count)) return false;
+   if (selected) *selected = i;
+   return true;
+  }
+ return false;
+}
+bool elf_verify_iso_words(struct isofs_file* f, u32 crc,
+ const elf_word_fingerprint* words, u32 count)
+{
+ elf_word_profile profile;
+ profile.crc = crc;
+ profile.words = words;
+ profile.count = count;
+ return elf_verify_iso_word_profiles(f, &profile, 1u, NULL);
 }
 
 bool elf_identify_host(const char* path, u32* crc, u32* entry)

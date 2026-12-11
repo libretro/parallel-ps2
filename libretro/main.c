@@ -242,6 +242,7 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_GAME_TTT_REGIONAL 3
 #define PATCH_TTT_CAP_FAST_IO 1
 #define PATCH_TTT_CAP_XRAM 2
+#define PATCH_TTT_CAP_DISPLAY 4
 static retro_atomic_int_t patch_ttt_features;
 static int patch_ttt_features_shown = -1;
 static retro_atomic_int_t patch_game_found;
@@ -320,6 +321,7 @@ static void update_patch_visibility(void)
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_DISPLAY_KEY;
+		option_display.visible = (features & PATCH_TTT_CAP_DISPLAY) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_EXPANSION_KEY;
 		option_display.visible = (features & PATCH_TTT_CAP_XRAM) != 0;
@@ -3443,6 +3445,21 @@ static void patch_manager_apply_ttt(void)
  lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch);
 }
+static void patch_manager_apply_ttt_display(void)
+{
+ lrps2_patch_manager_display_apply_periodic(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch);
+ patch_manager_apply_ttt();
+}
+
+void host_on_game_boot(void)
+{
+ lrps2_patch_manager_display_apply_boot(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch);
+ lrps2_patch_manager_display_apply_periodic(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch);
+}
+
 static void state_clear_ee_scratch(u32 addr, u32 bytes) { Cpu->Clear(0x70000000u + addr, bytes / 4); }
 static void state_clear_iop_ram(u32 addr, u32 bytes)    { psxCpu->Clear(addr, bytes / 4); }
 static void state_clear_vu0_micro(u32 addr, u32 bytes)  { CpuVU0->Clear(addr, bytes); }
@@ -3561,6 +3578,15 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 			"at offset %d (tag '%.31s')\n", __func__, loadme.idx, loadme.tagspace);
 		return false;
 	}
+
+ /* Display tables belong to the verified executable, even where two
+  * regional profiles have the same backing size and quality/output tag.
+  * An unstarted BIOS backup remains valid for transactional rollback. */
+ if ((g_GameStarted || (g_GameLoading && ElfCRC)) && !lrps2_patch_manager_display_crc_compatible(ElfCRC))
+ {
+  log_cb(RETRO_LOG_ERROR, "%s: state executable differs from the verified display profile.\n", __func__);
+  return false;
+ }
 
 	if ((restore_ttt_cache || (memory_tag && !strcmp(memory_tag, "TTTXRAM"))) && (!(g_GameStarted || g_GameLoading) ||
 		!lrps2_patch_manager_ttt_expansion(DiscSerial, ElfCRC, "Auto", ps2_exposed_ram, ps2_exposed_iop_ram)))
@@ -3775,7 +3801,7 @@ bool retro_unserialize(const void* data, size_t size)
 	GSSnapshotLoad = false;
  /* Existing enhanced states keep their game progress and mutable templates.
   * Upgrade only verified immutable display code while both CPUs are parked. */
- if (ok && lrps2_patch_manager_display_active())
+ if (ok && lrps2_patch_manager_display_active() && ElfCRC && g_GameStarted)
   ok = lrps2_patch_manager_display_resume(
    lrps2_patch_manager_find("SLUS-20001", ElfCRC),
    lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
@@ -3785,7 +3811,10 @@ bool retro_unserialize(const void* data, size_t size)
   ok = lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
    ps2_exposed_ram, state_write_ee_patch);
  if (ok)
-  patch_manager_apply_ttt();
+ {
+  if (lrps2_patch_manager_display_active()) patch_manager_apply_ttt_display();
+  else patch_manager_apply_ttt();
+ }
 
 	if (!ok)
 	{
@@ -3950,7 +3979,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	}
 	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
 	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
-	SetPatchManagerApply(ttt_wide >= 0 ? patch_manager_apply_ttt : NULL);
+	SetPatchManagerApply(ttt_wide >= 0 ?
+  (display ? patch_manager_apply_ttt_display : patch_manager_apply_ttt) : NULL);
 
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
@@ -3961,7 +3991,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
 	retro_atomic_store_release_int(&patch_ttt_features,
   (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
-  (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0));
+  (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0) |
+  (lrps2_patch_manager_display_supported(serial, game_crc) ? PATCH_TTT_CAP_DISPLAY : 0));
 	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_REGIONAL : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
@@ -3996,22 +4027,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
 	lrps2_ttt_pose_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
 		(fps == 90 || fps == 120), graphics);
-	writes = lrps2_patch_manager_display_boot(index, display, &count);
-	for (i = 0; i < count; i++)
-	{
-		char line[48];
-		snprintf(line, sizeof(line), "patch=0,EE,%08X,word,%08X",
-			(unsigned)writes[i].address, (unsigned)lrps2_patch_manager_display_output_word(writes[i].address, writes[i].value));
-		LoadPatchesFromString(line);
-	}
-	writes = lrps2_patch_manager_display_periodic(index, display, &count);
-	for (i = 0; i < count; i++)
-	{
-		char line[48];
-		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
-			(unsigned)writes[i].address, (unsigned)writes[i].value);
-		LoadPatchesFromString(line);
-	}
+	/* Typed display writes are owned by the actual game-entry hook and
+	 * recurring callback, so a pre-entry autoload cannot lose them when
+	 * the ordinary pnach list is rebuilt during entry compilation. */
 	if (display)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, %s 640x480 at %u mHz.\n", serial, display, lrps2_patch_manager_output_active() == LRPS2_DISPLAY_OUTPUT_CABLE ? "DTV 480p" : "VESA", vesa_mhz);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
