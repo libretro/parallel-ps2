@@ -197,6 +197,8 @@ static void sl_put32(unsigned char* p, unsigned v)
 #define SL_B(off)             (0x10000000u | ((off) & 0xFFFFu))
 #define SL_SLL(rd, rt, sa)    (0x00000000u | ((rt) << 16) | ((rd) << 11) | ((sa) << 6))
 #define SL_MTC0(rt, rd)       (0x40800000u | ((rt) << 16) | ((rd) << 11))
+#define SL_MFC0(rt, rd)       (0x40000000u | ((rt) << 16) | ((rd) << 11))
+#define SL_SRL(rd, rt, sa)    (0x00000002u | ((rt) << 16) | ((rd) << 11) | ((sa) << 6))
 #define SL_TLBWI              0x42000002u
 #define SL_JR(rs)             (0x00000008u | ((rs) << 21))
 
@@ -4304,7 +4306,16 @@ static int sl_write_bios(const char* path)
 		for (k = 0; k < 4; k++)
 			sl_put32(pk + i * 16 + k * 4, s_qw[i][k]);
 
-	pc = sl_emit(rom, 0, SL_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
+	/* The IOP starts at the reset vector too: it spins here (PRId 0x1F;
+	 * the EE's is 0x2E20) instead of running the EE's program into its
+	 * own address space. */
+	pc = sl_emit(rom, 0, SL_MFC0(8, 15));
+	pc = sl_emit(rom, pc, SL_SRL(8, 8, 8));
+	pc = sl_emit(rom, pc, SL_BNE(8, 0, 3));                          /* the EE: on, at 24       */
+	pc = sl_emit(rom, pc, 0);
+	pc = sl_emit(rom, pc, SL_B(0xFFFFu));                            /* the IOP: here for good  */
+	pc = sl_emit(rom, pc, 0);
+	pc = sl_emit(rom, pc, SL_LUI(8, 0xB200));                        /* t0 = GS privileged regs */
 	pc = sl_emit_store64(rom, pc, 8, 0x00, 0, s_display_off ? 0 : s_pmode); /* PMODE                */
 	/* SWDRAW_NTSC: SMODE1 for NTSC where the case sets none, a display
 	 * every renderer shows (tests/pgsgolden). */

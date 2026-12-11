@@ -334,7 +334,16 @@ static int fp_write_bios(const char* path)
 	FILE* f;
 	unsigned pc, loop, wait, i;
 	memset(rom, 0, sizeof(rom));
-	pc = fp_emit(rom, 0, FP_LUI(8, 0xB200));
+	/* The IOP starts at the reset vector too: it spins here (PRId 0x1F;
+	 * the EE's is 0x2E20) instead of running the EE's program into its
+	 * own address space. mfc0 t0, PRId; srl t0, t0, 8; bne t0, zero, 24 */
+	pc = fp_emit(rom, 0, 0x40087800u);
+	pc = fp_emit(rom, pc, 0x00084202u);
+	pc = fp_emit(rom, pc, 0x15000003u);
+	pc = fp_emit(rom, pc, 0);
+	pc = fp_emit(rom, pc, 0x1000FFFFu);                                   /* the IOP: here for good  */
+	pc = fp_emit(rom, pc, 0);
+	pc = fp_emit(rom, pc, FP_LUI(8, 0xB200));
 	pc = fp_emit_store64(rom, pc, 8, 0x00, 0, 0xFF25u);
 	pc = fp_emit_store64(rom, pc, 8, 0x20, 0, 1u);
 	pc = fp_emit_store64(rom, pc, 8, 0x70, 0, 10u << 9);

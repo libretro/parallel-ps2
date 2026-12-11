@@ -196,7 +196,16 @@ static int sl_write_bios(const char* path)
 	FILE* f;
 	unsigned pc, loop, wait;
 	memset(rom, 0, sizeof(rom));
-	pc = sl_emit(rom, 0, SL_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
+	/* The IOP starts at the reset vector too: it spins here (PRId 0x1F;
+	 * the EE's is 0x2E20) instead of running the EE's program into its
+	 * own address space. mfc0 t0, PRId; srl t0, t0, 8; bne t0, zero, 24 */
+	pc = sl_emit(rom, 0, 0x40087800u);
+	pc = sl_emit(rom, pc, 0x00084202u);
+	pc = sl_emit(rom, pc, 0x15000003u);
+	pc = sl_emit(rom, pc, 0);
+	pc = sl_emit(rom, pc, 0x1000FFFFu);                                   /* the IOP: here for good  */
+	pc = sl_emit(rom, pc, 0);
+	pc = sl_emit(rom, pc, SL_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
 	pc = sl_emit_store64(rom, pc, 8, 0x00, 0, 0xFF25u);              /* PMODE: RC1, alpha FF    */
 	pc = sl_emit_store64(rom, pc, 8, 0x20, 0, 1u);                   /* SMODE2: interlaced      */
 	pc = sl_emit_store64(rom, pc, 8, 0x70, 0, 10u << 9);             /* DISPFB1: 640 wide       */

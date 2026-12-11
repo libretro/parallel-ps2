@@ -188,7 +188,13 @@ static void build_bios(void)
 	unsigned i;
 
 	memset(s_rom, 0, sizeof(s_rom));
-	at_rom(ROM_BASE);         j("body"); nop();
+	/* The IOP starts at the reset vector too: it spins (PRId 0x1F; the
+	 * EE's is 0x2E20), so it runs none of this. */
+	at_rom(ROM_BASE);
+	mfc0(k0, 15); srl(k0, k0, 8);
+	branch(0x04, k0, zero, "iop"); nop(); /* beq */
+	j("body"); nop();
+	label("iop"); branch(0x04, zero, zero, "iop"); nop();
 	at_rom(ROM_BASE + 0x200); j("handler"); nop(); /* refill, BEV */
 	at_rom(ROM_BASE + 0x380); j("handler"); nop(); /* general, BEV */
 

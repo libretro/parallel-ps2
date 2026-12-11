@@ -228,7 +228,15 @@ static int sb_write_bios(const char* path)
 	FILE* f;
 	unsigned pc, loop, wait;
 	memset(rom, 0, sizeof(rom));
-	pc = 0;
+	/* The IOP starts at the reset vector too: it spins here (PRId 0x1F;
+	 * the EE's is 0x2E20) instead of running the EE's program into its
+	 * own address space. mfc0 t0, PRId; srl t0, t0, 8; bne t0, zero, 24 */
+	pc = sb_emit(rom, 0, 0x40087800u);
+	pc = sb_emit(rom, pc, 0x00084202u);
+	pc = sb_emit(rom, pc, 0x15000003u);
+	pc = sb_emit(rom, pc, 0);
+	pc = sb_emit(rom, pc, 0x1000FFFFu);                                   /* the IOP: here for good  */
+	pc = sb_emit(rom, pc, 0);
 	/* Distinguish the upper IOP bank from the retail mirror through EE loads. */
 	pc = sb_emit(rom, pc, SB_LUI(8, 0xBC1F));
 	pc = sb_emit(rom, pc, SB_ORI(9, 0, 0x11));

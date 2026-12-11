@@ -272,7 +272,16 @@ static int lt_write_bios(const char* path, int progressive)
 		for (k = 0; k < 4; k++)
 			lt_put32(rom + LT_PACKET_ROM + i * 16 + k * 4, s_packet[i][k]);
 
-	pc = lt_emit(rom, 0, LT_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
+	/* The IOP starts at the reset vector too: it spins here (PRId 0x1F;
+	 * the EE's is 0x2E20) instead of running the EE's program into its
+	 * own address space. mfc0 t0, PRId; srl t0, t0, 8; bne t0, zero, 24 */
+	pc = lt_emit(rom, 0, 0x40087800u);
+	pc = lt_emit(rom, pc, 0x00084202u);
+	pc = lt_emit(rom, pc, 0x15000003u);
+	pc = lt_emit(rom, pc, 0);
+	pc = lt_emit(rom, pc, 0x1000FFFFu);                                   /* the IOP: here for good  */
+	pc = lt_emit(rom, pc, 0);
+	pc = lt_emit(rom, pc, LT_LUI(8, 0xB200));                         /* t0 = GS privileged regs */
 	pc = lt_emit_store64(rom, pc, 8, 0x00, 0, 0xFF25u);              /* PMODE: RC1, alpha FF    */
 	pc = lt_emit_store64(rom, pc, 8, 0x10, 0x7, 0x40834504u);        /* SMODE1: NTSC            */
 	pc = lt_emit_store64(rom, pc, 8, 0x20, 0, progressive ? 0 : 1);  /* SMODE2: interlaced      */
