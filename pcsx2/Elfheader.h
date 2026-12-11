@@ -51,13 +51,14 @@ extern char LastELF[];
 
 /* The CRC and entry point of an ELF on the disc, or at a host path. */
 bool elf_identify_iso(struct isofs_file* f, u32* crc, u32* entry);
+#define ELF_WORD_FINGERPRINT_MAX 256u
 typedef struct elf_word_fingerprint
 {
 	u32 address;
 	u32 value;
 } elf_word_fingerprint;
 /* Paused boot-time verification. Checks ELF32 little-endian MIPS load
- * mappings, the existing CRC and up to 128 file-backed virtual words.
+ * mappings, the existing CRC and up to 256 file-backed virtual words.
  * Does not publish ELF globals; the caller owns f and its changed cursor.
  * Missing, overlapping or BSS-only word mappings fail closed. */
 typedef struct elf_word_profile

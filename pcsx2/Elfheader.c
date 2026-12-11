@@ -117,9 +117,9 @@ static bool elf_verify_iso_mapped_words(struct isofs_file* f,
 	const elf_word_fingerprint* words, u32 count)
 {
 	ELF_HEADER h;
-	u32 seen[4] = {0, 0, 0, 0};
+	u32 seen[ELF_WORD_FINGERPRINT_MAX / 32u] = {0};
 	u32 i, j;
-	if (!f || !words || !count || count > 128 || f->length < sizeof(h))
+	if (!f || !words || !count || count > ELF_WORD_FINGERPRINT_MAX || f->length < sizeof(h))
 		return false;
 	for (j = 0; j < count; j++)
 		if (words[j].address & 3u)
@@ -176,7 +176,7 @@ bool elf_verify_iso_word_profiles(struct isofs_file* f,
  if (!f || !profiles || !count || count > 16u) return false;
  for (i = 0; i < count; i++)
  {
-  if (!profiles[i].words || !profiles[i].count || profiles[i].count > 128u) return false;
+  if (!profiles[i].words || !profiles[i].count || profiles[i].count > ELF_WORD_FINGERPRINT_MAX) return false;
   for (j = 0; j < i; j++) if (profiles[j].crc == profiles[i].crc) return false;
  }
  if (isofs_file_seek(f, 0) != 0 || !elf_identify_iso(f, &crc, &entry)) return false;

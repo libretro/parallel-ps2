@@ -20,7 +20,7 @@ int main(void)
   assert(!lrps2_patch_manager_display_apply_boot(0xe84c9242u,ram,0,put) && !writes);
   assert(lrps2_patch_manager_display_apply_boot(0xe84c9242u,ram,sizeof(ram),put) && writes);
   assert(get(0x3988ccu)==0x24060050u);
-  assert(get(0x3f6aacu)==0x26450023u && get(0x3f6ad4u)==0x64e30138u);
+  assert(get(0x3f6aacu)==0x26450023u && get(0x3f6ad4u)==0x64e300e8u);
   if(mode==3)assert(get(0x46b0a0u)==0x0a0800d2u && get(0x356be0u)==0x34e71a40u);
   writes=0;assert(lrps2_patch_manager_display_apply_boot(0xe84c9242u,ram,sizeof(ram),put) && !writes);
   assert(lrps2_patch_manager_display_apply_periodic(0xe84c9242u,ram,sizeof(ram),put));

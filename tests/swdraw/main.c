@@ -229,6 +229,7 @@ static unsigned sl_emit_store64(unsigned char* rom, unsigned pc, unsigned base,
  * height less one, which the case may change. */
 static unsigned      s_disp_fbw = 10;
 static unsigned      s_disp_dh  = 447;
+static unsigned      s_disp_dw = 2559, s_disp_dx = 636, s_disp_dy = 50, s_disp_magh = 3;
 static unsigned      s_smode2   = 1;       /* interlaced */
 static unsigned      s_smode1_hi, s_smode1_lo; /* SMODE1, written when set */
 static unsigned      s_display_off;        /* PMODE 0, DISPFB1 and DISPLAY1 left unset */
@@ -4320,13 +4321,13 @@ static int sl_write_bios(const char* path)
 	if (!s_display_off)
 	{
 		pc = sl_emit_store64(rom, pc, 8, 0x70, 0, (s_disp_fbw << 9) | (s_disp_psm << 15)); /* DISPFB1 */
-		pc = sl_emit_store64(rom, pc, 8, 0x80, 2559u | (s_disp_dh << 12), /* DISPLAY1            */
-			636u | (50u << 12) | (3u << 23));
+		pc = sl_emit_store64(rom, pc, 8, 0x80, s_disp_dw | (s_disp_dh << 12), /* DISPLAY1            */
+			s_disp_dx | (s_disp_dy << 12) | (s_disp_magh << 23));
 		if (s_circuit2)
 		{
 			pc = sl_emit_store64(rom, pc, 8, 0x90, 0, s_disp2_fbp | (s_disp_fbw << 9) | (s_disp_psm << 15)); /* DISPFB2 */
-			pc = sl_emit_store64(rom, pc, 8, 0xA0, 2559u | (s_disp_dh << 12), /* DISPLAY2        */
-				636u | (50u << 12) | (3u << 23));
+			pc = sl_emit_store64(rom, pc, 8, 0xA0, s_disp_dw | (s_disp_dh << 12), /* DISPLAY2        */
+				s_disp_dx | (s_disp_dy << 12) | (s_disp_magh << 23));
 		}
 	}
 	/* Copy the quadwords: t3 = ROM source, t4 = RAM destination, t6 = words. */

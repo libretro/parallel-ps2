@@ -25,6 +25,14 @@ static const ttt_widescreen_profile ttt_widescreen_profiles[] = {
 #define TTT_WIDE_FACTOR 0x000FDE80u
 static int s_ttt_wide_profile = -1;
 static unsigned s_ttt_wide_aspect;
+static uint32_t s_ttt_wide_projection;
+static void ttt_wide_cache_projection(void)
+{
+ static const uint32_t stock[] = {0, 0x3F400000u, 0x3F555555u, 0x3F124925u, 0x3EC00000u};
+ static const uint32_t cable[] = {0x3F900000u, 0x3F580000u, 0x3F700000u, 0x3F249249u, 0x3ED80000u};
+ s_ttt_wide_projection = s_display_cable && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ?
+  cable[s_ttt_wide_aspect] : stock[s_ttt_wide_aspect];
+}
 
 int lrps2_patch_manager_ttt_widescreen_find(const char* serial, uint32_t crc)
 {
@@ -62,6 +70,7 @@ void lrps2_patch_manager_ttt_widescreen_configure(const char* serial,
 {
  s_ttt_wide_profile = lrps2_patch_manager_ttt_widescreen_find(serial, crc);
  s_ttt_wide_aspect = aspect <= 4u ? aspect : 0u;
+ ttt_wide_cache_projection();
 }
 
 static uint32_t ttt_wide_read(const unsigned char* ram, uint32_t address)
@@ -77,9 +86,6 @@ int lrps2_patch_manager_ttt_widescreen_apply(uint32_t crc,
 {
  /* IEEE-754 round-to-nearest of (4/3)/aspect, computed independently
   * of the host compiler's float evaluation width. */
- static const uint32_t factors[] = {
-  0x3F400000u, 0x3F555555u, 0x3F124925u, 0x3EC00000u
- };
  static const int offsets[] = {-12, -8, -4, 8, 16, 20};
  static const uint32_t fingerprint[] = {
   0x46006E06u, 0x460075C6u, 0x46007E86u,
@@ -137,15 +143,15 @@ int lrps2_patch_manager_ttt_widescreen_apply(uint32_t crc,
   write_word(0x0034B018u, usa1_tail[4]);
   write_word(0x0034B020u, usa1_tail[6]);
  }
- if (s_ttt_wide_aspect)
+ if (s_ttt_wide_projection)
  {
-  want = factors[s_ttt_wide_aspect - 1u];
+  want = s_ttt_wide_projection;
   if (ttt_wide_read(ram, TTT_WIDE_FACTOR) != want)
    write_word(TTT_WIDE_FACTOR, want);
  }
  for (i = 0; i < COUNT(slots); i++)
  {
-  want = s_ttt_wide_aspect ? replacement[i] : 0;
+  want = s_ttt_wide_projection ? replacement[i] : 0;
   if (ttt_wide_read(ram, p->site + slots[i]) != want)
    write_word(p->site + slots[i], want);
  }

@@ -5,6 +5,9 @@
 #include "patch_manager.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#include "ttt/cable_display_patches.h"
+static const ttt_cable_display_profile* s_display_cable;
+static void ttt_wide_cache_projection(void);
 
 int lrps2_patch_fields_shown_whole;
 
@@ -19,7 +22,12 @@ static int ttt_display_usa1(void) { return s_display_crc == 0xE84C9242u; }
 static int ttt_display_pal(void) { return s_display_crc == 0x0DD8941Cu || s_display_crc == 0xD07E8F35u; }
 void lrps2_patch_manager_display_profile(uint32_t crc)
 {
+ size_t i;
+ s_display_cable = NULL;
+ for (i = 0; i < COUNT(ttt_cable_profiles); i++)
+  if (ttt_cable_profiles[i].crc == crc) s_display_cable = &ttt_cable_profiles[i];
  s_display_crc = crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
+ ttt_wide_cache_projection();
 }
 int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
 {
@@ -46,17 +54,26 @@ void lrps2_patch_manager_output_request(int output)
 int lrps2_patch_manager_output_active(void) { return s_output_active; }
 int lrps2_patch_manager_display_state_mode(void)
 {
- return s_display_active | (s_display_active && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? LRPS2_DISPLAY_STATE_CABLE : 0);
+ return s_display_active | (s_display_active && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? LRPS2_DISPLAY_STATE_CABLE | LRPS2_DISPLAY_STATE_CABLE720 : 0);
 }
 uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t value)
 {
- if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE) return value;
- /* SetGsCrt mode 0x50, same 640x480 framebuffer and 2x horizontal
-  * CRTC magnification. Centre 1280 clocks in the 1440-clock DTV area:
-  * DX=232+(1440-1280)/2=312; DY=35. VESA keeps its verified offsets. */
- if (address == (ttt_display_pal() ? 0x003993C4u : ttt_display_usa1() ? 0x003988CCu : 0x00398954u)) return 0x24060050u;
- if (address == (ttt_display_pal() ? 0x003F7CFCu : ttt_display_usa1() ? 0x003F6AACu : 0x003F6B4Cu)) return 0x26450023u;
- if (address == (ttt_display_pal() ? 0x003F7D24u : ttt_display_usa1() ? 0x003F6AD4u : 0x003F6B74u)) return 0x64E30138u;
+ const ttt_cable_display_profile* p = s_display_cable;
+ size_t i;
+ if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE || !p) return value;
+ /* DTV uses two CRTC clocks per pixel. PAL's SDK adds 16 clocks to DX;
+  * compensate here so both families scan the same 1440-clock envelope. */
+ if (address == p->crt_mode) return 0x24060050u;
+ if (address == p->crt_dy) return 0x26450023u;
+ if (address == p->crt_dx) return 0x64E30000u | p->dx;
+ if (address == p->crt_dw) return 0x2602059Fu;
+ if (address >= p->clear_first && address <= p->clear_first + 0x98u && !(address & 7u))
+ {
+  uint32_t n = (address - p->clear_first) / 8u;
+  return (value & 0xFFFF0000u) | (0x6980u + ((n + 1u) / 2u) * 0x480u);
+ }
+ for (i = 0; i < p->count; i++)
+  if (p->words[i].address == address) return p->words[i].value;
  return value;
 }
 
@@ -81,6 +98,7 @@ void lrps2_patch_manager_display_latch(int mode)
 {
 	s_display_active = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
  s_output_active = s_display_active ? s_output_requested : LRPS2_DISPLAY_OUTPUT_STOCK;
+ ttt_wide_cache_projection();
 }
 
 int lrps2_patch_manager_display_active(void)
@@ -127,7 +145,6 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/pal_display_resume.h"
 #include "ttt/usa1_display_patches.h"
 #include "ttt/usa1_display_resume.h"
-
 typedef struct patch_manager_game
 {
 	const char *serial;
@@ -442,23 +459,38 @@ static int ttt_display_apply_words(uint32_t crc, int boot,
  void (*write_word)(uint32_t address, uint32_t value))
 {
  const lrps2_patch_write_t* words;
+ const ttt_cable_display_profile* cable;
  size_t count, i;
  uint32_t current, want;
  int index;
  if (!s_display_active || !s_display_crc || crc != s_display_crc) return 1;
  if (!ram || !write_word) return 0;
+ cable = boot && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? s_display_cable : NULL;
  index = ttt_display_pal() ? -1 : lrps2_patch_manager_find("SLUS-20001", crc);
  words = boot ? lrps2_patch_manager_display_boot(index, s_display_active, &count) :
   lrps2_patch_manager_display_periodic(index, s_display_active, &count);
  if (!words || !count) return 0;
  for (i = 0; i < count; i++)
   if (words[i].address > size || size - words[i].address < 4u) return 0;
+ /* Validate the extension before either table can write guest RAM. */
+ if (cable)
+  for (i = 0; i < cable->count; i++)
+   if (cable->words[i].address > size ||
+       size - cable->words[i].address < 4u) return 0;
  for (i = 0; i < count; i++)
  {
   want = boot ? lrps2_patch_manager_display_output_word(words[i].address, words[i].value) : words[i].value;
   memcpy(&current, ram + words[i].address, 4);
   if (current != want) write_word(words[i].address, want);
  }
+ if (cable)
+  for (i = 0; i < cable->count; i++)
+  {
+   const lrps2_patch_write_t* p = &cable->words[i];
+   if (p->address > size || size - p->address < 4u) return 0;
+   memcpy(&current, ram + p->address, 4);
+   if (current != p->value) write_word(p->address, p->value);
+  }
  return 1;
 }
 int lrps2_patch_manager_display_apply_boot(uint32_t crc, const unsigned char* ram,
@@ -482,6 +514,17 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
   return 1;
  if (!ram || !clear) return 0;
+ if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE)
+ {
+  if (!s_display_cable) return 0;
+  for (i = 0; i < s_display_cable->code_count; i++)
+  {
+   const lrps2_patch_write_t* p = &s_display_cable->words[i];
+   if (p->address > size || size - p->address < 4u) return 0;
+   memcpy(&current, ram + p->address, 4);
+   if (current != p->value) return 0;
+  }
+ }
  if (ttt_display_pal() && mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
  {
   if (size < 0x00356C3Cu) return 0;

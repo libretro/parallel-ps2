@@ -1,5 +1,10 @@
 # Earlier USA executable display profile
 
+Current Cable output is 720x480 with FBW=12 and 200 file-backed fingerprints.
+The 640-wide Cable measurements below describe the initial implementation;
+see DISPLAY_RESEARCH.md, Cable 720x480 follow-up, for the current layout.
+VESA remains 640x480.
+
 SLUS-20001 executable CRC E84C9242 now has its own progressive profile,
 in addition to the later USA CRC 67454C1E. This does not enable its FPS
 or native optimization patches: those remain restricted to the later USA

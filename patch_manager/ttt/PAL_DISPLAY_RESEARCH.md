@@ -1,5 +1,10 @@
 # PAL progressive display reimplementation
 
+Current Cable output is 720x480 with FBW=12 and 200 file-backed fingerprints.
+The 640-wide Cable measurements below describe the initial implementation;
+see DISPLAY_RESEARCH.md, Cable 720x480 follow-up, for the current layout.
+VESA remains 640x480.
+
 This replaces the five-write serial-only PAL entry in libretro/patches.c;
 it does not relabel that old entry as progressive output. Supported discs
 are SCES-50001 v1.00 (CRC 0DD8941C) and v2.00 (CRC D07E8F35). Both have

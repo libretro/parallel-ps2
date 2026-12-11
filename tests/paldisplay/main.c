@@ -31,7 +31,7 @@ int main(void)
    assert(find(p,n,0x3993bcu)==0x0000282du);
    assert(lrps2_patch_manager_display_output_word(0x3993c4u,find(p,n,0x3993c4u))==0x24060050u);
    assert(lrps2_patch_manager_display_output_word(0x3f7cfcu,find(p,n,0x3f7cfcu))==0x26450023u);
-   assert(lrps2_patch_manager_display_output_word(0x3f7d24u,find(p,n,0x3f7d24u))==0x64e30138u);
+   assert(lrps2_patch_manager_display_output_word(0x3f7d24u,find(p,n,0x3f7d24u))==0x64e300d8u);
    assert(find(p,n,0x399550u)==0x240701e0u);
    assert(find(p,n,0x399580u)==0x240701e0u);
    assert(find(p,n,0x3995a8u)==0x240701e0u);

@@ -1,7 +1,7 @@
 # Tekken Tag Tournament Display Enhancements
 
 Implemented display targets: USA SLUS-20001 CRCs `67454C1E` / `E84C9242`,
-and European SCES-50001 CRCs `0DD8941C` / `D07E8F35`, with 111 verified
+and European SCES-50001 CRCs `0DD8941C` / `D07E8F35`, with 200 verified
 file-backed word fingerprints per code family. Japanese/Korean display
 profiles remain unsupported. Details are in PAL_DISPLAY_RESEARCH.md and
 USA1_DISPLAY_RESEARCH.md.
@@ -22,8 +22,8 @@ Patch Manager / Display Enhancements offers:
 AUTO modes follow Display Output Hint at content load. Stock and OFF retain
 four MiB and receive no display writes. Progressive (Cable) selects DTV 480p;
 Progressive (VESA), the default, selects VESA1-A 640x480. Supported progressive
-profiles allocate eight MiB before renderer construction and build a full
-640x480 framebuffer. Unsupported images, renderers and external ELF overrides
+profiles allocate eight MiB before renderer construction. Cable renders
+720x480 with a 768-pixel storage stride; VESA renders 640x480. Unsupported images, renderers and external ELF overrides
 retain the original path. Changing mode or hint requires restarting content.
 The old USA and PAL serial-only hint patches are removed. Other games keep
 their existing supported non-interlaced conversions.
@@ -67,7 +67,7 @@ scene ever enables dithering. VESA does not require reducing main colour to
 16 bits. MAX FX retains the shadow's original 16-bit format, avoiding an
 unnecessary format/alpha change.
 
-## Geometry, memory and effects
+## VESA geometry, memory and effects (640-wide)
 
 The full viewport changes XYOFFSET Y to 0x7100, SCISSOR Y1 to 479 and the ten
 clear strips to 0x7100..0x8F00. The existing HUD receives a 16-pixel safe-area
@@ -256,7 +256,11 @@ not counted as successful full-playthrough tests or fixed by this work;
 keep the FPS setting matched when using slot 79. The fixed callback race
 was reproduced independently at the user's original 120-FPS setting.
 
-## Display Output Hint: cable 480p and VESA
+## Display Output Hint: initial 640-wide cable implementation (historical)
+
+These initial checks asserted the emulated GS registers. They did not
+establish the full delivered cable image extent on paraLLEl-GS: later pixel
+checks found the cropped output corrected in the 720-wide follow-up below.
 
 The global option is now `Display Output Hint (Restart)` with `Stock`,
 `Progressive (Cable)` and `Progressive (VESA)`. The default is VESA, as
@@ -304,3 +308,83 @@ reimplementation; see PAL_DISPLAY_RESEARCH.md.
 No payload copy or staging was introduced or removed: three output-specific
 boot words compose with the existing verified patch tables. Existing
 emulation snapshots retain their original lifetime requirements.
+
+
+## Cable 720x480 follow-up
+
+Cable now fills the DTV 480p active width with 720 rendered pixels. VESA
+remains 640x480. This is a coordinated game geometry change, not a change
+to the timing label alone. The visible width is 720, FRAME/DISPFB storage
+stride is 768 (FBW=12), XYOFFSET X is 0x6980 and SCISSOR X1 is 719.
+The original ten clear strips become 72 pixels wide without growing their
+packet allocation. Horizontal floor/primitive CPU visibility limits are
+expanded alongside the GS viewport. Vertical 480-row behavior is retained.
+
+The 720 samples retain the selected physical display aspect ratio. A 9/8
+horizontal pixel correction composes with the existing widescreen projection
+factor, including widescreen OFF (stock 4:3 field of view). Logical UI GIF
+coordinates receive the same 9/8 correction around the GS origin. This does
+not implement the separately planned PS3 HUD/menu layout. The helper uses
+the existing packet storage in place, validates the entire bounded packet
+before mutation and supports PACKED/REGLIST XYZ2/XYZF2/XYZ3/XYZF3 registers,
+multiple tags and multiple loops. Unsupported IMAGE packets are unchanged.
+Readable USA2 reference assembly is in tests/cable720/guest.S; other builds
+retarget the engine pointer and external tail jumps.
+
+Movie coded dimensions and source texture coordinates are preserved. Only
+the output environment, destination width, stride and scissor change.
+The custom display wrapper rounds 720 to a 768-pixel storage stride without
+changing the visible width to 768. PAL movie call sites and their differing
+delay-slot argument sequences are fingerprinted independently.
+
+Actual Cable DISPLAY is DX=232, DY=35, MAGH=1, DW=1439, DH=479, INT=0.
+PAL's SDK adds 16 horizontal clocks; its patched input compensates for that
+offset. VESA offsets and geometry are unchanged. Cadence remains the
+existing exact 60/90/120-Hz emulation policy.
+
+Physical address tests verify main colour pages 0..179, AUTO Z16S pages
+512..607 and MAX/MAX FX Z24 pages 512..691. USA MAX FX shadow pages
+210..273 and PAL pages 220..283 remain disjoint. The obsolete field-copy
+draw remains replaced by the empty packet. This change adds no pixel-buffer
+copy, staging allocation, shader or pipeline variant. paraLLEl-GS also
+receives the timing correction described below.
+
+Cable state identities are now 25/26/27. Old 640-wide Cable states (9/10/11)
+are rejected before importing RAM; they are not silently reinterpreted.
+VESA state identities remain 1/2/3. Resume checks the complete added immutable
+code prefix before any code migration, excluding mutable framebuffer
+setup templates. Boot application validates both word tables before writing
+and skips already-current words. OFF and Stock retain their previous path.
+
+USA 67454C1E/E84C9242 and PAL 0DD8941C/D07E8F35 each have 200 original
+file-backed fingerprints. The generic verifier's fixed bound is 256 words;
+its corresponding seen-word bitmap is expanded with that bound. No extra
+ELF payload copy or second identity pass is introduced.
+
+Validation results and remaining scene/audio/performance limitations are
+recorded with the delivered mailbox. Cold boot and sampled gameplay do not
+establish every stage effect, ending replay or prolonged FMV sync behavior.
+
+
+### paraLLEl-GS component timing correction
+
+The earlier component scanout branch grouped progressive CMOD=0 / LC=32
+with the cropped NTSC 640x448 mode. Reading emulated DISPLAY alone missed
+this: a 720x480 GS raster was delivered as a cropped 640x448 image. A C89
+mode helper now recognizes precisely CMOD=0, LC=32, INT=0, SYNCV.VDP=480
+and selects a 720x480 active area, horizontal clock divider 2, and origins
+116/35 (232 GS clocks horizontally). NTSC, PAL, VESA, interlaced and other
+vertical timing families retain their existing paths.
+
+Synthetic four-quadrant packets validate the complete delivered raster
+through read circuit 1, read circuit 2 and both circuits composed. The
+mode oracle exhausts all two-bit CMOD, seven-bit LC, INT and eleven-bit VDP
+values, and rejected modes leave its output untouched. The fix adds no
+shader, pipeline selector or payload copy. A single unblended circuit can
+use the existing raw-circuit return instead of the old cropped composition.
+
+The local lavapipe device clamps a requested ordered 32-sample grid to its
+supported 8-sample rate. High-resolution scanout therefore falls back to
+2x (1440x960 for Cable); this is not evidence that 4x works on a real GPU.
+GSdx's 8x smoke test produces 5760x3840. These short software-Vulkan runs
+do not establish real-GPU speed, stutter or prolonged playback stability.

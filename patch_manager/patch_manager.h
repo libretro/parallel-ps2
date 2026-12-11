@@ -153,6 +153,7 @@ enum lrps2_display_output_hint {
  LRPS2_DISPLAY_OUTPUT_VESA = 2
 };
 #define LRPS2_DISPLAY_STATE_CABLE 8
+#define LRPS2_DISPLAY_STATE_CABLE720 16
 int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc);
 void lrps2_patch_manager_display_profile(uint32_t crc);
 int lrps2_patch_manager_display_crc_compatible(uint32_t crc);

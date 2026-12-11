@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: LGPL-3.0+ */
+/* Progressive component timing has its own active area. It is not the
+ * cropped 640x448 NTSC field envelope. Keep mode selection in plain C so
+ * the register predicate and geometry are tested without a Vulkan device. */
+#ifndef PGS_CRTC_MODE_H
+#define PGS_CRTC_MODE_H
+#if defined(_MSC_VER)
+#define PGS_CRTC_INLINE __inline
+#elif defined(__GNUC__)
+#define PGS_CRTC_INLINE __inline__
+#else
+#define PGS_CRTC_INLINE
+#endif
+typedef struct pgs_crtc_mode
+{
+ unsigned width, height, divider;
+ int offset_x, offset_y;
+} pgs_crtc_mode;
+static PGS_CRTC_INLINE int pgs_crtc_dtv480_mode(unsigned cmod, unsigned lc, unsigned interlaced,
+ unsigned visible_lines, pgs_crtc_mode* out)
+{
+ /* SMODE1: CMOD=0, LC=32; SMODE2.INT=0; SYNCV.VDP=480.
+  * Requiring the timing's active line count leaves other analog and
+  * progressive timing families on their existing paths. */
+ if (cmod || lc != 32u || interlaced || visible_lines != 480u) return 0;
+ out->width = 720u;
+ out->height = 480u;
+ out->divider = 2u;
+ out->offset_x = 116;
+ out->offset_y = 35;
+ return 1;
+}
+#endif

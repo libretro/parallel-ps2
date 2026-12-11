@@ -4,6 +4,7 @@
 #include <string.h>
 #include "patch_manager/patch_manager.h"
 static unsigned checks, failures;
+static int cable, left, right;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; if (failures < 10) printf("tttdisplayclip line %d: %s\n", __LINE__, #c); } } while (0)
 static const uint32_t point_words[] = {
  0x8FA40080u,
@@ -72,6 +73,8 @@ static void overlay(uint32_t* dst, const uint32_t* src, size_t count, uint32_t s
  for (i = 0; i < count; i++)
   for (j = 0; j < n; j++)
    if (writes[j].address == start + (uint32_t)i * 4u) dst[i] = writes[j].value;
+ if(cable && mode) for(i=0;i<count;i++)
+  dst[i]=lrps2_patch_manager_display_output_word(start+(uint32_t)i*4u,dst[i]);
 }
 static uint32_t load(uint32_t address, const int* p)
 {
@@ -140,17 +143,21 @@ static int run(const uint32_t* code, size_t count, uint32_t start, const int* p,
 }
 static int inside(int x, int y, int top, int bottom)
 {
- return x >= 0x6C00 && x <= 0x9400 && y >= top && y <= bottom;
+ return x >= left && x <= right && y >= top && y <= bottom;
 }
 int main(void)
 {
- static const int xs[] = {0x6BF0,0x6C00,0x6C10,0x8000,0x93F0,0x9400,0x9410};
+ static const int xs[] = {0x6970,0x6980,0x6990,0x6BF0,0x6C00,0x6C10,0x8000,0x93F0,0x9400,0x9410,0x9670,0x9680,0x9690};
  static const int ys[] = {0x70F0,0x7100,0x7110,0x71F0,0x7200,0x7210,0x7FF0,0x8DF0,0x8E00,0x8E10,0x8EF0,0x8F00,0x8F10};
  static const int radii[] = {0,16,128};
  uint32_t points[sizeof(point_words)/4], radial[sizeof(radius_words)/4];
  int mode, p[4], top, bottom, expected;
  unsigned a,b,c,e,z;
- for (mode=0;mode<4;mode++) {
+ lrps2_patch_manager_display_profile(0x67454c1eu);
+ for(cable=0;cable<2;cable++) for (mode=0;mode<4;mode++) {
+  lrps2_patch_manager_output_request(cable?LRPS2_DISPLAY_OUTPUT_CABLE:LRPS2_DISPLAY_OUTPUT_VESA);
+  lrps2_patch_manager_display_latch(mode);
+  left=cable&&mode?0x6980:0x6c00;right=cable&&mode?0x9680:0x9400;
   top=mode?0x7100:0x7200; bottom=mode?0x8F00:0x8E00;
   overlay(points,point_words,sizeof(point_words)/4,0x3A9154u,mode);
   overlay(radial,radius_words,sizeof(radius_words)/4,0x345CD8u,mode);
@@ -160,11 +167,11 @@ int main(void)
     expected=inside(p[0],p[1],top,bottom)||inside(p[2],p[3],top,bottom);
     CHECK(run(points,sizeof(point_words)/4,0x3A9154u,p,0,1)==expected);
     for(z=0;z<sizeof(radii)/sizeof(radii[0]);z++) {
-     expected=!(p[0]<0x6C00-radii[z] || p[1]<top-radii[z] || p[2]>0x9400+radii[z] || p[3]>bottom+radii[z]);
+     expected=!(p[0]<left-radii[z] || p[1]<top-radii[z] || p[2]>right+radii[z] || p[3]>bottom+radii[z]);
      CHECK(run(radial,sizeof(radius_words)/4,0x345CD8u,p,radii[z],0)==expected);
     }
    }
  }
- printf("tttdisplayclip: %u checks, %u failures (original 448 and all 480-line modes)\n",checks,failures);
+ printf("tttdisplayclip: %u checks, %u failures (original 448, VESA640 and Cable720 visibility)\n",checks,failures);
  return failures?1:0;
 }

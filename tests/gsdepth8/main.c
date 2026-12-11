@@ -175,12 +175,43 @@ static void transfer_banks(void)
  CHECK(gs_transfer_overlap_flush_for_memory(&o, true, false, 2u * VM_SIZE) == 0);
 }
 
+/* Tekken Cable's 720 visible pixels use FBW=12 (768 storage pixels).
+ * Check physical pages rather than width*height byte estimates. */
+static void cable720_layout(void)
+{
+ unsigned char colour[1024], depth[1024], shadow[1024];
+ const int main_rect[4] = {0, 0, 720, 480};
+ const int shadow_rect[4] = {0, 0, 512, 512};
+ unsigned i, fmt, base;
+ mark_blocks(colour, 0, 12, PSMCT24, main_rect);
+ for (i = 0; i < 1024; i++) CHECK(colour[i] == (i < 180u));
+ for (fmt = 0; fmt < 2; fmt++)
+ {
+  mark_blocks(depth, 512u * 32u, 12, fmt ? PSMZ24 : PSMZ16S, main_rect);
+  for (i = 0; i < 1024; i++)
+  {
+   CHECK(depth[i] == (i >= 512u && i < (fmt ? 692u : 608u)));
+   CHECK(!(depth[i] && colour[i]));
+  }
+  for (base = 210; base <= 220; base += 10)
+  {
+   mark_blocks(shadow, base * 32u, 8, PSMCT16S, shadow_rect);
+   for (i = 0; i < 1024; i++)
+   {
+    CHECK(shadow[i] == (i >= base && i < base + 64u));
+    CHECK(!(shadow[i] && (colour[i] || depth[i])));
+   }
+  }
+ }
+}
+
 int main(void)
 {
  GIFRegFRAME f;
  GIFRegZBUF z;
  unsigned p, fmt;
  gs_tables_init(); gs_psm_init(); gs_util_init();
+ cable720_layout();
  feedback_banks();
  physical_overlaps(); transfer_banks();
  for (p = 0; p < 512; p++) for (fmt = 0; fmt < 64; fmt++)

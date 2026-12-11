@@ -180,6 +180,28 @@ int main(void)
    check(apply(f),"Japanese legacy factor recognized");projection(f,1);
   }
  }
+ /* Cable pixel-aspect correction composes with every widescreen setting,
+  * including stock 4:3. Re-latching output refreshes the cached factor. */
+ for(b=0;b<4;b++) for(aspect=0;aspect<=4;aspect++)
+ {
+  static const uint32_t cable[] = {0x3f900000u,0x3f580000u,0x3f700000u,0x3f249249u,0x3ed80000u};
+  f=&builds[b];seed(f);
+  lrps2_patch_manager_display_profile(f->crc);
+  lrps2_patch_manager_ttt_widescreen_configure(f->serial,f->crc,aspect);
+  lrps2_patch_manager_output_request(LRPS2_DISPLAY_OUTPUT_CABLE);
+  lrps2_patch_manager_display_latch(1);
+  check(apply(f),"Cable projection accepted");
+  check(rd(0xfde80u)==cable[aspect],"Cable corrected aspect factor");
+  check(rd(f->site)==0x3c010010u,"Cable 4:3 also installs pixel correction");
+  writes=0;check(apply(f) && !writes,"Cable projection idempotent");
+  lrps2_patch_manager_output_request(LRPS2_DISPLAY_OUTPUT_VESA);
+  lrps2_patch_manager_display_latch(1);
+  check(apply(f),"VESA cache refresh accepted");
+  if(aspect) projection(f,aspect);
+  else check(!rd(f->site) && !rd(f->site+4u) && !rd(f->site+12u),"VESA OFF restores original projection");
+ }
+ lrps2_patch_manager_display_latch(0);
+ lrps2_patch_manager_display_profile(0);
  seed(&builds[0]);lrps2_patch_manager_ttt_widescreen_configure("UNKNOWN",0,1);
  check(apply(&builds[0]) && !writes,"unknown profile neutral");
  free(ram);

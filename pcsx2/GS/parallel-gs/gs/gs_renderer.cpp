@@ -8,6 +8,7 @@
 #include "gs_renderer.hpp"
 #include "pgs_vertex_kernels.h"
 #include "pgs_host_copy.h"
+#include "pgs_crtc_mode.h"
 #include <cstdlib>
 /* The profiler lives in the emulator tree, which this vendored library does
  * not otherwise include. Only reach for it when profiling is being built;
@@ -5241,8 +5242,19 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	int scan_offset_y = 0;
 	uint32_t mode_width = 0;
 	uint32_t mode_height = 0;
+	pgs_crtc_mode component_mode;
 
-	if ((priv.smode1.CMOD == SMODE1Bits::CMOD_NTSC ||
+	if (pgs_crtc_dtv480_mode(priv.smode1.CMOD, priv.smode1.LC,
+	                       priv.smode2.INT, priv.syncv.VDP, &component_mode))
+	{
+		mode_width = component_mode.width;
+		mode_height = component_mode.height;
+		clock_divider = component_mode.divider;
+		scan_offset_x = component_mode.offset_x;
+		scan_offset_y = component_mode.offset_y;
+		insert_label(cmd, "DTV 720x480 progressive");
+	}
+	else if ((priv.smode1.CMOD == SMODE1Bits::CMOD_NTSC ||
 	     (priv.smode1.CMOD == SMODE1Bits::CMOD_PROGRESSIVE && !priv.smode2.INT)) &&
 	    priv.smode1.LC == SMODE1Bits::LC_ANALOG)
 	{
