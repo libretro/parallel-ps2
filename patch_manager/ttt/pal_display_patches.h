@@ -9,6 +9,22 @@
 #define TTT_PAL_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DDD50u, 0x24040050u},
+ {0x003DDDDCu, 0x24020050u},
+ {0x003DDE14u, 0x27D10140u},
+ {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDED8u, 0x24030500u},
+ {0x003DDEECu, 0x24050050u},
+ {0x003DDF64u, 0x24070140u},
+ {0x003DDFACu, 0x2625FEC0u},
+ {0x003DDFD0u, 0x24050050u},
+ {0x003DE094u, 0x2407003Eu},
+ {0x003DE0BCu, 0x24070050u},
+ {0x003DE140u, 0x26730050u},
+ {0x003DE154u, 0x240701DFu},
+ {0x003DE164u, 0x2407016Au},
+
  {0x000FDE30u, 0x8F829B70u},
  {0x000FDE34u, 0x8E430000u},
  {0x000FDE38u, 0x2401002Du},
@@ -120,6 +136,22 @@ static const lrps2_patch_write_t ttt_pal_display_boot_1[] = {
  {0x0051CE40u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DDD50u, 0x24040050u},
+ {0x003DDDDCu, 0x24020050u},
+ {0x003DDE14u, 0x27D10140u},
+ {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDED8u, 0x24030500u},
+ {0x003DDEECu, 0x24050050u},
+ {0x003DDF64u, 0x24070140u},
+ {0x003DDFACu, 0x2625FEC0u},
+ {0x003DDFD0u, 0x24050050u},
+ {0x003DE094u, 0x2407003Eu},
+ {0x003DE0BCu, 0x24070050u},
+ {0x003DE140u, 0x26730050u},
+ {0x003DE154u, 0x240701DFu},
+ {0x003DE164u, 0x2407016Au},
+
  {0x000FDE30u, 0x8F829B70u},
  {0x000FDE34u, 0x8E430000u},
  {0x000FDE38u, 0x2401002Du},
@@ -282,6 +314,22 @@ static const lrps2_patch_write_t ttt_pal_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_pal_display_boot_3[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DDD50u, 0x24040050u},
+ {0x003DDDDCu, 0x24020050u},
+ {0x003DDE14u, 0x27D10140u},
+ {0x003DDE3Cu, 0x27D10140u},
+ {0x003DDED8u, 0x24030500u},
+ {0x003DDEECu, 0x24050050u},
+ {0x003DDF64u, 0x24070140u},
+ {0x003DDFACu, 0x2625FEC0u},
+ {0x003DDFD0u, 0x24050050u},
+ {0x003DE094u, 0x2407003Eu},
+ {0x003DE0BCu, 0x24070050u},
+ {0x003DE140u, 0x26730050u},
+ {0x003DE154u, 0x240701DFu},
+ {0x003DE164u, 0x2407016Au},
+
  {0x000FDE30u, 0x8F829B70u},
  {0x000FDE34u, 0x8E430000u},
  {0x000FDE38u, 0x2401002Du},

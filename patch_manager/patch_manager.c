@@ -6,6 +6,7 @@
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #include "ttt/cable_display_patches.h"
+#include "ttt/ui_draw_patches.h"
 static const ttt_cable_display_profile* s_display_cable;
 static void ttt_wide_cache_projection(void);
 
@@ -454,18 +455,54 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int m
 	return ttt_display_pal() ? ttt_pal_display_periodic : ttt_display_usa1() ? ttt_usa1_display_periodic : ttt_display_periodic;
 }
 
+/* Both conversions operate on the engine's bounded 2D packet in place.
+ * Stage VU packets do not pass through these scalar draw-list commits. */
+static unsigned ttt_ui_flags(void)
+{
+ if (!s_display_active || s_output_active == LRPS2_DISPLAY_OUTPUT_STOCK) return 0;
+ return (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? 1u : 0u) |
+  (s_display_active >= LRPS2_PATCH_DISPLAY_AUTO_MAX ? 2u : 0u);
+}
+static const ttt_ui_profile* ttt_ui_find(uint32_t crc)
+{
+ size_t i;
+ for (i = 0; i < COUNT(ttt_ui_profiles); i++)
+  if (ttt_ui_profiles[i].crc == crc) return &ttt_ui_profiles[i];
+ return NULL;
+}
+static uint32_t ttt_ui_override(const ttt_ui_profile* ui, uint32_t address, uint32_t value)
+{
+ size_t i;
+ if (ui) for (i = 0; i < ui->count; i++)
+  if (ui->words[i].address == address) return ui->words[i].value;
+ return value;
+}
+static int ttt_ui_bounds(const ttt_ui_profile* ui, size_t size)
+{
+ size_t i;
+ if (!ui || size < 0x000FDE8Cu) return 0;
+ for (i = 0; i < ui->count; i++)
+  if (ui->words[i].address > size || size - ui->words[i].address < 4u) return 0;
+ return 1;
+}
+
 static int ttt_display_apply_words(uint32_t crc, int boot,
  const unsigned char* ram, size_t size,
  void (*write_word)(uint32_t address, uint32_t value))
 {
  const lrps2_patch_write_t* words;
  const ttt_cable_display_profile* cable;
+ const ttt_ui_profile* ui;
+ unsigned ui_flags;
  size_t count, i;
  uint32_t current, want;
  int index;
  if (!s_display_active || !s_display_crc || crc != s_display_crc) return 1;
  if (!ram || !write_word) return 0;
  cable = boot && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? s_display_cable : NULL;
+ ui_flags = boot ? ttt_ui_flags() : 0;
+ ui = ui_flags ? ttt_ui_find(crc) : NULL;
+ if (ui_flags && !ttt_ui_bounds(ui, size)) return 0;
  index = ttt_display_pal() ? -1 : lrps2_patch_manager_find("SLUS-20001", crc);
  words = boot ? lrps2_patch_manager_display_boot(index, s_display_active, &count) :
   lrps2_patch_manager_display_periodic(index, s_display_active, &count);
@@ -479,7 +516,8 @@ static int ttt_display_apply_words(uint32_t crc, int boot,
        size - cable->words[i].address < 4u) return 0;
  for (i = 0; i < count; i++)
  {
-  want = boot ? lrps2_patch_manager_display_output_word(words[i].address, words[i].value) : words[i].value;
+  want = boot ? ttt_ui_override(ui, words[i].address,
+   lrps2_patch_manager_display_output_word(words[i].address, words[i].value)) : words[i].value;
   memcpy(&current, ram + words[i].address, 4);
   if (current != want) write_word(words[i].address, want);
  }
@@ -488,9 +526,21 @@ static int ttt_display_apply_words(uint32_t crc, int boot,
   {
    const lrps2_patch_write_t* p = &cable->words[i];
    if (p->address > size || size - p->address < 4u) return 0;
+   want = ttt_ui_override(ui, p->address, p->value);
+   memcpy(&current, ram + p->address, 4);
+   if (current != want) write_word(p->address, want);
+  }
+ if (ui)
+ {
+  for (i = 0; i < ui->count; i++)
+  {
+   const lrps2_patch_write_t* p = &ui->words[i];
    memcpy(&current, ram + p->address, 4);
    if (current != p->value) write_word(p->address, p->value);
   }
+  memcpy(&current, ram + 0x000FDE88u, 4);
+  if (current != ui_flags) write_word(0x000FDE88u, ui_flags);
+ }
  return 1;
 }
 int lrps2_patch_manager_display_apply_boot(uint32_t crc, const unsigned char* ram,
@@ -509,12 +559,47 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
 {
  size_t i;
  uint32_t current, descriptor_low, descriptor_high;
- int cable_legacy = 0;
+ int cable_legacy = 0, ui_modern = 0;
+ const ttt_ui_profile* ui;
+ unsigned ui_flags;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
  const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
  if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
   return 1;
  if (!ram || !clear) return 0;
+ ui_flags = ttt_ui_flags();
+ ui = ui_flags ? ttt_ui_find(s_display_crc) : NULL;
+ if (ui_flags)
+ {
+  if (!ttt_ui_bounds(ui, size)) return 0;
+  memcpy(&current, ram + ui->commit, 4);
+  ui_modern = current == 0x0803DFF0u;
+  if (ui_modern)
+  {
+   for (i = 0; i < ui->count; i++)
+   {
+    const lrps2_patch_write_t* p = &ui->words[i];
+    memcpy(&current, ram + p->address, 4);
+    if (current != p->value) return 0;
+   }
+   memcpy(&current, ram + 0x000FDE88u, 4);
+   if (current != ui_flags) return 0;
+  }
+  else
+  {
+   /* The old commit and common bridge are the only accepted migration
+    * origins; no repair follows an unknown or partial installation. */
+   memcpy(&current, ram + ui->commit, 4);
+   if (current != 0x27BDFFA0u) return 0;
+   memcpy(&current, ram + ui->commit + 4u, 4);
+   if (current != 0xFFB40040u) return 0;
+   memcpy(&current, ram + ui->common, 4);
+   if (current != 0x14800003u && current != 0x0803F7A4u) return 0;
+   memcpy(&current, ram + ui->common + 4u, 4);
+   if (current) return 0;
+  }
+ }
+
  if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE)
  {
   if (!s_display_cable || size < 0x000FDF40u) return 0;
@@ -528,6 +613,7 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
    if (p->address > size || size - p->address < 4u) return 0;
    memcpy(&current, ram + p->address, 4);
    if (current == p->value) continue;
+   if (ui_modern && current == ttt_ui_override(ui, p->address, p->value)) continue;
    if (cable_legacy && ((p->address == 0x000FDF38u && current == 0x8D2C0008u) ||
        (p->address == 0x000FDF3Cu && current == 0x8D2D000Cu) ||
        (p->address == s_display_cable->panel_commit && current == s_display_cable->panel_original))) continue;
@@ -566,6 +652,23 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   if (current == p->value) continue;
   clear(p->address, 4u);
   memcpy(ram + p->address, &p->value, 4);
+ }
+ if (ui)
+ {
+  for (i = 0; i < ui->count; i++)
+  {
+   const lrps2_patch_write_t* p = &ui->words[i];
+   memcpy(&current, ram + p->address, 4);
+   if (current == p->value) continue;
+   clear(p->address, 4u);
+   memcpy(ram + p->address, &p->value, 4);
+  }
+  memcpy(&current, ram + 0x000FDE88u, 4);
+  if (current != ui_flags)
+  {
+   clear(0x000FDE88u, 4u);
+   memcpy(ram + 0x000FDE88u, &ui_flags, 4);
+  }
  }
  return 1;
 }

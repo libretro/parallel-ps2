@@ -7,6 +7,21 @@
 #include "Elfheader.h"
 #define TTT_DISPLAY_USA_CRC 0x67454C1Eu
 static const elf_word_fingerprint ttt_display_usa_words[] = {
+ {0x003DCC18u, 0x24040048u},
+ {0x003DCCA4u, 0x24020048u},
+ {0x003DCCDCu, 0x27D10120u},
+ {0x003DCD04u, 0x27D10120u},
+ {0x003DCDA0u, 0x24030480u},
+ {0x003DCDB4u, 0x24050048u},
+ {0x003DCE2Cu, 0x24070120u},
+ {0x003DCE74u, 0x2625FEE0u},
+ {0x003DCE98u, 0x24050048u},
+ {0x003DCF5Cu, 0x24070036u},
+ {0x003DCF84u, 0x24070048u},
+ {0x003DD008u, 0x26730048u},
+ {0x003DD01Cu, 0x240701BFu},
+ {0x003DD02Cu, 0x2407014Au},
+
  {0x003405C4u, 0x3C0144D8u},
  {0x003405CCu, 0x3C014514u},
  {0x003405D0u, 0x4481B000u},
@@ -210,10 +225,27 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 
  {0x003DC734u, 0x080E6594u},
  {0x003DC738u, 0x27BD00B0u},
+ {0x00399650u, 0x27BDFFA0u},
+ {0x00399654u, 0xFFB40040u},
 };
 #define TTT_DISPLAY_USA_WORD_COUNT ((u32)(sizeof(ttt_display_usa_words) / sizeof(ttt_display_usa_words[0])))
 /* Both European revisions have identical words at these verified sites. */
 static const elf_word_fingerprint ttt_display_pal_words[] = {
+ {0x003DDD50u, 0x24040048u},
+ {0x003DDDDCu, 0x24020048u},
+ {0x003DDE14u, 0x27D10120u},
+ {0x003DDE3Cu, 0x27D10120u},
+ {0x003DDED8u, 0x24030480u},
+ {0x003DDEECu, 0x24050048u},
+ {0x003DDF64u, 0x24070120u},
+ {0x003DDFACu, 0x2625FEE0u},
+ {0x003DDFD0u, 0x24050048u},
+ {0x003DE094u, 0x24070036u},
+ {0x003DE0BCu, 0x24070048u},
+ {0x003DE140u, 0x26730048u},
+ {0x003DE154u, 0x240701BFu},
+ {0x003DE164u, 0x2407014Au},
+
  {0x003405C4u, 0x3C0144D8u},
  {0x003405CCu, 0x3C014514u},
  {0x003405D0u, 0x4481B000u},
@@ -417,9 +449,26 @@ static const elf_word_fingerprint ttt_display_pal_words[] = {
 
  {0x003DD854u, 0x080E6838u},
  {0x003DD858u, 0x27BD00B0u},
+ {0x0039A0E0u, 0x27BDFFA0u},
+ {0x0039A0E4u, 0xFFB40040u},
 };
 #define TTT_DISPLAY_PAL_WORD_COUNT ((u32)(sizeof(ttt_display_pal_words) / sizeof(ttt_display_pal_words[0])))
 static const elf_word_fingerprint ttt_display_usa1_words[] = {
+ {0x003DCB78u, 0x24040048u},
+ {0x003DCC04u, 0x24020048u},
+ {0x003DCC3Cu, 0x27D10120u},
+ {0x003DCC64u, 0x27D10120u},
+ {0x003DCD00u, 0x24030480u},
+ {0x003DCD14u, 0x24050048u},
+ {0x003DCD8Cu, 0x24070120u},
+ {0x003DCDD4u, 0x2625FEE0u},
+ {0x003DCDF8u, 0x24050048u},
+ {0x003DCEBCu, 0x24070036u},
+ {0x003DCEE4u, 0x24070048u},
+ {0x003DCF68u, 0x26730048u},
+ {0x003DCF7Cu, 0x240701BFu},
+ {0x003DCF8Cu, 0x2407014Au},
+
  {0x003405C4u, 0x3C0144D8u},
  {0x003405CCu, 0x3C014514u},
  {0x003405D0u, 0x4481B000u},
@@ -623,9 +672,11 @@ static const elf_word_fingerprint ttt_display_usa1_words[] = {
 
  {0x003DC694u, 0x080E6572u},
  {0x003DC698u, 0x27BD00B0u},
+ {0x003995C8u, 0x27BDFFA0u},
+ {0x003995CCu, 0xFFB40040u},
 };
 static const elf_word_profile ttt_display_boot_profiles[] = {
- {0xE84C9242u, ttt_display_usa1_words, 200u},
+ {0xE84C9242u, ttt_display_usa1_words, (sizeof(ttt_display_usa1_words) / sizeof(ttt_display_usa1_words[0]))},
  {TTT_DISPLAY_USA_CRC, ttt_display_usa_words, TTT_DISPLAY_USA_WORD_COUNT},
  {0x0DD8941Cu, ttt_display_pal_words, TTT_DISPLAY_PAL_WORD_COUNT},
  {0xD07E8F35u, ttt_display_pal_words, TTT_DISPLAY_PAL_WORD_COUNT}

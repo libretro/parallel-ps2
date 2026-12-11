@@ -11,7 +11,7 @@ int main(void)
    int ok;
    memset(&mode,0xa5,sizeof(mode));before=mode;
    ok=pgs_crtc_dtv480_mode(cmod,lc,interlace,lines,&mode);
-   assert(ok==(cmod==0 && lc==32 && !interlace && lines==480));
+   assert(ok==(cmod==0 && lc==32 && !interlace && (lines==480 || lines==483)));
    if(ok) {
     assert(mode.width==720 && mode.height==480 && mode.divider==2);
     assert(mode.offset_x==116 && mode.offset_y==35);

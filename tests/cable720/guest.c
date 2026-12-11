@@ -8,7 +8,7 @@
 #include "../../patch_manager/patch_manager.h"
 static uint32_t engine, dispatch0, dispatch1;
 static unsigned char ram[SIZE];
-static uint64_t r[32], lo;
+static uint64_t r[32], lo, hi;
 static uint32_t first, last;
 static unsigned writes;
 static uint64_t read_value(uint32_t a, unsigned bytes)
@@ -27,6 +27,8 @@ static void step(uint32_t w)
   else if(fn==3)r[rd]=(uint64_t)(int64_t)((int32_t)(uint32_t)r[rt]>>sa);
   else if(fn==6)r[rd]=(uint64_t)((uint32_t)r[rt]>>(r[rs]&31));
   else if(fn==10) { if(!r[rt])r[rd]=r[rs]; }
+  else if(fn==16)r[rd]=hi;
+  else if(fn==17)hi=r[rs];
   else if(fn==18)r[rd]=lo;
   else if(fn==25)lo=(uint64_t)(uint32_t)r[rs]*(uint32_t)r[rt];
   else if(fn==33)r[rd]=(uint64_t)(int64_t)(int32_t)((uint32_t)r[rs]+(uint32_t)r[rt]);
@@ -45,15 +47,17 @@ static void step(uint32_t w)
  else if(op==35)r[rt]=(uint64_t)(int64_t)(int32_t)(uint32_t)read_value(a,4);
  else if(op==37)r[rt]=read_value(a,2);
  else if(op==55)r[rt]=read_value(a,8);
+ else if(op==63) { assert(a>=0x7effa0u && a+8<=0x7f0000u);put(a,r[rt],8); }
+ else if(op==40 || op==43) { unsigned bytes=op==40?1u:4u;a&=0x1fffffffu;assert(a>=first && a+bytes<=last);put(a,r[rt],bytes);writes++; }
  else if(op==41) { a&=0x1fffffffu;assert(a>=first && a+2<=last);put(a,r[rt],2);writes++; }
  else { fprintf(stderr,"opcode %x\n",w);abort(); }
  r[0]=0;
 }
 static void run(unsigned context,uint32_t end)
 {
- uint64_t saved[32];uint32_t pc=0xfde90u,w,target;unsigned count,i,op;int branch;
+ uint64_t saved[32];uint32_t pc=0xf7800u,w,target;unsigned count,i,op;int branch;
  for(i=0;i<32;i++)r[i]=((uint64_t)0xabc12340u<<32)|(0x98760000u+i);
- r[0]=0;r[4]=context;r[5]=end;memcpy(saved,r,sizeof(r));writes=0;
+ r[29]=0x7f0000u;r[0]=0;r[4]=context;r[5]=end;memcpy(saved,r,sizeof(r));writes=0;
  put(engine+0x40+(context?8:0),BASE,4);first=BASE;last=end>=BASE && end<=BASE+1024?end:BASE;
  for(count=0;count<16384;count++) {
   w=(uint32_t)read_value(pc,4);op=w>>26;
@@ -62,11 +66,13 @@ static void run(unsigned context,uint32_t end)
    if(branch)target=op==2?((pc+4)&0xf0000000u)|((w&0x3ffffffu)<<2):pc+4+(uint32_t)((int32_t)(int16_t)w*4);
    step((uint32_t)read_value(pc+4,4));pc=target;
   } else { step(w);pc+=4; }
-  if(pc==dispatch0 || pc==dispatch1)break;
+  if(pc==dispatch0 || pc==dispatch1+8u)break;
  }
- assert(count<16384 && pc==(context?dispatch1:dispatch0));assert(r[4]==end && r[5]==end);
+ assert(count<16384 && pc==(context?dispatch1+8u:dispatch0));assert(r[4]==end && r[5]==end);
  for(i=16;i<24;i++)assert(r[i]==saved[i]);
- for(i=26;i<32;i++)assert(r[i]==saved[i]);
+ for(i=26;i<32;i++)if(i!=29)assert(r[i]==saved[i]);
+ assert(r[29]==saved[29]-(context?96u:0u));
+ if(context)assert(read_value(0x7effe0u,8)==saved[20]);
 }
 /* Resolve the actual patched floating floor planes, including the
  * signed LWC1 displacement into the owned constant slot. */
@@ -126,6 +132,18 @@ static unsigned expected_x(unsigned x)
  int32_t q=n>=0?n/8:-((7-n)/8);
  return (unsigned)q&65535u;
 }
+/* Independent register-layout oracle: only X and Z may change. */
+static void depth_oracle(unsigned char* d, unsigned type, unsigned packed)
+{
+ uint32_t old, z, value;
+ unsigned at = packed ? 8u : 4u;
+ memcpy(&old, d + at, 4);
+ z = ((packed && !(type & 1u)) ? old >> 4 : old) & 65535u;
+ value = (z << 8) | (z >> 8);
+ if (packed && !(type & 1u)) value = (old & 0xF000000Fu) | (value << 4);
+ else if (!(type & 1u)) value |= old & 0xFF000000u;
+ memcpy(d + at, &value, 4);
+}
 static void install(uint32_t a, uint32_t v) { put(a, v, 4); }
 int main(void)
 {
@@ -177,6 +195,51 @@ int main(void)
  bytes=packet(BASE,types,7,1,1);bytes+=packet(BASE+bytes,packed,5,1,0);memcpy(before,ram+BASE,bytes);run(0,BASE+bytes-16);assert(!writes && !memcmp(ram+BASE,before,bytes));
  /* A zero-loop control tag followed by a real sprite is also valid. */
  bytes=packet(BASE,setup,1,0,0);bytes+=packet(BASE+bytes,types,7,1,1);run(0,BASE+bytes);assert(writes==2);
+ }
+ /* Depth promotion preserves UI ordering and all non-Z packet fields,
+  * including PACKED XYZF's padding, fog and ADC. VESA only changes Z. */
+ for(p=0;p<4;p++) {
+  static const unsigned xyz[4]={4,5,12,13};
+  unsigned output, mode;
+  engine=p>=2?0x8c1210u:p==1?0x8bd210u:0x8bd310u;
+  dispatch0=p>=2?0x39a010u:p==1?0x3994f8u:0x399580u;
+  dispatch1=p>=2?0x39a0e0u:p==1?0x3995c8u:0x399650u;
+  lrps2_patch_manager_display_profile(crcs[p]);
+  for(output=0;output<2;output++)for(mode=2;mode<=3;mode++) {
+   lrps2_patch_manager_output_request(output?LRPS2_DISPLAY_OUTPUT_CABLE:LRPS2_DISPLAY_OUTPUT_VESA);
+   lrps2_patch_manager_display_latch((int)mode);
+   assert(lrps2_patch_manager_display_apply_boot(crcs[p],ram,sizeof(ram),install));
+   assert(read_value(0xfde88u,4)==(output?3u:2u));
+   for(c=0;c<2;c++)for(j=0;j<2;j++) {
+    bytes=packet(BASE,xyz,4,2,j);memcpy(expected,ram+BASE,bytes);
+    for(i=0;i<8;i++) {
+     unsigned at=16+i*(j?8:16);
+     if(output) {x=expected_x((unsigned)read_value(BASE+at,2));memcpy(expected+at,&x,2);}
+     depth_oracle(expected+at,xyz[i%4],!j);
+    }
+    run(c,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+   }
+   /* All sixteen-bit depth values, both wire layouts. */
+   if(p==0 && mode==2)for(j=0;j<2;j++)for(x=0;x<65536;x++) {
+    bytes=packet(BASE,xyz,4,1,j);
+    for(i=0;i<4;i++) {
+     unsigned at=16+i*(j?8:16)+(j?4:8);
+     uint32_t z=x;
+     if(!j && !(xyz[i]&1u)) z=(x<<4)|0xA0000005u;
+     else if(!(xyz[i]&1u)) z=x|0xAB000000u;
+     put(BASE+at,z,4);
+    }
+    memcpy(expected,ram+BASE,bytes);
+    for(i=0;i<4;i++) {
+     unsigned at=16+i*(j?8:16);
+     if(output) {unsigned want=expected_x((unsigned)read_value(BASE+at,2));memcpy(expected+at,&want,2);}
+     depth_oracle(expected+at,xyz[i],!j);
+    }
+    run(x&1,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+   }
+   bytes=packet(BASE,xyz,4,1,1);memcpy(before,ram+BASE,bytes);
+   run(1,BASE+bytes-16);assert(!writes && !memcmp(ram+BASE,before,bytes));
+  }
  }
  puts("cable720 guest: packed/reglist, all XYZ registers, multiple tags/loops, both lists, bounds and preserved callee registers passed");return 0;
 }

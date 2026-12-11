@@ -410,3 +410,56 @@ only the exact known old pair of descriptor loads and original panel jump,
 validates all other immutable/resume words first, then repairs these three
 words with code invalidation. Unknown or partially changed helper code is
 rejected before mutation. VESA/OFF do not install this correction.
+
+### MAX UI depth ordering and SDK DTV phase count
+
+The main Z24 upgrade exposed a separate UI dependency. Glyphs still emit
+Z=0xFFFF; menu frames/gradients use XYZF2 Z=0xFFFFEE, whose low sixteen
+bits stored as 0xFFEE under Z16. Under Z24, stage geometry and the panel
+can instead occlude the text. Convert the scalar 2D packet depths from
+sixteen to twenty-four bits as `(z16 << 8) | (z16 >> 8)`, preserving their
+ordering and maximum. XYZF2/XYZF3 require different field locations in
+PACKED versus REGLIST; padding, fog and ADC remain intact. XYZ2/XYZ3
+receive a full 32-bit store of the expanded 24-bit value.
+
+The shared helper occupies F7800..F7A0F and its context-1 bridge
+F7FC0..F7FC7, in the unused byte gap between snapshot storage ending at
+F7500 and FPS executable code starting at F8000. A separate E0000 page
+candidate failed the real state-82 runtime check and is not delivered.
+The selected gap shares a CPU page with snapshot storage, so this change
+makes no claim that compiled-helper invalidation has no performance cost.
+The conversion remains in place and appends no packet data. Flags at FDE88 select Cable X expansion
+and/or MAX Z promotion. VESA AUTO remains untouched; VESA MAX receives
+only depth promotion. Both PAL identities borrow the same immutable table.
+
+Intercept the engine's scalar context-1 commit so announcements/help text
+which bypass individual quad wrappers are covered. The common wrapper enters this helper, and the five old direct
+wrappers use their original commit again. Both routes return past that hook, replaying the original stack allocation and EE64
+S4 save exactly, so no packet is converted twice. The stage's VU-generated
+GIF geometry takes its existing path. State resume verifies the complete
+installed helper and hooks, or the exact old entry prologue, before any
+migration writes; the previous Cable helper versions remain recognized.
+
+State 82 also programs SYNCV=0x00C78C0001E00006, with VDP=483, at CMOD=0,
+LC=32 and INT=0. The SDK's phase count must select the same 720x480 active
+area as VDP=480. The old 480-only predicate fell back to the cropped
+640x448 NTSC envelope. Accept exactly the two observed counts and test
+both with independent read circuits and their composition; other timing
+families remain on their existing paths.
+
+### Progressive command-list height
+
+The command-list frame used height 330 with four 72-line content rows,
+leaving the old 448-line layout inside the 480-line output. Use height
+362 and four 80-line rows, expanding the 288-line content/scissor and
+scrollbar range to 320 and its fixed-point numerator from 1152 to 1280.
+Keep the 18-line name stripe and expand each 54-line command body to 62.
+Update scrolling strides, wrap distances, short-list fill and restored
+full-screen scissor together. The frame now ends near line 476. Original
+instructions are verified at 14 sites in USA2, USA1 (text offset -A0),
+and PAL (command-function offset +1138, not the earlier UI offset +1120).
+Both PAL executable identities must pass the same original-word checks.
+These words belong to every progressive quality level, including VESA
+AUTO, and remain untouched with Display Enhancements OFF or Stock output.
+Old enhanced savestates accept exactly the original or upgraded words;
+unknown words reject the load before any repair.

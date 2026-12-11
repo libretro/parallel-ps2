@@ -9,6 +9,7 @@ RUN=""
 STATIC=""
 case "$("$CC" -dumpmachine)" in
  *mingw*) RUN="${WINE:-wine}"; STATIC=-static ;;
+ aarch64*) [ "$(uname -m)" = aarch64 ] || { RUN="${QEMU:-qemu-aarch64}"; STATIC=-static; } ;;
 esac
 build() {
  "$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$@" "$DIR/$SOURCE.c" "$ROOT/patch_manager/patch_manager.c" -lm -o "$TMP/test.exe"

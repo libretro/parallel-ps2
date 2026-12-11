@@ -19,10 +19,10 @@ typedef struct pgs_crtc_mode
 static PGS_CRTC_INLINE int pgs_crtc_dtv480_mode(unsigned cmod, unsigned lc, unsigned interlaced,
  unsigned visible_lines, pgs_crtc_mode* out)
 {
- /* SMODE1: CMOD=0, LC=32; SMODE2.INT=0; SYNCV.VDP=480.
+ /* SMODE1: CMOD=0, LC=32; SMODE2.INT=0; SYNCV.VDP=480 or the SDK's 483-line phase count.
   * Requiring the timing's active line count leaves other analog and
   * progressive timing families on their existing paths. */
- if (cmod || lc != 32u || interlaced || visible_lines != 480u) return 0;
+ if (cmod || lc != 32u || interlaced || (visible_lines != 480u && visible_lines != 483u)) return 0;
  out->width = 720u;
  out->height = 480u;
  out->divider = 2u;

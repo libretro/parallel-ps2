@@ -13,6 +13,22 @@
 #ifndef TTT_DISPLAY_PATCHES_H
 #define TTT_DISPLAY_PATCHES_H
 static const lrps2_patch_write_t ttt_display_boot_1[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DCC18u, 0x24040050u},
+ {0x003DCCA4u, 0x24020050u},
+ {0x003DCCDCu, 0x27D10140u},
+ {0x003DCD04u, 0x27D10140u},
+ {0x003DCDA0u, 0x24030500u},
+ {0x003DCDB4u, 0x24050050u},
+ {0x003DCE2Cu, 0x24070140u},
+ {0x003DCE74u, 0x2625FEC0u},
+ {0x003DCE98u, 0x24050050u},
+ {0x003DCF5Cu, 0x2407003Eu},
+ {0x003DCF84u, 0x24070050u},
+ {0x003DD008u, 0x26730050u},
+ {0x003DD01Cu, 0x240701DFu},
+ {0x003DD02Cu, 0x2407016Au},
+
 	/* File 2D SPU2 load waits for stream-idle acknowledgement.
 	 * Music-stop cleanup must release its callback before bank DMA owns it. */
 	{0x000FDE30u, 0x8F829B70u},
@@ -129,6 +145,22 @@ static const lrps2_patch_write_t ttt_display_boot_1[] = {
 	{0x00518AC0u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_display_boot_2[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DCC18u, 0x24040050u},
+ {0x003DCCA4u, 0x24020050u},
+ {0x003DCCDCu, 0x27D10140u},
+ {0x003DCD04u, 0x27D10140u},
+ {0x003DCDA0u, 0x24030500u},
+ {0x003DCDB4u, 0x24050050u},
+ {0x003DCE2Cu, 0x24070140u},
+ {0x003DCE74u, 0x2625FEC0u},
+ {0x003DCE98u, 0x24050050u},
+ {0x003DCF5Cu, 0x2407003Eu},
+ {0x003DCF84u, 0x24070050u},
+ {0x003DD008u, 0x26730050u},
+ {0x003DD01Cu, 0x240701DFu},
+ {0x003DD02Cu, 0x2407016Au},
+
 	/* File 2D SPU2 load waits for stream-idle acknowledgement.
 	 * Music-stop cleanup must release its callback before bank DMA owns it. */
 	{0x000FDE30u, 0x8F829B70u},
@@ -296,6 +328,22 @@ static const lrps2_patch_write_t ttt_display_boot_2[] = {
 	{0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_display_boot_3[] = {
+ /* Four 80-line command rows fill the progressive viewport. */
+ {0x003DCC18u, 0x24040050u},
+ {0x003DCCA4u, 0x24020050u},
+ {0x003DCCDCu, 0x27D10140u},
+ {0x003DCD04u, 0x27D10140u},
+ {0x003DCDA0u, 0x24030500u},
+ {0x003DCDB4u, 0x24050050u},
+ {0x003DCE2Cu, 0x24070140u},
+ {0x003DCE74u, 0x2625FEC0u},
+ {0x003DCE98u, 0x24050050u},
+ {0x003DCF5Cu, 0x2407003Eu},
+ {0x003DCF84u, 0x24070050u},
+ {0x003DD008u, 0x26730050u},
+ {0x003DD01Cu, 0x240701DFu},
+ {0x003DD02Cu, 0x2407016Au},
+
 	/* File 2D SPU2 load waits for stream-idle acknowledgement.
 	 * Music-stop cleanup must release its callback before bank DMA owns it. */
 	{0x000FDE30u, 0x8F829B70u},
