@@ -161,6 +161,21 @@ static INLINE u32  Norm(u32 a)  { return a & 0x1fffffff; }
 #define VPAGE_ELSEWHERE 2
 static u8 s_vpage[0x10000];
 static u8 s_npage_poison[0x2000];
+
+/* Code at a TLB page that is not VPAGE_OK but maps RAM (a process of PS2
+ * Linux, in its own memory at the same addresses as the others) is still
+ * compiled: its blocks carry a key, the 4K page of RAM it maps plus one,
+ * so a block is found only at its pc under the mapping it was compiled
+ * for. They are listed and protected on that RAM, never enter s_lut, end
+ * before the last word of their page (the next page may map anything, or
+ * nothing) and leave through a routed chain. The block being compiled's
+ * key, 0 for any other: */
+static u32 s_blk_key;
+/* The physical address of a, in the block at pc keyed key */
+static INLINE u32 BlkPhys(u32 pc, u32 key, u32 a)
+{
+	return key ? (key & ~0xfffu) + (pc & 0xfffu) + (a - pc) : Norm(a);
+}
 static INLINE bool InRam(u32 np) { return np < kRamBytes; }
 static INLINE void LutClearAll(void) { if (s_lut) memzero_pages(s_lut, (size_t)kRamWords * sizeof(BlockFn)); }
 /* An s_lut entry may go in at np */
@@ -2677,8 +2692,8 @@ static void Cop2AnalyzeRun(u32 pc)
 		{
 			const u32 a = Norm(pc) - (u32)k * 4;
 			u32 w;
-			if (!InRam(a))
-				break;
+			if (!InRam(a) || (s_blk_key && ((pc - (u32)k * 4) ^ pc) > 0xfffu))
+				break; /* a keyed block's neighbour pages may map nothing */
 			w = memRead32(pc - (u32)k * 4);
 			if (is_status_move(w, 2)) /* an earlier CFC2 closed it */
 				break;
@@ -2688,7 +2703,7 @@ static void Cop2AnalyzeRun(u32 pc)
 		{
 			const u32 a = Norm(p) + (u32)k * 4;
 			u32 w;
-			if (!InRam(a))
+			if (!InRam(a) || (s_blk_key && ((p + (u32)k * 4) ^ pc) > 0xfffu))
 				break;
 			w = memRead32(p + (u32)k * 4);
 			if (is_status_move(w, 2)) { all_status = true; break; }
@@ -3819,8 +3834,9 @@ static void EmitFrameRet(a64_emit* m)
 static void EmitKnownExit(a64_emit* m, u32 target_pc, uint64_t evt)
 {
 	const u32 np = Norm(target_pc);
-	/* A target outside RAM has no LUT slot -> fall back to the generic tail. */
-	if (!s_lut || !InRam(np))
+	/* A target outside RAM has no LUT slot -> fall back to the generic tail;
+	 * so does a keyed block's, which may be anywhere. */
+	if (!s_lut || !InRam(np) || s_blk_key)
 	{
 		if (evt) { a64_mov_imm(m, A64_X(16), evt); a64_blr(m, A64_X(16)); }
 		EmitChainEpilogue(m);
@@ -4406,19 +4422,19 @@ static BlockFn CompileBlock(u32 pc)
 	}
 
 	start = s_code + s_code_pos;
-	s_chain_routed = pc - 0x80000000u < 0x40000000u;
+	s_chain_routed = s_blk_key || pc - 0x80000000u < 0x40000000u;
 	/* C.60: decided before emission (the entry check is part of the code we are
 	 * about to emit) from the pages the block can possibly cover; the exact
 	 * range is re-checked once it is known, below. */
-	startpg = Norm(pc) >> kPageShift;
+	startpg = BlkPhys(pc, s_blk_key, pc) >> kPageShift;
 	manual = PageIsManual(startpg) || PageIsManual(startpg + 1);
 	/* C.61: a manual block's check needs its record's address while it is being
 	 * emitted, so the (empty) record goes in first and is filled in below. */
 	if (manual)
 	{
-		rec_ptr = a64_blocks_get(&s_blocks, pc);
+		rec_ptr = a64_blocks_get(&s_blocks, pc, s_blk_key);
 		rec_ptr->fn     = NULL;
-		rec_ptr->end    = Norm(pc);
+		rec_ptr->end    = BlkPhys(pc, s_blk_key, pc);
 		rec_ptr->src    = 0;
 		rec_ptr->nsrc   = 0;
 		rec_ptr->live   = true;
@@ -4503,7 +4519,13 @@ static BlockFn CompileBlock(u32 pc)
 	while (n < kMaxInsns)
 	{
 		u32 insn;
+		/* A keyed block stops at its page's last word: the interpreter
+		 * tail runs it, and a delay slot past it, through the TLB. */
+		if (s_blk_key && (p & 0xfffu) == 0xffcu)
+			break;
 		s_emit_budget = (int)(kMaxInsns - n); /* C.66: a COP2 run may not outlive the block */
+		if (s_blk_key && s_emit_budget > (int)((0xffcu - (p & 0xfffu)) >> 2))
+			s_emit_budget = (int)((0xffcu - (p & 0xfffu)) >> 2); /* nor its page */
 		insn = memRead32(p);
 		s_emit_pc = p; /* C.50: guest pc of the op being emitted (fastmem site bookkeeping) */
 		s_emit_branch_pc = 0;
@@ -4511,7 +4533,7 @@ static BlockFn CompileBlock(u32 pc)
 		/* C.67: fuse the canonical unaligned pair into one host access. Both
 		 * ops are consumed; the pair never straddles the block cap, and the
 		 * second op is read from live memory exactly as EmitSimple would. */
-		if (n + 2 <= kMaxInsns)
+		if (n + 2 <= kMaxInsns && !(s_blk_key && (p & 0xfffu) == 0xff8u))
 		{
 			UPair up;
 			if (UnalignedPair(insn, memRead32(p + 4), &up))
@@ -4601,10 +4623,10 @@ static BlockFn CompileBlock(u32 pc)
 	fn = ((BlockFn)(start));
 	/* Native code covers the leading translated run; a translated branch also
 	 * bakes the branch + delay slot (p still points at the branch there). */
-	ns = Norm(pc); ne = Norm(branch_end ? p + 8 : p);
+	ns = BlkPhys(pc, s_blk_key, pc); ne = BlkPhys(pc, s_blk_key, branch_end ? p + 8 : p);
 	if (!manual && RangeIsManual(ns, ne))
 		return fn; /* ran once, never cached: recompiled fresh on the next entry */
-	rec = a64_blocks_get(&s_blocks, pc); /* overwrites a dead record after SMC */
+	rec = a64_blocks_get(&s_blocks, pc, s_blk_key); /* overwrites a dead record after SMC */
 	rec->fn     = fn;
 	rec->end    = ne;
 	rec->live   = true;
@@ -4614,7 +4636,7 @@ static BlockFn CompileBlock(u32 pc)
 	pxAssert(rec->nsrc <= kBlockWords);
 	for (q = 0; q < rec->nsrc; q++)
 		s_src[rec->src + q] = memRead32(pc + q * 4);
-	if (LutMay(ns)) s_lut[ns >> 2] = fn;
+	if (!s_blk_key && LutMay(ns)) s_lut[ns >> 2] = fn;
 	RegisterPages(pc, ns, ne);
 	return fn;
 }
@@ -4626,7 +4648,7 @@ static BlockFn CompileBlock(u32 pc)
 static BlockFn Revive(u32 pc, BlockRec* r)
 {
 	u32 q;
-	const u32 ns = Norm(pc);
+	const u32 ns = BlkPhys(pc, r->key, pc);
 	/* C.60: the page went manual under it -- recompile so it gets its check. */
 	if (!r->manual && RangeIsManual(ns, r->end))
 		return NULL;
@@ -4637,7 +4659,7 @@ static BlockFn Revive(u32 pc, BlockRec* r)
 	if (s_blocks.nlinks + kBlockPages > kMaxLinks)
 		return NULL;
 	r->live = true;
-	if (LutMay(ns)) s_lut[ns >> 2] = r->fn;
+	if (!r->key && LutMay(ns)) s_lut[ns >> 2] = r->fn;
 	RegisterPages(pc, ns, r->end);
 	return r->fn;
 }
@@ -4655,7 +4677,7 @@ static BlockFn Revive(u32 pc, BlockRec* r)
  * erased only from here or from a clear. */
 u32 eeBlockValidate_arm64(BlockRec* r, u32 pc)
 {
-	const u32 np = Norm(pc);
+	const u32 np = BlkPhys(pc, r->key, pc);
 	const u32* src = &s_src[r->src];
 	const size_t bytes = r->nsrc * sizeof(u32);
 	bool same;
@@ -4670,9 +4692,9 @@ u32 eeBlockValidate_arm64(BlockRec* r, u32 pc)
 	}
 	if (same)
 		return 1;
-	if (InRam(np))
+	if (!r->key && InRam(np))
 		s_lut[np >> 2] = NULL;
-	a64_blocks_erase(&s_blocks, pc);
+	a64_blocks_erase(&s_blocks, pc, r->key);
 	return 0;
 }
 
@@ -4685,7 +4707,7 @@ static INLINE BlockFn BlockForPC(u32 pc)
 		BlockFn f = s_lut[np >> 2];
 		if (f)
 			return f;
-		r = a64_blocks_find(&s_blocks, pc);
+		r = a64_blocks_find(&s_blocks, pc, 0);
 		if (r && r->live)
 			return r->fn; /* on a poisoned page s_lut does not hold it */
 		if (r)
@@ -4693,14 +4715,35 @@ static INLINE BlockFn BlockForPC(u32 pc)
 			BlockFn g = Revive(pc, r);
 			if (g)
 				return g;
-			a64_blocks_erase(&s_blocks, pc); /* source changed -> compile fresh */
+			a64_blocks_erase(&s_blocks, pc, 0); /* source changed -> compile fresh */
 		}
 		return CompileBlock(pc);
 	}
 	{
-		const BlockRec* r = a64_blocks_find(&s_blocks, pc);
+		const BlockRec* r = a64_blocks_find(&s_blocks, pc, 0);
 		return (r && r->live) ? r->fn : CompileBlock(pc);
 	}
+}
+
+/* A keyed block (see s_blk_key): pc in a page mapped onto the RAM page key
+ * names. */
+static BlockFn BlockForKeyed(u32 pc, u32 key)
+{
+	BlockFn f;
+	BlockRec* r = a64_blocks_find(&s_blocks, pc, key);
+	if (r && r->live)
+		return r->fn;
+	if (r)
+	{
+		BlockFn g = Revive(pc, r);
+		if (g)
+			return g;
+		a64_blocks_erase(&s_blocks, pc, key);
+	}
+	s_blk_key = key;
+	f = CompileBlock(pc);
+	s_blk_key = 0;
+	return f;
 }
 
 void eeJitReserve_arm64(void)
@@ -4760,10 +4803,10 @@ void eeJitClear_arm64(u32 addr, u32 size)
 		while (s_page_head[pg])
 		{
 			const u32 spc = s_links[s_page_head[pg] - 1].pc;
-			BlockRec* r = a64_blocks_find(&s_blocks, spc);
 			const u32 np = Norm(spc);
-			if (r)
-				r->live = false;
+			/* every block at spc: a keyed one listed here may share its pc
+			 * with others, on other pages, which revive if untouched */
+			a64_blocks_kill(&s_blocks, spc);
 			if (InRam(np)) s_lut[np >> 2] = NULL;
 			a64_blocks_unlink(&s_blocks, &s_page_head[pg]);
 		}
@@ -4843,10 +4886,19 @@ void eeJitRunBlock_arm64(void)
 	 * EmitTlbCheck, not the interpreter's way (an interpreter stretch that
 	 * an exception cancelled out of has left this set). */
 	vtlb_rec_exc.interp = 0;
-	if (!s_ok || !(s_vpage[cpuRegs.pc >> 16] & VPAGE_OK))
+	if (s_ok && (s_vpage[cpuRegs.pc >> 16] & VPAGE_OK))
 	{
-		eeRunBasicBlock_arm64();
+		BlockForPC(cpuRegs.pc)();
 		return;
 	}
-	BlockForPC(cpuRegs.pc)();
+	if (s_ok && s_vpage[cpuRegs.pc >> 16]) /* mapped elsewhere */
+	{
+		u32 phys;
+		if (vtlb_VPagePhys(cpuRegs.pc, &phys) && InRam(phys))
+		{
+			BlockForKeyed(cpuRegs.pc, (phys & ~0xfffu) | 1u)();
+			return;
+		}
+	}
+	eeRunBasicBlock_arm64();
 }

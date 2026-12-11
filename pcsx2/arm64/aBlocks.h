@@ -28,6 +28,8 @@ typedef struct a64_block
 	u32 src;   /* offset of its source snapshot in a64_blocks.src */
 	u32 nsrc;  /* words in it */
 	u32 hnext; /* pc hash chain, or the free list */
+	u32 key;   /* 0, or what else tells apart blocks at the same pc (the
+	            * EE's: the memory a TLB page maps) */
 	u8 live;
 	u8 manual;
 } a64_block;
@@ -55,10 +57,12 @@ typedef struct a64_blocks
 void a64_blocks_clear(a64_blocks* b);
 /* Room for one more block of up to `words` snapshot words on `pages` pages. */
 int a64_blocks_room(const a64_blocks* b, u32 words, u32 pages);
-a64_block* a64_blocks_find(const a64_blocks* b, u32 pc);
-/* The record for pc, zeroed if it is new. Needs room. */
-a64_block* a64_blocks_get(a64_blocks* b, u32 pc);
-void a64_blocks_erase(a64_blocks* b, u32 pc);
+a64_block* a64_blocks_find(const a64_blocks* b, u32 pc, u32 key);
+/* The record for pc and key, zeroed if it is new. Needs room. */
+a64_block* a64_blocks_get(a64_blocks* b, u32 pc, u32 key);
+void a64_blocks_erase(a64_blocks* b, u32 pc, u32 key);
+/* Marks every record at pc, whatever its key, not live. */
+void a64_blocks_kill(a64_blocks* b, u32 pc);
 /* Lists pc on page pg, once. Needs a free link. */
 void a64_blocks_list(a64_blocks* b, u32 pg, u32 pc);
 /* Drops the link *link from its list (walkers hold the pointer to it). */

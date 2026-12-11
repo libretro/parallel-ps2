@@ -98,7 +98,7 @@ static a64_blocks    s_blocks = {
 /* Index a compiled block on the pages of its range. */
 static void BlockAdd(BlockFn fn, u32 pc, u32 end)
 {
-	a64_block* r = a64_blocks_get(&s_blocks, pc);
+	a64_block* r = a64_blocks_get(&s_blocks, pc, 0);
 	r->fn  = fn;
 	r->end = end;
 	if (end > Norm(pc))
@@ -866,7 +866,7 @@ static INLINE BlockFn BlockForPC(u32 pc)
 		return f ? f : CompileBlock(pc);
 	}
 	{
-		const a64_block* r = a64_blocks_find(&s_blocks, pc);
+		const a64_block* r = a64_blocks_find(&s_blocks, pc, 0);
 		return r ? r->fn : CompileBlock(pc);
 	}
 }
@@ -906,11 +906,11 @@ static void EraseBlocksInRange(u32 a0, u32 a1)
 		while (*link)
 		{
 			const u32 spc = s_links[*link - 1].pc;
-			const a64_block* r = a64_blocks_find(&s_blocks, spc);
+			const a64_block* r = a64_blocks_find(&s_blocks, spc, 0);
 			const u32 ns = Norm(spc);
 			if (r && ns <= a1 && r->end > a0)
 			{
-				a64_blocks_erase(&s_blocks, spc);
+				a64_blocks_erase(&s_blocks, spc, 0);
 				if (InRam(ns)) s_lut[ns >> 2] = NULL;
 				r = NULL;
 			}

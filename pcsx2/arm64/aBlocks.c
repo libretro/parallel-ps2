@@ -22,22 +22,34 @@ int a64_blocks_room(const a64_blocks* b, u32 words, u32 pages)
 	       b->src_top + words <= b->max_src;
 }
 
-a64_block* a64_blocks_find(const a64_blocks* b, u32 pc)
+a64_block* a64_blocks_find(const a64_blocks* b, u32 pc, u32 key)
 {
 	u32 i = b->hash[HASH(b, pc)];
 	while (i)
 	{
 		a64_block* r = &b->recs[i - 1];
-		if (r->pc == pc)
+		if (r->pc == pc && r->key == key)
 			return r;
 		i = r->hnext;
 	}
 	return NULL;
 }
 
-a64_block* a64_blocks_get(a64_blocks* b, u32 pc)
+void a64_blocks_kill(a64_blocks* b, u32 pc)
 {
-	a64_block* r = a64_blocks_find(b, pc);
+	u32 i = b->hash[HASH(b, pc)];
+	while (i)
+	{
+		a64_block* r = &b->recs[i - 1];
+		if (r->pc == pc)
+			r->live = 0;
+		i = r->hnext;
+	}
+}
+
+a64_block* a64_blocks_get(a64_blocks* b, u32 pc, u32 key)
+{
+	a64_block* r = a64_blocks_find(b, pc, key);
 	u32 i;
 	if (r)
 		return r;
@@ -51,19 +63,20 @@ a64_block* a64_blocks_get(a64_blocks* b, u32 pc)
 	r = &b->recs[i - 1];
 	memset(r, 0, sizeof(*r));
 	r->pc = pc;
+	r->key = key;
 	r->hnext = b->hash[HASH(b, pc)];
 	b->hash[HASH(b, pc)] = i;
 	b->nrecs++;
 	return r;
 }
 
-void a64_blocks_erase(a64_blocks* b, u32 pc)
+void a64_blocks_erase(a64_blocks* b, u32 pc, u32 key)
 {
 	u32* pp = &b->hash[HASH(b, pc)];
 	while (*pp)
 	{
 		const u32 i = *pp;
-		if (b->recs[i - 1].pc == pc)
+		if (b->recs[i - 1].pc == pc && b->recs[i - 1].key == key)
 		{
 			*pp = b->recs[i - 1].hnext;
 			b->recs[i - 1].hnext = b->rec_free;
