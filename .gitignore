@@ -393,3 +393,4 @@ tests/stdlib/.probe.cpp
 
 /tests/iopidle/iopidle_test
 /tests/iopidle/iopidle_test.exe
+/tests/tlbproc/tlbproc

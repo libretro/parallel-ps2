@@ -1,0 +1,17 @@
+done 600df00d
+exception cause 00000000 epc 00000000 badv 00000000
+calls 14
+call  0 v0 00000033
+call  1 v0 00000066
+call  2 v0 00000033
+call  3 v0 00000066
+call  4 v0 00000033
+call  5 v0 00000066
+call  6 v0 00000099
+call  7 v0 00000066
+call  8 v0 000000cc
+call  9 v0 00000033
+call 10 v0 00000066
+call 11 v0 000000ff
+call 12 v0 000000ff
+call 13 v0 00000066

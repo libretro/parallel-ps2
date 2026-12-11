@@ -259,6 +259,10 @@ extern "C" {
 void intUpdateCPUCycles(void);
 void intSetBranch(void);
 void intDoBranch(u32 target);
+/* Interpreter.c: a block's worth of instructions interpreted for a
+ * recompiler, and its CancelInstruction while one runs */
+void eeInterpretBlock(void);
+void eeInterpretCancel(void);
 #ifdef __cplusplus
 }
 #endif

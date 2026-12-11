@@ -98,3 +98,18 @@ void BaseBlocks_Link(struct BaseBlocks* b, u32 pc, s32* jumpptr)
 		: (s32)(b->recompiler - (sptr)(jumpptr + 1));
 	memcpy(jumpptr, &rel32_, sizeof(s32));
 }
+
+void BaseBlocks_RetireLinks(struct BaseBlocks* b, u32 lo, u32 hi, uptr target)
+{
+	s32 i;
+	for (i = 0; i < b->links.m_count; i++)
+	{
+		struct BlockLinkEntry* e = &b->links.m_entries[i];
+		if (e->pc - lo < hi - lo)
+		{
+			const u32 rel32_ = (u32)(target - (e->jumpptr + 4));
+			memcpy((void*)e->jumpptr, &rel32_, sizeof(u32));
+			e->pc = 0xFFFFFFFFu; /* no block starts there */
+		}
+	}
+}

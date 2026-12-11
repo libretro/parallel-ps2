@@ -50,6 +50,26 @@ PCSX2_ALIGN(16) static u32 hwLUT[_64kb];
 
 static __fi u32 HWADDR(u32 mem) { return hwLUT[mem >> 16] + mem; }
 
+/* What a 64K page of guest addresses runs as. Blocks are looked up by
+ * virtual address through recLUT, and made and kept by the physical one,
+ * HWADDR: the two agree only where the page maps the memory its segment
+ * puts it on (recAlloc), RAM at VA - segment base or the ROMs. Pages the
+ * TLB maps (kuseg, kseg2, kseg3) are routed by what the TLB maps there:
+ * DIRECT, to their blocks, when every 4K page maps that memory; INVALID,
+ * to a TLB miss, when none is mapped; INTERP, to the interpreter,
+ * otherwise -- a page mapped elsewhere, read-only, onto a handler or the
+ * scratchpad. A process of an OS that gives each its own pages at the
+ * same addresses (PS2 Linux) runs interpreted; the retail kernels map
+ * what games run from the way the segments do, and their code stays
+ * compiled. */
+#define REC_ROUTE_INVALID 0
+#define REC_ROUTE_DIRECT  1
+#define REC_ROUTE_INTERP  2
+#define REC_ROUTE_MASK    3
+#define REC_PAGE_STATIC   0x80 /* recAlloc maps it onto memory */
+static u8 s_recPage[_64kb];
+#define REC_ROUTE(va) (s_recPage[(u32)(va) >> 16] & REC_ROUTE_MASK)
+
 static u32 s_nBlockCycles = 0; /* cycles of current block recompiling */
 int s_nBlockInterlocked = 0;/* Block is VU0 interlocked */
 u32 pc; /* recompiler pc */
@@ -300,6 +320,9 @@ static const void* InvalidPCDispatch = NULL;
  * recompiler does not map. recLUT_SetPage's negative-delta arithmetic makes
  * one table serve all pages: entry_i = table - i*(page stride). */
 PCSX2_ALIGN(16) static BASEBLOCK s_invalidBlockLUT[0x4000];
+/* Likewise for the pages run through the interpreter (see recRoutePage) */
+static const void* InterpDispatch = NULL;
+PCSX2_ALIGN(16) static BASEBLOCK s_interpBlockLUT[0x4000];
 static const void* EnterRecompiledCode = NULL;
 static const void* DispatchBlockDiscard = NULL;
 static const void* DispatchPageReset = NULL;
@@ -336,6 +359,21 @@ static void recInvalidPCFetch(void)
 	cpuTlbMiss(pc, cpuRegs.branch, EXC_CODE_TLBL);
 }
 
+/* The block slot of a physical (HWADDR) address. recLUT finds it by
+ * virtual address only on a DIRECT page; this one always. */
+static BASEBLOCK* recPhysBlock(u32 hw)
+{
+	if (hw < ps2_exposed_ram)
+		return recRAM + hw / 4;
+	if (hw - 0x1fc00000u < PS2MEM_ROM)
+		return recROM + (hw - 0x1fc00000u) / 4;
+	if (hw - 0x1e000000u < PS2MEM_ROM1)
+		return recROM1 + (hw - 0x1e000000u) / 4;
+	if (hw - 0x1e400000u < PS2MEM_ROM2)
+		return recROM2 + (hw - 0x1e400000u) / 4;
+	return NULL;
+}
+
 static void recClear(u32 addr, u32 size)
 {
 	int blockidx;
@@ -347,9 +385,7 @@ static void recClear(u32 addr, u32 size)
 #ifdef PCSX2_REC_PROFILE
 	s_prof_clear_n++;
 #endif
-	if ((addr) >= maxrecmem ||
-		recLUT[(addr) >> 16] == (uptr)s_invalidBlockLUT +
-			(uptr)(0 - (sptr)(addr >> 16)) * (sptr)0x4000 * (sptr)sizeof(BASEBLOCK))
+	if ((addr) >= maxrecmem || !(s_recPage[addr >> 16] & REC_PAGE_STATIC))
 		return;
 	addr = HWADDR(addr);
 
@@ -372,7 +408,7 @@ static void recClear(u32 addr, u32 size)
 	{
 		u32 blockstart = pexblock->startpc;
 		u32 blockend = pexblock->startpc + pexblock->size * 4;
-		BASEBLOCK* pblock = PC_GETBLOCK(blockstart);
+		BASEBLOCK* pblock = recPhysBlock(blockstart);
 
 		if (pblock == s_pCurBlock)
 		{
@@ -403,7 +439,7 @@ static void recClear(u32 addr, u32 size)
 	upperextent = C89_MIN(upperextent, ceiling);
 
 	if (upperextent > lowerextent)
-		ClearRecLUT(PC_GETBLOCK(lowerextent), (upperextent - lowerextent) / 4);
+		ClearRecLUT(recPhysBlock(lowerextent), (upperextent - lowerextent) / 4);
 }
 
 /* The address for all cleared blocks.  It recompiles the current pc and then */
@@ -413,6 +449,19 @@ static const void* _DynGen_InvalidPCDispatch(void)
 	u8* retval = x86Ptr;
 	xe_fastcall0(recInvalidPCFetch);
 	xe_jmp_to(DispatcherReg);
+	return retval;
+}
+
+/* For the pages routed to the interpreter: a block's worth interpreted,
+ * then the event test if one is due, and the dispatcher. */
+static const void* _DynGen_InterpDispatch(void)
+{
+	u8* retval = x86Ptr;
+	xe_fastcall0(eeInterpretBlock);
+	xe_mov64_rm(XE_AX, &cpuRegs.cycle);
+	xe_sub64_rm(XE_AX, &cpuRegs.nextEventCycle);
+	xe_jcc_to(Jcc_Signed, DispatcherReg);
+	xe_jmp_to(DispatcherEvent);
 	return retval;
 }
 
@@ -545,6 +594,7 @@ static void _DynGen_Dispatchers(void)
 
 	JITCompile = _DynGen_JITCompile();
 	InvalidPCDispatch = _DynGen_InvalidPCDispatch();
+	InterpDispatch = _DynGen_InterpDispatch();
 	EnterRecompiledCode = _DynGen_EnterRecompiledCode();
 	DispatchBlockDiscard = _DynGen_DispatchBlockDiscard();
 	DispatchPageReset = _DynGen_DispatchPageReset();
@@ -561,6 +611,8 @@ static void _DynGen_Dispatchers(void)
 
 	for (i = 0; i < C89_ARRAY_SIZE(s_invalidBlockLUT); i++)
 		s_invalidBlockLUT[i].m_pFnptr = (uptr)InvalidPCDispatch;
+	for (i = 0; i < C89_ARRAY_SIZE(s_interpBlockLUT); i++)
+		s_interpBlockLUT[i].m_pFnptr = (uptr)InterpDispatch;
 }
 
 static __ri void ClearRecLUT(BASEBLOCK* base, int count)
@@ -586,6 +638,80 @@ static void recReserve(void)
 	recTlbSitesReserve(recMem.size / 64);
 }
 
+/* A page of a segment onto memory, as recAlloc maps it */
+static void recLUT_SetStatic(BASEBLOCK* mapbase, uint pagebase, uint pageidx, uint mappage)
+{
+	recLUT_SetPage(recLUT, hwLUT, mapbase, pagebase, pageidx, mappage);
+	s_recPage[pagebase + pageidx] = REC_PAGE_STATIC | REC_ROUTE_DIRECT;
+}
+
+/* recLUT's entry for a REC_PAGE_STATIC page put back: its segment's base
+ * is in hwLUT, and its memory follows from the physical address. */
+static void recLUT_RestoreStatic(u32 page)
+{
+	const u32 pagebase = (0u - hwLUT[page]) >> 16;
+	const u32 phys     = page - pagebase;
+	if (phys < (ps2_exposed_ram >> 16))
+		recLUT_SetPage(recLUT, 0, recRAM, pagebase, phys, phys);
+	else if (phys >= 0x1fc0)
+		recLUT_SetPage(recLUT, 0, recROM, pagebase, phys, phys - 0x1fc0);
+	else if (phys >= 0x1e40)
+		recLUT_SetPage(recLUT, 0, recROM2, pagebase, phys, phys - 0x1e40);
+	else
+		recLUT_SetPage(recLUT, 0, recROM1, pagebase, phys, phys - 0x1e00);
+}
+
+/* Routes a 64K page by what the virtual map holds there now (see
+ * REC_ROUTE_*). Leaving DIRECT, the jumps blocks were linked with to
+ * its addresses (recorded by HWADDR) go to the dispatcher instead, for
+ * good: a block made later at those physical addresses, for another
+ * virtual one, is not theirs. */
+static void recRoutePage(u32 page)
+{
+	const u32 va  = page << 16;
+	const u8  cur = s_recPage[page];
+	u8 route;
+
+	if (page - 0x8000u < 0x4000u) /* kseg0 and kseg1: not the TLB's */
+		return;
+	if ((cur & REC_PAGE_STATIC) && vtlb_VRangeIsPhys(va, HWADDR(va), 0x10000))
+		route = REC_ROUTE_DIRECT;
+	else if (vtlb_VRangeIsUnmapped(va, 0x10000))
+		route = REC_ROUTE_INVALID;
+	else
+		route = REC_ROUTE_INTERP;
+	if (route == (cur & REC_ROUTE_MASK))
+		return;
+
+	if (route == REC_ROUTE_DIRECT)
+		recLUT_RestoreStatic(page);
+	else
+		recLUT_SetPage(recLUT, 0, route == REC_ROUTE_INVALID ? s_invalidBlockLUT : s_interpBlockLUT, 0, page, 0);
+	if ((cur & REC_ROUTE_MASK) == REC_ROUTE_DIRECT)
+		BaseBlocks_RetireLinks(&recBlocks, HWADDR(va), HWADDR(va) + 0x10000, (uptr)DispatcherReg);
+	s_recPage[page] = (u8)((cur & ~REC_ROUTE_MASK) | route);
+}
+
+/* vtlb_VMapChanged: a run of pages within one 64K page */
+static void recVMapChanged(u32 vaddr, u32 size)
+{
+	(void)size;
+	recRoutePage(vaddr >> 16);
+}
+
+/* A jump at the end of a block to the block at newpc: linked when newpc's
+ * page is DIRECT, else through the dispatcher, which routes it. */
+static void recLink(u32 newpc, s32* slot)
+{
+	if (REC_ROUTE(newpc) == REC_ROUTE_DIRECT)
+		BaseBlocks_Link(&recBlocks, HWADDR(newpc), slot);
+	else
+	{
+		const s32 rel32_ = (s32)((sptr)DispatcherReg - (sptr)(slot + 1));
+		memcpy(slot, &rel32_, sizeof(s32));
+	}
+}
+
 static void recAlloc(void)
 {
 	BASEBLOCK* basepos;
@@ -608,38 +734,39 @@ static void recAlloc(void)
 
 	for (i = 0; i < 0x10000; i++)
 		recLUT_SetPage(recLUT, 0, s_invalidBlockLUT, 0, i, 0);
+	memset(s_recPage, REC_ROUTE_INVALID, sizeof(s_recPage));
 
 	for (i = 0x0000; i < (int)(ps2_exposed_ram / 0x10000); i++)
 	{
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x0000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x2000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x3000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0x8000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0xa000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0xb000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0xc000, i, i);
-		recLUT_SetPage(recLUT, hwLUT, recRAM, 0xd000, i, i);
+		recLUT_SetStatic(recRAM, 0x0000, i, i);
+		recLUT_SetStatic(recRAM, 0x2000, i, i);
+		recLUT_SetStatic(recRAM, 0x3000, i, i);
+		recLUT_SetStatic(recRAM, 0x8000, i, i);
+		recLUT_SetStatic(recRAM, 0xa000, i, i);
+		recLUT_SetStatic(recRAM, 0xb000, i, i);
+		recLUT_SetStatic(recRAM, 0xc000, i, i);
+		recLUT_SetStatic(recRAM, 0xd000, i, i);
 	}
 
 	for (i = 0x1fc0; i < 0x2000; i++)
 	{
-		recLUT_SetPage(recLUT, hwLUT, recROM, 0x0000, i, i - 0x1fc0);
-		recLUT_SetPage(recLUT, hwLUT, recROM, 0x8000, i, i - 0x1fc0);
-		recLUT_SetPage(recLUT, hwLUT, recROM, 0xa000, i, i - 0x1fc0);
+		recLUT_SetStatic(recROM, 0x0000, i, i - 0x1fc0);
+		recLUT_SetStatic(recROM, 0x8000, i, i - 0x1fc0);
+		recLUT_SetStatic(recROM, 0xa000, i, i - 0x1fc0);
 	}
 
 	for (i = 0x1e00; i < 0x1e40; i++)
 	{
-		recLUT_SetPage(recLUT, hwLUT, recROM1, 0x0000, i, i - 0x1e00);
-		recLUT_SetPage(recLUT, hwLUT, recROM1, 0x8000, i, i - 0x1e00);
-		recLUT_SetPage(recLUT, hwLUT, recROM1, 0xa000, i, i - 0x1e00);
+		recLUT_SetStatic(recROM1, 0x0000, i, i - 0x1e00);
+		recLUT_SetStatic(recROM1, 0x8000, i, i - 0x1e00);
+		recLUT_SetStatic(recROM1, 0xa000, i, i - 0x1e00);
 	}
 
 	for (i = 0x1e40; i < 0x1e48; i++)
 	{
-		recLUT_SetPage(recLUT, hwLUT, recROM2, 0x0000, i, i - 0x1e40);
-		recLUT_SetPage(recLUT, hwLUT, recROM2, 0x8000, i, i - 0x1e40);
-		recLUT_SetPage(recLUT, hwLUT, recROM2, 0xa000, i, i - 0x1e40);
+		recLUT_SetStatic(recROM2, 0x0000, i, i - 0x1e40);
+		recLUT_SetStatic(recROM2, 0x8000, i, i - 0x1e40);
+		recLUT_SetStatic(recROM2, 0xa000, i, i - 0x1e40);
 	}
 
 	if (s_pInstCache == NULL)
@@ -676,7 +803,7 @@ static void recResetRaw(void)
 		const int count = (int)BaseBlockArray_size(&recBlocks.blocks);
 		int i;
 		for (i = 0; i < count; i++)
-			PC_GETBLOCK(recBlocks.blocks.blocks[i].startpc)->m_pFnptr = s_recLutDefault;
+			recPhysBlock(recBlocks.blocks.blocks[i].startpc)->m_pFnptr = s_recLutDefault;
 	}
 	else
 		s_recLutDefault = 0;
@@ -698,6 +825,14 @@ static void recResetRaw(void)
 			assert(lut[i].m_pFnptr == (uptr)JITCompile);
 	}
 #endif
+	/* The TLB's segments routed by what it maps now (recAlloc made them
+	 * all as the segments map them), and kept so as it changes. */
+	{
+		u32 page;
+		for (page = 0; page < 0x10000; page++)
+			recRoutePage(page);
+	}
+	vtlb_VMapChanged = recVMapChanged;
 	/* recRAMCopy needs no clearing: it is read only over the range of a
 	 * listed block, which was copied in when that block was compiled, and
 	 * the list is emptied below. */
@@ -724,6 +859,7 @@ static void recResetRaw(void)
 
 static void recShutdown(void)
 {
+	vtlb_VMapChanged = NULL;
 	code_reserve_release(&recMem);
 	vtlb_ReleaseLoadStoreInfo();
 	recTlbSitesRelease();
@@ -781,7 +917,9 @@ static void recResetEE(void)
 	recResetRaw();
 }
 
-static void recCancelInstruction(void) { }
+/* Nothing to cancel in recompiled code; in a block the interpreter runs
+ * for it (eeInterpretBlock), the instruction */
+static void recCancelInstruction(void) { eeInterpretCancel(); }
 
 static void recExecute(void)
 {
@@ -1298,7 +1436,7 @@ static void iBranchTest(u32 newpc)
 		if (newpc == 0xffffffff)
 			xe_jcc_to(Jcc_Signed, DispatcherReg);
 		else
-			{ s32* xslot; xe_jcc32_slot(Jcc_Signed, 0, xslot); BaseBlocks_Link(&recBlocks, HWADDR(newpc), xslot); }
+			{ s32* xslot; xe_jcc32_slot(Jcc_Signed, 0, xslot); recLink(newpc, xslot); }
 	}
 	xe_jmp_to(DispatcherEvent);
 }
@@ -1812,7 +1950,7 @@ static int recSkipTimeoutLoop(s32 reg, int is_timeout_loop)
 	xe_mov32_mr(&cpuRegs.GPR.r[reg].UL[0], XE_DX); /* write back new value of v0 */
 	xe_jcc_to(Jcc_NotZero, DispatcherEvent); /* jump to dispatcher if new v0 is not zero (i.e. an event) */
 	xe_mov32_mi(&cpuRegs.pc, s_nEndBlock); /* otherwise end of loop */
-	{ s32* xslot; xe_jcc32_slot(Jcc_Unconditional, 0, xslot); BaseBlocks_Link(&recBlocks, HWADDR(s_nEndBlock), xslot); }
+	{ s32* xslot; xe_jcc32_slot(Jcc_Unconditional, 0, xslot); recLink(s_nEndBlock, xslot); }
 
 	g_branch = 1;
 	pc = s_nEndBlock;
@@ -1869,6 +2007,13 @@ static void recRecompile(const u32 startpc)
 	int is_timeout_loop;
 	int has_cop2_instructions;
 	int doRecompilation;
+
+	/* Reached through a link made when startpc's page was DIRECT, or by
+	 * the dispatcher on an entry left at JITCompile: anywhere else the
+	 * code at startpc is not the code at HWADDR(startpc), and the
+	 * dispatcher after this routes it. */
+	if (REC_ROUTE(startpc) != REC_ROUTE_DIRECT)
+		return;
 
 	/* Reset the whole cache when the code buffer, the fastmem site table,
 	 * or the blocks and links, have less than a block's worth left: a
@@ -2339,7 +2484,7 @@ StartRecomp:
 			{
 				xe_mov32_mi(&cpuRegs.pc, pc);
 				xe_add64_mi(&cpuRegs.cycle, scaleblockcycles());
-				{ s32* xslot; xe_jcc32_slot(Jcc_Unconditional, 0, xslot); BaseBlocks_Link(&recBlocks, HWADDR(pc), xslot); }
+				{ s32* xslot; xe_jcc32_slot(Jcc_Unconditional, 0, xslot); recLink(pc, xslot); }
 			}
 		}
 	}

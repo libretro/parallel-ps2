@@ -194,6 +194,9 @@ void BaseBlocks_init(struct BaseBlocks* b, size_t code_size);
 BASEBLOCKEX* BaseBlocks_New(struct BaseBlocks* b, u32 startpc, uptr fnptr);
 int BaseBlocks_LastIndex(const struct BaseBlocks* b, u32 startpc);
 void BaseBlocks_Link(struct BaseBlocks* b, u32 pc, s32* jumpptr);
+/* Points every jump site recorded for a pc in [lo, hi) at target for good:
+ * the sites stop being linked to blocks made there later */
+void BaseBlocks_RetireLinks(struct BaseBlocks* b, u32 lo, u32 hi, uptr target);
 
 #define BaseBlocks_SetJITCompile(b, recompiler_) ((b)->recompiler = (uptr)(recompiler_))
 

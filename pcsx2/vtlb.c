@@ -1067,10 +1067,26 @@ bool vtlb_IsFaultingPC(u32 guest_pc)
 		(bsearch(&guest_pc, s_fastmem_faulting_pcs, s_fastmem_faulting_pcs_count, sizeof(u32), u32_compare) != NULL);
 }
 
+void (*vtlb_VMapChanged)(u32 vaddr, u32 size);
+
+/* The hook for a map change outside the TLB path, in 64K pieces */
+static void vtlb_VMapNotify(u32 vaddr, u32 size)
+{
+	while (vtlb_VMapChanged && size)
+	{
+		const u32 room  = 0x10000u - (vaddr & 0xFFFFu);
+		const u32 piece = size < room ? size : room;
+		vtlb_VMapChanged(vaddr, piece);
+		vaddr += piece;
+		size  -= piece;
+	}
+}
+
 /* virtual mappings */
 /* TODO: Add invalid paddr checks */
 void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 {
+	const u32 vaddr0 = vaddr, size0 = size;
 	u32 i;
 	if ((emu_hot & EMU_HOT_FASTMEM))
 	{
@@ -1108,10 +1124,12 @@ void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 		paddr += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
+	vtlb_VMapNotify(vaddr0, size0);
 }
 
 void vtlb_VMapBuffer(u32 vaddr, void* buffer, u32 size)
 {
+	const u32 vaddr0 = vaddr, size0 = size;
 	u32 i;
 	uptr bu8 = (uptr)buffer;
 	if ((emu_hot & EMU_HOT_FASTMEM))
@@ -1140,10 +1158,12 @@ void vtlb_VMapBuffer(u32 vaddr, void* buffer, u32 size)
 		bu8 += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
+	vtlb_VMapNotify(vaddr0, size0);
 }
 
 void vtlb_VMapUnmap(u32 vaddr, u32 size)
 {
+	const u32 vaddr0 = vaddr, size0 = size;
 	vtlb_RemoveFastmemMappings(vaddr, size);
 
 	while (size > 0)
@@ -1152,6 +1172,7 @@ void vtlb_VMapUnmap(u32 vaddr, u32 size)
 		vaddr += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
+	vtlb_VMapNotify(vaddr0, size0);
 }
 
 /* TLB writes go through these rather than vtlb_VMap/vtlb_VMapUnmap so that
@@ -1217,6 +1238,8 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 		if (run_size && (*slot == vmv || !(vaddr & 0xFFFF)))
 		{
 			Cpu->Clear(run_start, run_size / 4);
+			if (vtlb_VMapChanged)
+				vtlb_VMapChanged(run_start, run_size);
 			run_size = 0;
 		}
 		if (*slot != vmv)
@@ -1229,7 +1252,11 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 	}
 
 	if (run_size)
+	{
 		Cpu->Clear(run_start, run_size / 4);
+		if (vtlb_VMapChanged)
+			vtlb_VMapChanged(run_start, run_size);
+	}
 }
 
 void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size, int read_only)
@@ -1240,6 +1267,29 @@ void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size, int read_only)
 void vtlb_VUnmapTLB(u32 vaddr, u32 size)
 {
 	vtlb_VSetTLBRun(vaddr, 0, size, VTLB_RUN_UNMAP);
+}
+
+int vtlb_VRangeIsPhys(u32 vaddr, u32 paddr, u32 size)
+{
+	for (; size; vaddr += VTLB_PAGE_SIZE, paddr += VTLB_PAGE_SIZE, size -= VTLB_PAGE_SIZE)
+	{
+		vtlb_virt_t vmv;
+		if (paddr >= VTLB_PMAP_SZ)
+			return 0;
+		vmv = vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+		if (vtlb_virt_is_handler(vmv, vaddr)
+			|| vmv != vtlb_virt_make(vtlbdata.pmap[paddr >> VTLB_PAGE_BITS], paddr, vaddr))
+			return 0;
+	}
+	return 1;
+}
+
+int vtlb_VRangeIsUnmapped(u32 vaddr, u32 size)
+{
+	for (; size; vaddr += VTLB_PAGE_SIZE, size -= VTLB_PAGE_SIZE)
+		if (!vtlb_virt_is_unmapped(vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS], vaddr))
+			return 0;
+	return 1;
 }
 
 int vtlb_virt_is_unmapped(uptr v, u32 vaddr)

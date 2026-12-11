@@ -570,6 +570,38 @@ static void eeExecuteLoop(void)
 	}
 }
 
+/* A recompiler's way to run code it cannot compile (the x86 one's code at
+ * a virtual address the TLB maps elsewhere than its own lookup does): the
+ * instructions until the next taken branch, or the next exception, as the
+ * interpreter runs them, the cycles counted. A TLB miss raises as it does
+ * in the interpreter, and cancels the instruction it is in through
+ * eeInterpretCancel, which the recompiler's CancelInstruction calls. */
+static fastjmp_buf intRecBlockJmp;
+static int intRecBlockActive;
+
+void eeInterpretBlock(void)
+{
+	vtlb_rec_exc.interp = 1;
+	intRecBlockActive   = 1;
+	if (fastjmp_set(&intRecBlockJmp) == 0)
+	{
+		branch2 = 0;
+		do
+		{
+			execI();
+		} while (!branch2);
+	}
+	intRecBlockActive   = 0;
+	vtlb_rec_exc.interp = 0;
+	intUpdateCPUCycles();
+}
+
+void eeInterpretCancel(void)
+{
+	if (intRecBlockActive)
+		fastjmp_jmp(&intRecBlockJmp, 1);
+}
+
 static void intExecute(void)
 {
 #ifdef ARCH_ARM64

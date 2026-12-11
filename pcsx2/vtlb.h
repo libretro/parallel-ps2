@@ -111,6 +111,17 @@ extern vtlb_rec_exception vtlb_rec_exc;
 extern int vtlb_virt_is_unmapped(uptr v, u32 vaddr);   /* v: a vtlb_virt_t */
 extern int vtlb_virt_is_read_only(uptr v, u32 vaddr);
 
+/* What a recompiler needs to know of the virtual map to run code from it.
+ * Whether every page of [vaddr, vaddr + size) maps straight onto the
+ * memory at paddr (no handler, not read-only), and whether every one is
+ * unmapped. Pages, 4K aligned. */
+extern int vtlb_VRangeIsPhys(u32 vaddr, u32 paddr, u32 size);
+extern int vtlb_VRangeIsUnmapped(u32 vaddr, u32 size);
+/* Called with each run of pages whose translation a TLB write changed,
+ * after the change; never across a 64K boundary. Set by a recompiler
+ * whose code lookup goes by virtual address, NULL otherwise. */
+extern void (*vtlb_VMapChanged)(u32 vaddr, u32 size);
+
 extern void vtlb_ClearLoadStoreInfo(void);
 /* The fastmem backpatch table, sized with the recompiler's code cache
  * for max_sites fastmem sites and freed with it. False when the pages

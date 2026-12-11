@@ -145,8 +145,70 @@ static BlockFn*      s_lut      = NULL;
 #define vmapbase A64_X(28)
 
 static INLINE u32  Norm(u32 a)  { return a & 0x1fffffff; }
+
+/* Blocks are found by Norm(pc), the physical address in every segment the
+ * segments map straight -- but kuseg, kseg2 and kseg3 go through the TLB,
+ * and an OS that gives each process its own pages at the same addresses
+ * (PS2 Linux) maps them elsewhere. Per 64K page of virtual addresses:
+ * VPAGE_OK when its code is the code at Norm (kseg0 and kseg1 always;
+ * a TLB page when all of it maps there), else it is interpreted
+ * (eeJitRunBlock_arm64); VPAGE_ELSEWHERE when the TLB maps it onto other
+ * memory, read-only or onto a handler. A Norm page any page maps
+ * elsewhere onto is poisoned: s_lut holds nothing there, so no chain into
+ * it skips the dispatcher's check. An unmapped page is neither; a chain
+ * from a kseg0/kseg1 block or an ERET checks it (EmitChainEpilogue). */
+#define VPAGE_OK        1
+#define VPAGE_ELSEWHERE 2
+static u8 s_vpage[0x10000];
+static u8 s_npage_poison[0x2000];
 static INLINE bool InRam(u32 np) { return np < kRamBytes; }
 static INLINE void LutClearAll(void) { if (s_lut) memzero_pages(s_lut, (size_t)kRamWords * sizeof(BlockFn)); }
+/* An s_lut entry may go in at np */
+static INLINE bool LutMay(u32 np) { return InRam(np) && !s_npage_poison[np >> 16]; }
+
+static void VPageRoute(u32 page)
+{
+	const u32 va  = page << 16;
+	const u32 np  = Norm(va) >> 16;
+	const u8  old = s_vpage[page];
+	u8 st;
+	if (page - 0x8000u < 0x4000u) /* kseg0, kseg1 */
+		return;
+	if (vtlb_VRangeIsPhys(va, Norm(va), 0x10000))
+		st = VPAGE_OK;
+	else if (vtlb_VRangeIsUnmapped(va, 0x10000))
+		st = 0;
+	else
+		st = VPAGE_ELSEWHERE;
+	if (st == old)
+		return;
+	if ((st ^ old) & VPAGE_ELSEWHERE)
+	{
+		if (!(st & VPAGE_ELSEWHERE))
+			s_npage_poison[np]--;
+		else if (s_npage_poison[np]++ == 0 && s_lut && InRam(np << 16))
+			memset(&s_lut[(np << 16) >> 2], 0, (0x10000 >> 2) * sizeof(BlockFn));
+	}
+	s_vpage[page] = st;
+}
+
+/* vtlb_VMapChanged: a run of pages within one 64K page */
+static void VMapChanged(u32 vaddr, u32 size)
+{
+	(void)size;
+	VPageRoute(vaddr >> 16);
+}
+
+static void VPageRouteAll(void)
+{
+	u32 page;
+	memset(s_vpage, 0, sizeof(s_vpage));
+	memset(s_npage_poison, 0, sizeof(s_npage_poison));
+	memset(&s_vpage[0x8000], VPAGE_OK, 0x4000);
+	for (page = 0; page < 0x10000; page++)
+		VPageRoute(page);
+	vtlb_VMapChanged = VMapChanged;
+}
 
 /* Block index (aBlocks.h), sized here once so compiling allocates nothing.
  * Records never move, so a manual block can bake its record's address into
@@ -3680,8 +3742,25 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
  * non-RAM pc) it returns to the dispatcher, which compiles it and re-enters.
  * x30 (the original return address into eeJitRunBlock) propagates through the
  * chain, so the final `ret` returns to the C++ caller. */
+/* Set while a block from kseg0 or kseg1 (the kernel) is emitted, and for
+ * an ERET: their chains check the pc's page (s_vpage) unless it is in
+ * kseg0 to kseg3, as they can land in a TLB page another block cannot
+ * reach without its own page's mapping. */
+static bool s_chain_routed;
+
 static void EmitChainEpilogue(a64_emit* m)
 {
+	if (s_chain_routed)
+	{
+		a64_label unrouted = A64_LABEL_INIT;
+		a64_ldr(m, A64_W(1), RegsField(&cpuRegs.pc));
+		a64_tbnz(m, A64_W(1), 31, &unrouted);
+		a64_lsr_imm(m, A64_W(2), A64_W(1), 16);
+		a64_mov_imm(m, A64_X(0), ((uint64_t)(s_vpage)));
+		a64_ldrb(m, A64_W(2), a64_mem_ext(A64_X(0), A64_W(2), A64_UXTW, 0));
+		a64_tbz(m, A64_W(2), 0, s_blk_ret); /* not VPAGE_OK -> the dispatcher */
+		a64_bind(m, &unrouted);
+	}
 	/* C.40: try to chain FIRST, with the frame (and x19) still live --
 	 * the successor's chain entry skips its prologue, so back-to-back
 	 * blocks pay no frame pop/push or x19 rematerialization.
@@ -4263,7 +4342,12 @@ static bool EmitEret(a64_emit* m, a64r gpr, u32 insn, int cyc_leading)
 	 * interrupt delivery by one block boundary, which snapped MMX7's FMV
 	 * to a different frame phase (109232045 vs the 111415017 golden). */
 	EmitCycleBookkeeping(m, cyc_leading + OpCycles(insn));
-	EmitChainEpilogue(m); /* continue from EPC (the event test runs at the next tail) */
+	{
+		const bool routed = s_chain_routed;
+		s_chain_routed = true; /* EPC can be in any page */
+		EmitChainEpilogue(m); /* continue from EPC (the event test runs at the next tail) */
+		s_chain_routed = routed;
+	}
 	return true;
 }
 
@@ -4322,6 +4406,7 @@ static BlockFn CompileBlock(u32 pc)
 	}
 
 	start = s_code + s_code_pos;
+	s_chain_routed = pc - 0x80000000u < 0x40000000u;
 	/* C.60: decided before emission (the entry check is part of the code we are
 	 * about to emit) from the pages the block can possibly cover; the exact
 	 * range is re-checked once it is known, below. */
@@ -4529,7 +4614,7 @@ static BlockFn CompileBlock(u32 pc)
 	pxAssert(rec->nsrc <= kBlockWords);
 	for (q = 0; q < rec->nsrc; q++)
 		s_src[rec->src + q] = memRead32(pc + q * 4);
-	if (InRam(ns)) s_lut[ns >> 2] = fn;
+	if (LutMay(ns)) s_lut[ns >> 2] = fn;
 	RegisterPages(pc, ns, ne);
 	return fn;
 }
@@ -4552,7 +4637,7 @@ static BlockFn Revive(u32 pc, BlockRec* r)
 	if (s_blocks.nlinks + kBlockPages > kMaxLinks)
 		return NULL;
 	r->live = true;
-	if (InRam(ns)) s_lut[ns >> 2] = r->fn;
+	if (LutMay(ns)) s_lut[ns >> 2] = r->fn;
 	RegisterPages(pc, ns, r->end);
 	return r->fn;
 }
@@ -4601,6 +4686,8 @@ static INLINE BlockFn BlockForPC(u32 pc)
 		if (f)
 			return f;
 		r = a64_blocks_find(&s_blocks, pc);
+		if (r && r->live)
+			return r->fn; /* on a poisoned page s_lut does not hold it */
 		if (r)
 		{
 			BlockFn g = Revive(pc, r);
@@ -4643,6 +4730,7 @@ void eeJitReset_arm64(void)
 	mmap_ResetBlockTracking();
 	memset(s_page_clears, 0, (ps2_exposed_ram >> 12) * sizeof(s_page_clears[0]));
 	LutClearAll();
+	VPageRouteAll();
 	s_code_pos = 0;
 	/* C.50: the code these sites point at is about to be overwritten. Faulting
 	 * pcs are kept -- they are guest addresses, still valid, and re-learning
@@ -4684,6 +4772,7 @@ void eeJitClear_arm64(u32 addr, u32 size)
 
 void eeJitShutdown_arm64(void)
 {
+	vtlb_VMapChanged = NULL;
 	a64_blocks_clear(&s_blocks);
 	if (s_code) { memjit_free(s_code, kCodeCacheSize); s_code = NULL; }
 	free(s_lut);
@@ -4754,7 +4843,7 @@ void eeJitRunBlock_arm64(void)
 	 * EmitTlbCheck, not the interpreter's way (an interpreter stretch that
 	 * an exception cancelled out of has left this set). */
 	vtlb_rec_exc.interp = 0;
-	if (!s_ok)
+	if (!s_ok || !(s_vpage[cpuRegs.pc >> 16] & VPAGE_OK))
 	{
 		eeRunBasicBlock_arm64();
 		return;
