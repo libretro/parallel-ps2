@@ -56,10 +56,24 @@ tag:
     addiu $t1,$t1,16
 loop:
     /* XYZF2/XYZ2 and their no-kick XYZF3/XYZ3 counterparts. */
-    andi $t3,$t4,6
+    andi $a2,$t4,15
+    move $a3,$t7
+    andi $t3,$a2,6
+    li $t5,4
+    beq $t3,$t5,vertex
+    nop
+    li $t3,14
+    bne $a2,$t3,next
+    li $t5,16
+    bne $t7,$t5,next
+    nop
+    /* A+D contains a raw GS register, not a PACKED vertex. */
+    lbu $a2,8($t1)
+    andi $t3,$a2,0xf6
     li $t5,4
     bne $t3,$t5,next
-    nop
+    li $a3,8
+vertex:
     lui $t3,0x0010
     lw $t5,-8568($t3) /* FDE88: bit0=X expansion, bit1=Z16->Z24. */
     andi $t5,$t5,1
@@ -78,13 +92,13 @@ depth:
     andi $t5,$t5,2
     beqz $t5,next
     nop
-    srl $t3,$t7,1
+    srl $t3,$a3,1
     addu $t3,$t1,$t3
-    andi $t2,$t4,1
+    andi $t2,$a2,1
     bnez $t2,read_plain_z
     nop
     li $t5,16
-    bne $t7,$t5,read_plain_z
+    bne $a3,$t5,read_plain_z
     nop
     lw $t5,0($t3)
     srl $t5,$t5,4
@@ -94,7 +108,7 @@ depth:
     nop
 read_plain_z:
     lw $t5,0($t3)
-    andi $t2,$t4,1
+    andi $t2,$a2,1
     bnez $t2,clamp_z
     nop
     sll $t5,$t5,8
@@ -109,14 +123,14 @@ expand_z:
     srl $t2,$t5,8
     sll $t5,$t5,8
     or $t5,$t5,$t2
-    andi $t2,$t4,1
+    andi $t2,$a2,1
     beqz $t2,store_xyzf
     nop
     b next
     sw $t5,0($t3)
 store_xyzf:
     li $t2,8
-    beq $t7,$t2,reglist_xyzf
+    beq $a3,$t2,reglist_xyzf
     nop
     mthi $t0
     lw $t2,0($t3)
@@ -167,6 +181,7 @@ context1:
     .word 0xffb40040 /* Original EE64 SD s4,64(sp). */
 
 
+code_end:
 /* Context-1 bridge. */
 .org 0x7c0
     j 0x000f7800

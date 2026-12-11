@@ -72,6 +72,20 @@ int main(void)
    for(k=0;k<up->count;k++)assert(get(up->words[k].address)==up->words[k].value);
   }
 
+  /* The immediately previous saturated-Z helper is also a complete,
+   * separately validated state format. Reject corruption atomically. */
+  {
+   const ttt_ui_profile* up=&ttt_ui_profiles[c];
+   size_t k;
+   for(k=0;k<up->previous_count;k++)put(up->previous_words[k].address,up->previous_words[k].value);
+   put(up->previous_words[0].address,0xdeadbeefu);writes=0;
+   assert(!lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
+   assert(!writes);
+   put(up->previous_words[0].address,up->previous_words[0].value);
+   assert(lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
+   for(k=0;k<up->count;k++)assert(get(up->words[k].address)==up->words[k].value);
+  }
+
   /* A legacy command list upgrades all linked geometry and scrolling words;
    * reject unknown code before repairing even one of them. */
   {

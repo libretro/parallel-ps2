@@ -5,6 +5,10 @@
 #define TTT_USA1_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_usa1_display_boot_1[] = {
+ {0x0043FEA0u, 0x71006C00u},
+ {0x0043FEB0u, 0x71009400u},
+ {0x0043FEC0u, 0x8F006C00u},
+ {0x0043FED0u, 0x8F009400u},
  {0x0034D294u, 0x0000282Du},
  {0x003AF8ECu, 0xAF8096D0u},
  {0x003DCCF0u, 0x27C60010u},
@@ -135,6 +139,10 @@ static const lrps2_patch_write_t ttt_usa1_display_boot_1[] = {
  {0x005189C0u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_usa1_display_boot_2[] = {
+ {0x0043FEA0u, 0x71006C00u},
+ {0x0043FEB0u, 0x71009400u},
+ {0x0043FEC0u, 0x8F006C00u},
+ {0x0043FED0u, 0x8F009400u},
  {0x0034D294u, 0x0000282Du},
  {0x003AF8ECu, 0xAF8096D0u},
  {0x003DCCF0u, 0x27C60010u},
@@ -316,6 +324,10 @@ static const lrps2_patch_write_t ttt_usa1_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_usa1_display_boot_3[] = {
+ {0x0043FEA0u, 0x71006C00u},
+ {0x0043FEB0u, 0x71009400u},
+ {0x0043FEC0u, 0x8F006C00u},
+ {0x0043FED0u, 0x8F009400u},
  {0x0034D294u, 0x0000282Du},
  {0x003AF8ECu, 0xAF8096D0u},
  {0x003DCCF0u, 0x27C60010u},

@@ -7,6 +7,10 @@ typedef struct ttt_display_resume_word {
  uint32_t address, original, value;
 } ttt_display_resume_word;
 static const ttt_display_resume_word ttt_display_resume_words[] = {
+ {0x0043FFA0u,0x72006C00u,0x71006C00u},
+ {0x0043FFB0u,0x72009400u,0x71009400u},
+ {0x0043FFC0u,0x8E006C00u,0x8F006C00u},
+ {0x0043FFD0u,0x8E009400u,0x8F009400u},
  {0x0034D2ECu,0x2CA50001u,0x0000282Du},
  {0x003AF9A4u,0xAF8296D0u,0xAF8096D0u},
  {0x003DCD90u,0x03C0302Du,0x27C60010u},

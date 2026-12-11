@@ -45,6 +45,7 @@ static void step(uint32_t w)
  else if(op==13)r[rt]=r[rs]|(w&65535u);
  else if(op==15)r[rt]=(uint64_t)(int64_t)(int32_t)(w<<16);
  else if(op==35)r[rt]=(uint64_t)(int64_t)(int32_t)(uint32_t)read_value(a,4);
+ else if(op==36)r[rt]=read_value(a,1);
  else if(op==37)r[rt]=read_value(a,2);
  else if(op==55)r[rt]=read_value(a,8);
  else if(op==63) { assert(a>=0x7effa0u && a+8<=0x7f0000u);put(a,r[rt],8); }
@@ -234,6 +235,35 @@ int main(void)
      depth_oracle(expected+at,xyz[i%4],!j);
     }
     run(c,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+   }
+   /* Fade quads use PACKED A+D: its vertex value is raw GS64.
+    * Unknown GS addresses and reserved REGLIST A+D stay byte-identical. */
+   {
+    static const unsigned ids[] = {4,5,12,13,0x14,0x44,1,0x4c};
+    static const uint32_t zs[] = {0,0xfff0,0xffff,0x10000,0xffffffffu};
+    static const unsigned ad[] = {14};
+    unsigned n;
+    for(c=0;c<2;c++)for(n=0;n<sizeof(zs)/sizeof(zs[0]);n++) {
+     bytes=packet(BASE,ad,1,8,0);
+     for(i=0;i<8;i++) {
+      unsigned at=16+i*16;
+      uint32_t z=zs[n];
+      if(!(ids[i]&1u))z=(z&0xffffffu)|0xab000000u;
+      put(BASE+at+4,z,4);put(BASE+at+8,ids[i],8);
+     }
+     memcpy(expected,ram+BASE,bytes);
+     for(i=0;i<4;i++) {
+      unsigned at=16+i*16;
+      if(output) {x=expected_x((unsigned)read_value(BASE+at,2));memcpy(expected+at,&x,2);}
+      depth_oracle(expected+at,ids[i],0);
+     }
+     run(c,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+    }
+    bytes=packet(BASE,ad,1,8,1);memcpy(before,ram+BASE,bytes);
+    run(0,BASE+bytes);assert(!writes && !memcmp(ram+BASE,before,bytes));
+    bytes=packet(BASE,ad,1,8,0);put(BASE+24,5,8);
+    memcpy(before,ram+BASE,bytes);run(1,BASE+bytes-16);
+    assert(!writes && !memcmp(ram+BASE,before,bytes));
    }
    /* All sixteen-bit depth values, both wire layouts. */
    if(p==0 && mode==2)for(j=0;j<2;j++)for(x=0;x<65536;x++) {

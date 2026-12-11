@@ -15,7 +15,7 @@ build() {
  "$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$@" "$DIR/$SOURCE.c" "$ROOT/patch_manager/patch_manager.c" -lm -o "$TMP/test.exe"
  $RUN "$TMP/test.exe"
 }
-for SOURCE in main guest crowd select_body; do
+for SOURCE in main guest crowd select_body fade; do
  build -O2
  if [ -z "$RUN" ]; then
   build -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all

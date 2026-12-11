@@ -663,7 +663,8 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   if (ui_modern)
   {
    if (!ttt_ui_matches(ui->words, ui->count, ram, size) &&
-       !ttt_ui_matches(ui->legacy_words, ui->legacy_count, ram, size)) return 0;
+       !ttt_ui_matches(ui->legacy_words, ui->legacy_count, ram, size) &&
+       !ttt_ui_matches(ui->previous_words, ui->previous_count, ram, size)) return 0;
    memcpy(&current, ram + 0x000FDE88u, 4);
    if (current != ui_flags) return 0;
   }

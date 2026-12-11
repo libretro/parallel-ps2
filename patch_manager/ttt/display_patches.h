@@ -13,6 +13,10 @@
 #ifndef TTT_DISPLAY_PATCHES_H
 #define TTT_DISPLAY_PATCHES_H
 static const lrps2_patch_write_t ttt_display_boot_1[] = {
+ {0x0043FFA0u, 0x71006C00u},
+ {0x0043FFB0u, 0x71009400u},
+ {0x0043FFC0u, 0x8F006C00u},
+ {0x0043FFD0u, 0x8F009400u},
  {0x0034D2ECu, 0x0000282Du},
  {0x003AF9A4u, 0xAF8096D0u},
  {0x003DCD90u, 0x27C60010u},
@@ -148,6 +152,10 @@ static const lrps2_patch_write_t ttt_display_boot_1[] = {
 	{0x00518AC0u, 0x3A000200u},
 };
 static const lrps2_patch_write_t ttt_display_boot_2[] = {
+ {0x0043FFA0u, 0x71006C00u},
+ {0x0043FFB0u, 0x71009400u},
+ {0x0043FFC0u, 0x8F006C00u},
+ {0x0043FFD0u, 0x8F009400u},
  {0x0034D2ECu, 0x0000282Du},
  {0x003AF9A4u, 0xAF8096D0u},
  {0x003DCD90u, 0x27C60010u},
@@ -334,6 +342,10 @@ static const lrps2_patch_write_t ttt_display_boot_2[] = {
 	{0x000FDDB0u, 0x00000000u},
 };
 static const lrps2_patch_write_t ttt_display_boot_3[] = {
+ {0x0043FFA0u, 0x71006C00u},
+ {0x0043FFB0u, 0x71009400u},
+ {0x0043FFC0u, 0x8F006C00u},
+ {0x0043FFD0u, 0x8F009400u},
  {0x0034D2ECu, 0x0000282Du},
  {0x003AF9A4u, 0xAF8096D0u},
  {0x003DCD90u, 0x27C60010u},

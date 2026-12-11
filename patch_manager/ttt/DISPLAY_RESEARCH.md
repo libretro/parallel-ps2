@@ -581,3 +581,31 @@ different costume and was not a valid preview-versus-game comparison.
 The model format reference used for decoding the captured local assets
 is https://github.com/openkumite/ok_tekken_tag_converter/blob/main/docs/FORMATS.md
 No external implementation code was copied into the production patch.
+
+
+### Cutscene fade A+D vertices (slot 105)
+
+The USA slot105 intro emits its black fade as PACKED A+D writes to RGBAQ
+and XYZ2, with raw GS64 coordinates and Z=0xFFF0. The direct-descriptor UI
+parser previously skipped A+D, leaving the fade at the old 640x448
+rectangle and its unpromoted Z16 depth behind Z24 scene geometry.
+
+Decode the embedded GS address only for PACKED A+D. Apply the same Cable
+X expansion and saturating Z16 promotion using the raw GS64 vertex
+layout; preserve the address, fog and nonvertex writes. REGLIST's reserved
+A+D descriptor remains untouched. Both register address high bits and
+XYZ2/XYZF2/XYZ3/XYZF3 are covered by executable guest tests.
+
+Expand only the black fade template's Y edges from 0x7200..0x8E00 to
+0x7100..0x8F00 (480 lines). Keep the 640-wide source X coordinates so the
+packet helper expands them exactly once for Cable; VESA keeps them.
+The generic quad writer rewrites Z each draw, so changing template Z
+alone cannot fix this. Boot and exact old-state migration cover the four
+verified USA/PAL CRCs. Alpha timing, white transition templates and stock
+output are unchanged. Slot105 runtime validation is USA; regional geometry
+is fingerprinted, not a claim of captured regional cutscenes.
+
+The helper remains bounded to 1024-byte scalar packets and validates the
+entire span before mutation. It grows from 576 to 624 bytes, with no new
+allocation or packet copy. Complete previous helper versions are accepted
+for paused savestate upgrades; damaged installations fail before writes.
