@@ -3717,6 +3717,14 @@ bool retro_unserialize(const void* data, size_t size)
 	GSSnapshotLoad = same_instance;
 	ok = state_read(data, size, same_instance);
 	GSSnapshotLoad = false;
+ /* Existing enhanced states keep their game progress and mutable templates.
+  * Upgrade only verified immutable display code while both CPUs are parked. */
+ if (ok && lrps2_patch_manager_display_active())
+  ok = lrps2_patch_manager_display_resume(
+   lrps2_patch_manager_find("SLUS-20001", ElfCRC),
+   lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
+   state_clear_ee_ram);
+
 	if (!ok)
 	{
 		if (have_backup && state_read(backup, backup_size, false))

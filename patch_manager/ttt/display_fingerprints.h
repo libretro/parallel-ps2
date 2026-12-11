@@ -107,6 +107,17 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 	{0x005F5708u, 0x38000100u},
 	{0x005F57F0u, 0x38000100u},
 	{0x005F6940u, 0x38000100u},
+	{0x00340650u, 0x3C0144E4u},
+	{0x003406B4u, 0x3C01450Eu},
+	{0x00340720u, 0x3C0144E4u},
+	{0x00340728u, 0x3C01450Eu},
+	{0x00340998u, 0x28820720u},
+	{0x003409A4u, 0x240208E0u},
+	{0x00340A2Cu, 0x28820720u},
+	{0x00340A38u, 0x240208E0u},
+	{0x003C4004u, 0x0C0F3646u},
+	{0x0039816Cu, 0x8F829B70u},
+	{0x00398170u, 0x30420001u},
 };
 #define TTT_DISPLAY_USA_WORD_COUNT ((u32)(sizeof(ttt_display_usa_words) / sizeof(ttt_display_usa_words[0])))
 #endif

@@ -206,14 +206,14 @@ static void check_display_tables(void)
 			for (i = 0; i < n; i++)
 			{
 				const uint32_t a = boot[i].address;
-				check(!(a & 3) && ((a >= 0xFDD00u && a < 0xFDDC0u) || (a >= EXE_BEGIN && a < EXE_END)),
+				check(!(a & 3) && ((a >= 0xFDD00u && a < 0xFDDC0u) || (a >= 0xFDDD0u && a < 0xFDE80u) || (a >= EXE_BEGIN && a < EXE_END)),
 					"display write outside owned memory", a, (unsigned)mode);
 				for (j = 0; j < i; j++)
 					check(a != boot[j].address, "duplicate display write", a, (unsigned)mode);
 				for (j = 0; j < pn; j++)
 					check(a != periodic[j].address, "display boot overlaps mutable copy descriptors", a, (unsigned)mode);
 			}
-			check(TTT_POSE_STATE_END <= 0xFDD00u && 0xFDDD0u <= 0xFE000u, "display cave overlaps pose/native code", 0, 0);
+			check(TTT_POSE_STATE_END <= 0xFDD00u && 0xFDE80u <= 0xFE000u, "display cave overlaps pose/native code", 0, 0);
 			if (mode >= 2)
 			{
 				check(word_at(boot, n, 0xFDD04u) == 0x3442E8FFu && word_at(boot, n, 0xFDD24u) == 0x356BE800u,

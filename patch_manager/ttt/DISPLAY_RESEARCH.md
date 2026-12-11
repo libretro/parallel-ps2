@@ -166,3 +166,88 @@ Sampled Vulkan runs report zero specialized shader builds on frame threads,
 but pipeline-library links and some shaderless output-library creation still
 occur during play in the existing renderer. This feature does not establish
 stutter-free rendering or remove all existing draw-path pipeline creation.
+
+
+## Follow-up: floor, VS borders and replay load ordering
+
+USA SLUS-20001 only; the display fingerprint now also verifies the eight
+floor-culling instructions, VS callsite and two file-loader instructions.
+OFF and hint-disabled AUTO retain the existing unmodified game path.
+
+The separate floor routines at 00340588 and 003408B0 still culled against
+448 rows after the viewport became 480 rows. Their floating-point and
+integer vertical limits are now 1808..2288 instead of 1824..2272. Horizontal
+limits are unchanged. Slot 75, followed for 1,200 frames with 120 captures,
+showed 15 changed captures: missing floor coverage was filled, with no
+previously nonblack pixels changed to black. This is a geometry/culling
+correction, not a screen-space stretching pass.
+
+The VS artwork remains 448 rows. Its hook calls the game's actual sprite
+rectangle helper (003DBCF0), drawing opaque black in just the added top
+and bottom 16 rows before tail-calling its original filter setup. A cold
+boot comparison at 60 FPS preserved the central 448 RGB rows exactly and
+made both borders black. Helper 003E1888 emits a line primitive and is not
+used. The border stub owns FDDD0..FDE23; the separate empty GIF packet at
+FDDC0..FDDCF and effect stubs ending at FDDB0 are unchanged.
+
+Slot 79 reproduced an intermittent final-win transition problem. Four
+unmodified control runs (including save-only and save/reload during the
+pending transfer) all stopped in ending phase 2 with sound-bank file 2D
+pending. A hardware watchpoint on the relocated RSPU2DRV callback caught
+the reader registering its completion callback (module+2FF0), followed by
+music-stop cleanup at module+5DCC restoring a saved null callback. DMA7
+then completed its full 174,720-byte transfer, but the reader's software
+completion flag stayed zero. IOP idle execution and sceGsSyncV polling were
+symptoms, not proof of a stalled VSync or a kernel panic. These tests do
+not establish that savestate serialization itself loses a callback.
+
+The EE File_Update hook at 0039816C now additionally waits for the game's
+stream-idle acknowledgement (status bit 6) for file 2D directed to SPU2.
+It preserves the original busy-bit-0 check for every request. Other file
+IDs and ordinary EE reads keep the original predicate. File 2D is the
+ending replay sound bank, loaded by 0035D300 from 003AD240 after music was
+stopped. Waiting keeps stop cleanup ahead of the new bank's DMA callback
+ownership. No guessed frame delay, synthetic interrupt, forced completion
+flag, discarded bank, replay skip, or renderer timing change is involved.
+The guard occupies FDE30..FDE77 inside the existing owned code reservation.
+An initial 12,000-frame guarded run played all eight stage indices 0..7.
+
+Existing enhanced states receive a code-only upgrade after successful
+state reading while both CPUs are parked. All original-or-current code
+words, including required zero delay slots, are validated before any
+write. Changed instructions invalidate compiled code before replacement;
+already-current instructions do not. Projection, framebuffer templates,
+DMA state, sound state and replay progress are not rewritten. A state
+already stuck after its callback was lost needs a save from before that
+transfer, such as slot 79; this upgrade does not fabricate completion.
+
+The new tests execute the production MIPS floor/border and replay-guard
+instructions. The replay oracle exhausts 256 status values, nearby file
+IDs and SPU2/EE request flags for OFF and all three enhanced modes. Both
+tests fail against the previous production tables and pass with Linux
+ASan/UBSan, ARM64 and MinGW/Wine. Mutable-state preservation, bad-code
+rejection before mutation, and idempotent imports are also checked.
+No duplicate pixel buffer or intermediate copy was introduced or removed:
+the border packets use the game's existing packet storage; small code
+word copies preserve alignment/aliasing safety on state import.
+
+
+Further validation: a second production run from the untouched slot 79
+also completed all eight recorded replays. Save-only and save/reload while
+the bank DMA was active both completed. paraLLEl-GS at 120 FPS reached the
+first replay from the same untouched save. At 60 FPS a cold boot with an
+artificial final-round trigger completed the bank load and replay path.
+Matching-rate controlled ending entry passed the bank loader on GSdx at
+90 FPS and paraLLEl-GS at 60/90 FPS. These controlled entries are not full
+arcade playthroughs. An 8x GSdx Vulkan / unsynchronized-download smoke test
+loaded slot 75 and presented 30 frames at 5120x3840. No real-GPU performance
+or stutter claim follows from these software-Vulkan tests.
+
+Two separate harness limits reproduced with the previous delivered build:
+importing the 120-FPS slot 79 at 60 FPS remained in the fight, and the
+90-FPS cold automation remained in initial round setup without reaching
+its forced-win trigger. Their game-mode/round/stage fields matched the
+old build's controls. Neither reached the ending file-2D guard. They are
+not counted as successful full-playthrough tests or fixed by this work;
+keep the FPS setting matched when using slot 79. The fixed callback race
+was reproduced independently at the user's original 120-FPS setting.

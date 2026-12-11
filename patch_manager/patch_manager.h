@@ -109,6 +109,11 @@ const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
  * at vblank. OFF and unsupported discs return no writes. */
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count);
 const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count);
+/* Paused state-load owner only. Validate every immutable word before any
+ * write; invalidate changed code through clear before replacing it. */
+int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
+ size_t size, void (*clear)(uint32_t address, uint32_t bytes));
+
 /* Compose the FPS movie waits with progressive output, not duplicate writes. */
 uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32_t value);
 /* Display AUTO is 60 Hz even when the separate FPS Unlock is off. */
