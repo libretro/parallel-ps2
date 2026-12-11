@@ -64,6 +64,7 @@ static int s_mods;
 static u32 s_mod_addr;
 static int s_cancels;
 u32 cpuStoreAddress(void) { return s_store_addr; }
+int cpuInsnIsStore(u32 code) { (void)code; return 0; }
 void cpuTlbMod(u32 addr, u32 bd) { (void)bd; s_mods++; s_mod_addr = addr; }
 static void tlbmap_cancel(void) { s_cancels++; }
 R5900cpu recCpu;

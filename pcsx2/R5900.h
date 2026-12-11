@@ -415,6 +415,7 @@ extern "C"
 void cpuTlbMiss(u32 addr, u32 bd, u32 excode);
 void cpuTlbMod(u32 addr, u32 bd);
 u32 cpuStoreAddress(void);
+int cpuInsnIsStore(u32 code);
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -228,6 +228,21 @@ void cpuTlbMod(u32 addr, u32 bd)
 	cpuException(EXC_CODE_Mod, bd);
 }
 
+/* Whether an EE instruction stores: SB SH SWL SW SDL SDR SWR SD SQ, SC and
+ * SCD, SWC1 and SQC2. The unaligned ones read before they write, and a
+ * miss on that read is still a store miss (TLBS) on hardware. */
+int cpuInsnIsStore(u32 code)
+{
+	switch (code >> 26)
+	{
+		case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D: case 0x2E:
+		case 0x1F: case 0x3F: case 0x38: case 0x3C: case 0x39: case 0x3E:
+			return 1;
+		default:
+			return 0;
+	}
+}
+
 /* The virtual address the instruction being interpreted stores to: every
  * EE store (SB..SQ, SWL/SWR/SDL/SDR, SC, SWC1, SQC2) is base + offset. */
 u32 cpuStoreAddress(void)

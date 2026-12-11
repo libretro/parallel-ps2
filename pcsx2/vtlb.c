@@ -75,6 +75,7 @@ typedef struct LoadstoreBackpatchInfo
 	bool is_signed;
 	bool is_load;
 	bool is_fpr;
+	u32 exc_site; /* the recompiler's TLB exception record for this access */
 } LoadstoreBackpatchInfo;
 
 #define FASTMEM_AREA_SIZE 0x100000000ULL
@@ -455,7 +456,7 @@ static __ri void vtlb_Miss(u32 addr, u32 mode)
 	/* Hack to handle expected tlb miss by some games. */
 	if (Cpu == &intCpu)
 	{
-		if (mode)
+		if (mode || cpuInsnIsStore(cpuRegs.code))
 			cpuTlbMiss(addr, cpuRegs.branch, EXC_CODE_TLBS);
 		else
 			cpuTlbMiss(addr, cpuRegs.branch, EXC_CODE_TLBL);
@@ -463,7 +464,16 @@ static __ri void vtlb_Miss(u32 addr, u32 mode)
 		/* Exception handled. Current instruction need to be stopped */
 		Cpu->CancelInstruction();
 	}
+	else if (vtlb_rec_exc.rec_access)
+	{
+		/* From recompiled code: the code after the call takes it. */
+		vtlb_rec_exc.pending = 1;
+		vtlb_rec_exc.vaddr   = addr;
+		vtlb_rec_exc.code    = mode ? EXC_CODE_TLBS : EXC_CODE_TLBL;
+	}
 }
+
+vtlb_rec_exception vtlb_rec_exc;
 
 /* clang-format off */
 /* One concrete function per width; these were four templates whose
@@ -512,7 +522,16 @@ static int vtlbReadOnlyStoreFault(u32 paddr)
 	u32 vaddr;
 	vtlb_virt_t vmv;
 	if (Cpu != &intCpu)
-		return 0;
+	{
+		/* A recompiled store: the dispatcher marked it and has its
+		 * virtual address. Anything else is the emulator's own write. */
+		if (!vtlb_rec_exc.rec_access)
+			return 0;
+		vtlb_rec_exc.pending = 1;
+		vtlb_rec_exc.vaddr   = vtlb_rec_exc.rec_vaddr;
+		vtlb_rec_exc.code    = EXC_CODE_Mod;
+		return 1;
+	}
 	/* Only the store being interpreted faults. A write from the emulator
 	 * itself (a patch or cheat, an HLE helper) lands here too, and is told
 	 * apart by the instruction's address not reaching this page. */
@@ -919,7 +938,7 @@ void vtlb_ClearLoadStoreInfo(void)
 	s_fastmem_faulting_pcs_count = 0;
 }
 
-void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, bool is_signed, bool is_load, bool is_fpr)
+void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, bool is_signed, bool is_load, bool is_fpr, u32 exc_site)
 {
 	LoadstoreBackpatchInfo info;
 	bool   found;
@@ -935,6 +954,7 @@ void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 g
 	info.is_signed        = is_signed;
 	info.is_load          = is_load;
 	info.is_fpr           = is_fpr;
+	info.exc_site         = exc_site;
 
 	pos = vtlb_BackpatchLowerBound(code_address, &found);
 	if (found)
@@ -993,7 +1013,7 @@ static bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
 	vtlb_DynBackpatchLoadStore(code_address, info->code_size, info->guest_pc,
 		(u32)(fault_address - fastmem_start),
 		info->gpr_bitmask, info->fpr_bitmask, info->address_register, info->data_register,
-		info->size_in_bits, info->is_signed, info->is_load, info->is_fpr);
+		info->size_in_bits, info->is_signed, info->is_load, info->is_fpr, info->exc_site);
 
 	/* queue block for recompilation later */
 	Cpu->Clear(info_guest_pc, 1);
@@ -1212,6 +1232,16 @@ void vtlb_VMapTLB(u32 vaddr, u32 paddr, u32 size, int read_only)
 void vtlb_VUnmapTLB(u32 vaddr, u32 size)
 {
 	vtlb_VSetTLBRun(vaddr, 0, size, VTLB_RUN_UNMAP);
+}
+
+int vtlb_virt_is_unmapped(uptr v, u32 vaddr)
+{
+	return vtlb_virt_is_handler(v, vaddr) && vtlb_virt_id(v) == UnmappedVirtHandler;
+}
+
+int vtlb_virt_is_read_only(uptr v, u32 vaddr)
+{
+	return vtlb_virt_is_handler(v, vaddr) && vtlb_virt_id(v) == ReadOnlyVirtHandler;
 }
 
 /* vtlb_Init -- Clears vtlb handlers and memory mappings. */

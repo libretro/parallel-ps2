@@ -86,6 +86,29 @@ extern void vtlb_VMapUnmap(u32 vaddr,u32 sz);
 extern void vtlb_VMapTLB(u32 vaddr,u32 paddr,u32 sz,int read_only);
 extern void vtlb_VUnmapTLB(u32 vaddr,u32 sz);
 
+/* A TLB exception raised by a load or store in recompiled code. The x86
+ * recompiler's indirect dispatcher sets rec_access (and rec_vaddr, the
+ * virtual address) around the handler call; a handler that finds the
+ * access must fault records it here, and the code after the call leaves
+ * the block through the exception exit (see recTlbRaise). Accesses the
+ * emulator makes itself never set rec_access, and keep their old
+ * behaviour. */
+typedef struct vtlb_rec_exception
+{
+	u32 rec_access; /* in a dispatcher call from recompiled code */
+	u32 rec_vaddr;  /* its virtual address */
+	u32 pending;    /* an exception is to be taken */
+	u32 vaddr;      /* BadVAddr */
+	u32 code;       /* EXC_CODE_TLBL, _TLBS or _Mod */
+	u32 site;       /* the recompiler's record of where it happened */
+} vtlb_rec_exception;
+extern vtlb_rec_exception vtlb_rec_exc;
+
+/* Whether a vmap entry is the unmapped (TLB miss) handler, or the handler
+ * of a page mapped with D clear. */
+extern int vtlb_virt_is_unmapped(uptr v, u32 vaddr);   /* v: a vtlb_virt_t */
+extern int vtlb_virt_is_read_only(uptr v, u32 vaddr);
+
 extern void vtlb_ClearLoadStoreInfo(void);
 /* The fastmem backpatch table, sized with the recompiler's code cache
  * for max_sites fastmem sites and freed with it. False when the pages
@@ -95,8 +118,8 @@ extern void vtlb_ReleaseLoadStoreInfo(void);
 /* True when fewer than room more sites fit: the recompiler resets its
  * cache then, as it does when the code buffer is nearly full. */
 extern bool vtlb_LoadStoreInfoNearlyFull(size_t room);
-extern void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, bool is_signed, bool is_load, bool is_fpr);
-extern void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, u32 guest_addr, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, int is_signed, int is_load, int is_fpr);
+extern void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, bool is_signed, bool is_load, bool is_fpr, u32 exc_site);
+extern void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, u32 guest_addr, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, int is_signed, int is_load, int is_fpr, u32 exc_site);
 extern bool vtlb_IsFaultingPC(u32 guest_pc);
 
 /* Memory functions */

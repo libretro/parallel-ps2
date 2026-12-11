@@ -35,7 +35,7 @@ static int s_fail;
 
 static void add(uptr code)
 {
-	vtlb_AddLoadStoreInfo(code, 5, 0x100000 + (u32)code, 0, 0, 1, 0, 32, false, true, false);
+	vtlb_AddLoadStoreInfo(code, 5, 0x100000 + (u32)code, 0, 0, 1, 0, 32, false, true, false, 0xFFFFFFFFu);
 }
 
 int main(void)

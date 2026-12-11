@@ -82,9 +82,21 @@ void recBC0TL(void)
 	{ uint8_t* bslot_; xe_fwd_jcc32(Jcc_NotEqual, bslot_); recDoBranchImm(branchTo, bslot_, 1, 0); }
 }
 
+/* TLBWI, TLBWR, TLBR and MTC0 EntryHi can change what an address maps to,
+ * and the rest of the block was compiled against the old mapping (a
+ * constant address is looked up while compiling). The TLB clears the code
+ * of the pages that change, but the block running carries on: end it here,
+ * so the next instruction is compiled against the new mapping. In a delay
+ * slot the branch ends it anyway. */
+static void recCOP0_EndBlockOnTlbChange(void)
+{
+	if (!g_recompilingDelaySlot)
+		g_branch = 2;
+}
+
 /* TLBR loads EntryHi, whose ASID decides which entries translate, so it
  * goes through the interpreter's WriteCP0EntryHi like TLBWI/TLBWR do. */
-void recTLBR(void) { recCall(intTLBR); }
+void recTLBR(void) { recCall(intTLBR); recCOP0_EndBlockOnTlbChange(); }
 
 /* TLBP searches the 48 TLB entries for one matching EntryHi and reports its */
 /* index, or 0x80000000 if none matches. Like TLBR it touches no mapping state */
@@ -157,8 +169,8 @@ void recTLBP(void)
 		xe_fwd_set8(done);
 	}
 }
-void recTLBWI(void) { recCall(intTLBWI); }
-void recTLBWR(void) { recCall(intTLBWR); }
+void recTLBWI(void) { recCall(intTLBWI); recCOP0_EndBlockOnTlbChange(); }
+void recTLBWR(void) { recCall(intTLBWR); recCOP0_EndBlockOnTlbChange(); }
 
 /* recBranchCall forces nextEventCycle = cycle before calling, which makes the */
 /* interpreter's own "if (nextEventCycle - cycle > 4) nextEventCycle = cycle+4" */
@@ -379,6 +391,7 @@ void recMTC0(void)
 			case 10: /* EntryHi: an ASID change remaps the TLB */
 				iFlushCall(FLUSH_INTERPRETER);
 				xe_fastcall1_i(WriteCP0EntryHi, g_cpuConstRegs[_Rt_].UL[0]);
+				recCOP0_EndBlockOnTlbChange();
 				break;
 
 			case 16:
@@ -454,6 +467,7 @@ void recMTC0(void)
 				_eeMoveGPRtoR64(XE_ARG1, _Rt_, 1);
 				iFlushCall(FLUSH_INTERPRETER);
 				xe_fastcall0(WriteCP0EntryHi);
+				recCOP0_EndBlockOnTlbChange();
 				break;
 
 			case 16:

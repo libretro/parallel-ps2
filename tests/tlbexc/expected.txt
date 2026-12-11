@@ -1,0 +1,32 @@
+done 600df00d
+tlbp 00000000 00000000 00000001 00000002 80000000 00000003 80000000
+exceptions 29
+exc  0 cause 00000008 epc bfc04cf4 badv 40101010
+exc  1 cause 00000004 epc bfc04d1c badv 40200020
+exc  2 cause 00000008 epc bfc04d44 badv 40300040
+exc  3 cause 80000008 epc bfc04d6c badv 40600010
+exc  4 cause 00000008 epc bfc04d98 badv 40900000
+exc  5 cause 00000008 epc bfc04dc0 badv 40500020
+exc  6 cause 0000000c epc bfc04de8 badv 40700008
+exc  7 cause 00000008 epc bfc04e10 badv 40800040
+exc  8 cause 8000000c epc bfc04e5c badv 40a00010
+exc  9 cause 00000008 epc bfc04e90 badv 40b00000
+exc 10 cause 0000000c epc bfc04ea0 badv 40c00020
+exc 11 cause 0000000c epc bfc04ec8 badv 40d00000
+exc 12 cause 00000008 epc bfc04f18 badv 40e00000
+exc 13 cause 00000008 epc bfc04f3c badv 40e00010
+exc 14 cause 00000008 epc bfc04f60 badv 40e00020
+exc 15 cause 00000008 epc bfc04f84 badv 40e00030
+exc 16 cause 0000000c epc bfc04fa4 badv 40e00040
+exc 17 cause 00000008 epc bfc04fa8 badv 40e00041
+exc 18 cause 00000008 epc bfc04fcc badv 40f00010
+exc 19 cause 0000000c epc bfc04ff4 badv 41000020
+exc 20 cause 00000008 epc bfc05020 badv 41100030
+exc 21 cause 0000000c epc bfc05048 badv 41200040
+exc 22 cause 00000008 epc bfc05078 badv 40e00050
+exc 23 cause 0000000c epc bfc05098 badv 40e00060
+exc 24 cause 0000000c epc bfc050cc badv 41300020
+exc 25 cause 0000000c epc bfc05108 badv 41400040
+exc 26 cause 00000008 epc bfc05144 badv 41500010
+exc 27 cause 00000008 epc bfc05180 badv 40e00070
+exc 28 cause 0000000c epc bfc05184 badv 40e00080

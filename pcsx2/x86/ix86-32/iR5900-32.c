@@ -462,6 +462,27 @@ static const void* _DynGen_DispatcherEvent(void)
 	return retval;
 }
 
+/* The exit for a TLB exception from a load or store (see recVTLB.c):
+ * entered by a jump from the access, with the block's stack and every host
+ * register as the access left them. They are stored for recTlbRaise, which
+ * writes the guest state back and raises the exception; then the event
+ * test and the dispatcher at the exception vector, as at a block's end. */
+const void* recTlbExceptionExit = NULL;
+
+static const void* _DynGen_TlbExceptionExit(void)
+{
+	u8* retval = x86Ptr;
+	int i;
+	for (i = 0; i < 16; i++)
+		if (i != XE_SP)
+			xe_mov64_mr(&recTlbHost.gpr[i], i);
+	for (i = 0; i < 16; i++)
+		xe_movaps_mx(recTlbHost.xmm[i], i);
+	xe_fastcall0(recTlbRaise);
+	xe_jmp_to(DispatcherEvent);
+	return retval;
+}
+
 static const void* _DynGen_EnterRecompiledCode(void)
 {
 	u8* retval = x86Ptr;
@@ -527,6 +548,7 @@ static void _DynGen_Dispatchers(void)
 	EnterRecompiledCode = _DynGen_EnterRecompiledCode();
 	DispatchBlockDiscard = _DynGen_DispatchBlockDiscard();
 	DispatchPageReset = _DynGen_DispatchPageReset();
+	recTlbExceptionExit = _DynGen_TlbExceptionExit();
 
 	mode.m_write = 0;
 	mode.m_exec  = 1;
@@ -561,6 +583,7 @@ static void recReserve(void)
 	 * code, and recRecompile resets early should a cache fill up with
 	 * them. */
 	vtlb_ReserveLoadStoreInfo(recMem.size / 64);
+	recTlbSitesReserve(recMem.size / 64);
 }
 
 static void recAlloc(void)
@@ -687,6 +710,7 @@ static void recResetRaw(void)
 	BaseBlocks_Reset(&recBlocks);
 	mmap_ResetBlockTracking();
 	vtlb_ClearLoadStoreInfo();
+	recTlbSitesClear();
 
 	memset(manual_page, 0, (ps2_exposed_ram >> 12) * sizeof(manual_page[0]));
 	memset(manual_counter, 0, (ps2_exposed_ram >> 12) * sizeof(manual_counter[0]));
@@ -702,6 +726,7 @@ static void recShutdown(void)
 {
 	code_reserve_release(&recMem);
 	vtlb_ReleaseLoadStoreInfo();
+	recTlbSitesRelease();
 	recMemAssigned = 0;
 	memalign_free(recRAMCopy);
 	recRAMCopy = NULL;
@@ -1214,6 +1239,12 @@ static u32 scaleblockcycles_calculation(void)
 }
 
 static u32 scaleblockcycles(void)
+{
+	return scaleblockcycles_calculation();
+}
+
+/* The cycles a TLB exception charges for the part of the block it ran. */
+u32 recBlockCyclesSoFar(void)
 {
 	return scaleblockcycles_calculation();
 }

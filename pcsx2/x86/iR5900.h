@@ -42,6 +42,20 @@ extern "C" {
 #define RFASTMEMBASE XE_BP /* rbp: fastmem base */
 
 extern u32 pc;             /* recompiler pc */
+
+/* TLB exceptions from recompiled loads and stores (recVTLB.c). */
+typedef struct recTlbHostRegs
+{
+	u32 xmm[16][4]; /* first, for the 16-byte stores */
+	u64 gpr[16];
+} recTlbHostRegs;
+extern recTlbHostRegs recTlbHost;
+extern const void* recTlbExceptionExit; /* stores the host registers, raises, dispatches */
+extern void recTlbRaise(void);
+extern u32  recBlockCyclesSoFar(void);
+extern bool recTlbSitesReserve(size_t max_sites);
+extern void recTlbSitesRelease(void);
+extern void recTlbSitesClear(void);
 extern int g_branch;       /* set for branch */
 extern u32 target;         /* branch target */
 extern int s_nBlockInterlocked; /* Current block has VU0 interlocking */

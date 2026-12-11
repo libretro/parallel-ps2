@@ -48,6 +48,436 @@ static u32 GetAllocatedXMMBitmask(void)
 	return mask;
 }
 
+/* ---- TLB exceptions from recompiled loads and stores ----
+ *
+ * A load or store whose page is unmapped (or a store to a page mapped with
+ * D clear) has to raise the exception at that instruction, with the guest
+ * state as it stood before it: registers the block keeps in host registers,
+ * constants it has not written yet, the cycles it has run. Every access
+ * that can reach a vtlb handler gets a site record at compile time saying
+ * where that state is -- which guest register each host register holds,
+ * whether it is dirty, which constants are pending -- plus the guest pc, the
+ * delay-slot flag and the cycles so far. The record is data, interned so
+ * that sites with the same allocation share it; the code at the site is a
+ * test of vtlb_rec_exc.pending after the slow-path call (or nothing at all,
+ * for a fastmem access, until it faults and is backpatched).
+ *
+ * When the test fires, the shared exit stub (iR5900-32.c) stores every host
+ * register into recTlbHost and calls recTlbRaise, which writes the guest
+ * state back from it, raises the exception and returns to the stub, which
+ * goes on to the event test and the dispatcher at the vector. Nothing is
+ * paid on the path that does not fault but the test after a slow call. */
+
+#define RECTLB_NO_SITE 0xFFFFFFFFu
+
+/* Where the guest registers are: per host register, the guest register it
+ * holds and whether it is dirty. Few distinct ones per block. */
+typedef struct recTlbRegs
+{
+	u8  x86_type[iREGCNT_GPR];
+	s8  x86_reg[iREGCNT_GPR];
+	u8  xmm_type[iREGCNT_XMM];
+	s8  xmm_reg[iREGCNT_XMM];
+	u32 x86_dirty; /* host registers to write back */
+	u32 xmm_dirty;
+} recTlbRegs;
+
+/* Constants the block has not written to the GPRs yet; empty at most
+ * sites. Values of GPRs outside the mask are zero. */
+typedef struct recTlbConsts
+{
+	u32 mask;
+	u32 pad;
+	u64 val[32];
+} recTlbConsts;
+
+typedef struct recTlbState
+{
+	recTlbRegs   regs;
+	recTlbConsts consts;
+} recTlbState;
+
+typedef struct recTlbSite
+{
+	u32 pc_after; /* the access's pc + 4, as the interpreter leaves it */
+	u32 cycles;   /* block cycles run before it */
+	u32 regs;
+	u32 consts;
+	u16 delay;    /* in a branch delay slot */
+	u16 store;    /* a store instruction: a miss on its read is TLBS */
+} recTlbSite;
+
+PCSX2_ALIGN(16) recTlbHostRegs recTlbHost;
+
+/* An interning pool: records stored once, found again by hash. */
+typedef struct recTlbPool
+{
+	u8*    items;
+	size_t item_size;
+	u32    count;
+	u32    cap;
+	u32*   hash; /* item index + 1; 0 is empty */
+	u32    hash_cap;
+} recTlbPool;
+
+static recTlbPool  s_rectlb_regs   = { NULL, sizeof(recTlbRegs), 0, 0, NULL, 0 };
+static recTlbPool  s_rectlb_consts = { NULL, sizeof(recTlbConsts), 0, 0, NULL, 0 };
+static recTlbSite* s_rectlb_sites;
+static u32         s_rectlb_site_count;
+static u32         s_rectlb_site_cap;
+
+static void recTlbPoolRelease(recTlbPool* pool)
+{
+	if (pool->items)
+		host_munmap(pool->items, pool->cap * pool->item_size);
+	if (pool->hash)
+		host_munmap(pool->hash, pool->hash_cap * sizeof(u32));
+	pool->items = NULL;
+	pool->hash  = NULL;
+	pool->count = pool->cap = pool->hash_cap = 0;
+}
+
+static bool recTlbPoolReserve(recTlbPool* pool, u32 cap)
+{
+	const PageProtectionMode rw = {true, true, false};
+	pool->cap      = cap;
+	pool->hash_cap = 2 * cap;
+	pool->items    = (u8*)host_mmap(NULL, pool->cap * pool->item_size, rw);
+	pool->hash     = (u32*)host_mmap(NULL, pool->hash_cap * sizeof(u32), rw);
+	return pool->items && pool->hash;
+}
+
+static void recTlbPoolClear(recTlbPool* pool)
+{
+	if (pool->hash && pool->count)
+		memset(pool->hash, 0, pool->hash_cap * sizeof(u32));
+	pool->count = 0;
+}
+
+static u32 recTlbPoolIntern(recTlbPool* pool, const void* item, u32 h)
+{
+	u32 slot;
+	if (!pool->hash)
+		return RECTLB_NO_SITE;
+	slot = h & (pool->hash_cap - 1);
+	for (;;)
+	{
+		const u32 e = pool->hash[slot];
+		if (!e)
+			break;
+		if (!memcmp(pool->items + (size_t)(e - 1) * pool->item_size, item, pool->item_size))
+			return e - 1;
+		slot = (slot + 1) & (pool->hash_cap - 1);
+	}
+	if (pool->count == pool->cap)
+		return RECTLB_NO_SITE;
+	memcpy(pool->items + (size_t)pool->count * pool->item_size, item, pool->item_size);
+	pool->hash[slot] = ++pool->count;
+	return pool->count - 1;
+}
+
+static u32 recTlbFnv(u32 h, const void* p, size_t n)
+{
+	const u8* b = (const u8*)p;
+	size_t i;
+	for (i = 0; i < n; i++)
+		h = (h ^ b[i]) * 16777619u;
+	return h;
+}
+
+void recTlbSitesRelease(void)
+{
+	recTlbPoolRelease(&s_rectlb_regs);
+	recTlbPoolRelease(&s_rectlb_consts);
+	if (s_rectlb_sites)
+		host_munmap(s_rectlb_sites, s_rectlb_site_cap * sizeof(recTlbSite));
+	s_rectlb_sites      = NULL;
+	s_rectlb_site_cap   = 0;
+	s_rectlb_site_count = 0;
+}
+
+/* Reserved with the recompiler; the pages are only touched as records are
+ * added, so the reservation costs address space, not memory. */
+bool recTlbSitesReserve(size_t max_sites)
+{
+	const PageProtectionMode rw = {true, true, false};
+	if (s_rectlb_site_cap >= max_sites)
+		return true;
+	recTlbSitesRelease();
+	s_rectlb_site_cap = (u32)max_sites;
+	s_rectlb_sites    = (recTlbSite*)host_mmap(NULL, s_rectlb_site_cap * sizeof(recTlbSite), rw);
+	if (!s_rectlb_sites || !recTlbPoolReserve(&s_rectlb_regs, 65536) || !recTlbPoolReserve(&s_rectlb_consts, 65536))
+	{
+		recTlbSitesRelease();
+		return false;
+	}
+	return true;
+}
+
+/* With the code cache: every record is dropped together. */
+void recTlbSitesClear(void)
+{
+	recTlbPoolClear(&s_rectlb_regs);
+	recTlbPoolClear(&s_rectlb_consts);
+	s_rectlb_site_count = 0;
+}
+
+/* The allocation as it stands. */
+static void recTlbCapture(recTlbState* st)
+{
+	u32 i;
+	memset(&st->regs, 0, sizeof(st->regs));
+	for (i = 0; i < iREGCNT_GPR; i++)
+	{
+		if (!x86regs[i].inuse || x86regs[i].type == X86TYPE_TEMP)
+			continue;
+		st->regs.x86_type[i] = x86regs[i].type;
+		st->regs.x86_reg[i]  = x86regs[i].reg;
+		if (x86regs[i].mode & MODE_WRITE)
+			st->regs.x86_dirty |= 1u << i;
+	}
+	for (i = 0; i < iREGCNT_XMM; i++)
+	{
+		if (!xmmregs[i].inuse || xmmregs[i].type == XMMTYPE_TEMP)
+			continue;
+		st->regs.xmm_type[i] = xmmregs[i].type;
+		st->regs.xmm_reg[i]  = xmmregs[i].reg;
+		if (xmmregs[i].mode & MODE_WRITE)
+			st->regs.xmm_dirty |= 1u << i;
+	}
+	st->consts.mask = g_cpuHasConstReg & ~g_cpuFlushedConstReg & ~1u;
+	st->consts.pad  = 0;
+	if (st->consts.mask)
+	{
+		memset(st->consts.val, 0, sizeof(st->consts.val));
+		for (i = 1; i < 32; i++)
+			if (st->consts.mask & (1u << i))
+				st->consts.val[i] = g_cpuConstRegs[i].UD[0];
+	}
+}
+
+static u32 recTlbAddSite(const recTlbState* st)
+{
+	static const recTlbConsts no_consts; /* zero */
+	u32 regs, consts, i, h;
+	recTlbSite* site;
+	if (!s_rectlb_sites || s_rectlb_site_count == s_rectlb_site_cap)
+		return RECTLB_NO_SITE;
+	regs = recTlbPoolIntern(&s_rectlb_regs, &st->regs, recTlbFnv(2166136261u, &st->regs, sizeof(st->regs)));
+	if (!st->consts.mask)
+		consts = recTlbPoolIntern(&s_rectlb_consts, &no_consts, 2166136261u);
+	else
+	{
+		h = recTlbFnv(2166136261u, &st->consts.mask, sizeof(u32));
+		for (i = 1; i < 32; i++)
+			if (st->consts.mask & (1u << i))
+				h = recTlbFnv(h, &st->consts.val[i], sizeof(u64));
+		consts = recTlbPoolIntern(&s_rectlb_consts, &st->consts, h);
+	}
+	if (regs == RECTLB_NO_SITE || consts == RECTLB_NO_SITE)
+		return RECTLB_NO_SITE;
+	site = &s_rectlb_sites[s_rectlb_site_count];
+	/* In a delay slot the recompiler's pc is the slot itself, not past it. */
+	site->pc_after = g_recompilingDelaySlot ? pc + 4 : pc;
+	site->cycles   = recBlockCyclesSoFar();
+	site->regs     = regs;
+	site->consts   = consts;
+	site->delay    = g_recompilingDelaySlot ? 1u : 0u;
+	site->store    = (u16)cpuInsnIsStore(cpuRegs.code);
+	return s_rectlb_site_count++;
+}
+
+/* A site for the allocation as it stands. */
+static u32 recTlbSiteHere(void)
+{
+	recTlbState st;
+	recTlbCapture(&st);
+	return recTlbAddSite(&st);
+}
+
+/* A fastmem load allocates its destination before the access, so on a
+ * fault the destination register no longer says what it held: the state
+ * is taken before the allocation (recTlbBeforeLoad) and after it, and
+ * merged. The destination guest register keeps its old value -- the load
+ * did not happen -- which is in the host register that held it before,
+ * untouched until the access: the destination itself when the allocator
+ * reused it, or a register it dropped without writing back. Registers the
+ * allocator evicted for the destination were written back by the code it
+ * emitted, and a newly allocated destination holds nothing. Constants are
+ * as they stood before: allocating the destination deletes its own. The
+ * returned masks are host registers the backpatch thunk has to preserve
+ * on top of the allocated ones. */
+static recTlbState s_rectlb_before;
+
+static void recTlbBeforeLoad(void)
+{
+	recTlbCapture(&s_rectlb_before);
+}
+
+static int recTlbHoldsGuest(u8 type, s8 reg, int dest_is_xmm, u8 dest_type, s8 dest_reg)
+{
+	/* the same guest register, in either register file */
+	if (type == 0 || reg != dest_reg)
+		return 0;
+	if (dest_type == XMMTYPE_FPREG && dest_is_xmm)
+		return type == XMMTYPE_FPREG;
+	return type == X86TYPE_GPR || type == XMMTYPE_GPRREG;
+}
+
+static u32 recTlbSiteAfterLoad(int dest, int dest_is_xmm, u32* extra_gprs, u32* extra_xmms)
+{
+	recTlbState after, st;
+	const recTlbRegs* before = &s_rectlb_before.regs;
+	u8 dest_type;
+	s8 dest_reg;
+	u32 i;
+
+	recTlbCapture(&after);
+	st.regs   = after.regs;
+	st.consts = s_rectlb_before.consts;
+	*extra_gprs = 0;
+	*extra_xmms = 0;
+
+	dest_type = dest_is_xmm ? after.regs.xmm_type[dest] : after.regs.x86_type[dest];
+	dest_reg  = dest_is_xmm ? after.regs.xmm_reg[dest]  : after.regs.x86_reg[dest];
+	if (dest_type == 0)
+		return recTlbAddSite(&st); /* not a guest register: nothing to keep */
+
+	for (i = 0; i < iREGCNT_GPR; i++)
+	{
+		const int was = recTlbHoldsGuest(before->x86_type[i], before->x86_reg[i], dest_is_xmm, dest_type, dest_reg);
+		if (!dest_is_xmm && (int)i == dest)
+		{
+			st.regs.x86_dirty &= ~(1u << i);
+			if (was && before->x86_type[i] == after.regs.x86_type[i] && (before->x86_dirty & (1u << i)))
+				st.regs.x86_dirty |= 1u << i;
+		}
+		else if (was && (before->x86_dirty & (1u << i)) &&
+			(after.regs.x86_type[i] != before->x86_type[i] || after.regs.x86_reg[i] != before->x86_reg[i]))
+		{
+			st.regs.x86_type[i] = before->x86_type[i];
+			st.regs.x86_reg[i]  = before->x86_reg[i];
+			st.regs.x86_dirty  |= 1u << i;
+			*extra_gprs        |= 1u << i;
+		}
+	}
+	for (i = 0; i < iREGCNT_XMM; i++)
+	{
+		const int was = recTlbHoldsGuest(before->xmm_type[i], before->xmm_reg[i], dest_is_xmm, dest_type, dest_reg);
+		if (dest_is_xmm && (int)i == dest)
+		{
+			st.regs.xmm_dirty &= ~(1u << i);
+			if (was && before->xmm_type[i] == after.regs.xmm_type[i] && (before->xmm_dirty & (1u << i)))
+				st.regs.xmm_dirty |= 1u << i;
+		}
+		else if (was && (before->xmm_dirty & (1u << i)) &&
+			(after.regs.xmm_type[i] != before->xmm_type[i] || after.regs.xmm_reg[i] != before->xmm_reg[i]))
+		{
+			st.regs.xmm_type[i] = before->xmm_type[i];
+			st.regs.xmm_reg[i]  = before->xmm_reg[i];
+			st.regs.xmm_dirty  |= 1u << i;
+			*extra_xmms        |= 1u << i;
+		}
+	}
+	return recTlbAddSite(&st);
+}
+
+/* After a dispatcher call: leave through the exception exit if the access
+ * faulted. Without a site record the exception is dropped, as before. */
+static void recTlbEmitCheck(u32 site)
+{
+	uint8_t* skip;
+	if (site == RECTLB_NO_SITE)
+	{
+		xe_mov32_mi(&vtlb_rec_exc.pending, 0);
+		return;
+	}
+	xe_cmp32_mi(&vtlb_rec_exc.pending, 0);
+	xe_fwd_jcc8(Jcc_Equal, skip);
+	xe_mov32_mi(&vtlb_rec_exc.site, site);
+	xe_jmp_to(recTlbExceptionExit);
+	xe_fwd_set8(skip);
+}
+
+/* A constant address the TLB leaves unmapped, or a constant store to a
+ * page mapped with D clear: the exception is certain (the TLB clears the
+ * code when it changes), so the access is the exception exit. Returns
+ * false where there is no site record, to compile the old call instead. */
+static int recTlbEmitConstRaise(u32 vaddr, u32 code)
+{
+	const u32 site = recTlbSiteHere();
+	if (site == RECTLB_NO_SITE)
+		return 0;
+	xe_mov32_mi(&vtlb_rec_exc.vaddr, vaddr);
+	xe_mov32_mi(&vtlb_rec_exc.code, code);
+	xe_mov32_mi(&vtlb_rec_exc.site, site);
+	xe_jmp_to(recTlbExceptionExit);
+	return 1;
+}
+
+/* Called by the exception exit with every host register in recTlbHost. */
+void recTlbRaise(void)
+{
+	const recTlbSite*   site;
+	const recTlbRegs*   st;
+	const recTlbConsts* consts;
+	u32 i;
+
+	vtlb_rec_exc.pending = 0;
+	site   = &s_rectlb_sites[vtlb_rec_exc.site];
+	st     = (const recTlbRegs*)(s_rectlb_regs.items + (size_t)site->regs * sizeof(recTlbRegs));
+	consts = (const recTlbConsts*)(s_rectlb_consts.items + (size_t)site->consts * sizeof(recTlbConsts));
+
+	for (i = 1; i < 32; i++)
+		if (consts->mask & (1u << i))
+			cpuRegs.GPR.r[i].UD[0] = consts->val[i];
+
+	for (i = 0; i < iREGCNT_GPR; i++)
+	{
+		const u64 v = recTlbHost.gpr[i];
+		if (!(st->x86_dirty & (1u << i)))
+			continue;
+		switch (st->x86_type[i])
+		{
+			case X86TYPE_GPR:         _eeGetGPRPtr(st->x86_reg[i])->UD[0] = v; break;
+			case X86TYPE_FPRC:        fpuRegs.fprc[st->x86_reg[i]] = (u32)v; break;
+			case X86TYPE_VIREG:       vuRegs[0].VI[st->x86_reg[i]].US[0] = (u16)v; break;
+			case X86TYPE_PCWRITEBACK: cpuRegs.pcWriteback = (u32)v; break;
+			default: break;
+		}
+	}
+
+	for (i = 0; i < iREGCNT_XMM; i++)
+	{
+		const u32* q = recTlbHost.xmm[i];
+		const int  r = st->xmm_reg[i];
+		if (!(st->xmm_dirty & (1u << i)))
+			continue;
+		switch (st->xmm_type[i])
+		{
+			case XMMTYPE_VFREG:
+				if (r == 33)
+					vuRegs[0].VI[REG_I].UL = q[0];
+				else if (r == 32)
+					memcpy(vuRegs[0].ACC.UL, q, 16);
+				else if (r > 0)
+					memcpy(vuRegs[0].VF[r].UL, q, 16);
+				break;
+			case XMMTYPE_GPRREG: memcpy(_eeGetGPRPtr(r)->UL, q, 16); break;
+			case XMMTYPE_FPREG:  fpuRegs.fpr[r].UL = q[0]; break;
+			case XMMTYPE_FPACC:  fpuRegs.ACC.UL = q[0]; break;
+			default: break;
+		}
+	}
+
+	cpuRegs.cycle += site->cycles;
+	cpuRegs.pc     = site->pc_after;
+	if (vtlb_rec_exc.code == EXC_CODE_Mod)
+		cpuTlbMod(vtlb_rec_exc.vaddr, site->delay);
+	else
+		cpuTlbMiss(vtlb_rec_exc.vaddr, site->delay, site->store ? EXC_CODE_TLBS : vtlb_rec_exc.code);
+}
+
 	/* ------------------------------------------------------------------------
 	 * Prepares eax, ecx, and, ebx for Direct or Indirect operations.
 	 * Returns the writeback pointer for ebx (return address from indirect handling)
@@ -187,7 +617,9 @@ static u8* GetIndirectDispatcherPtr(int mode, int operandsize, int sign)
 	/* 7*64? 5 widths with two sign extension modes for 8 and 16 bit reads */
 
 	/* Gregory: a 32 bytes alignment is likely enough and more cache friendly */
-	const int A = 32;
+	/* 128 since the dispatchers mark the access for TLB exceptions: they run
+	 * to about 64 bytes. 2 modes x 8 slots x 128 is a quarter of the page. */
+	const int A = 128;
 	return &m_IndirectDispatchers[(mode * (8 * A)) + (sign * 5 * A) + (operandsize * A)];
 }
 
@@ -243,6 +675,14 @@ static void DynGen_IndirectTlbDispatcher(int mode, int bits, int sign)
 	xe_sub64_ri(XE_SP, 8);
 #endif
 
+	/* Mark the access as recompiled, with its virtual address (arg1 is
+	 * vaddr + the vmap entry, which rax holds), for a handler that has to
+	 * raise a TLB exception; see vtlb_rec_exc. r11 is scratch. */
+	xe_mov64_rr(11, XE_ARG1);
+	xe_sub64_rr(11, XE_AX);
+	xe_mov32_mr(&vtlb_rec_exc.rec_vaddr, 11);
+	xe_mov32_mi(&vtlb_rec_exc.rec_access, 1);
+
 	xe_movzx32_rr8(XE_AX, XE_AX);
 	if (XE_WORDSIZE != 8)
 		xe_sub32_ri(XE_ARG1, 0x80000000);
@@ -260,6 +700,8 @@ static void DynGen_IndirectTlbDispatcher(int mode, int bits, int sign)
 		xe_lea64_m(XE_ARG3, (void*)table);
 		{ struct e_mem xm; E_MEM(xm, XE_ARG3, XE_AX, XE_WORDSIZE, 0); xe_call_memg(xm); }
 	}
+
+	xe_mov32_mi(&vtlb_rec_exc.rec_access, 0);
 
 	if (!mode)
 	{
@@ -352,6 +794,7 @@ int vtlb_DynGenReadNonQuad(u32 bits, int sign, int xmm, int addr_reg, vtlb_ReadR
 
 		DynGen_PrepRegs(addr_reg, -1, bits, xmm);
 		DynGen_HandlerTest(DYNGEN_DIRECT_READ, bits, sign, 0, bits, sign && bits < 64);
+		recTlbEmitCheck(recTlbSiteHere());
 
 		if (!xmm)
 		{
@@ -370,6 +813,7 @@ int vtlb_DynGenReadNonQuad(u32 bits, int sign, int xmm, int addr_reg, vtlb_ReadR
 	}
 
 	x86addr = addr_reg;
+	recTlbBeforeLoad();
 	if (!xmm)
 	{
 		int x86reg;
@@ -407,10 +851,14 @@ int vtlb_DynGenReadNonQuad(u32 bits, int sign, int xmm, int addr_reg, vtlb_ReadR
 	for (i = 0; i < padding; i++)
 		xe_nop();
 
-	vtlb_AddLoadStoreInfo((uptr)codeStart, (u32)(x86Ptr - codeStart),
-		pc, GetAllocatedGPRBitmask(), GetAllocatedXMMBitmask(),
-		(u8)(addr_reg), (u8)(x86_dest_reg),
-		(u8)(bits), sign, 1, xmm);
+	{
+		u32 extra_gprs, extra_xmms;
+		const u32 site = recTlbSiteAfterLoad(x86_dest_reg, xmm, &extra_gprs, &extra_xmms);
+		vtlb_AddLoadStoreInfo((uptr)codeStart, (u32)(x86Ptr - codeStart),
+			pc, GetAllocatedGPRBitmask() | extra_gprs, GetAllocatedXMMBitmask() | extra_xmms,
+			(u8)(addr_reg), (u8)(x86_dest_reg),
+			(u8)(bits), sign, 1, xmm, site);
+	}
 
 	return x86_dest_reg;
 }
@@ -464,6 +912,8 @@ int vtlb_DynGenReadNonQuad_Const(u32 bits, int sign, int xmm, u32 addr_const, vt
 		u32 paddr = vtlb_virt_paddr(vmv, addr_const);
 
 		int szidx = 0;
+		if (vtlb_virt_is_unmapped(vmv, addr_const))
+			recTlbEmitConstRaise(addr_const, EXC_CODE_TLBL);
 		switch (bits)
 		{
 			case  8: break;
@@ -536,6 +986,7 @@ int vtlb_DynGenReadQuad(u32 bits, int addr_reg, vtlb_ReadRegAllocCallback dest_r
 
 		DynGen_PrepRegs(XE_ARG1, -1, bits, 1);
 		DynGen_HandlerTest(DYNGEN_DIRECT_READ, bits, 0, 0, bits, 0);
+		recTlbEmitCheck(recTlbSiteHere());
 
 		/* The call here needs to be after the above function calls. */
 		reg = dest_reg_alloc ? dest_reg_alloc() : (_freeXMMreg(0), 0); /* Handler returns in xmm0 */
@@ -549,6 +1000,7 @@ int vtlb_DynGenReadQuad(u32 bits, int addr_reg, vtlb_ReadRegAllocCallback dest_r
 		u32 padding;
 		u32 i;
 
+		recTlbBeforeLoad();
 		reg = dest_reg_alloc ? dest_reg_alloc() : (_freeXMMreg(0), 0); /* Handler returns in xmm0 */
 
 		{ struct e_mem xm; E_MEM(xm, 5, XE_ARG1, 1, 0); xe_movaps_xmemg(reg, xm); }
@@ -557,10 +1009,14 @@ int vtlb_DynGenReadQuad(u32 bits, int addr_reg, vtlb_ReadRegAllocCallback dest_r
 		for (i = 0; i < padding; i++)
 			xe_nop();
 
-		vtlb_AddLoadStoreInfo((uptr)codeStart, (u32)(x86Ptr - codeStart),
-				pc, GetAllocatedGPRBitmask(), GetAllocatedXMMBitmask(),
-				(u8)(XE_ARG1), (u8)(reg),
-				(u8)(bits), 0, 1, 1);
+		{
+			u32 extra_gprs, extra_xmms;
+			const u32 site = recTlbSiteAfterLoad(reg, 1, &extra_gprs, &extra_xmms);
+			vtlb_AddLoadStoreInfo((uptr)codeStart, (u32)(x86Ptr - codeStart),
+					pc, GetAllocatedGPRBitmask() | extra_gprs, GetAllocatedXMMBitmask() | extra_xmms,
+					(u8)(XE_ARG1), (u8)(reg),
+					(u8)(bits), 0, 1, 1, site);
+		}
 	}
 	return reg;
 }
@@ -570,8 +1026,11 @@ int vtlb_DynGenReadQuad(u32 bits, int addr_reg, vtlb_ReadRegAllocCallback dest_r
 /* recompiler if the TLB is changed. */
 int vtlb_DynGenReadQuad_Const(u32 bits, u32 addr_const, vtlb_ReadRegAllocCallback dest_reg_alloc)
 {
-	int reg  = dest_reg_alloc ? dest_reg_alloc() : (_freeXMMreg(0), 0);
+	int reg;
 	const vtlb_virt_t vmv = vtlbdata.vmap[addr_const >> VTLB_PAGE_BITS];
+	if (vtlb_virt_is_unmapped(vmv, addr_const))
+		recTlbEmitConstRaise(addr_const, EXC_CODE_TLBL);
+	reg = dest_reg_alloc ? dest_reg_alloc() : (_freeXMMreg(0), 0);
 	if (!vtlb_virt_is_handler(vmv, addr_const))
 	{
 		void* ppf = (void*)(vtlb_virt_ptr(vmv, addr_const));
@@ -603,6 +1062,7 @@ void vtlb_DynGenWrite(u32 sz, int xmm, int addr_reg, int value_reg)
 
 		DynGen_PrepRegs(addr_reg, value_reg, sz, xmm);
 		DynGen_HandlerTest(DYNGEN_DIRECT_WRITE, sz, 0, 1, sz, 0);
+		recTlbEmitCheck(recTlbSiteHere());
 	}
 	else
 	{
@@ -653,7 +1113,7 @@ void vtlb_DynGenWrite(u32 sz, int xmm, int addr_reg, int value_reg)
 		vtlb_AddLoadStoreInfo((uptr)codeStart, (u32)(x86Ptr - codeStart),
 				pc, GetAllocatedGPRBitmask(), GetAllocatedXMMBitmask(),
 				(u8)(addr_reg), (u8)(value_reg),
-				(u8)(sz), 0, 0, xmm);
+				(u8)(sz), 0, 0, xmm, recTlbSiteHere());
 	}
 }
 
@@ -730,6 +1190,11 @@ void vtlb_DynGenWrite_Const(u32 bits, int xmm, u32 addr_const, int value_reg)
 				break;
 		}
 
+		if (vtlb_virt_is_unmapped(vmv, addr_const))
+			recTlbEmitConstRaise(addr_const, EXC_CODE_TLBS);
+		else if (vtlb_virt_is_read_only(vmv, addr_const))
+			recTlbEmitConstRaise(addr_const, EXC_CODE_Mod);
+
 		iFlushCall(FLUSH_FULLVTLB);
 
 		_freeX86reg(XE_ARG1);
@@ -779,7 +1244,50 @@ void vtlb_DynV2P(void)
 	xe_or32_rr(XE_AX, XE_CX);
 }
 
-void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, u32 guest_addr, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, int is_signed, int is_load, int is_xmm)
+/* Which live registers the backpatch thunk keeps across its call: the
+ * caller-saved ones (and the argument registers, which the call setup
+ * overwrites). A load's destination is kept too: the call does not write
+ * it, but a TLB exception has to find its old value there. */
+static int BackpatchSavesGPR(u32 i, u32 gpr_bitmask)
+{
+	return (gpr_bitmask & (1u << i)) &&
+		((int)i == XE_ARG1 || (int)i == XE_ARG2 || (int)i == XE_ARG3 || XE_IS_CALLER_SAVED(i));
+}
+
+static int BackpatchSavesXMM(u32 i, u32 fpr_bitmask)
+{
+	return (fpr_bitmask & (1u << i)) && XE_XMM_CALLER_SAVED(i);
+}
+
+/* Restores what BackpatchSavesGPR/XMM kept; with skip_data, not a load's
+ * destination, which the result has been moved into. */
+static void BackpatchRestore(u32 gpr_bitmask, u32 fpr_bitmask, u32 shadow_size, u32 stack_size,
+	int skip_data, u8 data_register, int is_xmm)
+{
+	u32 stack_offset = shadow_size;
+	u32 i;
+	if (!stack_size)
+		return;
+	for (i = 0; i < iREGCNT_XMM; i++)
+	{
+		if (!BackpatchSavesXMM(i, fpr_bitmask))
+			continue;
+		if (!(skip_data && is_xmm && data_register == i))
+		{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_movaps_xmemg(i, xm); }
+		stack_offset += 16;
+	}
+	for (i = 0; i < iREGCNT_GPR; i++)
+	{
+		if (!BackpatchSavesGPR(i, gpr_bitmask))
+			continue;
+		if (!(skip_data && !is_xmm && data_register == i))
+		{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_mov64_rmemg(i, xm); }
+		stack_offset += 8;
+	}
+	xe_add64_ri(XE_SP, stack_size);
+}
+
+void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, u32 guest_addr, u32 gpr_bitmask, u32 fpr_bitmask, u8 address_register, u8 data_register, u8 size_in_bits, int is_signed, int is_load, int is_xmm, u32 exc_site)
 {
 	static const u32 GPR_SIZE = 8;
 	static const u32 XMM_SIZE = 16;
@@ -795,37 +1303,28 @@ void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, 
 	/* save regs */
 	u32 num_gprs = 0;
 	u32 num_fprs = 0;
-
-	const u32 rbxid = (u32)(3 /* rbx */);
-	const u32 arg1id = (u32)(XE_ARG1);
-	const u32 arg2id = (u32)(XE_ARG2);
-	const u32 arg3id = (u32)(XE_ARG3);
 	u32 i;
 	u32 stack_size;
+	uint8_t* no_exception = NULL;
 
 	for (i = 0; i < iREGCNT_GPR; i++)
-	{
-		if ((gpr_bitmask & (1u << i)) && (i == rbxid || i == arg1id || i == arg2id || XE_IS_CALLER_SAVED(i)) && (!is_load || is_xmm || data_register != i))
+		if (BackpatchSavesGPR(i, gpr_bitmask))
 			num_gprs++;
-	}
 	for (i = 0; i < iREGCNT_XMM; i++)
-	{
-		if (fpr_bitmask & (1u << i) && XE_XMM_CALLER_SAVED(i) && (!is_load || !is_xmm || data_register != i))
+		if (BackpatchSavesXMM(i, fpr_bitmask))
 			num_fprs++;
-	}
 
 	stack_size = (((num_gprs + 1) & ~1u) * GPR_SIZE) + (num_fprs * XMM_SIZE) + SHADOW_SIZE;
 
 	if (stack_size > 0)
 	{
 		u32 stack_offset;
-		u32 i;
 		xe_sub64_ri(XE_SP, stack_size);
 
 		stack_offset = SHADOW_SIZE;
 		for (i = 0; i < iREGCNT_XMM; i++)
 		{
-			if (fpr_bitmask & (1u << i) && XE_XMM_CALLER_SAVED(i) && (!is_load || !is_xmm || data_register != i))
+			if (BackpatchSavesXMM(i, fpr_bitmask))
 			{
 				{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_movaps_memxg(xm, i); }
 				stack_offset += XMM_SIZE;
@@ -834,7 +1333,7 @@ void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, 
 
 		for (i = 0; i < iREGCNT_GPR; i++)
 		{
-			if ((gpr_bitmask & (1u << i)) && (i == arg1id || i == arg2id || i == arg3id || XE_IS_CALLER_SAVED(i)) && (!is_load || is_xmm || data_register != i))
+			if (BackpatchSavesGPR(i, gpr_bitmask))
 			{
 				{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_mov64_memgr(xm, i); }
 				stack_offset += GPR_SIZE;
@@ -846,24 +1345,6 @@ void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, 
 	{
 		DynGen_PrepRegs(address_register, -1, size_in_bits, is_xmm);
 		DynGen_HandlerTest(DYNGEN_DIRECT_READ, size_in_bits, is_signed, 0, size_in_bits, is_signed && size_in_bits <= 32);
-
-		if (size_in_bits == 128)
-		{
-			if (data_register != 0 /* xmm0 */)
-				xe_movaps_xx(data_register, 0);
-		}
-		else
-		{
-			if (is_xmm)
-			{
-				xe_movq_xr(data_register, XE_AX);
-			}
-			else
-			{
-				if (data_register != 0 /* rax */)
-					xe_mov64_rr(data_register, XE_AX);
-			}
-		}
 	}
 	else
 	{
@@ -895,31 +1376,43 @@ void vtlb_DynBackpatchLoadStore(uptr code_address, u32 code_size, u32 guest_pc, 
 		DynGen_HandlerTest(DYNGEN_DIRECT_WRITE, size_in_bits, 0, 1, size_in_bits, 0);
 	}
 
-	/* restore regs */
-	if (stack_size > 0)
+	/* A TLB exception: every register back as it was at the access, the
+	 * destination of a load included, then the exception exit. */
+	if (exc_site == 0xFFFFFFFFu)
+		xe_mov32_mi(&vtlb_rec_exc.pending, 0);
+	else
 	{
-		u32 stack_offset = SHADOW_SIZE;
-		u32 i;
-		for (i = 0; i < iREGCNT_XMM; i++)
-		{
-			if (fpr_bitmask & (1u << i) && XE_XMM_CALLER_SAVED(i) && (!is_load || !is_xmm || data_register != i))
-			{
-				{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_movaps_xmemg(i, xm); }
-				stack_offset += XMM_SIZE;
-			}
-		}
-
-		for (i = 0; i < iREGCNT_GPR; i++)
-		{
-			if ((gpr_bitmask & (1u << i)) && (i == arg1id || i == arg2id || i == arg3id || XE_IS_CALLER_SAVED(i)) && (!is_load || is_xmm || data_register != i))
-			{
-				{ struct e_mem xm; E_MEM(xm, XE_SP, E_NOREG, 0, stack_offset); xe_mov64_rmemg(i, xm); }
-				stack_offset += GPR_SIZE;
-			}
-		}
-
-		xe_add64_ri(XE_SP, stack_size);
+		xe_cmp32_mi(&vtlb_rec_exc.pending, 0);
+		xe_fwd_jcc32(Jcc_Equal, no_exception);
+		BackpatchRestore(gpr_bitmask, fpr_bitmask, SHADOW_SIZE, stack_size, 0, data_register, is_xmm);
+		xe_mov32_mi(&vtlb_rec_exc.site, exc_site);
+		xe_jmp_to(recTlbExceptionExit);
+		xe_fwd_set32(no_exception);
 	}
+
+	if (is_load)
+	{
+		if (size_in_bits == 128)
+		{
+			if (data_register != 0 /* xmm0 */)
+				xe_movaps_xx(data_register, 0);
+		}
+		else
+		{
+			if (is_xmm)
+			{
+				xe_movq_xr(data_register, XE_AX);
+			}
+			else
+			{
+				if (data_register != 0 /* rax */)
+					xe_mov64_rr(data_register, XE_AX);
+			}
+		}
+	}
+
+	/* restore regs */
+	BackpatchRestore(gpr_bitmask, fpr_bitmask, SHADOW_SIZE, stack_size, is_load, data_register, is_xmm);
 
 	xe_jmp_to((void*)(code_address + code_size));
 
