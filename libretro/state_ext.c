@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "state_ext.h"
+#include "../patch_manager/patch_manager.h"
 #include "audio_queue.h"
 #include "../pcsx2/MTGSOwner.h"
 #include "../pcsx2/IopBios.h"
@@ -13,7 +14,7 @@
  * not taking audio, and then the oldest is kept. */
 #define STATE_EXT_AUDIO   16384
 
-#define STATE_EXT_VERSION 2
+#define STATE_EXT_VERSION 3
 #define STATE_EXT_MAGIC   "LRPS2EXT"
 
 /* Offsets into the block. Every value is a 32-bit word in the host's
@@ -30,11 +31,13 @@
 #define EXT_W_IPU_BDEC    7
 #define EXT_NWORDS        8
 #define EXT_AUDIO         (EXT_WORDS + EXT_NWORDS * 4)
-/* Version 2 appends the loader-attempt state after the existing payload,
- * retaining every version-1 field/audio offset for backward reads. */
+/* Versions 2 and 3 append the loader-attempt and display-mode words,
+ * retaining every previous payload offset for backward reads. */
 #define EXT_FAST_IO_STATE (EXT_AUDIO + STATE_EXT_AUDIO)
 #define EXT_V1_SIZE       (EXT_FAST_IO_STATE + 16)
-#define EXT_FOOTER        (EXT_FAST_IO_STATE + 4)
+#define EXT_V2_SIZE       (EXT_FAST_IO_STATE + 4 + 16)
+#define EXT_DISPLAY_MODE  (EXT_FAST_IO_STATE + 4)
+#define EXT_FOOTER        (EXT_DISPLAY_MODE + 4)
 #define EXT_SIZE          (EXT_FOOTER + 16)
 
 static void put32(unsigned char *p, uint32_t v) { memcpy(p, &v, 4); }
@@ -67,6 +70,7 @@ void state_ext_write(void *dst)
 	put32(w + 4 * EXT_W_IPU_BDEC,     (uint32_t)ipu_decode.bdec_ready);
 
 	put32(p + EXT_FAST_IO_STATE, irxGetTTTFastIOState());
+	put32(p + EXT_DISPLAY_MODE, (uint32_t)lrps2_patch_manager_display_active());
 	put32(p + EXT_FOOTER,     (uint32_t)EXT_SIZE);
 	put32(p + EXT_FOOTER + 4, STATE_EXT_VERSION);
 	memcpy(p + EXT_FOOTER + 8, STATE_EXT_MAGIC, 8);
@@ -85,6 +89,7 @@ static const unsigned char *state_ext_find(const void *state, size_t size)
  stored_size = get32(end - 16);
  version = get32(end - 12);
  if (!((version == 1 && stored_size == EXT_V1_SIZE) ||
+       (version == 2 && stored_size == EXT_V2_SIZE) ||
        (version == STATE_EXT_VERSION && stored_size == EXT_SIZE)) ||
   size < stored_size)
   return NULL;
@@ -95,6 +100,22 @@ size_t state_ext_strip(const void *state, size_t size)
 {
  const unsigned char *p = state_ext_find(state, size);
  return p ? (size_t)(p - (const unsigned char*)state) : size;
+}
+
+/* Preflight only: never restore an allocation/patch mode from a state.
+ * Older states were written with the original display configuration. */
+int state_ext_display_compatible(const void *state, size_t size, int active_mode)
+{
+	const unsigned char *p = state_ext_find(state, size);
+	uint32_t stored_mode = 0;
+	/* A present but unsupported/corrupt extension is not a legacy state. */
+	if (!p && size >= 8 && !memcmp((const unsigned char*)state + size - 8, STATE_EXT_MAGIC, 8))
+		return 0;
+	if (active_mode < LRPS2_PATCH_DISPLAY_OFF || active_mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
+		return 0;
+	if (p && get32((const unsigned char*)state + size - 12) == STATE_EXT_VERSION)
+		stored_mode = get32(p + EXT_DISPLAY_MODE);
+	return stored_mode == (uint32_t)active_mode;
 }
 
 void state_ext_read(const void *state, size_t size)
@@ -114,7 +135,7 @@ void state_ext_read(const void *state, size_t size)
 		ipu_decode.bdec_ready = 1;
 		return;
 	}
-	if (get32((const unsigned char*)state + size - 12) == STATE_EXT_VERSION)
+	if (get32((const unsigned char*)state + size - 12) >= 2)
 		irxSetTTTFastIOState(get32(p + EXT_FAST_IO_STATE));
 	w = p + EXT_WORDS;
 	memcpy(mtgs_pending.regs, p + EXT_REGS, sizeof(mtgs_pending.regs));

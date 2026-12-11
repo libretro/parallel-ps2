@@ -97,6 +97,32 @@ extern int lrps2_patch_fields_shown_whole;
 const lrps2_patch_write_t *lrps2_patch_manager_widescreen(int index,
 		int enabled, size_t *count);
 
+/* Restart-time display request. AUTO variants require the global hint,
+ * an exactly verified boot executable and a supported renderer. */
+#define LRPS2_PATCH_DISPLAY_OFF 0
+#define LRPS2_PATCH_DISPLAY_AUTO 1
+#define LRPS2_PATCH_DISPLAY_AUTO_MAX 2
+#define LRPS2_PATCH_DISPLAY_AUTO_MAX_FX 3
+#define LRPS2_PATCH_DISPLAY_DEFAULT LRPS2_PATCH_DISPLAY_AUTO
+/* ELF-entry writes (matching-mode states already carry them), and the
+ * empty DMA descriptors maintained
+ * at vblank. OFF and unsupported discs return no writes. */
+const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count);
+const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count);
+/* Compose the FPS movie waits with progressive output, not duplicate writes. */
+uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32_t value);
+/* Display AUTO is 60 Hz even when the separate FPS Unlock is off. */
+unsigned lrps2_patch_manager_display_hz(int mode, unsigned fps);
+int lrps2_patch_manager_display_mode(const char* value);
+int lrps2_patch_manager_display_select(int requested, int hint,
+	int verified_boot, int supported_renderer);
+/* Configured before boot; active is latched by the paused boot owner. */
+void lrps2_patch_manager_display_request(int mode, int no_interlacing_hint);
+int lrps2_patch_manager_display_hint(void);
+int lrps2_patch_manager_display_requested(void);
+void lrps2_patch_manager_display_latch(int mode);
+int lrps2_patch_manager_display_active(void);
+
 /* Restart-only, exact disc plus active TOOL RAM. Unknown values stay off. */
 int lrps2_patch_manager_expansion(int index, const char* value,
 	uint32_t ee_ram, uint32_t iop_ram);

@@ -14,6 +14,24 @@ static GSPixelOffset4 entries[GS_PO4_POOL];
 #define CHECK(c) do { checks++; if (!(c)) { failures++; if (failures < 10) \
  printf("gsdepth8 line %d: %s\n", __LINE__, #c); } } while (0)
 
+static void register_writes(void)
+{
+ GIFRegZBUF z;
+ unsigned mode, bank, page;
+ for(mode=0;mode<2;mode++)for(bank=0;bank<2;bank++)for(page=0;page<1024;page++)
+ {
+  const u32 bytes=mode?2u*VM_SIZE:VM_SIZE;
+  const u32 mask=mode?1023u:511u;
+  const u64 raw=((u64)0xfedcba98u<<32)|0x3a00a000u|(bank*512u);
+  z.U64=raw;
+  gs_zbuf_set_page_for_memory(&z,page,bytes);
+  CHECK(z.U64==((raw&~(u64)mask)|(page&mask)));
+  CHECK(z.ZBP==(page&511u));
+  CHECK(gs_zbuf_page_for_memory(&z,bytes)==(page&mask));
+  CHECK(gs_zbuf_block_for_memory(&z,bytes)==((page&mask)<<5));
+ }
+}
+
 static void tables(u32 psm, u32 width)
 {
  gs_po4_pool pool;
@@ -197,6 +215,7 @@ int main(void)
   }
 #endif
  }
+ register_writes();
  tables(PSMZ32, 10); tables(PSMZ32, 32);
  tables(PSMZ24, 10); tables(PSMZ24, 32);
  tables(PSMZ16, 10); tables(PSMZ16, 32);

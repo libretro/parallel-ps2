@@ -399,6 +399,57 @@ static void state(std::vector<long long>& v, int wi)
 	}
 }
 
+/* Two existing targets can share raw TEX0 while occupying different banks. */
+static void check_physical_lookup(void)
+{
+ static gs_tc_target target[2];
+ static gs_texture texture[2];
+ gs_tc_lookup_env lookup;
+ gs_tc_create_env create;
+ gs_tc_life_env life;
+ gs_tc_drop_env drop;
+ gs_tc_lookup_args a;
+ gs_fast_list lists[2];
+ unsigned page, bank;
+ memset(target,0,sizeof(target));memset(texture,0,sizeof(texture));
+ memset(&lookup,0,sizeof(lookup));memset(&create,0,sizeof(create));
+ memset(&life,0,sizeof(life));memset(&drop,0,sizeof(drop));memset(&a,0,sizeof(a));
+ for(bank=0;bank<2;bank++)gs_fast_list_init(&lists[bank],sizeof(gs_tc_target*));
+ drop.lists[0]=&lists[0];drop.lists[1]=&lists[1];life.drop_env=&drop;create.life=&life;lookup.create=&create;
+ for(bank=0;bank<2;bank++)
+ {
+  gs_tc_target* t=&target[bank];
+  t->m_TEX0.TBW=1;t->m_TEX0.PSM=PSMZ24;t->m_type=GS_TC_DEPTH_STENCIL;t->m_block_shift=15;
+  t->m_scale=1.0f;t->m_unscaled_size.x=64;t->m_unscaled_size.y=32;
+  t->m_valid.x=0;t->m_valid.y=0;t->m_valid.z=64;t->m_valid.w=32;t->m_valid_rgb=true;
+  t->m_texture=(GSTexture*)(void*)&texture[bank];
+  CHECK(gs_fast_list_insert_front(&lists[1],&t),"physical lookup list",bank);
+ }
+ a.type=GS_TC_DEPTH_STENCIL;a.TEX0.TBW=1;a.TEX0.PSM=PSMZ24;a.size[0]=64;a.size[1]=32;
+ a.scale=1.0f;a.used=true;a.preserve_rgb=true;a.preserve_alpha=true;a.vm_bytes=2u*VM_SIZE;
+ for(page=0;page<512;page++)
+ {
+  for(bank=0;bank<2;bank++)
+  {
+   target[bank].m_TEX0.TBP0=page*32u;target[bank].m_base_block=(page+bank*512u)*32u;
+   target[bank].m_end_block=target[bank].m_base_block+31u;
+  }
+  a.TEX0.TBP0=page*32u;
+  for(bank=0;bank<2;bank++)
+  {
+   a.base_block=(page+bank*512u)*32u;
+   CHECK(gs_tc_find_target(&lookup,&a)==&target[bank],"physical lookup keeps bank identity",page*2u+bank);
+  }
+ }
+ a.TEX0.TBP0=0;a.base_block=16384u;a.vm_bytes=VM_SIZE;
+ CHECK(gs_tc_find_target(&lookup,&a)==NULL,"four-MiB lookup rejects upper base",0);
+ a.vm_bytes=2u*VM_SIZE;a.base_block=16385u;
+ CHECK(gs_tc_find_target(&lookup,&a)==NULL,"lookup rejects mismatched raw base",0);
+ a.base_block=32768u;
+ CHECK(gs_tc_find_target(&lookup,&a)==NULL,"lookup rejects past physical backing",0);
+ for(bank=0;bank<2;bank++)gs_fast_list_clear(&lists[bank]);
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 30000;
@@ -491,6 +542,8 @@ int main(int argc, char** argv)
 		la.keep = with_keep ? &s_w[0].t[kk] : nullptr;
 		la.in_use = with_in_use ? &s_w[0].t[ik] : nullptr;
 
+		la.base_block = la.TEX0.TBP0;
+		la.vm_bytes = VM_SIZE;
 		const gs_tc_target* const cdst = gs_tc_find_target(&s_lookup, &la);
 		const RefTarget* rdst;
 		{
@@ -549,6 +602,7 @@ int main(int argc, char** argv)
 		&& hits[7] > n / 200, "(the cases reach every path)", 0);
 	printf("  %d cases: %d made from the other kind, %d found, %d frames, %d none; %d stretches, %d masked, %d targets gone, "
 		"%d textures freed, %d made\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7], hits[8]);
+	check_physical_lookup();
 	printf(s_fails ? "FAIL\n" : "PASS\n");
 	return s_fails ? 1 : 0;
 }

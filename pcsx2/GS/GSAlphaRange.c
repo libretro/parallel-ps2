@@ -84,6 +84,7 @@ GSAlphaMinMax gs_rgba8_alpha_minmax(const void* data, u32 width, u32 height, u32
 /* The 16-byte rows of each block of the rect, in turn */
 #define GS_ALPHA_FOR_ROWS(mem, off, r, row)                                         \
 	{                                                                              \
+		const u32 block_mask_ = (mem)->m_vm_bytes == 2u * VM_SIZE ? 2u * GS_MAX_BLOCKS - 1u : GS_MAX_BLOCKS - 1u; \
 		gs_bn_helper bn_;                                                          \
 		const int right_  = (r)[2] >> (off)->swz.block_shift_x;                    \
 		const int bottom_ = (r)[3] >> (off)->swz.block_shift_y;                    \
@@ -92,7 +93,7 @@ GSAlphaMinMax gs_rgba8_alpha_minmax(const void* data, u32 width, u32 height, u32
 			for (; bn_.blk_x < right_; gs_bn_next_x(&bn_))                         \
 				for (i_ = 0; i_ < 16; i_++)                                        \
 				{                                                                  \
-					const gs_vec4i row = gs_v4i_load((mem)->m_vm8 + ((size_t)gs_bn_value(&bn_) << 8) + i_ * 16);
+					const gs_vec4i row = gs_v4i_load((mem)->m_vm8 + ((size_t)(gs_bn_value_nowrap(&bn_) & block_mask_) << 8) + i_ * 16);
 #define GS_ALPHA_END_ROWS \
 				}         \
 	}

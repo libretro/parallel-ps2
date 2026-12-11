@@ -82,7 +82,10 @@ static void tc_remember_size(const gs_tc_target* t, u32 bp, u32 bw, u32 psm, int
 {
 	int size[2];
 	(void)t;
-	gs_tc_target_size(s_heights, bp, bw, psm, w, h, true, size);
+	if (t->m_block_shift == 15)
+		gs_tc_target_size_at(s_heights, bp, bw, psm, w, h, true, size);
+	else
+		gs_tc_target_size(s_heights, bp, bw, psm, w, h, true, size);
 }
 
 static void tc_dirty(gs_tc_target* t, int x, int y, int z, int w, u32 rgba)

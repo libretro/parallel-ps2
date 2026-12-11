@@ -262,6 +262,27 @@ static const u32 s_psms[] = {PSMCT32, PSMCT24, PSMCT16, PSMCT16S, PSMZ32, PSMZ24
 /* (some whose products a float rounds onto a whole number a double is past) */
 static const float s_scales[] = {1.0f, 2.0f, 1.5f, 1.3f, 3.0f, 0.75f, 1.1f, 2.2f};
 
+static void check_physical_creation(void)
+{
+ GIFRegTEX0 tex0;
+ gs_tc_target* t;
+ int made=s_w[0].made;
+ tex0.U64=0;tex0.TBW=1;tex0.PSM=PSMZ24;
+ CHECK(gs_tc_target_create_at(NULL,tex0,64,32,1.0f,GS_TC_DEPTH_STENCIL,true,16384u,VM_SIZE)==NULL,"creation rejects upper address in four MiB",0);
+ CHECK(gs_tc_target_create_at(NULL,tex0,64,32,1.0f,GS_TC_DEPTH_STENCIL,true,16385u,2u*VM_SIZE)==NULL,"creation rejects mismatched raw address",0);
+ CHECK(gs_tc_target_create_at(NULL,tex0,64,32,1.0f,GS_TC_DEPTH_STENCIL,true,32768u,2u*VM_SIZE)==NULL,"creation rejects past backing",0);
+ CHECK(s_w[0].made==made,"invalid physical creation makes no device object",0);
+ s_w[0].fail_create=false;
+ t=gs_tc_target_create_at(&s_life,tex0,64,32,1.0f,GS_TC_DEPTH_STENCIL,true,16384u,2u*VM_SIZE);
+ CHECK(t!=NULL,"physical target created",0);
+ if(t)
+ {
+  CHECK(t->m_base_block==16384u && t->m_end_block==16384u && t->m_block_shift==15,"physical target metadata initialized",0);
+  CHECK(t->m_TEX0.U64==tex0.U64,"physical creation preserves raw TEX0",0);
+  unlist(s_clists[GS_TC_DEPTH_STENCIL],t);c_destroy(NULL,t);
+ }
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
@@ -460,6 +481,7 @@ int main(int argc, char** argv)
 			gs_object_pool_give(&g_ref_pool, r[k]);
 		}
 	}
+	check_physical_creation();
 	gs_tc_snapshots_free(&s_csnap);
 	CHECK(hits[0] > n / 10 && hits[1] > n / 200 && hits[2] > 10 && hits[3] > 10 && hits[5] > n / 40 && hits[6] > n / 40 && hits[7] > n / 400
 		&& hits[8] > n / 100 && hits[9] > n / 100 && hits[10] > n / 100 && hits[11] > n / 100,

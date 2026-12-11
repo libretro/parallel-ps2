@@ -1460,11 +1460,13 @@ esac
 mkdir -p "$VAL/d.$c.$v"
 # (the cache the runs before left, each its own copy)
 [ -d "$VAL/pcsx2" ] && cp -R "$VAL/pcsx2" "$VAL/d.$c.$v/"
+status=0
 env ${hide:+VN_HIDE_EXT=$hide} ${no16:+VN_NO_16BIT=1} \
 VN_VULKAN_1_1=1 VN_POISON_MEMORY=1 VN_VERBOSE=1 VK_LOADER_LAYERS_ENABLE='*validation*' \
 VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
 VN_EXPECT_RUN=$expect VN_IDLE_BIOS=1 LRPS2_BIOS="$VAL/$c.bin" VN_RENDERER=paraLLEl-GS ${frames:+VN_FRAMES=$frames} \
-	timeout 900 "$DIR/vknegotiate" "$CORE" "$VAL/d.$c.$v" v2 >"$VAL/$c.$v.log" 2>&1 || true
+	timeout 900 "$DIR/vknegotiate" "$CORE" "$VAL/d.$c.$v" v2 >"$VAL/$c.$v.log" 2>&1 || status=$?
+printf "%s\n" "$status" > "$VAL/$c.$v.status"
 rm -rf "$VAL/d.$c.$v"
 echo "$hide" > "$VAL/$c.$v.hide"
 JOB
@@ -1482,7 +1484,9 @@ JOB
 			if ! grep -q "vknegotiate v2: ok" "$VAL/$c.$v.log" || grep -q "Validation Error" "$VAL/$c.$v.log" ||
 			   [ "$shown" != 0 ]; then
 				grep "Validation Error\|FAIL" "$VAL/$c.$v.log" | sort | uniq -c | head -n 5
-				rm -rf "$VAL"
+				echo "  child exit: $(cat "$VAL/$c.$v.status")"
+				tail -n 80 "$VAL/$c.$v.log"
+				echo "  retained failure artifacts: $VAL"
 				echo "  FAIL: paraLLEl-GS on Vulkan 1.1 ($v): $c"
 				exit 1
 			fi

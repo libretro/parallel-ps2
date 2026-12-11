@@ -16,6 +16,8 @@ static unsigned char loaded[16384];
 static const unsigned char samples[12]={3,5,7,9,11,13,15,17,19,21,23,25};
 static size_t loaded_size;
 static uint32_t iop_state;
+static int display_mode;
+int lrps2_patch_manager_display_active(void){return display_mode;}
 static unsigned discarded, checks;
 static void require(int ok,const char* why)
 {
@@ -67,7 +69,8 @@ static void idle_check(void)
 }
 int main(void)
 {
- size_t size=state_ext_size(),v1size,i;
+ size_t size=state_ext_size(),v1size,v2size,i;
+ int mode, other;
  struct mtgs_frame expected;
  unsigned flag;
  require(size<=CAP && size>20,"invalid extension size");
@@ -77,9 +80,9 @@ int main(void)
   for(i=0;i<PREFIX;i++)require(buffer[i]==0xcd,"write before extension");
   for(i=PREFIX+size;i<PREFIX+size+32;i++)require(buffer[i]==0xcd,"write after extension");
   require(get32(buffer+PREFIX+size-16)==size,"wrong version2 size");
-  require(get32(buffer+PREFIX+size-12)==2,"wrong extension version");
+  require(get32(buffer+PREFIX+size-12)==3,"wrong extension version");
   require(!memcmp(buffer+PREFIX+size-8,"LRPS2EXT",8),"footer magic changed");
-  require(get32(buffer+PREFIX+size-20)==flag,"attempt word missing");
+  require(get32(buffer+PREFIX+size-24)==flag,"attempt word missing");
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX,"version2 prefix not stripped");
   memcpy(saved,buffer+PREFIX,size);
   for(i=0;i<5;i++){
@@ -87,26 +90,47 @@ int main(void)
    state_ext_read(buffer,PREFIX+size);check_loaded(&expected,flag);
   }
   /* A legacy extension has the same payload offsets and a shorter footer. */
-  v1size=size-4;memcpy(old,buffer,PREFIX+size-20);
+  v1size=size-8;memcpy(old,buffer,PREFIX+size-24);
   put32(old+PREFIX+v1size-16,(uint32_t)v1size);
   put32(old+PREFIX+v1size-12,1);memcpy(old+PREFIX+v1size-8,"LRPS2EXT",8);
   require(state_ext_strip(old,PREFIX+v1size)==PREFIX,"version1 prefix not stripped");
   setup(1);state_ext_read(old,PREFIX+v1size);check_loaded(&expected,0);
   /* Truncated/unknown/malformed footers never consume a native prefix. */
   require(state_ext_strip(buffer,PREFIX+size-1)==PREFIX+size-1,"truncated footer recognized");
-  put32(buffer+PREFIX+size-12,3);
+  put32(buffer+PREFIX+size-12,4);
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX+size,"future version recognized");
+  for(mode=0;mode<4;mode++)require(!state_ext_display_compatible(buffer,PREFIX+size,mode),"future footer accepted as legacy display");
   setup(1);state_ext_read(buffer,PREFIX+size);idle_check();
   memcpy(buffer+PREFIX,saved,size);put32(buffer+PREFIX+size-16,(uint32_t)(size-1));
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX+size,"wrong block length recognized");
+  for(mode=0;mode<4;mode++)require(!state_ext_display_compatible(buffer,PREFIX+size,mode),"corrupt footer accepted as legacy display");
   setup(1);state_ext_read(buffer,PREFIX+size);idle_check();
   memcpy(buffer+PREFIX,saved,size);put32(buffer+PREFIX+size-16,0xffffffffu);
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX+size,"oversized block recognized");
   setup(1);state_ext_read(buffer,PREFIX+size);idle_check();
  }
+ /* Every mode is distinct even when two modes have equal GS sizes. */
+ for(mode=0;mode<4;mode++){
+  display_mode=mode;setup(1);state_ext_write(buffer+PREFIX);
+  for(other=0;other<4;other++)require(state_ext_display_compatible(buffer,PREFIX+size,other)==(mode==other),"display mode mismatch accepted");
+  require(!state_ext_display_compatible(buffer,PREFIX+size,-1),"negative running mode accepted");
+  require(!state_ext_display_compatible(buffer,PREFIX+size,4),"unknown running mode accepted");
+ }
+ put32(buffer+PREFIX+size-20,4);
+ for(mode=0;mode<4;mode++)require(!state_ext_display_compatible(buffer,PREFIX+size,mode),"unknown stored mode accepted");
+ /* Version 2 retains the loader-attempt flag but has no display tag. */
+ v2size=size-4;memcpy(old,buffer,PREFIX+size-20);
+ put32(old+PREFIX+v2size-16,(uint32_t)v2size);
+ put32(old+PREFIX+v2size-12,2);memcpy(old+PREFIX+v2size-8,"LRPS2EXT",8);
+ require(state_ext_strip(old,PREFIX+v2size)==PREFIX,"version2 prefix not stripped");
+ setup(0);state_ext_read(old,PREFIX+v2size);check_loaded(&expected,1);
+ for(mode=0;mode<4;mode++){
+  require(state_ext_display_compatible(old,PREFIX+v2size,mode)==(mode==0),"legacy extension display mode");
+  require(state_ext_display_compatible(buffer,PREFIX,mode)==(mode==0),"untagged display mode");
+ }
  for(i=0;i<16;i++)require(state_ext_strip(buffer,i)==i,"short native prefix consumed");
  setup(1);state_ext_read(buffer,PREFIX);idle_check();
  require(discarded==7,"missing-state audio discard not called");
- printf("stateext: %u checks, v1/v2 replay and fallback state passed\n",checks);
+ printf("stateext: %u checks, v1/v2/v3 replay, display preflight and fallback state passed\n",checks);
  return 0;
 }

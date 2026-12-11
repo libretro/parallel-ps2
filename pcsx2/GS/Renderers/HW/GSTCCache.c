@@ -120,11 +120,13 @@ static void life_remove_all(void* ctx)
 }
 
 /* A lookup's arguments, as the C++ defaults had them */
-static void lookup_args(gs_tc_lookup_args* a, GIFRegTEX0 TEX0, const int size[2], float scale, int type, bool is_frame,
+static void lookup_args(const gs_tc* tc, gs_tc_lookup_args* a, GIFRegTEX0 TEX0, const int size[2], float scale, int type, bool is_frame,
 	const gs_tc_target* keep)
 {
 	memset(a, 0, sizeof(*a));
 	a->TEX0 = TEX0;
+	a->base_block = TEX0.TBP0;
+	a->vm_bytes = tc->host.mem && tc->host.mem->m_vm_bytes == 2u * VM_SIZE ? 2u * VM_SIZE : VM_SIZE;
 	a->size[0] = size[0];
 	a->size[1] = size[1];
 	a->scale = scale;
@@ -140,7 +142,7 @@ static void lookup_args(gs_tc_lookup_args* a, GIFRegTEX0 TEX0, const int size[2]
 static gs_tc_target* lookup_display(void* ctx, GIFRegTEX0 TEX0, const int size[2], float scale)
 {
 	gs_tc_lookup_args a;
-	lookup_args(&a, TEX0, size, scale, GS_TC_RENDER_TARGET, true, NULL);
+	lookup_args((const gs_tc*)ctx, &a, TEX0, size, scale, GS_TC_RENDER_TARGET, true, NULL);
 	return gs_tc_find_target(gs_tc_lookup_env_of((gs_tc*)ctx), &a);
 }
 
@@ -149,7 +151,7 @@ gs_tc_target* gs_tc_target_for(gs_tc* tc, GIFRegTEX0 TEX0, const int size[2], fl
 	static const int zero[4] = {0, 0, 0, 0};
 	gs_tc_lookup_args a;
 	gs_tc_target* t;
-	lookup_args(&a, TEX0, size, scale, type, false, keep);
+	lookup_args(tc, &a, TEX0, size, scale, type, false, keep);
 	t = gs_tc_find_target(gs_tc_lookup_env_of(tc), &a);
 	if (!t)
 		t = gs_tc_new_target(gs_tc_create_env_of(tc), TEX0, size, size, scale, type, true, 0, false, GSConfig.PreloadFrameWithGSData,
@@ -179,7 +181,6 @@ static void move_shuffle_draw(void* ctx, gs_tc_target* t, const int bbox[4], boo
 
 gs_tc_readback* gs_tc_rb_of(gs_tc* tc)
 {
-	tc->rb.mem = tc->host.mem;
 	tc->rb.half_pixel_offset = GSConfig.UserHacks_HalfPixelOffset;
 	tc->rb.partial = GS_TC_PARTIAL_TRANSFERS != 0;
 	return &tc->rb;
@@ -379,6 +380,9 @@ void gs_tc_init(gs_tc* tc, const gs_tc_host* host)
 	tc->scratch = (u8*)memalign_alloc(TC_SCRATCH_ALIGN, GS_TC_SCRATCH_SIZE);
 	gs_tc_surface_offset_cache_init(&tc->offsets);
 	gs_tc_readback_init(&tc->rb);
+	/* The host backing is immutable for this cache lifetime. Bind before
+	 * an initial state restore, even when no readback view was requested. */
+	tc->rb.mem = tc->host.mem;
 	/* (all of each now, for none of it mid-game: an entry holds a
 	 * texture, and there are no more than the device's objects) */
 	gs_tc_hash_init(&tc->hash, &s_hash_nodes, GS_TEXTURE_OBJECTS);
@@ -620,7 +624,7 @@ gs_tc_target* gs_tc_lookup_target(const GIFRegTEX0* TEX0, gs_point size, float s
 	gs_tc_lookup_args a;
 	sz[0] = size.x;
 	sz[1] = size.y;
-	lookup_args(&a, *TEX0, sz, scale, type, false, NULL);
+	lookup_args(g_tc, &a, *TEX0, sz, scale, type, false, NULL);
 	return gs_tc_find_target(gs_tc_lookup_env_of(g_tc), &a);
 }
 
@@ -631,7 +635,7 @@ gs_tc_target* gs_tc_lookup_target_ex(const GIFRegTEX0* TEX0, gs_point size, floa
 	gs_tc_lookup_args a;
 	sz[0] = size.x;
 	sz[1] = size.y;
-	lookup_args(&a, *TEX0, sz, scale, type, is_frame, NULL);
+	lookup_args(g_tc, &a, *TEX0, sz, scale, type, is_frame, NULL);
 	a.used = used;
 	a.fbmask = fbmask;
 	a.preload = preload;

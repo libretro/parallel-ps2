@@ -213,3 +213,58 @@ int gs_psm_has_overlap_for_memory(u32 src_bp, u32 src_bw, u32 src_psm, const int
 	return (a < be && b < ae) || (ae > 1024u && b < ae - 1024u) ||
 		(be > 1024u && a < be - 1024u);
 }
+
+/* Expanded endpoints use the same swizzle and page rounding; only the
+ * physical wrap period changes. Four-MiB entry points retain their code. */
+u32 gs_psm_start_block_for_memory(u32 bp, u32 bw, u32 psm, int l, int t, u32 bytes)
+{
+	gs_offset o;
+	u32 result;
+	const gs_int2 pgs = gs_psm[psm].pgs;
+	if (bytes != 2u * VM_SIZE)
+		return gs_psm_start_block(bp, bw, psm, l, t);
+	o = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
+	if (gs_psm[psm].depth)
+	{
+		const u64 first = (u64)bp +
+			(u64)((u32)t >> o.swz.page_shift_y) * (u32)o.bw_pg * GS_BLOCKS_PER_PAGE +
+			(u64)((u32)l >> o.swz.page_shift_x) * GS_BLOCKS_PER_PAGE;
+		return (u32)first & (2u * GS_MAX_BLOCKS - 1u) & ~(u32)(GS_BLOCKS_PER_PAGE - 1u);
+	}
+	result = gs_offset_bn_nowrap(&o, l, t) & (2u * GS_MAX_BLOCKS - 1u);
+	if ((l & (pgs.x - 1)) == 0 && (t & (pgs.y - 1)) == 0)
+		result &= ~(u32)(GS_BLOCKS_PER_PAGE - 1);
+	return result;
+}
+
+u32 gs_psm_end_block_for_memory(u32 bp, u32 bw, u32 psm, int r, int b, u32 bytes)
+{
+	gs_offset o;
+	u32 result;
+	const gs_int2 pgs = gs_psm[psm].pgs;
+	if (bytes != 2u * VM_SIZE)
+		return gs_psm_end_block(bp, bw, psm, r, b);
+	o = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
+	if (gs_psm[psm].depth)
+	{
+		/* A partial Z page's last pixel need not be its highest block.
+		 * Bound the page geometry instead of underestimating that tail. */
+		const u64 last = (u64)bp +
+			(u64)(((u32)b - 1u) >> o.swz.page_shift_y) * (u32)o.bw_pg * GS_BLOCKS_PER_PAGE +
+			(u64)(((u32)r - 1u) >> o.swz.page_shift_x) * GS_BLOCKS_PER_PAGE + GS_BLOCKS_PER_PAGE - 1u;
+		return ((u32)last & (2u * GS_MAX_BLOCKS - 1u)) | (GS_BLOCKS_PER_PAGE - 1u);
+	}
+	result = gs_offset_bn_nowrap(&o, (int)((u32)r - 1u), (int)((u32)b - 1u)) & (2u * GS_MAX_BLOCKS - 1u);
+	if ((r & (pgs.x - 1)) == 0 && (b & (pgs.y - 1)) == 0)
+		result = ((result + GS_BLOCKS_PER_PAGE - 1) & ~(u32)(GS_BLOCKS_PER_PAGE - 1)) - 1;
+	return result;
+}
+
+u32 gs_psm_end_block_unwrapped_for_memory(u32 bp, u32 bw, u32 psm, int r, int b, u32 bytes)
+{
+	u32 result;
+	if (bytes != 2u * VM_SIZE)
+		return gs_psm_end_block_unwrapped(bp, bw, psm, r, b);
+	result = gs_psm_end_block_for_memory(bp, bw, psm, r, b, bytes);
+	return result < bp ? result + 2u * GS_MAX_BLOCKS : result;
+}

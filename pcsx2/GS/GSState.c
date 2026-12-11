@@ -2615,7 +2615,9 @@ GSS_INLINE void gss_reg_zbuf(struct gs_state* s, const GIFReg* RESTRICT r, int i
 	else
 		ZBUF.PSM |= 0x30;
 
-	if ((c->ZBUF.U32[0] ^ ZBUF.U32[0]) & 0x3f0001ff) /* ZBP PSM */
+	/* The expanded bank bit changes the physical offsets too. */
+	if ((c->ZBUF.U32[0] ^ ZBUF.U32[0]) &
+		(GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE ? 0x3f0003ffu : 0x3f0001ffu)) /* ZBP PSM */
 		gss_ctx_offsets(s, c, &c->FRAME, &ZBUF, false, true);
 
 	c->ZBUF = ZBUF;

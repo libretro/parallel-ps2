@@ -24,6 +24,10 @@
 #include <features/features_cpu.h>
 #include "VMManager.h"
 #include "../patch_manager/ttt/native_vu1.h"
+#include "../patch_manager/patch_manager.h"
+#include "../patch_manager/ttt/display_fingerprints.h"
+#include "CDVD/IsoFS/iso9660.h"
+#include "GS/GSLocalMemory.h"
 #include "GS/Renderers/Common/GSCodeReserve.h"
 
 
@@ -663,10 +667,52 @@ static bool ApplyBootParameters(const VMBootParameters* params)
 	return true;
 }
 
+/* The paused boot owner plans backing before the first GSopen. The boot
+ * handshake publishes this immutable plan to the renderer-creation thread.
+ * These buffers have one owner; the executable verifier does not publish
+ * LastELF, ElfCRC, DiscSerial or a second region detection. */
+static void PrepareDisplayBacking(void)
+{
+ static char boot_elf[PCSX2_PATH_MAX];
+ static isofs_file_t file;
+ const int requested = lrps2_patch_manager_display_requested();
+ const int hint = lrps2_patch_manager_display_hint();
+ const int renderer = EmuConfig.GS.Renderer == GS_RENDERER_VK || EmuConfig.GS.Renderer == GS_RENDERER_PARALLEL_GS;
+ const char* base;
+ char* p;
+ int mode;
+
+ if (!lrps2_patch_manager_display_select(requested, hint, 1, renderer) ||
+  CDVDsys_GetSourceType() != CDVD_SOURCE_ISO || s_elf_override[0])
+  return;
+ if (cdvdProbeBootElf(boot_elf, sizeof(boot_elf), NULL) != 2)
+  return;
+ base = boot_elf;
+ for (p = boot_elf; *p; p++)
+  if (*p == '/' || *p == 0x5C || *p == ':')
+   base = p + 1;
+ if (strncmp(base, "SLUS_200.01", 11) || (base[11] && base[11] != ';'))
+  return;
+ /* The BIOS ignores the boot file's version suffix. The original USA
+  * pressing is the only supported image; do not infer regional support. */
+ p = strrchr(boot_elf, ';');
+ if (p)
+  *p = 0;
+ if (strlcat(boot_elf, ";1", sizeof(boot_elf)) >= sizeof(boot_elf) ||
+  !isofs_file_open(&file, NULL, boot_elf) ||
+  !elf_verify_iso_words(&file, TTT_DISPLAY_USA_CRC, ttt_display_usa_words, TTT_DISPLAY_USA_WORD_COUNT))
+  return;
+ mode = lrps2_patch_manager_display_select(requested, hint, 1, renderer);
+ if (mode && gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE))
+  lrps2_patch_manager_display_latch(mode);
+}
+
 bool vm_initialize(const VMBootParameters* boot_params)
 {
 	/* Static, as a path is too large for a frame; only the EE boots. */
 	static char bios_path[PCSX2_PATH_MAX];
+	gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE);
+	lrps2_patch_manager_display_latch(LRPS2_PATCH_DISPLAY_OFF);
 	retro_atomic_store_release_int(&s_state, (int)VM_STATE_INITIALIZING);
 	s_vm_thread_id = sthread_get_current_thread_id();
 
@@ -700,6 +746,7 @@ bool vm_initialize(const VMBootParameters* boot_params)
 		retro_atomic_store_release_int(&s_state, (int)VM_STATE_SHUTDOWN);
 		return false;
 	}
+
 
 	SPU2_Open();
 
@@ -759,6 +806,8 @@ bool vm_initialize(const VMBootParameters* boot_params)
 	retro_atomic_store_release_int(&s_state, (int)VM_STATE_PAUSED);
 
 	UpdateRunningGame(true, false, false);
+	/* Game settings have selected the renderer; GSopen is still deferred. */
+	PrepareDisplayBacking();
 
 	SetEmuThreadAffinities();
 
@@ -815,6 +864,8 @@ void vm_shutdown(void)
 	FileMcd_EmuClose();
 
 	mtgs_wait_for_close();
+	lrps2_patch_manager_display_latch(LRPS2_PATCH_DISPLAY_OFF);
+	gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE);
 
 	PADshutdown();
 	DEV9shutdown();
@@ -871,6 +922,15 @@ bool vm_change_disc(CDVD_SourceType source, const char* path)
 	static char old_path[PCSX2_PATH_MAX];
 	const CDVD_SourceType old_type = CDVDsys_GetSourceType();
 	bool result;
+	/* Backing and game patches are a boot decision. Eject/reinsert of the
+	 * verified disc is safe; another title needs a fresh four-MiB boot. */
+	if (lrps2_patch_manager_display_active() && source != CDVD_SOURCE_NODISC &&
+		(source != CDVD_SOURCE_ISO || !path ||
+		 strcmp(path, CDVDsys_GetFile(CDVD_SOURCE_ISO))))
+	{
+		log_cb(RETRO_LOG_ERROR, "[PATCH] Display Enhancements require restarting content to change discs.\n");
+		return false;
+	}
 	strlcpy(old_path, CDVDsys_GetFile(old_type), sizeof(old_path));
 
 	CDVDsys_ChangeSource(source);

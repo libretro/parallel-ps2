@@ -120,6 +120,15 @@ static void mapping(u32 bytes, int legacy)
 int main(void)
 {
  unsigned i, old_allocs;
+ CHECK(gs_local_memory_boot_size() == GS_LOCAL_MEMORY_SIZE);
+ CHECK(!gs_local_memory_set_boot_size(0));
+ CHECK(!gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE + 4096));
+ CHECK(gs_local_memory_boot_size() == GS_LOCAL_MEMORY_SIZE);
+ CHECK(gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE));
+ mapping(GS_LOCAL_MEMORY_EXTENDED_SIZE, 1);
+ mapping(GS_LOCAL_MEMORY_SIZE, 0);
+ CHECK(gs_local_memory_boot_size() == GS_LOCAL_MEMORY_EXTENDED_SIZE);
+ CHECK(gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_SIZE));
  mapping(GS_LOCAL_MEMORY_SIZE, 1);
  mapping(GS_LOCAL_MEMORY_EXTENDED_SIZE, 0);
  mapping(GS_LOCAL_MEMORY_SIZE, 0);

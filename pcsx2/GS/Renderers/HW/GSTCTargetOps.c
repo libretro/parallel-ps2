@@ -184,7 +184,10 @@ bool gs_tc_copy_rgb_from_depth(gs_tc_target* dst, gs_tc_target* depth_src, void 
 			return false;
 		*target_memory = (*target_memory - tc_bytes(tc_tex(dst->m_texture))) + tc_bytes(tex);
 		/* (the new size remembered, against more resizes) */
-		gs_tc_target_size(heights, dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, new_size[0], new_size[1], true, size);
+	if (dst->m_block_shift == 15)
+			gs_tc_target_size_at(heights, dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, new_size[0], new_size[1], true, size);
+	else
+			gs_tc_target_size(heights, dst->m_base_block, dst->m_TEX0.TBW, dst->m_TEX0.PSM, new_size[0], new_size[1], true, size);
 	}
 
 	/* the dirty RGB this replaces is not taken from local memory */

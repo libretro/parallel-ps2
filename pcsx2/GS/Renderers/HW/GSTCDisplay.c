@@ -309,7 +309,10 @@ void gs_tc_scale_target_for_display(gs_tc_target* t, u32 disp_tbp0, u32 disp_tbw
 			needed_height, rgba);
 
 	/* The size, for the targets made here next. */
-	gs_tc_target_size(heights, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, 0, needed_height, true, size);
+	if (t->m_block_shift == 15)
+		gs_tc_target_size_at(heights, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, 0, needed_height, true, size);
+	else
+		gs_tc_target_size(heights, t->m_base_block, t->m_TEX0.TBW, t->m_TEX0.PSM, 0, needed_height, true, size);
 }
 
 /* The first target of the other kind at t's base, in its bits a pixel,
@@ -391,6 +394,27 @@ void gs_tc_invalidate_type(const gs_tc_drop_env* e, int type, u32 bp, u32 write_
 			t->m_valid_alpha_high = alpha_high;
 			t->m_valid_rgb = rgb;
 			return;
+		}
+
+		/* Expanded buffers can switch banks while a colour target at the
+		 * old depth base writes other blocks of that page. Preserve the old
+		 * target's valid pixels before discarding its separate GPU image. */
+		if (t->m_block_shift == 15 && e->read_init && e->read_queue && e->read_store)
+		{
+			int valid[4];
+			u32 channels = t->m_valid_rgb ? 7u : 0u;
+			if (t->m_valid_alpha_low || t->m_valid_alpha_high)
+				channels |= 8u;
+			gs_v4i_storeu(valid, t->m_valid);
+			if (channels && valid[0] < valid[2] && valid[1] < valid[3])
+			{
+				/* Merge newer CPU uploads before queuing the complete valid rect. */
+				if (t->m_dirty.count)
+					gs_tc_target_apply_dirty(t);
+				e->read_init(e->ctx, e->reads);
+				e->read_queue(e->ctx, e->reads, t, valid, channels);
+				e->read_store(e->ctx, e->reads);
+			}
 		}
 
 		/* The sources made from it go, and a copy of it is a copy no more. */

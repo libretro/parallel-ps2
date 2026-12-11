@@ -86,11 +86,52 @@ static void depth_stores(void)
  gs_lm_write_pixel24(&mem, a[0], 0xabcdef);
  CHECK(gs_lm_read_pixel24(&mem, a[0]) == 0xabcdef);
 }
+/* USA TTT layout: compare every physical page reached through the real
+ * swizzle, including padding in the 16-bit 480-line depth allocation. */
+static void display_footprints(void)
+{
+ static unsigned char pages[5][1024];
+ const gs_swizzle_info* formats[5];
+ static const unsigned bases[5] = {210, 210, 0, 512, 512};
+ static const unsigned widths[5] = {640, 512, 640, 640, 640};
+ static const unsigned heights[5] = {448, 512, 480, 480, 480};
+ static const unsigned first[5] = {210, 210, 0, 512, 512};
+ static const unsigned last[5] = {279, 273, 149, 591, 661};
+ unsigned i, x, y, page;
+ formats[0] = &gs_swizzle16SZ; formats[1] = &gs_swizzle16S;
+ formats[2] = &gs_swizzle32; formats[3] = &gs_swizzle16SZ;
+ formats[4] = &gs_swizzle32Z;
+ memset(pages, 0, sizeof(pages));
+ for (i = 0; i < 5; i++)
+ {
+  gs_offset o = gs_offset_make(formats[i], bases[i] * 32u, widths[i] / 64u, 0);
+  for (y = 0; y < heights[i]; y++)
+   for (x = 0; x < widths[i]; x++)
+   {
+    page = gs_offset_bn_nowrap(&o, (int)x, (int)y) / 32u;
+    CHECK(page < 1024);
+    if (page < 1024) pages[i][page] = 1;
+   }
+  for (page = 0; page < 1024; page++)
+   CHECK(pages[i][page] == (page >= first[i] && page <= last[i]));
+ }
+ for (page = 0; page < 1024; page++)
+ {
+  CHECK(!pages[1][page] || pages[0][page]);
+  CHECK(!(pages[1][page] && pages[2][page]));
+  CHECK(!(pages[1][page] && pages[3][page]));
+  CHECK(!(pages[1][page] && pages[4][page]));
+  CHECK(!(pages[2][page] && pages[3][page]));
+  CHECK(!(pages[2][page] && pages[4][page]));
+ }
+}
+
 int main(void)
 {
  gs_pa_memory_helper h, before;
  gs_offset o;
  gs_tables_init();
+ display_footprints();
  depth_stores();
  exercise(&gs_swizzle32); exercise(&gs_swizzle32Z);
  exercise(&gs_swizzle16); exercise(&gs_swizzle16S);

@@ -126,7 +126,7 @@ static gs_tc_target* find_at_bp(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 		gs_tc_target* const t = TC_ITEM(l, i);
 		bool can_use = true;
 
-		if (TEX0.TBP0 != t->m_base_block)
+		if (a->base_block != t->m_base_block)
 		{
 			i = gs_fast_list_next(l, i);
 			continue;
@@ -215,7 +215,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 	const gs_tc_drop_env* const de = e->create->life->drop_env;
 	gs_fast_list* const l = de->lists[a->type];
 	const GIFRegTEX0 TEX0 = a->TEX0;
-	const u32 bp = TEX0.TBP0;
+	const u32 bp = a->base_block;
 	gs_tc_target* dst = NULL;
 	u16 i;
 
@@ -238,7 +238,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 		}
 		dst = t;
 		if (a->size[0] > 0 || a->size[1] > 0)
-			gs_tc_scale_target_for_display(dst, TEX0.TBP0, TEX0.TBW, a->size[0], a->size[1], de->memory, e->heights);
+			gs_tc_scale_target_for_display(dst, a->base_block, TEX0.TBW, a->size[0], a->size[1], de->memory, e->heights);
 		return dst;
 	}
 
@@ -268,7 +268,7 @@ static gs_tc_target* find_frame(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 		}
 		dst = t;
 		if (a->size[0] > 0 || a->size[1] > 0)
-			gs_tc_scale_target_for_display(dst, TEX0.TBP0, TEX0.TBW, a->size[0], a->size[1], de->memory, e->heights);
+			gs_tc_scale_target_for_display(dst, a->base_block, TEX0.TBW, a->size[0], a->size[1], de->memory, e->heights);
 		i = gs_fast_list_next(l, i);
 	}
 	if (dst)
@@ -361,7 +361,7 @@ static gs_tc_target* fit_found(const gs_tc_lookup_env* e, const gs_tc_lookup_arg
 			{
 				gs_tc_target* const m = TC_ITEM(ds, i);
 				int mv[4];
-				if (m->m_base_block != TEX0.TBP0 || !m->m_valid_rgb)
+				if (m->m_base_block != a->base_block || !m->m_valid_rgb)
 					continue;
 				dst->m_was_dst_matched = true;
 				dst->m_TEX0.TBW = m->m_TEX0.TBW;
@@ -473,7 +473,7 @@ static gs_tc_target* from_other_kind(const gs_tc_lookup_env* e, const gs_tc_look
 		 * is fine, but the renderer does not rearrange a reinterpreted
 		 * target) narrower and possibly cleared: Burnout uploads more,
 		 * Transformers shows rubbish. */
-		if (TEX0.TBP0 != t->m_base_block || !t->m_valid_rgb || (!a->is_shuffle && t->m_TEX0.TBW < TEX0.TBW && a->possible_clear))
+		if (a->base_block != t->m_base_block || !t->m_valid_rgb || (!a->is_shuffle && t->m_TEX0.TBW < TEX0.TBW && a->possible_clear))
 		{
 			i = gs_fast_list_next(rev, i);
 			continue;
@@ -488,7 +488,7 @@ static gs_tc_target* from_other_kind(const gs_tc_lookup_env* e, const gs_tc_look
 			const u32 shuffle_bw = (psm_s->bpp > t_psm_s->bpp) ? (TEX0.TBW / 2u) : (TEX0.TBW * 2u);
 			if (t->m_TEX0.TBW != TEX0.TBW && t->m_TEX0.TBW != shuffle_bw)
 			{
-				const u32 end_block = gs_psm_end_block_unwrapped(TEX0.TBP0, TEX0.TBW, TEX0.PSM, a->draw_rect[2], a->draw_rect[3]);
+				const u32 end_block = gs_psm_end_block_unwrapped_for_memory(a->base_block, TEX0.TBW, TEX0.PSM, a->draw_rect[2], a->draw_rect[3], a->vm_bytes);
 				if (end_block >= gs_tc_surface_unwrapped_end((const gs_tc_surface*)t))
 					remove_target = true;
 			}
@@ -536,7 +536,7 @@ static gs_tc_target* from_other_kind(const gs_tc_lookup_env* e, const gs_tc_look
 	new_TEX0.TBW = !half_width ? m->m_TEX0.TBW : TEX0.TBW;
 	new_TEX0.PSM = a->is_shuffle ? m->m_TEX0.PSM : TEX0.PSM;
 
-	dst = gs_tc_target_create(e->create->life, new_TEX0, rs.new_size[0], rs.new_size[1], scale, type, rs.clear);
+	dst = gs_tc_target_create_at(e->create->life, new_TEX0, rs.new_size[0], rs.new_size[1], scale, type, rs.clear, a->base_block, a->vm_bytes);
 	if (!dst)
 		return NULL;
 
@@ -633,6 +633,9 @@ gs_tc_target* gs_tc_find_target(const gs_tc_lookup_env* e, const gs_tc_lookup_ar
 {
 	float scale = a->scale;
 	gs_tc_target* dst;
+
+	if (!gs_tc_surface_address_valid(&a->TEX0, a->base_block, a->vm_bytes))
+		return NULL;
 
 	/* (frames their own way) */
 	dst = a->is_frame ? find_frame(e, a) : find_at_bp(e, a);

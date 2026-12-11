@@ -1,13 +1,20 @@
 /* USA SLUS-20001, executable CRC 67454C1E. Original file-backed words
- * for the verified progressive/shadow prototype locations. Checked before
- * any existing runtime patch writes; this is not an activation latch or
- * a complete MAX Z24 patch set. No other regional build is supported. */
+ * for the progressive, shadow and MAX depth/effect patch locations. Checked
+ * before any existing runtime patch writes; runtime state and code caves
+ * are not file-backed fingerprint locations. No other regional build is supported. */
 #ifndef TTT_DISPLAY_FINGERPRINTS_H
 #define TTT_DISPLAY_FINGERPRINTS_H
 #include "Elfheader.h"
 #define TTT_DISPLAY_USA_CRC 0x67454C1Eu
 static const elf_word_fingerprint ttt_display_usa_words[] = {
 	{0x0034250Cu, 0x3C014380u},
+	{0x00345B74u, 0x3402FDE8u},
+	{0x00345B78u, 0x0046102Bu},
+	{0x00345C08u, 0x24C30003u},
+	{0x00345C20u, 0x00031883u},
+	{0x00345CD8u, 0x24037200u},
+	{0x00345CECu, 0x34038E00u},
+	{0x00345D2Cu, 0x00021080u},
 	{0x00356C2Cu, 0x3C0720A1u},
 	{0x00356C38u, 0x34E73940u},
 	{0x0039894Cu, 0x24050001u},
@@ -32,6 +39,22 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 	{0x0039E294u, 0xDC620000u},
 	{0x0039E298u, 0x0002137Au},
 	{0x0039E488u, 0x1050FFFDu},
+	{0x003A214Cu, 0x340BFDE8u},
+	{0x003A2150u, 0x240A000Au},
+	{0x003A21F4u, 0x3409FDE8u},
+	{0x003A21F8u, 0x2408000Au},
+	{0x003A8E6Cu, 0x3402FDE8u},
+	{0x003A8E70u, 0x0046102Bu},
+	{0x003A9138u, 0x3403FDE8u},
+	{0x003A913Cu, 0x0062102Bu},
+	{0x003A9168u, 0x28627200u},
+	{0x003A9184u, 0x34028E00u},
+	{0x003A919Cu, 0x28A27200u},
+	{0x003A91B8u, 0x34028E00u},
+	{0x003ACE00u, 0x3402FDE8u},
+	{0x003ACE04u, 0x2403000Au},
+	{0x003E3B14u, 0x24057200u},
+	{0x003E3B1Cu, 0x34078E00u},
 	{0x003F6AD4u, 0x14A40028u},
 	{0x003F6AE8u, 0x260209FFu},
 	{0x003F6B4Cu, 0x26450019u},
@@ -47,6 +70,7 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 	{0x0046B224u, 0x00008800u},
 	{0x0046B230u, 0x00FE0001u},
 	{0x0046B234u, 0x00FE0001u},
+	{0x004FA7C0u, 0x380000FDu},
 	{0x0050D010u, 0x3A0000D2u},
 	{0x0050D080u, 0x3A0000D2u},
 	{0x0050D0C0u, 0x010A0000u},
@@ -78,6 +102,11 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 	{0x00518BF8u, 0x010A0000u},
 	{0x00518C04u, 0x00007200u},
 	{0x00518C0Cu, 0x01BF0000u},
+	{0x005F5174u, 0x487FFF00u},
+	{0x005F5178u, 0x483FFF00u},
+	{0x005F5708u, 0x38000100u},
+	{0x005F57F0u, 0x38000100u},
+	{0x005F6940u, 0x38000100u},
 };
 #define TTT_DISPLAY_USA_WORD_COUNT ((u32)(sizeof(ttt_display_usa_words) / sizeof(ttt_display_usa_words[0])))
 #endif

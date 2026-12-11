@@ -58,6 +58,11 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 gs_tc_target* gs_tc_new_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
 	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
 	gs_tc_source* src);
+/* Physical creation for the selected backing. Upper-bank preloads are
+ * currently depth-only; unsupported upper-bank colour targets are refused. */
+gs_tc_target* gs_tc_new_target_at(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], const int valid_size[2],
+	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
+	gs_tc_source* src, u32 bp, u32 bytes);
 /* The display's target at TEX0: the one there, else one made for a frame
  * the EE uploaded (or the display reading itself back), else NULL */
 gs_tc_target* gs_tc_lookup_display_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int size[2], float scale,

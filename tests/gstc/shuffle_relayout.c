@@ -280,7 +280,8 @@ int main(int argc, char** argv)
 	}
 	if (dr)
 		fail += check("Draw hands the source's target to the rt and ds lookups",
-			count_in(dr, dr_end, "src ? src->m_from_target : nullptr)") == 2);
+			count_in(dr, dr_end, "src ? src->m_from_target : nullptr)") == 1 &&
+			count_in(dr, dr_end, "src ? src->m_from_target : nullptr, physical_zbuf_bp)") == 1);
 
 	free(hw);
 	free(tc);

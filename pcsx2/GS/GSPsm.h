@@ -68,6 +68,12 @@ u32 gs_psm_start_block(u32 bp, u32 bw, u32 psm, int l, int t);
 u32 gs_psm_end_block(u32 bp, u32 bw, u32 psm, int r, int b);
 /* The same, past GS_MAX_BLOCKS where it wrapped below bp */
 u32 gs_psm_end_block_unwrapped(u32 bp, u32 bw, u32 psm, int r, int b);
+/* Physical block endpoints for explicitly expanded backing. Depth bounds
+ * include entire touched pages, including partially drawn tails. Legacy
+ * callers and their four-MiB wrap semantics remain separate. */
+u32 gs_psm_start_block_for_memory(u32 bp, u32 bw, u32 psm, int l, int t, u32 bytes);
+u32 gs_psm_end_block_for_memory(u32 bp, u32 bw, u32 psm, int r, int b, u32 bytes);
+u32 gs_psm_end_block_unwrapped_for_memory(u32 bp, u32 bw, u32 psm, int r, int b, u32 bytes);
 /* Whether two rectangles share a page, local memory wrapping around */
 int gs_psm_has_overlap(u32 src_bp, u32 src_bw, u32 src_psm, const int* src_rect,
 	u32 dst_bp, u32 dst_bw, u32 dst_psm, const int* dst_rect);

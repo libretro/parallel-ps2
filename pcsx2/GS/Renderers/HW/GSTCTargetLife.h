@@ -70,6 +70,9 @@ typedef struct gs_tc_life_env
 void* gs_tc_target_slot(const gs_tc_life_env* e, bool for_snapshot);
 /* A new target at the front of its list, its texture made and counted */
 gs_tc_target* gs_tc_target_create(const gs_tc_life_env* e, GIFRegTEX0 TEX0, int w, int h, float scale, int type, bool clear);
+/* Physical creation validates the independent base before taking a slot. */
+gs_tc_target* gs_tc_target_create_at(const gs_tc_life_env* e, GIFRegTEX0 TEX0, int w, int h, float scale, int type,
+	bool clear, u32 bp, u32 bytes);
 /* t copied for a snapshot, its texture too, uncounted; NULL on none */
 gs_tc_target* gs_tc_target_clone(const gs_tc_life_env* e, const gs_tc_target* t);
 

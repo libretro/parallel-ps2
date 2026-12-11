@@ -45,6 +45,36 @@ int main(void)
    CHECK(!gs_tc_has_target_at(lists, (bp + 32u) & 32767u, 1));
   }
  }
+ /* Endpoint geometry stays in the requested physical bank. */
+ for (page = 0; page < 1024; page++)
+ {
+  unsigned bp = page * 32u;
+  CHECK(gs_psm_start_block_for_memory(bp, 1, PSMZ24, 0, 0, 2u * VM_SIZE) == bp);
+  CHECK(gs_psm_end_block_for_memory(bp, 1, PSMZ24, 64, 32, 2u * VM_SIZE) == bp + 31u);
+  CHECK(gs_psm_end_block_unwrapped_for_memory(bp, 1, PSMZ24, 64, 32, 2u * VM_SIZE) == bp + 31u);
+  CHECK(gs_psm_end_block_for_memory(bp, 1, PSMZ24, 64, 64, 2u * VM_SIZE) == ((bp + 63u) & 32767u));
+  CHECK(gs_psm_end_block_unwrapped_for_memory(bp, 1, PSMZ24, 64, 64, 2u * VM_SIZE) == bp + 63u);
+  if (page < 512)
+  {
+   CHECK(gs_psm_start_block_for_memory(bp, 1, PSMZ24, 3, 5, VM_SIZE) == gs_psm_start_block(bp, 1, PSMZ24, 3, 5));
+   CHECK(gs_psm_end_block_for_memory(bp, 1, PSMZ24, 67, 45, VM_SIZE) == gs_psm_end_block(bp, 1, PSMZ24, 67, 45));
+  }
+ }
+ /* Independently enumerate the real 640x480 depth footprint. */
+ for (bank = 0; bank < 2; bank++)
+ {
+  unsigned psm = bank ? PSMZ24 : PSMZ16S;
+  gs_offset off = gs_offset_make(&gs_psm[psm].info, 16384u, 10, psm);
+  unsigned x, y, max_block = 0;
+  for (y = 0; y < 480; y++) for (x = 0; x < 640; x++)
+  {
+   unsigned block = gs_offset_bn_nowrap(&off, (int)x, (int)y) & 32767u;
+   if (block > max_block) max_block = block;
+  }
+  CHECK((max_block >> 5) == (bank ? 661u : 591u));
+  CHECK(gs_psm_end_block_unwrapped_for_memory(16384u, 10, psm, 640, 480, 2u * VM_SIZE) >= max_block);
+  CHECK(gs_psm_end_block_for_memory(16384u, 10, psm, 640, 480, 2u * VM_SIZE) == ((max_block >> 5) * 32u + 31u));
+ }
  /* The wrapped tail is one eight-MiB period, not the legacy period. */
  t = &targets[1];
  t->m_base_block = 32736u; t->m_end_block = 31u; t->m_block_shift = 15;

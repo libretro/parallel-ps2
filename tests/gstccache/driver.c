@@ -567,6 +567,27 @@ static void aging(void)
 	CHECK(live_textures() == 0 && !s_bad_recycle, "every texture given back");
 }
 
+static void early_restore_binding(void)
+{
+	static gs_local_memory mem;
+	static u32 changed[32];
+	gs_tc_host h = s_tc.host;
+	unsigned i;
+	memset(&mem, 0, sizeof(mem));
+	mem.m_vm_bytes = 2u * VM_SIZE;
+	h.mem = &mem;
+	gs_tc_init(&s_tc, &h);
+	CHECK(s_tc.rb.mem == &mem, "readback backing bound before a view is requested");
+	for (i = 0; i < 32; i++) changed[i] = 0xffffffffu;
+	gs_tc_pages_restored(&s_tc.rb, changed);
+	for (i = 0; i < 16; i++)
+	{
+		CHECK(s_tc.rb.restored[i] == 0xffffffffu, "early restore keeps lower pages");
+		CHECK(s_tc.rb.upper_restored[i] == 0xffffffffu, "early restore keeps upper pages");
+	}
+	gs_tc_free(&s_tc);
+}
+
 int main(int argc, char** argv)
 {
 	const unsigned long n = argc > 1 ? strtoul(argv[1], NULL, 10) : 4000ul;
@@ -606,6 +627,7 @@ int main(int argc, char** argv)
 	s_ntex = 0;
 	memset(s_hash, 0, sizeof(s_hash));
 	aging();
+	early_restore_binding();
 	if (s_fails)
 	{
 		printf("gstccache: %d failures\n", s_fails);

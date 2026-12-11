@@ -530,7 +530,7 @@ bool GSRendererPGS::Init()
 	                   });
 
 	GSOptions opts = {};
-	opts.vram_size = GSLocalMemory::m_vmsize;
+	opts.vram_size = gs_local_memory_boot_size();
 #if defined(ENABLE_PCSX2_PROFILER) && defined(LRPS2_TEST_PGS_VRAM_BYTES)
 	opts.vram_size = LRPS2_TEST_PGS_VRAM_BYTES;
 #endif

@@ -1016,6 +1016,17 @@ static INLINE u32 gs_zbuf_page_for_memory(const GIFRegZBUF* z, u32 bytes)
 	return gs_depth_page_decode(z->U32[0], bytes);
 }
 
+static INLINE u32 gs_zbuf_block_for_memory(const GIFRegZBUF* z, u32 bytes)
+{
+	return gs_zbuf_page_for_memory(z, bytes) << 5;
+}
+
+static INLINE void gs_zbuf_set_page_for_memory(GIFRegZBUF* z, u32 page, u32 bytes)
+{
+	const u32 mask = gs_depth_page_mask(bytes);
+	z->U32[0] = (z->U32[0] & ~mask) | (page & mask);
+}
+
 REG64_SET(GIFReg)
 	GIFRegALPHA      ALPHA;
 	GIFRegBITBLTBUF  BITBLTBUF;
