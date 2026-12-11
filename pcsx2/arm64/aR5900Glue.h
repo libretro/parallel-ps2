@@ -34,6 +34,7 @@ extern u32 cpuBlockCycles;
 extern void (*g_ee_block_runner)(void);
 
 void eeRunBasicBlock_arm64(void);
+void eeRunBasicBlockTlb_arm64(void); /* TLB exception cold path: see Interpreter.c */
 void eeRecExecute_arm64(void);
 void eeEventTest_arm64(void);
 void eeUpdateCycles_arm64(void);

@@ -101,6 +101,8 @@ typedef struct vtlb_rec_exception
 	u32 vaddr;      /* BadVAddr */
 	u32 code;       /* EXC_CODE_TLBL, _TLBS or _Mod */
 	u32 site;       /* the recompiler's record of where it happened */
+	u32 interp;     /* the arm64 recompiler is interpreting (its block
+	                 * tails, the boot): raise as the interpreter does */
 } vtlb_rec_exception;
 extern vtlb_rec_exception vtlb_rec_exc;
 

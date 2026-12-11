@@ -811,6 +811,17 @@ void ps2_audit_ee_protect(unsigned vaddr)
 	mmap_MarkCountedRamPage(vaddr);
 }
 
+/* Puts the EE past the game's entry point, the state a save state of a
+ * running game restores. The arm64 provider runs its JIT only there (see
+ * eeExecuteLoop) and interprets the boot, so a test on a synthetic BIOS,
+ * which has no game to start, calls this to run its program on the JIT
+ * (tests/tlbexc). */
+PS2_AUDIT_EXPORT
+void ps2_audit_ee_game_started(void)
+{
+	g_GameStarted = true;
+}
+
 extern void ps2_audit_ee_stepn(unsigned n); /* Interpreter.c */
 
 PS2_AUDIT_EXPORT

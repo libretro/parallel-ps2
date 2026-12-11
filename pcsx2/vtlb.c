@@ -451,10 +451,18 @@ void TAKES_R128 vtlb_memWrite128(u32 mem, r128 value)
 
 
 /* Generates a tlbMiss Exception */
+/* Whether the access comes from interpreted code, which raises a TLB
+ * exception on the spot: the interpreter, or the arm64 recompiler's own
+ * interpreter stretches (it shares the interpreter's cancel). */
+static INLINE int vtlb_Interpreting(void)
+{
+	return Cpu == &intCpu || vtlb_rec_exc.interp;
+}
+
 static __ri void vtlb_Miss(u32 addr, u32 mode)
 {
 	/* Hack to handle expected tlb miss by some games. */
-	if (Cpu == &intCpu)
+	if (vtlb_Interpreting())
 	{
 		if (mode || cpuInsnIsStore(cpuRegs.code))
 			cpuTlbMiss(addr, cpuRegs.branch, EXC_CODE_TLBS);
@@ -521,7 +529,7 @@ static int vtlbReadOnlyStoreFault(u32 paddr)
 {
 	u32 vaddr;
 	vtlb_virt_t vmv;
-	if (Cpu != &intCpu)
+	if (!vtlb_Interpreting())
 	{
 		/* A recompiled store: the dispatcher marked it and has its
 		 * virtual address. Anything else is the emulator's own write. */

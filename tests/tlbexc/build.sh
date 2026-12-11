@@ -7,8 +7,8 @@
 #
 # Runs the built core: pcsx2_libretro.so/.dll/.dylib at the top of the
 # tree, or LRPS2_CORE. Without one the harness is still compiled and the
-# run is skipped. The arm64 recompiler does not raise TLB exceptions from
-# loads and stores yet; on AArch64 only the interpreter is checked.
+# run is skipped. An AArch64 harness (CC an AArch64 compiler) runs an
+# AArch64 core, under qemu off AArch64 hardware.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -28,11 +28,19 @@ if [ ! -f "$CORE" ]; then
 	exit 0
 fi
 
+RUN=""
+case "$("${CC:-cc}" -dumpmachine 2>/dev/null)" in
+	aarch64*)
+		if [ "$(uname -m 2>/dev/null)" != aarch64 ]; then
+			RUN="${QEMU:-qemu-aarch64} -L /usr/aarch64-linux-gnu"
+		fi ;;
+esac
+
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 run() {
 	mkdir -p "$SCRATCH/$1"
-	timeout 300 "$DIR/tlbexc$EXE" "$CORE" "$SCRATCH/$1" $2 $3 > "$SCRATCH/$1.out"
+	timeout 600 $RUN "$DIR/tlbexc$EXE" "$CORE" "$SCRATCH/$1" $2 $3 > "$SCRATCH/$1.out"
 }
 fail=0
 
@@ -41,10 +49,6 @@ if ! grep -v "^gpr\|^fpr\|^mem" "$SCRATCH/interp.out" | diff -u "$DIR/expected.t
 	echo "tlbexc: the interpreter's exceptions are not the expected ones"
 	fail=1
 fi
-
-case "$("${CC:-cc}" -dumpmachine 2>/dev/null)" in
-	aarch64*) echo "tlbexc: interpreter ok; the arm64 recompiler is not checked"; exit $fail ;;
-esac
 
 for fm in disabled enabled; do
 	run rec_$fm Recompiler $fm

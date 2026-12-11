@@ -468,6 +468,19 @@ int main(int argc, char** argv)
 		fprintf(stderr, "tlbexc: retro_load_game failed\n");
 		return 3;
 	}
+	/* The arm64 provider interprets the boot and runs its JIT only past a
+	 * game's entry point: put the EE there, so the program runs on the JIT
+	 * (the x86 one runs it either way). */
+	{
+		void (*game_started)(void);
+		TX_GET(game_started, "ps2_audit_ee_game_started");
+		if (!game_started)
+		{
+			fprintf(stderr, "tlbexc: core is missing ps2_audit_ee_game_started\n");
+			return 2;
+		}
+		game_started();
+	}
 	for (frame = 0; frame < 10; frame++)
 		run();
 

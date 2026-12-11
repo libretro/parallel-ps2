@@ -273,6 +273,10 @@ static u32    s_fm_nfaulting;
  * order, right before it.
  * kind 0: args are already live (w0 = addr, x1 = store value)
  * kind 1: 128-bit wrapper, needs x1 = &GPR[rt] first */
+/* TLB exception cold paths (defined with the register cache below). */
+static a64_label* TlbPendingNew(void);
+static INLINE void EmitTlbBranch(a64_emit* m, a64_label* l);
+
 typedef struct FmPending
 {
 	size_t   site_off; /* the patchable access */
@@ -282,6 +286,7 @@ typedef struct FmPending
 	int      kind;
 	u32      rt;
 	a64_label*   resume; /* where the stub jumps back to (bound after the fast path) */
+	a64_label*   tlb;    /* the TLB exception cold path for this access */
 } FmPending;
 /* Per-block bounds: one site, guard and exit per emitted op at most, and
  * a block emits at most kMaxInsns ops plus a delay slot. */
@@ -345,6 +350,7 @@ static INLINE void DeferFastmemStub(a64_emit* m, uint64_t fn, int kind, u32 rt)
 	a64_label_init(resume);
 	a64_bind(m, resume);
 	p->fn = fn; p->kind = kind; p->rt = rt; p->resume = resume;
+	p->tlb = TlbPendingNew();
 }
 /* Emitted once per block, after the epilogue: nothing falls through into it. */
 static INLINE void EmitFastmemStubs(a64_emit* m)
@@ -358,6 +364,7 @@ static INLINE void EmitFastmemStubs(a64_emit* m)
 			a64_add_imm(m, A64_X(1), A64_X(19), p->rt * 16); /* x1 = &GPR[rt] (x19 = guest-reg base) */
 		a64_mov_imm(m, A64_X(16), p->fn);
 		a64_blr(m, A64_X(16));
+		EmitTlbBranch(m, p->tlb);
 		a64_b(m, p->resume);
 	}
 }
@@ -518,6 +525,70 @@ static INLINE void EmitMisalignStubs(a64_emit* m, a64r gpr)
 		RcFlushDirtyColdPath(&p->state, m, gpr);
 		a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeCancelInstruction_arm64)));
 		a64_blr(m, A64_X(16)); /* fastjmps out of the block; never returns */
+	}
+}
+
+/* ---- TLB exceptions from translated loads and stores ----
+ * The wrappers a memory op calls when it is not a direct RAM access mark the
+ * access (Interpreter.c); a TLB miss there, or a store to a page mapped with
+ * D clear, is recorded in vtlb_rec_exc instead of reading 0 or writing.
+ * After the call the op tests for it and, on one, takes a cold path past the
+ * epilogue: write back the register cache as it stood at the access, set pc
+ * to the op (to its branch, for a delay slot -- the interpreter runs the
+ * branch and raises with BD set), book the cycles of the ops before it, and
+ * let the interpreter run the basic block from there. It takes the access
+ * again and raises the exception exactly as it would have, cancelling back
+ * to the execute loop. Only the test runs when nothing faults: a load of the
+ * flag and a branch, after a call that already left the hot path. */
+typedef struct TlbPending { a64_label* label; RegCache state; u32 resume_pc; int cyc; } TlbPending;
+static TlbPending s_tlb_pending[kMaxBlockSites];
+static u32        s_tlb_npending;
+static a64_label  s_tlb_labels[kMaxBlockSites];
+/* Of the op being emitted: its branch when it is a delay slot (0 when not),
+ * and the raw cycles of the block's ops before it (or before the branch). */
+static u32 s_emit_branch_pc = 0;
+static int s_emit_cyc = 0;
+
+/* A cold path for the access being emitted, with the cache state now. */
+static a64_label* TlbPendingNew(void)
+{
+	TlbPending* p = &s_tlb_pending[s_tlb_npending];
+	a64_label*  l = &s_tlb_labels[s_tlb_npending++];
+	pxAssert(s_tlb_npending <= kMaxBlockSites);
+	a64_label_init(l);
+	p->label     = l;
+	p->state     = s_rc;
+	p->resume_pc = s_emit_branch_pc ? s_emit_branch_pc : s_emit_pc;
+	p->cyc       = s_emit_cyc;
+	return l;
+}
+static INLINE void EmitTlbBranch(a64_emit* m, a64_label* l)
+{
+	a64_mov_imm(m, A64_X(16), ((uint64_t)(&vtlb_rec_exc.pending)));
+	a64_ldr(m, A64_W(16), a64_mem_off(A64_X(16), 0));
+	a64_cbnz(m, A64_W(16), l);
+}
+/* After a wrapper call: leave through a cold path on a TLB exception. */
+static INLINE void EmitTlbCheck(a64_emit* m)
+{
+	EmitTlbBranch(m, TlbPendingNew());
+}
+static void EmitChainEpilogue(a64_emit* m);
+static void EmitCycleBookkeeping(a64_emit* m, int cyc);
+static INLINE void StorePCImm(a64_emit* m, u32 v);
+static INLINE void EmitTlbStubs(a64_emit* m, a64r gpr)
+{
+	u32 i;
+	for (i = 0; i < s_tlb_npending; i++)
+	{
+		const TlbPending* p = &s_tlb_pending[i];
+		a64_bind(m, p->label);
+		RcFlushDirtyColdPath(&p->state, m, gpr);
+		StorePCImm(m, p->resume_pc);
+		EmitCycleBookkeeping(m, p->cyc);
+		a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRunBasicBlockTlb_arm64)));
+		a64_blr(m, A64_X(16));
+		EmitChainEpilogue(m); /* the interpreter left pc wherever it got to */
 	}
 }
 
@@ -2647,7 +2718,7 @@ static void EmitUnalignedPair(a64_emit* m, a64r gpr, const UPair* u)
 			}
 			DeferFastmemStub(m, fn, 0, 0);
 		}
-		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); }
+		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 		if (!u->is64)
 			a64_sxtw(m, A64_X(0), A64_W(0)); /* LWL/LWR pairs sign-extend, exactly like LW */
 		StoreGpr(m, A64_X(0), gpr, u->rt);
@@ -2668,7 +2739,7 @@ static void EmitUnalignedPair(a64_emit* m, a64r gpr, const UPair* u)
 			}
 			DeferFastmemStub(m, fn, 0, 0);
 		}
-		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); }
+		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 	}
 }
 
@@ -3147,10 +3218,10 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				}
 				a64_b(m, &done);
 				a64_bind(m, &slow);
-				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16));
+				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 				a64_bind(m, &done);
 			}
-			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); } /* result in x0 (u32 returns are zero-extended in x0) */
+			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); } /* result in x0 (u32 returns are zero-extended in x0) */
 			if (rt)
 			{
 				switch (op)
@@ -3179,7 +3250,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			                  : (op == 0x26) ? ((uint64_t)(&eeLWR_arm64))
 			                  : (op == 0x1a) ? ((uint64_t)(&eeLDL_arm64))
 			                  :                ((uint64_t)(&eeLDR_arm64));
-			a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16));
+			a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 			RcInvalidate(&s_rc, rt); /* ...and then writes it directly */
 			return true;
 		}
@@ -3195,7 +3266,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			                  : (op == 0x2e) ? ((uint64_t)(&eeSWR_arm64))
 			                  : (op == 0x2c) ? ((uint64_t)(&eeSDL_arm64))
 			                  :                ((uint64_t)(&eeSDR_arm64));
-			a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16));
+			a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 			return true;
 		}
 		/* Stores (SB/SH/SW/SD). */
@@ -3250,10 +3321,10 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				}
 				a64_b(m, &done);
 				a64_bind(m, &slow);
-				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16));
+				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 				a64_bind(m, &done);
 			}
-			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); }
+			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			return true;
 		}
 		/* PREF (0x33): the interpreter's PREF() body is empty (like SYNC),
@@ -3296,7 +3367,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 					a64_bind(m, &slow);
 				}
 				a64_add_imm(m, A64_X(1), gpr, rt * 16);
-				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16));
+				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 				a64_bind(m, &done);
 			}
 			RcInvalidate(&s_rc, rt); /* 128-bit write bypasses StoreGpr (both paths) */
@@ -3331,7 +3402,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 					a64_bind(m, &slow);
 				}
 				a64_add_imm(m, A64_X(1), gpr, rt * 16);
-				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16));
+				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 				a64_bind(m, &done);
 			}
 			return true;
@@ -3538,7 +3609,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			}
 				DeferFastmemStub(m, ((uint64_t)(&eeRead32_arm64)), 0, 0);
 			}
-			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead32_arm64))); a64_blr(m, A64_X(16)); }
+			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead32_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			a64_mov_imm(m, A64_X(1), ((uint64_t)(&fpuRegs))); a64_str(m, A64_W(0), a64_mem_off(A64_X(1), rt * 4));
 			a64_bind(m, &skip);
 			return true;
@@ -3559,7 +3630,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			}
 				DeferFastmemStub(m, ((uint64_t)(&eeWrite32_arm64)), 0, 0);
 			}
-			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite32_arm64))); a64_blr(m, A64_X(16)); }
+			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite32_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			a64_bind(m, &skip);
 			return true;
 		}
@@ -3588,7 +3659,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_mov_imm(m, A64_X(1), rt ? ((uint64_t)(&vuRegs[0].VF[rt]))
 			             : ((uint64_t)(&s_lqc2_sink)));
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16));
+			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 			return true;
 		}
 		case 0x3e: /* SQC2 */
@@ -3596,7 +3667,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			a64_mov_imm(m, A64_X(16), ((uint64_t)(&vu0Sync))); a64_blr(m, A64_X(16));
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_mov_imm(m, A64_X(1), ((uint64_t)(&vuRegs[0].VF[rt]))); /* VF[0] is the (0,0,0,1) constant */
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16));
+			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
 			return true;
 		}
 		default: return false;
@@ -4040,8 +4111,10 @@ static bool EmitBranch(a64_emit* m, a64r gpr, u32 bpc, u32 insn, int cyc_leading
 	if (uncond)
 	{
 		s_emit_pc = bpc + 4; /* delay slot */
+		s_emit_branch_pc = bpc; s_emit_cyc = cyc_leading; /* a TLB exception reruns the branch */
 		Cop2RunInvalidate(); s_emit_budget = 1; /* C.66 */
 		EmitSimple(m, gpr, ds);
+		s_emit_branch_pc = 0;
 		if (is_jr) StorePC(m, A64_W(20)); else StorePCImm(m, tconst);
 		RcFlushDirty(&s_rc, m, gpr); /* block exit: the next block reads GPR memory */
 		EmitTailCycles(m, cyc_taken, true); /* C.55 (bookkeeping + update, fused) */
@@ -4104,8 +4177,10 @@ static bool EmitBranch(a64_emit* m, a64r gpr, u32 bpc, u32 insn, int cyc_leading
 	else
 	{
 		s_emit_pc = bpc + 4; /* delay slot */
+		s_emit_branch_pc = bpc; s_emit_cyc = cyc_leading; /* a TLB exception reruns the branch */
 		Cop2RunInvalidate(); s_emit_budget = 1; /* C.66 */
 		EmitSimple(m, gpr, ds);
+		s_emit_branch_pc = 0;
 		StorePCImm(m, tconst);
 		RcFlushDirty(&s_rc, m, gpr); /* block exit (taken) */
 		EmitTailCycles(m, cyc_taken, true); /* C.55 (bookkeeping + update, fused) */
@@ -4346,6 +4421,8 @@ static BlockFn CompileBlock(u32 pc)
 		s_emit_budget = (int)(kMaxInsns - n); /* C.66: a COP2 run may not outlive the block */
 		insn = memRead32(p);
 		s_emit_pc = p; /* C.50: guest pc of the op being emitted (fastmem site bookkeeping) */
+		s_emit_branch_pc = 0;
+		s_emit_cyc = cyc; /* TLB exception cold paths book the ops before it */
 		/* C.67: fuse the canonical unaligned pair into one host access. Both
 		 * ops are consumed; the pair never straddles the block cap, and the
 		 * second op is read from live memory exactly as EmitSimple would. */
@@ -4406,6 +4483,7 @@ static BlockFn CompileBlock(u32 pc)
 
 	EmitFastmemStubs(masm); /* C.51: out of line, past the epilogue -- nothing falls into it */
 	EmitMisalignStubs(masm, gpr); /* C.53: same, for the misalign cancels */
+	EmitTlbStubs(masm, gpr); /* TLB exceptions from loads and stores */
 	EmitExitStubs(masm); /* C.54: event-due tails + the block's single return path */
 	memjit_write_end();
 
@@ -4429,6 +4507,7 @@ static BlockFn CompileBlock(u32 pc)
 	s_fm_npending = 0;
 	s_fm_nlabels = 0; /* the labels are resolved; the block is finalized */
 	s_ma_npending = 0;
+	s_tlb_npending = 0;
 	s_exit_npending = 0;
 	s_exit_nlabels = 0;
 	s_blk_ret = NULL;
@@ -4671,6 +4750,10 @@ bool eeFastmemFault_arm64(uptr code_address)
 
 void eeJitRunBlock_arm64(void)
 {
+	/* JIT code from here on: its accesses raise TLB exceptions through
+	 * EmitTlbCheck, not the interpreter's way (an interpreter stretch that
+	 * an exception cancelled out of has left this set). */
+	vtlb_rec_exc.interp = 0;
 	if (!s_ok)
 	{
 		eeRunBasicBlock_arm64();

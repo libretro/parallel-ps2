@@ -499,6 +499,12 @@ static void eeExecuteLoop(void)
 		switch (state) {
 		case EXEC_RESET:
 			{
+#ifdef ARCH_ARM64
+				/* The boot is interpreted under the arm64 provider too: TLB
+				 * misses raise as in the interpreter. The JIT clears the flag
+				 * on entry. */
+				vtlb_rec_exc.interp = 1;
+#endif
 				do
 				{
 					execI();
@@ -538,6 +544,9 @@ static void eeExecuteLoop(void)
 			}
 
 		case EXEC_GAME_LOADING:
+#ifdef ARCH_ARM64
+			vtlb_rec_exc.interp = 1;
+#endif
 			if (ElfEntry != 0xFFFFFFFF)
 			{
 				do
@@ -578,8 +587,12 @@ static void intExecute(void)
 /* C.3-1); later phases translate the instructions natively. */
 void eeRunBasicBlock_arm64(void)
 {
+	/* Interpreted, so a TLB miss raises here as in the interpreter; the
+	 * JIT clears the flag on its next entry (an exception cancels out). */
+	vtlb_rec_exc.interp = 1;
 	branch2 = 0;
 	do { execI(); } while (!branch2);
+	vtlb_rec_exc.interp = 0;
 }
 
 void eeRecExecute_arm64(void)
@@ -592,19 +605,36 @@ void eeRecExecute_arm64(void)
 /* JIT's natively-translated loads/stores (Phase C.3-3). Defined here so they see */
 /* Memory.h / Cpu. Cpu->CancelInstruction() fastjmps to intJmpBuf, which is safe */
 /* from JIT code (fastjmp restores sp and callee-saved regs). */
-u32  eeRead8_arm64 (u32 a) { return memRead8(a); }
-u32  eeRead16_arm64(u32 a) { return memRead16(a); }
-u32  eeRead32_arm64(u32 a) { return memRead32(a); }
-u64  eeRead64_arm64(u32 a) { return memRead64(a); }
+/* A TLB exception from one of these is the JIT's to raise, precisely, at
+ * the access (see EmitTlbCheck in recR5900_arm64.c): each marks its accesses
+ * as recompiled ones (vtlb_rec_exc), a miss -- or a store to a page mapped
+ * with D clear -- is then recorded instead of reading 0 or writing, and the
+ * wrapper writes nothing of its own after one (a register, the rest of a
+ * read-modify-write). */
+#define EEREC_BEGIN(a) (vtlb_rec_exc.rec_vaddr = (a), vtlb_rec_exc.rec_access = 1)
+#define EEREC_END()    (vtlb_rec_exc.rec_access = 0)
+#define EEREC_FAULT()  (vtlb_rec_exc.pending != 0)
+u32  eeRead8_arm64 (u32 a) { u32 v; EEREC_BEGIN(a); v = memRead8(a);  EEREC_END(); return v; }
+u32  eeRead16_arm64(u32 a) { u32 v; EEREC_BEGIN(a); v = memRead16(a); EEREC_END(); return v; }
+u32  eeRead32_arm64(u32 a) { u32 v; EEREC_BEGIN(a); v = memRead32(a); EEREC_END(); return v; }
+u64  eeRead64_arm64(u32 a) { u64 v; EEREC_BEGIN(a); v = memRead64(a); EEREC_END(); return v; }
 /* 128-bit LQ/SQ wrappers (Phase C.12). LQ/SQ silently align (addr & ~0xf on the */
 /* caller side); dst/src is &cpuRegs.GPR.r[rt]. These are the slow path -- the */
 /* JIT inlines the vtlb direct-pointer case and only calls here for handlers. */
-void eeRead128_arm64 (u32 a, u128* dst)       { memRead128(a, dst); }
-void eeWrite128_arm64(u32 a, const u128* src) { memWrite128(a, src); }
-void eeWrite8_arm64 (u32 a, u32 v) { memWrite8(a, (u8)v); }
-void eeWrite16_arm64(u32 a, u32 v) { memWrite16(a, (u16)v); }
-void eeWrite32_arm64(u32 a, u32 v) { memWrite32(a, v); }
-void eeWrite64_arm64(u32 a, u64 v) { memWrite64(a, v); }
+void eeRead128_arm64 (u32 a, u128* dst)
+{
+	u128 v;
+	EEREC_BEGIN(a);
+	memRead128(a, &v);
+	EEREC_END();
+	if (!EEREC_FAULT())
+		*dst = v;
+}
+void eeWrite128_arm64(u32 a, const u128* src) { EEREC_BEGIN(a); memWrite128(a, src); EEREC_END(); }
+void eeWrite8_arm64 (u32 a, u32 v) { EEREC_BEGIN(a); memWrite8(a, (u8)v);   EEREC_END(); }
+void eeWrite16_arm64(u32 a, u32 v) { EEREC_BEGIN(a); memWrite16(a, (u16)v); EEREC_END(); }
+void eeWrite32_arm64(u32 a, u32 v) { EEREC_BEGIN(a); memWrite32(a, v);      EEREC_END(); }
+void eeWrite64_arm64(u32 a, u64 v) { EEREC_BEGIN(a); memWrite64(a, v);      EEREC_END(); }
 void eeCancelInstruction_arm64(void) { Cpu->CancelInstruction(); }
 /* Unaligned load/store family (LWL/LWR/LDL/LDR, SWL/SWR/SDL/SDR), called from */
 /* the arm64 EE JIT (C.16) with the decoded rt index. Line-for-line mirrors of */
@@ -616,8 +646,11 @@ void eeLWL_arm64(u32 addr, u32 rt)
 	static const u32 MASK[4]  = { 0xffffff, 0x0000ffff, 0x000000ff, 0x00000000 };
 	static const u8  SHIFT[4] = { 24, 16, 8, 0 };
 	const u32 shift = addr & 3;
-	const u32 mem   = memRead32(addr & ~3);
-	if (!rt) return;
+	u32 mem;
+	EEREC_BEGIN(addr & ~3);
+	mem = memRead32(addr & ~3);
+	EEREC_END();
+	if (!rt || EEREC_FAULT()) return;
 	cpuRegs.GPR.r[rt].SD[0] = (s32)((cpuRegs.GPR.r[rt].UL[0] & MASK[shift]) | (mem << SHIFT[shift]));
 }
 void eeLWR_arm64(u32 addr, u32 rt)
@@ -625,8 +658,11 @@ void eeLWR_arm64(u32 addr, u32 rt)
 	static const u32 MASK[4]  = { 0x000000, 0xff000000, 0xffff0000, 0xffffff00 };
 	static const u8  SHIFT[4] = { 0, 8, 16, 24 };
 	const u32 shift = addr & 3;
-	u32 mem         = memRead32(addr & ~3);
-	if (!rt) return;
+	u32 mem;
+	EEREC_BEGIN(addr & ~3);
+	mem = memRead32(addr & ~3);
+	EEREC_END();
+	if (!rt || EEREC_FAULT()) return;
 	mem = (cpuRegs.GPR.r[rt].UL[0] & MASK[shift]) | (mem >> SHIFT[shift]);
 	if (shift == 0) cpuRegs.GPR.r[rt].SD[0] = (s32)mem; /* sign-extends into 64 */
 	else            cpuRegs.GPR.r[rt].UL[0] = mem;      /* upper 32 preserved */
@@ -643,16 +679,22 @@ void eeLDL_arm64(u32 addr, u32 rt)
 {
 	static const u8 SHIFT[8] = { 56, 48, 40, 32, 24, 16, 8, 0 };
 	const u32 shift = addr & 7;
-	const u64 mem   = memRead64(addr & ~7);
-	if (!rt) return;
+	u64 mem;
+	EEREC_BEGIN(addr & ~7);
+	mem = memRead64(addr & ~7);
+	EEREC_END();
+	if (!rt || EEREC_FAULT()) return;
 	cpuRegs.GPR.r[rt].UD[0] = (cpuRegs.GPR.r[rt].UD[0] & s_LDL_MASK[shift]) | (mem << SHIFT[shift]);
 }
 void eeLDR_arm64(u32 addr, u32 rt)
 {
 	static const u8 SHIFT[8] = { 0, 8, 16, 24, 32, 40, 48, 56 };
 	const u32 shift = addr & 7;
-	const u64 mem   = memRead64(addr & ~7);
-	if (!rt) return;
+	u64 mem;
+	EEREC_BEGIN(addr & ~7);
+	mem = memRead64(addr & ~7);
+	EEREC_END();
+	if (!rt || EEREC_FAULT()) return;
 	cpuRegs.GPR.r[rt].UD[0] = (cpuRegs.GPR.r[rt].UD[0] & s_LDR_MASK[shift]) | (mem >> SHIFT[shift]);
 }
 /* ---- C.67: fused unaligned pairs ---- */
@@ -663,21 +705,33 @@ void eeLDR_arm64(u32 addr, u32 rt)
 /* registers / unmapped pages). They replicate the two per-op helpers above */
 /* EXACTLY, in the guest's left-then-right order, including the double read of */
 /* the SAME word when the address is aligned -- an MMIO read can have side */
-/* effects, and the unfused sequence performed both reads. */
+/* effects, and the unfused sequence performed both reads. A TLB exception */
+/* on any of the accesses stops the pair there: the JIT then has the */
+/* interpreter run the pair from its first op, which raises it. */
 u32 eeReadU32_arm64(u32 addr) /* == LWL rt,addr+3 ; LWR rt,addr (full pair) */
 {
-	const u32 s    = addr & 3;
-	const u32 memL = memRead32((addr + 3) & ~3); /* LWL's read */
-	const u32 memR = memRead32(addr & ~3);       /* LWR's read */
+	const u32 s = addr & 3;
+	u32 memL, memR;
+	EEREC_BEGIN((addr + 3) & ~3);
+	memL = memRead32((addr + 3) & ~3); /* LWL's read */
+	if (EEREC_FAULT()) { EEREC_END(); return 0; }
+	EEREC_BEGIN(addr & ~3);
+	memR = memRead32(addr & ~3);       /* LWR's read */
+	EEREC_END();
 	if (!s)
 		return memR; /* LWL's mask is 0 at shift 3: the pair degenerates to the plain word */
 	return (memL << (32 - 8 * s)) | (memR >> (8 * s));
 }
 u64 eeReadU64_arm64(u32 addr) /* == LDL rt,addr+7 ; LDR rt,addr (full pair) */
 {
-	const u32 s    = addr & 7;
-	const u64 memL = memRead64((addr + 7) & ~7); /* LDL's read */
-	const u64 memR = memRead64(addr & ~7);       /* LDR's read */
+	const u32 s = addr & 7;
+	u64 memL, memR;
+	EEREC_BEGIN((addr + 7) & ~7);
+	memL = memRead64((addr + 7) & ~7); /* LDL's read */
+	if (EEREC_FAULT()) { EEREC_END(); return 0; }
+	EEREC_BEGIN(addr & ~7);
+	memR = memRead64(addr & ~7);       /* LDR's read */
+	EEREC_END();
 	if (!s)
 		return memR;
 	return (memL << (64 - 8 * s)) | (memR >> (8 * s));
@@ -691,11 +745,17 @@ void eeWriteU32_arm64(u32 addr, u32 val) /* == SWL rt,addr+3 ; SWR rt,addr */
 	static const u32 SWR_MASK[4]  = { 0x00000000, 0x000000ff, 0x0000ffff, 0x00ffffff };
 	static const u8  SWR_SHIFT[4] = { 0, 8, 16, 24 };
 	const u32 aL = addr + 3, sL = aL & 3, sR = addr & 3;
-	const u32 mL = memRead32(aL & ~3);
-	u32 mR;
-	memWrite32(aL & ~3, (val >> SWL_SHIFT[sL]) | (mL & SWL_MASK[sL]));
+	u32 mL, mR;
+	EEREC_BEGIN(aL & ~3);
+	mL = memRead32(aL & ~3);
+	if (!EEREC_FAULT())
+		memWrite32(aL & ~3, (val >> SWL_SHIFT[sL]) | (mL & SWL_MASK[sL]));
+	if (EEREC_FAULT()) { EEREC_END(); return; }
+	EEREC_BEGIN(addr & ~3);
 	mR = memRead32(addr & ~3);
-	memWrite32(addr & ~3, (val << SWR_SHIFT[sR]) | (mR & SWR_MASK[sR]));
+	if (!EEREC_FAULT())
+		memWrite32(addr & ~3, (val << SWR_SHIFT[sR]) | (mR & SWR_MASK[sR]));
+	EEREC_END();
 }
 void eeWriteU64_arm64(u32 addr, u64 val) /* == SDL rt,addr+7 ; SDR rt,addr */
 {
@@ -708,28 +768,44 @@ void eeWriteU64_arm64(u32 addr, u64 val) /* == SDL rt,addr+7 ; SDR rt,addr */
 		0x00000000ffffffffULL, 0x000000ffffffffffULL, 0x0000ffffffffffffULL, 0x00ffffffffffffffULL };
 	static const u8  SDR_SHIFT[8] = { 0, 8, 16, 24, 32, 40, 48, 56 };
 	const u32 aL = addr + 7, sL = aL & 7, sR = addr & 7;
-	const u64 mL = memRead64(aL & ~7);
-	u64 mR;
-	memWrite64(aL & ~7, (val >> SDL_SHIFT[sL]) | (mL & SDL_MASK[sL]));
+	u64 mL, mR;
+	EEREC_BEGIN(aL & ~7);
+	mL = memRead64(aL & ~7);
+	if (!EEREC_FAULT())
+		memWrite64(aL & ~7, (val >> SDL_SHIFT[sL]) | (mL & SDL_MASK[sL]));
+	if (EEREC_FAULT()) { EEREC_END(); return; }
+	EEREC_BEGIN(addr & ~7);
 	mR = memRead64(addr & ~7);
-	memWrite64(addr & ~7, (val << SDR_SHIFT[sR]) | (mR & SDR_MASK[sR]));
+	if (!EEREC_FAULT())
+		memWrite64(addr & ~7, (val << SDR_SHIFT[sR]) | (mR & SDR_MASK[sR]));
+	EEREC_END();
 }
 
+/* Read-modify-write of the aligned word: nothing is written if the read
+ * faulted. */
 void eeSWL_arm64(u32 addr, u32 rt)
 {
 	static const u32 MASK[4]  = { 0xffffff00, 0xffff0000, 0xff000000, 0x00000000 };
 	static const u8  SHIFT[4] = { 24, 16, 8, 0 };
 	const u32 shift = addr & 3;
-	const u32 mem   = memRead32(addr & ~3);
-	memWrite32(addr & ~3, (cpuRegs.GPR.r[rt].UL[0] >> SHIFT[shift]) | (mem & MASK[shift]));
+	u32 mem;
+	EEREC_BEGIN(addr & ~3);
+	mem = memRead32(addr & ~3);
+	if (!EEREC_FAULT())
+		memWrite32(addr & ~3, (cpuRegs.GPR.r[rt].UL[0] >> SHIFT[shift]) | (mem & MASK[shift]));
+	EEREC_END();
 }
 void eeSWR_arm64(u32 addr, u32 rt)
 {
 	static const u32 MASK[4]  = { 0x00000000, 0x000000ff, 0x0000ffff, 0x00ffffff };
 	static const u8  SHIFT[4] = { 0, 8, 16, 24 };
 	const u32 shift = addr & 3;
-	const u32 mem   = memRead32(addr & ~3);
-	memWrite32(addr & ~3, (cpuRegs.GPR.r[rt].UL[0] << SHIFT[shift]) | (mem & MASK[shift]));
+	u32 mem;
+	EEREC_BEGIN(addr & ~3);
+	mem = memRead32(addr & ~3);
+	if (!EEREC_FAULT())
+		memWrite32(addr & ~3, (cpuRegs.GPR.r[rt].UL[0] << SHIFT[shift]) | (mem & MASK[shift]));
+	EEREC_END();
 }
 void eeSDL_arm64(u32 addr, u32 rt)
 {
@@ -739,8 +815,12 @@ void eeSDL_arm64(u32 addr, u32 rt)
 	};
 	static const u8 SHIFT[8] = { 56, 48, 40, 32, 24, 16, 8, 0 };
 	const u32 shift = addr & 7;
-	const u64 mem   = memRead64(addr & ~7);
-	memWrite64(addr & ~7, (cpuRegs.GPR.r[rt].UD[0] >> SHIFT[shift]) | (mem & MASK[shift]));
+	u64 mem;
+	EEREC_BEGIN(addr & ~7);
+	mem = memRead64(addr & ~7);
+	if (!EEREC_FAULT())
+		memWrite64(addr & ~7, (cpuRegs.GPR.r[rt].UD[0] >> SHIFT[shift]) | (mem & MASK[shift]));
+	EEREC_END();
 }
 void eeSDR_arm64(u32 addr, u32 rt)
 {
@@ -750,8 +830,23 @@ void eeSDR_arm64(u32 addr, u32 rt)
 	};
 	static const u8 SHIFT[8] = { 0, 8, 16, 24, 32, 40, 48, 56 };
 	const u32 shift = addr & 7;
-	const u64 mem   = memRead64(addr & ~7);
-	memWrite64(addr & ~7, (cpuRegs.GPR.r[rt].UD[0] << SHIFT[shift]) | (mem & MASK[shift]));
+	u64 mem;
+	EEREC_BEGIN(addr & ~7);
+	mem = memRead64(addr & ~7);
+	if (!EEREC_FAULT())
+		memWrite64(addr & ~7, (cpuRegs.GPR.r[rt].UD[0] << SHIFT[shift]) | (mem & MASK[shift]));
+	EEREC_END();
+}
+
+/* The JIT's TLB exception cold path (EmitTlbCheck): the register cache is
+ * written back, pc is the faulting op (the branch, for a delay slot) and
+ * the cycles before it are booked. Run the rest of the basic block in the
+ * interpreter, which takes the access again and raises the exception --
+ * cancelling back to the execute loop, which dispatches the vector. */
+void eeRunBasicBlockTlb_arm64(void)
+{
+	vtlb_rec_exc.pending = 0;
+	eeRunBasicBlock_arm64();
 }
 /* EE event test, called by the JIT after BEQ/BNE not-taken and (with the cycle */
 /* update) after every taken/unconditional branch -- matching doBranch() and the */
