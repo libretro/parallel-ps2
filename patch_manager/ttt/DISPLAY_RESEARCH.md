@@ -617,9 +617,33 @@ Stock rendering clips the title carousel to logical GS rows315..417,
 leaving the outer entries half hidden by the scrolling effect. Progressive
 output moves the 2D vertices down16lines relative to the stock draw offset,
 but the title call retained its old SCISSOR limits. Add16 to both Y limits
-(331..433), preserving the102-line span and all menu animation positions.
+(331..433), preserving the103-row inclusive span and all menu animation positions.
 Only two immediate operands in the title routine change; other clipping
 calls, alpha gradients and UI geometry are untouched. USA2.00 slot106
 matches the stock-resolution OFF mask with this correction. Independent
 USA1/PAL fingerprinting and exact old-state upgrades cover four CRCs.
 No extra guest instruction, host callback, allocation or copy is added.
+
+
+### Mode-8 cutscene pass ordering (slot105 hair)
+
+USA2.00 slot105 has a one-presented-frame scalp-hair dropout at callback138
+(120FPS, Native Optimizations enabled); the ponytail remains. Removing
+host VU1 or pose optimization separately does not change it. Removing only
+the guest stage batching hook fixes it; removing the strip copy hook does
+not. A diagnostic excluding source block0x12B4C00 from batching restores
+hair while leaving other batches enabled. This is a runtime address used
+only for diagnosis, never a production identifier.
+
+The general pass reorderer's equivalence is not established for this
+cutscene. Route its mode-8 stage-construction calls through the existing
+original loader, leaving gameplay batching, host VU1/pose, decompression,
+strip copy and other modes enabled. The verified USA2 mode is the halfword
+at0x5F5C20. Add a nine-instruction, allocation-free guest guard in the
+optimizer's owned spare area0xFF2D8..0xFF2FB. No copy is added or removed.
+It costs a mode check at stage construction; cutscenes forgo the stage draw
+reduction. The precise internal ordering/timing failure is not claimed
+as resolved. Existing already-reordered stage buffers in an older mid-scene
+savestate are not reconstructed; load before stage construction (as in105)
+or reload the scene. The guard does not change original/OFF behavior or
+add regional graphics-stack support.
