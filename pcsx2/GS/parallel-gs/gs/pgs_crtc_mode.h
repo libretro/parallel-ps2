@@ -30,4 +30,12 @@ static PGS_CRTC_INLINE int pgs_crtc_dtv480_mode(unsigned cmod, unsigned lc, unsi
  out->offset_y = 35;
  return 1;
 }
+/* Opt-in full PAL movie raster; the ordinary timing envelope stays 480. */
+static PGS_CRTC_INLINE unsigned pgs_crtc_pal_movie_height(unsigned enabled, unsigned height,
+ unsigned cmod, unsigned interlaced, unsigned en1, unsigned dh1, unsigned en2, unsigned dh2)
+{
+ if (enabled && height == 480u && !cmod && !interlaced &&
+     ((en1 && dh1 == 511u) || (en2 && dh2 == 511u))) return 512u;
+ return height;
+}
 #endif

@@ -30,6 +30,10 @@ void lrps2_patch_manager_display_profile(uint32_t crc)
  s_display_crc = crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
  ttt_wide_cache_projection();
 }
+int lrps2_patch_manager_display_pal_movie_rows(void)
+{
+ return s_display_active && ttt_display_pal() && s_output_active != LRPS2_DISPLAY_OUTPUT_STOCK;
+}
 int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
 {
  return !s_display_active || (s_display_crc && crc == s_display_crc);

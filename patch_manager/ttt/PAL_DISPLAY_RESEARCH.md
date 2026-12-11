@@ -108,3 +108,23 @@ No payload copy or staging was introduced or removed. The existing bounded
 ELF reader remains a boot-only buffer, with one full identity pass across
 all profiles rather than one per candidate. Existing GS and DMA snapshots
 remain necessary for their original ownership/lifetime contracts.
+
+## Preserve PAL movie rows
+
+Both European revisions render the sampled stock fights with a 640x448
+scene scissor, but all three MPEG-2 streams are 640x512. The 480-line
+progressive movie constructor cropped their final 32 rows. Retain the
+512-line movie display descriptor and let the verified PAL enhancement
+opt into an uncropped 512-line frontend raster in both renderers. Cable
+movies are 720x512, VESA movies 640x512. The 480-line gameplay raster and
+its existing layout remain unchanged. This is an emulator scanout
+enhancement, not a claim that the BIOS supplies working 576p timings.
+
+Stock, OFF, USA and other titles retain their original scanout bounds.
+The full-row override requires progressive VESA/component scanout and an
+enabled 512-line display circuit. No movie pixel staging/copy or new
+allocation was added; the renderer reads the existing movie surface.
+The bounded GS and state snapshots remain for their existing ownership.
+Old PAL enhanced states containing the 480-line movie constructor are
+rejected by immutable resume validation; restart the content to create
+new states with the full-row constructor.

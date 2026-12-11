@@ -9,6 +9,7 @@
 #include "GSBackend.h"
 #include "GSPsm.h"
 #include "GSUtil.h"
+#include "../../patch_manager/patch_manager.h"
 
 /* The horizontal offsets (z) for PAL and NTSC are tweaked: 632 and 652
  * leave a thick black line on the left, these a small one on the right,
@@ -238,7 +239,14 @@ gs_point gs_pcrtc_resolution(const gs_pcrtc* p)
 	const gs_pcrtc_display* d = p->PCRTCDisplays;
 	const gs_recti* off = gs_pcrtc_offsets(p);
 	const bool full_height = p->interlaced || (p->toggling_field && GSConfig.InterlaceMode != GS_INTERLACE_OFF);
-	const int max_y = full_height ? off->y << 1 : off->y;
+	/* PAL movies have 512 source rows. The enhancement explicitly opts
+	 * into their uncropped raster; timing and ordinary 480-line scenes stay. */
+	const bool movie_rows = !full_height &&
+		(p->videomode == GS_VMODE_VESA - 1 || p->videomode == GS_VMODE_SDTV_480P - 1) &&
+		((d[0].enabled && d[0].displayRect.w - d[0].displayRect.y == 512) ||
+		 (d[1].enabled && d[1].displayRect.w - d[1].displayRect.y == 512)) &&
+		lrps2_patch_manager_display_pal_movie_rows();
+	const int max_y = movie_rows ? 512 : full_height ? off->y << 1 : off->y;
 	gs_point r;
 
 	if (!GSConfig.PCRTCOffsets)
@@ -256,7 +264,7 @@ gs_point gs_pcrtc_resolution(const gs_pcrtc* p)
 	else
 	{
 		r.x = off->x;
-		r.y = off->y << (full_height ? 1 : 0);
+		r.y = movie_rows ? 512 : off->y << (full_height ? 1 : 0);
 	}
 
 	if (r.x > off->x)

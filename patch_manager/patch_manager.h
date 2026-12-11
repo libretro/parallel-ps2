@@ -160,6 +160,7 @@ enum lrps2_display_output_hint {
 #define LRPS2_DISPLAY_STATE_CABLE720 16
 int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc);
 void lrps2_patch_manager_display_profile(uint32_t crc);
+int lrps2_patch_manager_display_pal_movie_rows(void);
 int lrps2_patch_manager_display_crc_compatible(uint32_t crc);
 /* Boot and recurring ownership are separate: initialization is never
  * repeated by a frame callback, including after a pre-entry autoload. */

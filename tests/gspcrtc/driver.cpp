@@ -18,6 +18,8 @@
 
 extern "C" {
 EmuGSOptions GSConfig;
+static int pal_rows;
+int lrps2_patch_manager_display_pal_movie_rows(void) { return pal_rows; }
 }
 
 static u64 s_rng = 0x9e3779b97f4a7c15ull;
@@ -241,5 +243,21 @@ int main(void)
 	}
 
 	printf("gspcrtc: %lu checks, %lu differed\n", s_checks, s_fail);
+	/* The extra PAL movie rows survive both offset policies, only when
+	 * the verified display profile opts in. Other modes keep the reference. */
+	memset(&c, 0, sizeof(c));
+	c.videomode = GS_VMODE_SDTV_480P - 1;
+	c.PCRTCDisplays[1].enabled = true;
+	c.PCRTCDisplays[1].displayRect = {0, 0, 720, 512};
+	for (int offsets = 0; offsets < 2; offsets++) {
+		GSConfig.PCRTCOffsets = offsets;
+		pal_rows = 0;
+		CHECK(gs_pcrtc_resolution(&c).y == 480);
+		pal_rows = 1;
+		CHECK(gs_pcrtc_resolution(&c).y == 512);
+		c.PCRTCDisplays[1].displayRect.w = 480;
+		CHECK(gs_pcrtc_resolution(&c).y == 480);
+		c.PCRTCDisplays[1].displayRect.w = 512;
+	}
 	return s_fail ? 1 : 0;
 }

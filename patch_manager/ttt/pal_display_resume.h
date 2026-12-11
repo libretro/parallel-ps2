@@ -3,6 +3,8 @@
 #include "display_resume.h"
 /* Mapped immutable code upgrade; no mutable templates or live replay state. */
 static const ttt_display_resume_word ttt_pal_display_resume_words[] = {
+ /* Old 480-line movie constructors require a fresh enhanced session. */
+ {0x0039DE30u, 0x24070100u, 0x24070200u},
  {0x003BED58u,0x2406013Bu,0x2406014Bu},
  {0x003BED60u,0x240701A1u,0x240701B1u},
  {0x00444300u,0x72006C00u,0x71006C00u},

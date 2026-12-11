@@ -20,5 +20,15 @@ int main(void)
     assert(1440/mode.divider==mode.width);
    } else assert(!memcmp(&mode,&before,sizeof(mode)));
   }
+ for(cmod=0;cmod<4;cmod++)for(interlace=0;interlace<2;interlace++)for(lines=0;lines<2048;lines++)
+ {
+  unsigned enabled, circuit;
+  for(enabled=0;enabled<2;enabled++)for(circuit=0;circuit<2;circuit++)
+  {
+   unsigned result = pgs_crtc_pal_movie_height(enabled,480,cmod,interlace,!circuit,lines,circuit,lines);
+   assert(result == (enabled && !cmod && !interlace && lines == 511 ? 512u : 480u));
+   assert(pgs_crtc_pal_movie_height(enabled,576,cmod,interlace,1,lines,1,lines)==576u);
+  }
+ }
  return 0;
 }

@@ -1,3 +1,4 @@
+#include "../../../../patch_manager/patch_manager.h"
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
 // SPDX-FileContributor: Hans-Kristian Arntzen
 // SPDX-FileContributor: Runar Heyer
@@ -5389,6 +5390,11 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		{ PROFILE_SCOPE(ZONE_GS_VS_FLUSH); flush_submit(0); }
 		return {};
 	}
+
+	mode_height = pgs_crtc_pal_movie_height(lrps2_patch_manager_display_pal_movie_rows(), mode_height,
+	    priv.smode1.CMOD, priv.smode2.INT,
+	    priv.pmode.EN1 && priv.dispfb1.FBW, priv.display1.DH,
+	    priv.pmode.EN2 && priv.dispfb2.FBW, priv.display2.DH);
 
 	// It's possible the input had higher resolution.
 	// Make a fake mode in this case that has more lines to compensate.
