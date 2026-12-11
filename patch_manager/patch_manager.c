@@ -606,6 +606,40 @@ static void ttt_crowd_resume(unsigned char* ram, size_t size,
  }
 }
 
+/* Mode 5 deliberately skips the second mesh group at character select.
+ * Progressive output exposes that group's old waist boundary. The boot
+ * instruction enables both groups only on that mode's existing path.
+ * Repair its latched flag once for old selection savestates; leave other
+ * modes and unknown flags alone. No new ordinary-frame work is needed. */
+static void ttt_select_body_resume(unsigned char* ram, size_t size,
+ void (*clear)(uint32_t address, uint32_t bytes))
+{
+ static const uint32_t profiles[][3] = {
+  {0x67454C1Eu, 0x005F5C20u, 0x005F67C0u},
+  {0xE84C9242u, 0x005F5B20u, 0x005F66C0u},
+  {0x0DD8941Cu, 0x005F9B20u, 0x005FA6B8u},
+  {0xD07E8F35u, 0x005F9B20u, 0x005FA6B8u},
+ };
+ size_t i;
+ uint16_t mode;
+ uint32_t flag, zero = 0;
+ for (i = 0; i < COUNT(profiles); i++)
+ {
+  const uint32_t* p = profiles[i];
+  if (p[0] != s_display_crc) continue;
+  if (p[1] > size || size - p[1] < 2u ||
+      p[2] > size || size - p[2] < 4u) return;
+  memcpy(&mode, ram + p[1], 2);
+  memcpy(&flag, ram + p[2], 4);
+  if (mode == 5u && flag == 1u)
+  {
+   clear(p[2], 4u);
+   memcpy(ram + p[2], &zero, 4);
+  }
+  return;
+ }
+}
+
 int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  size_t size, void (*clear)(uint32_t address, uint32_t bytes))
 {
@@ -723,6 +757,7 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   }
  }
  ttt_crowd_resume(ram, size, clear);
+ ttt_select_body_resume(ram, size, clear);
  return 1;
 }
 

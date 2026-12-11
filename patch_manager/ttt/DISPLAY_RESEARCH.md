@@ -526,3 +526,58 @@ VESA and OFF, exact old-state repair, idempotence, unknown owners and
 preservation of the six other vector components. The parent fails it.
 PAL/USA 1.00 addresses are verified from retail executables and tested
 synthetically; this crowd-specific playthrough uses USA 2.00.
+
+### Character-select lower-body group
+
+USA slot101 exposes Michelle's waist edge on some animation poses in the
+480-line output. The character-select renderer intentionally skips the
+second of two groups of five mesh lists when GP-relative flag -26928 is1.
+The model is complete: clearing that flag renders the lower body, and a
+half-scale projection control exposes both legs. No missing mesh needs
+substituting. Keep normal camera scale and framing in production.
+
+The setup at USA2 `3AF990..3AF9A4` tests mode5 and sets this flag to1;
+other modes clear it. Change only the mode5 store to store zero. USA1's
+store is `3AF8EC`; PAL's is `3B0404` with GP offset -26936. Fingerprint
+all six instructions independently in four retail ELFs. Repair a saved
+flag of1 once on resume only if the saved mode is5. Stock/OFF retain the
+original torso-only selection behavior. Cable and VESA get complete
+models at all enhancement levels. There is no new host per-frame callback, allocation or packet copy.
+The enabled lower-body group adds guest physics work and geometry to
+selection draws; this is not a zero-cost rendering claim.
+
+The crowd clipper is not called in this scene. Disabling native VU1
+optimizations and changing the two missing float rectangle-intersection
+bounds both leave the baseline images identical; neither is this fix.
+A half-scale projection with the original flag draws only the torso;
+the same projection with the flag cleared draws the complete body.
+
+Enabling the draw group alone exposes a second selection-specific gate:
+USA2 `34D2EC` creates a mode5 flag used to skip physics records whose bit0
+is set (`34D3C8..34D3DC`). Xiaoyu's lower-body geometry then stretches
+into a turquoise diagonal. Clear this local gate as well so those records
+are updated. Other modes already use zero there. This is separate from
+world-velocity initialization and does not enable that gameplay path.
+Disabling both native VU1 and native pose optimizations leaves the bad
+image identical; clearing this physics gate removes the diagonal.
+
+The normal-scale production correction matches the two-word diagnostic
+control exactly on the supplied Xiaoyu reproduction. Cable selection
+captures at16:9/21:9/32:9, GSdx Vulkan and paraLLEl-GS, and the transition
+from slot101 into a normal fight were exercised. Tests cover old code
+and latched-state migration, unknown flag preservation, idempotence,
+Stock/OFF and all enhancement levels across four independently mapped
+retail profiles. The parent fails the new regression.
+
+Preview detail was checked by taking the same selection into the fight,
+keeping costumes matched. Michelle's two base sections and two second-
+pass sections have identical vertex/palette hashes, strip counts and
+triangle counts in both scenes: base upper4952 and lower1564 triangles.
+Xiaoyu's base upper4426 and lower1792 strip triangles are also unchanged;
+her runtime face/strip data differ, so byte identity is not claimed for
+her. This establishes no higher-detail preview variant for these assets.
+A comparison with an unrelated older Xiaoyu state initially used a
+different costume and was not a valid preview-versus-game comparison.
+The model format reference used for decoding the captured local assets
+is https://github.com/openkumite/ok_tekken_tag_converter/blob/main/docs/FORMATS.md
+No external implementation code was copied into the production patch.

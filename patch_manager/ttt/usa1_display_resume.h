@@ -2,6 +2,8 @@
 #define TTT_USA1_DISPLAY_RESUME_H
 #include "display_resume.h"
 static const ttt_display_resume_word ttt_usa1_display_resume_words[] = {
+ {0x0034D294u,0x2CA50001u,0x0000282Du},
+ {0x003AF8ECu,0xAF8296D0u,0xAF8096D0u},
  {0x003DCCF0u,0x03C0302Du,0x27C60010u},
  {0x003DCB78u,0x24040048u,0x24040050u},
  {0x003DCC04u,0x24020048u,0x24020050u},
