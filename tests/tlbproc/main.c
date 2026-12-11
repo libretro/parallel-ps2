@@ -8,7 +8,9 @@
  * them through kuseg 0x00400000 as the TLB maps it: under two ASIDs in
  * turn, after TLBWI points the address at another page, after the code
  * in a page is rewritten through kseg0 and through another kuseg
- * address, and through a second address mapping the same page. Each call
+ * address, and through a second address mapping the same page; and code
+ * that returns its own address, its page mapped at other addresses in two
+ * processes and at two in one. Each call
  * returns a value only its code gives, and the values are logged. Code a
  * recompiler compiled for one mapping and ran again for another shows as
  * the wrong value.
@@ -154,6 +156,10 @@ static void tlb(unsigned idx, unsigned hi, unsigned lo0, unsigned lo1)
 #define PA_C 0x00500000u
 #define VA_X 0x00400000u
 #define VA_Y 0x00600000u
+#define PA_D 0x00700000u
+#define VA_Z1 0x00800000u
+#define VA_Z2 0x00900000u
+#define VA_Z3 0x00A00000u
 
 /* A function at base (a kseg0, kseg1 or mapped address): v0 += k, with a
  * loop around it so it is worth compiling, and back. */
@@ -177,6 +183,28 @@ static void put_function(unsigned base, unsigned k)
 	w(0x0000000F); /* sync */
 }
 
+/* A function whose v0 is the return address a BAL leaves in it: its own
+ * address + 12, the address it is run at */
+static void put_where_am_i(unsigned base)
+{
+	static const unsigned body[] = {
+		0x03E05025u, /* or t2, ra, zero */
+		0x04110001u, /* bal +1 */
+		0x00000000u, /* nop */
+		0x03E01025u, /* or v0, ra, zero */
+		0x01400008u, /* jr t2 */
+		0x00000000u  /* nop */
+	};
+	unsigned i;
+	li(t8, base);
+	for (i = 0; i < sizeof(body) / sizeof(body[0]); i++)
+	{
+		li(t7, body[i]);
+		mem(SW, t7, (int)(4 * i), t8);
+	}
+	w(0x0000000F); /* sync */
+}
+
 /* A call to va under asid; v0 logged */
 static void call(unsigned va, unsigned asid)
 {
@@ -191,7 +219,13 @@ static void build_bios(void)
 	unsigned i;
 
 	memset(s_rom, 0, sizeof(s_rom));
-	at_rom(ROM_BASE);         j("body"); nop();
+	/* The IOP starts at the reset vector too: it spins (PRId 0x1F; the
+	 * EE's is 0x2E20), so it runs none of this. */
+	at_rom(ROM_BASE);
+	mfc0(k0, 15); srl(k0, k0, 8);
+	branch(0x04, k0, zero, "iop"); nop(); /* beq */
+	j("body"); nop();
+	label("iop"); branch(0x04, zero, zero, "iop"); nop();
 	at_rom(ROM_BASE + 0x200); j("handler"); nop(); /* refill, BEV */
 	at_rom(ROM_BASE + 0x380); j("handler"); nop(); /* general, BEV */
 
@@ -242,6 +276,20 @@ static void build_bios(void)
 	call(VA_X, 1);
 	call(VA_Y, 2);
 	call(VA_X, 2);
+	/* code that sees its address, its page mapped at one address in one
+	 * process and another in the other, then at two in the same one */
+	put_where_am_i(0xA0000000u | PA_D);
+	tlb(3, VA_Z1 | 1, PFN(PA_D) | V | D, 0);
+	tlb(4, VA_Z2 | 2, PFN(PA_D) | V | D, 0);
+	call(VA_Z1, 1);
+	call(VA_Z2, 2);
+	call(VA_Z1, 1);
+	call(VA_Z2, 2);
+	tlb(5, VA_Z3 | 1, PFN(PA_D) | V | D, 0);
+	call(VA_Z1, 1);
+	call(VA_Z3, 1);
+	call(VA_Z1, 1);
+	call(VA_Z3, 1);
 
 	label("finish");
 	lui(k1, 0xA00F); li(t0, 0x600DF00D); mem(SW, t0, 0xFF0, k1);

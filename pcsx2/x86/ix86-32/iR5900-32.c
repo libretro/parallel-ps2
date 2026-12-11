@@ -42,33 +42,45 @@ static int eeCpuExecuting = 0;
 static int eeRecExitRequested = 0;
 static int g_resetEeScalingStats = 0;
 
-#define PC_GETBLOCK(x) PC_GETBLOCK_(x, recLUT)
+/* recLUT and hwLUT go by 4K page, the TLB's smallest: each page's code is
+ * found through recLUT[va >> 12] in the block slots of the memory the page
+ * maps (recRAM, recROM...), at HWADDR(va), its physical address. */
+#define REC_PAGES 0x100000
+#define PC_GETBLOCK(x) ((BASEBLOCK*)(recLUT[((u32)(x)) >> 12] + (x) * (sizeof(BASEBLOCK) / 4)))
 
-static u32 maxrecmem = 0;
-PCSX2_ALIGN(16) static uptr recLUT[_64kb];
-PCSX2_ALIGN(16) static u32 hwLUT[_64kb];
+static u32 maxrecmem = 0; /* past the highest physical address compiled */
+static u32 s_nBlockStartPC; /* the block being compiled (recLink) */
+PCSX2_ALIGN(16) static uptr recLUT[REC_PAGES];
+PCSX2_ALIGN(16) static u32 hwLUT[REC_PAGES];
 
-static __fi u32 HWADDR(u32 mem) { return hwLUT[mem >> 16] + mem; }
+static __fi u32 HWADDR(u32 mem) { return hwLUT[mem >> 12] + mem; }
 
-/* What a 64K page of guest addresses runs as. Blocks are looked up by
- * virtual address through recLUT, and made and kept by the physical one,
- * HWADDR: the two agree only where the page maps the memory its segment
- * puts it on (recAlloc), RAM at VA - segment base or the ROMs. Pages the
- * TLB maps (kuseg, kseg2, kseg3) are routed by what the TLB maps there:
- * DIRECT, to their blocks, when every 4K page maps that memory; INVALID,
- * to a TLB miss, when none is mapped; INTERP, to the interpreter,
- * otherwise -- a page mapped elsewhere, read-only, onto a handler or the
- * scratchpad. A process of an OS that gives each its own pages at the
- * same addresses (PS2 Linux) runs interpreted; the retail kernels map
- * what games run from the way the segments do, and their code stays
- * compiled. */
-#define REC_ROUTE_INVALID 0
-#define REC_ROUTE_DIRECT  1
-#define REC_ROUTE_INTERP  2
-#define REC_ROUTE_MASK    3
-#define REC_PAGE_STATIC   0x80 /* recAlloc maps it onto memory */
-static u8 s_recPage[_64kb];
-#define REC_ROUTE(va) (s_recPage[(u32)(va) >> 16] & REC_ROUTE_MASK)
+/* What a 4K page of guest addresses runs as. kseg0 and kseg1 map the
+ * memory under them (recAlloc). The TLB's segments (kuseg, kseg2, kseg3)
+ * are routed by what the TLB maps (recRoutePage): COMPILED onto the block
+ * slots of the RAM or ROM a page maps, straight or read-only; INVALID, to
+ * a TLB miss, when nothing is mapped; INTERP, to the interpreter, onto a
+ * handler or the scratchpad. A page mapped where kseg0 would put it (the
+ * retail kernels map RAM so for games) is SHARED: its blocks are the
+ * kseg0 ones, linked across pages as before. One mapped elsewhere (PS2
+ * Linux's processes, all at the same addresses in their own memory)
+ * links only within itself, and its memory's blocks are the ones made for
+ * its address (s_frameOwner). */
+#define REC_ROUTE_INVALID  0
+#define REC_ROUTE_COMPILED 1
+#define REC_ROUTE_INTERP   2
+#define REC_ROUTE_MASK     3
+#define REC_PAGE_SHARED    0x80
+static u8 s_recPage[REC_PAGES];
+#define REC_ROUTE(va) (s_recPage[(u32)(va) >> 12] & REC_ROUTE_MASK)
+#define REC_SHARED(va) (s_recPage[(u32)(va) >> 12] & REC_PAGE_SHARED)
+/* Per 4K page of physical memory (RAM and the ROMs, below 0x20000000):
+ * the virtual page plus one its blocks are made for when that is a page
+ * mapped elsewhere, 0 when they are SHARED ones; and how many pages
+ * mapped elsewhere map it now. A second one is interpreted: the blocks
+ * in its memory, found through recLUT, are the first one's. */
+static u32 s_frameOwner[0x20000];
+static u8  s_frameMappers[0x20000];
 
 static u32 s_nBlockCycles = 0; /* cycles of current block recompiling */
 int s_nBlockInterlocked = 0;/* Block is VU0 interlocked */
@@ -316,13 +328,12 @@ static const void* DispatcherEvent = NULL;
 static const void* DispatcherReg = NULL;
 static const void* JITCompile = NULL;
 static const void* InvalidPCDispatch = NULL;
-/* One shared 64k-page worth of BASEBLOCK slots for every guest page the
- * recompiler does not map. recLUT_SetPage's negative-delta arithmetic makes
- * one table serve all pages: entry_i = table - i*(page stride). */
-PCSX2_ALIGN(16) static BASEBLOCK s_invalidBlockLUT[0x4000];
+/* One shared 4K page worth of BASEBLOCK slots for every guest page the
+ * recompiler does not map (recLUT_SetPage4K biases one table for all). */
+PCSX2_ALIGN(16) static BASEBLOCK s_invalidBlockLUT[0x400];
 /* Likewise for the pages run through the interpreter (see recRoutePage) */
 static const void* InterpDispatch = NULL;
-PCSX2_ALIGN(16) static BASEBLOCK s_interpBlockLUT[0x4000];
+PCSX2_ALIGN(16) static BASEBLOCK s_interpBlockLUT[0x400];
 static const void* EnterRecompiledCode = NULL;
 static const void* DispatchBlockDiscard = NULL;
 static const void* DispatchPageReset = NULL;
@@ -385,9 +396,12 @@ static void recClear(u32 addr, u32 size)
 #ifdef PCSX2_REC_PROFILE
 	s_prof_clear_n++;
 #endif
-	if ((addr) >= maxrecmem || !(s_recPage[addr >> 16] & REC_PAGE_STATIC))
+	/* Physical addresses (below 0x20000000) from the write tracking, and
+	 * virtual ones above, through the map */
+	if (addr >= 0x20000000u)
+		addr = HWADDR(addr);
+	if (addr >= maxrecmem || !recPhysBlock(addr))
 		return;
-	addr = HWADDR(addr);
 
 	blockidx = BaseBlocks_LastIndex(&recBlocks, addr + size * 4 - 4);
 
@@ -473,11 +487,11 @@ static const void* _DynGen_JITCompile(void)
 
 	/* C equivalent: */
 	/* u32 addr = cpuRegs.pc; */
-	/* void(**base)() = (void(**)())recLUT[addr >> 16]; */
+	/* void(**base)() = (void(**)())recLUT[addr >> 12]; */
 	/* base[addr >> 2](); */
 	xe_mov32_rm(XE_AX, &cpuRegs.pc);
 	xe_mov32_rr(XE_BX, XE_AX);
-	xe_shr32_ri(XE_AX, 16);
+	xe_shr32_ri(XE_AX, 12);
 	{ struct e_mem xm; xe_complexaddr_si(xm, XE_CX, recLUT, XE_AX, XE_WORDSIZE); xe_mov64_rmem(XE_CX, xm); }
 	{ struct e_mem xm; E_MEM(xm, XE_CX, XE_BX, XE_WORDSIZE / 4, 0); xe_jmp_mem(xm); }
 
@@ -491,11 +505,11 @@ static const void* _DynGen_DispatcherReg(void)
 
 	/* C equivalent: */
 	/* u32 addr = cpuRegs.pc; */
-	/* void(**base)() = (void(**)())recLUT[addr >> 16]; */
+	/* void(**base)() = (void(**)())recLUT[addr >> 12]; */
 	/* base[addr >> 2](); */
 	xe_mov32_rm(XE_AX, &cpuRegs.pc);
 	xe_mov32_rr(XE_BX, XE_AX);
-	xe_shr32_ri(XE_AX, 16);
+	xe_shr32_ri(XE_AX, 12);
 	{ struct e_mem xm; xe_complexaddr_si(xm, XE_CX, recLUT, XE_AX, XE_WORDSIZE); xe_mov64_rmem(XE_CX, xm); }
 	{ struct e_mem xm; E_MEM(xm, XE_CX, XE_BX, XE_WORDSIZE / 4, 0); xe_jmp_mem(xm); }
 
@@ -638,72 +652,119 @@ static void recReserve(void)
 	recTlbSitesReserve(recMem.size / 64);
 }
 
-/* A page of a segment onto memory, as recAlloc maps it */
+/* recLUT and hwLUT for the 4K page at page << 12: its code in the block
+ * slots at slots, for the physical address phys. */
+static void recLUT_SetPage4K(u32 page, BASEBLOCK* slots, u32 phys)
+{
+	recLUT[page] = (uptr)slots - (uptr)(page << 12) * (sizeof(BASEBLOCK) / 4);
+	hwLUT[page]  = phys - (page << 12);
+}
+
+/* 64K of a segment onto memory, as recAlloc maps it */
 static void recLUT_SetStatic(BASEBLOCK* mapbase, uint pagebase, uint pageidx, uint mappage)
 {
-	recLUT_SetPage(recLUT, hwLUT, mapbase, pagebase, pageidx, mappage);
-	s_recPage[pagebase + pageidx] = REC_PAGE_STATIC | REC_ROUTE_DIRECT;
+	const u32 page = (pagebase + pageidx) << 4;
+	u32 k;
+	for (k = 0; k < 16; k++)
+	{
+		recLUT_SetPage4K(page + k, mapbase + ((mappage << 16) + (k << 12)) / 4, (pageidx << 16) + (k << 12));
+		s_recPage[page + k] = REC_ROUTE_COMPILED | REC_PAGE_SHARED;
+	}
 }
 
-/* recLUT's entry for a REC_PAGE_STATIC page put back: its segment's base
- * is in hwLUT, and its memory follows from the physical address. */
-static void recLUT_RestoreStatic(u32 page)
+/* Where kseg0 puts a TLB page's address: the memory it is SHARED with */
+static u32 recSharedPhys(u32 va)
 {
-	const u32 pagebase = (0u - hwLUT[page]) >> 16;
-	const u32 phys     = page - pagebase;
-	if (phys < (ps2_exposed_ram >> 16))
-		recLUT_SetPage(recLUT, 0, recRAM, pagebase, phys, phys);
-	else if (phys >= 0x1fc0)
-		recLUT_SetPage(recLUT, 0, recROM, pagebase, phys, phys - 0x1fc0);
-	else if (phys >= 0x1e40)
-		recLUT_SetPage(recLUT, 0, recROM2, pagebase, phys, phys - 0x1e40);
-	else
-		recLUT_SetPage(recLUT, 0, recROM1, pagebase, phys, phys - 0x1e00);
+	return va < 0x20000000u ? va : va & 0x0fffffffu;
 }
 
-/* Routes a 64K page by what the virtual map holds there now (see
- * REC_ROUTE_*). Leaving DIRECT, the jumps blocks were linked with to
- * its addresses (recorded by HWADDR) go to the dispatcher instead, for
- * good: a block made later at those physical addresses, for another
- * virtual one, is not theirs. */
+/* The memory at frame gets the blocks of owner (see s_frameOwner), those
+ * of the one before gone. */
+static void recClaimFrame(u32 frame, u32 owner)
+{
+	if (s_frameOwner[frame] != owner)
+	{
+		recClear(frame << 12, 0x400);
+		s_frameOwner[frame] = owner;
+	}
+}
+
+/* Routes a 4K page of the TLB's segments by what the virtual map holds
+ * there now (see REC_ROUTE_*). Leaving SHARED, the jumps blocks were
+ * linked with into its memory (recorded by HWADDR) go to the dispatcher
+ * instead, for good: they were linked for this address. */
 static void recRoutePage(u32 page)
 {
-	const u32 va  = page << 16;
+	const u32 va  = page << 12;
 	const u8  cur = s_recPage[page];
-	u8 route;
+	const u32 owner = page + 1;
+	BASEBLOCK* slots = NULL;
+	u32 phys = 0;
+	u8 st;
 
-	if (page - 0x8000u < 0x4000u) /* kseg0 and kseg1: not the TLB's */
+	if (page - 0x80000u < 0x40000u) /* kseg0 and kseg1: not the TLB's */
 		return;
-	if ((cur & REC_PAGE_STATIC) && vtlb_VRangeIsPhys(va, HWADDR(va), 0x10000))
-		route = REC_ROUTE_DIRECT;
-	else if (vtlb_VRangeIsUnmapped(va, 0x10000))
-		route = REC_ROUTE_INVALID;
+	if (vtlb_VPagePhys(va, &phys) && (slots = recPhysBlock(phys)) != NULL)
+	{
+		if (phys == recSharedPhys(va))
+			st = REC_ROUTE_COMPILED | REC_PAGE_SHARED;
+		else if ((cur == REC_ROUTE_COMPILED && HWADDR(va) == phys) || !s_frameMappers[phys >> 12])
+			st = REC_ROUTE_COMPILED;
+		else
+		{
+			st = REC_ROUTE_INTERP; /* another page maps that memory now */
+			slots = NULL;
+		}
+	}
+	else if (vtlb_VRangeIsUnmapped(va, 0x1000))
+		st = REC_ROUTE_INVALID;
 	else
-		route = REC_ROUTE_INTERP;
-	if (route == (cur & REC_ROUTE_MASK))
+		st = REC_ROUTE_INTERP;
+	if (st == cur && (!slots || HWADDR(va) == phys))
 		return;
 
-	if (route == REC_ROUTE_DIRECT)
-		recLUT_RestoreStatic(page);
+	if ((cur & REC_ROUTE_MASK) == REC_ROUTE_COMPILED)
+	{
+		if (cur & REC_PAGE_SHARED)
+			BaseBlocks_RetireLinks(&recBlocks, HWADDR(va), HWADDR(va) + 0x1000, (uptr)DispatcherReg);
+		else
+			s_frameMappers[HWADDR(va) >> 12]--;
+	}
+	if (slots)
+	{
+		recLUT_SetPage4K(page, slots, phys);
+		if (st & REC_PAGE_SHARED)
+			recClaimFrame(phys >> 12, 0);
+		else
+		{
+			recClaimFrame(phys >> 12, owner);
+			s_frameMappers[phys >> 12]++;
+		}
+	}
 	else
-		recLUT_SetPage(recLUT, 0, route == REC_ROUTE_INVALID ? s_invalidBlockLUT : s_interpBlockLUT, 0, page, 0);
-	if ((cur & REC_ROUTE_MASK) == REC_ROUTE_DIRECT)
-		BaseBlocks_RetireLinks(&recBlocks, HWADDR(va), HWADDR(va) + 0x10000, (uptr)DispatcherReg);
-	s_recPage[page] = (u8)((cur & ~REC_ROUTE_MASK) | route);
+		recLUT_SetPage4K(page, st == REC_ROUTE_INVALID ? s_invalidBlockLUT : s_interpBlockLUT, 0);
+	s_recPage[page] = st;
 }
 
 /* vtlb_VMapChanged: a run of pages within one 64K page */
 static void recVMapChanged(u32 vaddr, u32 size)
 {
-	(void)size;
-	recRoutePage(vaddr >> 16);
+	u32 page = vaddr >> 12;
+	const u32 end = (vaddr + size + 0xfff) >> 12;
+	for (; page < end; page++)
+		recRoutePage(page);
 }
 
-/* A jump at the end of a block to the block at newpc: linked when newpc's
- * page is DIRECT, else through the dispatcher, which routes it. */
+/* A jump at the end of a block to the block at newpc. Linked when both
+ * pages are SHARED (code at the address kseg0 gives it, as it always
+ * was), or newpc is in the page the block was compiled in (startpc): a
+ * page mapped elsewhere may map other memory the next time it is run,
+ * and is found through recLUT. Else through the dispatcher. */
 static void recLink(u32 newpc, s32* slot)
 {
-	if (REC_ROUTE(newpc) == REC_ROUTE_DIRECT)
+	const u32 from = s_nBlockStartPC;
+	if (REC_ROUTE(newpc) == REC_ROUTE_COMPILED
+		&& (((newpc ^ from) < 0x1000u) || (REC_SHARED(newpc) && REC_SHARED(from))))
 		BaseBlocks_Link(&recBlocks, HWADDR(newpc), slot);
 	else
 	{
@@ -732,8 +793,8 @@ static void recAlloc(void)
 	recROM2 = basepos;
 	basepos += (PS2MEM_ROM2 / 4);
 
-	for (i = 0; i < 0x10000; i++)
-		recLUT_SetPage(recLUT, 0, s_invalidBlockLUT, 0, i, 0);
+	for (i = 0; i < REC_PAGES; i++)
+		recLUT_SetPage4K((u32)i, s_invalidBlockLUT, 0);
 	memset(s_recPage, REC_ROUTE_INVALID, sizeof(s_recPage));
 
 	for (i = 0x0000; i < (int)(ps2_exposed_ram / 0x10000); i++)
@@ -825,14 +886,6 @@ static void recResetRaw(void)
 			assert(lut[i].m_pFnptr == (uptr)JITCompile);
 	}
 #endif
-	/* The TLB's segments routed by what it maps now (recAlloc made them
-	 * all as the segments map them), and kept so as it changes. */
-	{
-		u32 page;
-		for (page = 0; page < 0x10000; page++)
-			recRoutePage(page);
-	}
-	vtlb_VMapChanged = recVMapChanged;
 	/* recRAMCopy needs no clearing: it is read only over the range of a
 	 * listed block, which was copied in when that block was compiled, and
 	 * the list is emptied below. */
@@ -846,6 +899,18 @@ static void recResetRaw(void)
 	mmap_ResetBlockTracking();
 	vtlb_ClearLoadStoreInfo();
 	recTlbSitesClear();
+
+	/* The TLB's segments routed by what it maps now (recAlloc set them as
+	 * the segments map them), and kept so as it changes. No block or link
+	 * is listed: claiming memory clears nothing, unlinking scans nothing. */
+	{
+		u32 page;
+		memset(s_frameOwner, 0, sizeof(s_frameOwner));
+		memset(s_frameMappers, 0, sizeof(s_frameMappers));
+		for (page = 0; page < REC_PAGES; page++)
+			recRoutePage(page);
+	}
+	vtlb_VMapChanged = recVMapChanged;
 
 	memset(manual_page, 0, (ps2_exposed_ram >> 12) * sizeof(manual_page[0]));
 	memset(manual_counter, 0, (ps2_exposed_ram >> 12) * sizeof(manual_counter[0]));
@@ -1061,7 +1126,7 @@ int TrySwapDelaySlot(u32 rs, u32 rt, u32 rd, int allow_loadstore)
 	if (g_recompilingDelaySlot)
 		return 0;
 
-	opcode_encoded = *(u32*)PSM(pc);
+	opcode_encoded = *(u32*)PSM(HWADDR(pc));
 	if (opcode_encoded == 0)
 	{
 		recompileNextInstruction(1, 1);
@@ -1561,7 +1626,7 @@ void recompileNextInstruction(int delayslot, int swapped_delay_slot)
 	if (EmuConfig.EnablePatches)
 		ApplyDynamicPatches(pc);
 
-	s_pCode = (int*)PSM(pc);
+	s_pCode = (int*)PSM(HWADDR(pc));
 
 	old_code = cpuRegs.code;
 	old_inst_info = g_pCurInstInfo;
@@ -2008,12 +2073,12 @@ static void recRecompile(const u32 startpc)
 	int has_cop2_instructions;
 	int doRecompilation;
 
-	/* Reached through a link made when startpc's page was DIRECT, or by
-	 * the dispatcher on an entry left at JITCompile: anywhere else the
-	 * code at startpc is not the code at HWADDR(startpc), and the
-	 * dispatcher after this routes it. */
-	if (REC_ROUTE(startpc) != REC_ROUTE_DIRECT)
+	/* Reached through a link made when startpc's page was compiled, or by
+	 * the dispatcher on an entry left at JITCompile: a page that is not
+	 * any more is routed by the dispatcher after this. */
+	if (REC_ROUTE(startpc) != REC_ROUTE_COMPILED)
 		return;
+	s_nBlockStartPC = startpc;
 
 	/* Reset the whole cache when the code buffer, the fastmem site table,
 	 * or the blocks and links, have less than a block's worth left: a
@@ -2032,6 +2097,10 @@ static void recRecompile(const u32 startpc)
 
 	x86Ptr = (u8*)(recPtr);
 	recPtr = x86Ptr;
+
+	/* The memory's blocks are made for one address at a time (see
+	 * s_frameOwner): those for another go first. */
+	recClaimFrame(HWADDR(startpc) >> 12, REC_SHARED(startpc) ? 0 : (startpc >> 12) + 1);
 
 	s_pCurBlock = PC_GETBLOCK(startpc);
 
@@ -2153,7 +2222,7 @@ static void recRecompile(const u32 startpc)
 		}
 
 		/* HUH ? PSM ? whut ? THIS IS VIRTUAL ACCESS GOD DAMMIT */
-		cpuRegs.code = *(int*)PSM(i);
+		cpuRegs.code = *(int*)PSM(HWADDR(i));
 
 		if (is_timeout_loop)
 		{
@@ -2280,7 +2349,7 @@ StartRecomp:
 		{
 			if (i == s_nEndBlock - 8)
 				continue;
-			cpuRegs.code = *(u32*)PSM(i);
+			cpuRegs.code = *(u32*)PSM(HWADDR(i));
 			/* nop */
 			if (cpuRegs.code == 0)
 				continue;
@@ -2382,7 +2451,7 @@ StartRecomp:
 
 		for (i = s_nEndBlock; i > startpc; i -= 4)
 		{
-			cpuRegs.code = *(int*)PSM(i - 4);
+			cpuRegs.code = *(int*)PSM(HWADDR(i - 4));
 			pcur[-1] = pcur[0];
 			recBackpropBSC(cpuRegs.code, pcur - 1, pcur);
 			pcur--;
@@ -2416,17 +2485,20 @@ StartRecomp:
 
 	s_pCurBlockEx->size = (pc - startpc) >> 2;
 
-	if (HWADDR(pc) <= ps2_exposed_ram)
+	/* The block's physical end: its words are in startpc's page (one
+	 * delay slot past it at most) */
+	if (HWADDR(startpc) + (pc - startpc) <= ps2_exposed_ram)
 	{
+		const u32 hw_end = HWADDR(startpc) + (pc - startpc);
 		BASEBLOCKEX* oldBlock;
 		int i;
-		i = BaseBlocks_LastIndex(&recBlocks, HWADDR(pc) - 4);
+		i = BaseBlocks_LastIndex(&recBlocks, hw_end - 4);
 		while ((oldBlock = BaseBlocks_At(&recBlocks, i--)))
 		{
 			u32 cmpsize;
 			if (oldBlock == s_pCurBlockEx)
 				continue;
-			if (oldBlock->startpc >= HWADDR(pc))
+			if (oldBlock->startpc >= hw_end)
 				continue;
 			if ((oldBlock->startpc + oldBlock->size * 4) <= HWADDR(startpc))
 				break;
@@ -2439,18 +2511,21 @@ StartRecomp:
 			if (memcmp(&recRAMCopy[oldBlock->startpc], PSM(oldBlock->startpc),
 					cmpsize))
 			{
-				recClear(startpc, (pc - startpc) / 4);
+				recClear(HWADDR(startpc), (pc - startpc) / 4);
 				s_pCurBlockEx = BaseBlocks_Get(&recBlocks, HWADDR(startpc));
 				break;
 			}
 		}
-		memcpy(&recRAMCopy[HWADDR(startpc)], PSM(startpc), pc - startpc);
+		memcpy(&recRAMCopy[HWADDR(startpc)], PSM(HWADDR(startpc)), pc - startpc);
 	}
 
 	s_pCurBlock->m_pFnptr = ((uptr)recPtr);
 
-	if (!(pc & 0x10000000))
-		maxrecmem = C89_MAX((pc & ~0xa0000000), maxrecmem);
+	{
+		const u32 hw_end = HWADDR(startpc) + (pc - startpc);
+		if (!(hw_end & 0x10000000))
+			maxrecmem = C89_MAX(hw_end, maxrecmem);
+	}
 
 	if (g_branch == 2)
 	{

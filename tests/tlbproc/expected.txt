@@ -1,6 +1,6 @@
 done 600df00d
 exception cause 00000000 epc 00000000 badv 00000000
-calls 14
+calls 22
 call  0 v0 00000033
 call  1 v0 00000066
 call  2 v0 00000033
@@ -15,3 +15,11 @@ call 10 v0 00000066
 call 11 v0 000000ff
 call 12 v0 000000ff
 call 13 v0 00000066
+call 14 v0 0080000c
+call 15 v0 0090000c
+call 16 v0 0080000c
+call 17 v0 0090000c
+call 18 v0 0080000c
+call 19 v0 00a0000c
+call 20 v0 0080000c
+call 21 v0 00a0000c

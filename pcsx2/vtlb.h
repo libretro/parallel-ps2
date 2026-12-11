@@ -117,9 +117,16 @@ extern int vtlb_virt_is_read_only(uptr v, u32 vaddr);
  * unmapped. Pages, 4K aligned. */
 extern int vtlb_VRangeIsPhys(u32 vaddr, u32 paddr, u32 size);
 extern int vtlb_VRangeIsUnmapped(u32 vaddr, u32 size);
+/* The physical address the 4K page at vaddr maps, mapped straight onto
+ * RAM or a ROM or read-only (D clear) onto anything: 1 and *paddr, else 0
+ * (unmapped, a handler, the scratchpad). */
+extern int vtlb_VPagePhys(u32 vaddr, u32* paddr);
 /* Called with each run of pages whose translation a TLB write changed,
  * after the change; never across a 64K boundary. Set by a recompiler
- * whose code lookup goes by virtual address, NULL otherwise. */
+ * whose code lookup goes by virtual address, NULL otherwise; while it is
+ * set, a TLB write does not call Cpu->Clear on the pages it changes (the
+ * recompiler routes them itself, and their old code is still the code at
+ * its physical address). */
 extern void (*vtlb_VMapChanged)(u32 vaddr, u32 size);
 
 extern void vtlb_ClearLoadStoreInfo(void);

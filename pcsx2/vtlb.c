@@ -1237,9 +1237,10 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 
 		if (run_size && (*slot == vmv || !(vaddr & 0xFFFF)))
 		{
-			Cpu->Clear(run_start, run_size / 4);
 			if (vtlb_VMapChanged)
 				vtlb_VMapChanged(run_start, run_size);
+			else
+				Cpu->Clear(run_start, run_size / 4);
 			run_size = 0;
 		}
 		if (*slot != vmv)
@@ -1253,9 +1254,10 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 
 	if (run_size)
 	{
-		Cpu->Clear(run_start, run_size / 4);
 		if (vtlb_VMapChanged)
 			vtlb_VMapChanged(run_start, run_size);
+		else
+			Cpu->Clear(run_start, run_size / 4);
 	}
 }
 
@@ -1281,6 +1283,38 @@ int vtlb_VRangeIsPhys(u32 vaddr, u32 paddr, u32 size)
 			|| vmv != vtlb_virt_make(vtlbdata.pmap[paddr >> VTLB_PAGE_BITS], paddr, vaddr))
 			return 0;
 	}
+	return 1;
+}
+
+int vtlb_VPagePhys(u32 vaddr, u32* paddr)
+{
+	const vtlb_virt_t vmv = vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+	uptr off;
+	u32 pa;
+
+	vaddr &= ~(u32)VTLB_PAGE_MASK;
+	if (vtlb_virt_is_handler(vmv, vaddr))
+	{
+		if (vtlb_virt_id(vmv) != ReadOnlyVirtHandler)
+			return 0;
+		*paddr = vtlb_virt_paddr(vmv, vaddr) & ~(u32)VTLB_PAGE_MASK;
+		return 1;
+	}
+	off = (uptr)vmv + vaddr;
+	if (off - (uptr)eeMem->Main < sizeof(eeMem->Main))
+		pa = (u32)(off - (uptr)eeMem->Main);
+	else if (off - (uptr)eeMem->ROM < sizeof(eeMem->ROM))
+		pa = 0x1fc00000u + (u32)(off - (uptr)eeMem->ROM);
+	else if (off - (uptr)eeMem->ROM1 < sizeof(eeMem->ROM1))
+		pa = 0x1e000000u + (u32)(off - (uptr)eeMem->ROM1);
+	else if (off - (uptr)eeMem->ROM2 < sizeof(eeMem->ROM2))
+		pa = 0x1e400000u + (u32)(off - (uptr)eeMem->ROM2);
+	else
+		return 0;
+	/* the page as pmap maps that physical address, or not at all */
+	if (vmv != vtlb_virt_make(vtlbdata.pmap[pa >> VTLB_PAGE_BITS], pa, vaddr))
+		return 0;
+	*paddr = pa;
 	return 1;
 }
 
