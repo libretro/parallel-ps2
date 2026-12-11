@@ -508,7 +508,8 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  size_t size, void (*clear)(uint32_t address, uint32_t bytes))
 {
  size_t i;
- uint32_t current;
+ uint32_t current, descriptor_low, descriptor_high;
+ int cable_legacy = 0;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
  const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
  if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
@@ -516,13 +517,21 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  if (!ram || !clear) return 0;
  if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE)
  {
-  if (!s_display_cable) return 0;
+  if (!s_display_cable || size < 0x000FDF40u) return 0;
+  memcpy(&descriptor_low, ram + 0x000FDF38u, 4);
+  memcpy(&descriptor_high, ram + 0x000FDF3Cu, 4);
+  cable_legacy = descriptor_low == 0x8D2C0008u && descriptor_high == 0x8D2D000Cu;
+  if (!cable_legacy && (descriptor_low != 0xDD2C0008u || descriptor_high)) return 0;
   for (i = 0; i < s_display_cable->code_count; i++)
   {
    const lrps2_patch_write_t* p = &s_display_cable->words[i];
    if (p->address > size || size - p->address < 4u) return 0;
    memcpy(&current, ram + p->address, 4);
-   if (current != p->value) return 0;
+   if (current == p->value) continue;
+   if (cable_legacy && ((p->address == 0x000FDF38u && current == 0x8D2C0008u) ||
+       (p->address == 0x000FDF3Cu && current == 0x8D2D000Cu) ||
+       (p->address == s_display_cable->panel_commit && current == s_display_cable->panel_original))) continue;
+   return 0;
   }
  }
  if (ttt_display_pal() && mode == LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
@@ -539,6 +548,17 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   memcpy(&current, ram + p->address, 4);
   if (current != p->original && current != p->value) return 0;
  }
+ /* All immutable code and resume words have been checked. Upgrade only
+  * the known old descriptor loads and panel tail call, while paused. */
+ if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE && cable_legacy)
+  for (i = 0; i < s_display_cable->code_count; i++)
+  {
+   const lrps2_patch_write_t* p = &s_display_cable->words[i];
+   memcpy(&current, ram + p->address, 4);
+   if (current == p->value) continue;
+   clear(p->address, 4u);
+   memcpy(ram + p->address, &p->value, 4);
+  }
  for (i = 0; i < count; i++)
  {
   const ttt_display_resume_word* p = &words[i];

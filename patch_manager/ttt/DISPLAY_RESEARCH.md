@@ -388,3 +388,25 @@ supported 8-sample rate. High-resolution scanout therefore falls back to
 2x (1440x960 for Cable); this is not evidence that 4x works on a real GPU.
 GSdx's 8x smoke test produces 5760x3840. These short software-Vulkan runs
 do not establish real-GPU speed, stutter or prolonged playback stability.
+
+### Cable pause/command-list panel correction
+
+The pause frame builder commits directly at USA2 `0x003DC734`, USA1
+`0x003DC694`, and PAL `0x003DD854`. Its straight-line packet is 432 bytes,
+within the existing 1024-byte validation bound. Route this builder through
+the same conversion as the background; retain its original stack-restore
+delay slot. Fingerprint both the original tail jump and delay instruction.
+
+The gradient uses ten register descriptors, including a fourth XYZF2 in
+nibble eight. GNU O32 gas expands `ld t4,8(t1)` into two 32-bit loads;
+only the lower register was subsequently consumed, leaving that corner
+unscaled. Encode the real EE64 LD explicitly, with a NOP in the previous
+second-load slot, preserving helper addresses. Tests execute the installed
+words for 10- and 16-register PACKED/REGLIST packets in both draw contexts.
+The reference assembly now produces exactly those words.
+
+Existing 720-wide states retain their tag and geometry. Resume accepts
+only the exact known old pair of descriptor loads and original panel jump,
+validates all other immutable/resume words first, then repairs these three
+words with code invalidation. Unknown or partially changed helper code is
+rejected before mutation. VESA/OFF do not install this correction.

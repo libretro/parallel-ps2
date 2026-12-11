@@ -50,7 +50,8 @@ tag:
     nop
     beqz $v1,advance
     nop
-    ld $t4,8($t1)
+    .word 0xdd2c0008 /* Real EE64 LD; O32 gas expands ld into two LW. */
+    nop /* Keep the audited helper layout stable for existing states. */
     move $at,$t4
     addiu $t1,$t1,16
 loop:

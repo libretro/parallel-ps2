@@ -153,6 +153,19 @@ int main(void)
   }
   run(c,BASE+bytes);assert(writes==6 && !memcmp(ram+BASE,expected,bytes));
  }
+ /* Pause gradients have ten registers; XYZ in descriptor nibble eight
+  * must be transformed too. All sixteen descriptor nibbles are live. */
+ for(c=0;c<2;c++)for(j=0;j<2;j++) {
+  static const unsigned wide_types[16]={0,1,4,1,4,1,4,1,4,14,5,3,12,1,13,15};
+  unsigned nr;
+  for(nr=10;nr<=16;nr+=6) {
+   bytes=packet(BASE,wide_types,nr,2,j);memcpy(expected,ram+BASE,bytes);
+   for(i=0;i<nr*2;i++)if((wide_types[i%nr]&6u)==4u) {
+    unsigned at=16+i*(j?8:16);x=expected_x((unsigned)read_value(BASE+at,2));memcpy(expected+at,&x,2);
+   }
+   run(c,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+  }
+ }
  for(x=0;x<65536;x++) {
   bytes=packet(BASE,packed,5,1,0);put(BASE+16+3*16,x,2);put(BASE+16+4*16,x,2);run(x&1,BASE+bytes);
   assert(read_value(BASE+16+3*16,2)==expected_x(x));assert(read_value(BASE+16+4*16,2)==expected_x(x));assert(writes==2);
