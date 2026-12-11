@@ -659,8 +659,10 @@ static void ee_memory_reset(void)
 	memMapVUmicro();
 	memMapKernelMem();
 
-	vtlb_VMap(0x00000000,0x00000000,0x20000000);
-	vtlb_VMapUnmap(0x20000000,0x60000000);
+	/* kuseg is the TLB's: nothing maps it until the kernel writes its
+	 * entries, as on hardware. It used to be mapped onto physical memory
+	 * here, so a page no entry covers read RAM instead of missing. */
+	vtlb_VMapUnmap(0x00000000, 0x80000000);
 
 	if (!LoadBIOS())
 		log_cb(RETRO_LOG_ERROR, "Failed to load BIOS\n");

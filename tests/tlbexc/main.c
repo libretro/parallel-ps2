@@ -15,8 +15,9 @@
  * state on the way out of a block shows in the register dump at the end.
  * TLBP is probed too.
  *
- * The test pages sit at 0x40000000 + their physical address: kuseg above
- * 0x20000000 is left unmapped by the core, so only the TLB maps it.
+ * Most test pages sit at 0x40000000 + their physical address; the last
+ * one is in low kuseg, which the core once mapped onto physical memory
+ * outside the TLB. Only the TLB maps kuseg now, as on hardware.
  *
  * Usage: tlbexc <core> <scratch dir> <Interpreter|Recompiler> <fastmem enabled|disabled>
  *        prints the results; build.sh compares the runs and the log with
@@ -299,6 +300,11 @@ static void build_bios(void)
 	churn(); mem(LWR, a2, 0x11, t1); mem(LDL, gp, 0x1E, t1);
 	base_from_ram(t1, 0x40E00000);
 	churn(); addiu(s5, s5, 2); mem(LDR, s5, 0x73, t1); mem(SWL, s0, 0x82, t1); daddu(s6, s6, s5);
+
+	/* low kuseg is the TLB's too: no entry covers 0x00340000, so this misses
+	 * (refill) and the handler maps it like any other page */
+	li(t8, 0xA0340040u); li(t7, 0x13572468u); mem(SW, t7, 0, t8);
+	li(t1, 0x00340040); churn(); mem(LW, t9, 0, t1); daddu(s7, s7, t9);
 
 	/* dump GPRs (128 bits) and FPRs through kseg1 */
 	lui(k1, 0xA00E);

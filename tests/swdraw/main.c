@@ -4446,6 +4446,12 @@ static int sl_write_bios(const char* path)
 			pc = sl_emit(rom, pc, SL_BNE(9, 0, (loop - (pc + 4)) >> 2));
 			pc = sl_emit(rom, pc, 0);
 			pc = sl_emit_store64(rom, pc, 8, 0x1040, 0, 0);          /* BUSDIR: host to GS      */
+			/* sl_emit_store64 builds its value in t1/t2: point t2 at
+			 * VIF1_STAT again. (It stored to address 0 instead, which
+			 * only read as RAM while the core mapped kuseg outside the
+			 * TLB; on hardware it is a TLB miss.) */
+			pc = sl_emit(rom, pc, SL_LUI(10, 0xB000));
+			pc = sl_emit(rom, pc, SL_ORI(10, 10, 0x3C00));
 			pc = sl_emit(rom, pc, SL_SW(0, 0, 10));                  /* VIF1_STAT = 0           */
 		}
 	}
