@@ -1069,24 +1069,39 @@ bool vtlb_IsFaultingPC(u32 guest_pc)
 
 void (*vtlb_VMapChanged)(u32 vaddr, u32 size);
 
-/* The hook for a map change outside the TLB path, in 64K pieces */
-static void vtlb_VMapNotify(u32 vaddr, u32 size)
+/* A store to the virtual map outside the TLB path. The hook hears of the
+ * runs of pages whose translation changed, each within one 64K page, as
+ * on the TLB path: mapping a range again as it is, as the memory reset
+ * does with kuseg after vtlb_Init, reroutes nothing. */
+static VTLB_INLINE void vtlb_VMapSet(u32 vaddr, vtlb_virt_t vmv, u32* run_start, u32* run_size)
 {
-	while (vtlb_VMapChanged && size)
+	vtlb_virt_t* slot = &vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+	if (*run_size && (*slot == vmv || !(vaddr & 0xFFFF)))
 	{
-		const u32 room  = 0x10000u - (vaddr & 0xFFFFu);
-		const u32 piece = size < room ? size : room;
-		vtlb_VMapChanged(vaddr, piece);
-		vaddr += piece;
-		size  -= piece;
+		if (vtlb_VMapChanged)
+			vtlb_VMapChanged(*run_start, *run_size);
+		*run_size = 0;
 	}
+	if (*slot != vmv)
+	{
+		if (!*run_size)
+			*run_start = vaddr;
+		*run_size += VTLB_PAGE_SIZE;
+		*slot = vmv;
+	}
+}
+
+static void vtlb_VMapRunEnd(u32 run_start, u32 run_size)
+{
+	if (run_size && vtlb_VMapChanged)
+		vtlb_VMapChanged(run_start, run_size);
 }
 
 /* virtual mappings */
 /* TODO: Add invalid paddr checks */
 void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 {
-	const u32 vaddr0 = vaddr, size0 = size;
+	u32 run_start = 0, run_size = 0;
 	u32 i;
 	if ((emu_hot & EMU_HOT_FASTMEM))
 	{
@@ -1113,7 +1128,7 @@ void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 		else
 			vmv = vtlb_virt_make(vtlbdata.pmap[paddr >> VTLB_PAGE_BITS], paddr, vaddr);
 
-		vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS] = vmv;
+		vtlb_VMapSet(vaddr, vmv, &run_start, &run_size);
 		if (vtlbdata.ppmap)
 		{
 			if (!(vaddr & 0x80000000)) /* those address are already physical don't change them */
@@ -1124,12 +1139,12 @@ void vtlb_VMap(u32 vaddr, u32 paddr, u32 size)
 		paddr += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
-	vtlb_VMapNotify(vaddr0, size0);
+	vtlb_VMapRunEnd(run_start, run_size);
 }
 
 void vtlb_VMapBuffer(u32 vaddr, void* buffer, u32 size)
 {
-	const u32 vaddr0 = vaddr, size0 = size;
+	u32 run_start = 0, run_size = 0;
 	u32 i;
 	uptr bu8 = (uptr)buffer;
 	if ((emu_hot & EMU_HOT_FASTMEM))
@@ -1153,26 +1168,26 @@ void vtlb_VMapBuffer(u32 vaddr, void* buffer, u32 size)
 
 	while (size > 0)
 	{
-		vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS] = vtlb_virt_from_ptr(bu8, vaddr);
+		vtlb_VMapSet(vaddr, vtlb_virt_from_ptr(bu8, vaddr), &run_start, &run_size);
 		vaddr += VTLB_PAGE_SIZE;
 		bu8 += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
-	vtlb_VMapNotify(vaddr0, size0);
+	vtlb_VMapRunEnd(run_start, run_size);
 }
 
 void vtlb_VMapUnmap(u32 vaddr, u32 size)
 {
-	const u32 vaddr0 = vaddr, size0 = size;
+	u32 run_start = 0, run_size = 0;
 	vtlb_RemoveFastmemMappings(vaddr, size);
 
 	while (size > 0)
 	{
-		vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS] = vtlb_virt_make(vtlb_phys_from_handler(UnmappedVirtHandler), vaddr, vaddr);
+		vtlb_VMapSet(vaddr, vtlb_virt_make(vtlb_phys_from_handler(UnmappedVirtHandler), vaddr, vaddr), &run_start, &run_size);
 		vaddr += VTLB_PAGE_SIZE;
 		size -= VTLB_PAGE_SIZE;
 	}
-	vtlb_VMapNotify(vaddr0, size0);
+	vtlb_VMapRunEnd(run_start, run_size);
 }
 
 /* TLB writes go through these rather than vtlb_VMap/vtlb_VMapUnmap so that

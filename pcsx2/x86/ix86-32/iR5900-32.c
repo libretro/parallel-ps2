@@ -751,6 +751,20 @@ static void recVMapChanged(u32 vaddr, u32 size)
 {
 	u32 page = vaddr >> 12;
 	const u32 end = (vaddr + size + 0xfff) >> 12;
+	/* Most of the 2.5 GB the TLB covers is unmapped and routed so: a 64K
+	 * page of it, or one the virtual map has not been made over yet (no
+	 * entry is 0 once it has, and making it tells this hook), stays. */
+	if (end - page == 16 && vtlbdata.vmap)
+	{
+		const vtlb_virt_t* v = &vtlbdata.vmap[vaddr >> VTLB_PAGE_BITS];
+		u32 k;
+		for (k = 0; k < 16; k++)
+			if (s_recPage[page + k] != REC_ROUTE_INVALID
+				|| (v[k] && !vtlb_virt_is_unmapped(v[k], vaddr + (k << 12))))
+				break;
+		if (k == 16)
+			return;
+	}
 	for (; page < end; page++)
 		recRoutePage(page);
 }
@@ -925,10 +939,9 @@ static void recResetRaw(void)
 		u32 page;
 		memset(s_frameOwner, 0, sizeof(s_frameOwner));
 		memset(s_frameMappers, 0, sizeof(s_frameMappers));
-		for (page = 0; page < 0x80000u; page++) /* kuseg */
-			recRoutePage(page);
-		for (page = 0xC0000u; page < REC_PAGES; page++) /* kseg2, kseg3 */
-			recRoutePage(page);
+		for (page = 0; page < REC_PAGES; page += 16)
+			if (page - 0x80000u >= 0x40000u) /* not kseg0 or kseg1 */
+				recVMapChanged(page << 12, 0x10000);
 		s_recLutBuilt = 1;
 	}
 	vtlb_VMapChanged = recVMapChanged;
