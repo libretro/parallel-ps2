@@ -88,10 +88,23 @@ depth:
     nop
     lw $t5,0($t3)
     srl $t5,$t5,4
-    b expand_z
-    andi $t5,$t5,65535
+    sll $t5,$t5,8
+    srl $t5,$t5,8
+    b clamp_z
+    nop
 read_plain_z:
-    lhu $t5,0($t3)
+    lw $t5,0($t3)
+    andi $t2,$t4,1
+    bnez $t2,clamp_z
+    nop
+    sll $t5,$t5,8
+    srl $t5,$t5,8
+clamp_z:
+    ori $t2,$zero,65535
+    sltu $t2,$t2,$t5
+    beqz $t2,expand_z
+    nop
+    ori $t5,$zero,65535
 expand_z:
     srl $t2,$t5,8
     sll $t5,$t5,8
@@ -153,7 +166,8 @@ context1:
     j 0x00399658
     .word 0xffb40040 /* Original EE64 SD s4,64(sp). */
 
-/* Context-1 bridge; the commit hook preserves its end pointer in a1. */
+
+/* Context-1 bridge. */
 .org 0x7c0
     j 0x000f7800
     li $a0,1

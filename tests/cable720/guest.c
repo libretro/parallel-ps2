@@ -138,7 +138,9 @@ static void depth_oracle(unsigned char* d, unsigned type, unsigned packed)
  uint32_t old, z, value;
  unsigned at = packed ? 8u : 4u;
  memcpy(&old, d + at, 4);
- z = ((packed && !(type & 1u)) ? old >> 4 : old) & 65535u;
+ z = packed && !(type & 1u) ? (old >> 4) & 0xFFFFFFu :
+  !(type & 1u) ? old & 0xFFFFFFu : old;
+ if (z > 65535u) z = 65535u;
  value = (z << 8) | (z >> 8);
  if (packed && !(type & 1u)) value = (old & 0xF000000Fu) | (value << 4);
  else if (!(type & 1u)) value |= old & 0xFF000000u;
@@ -250,6 +252,28 @@ int main(void)
      depth_oracle(expected+at,xyz[i],!j);
     }
     run(x&1,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+   }
+   /* The GS saturates overflowing Z16 inputs; it never wraps their low
+    * bits. Cover real HUD values and the full unsigned XYZ2/3 input. */
+   {
+    static const uint32_t overflow[] = {0x10000u,0x1e401u,0xfe48feu,0xffffeeu,0xffffffu,0xffff0000u,0xffffffffu};
+    unsigned n;
+    for(n=0;n<sizeof(overflow)/sizeof(overflow[0]);n++)for(j=0;j<2;j++) {
+     bytes=packet(BASE,xyz,4,1,j);
+     for(i=0;i<4;i++) {
+      unsigned at=16+i*(j?8:16)+(j?4:8);
+      uint32_t z=overflow[n];
+      if(!(xyz[i]&1u)) z=j?(z&0xffffffu)|0xab000000u:((z&0xffffffu)<<4)|0xa0000005u;
+      put(BASE+at,z,4);
+     }
+     memcpy(expected,ram+BASE,bytes);
+     for(i=0;i<4;i++) {
+      unsigned at=16+i*(j?8:16);
+      if(output) {unsigned want=expected_x((unsigned)read_value(BASE+at,2));memcpy(expected+at,&want,2);}
+      depth_oracle(expected+at,xyz[i],!j);
+     }
+     run(n&1,BASE+bytes);assert(!memcmp(ram+BASE,expected,bytes));
+    }
    }
    bytes=packet(BASE,xyz,4,1,1);memcpy(before,ram+BASE,bytes);
    run(1,BASE+bytes-16);assert(!writes && !memcmp(ram+BASE,before,bytes));

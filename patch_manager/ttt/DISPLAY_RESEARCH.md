@@ -476,3 +476,21 @@ needs three guest instruction changes per executable family, no extra
 primitive, shader, code cave, allocation or packet copy. Resume recognizes
 the original 288-line and previous 320-line clip instructions before
 upgrading to the corrected physical bottom; unknown instructions fail.
+
+### Saturating UI depth before promotion (slot 96)
+
+Frame-advancing slot 96 without input reproduces stage/neon geometry over
+both lifebars on callbacks 210 and 211. Scalar HUD packets contain depth
+values above 0xFFFF. The old converter read only their low sixteen bits,
+wrapping values which the GS clamps to the maximum Z16 depth. Saturate
+the complete XYZ2/3 32-bit or XYZF2/3 24-bit input at 0xFFFF first, then
+expand that value to Z24. Strip XYZF fog/padding before the comparison and
+preserve those bits on write. The ordinary 0..65535 mapping is unchanged.
+The R5900 helper now ends at F7A3F; its entry and bridge stay fixed.
+
+New savestates validate the full corrected helper. Old enhanced states
+validate the complete exact previous helper before it is replaced; mixed
+or corrupted versions fail before any writes. The per-region engine and
+return addresses remain independently retargeted. Tests include 0x10000,
+0x1E401, 0xFE48FE, 0xFFFFEE, 0xFFFFFF and unsigned high-bit XYZ inputs,
+plus the existing exhaustive sixteen-bit sweep and wire-layout checks.

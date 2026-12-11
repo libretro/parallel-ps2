@@ -477,6 +477,21 @@ static uint32_t ttt_ui_override(const ttt_ui_profile* ui, uint32_t address, uint
   if (ui->words[i].address == address) return ui->words[i].value;
  return value;
 }
+/* Old saved states carry the complete previous helper. Accept that exact
+ * version, never a mixture of the two, before upgrading while paused. */
+static int ttt_ui_matches(const lrps2_patch_write_t* words, size_t count,
+ const unsigned char* ram, size_t size)
+{
+ size_t i;
+ uint32_t value;
+ for (i = 0; i < count; i++)
+ {
+  if (words[i].address > size || size - words[i].address < 4u) return 0;
+  memcpy(&value, ram + words[i].address, 4);
+  if (value != words[i].value) return 0;
+ }
+ return 1;
+}
 static int ttt_ui_bounds(const ttt_ui_profile* ui, size_t size)
 {
  size_t i;
@@ -576,12 +591,8 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   ui_modern = current == 0x0803DFF0u;
   if (ui_modern)
   {
-   for (i = 0; i < ui->count; i++)
-   {
-    const lrps2_patch_write_t* p = &ui->words[i];
-    memcpy(&current, ram + p->address, 4);
-    if (current != p->value) return 0;
-   }
+   if (!ttt_ui_matches(ui->words, ui->count, ram, size) &&
+       !ttt_ui_matches(ui->legacy_words, ui->legacy_count, ram, size)) return 0;
    memcpy(&current, ram + 0x000FDE88u, 4);
    if (current != ui_flags) return 0;
   }

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "../../patch_manager/patch_manager.h"
+#include "../../patch_manager/ttt/ui_draw_patches.h"
 static unsigned char ram[0x00800000];
 static unsigned writes;
 static void clear(uint32_t a, uint32_t n) { assert(a + n <= sizeof(ram)); writes++; }
@@ -57,6 +58,20 @@ int main(void)
   assert(!writes && get(0x50cfe0u - data + (c >= 2 ? 0x4380u : 0u)) == 0x1234u);
   assert(lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
   assert(get(panel) == original);
+  /* Upgrade only an exact previous UI helper; a damaged old installation
+   * must not be accepted as either version or mutate any guest code. */
+  {
+   const ttt_ui_profile* up=&ttt_ui_profiles[c];
+   size_t k;
+   for(k=0;k<up->legacy_count;k++)put(up->legacy_words[k].address,up->legacy_words[k].value);
+   put(up->legacy_words[0].address,0xdeadbeefu);writes=0;
+   assert(!lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
+   assert(!writes);
+   put(up->legacy_words[0].address,up->legacy_words[0].value);
+   assert(lrps2_patch_manager_display_resume(c == 0 ? 1 : -1, (int)mode, ram, sizeof(ram), clear));
+   for(k=0;k<up->count;k++)assert(get(up->words[k].address)==up->words[k].value);
+  }
+
   /* A legacy command list upgrades all linked geometry and scrolling words;
    * reject unknown code before repairing even one of them. */
   {
