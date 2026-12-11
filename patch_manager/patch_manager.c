@@ -68,6 +68,8 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 
 #include "ttt/widescreen.h"
 #include "ttt/retail_stack.h"
+#include "ttt/memory_profiles.h"
+#include "ttt/cache_heap.h"
 #include "ttt/fast_io_builds.h"
 #include "ttt/patches.h"
 #include "ttt/display_patches.h"
@@ -291,12 +293,23 @@ static int ttt_expansion_supported(int index)
 	return index >= 0 && (size_t)index < COUNT(games) && games[index].crc == 0x67454c1eu &&
 		   !strcmp(games[index].serial, "SLUS-20001");
 }
-int lrps2_patch_manager_expansion(int index, const char* value,
-	uint32_t ee_ram, uint32_t iop_ram)
+int lrps2_patch_manager_ttt_expansion_supported(const char* serial, uint32_t crc)
 {
-	return ttt_expansion_supported(index) &&
-		   value && !strcmp(value, "Auto") && ee_ram == 0x08000000u && iop_ram == 0x00800000u;
+ return lrps2_patch_manager_ttt_widescreen_find(serial, crc) >= 0 && ttt_memory_profile(crc) != NULL;
 }
+int lrps2_patch_manager_ttt_expansion(const char* serial, uint32_t crc,
+ const char* value, uint32_t ee_ram, uint32_t iop_ram)
+{
+ return lrps2_patch_manager_ttt_expansion_supported(serial, crc) && value &&
+  !strcmp(value, "Auto") && ee_ram == 0x08000000u && iop_ram == 0x00800000u;
+}
+int lrps2_patch_manager_expansion(int index, const char* value,
+ uint32_t ee_ram, uint32_t iop_ram)
+{
+ if (index < 0 || (size_t)index >= COUNT(games)) return 0;
+ return lrps2_patch_manager_ttt_expansion(games[index].serial, games[index].crc, value, ee_ram, iop_ram);
+}
+
 const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t* count)
 {
 	*count = 0;

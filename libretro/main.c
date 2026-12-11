@@ -239,9 +239,11 @@ static bool setting_ttt_fast_io_auto = true;
 /* A recognized projection routine does not imply support for the USA
  * game-loop, display, or I/O patches. Keep their options hidden until
  * those per-build profiles are verified independently. */
-#define PATCH_GAME_TTT_WIDE_ONLY 3
-static retro_atomic_int_t patch_ttt_fast_io_found;
-static int patch_ttt_fast_io_shown = -1;
+#define PATCH_GAME_TTT_REGIONAL 3
+#define PATCH_TTT_CAP_FAST_IO 1
+#define PATCH_TTT_CAP_XRAM 2
+static retro_atomic_int_t patch_ttt_features;
+static int patch_ttt_features_shown = -1;
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
@@ -308,9 +310,9 @@ static bool setting_show_hw_hacks              = false;
 static void update_patch_visibility(void)
 {
 	const int show = retro_atomic_load_acquire_int(&patch_game_found);
-	const int fast_io = retro_atomic_load_acquire_int(&patch_ttt_fast_io_found);
+	const int features = retro_atomic_load_acquire_int(&patch_ttt_features);
 
-	if (show != patch_option_shown || fast_io != patch_ttt_fast_io_shown)
+	if (show != patch_option_shown || features != patch_ttt_features_shown)
 	{
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
@@ -319,12 +321,13 @@ static void update_patch_visibility(void)
 		option_display.key = PATCH_TTT_DISPLAY_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_EXPANSION_KEY;
+		option_display.visible = (features & PATCH_TTT_CAP_XRAM) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_FAST_IO_KEY;
-		option_display.visible = fast_io != 0;
+		option_display.visible = (features & PATCH_TTT_CAP_FAST_IO) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_WIDESCREEN_KEY;
-		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1 || show == PATCH_GAME_TTT_WIDE_ONLY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1 || show == PATCH_GAME_TTT_REGIONAL;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_TTT_RENDERER_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
@@ -339,7 +342,7 @@ static void update_patch_visibility(void)
 		option_display.key     = PATCH_WIDESCREEN_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
-		patch_ttt_fast_io_shown = fast_io;
+		patch_ttt_features_shown = features;
 	}
 }
 
@@ -660,7 +663,8 @@ static void check_variables(bool first_run)
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			setting_ttt_fast_io_auto = !strcmp(var.value, "Auto");
 		irxSetTTTFastIO(false, false, false, 0);
-		cdvdSetTTTCache(false);
+		cdvdSetTTTCache(false, 0);
+		lrps2_patch_manager_ttt_heap_configure(NULL, 0, 0);
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
 			var.value && !strcmp(var.value, "128MB + 8MB IOP (TOOL)"));
@@ -2769,7 +2773,7 @@ bool retro_load_game(const struct retro_game_info* game)
 
 	/* No game yet: its patches' options are hidden until it is named. */
 	retro_atomic_store_release_int(&patch_game_found, 0);
-	retro_atomic_store_release_int(&patch_ttt_fast_io_found, 0);
+	retro_atomic_store_release_int(&patch_ttt_features, 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, 0);
 	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
@@ -3416,6 +3420,17 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static void patch_manager_apply_ttt(void)
 {
+ if (!lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
+  ps2_exposed_ram, state_write_ee_patch))
+ {
+  cdvdSetTTTCache(false, 0);
+  lrps2_patch_manager_ttt_heap_configure(NULL, 0, 0);
+  irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(DiscSerial, ElfCRC),
+   lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC,
+    setting_ttt_fast_io_auto ? "Auto" : "OFF", EmuConfig.Speedhacks.fastCDVD), false, ElfCRC);
+  log_cb(RETRO_LOG_WARN, "[PATCH] Cache disabled: unexpected heap startup code.\n");
+ }
+
  lrps2_patch_manager_ttt_retail_stack_apply(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch);
  lrps2_patch_manager_ttt_widescreen_apply(ElfCRC, eeMem->Main,
@@ -3466,6 +3481,7 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	bool    started_before;
 	_Bool loading_before;
 	u32     entry_before;
+	u32     crc_before_load;
 	u32 eeload_main_before;
 	u32 eeload_exec_before;
 	bool restore_ttt_cache = false;
@@ -3501,8 +3517,7 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 			 * must be unidentified or the supported game still loading. Its
 			 * snapshot CPU block must also prove the game before RAM changes. */
 			restore_ttt_cache = !cdvdTTTCacheEnabled() && !g_GameStarted &&
-				(!ElfCRC || (g_GameLoading && lrps2_patch_manager_expansion(
-					lrps2_patch_manager_find(DiscSerial, ElfCRC), "Auto",
+				(!ElfCRC || (g_GameLoading && lrps2_patch_manager_ttt_expansion(DiscSerial, ElfCRC, "Auto",
 					ps2_exposed_ram, ps2_exposed_iop_ram))) &&
 				setting_ttt_expansion_auto && ps2_exposed_ram == PS2MEM_TOTAL_RAM &&
 				ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM && !memcmp(data, "TTTXRAM", 8);
@@ -3526,6 +3541,7 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	started_before = g_GameStarted;
 	loading_before = g_GameLoading;
 	entry_before = ElfEntry;
+	crc_before_load = ElfCRC;
 	eeload_main_before = g_eeloadMain;
 	eeload_exec_before = g_eeloadExec;
 	ok = SaveState_FreezeBios(&loadme) && SaveState_FreezeInternals(&loadme);
@@ -3539,10 +3555,19 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 		return false;
 	}
 
-	if (restore_ttt_cache && (!(g_GameStarted || g_GameLoading) ||
-		!lrps2_patch_manager_expansion(lrps2_patch_manager_find(DiscSerial, ElfCRC),
-			"Auto", ps2_exposed_ram, ps2_exposed_iop_ram)))
+	if ((restore_ttt_cache || (memory_tag && !strcmp(memory_tag, "TTTXRAM"))) && (!(g_GameStarted || g_GameLoading) ||
+		!lrps2_patch_manager_ttt_expansion(DiscSerial, ElfCRC, "Auto", ps2_exposed_ram, ps2_exposed_iop_ram)))
 		return false;
+
+ /* An uncached game snapshot owns its live heap. Autoload must not turn
+  * Auto on over that heap just because the current session is still BIOS.
+  * A running, unchanged fallback session may keep its uncached snapshot. */
+ if (memory_tag && !strcmp(memory_tag, "TOOL128") && setting_ttt_expansion_auto &&
+  (g_GameStarted || g_GameLoading) &&
+  lrps2_patch_manager_ttt_expansion(DiscSerial, ElfCRC, "Auto",
+   ps2_exposed_ram, ps2_exposed_iop_ram) &&
+  (!started_before || ElfCRC != crc_before_load || ElfEntry != entry_before))
+  return false;
 
 	if (keep_code && (g_GameStarted != started_before || g_GameLoading != loading_before
 			|| ElfEntry != entry_before || g_eeloadMain != eeload_main_before
@@ -3636,7 +3661,7 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 	USBStateRead(data, usb_end);
 	FWStateRead(data, fw_end);
 	state_ext_read(data, full_size);
-	if (restore_ttt_cache && !cdvdRestoreTTTCache())
+	if (restore_ttt_cache && !cdvdRestoreTTTCache(ElfCRC))
 		return false;
 	return true;
 }
@@ -3749,6 +3774,9 @@ bool retro_unserialize(const void* data, size_t size)
    lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
    state_clear_ee_ram);
 
+ if (ok)
+  ok = lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
+   ps2_exposed_ram, state_write_ee_patch);
  if (ok)
   patch_manager_apply_ttt();
 
@@ -3924,8 +3952,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
-	retro_atomic_store_release_int(&patch_ttt_fast_io_found, lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc));
-	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_WIDE_ONLY : title + 1);
+	retro_atomic_store_release_int(&patch_ttt_features,
+  (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
+  (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0));
+	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_REGIONAL : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
 	if (retro_atomic_load_acquire_int(&patch_widescreen) != widescreen)
@@ -3948,21 +3978,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	/* Latch the option at content load; actual memory, not a pending UI
   * value, decides whether the expansion exists. The heap reservation is
   * applied at the ELF entry as well as after state loads. */
-	cdvdSetTTTCache(lrps2_patch_manager_expansion(index,
-		setting_ttt_expansion_auto ? "Auto" : "Off", ps2_exposed_ram, ps2_exposed_iop_ram));
-	if (title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
-		ps2_exposed_ram == PS2MEM_TOTAL_RAM)
-	{
-		writes = cdvdTTTCacheEnabled() ? lrps2_patch_manager_expansion_boot(index, &count) :
-										 lrps2_patch_manager_expansion_stack(index, &count);
-		for (i = 0; i < count; i++)
-		{
-			char line[48];
-			snprintf(line, sizeof(line), "patch=2,EE,%08X,word,%08X",
-				(unsigned)writes[i].address, (unsigned)writes[i].value);
-			LoadPatchesFromString(line);
-		}
-	}
+	cdvdSetTTTCache(lrps2_patch_manager_ttt_expansion(serial, game_crc,
+		setting_ttt_expansion_auto ? "Auto" : "Off", ps2_exposed_ram, ps2_exposed_iop_ram), game_crc);
+	lrps2_patch_manager_ttt_heap_configure(serial, game_crc, cdvdTTTCacheEnabled());
+
 	irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc),
 		lrps2_patch_manager_ttt_fast_io(serial, game_crc, setting_ttt_fast_io_auto ? "Auto" : "OFF",
 			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&

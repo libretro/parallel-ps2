@@ -156,6 +156,13 @@ int lrps2_patch_manager_display_active(void);
 /* Restart-only, exact disc plus active TOOL RAM. Unknown values stay off. */
 int lrps2_patch_manager_expansion(int index, const char* value,
 	uint32_t ee_ram, uint32_t iop_ram);
+int lrps2_patch_manager_ttt_expansion_supported(const char* serial, uint32_t crc);
+int lrps2_patch_manager_ttt_expansion(const char* serial, uint32_t crc,
+ const char* value, uint32_t ee_ram, uint32_t iop_ram);
+/* Guarded startup heap/GetMemorySize composition with the regional cache. */
+void lrps2_patch_manager_ttt_heap_configure(const char* serial, uint32_t crc, int enabled);
+int lrps2_patch_manager_ttt_heap_apply(uint32_t crc, const unsigned char* ram,
+ size_t size, void (*write_word)(uint32_t address, uint32_t value));
 /* Restart-only, exact disc and active Fast CD/DVD Access setting. */
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd);
 int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc);

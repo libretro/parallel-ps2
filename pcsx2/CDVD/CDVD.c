@@ -69,19 +69,26 @@ static u32 s_mecha_version = 0;
 static bool s_fast_cdvd;
 static bool s_ttt_cache;
 static bool s_ttt_cache_media;
+static const TttMemoryProfile* s_ttt_cache_profile;
 PCSX2_STATIC_ASSERT(TTT_XRAM_RESERVED_END < PS2MEM_TOTAL_RAM, "TTT cache exceeds TOOL RAM");
 bool cdvdTTTCacheEnabled(void) { return s_ttt_cache; }
 /* Only after a validated TTTXRAM state has restored the same game's RAM.
  * Its sector tags, filter and payload already occupy their final storage;
  * rebuilding them would clear the snapshot and could disturb a pending read. */
-bool cdvdRestoreTTTCache(void)
+static bool cdvdRestoreTTTCacheProfile(const TttMemoryProfile* profile)
 {
 	if (!eeMem || ps2_exposed_ram != PS2MEM_TOTAL_RAM ||
-		ps2_exposed_iop_ram != PS2MEM_TOTAL_IOP_RAM)
+		ps2_exposed_iop_ram != PS2MEM_TOTAL_IOP_RAM ||
+		!ttt_xram_profile_matches(eeMem->Main, ps2_exposed_ram, profile))
 		return false;
+	s_ttt_cache_profile = profile;
 	s_ttt_cache = true;
 	s_ttt_cache_media = true;
 	return true;
+}
+bool cdvdRestoreTTTCache(u32 crc)
+{
+ return cdvdRestoreTTTCacheProfile(ttt_memory_profile(crc));
 }
 static void cdvdClearTTTCache(void)
 {
@@ -89,38 +96,50 @@ static void cdvdClearTTTCache(void)
 		ttt_xram_clear(eeMem->Main);
 	s_ttt_cache_media = false;
 }
-void cdvdSetTTTCache(bool enabled)
+static void cdvdSetTTTCacheProfile(bool enabled, const TttMemoryProfile* profile)
 {
-	enabled = enabled && ps2_exposed_ram == PS2MEM_TOTAL_RAM &&
+	enabled = enabled && profile && ps2_exposed_ram == PS2MEM_TOTAL_RAM &&
 			  ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM;
-	if (enabled != s_ttt_cache || (enabled && !s_ttt_cache_media))
+	if (enabled != s_ttt_cache || (enabled && (!s_ttt_cache_media || s_ttt_cache_profile != profile)))
 	{
 		if (enabled)
 		{
 			isofs_file_t archive;
 			enabled = eeMem && isofs_file_open(&archive, NULL, "TEKKEN.BIN;1") &&
-					  ttt_xram_build_filter(eeMem->Main, archive.entry.lba, archive.length / 2048u);
+					  ttt_xram_build_filter(eeMem->Main, ps2_exposed_ram, archive.entry.lba, archive.length / 2048u, profile);
 		}
+		s_ttt_cache_profile = enabled ? profile : NULL;
 		s_ttt_cache = enabled;
 		cdvdClearTTTCache();
 		s_ttt_cache_media = enabled;
 	}
 }
+void cdvdSetTTTCache(bool enabled, u32 crc)
+{
+ cdvdSetTTTCacheProfile(enabled, ttt_memory_profile(crc));
+}
+/* Both controller block forms carry the same 2048-byte drive payload.
+ * DVD's 12-byte prefix and four-byte EDC are rebuilt by cdvdReadSector;
+ * cache only the immutable payload, before any mecha decryption. */
+static bool cdvdTTTDataBlock(void)
+{
+ return cdvd.BlockSize == 2048 || cdvd.BlockSize == 2064;
+}
 static const u8* cdvdTTTSector(u32 sector)
 {
-	return s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvd.BlockSize == 2048 && eeMem ?
+	return s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvdTTTDataBlock() && eeMem ?
 			   ttt_xram_get(eeMem->Main, sector) :
 			   NULL;
 }
 static int cdvdReadTrackCached(u32 sector, int mode)
 {
-	if (cdvdTTTSector(sector))
+	if (cdvdTTTSector(sector) && mode == CDVD_MODE_2048)
 	{
 		cdvd.nextSectorsBuffered = 1;
 		(*(u32*)(eeMem->Main + TTT_XRAM_STATS))++;
 		return 0;
 	}
-	if (s_ttt_cache && s_ttt_cache_media && mode == CDVD_MODE_2048 && cdvd.BlockSize == 2048 &&
+	if (s_ttt_cache && s_ttt_cache_media && mode == CDVD_MODE_2048 && cdvdTTTDataBlock() &&
 		ttt_xram_eligible(eeMem->Main, sector))
 		(*(u32*)(eeMem->Main + TTT_XRAM_STATS + 4))++;
 	return DoCDVDreadTrack(sector, mode);
@@ -1324,7 +1343,7 @@ void cdvdReadInterrupt(void)
 				while ((cdvd.ReadErr = DoCDVDgetBuffer(dest)), cdvd.ReadErr == -2)
 				{
 				}
-				if (cdvd.ReadErr == 0 && s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvd.BlockSize == 2048)
+				if (cdvd.ReadErr == 0 && s_ttt_cache && s_ttt_cache_media && cdvd.ReadMode == CDVD_MODE_2048 && cdvdTTTDataBlock())
 					ttt_xram_put(eeMem->Main, cdvd.CurrentSector, dest);
 				direct = cdvd.ReadErr == 0 && dest != cdr.Transfer;
 			}

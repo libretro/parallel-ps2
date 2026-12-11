@@ -159,10 +159,10 @@ extern cdvdStruct cdvd;
 extern void cdvdReadLanguageParams(u8* config);
 
 /* Patch Manager's restart-only SLUS-20001 expansion cache. */
-void cdvdSetTTTCache(bool enabled);
+void cdvdSetTTTCache(bool enabled, u32 crc);
 bool cdvdTTTCacheEnabled(void);
 /* Restore host eligibility after loading validated TTTXRAM RAM; no cache writes. */
-bool cdvdRestoreTTTCache(void);
+bool cdvdRestoreTTTCache(u32 crc);
 extern void cdvdReset(void);
 extern void cdvdVsync(void);
 extern void cdvdActionInterrupt(void);

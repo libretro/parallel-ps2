@@ -8,6 +8,7 @@
 #define LRPS2_TTT_XRAM_H
 #include <stdint.h>
 #include <string.h>
+#include "memory_profiles.h"
 #define TTT_XRAM_BEGIN 0x02000000u
 #define TTT_XRAM_SLOTS 32768u
 #define TTT_XRAM_DATA (TTT_XRAM_BEGIN + TTT_XRAM_SLOTS * 4u)
@@ -26,14 +27,35 @@ static int ttt_xram_eligible(const unsigned char* ram, uint32_t sector)
 	return sector < TTT_XRAM_SECTORS &&
 		   (ram[TTT_XRAM_FILTER + sector / 8u] & (1u << (sector & 7)));
 }
-static int ttt_xram_build_filter(unsigned char* ram, uint32_t archive, uint32_t sectors)
+static uint64_t ttt_xram_table_hash(const unsigned char* table, uint32_t records)
+{
+ uint32_t i, word;
+ uint64_t hash = 14695981039346656037ULL;
+ for (i = 0; i < records * 4u; i++)
+ {
+  memcpy(&word, table + i * 4u, 4);
+  hash = (hash ^ word) * 1099511628211ULL;
+ }
+ return hash;
+}
+static int ttt_xram_profile_matches(const unsigned char* ram, uint32_t size,
+ const TttMemoryProfile* profile)
+{
+ return ram && profile && size >= TTT_XRAM_RESERVED_END && profile->records &&
+  profile->table < size && profile->records <= (size - profile->table) / 16u &&
+  ttt_xram_table_hash(ram + profile->table, profile->records) == profile->table_hash;
+}
+static int ttt_xram_build_filter(unsigned char* ram, uint32_t backing_size,
+ uint32_t archive, uint32_t sectors, const TttMemoryProfile* profile)
 {
 	uint32_t i, n, first, count, size, index, marked = 0;
-	const unsigned char* table = ram + 0x00509e40u;
-	memset(ram + TTT_XRAM_FILTER, 0, TTT_XRAM_SECTORS / 8u);
-	if (archive >= TTT_XRAM_SECTORS || sectors > TTT_XRAM_SECTORS - archive)
+	const unsigned char* table;
+	if (archive >= TTT_XRAM_SECTORS || sectors > TTT_XRAM_SECTORS - archive ||
+		!ttt_xram_profile_matches(ram, backing_size, profile))
 		return 0;
-	for (i = 0; i < 748; i++)
+	table = ram + profile->table;
+	memset(ram + TTT_XRAM_FILTER, 0, TTT_XRAM_SECTORS / 8u);
+	for (i = 0; i < profile->records; i++)
 	{
 		memcpy(&first, table + i * 16u, 4);
 		memcpy(&size, table + i * 16u + 4, 4);
