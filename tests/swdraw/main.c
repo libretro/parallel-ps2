@@ -67,6 +67,12 @@ static unsigned long s_expect_run[4];
 /* A case may ask for its frames to be run again from a savestate taken
  * partway, and to come out the same (see sl_rewind). */
 static int s_rewind;
+/* Or for frames run ahead, as RetroArch's runahead runs them in one
+ * instance (see sl_runahead): the frames ahead of the machine's. */
+static int s_runahead;
+/* What RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT answers: nothing (-1),
+ * or the context of the states sl_runahead takes and loads. */
+static int s_state_context = -1;
 /* Or for retro_reset after them and as many frames again, the last
  * picture the one before the reset. */
 static int s_reset_check;
@@ -158,6 +164,11 @@ static bool sl_environment(unsigned cmd, void* data)
 			return var->value != NULL;
 		case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 			*(bool*)data = false;
+			return true;
+		case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+			if (s_state_context < 0)
+				return false;
+			*(int*)data = s_state_context;
 			return true;
 		default:
 			return false;
@@ -2243,6 +2254,25 @@ static void interlace_fade(unsigned smode2)
 static void case_interlace_frame_fade(void) { interlace_fade(1); }
 static void case_interlace_field_fade(void) { interlace_fade(3); }
 
+/* The fades run ahead. Field mode on Automatic is the adaptive
+ * deinterlacer, which reads the last four fields; frame mode on Automatic
+ * is not deinterlaced, so the weave and the blend are asked for there.
+ * One frame ahead loads and shows the next frame; two run one frame
+ * between the load and the one shown, as RetroArch's runahead of one
+ * frame does. From the fourth frame: past ALP 128 or so the picture
+ * holds still until ALP wraps, and the pass would see nothing move. */
+static void interlace_runahead(unsigned smode2, const char* mode, int ahead)
+{
+	interlace_fade(smode2);
+	s_opt_deinterlace = mode;
+	s_runahead        = ahead;
+	s_run_frames      = 4;
+}
+static void case_interlace_field_runahead(void)  { interlace_runahead(3, "Automatic", 1); }
+static void case_interlace_field_runahead2(void) { interlace_runahead(3, "Automatic", 2); }
+static void case_interlace_weave_runahead(void)  { interlace_runahead(1, "Weave TFF", 1); }
+static void case_interlace_blend_runahead(void)  { interlace_runahead(1, "Blend TFF", 1); }
+
 /* Round after round, one vsync apart: palettes drawn and used straight
  * away, as a palette effect does. Each time, two lines of 32-bit texels
  * are drawn with DECAL across the first eight pixels of rows 0 and 1 of
@@ -4228,6 +4258,10 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "frame_low_odd_2x", case_frame_low_odd, "2" },
 	{ "interlace_frame_fade", case_interlace_frame_fade, "1" },
 	{ "interlace_field_fade", case_interlace_field_fade, "1" },
+	{ "interlace_field_runahead", case_interlace_field_runahead, "1" },
+	{ "interlace_field_runahead2", case_interlace_field_runahead2, "1" },
+	{ "interlace_weave_runahead", case_interlace_weave_runahead, "1" },
+	{ "interlace_blend_runahead", case_interlace_blend_runahead, "1" },
 	{ "clut_lines",      case_clut_lines,    "1" },
 	{ "date_mid_scene",  case_date_mid_scene, "1" },
 	{ "clut_lines_ramps", case_clut_lines_ramps, "1" },
@@ -4616,6 +4650,73 @@ static int sl_rewind(retro_simple_t* run, retro_serialize_size_t* serialize_size
 	return !bad;
 }
 
+/* Runahead in one instance: each frame shown, the state of the frame
+ * before is loaded, one frame run and a state taken, and the frames
+ * ahead run, the last of them shown. Each frame shown must be the one
+ * the machine runs straight through to it: the GS and the deinterlacer
+ * keep, across the loads, what the frames run again draw and read.
+ * The first frames after the pass begins are not held to it: the pass
+ * loads the state it started from, a straight run of frames back, and
+ * the deinterlacer's fields from then are gone. */
+#define SL_RUNAHEAD_FRAMES 40
+#define SL_RUNAHEAD_SETTLE 4
+static int sl_runahead(retro_simple_t* run, retro_serialize_size_t* serialize_size,
+	retro_serialize_t* serialize, retro_unserialize_t* unserialize, int ahead)
+{
+	unsigned long straight[SL_RUNAHEAD_FRAMES];
+	size_t size;
+	unsigned char* state;
+	int i, t, bad = 0, compared = 0;
+
+	s_state_context = RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+	size  = serialize_size();
+	state = size ? (unsigned char*)malloc(size) : NULL;
+	if (!state || !serialize(state, size))
+	{
+		free(state);
+		fprintf(stderr, "swdraw: no savestate to run ahead from\n");
+		return 0;
+	}
+	for (i = 0; i < SL_RUNAHEAD_FRAMES; i++)
+	{
+		run();
+		straight[i] = s_hash;
+	}
+	for (t = 0; t + ahead <= SL_RUNAHEAD_FRAMES; t++)
+	{
+		if (!unserialize(state, size))
+		{
+			free(state);
+			fprintf(stderr, "swdraw: the savestate did not load\n");
+			return 0;
+		}
+		run();
+		if (serialize_size() != size || !serialize(state, size))
+		{
+			free(state);
+			fprintf(stderr, "swdraw: the runahead savestate was not taken\n");
+			return 0;
+		}
+		for (i = 1; i < ahead; i++)
+			run();
+		if (t < SL_RUNAHEAD_SETTLE)
+			continue;
+		compared++;
+		if (s_hash != straight[t + ahead - 1])
+		{
+			if (!bad)
+				fprintf(stderr, "swdraw: frame %d run %d ahead is %08lx, straight %08lx\n",
+					t + ahead - 1, ahead, s_hash, straight[t + ahead - 1]);
+			bad++;
+		}
+	}
+	s_state_context = -1;
+	free(state);
+	if (bad)
+		fprintf(stderr, "swdraw: %d of %d frames run ahead differ\n", bad, compared);
+	return !bad && compared;
+}
+
 int main(int argc, char** argv)
 {
 	char path[1100];
@@ -4746,6 +4847,15 @@ int main(int argc, char** argv)
 		{
 			fprintf(stderr, "swdraw: %s: the frames after a savestate load differ\n", s_cases[c].name);
 			return 6;
+		}
+	}
+	if (s_runahead)
+	{
+		retro_unserialize_t* unserialize = (retro_unserialize_t*)sl_sym(h, "retro_unserialize");
+		if (!unserialize || !sl_runahead(run, serialize_size, serialize, unserialize, s_runahead))
+		{
+			fprintf(stderr, "swdraw: %s: the frames run ahead differ\n", s_cases[c].name);
+			return 8;
 		}
 	}
 	if (s_reset_check)

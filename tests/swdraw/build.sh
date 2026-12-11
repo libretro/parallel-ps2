@@ -73,17 +73,20 @@ CASES="aa1_band_edges aa1_small aa1_triangle aa1_triangle_2x aa1_line aa1_line_2
 	stream_target_corners t4_many_palettes t4_small_palettes t4_palettes_rewrite texture_alternate texture_wide_stride tlb_store \
 	sw_clamp sw_clamp_2x sw_clamp_mixed sw_clamp_mixed_2x sw_zclamp sw_fog_atest sw_fog_atest_2x sw_dither sw_dither_2x sw_mip_round sw_mip_tri sw_mip_lod"
 # (a few again on four rasterizers)
+# Runahead: each case holds the frames it shows to the ones it ran straight,
+# and fails on a difference; its picture is a fade the goldens hold already
+RA="interlace_field_runahead interlace_field_runahead2 interlace_weave_runahead interlace_blend_runahead"
 MT="aa1_band_edges aa1_triangle mip_tw8 mip_shaded frame_ct32_2x display_large wrap_gradient"
 # Each case in a directory of its own, as many at a time as there are
 # processors (SWDRAW_JOBS); "case:3" runs it on three extra rasterizers,
 # which split the rows between them.
 export SCRATCH
 {
-	for c in $CASES; do echo "$c"; done
+	for c in $CASES $RA; do echo "$c"; done
 	for c in $MT; do echo "$c:3"; done
 } | xargs -P "$JOBS" -I{} sh "$DIR/build.sh" --one {}
 
-for c in $CASES; do
+for c in $CASES $RA; do
 	if [ -f "$SCRATCH/$c.out.fail" ]; then
 		cat "$SCRATCH/$c.out"
 		echo "  FAIL: $c"

@@ -21,12 +21,14 @@ retro_log_printf_t log_cb = quiet;
 EmuGSOptions GSConfig;
 bool GSSnapshotSave = false;
 u64 GSSnapshotKey = 0;
+bool GSSnapshotLoad = false;
 int m_disp_fb_sprite_blits = 0;
 static bool s_hw;
 bool GSIsHardwareRenderer(void) { return s_hw; }
 static gs_device s_dev;
 gs_device* g_gs_device_c = &s_dev;
 void gs_device_clear_current(gs_device* dev) { (void)dev; }
+void gs_device_clear_current_for_replay(gs_device* dev) { (void)dev; }
 struct gs_texture* gs_device_create_clut_target(int width) { (void)width; return NULL; }
 bool gs_device_update_clut_texture(struct gs_texture*, float, float, u32, u32, struct gs_texture*, u32, u32) { return false; }
 struct gs_texture* gs_gsdx_lookup_palette_source(u32, u32, u32, int*, int*, float*, float*, int, int) { return NULL; }
