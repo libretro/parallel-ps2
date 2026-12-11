@@ -79,6 +79,7 @@ void a64_blocks_erase(a64_blocks* b, u32 pc, u32 key)
 		if (b->recs[i - 1].pc == pc && b->recs[i - 1].key == key)
 		{
 			*pp = b->recs[i - 1].hnext;
+			b->recs[i - 1].live  = 0; /* code holding its address sees it gone */
 			b->recs[i - 1].hnext = b->rec_free;
 			b->rec_free = i;
 			b->nrecs--;

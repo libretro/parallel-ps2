@@ -15,6 +15,7 @@
  * 112). Self-modifying code -> granular per-page (mirror-normalised) invalidation,
  * as Cpu->Clear is called on EE writes. */
 
+#include <stddef.h>
 #include "arm64/JitMemory.h"
 #include "common/Pcsx2Defs.h"
 #include "common/Pcsx2Types.h"
@@ -168,9 +169,14 @@ static u8 s_npage_poison[0x2000];
  * so a block is found only at its pc under the mapping it was compiled
  * for. They are listed and protected on that RAM, never enter s_lut, end
  * before the last word of their page (the next page may map anything, or
- * nothing) and leave through a routed chain. The block being compiled's
+ * nothing) and leave through a routed chain, or straight to a block of
+ * their own page under the same key (EmitKeyedChain). The block being compiled's
  * key, 0 for any other: */
 static u32 s_blk_key;
+/* The pc of the keyed block being compiled, and its record, made before
+ * it is emitted so its own exits can chain back to it */
+static u32 s_blk_pc;
+static BlockRec* s_blk_rec;
 /* The physical address of a, in the block at pc keyed key */
 static INLINE u32 BlkPhys(u32 pc, u32 key, u32 a)
 {
@@ -3831,12 +3837,40 @@ static void EmitFrameRet(a64_emit* m)
  * computation. The due path (call the event test, then chain generically off
  * the possibly-redirected pc) is deferred to the block's stub area, so the
  * hot stream carries none of it -- same reasoning as C.51/C.53. */
+/* A keyed block's chain to a block on its own 4K page, under the same
+ * mapping and so the same key: through the target's record, whose address
+ * is baked in (records never move). A record freed and given to another
+ * block, or killed, fails the check and the exit returns to the
+ * dispatcher, as an uncompiled LUT slot does. */
+static void EmitKeyedChain(a64_emit* m, const BlockRec* r, u32 target_pc)
+{
+	a64_mov_imm(m, A64_X(3), ((uint64_t)r));
+	a64_ldr(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, pc)));
+	a64_mov_imm(m, A64_W(1), target_pc);
+	a64_cmp(m, A64_W(0), A64_W(1));
+	a64_b_cond(m, s_blk_ret, A64_NE);
+	a64_ldr(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, key)));
+	a64_mov_imm(m, A64_W(1), s_blk_key);
+	a64_cmp(m, A64_W(0), A64_W(1));
+	a64_b_cond(m, s_blk_ret, A64_NE);
+	a64_ldrb(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, live)));
+	a64_cbz(m, A64_W(0), s_blk_ret);
+	a64_ldr(m, A64_X(3), a64_mem_off(A64_X(3), offsetof(BlockRec, fn)));
+	a64_add_imm(m, A64_X(3), A64_X(3), kChainEntryOffset);
+	a64_br(m, A64_X(3));
+}
+
 static void EmitKnownExit(a64_emit* m, u32 target_pc, uint64_t evt)
 {
 	const u32 np = Norm(target_pc);
+	const BlockRec* kr = NULL;
+	/* A keyed block chains only to a block of its own page that is listed
+	 * already (or to itself): another page may map anything. */
+	if (s_blk_key && !((target_pc ^ s_blk_pc) & ~0xfffu))
+		kr = target_pc == s_blk_pc ? s_blk_rec : a64_blocks_find(&s_blocks, target_pc, s_blk_key);
 	/* A target outside RAM has no LUT slot -> fall back to the generic tail;
-	 * so does a keyed block's, which may be anywhere. */
-	if (!s_lut || !InRam(np) || s_blk_key)
+	 * so does a keyed block's, but for the above. */
+	if ((!s_lut || !InRam(np) || s_blk_key) && !kr)
 	{
 		if (evt) { a64_mov_imm(m, A64_X(16), evt); a64_blr(m, A64_X(16)); }
 		EmitChainEpilogue(m);
@@ -3855,6 +3889,11 @@ static void EmitKnownExit(a64_emit* m, u32 target_pc, uint64_t evt)
 		e->evt  = evt;
 	}
 	/* Not due (or no test at all): pc == target_pc, guaranteed. */
+	if (kr)
+	{
+		EmitKeyedChain(m, kr, target_pc);
+		return;
+	}
 	a64_mov_imm(m, A64_X(3), ((uint64_t)(&s_lut[np >> 2]))); /* the LUT slot itself */
 	a64_ldr(m, A64_X(3), a64_mem_off(A64_X(3), 0));
 	a64_cbz(m, A64_X(3), s_blk_ret); /* uncompiled -> return to the dispatcher */
@@ -4440,6 +4479,8 @@ static BlockFn CompileBlock(u32 pc)
 		rec_ptr->live   = true;
 		rec_ptr->manual = true;
 	}
+	s_blk_pc  = pc;
+	s_blk_rec = s_blk_key ? (rec_ptr ? rec_ptr : a64_blocks_get(&s_blocks, pc, s_blk_key)) : NULL;
 	s_fm_npending = 0; /* C.50/C.51: per-block site state */
 	s_fm_nlabels = 0;
 	s_ma_npending = 0; /* C.53 */
@@ -4625,7 +4666,11 @@ static BlockFn CompileBlock(u32 pc)
 	 * bakes the branch + delay slot (p still points at the branch there). */
 	ns = BlkPhys(pc, s_blk_key, pc); ne = BlkPhys(pc, s_blk_key, branch_end ? p + 8 : p);
 	if (!manual && RangeIsManual(ns, ne))
+	{
+		if (s_blk_key) /* the record made for its own chains */
+			a64_blocks_erase(&s_blocks, pc, s_blk_key);
 		return fn; /* ran once, never cached: recompiled fresh on the next entry */
+	}
 	rec = a64_blocks_get(&s_blocks, pc, s_blk_key); /* overwrites a dead record after SMC */
 	rec->fn     = fn;
 	rec->end    = ne;
