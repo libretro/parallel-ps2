@@ -137,8 +137,8 @@ static int ttt_fastio_expanded_geometry(const unsigned char* ram,
 /* Only the verified game caller's relocatable module allocation is eligible.
  * FileInfo and the borrowed, native-owned input image remain unchanged so a
  * failed native allocation can take the game's ordinary retry/base path. */
-static int ttt_fastio_allocation_context(const unsigned char* ram, uint32_t size,
- uint32_t image, uint32_t stack)
+static int ttt_fastio_allocation_context_hash(const unsigned char* ram, uint32_t size,
+ uint32_t image, uint32_t stack, uint64_t expected)
 {
  static const uint32_t info[9] = {
   4u, 0u, 0x127e0u, 0u, 0x9af0u, 0xd00u, 0x112484u, 0x11cc74u, 0xa090u
@@ -183,6 +183,13 @@ static int ttt_fastio_allocation_context(const unsigned char* ram, uint32_t size
   if (ttt_fastio_word(ram + stack + 0x10u + i * 4u) != info[i]) return 0;
  for (i = 0; i < 0x1021du; i++)
   hash = (hash ^ ram[image + i]) * 1099511628211ULL;
- return hash == 0x5239d31cf048c450ULL;
+ return expected && hash == expected;
+}
+/* Preserve the USA reference entry for synthetic ownership tests. */
+static int ttt_fastio_allocation_context(const unsigned char* ram, uint32_t size,
+ uint32_t image, uint32_t stack)
+{
+ return ttt_fastio_allocation_context_hash(ram, size, image, stack,
+  0x5239d31cf048c450ULL);
 }
 #endif

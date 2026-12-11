@@ -36,6 +36,7 @@
 #include "IopHw.h"
 #include "../patch_manager/ttt/fast_io_expansion.h"
 #include "../patch_manager/ttt/fast_io_profile.h"
+#include "../patch_manager/ttt/fast_io_builds.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m)&S_IFMT) == S_IFREG)
@@ -1063,12 +1064,17 @@ static int loadcore_RegisterLibraryEntries_HLE(void)
 /* The Fast I/O adapter observes registration, then returns zero so the
  * original SIFCMD implementation still executes. This is independent of
  * System HLE Emulation and never replaces an RPC protocol or transfer. */
+static uint64_t s_ttt_fast_io_hash, s_ttt_fast_io_image_hash;
 static bool s_ttt_fast_io_supported;
 static bool s_ttt_fast_io_enabled;
 static bool s_ttt_fast_io_expansion;
 static int sysmem_AllocSysMemory_FastIO(void);
-void irxSetTTTFastIO(bool supported, bool enabled, bool expansion)
+void irxSetTTTFastIO(bool supported, bool enabled, bool expansion, u32 crc)
 {
+ const TttFastIOIdentity* identity = ttt_fastio_identity(crc);
+ supported = supported && identity != NULL;
+ s_ttt_fast_io_hash = supported ? identity->code_hash : 0;
+ s_ttt_fast_io_image_hash = supported ? identity->image_hash : 0;
  s_ttt_fast_io_expansion = supported && enabled && expansion;
  s_ttt_fast_io_supported = supported;
  s_ttt_fast_io_enabled = supported && enabled;
@@ -1119,10 +1125,10 @@ static bool irxTTTFastIOApply(u32 base, bool registration)
    !((old_check == TTT_FASTIO_WIDE_CHECK && old_limit == TTT_FASTIO_WIDE_LIMIT) ||
    (old_check == TTT_FASTIO_NEW_CHECK && old_limit == TTT_FASTIO_NEW_LIMIT) ||
    (old_check == TTT_FASTIO_OLD_CHECK && old_limit == TTT_FASTIO_OLD_LIMIT)) ||
-   ttt_fastio_fingerprint_geometry(code, base, &ttt_fastio_profile, 1) != ttt_fastio_profile.hash)
+   ttt_fastio_fingerprint_geometry(code, base, &ttt_fastio_profile, 1) != s_ttt_fast_io_hash)
    return false;
  }
- else if (!ttt_fastio_matches(code, base, &ttt_fastio_profile))
+ else if (!ttt_fastio_matches_hash(code, base, &ttt_fastio_profile, s_ttt_fast_io_hash))
   return false;
  if (upgrade)
  {
@@ -1164,8 +1170,8 @@ static int sysmem_AllocSysMemory_FastIO(void)
   psxRegs.iopCycleEE <= (s32)(extra * 8u) ||
   (psxHu32(0x1078) && (psxHu32(0x1070) & psxHu32(0x1074)))) return 0;
  ram = irxTTTFastIORam();
- if (!ram || !ttt_fastio_allocation_context(ram, ps2_exposed_iop_ram,
-  psxRegs.GPR.n.s4, sp)) return 0;
+ if (!ram || !ttt_fastio_allocation_context_hash(ram, ps2_exposed_iop_ram,
+  psxRegs.GPR.n.s4, sp, s_ttt_fast_io_image_hash)) return 0;
  s_ttt_fast_io_allocation_attempted = true;
  a1 += TTT_FASTIO_EXTRA_BYTES;
  pc = 0xb1cu;

@@ -67,6 +67,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ridge_racer_v/patches.h"
 
 #include "ttt/widescreen.h"
+#include "ttt/fast_io_builds.h"
 #include "ttt/patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
@@ -313,9 +314,22 @@ const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t
 	return ttt_expansion_boot;
 }
 
+int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc)
+{
+ return lrps2_patch_manager_ttt_widescreen_find(serial, crc) >= 0 &&
+  ttt_fastio_identity(crc) != NULL;
+}
+int lrps2_patch_manager_ttt_fast_io(const char* serial, uint32_t crc,
+ const char* value, int fast_cdvd)
+{
+ return lrps2_patch_manager_ttt_fast_io_supported(serial, crc) && fast_cdvd &&
+  value && !strcmp(value, "Auto");
+}
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 {
- return ttt_expansion_supported(index) && fast_cdvd && value && !strcmp(value, "Auto");
+ if (index < 0 || (size_t)index >= COUNT(games)) return 0;
+ return lrps2_patch_manager_ttt_fast_io(games[index].serial, games[index].crc,
+  value, fast_cdvd);
 }
 
 

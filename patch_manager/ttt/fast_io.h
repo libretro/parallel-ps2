@@ -124,15 +124,21 @@ static uint64_t ttt_fastio_fingerprint(const unsigned char* code,
  return ttt_fastio_fingerprint_geometry(code, base, profile, 0);
 }
 
-static int ttt_fastio_matches(const unsigned char* code, uint32_t base,
- const TttFastIOProfile* profile)
+static int ttt_fastio_matches_hash(const unsigned char* code, uint32_t base,
+ const TttFastIOProfile* profile, uint64_t expected)
 {
  uint32_t check = ttt_fastio_word(code + TTT_FASTIO_CHECK);
  uint32_t limit = ttt_fastio_word(code + TTT_FASTIO_LIMIT);
  if (!((check == TTT_FASTIO_OLD_CHECK && limit == TTT_FASTIO_OLD_LIMIT) ||
        (check == TTT_FASTIO_NEW_CHECK && limit == TTT_FASTIO_NEW_LIMIT)))
   return 0;
- return ttt_fastio_fingerprint(code, base, profile) == profile->hash;
+ return expected && ttt_fastio_fingerprint(code, base, profile) == expected;
+}
+
+static int ttt_fastio_matches(const unsigned char* code, uint32_t base,
+ const TttFastIOProfile* profile)
+{
+ return ttt_fastio_matches_hash(code, base, profile, profile->hash);
 }
 
 #define TTT_FASTIO_MAX_MODULES 8

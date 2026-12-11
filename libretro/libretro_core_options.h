@@ -1551,7 +1551,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_fast_io",
       "Patch Manager > Tekken Tag Tournament - Fast I/O",
       "Fast I/O",
-      "Auto follows Fast CD/DVD Access and increases large file-read blocks from 256KB to 288KB. With TOOL memory and Expansion RAM Enhancements active, supported IOP modules can use dedicated 512KB file buffers. Audio-stream buffering is unchanged. Applies to the supported USA disc. Restart content to apply changes.",
+      "Auto follows Fast CD/DVD Access and increases large file-read blocks from 256KB to 288KB. With TOOL memory and Expansion RAM Enhancements active, supported IOP modules can use dedicated 512KB file buffers. Audio-stream buffering is unchanged. Supports verified USA, European and Japanese v3 executables. Restart content to apply changes.",
       NULL,
       "patch_manager",
       {

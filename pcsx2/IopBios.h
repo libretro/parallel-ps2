@@ -57,7 +57,7 @@ void irxSetHLEEnabled(bool enabled);
 /* Patch Manager's independent, restart-only game-specific read cap. */
 u32 irxGetTTTFastIOState(void);
 void irxSetTTTFastIOState(u32 state);
-void irxSetTTTFastIO(bool supported, bool enabled, bool expansion);
+void irxSetTTTFastIO(bool supported, bool enabled, bool expansion, u32 crc);
 void irxRestoreTTTFastIO(void);
 bool irxHLEIsTimed(irxHLE hle);
 irxHLE irxImportHLE(u32 name0, u32 name1, u16 index);

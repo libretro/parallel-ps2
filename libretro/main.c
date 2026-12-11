@@ -240,6 +240,8 @@ static bool setting_ttt_fast_io_auto = true;
  * game-loop, display, or I/O patches. Keep their options hidden until
  * those per-build profiles are verified independently. */
 #define PATCH_GAME_TTT_WIDE_ONLY 3
+static retro_atomic_int_t patch_ttt_fast_io_found;
+static int patch_ttt_fast_io_shown = -1;
 static retro_atomic_int_t patch_game_found;
 static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
@@ -306,8 +308,9 @@ static bool setting_show_hw_hacks              = false;
 static void update_patch_visibility(void)
 {
 	const int show = retro_atomic_load_acquire_int(&patch_game_found);
+	const int fast_io = retro_atomic_load_acquire_int(&patch_ttt_fast_io_found);
 
-	if (show != patch_option_shown)
+	if (show != patch_option_shown || fast_io != patch_ttt_fast_io_shown)
 	{
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
@@ -318,6 +321,7 @@ static void update_patch_visibility(void)
 		option_display.key = PATCH_TTT_EXPANSION_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_FAST_IO_KEY;
+		option_display.visible = fast_io != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_WIDESCREEN_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1 || show == PATCH_GAME_TTT_WIDE_ONLY;
@@ -335,6 +339,7 @@ static void update_patch_visibility(void)
 		option_display.key     = PATCH_WIDESCREEN_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
+		patch_ttt_fast_io_shown = fast_io;
 	}
 }
 
@@ -654,7 +659,7 @@ static void check_variables(bool first_run)
 		setting_ttt_fast_io_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			setting_ttt_fast_io_auto = !strcmp(var.value, "Auto");
-		irxSetTTTFastIO(false, false, false);
+		irxSetTTTFastIO(false, false, false, 0);
 		cdvdSetTTTCache(false);
 		var.key = "pcsx2_system_memory";
 		memSetExtraMemMode(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
@@ -2764,6 +2769,7 @@ bool retro_load_game(const struct retro_game_info* game)
 
 	/* No game yet: its patches' options are hidden until it is named. */
 	retro_atomic_store_release_int(&patch_game_found, 0);
+	retro_atomic_store_release_int(&patch_ttt_fast_io_found, 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, 0);
 	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
@@ -3916,6 +3922,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
 	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
+	retro_atomic_store_release_int(&patch_ttt_fast_io_found, lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc));
 	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_WIDE_ONLY : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
@@ -3954,10 +3961,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 			LoadPatchesFromString(line);
 		}
 	}
-	irxSetTTTFastIO(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT,
-		lrps2_patch_manager_fast_io(index, setting_ttt_fast_io_auto ? "Auto" : "OFF",
+	irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc),
+		lrps2_patch_manager_ttt_fast_io(serial, game_crc, setting_ttt_fast_io_auto ? "Auto" : "OFF",
 			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
-		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM);
+		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
 	lrps2_ttt_pose_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT &&
 		(fps == 90 || fps == 120), graphics);

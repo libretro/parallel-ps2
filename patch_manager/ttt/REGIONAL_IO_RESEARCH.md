@@ -1,0 +1,68 @@
+# Regional Fast I/O verification
+
+## Verified shared driver layout
+
+USA v1.00/v2.00, Europe v1.00/v2.00 and Japan v3.00 contain byte-identical
+RSPU2DRV `.text`, relocation tables and buffer geometry. Their `.rodata`
+build strings differ. Reusing the USA full hash would reject the other
+four drivers, while ignoring `.rodata` would weaken the existing identity.
+Each build therefore retains a distinct complete normalized-code hash and
+raw input-image hash. Selection requires its exact serial and executable
+CRC. The known module-owner, ABI/import, relocation, allocation and heap
+checks remain intact.
+
+| Executable CRC | Normalized code hash | Raw IRX SHA-256 |
+| --- | --- | --- |
+| `67454C1E` | `0xfc3b59f784f293a9` | `ea6baae30a0a8bef4aed1817e68a2dfc6275b6203057e56ca34bcc5930792cf1` |
+| `E84C9242` | `0x43523ec4e2f8a7ba` | `9ade6317e5619f73de139a697768109b2f3733865de87233ebc6a36374ddc378` |
+| `0DD8941C` | `0x6b40be5a8f7813a9` | `014f82112667bd64aa994a55f1c481f89b7c4fcbc24a8a241f4aa28a475d5616` |
+| `D07E8F35` | `0xd5fa0422c0f074ee` | `cb375778b8354f3823daf00da6375b495c06998c36e8f4604364f2c190fa26ed` |
+| `06979F19` | `0x1d1d5f00c91af2a9` | `8596700aefefa9bba5b68ec6b959f20edd395ad50a99f8556bb576aa5079fb8d` |
+
+The normalized span is 0xA090 bytes, including text and read-only data.
+The read limit words remain at relative offsets 0x2104 and 0x2110; module
+text/data/BSS sizes are 0x9AF0/0xD00/0x112484. These offsets are relative
+to the kernel-owned module, never a scan result in unused IOP memory.
+
+Auto still follows Fast CD/DVD Access. Ordinary supported file requests
+use 144 sectors (288 KiB) instead of 128 (256 KiB). OFF restores the old
+limit after loading an enhanced state. Stream/audio buffering is unchanged.
+The existing 256-sector/512-KiB path still requires TOOL memory, an active
+EE expansion cache, the original strict kernel/loader profile and a native
+SYSMEM allocation whose owned extents prove the wider banks fit. Selecting
+a regional driver does not authorize an expanded allocation on its own.
+
+## Other layouts
+
+Japan v1.20/v2.00 have text sizes 0xBB80/0xBB90 and do not contain the
+same two read-limit instructions. Korea has text size 0x9AE0 and those
+instructions at 0x20F4/0x2100. They require separate semantic and relocation
+profiles, so Fast I/O remains disabled for these three executables.
+
+Other regional FPS, Display Enhancements, expansion-cache and native
+optimization profiles are not enabled by this change. Feature visibility
+is independent: a verified regional Fast I/O driver does not imply the
+USA game-loop patches can be applied.
+
+## Validation and costs
+
+Five regional cold boots read back the installed 144-sector limits. Five
+fresh-process loads of those enhanced states with OFF read back both
+original 128-sector instructions. Synthetic tests cover exact serial/CRC
+policy, independent hashes, wrong/zero expected hashes, relocation/import
+normalization, partial patches, module ownership, heap ownership, expanded
+geometry and state restoration. ASan/UBSan, IOP glue, state extension,
+existing expansion-cache, Patch Manager and widescreen suites pass.
+
+The Linux core builds; touched C units also compile in MinGW and Apple
+macro configurations. The existing USA TOOL/512-KiB path is checked as a
+runtime regression against the exact parent: SCPH-39001 enables 512 KiB,
+while SCPH-10000 retains the 288-KiB fallback with both builds. These are
+compatibility checks, not a speed claim or
+a complete regional playthrough.
+
+No payload copy or allocation is added. Code borrows the existing immutable
+relocation profile and compares against the selected identity; no profile
+copy is made. The existing sector snapshot remains necessary because the
+IOP reuses its DMA destination. The existing raw-image hash remains part
+of allocation authorization, with the correct per-build expected value.

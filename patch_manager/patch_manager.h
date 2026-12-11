@@ -149,6 +149,9 @@ int lrps2_patch_manager_expansion(int index, const char* value,
 	uint32_t ee_ram, uint32_t iop_ram);
 /* Restart-only, exact disc and active Fast CD/DVD Access setting. */
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd);
+int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc);
+int lrps2_patch_manager_ttt_fast_io(const char* serial, uint32_t crc,
+ const char* value, int fast_cdvd);
 /* Retail BIOS stack compatibility in TOOL mode, independent of caching. */
 const lrps2_patch_write_t* lrps2_patch_manager_expansion_stack(int index, size_t* count);
 /* Boot writes reserve the cache from the game's EE heap. */
