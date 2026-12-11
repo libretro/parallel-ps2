@@ -145,6 +145,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/fast_io_builds.h"
 #include "ttt/patches.h"
 #include "ttt/usa1_feature_patches.h"
+#include "ttt/pal_feature_patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
@@ -203,7 +204,15 @@ static const patch_manager_game_t games[] = {
  {"SLUS-20001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_usa1_off, ttt_usa1_off, ttt_usa1_90, ttt_usa1_120,
   ttt_usa1_gfx_off, ttt_usa1_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xE84C9242u,
   COUNT(ttt_usa1_off), COUNT(ttt_usa1_off), COUNT(ttt_usa1_90), COUNT(ttt_usa1_120),
-  COUNT(ttt_usa1_gfx_off), COUNT(ttt_usa1_gfx), 0, 0, 0, 0, 0}
+  COUNT(ttt_usa1_gfx_off), COUNT(ttt_usa1_gfx), 0, 0, 0, 0, 0},
+ {"SCES-50001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_pal1_off, ttt_pal1_60, ttt_pal1_90, ttt_pal1_120,
+  ttt_pal1_gfx_off, ttt_pal1_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x0DD8941Cu,
+  COUNT(ttt_pal1_off), COUNT(ttt_pal1_60), COUNT(ttt_pal1_90), COUNT(ttt_pal1_120),
+  COUNT(ttt_pal1_gfx_off), COUNT(ttt_pal1_gfx), 0, 0, 0, 0, 0},
+ {"SCES-50001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_pal2_off, ttt_pal2_60, ttt_pal2_90, ttt_pal2_120,
+  ttt_pal2_gfx_off, ttt_pal2_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xD07E8F35u,
+  COUNT(ttt_pal2_off), COUNT(ttt_pal2_60), COUNT(ttt_pal2_90), COUNT(ttt_pal2_120),
+  COUNT(ttt_pal2_gfx_off), COUNT(ttt_pal2_gfx), 0, 0, 0, 0, 0}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)
@@ -235,6 +244,19 @@ int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps)
 	return 0;
 }
 
+static int ttt_pal_game(int index)
+{
+ return index >= 0 && (size_t)index < COUNT(games) &&
+  (games[index].crc == 0x0DD8941Cu || games[index].crc == 0xD07E8F35u);
+}
+unsigned lrps2_patch_manager_game_pal_hz(int index, unsigned fps)
+{
+ return ttt_pal_game(index) && (fps == 60 || fps == 90 || fps == 120) ? fps : 50;
+}
+int lrps2_patch_manager_game_ee_cycle_rate(int index, int title, unsigned fps)
+{
+ return ttt_pal_game(index) && fps == 60 ? 3 : lrps2_patch_manager_ee_cycle_rate(title, fps);
+}
 size_t lrps2_patch_manager_games(void)
 {
 	return COUNT(games);
@@ -834,9 +856,9 @@ uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32
 {
 	if (mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 	{
-		if (address == (ttt_display_usa1() ? 0x0039E20Cu : 0x0039E294u))
+		if (address == (ttt_display_pal() ? 0x0039ED24u : ttt_display_usa1() ? 0x0039E20Cu : 0x0039E294u))
 			return 0x8E020018u;
-		if (address == (ttt_display_usa1() ? 0x0039E210u : 0x0039E298u))
+		if (address == (ttt_display_pal() ? 0x0039ED28u : ttt_display_usa1() ? 0x0039E210u : 0x0039E298u))
 			return 0;
 	}
 	return value;
@@ -845,6 +867,6 @@ uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32
 unsigned lrps2_patch_manager_display_hz(int mode, unsigned fps)
 {
 	if (!fps && mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
-		return 60;
+		return ttt_display_pal() ? 50 : 60;
 	return fps;
 }

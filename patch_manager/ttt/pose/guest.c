@@ -34,6 +34,9 @@ extern float ttt_pose_sqrt(float);
 #ifndef POSE_GAME_ADDR
 #define POSE_GAME_ADDR(a) (a)
 #endif
+#ifndef POSE_EXTRA_HZ
+#define POSE_EXTRA_HZ(hz) 0
+#endif
 #define MAGIC 0x504F5345u
 #define VERSION 0x90000u
 #define POSE0 0xDE000u
@@ -153,7 +156,7 @@ POSE_API void ttt_pose_prepare(void)
     * path. Spend the additional pose work on live combat only. */
    if (U32(POSE_GAME_ADDR(0x5F5C20u)) != 0x00080004u)
       return;
-   if ((cache.hz != 90 && cache.hz != 120) || !cache.phase ||
+   if ((cache.hz != 90 && cache.hz != 120 && !POSE_EXTRA_HZ(cache.hz)) || !cache.phase ||
        cache.phase >= cache.hz || cache.tag != (VERSION | U16(POSE_GAME_ADDR(0x5F5C18u))) ||
        !U32(0xFFF08u) || U32(0xFFF0Cu) || ttt_pose_restores[0] ||
        ttt_pose_restores[1])

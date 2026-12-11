@@ -12,9 +12,10 @@ static uint32_t test_crc;
 static uint32_t patch_word(int enabled, uint32_t address, uint32_t fallback)
 {
  size_t n, i;
- int index = lrps2_patch_manager_find("SLUS-20001", test_crc);
+ int index = lrps2_patch_manager_find(test_crc==0x0DD8941Cu||test_crc==0xD07E8F35u?"SCES-50001":"SLUS-20001", test_crc);
  const lrps2_patch_write_t* w = lrps2_patch_manager_graphics(index, enabled, &n);
  if(test_crc==0xE84C9242u)address-=0x88u;
+ if(test_crc==0x0DD8941Cu||test_crc==0xD07E8F35u)address+=0x568u;
  for (i = 0; i < n; i++) if (w[i].address == address) return w[i].value;
  return fallback;
 }
@@ -41,8 +42,8 @@ int main(void)
   if (!strcmp(def->key, "pcsx2_patch_ttt_renderer_optimizations"))
   { assert(!strcmp(def->desc_categorized, "Code Optimizations")); found++; }
  assert(found == 1); /* Persistent option key keeps existing settings. */
- for(region=0;region<2;region++){
- test_crc=region?0xE84C9242u:0x67454C1Eu;
+ for(region=0;region<4;region++){
+ test_crc=region==0?0x67454C1Eu:region==1?0xE84C9242u:region==2?0x0DD8941Cu:0xD07E8F35u;
  assert(patch_word(1, 0x3644bcu, 0) == 0x00a63021u); /* end = dst + len */
  assert(patch_word(0, 0x3644bcu, 0) == 0x10c0000eu);
  for (i = 0; i < 8; i++)

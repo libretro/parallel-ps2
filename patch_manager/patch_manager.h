@@ -30,6 +30,8 @@ unsigned lrps2_patch_manager_fps(const char *value);
 
 /* The emulated vertical blank's rate in Hz for an FPS Unlock setting,
  * 0 for the console's own. */
+unsigned lrps2_patch_manager_game_pal_hz(int index, unsigned fps);
+int lrps2_patch_manager_game_ee_cycle_rate(int index, int title, unsigned fps);
 unsigned lrps2_patch_manager_vblank_hz(unsigned fps);
 
 /* The least EE cycle rate setting (EmuConfig.Speedhacks.EECycleRate) a

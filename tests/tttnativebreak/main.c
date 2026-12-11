@@ -4,6 +4,7 @@
 #include "../../patch_manager/ttt/native_pose.h"
 #include "../../patch_manager/ttt/pose/generated.h"
 #include "../../patch_manager/ttt/pose/generated_usa1.h"
+#include "../../patch_manager/ttt/pose/generated_pal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@ static uint32_t handled;
 void cpuException(u32 code,u32 bd){assert(code==0x24);exceptions++;lastbd=bd;}
 extern void intBREAK(void);
 static uint32_t hook(uint32_t pc,uint32_t code,unsigned char* ram,size_t n)
-{assert(pc==TTT_POSE_NATIVE_ENTRY+4 || pc==TTT_POSE_NATIVE_POST+4);assert(code==TTT_POSE_BREAK_ENTRY || code==TTT_USA1_POSE_BREAK_ENTRY || code==TTT_USA1_POSE_BREAK_POST);assert(ram==eeMem->Main && n==PS2MEM_MAIN_RAM);hookcalls++;return handled;}
+{assert(pc==TTT_POSE_NATIVE_ENTRY+4 || pc==TTT_POSE_NATIVE_POST+4);assert(code==TTT_POSE_BREAK_ENTRY || code==TTT_USA1_POSE_BREAK_ENTRY || code==TTT_USA1_POSE_BREAK_POST || code==TTT_PAL_POSE_BREAK_ENTRY || code==TTT_PAL_POSE_BREAK_POST);assert(ram==eeMem->Main && n==PS2MEM_MAIN_RAM);hookcalls++;return handled;}
 int main(void)
 {
  cpuRegisters before,expected;fpuRegisters fp;
@@ -37,5 +38,11 @@ int main(void)
  intBREAK();assert(exceptions==4&&hookcalls==4&&!memcmp(&cpuRegs,&expected,sizeof(cpuRegs)));
  cpuRegs=before;cpuRegs.code=TTT_USA1_POSE_BREAK_ENTRY;cpuRegs.branch=1;
  intBREAK();assert(exceptions==5&&lastbd==1&&hookcalls==4);
+ cpuRegs=before;cpuRegs.code=TTT_PAL_POSE_BREAK_ENTRY;expected=cpuRegs;expected.pc=handled;
+ intBREAK();assert(exceptions==5&&hookcalls==5&&!memcmp(&cpuRegs,&expected,sizeof(cpuRegs)));
+ cpuRegs=before;cpuRegs.pc=TTT_POSE_NATIVE_POST+4;cpuRegs.code=TTT_PAL_POSE_BREAK_POST;expected=cpuRegs;expected.pc=handled;
+ intBREAK();assert(exceptions==5&&hookcalls==6&&!memcmp(&cpuRegs,&expected,sizeof(cpuRegs)));
+ cpuRegs=before;cpuRegs.code=TTT_PAL_POSE_BREAK_ENTRY;cpuRegs.branch=1;
+ intBREAK();assert(exceptions==6&&lastbd==1&&hookcalls==6);
  free(eeMem);puts("tttnativebreak: exact register preservation, ordinary BREAK, declined service and delay-slot exceptions passed");return 0;
 }

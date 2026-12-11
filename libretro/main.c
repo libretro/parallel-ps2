@@ -3926,7 +3926,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	size_t i;
 	const lrps2_patch_write_t *writes;
 	lrps2_patch_write_t factors[2];
-	float vblank_hz;
+	float vblank_hz, pal_hz;
 	s8 cycle_rate;
 
 	if (title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)
@@ -4005,7 +4005,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	if (!interlaced)
 		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
-	cycle_rate = (s8)lrps2_patch_manager_ee_cycle_rate(title, fps);
+	pal_hz = (float)lrps2_patch_manager_game_pal_hz(index, fps);
+	cycle_rate = (s8)lrps2_patch_manager_game_ee_cycle_rate(index, title, fps);
 	retro_atomic_store_release_int(&patch_ttt_features,
   (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
   (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0) |
@@ -4019,11 +4020,12 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		pending_update_av_info = true;
 	}
 
-	if (s_option_config.GS.FramerateNTSC != vblank_hz || patch_ee_cycle_rate != cycle_rate ||
+	if (s_option_config.GS.FramerateNTSC != vblank_hz || s_option_config.GS.FrameratePAL != pal_hz || patch_ee_cycle_rate != cycle_rate ||
 		s_option_config.GS.VesaVblankMilliHz != vesa_mhz)
 	{
 		patch_ee_cycle_rate                    = cycle_rate;
 		s_option_config.GS.FramerateNTSC       = vblank_hz;
+		s_option_config.GS.FrameratePAL        = pal_hz;
 		s_option_config.GS.VesaVblankMilliHz   = vesa_mhz;
 		s_option_config.Speedhacks.EECycleRate = effective_ee_cycle_rate();
 		vm_apply_settings();
@@ -4043,8 +4045,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
 	lrps2_ttt_pose_profile(game_crc);
-	lrps2_ttt_pose_configure((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u) &&
-		(fps == 90 || fps == 120), graphics);
+	lrps2_ttt_pose_configure(((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u) &&
+  (fps == 90 || fps == 120)) || ((game_crc == 0x0DD8941Cu || game_crc == 0xD07E8F35u) &&
+  (fps == 60 || fps == 90 || fps == 120)), graphics);
 	/* Typed display writes are owned by the actual game-entry hook and
 	 * recurring callback, so a pre-entry autoload cannot lose them when
 	 * the ordinary pnach list is rebuilt during entry compilation. */

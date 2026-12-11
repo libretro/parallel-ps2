@@ -326,6 +326,7 @@ int main(void)
 		const char *serial   = lrps2_patch_manager_game(g, &crc);
 		size_t n0 = 0, n60 = 0, n90 = 0, n120 = 0, i;
 		const lrps2_patch_write_t *w0, *w60, *w90, *w120;
+        int pal = crc == 0x0DD8941Cu || crc == 0xD07E8F35u;
 
 		check(serial != NULL, "a disc without a serial", (unsigned)g, 0);
 		if (!serial)
@@ -341,7 +342,7 @@ int main(void)
 		w90  = lrps2_patch_manager_fps_unlock((int)g, 90, &n90);
 		w120 = lrps2_patch_manager_fps_unlock((int)g, 120, &n120);
 		check_list(w0, n0, 0, 0);
-		check_list(w60, n60, 60, 0);
+		check_list(w60, n60, 60, pal);
 		check_list(w90, n90, 90, 1);
 		check_list(w120, n120, 120, 1);
 		if (!w0 || !w60 || !w90 || !w120)
@@ -349,8 +350,8 @@ int main(void)
 		/* Off and at the console's own rate nothing of the patch's code
 		 * is there, and every place of the game a higher rate patches is
 		 * written: a state made at a higher rate is taken back. */
-		check(n0 == n60, "off and the console's rate differ in size", (unsigned)n0, (unsigned)n60);
-		for (i = 0; i < n0 && i < n60; i++)
+		if (!pal) check(n0 == n60, "off and the console's rate differ in size", (unsigned)n0, (unsigned)n60);
+		for (i = 0; !pal && i < n0 && i < n60; i++)
 		{
 			check(w0[i].address >= EXE_BEGIN && w60[i].address >= EXE_BEGIN, "the patch's code with nothing to run it", w0[i].address, w60[i].address);
 			check(w0[i].address == w60[i].address, "off and the console's rate write different places", w0[i].address, w60[i].address);
