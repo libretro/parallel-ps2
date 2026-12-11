@@ -7,6 +7,8 @@
 #include "Elfheader.h"
 #define TTT_DISPLAY_USA_CRC 0x67454C1Eu
 static const elf_word_fingerprint ttt_display_usa_words[] = {
+ {0x00454340u, 0x44D80000u},
+ {0x00454350u, 0x45140000u},
  {0x003DCD90u, 0x03C0302Du},
  {0x003DCC18u, 0x24040048u},
  {0x003DCCA4u, 0x24020048u},
@@ -232,6 +234,8 @@ static const elf_word_fingerprint ttt_display_usa_words[] = {
 #define TTT_DISPLAY_USA_WORD_COUNT ((u32)(sizeof(ttt_display_usa_words) / sizeof(ttt_display_usa_words[0])))
 /* Both European revisions have identical words at these verified sites. */
 static const elf_word_fingerprint ttt_display_pal_words[] = {
+ {0x004586F0u, 0x44D80000u},
+ {0x00458700u, 0x45140000u},
  {0x003DDEC8u, 0x03C0302Du},
  {0x003DDD50u, 0x24040048u},
  {0x003DDDDCu, 0x24020048u},
@@ -456,6 +460,8 @@ static const elf_word_fingerprint ttt_display_pal_words[] = {
 };
 #define TTT_DISPLAY_PAL_WORD_COUNT ((u32)(sizeof(ttt_display_pal_words) / sizeof(ttt_display_pal_words[0])))
 static const elf_word_fingerprint ttt_display_usa1_words[] = {
+ {0x00454240u, 0x44D80000u},
+ {0x00454250u, 0x45140000u},
  {0x003DCCF0u, 0x03C0302Du},
  {0x003DCB78u, 0x24040048u},
  {0x003DCC04u, 0x24020048u},

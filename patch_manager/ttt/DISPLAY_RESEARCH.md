@@ -494,3 +494,35 @@ or corrupted versions fail before any writes. The per-region engine and
 return addresses remain independently retargeted. Tests include 0x10000,
 0x1E401, 0xFE48FE, 0xFFFFEE, 0xFFFFFF and unsigned high-bit XYZ inputs,
 plus the existing exhaustive sixteen-bit sweep and wire-layout checks.
+
+### Cable crowd culling width
+
+The crowd/model clip routine (USA 2.00 `34B3F8`) receives an already
+aspect-adjusted screen matrix. Multiplying its bounds by 16:9/21:9/32:9
+again would over-expand the view. However, its separate clip template
+still used screen X `2048 +/- 320`, even with Cable's 720-pixel raster
+and X offset 1688. Change only X to `2048 +/- 360` (1688..2408). VESA's
+640-pixel bounds remain unchanged. Preserve all Y, Z and W bounds.
+
+The original eight-float template is unique in each inspected executable:
+USA 2.00 `454340`, USA 1.00 `454240`, both PAL builds `4586F0`. The
+constructors copy it to two fixed owner records, then each frame copies
+those records to scratchpad for eight-corner model/shadow clipping.
+Owner clip-vector addresses are USA 2.00 `1FC0CC0`/`1FC2340`, USA 1.00
+`1FC0BC0`/`1FC2240`, PAL `1FC4BC0`/`1FC6240`. They follow the independently
+checked owner addresses in the per-build constructor callers, plus 1640.
+Patch the template at boot and repair exact old X pairs in saved owner
+records once at resume. Zero or unknown owners are left alone. There is
+no new per-frame callback, guest instruction, allocation or packet copy;
+the game's scratchpad snapshot stays because it owns the frame's input.
+
+USA slot 82 with lateral movement reproduces missing crowd members at
+both edges at 32:9. A diagnostic entry hook fixing X at every model call
+and the saved-owner repair produce byte-identical images for all 400
+callbacks. Against the parent, 253 callbacks gain edge crowds. Disabling
+the entire clip routine is incorrect: it draws models behind the camera.
+The regression covers four CRC profiles, all enhancement levels, Cable,
+VESA and OFF, exact old-state repair, idempotence, unknown owners and
+preservation of the six other vector components. The parent fails it.
+PAL/USA 1.00 addresses are verified from retail executables and tested
+synthetically; this crowd-specific playthrough uses USA 2.00.

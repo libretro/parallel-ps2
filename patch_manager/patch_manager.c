@@ -569,6 +569,43 @@ int lrps2_patch_manager_display_apply_periodic(uint32_t crc, const unsigned char
  return ttt_display_apply_words(crc, 0, ram, size, write_word);
 }
 
+/* Crowd bounds already use the aspect-adjusted screen matrix. Cable
+ * widens its raster to 720, so the template must use 2048 +/- 360 too.
+ * Constructors copy it into two fixed owners; repair those copies once
+ * on state load, before their normal per-frame scratchpad copy. Do not
+ * touch vertical/depth bounds, unknown data or uninitialised owners.
+ * There is no new guest instruction or work in ordinary frames. */
+static void ttt_crowd_resume(unsigned char* ram, size_t size,
+ void (*clear)(uint32_t address, uint32_t bytes))
+{
+ static const uint32_t profiles[][4] = {
+  {0x67454C1Eu, 0x00454340u, 0x01FC0CC0u, 0x01FC2340u},
+  {0xE84C9242u, 0x00454240u, 0x01FC0BC0u, 0x01FC2240u},
+  {0x0DD8941Cu, 0x004586F0u, 0x01FC4BC0u, 0x01FC6240u},
+  {0xD07E8F35u, 0x004586F0u, 0x01FC4BC0u, 0x01FC6240u},
+ };
+ size_t i, j;
+ uint32_t lo, hi, address;
+ const uint32_t* profile = NULL;
+ const uint32_t new_lo = 0x44D30000u, new_hi = 0x45168000u;
+ if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE) return;
+ for (i = 0; i < COUNT(profiles); i++)
+  if (profiles[i][0] == s_display_crc) profile = profiles[i];
+ if (!profile) return;
+ for (j = 1; j < 4; j++)
+ {
+  address = profile[j];
+  if (address > size || size - address < 20u) continue;
+  memcpy(&lo, ram + address, 4);
+  memcpy(&hi, ram + address + 16u, 4);
+  if (lo != 0x44D80000u || hi != 0x45140000u) continue;
+  clear(address, 4u);
+  clear(address + 16u, 4u);
+  memcpy(ram + address, &new_lo, 4);
+  memcpy(ram + address + 16u, &new_hi, 4);
+ }
+}
+
 int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  size_t size, void (*clear)(uint32_t address, uint32_t bytes))
 {
@@ -685,6 +722,7 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
    memcpy(ram + 0x000FDE88u, &ui_flags, 4);
   }
  }
+ ttt_crowd_resume(ram, size, clear);
  return 1;
 }
 

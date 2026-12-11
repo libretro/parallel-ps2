@@ -148,6 +148,8 @@ static const lrps2_patch_write_t ttt_cable_67454c1e[] = {
  {0x00518BF8u, 0x010C0000u},
  {0x00518C00u, 0x00006980u},
  {0x00518C08u, 0x02CF0000u},
+ {0x00454340u, 0x44D30000u},
+ {0x00454350u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_e84c9242[] = {
  {0x000FDE84u, 0x45168000u},
@@ -291,6 +293,8 @@ static const lrps2_patch_write_t ttt_cable_e84c9242[] = {
  {0x00518AF8u, 0x010C0000u},
  {0x00518B00u, 0x00006980u},
  {0x00518B08u, 0x02CF0000u},
+ {0x00454240u, 0x44D30000u},
+ {0x00454250u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_0dd8941c[] = {
  {0x000FDE84u, 0x45168000u},
@@ -434,6 +438,8 @@ static const lrps2_patch_write_t ttt_cable_0dd8941c[] = {
  {0x0051CF78u, 0x010C0000u},
  {0x0051CF80u, 0x00006980u},
  {0x0051CF88u, 0x02CF0000u},
+ {0x004586F0u, 0x44D30000u},
+ {0x00458700u, 0x45168000u},
 };
 static const lrps2_patch_write_t ttt_cable_d07e8f35[] = {
  {0x000FDE84u, 0x45168000u},
@@ -577,6 +583,8 @@ static const lrps2_patch_write_t ttt_cable_d07e8f35[] = {
  {0x0051CF78u, 0x010C0000u},
  {0x0051CF80u, 0x00006980u},
  {0x0051CF88u, 0x02CF0000u},
+ {0x004586F0u, 0x44D30000u},
+ {0x00458700u, 0x45168000u},
 };
 typedef struct ttt_cable_display_profile
 {
