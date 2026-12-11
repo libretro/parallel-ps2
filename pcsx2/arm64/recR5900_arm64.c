@@ -187,6 +187,39 @@ static INLINE void LutClearAll(void) { if (s_lut) memzero_pages(s_lut, (size_t)k
 /* An s_lut entry may go in at np */
 static INLINE bool LutMay(u32 np) { return InRam(np) && !s_npage_poison[np >> 16]; }
 
+/* The key of the code at each 4K page of virtual memory: that of a page
+ * mapped onto RAM elsewhere (s_vpage VPAGE_ELSEWHERE, where the
+ * dispatcher takes keyed blocks), else 0. Kept by the virtual map's hook,
+ * for chains to find keyed blocks without the dispatcher. */
+static u32 s_vkey[0x100000];
+
+/* Keyed blocks the dispatcher has given out, by pc and key; a chain to a
+ * keyed pc looks there first. A record is held by address, so an entry
+ * goes stale only as its record does, which the chain checks. */
+#define kKeyCacheSize 4096
+static BlockRec* s_kcache[kKeyCacheSize];
+static INLINE u32 KeyCacheIdx(u32 pc, u32 key)
+{
+	return ((pc >> 2) ^ (key >> 12)) & (kKeyCacheSize - 1);
+}
+
+static void VPageKeys(u32 page)
+{
+	u32* kp = &s_vkey[page << 4];
+	u32 k;
+	if (!(s_vpage[page] & VPAGE_ELSEWHERE))
+	{
+		memset(kp, 0, 16 * sizeof(u32));
+		return;
+	}
+	for (k = 0; k < 16; k++)
+	{
+		u32 phys;
+		kp[k] = vtlb_VPagePhys((page << 16) + (k << 12), &phys) && InRam(phys)
+			? (phys & ~0xfffu) | 1u : 0;
+	}
+}
+
 static void VPageRoute(u32 page)
 {
 	const u32 va  = page << 16;
@@ -218,16 +251,24 @@ static void VMapChanged(u32 vaddr, u32 size)
 {
 	(void)size;
 	VPageRoute(vaddr >> 16);
+	VPageKeys(vaddr >> 16);
 }
 
 static void VPageRouteAll(void)
 {
 	u32 page;
+	for (page = 0; page < 0x10000; page++)
+		if (s_vpage[page] & VPAGE_ELSEWHERE)
+			memset(&s_vkey[page << 4], 0, 16 * sizeof(u32));
 	memset(s_vpage, 0, sizeof(s_vpage));
 	memset(s_npage_poison, 0, sizeof(s_npage_poison));
 	memset(&s_vpage[0x8000], VPAGE_OK, 0x4000);
 	for (page = 0; page < 0x10000; page++)
+	{
 		VPageRoute(page);
+		if (s_vpage[page] & VPAGE_ELSEWHERE)
+			VPageKeys(page);
+	}
 	vtlb_VMapChanged = VMapChanged;
 }
 
@@ -568,13 +609,13 @@ static a64_label s_ma_labels[kMaxBlockSites];
 typedef struct ExitPending { a64_label* slow; uint64_t evt; } ExitPending;
 static ExitPending s_exit_pending[kMaxBlockSites];
 static u32         s_exit_npending;
-static a64_label   s_exit_labels[kMaxBlockSites + 2];
+static a64_label   s_exit_labels[kMaxBlockSites + 3];
 static u32         s_exit_nlabels;
 /* A fresh exit label, valid until the block is placed. */
 static INLINE a64_label* ExitLabelNew(void)
 {
 	a64_label* l = &s_exit_labels[s_exit_nlabels++];
-	pxAssert(s_exit_nlabels <= kMaxBlockSites + 2);
+	pxAssert(s_exit_nlabels <= kMaxBlockSites + 3);
 	a64_label_init(l);
 	return l;
 }
@@ -582,6 +623,9 @@ static a64_label*                   s_stale = NULL; /* C.60: manual block failed
 static u32                      s_stale_pc = 0;
 u32 eeBlockValidate_arm64(BlockRec* r, u32 pc);
 static a64_label*                   s_blk_ret = NULL;
+/* A routed chain's way into a keyed block (EmitKeyedLookup), made for the
+ * block when one of its chains first needs it */
+static a64_label*                   s_blk_keyed = NULL;
 
 static INLINE void EmitMisalignGuard(a64_emit* m, u32 amask)
 {
@@ -3779,7 +3823,9 @@ static void EmitChainEpilogue(a64_emit* m)
 		a64_lsr_imm(m, A64_W(2), A64_W(1), 16);
 		a64_mov_imm(m, A64_X(0), ((uint64_t)(s_vpage)));
 		a64_ldrb(m, A64_W(2), a64_mem_ext(A64_X(0), A64_W(2), A64_UXTW, 0));
-		a64_tbz(m, A64_W(2), 0, s_blk_ret); /* not VPAGE_OK -> the dispatcher */
+		if (!s_blk_keyed)
+			s_blk_keyed = ExitLabelNew();
+		a64_tbz(m, A64_W(2), 0, s_blk_keyed); /* not VPAGE_OK -> a keyed block, or the dispatcher */
 		a64_bind(m, &unrouted);
 	}
 	/* C.40: try to chain FIRST, with the frame (and x19) still live --
@@ -3837,6 +3883,34 @@ static void EmitFrameRet(a64_emit* m)
  * computation. The due path (call the event test, then chain generically off
  * the possibly-redirected pc) is deferred to the block's stub area, so the
  * hot stream carries none of it -- same reasoning as C.51/C.53. */
+/* A routed chain to a pc (w1) in a page not VPAGE_OK: the keyed block the
+ * dispatcher last gave out for that pc under the page's key now, if its
+ * record still holds it, else the dispatcher. Out of line, once a block. */
+static void EmitKeyedLookup(a64_emit* m)
+{
+	a64_lsr_imm(m, A64_W(2), A64_W(1), 12);
+	a64_mov_imm(m, A64_X(0), ((uint64_t)(s_vkey)));
+	a64_ldr(m, A64_W(4), a64_mem_ext(A64_X(0), A64_W(2), A64_UXTW, 2)); /* key */
+	a64_cbz(m, A64_W(4), s_blk_ret); /* unmapped, or not RAM */
+	a64_lsr_imm(m, A64_W(2), A64_W(1), 2);
+	a64_eor_shift(m, A64_W(2), A64_W(2), A64_W(4), A64_LSR, 12);
+	a64_and_imm(m, A64_W(2), A64_W(2), kKeyCacheSize - 1); /* KeyCacheIdx */
+	a64_mov_imm(m, A64_X(0), ((uint64_t)(s_kcache)));
+	a64_ldr(m, A64_X(3), a64_mem_ext(A64_X(0), A64_W(2), A64_UXTW, 3));
+	a64_cbz(m, A64_X(3), s_blk_ret);
+	a64_ldr(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, pc)));
+	a64_cmp(m, A64_W(0), A64_W(1));
+	a64_b_cond(m, s_blk_ret, A64_NE);
+	a64_ldr(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, key)));
+	a64_cmp(m, A64_W(0), A64_W(4));
+	a64_b_cond(m, s_blk_ret, A64_NE);
+	a64_ldrb(m, A64_W(0), a64_mem_off(A64_X(3), offsetof(BlockRec, live)));
+	a64_cbz(m, A64_W(0), s_blk_ret);
+	a64_ldr(m, A64_X(3), a64_mem_off(A64_X(3), offsetof(BlockRec, fn)));
+	a64_add_imm(m, A64_X(3), A64_X(3), kChainEntryOffset);
+	a64_br(m, A64_X(3));
+}
+
 /* A keyed block's chain to a block on its own 4K page, under the same
  * mapping and so the same key: through the target's record, whose address
  * is baked in (records never move). A record freed and given to another
@@ -3921,6 +3995,11 @@ static void EmitExitStubs(a64_emit* m)
 		a64_mov_imm(m, A64_W(0), s_stale_pc);
 		a64_str(m, A64_W(0), RegsField(&cpuRegs.pc));
 		a64_b(m, s_blk_ret);
+	}
+	if (s_blk_keyed)
+	{
+		a64_bind(m, s_blk_keyed);
+		EmitKeyedLookup(m);
 	}
 	a64_bind(m, s_blk_ret);
 	EmitFrameRet(m);
@@ -4487,6 +4566,7 @@ static BlockFn CompileBlock(u32 pc)
 	s_exit_npending = 0; /* C.54 */
 	s_exit_nlabels = 0;
 	s_blk_ret = ExitLabelNew(); /* the block's one return tail */
+	s_blk_keyed = NULL;
 	memjit_write_begin(); /* W^X: code cache writable on this thread until the block is emitted */
 	masm = &masm_e;
 	a64_init_split(masm, start, JIT_WRITABLE(start), kCodeCacheSize - s_code_pos);
@@ -4659,6 +4739,7 @@ static BlockFn CompileBlock(u32 pc)
 	s_exit_npending = 0;
 	s_exit_nlabels = 0;
 	s_blk_ret = NULL;
+	s_blk_keyed = NULL;
 	s_code_pos += (sz + 15) & ~(size_t)15;
 
 	fn = ((BlockFn)(start));
@@ -4777,17 +4858,26 @@ static BlockFn BlockForKeyed(u32 pc, u32 key)
 	BlockFn f;
 	BlockRec* r = a64_blocks_find(&s_blocks, pc, key);
 	if (r && r->live)
+	{
+		s_kcache[KeyCacheIdx(pc, key)] = r;
 		return r->fn;
+	}
 	if (r)
 	{
 		BlockFn g = Revive(pc, r);
 		if (g)
+		{
+			s_kcache[KeyCacheIdx(pc, key)] = r;
 			return g;
+		}
 		a64_blocks_erase(&s_blocks, pc, key);
 	}
 	s_blk_key = key;
 	f = CompileBlock(pc);
 	s_blk_key = 0;
+	r = a64_blocks_find(&s_blocks, pc, key); /* none when it is run once only */
+	if (r && r->live && r->fn == f)
+		s_kcache[KeyCacheIdx(pc, key)] = r;
 	return f;
 }
 

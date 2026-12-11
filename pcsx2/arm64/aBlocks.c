@@ -9,6 +9,10 @@
 
 void a64_blocks_clear(a64_blocks* b)
 {
+	u32 i;
+	/* dead, for code or tables that hold a record's address */
+	for (i = 0; i < b->rec_top; i++)
+		b->recs[i].live = 0;
 	memset(b->hash, 0, (b->hash_mask + 1) * sizeof(u32));
 	memset(b->page_head, 0, b->npages * sizeof(u32));
 	b->rec_free = b->rec_top = b->nrecs = 0;
