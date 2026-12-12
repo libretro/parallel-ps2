@@ -213,6 +213,12 @@ const lrps2_patch_write_t* lrps2_patch_manager_expansion_boot(int index, size_t*
 size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect,
 		lrps2_patch_write_t *factors);
 
+/* Force game-side ground resource LOD independently of display/code options.
+ * Exact CRC and complete original/installed routine required; reversible. */
+int lrps2_patch_manager_ttt_ground_lod(uint32_t crc, int force_lod0,
+ const unsigned char* ram, size_t size,
+ void (*write_word)(uint32_t address, uint32_t value));
+
 #ifdef __cplusplus
 }
 #endif

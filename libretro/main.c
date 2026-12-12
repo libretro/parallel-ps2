@@ -3440,6 +3440,9 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static void patch_manager_apply_ttt(void)
 {
+ lrps2_patch_manager_ttt_ground_lod(ElfCRC, setting_pgs_disable_mipmaps,
+  eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
+
  if (!lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch))
  {
@@ -3465,6 +3468,9 @@ static void patch_manager_apply_ttt_display(void)
 
 void host_on_game_boot(void)
 {
+ lrps2_patch_manager_ttt_ground_lod(ElfCRC, setting_pgs_disable_mipmaps,
+  eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
+
  lrps2_patch_manager_display_apply_boot(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch);
  lrps2_patch_manager_display_apply_periodic(ElfCRC, eeMem->Main,

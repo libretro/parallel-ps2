@@ -1035,3 +1035,36 @@ unsigned lrps2_patch_manager_display_hz(int mode, unsigned fps)
 		return ttt_display_pal() ? 50 : 60;
 	return fps;
 }
+
+/* A game-side resource selector is independent of GS hardware mipmapping.
+ * Validate the complete routine before changing either instruction. Imported
+ * states may contain our complete pair, but never accept a partial pair. */
+#include "ttt/ground_lod.h"
+int lrps2_patch_manager_ttt_ground_lod(uint32_t crc, int force_lod0,
+ const unsigned char* ram, size_t size,
+ void (*write_word)(uint32_t address, uint32_t value))
+{
+ const struct ttt_ground_lod_profile* p = NULL;
+ uint32_t current, want;
+ size_t i;
+ int original = 1, installed = 1;
+ if (!ram || !write_word) return 0;
+ for (i = 0; i < COUNT(ttt_ground_lod_profiles); i++)
+  if (ttt_ground_lod_profiles[i].crc == crc) p = &ttt_ground_lod_profiles[i];
+ if (!p || p->address > size || size - p->address < sizeof(p->words)) return 0;
+ for (i = 0; i < COUNT(p->words); i++)
+ {
+  memcpy(&current, ram + p->address + 4u * i, 4u);
+  want = i == p->patch_index ? 0x03E00008u : i == p->patch_index + 1u ? 0x24020001u : p->words[i];
+  if (current != p->words[i]) original = 0;
+  if (current != want) installed = 0;
+ }
+ if (!original && !installed) return 0;
+ if ((force_lod0 && installed) || (!force_lod0 && original)) return 1;
+ for (i = p->patch_index; i < p->patch_index + 2u; i++)
+ {
+  want = force_lod0 ? (i == p->patch_index ? 0x03E00008u : 0x24020001u) : p->words[i];
+  write_word(p->address + 4u * i, want);
+ }
+ return 1;
+}
