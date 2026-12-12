@@ -145,6 +145,43 @@ int check_rr5_display(void)
 	CHECK(rr5_render_depth(0x00234567u, 0) == 0x02345670u);
 	CHECK(rr5_render_depth(0x02345671u, 1) > rr5_render_depth(0x00234567u, 0));
 	CHECK(rr5_render_depth(0xffffffffu, 1) == 0x0fffffffu);
+
+	/* Preserve the native filter for complete auxiliary feedback copies. */
+	for (b = 0; b < 2; b++)
+	{
+		uint64_t aux = b ? 0x0000000a6802abc0ull : 0x0000000a6802a300ull;
+		uint64_t cl = 5, tf = 0x60;
+		uint32_t dirty = 0;
+		CHECK(rr5_render_aux_min_filter(aux, 0x40, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(rr5_render_aux_min_filter(aux, 0x40, 0xa0046, 0x356, 0, 0, 10240, 3584, 0, 0, 10240, 3584));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x60, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x44, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x00, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux ^ 32u, 0x40, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux ^ ((uint64_t)1 << 20), 0x40, 0xa0000, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x40, 0xa015e, 0x356, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x40, 0xa0000, 0x256, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x40, 0xa0000, 0x346, 10240, 3584, 0, 0, 10240, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x40, 0xa0000, 0x356, 10240, 3584, 0, 0, 5120, 3584, 0, 0));
+		CHECK(!rr5_render_aux_min_filter(aux, 0x40, 0xa0000, 0x356, 10240, 3584, 0, 0, 0, 3584, 10240, 0));
+		rr5_render_restore_texture_state(&cl, 9, &tf, 0x40, &dirty, 7, 2);
+		CHECK(cl == 5 && tf == 0x40 && dirty == 7);
+		dirty = 0;
+		cl = 5;
+		tf = 0x60;
+		rr5_render_restore_texture_state(&cl, 9, &tf, 0x40, &dirty, 7, 1);
+		CHECK(cl == 9 && tf == 0x60 && dirty == 7);
+		dirty = 0;
+		cl = 5;
+		tf = 0x60;
+		rr5_render_restore_texture_state(&cl, 9, &tf, 0x40, &dirty, 7, 3);
+		CHECK(cl == 9 && tf == 0x40 && dirty == 7);
+		dirty = 0;
+		cl = 5;
+		tf = 0x60;
+		rr5_render_restore_texture_state(&cl, 9, &tf, 0x40, &dirty, 7, 0);
+		CHECK(cl == 5 && tf == 0x60 && dirty == 0);
+	}
 	ram = (unsigned char *)calloc(1, 0x400000);
 	CHECK(ram != NULL);
 	if (!ram)

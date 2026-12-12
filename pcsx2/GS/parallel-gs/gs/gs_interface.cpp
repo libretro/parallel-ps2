@@ -2892,6 +2892,7 @@ void GSInterface::drawing_kick_append()
 	VertexAttribute attr[3];
 	VertexPosition pos[3];
 	uint64_t saved_clamp = ctx.clamp.bits;
+	uint64_t saved_tex1 = ctx.tex1.bits;
 	unsigned atlas_changed = 0;
 
 	if (num_vertices == 1)
@@ -2948,6 +2949,17 @@ void GSInterface::drawing_kick_append()
 		}
 	}
 
+
+	if (field_display_width && quad && num_vertices == 2 &&
+		rr5_render_aux_min_filter(registers.ctx[prim.desc.CTXT].tex0.bits,
+			registers.ctx[prim.desc.CTXT].tex1.bits, registers.ctx[prim.desc.CTXT].frame.bits,
+			prim.bits, pos[0].pos.x, pos[0].pos.y, pos[1].pos.x, pos[1].pos.y,
+			attr[0].uv.x, attr[0].uv.y, attr[1].uv.x, attr[1].uv.y))
+	{
+		ctx.tex1.bits |= (uint64_t)1 << 5;
+		atlas_changed |= 2;
+		state_tracker.dirty_flags |= STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT;
+	}
 	/* Horizontal one-pixel menu bands must cover the enlarged raster,
 	 * rather than retaining a one-output-pixel line width. */
 	bool field_line = field_display_width && !quad && num_vertices == 2 &&
@@ -3021,7 +3033,8 @@ void GSInterface::drawing_kick_append()
 	// Check for degenerate BB. Can happen if primitive is clipped away completely by scissor.
 	if (bb.z < bb.x || bb.w < bb.y)
 	{
-		rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
+		rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
+		return;
 	}
 
 	bool is_parallelogram_candidate = false;
@@ -3051,7 +3064,8 @@ void GSInterface::drawing_kick_append()
 			         (render_pass.last_triangle_parallelogram_order.x << STATE_PARALLELOGRAM_PROVOKING_OFFSET);
 
 			render_pass.last_triangle_is_parallelogram_candidate = false;
-			rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
+			rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
+			return;
 		}
 
 		render_pass.last_triangle_parallelogram_order = order;
@@ -3221,7 +3235,8 @@ void GSInterface::drawing_kick_append()
 
 		if (bb.z < bb.x)
 		{
-			rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
+			rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
+			return;
 		}
 	}
 	else if (render_pass.can_fb_wraparound)
@@ -3284,7 +3299,7 @@ void GSInterface::drawing_kick_append()
 	// Mark state as explicitly not dirty now. If we ended up flushing render pass due to e.g. texture state,
 	// some dirty bits will remain set, despite not actually being dirty.
 	state_tracker.dirty_flags = 0;
-	rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
+	rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
 }
 
 template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>

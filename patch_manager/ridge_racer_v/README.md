@@ -43,6 +43,13 @@ texels visible in the native scissor. This prevents enlarged, half-line
 endpoints from reading neighboring atlas rows, including the stray
 red/white streak below the speedometer. Stock red HUD separators remain.
 
+The full-screen copies of the native auxiliary colour views retain their
+linear minification filter when the progressive destination is enlarged.
+This prevents nearest magnification from exposing the course-selection
+background's high-frequency mesh. The adjustment requires the observed
+complete one-to-one sprite and restores the transient sampler afterwards;
+subrectangles, other textures and native magnifying draws keep their filter.
+
 ## Full-height intro colour effect
 
 The original intro colour effect visits 70 framebuffer pages (640x224).

@@ -59,6 +59,29 @@ RR5_RENDER_INLINE int rr5_render_channel_tile(uint64_t texture, uint64_t clamp,
 		(alpha & (((uint64_t)255 << 32) | 255u)) == (((uint64_t)128 << 32) | 0x68u);
 }
 
+/* These two native auxiliary colour views are composed one-to-one into
+ * the main screen. Enlarging only the destination changes rho from one
+ * to magnification, selecting MMAG=nearest instead of the native linear
+ * minifier and exposing the background's high-frequency mesh texture.
+ * Preserve that filter only for the observed complete one-to-one FST
+ * copies; a native magnifying/subrect draw keeps its requested filter. */
+RR5_RENDER_INLINE int rr5_render_aux_min_filter(uint64_t texture, uint64_t tex1,
+	uint64_t frame, uint64_t prim, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+	unsigned u0, unsigned v0, unsigned u1, unsigned v1)
+{
+	unsigned base;
+	base = (unsigned)texture & 16383u;
+	if (!rr5_render_main(frame) || ((frame >> 24) & 63u) != 0 ||
+		(prim & 0x117u) != 0x116u || (base != 8960u && base != 11200u) ||
+		((texture >> 14) & 63u) != 10 || ((texture >> 20) & 63u) != 0 ||
+		((texture >> 26) & 15u) != 10 || ((texture >> 30) & 15u) != 9 ||
+		((tex1 >> 2) & 7u) != 0 || ((tex1 >> 6) & 7u) != 1 || (tex1 & 32u))
+		return 0;
+	return ((x0 == 0 && x1 == 640 * 16) || (x1 == 0 && x0 == 640 * 16)) &&
+		   ((y0 == 0 && y1 == 224 * 16) || (y1 == 0 && y0 == 224 * 16)) &&
+		   x0 == (int32_t)u0 && x1 == (int32_t)u1 && y0 == (int32_t)v0 && y1 == (int32_t)v1;
+}
+
 /* Byte-wise color lookup of one of the native 640x224 color buffers.
  * Page-offset views are used while the pass walks each native GS page. */
 RR5_RENDER_INLINE int rr5_render_colour_lookup(uint64_t texture, uint64_t clamp, unsigned *page)
@@ -169,6 +192,15 @@ RR5_RENDER_INLINE void rr5_render_restore_clamp(uint64_t *clamp, uint64_t saved,
 		*clamp = saved;
 		*dirty |= mask;
 	}
+}
+
+/* Restore renderer-owned sampler edits after every primitive path. */
+RR5_RENDER_INLINE void rr5_render_restore_texture_state(uint64_t* clamp,
+	uint64_t saved_clamp, uint64_t* tex1, uint64_t saved_tex1,
+	uint32_t* dirty, uint32_t mask, unsigned changed)
+{
+	rr5_render_restore_clamp(clamp, saved_clamp, dirty, mask, changed & 1u);
+	rr5_render_restore_clamp(tex1, saved_tex1, dirty, mask, changed & 2u);
 }
 
 RR5_RENDER_INLINE unsigned rr5_render_lower(unsigned value, unsigned n, unsigned d)
