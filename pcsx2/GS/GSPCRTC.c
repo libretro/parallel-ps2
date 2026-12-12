@@ -399,6 +399,8 @@ void gs_pcrtc_set_rects(gs_pcrtc* p, int display, GSRegDISPLAY displayReg, GSReg
 
 	d->FBP                = framebufferReg.FBP;
 	d->FBW                = framebufferReg.FBW;
+	if (GSConfig.RR5DisplayWidth && (framebufferReg.FBP == 0 || framebufferReg.FBP == 70))
+		d->FBW = GSConfig.RR5DisplayWidth == 720 ? 12 : 10;
 	d->PSM                = framebufferReg.PSM;
 	d->prevFramebufferReg = framebufferReg;
 

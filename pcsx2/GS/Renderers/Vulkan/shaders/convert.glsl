@@ -25,7 +25,7 @@ layout(location = 0) in vec2 v_tex;
 
 #if defined(ps_convert_rgba8_16bits) || defined(ps_convert_float32_32bits)
 layout(location = 0) out uint o_col0;
-#elif !defined(ps_datm1) && !defined(ps_datm0) && !defined(ps_datm1_rta_correction) && !defined(ps_datm0_rta_correction) && !defined(ps_convert_rgba8_float32) && !defined(ps_convert_rgba8_float24) && !defined(ps_convert_rgba8_float16) && !defined(ps_convert_rgb5a1_float16) && !defined(ps_convert_rgba8_float32_biln) && !defined(ps_convert_rgba8_float24_biln) && !defined(ps_convert_rgba8_float16_biln) && !defined(ps_convert_rgb5a1_float16_biln) && !defined(ps_depth_copy)
+#elif !defined(ps_datm1) && !defined(ps_datm0) && !defined(ps_datm1_rta_correction) && !defined(ps_datm0_rta_correction) && !defined(ps_convert_rgba8_float32) && !defined(ps_convert_rgba8_float24) && !defined(ps_convert_rgba8_float16) && !defined(ps_convert_rgb5a1_float16) && !defined(ps_convert_rgba8_float32_biln) && !defined(ps_convert_rgba8_float24_biln) && !defined(ps_convert_rgba8_float16_biln) && !defined(ps_convert_rgb5a1_float16_biln) && !defined(ps_depth_copy) && !defined(ps_rr5_depth_to_native)
 layout(location = 0) out vec4 o_col0;
 #endif
 
@@ -629,4 +629,13 @@ void main()
 }
 #endif
 
+#endif
+
+#ifdef ps_rr5_depth_to_native
+void ps_rr5_depth_to_native()
+{
+    // MAX stores the game's 24-bit Z shifted four places in the private Z32.
+    uint d = min(uint(min(sample_c(v_tex).r, 0.0625f) * exp2(32.0f)) >> 4, 0xFFFFFFu);
+    gl_FragDepth = float(d) * exp2(-32.0f);
+}
 #endif

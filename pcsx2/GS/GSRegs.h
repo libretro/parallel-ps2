@@ -700,6 +700,21 @@ REG_END2
 #endif
 REG_END2
 
+/* Physical FRAME access is separate from the hardware nine-bit field. */
+static INLINE u32 gs_frame_page_for_memory(const GIFRegFRAME* f, u32 bytes)
+{
+ return gs_frame_page_decode(f->U32[0], bytes);
+}
+static INLINE u32 gs_frame_block_for_memory(const GIFRegFRAME* f, u32 bytes)
+{
+ return gs_frame_page_for_memory(f, bytes) << 5;
+}
+static INLINE void gs_frame_set_page_for_memory(GIFRegFRAME* f, u32 page, u32 bytes)
+{
+ u32 mask=gs_depth_page_mask(bytes);
+ f->U32[0]=(f->U32[0]&~mask)|(page&mask);
+}
+
 REG64_(GIFReg, HWREG)
 	u32 DATA_LOWER;
 	u32 DATA_UPPER;

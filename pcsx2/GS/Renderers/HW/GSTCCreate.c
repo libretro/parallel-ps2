@@ -335,12 +335,12 @@ bool gs_tc_preload_target(const gs_tc_create_env* e, GIFRegTEX0 TEX0, const int 
 	const gs_tc_drop_env* const de = e->life->drop_env;
 	int hw_clear = HW_CLEAR_UNKNOWN, type;
 
-	if (dst->m_block_shift == 15 && dst->m_base_block >= GS_MAX_BLOCKS && psm_s->depth && valid_draw_size && supported_fmt)
+	if (dst->m_block_shift == 15 && dst->m_base_block >= GS_MAX_BLOCKS && valid_draw_size && supported_fmt)
 	{
 		int newrect[4], valid[4];
 		RGBAMask rgba;
 		/* Transfer records carry hardware-width addresses. They cannot
-		 * seed an upper-bank depth target. Restore its actual backing;
+		 * seed an upper-bank target. Restore its actual backing;
 		 * later dirty uploads use the memory-aware texture reader. */
 		rect_set(newrect, 0, 0, size[0], size[1]);
 		rect_set(valid, 0, 0, valid_size[0], valid_size[1]);
@@ -541,8 +541,7 @@ gs_tc_target* gs_tc_new_target_at(const gs_tc_create_env* e, GIFRegTEX0 TEX0, co
 	float scale, int type, bool used, u32 fbmask, bool is_frame, bool preload, bool preserve_target, const int draw_rect[4],
 	gs_tc_source* src, u32 bp, u32 bytes)
 {
-	if (!gs_tc_surface_address_valid(&TEX0, bp, bytes) ||
-		(bytes == 2u * VM_SIZE && bp >= GS_MAX_BLOCKS && (!gs_psm[TEX0.PSM].depth || type != GS_TC_DEPTH_STENCIL)))
+	if (!gs_tc_surface_address_valid(&TEX0, bp, bytes))
 		return NULL;
 	return tc_new_target_at(e, TEX0, size, valid_size, scale, type, used, fbmask, is_frame, preload, preserve_target,
 		draw_rect, src, bp, bytes);

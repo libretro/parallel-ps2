@@ -22,6 +22,7 @@
 #include "common/MathUtils.h"
 
 #include "GSRendererHW.h"
+#include "../../../../patch_manager/ridge_racer_v/gsdx_view.h"
 #include "GSSpriteSnap.h"
 #include "../../../../libretro/patch_manager.h"
 #include "../../GSUtil.h"
@@ -193,6 +194,7 @@ float GSRendererHW::GetUpscaleMultiplier()
 
 void GSRendererHW::Reset(bool hardware_reset)
 {
+	m_rr5_native_depth_draw = ~u64(0);
 	// Read back on CSR Reset, conditional downloading on render swap etc handled elsewhere.
 	if (!hardware_reset)
 		g_texture_cache->ReadbackAll();
@@ -297,7 +299,7 @@ GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
 		m_vr_output_bp[index] = rt->m_base_block;
 		m_vr_output_scale[index] = rt->m_scale;
 
-		const int delta = TEX0.TBP0 - rt->m_base_block;
+		const int delta = (GSConfig.RR5DisplayWidth ? rr5_render_texture_base(TEX0.U64, GSConfig.RR5DisplayWidth) : (u32)TEX0.TBP0) - rt->m_base_block;
 		if (delta > 0 && curFramebuffer.FBW != 0)
 		{
 			const int pages = delta >> 5u;
@@ -760,7 +762,7 @@ GSVector2i GSRendererHW::GetValidSize(const GSTextureCache::Source* tex)
 
 	// We can check if the next draw is doing the same from the next page, and assume it's a per line clear.
 	// Battlefield 2 does this.
-	int pages = ((m_mem.GetEndBlockAddressForMemory(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r) + 1) - m_cached_ctx.FRAME.Block()) >> 5;
+	int pages = ((m_mem.GetEndBlockAddressForMemory(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r) + 1) - gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) >> 5;
 	if (m_cached_ctx.FRAME.FBW > 1 && m_r.height() <= 64 && (pages % m_cached_ctx.FRAME.FBW) == 0 && m_env.CTXT[m_backed_up_ctx].FRAME.FBP == (m_cached_ctx.FRAME.FBP + pages) && NextDrawMatchesShuffle())
 		height = pcsx2_max_i(m_context->scissor.in.w, height);
 
@@ -802,8 +804,8 @@ GSVector2i GSRendererHW::GetValidSize(const GSTextureCache::Source* tex)
 		(tex && m_vt.m_primclass == GS_SPRITE_CLASS && frame_psm.bpp == 16 &&
 			GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16 &&
 			(tex->m_32_bits_fmt ||
-				(m_cached_ctx.TEX0.TBP0 != m_cached_ctx.FRAME.Block() && IsOpaque() && !(m_context->TEX1.MMIN & 1) &&
-					m_cached_ctx.FRAME.FBMSK && g_texture_cache->Has32BitTarget(m_cached_ctx.FRAME.Block()))));
+				(m_cached_ctx.TEX0.TBP0 != gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) && IsOpaque() && !(m_context->TEX1.MMIN & 1) &&
+					m_cached_ctx.FRAME.FBMSK && g_texture_cache->Has32BitTarget(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)))));
 	if (possible_texture_shuffle)
 	{
 		const u32 tex_width_pgs = (tex->m_target ? tex->m_from_target_TEX0.TBW : tex->m_TEX0.TBW);
@@ -833,14 +835,14 @@ GSVector2i GSRendererHW::GetTargetSize(const GSTextureCache::Source* tex, const 
 {
 	const GSVector2i valid_size = GetValidSize(tex);
 
-	return g_texture_cache->GetTargetSize(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, valid_size.x, valid_size.y, can_expand);
+	return g_texture_cache->GetTargetSize(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, valid_size.x, valid_size.y, can_expand);
 }
 
 
 
 bool GSRendererHW::TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool only_next_draw)
 {
-	const u32 start_bp = FRAME.Block();
+	const u32 start_bp = gs_frame_block_for_memory(&FRAME, m_mem.m_vm_bytes);
 	u32 new_bw = FRAME.FBW;
 	u32 new_psm = FRAME.PSM;
 
@@ -850,7 +852,7 @@ bool GSRendererHW::TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool on
 		if (next_ctx.FRAME.FBW != new_bw)
 		{
 			// Using it as a target/Z next (Superman Returns).
-			if (start_bp == next_ctx.FRAME.Block())
+			if (start_bp == gs_frame_block_for_memory(&next_ctx.FRAME, m_mem.m_vm_bytes))
 			{
 				new_bw = next_ctx.FRAME.FBW;
 				new_psm = next_ctx.FRAME.PSM;
@@ -936,7 +938,7 @@ bool GSRendererHW::IsStartingSplitClear()
 	// Remove any targets which are directly at the start.
 	if (IsDiscardingDstColor())
 	{
-		const u32 bp = m_cached_ctx.FRAME.Block();
+		const u32 bp = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::RenderTarget, bp, m_cached_ctx.FRAME.PSM);
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, bp, m_cached_ctx.FRAME.PSM);
 	}
@@ -957,7 +959,7 @@ bool GSRendererHW::ContinueSplitClear()
 	// Remove any targets which are directly at the start, since we checked this draw in the last.
 	if (IsDiscardingDstColor())
 	{
-		const u32 bp = m_cached_ctx.FRAME.Block();
+		const u32 bp = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::RenderTarget, bp, m_cached_ctx.FRAME.PSM);
 		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, bp, m_cached_ctx.FRAME.PSM);
 	}
@@ -973,13 +975,13 @@ bool GSRendererHW::ContinueSplitClear()
 
 bool GSRendererHW::CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_covered_by_this_draw) const
 {
-	const u32 end_block = m_mem.GetEndBlockAddressForMemory(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, r);
+	const u32 end_block = m_mem.GetEndBlockAddressForMemory(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, r);
 	if (pages_covered_by_this_draw)
 	{
-		if (end_block < m_cached_ctx.FRAME.Block())
-			*pages_covered_by_this_draw = ((((gs_depth_block_mask(m_mem.m_vm_bytes) + 1u) - end_block) + m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
+		if (end_block < gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes))
+			*pages_covered_by_this_draw = ((((gs_depth_block_mask(m_mem.m_vm_bytes) + 1u) - end_block) + gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
 		else
-			*pages_covered_by_this_draw = ((end_block - m_cached_ctx.FRAME.Block()) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
+			*pages_covered_by_this_draw = ((end_block - gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) + (GS_BLOCKS_PER_PAGE)) / GS_BLOCKS_PER_PAGE;
 	}
 
 	// must be changing FRAME
@@ -992,7 +994,7 @@ bool GSRendererHW::CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_co
 
 	// next FBP should point to the end of the rect
 	const GSDrawingContext& next_ctx = m_env.CTXT[m_backed_up_ctx];
-	if (next_ctx.FRAME.Block() != ((end_block + 1) & gs_depth_block_mask(m_mem.m_vm_bytes)) ||
+	if (gs_frame_block_for_memory(&next_ctx.FRAME, m_mem.m_vm_bytes) != ((end_block + 1) & gs_depth_block_mask(m_mem.m_vm_bytes)) ||
 		m_context->TEX0.U64 != next_ctx.TEX0.U64 ||
 		m_context->TEX1.U64 != next_ctx.TEX1.U64 || m_context->CLAMP.U64 != next_ctx.CLAMP.U64 ||
 		m_context->TEST.U64 != next_ctx.TEST.U64 || ((m_context->FRAME.U64 ^ next_ctx.FRAME.U64) & (~0x1FF)) != 0 ||
@@ -1019,7 +1021,7 @@ void GSRendererHW::FinishSplitClear()
 	if (m_split_clear_start.FBW <= 1 && m_split_clear_pages >= 16) // 1024 high
 		TryToResolveSinglePageFramebuffer(m_split_clear_start, false);
 
-	SetNewFRAME(m_split_clear_start.Block(), m_split_clear_start.FBW, m_split_clear_start.PSM);
+	SetNewFRAME(gs_frame_block_for_memory(&m_split_clear_start, m_mem.m_vm_bytes), m_split_clear_start.FBW, m_split_clear_start.PSM);
 	SetNewZBUF(m_split_clear_start_Z.Block(), m_split_clear_start_Z.PSM);
 	ReplaceVerticesWithSprite(
 		GetDrawRectForPages(m_split_clear_start.FBW, m_split_clear_start.PSM, m_split_clear_pages), GSVector2i(1, 1));
@@ -1084,7 +1086,7 @@ bool GSRendererHW::ChannelsSharedTEX0FRAME()
 
 bool GSRendererHW::IsTBPFrameOrZ(u32 tbp, bool frame_only)
 {
-	const bool is_frame = (m_cached_ctx.FRAME.Block() == tbp) && (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM));
+	const bool is_frame = (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == tbp) && (GSUtil::GetChannelMask(m_cached_ctx.FRAME.PSM) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM));
 	const bool is_z = (gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) == tbp) && (GSUtil::GetChannelMask(m_cached_ctx.ZBUF.PSM) & GSUtil::GetChannelMask(m_cached_ctx.TEX0.PSM));
 	if (!is_frame && !is_z)
 		return false;
@@ -1550,6 +1552,43 @@ void GSRendererHW::Draw()
 
 	RestoreScissor();
 
+	/* Auxiliary menus retain the native Z24 view of the full-height depth. */
+	if (GSConfig.RR5DisplayWidth && gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) < 512 &&
+		gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) != 0 &&
+		gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) != 70 &&
+		gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) != 140 &&
+		gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) == 140u * 32u)
+	{
+		const u32 full_bp = (512u + 2u * rr5_render_pages(GSConfig.RR5DisplayWidth)) * 32u;
+		GSTextureCache::Target* full = g_texture_cache->FindDepthTarget(full_bp);
+
+		GSTextureCache::Target* colour = g_texture_cache->GetExactTarget(full_bp, GSConfig.RR5DisplayWidth == 720 ? 12 : 10, GSTextureCache::RenderTarget, full_bp);
+		if (full && colour && colour->m_last_draw > full->m_last_draw)
+		{
+			g_gs_device->StretchRect(colour->m_texture, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), full->m_texture, GSVector4(0.0f, 0.0f, (float)full->m_texture->GetWidth(), (float)full->m_texture->GetHeight()), ShaderConvert::RGBA8_TO_FLOAT32, false);
+			full->m_last_draw = colour->m_last_draw;
+		}
+		if (full && full->m_texture && full->m_last_draw != m_rr5_native_depth_draw)
+		{
+			GIFRegTEX0 native;
+			native.U64 = 0;
+			native.TBP0 = 140u * 32u;
+			native.TBW = 10;
+			native.PSM = PSMZ24;
+			GSTextureCache::Target* dst = g_texture_cache->LookupTarget(native, GSVector2i(640, 224), 1.0f, GSTextureCache::DepthStencil, true);
+			if (!dst)
+				dst = g_texture_cache->CreateTarget(native, GSVector2i(640, 224), GSVector2i(640, 224), 1.0f, GSTextureCache::DepthStencil, true, 0, false, false);
+			if (dst)
+			{
+				const float scale = full->GetScale();
+				const GSVector4 sr(0.0f, 0.0f, (float)GSConfig.RR5DisplayWidth * scale / full->m_texture->GetWidth(), 480.0f * scale / full->m_texture->GetHeight());
+				g_gs_device->StretchRect(full->m_texture, sr, dst->m_texture, GSVector4(0, 0, 640, 224), GSConfig.RR5DisplayMode == 2 ? ShaderConvert::RR5_DEPTH_TO_NATIVE : ShaderConvert::DEPTH_COPY, false);
+				dst->UpdateValidity(GSVector4i(0, 0, 640, 224));
+				m_rr5_native_depth_draw = full->m_last_draw;
+			}
+		}
+	}
+
 	if (IsBadFrame())
 		return;
 
@@ -1561,7 +1600,7 @@ void GSRendererHW::Draw()
 		// Tomb Raider: Underworld does similar, except with R, G, B in separate palettes, therefore
 		// we need to split on those too.
 		const bool same_shuffle = IsPossibleChannelShuffle() && IsChannelShuffleIdentity(!m_channel_shuffle_page_copy) && m_last_channel_shuffle_fbmsk == m_context->FRAME.FBMSK &&
-							m_last_channel_shuffle_fbp <= m_context->FRAME.Block() && m_last_channel_shuffle_end_block > m_context->FRAME.Block();
+								  m_last_channel_shuffle_fbp <= gs_frame_block_for_memory(&m_context->FRAME, m_mem.m_vm_bytes) && m_last_channel_shuffle_end_block > gs_frame_block_for_memory(&m_context->FRAME, m_mem.m_vm_bytes);
 
 		// A draw of the same shuffle is a repeat only where it lands on
 		// what was drawn already; the rest of a page, or a later page, is
@@ -1651,9 +1690,9 @@ void GSRendererHW::Draw()
 	if (m_present.vr_active)
 	{
 		if (zm == 0)
-			VRDepthDrawn(m_cached_ctx.FRAME.Block(), gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), m_cached_ctx.ZBUF.PSM);
+			VRDepthDrawn(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), m_cached_ctx.ZBUF.PSM);
 		if ((fm & fm_mask) != fm_mask)
-			VRColorDrawn(m_cached_ctx.FRAME.Block());
+			VRColorDrawn(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes));
 	}
 
 	// It is allowed to use the depth and rt at the same location. However at least 1 must
@@ -1757,11 +1796,11 @@ void GSRendererHW::Draw()
 	bool preserve_depth =
 		not_writing_to_all || (!no_ds && (!all_depth_tests_pass || !m_cached_ctx.DepthWrite() || m_cached_ctx.TEST.ATE));
 
-	const u32 frame_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
+	const u32 frame_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
 
 	// This is a first pass, but it could be disabled further down.
-	bool tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= m_cached_ctx.FRAME.Block() &&
-		m_cached_ctx.TEX0.TBP0 < frame_end_bp);
+	bool tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) &&
+					  m_cached_ctx.TEX0.TBP0 < frame_end_bp);
 	bool preserve_rt_rgb = (!no_rt && (!IsDiscardingDstRGB() || not_writing_to_all || tex_is_rt));
 	bool preserve_rt_alpha =
 		(!no_rt && (!IsDiscardingDstAlpha() || not_writing_to_all ||
@@ -1792,7 +1831,7 @@ void GSRendererHW::Draw()
 	// A channel shuffle is drawn as a copy of the channel a sprite reads, so
 	// only a draw whose sprites read the texels under them (or a page copy's)
 	// is one; any other read of the target's bytes is drawn as the GS does.
-	if (!m_channel_shuffle && m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 &&
+	if (!m_channel_shuffle && gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0 &&
 		IsPossibleChannelShuffle() && IsChannelShuffleIdentity(!IsPageCopy()))
 	{
 		// Special post-processing effect
@@ -1821,7 +1860,7 @@ void GSRendererHW::Draw()
 		 * its addressing: it is told by it, and fetches by position. */
 		if (DrawWithinPage(m_cached_ctx.FRAME.PSM) && !IsPossibleChannelShuffle())
 			page_in_draw = (m_r.y / fpgs.y) * pcsx2_max_i(m_cached_ctx.FRAME.FBW, 1) + m_r.x / fpgs.x;
-		GSTextureCache::Target* owner = g_texture_cache->FindPageOwner(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, page_x, page_y, page_in_draw);
+		GSTextureCache::Target* owner = g_texture_cache->FindPageOwner(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, page_x, page_y, page_in_draw);
 		if (owner && page_in_draw >= 0)
 		{
 			page_x -= (m_r.x / fpgs.x) * fpgs.x;
@@ -1834,7 +1873,7 @@ void GSRendererHW::Draw()
 			g_texture_cache->WidenTarget(owner, page_x + m_r.z);
 		if (owner && (m_r.x < 0 || m_r.y < 0 || page_x + m_r.z > owner->m_unscaled_size.x || page_y + m_r.w > owner->m_unscaled_size.y))
 			owner = nullptr;
-		const u32 blocks = owner ? (m_cached_ctx.FRAME.Block() - owner->m_base_block) : 0;
+		const u32 blocks = owner ? (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) - owner->m_base_block) : 0;
 		const bool move_depth = owner && !no_ds;
 		if (move_depth && (gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) < blocks || !g_texture_cache->HasTargetAt(gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) - blocks, owner->m_TEX0.TBW)))
 			owner = nullptr;
@@ -1942,7 +1981,7 @@ void GSRendererHW::Draw()
 		if (is_zero_color_clear || is_zero_depth_clear || height_invalid)
 		{
 			const u32 rt_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(
-				m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
+				gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
 			const u32 ds_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(
 				gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.PSM, m_r);
 			// If this is a partial clear of a larger buffer, we can't invalidate the target, since we'll be losing data
@@ -1950,7 +1989,7 @@ void GSRendererHW::Draw()
 			GSTextureCache::Target* tgt;
 			const bool overwriting_whole_rt =
 				(no_rt || height_invalid ||
-					(tgt = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW,
+					(tgt = g_texture_cache->GetExactTarget(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW,
 						 GSTextureCache::RenderTarget, rt_end_bp)) == nullptr ||
 					m_r.rintersect(tgt->m_valid).eq(tgt->m_valid));
 			const bool overwriting_whole_ds =
@@ -1971,7 +2010,7 @@ void GSRendererHW::Draw()
 					const GSVector2i target_size = GetValidSize(nullptr);
 					if (!no_rt && is_zero_color_clear)
 					{
-						g_texture_cache->GetTargetSize(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM,
+						g_texture_cache->GetTargetSize(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM,
 							target_size.x, target_size.y);
 					}
 					if (!no_ds && is_zero_depth_clear)
@@ -2112,11 +2151,11 @@ void GSRendererHW::Draw()
 		bool shuffle_target = false;
 		if (!no_rt && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16)
 		{
-			if (m_cached_ctx.FRAME.Block() != m_cached_ctx.TEX0.TBP0)
+			if (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) != m_cached_ctx.TEX0.TBP0)
 			{
 				// FBW is going to be wrong for channel shuffling into a new target, so take it from the source.
 				FRAME_TEX0.U64 = 0;
-				FRAME_TEX0.TBP0 = m_cached_ctx.FRAME.Block();
+				FRAME_TEX0.TBP0 = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 				FRAME_TEX0.TBW = (m_channel_shuffle && src->m_target) ? src->m_from_target_TEX0.TBW : m_cached_ctx.FRAME.FBW;
 				FRAME_TEX0.PSM = m_cached_ctx.FRAME.PSM;
 
@@ -2148,7 +2187,7 @@ void GSRendererHW::Draw()
 				shuffle_target = shuffle_coords && draw_width == 8 && draw_width == read_width;
 			}
 		}
-		const bool possible_shuffle = !no_rt && (((shuffle_target && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16) || (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 && ((m_cached_ctx.TEX0.PSM & 0x6) || m_cached_ctx.FRAME.PSM != m_cached_ctx.TEX0.PSM))) || IsPossibleChannelShuffle());
+		const bool possible_shuffle = !no_rt && (((shuffle_target && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16) || (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0 && ((m_cached_ctx.TEX0.PSM & 0x6) || m_cached_ctx.FRAME.PSM != m_cached_ctx.TEX0.PSM))) || IsPossibleChannelShuffle());
 		const bool need_aem_color = GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 24 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].pal == 0 && ((PRIM->ABE && m_context->ALPHA.C == 0) || IsDiscardingDstAlpha()) && m_draw_env->TEXA.AEM;
 		const u32 color_mask = (m_vt.m_max.c > GSVector4i::zero()).mask();
 		const bool texture_function_color = m_cached_ctx.TEX0.TFX == TFX_DECAL || (color_mask & 0xFFF) || (m_cached_ctx.TEX0.TFX > TFX_DECAL && (color_mask & 0xF000));
@@ -2163,15 +2202,16 @@ void GSRendererHW::Draw()
 			m_process_texture = false;
 		else
 		{
-			src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, env.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME.Block(), req_color, req_alpha) :
-				g_texture_cache->LookupSource(true, TEX0, env.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmapMode >= GS_MIPMAP_ENABLED || GSConfig.TriFilter == GS_TRIFILTER_FORCED) ? &hash_lod_range : nullptr,
-					possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME.Block(), req_color, req_alpha);
+			src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, env.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), req_color, req_alpha) :
+								  g_texture_cache->LookupSource(true, TEX0, env.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmapMode >= GS_MIPMAP_ENABLED || GSConfig.TriFilter == GS_TRIFILTER_FORCED) ? &hash_lod_range : nullptr,
+									  possible_shuffle, m_vt.IsLinear(), gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), req_color, req_alpha);
 
 			if (!src)
 			{
 				CleanupDraw(true);
 				return;
 			}
+
 
 			// We don't know the alpha range of direct sources when we first tried to optimize the alpha test.
 			// Moving the texture lookup before the ATST optimization complicates things a lot, so instead,
@@ -2223,8 +2263,9 @@ void GSRendererHW::Draw()
 	 * drawn without the offsets that move a draw (see SetupIA). */
 	if (m_vt.m_primclass == GS_SPRITE_CLASS && GetUpscaleMultiplier() > 1.0f && !GSConfig.UserHacks_MergePPSprite &&
 		!((GSConfig.UserHacks_HalfPixelOffset == GS_HPO_NORMAL || GSConfig.UserHacks_HalfPixelOffset == GS_HPO_SPECIAL ||
-			GSConfig.UserHacks_HalfPixelOffset == GS_HPO_SPECIAL_AGGRESSIVE) && src && src->m_target) &&
-		!(IsPossibleChannelShuffle() && (!src || src->m_target || m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)) &&
+			  GSConfig.UserHacks_HalfPixelOffset == GS_HPO_SPECIAL_AGGRESSIVE) &&
+			src && src->m_target) &&
+		!(IsPossibleChannelShuffle() && (!src || src->m_target || gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0)) &&
 		!(src && GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].bpp == 16 && GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].bpp == 16))
 	{
 		/* A field shown whole: a sprite that takes more texel rows than it
@@ -2291,13 +2332,13 @@ void GSRendererHW::Draw()
 	// This upscaling hack is for games which construct P8 textures by drawing a bunch of small sprites in C32,
 	// then reinterpreting it as P8. We need to keep the off-screen intermediate textures at native resolution,
 	// but not propagate that through to the normal render targets. Test Case: Crash Wrath of Cortex.
-	if (no_ds && src && !m_channel_shuffle && src->m_from_target && (GSConfig.UserHacks_NativePaletteDraw || (src->m_from_target->m_downscaled && scale_draw <= 1)) && src->m_scale == 1.0f && (src->m_TEX0.PSM == PSMT8 || src->m_base_block == m_cached_ctx.FRAME.Block()))
+	if (no_ds && src && !m_channel_shuffle && src->m_from_target && (GSConfig.UserHacks_NativePaletteDraw || (src->m_from_target->m_downscaled && scale_draw <= 1)) && src->m_scale == 1.0f && (src->m_TEX0.PSM == PSMT8 || src->m_base_block == gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)))
 		target_scale = 1.0f;
 
 	if (!m_process_texture && tex_is_rt)
 	{
-		tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= m_cached_ctx.FRAME.Block() &&
-			m_cached_ctx.TEX0.TBP0 < frame_end_bp);
+		tex_is_rt = (m_process_texture && m_cached_ctx.TEX0.TBP0 >= gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) &&
+					 m_cached_ctx.TEX0.TBP0 < frame_end_bp);
 		preserve_rt_rgb = (!no_rt && (!IsDiscardingDstRGB() || not_writing_to_all || tex_is_rt));
 		preserve_rt_alpha =
 			(!no_rt && (!IsDiscardingDstAlpha() || not_writing_to_all ||
@@ -2311,7 +2352,7 @@ void GSRendererHW::Draw()
 	{
 		// FBW is going to be wrong for channel shuffling into a new target, so take it from the source.
 		FRAME_TEX0.U64 = 0;
-		FRAME_TEX0.TBP0 = m_cached_ctx.FRAME.Block();
+		FRAME_TEX0.TBP0 = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 		FRAME_TEX0.TBW = (m_channel_shuffle && !ShuffleKeepsLayout()) ? src->m_from_target_TEX0.TBW : m_cached_ctx.FRAME.FBW;
 		FRAME_TEX0.PSM = m_cached_ctx.FRAME.PSM;
 
@@ -2330,7 +2371,7 @@ void GSRendererHW::Draw()
 
 		rt = g_texture_cache->LookupTarget(FRAME_TEX0, t_size, ((src && src->m_scale != 1) && GSConfig.UserHacks_NativeScaling == GS_NATIVE_SCALING_NORMAL && !possible_shuffle) ? GetTextureScaleFactor() : target_scale, GSTextureCache::RenderTarget, true,
 			fm, false, force_preload, preserve_rt_rgb, preserve_rt_alpha, unclamped_draw_rect, possible_shuffle, is_possible_mem_clear && FRAME_TEX0.TBP0 != gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), GSConfig.UserHacks_NativeScaling != GS_NATIVE_SCALING_OFF && preserve_downscale_draw && is_possible_mem_clear != ClearType::NormalClear,
-			nullptr, src ? src->m_from_target : nullptr);
+			nullptr, src ? src->m_from_target : nullptr, gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes));
 		if (rt)
 			g_texture_cache->SeedSubTargetFromEnclosing(rt);
 
@@ -2342,7 +2383,7 @@ void GSRendererHW::Draw()
 				const bool is_zero_color_clear = (GetConstantDirectWriteMemClearColor() == 0 && !preserve_rt_color);
 				const bool is_zero_depth_clear = (GetConstantDirectWriteMemClearDepth() == 0 && !preserve_depth);
 				const u32 rt_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(
-					m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
+					gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
 				const u32 ds_end_bp = m_mem.GetUnwrappedEndBlockAddressForMemory(
 					gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.PSM, m_r);
 				TryGSMemClear(no_rt, preserve_rt_color, is_zero_color_clear, rt_end_bp,
@@ -2353,7 +2394,7 @@ void GSRendererHW::Draw()
 			}
 
 			rt = g_texture_cache->CreateTarget(FRAME_TEX0, t_size, GetValidSize(src), (scale_draw < 0 && is_possible_mem_clear != ClearType::NormalClear) ? src->m_from_target->GetScale() : target_scale, GSTextureCache::RenderTarget, true,
-				fm, false, force_preload, preserve_rt_color || possible_shuffle, m_r, src);
+				fm, false, force_preload, preserve_rt_color || possible_shuffle, m_r, src, gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes));
 			if (!rt)
 			{
 				CleanupDraw(true);
@@ -2396,7 +2437,7 @@ void GSRendererHW::Draw()
 		ZBUF_TEX0.PSM = m_cached_ctx.ZBUF.PSM;
 
 		ds = g_texture_cache->LookupTarget(ZBUF_TEX0, t_size, target_scale, GSTextureCache::DepthStencil,
-			m_cached_ctx.DepthWrite(), 0, false, force_preload, preserve_depth, preserve_depth, unclamped_draw_rect, IsPossibleChannelShuffle(), is_possible_mem_clear && physical_zbuf_bp != m_cached_ctx.FRAME.Block(),
+			m_cached_ctx.DepthWrite(), 0, false, force_preload, preserve_depth, preserve_depth, unclamped_draw_rect, IsPossibleChannelShuffle(), is_possible_mem_clear && physical_zbuf_bp != gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes),
 			false, rt, src ? src->m_from_target : nullptr, physical_zbuf_bp);
 		if (!ds)
 		{
@@ -2426,14 +2467,14 @@ void GSRendererHW::Draw()
 		{
 			// If TEX0 == FBP, we're going to have a source left in the TC.
 			// That source will get used in the actual draw unsafely, so kick it out.
-			if (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)
+			if (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0)
 				g_texture_cache->InvalidateVideoMem(context->offset.fb, m_r, false);
 
 			CleanupDraw(true);
 			return;
 		}
 
-		if ((src->m_target || (m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0)) && IsPossibleChannelShuffle() &&
+		if ((src->m_target || (gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0)) && IsPossibleChannelShuffle() &&
 			IsChannelShuffleIdentity(!IsPageCopy()))
 		{
 			if (!src->m_target)
@@ -2441,6 +2482,7 @@ void GSRendererHW::Draw()
 				g_texture_cache->ReplaceSourceTexture(src, rt->GetTexture(), rt->GetScale(), rt->GetUnscaledSize(), nullptr, true);
 				src->m_from_target = rt;
 				src->m_from_target_TEX0 = rt->m_TEX0;
+				src->m_from_target_base_block = rt->m_base_block;
 				src->m_target = true;
 				src->m_target_direct = true;
 				src->m_valid_rect = rt->m_valid;
@@ -2617,7 +2659,7 @@ void GSRendererHW::Draw()
 					rt->m_valid_alpha_high = false;
 			}
 			rt->m_TEX0 = FRAME_TEX0;
-			rt->m_base_block = FRAME_TEX0.TBP0;
+			rt->m_base_block = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 		}
 
 		if (ds && (!is_possible_mem_clear || ds->m_TEX0.PSM != ZBUF_TEX0.PSM || (rt && ds->m_TEX0.TBW != rt->m_TEX0.TBW)))
@@ -2893,7 +2935,7 @@ void GSRendererHW::Draw()
 			m_texture_shuffle_info ? GetEffectiveTextureShuffleFbmsk() : fm);
 
 		// Remove overwritten Zs at the FBP.
-		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, m_cached_ctx.FRAME.Block(),
+		g_texture_cache->InvalidateVideoMemType(GSTextureCache::DepthStencil, gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes),
 			m_cached_ctx.FRAME.PSM, m_texture_shuffle_info ? GetEffectiveTextureShuffleFbmsk() : fm, false, ds);
 	}
 
@@ -3038,6 +3080,16 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy)
 
 		case GS_LINE_CLASS:
 			{
+				float footprint[2];
+				if (features.vs_expand && rr5_gsdx_line_footprint(m_cached_ctx.FRAME.U64, GSConfig.RR5DisplayWidth, footprint))
+				{
+					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
+					m_conf.vs.expand = GSHWDrawConfig::VSExpand::Line;
+					m_conf.cb_vs.point_size = GSVector2(16.0f * sx * footprint[0], 16.0f * sy * footprint[1]);
+					m_conf.indices_per_prim = 6;
+					ExpandLineIndices();
+					break;
+				}
 				m_conf.topology = GSHWDrawConfig::Topology::Line;
 				m_conf.indices_per_prim = 2;
 				if (unscale_pt_ln)
@@ -4369,7 +4421,7 @@ __ri void GSRendererHW::HandleTextureHazards(const GSTextureCache::Target* rt, c
 		src_target = rt;
 	}
 	// Be careful of single page channel shuffles where depth is the source but it's not going to the same place, we can't read this directly.
-	else if (ds && m_conf.tex == m_conf.ds && (!m_channel_shuffle || !rt || (int)(m_cached_ctx.FRAME.Block() - rt->m_base_block) == (int)(gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) - ds->m_base_block)))
+	else if (ds && m_conf.tex == m_conf.ds && (!m_channel_shuffle || !rt || (int)(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) - rt->m_base_block) == (int)(gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) - ds->m_base_block)))
 	{
 		// GL, Vulkan (in General layout), not DirectX!
 		const bool can_read_current_depth_buffer = g_gs_device->Features().test_and_sample_depth;
@@ -4563,7 +4615,7 @@ bool GSRendererHW::CanDrawRuns()
 
 	if (!PRIM->TME || (pc != GS_SPRITE_CLASS && pc != GS_TRIANGLE_CLASS))
 		return false;
-	if (ctx->TEX0.TBP0 != ctx->FRAME.Block() || ctx->TEX0.PSM != ctx->FRAME.PSM || ctx->TEX0.TBW != ctx->FRAME.FBW)
+	if (ctx->TEX0.TBP0 != gs_frame_block_for_memory(&ctx->FRAME, m_mem.m_vm_bytes) || ctx->TEX0.PSM != ctx->FRAME.PSM || ctx->TEX0.TBW != ctx->FRAME.FBW)
 		return false;
 	if ((ctx->TEX0.PSM != PSMCT32 && ctx->TEX0.PSM != PSMCT24) || ctx->FRAME.FBMSK != 0)
 		return false;
@@ -4978,7 +5030,7 @@ void GSRendererHW::CleanupDraw(bool invalidate_temp_src)
 
 	// Restore offsets.
 	if ((m_context->FRAME.U32[0] ^ m_cached_ctx.FRAME.U32[0]) & 0x3f3f01ff)
-		m_context->offset.fb = m_mem.GetOffset(m_context->FRAME.Block(), m_context->FRAME.FBW, m_context->FRAME.PSM);
+		m_context->offset.fb = m_mem.GetOffset(gs_frame_block_for_memory(&m_context->FRAME, m_mem.m_vm_bytes), m_context->FRAME.FBW, m_context->FRAME.PSM);
 	if ((m_context->ZBUF.U32[0] ^ m_cached_ctx.ZBUF.U32[0]) & 0x3f0001ff)
 		m_context->offset.zb = m_mem.GetOffset(gs_zbuf_block_for_memory(&m_context->ZBUF, m_mem.m_vm_bytes), m_context->FRAME.FBW, m_context->ZBUF.PSM);
 }
@@ -5777,7 +5829,7 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDraw()
 
 	// Writing to the framebuffer for output. We're not interested. - Note: This stops NFS HP2 Busted screens working, but they're glitchy anyway
 	// what NFS HP2 really needs is a kind of shuffle with mask, 32bit target is interpreted as 16bit and masked.
-	if ((m_regs->DISP[0].DISPFB.Block() == m_cached_ctx.FRAME.Block()) || (m_regs->DISP[1].DISPFB.Block() == m_cached_ctx.FRAME.Block()) ||
+	if ((m_regs->DISP[0].DISPFB.Block() == gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) || (m_regs->DISP[1].DISPFB.Block() == gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) ||
 		(m_process_texture && ((m_regs->DISP[0].DISPFB.Block() == m_cached_ctx.TEX0.TBP0) || (m_regs->DISP[1].DISPFB.Block() == m_cached_ctx.TEX0.TBP0)) && !(m_mem.m_clut.IsInvalid() & 2)))
 		return CLUTDrawTestResult::NotCLUTDraw;
 
@@ -5971,7 +6023,7 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 
 	if (PRIM->ABE && m_vt.m_eq.rgba == 0xffff && !m_context->ALPHA.IsOpaque(GetAlphaMinMax().min, GetAlphaMinMax().max))
 	{
-		GSTextureCache::Target* rt = g_texture_cache->GetTargetWithSharedBits(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.PSM);
+		GSTextureCache::Target* rt = g_texture_cache->GetTargetWithSharedBits(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.PSM);
 
 		if (!rt)
 			return true;
@@ -5986,7 +6038,7 @@ bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_t
 
 void GSRendererHW::SetNewFRAME(u32 bp, u32 bw, u32 psm)
 {
-	m_cached_ctx.FRAME.FBP = bp >> 5;
+	gs_frame_set_page_for_memory(&m_cached_ctx.FRAME, bp >> 5, m_mem.m_vm_bytes);
 	m_cached_ctx.FRAME.FBW = bw;
 	m_cached_ctx.FRAME.PSM = psm;
 	m_context->offset.fb = m_mem.GetOffset(bp, bw, psm);
@@ -6276,7 +6328,7 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 			// Alpha is masked, if the alpha is black anyways, and Z is writing to alpha, then just allow it. Tony Hawk Pro Skater 4 doesn't use the alpha channel but does this messy double clear.
 			if (frame_psm.trbpp == 32 && zbuf_psm.trbpp == 32 && m_vt.m_max.c.a == 0 && m_vt.m_max.p.z < 0x1000000)
 			{
-				GSTextureCache::Target* frame = g_texture_cache->GetExactTarget(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, m_cached_ctx.FRAME.Block());
+				GSTextureCache::Target* frame = g_texture_cache->GetExactTarget(gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, GSTextureCache::RenderTarget, gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes));
 
 				if (frame && frame->m_alpha_max > 0)
 					return false;
@@ -6298,7 +6350,7 @@ bool GSRendererHW::DetectDoubleHalfClear(bool& no_rt, bool& no_ds)
 		return false;
 
 	// Frame and depth pointer can be inverted
-	const bool clear_depth = (m_cached_ctx.FRAME.FBP > gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes));
+	const bool clear_depth = (gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) > gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes));
 	const u32 base = clear_depth ? gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) : m_cached_ctx.FRAME.FBP;
 	const u32 half = clear_depth ? m_cached_ctx.FRAME.FBP : gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes);
 	const bool enough_bits = (frame_psm.trbpp == zbuf_psm.trbpp);
@@ -6465,7 +6517,7 @@ bool GSRendererHW::DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_m
 {
 	// This function handles the case where the game points FRAME and ZBP at the same page, and both FRAME and Z
 	// write the same bits. A few games do this, including Flatout 2, DMC3, Ratchet & Clank, Gundam, and Superman.
-	if (m_cached_ctx.FRAME.FBP != gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) || m_cached_ctx.ZBUF.ZMSK)
+	if (gs_frame_page_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) != gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) || m_cached_ctx.ZBUF.ZMSK)
 		return false;
 
 	// Frame and Z aren't writing any overlapping bits.
@@ -6605,13 +6657,13 @@ bool GSRendererHW::TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_r
 			g_texture_cache->InvalidateVideoMem(m_context->offset.fb, m_r, false);
 			g_texture_cache->InvalidateContainedTargets(
 				m_mem.GetStartBlockAddressForMemory(
-					m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r),
+					gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r),
 				rt_end_bp, m_cached_ctx.FRAME.PSM);
 
 			GSUploadQueue clear_queue;
 			clear_queue.draw = s_n;
 			clear_queue.rect = m_r;
-			clear_queue.blit.DBP = m_cached_ctx.FRAME.Block();
+			clear_queue.blit.DBP = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
 			clear_queue.blit.DBW = m_cached_ctx.FRAME.FBW;
 			clear_queue.blit.DPSM = m_cached_ctx.FRAME.PSM;
 			clear_queue.zero_clear = true;
@@ -6766,7 +6818,7 @@ bool GSRendererHW::OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Sourc
 		const int th = static_cast<int>(1 << m_cached_ctx.TEX0.TH);
 
 		// Compute the Bottom of texture rectangle
-		const int offset = (m_cached_ctx.TEX0.TBP0 - m_cached_ctx.FRAME.Block()) / m_cached_ctx.TEX0.TBW;
+		const int offset = (m_cached_ctx.TEX0.TBP0 - gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes)) / m_cached_ctx.TEX0.TBW;
 		GSVector4i r_texture(r_draw);
 		r_texture.y -= offset;
 		r_texture.w -= offset;
@@ -6909,8 +6961,8 @@ int GSRendererHW::IsScalingDraw(GSTextureCache::Source* src, bool no_gaps)
 		return -1;
 
 	const GSDrawingContext& next_ctx = m_env.CTXT[m_env.PRIM.CTXT];
-	const bool next_tex0_is_draw = m_env.PRIM.TME && next_ctx.TEX0.TBP0 == m_cached_ctx.FRAME.Block() && next_ctx.TEX1.MMAG == 1;
-	if (!PRIM->TME || (m_context->TEX1.MMAG != 1 && !next_tex0_is_draw) || m_vt.m_primclass < GS_TRIANGLE_CLASS || m_cached_ctx.FRAME.Block() == m_cached_ctx.TEX0.TBP0 ||
+	const bool next_tex0_is_draw = m_env.PRIM.TME && next_ctx.TEX0.TBP0 == gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) && next_ctx.TEX1.MMAG == 1;
+	if (!PRIM->TME || (m_context->TEX1.MMAG != 1 && !next_tex0_is_draw) || m_vt.m_primclass < GS_TRIANGLE_CLASS || gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes) == m_cached_ctx.TEX0.TBP0 ||
 		IsMipMapDraw() || GSLocalMemory::m_psm[m_cached_ctx.TEX0.PSM].trbpp <= 8)
 		return 0;
 

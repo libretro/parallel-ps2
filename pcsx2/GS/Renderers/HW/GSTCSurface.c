@@ -425,7 +425,8 @@ void gs_tc_source_set_pages(gs_tc_source* s, gs_local_memory* mem, int preloadin
 	 * which is. So the target's base: otherwise, offset and with the
 	 * target invalidated outside what covers us, we would not be removed. */
 	const GIFRegTEX0* base = (s->m_target && s->m_region.bits != 0) ? &s->m_from_target_TEX0 : &s->m_TEX0;
-	const gs_offset off = gs_offset_make(&gs_psm[base->PSM].info, base->TBP0, base->TBW, base->PSM);
+	const u32 bp = (s->m_target && s->m_region.bits != 0) ? (s->m_from_target_base_block ? s->m_from_target_base_block : base->TBP0) : s->m_base_block;
+	const gs_offset off = gs_offset_make(&gs_psm[base->PSM].info, bp, base->TBW, base->PSM);
 	int r[4];
 
 	s->m_repeating = !s->m_from_hash_cache && tc_tex0_repeating(&s->m_TEX0)

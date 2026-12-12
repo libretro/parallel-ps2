@@ -10,6 +10,7 @@
 #include "../../gs_rect.h"
 #include "../../gs_vector.h"
 #include "../Common/GSDeviceBase.h"
+#include "../../../../patch_manager/ridge_racer_v/render.h"
 
 /* A vector's lanes (the core builds without strict aliasing) */
 #define V4I(v) ((const gs_recti*)&(v))
@@ -313,7 +314,7 @@ bool gs_hw_channel_shuffle_covered(const gs_renderer_hw* r)
 	rintersect(rc, s, rc);
 	if (rempty(rc))
 		return true;
-	page = (int)((((u32)CTX(r)->FRAME.FBP << 5) - r->hw.m_last_channel_shuffle_fbp) >> 5);
+	page = (int)((gs_frame_block_for_memory(&CTX(r)->FRAME, GS_STATE_LM(&r->gs)->m_vm_bytes) - r->hw.m_last_channel_shuffle_fbp) >> 5);
 	tbw = (int)r->hw.m_last_channel_shuffle_tbw;
 	if (tbw < 1)
 		tbw = 1;
@@ -1358,6 +1359,7 @@ bool gs_hw_emulate_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src, bool te
 	 * identity */
 	const bool page_copy = gs_hw_is_page_copy(r);
 	float* off = (float*)&c->cb_ps.ChannelOffset;
+	const u32 texture_base = rr5_render_texture_base(CC(r).TEX0.U64, GSConfig.RR5DisplayWidth);
 
 	if (!gs_hw_is_channel_shuffle_identity(r, !page_copy) || channel_of(r, src, test_only) < 0)
 	{
@@ -1376,9 +1378,9 @@ bool gs_hw_emulate_channel_shuffle(gs_renderer_hw* r, gs_tc_target* src, bool te
 	 * display a 128-pixel strip at a time, Ridge Racer V its blocks a
 	 * page at a time) has that page's place added */
 	off[0] = off[1] = off[2] = off[3] = 0.0f;
-	if (CC(r).TEX0.TBP0 > src->m_base_block && src->m_TEX0.TBW > 0)
+	if (texture_base > src->m_base_block && src->m_TEX0.TBW > 0)
 	{
-		const u32 page = (CC(r).TEX0.TBP0 - src->m_base_block) >> 5;
+		const u32 page = (texture_base - src->m_base_block) >> 5;
 		const gs_int2 pgs = gs_psm[src->m_TEX0.PSM].pgs;
 		off[0] = (float)((page % src->m_TEX0.TBW) * (u32)pgs.x) * src->m_scale;
 		off[1] = (float)((page / src->m_TEX0.TBW) * (u32)pgs.y) * src->m_scale;

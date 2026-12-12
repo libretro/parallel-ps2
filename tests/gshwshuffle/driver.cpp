@@ -831,6 +831,65 @@ static void run_pure(void)
 	}
 }
 
+/* Every relocated full-height byte-view page must retain its position in
+ * the colour target, in either bank and at native or upscaled resolution. */
+static void rr5_physical_channel_offsets(void)
+{
+	unsigned width, bank, page, scale;
+	for (width = 640; width <= 720; width += 80)
+	{
+		const unsigned pitch = width == 720 ? 12 : 10;
+		GSConfig.RR5DisplayWidth = width;
+		for (bank = 0; bank < 2; bank++)
+			for (page = 0; page < pitch * 15; page++)
+				for (scale = 1; scale <= 4; scale += 3)
+				{
+					const unsigned physical = (512 + bank * pitch * 15) * 32;
+					const float* off;
+					make_state();
+					restore();
+					s_r->gs.m_env.PRIM.FST = 0;
+					s_r->gs.m_env.PRIM.TME = 0; /* no joining with a subsequent draw */
+					s_r->gs.m_primitive_covers_without_gaps = GS_GAPS_FOUND;
+					s_r->gs.m_index.tail = 2;
+					s_r->hw.m_cached_ctx.TEX0.U64 = 0;
+					s_r->hw.m_cached_ctx.TEX0.TBP0 = bank * 8960 + page * 32;
+					s_r->hw.m_cached_ctx.TEX0.TBW = pitch * 2;
+					s_r->hw.m_cached_ctx.TEX0.PSM = PSMT8;
+					s_r->hw.m_cached_ctx.TEX0.TW = 8;
+					s_r->hw.m_cached_ctx.TEX0.TH = 6;
+					s_r->hw.m_cached_ctx.CLAMP.U64 = 0;
+					s_r->hw.m_cached_ctx.CLAMP.WMS = CLAMP_REGION_REPEAT;
+					s_r->hw.m_cached_ctx.FRAME.FBMSK = 0;
+					s_rt_tex.m_type = static_cast<GSTextureType>(GS_TEXTYPE_RENDER_TARGET);
+					s_rt.m_texture = reinterpret_cast<GSTexture*>(&s_rt_tex);
+					s_rt.m_base_block = physical;
+					s_rt.m_TEX0.TBP0 = physical & 0x3fff;
+					s_rt.m_TEX0.TBW = pitch;
+					s_rt.m_TEX0.PSM = PSMCT32;
+					s_rt.m_scale = static_cast<float>(scale);
+					CHECK(gs_hw_emulate_channel_shuffle(s_r, &s_rt, false), "RR5 physical shuffle accepted");
+					off = reinterpret_cast<const float*>(&s_r->hw.m_conf.cb_ps.ChannelOffset);
+					CHECK(off[0] == static_cast<float>((page % pitch) * 64 * scale), "RR5 physical channel page X");
+					CHECK(off[1] == static_cast<float>((page / pitch) * 32 * scale), "RR5 physical channel page Y");
+					GS_STATE_LM(&s_r->gs)->m_vm_bytes = 2 * VM_SIZE;
+					s_r->gs.m_context->FRAME.U64 = 512 + bank * pitch * 15 + page;
+					s_r->gs.m_context->scissor.in = GSVector4i(0, 0, 64, 32);
+					s_r->gs.m_vt.m_min.p = GSVector4(0, 0, 0, 0);
+					s_r->gs.m_vt.m_max.p = GSVector4(64, 32, 0, 0);
+					s_r->hw.m_last_channel_shuffle_fbp = physical;
+					s_r->hw.m_last_channel_shuffle_tbw = pitch;
+					s_r->hw.m_last_channel_shuffle_pgs = GSVector2i(64, 32);
+					s_r->hw.m_channel_shuffle_written = GSVector4i((page % pitch) * 64, (page / pitch) * 32,
+						(page % pitch + 1) * 64, (page / pitch + 1) * 32);
+					CHECK(gs_hw_channel_shuffle_covered(s_r), "RR5 physical FRAME page covered");
+					s_r->hw.m_channel_shuffle_written = GSVector4i(0, 0, 0, 0);
+					CHECK(!gs_hw_channel_shuffle_covered(s_r), "RR5 physical FRAME page not covered");
+				}
+	}
+	GSConfig.RR5DisplayWidth = 0;
+}
+
 int main(int argc, char** argv)
 {
 	const unsigned long n = argc > 1 ? strtoul(argv[1], nullptr, 10) : 60000ul;
@@ -849,6 +908,7 @@ int main(int argc, char** argv)
 		CHECK(static_cast<void*>(static_cast<gs_hw_state*>(ref)) == static_cast<void*>(&s_r->hw), "the stand-in's layout");
 	}
 
+	rr5_physical_channel_offsets();
 	for (s_case = 0; s_case < n && s_fails < 25; s_case++)
 	{
 		make_state();

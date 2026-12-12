@@ -545,5 +545,10 @@ char convert_fx_shader_raw[] =
 "	return c;\n"
 "}\n"
 "\n"
+"float ps_rr5_depth_to_native(PS_INPUT input) : SV_Depth\n"
+"{\n"
+"    uint d = min(uint(min(sample_c(input.t).r, 0.0625f) * exp2(32.0f)) >> 4, 0xFFFFFFu);\n"
+"    return float(d) * exp2(-32.0f);\n"
+"}\n"
 "#endif\n"
 ;

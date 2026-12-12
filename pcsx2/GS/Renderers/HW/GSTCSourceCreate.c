@@ -106,7 +106,7 @@ static bool gather_pages(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 	for (py = rr[1] / pgs.y; py <= py1; py++)
 		for (px = rr[0] / pgs.x; px <= px1; px++)
 		{
-			const u32 block = TEX0.TBP0 + (u32)(py * (int)bw + px) * GS_BLOCKS_PER_PAGE;
+			const u32 block = gs_tc_source_args_base(a) + (u32)(py * (int)bw + px) * GS_BLOCKS_PER_PAGE;
 			gs_texture* const sTex = tex_of(dst->m_texture);
 			u32 n;
 			int sx, sy;
@@ -144,6 +144,7 @@ static bool gather_pages(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 	src->m_target = true;
 	src->m_from_target = dst;
 	src->m_from_target_TEX0 = dst->m_TEX0;
+	src->m_from_target_base_block = dst->m_base_block;
 	src->m_32_bits_fmt = dst->m_32_bits_fmt;
 	src->m_valid_alpha_minmax = true;
 	src->m_alpha_minmax.min = dst->m_alpha_min;
@@ -189,6 +190,7 @@ static void at_offset(const gs_tc_sources_env* e, const gs_tc_source_args* a, gs
 	src->m_target = true;
 	src->m_from_target = dst;
 	src->m_from_target_TEX0 = dst->m_TEX0;
+	src->m_from_target_base_block = dst->m_base_block;
 	alpha_from(src, dst, &a->TEXA);
 	src->m_32_bits_fmt = dst->m_32_bits_fmt;
 
@@ -226,6 +228,7 @@ static bool from_target(const gs_tc_sources_env* e, const gs_tc_source_args* a, 
 	src->m_unscaled_size.y = imin(dst->m_unscaled_size.y, th);
 	src->m_from_target = dst;
 	src->m_from_target_TEX0 = dst->m_TEX0;
+	src->m_from_target_base_block = dst->m_base_block;
 	src->m_valid_rect = dst->m_valid;
 	src->m_end_block = dst->m_end_block;
 
@@ -395,10 +398,10 @@ static bool from_memory(const gs_tc_sources_env* e, const gs_tc_source_args* a, 
 	gs_draw_query q;
 
 	/* Targets missed there: wrong now */
-	if (gs_util_channel_mask(TEX0.PSM) == 0xf && TEX0.TBP0 != e->frame_block(e->ctx) && TEX0.TBP0 != e->zbuf_block(e->ctx))
+	if (gs_util_channel_mask(TEX0.PSM) == 0xf && gs_tc_source_args_base(a) != e->frame_block(e->ctx) && gs_tc_source_args_base(a) != e->zbuf_block(e->ctx))
 	{
-		gs_tc_invalidate_type(e->drop_env, GS_TC_RENDER_TARGET, TEX0.TBP0, TEX0.PSM, e->frame_fbmsk(e->ctx), true, NULL);
-		gs_tc_invalidate_type(e->drop_env, GS_TC_DEPTH_STENCIL, TEX0.TBP0, TEX0.PSM, e->frame_fbmsk(e->ctx), true, NULL);
+		gs_tc_invalidate_type(e->drop_env, GS_TC_RENDER_TARGET, gs_tc_source_args_base(a), TEX0.PSM, e->frame_fbmsk(e->ctx), true, NULL);
+		gs_tc_invalidate_type(e->drop_env, GS_TC_DEPTH_STENCIL, gs_tc_source_args_base(a), TEX0.PSM, e->frame_fbmsk(e->ctx), true, NULL);
 	}
 
 	/* (the size the region gives) */
@@ -413,7 +416,7 @@ static bool from_memory(const gs_tc_sources_env* e, const gs_tc_source_args* a, 
 
 	e->draw_query(e->ctx, &q);
 	rd.q = &q;
-	src->m_from_hash_cache = gs_tc_hash_lookup(e->hash, &rd, &TEX0, &a->TEXA, &paltex, clut, a->lod, region);
+	src->m_from_hash_cache = a->physical_base_plus_one ? NULL : gs_tc_hash_lookup(e->hash, &rd, &TEX0, &a->TEXA, &paltex, clut, a->lod, region);
 	if (src->m_from_hash_cache)
 	{
 		src->m_texture = src->m_from_hash_cache->texture;
@@ -442,7 +445,7 @@ static bool from_memory(const gs_tc_sources_env* e, const gs_tc_source_args* a, 
 
 	/* The draw's frame: gone after the draw, before the write invalidates
 	 * it (only a source made) */
-	if (e->frame_shares_texture(e->ctx, TEX0.TBP0))
+	if (e->frame_shares_texture(e->ctx, gs_tc_source_args_base(a)))
 		*e->temporary = src;
 	return true;
 }
@@ -458,9 +461,11 @@ gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source
 
 	/* A source from local memory reads what parked targets drew there */
 	if (!dst)
-		gs_tc_park_flush(e->park, e->drop, TEX0.TBP0, gs_psm_end_block_unwrapped(TEX0.TBP0, TEX0.TBW, TEX0.PSM, tw0, th0),
+		gs_tc_park_flush(e->park, e->drop, gs_tc_source_args_base(a), gs_psm_end_block_unwrapped_for_memory(gs_tc_source_args_base(a), TEX0.TBW, TEX0.PSM, tw0, th0, a->physical_base_plus_one ? e->rd->mem->m_vm_bytes : VM_SIZE),
 			e->drop_env);
 	src = gs_tc_source_new(&TEX0, &a->TEXA);
+	if (src)
+		gs_tc_surface_set_backing((gs_tc_surface*)src, gs_tc_source_args_base(a), e->rd->mem->m_vm_bytes);
 	if (!src)
 		return NULL;
 
@@ -750,6 +755,12 @@ static void copy_target(merge* m, gs_tc_target* t, u8* done, int page_num, int p
 
 gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale)
 {
+	return gs_tc_create_merged_source_at(e, TEX0, TEXA, region, scale, TEX0.TBP0);
+}
+
+gs_tc_source* gs_tc_create_merged_source_at(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA,
+	gs_tc_region region, float scale, u32 base_block)
+{
 	/* TBW for the width would do but for Destroy All Humans 2: TBW 10,
 	 * sampling 64 through 703, the next row at the end */
 	const int tex_width = imax(64 * (int)TEX0.TBW, gs_tc_region_max_x(region));
@@ -758,7 +769,10 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	const int scaled_height = (int)((float)tex_height * scale);
 	const gs_psm_attr* const psm = &gs_psm[TEX0.PSM];
 	/* (the end block the size makes) */
-	const u32 end_block = gs_swizzle_bn(&psm->info, tex_width - 1, tex_height - 1, TEX0.TBP0, TEX0.TBW);
+	const gs_offset end_off = gs_offset_make(&psm->info, base_block, TEX0.TBW, TEX0.PSM);
+	const u32 end_block = base_block >= GS_MAX_BLOCKS ?
+							  gs_offset_bn_nowrap(&end_off, tex_width - 1, tex_height - 1) & (e->rd->mem->m_vm_bytes / 256u - 1u) :
+							  gs_offset_bn(&end_off, tex_width - 1, tex_height - 1);
 	const int page_blocks = 32;
 	/* (pages a row: maybe fewer than the width's) */
 	const int page_block_increment = (int)TEX0.TBW * page_blocks;
@@ -769,7 +783,7 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	/* (twice: a page may be preloaded as well) */
 	gs_multi_stretch_rect* const queue =
 		(gs_multi_stretch_rect*)gs_scratch_at(&s_queue, sizeof(gs_multi_stretch_rect) * (size_t)num_pages * 2);
-	u32 start_TBP0 = TEX0.TBP0, current_TBP0 = TEX0.TBP0;
+	u32 start_TBP0 = base_block, current_TBP0 = base_block;
 	int page_x = 0, page_y = 0, page_num;
 	gs_texture* dtex;
 	gs_tc_source* src;
@@ -783,7 +797,7 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	m.e = e;
 	m.TEX0 = &TEX0;
 	m.TEXA = &TEXA;
-	m.lm_off = gs_offset_make(&psm->info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
+	m.lm_off = gs_offset_make(&psm->info, base_block, TEX0.TBW, TEX0.PSM);
 	m.scale = scale;
 	m.page_width = psm->pgs.x;
 	m.page_height = psm->pgs.y;
@@ -857,6 +871,8 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 		gs_device_recycle(g_gs_device_c, m.lmtex);
 
 	src = gs_tc_source_new(&TEX0, &TEXA);
+	if (src)
+		gs_tc_surface_set_backing((gs_tc_surface*)src, base_block, e->rd->mem->m_vm_bytes);
 	if (!src)
 	{
 		/* (out of the count it went into) */
@@ -872,7 +888,7 @@ gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 
 	src->m_target = true;
 
 	/* Its pages by its size (SetPages would take TW/TH, maybe wrong) */
-	off = gs_offset_make(&psm->info, TEX0.TBP0, TEX0.TBW, TEX0.PSM);
+	off = gs_offset_make(&psm->info, base_block, TEX0.TBW, TEX0.PSM);
 	gs_offset_page_looper(&src->m_pages, &off, 0, 0, tex_width, tex_height);
 	gs_tc_source_map_add(e->src, src);
 	return src;

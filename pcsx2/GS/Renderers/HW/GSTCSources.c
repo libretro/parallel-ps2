@@ -105,11 +105,20 @@ void gs_tc_source_delete(gs_tc_source* s, u64* memory)
 gs_tc_source* gs_tc_find_source(gs_fast_list* l, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, const u32* clut,
 	const void* gpu_clut, const int lod[2], gs_tc_region region, bool fixed)
 {
+	return gs_tc_find_source_at(l, TEX0, TEXA, clut, gpu_clut, lod, region, fixed, TEX0->TBP0);
+}
+
+gs_tc_source* gs_tc_find_source_at(gs_fast_list* l, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, const u32* clut,
+	const void* gpu_clut, const int lod[2], gs_tc_region region, bool fixed, u32 base_block)
+{
 	const gs_psm_attr* const psm_s = &gs_psm[TEX0->PSM];
 	u16 i;
 	for (i = gs_fast_list_first(l); i; i = gs_fast_list_next(l, i))
 	{
 		gs_tc_source* const s = SRC_ITEM(l, i);
+
+		if (s->m_base_block != base_block)
+			continue;
 
 		/* TBP0 TBW PSM TW TH */
 		if (((TEX0->U32[0] ^ s->m_TEX0.U32[0]) | ((TEX0->U32[1] ^ s->m_TEX0.U32[1]) & 3)) != 0)
@@ -152,7 +161,7 @@ gs_tc_source* gs_tc_find_source(gs_fast_list* l, const GIFRegTEX0* TEX0, const G
 /* A depth target t holding bp in its blocks, the rect of the read in it */
 static bool rect_in_target(const gs_tc_source_args* a, const gs_tc_target* t, int target_rc[4])
 {
-	const u32 bp = a->TEX0.TBP0, psm = a->TEX0.PSM, bw = a->TEX0.TBW;
+	const u32 bp = gs_tc_source_args_base(a), psm = a->TEX0.PSM, bw = a->TEX0.TBW;
 	const gs_psm_attr* const psm_s = &gs_psm[psm];
 	const gs_int2 page_size = gs_psm[t->m_TEX0.PSM].pgs;
 	int new_rect[4];
@@ -203,7 +212,7 @@ static bool valid_alpha(const gs_tc_target* t)
 gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, bool is_depth,
 	bool palette, bool* as_colour)
 {
-	const u32 bp = a->TEX0.TBP0, psm = a->TEX0.PSM;
+	const u32 bp = gs_tc_source_args_base(a), psm = a->TEX0.PSM;
 	const gs_psm_attr* const psm_s = &gs_psm[psm];
 	const gs_tc_region region = gs_tc_region_create(a->TEX0, a->CLAMP);
 	static const int no_lod[2] = {0, 0};
@@ -220,8 +229,8 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 		return NULL;
 
 	/* (color formats with palettes come here too) */
-	src = gs_tc_find_source(&e->src->map[bp >> 5], &a->TEX0, &a->TEXA, e->clut, psm_s->pal > 0 ? e->gpu_clut : NULL,
-		no_lod, region, gs_tc_region_fixed(region, 1 << a->TEX0.TW, 1 << a->TEX0.TH));
+	src = gs_tc_find_source_at(&e->src->map[(bp >> 5) % GS_MAX_PAGES], &a->TEX0, &a->TEXA, e->clut, psm_s->pal > 0 ? e->gpu_clut : NULL,
+		no_lod, region, gs_tc_region_fixed(region, 1 << a->TEX0.TW, 1 << a->TEX0.TH), bp);
 	if (src)
 	{
 		gs_tc_source_update(src, a->r, 0, e->rd);
@@ -317,6 +326,8 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 
 	/* the target's texture, shared */
 	src = gs_tc_source_new(&a->TEX0, &a->TEXA);
+	if (src)
+		gs_tc_surface_set_backing((gs_tc_surface*)src, bp, e->rd->mem->m_vm_bytes);
 	if (!src)
 		return NULL;
 	src->m_texture = dst->m_texture;
@@ -327,6 +338,7 @@ gs_tc_source* gs_tc_lookup_depth_source(const gs_tc_sources_env* e, const gs_tc_
 	src->m_target_direct = true;
 	src->m_from_target = dst;
 	src->m_from_target_TEX0 = dst->m_TEX0;
+	src->m_from_target_base_block = dst->m_base_block;
 	src->m_32_bits_fmt = dst->m_32_bits_fmt;
 	src->m_valid_rect = dst->m_valid;
 	src->m_end_block = dst->m_end_block;

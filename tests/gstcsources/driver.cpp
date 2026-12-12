@@ -376,12 +376,67 @@ static void destroy(int wi, gs_tc_source* s, unsigned seed)
 	logw(40, w->p2t.refs, (long long)(wi ? g_ref_source_memory : s_cmem));
 }
 
+static void physical_cache_find(void)
+{
+	gs_tc_source *low, *high, *item;
+	gs_fast_list list;
+	gs_tc_source_args args;
+	int lod[2] = {0, 0};
+	gs_tc_region region;
+	unsigned page;
+	region.bits = 0;
+	low = (gs_tc_source*)calloc(1, sizeof(*low));
+	high = (gs_tc_source*)calloc(1, sizeof(*high));
+	CHECK(low && high, "physical cache fixtures", 0);
+	if (!low || !high)
+	{
+		free(low);
+		free(high);
+		return;
+	}
+	gs_fast_list_init(&list, sizeof(gs_tc_source*));
+	low->m_target = high->m_target = true;
+	item = low;
+	gs_fast_list_insert_front(&list, &item);
+	item = high;
+	gs_fast_list_insert_front(&list, &item);
+	for (page = 0; page < 512; page++)
+	{
+		memset(&args, 0, sizeof(args));
+		args.TEX0.TBP0 = page * 32u;
+		args.TEX0.TBW = 1;
+		args.TEX0.TW = 6;
+		args.TEX0.TH = 5;
+		low->m_TEX0 = high->m_TEX0 = args.TEX0;
+		low->m_base_block = page * 32u;
+		high->m_base_block = page * 32u + 16384u;
+		CHECK(gs_tc_source_args_base(&args) == low->m_base_block, "native query base", page);
+		args.physical_base_plus_one = high->m_base_block + 1u;
+		CHECK(gs_tc_source_args_base(&args) == high->m_base_block, "physical query base", page);
+		CHECK(gs_tc_find_source_at(&list, &args.TEX0, &args.TEXA, NULL, NULL, lod, region, false,
+				  high->m_base_block) == high,
+			"same raw TEX0 high-bank identity", page);
+		CHECK(gs_tc_find_source_at(&list, &args.TEX0, &args.TEXA, NULL, NULL, lod, region, false,
+				  low->m_base_block) == low,
+			"same raw TEX0 low-bank identity", page);
+		CHECK(gs_tc_find_source(&list, &args.TEX0, &args.TEXA, NULL, NULL, lod, region, false) == low,
+			"legacy lookup ignores high-bank alias", page);
+		CHECK(gs_tc_find_source_at(&list, &args.TEX0, &args.TEXA, NULL, NULL, lod, region, false,
+				  high->m_base_block + 1u) == NULL,
+			"different physical base misses", page);
+	}
+	gs_fast_list_clear(&list);
+	free(low);
+	free(high);
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 30000;
 	int i, hits[8] = {0};
 
 	gs_util_init();
+	physical_cache_find();
 	for (int j = 0; j < 256; j++)
 		s_clut[j] = j * 0x01010101u;
 	for (int wi = 0; wi < 2; wi++)
@@ -465,7 +520,7 @@ int main(int argc, char** argv)
 		s_ctemp = nullptr;
 		s_new[0].clear();
 		s_new[1].clear();
-		gs_tc_source_args a;
+		gs_tc_source_args a = {};
 		a.TEX0 = TEX0;
 		a.TEXA = TEXA;
 		a.CLAMP = CLAMP;

@@ -17,7 +17,7 @@ keeps its native display. No Tekken addresses or buffer layouts are used.
 `OFF` retains the native interlaced display. `AUTO` follows the same Video >
 Display Output Hint used by Tekken Tag. Stock retains native output;
 Progressive (VESA) selects 640x480 and Progressive (Cable) selects 720x480.
-The progressive profile requires paraLLEl-GS. `AUTO (MAX)` also increases
+The progressive profile requires a hardware renderer (GSdx or paraLLEl-GS). `AUTO (MAX)` also increases
 depth precision. Both require a content restart. PAL retains its original
 50-Hz cadence unless the separate PAL 60fps option is selected.
 
@@ -33,10 +33,21 @@ the guest's registers, queued vertices and texture addresses native and
 derives the enlarged views when assembling primitives. Native-layout
 colour and Z24 views preserve byte-wise framebuffer effects and the menu
 silhouette's auxiliary depth layout. Z24 materialization preserves the
-high-byte texture atlas. Cable's wrapped depth pages are retained in a
+high-byte texture atlas. With paraLLEl-GS, Cable's wrapped depth pages are retained in a
 boot-allocated 224-KiB GPU spill buffer while a native colour view uses
 those pages; restoration is GPU-to-GPU, including before state reads.
 No per-frame CPU framebuffer readback is used for these views.
+
+GSdx lends a boot-allocated vertex/context view to each hardware draw and
+restores the native records afterwards. Source and target cache entries
+carry explicit physical addresses, independently of the guest TEX0 bits.
+Its line expansion scales the native pixel footprint independently on
+both axes, including the menu's horizontal bands. Native auxiliary depth
+is copied on the GPU; a newer Z-swizzled FRAME clear is synchronized into
+the depth target first. Boot-selected GIF handlers also let the original
+full-height channel copies pass decoder culling; ordinary scene vertices
+keep their native scissor. MAX retains packed fractional Z bits in unused host FOG bits, removed before shaders
+and native state serialization. The OFF handler family is unchanged.
 
 Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line

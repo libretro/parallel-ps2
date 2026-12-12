@@ -3978,6 +3978,7 @@ bool emu_config_external_gameindex(void)
  * blank's rate and the EE cycle rate the patch needs go into the option
  * config, which the VM's settings are made from, and the patch's writes
  * join the game's other patches. */
+extern int gs_local_memory_set_boot_size(u32 bytes);
 static lrps2_rr5_display rr5_boot_display;
 static int rr5_resume_display(void)
 {
@@ -4011,7 +4012,7 @@ void host_prepare_boot_display(const char *elf_override)
 	EmuConfig.GS.RR5DisplayWidth = 0;
 	EmuConfig.GS.RR5DisplayMode = 0;
 	if (setting_hint_display_output == LRPS2_DISPLAY_OUTPUT_STOCK ||
-		!renderer_is("paraLLEl-GS") ||
+		(renderer_is("Software (HW)") || renderer_is("Software (SW)")) ||
 		(elf_override && *elf_override))
 		return;
 	var.key = PATCH_DISPLAY_KEY; var.value = NULL;
@@ -4050,6 +4051,8 @@ void host_prepare_boot_display(const char *elf_override)
 			elf_verify_iso_words(file, request.crc, words, 7);
 	free(file);
 	if (!valid) return;
+	if (!renderer_is("paraLLEl-GS") && !gs_local_memory_set_boot_size(request.memory_bytes))
+		return;
 	rr5_boot_display = request;
 	state_ext_set_display_layout(request.width, request.mode, request.crc);
 	s_option_config.GS.RR5DisplayWidth = request.width;

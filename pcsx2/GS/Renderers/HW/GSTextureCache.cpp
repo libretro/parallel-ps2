@@ -18,6 +18,7 @@
 #include "common/MathUtils.h"
 
 #include "GSTextureCache.h"
+#include "../../../../patch_manager/ridge_racer_v/render.h"
 #include "GS/GSAlphaRange.h"
 #include "GSSurfaceSearch.h"
 #include "../Common/GSScratch.h"
@@ -63,7 +64,7 @@ bool GSTextureCache::HostFrameOrZ(void* ctx, u32 tbp)
 
 u32 GSTextureCache::HostFrameBlock(void* ctx)
 {
-	return R(ctx)->GetCachedCtx()->FRAME.Block();
+	return gs_frame_block_for_memory(&R(ctx)->GetCachedCtx()->FRAME, R(ctx)->m_mem.m_vm_bytes);
 }
 
 u32 GSTextureCache::HostZbufBlock(void* ctx)
@@ -142,6 +143,16 @@ static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRe
 	const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha)
 {
 	a->TEX0 = TEX0;
+	a->physical_base_plus_one = 0;
+	if (GSConfig.RR5DisplayWidth)
+	{
+		const u32 bp = rr5_render_texture_base(TEX0.U64, GSConfig.RR5DisplayWidth);
+		if (bp != TEX0.TBP0)
+		{
+			a->TEX0.TBP0 = bp & 0x3fffu;
+			a->physical_base_plus_one = bp + 1u;
+		}
+	}
 	a->TEXA = TEXA;
 	a->CLAMP = CLAMP;
 	memcpy(a->r, r.v, sizeof(a->r));

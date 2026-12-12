@@ -49,6 +49,11 @@ void gs_tc_source_delete(gs_tc_source* s, u64* memory);
  * either has one (fixed, a TEX0 its region reaches past) and lod */
 gs_tc_source* gs_tc_find_source(gs_fast_list* l, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, const u32* clut,
 	const void* gpu_clut, const int lod[2], gs_tc_region region, bool fixed);
+/* A private upload descriptor can carry physical identity separately from
+ * TEX0's fourteen hardware address bits. Legacy callers keep their lookup. */
+gs_tc_source* gs_tc_find_source_at(gs_fast_list* l, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, const u32* clut,
+	const void* gpu_clut, const int lod[2], gs_tc_region region, bool fixed, u32 base_block);
+
 
 struct gs_tc_source_args;
 
@@ -102,6 +107,8 @@ typedef struct gs_tc_sources_env
 typedef struct gs_tc_source_args
 {
 	GIFRegTEX0 TEX0;
+	/* Zero retains the hardware address; otherwise physical block plus one. */
+	u32 physical_base_plus_one;
 	GIFRegTEXA TEXA;
 	GIFRegCLAMP CLAMP;
 	int r[4];
@@ -112,6 +119,12 @@ typedef struct gs_tc_source_args
 	bool req_color;        /* the texture's colour is read */
 	bool req_alpha;        /* ... its alpha */
 } gs_tc_source_args;
+
+static INLINE u32 gs_tc_source_args_base(const gs_tc_source_args* a)
+{
+	return a->physical_base_plus_one ? a->physical_base_plus_one - 1u : a->TEX0.TBP0;
+}
+
 
 /* A depth buffer's source (is_depth: read as depth) for a draw: the one
  * in the map, else one sharing the texture of the depth target there or
@@ -132,6 +145,9 @@ gs_tc_source* gs_tc_create_source(const gs_tc_sources_env* e, const gs_tc_source
  * no target holds from local memory when preloading; NULL with none */
 gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region,
 	float scale);
+gs_tc_source* gs_tc_create_merged_source_at(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA,
+	gs_tc_region region, float scale, u32 base_block);
+
 /* The merge's scratch, made with the cache */
 void gs_tc_merged_init(void);
 void gs_tc_merged_free(void);

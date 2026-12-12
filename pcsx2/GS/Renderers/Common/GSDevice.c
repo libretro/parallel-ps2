@@ -838,6 +838,7 @@ const char* gs_shader_convert_name(int shader)
 		"ps_convert_clut_4",
 		"ps_convert_clut_8",
 		"ps_yuv",
+		"ps_rr5_depth_to_native",
 	};
 	if (shader < 0 || shader >= (int)(sizeof(names) / sizeof(names[0])))
 		return "ShaderConvertUnknownShader";
@@ -858,6 +859,7 @@ bool gs_shader_convert_has_depth_output(int shader)
 		case GS_SHADER_CONVERT_RGB5A1_TO_FLOAT16_BILN:
 		case GS_SHADER_CONVERT_FLOAT32_TO_FLOAT24:
 		case GS_SHADER_CONVERT_DEPTH_COPY:
+		case GS_SHADER_CONVERT_RR5_DEPTH_TO_NATIVE:
 			return true;
 		default:
 			break;

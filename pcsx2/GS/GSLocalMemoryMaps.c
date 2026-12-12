@@ -49,8 +49,7 @@ u64 gs_fzb_key(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF)
 
 u64 gs_fzb_key_for_memory(const GIFRegFRAME* FRAME, const GIFRegZBUF* ZBUF, u32 bytes)
 {
-	return gs_fzb_key(FRAME, ZBUF)
-		| ((u64)(gs_zbuf_page_for_memory(ZBUF, bytes) >> 9) << 36);
+	return gs_fzb_key(FRAME, ZBUF) | ((u64)(gs_zbuf_page_for_memory(ZBUF, bytes) >> 9) << 36) | ((u64)(gs_frame_page_for_memory(FRAME, bytes) >> 9) << 37);
 }
 
 /* Where a buffer at bp starts, from one at 0, in the units of a row */
@@ -74,6 +73,11 @@ static __fi GSPixelOffset4* gs_pixel_offset4_get_memory(gs_po4_pool* pool, const
 
 	base[0] = gs_po4_base(fpsm, FRAME->FBP << 5, bw);
 	base[1] = gs_po4_base(zpsm, ZBUF->ZBP << 5, bw);
+	if (bytes == 2u * VM_SIZE && (gs_frame_page_for_memory(FRAME, bytes) & 512u))
+		base[0] += ((VM_SIZE / GS_PAGE_SIZE)
+					   << (gs_psm[fpsm].info.page_shift_x + gs_psm[fpsm].info.page_shift_y))
+				   << (gs_psm[fpsm].bpp >> 5);
+
 	/* The table contains offsets from page zero. Add the upper bank in
 	 * its pixel units, then the table's bpp-dependent normalization. */
 	if (bytes == 2u * VM_SIZE && (gs_zbuf_page_for_memory(ZBUF, bytes) & 512u))

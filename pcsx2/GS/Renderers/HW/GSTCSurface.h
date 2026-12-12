@@ -311,6 +311,7 @@ typedef struct gs_tc_source
 	/* The target it was made from: valid when it was made, so it reaches
 	 * the unconverted data for the draw that made it; no guarantee after. */
 	PCSX2_LANG_TYPE(GSTCTarget*, gs_tc_target*) m_from_target;
+	u32 m_from_target_base_block;
 	GIFRegTEX0 m_from_target_TEX0; /* that target's TEX0, else the texture's */
 	GIFRegTEX0 m_layer_TEX0[7];    /* what each level was loaded as */
 	u64 m_layer_hash[7];

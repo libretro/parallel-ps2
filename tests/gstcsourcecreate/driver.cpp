@@ -454,7 +454,7 @@ int main(int argc, char** argv)
 		s_cur = 0;
 		s_ctemp = nullptr;
 		s_cmem = 1000000;
-		gs_tc_source_args a;
+		gs_tc_source_args a = {};
 		memset(&a, 0, sizeof(a));
 		a.TEX0 = TEX0;
 		a.TEXA = TEXA;

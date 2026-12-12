@@ -26,6 +26,7 @@
 #include "GSUtil.h"
 #include "GSEntry.h"
 #include "GSVertexKick.h"
+#include "../../patch_manager/ridge_racer_v/gsdx_view.h"
 #include "gs_cvt.h"
 #include "Renderers/Common/GSDeviceBase.h"
 #include "../GS.h" /* GSSnapshotSave, GSSnapshotKey */
@@ -200,11 +201,134 @@ static void gss_ctx_offsets(struct gs_state* s, gs_drawing_context* c, const GIF
 {
 	const u32 bytes = GS_STATE_LM(s)->m_vm_bytes;
 	if (fb)
-		c->offset.fb = gs_offset_make(&GSS_PSM(FRAME->PSM)->info, FRAME->FBP << 5, FRAME->FBW, FRAME->PSM);
+		c->offset.fb = gs_offset_make(&GSS_PSM(FRAME->PSM)->info, gs_frame_block_for_memory(FRAME, bytes), FRAME->FBW, FRAME->PSM);
 	if (zb)
 		c->offset.zb = gs_offset_make(&GSS_PSM(ZBUF->PSM)->info,
 			gs_zbuf_page_for_memory(ZBUF, bytes) << 5, FRAME->FBW, ZBUF->PSM);
 	c->offset.fzb4 = gs_pixel_offset4_get_for_memory(&GS_STATE_LM(s)->m_po4, FRAME, ZBUF, c->offset.fzbase, bytes);
+}
+
+/* A draw borrows this full-capacity view until its backend has consumed
+ * the vertices. The decoder and state files retain native guest data. */
+typedef struct gs_rr5_view
+{
+	GSDrawingEnvironment env;
+	struct gs_vertex_trace trace;
+	const GSDrawingEnvironment* guest_env;
+	gs_drawing_context* guest_context;
+	union gs_vertex* guest_vertices;
+	u32 guest_tail;
+	unsigned full_overlay;
+	union gs_vertex vertices[GS_STATE_VERTEX_CAPACITY];
+} gs_rr5_view;
+
+static void gs_rr5_context(struct gs_state* s, gs_drawing_context* to, const gs_drawing_context* from)
+{
+	uint64_t q[12], view[12];
+	*to = *from;
+	q[0] = from->TEX0.U64;
+	q[1] = from->TEX1.U64;
+	q[2] = from->CLAMP.U64;
+	q[3] = from->XYOFFSET.U64;
+	q[4] = from->MIPTBP1.U64;
+	q[5] = from->MIPTBP2.U64;
+	q[6] = from->SCISSOR.U64;
+	q[7] = from->ALPHA.U64;
+	q[8] = from->TEST.U64;
+	q[9] = from->FBA.U64;
+	q[10] = from->FRAME.U64;
+	q[11] = from->ZBUF.U64;
+	rr5_render_context(view, q, GSConfig.RR5DisplayWidth, GSConfig.RR5DisplayMode);
+	to->TEX0.U64 = view[0];
+	to->TEX1.U64 = view[1];
+	to->CLAMP.U64 = view[2];
+	to->XYOFFSET.U64 = view[3];
+	to->MIPTBP1.U64 = view[4];
+	to->MIPTBP2.U64 = view[5];
+	to->SCISSOR.U64 = view[6];
+	to->ALPHA.U64 = view[7];
+	to->TEST.U64 = view[8];
+	to->FBA.U64 = view[9];
+	to->FRAME.U64 = view[10];
+	to->ZBUF.U64 = view[11];
+	gs_ctx_update_scissor(to);
+	gss_ctx_offsets(s, to, &to->FRAME, &to->ZBUF, true, true);
+}
+
+static void gs_rr5_draw_begin(struct gs_state* s)
+{
+	gs_rr5_view* v = (gs_rr5_view*)s->m_rr5_view;
+	const gs_drawing_context* c = GS_STATE_CTX(s);
+	unsigned i, main, channel, native_page;
+	if (rr5_render_full_lookup(c->TEX0.U64, GSConfig.RR5DisplayWidth))
+		v->full_overlay = 1;
+	else if (rr5_render_colour_lookup(c->TEX0.U64, c->CLAMP.U64, &native_page))
+		v->full_overlay = 0;
+	v->guest_env = s->m_draw_env;
+	v->guest_context = s->m_context;
+	v->guest_vertices = s->m_vertex.buff;
+	v->guest_tail = s->m_vertex.tail;
+	v->trace = *GS_STATE_VT(s);
+	v->env = *s->m_draw_env;
+	gs_rr5_context(s, &v->env.CTXT[0], &v->guest_env->CTXT[0]);
+	gs_rr5_context(s, &v->env.CTXT[1], &v->guest_env->CTXT[1]);
+	if (s->m_vertex.tail == 2)
+	{
+		const union gs_vertex *a = &s->m_vertex.buff[0], *b = &s->m_vertex.buff[1];
+		int x0 = (int)a->f.XYZ.X - (int)c->XYOFFSET.OFX, y0 = (int)a->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+		int x1 = (int)b->f.XYZ.X - (int)c->XYOFFSET.OFX, y1 = (int)b->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+		if (s->PRIM->PRIM == GS_SPRITE && s->PRIM->TME && s->PRIM->FST && rr5_render_main(c->FRAME.U64) &&
+			rr5_render_indexed(c->TEX0.PSM) && c->CLAMP.WMS <= 1 && c->CLAMP.WMT <= 1)
+		{
+			unsigned u0, u1, v0, v1;
+			if (rr5_render_sprite_axis_clipped(x0, x1, a->f.U, b->f.U, 1u << c->TEX0.TW, c->TEX1.MMAG, c->SCISSOR.SCAX0, c->SCISSOR.SCAX1, &u0, &u1) &&
+				rr5_render_sprite_axis_clipped(y0, y1, a->f.V, b->f.V, 1u << c->TEX0.TH, c->TEX1.MMAG, c->SCISSOR.SCAY0, c->SCISSOR.SCAY1, &v0, &v1))
+				v->env.CTXT[s->PRIM->CTXT].CLAMP.U64 = rr5_render_sprite_clamp(c->CLAMP.U64, u0, u1, v0, v1);
+		}
+
+		if (rr5_render_aux_min_filter(c->TEX0.U64, c->TEX1.U64, c->FRAME.U64, s->PRIM->U64, x0, y0, x1, y1, a->f.U, a->f.V, b->f.U, b->f.V))
+			v->env.CTXT[s->PRIM->CTXT].TEX1.MMAG = 1;
+	}
+
+	main = rr5_render_main(c->FRAME.U64) || rr5_render_depth_target(c->FRAME.U64);
+	channel = rr5_render_channel_tile(c->TEX0.U64, c->CLAMP.U64, c->ALPHA.U64, c->FRAME.U64);
+
+	for (i = 0; i < v->guest_tail; i++)
+	{
+		union gs_vertex* d = &v->vertices[i];
+		int x, y;
+		*d = v->guest_vertices[i];
+		if (main && !(channel && v->full_overlay))
+		{
+			x = rr5_render_scale((int)d->f.XYZ.X - (int)c->XYOFFSET.OFX, GSConfig.RR5DisplayWidth, 640) + (int)c->XYOFFSET.OFX;
+			y = rr5_render_scale((int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY, 480, 224) + (int)c->XYOFFSET.OFY;
+			d->f.XYZ.X = (u16)(x < 0 ? 0 : x > 65535 ? 65535 :
+													   x);
+			d->f.XYZ.Y = (u16)(y < 0 ? 0 : y > 65535 ? 65535 :
+													   y);
+		}
+		if (main && GSConfig.RR5DisplayMode == 2)
+		{
+			d->f.XYZ.Z = rr5_gsdx_vertex_depth(d->f.XYZ.Z, d->f.FOG);
+			if (rr5_render_depth_target(c->FRAME.U64))
+				d->w[2] = rr5_render_depth(d->w[2], 0);
+		}
+		d->f.FOG &= 255u;
+		rr5_render_attribute(&d->f.ST.S, &d->f.ST.T, &d->f.U, &d->f.V, c->TEX0.U64, GSConfig.RR5DisplayWidth);
+	}
+	s->m_draw_env = &v->env;
+	s->m_context = &v->env.CTXT[s->PRIM->CTXT];
+	s->m_vertex.buff = v->vertices;
+}
+
+static void gs_rr5_draw_end(struct gs_state* s)
+{
+	gs_rr5_view* v = (gs_rr5_view*)s->m_rr5_view;
+	s->m_draw_env = v->guest_env;
+	s->m_context = v->guest_context;
+	s->m_vertex.buff = v->guest_vertices;
+	s->m_vertex.tail = v->guest_tail;
+	*GS_STATE_VT(s) = v->trace;
 }
 
 static void gss_reset_handlers_c(struct gs_state* s);
@@ -258,6 +382,13 @@ void gs_state_init(struct gs_state* s)
 	/* Local memory's owner already cleared its full backing at creation.
 	 * Do not clear the first four MiB a second time here. */
 
+	if (GSConfig.Renderer != GS_RENDERER_PARALLEL_GS && GSConfig.RR5DisplayWidth && GSConfig.RR5DisplayMode)
+	{
+		s->m_rr5_view = memalign_alloc(32, sizeof(gs_rr5_view));
+		if (!s->m_rr5_view)
+			abort();
+		memset(s->m_rr5_view, 0, offsetof(gs_rr5_view, vertices));
+	}
 	s->m_v.f.RGBAQ.Q = 1.0f;
 	gs_array_init(&s->m_draw_transfers, sizeof(gs_upload_queue));
 	gs_array_init(&s->m_drawlist, sizeof(u32));
@@ -285,6 +416,8 @@ void gs_state_init(struct gs_state* s)
 
 void gs_state_deinit(struct gs_state* s)
 {
+	if (s->m_rr5_view)
+		memalign_free(s->m_rr5_view);
 	memalign_free(s->m_vertex.buff);
 	memalign_free(s->m_index.buff);
 	memalign_free(s->m_af_saved_vertex);
@@ -819,6 +952,8 @@ void gs_state_flush_prim(struct gs_state* s)
 		}
 	}
 
+	if (s->m_rr5_view)
+		gs_rr5_draw_begin(s);
 	gs_state_vt_update(s, s->m_vertex.buff, s->m_index.buff, s->m_vertex.tail, s->m_index.tail,
 		gs_util_get_prim_class(s->PRIM->PRIM));
 
@@ -885,6 +1020,8 @@ void gs_state_flush_prim(struct gs_state* s)
 			gss_draw(s);
 	}
 
+	if (s->m_rr5_view)
+		gs_rr5_draw_end(s);
 	s->m_index.tail     = 0;
 	s->m_vertex.head    = 0;
 	s->m_af_pixel_batch = true;
@@ -1640,11 +1777,11 @@ GSS_INLINE void gss_handle_auto_flush(struct gs_state* s, u32 prim, bool index_s
 	}
 }
 
-GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool auto_flush, bool index_swap)
+GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool auto_flush, bool index_swap, bool rr5)
 {
 	const u32 n = gss_num_indices_for_prim(prim);
 	u32 head, tail, next, xy_tail, m;
-	gs_vec4i new_v1, xy_ofs, xy, pmin, pmax, draw_min, draw_max;
+	gs_vec4i new_v1, xy_ofs, xy, pmin, pmax, draw_min, draw_max, cull_min, cull_max, scissor_in;
 	u16* RESTRICT buff;
 	u32 max_vertices;
 
@@ -1657,9 +1794,9 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 	if (auto_flush && skip == 0 && ((s->m_vertex.tail + 1) - s->m_vertex.head) >= n)
 		gss_handle_auto_flush(s, prim, index_swap);
 
-	head    = s->m_vertex.head;
-	tail    = s->m_vertex.tail;
-	next    = s->m_vertex.next;
+	head = s->m_vertex.head;
+	tail = s->m_vertex.tail;
+	next = s->m_vertex.next;
 	xy_tail = s->m_vertex.xy_tail;
 
 	if (GSConfig.UserHacks_Limit24BitDepth != GS_LIMIT24_DISABLED &&
@@ -1687,7 +1824,7 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 	 * point for all others. The XY offset has to be applied, then we split
 	 * it into the fixed/integer portions. */
 	xy_ofs = gs_v4i_sub32(gs_v4i_u16to32(GS_V4I_SHUFFLE32(new_v1, 0x00)), s->m_xyof);
-	xy     = GS_V4I_BLEND32(xy_ofs, GS_V4I_SRA32(xy_ofs, 4), 12);
+	xy = GS_V4I_BLEND32(xy_ofs, GS_V4I_SRA32(xy_ofs, 4), 12);
 	s->m_vertex.xy[xy_tail & 3] = xy;
 
 	/* Backup head for triangle fans so we can read it later, otherwise
@@ -1695,13 +1832,33 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 	if (prim == GS_TRIANGLEFAN && tail == head)
 		s->m_vertex.xyhead = xy;
 
-	s->m_vertex.tail    = ++tail;
+	s->m_vertex.tail = ++tail;
 	s->m_vertex.xy_tail = ++xy_tail;
 
 	m = tail - head;
 
 	if (m < n)
 		return;
+
+
+	cull_min = s->m_scissor_cull_min;
+	cull_max = s->m_scissor_cull_max;
+	scissor_in = s->m_context->scissor.in;
+	/* The original overlay loop now emits full-height channel destinations.
+  * They must survive decoder culling before the backend borrows its view. */
+	if (rr5 && rr5_gsdx_full_channel(prim, ((gs_rr5_view*)s->m_rr5_view)->full_overlay,
+				   s->m_context->TEX0.U64, s->m_context->CLAMP.U64, s->m_context->ALPHA.U64, s->m_context->FRAME.U64))
+	{
+		GIFRegSCISSOR full;
+		int in[4], cull[4], ofs[4];
+		gs_vec4i v;
+		full.U64 = rr5_render_scissor(s->m_context->SCISSOR.U64, GSConfig.RR5DisplayWidth);
+		gs_ctx_scissor(&full, &s->m_context->XYOFFSET, in, cull, ofs);
+		v = gs_v4i_loadu(cull);
+		cull_min = GS_V4I_SHUFFLE32(v, 0x44);
+		cull_max = GS_V4I_SHUFFLE32(v, 0xee);
+		scissor_in = gs_v4i_loadu(in);
+	}
 
 	/* Skip draws when scissor is out of range (i.e. bottom-right is less
 	 * than top-left), since everything will get clipped. */
@@ -1715,7 +1872,7 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 		const gs_vec4i v2 = (prim == GS_TRIANGLEFAN) ? s->m_vertex.xyhead : s->m_vertex.xy[(xy_tail - 3) & 3];
 
 		gs_vk_prim_bbox(prim, v0, v1, v2, &pmin, &pmax);
-		skip |= gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, s->m_scissor_cull_min, s->m_scissor_cull_max,
+		skip |= gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, cull_min, cull_max,
 			s->m_nativeres);
 	}
 
@@ -1850,13 +2007,14 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 			gs_v4i_max_i32(s->temp_draw_rect, draw_max), 12);
 	else
 		s->temp_draw_rect = GS_V4I_BLEND32(draw_min, draw_max, 12);
-	s->temp_draw_rect = gs_v4i_rintersect(s->temp_draw_rect, ((const gs_drawing_context*)s->m_context)->scissor.in);
+	s->temp_draw_rect = gs_v4i_rintersect(s->temp_draw_rect, scissor_in);
 	if (s->m_af_seg_fresh || s->m_vertex.tail == n)
 		s->m_af_seg_draw = gs_v4i_rintersect(GS_V4I_BLEND32(draw_min, draw_max, 12),
-			((const gs_drawing_context*)s->m_context)->scissor.in);
+			scissor_in);
 	else
 		s->m_af_seg_draw = gs_v4i_rintersect(GS_V4I_BLEND32(gs_v4i_min_i32(s->m_af_seg_draw, draw_min),
-			gs_v4i_max_i32(s->m_af_seg_draw, draw_max), 12), ((const gs_drawing_context*)s->m_context)->scissor.in);
+												 gs_v4i_max_i32(s->m_af_seg_draw, draw_max), 12),
+			scissor_in);
 	s->m_af_seg_fresh = false;
 
 	max_vertices = gss_max_vertices_for_prim(prim);
@@ -1873,8 +2031,7 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
  * which only does so then) */
 GSS_INLINE bool gss_kick_checks_flushes(const struct gs_state* s, bool adc)
 {
-	return !adc || gs_util_get_prim_class(s->m_prev_env.PRIM.PRIM) != gs_util_get_prim_class(s->m_env.PRIM.PRIM)
-		|| (s->m_dirty_gs_regs & (1 << GS_DIRTY_REG_XYOFFSET));
+	return !adc || gs_util_get_prim_class(s->m_prev_env.PRIM.PRIM) != gs_util_get_prim_class(s->m_env.PRIM.PRIM) || (s->m_dirty_gs_regs & (1 << GS_DIRTY_REG_XYOFFSET));
 }
 
 static void gss_packed_null(struct gs_state* s, const GIFPackedReg* RESTRICT r)
@@ -1886,9 +2043,9 @@ static void gss_packed_null(struct gs_state* s, const GIFPackedReg* RESTRICT r)
 static void gss_packed_rgba(struct gs_state* s, const GIFPackedReg* RESTRICT r)
 {
 	const gs_vec4i mask = gs_v4i_load32(0x0c080400);
-	const gs_vec4i v    = gs_v4i_shuffle8(gs_v4i_loadu(r), mask);
+	const gs_vec4i v = gs_v4i_shuffle8(gs_v4i_loadu(r), mask);
 
-	s->m_v.w[2]      = (u32)gs_v4i_extract32_0(v);
+	s->m_v.w[2] = (u32)gs_v4i_extract32_0(v);
 	s->m_v.f.RGBAQ.Q = s->m_q;
 }
 
@@ -1927,25 +2084,29 @@ static void gss_packed_uv_hack(struct gs_state* s, const GIFPackedReg* RESTRICT 
 }
 
 GSS_INLINE void gss_packed_xyzf2(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 prim, bool adc,
-	bool auto_flush, bool index_swap)
+	bool auto_flush, bool index_swap, bool rr5)
 {
 	if (gss_kick_checks_flushes(s, adc))
 		gss_check_flushes(s);
 
 	s->m_v.m[1] = gs_vk_parse_xyzf2(r, s->m_v.w[6]);
 
-	gss_vertex_kick(s, adc ? 1 : r->XYZF2.ADC, prim, auto_flush, index_swap);
+	if (rr5)
+		s->m_v.f.FOG = (s->m_v.f.FOG & 255u) | rr5_gsdx_depth_tag(r->U32[2]);
+	gss_vertex_kick(s, adc ? 1 : r->XYZF2.ADC, prim, auto_flush, index_swap, rr5);
 }
 
 GSS_INLINE void gss_packed_xyz2(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 prim, bool adc,
-	bool auto_flush, bool index_swap)
+	bool auto_flush, bool index_swap, bool rr5)
 {
 	if (gss_kick_checks_flushes(s, adc))
 		gss_check_flushes(s);
 
 	s->m_v.m[1] = gs_vk_parse_xyz2(r, &s->m_v.w[6]);
 
-	gss_vertex_kick(s, adc ? 1 : r->XYZ2.ADC, prim, auto_flush, index_swap);
+	if (rr5)
+		s->m_v.f.FOG &= 255u;
+	gss_vertex_kick(s, adc ? 1 : r->XYZ2.ADC, prim, auto_flush, index_swap, rr5);
 }
 
 static void gss_packed_fog(struct gs_state* s, const GIFPackedReg* RESTRICT r)
@@ -1965,7 +2126,7 @@ static void gss_packed_nop(struct gs_state* s, const GIFPackedReg* RESTRICT r)
 }
 
 GSS_INLINE void gss_packed_stqrgbaxyzf2(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size, u32 prim,
-	bool auto_flush, bool index_swap)
+	bool auto_flush, bool index_swap, bool rr5)
 {
 	bool flushes_checked = false;
 	const GIFPackedReg* RESTRICT r_end = r + size;
@@ -1992,7 +2153,9 @@ GSS_INLINE void gss_packed_stqrgbaxyzf2(struct gs_state* s, const GIFPackedReg* 
 			flushes_checked = true;
 			gss_check_flushes(s);
 		}
-		gss_vertex_kick(s, skip, prim, auto_flush, index_swap);
+		if (rr5)
+			s->m_v.f.FOG = (s->m_v.f.FOG & 255u) | rr5_gsdx_depth_tag(r[2].U32[2]);
+		gss_vertex_kick(s, skip, prim, auto_flush, index_swap, rr5);
 
 		r += 3;
 	}
@@ -2001,7 +2164,7 @@ GSS_INLINE void gss_packed_stqrgbaxyzf2(struct gs_state* s, const GIFPackedReg* 
 }
 
 GSS_INLINE void gss_packed_stqrgbaxyz2(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size, u32 prim,
-	bool auto_flush, bool index_swap)
+	bool auto_flush, bool index_swap, bool rr5)
 {
 	bool flushes_checked = false;
 	const GIFPackedReg* RESTRICT r_end = r + size;
@@ -2028,7 +2191,9 @@ GSS_INLINE void gss_packed_stqrgbaxyz2(struct gs_state* s, const GIFPackedReg* R
 			flushes_checked = true;
 			gss_check_flushes(s);
 		}
-		gss_vertex_kick(s, skip, prim, auto_flush, index_swap);
+		if (rr5)
+			s->m_v.f.FOG &= 255u;
+		gss_vertex_kick(s, skip, prim, auto_flush, index_swap, rr5);
 
 		r += 3;
 	}
@@ -2108,7 +2273,7 @@ static void gss_reg_uv_hack(struct gs_state* s, const GIFReg* RESTRICT r)
 }
 
 GSS_INLINE void gss_reg_xyzf2(struct gs_state* s, const GIFReg* RESTRICT r, u32 prim, bool adc, bool auto_flush,
-	bool index_swap)
+	bool index_swap, bool rr5)
 {
 	gs_vec4i xyzf, xyz, uvf;
 
@@ -2121,18 +2286,22 @@ GSS_INLINE void gss_reg_xyzf2(struct gs_state* s, const GIFReg* RESTRICT r, u32 
 
 	s->m_v.m[1] = gs_v4i_upl64v(xyz, uvf);
 
-	gss_vertex_kick(s, adc, prim, auto_flush, index_swap);
+	if (rr5)
+		s->m_v.f.FOG &= 255u;
+	gss_vertex_kick(s, adc, prim, auto_flush, index_swap, rr5);
 }
 
 GSS_INLINE void gss_reg_xyz2(struct gs_state* s, const GIFReg* RESTRICT r, u32 prim, bool adc, bool auto_flush,
-	bool index_swap)
+	bool index_swap, bool rr5)
 {
 	if (gss_kick_checks_flushes(s, adc))
 		gss_check_flushes(s);
 
 	s->m_v.m[1] = gs_v4i_loadlh(&r->XYZ, &s->m_v.w[6]);
 
-	gss_vertex_kick(s, adc, prim, auto_flush, index_swap);
+	if (rr5)
+		s->m_v.f.FOG &= 255u;
+	gss_vertex_kick(s, adc, prim, auto_flush, index_swap, rr5);
 }
 
 /* A register of context i written: dirty if it differs from the draw's */
@@ -2564,6 +2733,9 @@ GSS_INLINE void gss_reg_frame(struct gs_state* s, const GIFReg* RESTRICT r, int 
 {
 	gs_drawing_context* c = GSS_CTX(s, i);
 	GIFRegFRAME NewFrame = r->FRAME;
+	/* FRAME bit 9 is a private view marker, never a guest address bit. */
+	if (GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE)
+		NewFrame.U32[0] &= ~512u;
 	/* FBW is clamped to 32 */
 	NewFrame.FBW = (32U < NewFrame.FBW) ? 32U : NewFrame.FBW;
 
@@ -2720,16 +2892,28 @@ GSS_CTX_REG(zbuf)
 /* The vertex kicks, one for each primitive, auto flush and index order
  * (the order matters only to lines and triangles) */
 #define GSS_KICK(P, AF, SW) \
-	static void gss_packed_xyzf2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 0, AF, SW); } \
-	static void gss_packed_xyzf2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 1, AF, SW); } \
-	static void gss_packed_xyz2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 0, AF, SW); } \
-	static void gss_packed_xyz2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 1, AF, SW); } \
-	static void gss_reg_xyzf2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 0, AF, SW); } \
-	static void gss_reg_xyzf2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 1, AF, SW); } \
-	static void gss_reg_xyz2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 0, AF, SW); } \
-	static void gss_reg_xyz2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 1, AF, SW); } \
-	static void gss_packed_stqrgbaxyzf2_##P##_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyzf2(s, r, size, P, AF, SW); } \
-	static void gss_packed_stqrgbaxyz2_##P##_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyz2(s, r, size, P, AF, SW); }
+	static void gss_packed_xyzf2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 0, AF, SW, 0); } \
+	static void gss_packed_xyzf2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 1, AF, SW, 0); } \
+	static void gss_packed_xyz2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 0, AF, SW, 0); } \
+	static void gss_packed_xyz2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 1, AF, SW, 0); } \
+	static void gss_reg_xyzf2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 0, AF, SW, 0); } \
+	static void gss_reg_xyzf2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 1, AF, SW, 0); } \
+	static void gss_reg_xyz2_##P##_0_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 0, AF, SW, 0); } \
+	static void gss_reg_xyz2_##P##_1_##AF##_##SW(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 1, AF, SW, 0); } \
+	static void gss_packed_stqrgbaxyzf2_##P##_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyzf2(s, r, size, P, AF, SW, 0); } \
+	static void gss_packed_stqrgbaxyz2_##P##_##AF##_##SW(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyz2(s, r, size, P, AF, SW, 0); }
+
+#define GSS_KICK_RR5(P, AF, SW) \
+	static void gss_packed_xyzf2_##P##_0_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 0, AF, SW, 1); } \
+	static void gss_packed_xyzf2_##P##_1_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyzf2(s, r, P, 1, AF, SW, 1); } \
+	static void gss_packed_xyz2_##P##_0_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 0, AF, SW, 1); } \
+	static void gss_packed_xyz2_##P##_1_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r) { gss_packed_xyz2(s, r, P, 1, AF, SW, 1); } \
+	static void gss_reg_xyzf2_##P##_0_##AF##_##SW##_rr5(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 0, AF, SW, 1); } \
+	static void gss_reg_xyzf2_##P##_1_##AF##_##SW##_rr5(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyzf2(s, r, P, 1, AF, SW, 1); } \
+	static void gss_reg_xyz2_##P##_0_##AF##_##SW##_rr5(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 0, AF, SW, 1); } \
+	static void gss_reg_xyz2_##P##_1_##AF##_##SW##_rr5(struct gs_state* s, const GIFReg* RESTRICT r) { gss_reg_xyz2(s, r, P, 1, AF, SW, 1); } \
+	static void gss_packed_stqrgbaxyzf2_##P##_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyzf2(s, r, size, P, AF, SW, 1); } \
+	static void gss_packed_stqrgbaxyz2_##P##_##AF##_##SW##_rr5(struct gs_state* s, const GIFPackedReg* RESTRICT r, u32 size) { gss_packed_stqrgbaxyz2(s, r, size, P, AF, SW, 1); }
 
 /* Points, sprites and the invalid primitive take no index order */
 #define GSS_KICK_PRIM(P) GSS_KICK(P, 0, 0) GSS_KICK(P, 1, 0)
@@ -2745,6 +2929,19 @@ GSS_KICK_PRIM(7)    /* GS_INVALID */
 #undef GSS_KICK_PRIM_SW
 #undef GSS_KICK_PRIM
 #undef GSS_KICK
+#define GSS_KICK_RR5_PRIM(P) GSS_KICK_RR5(P, 0, 0) GSS_KICK_RR5(P, 1, 0)
+#define GSS_KICK_RR5_PRIM_SW(P) GSS_KICK_RR5(P, 0, 0) GSS_KICK_RR5(P, 1, 0) GSS_KICK_RR5(P, 0, 1) GSS_KICK_RR5(P, 1, 1)
+GSS_KICK_RR5_PRIM(0) /* GS_POINTLIST */
+GSS_KICK_RR5_PRIM_SW(1) /* GS_LINELIST */
+GSS_KICK_RR5_PRIM_SW(2) /* GS_LINESTRIP */
+GSS_KICK_RR5_PRIM_SW(3) /* GS_TRIANGLELIST */
+GSS_KICK_RR5_PRIM_SW(4) /* GS_TRIANGLESTRIP */
+GSS_KICK_RR5_PRIM_SW(5) /* GS_TRIANGLEFAN */
+GSS_KICK_RR5_PRIM(6) /* GS_SPRITE */
+GSS_KICK_RR5_PRIM(7) /* GS_INVALID */
+#undef GSS_KICK_RR5_PRIM_SW
+#undef GSS_KICK_RR5_PRIM
+#undef GSS_KICK_RR5
 
 /* Both sets, plain and auto-flush: gs_state_update_vertex_kick picks by
  * whether the draw state can read what it draws */
@@ -2762,8 +2959,61 @@ GSS_KICK_PRIM(7)    /* GS_INVALID */
 		(s)->m_fpGIFPackedRegHandlerSTQRGBAXYZ2[AF][P] = gss_packed_stqrgbaxyz2_##P##_##AF##_##SW; \
 	} while (0)
 
+#define GSS_SET_XYZ_RR5(s, P, AF, SW) \
+	do \
+	{ \
+		(s)->m_fpGIFPackedRegHandlerXYZ[AF][P][0] = gss_packed_xyzf2_##P##_0_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFPackedRegHandlerXYZ[AF][P][1] = gss_packed_xyzf2_##P##_1_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFPackedRegHandlerXYZ[AF][P][2] = gss_packed_xyz2_##P##_0_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFPackedRegHandlerXYZ[AF][P][3] = gss_packed_xyz2_##P##_1_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFRegHandlerXYZ[AF][P][0] = gss_reg_xyzf2_##P##_0_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFRegHandlerXYZ[AF][P][1] = gss_reg_xyzf2_##P##_1_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFRegHandlerXYZ[AF][P][2] = gss_reg_xyz2_##P##_0_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFRegHandlerXYZ[AF][P][3] = gss_reg_xyz2_##P##_1_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFPackedRegHandlerSTQRGBAXYZF2[AF][P] = gss_packed_stqrgbaxyzf2_##P##_##AF##_##SW##_rr5; \
+		(s)->m_fpGIFPackedRegHandlerSTQRGBAXYZ2[AF][P] = gss_packed_stqrgbaxyz2_##P##_##AF##_##SW##_rr5; \
+	} while (0)
+
 static void gss_set_prim_handlers(struct gs_state* s, bool index_swap)
 {
+	if (s->m_rr5_view)
+	{
+
+		GSS_SET_XYZ_RR5(s, 0, 0, 0);
+		GSS_SET_XYZ_RR5(s, 6, 0, 0);
+		GSS_SET_XYZ_RR5(s, 7, 0, 0);
+		GSS_SET_XYZ_RR5(s, 0, 1, 0);
+		GSS_SET_XYZ_RR5(s, 6, 1, 0);
+		GSS_SET_XYZ_RR5(s, 7, 1, 0);
+		if (index_swap)
+		{
+			GSS_SET_XYZ_RR5(s, 1, 0, 1);
+			GSS_SET_XYZ_RR5(s, 2, 0, 1);
+			GSS_SET_XYZ_RR5(s, 3, 0, 1);
+			GSS_SET_XYZ_RR5(s, 4, 0, 1);
+			GSS_SET_XYZ_RR5(s, 5, 0, 1);
+			GSS_SET_XYZ_RR5(s, 1, 1, 1);
+			GSS_SET_XYZ_RR5(s, 2, 1, 1);
+			GSS_SET_XYZ_RR5(s, 3, 1, 1);
+			GSS_SET_XYZ_RR5(s, 4, 1, 1);
+			GSS_SET_XYZ_RR5(s, 5, 1, 1);
+		}
+		else
+		{
+			GSS_SET_XYZ_RR5(s, 1, 0, 0);
+			GSS_SET_XYZ_RR5(s, 2, 0, 0);
+			GSS_SET_XYZ_RR5(s, 3, 0, 0);
+			GSS_SET_XYZ_RR5(s, 4, 0, 0);
+			GSS_SET_XYZ_RR5(s, 5, 0, 0);
+			GSS_SET_XYZ_RR5(s, 1, 1, 0);
+			GSS_SET_XYZ_RR5(s, 2, 1, 0);
+			GSS_SET_XYZ_RR5(s, 3, 1, 0);
+			GSS_SET_XYZ_RR5(s, 4, 1, 0);
+			GSS_SET_XYZ_RR5(s, 5, 1, 0);
+		}
+		return;
+	}
+
 	GSS_SET_XYZ(s, 0, 0, 0);
 	GSS_SET_XYZ(s, 6, 0, 0);
 	GSS_SET_XYZ(s, 7, 0, 0);
@@ -3062,6 +3312,7 @@ void gs_state_transfer(struct gs_state* s, const u8* mem, u32 size)
 int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 {
 	gs_state_parts parts;
+	union gs_vertex native_vertex;
 	const u32 bytes = GS_STATE_LM(s)->m_vm_bytes;
 	const u32 required = gs_state_size_for_memory(bytes);
 
@@ -3097,6 +3348,12 @@ int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 	}
 
 	parts = gs_state_get_parts(s);
+	if (s->m_rr5_view)
+	{
+		native_vertex = s->m_v;
+		native_vertex.f.FOG &= 255u;
+		parts.v = &native_vertex;
+	}
 	gs_state_write_for_memory(fd->data, (size_t)fd->size, &parts, bytes);
 
 	return 0;
@@ -3150,6 +3407,11 @@ int gs_state_defrost(struct gs_state* s, const freezeData* fd)
 	 * normalised values too, and before the scissor and offsets below are
 	 * derived from them */
 	gs_state_normalize(&parts, &s->m_scanmask_used);
+	if (bytes == 2u * VM_SIZE)
+	{
+		s->m_env.CTXT[0].FRAME.U32[0] &= ~512u;
+		s->m_env.CTXT[1].FRAME.U32[0] &= ~512u;
+	}
 
 	s->m_prev_env = s->m_env;
 	s->PRIM = &s->m_env.PRIM;

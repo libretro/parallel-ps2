@@ -227,6 +227,12 @@ extern "C" gs_tc_source* gs_tc_create_merged_source(const gs_tc_sources_env*, GI
 	return create_result();
 }
 
+extern "C" gs_tc_source* gs_tc_create_merged_source_at(const gs_tc_sources_env* e, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, gs_tc_region region, float scale, u32 base)
+{
+	CHECK((base & 0x3fffu) == TEX0.TBP0, "physical merge low bits", 0);
+	return gs_tc_create_merged_source(e, TEX0, TEXA, region, scale);
+}
+
 static const u32 s_tpsms[] = {PSMCT32, PSMCT32, PSMCT24, PSMCT16, PSMCT16S, PSMZ32, PSMZ24, PSMZ16};
 static const u32 s_spsms[] = {PSMCT32, PSMCT24, PSMCT16, PSMCT16S, PSMT8, PSMT4, PSMT8H, PSMT4HL, PSMZ32, PSMZ16};
 
@@ -533,7 +539,7 @@ int main(int argc, char** argv)
 
 		/* C */
 		s_cur = 0;
-		gs_tc_source_args a;
+		gs_tc_source_args a = {};
 		a.TEX0 = TEX0;
 		a.TEXA = TEXA;
 		a.CLAMP = CLAMP;

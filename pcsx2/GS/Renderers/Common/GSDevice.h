@@ -68,6 +68,7 @@ enum class ShaderConvert
 	CLUT_4,
 	CLUT_8,
 	YUV,
+	RR5_DEPTH_TO_NATIVE,
 	Count
 };
 

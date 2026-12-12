@@ -154,7 +154,7 @@ void gs_tc_source_update(gs_tc_source* s, const int rect[4], int level, const gs
 		s->m_from_target->m_age = 0;
 	if (s->m_target || s->m_from_hash_cache || (s->m_complete_layers & (1u << level)))
 		return;
-	if (gs_tc_can_preload_size(s->m_TEX0.TW, s->m_TEX0.TH, rd->preloading))
+	if (s->m_base_block == s->m_TEX0.TBP0 && gs_tc_can_preload_size(s->m_TEX0.TW, s->m_TEX0.TH, rd->preloading))
 	{
 		tc_preload_level(s, level, rd);
 		return;
@@ -212,7 +212,7 @@ void gs_tc_source_update_layer(gs_tc_source* s, const GIFRegTEX0* TEX0, const in
 	old_base = s->m_base_block;
 	s->m_layer_TEX0[layer] = *TEX0;
 	s->m_TEX0 = *TEX0;
-	s->m_base_block = TEX0->TBP0;
+	s->m_base_block = (TEX0->TBP0 + old_base - old.TBP0) & (gs_tc_surface_block_count((const gs_tc_surface*)s) - 1u);
 	gs_tc_source_update(s, rect, layer, rd);
 	s->m_TEX0 = old;
 	s->m_base_block = old_base;
