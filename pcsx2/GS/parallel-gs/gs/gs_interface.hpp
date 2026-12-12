@@ -363,6 +363,7 @@ private:
 	GSRenderer renderer;
 	uint32_t vram_size = 0;
 	uint32_t field_display_width = 0;
+	bool field_full_overlay = false;
 	uint32_t field_display_mode = 0;
 	rr5_render_cache *field_context_cache = nullptr;
 	uint64_t field_colour_epoch[2] = {};

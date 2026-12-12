@@ -1062,8 +1062,10 @@ void GSInterface::finish_field_vertex(VertexPosition &pos, VertexAttribute &attr
 {
 	const ContextState &native = registers.ctx[registers.prim.desc.CTXT];
 	uint32_t tag;
+	unsigned channel_tile = rr5_render_channel_tile(native.tex0.bits, native.clamp.bits, native.alpha.bits, native.frame.bits);
 	memcpy(&tag, reinterpret_cast<const uint8_t *>(&pos) + 12, 4);
-	if (rr5_render_main(native.frame.bits) || rr5_render_depth_target(native.frame.bits))
+	if ((rr5_render_main(native.frame.bits) || rr5_render_depth_target(native.frame.bits)) &&
+		!(field_full_overlay && channel_tile))
 	{
 		pos.pos.x = rr5_render_scale(pos.pos.x, field_display_width, 640);
 		pos.pos.y = rr5_render_scale(pos.pos.y, 480, 224);
@@ -1077,7 +1079,7 @@ void GSInterface::finish_field_vertex(VertexPosition &pos, VertexAttribute &attr
 	}
 	rr5_render_attribute(&attr.st.x, &attr.st.y, &attr.uv.x, &attr.uv.y,
 		native.tex0.bits, field_display_width);
-	if (rr5_render_channel_tile(native.tex0.bits, native.clamp.bits, native.alpha.bits, native.frame.bits))
+	if (channel_tile)
 	{
 		attr.st.x *= 16.0f;
 		attr.st.y *= 8.0f;
@@ -1486,9 +1488,12 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	{
 		const ContextState &guest = registers.ctx[registers.prim.desc.CTXT];
 		unsigned native_page;
-		if (rr5_render_colour_lookup(guest.tex0.bits, guest.clamp.bits, &native_page))
+		if (rr5_render_full_lookup(guest.tex0.bits, field_display_width))
+			field_full_overlay = true;
+		else if (rr5_render_colour_lookup(guest.tex0.bits, guest.clamp.bits, &native_page))
 		{
 			unsigned index = native_page ? 1 : 0;
+			field_full_overlay = false;
 			if (field_mirror_epoch[index] != field_colour_epoch[index])
 			{
 				if (field_display_width == 720 && native_page == 0 && !field_depth_spilled)
@@ -4798,6 +4803,7 @@ void GSInterface::flush()
 
 void GSInterface::clobber_register_state()
 {
+	field_full_overlay = false;
 	/* Derived views are not serialized. Rebuild them from restored native
 	 * state and VRAM before the first byte-wise framebuffer lookup. */
 	if (field_display_width)

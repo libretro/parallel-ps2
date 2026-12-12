@@ -68,12 +68,30 @@ RR5_RENDER_INLINE int rr5_render_colour_lookup(uint64_t texture, uint64_t clamp,
 		return 0;
 	*page = 0;
 	if (((texture >> 20) & 63u) != 0x13 || ((texture >> 14) & 63u) != 20 ||
-		base >= 4480 || (clamp & 15u) != 15)
+		base >= 4480 || ((texture >> 26) & 15u) == 8 || (clamp & 15u) != 15)
 		return 0;
 	*page = base < 2240 ? 0 : 70;
 	return 1;
 }
 
+/* TW8 distinguishes the verified EE full-height byte-view descriptor.
+ * Its two virtual banks stay separate even after the page loop grows.
+ * Only the physical source address changes; palette and GS draws remain. */
+RR5_RENDER_INLINE int rr5_render_full_lookup(uint64_t texture, unsigned width)
+{
+	unsigned base, pitch, pages;
+	if (width != 640 && width != 720)
+		return 0;
+	base = (unsigned)texture & 16383u;
+	pitch = width == 720 ? 12u : 10u;
+	pages = pitch * 15u;
+	if (base >= 8960u)
+		base -= 8960u;
+	return !(base & 31u) && base < pages * 32u &&
+		   ((texture >> 14) & 63u) == pitch * 2u &&
+		   ((texture >> 20) & 63u) == 0x13 &&
+		   ((texture >> 26) & 15u) == 8 && ((texture >> 30) & 15u) == 6;
+}
 RR5_RENDER_INLINE unsigned rr5_render_colour_page(unsigned native_page, unsigned width)
 {
 	return 512u + (native_page == 70 ? rr5_render_pages(width) : 0u);
@@ -254,8 +272,14 @@ RR5_RENDER_INLINE uint32_t rr5_render_texture_base(uint64_t raw, unsigned width)
 	unsigned psm = (unsigned)(raw >> 20) & 63u;
 	uint32_t base = (uint32_t)raw & 16383u;
 	unsigned stride = (unsigned)(raw >> 14) & 63u;
-	if ((width == 640 || width == 720) &&
-		(psm == 0 || psm == 1 || psm == 0x1b || psm == 0x24 || psm == 0x2c) &&
+	if (width != 640 && width != 720)
+		return base;
+	if (rr5_render_full_lookup(raw, width))
+	{
+		unsigned bank = base >= 8960u;
+		return rr5_render_colour_page(bank ? 70u : 0u, width) * 32u + base - (bank ? 8960u : 0u);
+	}
+	if ((psm == 0 || psm == 1 || psm == 0x1b || psm == 0x24 || psm == 0x2c) &&
 		(stride == 10 || (width == 720 && stride == 12)) &&
 		(base == 0 || base == 2240))
 		base = rr5_render_colour_page(base / 32u, width) * 32u;

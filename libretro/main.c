@@ -3810,6 +3810,8 @@ static bool state_load_needs_rollback(size_t size)
 	return !state_same_instance() || size != retro_serialize_size();
 }
 
+static int rr5_resume_display(void);
+
 bool retro_unserialize(const void* data, size_t size)
 {
 	const size_t backup_size = retro_serialize_size();
@@ -3875,6 +3877,8 @@ bool retro_unserialize(const void* data, size_t size)
    lrps2_patch_manager_display_active(), eeMem->Main, ps2_exposed_ram,
    state_clear_ee_ram);
 
+ if (ok)
+	 ok = rr5_resume_display();
  if (ok)
   ok = lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
    ps2_exposed_ram, state_write_ee_patch);
@@ -3972,6 +3976,14 @@ bool emu_config_external_gameindex(void)
  * config, which the VM's settings are made from, and the patch's writes
  * join the game's other patches. */
 static lrps2_rr5_display rr5_boot_display;
+static int rr5_resume_display(void)
+{
+	if (!rr5_boot_display.mode || !g_GameStarted || ElfCRC != rr5_boot_display.crc)
+		return 1;
+	return lrps2_rr5_display_resume(&rr5_boot_display, eeMem->Main,
+		ps2_exposed_ram, state_write_ee_patch);
+}
+
 
 void host_prepare_boot_display(const char *elf_override)
 {
@@ -3983,7 +3995,7 @@ void host_prepare_boot_display(const char *elf_override)
 	const char *output;
 	const char *base;
 	isofs_file_t *file;
-	elf_word_fingerprint words[3];
+	elf_word_fingerprint words[7];
 	lrps2_rr5_display request;
 	unsigned i;
 	int region;
@@ -4021,10 +4033,18 @@ void host_prepare_boot_display(const char *elf_override)
 	words[0].address = request.flip_entry; words[0].value = request.flip_word[0];
 	words[1].address = request.flip_entry + 4; words[1].value = request.flip_word[1];
 	words[2].address = request.half_line; words[2].value = 0x10600004u;
+	words[3].address = request.overlay_entry;
+	words[3].value = 0x00023140u;
+	words[4].address = request.overlay_entry + 0x38;
+	words[4].value = 0x3c031d35u;
+	words[5].address = request.overlay_entry + 0xb4;
+	words[5].value = 0x29022800u;
+	words[6].address = request.overlay_entry + 0x160;
+	words[6].value = 0x28620e00u;
 	file = (isofs_file_t *)malloc(sizeof(*file));
 	if (!file) return;
 	valid = isofs_file_open(file, NULL, path) &&
-		elf_verify_iso_words(file, request.crc, words, 3);
+			elf_verify_iso_words(file, request.crc, words, 7);
 	free(file);
 	if (!valid) return;
 	rr5_boot_display = request;

@@ -9,7 +9,7 @@ The display profile is restricted to these independently checked executables:
 | PAL | SCES-50000 | 5BBC2F40 |
 
 The disc is probed before constructing the renderer. The original flip
-instructions and half-line branch must also match; an unknown pressing
+instructions, half-line branch and four overlay-loop instructions must also match; an unknown pressing
 keeps its native display. No Tekken addresses or buffer layouts are used.
 
 ## Display options
@@ -42,6 +42,34 @@ Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line
 endpoints from reading neighboring atlas rows, including the stray
 red/white streak below the speedometer. Stock red HUD separators remain.
+
+## Full-height intro colour effect
+
+The original intro colour effect visits 70 framebuffer pages (640x224).
+Sending the enhanced scene through that native view discarded detail before
+the final three colour contributions were blended back into the scene.
+
+The display profile extends the game's EE-generated page loop to 150 pages
+for VESA and 180 for Cable. It retains all 192 byte-lookup quads and three
+GS blend quads per page, the game's palette and its changing blend colours.
+The final Cable page is clipped by the 720-pixel scissor. A distinct TW8
+byte-view descriptor identifies the full-height source; two virtual banks
+map to the existing private colour buffers. Texture-cache normalization
+of TFX, TCC and CLD does not change this physical address mapping. Final
+copy coordinates are already full height and are not scaled a second time.
+There is no combined replacement shader or new pipeline.
+
+This removes the native-view downsample/copy-back round trip from this
+effect. Native views remain for other guest consumers. The original GS
+lookups do more work: 13,650 quads become 29,250 (VESA) or 35,100 (Cable).
+The generated DMA loop grows by 16,640 or 22,880 bytes; its shared lookup
+templates remain unchanged. This costs host rendering time.
+
+The independently checked EE loop sites begin at 0x247DB8 (Japan),
+0x247BA0 (US) and 0x2486F8 (PAL). Loading an older enhanced state validates
+all four immutable words before updating any of them, with EE execution
+caches invalidated while the CPU is parked. Current states require no
+code writes on repeated loads.
 
 ## Graphics and PAL 60fps
 
@@ -93,6 +121,9 @@ the committed headers match their sources. No disc content is included.
 
 `tests/patchmanager` checks region recognition, native and derived address
 layouts, emitted PAL scheduling code, AA1 tag bits and UI sampling bounds.
+It also checks every full-height overlay page in both banks, normalized
+texture descriptors, executable guards and complete validation before
+resumed overlay code is written.
 `tests/rr5mirror` executes the colour/depth mirror kernel and Cable spill
 transfers on Vulkan and checks all eight MiB, including untouched bytes.
 `tests/stateext` covers layout compatibility and older state extensions.

@@ -42,6 +42,13 @@ def generate():
                 assert len(data)<0x7e0 and len(data)%4==0
                 writes=[(0xfb000+i,struct.unpack_from('<I',data,i)[0]) for i in range(0,len(data),4)]
                 writes += [(entry,0x0803ec00),(entry+4,0),(half,0x10000004)]
+                overlay = {'jp':0x247db8,'us':0x247ba0,'pal':0x2486f8}[name]
+                # Keep the original three GS lookup and blend passes. Their
+                # page loop now visits the entire progressive framebuffer.
+                writes += [(overlay,0x000231c0),
+                           (overlay+0x38,0x3c032136 if cable else 0x3c032135),
+                           (overlay+0xb4,0x29022d00 if cable else 0x29022800),
+                           (overlay+0x160,0x28621e00)]
                 out += [f'static const lrps2_patch_write_t rr5_display_{name}_{"cable" if cable else "vesa"}[] = {{']
                 out += [f'\t{{0x{a:08x}u, 0x{v:08x}u}},' for a,v in writes]
                 out += ['};']

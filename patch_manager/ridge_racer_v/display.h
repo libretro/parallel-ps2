@@ -32,6 +32,7 @@ typedef struct lrps2_rr5_display
 	uint32_t flip_entry;
 	uint32_t flip_word[2];
 	uint32_t half_line;
+	uint32_t overlay_entry;
 	uint32_t state;
 	uint32_t display_env;
 	unsigned stock_millihz;
@@ -60,6 +61,11 @@ int lrps2_rr5_display_request(const char *serial, uint32_t crc,
  * This checks original code, not an already patched imported state. */
 int lrps2_rr5_display_original(const lrps2_rr5_display *request,
 	const void *ee, size_t bytes);
+
+/* Upgrade immutable loop code from older enhanced states while EE is parked.
+ * Validate every site before the first write; unchanged runahead writes none. */
+int lrps2_rr5_display_resume(const lrps2_rr5_display* request,
+	const void* ee, size_t bytes, void (*write_word)(uint32_t, uint32_t));
 
 #ifdef __cplusplus
 }

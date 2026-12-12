@@ -115,6 +115,10 @@ static const lrps2_patch_write_t rr5_display_jp_vesa[] = {
 	{0x002206c0u, 0x0803ec00u},
 	{0x002206c4u, 0x00000000u},
 	{0x00220738u, 0x10000004u},
+	{0x00247db8u, 0x000231c0u},
+	{0x00247df0u, 0x3c032135u},
+	{0x00247e6cu, 0x29022800u},
+	{0x00247f18u, 0x28621e00u},
 };
 static const lrps2_patch_write_t rr5_display_jp_cable[] = {
 	{0x000fb000u, 0x27bdfe00u},
@@ -232,6 +236,10 @@ static const lrps2_patch_write_t rr5_display_jp_cable[] = {
 	{0x002206c0u, 0x0803ec00u},
 	{0x002206c4u, 0x00000000u},
 	{0x00220738u, 0x10000004u},
+	{0x00247db8u, 0x000231c0u},
+	{0x00247df0u, 0x3c032136u},
+	{0x00247e6cu, 0x29022d00u},
+	{0x00247f18u, 0x28621e00u},
 };
 static const lrps2_patch_write_t rr5_display_us_vesa[] = {
 	{0x000fb000u, 0x27bdfe00u},
@@ -349,6 +357,10 @@ static const lrps2_patch_write_t rr5_display_us_vesa[] = {
 	{0x00220678u, 0x0803ec00u},
 	{0x0022067cu, 0x00000000u},
 	{0x002206f0u, 0x10000004u},
+	{0x00247ba0u, 0x000231c0u},
+	{0x00247bd8u, 0x3c032135u},
+	{0x00247c54u, 0x29022800u},
+	{0x00247d00u, 0x28621e00u},
 };
 static const lrps2_patch_write_t rr5_display_us_cable[] = {
 	{0x000fb000u, 0x27bdfe00u},
@@ -466,6 +478,10 @@ static const lrps2_patch_write_t rr5_display_us_cable[] = {
 	{0x00220678u, 0x0803ec00u},
 	{0x0022067cu, 0x00000000u},
 	{0x002206f0u, 0x10000004u},
+	{0x00247ba0u, 0x000231c0u},
+	{0x00247bd8u, 0x3c032136u},
+	{0x00247c54u, 0x29022d00u},
+	{0x00247d00u, 0x28621e00u},
 };
 static const lrps2_patch_write_t rr5_display_pal_vesa[] = {
 	{0x000fb000u, 0x27bdfe00u},
@@ -583,6 +599,10 @@ static const lrps2_patch_write_t rr5_display_pal_vesa[] = {
 	{0x002206b8u, 0x0803ec00u},
 	{0x002206bcu, 0x00000000u},
 	{0x00220730u, 0x10000004u},
+	{0x002486f8u, 0x000231c0u},
+	{0x00248730u, 0x3c032135u},
+	{0x002487acu, 0x29022800u},
+	{0x00248858u, 0x28621e00u},
 };
 static const lrps2_patch_write_t rr5_display_pal_cable[] = {
 	{0x000fb000u, 0x27bdfe00u},
@@ -700,4 +720,8 @@ static const lrps2_patch_write_t rr5_display_pal_cable[] = {
 	{0x002206b8u, 0x0803ec00u},
 	{0x002206bcu, 0x00000000u},
 	{0x00220730u, 0x10000004u},
+	{0x002486f8u, 0x000231c0u},
+	{0x00248730u, 0x3c032136u},
+	{0x002487acu, 0x29022d00u},
+	{0x00248858u, 0x28621e00u},
 };

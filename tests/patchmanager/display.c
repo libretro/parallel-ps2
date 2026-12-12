@@ -17,6 +17,14 @@ static void put32(unsigned char *p, uint32_t v)
 	p[3] = (unsigned char)(v >> 24);
 }
 
+static unsigned char* resume_ram;
+static unsigned resume_count;
+static void resume_write(uint32_t address, uint32_t value)
+{
+	put32(resume_ram + address, value);
+	resume_count++;
+}
+
 int check_rr5_display(void)
 {
 	static const char *serials[] = {"SLPS-20001", "SLUS-20002", "SCES-50000"};
@@ -151,6 +159,28 @@ int check_rr5_display(void)
 				CHECK(d.colour_psm == 0 && d.depth_psm == (m ? 0x30u : 0x31u));
 				CHECK(d.stock_millihz == (g == 2 ? 50000u : 59940u));
 				CHECK(d.memory_bytes == 1024u * 8192u);
+				for (b = 0; b < 2; b++)
+					for (i = 0; i < d.pages_per_buffer; i++)
+					{
+						uint64_t normalized;
+						unsigned native_page;
+						texture = (o ? 0x20035409a1360000ull : 0x20035409a1350000ull) |
+								  ((b ? 8960u : 0u) + i * 32u);
+						CHECK(rr5_render_full_lookup(texture, d.width));
+						CHECK(rr5_render_texture_base(texture, d.width) == d.colour_page[b] * 32u + i * 32u);
+						CHECK(!rr5_render_colour_lookup(texture, 15, &native_page));
+						normalized = texture & ~(((uint64_t)7 << 34) | ((uint64_t)7 << 61));
+						CHECK(rr5_render_texture_base(normalized, d.width) == d.colour_page[b] * 32u + i * 32u);
+						CHECK(!rr5_render_full_lookup(texture ^ 1u, d.width));
+						CHECK(!rr5_render_full_lookup(texture ^ ((uint64_t)1 << 14), d.width));
+						CHECK(!rr5_render_full_lookup(texture ^ ((uint64_t)1 << 26), d.width));
+						CHECK(!rr5_render_full_lookup(texture ^ ((uint64_t)1 << 30), d.width));
+						CHECK(!rr5_render_full_lookup(texture, o ? 640 : 720));
+						CHECK(!rr5_render_full_lookup(texture, 0));
+					}
+				texture = (o ? 0x20035409a1360000ull : 0x20035409a1350000ull) | (d.pages_per_buffer * 32u);
+				CHECK(!rr5_render_full_lookup(texture, d.width));
+
 				memset(raw, 0, sizeof(raw));
 				raw[0] = ((uint64_t)8 << 30) | ((uint64_t)10 << 26) | ((uint64_t)10 << 14);
 				raw[6] = ((uint64_t)223 << 48) | ((uint64_t)639 << 16);
@@ -217,9 +247,33 @@ int check_rr5_display(void)
 				put32(ram + d.flip_entry, d.flip_word[0]);
 				put32(ram + d.flip_entry + 4, d.flip_word[1]);
 				put32(ram + d.half_line, 0x10600004u);
+				put32(ram + d.overlay_entry, 0x00023140u);
+				put32(ram + d.overlay_entry + 0x38, 0x3c031d35u);
+				put32(ram + d.overlay_entry + 0xb4, 0x29022800u);
+				put32(ram + d.overlay_entry + 0x160, 0x28620e00u);
 				CHECK(lrps2_rr5_display_original(&d, ram, 0x400000));
+				CHECK(!lrps2_rr5_display_original(&d, ram, d.overlay_entry + 0x163));
+				for (i = 0; i < 4; i++)
+				{
+					static const unsigned offsets[] = {0, 0x38, 0xb4, 0x160};
+					ram[d.overlay_entry + offsets[i]] ^= 1;
+					CHECK(!lrps2_rr5_display_original(&d, ram, 0x400000));
+					ram[d.overlay_entry + offsets[i]] ^= 1;
+				}
 				CHECK(!lrps2_rr5_display_original(&d, ram, d.flip_entry + 7));
 				CHECK(!lrps2_rr5_display_original(&d, ram, d.half_line + 3));
+
+				resume_ram = ram;
+				resume_count = 0;
+				ram[d.overlay_entry + 0x160] ^= 1;
+				CHECK(!lrps2_rr5_display_resume(&d, ram, 0x400000, resume_write));
+				CHECK(!resume_count);
+				ram[d.overlay_entry + 0x160] ^= 1;
+				CHECK(lrps2_rr5_display_resume(&d, ram, 0x400000, resume_write));
+				CHECK(resume_count == (o ? 4u : 3u));
+				resume_count = 0;
+				CHECK(lrps2_rr5_display_resume(&d, ram, 0x400000, resume_write));
+				CHECK(!resume_count);
 				ram[d.flip_entry] ^= 1;
 				CHECK(!lrps2_rr5_display_original(&d, ram, 0x400000));
 				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g] ^ 1, modes[m], 1, outputs[o], &d));
