@@ -42,9 +42,9 @@ int lrps2_rr5_display_request(const char *serial, uint32_t crc,
 		mode = LRPS2_RR5_DISPLAY_MAX;
 	else
 		return 0;
-	if (!strcmp(output, "VESA"))
+	if (!strcmp(output, "Progressive (VESA)"))
 		cable = 0;
-	else if (!strcmp(output, "Cable"))
+	else if (!strcmp(output, "Progressive (Cable)"))
 		cable = 1;
 	else
 		return 0;

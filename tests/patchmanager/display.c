@@ -22,7 +22,7 @@ int check_rr5_display(void)
 	static const char *serials[] = {"SLPS-20001", "SLUS-20002", "SCES-50000"};
 	static const uint32_t crcs[] = {0x4f9c7fcfu, 0x06ad9ca0u, 0x5bbc2f40u};
 	static const char *modes[] = {"AUTO", "AUTO (MAX)"};
-	static const char *outputs[] = {"VESA", "Cable"};
+	static const char *outputs[] = {"Progressive (VESA)", "Progressive (Cable)"};
 	static const unsigned high_formats[] = {0x1b, 0x24, 0x2c};
 	lrps2_rr5_display d, empty;
 	size_t boot_count;
@@ -40,7 +40,7 @@ int check_rr5_display(void)
 	CHECK(lrps2_rr5_display_boot(NULL, NULL) == NULL);
 	boot_count = 1;
 	CHECK(lrps2_rr5_display_boot(NULL, &boot_count) == NULL && boot_count == 0);
-	CHECK(lrps2_rr5_display_request(serials[0], crcs[0], "AUTO", 1, "VESA", &d));
+	CHECK(lrps2_rr5_display_request(serials[0], crcs[0], "AUTO", 1, "Progressive (VESA)", &d));
 	CHECK(lrps2_rr5_display_boot(&d, &boot_count) != NULL && boot_count != 0);
 	d.serial = NULL;
 	CHECK(lrps2_rr5_display_boot(&d, &boot_count) == NULL && boot_count == 0);
@@ -228,11 +228,16 @@ int check_rr5_display(void)
 				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], "OFF", 1, outputs[o], &d));
 				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], "enabled", 1, outputs[o], &d));
 				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], modes[m], 1, "unknown", &d));
+				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], modes[m], 1, "Stock", &d));
+				/* Use Tekken's shared Display Output Hint vocabulary.
+				 * The removed per-game selector must not select a mode. */
+				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], modes[m], 1, "VESA", &d));
+				CHECK(!lrps2_rr5_display_request(serials[g], crcs[g], modes[m], 1, "Cable", &d));
 			}
-	CHECK(!lrps2_rr5_display_request(NULL, 0, "AUTO", 1, "VESA", &d));
-	CHECK(!lrps2_rr5_display_request(serials[0], crcs[0], NULL, 1, "VESA", &d));
+	CHECK(!lrps2_rr5_display_request(NULL, 0, "AUTO", 1, "Progressive (VESA)", &d));
+	CHECK(!lrps2_rr5_display_request(serials[0], crcs[0], NULL, 1, "Progressive (VESA)", &d));
 	CHECK(!lrps2_rr5_display_request(serials[0], crcs[0], "AUTO", 1, NULL, &d));
-	CHECK(!lrps2_rr5_display_request(serials[0], crcs[0], "AUTO", 1, "VESA", NULL));
+	CHECK(!lrps2_rr5_display_request(serials[0], crcs[0], "AUTO", 1, "Progressive (VESA)", NULL));
 	CHECK(!lrps2_rr5_display_original(NULL, ram, 0x400000));
 	for (p = 0; p < 1024; p++)
 		for (i = 0; i < 64; i++)

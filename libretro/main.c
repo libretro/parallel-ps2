@@ -237,7 +237,6 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
 #define PATCH_DISPLAY_KEY   "pcsx2_patch_rr5_display"
-#define PATCH_OUTPUT_KEY    "pcsx2_patch_rr5_progressive_output"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
 #define PATCH_TTT_WIDESCREEN_KEY "pcsx2_patch_ttt_widescreen"
 /* What the GS takes off its field rate for a non-interlaced picture. */
@@ -360,8 +359,6 @@ static void update_patch_visibility(void)
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_DISPLAY_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
-		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
-		option_display.key     = PATCH_OUTPUT_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_WIDESCREEN_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1 && !pal;
@@ -3982,7 +3979,8 @@ void host_prepare_boot_display(const char *elf_override)
 	static const char *serials[] = {"SLPS-20001", "SLUS-20002", "SCES-50000"};
 	static const u32 crcs[] = {0x4f9c7fcfu, 0x06ad9ca0u, 0x5bbc2f40u};
 	struct retro_variable var;
-	char mode[16], output[16], path[512];
+	char mode[16], path[512];
+	const char *output;
 	const char *base;
 	isofs_file_t *file;
 	elf_word_fingerprint words[3];
@@ -3997,7 +3995,8 @@ void host_prepare_boot_display(const char *elf_override)
 	s_option_config.GS.VesaVblankMilliHz = 0;
 	EmuConfig.GS.RR5DisplayWidth = 0;
 	EmuConfig.GS.RR5DisplayMode = 0;
-	if (!setting_hint_nointerlacing || !renderer_is("paraLLEl-GS") ||
+	if (setting_hint_display_output == LRPS2_DISPLAY_OUTPUT_STOCK ||
+		!renderer_is("paraLLEl-GS") ||
 		(elf_override && *elf_override))
 		return;
 	var.key = PATCH_DISPLAY_KEY; var.value = NULL;
@@ -4006,10 +4005,8 @@ void host_prepare_boot_display(const char *elf_override)
 	strlcpy(mode, var.value, sizeof(mode));
 	if (strcmp(mode, "AUTO") && strcmp(mode, "AUTO (MAX)"))
 		return;
-	var.key = PATCH_OUTPUT_KEY; var.value = NULL;
-	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
-		return;
-	strlcpy(output, var.value, sizeof(output));
+	output = setting_hint_display_output == LRPS2_DISPLAY_OUTPUT_CABLE ?
+		"Progressive (Cable)" : "Progressive (VESA)";
 	if (cdvdProbeBootElf(path, sizeof(path), &region) != 2)
 		return;
 	base = strrchr(path, '\\');

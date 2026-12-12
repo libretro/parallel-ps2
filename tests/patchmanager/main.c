@@ -15,6 +15,7 @@ static int failures;
 int check_ttt_floor(void);
 int check_ttt_camera(void);
 int check_rr5_display(void);
+int check_rr5_options(void);
 int check_pal_fps(void);
 
 static void check(int ok, const char *what, unsigned a, unsigned b)
@@ -539,6 +540,7 @@ int main(void)
 	failures += check_ttt_floor();
 	failures += check_ttt_camera();
 	failures += check_rr5_display();
+	failures += check_rr5_options();
 	failures += check_pal_fps();
 	if (failures)
 	{

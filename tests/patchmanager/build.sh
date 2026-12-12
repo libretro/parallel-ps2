@@ -33,8 +33,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 build() { # output, extra flags
 	"$CC" -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long \
-		$2 -I "$ROOT/libretro" -I "$ROOT/patch_manager" $LDSTATIC -o "$TMP/$1$EXE" \
-		"$DIR/main.c" "$DIR/floor.c" "$DIR/display.c" "$DIR/pal_fps.c" "$ROOT/patch_manager/patch_manager.c" "$ROOT/patch_manager/ttt/early_fps.c"
+		$2 -I "$ROOT/libretro" -I "$ROOT/libretro/libretro-common/include" -I "$ROOT/patch_manager" $LDSTATIC -o "$TMP/$1$EXE" \
+		"$DIR/main.c" "$DIR/floor.c" "$DIR/display.c" "$DIR/options.c" "$DIR/pal_fps.c" "$ROOT/patch_manager/patch_manager.c" "$ROOT/patch_manager/ttt/early_fps.c"
 }
 
 build patchmanager "-O2 -g $SANFLAGS"

@@ -471,7 +471,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_display_output_hint",
       "Video > Display Output Hint (Restart)",
       "Display Output Hint (Restart)",
-      "Requests original output, cable progressive scan or VESA output where supported by the game patch. Tekken Display Enhancements AUTO follows this selection. Other game patches use their supported non-interlaced mode. Restart content to apply changes.",
+      "Requests original output, cable progressive scan or VESA output where supported by the game patch. Tekken Tag and Ridge Racer V Display Enhancements AUTO follow this selection. Other game patches use their supported non-interlaced mode. Restart content to apply changes.",
       NULL,
       "video",
       {
@@ -1467,32 +1467,18 @@ struct retro_core_option_v2_definition option_defs_us[] = {
    },
    {
       "pcsx2_patch_rr5_display",
-      "Patch Manager > Ridge Racer V - Display Enhancements (Restart)",
-      "Display Enhancements (Restart)",
-      "AUTO follows No Interlacing Hint and renders a full progressive image. AUTO (MAX) also increases depth precision. Requires paraLLEl-GS and a restart. OFF retains the original interlaced output.",
+      "Patch Manager > Ridge Racer V - Display Enhancements",
+      "Display Enhancements",
+      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) renders 720x480, and Progressive (VESA) renders 640x480. AUTO (MAX) also increases depth precision. Requires paraLLEl-GS. OFF retains the original display. Restart content to apply changes. Save states require the same display mode.",
       NULL,
       "patch_manager",
       {
-         { "OFF", "OFF" },
          { "AUTO", "AUTO" },
          { "AUTO (MAX)", "AUTO (MAX)" },
+         { "OFF", "OFF" },
          { NULL, NULL },
       },
       "AUTO"
-   },
-   {
-      "pcsx2_patch_rr5_progressive_output",
-      "Patch Manager > Ridge Racer V - Progressive Output (Restart)",
-      "Progressive Output (Restart)",
-      "Select the progressive output timing and render width used by Display Enhancements.",
-      NULL,
-      "patch_manager",
-      {
-         { "VESA", "640x480 VESA" },
-         { "Cable", "720x480 Cable progressive" },
-         { NULL, NULL },
-      },
-      "VESA"
    },
    {
       "pcsx2_patch_rr5_widescreen",

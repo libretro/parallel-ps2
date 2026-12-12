@@ -14,10 +14,11 @@ keeps its native display. No Tekken addresses or buffer layouts are used.
 
 ## Display options
 
-`OFF` retains the native interlaced display. `AUTO` follows No Interlacing
-Hint and enables the progressive profile on paraLLEl-GS. `AUTO (MAX)` also
-increases depth precision. Both require a content restart and offer
-640x480 VESA or 720x480 Cable progressive output. PAL retains its original
+`OFF` retains the native interlaced display. `AUTO` follows the same Video >
+Display Output Hint used by Tekken Tag. Stock retains native output;
+Progressive (VESA) selects 640x480 and Progressive (Cable) selects 720x480.
+The progressive profile requires paraLLEl-GS. `AUTO (MAX)` also increases
+depth precision. Both require a content restart. PAL retains its original
 50-Hz cadence unless the separate PAL 60fps option is selected.
 
 The stock main scene is 640x224 per field, using PSMCT32 colour and
