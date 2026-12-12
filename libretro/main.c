@@ -3879,6 +3879,9 @@ bool retro_unserialize(const void* data, size_t size)
 
  if (ok)
 	 ok = rr5_resume_display();
+ if (ok && g_GameStarted)
+  ok = lrps2_patch_manager_rr5_fps_resume(ElfCRC,ttt_early_fps_requested,
+   eeMem->Main,ps2_exposed_ram,state_write_ee_patch);
  if (ok)
   ok = lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
    ps2_exposed_ram, state_write_ee_patch);

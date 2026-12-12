@@ -282,7 +282,7 @@ L_fe3d0:
  sll	$0,$0,0x0
  lui	$1,0x10
  lw	$3,-6788($1)
- beq	$3,$0,L_fe404
+ sll	$0,$0,0x0 /* Draw on fractional ticks too; sounds have their own latch. */
  sll	$0,$0,0x0
  j	0x216940
  sll	$0,$0,0x0

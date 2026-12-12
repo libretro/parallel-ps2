@@ -248,6 +248,8 @@ int lrps2_patch_manager_ttt_ground_lod(uint32_t crc, int force_lod0,
  const unsigned char* ram, size_t size,
  void (*write_word)(uint32_t address, uint32_t value));
 
+int lrps2_patch_manager_rr5_fps_resume(uint32_t crc, unsigned fps, const unsigned char* ram, size_t size, void (*write_word)(uint32_t, uint32_t));
+
 #ifdef __cplusplus
 }
 #endif

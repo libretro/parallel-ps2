@@ -1321,3 +1321,5 @@ int lrps2_patch_manager_ttt_texture_detail(uint32_t crc, int enabled,
    return ttt_texture_apply(&ttt_texture_profiles[i],enabled,ram,size,write_word);
  return 0;
 }
+
+#include "ridge_racer_v/fps_resume.h"
