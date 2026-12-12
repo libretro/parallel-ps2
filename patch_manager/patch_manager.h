@@ -194,6 +194,9 @@ int lrps2_patch_manager_ttt_heap_apply(uint32_t crc, const unsigned char* ram,
  size_t size, void (*write_word)(uint32_t address, uint32_t value));
 /* Restart-only, exact disc and active Fast CD/DVD Access setting. */
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd);
+/* Code Optimizations may be verified before FPS/display for a region. */
+int lrps2_patch_manager_ttt_graphics_supported(const char* serial,uint32_t crc);
+const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,uint32_t crc,int enabled,size_t* count);
 int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc);
 int lrps2_patch_manager_ttt_fast_io(const char* serial, uint32_t crc,
  const char* value, int fast_cdvd);

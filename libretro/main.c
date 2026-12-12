@@ -244,6 +244,7 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_CAP_FAST_IO 1
 #define PATCH_TTT_CAP_XRAM 2
 #define PATCH_TTT_CAP_DISPLAY 4
+#define PATCH_TTT_CAP_GRAPHICS 8
 static retro_atomic_int_t patch_ttt_features;
 static int patch_ttt_features_shown = -1;
 static retro_atomic_int_t patch_game_found;
@@ -334,7 +335,7 @@ static void update_patch_visibility(void)
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1 || show == PATCH_GAME_TTT_REGIONAL;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_TTT_RENDERER_KEY;
-		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		option_display.visible = (features & PATCH_TTT_CAP_GRAPHICS) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
@@ -3988,11 +3989,11 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		}
 	}
 
- /* A widescreen-only profile must not activate USA FPS/native patches. */
+ /* Independently verified regional Code Optimizations do not imply FPS. */
 	if (index < 0)
 	{
 		fps = 0;
-		graphics = 0;
+		if (!lrps2_patch_manager_ttt_graphics_supported(serial,game_crc))graphics = 0;
 	}
 	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
 	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
@@ -4010,7 +4011,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	retro_atomic_store_release_int(&patch_ttt_features,
   (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
   (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0) |
-  (lrps2_patch_manager_display_supported(serial, game_crc) ? PATCH_TTT_CAP_DISPLAY : 0));
+  (lrps2_patch_manager_display_supported(serial, game_crc) ? PATCH_TTT_CAP_DISPLAY : 0) |
+  (lrps2_patch_manager_ttt_graphics_supported(serial, game_crc) ? PATCH_TTT_CAP_GRAPHICS : 0));
 	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_REGIONAL : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));
@@ -4065,7 +4067,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	if (fps)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: FPS Unlock at %u.\n", serial, fps);
 
-	writes = lrps2_patch_manager_graphics(index, graphics, &count);
+	writes = title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ?
+  lrps2_patch_manager_ttt_graphics(serial, game_crc, graphics, &count) : lrps2_patch_manager_graphics(index, graphics, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];

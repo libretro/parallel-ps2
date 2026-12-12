@@ -173,6 +173,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/usa1_feature_patches.h"
 #include "ttt/pal_feature_patches.h"
 #include "ttt/jp3_feature_patches.h"
+#include "ttt/korea_code_optimizations.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
@@ -365,6 +366,23 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, 
 	}
 	*count = games[index].num_gfx_off;
 	return games[index].gfx_off;
+}
+
+/* Regional Code Optimizations are independent of FPS/display support. */
+int lrps2_patch_manager_ttt_graphics_supported(const char* serial,uint32_t crc)
+{
+ int index=lrps2_patch_manager_find(serial,crc);
+ if(index>=0)return games[index].title==LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && games[index].num_gfx!=0;
+ return serial && !strcmp(serial,"SCPS-56002") && crc==0xD73A8856u;
+}
+const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,uint32_t crc,int enabled,size_t* count)
+{
+ int index=lrps2_patch_manager_find(serial,crc);
+ if(index>=0 && games[index].title==LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)return lrps2_patch_manager_graphics(index,enabled,count);
+ *count=0;
+ if(!lrps2_patch_manager_ttt_graphics_supported(serial,crc))return NULL;
+ *count=enabled?COUNT(ttt_korea_gfx):COUNT(ttt_korea_gfx_off);
+ return enabled?ttt_korea_gfx:ttt_korea_gfx_off;
 }
 
 const lrps2_patch_write_t *lrps2_patch_manager_interlace(int index, int mode, size_t *count)
