@@ -1438,10 +1438,24 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
+      "pcsx2_patch_rr5_pal_fps_unlock",
+      "Patch Manager > Ridge Racer V - FPS Unlock",
+      "FPS Unlock",
+      "PAL: OFF keeps the game's original 50 Hz. 60fps runs the race and replay at 60 Hz while retaining the original speed, timers and 50 Hz input and replay cadence. The EE clock is raised to at least 130% to meet the shorter frame budget. Menus and the intro keep their original cadence. Restart content to take effect.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", "OFF" },
+         { "60", "60fps" },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
+   {
       "pcsx2_patch_rr5_graphics",
       "Patch Manager > Ridge Racer V - Graphics Enhancements",
       "Graphics Enhancements",
-      "Cars keep their detailed models four times as far and are drawn to twice the distance, and the course is drawn up to sixteen sections further ahead, so distant buildings appear sooner. Costs host performance. Restart content to take effect.",
+      "Enables AA1 in the character rendering paths, including the intro and menu silhouette. Japan and US also keep detailed car models four times as far, draw cars to twice the distance, and draw the course up to sixteen sections further ahead. AA1 requires renderer support. Costs host performance. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
@@ -1452,19 +1466,33 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
-      "pcsx2_patch_rr5_interlaced_output",
-      "Patch Manager > Ridge Racer V - Interlaced Output (Restart)",
-      "Interlaced Output (Restart)",
-      "Off, the game shows the same 224 lines every vertical blank instead of two half-line-shifted fields, so the picture is stable and needs no deinterlacing; upscaling and super sampling then add the lines in between. With paraLLEl-GS super sampling, or a hardware renderer above native resolution, that takes in text and the HUD, which the game draws across two fields; otherwise the menus keep their two fields for it. Auto follows 'No Interlacing Hint'.",
+      "pcsx2_patch_rr5_display",
+      "Patch Manager > Ridge Racer V - Display Enhancements (Restart)",
+      "Display Enhancements (Restart)",
+      "AUTO follows No Interlacing Hint and renders a full progressive image. AUTO (MAX) also increases depth precision. Requires paraLLEl-GS and a restart. OFF retains the original interlaced output.",
       NULL,
       "patch_manager",
       {
-         { "auto", "Auto" },
-         { "enabled", "ON" },
-         { "disabled", "OFF" },
+         { "OFF", "OFF" },
+         { "AUTO", "AUTO" },
+         { "AUTO (MAX)", "AUTO (MAX)" },
          { NULL, NULL },
       },
-      "auto"
+      "AUTO"
+   },
+   {
+      "pcsx2_patch_rr5_progressive_output",
+      "Patch Manager > Ridge Racer V - Progressive Output (Restart)",
+      "Progressive Output (Restart)",
+      "Select the progressive output timing and render width used by Display Enhancements.",
+      NULL,
+      "patch_manager",
+      {
+         { "VESA", "640x480 VESA" },
+         { "Cable", "720x480 Cable progressive" },
+         { NULL, NULL },
+      },
+      "VESA"
    },
    {
       "pcsx2_patch_rr5_widescreen",

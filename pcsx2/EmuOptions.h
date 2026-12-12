@@ -186,6 +186,9 @@ typedef struct EmuGSOptions
 	 * legacy VESA 60 Hz and cable 59.94 Hz. Exact mHz, independent of
 	 * NTSC compensation; the field name is retained for configuration ABI. */
 	u32 VesaVblankMilliHz;
+	/* Boot-validated Ridge Racer V renderer layout; zero selects native GS. */
+	u32 RR5DisplayWidth;
+	u32 RR5DisplayMode;
 
 	GSInterlaceMode InterlaceMode;
 

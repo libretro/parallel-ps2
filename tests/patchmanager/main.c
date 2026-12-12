@@ -14,6 +14,8 @@
 static int failures;
 int check_ttt_floor(void);
 int check_ttt_camera(void);
+int check_rr5_display(void);
+int check_pal_fps(void);
 
 static void check(int ok, const char *what, unsigned a, unsigned b)
 {
@@ -308,10 +310,17 @@ int main(void)
 		const int title = lrps2_patch_manager_title((int)g);
 		check(!lrps2_patch_manager_ee_cycle_rate(title, 0) && !lrps2_patch_manager_ee_cycle_rate(title, 60),
 				"a faster EE at the console's rate", (unsigned)g, 0);
+		check(!lrps2_patch_manager_ee_cycle_rate_for_game((int)g, 0),
+				"disabled FPS changes the EE clock", (unsigned)g, 0);
+		check(lrps2_patch_manager_ee_cycle_rate_for_game((int)g, 60) ==
+				(lrps2_patch_manager_native_fps((int)g) == 50 ? 1 : 0),
+				"PAL 60 does not meet its shorter EE budget", (unsigned)g, 0);
 		check(lrps2_patch_manager_ee_cycle_rate(title, 90) > 0
 				&& lrps2_patch_manager_ee_cycle_rate(title, 120) >= lrps2_patch_manager_ee_cycle_rate(title, 90),
 				"the EE is not faster for a higher rate", (unsigned)g, 0);
 	}
+	check(!lrps2_patch_manager_ee_cycle_rate_for_game(-1, 60),
+			"unknown game changes the EE clock", 0, 0);
 
 	check(lrps2_patch_manager_games() > 0, "no discs", 0, 0);
 	check(lrps2_patch_manager_find(NULL, 0) < 0 && lrps2_patch_manager_find("", 0) < 0
@@ -320,6 +329,10 @@ int main(void)
 	check(!lrps2_patch_manager_fps_unlock(-1, 120, &count) && !count, "writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
 	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
+	check(lrps2_patch_manager_aa1_enabled(1, 0), "graphics enables AA1 by default", 0, 0);
+    check(!lrps2_patch_manager_aa1_enabled(0, 0) && !lrps2_patch_manager_aa1_enabled(1, 1) &&
+        !lrps2_patch_manager_aa1_enabled(0, 1), "AA1 central enable policy", 0, 0);
+    check(!lrps2_patch_manager_aa1(-1, 1, 0, &count) && !count, "AA1 writes for no disc", 0, 0);
 	check(!lrps2_patch_manager_interlace(-1, 0, &count) && !count, "interlace writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_widescreen(-1, 1, &count) && !count, "widescreen writes for no disc", 0, (unsigned)count);
 	check(lrps2_patch_manager_title(-1) < 0 && lrps2_patch_manager_title((int)lrps2_patch_manager_games()) < 0, "a game for no disc", 0, 0);
@@ -352,7 +365,15 @@ int main(void)
   }
   else {
 		check_list(w0, n0, 0, 0);
-		check_list(w60, n60, 60, pal);
+		check_list(w60, n60, 60, pal || lrps2_patch_manager_native_fps((int)g) == 50);
+		if (lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_RIDGE_RACER_V && lrps2_patch_manager_native_fps((int)g) == 50)
+		{
+			check(!w90 && !n90 && !w120 && !n120, "unsupported PAL rates", (unsigned)n90, (unsigned)n120);
+			for (i = 0; i < n60; i++)
+				if (w60[i].address >= EXE_BEGIN)
+					check(has_address(w0, n0, w60[i].address), "PAL hook has no OFF restoration", w60[i].address, 0);
+			continue;
+		}
 		check_list(w90, n90, 90, 1);
 		check_list(w120, n120, 120, 1);
   }
@@ -384,7 +405,42 @@ int main(void)
 			if (g0 || g1)
 			{
 				check_list(g0, ng0, 0, 0);
-				check_list(g1, ng1, 1, crc!=0xD73A8856u && crc!=0x40DA9BB8u && crc!=0x844B58EEu);
+				check_list(g1, ng1, 1, crc != 0x5bbc2f40u && crc!=0xD73A8856u && crc!=0x40DA9BB8u && crc!=0x844B58EEu);
+			}
+			if (lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
+			{
+				uint64_t intro0, intro1, mesh0, mesh1;
+                size_t na0 = 0, na1 = 0, suppressed_count = 0, j;
+                const lrps2_patch_write_t *a0 = lrps2_patch_manager_aa1((int)g, 0, 0, &na0);
+                const lrps2_patch_write_t *a1 = lrps2_patch_manager_aa1((int)g, 1, 0, &na1);
+                const lrps2_patch_write_t *suppressed = lrps2_patch_manager_aa1((int)g, 1, 1, &suppressed_count);
+                check(a0 && a1 && na0 == na1 && na0 == suppressed_count,
+                    "AA1 group has a matching restoration list", (unsigned)na0, (unsigned)na1);
+                check(suppressed == a0, "AA1 suppression selects original words", 0, 0);
+                check_list(a0, na0, 0, 0);
+                check_list(a1, na1, 0, 0);
+                for (j = 0; j < na1; j++)
+                {
+                    check(!has_address(g1, ng1, a1[j].address), "AA1 writes mixed into graphics group", a1[j].address, 0);
+                    check(!has_address(g0, ng0, a0[j].address), "AA1 restoration mixed into graphics group", a0[j].address, 0);
+                }
+				check(na0 >= 2 && na1 >= 2, "character AA1 has both builders", (unsigned)na0, (unsigned)na1);
+				check(a0[0].address == a1[0].address && a0[1].address == a1[1].address,
+					"character AA1 restores its own builders", a0[0].address, a1[0].address);
+				check(a0[0].value == 0x3c02303eu && a1[0].value == 0x3c02307eu,
+					"intro GIF builder opcode fingerprint", a0[0].value, a1[0].value);
+				check(a0[1].value == 0x3405c6f9u && a1[1].value == 0x3405c7f9u,
+					"menu GIF builder opcode fingerprint", a0[1].value, a1[1].value);
+				/* Execute the relevant immediate/shift composition. Both
+				 * native paths change only PRIM.AA1 in the resulting tag. */
+				intro0 = ((uint64_t)(a0[0].value & 65535u) << 48) | ((uint64_t)0xc000 << 32);
+				intro1 = ((uint64_t)(a1[0].value & 65535u) << 48) | ((uint64_t)0xc000 << 32);
+				mesh0 = (uint64_t)(a0[1].value & 65535u) << 46;
+				mesh1 = (uint64_t)(a1[1].value & 65535u) << 46;
+				check((intro0 ^ intro1) == ((uint64_t)1 << 54), "intro changes only AA1", 0, 0);
+				check((mesh0 ^ mesh1) == ((uint64_t)1 << 54), "menu changes only AA1", 0, 0);
+				check(!(intro0 & ((uint64_t)1 << 54)) && !(mesh0 & ((uint64_t)1 << 54)),
+					"original character tags have AA1 off", 0, 0);
 			}
 			for (i = 0; g0 && g1 && i < ng1; i++)
 			{
@@ -482,6 +538,8 @@ int main(void)
 
 	failures += check_ttt_floor();
 	failures += check_ttt_camera();
+	failures += check_rr5_display();
+	failures += check_pal_fps();
 	if (failures)
 	{
 		printf("patchmanager: %d failure(s)\n", failures);

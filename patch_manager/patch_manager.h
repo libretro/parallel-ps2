@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "ridge_racer_v/display.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,8 @@ typedef struct lrps2_patch_write
 	uint32_t value;
 } lrps2_patch_write_t;
 
+const lrps2_patch_write_t *lrps2_rr5_display_boot(const lrps2_rr5_display *display, size_t *count);
+
 /* The pictures a second of an FPS Unlock option's value: 60, 90, 120,
  * or 0 for off and for anything else. */
 unsigned lrps2_patch_manager_fps(const char *value);
@@ -44,6 +47,9 @@ unsigned lrps2_patch_manager_vblank_hz(unsigned fps);
  * rate needs for a title (lrps2_patch_manager_title): the game runs one
  * turn of its loop each vertical blank, in less time. */
 int lrps2_patch_manager_ee_cycle_rate(int title, unsigned fps);
+/* A PAL 50-Hz executable needs the next EE clock step for a 60-Hz race.
+ * The native rate and unknown games retain the configured clock. */
+int lrps2_patch_manager_ee_cycle_rate_for_game(int index, unsigned fps);
 
 /* How many discs have patches, and the serial and executable CRC of
  * disc index. */
@@ -64,6 +70,10 @@ int lrps2_patch_manager_find(const char *serial, uint32_t crc);
 /* The game disc index is a pressing of, -1 for no disc. */
 int lrps2_patch_manager_title(int index);
 
+/* The game's original simulation cadence, or zero for no supported disc.
+ * A PAL 60-Hz unlock must retain fifty whole ticks per second. */
+unsigned lrps2_patch_manager_native_fps(int index);
+
 /* The writes of disc index's FPS Unlock at fps (0 for off) and how many
  * they are. Off, they are the game's own words at the places the option
  * patches; NULL and 0 for a rate there is none for. */
@@ -73,12 +83,21 @@ const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 /* The options below are a game's own: for a disc of a game without the
  * one asked for there are no writes, NULL and 0. */
 
-/* The writes of disc index's Graphics Enhancements (Ridge Racer V) or
- * Code Optimizations (Tekken Tag Tournament), enabled or not, and
+/* The non-AA1 writes of disc index's Graphics Enhancements (Ridge Racer
+ * V) or Code Optimizations (Tekken Tag Tournament), enabled or not, and
  * how many they are. Not enabled, they are the game's own words at the
- * places the option patches. */
+ * places the option patches. The frontend also applies the AA1 group. */
 const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 		int enabled, size_t *count);
+
+/* AA1 is part of Graphics Enhancements in the frontend. Keep its writes
+ * separate so an upscaler can suppress this group without changing the
+ * other graphics patches. Suppression selects the original words.
+ * This only selects builder writes; already-built packets also need a
+ * draw-time policy before a caller can promise immediate live switching. */
+int lrps2_patch_manager_aa1_enabled(int graphics_enabled, int suppressed);
+const lrps2_patch_write_t *lrps2_patch_manager_aa1(int index,
+		int graphics_enabled, int suppressed, size_t *count);
 
 /* Interlaced Output: off on every screen, on, or off but for the
  * menus. */

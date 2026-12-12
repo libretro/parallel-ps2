@@ -25,5 +25,20 @@ GS_DEPTH_INLINE int gs_depth_compatible_decode(uint32_t a, uint32_t b, uint32_t 
 {
 	return ((a ^ b) & (0x0f000000u | gs_depth_page_mask(bytes))) == 0;
 }
+/* FRAME has a spare bit immediately after FBP. DISPFB does not: its
+ * following bits hold the pitch, so an expanded display view uses bit
+ * 20 instead. The raw hardware fields retain their original widths. */
+GS_DEPTH_INLINE uint32_t gs_frame_page_decode(uint32_t raw, uint32_t bytes)
+{
+	return raw & gs_depth_page_mask(bytes);
+}
+GS_DEPTH_INLINE int gs_frame_compatible_decode(uint32_t a, uint32_t b, uint32_t bytes)
+{
+	return ((a ^ b) & (0x3f3f0000u | gs_depth_page_mask(bytes))) == 0;
+}
+GS_DEPTH_INLINE uint32_t gs_display_page_decode(uint32_t raw, uint32_t bytes)
+{
+	return (raw & 511u) | (bytes == 8388608u ? ((raw >> 11) & 512u) : 0u);
+}
 #undef GS_DEPTH_INLINE
 #endif

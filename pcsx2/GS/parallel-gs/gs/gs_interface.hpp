@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <vector>
 #include <type_traits>
+#include <memory>
+#include "../../../../patch_manager/ridge_racer_v/render.h"
 
 /* Vertex-kick kernels; plain C, so it goes in ahead of the namespace. */
 #include "pgs_vertex_kernels.h"
@@ -36,6 +38,10 @@ struct ContextState
 	Reg64<FRAMEBits> frame;
 	Reg64<ZBUFBits> zbuf;
 };
+static_assert(sizeof(ContextState) == 96 && offsetof(ContextState, tex0) == 0 &&
+              offsetof(ContextState, clamp) == 16 && offsetof(ContextState, xyoffset) == 24 &&
+              offsetof(ContextState, scissor) == 48 && offsetof(ContextState, frame) == 80 &&
+              offsetof(ContextState, zbuf) == 88, "field context adapter layout");
 
 struct RegisterState
 {
@@ -223,6 +229,8 @@ struct GSOptions
 {
 	SuperSampling super_sampling = SuperSampling::X1;
 	uint32_t vram_size = 4 * 1024 * 1024; // This should generally not be touched.
+	uint32_t field_display_width = 0;
+	uint32_t field_display_mode = 0;
 	bool dynamic_super_sampling = false; // If super sampling rate can be toggled in-flight.
 	bool ordered_super_sampling = true; // Prefers ordered grid. Aids debugging.
 	bool super_sampled_textures = false;
@@ -282,6 +290,7 @@ class GSInterface final
 {
 public:
 	GSInterface();
+	~GSInterface();
 	bool init(Vulkan::Device *device, const GSOptions &options);
 	void reset_context_state();
 	/* Stops the threads that build pipelines ahead and joins them. */
@@ -353,6 +362,31 @@ private:
 	PageTracker tracker;
 	GSRenderer renderer;
 	uint32_t vram_size = 0;
+	uint32_t field_display_width = 0;
+	uint32_t field_display_mode = 0;
+	rr5_render_cache *field_context_cache = nullptr;
+	uint64_t field_colour_epoch[2] = {};
+	uint64_t field_mirror_epoch[2] = { UINT64_MAX, UINT64_MAX };
+	uint64_t field_depth_epoch = 0;
+	uint64_t field_native_depth_epoch = UINT64_MAX;
+	bool field_depth_spilled = false;
+	void prepare_rr5_native_depth(unsigned force);
+	void restore_rr5_wrapped_depth();
+	std::unique_ptr<ContextState[]> field_context_views;
+	/* Keep native draws out of the derived-view cache and its code. */
+	inline ContextState &rendering_context(uint32_t index)
+	{
+		if (!field_context_cache) return registers.ctx[index];
+		return rendering_context_derived(index);
+	}
+	inline const ContextState &rendering_context(uint32_t index) const
+	{
+		if (!field_context_cache) return registers.ctx[index];
+		return rendering_context_derived(index);
+	}
+	RR5_RENDER_NOINLINE ContextState &rendering_context_derived(uint32_t index);
+	RR5_RENDER_NOINLINE const ContextState &rendering_context_derived(uint32_t index) const;
+	void finish_field_vertex(VertexPosition &pos, VertexAttribute &attr);
 	Hacks hacks;
 
 	std::vector<uint32_t> sync_host_vram_blocks;
@@ -541,7 +575,7 @@ private:
 	void shift_vertex_queue();
 	void gather_kick_regs(::pgs_kick_regs &g) const;
 	void vertex_kick_xyz(Reg64<XYZBits> xyz);
-	void vertex_kick_xyzf(Reg64<XYZFBits> xyzf);
+	void vertex_kick_xyzf(Reg64<XYZFBits> xyzf, uint32_t packed_z = 0, bool packed_ftoi4 = false);
 	template <bool ADC> void packed_XYZF(const void *words);
 	template <bool ADC> void packed_XYZ(const void *words);
 	template <bool ADC, bool FOG, PRIMType PRIM> void packed_XYZ(const void *words);

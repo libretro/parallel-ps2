@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: LGPL-3.0+
+// CT32 address permutation follows parallel-gs/gs/shaders/swizzle_utils.h.
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,std430) buffer VRAM { uint word[]; } vram;
+layout(push_constant,std430) uniform Push { uint source_page; uint destination_page; uint source_width; uint source_pitch; uint depth_mode; } p;
+uint address(uint x,uint y,uint base,uint pitch,bool depth)
+{
+ uint bx=(x&63u)>>3u, by=(y&31u)>>3u;
+ uint block=(bx&1u)|((by&1u)<<1u)|((bx&2u)<<1u)|((by&2u)<<2u)|((bx&4u)<<2u);
+ if(depth)block^=24u;
+ uint pixel=(x&1u)|((y&1u)<<1u)|((x&2u)<<1u)|((x&4u)<<1u);
+ return (((y/32u*pitch+x/64u)*8192u+(base*32u+block)*256u+((y&7u)/2u)*64u+pixel*4u)&0x7fffffu)>>2u;
+}
+void main()
+{
+ uint x=gl_GlobalInvocationID.x,y=gl_GlobalInvocationID.y;
+ if(x>=640u||y>=224u)return;
+ uint sx=(2u*x+1u)*p.source_width/1280u,sy=(2u*y+1u)*480u/448u;
+ uint destination=address(x,y,p.destination_page,10u,p.depth_mode!=0u);
+ uint value=vram.word[address(sx,sy,p.source_page,p.source_pitch,p.depth_mode!=0u)];
+ if(p.depth_mode!=0u)
+ {
+  if(p.depth_mode==2u)value>>=4u;
+  value=(vram.word[destination]&0xff000000u)|(value&0xffffffu);
+ }
+ vram.word[destination]=value;
+}

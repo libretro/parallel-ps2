@@ -19,6 +19,8 @@
 
 namespace ParallelGS
 {
+
+
 GSInterface::GSInterface()
 	: tracker(*this), renderer(tracker)
 {
@@ -50,9 +52,42 @@ void GSInterface::stop_compilation_tasks()
 	renderer.stop_compilation_tasks();
 }
 
+GSInterface::~GSInterface()
+{
+	rr5_render_cache_destroy(field_context_cache);
+}
+
+ContextState &GSInterface::rendering_context_derived(uint32_t index)
+{
+	return *static_cast<ContextState *>(rr5_render_cache_view(
+		field_context_cache, &registers.ctx[index], index));
+}
+
+const ContextState &GSInterface::rendering_context_derived(uint32_t index) const
+{
+	return *static_cast<const ContextState *>(rr5_render_cache_view(
+		field_context_cache, const_cast<ContextState *>(&registers.ctx[index]), index));
+}
 bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 {
 	vram_size = options.vram_size;
+	field_display_width = options.field_display_width;
+	field_display_mode = options.field_display_mode;
+
+	if (field_display_width || field_display_mode)
+	{
+		if (vram_size != 8388608u || (field_display_width != 640 && field_display_width != 720) ||
+		    (field_display_mode != 1 && field_display_mode != 2))
+			return false;
+		field_context_cache = rr5_render_cache_create(field_display_width, field_display_mode);
+		if (!field_context_cache)
+			return false;
+		field_context_views.reset(new (std::nothrow) ContextState[2]);
+		if (!field_context_views)
+			return false;
+		field_context_cache->view[0] = &field_context_views[0];
+		field_context_cache->view[1] = &field_context_views[1];
+	}
 	uint32_t num_pages = vram_size / PageSize;
 	tracker.set_num_pages(num_pages);
 	uint32_t num_pages_u32 = (num_pages + 31) / 32;
@@ -289,7 +324,7 @@ void GSInterface::flush_render_pass(FlushReason reason)
 					pass.sampling_rate_x_log2 = 0;
 					pass.sampling_rate_y_log2 = 0;
 				}
-				else if (inst.z_write && inst.zbuf.desc.page(vram_size) == inst.frame.desc.FBP)
+				else if (inst.z_write && inst.zbuf.desc.page(vram_size) == inst.frame.desc.page(vram_size))
 				{
 					// If we're doing color/Z aliasing like this, we're not doing normal rendering,
 					// and any super sampling state is likely to get clobbered hard either way.
@@ -321,7 +356,6 @@ void GSInterface::flush_render_pass(FlushReason reason)
 		// Need to call this after flush rendering to ensure that the images
 		// have been cached properly.
 		promote_render_pass_to_backbuffer(rp);
-
 	}
 
 	// If we used memoization of CLUT and ended on an old instance, we need to notify the renderer
@@ -383,7 +417,6 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 
 		if (!block_buffer.empty())
 			renderer.flush_host_vram_copy(block_buffer.data(), block_buffer.size());
-
 	}
 
 	if ((flags & PAGE_TRACKER_FLUSH_COPY_BIT) != 0)
@@ -517,7 +550,8 @@ void GSInterface::rewrite_forwarded_clut_upload(
 	RenderPassState::Instance &fb_instance = render_pass.instances[render_pass.current_instance];
 	const TEX0Bits &desc = ctx.tex0.desc;
 
-	if (uint32_t(ctx.tex0.desc.CBP) != fb_instance.frame.desc.FBP * PGS_BLOCKS_PER_PAGE ||
+
+	if (uint32_t(ctx.tex0.desc.CBP) != fb_instance.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE ||
 	    fb_instance.frame.desc.PSM != PSMCT32 ||
 	    ctx.tex0.desc.CSM != TEX0Bits::CSM_LAYOUT_RECT ||
 	    fb_instance.color_write_mask != 0xffffff || render_pass.primitive_count < 2 ||
@@ -642,7 +676,7 @@ void GSInterface::rewrite_forwarded_clut_upload(
 		upload.csm2_x_offsets[i] = (texels[4 * i] - lo) | ((texels[4 * i + 1] - lo) << 8) |
 		                           ((texels[4 * i + 2] - lo) << 16) | ((texels[4 * i + 3] - lo) << 24);
 	// Alpha is masked, so it stays the page's own.
-	upload.csm1_reference_base = fb_instance.frame.desc.FBP * PGS_BLOCKS_PER_PAGE;
+	upload.csm1_reference_base = fb_instance.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE;
 	upload.csm1_mask = 0xff000000u;
 
 	palette_width = hi - lo + 1;
@@ -670,6 +704,7 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 {
 	ContextState &ctx = registers.ctx[ctx_index];
 	TEX0Bits &desc = ctx.tex0.desc;
+
 	bool load_clut = false;
 
 	uint32_t psm = uint32_t(desc.PSM);
@@ -1002,7 +1037,7 @@ void GSInterface::vertex_kick_xyz(Reg64<XYZBits> xyz)
 	vertex_queue.count++;
 }
 
-void GSInterface::vertex_kick_xyzf(Reg64<XYZFBits> xyzf)
+void GSInterface::vertex_kick_xyzf(Reg64<XYZFBits> xyzf, uint32_t packed_z, bool packed_ftoi4)
 {
 	pgs_kick_regs g;
 
@@ -1014,10 +1049,40 @@ void GSInterface::vertex_kick_xyzf(Reg64<XYZFBits> xyzf)
 	                          &vertex_queue.pos[vertex_queue.slot(vertex_queue.count)]);
 	pgs_build_attribute(&g, float(xyzf.words[1] >> 24),
 	                    &vertex_queue.attr[vertex_queue.slot(vertex_queue.count)]);
+	if (field_display_mode == 2 && packed_ftoi4)
+	{
+		uint32_t tag = (packed_z & 0x0fffffffu) | 0x80000000u;
+		memcpy(reinterpret_cast<uint8_t *>(&vertex_queue.pos[vertex_queue.slot(vertex_queue.count)]) + 12, &tag, 4);
+	}
 
 	vertex_queue.count++;
 }
 
+void GSInterface::finish_field_vertex(VertexPosition &pos, VertexAttribute &attr)
+{
+	const ContextState &native = registers.ctx[registers.prim.desc.CTXT];
+	uint32_t tag;
+	memcpy(&tag, reinterpret_cast<const uint8_t *>(&pos) + 12, 4);
+	if (rr5_render_main(native.frame.bits) || rr5_render_depth_target(native.frame.bits))
+	{
+		pos.pos.x = rr5_render_scale(pos.pos.x, field_display_width, 640);
+		pos.pos.y = rr5_render_scale(pos.pos.y, 480, 224);
+	}
+	if (field_display_mode == 2 && (rr5_render_main(native.frame.bits) ||
+		rr5_render_depth_target(native.frame.bits)))
+	{
+		pos.z = rr5_render_depth((tag & 0x80000000u) ? tag : pos.z, (tag & 0x80000000u) != 0);
+		if (rr5_render_depth_target(native.frame.bits))
+			attr.rgba = rr5_render_depth(attr.rgba, 0);
+	}
+	rr5_render_attribute(&attr.st.x, &attr.st.y, &attr.uv.x, &attr.uv.y,
+		native.tex0.bits, field_display_width);
+	if (rr5_render_channel_tile(native.tex0.bits, native.clamp.bits, native.alpha.bits, native.frame.bits))
+	{
+		attr.st.x *= 16.0f;
+		attr.st.y *= 8.0f;
+	}
+}
 bool GSInterface::get_and_clear_dirty_flag(StateDirtyFlags flags)
 {
 	bool ret = (state_tracker.dirty_flags & flags) != 0;
@@ -1055,17 +1120,17 @@ void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, Re
 void GSInterface::check_frame_buffer_state()
 {
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_FB_BIT))
 	{
-		assert(render_pass.instances[render_pass.current_instance].frame.desc.compat(ctx.frame.desc));
+		assert(render_pass.instances[render_pass.current_instance].frame.desc.compat_for_memory(ctx.frame.desc, vram_size));
 		assert(render_pass.instances[render_pass.current_instance].zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
 		return;
 	}
 
 	RenderPassState::Instance *inst = &render_pass.instances[render_pass.current_instance];
-	bool fb_delta = !inst->frame.desc.compat(ctx.frame.desc);
+	bool fb_delta = !inst->frame.desc.compat_for_memory(ctx.frame.desc, vram_size);
 	bool z_delta = !inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
 
 	if (render_pass.primitive_count && (fb_delta || (z_delta && inst->z_sensitive)))
@@ -1082,7 +1147,7 @@ void GSInterface::check_frame_buffer_state()
 			for (uint32_t instance = 0; instance < render_pass.num_instances; instance++)
 			{
 				RenderPassState::Instance &test_inst = render_pass.instances[instance];
-				if (test_inst.frame.desc.compat(ctx.frame.desc) &&
+				if (test_inst.frame.desc.compat_for_memory(ctx.frame.desc, vram_size) &&
 				    (!test_inst.z_sensitive || test_inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size)))
 				{
 					render_pass.current_instance = instance;
@@ -1141,7 +1206,7 @@ void GSInterface::check_frame_buffer_state()
 	if (fb_delta || z_delta)
 		state_tracker.texflush_counter++;
 
-	assert(inst->frame.desc.compat(ctx.frame.desc));
+	assert(inst->frame.desc.compat_for_memory(ctx.frame.desc, vram_size));
 	assert(inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
 }
 
@@ -1190,7 +1255,7 @@ uint32_t GSInterface::drawing_kick_update_state_vector()
 		return state_tracker.last_state_index;
 
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	StateVector state = {};
 
@@ -1252,7 +1317,7 @@ uint32_t GSInterface::drawing_kick_update_state_vector()
 void GSInterface::update_texture_page_rects()
 {
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	uint32_t psm = uint32_t(ctx.tex0.desc.PSM);
 	StateTracker::StateTrackerTexture &tex = state_tracker.tex;
 
@@ -1286,13 +1351,13 @@ void GSInterface::texture_page_rects_read_safe_region()
 void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	assert(render_pass.is_potential_feedback);
 	RenderPassState::PotentialFeedback &feedback = render_pass.potential_feedback;
 
 	assert(state_tracker.tex.rect.levels == 1);
-	uint32_t tex_base_page = uint32_t(ctx.tex0.desc.TBP0) / PGS_BLOCKS_PER_PAGE;
+	uint32_t tex_base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE;
 
 	assert(uv_bb.z >= 0);
 	assert(uv_bb.w >= 0);
@@ -1325,7 +1390,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	const uint32_t psm = uint32_t(ctx.tex0.desc.PSM);
 	LocalDataStructure layout = get_data_structure(psm);
 
@@ -1344,9 +1409,9 @@ void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 	uint32_t max_y = uint32_t(uv_bb.w) >> layout.page_height_log2;
 
 	PageRect rect = {};
-	rect.base_page = uint32_t(ctx.tex0.desc.TBP0) / PGS_BLOCKS_PER_PAGE + min_y * stride + min_x;
+	rect.base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE + min_y * stride + min_x;
 	// A base that is not page aligned straddles one more page.
-	rect.page_width = max_x - min_x + 1 + ((ctx.tex0.desc.TBP0 & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0);
+	rect.page_width = max_x - min_x + 1 + ((rr5_render_texture_base(ctx.tex0.bits, field_display_width) & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0);
 	rect.page_height = max_y - min_y + 1;
 	rect.page_stride = stride;
 	rect.block_mask = UINT32_MAX;
@@ -1417,6 +1482,39 @@ void GSInterface::mark_texture_state_dirty_with_flush()
 
 uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, const ivec4 &uv_bb, const ivec4 &bb)
 {
+	if (field_display_width)
+	{
+		const ContextState &guest = registers.ctx[registers.prim.desc.CTXT];
+		unsigned native_page;
+		if (rr5_render_colour_lookup(guest.tex0.bits, guest.clamp.bits, &native_page))
+		{
+			unsigned index = native_page ? 1 : 0;
+			if (field_mirror_epoch[index] != field_colour_epoch[index])
+			{
+				if (field_display_width == 720 && native_page == 0 && !field_depth_spilled)
+				{
+					prepare_rr5_native_depth(1);
+					tracker.flush_render_pass(FlushReason::TextureHazard);
+					renderer.copy_rr5_wrapped_depth(1);
+					field_depth_spilled = true;
+				}
+				PageRect source = {}, destination = {};
+				source.base_page = rr5_render_colour_page(native_page, field_display_width);
+				source.page_width = rr5_render_pages(field_display_width);
+				source.page_height = 1;
+				source.block_mask = source.write_mask = UINT32_MAX;
+				destination.base_page = native_page;
+				destination.page_width = 70;
+				destination.page_height = 1;
+				destination.block_mask = destination.write_mask = UINT32_MAX;
+				(void)tracker.mark_transfer_copy(destination, source);
+				tracker.invalidate_texture_cache(render_pass.clut_instance);
+				renderer.materialize_rr5_native_view(source.base_page, native_page, field_display_width, 0);
+				field_mirror_epoch[index] = field_colour_epoch[index];
+			}
+		}
+	}
+
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_TEX_BIT))
 	{
 		assert(state_tracker.last_texture_index != UINT32_MAX);
@@ -1425,7 +1523,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	}
 
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	if (feedback_mode == FBFeedbackMode::Pixel)
 	{
@@ -1721,7 +1819,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 
 	// Memoize this computation.
 	state_tracker.tex.rect = desc.rect = GSRenderer::compute_effective_texture_rect(desc);
-	state_tracker.tex.levels[0].base = desc.tex0.desc.TBP0;
+	state_tracker.tex.levels[0].base = rr5_render_texture_base(desc.tex0.bits, field_display_width);
 	state_tracker.tex.levels[0].stride = desc.tex0.desc.TBW;
 
 	if (desc.rect.levels >= 2)
@@ -1897,7 +1995,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				    state_tracker.tex.page_rects[0].page_width == 1 &&
 				    state_tracker.tex.page_rects[0].page_height == 1)
 				{
-					state_tracker.last_cpu_compatible_cache_TBP0 = desc.tex0.desc.TBP0;
+					state_tracker.last_cpu_compatible_cache_TBP0 = rr5_render_texture_base(desc.tex0.bits, field_display_width);
 				}
 				else
 					state_tracker.last_cpu_compatible_cache_TBP0 = UINT32_MAX;
@@ -2004,7 +2102,7 @@ void GSInterface::drawing_kick_update_state(FBFeedbackMode feedback_mode, const 
 		return;
 
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	PrimitiveTemplate &p = state_tracker.prim_template;
 	p = {};
@@ -2202,7 +2300,7 @@ PageRect GSInterface::compute_fb_rect() const
 
 	PageRect page = {};
 
-	page.base_page = inst.frame.desc.FBP;
+	page.base_page = inst.frame.desc.page(vram_size);
 	page.page_width = bb_page.z - bb_page.x + 1;
 	page.page_height = bb_page.w - bb_page.y + 1;
 
@@ -2211,7 +2309,7 @@ PageRect GSInterface::compute_fb_rect() const
 	// It assumes we'll need sub-block tracking.
 	if (page.page_width == 1 && page.page_height == 1)
 	{
-		return compute_page_rect(inst.frame.desc.FBP * PGS_BLOCKS_PER_PAGE,
+		return compute_page_rect(inst.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 		                         inst.bb.x, inst.bb.y, inst.bb.z - inst.bb.x + 1,
 		                         inst.bb.w - inst.bb.y + 1, inst.frame.desc.FBW,
 		                         inst.frame.desc.PSM);
@@ -2267,7 +2365,7 @@ bool GSInterface::draw_is_degenerate()
 		return state_tracker.degenerate_draw;
 
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	// Degenerate scissor.
 	if (ctx.scissor.desc.SCAX0 > ctx.scissor.desc.SCAX1 ||
@@ -2345,7 +2443,7 @@ bool GSInterface::draw_is_degenerate()
 bool GSInterface::state_is_z_sensitive() const
 {
 	const Reg64<PRIMBits> &prim = registers.prim;
-	const ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	const ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	if (ctx.test.desc.ZTE == TESTBits::ZTE_ENABLED)
 	{
@@ -2378,7 +2476,7 @@ void GSInterface::update_color_feedback_state()
 	}
 
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
 
 	render_pass.is_color_feedback = false;
@@ -2394,7 +2492,7 @@ void GSInterface::update_color_feedback_state()
 	if (ctx.tex1.desc.has_mipmap() && !hacks.disable_mipmaps)
 		return;
 
-	uint32_t tbp0 = uint32_t(ctx.tex0.desc.TBP0);
+	uint32_t tbp0 = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width));
 	uint32_t tex_psm = uint32_t(ctx.tex0.desc.PSM);
 
 	if (ctx.frame.desc.PSM == tex_psm &&
@@ -2412,7 +2510,7 @@ void GSInterface::update_color_feedback_state()
 			tbp0 += PGS_BLOCKS_PER_PAGE * uint32_t(ctx.tex0.desc.TBW) * (uint32_t(ctx.clamp.desc.MINV) >> get_data_structure(tex_psm).page_height_log2);
 	}
 
-	const bool equal_address_color = tbp0 == ctx.frame.desc.FBP * PGS_BLOCKS_PER_PAGE;
+	const bool equal_address_color = tbp0 == ctx.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE;
 	// Only consider feedbacks if we're actually Z sensitive, i.e. there is a depth buffer to read in the first place.
 	const bool equal_address_depth = tbp0 == ctx.zbuf.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE &&
 	                                 (inst.z_sensitive || state_is_z_sensitive());
@@ -2462,14 +2560,15 @@ void GSInterface::update_color_feedback_state()
 		compute_has_potential_feedback(ctx.tex0.desc, ctx.clamp.desc,
 		                               ctx.frame.desc, ctx.zbuf.desc,
 		                               vram_size / PGS_PAGE_ALIGNMENT_BYTES,
-		                               is_potential_color_feedback, is_potential_depth_feedback);
+		                               is_potential_color_feedback, is_potential_depth_feedback,
+		                               rr5_render_texture_base(ctx.tex0.bits, field_display_width));
 
 		bool existing_z_write = inst.z_write;
 		if (existing_z_write)
 		{
 			// Only accept existing Z writes in the render pass if we keep appending to it,
 			// i.e. there are no FB pointer changes. Otherwise, we may falsely consider it a feedback.
-			existing_z_write = inst.frame.desc.compat(ctx.frame.desc) &&
+			existing_z_write = inst.frame.desc.compat_for_memory(ctx.frame.desc, vram_size) &&
 			                   inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
 		}
 
@@ -2492,19 +2591,19 @@ void GSInterface::update_color_feedback_state()
 		{
 			LocalDataStructure layout = get_data_structure(ctx.tex0.desc.PSM);
 
-			render_pass.potential_feedback.base_page = uint32_t(ctx.tex0.desc.TBP0) / PGS_BLOCKS_PER_PAGE;
+			render_pass.potential_feedback.base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE;
 			render_pass.potential_feedback.page_width_log2 = layout.page_width_log2;
 			render_pass.potential_feedback.page_height_log2 = layout.page_height_log2;
 			render_pass.potential_feedback.page_stride = ctx.tex0.desc.TBW;
 			if (ctx.tex0.desc.PSM == PSMT4 || ctx.tex0.desc.PSM == PSMT8)
 				render_pass.potential_feedback.page_stride >>= 1;
 			// Potential straddle.
-			render_pass.potential_feedback.width_bias = (ctx.tex0.desc.TBP0 & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0;
+			render_pass.potential_feedback.width_bias = (rr5_render_texture_base(ctx.tex0.bits, field_display_width) & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0;
 
 			uint32_t num_safe_pages = UINT32_MAX;
 			if (is_potential_color_feedback)
 			{
-				uint32_t safe_color_pages = ctx.frame.desc.FBP - render_pass.potential_feedback.base_page;
+				uint32_t safe_color_pages = ctx.frame.desc.page(vram_size) - render_pass.potential_feedback.base_page;
 				safe_color_pages &= vram_size / PGS_PAGE_ALIGNMENT_BYTES - 1;
 				num_safe_pages = std::min<uint32_t>(num_safe_pages, safe_color_pages);
 			}
@@ -2732,14 +2831,63 @@ GSInterface::deduce_color_feedback_mode(const VertexPosition *pos, const VertexA
 	return FBFeedbackMode::Pixel;
 }
 
+/* Offscreen effects read the same Z image at its native pitch and raster.
+ * Their original Z24 view shares the high-byte texture atlas, so the GPU
+ * copy preserves that byte. Main geometry retains the expanded backing. */
+void GSInterface::restore_rr5_wrapped_depth()
+{
+	if (!field_depth_spilled)
+		return;
+	PageRect destination = {};
+	destination.page_width = 28;
+	destination.page_height = 1;
+	destination.block_mask = destination.write_mask = UINT32_MAX;
+	tracker.mark_transfer_write(destination);
+	tracker.invalidate_texture_cache(render_pass.clut_instance);
+	renderer.copy_rr5_wrapped_depth(0);
+	field_depth_spilled = false;
+	field_mirror_epoch[0] = UINT64_MAX;
+}void GSInterface::prepare_rr5_native_depth(unsigned force)
+{
+	const ContextState &guest = registers.ctx[registers.prim.desc.CTXT];
+	if ((!force && (rr5_render_main(guest.frame.bits) || rr5_render_depth_target(guest.frame.bits) ||
+		((unsigned)guest.zbuf.bits & 511u) != 140)) ||
+		field_native_depth_epoch == field_depth_epoch)
+		return;
+	PageRect source = {}, destination = {};
+	source.base_page = 512u + 2u * rr5_render_pages(field_display_width);
+	source.page_width = rr5_render_pages(field_display_width);
+	source.page_height = 1;
+	source.block_mask = source.write_mask = UINT32_MAX;
+	destination.base_page = 140;
+	destination.page_width = 70;
+	destination.page_height = 1;
+	destination.block_mask = UINT32_MAX;
+	destination.write_mask = 0x00ffffffu;
+	(void)tracker.mark_transfer_copy(destination, source);
+	tracker.invalidate_texture_cache(render_pass.clut_instance);
+	renderer.materialize_rr5_native_view(source.base_page, 140, field_display_width, field_display_mode);
+	field_native_depth_epoch = field_depth_epoch;
+}
 template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
 void GSInterface::drawing_kick_append()
 {
 	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = registers.ctx[prim.desc.CTXT];
+	if (field_display_width)
+	{
+		const ContextState &guest = registers.ctx[prim.desc.CTXT];
+		if (field_depth_spilled && (rr5_render_depth_target(guest.frame.bits) ||
+			(rr5_render_main(guest.frame.bits) && guest.test.desc.ZTE &&
+			(!guest.zbuf.desc.ZMSK || guest.test.desc.has_z_test()))))
+			restore_rr5_wrapped_depth();
+		prepare_rr5_native_depth(0);
+	}
+	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	VertexAttribute attr[3];
 	VertexPosition pos[3];
+	uint64_t saved_clamp = ctx.clamp.bits;
+	unsigned atlas_changed = 0;
 
 	if (num_vertices == 1)
 	{
@@ -2753,6 +2901,7 @@ void GSInterface::drawing_kick_append()
 		pos[0].pos.y -= (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
 
 		pos[1] = pos[0];
+		attr[1] = attr[0];
 		pos[1].pos.x += 1 << PGS_SUBPIXEL_BITS;
 		pos[1].pos.y += 1 << PGS_SUBPIXEL_BITS;
 	}
@@ -2773,12 +2922,56 @@ void GSInterface::drawing_kick_append()
 		}
 	}
 
+	if (field_display_width && quad && num_vertices == 2 && prim.desc.TME && prim.desc.FST &&
+		rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits) &&
+		rr5_render_indexed(unsigned(ctx.tex0.desc.PSM)) &&
+		(ctx.clamp.bits & 3u) <= 1 && ((ctx.clamp.bits >> 2) & 3u) <= 1)
+	{
+		unsigned x0, x1, y0, y1;
+		const uint64_t native_scissor = registers.ctx[prim.desc.CTXT].scissor.bits;
+		bool linear = ctx.tex1.desc.MMAG == TEX1Bits::LINEAR;
+		if (rr5_render_sprite_axis_clipped(pos[0].pos.x, pos[1].pos.x, attr[0].uv.x, attr[1].uv.x,
+			1u << unsigned(ctx.tex0.desc.TW), linear, unsigned(native_scissor & 2047u),
+			unsigned((native_scissor >> 16) & 2047u), &x0, &x1) &&
+			rr5_render_sprite_axis_clipped(pos[0].pos.y, pos[1].pos.y, attr[0].uv.y, attr[1].uv.y,
+			1u << unsigned(ctx.tex0.desc.TH), linear, unsigned((native_scissor >> 32) & 2047u),
+			unsigned((native_scissor >> 48) & 2047u), &y0, &y1))
+		{
+			ctx.clamp.bits = rr5_render_sprite_clamp(saved_clamp, x0, x1, y0, y1);
+			atlas_changed = 1;
+			state_tracker.dirty_flags |= STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT;
+		}
+	}
+
+	/* Horizontal one-pixel menu bands must cover the enlarged raster,
+	 * rather than retaining a one-output-pixel line width. */
+	bool field_line = field_display_width && !quad && num_vertices == 2 &&
+		!prim.desc.TME && !prim.desc.AA1 &&
+		rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits) &&
+		pos[0].pos.y == pos[1].pos.y && attr[0].rgba == attr[1].rgba &&
+		std::min(pos[0].pos.x, pos[1].pos.x) == 0 &&
+		std::max(pos[0].pos.x, pos[1].pos.x) == 640 * 16;
+	if (field_line)
+	{
+		pos[0].pos.x = 0;
+		pos[1].pos.x = 640 * 16;
+		pos[1].pos.y += 16;
+	}
+	/* Keep queued vertices native: strips may reuse them after FRAME or
+	 * TEX0 changes. Derive all vertices with the primitive's current state. */
+	if (field_display_width)
+	{
+		uint32_t count = quad ? 2 : num_vertices;
+		for (uint32_t i = 0; i < count; i++)
+			finish_field_vertex(pos[i], attr[i]);
+	}
+
 	// Take into account line expansion just to be safe.
-	constexpr bool is_line = !quad && num_vertices == 2;
+	const bool is_line = !quad && num_vertices == 2 && !field_line;
 
 	ivec2 lo_pos, hi_pos;
 	pgs_pair_min_max3(&pos[0].pos, &pos[1].pos, &pos[2].pos,
-	                  (!quad && !is_line) ? 1 : 0, &lo_pos, &hi_pos);
+	                  num_vertices == 3 ? 1 : 0, &lo_pos, &hi_pos);
 
 	ivec2 pre_snap_lo = lo_pos;
 	ivec2 pre_snap_hi = hi_pos;
@@ -2823,7 +3016,7 @@ void GSInterface::drawing_kick_append()
 	// Check for degenerate BB. Can happen if primitive is clipped away completely by scissor.
 	if (bb.z < bb.x || bb.w < bb.y)
 	{
-		return;
+		rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
 	}
 
 	bool is_parallelogram_candidate = false;
@@ -2853,7 +3046,7 @@ void GSInterface::drawing_kick_append()
 			         (render_pass.last_triangle_parallelogram_order.x << STATE_PARALLELOGRAM_PROVOKING_OFFSET);
 
 			render_pass.last_triangle_is_parallelogram_candidate = false;
-			return;
+			rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
 		}
 
 		render_pass.last_triangle_parallelogram_order = order;
@@ -2930,7 +3123,7 @@ void GSInterface::drawing_kick_append()
 	PrimitiveAttribute prim_attr;
 	memcpy(&prim_attr, &state_tracker.prim_attr_base, sizeof(prim_attr));
 
-	if (quad)
+	if (quad || field_line)
 	{
 		prim_attr.state |= 1u << STATE_BIT_PARALLELOGRAM;
 		prim_attr.state |= 1u << STATE_BIT_SPRITE;
@@ -3023,7 +3216,7 @@ void GSInterface::drawing_kick_append()
 
 		if (bb.z < bb.x)
 		{
-			return;
+			rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed); return;
 		}
 	}
 	else if (render_pass.can_fb_wraparound)
@@ -3069,6 +3262,15 @@ void GSInterface::drawing_kick_append()
 	memcpy(render_pass.positions + 3 * render_pass.primitive_count, pos, sizeof(pos));
 	memcpy(render_pass.attributes + 3 * render_pass.primitive_count, attr, sizeof(attr));
 	render_pass.primitive_count++;
+	if (field_display_width)
+	{
+		const ContextState &guest = registers.ctx[prim.desc.CTXT];
+		if (rr5_render_main(guest.frame.bits))
+			field_colour_epoch[((unsigned)guest.frame.bits & 511u) == 70]++;
+		if ((rr5_render_main(guest.frame.bits) && (prim_attr.state & (1u << STATE_BIT_Z_WRITE))) ||
+			rr5_render_depth_target(guest.frame.bits))
+			field_depth_epoch++;
+	}
 	// Commit this here as well. Need to do it after flushing state, since that may reset any tracking state.
 	render_pass.last_triangle_is_parallelogram_candidate = is_parallelogram_candidate;
 	if (render_pass.current_primitive_is_channel_shuffle)
@@ -3077,6 +3279,7 @@ void GSInterface::drawing_kick_append()
 	// Mark state as explicitly not dirty now. If we ended up flushing render pass due to e.g. texture state,
 	// some dirty bits will remain set, despite not actually being dirty.
 	state_tracker.dirty_flags = 0;
+	rr5_render_restore_clamp(&ctx.clamp.bits, saved_clamp, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
 }
 
 template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
@@ -3371,7 +3574,6 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		transfer_state.last_flushed_qwords = uint32_t(payload_qwords);
 		tracker.invalidate_texture_cache(render_pass.clut_instance);
 		invalidate_promoted_backbuffer(transfer_state.copy.bitbltbuf.desc.DBP / PGS_BLOCKS_PER_PAGE);
-
 	}
 
 	if (!keep_alive)
@@ -3469,6 +3671,7 @@ void GSInterface::read_transfer_fifo(void *data, uint32_t num_128b_words)
 
 void GSInterface::init_transfer()
 {
+
 	flush_pending_transfer(false);
 	fifo_readback_materialize();
 
@@ -4043,7 +4246,6 @@ void GSInterface::a_d_PRMODE(uint64_t payload)
 
 		if (!registers.prim.desc.TME)
 			state_tracker.dirty_flags &= ~STATE_DIRTY_TEX_BIT;
-
 	}
 }
 void GSInterface::a_d_TEXCLUT(uint64_t payload)
@@ -4191,6 +4393,7 @@ void GSInterface::update_internal_register(uint64_t &reg, uint64_t value, StateD
 
 void GSInterface::a_d_FRAME_1(uint64_t payload)
 {
+
 	update_internal_register(registers.ctx[0].frame.bits, payload,
 	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
 	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
@@ -4199,6 +4402,7 @@ void GSInterface::a_d_FRAME_1(uint64_t payload)
 
 void GSInterface::a_d_FRAME_2(uint64_t payload)
 {
+
 	update_internal_register(registers.ctx[1].frame.bits, payload,
 	                         STATE_DIRTY_DEGENERATE_BIT | STATE_DIRTY_FEEDBACK_BIT |
 	                         STATE_DIRTY_TEX_BIT | STATE_DIRTY_FB_BIT |
@@ -4363,7 +4567,9 @@ void GSInterface::packed_XYZF(const void *words)
 	bits.desc.Y = xyzf.Y;
 	bits.desc.Z = xyzf.Z;
 	bits.desc.F = xyzf.F;
-	vertex_kick_xyzf(bits);
+	uint32_t raw_z;
+	memcpy(&raw_z, static_cast<const uint8_t *>(words) + 8, sizeof(raw_z));
+	vertex_kick_xyzf(bits, raw_z, true);
 
 	drawing_kick(adc);
 }
@@ -4396,7 +4602,9 @@ void GSInterface::packed_XYZ(const void *words)
 		bits.desc.Y = xyzf.Y;
 		bits.desc.Z = xyzf.Z;
 		bits.desc.F = xyzf.F;
-		vertex_kick_xyzf(bits);
+		uint32_t raw_z;
+		memcpy(&raw_z, static_cast<const uint8_t *>(words) + 8, sizeof(raw_z));
+		vertex_kick_xyzf(bits, raw_z, true);
 		adc = ADC || xyzf.ADC;
 	}
 	else
@@ -4507,6 +4715,7 @@ void GSInterface::setup_handlers()
 
 void *GSInterface::map_vram_write(size_t offset, size_t size)
 {
+	restore_rr5_wrapped_depth();
 	if (!size)
 		return nullptr;
 
@@ -4553,6 +4762,7 @@ void GSInterface::end_vram_write(size_t offset, size_t size)
 
 const void *GSInterface::map_vram_read(size_t offset, size_t size)
 {
+	restore_rr5_wrapped_depth();
 	if (!size)
 		return nullptr;
 
@@ -4580,6 +4790,7 @@ const void *GSInterface::map_vram_read(size_t offset, size_t size)
 
 void GSInterface::flush()
 {
+	restore_rr5_wrapped_depth();
 	flush_pending_transfer(true);
 	uint64_t value = tracker.mark_submission_timeline();
 	renderer.flush_submit(value);
@@ -4587,6 +4798,16 @@ void GSInterface::flush()
 
 void GSInterface::clobber_register_state()
 {
+	/* Derived views are not serialized. Rebuild them from restored native
+	 * state and VRAM before the first byte-wise framebuffer lookup. */
+	if (field_display_width)
+	{
+		field_colour_epoch[0]++;
+		field_colour_epoch[1]++;
+		field_depth_epoch++;
+		field_native_depth_epoch = UINT64_MAX;
+		field_depth_spilled = false;
+	}
 	state_tracker.dirty_flags = STATE_DIRTY_ALL_BITS;
 	// The vertex offset follows the context's XYOFFSET, as its writes keep it.
 	render_pass.ofx = int32_t(registers.ctx[registers.prim.desc.CTXT].xyoffset.desc.OFX);
@@ -4790,7 +5011,7 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 	for (uint32_t instance = 0; instance < rp.num_instances; instance++)
 	{
 		const RenderPass::Instance &inst = rp.instances[instance];
-		uint32_t fbp = inst.fb.frame.desc.FBP;
+		uint32_t fbp = inst.fb.frame.desc.page(vram_size);
 		PromotedBackbuffer *promoted = find_promoted_backbuffer(fbp);
 		if (!promoted)
 			continue;
@@ -4982,13 +5203,13 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	const Vulkan::Image *promoted2 = nullptr;
 	if (priv_registers.pmode.EN1)
 	{
-		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb1.FBP);
+		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb1.page(vram_size));
 		promoted1 = promoted ? promoted->img.get() : nullptr;
 	}
 
 	if (priv_registers.pmode.EN2)
 	{
-		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb2.FBP);
+		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb2.page(vram_size));
 		promoted2 = promoted ? promoted->img.get() : nullptr;
 	}
 
@@ -5023,9 +5244,9 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	if (hacks.backbuffer_promotion && result.image)
 	{
 		if (priv_registers.pmode.EN1)
-			register_backbuffer_promotion_fbp(priv_registers.dispfb1.FBP);
+			register_backbuffer_promotion_fbp(priv_registers.dispfb1.page(vram_size));
 		if (priv_registers.pmode.EN2)
-			register_backbuffer_promotion_fbp(priv_registers.dispfb2.FBP);
+			register_backbuffer_promotion_fbp(priv_registers.dispfb2.page(vram_size));
 	}
 
 	// Restore FFMD state.

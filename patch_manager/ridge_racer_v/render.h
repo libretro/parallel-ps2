@@ -1,0 +1,401 @@
+/* SPDX-License-Identifier: GPL-3.0+ */
+#ifndef LRPS2_RR5_RENDER_H
+#define LRPS2_RR5_RENDER_H
+
+#if defined(_MSC_VER)
+#define RR5_RENDER_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define RR5_RENDER_NOINLINE __attribute__((noinline))
+#else
+#define RR5_RENDER_NOINLINE
+#endif
+
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+#if defined(_MSC_VER)
+#define RR5_RENDER_INLINE static __inline
+#else
+#define RR5_RENDER_INLINE static __inline__
+#endif
+
+/* A renderer-owned view of native GS state. Keep the guest registers
+ * untouched: savestates, transfers and palette uploads consume their
+ * native representation. The derived context is memoized by its owner;
+ * this small copy represents different coordinates and physical bases,
+ * not a duplicate pixel buffer or an asynchronous borrow of guest RAM. */
+RR5_RENDER_INLINE unsigned rr5_render_pages(unsigned width)
+{
+	return (width == 720 ? 12u : 10u) * 15u;
+}
+
+RR5_RENDER_INLINE int rr5_render_main(uint64_t frame)
+{
+	const unsigned page = (unsigned)frame & 511u;
+	return ((frame >> 16) & 63u) == 10 && (page == 0 || page == 70);
+}
+
+/* The game clears Z through FRAME, using the depth swizzle as a colour
+ * target. Relocating only ZBUF leaves the active depth allocation uncleared. */
+RR5_RENDER_INLINE int rr5_render_depth_target(uint64_t frame)
+{
+	const unsigned psm = (unsigned)(frame >> 24) & 63u;
+	return ((frame >> 16) & 63u) == 10 && ((unsigned)frame & 511u) == 140 &&
+		(psm == 0x30 || psm == 0x31);
+}
+
+/* The additive channel passes repeat one 64x32 page, with half-texel UVs.
+ * Their nominal 1024x256 view includes neighboring pages;
+ * native pixel centres never reach those pages, enlarged sprites do. */
+RR5_RENDER_INLINE int rr5_render_channel_tile(uint64_t texture, uint64_t clamp,
+	uint64_t alpha, uint64_t frame)
+{
+	unsigned base = (unsigned)texture & 16383u;
+	return rr5_render_main(frame) && ((frame >> 24) & 63u) == 0 &&
+		(frame >> 32) == 0xff000000u && (base == 6720 || base == 6752 || base == 6784) &&
+		((texture >> 14) & 63u) == 10 && ((texture >> 20) & 63u) == 0 &&
+		((texture >> 26) & 15u) == 10 && ((texture >> 30) & 15u) == 8 &&
+		((texture >> 34) & 7u) == 0 && (clamp & 15u) == 5 &&
+		(alpha & (((uint64_t)255 << 32) | 255u)) == (((uint64_t)128 << 32) | 0x68u);
+}
+
+/* Byte-wise color lookup of one of the native 640x224 color buffers.
+ * Page-offset views are used while the pass walks each native GS page. */
+RR5_RENDER_INLINE int rr5_render_colour_lookup(uint64_t texture, uint64_t clamp, unsigned *page)
+{
+	unsigned base = (unsigned)texture & 16383u;
+	if (!page)
+		return 0;
+	*page = 0;
+	if (((texture >> 20) & 63u) != 0x13 || ((texture >> 14) & 63u) != 20 ||
+		base >= 4480 || (clamp & 15u) != 15)
+		return 0;
+	*page = base < 2240 ? 0 : 70;
+	return 1;
+}
+
+RR5_RENDER_INLINE unsigned rr5_render_colour_page(unsigned native_page, unsigned width)
+{
+	return 512u + (native_page == 70 ? rr5_render_pages(width) : 0u);
+}
+
+RR5_RENDER_INLINE int32_t rr5_render_scale(int32_t value, unsigned numerator, unsigned denominator)
+{
+	int64_t n = (int64_t)value * numerator;
+	if (n < 0)
+		return (int32_t)-((-n + denominator / 2) / denominator);
+	return (int32_t)((n + denominator / 2) / denominator);
+}
+
+/* Bound an enlarged atlas sprite to the texels touched by its native
+ * raster. Half-pixel endpoint sprites otherwise reach neighboring rows
+ * that no native sample could see. Preserve the original UV mapping. */
+RR5_RENDER_INLINE int rr5_render_sprite_axis_clipped(int x0, int x1, unsigned u0,
+	unsigned u1, unsigned dimension, int linear, unsigned clip_lo, unsigned clip_hi,
+	unsigned *lo, unsigned *hi)
+{
+	int first, last, swap;
+	unsigned uswap;
+	int64_t a, b, span, denominator;
+	if (x0 > x1)
+	{
+		swap = x0; x0 = x1; x1 = swap;
+		uswap = u0; u0 = u1; u1 = uswap;
+	}
+	if (x1 <= x0 || !dimension || dimension > 1024 ||
+		clip_lo > clip_hi || clip_hi > 2047)
+		return 0;
+	first = (x0 + 15) / 16;
+	last = (x1 + 15) / 16 - 1;
+	if (first < (int)clip_lo) first = (int)clip_lo;
+	if (last > (int)clip_hi) last = (int)clip_hi;
+	if (last < first)
+		return 0;
+	span = x1 - x0;
+	denominator = span * 16;
+	a = (int64_t)u0 * span + ((int64_t)first * 16 - x0) * ((int)u1 - (int)u0);
+	b = (int64_t)u0 * span + ((int64_t)last * 16 - x0) * ((int)u1 - (int)u0);
+	if (a > b) { int64_t tmp = a; a = b; b = tmp; }
+	if (linear) { a -= span * 8; b -= span * 8; }
+	if (a < 0 || b < 0)
+		return 0;
+	*lo = (unsigned)(a / denominator);
+	*hi = (unsigned)((b + (linear ? denominator - 1 : 0)) / denominator);
+	return *lo <= *hi && *hi < dimension;
+}
+
+RR5_RENDER_INLINE int rr5_render_sprite_axis(int x0, int x1, unsigned u0,
+	unsigned u1, unsigned dimension, int linear, unsigned *lo, unsigned *hi)
+{
+	return rr5_render_sprite_axis_clipped(x0, x1, u0, u1, dimension, linear,
+		0, 2047, lo, hi);
+}
+
+/* Preserve CLAMP's original zero lower border. Only its far edge needs
+ * tightening when an enlarged, clipped sprite reaches a neighboring
+ * atlas row. REPEAT sprites need both ends bounded to their native span. */
+RR5_RENDER_INLINE uint64_t rr5_render_sprite_clamp(uint64_t original,
+	unsigned x0, unsigned x1, unsigned y0, unsigned y1)
+{
+	if ((original & 3u) == 1) x0 = 0;
+	if (((original >> 2) & 3u) == 1) y0 = 0;
+	return 10u | ((uint64_t)x0 << 4) | ((uint64_t)x1 << 14) |
+		((uint64_t)y0 << 24) | ((uint64_t)y1 << 34);
+}
+
+RR5_RENDER_INLINE void rr5_render_restore_clamp(uint64_t *clamp, uint64_t saved,
+	uint32_t *dirty, uint32_t mask, unsigned changed)
+{
+	if (changed)
+	{
+		*clamp = saved;
+		*dirty |= mask;
+	}
+}
+
+RR5_RENDER_INLINE unsigned rr5_render_lower(unsigned value, unsigned n, unsigned d)
+{
+	return value * n / d;
+}
+
+RR5_RENDER_INLINE unsigned rr5_render_upper(unsigned value, unsigned n, unsigned d)
+{
+	unsigned scaled = ((value + 1) * n + d - 1) / d;
+	return scaled > 2048 ? 2047 : scaled - 1;
+}
+
+RR5_RENDER_INLINE uint64_t rr5_render_scissor(uint64_t raw, unsigned width)
+{
+	unsigned x0, x1, y0, y1;
+	if (width != 640 && width != 720)
+		return raw;
+	x0 = (unsigned)raw & 2047u;
+	x1 = (unsigned)(raw >> 16) & 2047u;
+	y0 = (unsigned)(raw >> 32) & 2047u;
+	y1 = (unsigned)(raw >> 48) & 2047u;
+	/* An empty native scissor must remain empty. */
+	if (x0 > x1 || y0 > y1)
+		return raw;
+	x0 = rr5_render_lower(x0, width, 640);
+	x1 = rr5_render_upper(x1, width, 640);
+	y0 = rr5_render_lower(y0, 480, 224);
+	y1 = rr5_render_upper(y1, 480, 224);
+	if (x0 > 2047) x0 = 2047;
+	if (y0 > 2047) y0 = 2047;
+	return (uint64_t)x0 | ((uint64_t)x1 << 16) |
+		((uint64_t)y0 << 32) | ((uint64_t)y1 << 48);
+}
+
+/* Texture keys retain native bases. The renderer resolves those keys to
+ * physical storage explicitly; no texture-control bit doubles as a bank. */
+RR5_RENDER_INLINE int rr5_render_indexed(unsigned psm)
+{
+	return psm == 0x13 || psm == 0x14 || psm == 0x1b || psm == 0x24 || psm == 0x2c;
+}
+
+RR5_RENDER_INLINE int rr5_render_frame_texture(uint64_t raw)
+{
+	const unsigned base = (unsigned)raw & 16383u;
+	const unsigned psm = (unsigned)(raw >> 20) & 63u;
+	/* High-byte indexed formats share the CT32 pixel address layout. */
+	return (psm == 0 || psm == 1 || psm == 0x1b || psm == 0x24 || psm == 0x2c) &&
+		((raw >> 14) & 63u) == 10 && (base == 0 || base == 2240);
+}
+
+RR5_RENDER_INLINE uint64_t rr5_render_clamp(uint64_t raw, unsigned width)
+{
+	unsigned axis, shift, minimum, maximum, n, d;
+	for (axis = 0; axis < 2; axis++)
+	{
+		if (((raw >> (axis * 2)) & 3u) != 2)
+			continue;
+		shift = 4 + axis * 20;
+		minimum = (unsigned)(raw >> shift) & 1023u;
+		maximum = (unsigned)(raw >> (shift + 10)) & 1023u;
+		n = axis ? 480 : width;
+		d = axis ? 224 : 640;
+		minimum = rr5_render_lower(minimum, n, d);
+		maximum = rr5_render_upper(maximum, n, d);
+		if (minimum > 1023) minimum = 1023;
+		if (maximum > 1023) maximum = 1023;
+		raw &= ~((uint64_t)0xfffffu << shift);
+		raw |= ((uint64_t)minimum | ((uint64_t)maximum << 10)) << shift;
+	}
+	return raw;
+}
+
+RR5_RENDER_INLINE void rr5_render_attribute(float *s, float *t, uint16_t *u, uint16_t *v,
+	uint64_t native_texture, unsigned width)
+{
+	unsigned height;
+	if ((width != 640 && width != 720) || !rr5_render_frame_texture(native_texture))
+		return;
+	height = 1u << ((unsigned)(native_texture >> 30) & 15u);
+	*s *= (float)width / 640.0f;
+	*t *= ((float)height / 512.0f) * (480.0f / 224.0f);
+	*u = (uint16_t)rr5_render_scale(*u, width, 640);
+	*v = (uint16_t)rr5_render_scale(*v, 480, 224);
+}
+
+/* Packed XYZF contains the VU's FTOI4 Z result. Hardware Z24 discards
+ * its four fractional bits. The MAX view retains those bits in Z32;
+ * fixed-depth/register-list values move to the same 28-bit scale.
+ * This is four additional useful bits, not a claim of 32-bit geometry. */
+RR5_RENDER_INLINE uint32_t rr5_render_depth(uint32_t value, int packed_ftoi4)
+{
+	if (packed_ftoi4)
+		return value & 0x0fffffffu;
+	value &= 0x00ffffffu;
+	return value == 0x00ffffffu ? 0x0fffffffu : value << 4;
+}
+
+RR5_RENDER_INLINE uint32_t rr5_render_texture_base(uint64_t raw, unsigned width)
+{
+	unsigned psm = (unsigned)(raw >> 20) & 63u;
+	uint32_t base = (uint32_t)raw & 16383u;
+	unsigned stride = (unsigned)(raw >> 14) & 63u;
+	if ((width == 640 || width == 720) &&
+		(psm == 0 || psm == 1 || psm == 0x1b || psm == 0x24 || psm == 0x2c) &&
+		(stride == 10 || (width == 720 && stride == 12)) &&
+		(base == 0 || base == 2240))
+		base = rr5_render_colour_page(base / 32u, width) * 32u;
+	return base;
+}
+
+RR5_RENDER_INLINE uint64_t rr5_render_texture(uint64_t raw, unsigned width)
+{
+	unsigned base = (unsigned)raw & 16383u;
+	unsigned stride = (unsigned)(raw >> 14) & 63u;
+	if (width != 640 && width != 720)
+		return raw;
+	if (!rr5_render_frame_texture(raw) || stride != 10 || (base != 0 && base != 70u * 32u))
+		return raw;
+	raw &= ~(((uint64_t)63 << 14) | ((uint64_t)15 << 30));
+	raw |= (uint64_t)(width == 720 ? 12 : 10) << 14;
+	raw |= (uint64_t)9 << 30; /* 512 source rows for a full-height buffer. */
+	return raw;
+}
+
+RR5_RENDER_INLINE void rr5_render_context(void *destination, const void *source,
+	unsigned width, unsigned mode)
+{
+	uint64_t q[12];
+	uint64_t native_texture;
+	unsigned physical;
+	memcpy(q, source, sizeof(q));
+	if (!mode || (width != 640 && width != 720))
+	{
+		memcpy(destination, q, sizeof(q));
+		return;
+	}
+	/* Context order: TEX0, TEX1, CLAMP, XYOFFSET, MIPTBP1, MIPTBP2,
+	 * SCISSOR, ALPHA, TEST, FBA, FRAME, ZBUF. */
+	native_texture = q[0];
+	q[0] = rr5_render_texture(q[0], width);
+	if (rr5_render_channel_tile(native_texture, q[2], q[7], q[10]))
+	{
+		q[0] &= ~(((uint64_t)15 << 26) | ((uint64_t)15 << 30));
+		q[0] |= ((uint64_t)6 << 26) | ((uint64_t)5 << 30);
+	}
+	if (rr5_render_frame_texture(native_texture))
+		q[2] = rr5_render_clamp(q[2], width);
+	if (rr5_render_main(q[10]))
+	{
+		physical = rr5_render_colour_page((unsigned)q[10] & 511u, width);
+		q[10] &= ~((uint64_t)1023u | ((uint64_t)63u << 16));
+		q[10] |= physical | ((uint64_t)(width == 720 ? 12 : 10) << 16);
+		q[6] = rr5_render_scissor(q[6], width);
+		if (((unsigned)q[11] & 511u) == 140)
+		{
+			q[11] &= ~(uint64_t)1023u;
+			q[11] |= 512u + 2u * rr5_render_pages(width);
+			if (mode == 2 && ((q[11] >> 24) & 15u) == 1)
+				q[11] &= ~((uint64_t)1 << 24); /* PSMZ24 -> PSMZ32 */
+		}
+	}
+	else if (rr5_render_depth_target(q[10]))
+	{
+		q[10] &= ~((uint64_t)1023u | ((uint64_t)63u << 16));
+		q[10] |= (512u + 2u * rr5_render_pages(width)) |
+			((uint64_t)(width == 720 ? 12 : 10) << 16);
+		if (mode == 2)
+		{
+			q[10] &= ~((uint64_t)1 << 24);
+			/* The FRAME clear writes the same 28-bit scale as geometry. */
+			q[10] = (q[10] & 0xffffffffu) |
+				((uint64_t)(((uint32_t)(q[10] >> 32) & 0x00ffffffu) << 4) << 32);
+		}
+		q[6] = rr5_render_scissor(q[6], width);
+		if (((unsigned)q[11] & 511u) == 140)
+		{
+			q[11] &= ~(uint64_t)1023u;
+			q[11] |= 512u + 2u * rr5_render_pages(width);
+			if (mode == 2 && ((q[11] >> 24) & 15u) == 1)
+				q[11] &= ~((uint64_t)1 << 24);
+		}
+	}
+	memcpy(destination, q, sizeof(q));
+}
+
+RR5_RENDER_INLINE uint64_t rr5_render_dispfb(uint64_t raw, unsigned width)
+{
+	unsigned base = (unsigned)raw & 511u;
+	unsigned physical;
+	if (width != 640 && width != 720)
+		return raw;
+	if (((raw >> 9) & 63u) != 10 || (base != 0 && base != 70))
+		return raw;
+	physical = rr5_render_colour_page(base, width);
+	raw &= ~((uint64_t)32767u | ((uint64_t)1 << 20));
+	raw |= (physical & 511u) | ((uint64_t)(width == 720 ? 12 : 10) << 9);
+	if (physical & 512u)
+		raw |= (uint64_t)1 << 20;
+	return raw;
+}
+
+typedef struct rr5_render_cache
+{
+	unsigned width, mode, valid;
+	uint64_t source[2][12];
+	/* The adapter lends two typed, 96-byte context objects for the cache's
+	 * lifetime. The cache owns only its keys, not those borrowed objects. */
+	void *view[2];
+} rr5_render_cache;
+
+/* These are boot/teardown operations. OFF allocates no context cache. */
+RR5_RENDER_INLINE rr5_render_cache *rr5_render_cache_create(unsigned width, unsigned mode)
+{
+	rr5_render_cache *cache;
+	if ((width != 640 && width != 720) || (mode != 1 && mode != 2))
+		return NULL;
+	cache = (rr5_render_cache *)malloc(sizeof(*cache));
+	if (!cache)
+		return NULL;
+	cache->width = width;
+	cache->mode = mode;
+	cache->valid = 0;
+	cache->view[0] = cache->view[1] = NULL;
+	return cache;
+}
+
+RR5_RENDER_INLINE void *rr5_render_cache_view(rr5_render_cache *cache, void *source, unsigned index)
+{
+	if (!cache || index > 1 || !cache->view[index])
+		return source;
+	if (!(cache->valid & (1u << index)) ||
+		memcmp(cache->source[index], source, sizeof(cache->source[index])))
+	{
+		memcpy(cache->source[index], source, sizeof(cache->source[index]));
+		rr5_render_context(cache->view[index], source, cache->width, cache->mode);
+		cache->valid |= 1u << index;
+	}
+	return cache->view[index];
+}
+
+RR5_RENDER_INLINE void rr5_render_cache_destroy(rr5_render_cache *cache)
+{
+	free(cache);
+}
+
+#undef RR5_RENDER_INLINE
+#endif

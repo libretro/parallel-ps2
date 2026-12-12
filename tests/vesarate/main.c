@@ -40,7 +40,7 @@ void SaveState_FreezeMem(SaveStateBase* s, void* data, int size)
 
 int main(void)
 {
- static const u32 inputs[] = {0, 60000, 90000, 120000, 90110, 1, 0xffffffffu};
+ static const u32 inputs[] = {0, 50000, 60000, 90000, 120000, 90110, 1, 0xffffffffu};
  unsigned i;
  emu_gs_defaults(&EmuConfig.GS);
  CHECK(EmuConfig.GS.VesaVblankMilliHz == 0);
@@ -51,13 +51,20 @@ int main(void)
  for (i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++)
  {
   const u32 rate = inputs[i];
-  const u32 expected = rate == 60000 || rate == 90000 || rate == 120000 ? rate : 60000;
+  const u32 expected = rate == 50000 || rate == 60000 || rate == 90000 || rate == 120000 ? rate : 60000;
+  const u32 cable = rate == 60000 || rate == 90000 || rate == 120000 ? rate : 59940;
   EmuConfig.GS.VesaVblankMilliHz = rate;
   gsVideoMode = GS_VIDEOMODE_VESA;
   CHECK(GetVerticalFrequencyMilliHz() == expected);
   CHECK(GetVerticalFrequency() == expected / 1000.0);
   gsVideoMode = GS_VIDEOMODE_SDTV_480P;
-  CHECK(GetVerticalFrequencyMilliHz() == 59940);
+  CHECK(GetVerticalFrequencyMilliHz() == cable);
+  EmuConfig.GS.RR5DisplayWidth = 720;
+  EmuConfig.GS.RR5DisplayMode = 1;
+  CHECK(GetVerticalFrequencyMilliHz() == expected);
+  EmuConfig.GS.RR5DisplayMode = 0;
+  CHECK(GetVerticalFrequencyMilliHz() == cable);
+  EmuConfig.GS.RR5DisplayWidth = 0;
   gsVideoMode = GS_VIDEOMODE_HDTV_720P;
   CHECK(GetVerticalFrequencyMilliHz() == 60000);
   gsVideoMode = GS_VIDEOMODE_NTSC;

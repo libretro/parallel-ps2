@@ -1,0 +1,332 @@
+[
+  {
+    "address": "0x0021E014",
+    "original": "0xAF82A984",
+    "enabled": "0xAF80A984"
+  },
+  {
+    "address": "0x0021DF60",
+    "original": "0x0C0B1518",
+    "enabled": "0x0C03F800"
+  },
+  {
+    "address": "0x00212B6C",
+    "original": "0x0C085A50",
+    "enabled": "0x0C03F8FB"
+  },
+  {
+    "address": "0x0021620C",
+    "original": "0x0C0857BC",
+    "enabled": "0x0C03F903"
+  },
+  {
+    "address": "0x00216480",
+    "original": "0x0C0857BC",
+    "enabled": "0x0C03F903"
+  },
+  {
+    "address": "0x00216238",
+    "original": "0x3C0201DD",
+    "enabled": "0x0803F848"
+  },
+  {
+    "address": "0x0021623C",
+    "original": "0x24040003",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x00221568",
+    "original": "0x27BDFFF0",
+    "enabled": "0x0803F85E"
+  },
+  {
+    "address": "0x0022156C",
+    "original": "0xFFBF0000",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x002155B8",
+    "original": "0x27BDFFB0",
+    "enabled": "0x0803F874"
+  },
+  {
+    "address": "0x002155BC",
+    "original": "0x3C0201DD",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x002156A8",
+    "original": "0x27BDFFB0",
+    "enabled": "0x0803F88A"
+  },
+  {
+    "address": "0x002156AC",
+    "original": "0x3C0201DD",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x00212118",
+    "original": "0x27BDFFD0",
+    "enabled": "0x0803F8A0"
+  },
+  {
+    "address": "0x0021211C",
+    "original": "0x3C0301DD",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x002A1268",
+    "original": "0x27BDFF70",
+    "enabled": "0x0803F8B6"
+  },
+  {
+    "address": "0x002A126C",
+    "original": "0x0000202D",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x002180A0",
+    "original": "0x27BDFF50",
+    "enabled": "0x0803F8CC"
+  },
+  {
+    "address": "0x002180A4",
+    "original": "0x3C0201DD",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x0020EDA8",
+    "original": "0x27BDFF50",
+    "enabled": "0x0803F8E0"
+  },
+  {
+    "address": "0x0020EDAC",
+    "original": "0xFFBE0090",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x00213638",
+    "original": "0x00000000",
+    "enabled": "0xC7858660"
+  },
+  {
+    "address": "0x0021363C",
+    "original": "0x46060843",
+    "enabled": "0x46050843"
+  },
+  {
+    "address": "0x002136C4",
+    "original": "0x00000000",
+    "enabled": "0xC7868660"
+  },
+  {
+    "address": "0x0021376C",
+    "original": "0x00000000",
+    "enabled": "0xC7858660"
+  },
+  {
+    "address": "0x00213838",
+    "original": "0x00000000",
+    "enabled": "0xC7858660"
+  },
+  {
+    "address": "0x00212FB0",
+    "original": "0xC783A8F8",
+    "enabled": "0xC7838660"
+  },
+  {
+    "address": "0x00218438",
+    "original": "0x8E020894",
+    "enabled": "0x0803F90D"
+  },
+  {
+    "address": "0x0021843C",
+    "original": "0x2442FFFF",
+    "enabled": "0x8E020894"
+  },
+  {
+    "address": "0x0021849C",
+    "original": "0x8E220898",
+    "enabled": "0x0803F910"
+  },
+  {
+    "address": "0x002184A0",
+    "original": "0x2442FFFF",
+    "enabled": "0x8E220898"
+  },
+  {
+    "address": "0x00218620",
+    "original": "0x8E220894",
+    "enabled": "0x0803F913"
+  },
+  {
+    "address": "0x00218624",
+    "original": "0x2442FFFF",
+    "enabled": "0x8E220894"
+  },
+  {
+    "address": "0x00218514",
+    "original": "0x2A2200C9",
+    "enabled": "0x0803F916"
+  },
+  {
+    "address": "0x00218518",
+    "original": "0x24630001",
+    "enabled": "0x2A2200F1"
+  },
+  {
+    "address": "0x00218680",
+    "original": "0x2A2300C9",
+    "enabled": "0x0803F919"
+  },
+  {
+    "address": "0x00218684",
+    "original": "0x24420001",
+    "enabled": "0x2A2300F1"
+  },
+  {
+    "address": "0x0021306C",
+    "original": "0x8E02000C",
+    "enabled": "0x0803F91C"
+  },
+  {
+    "address": "0x00213070",
+    "original": "0x2442FFFF",
+    "enabled": "0x8E02000C"
+  },
+  {
+    "address": "0x00202EF0",
+    "original": "0x96230C56",
+    "enabled": "0x0803F91F"
+  },
+  {
+    "address": "0x00202EF4",
+    "original": "0x2462FFFF",
+    "enabled": "0x96230C56"
+  },
+  {
+    "address": "0x00212790",
+    "original": "0x8E220024",
+    "enabled": "0x0803F922"
+  },
+  {
+    "address": "0x00212794",
+    "original": "0x18400002",
+    "enabled": "0x8E220024"
+  },
+  {
+    "address": "0x00216694",
+    "original": "0x8E020024",
+    "enabled": "0x0803F928"
+  },
+  {
+    "address": "0x00216698",
+    "original": "0x18400002",
+    "enabled": "0x8E020024"
+  },
+  {
+    "address": "0x00203BFC",
+    "original": "0x2442FFFF",
+    "enabled": "0x0803F941"
+  },
+  {
+    "address": "0x00203C00",
+    "original": "0xAE220C5C",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x00203E40",
+    "original": "0xACC20C50",
+    "enabled": "0x0803F945"
+  },
+  {
+    "address": "0x0023AD4C",
+    "original": "0x5460001B",
+    "enabled": "0x0803F92E"
+  },
+  {
+    "address": "0x0023AD50",
+    "original": "0xAF80A710",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x0023B508",
+    "original": "0x14600004",
+    "enabled": "0x0803F938"
+  },
+  {
+    "address": "0x00200714",
+    "original": "0x3C013E00",
+    "enabled": "0x8F81AC70"
+  },
+  {
+    "address": "0x00200728",
+    "original": "0xC7838068",
+    "enabled": "0xC783AC74"
+  },
+  {
+    "address": "0x00206E44",
+    "original": "0x00000000",
+    "enabled": "0x8F81AC78"
+  },
+  {
+    "address": "0x00206E48",
+    "original": "0x2442FFFF",
+    "enabled": "0x00411023"
+  },
+  {
+    "address": "0x002036BC",
+    "original": "0x3C01447A",
+    "enabled": "0x3C010010"
+  },
+  {
+    "address": "0x002036C0",
+    "original": "0x4481A800",
+    "enabled": "0xC435E5C8"
+  },
+  {
+    "address": "0x002036F8",
+    "original": "0xC7948298",
+    "enabled": "0xC434E5CC"
+  },
+  {
+    "address": "0x002076F8",
+    "original": "0x10000006",
+    "enabled": "0x0803F957"
+  },
+  {
+    "address": "0x00207628",
+    "original": "0xC78083E8",
+    "enabled": "0x0803F94F"
+  },
+  {
+    "address": "0x0020762C",
+    "original": "0x3C013F80",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x00207740",
+    "original": "0x0260282D",
+    "enabled": "0x0803F953"
+  },
+  {
+    "address": "0x00207744",
+    "original": "0xC79483EC",
+    "enabled": "0x0260282D"
+  },
+  {
+    "address": "0x0021889C",
+    "original": "0x24630001",
+    "enabled": "0x0803F94A"
+  },
+  {
+    "address": "0x002188A0",
+    "original": "0x00031400",
+    "enabled": "0x00000000"
+  },
+  {
+    "address": "0x0033D568",
+    "original": "0x3CA3D70A",
+    "runtime": true
+  }
+]

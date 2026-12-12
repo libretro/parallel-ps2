@@ -82,9 +82,10 @@ Extent1D compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, u
 
 void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp,
                                     const FRAMEBits &frame, const ZBUFBits &z,
-                                    uint32_t pages_in_vram, bool &color_feedback, bool &depth_feedback)
+                                    uint32_t pages_in_vram, bool &color_feedback, bool &depth_feedback,
+                                    uint32_t physical_texture_base)
 {
-	uint32_t fb_base_page = frame.FBP;
+	uint32_t fb_base_page = frame.page(pages_in_vram * PGS_PAGE_ALIGNMENT_BYTES);
 	uint32_t z_base_page = z.page(pages_in_vram * PGS_PAGE_ALIGNMENT_BYTES);
 
 	uint32_t psm = uint32_t(tex0.PSM);
@@ -112,7 +113,7 @@ void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp
 	if (width >= 1024 && row_length_64)
 		width = std::min<uint32_t>(width, row_length_64 * PGS_BUFFER_WIDTH_SCALE);
 
-	uint32_t base_block = uint32_t(tex0.TBP0);
+	uint32_t base_block = physical_texture_base == ~0u ? uint32_t(tex0.TBP0) : physical_texture_base;
 	uint32_t base_page = base_block / PGS_BLOCKS_PER_PAGE;
 
 	uint32_t fb_base_block = fb_base_page * PGS_BLOCKS_PER_PAGE;

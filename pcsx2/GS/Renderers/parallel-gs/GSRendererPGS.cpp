@@ -531,6 +531,13 @@ bool GSRendererPGS::Init()
 
 	GSOptions opts = {};
 	opts.vram_size = gs_local_memory_boot_size();
+	if ((GSConfig.RR5DisplayWidth == 640 || GSConfig.RR5DisplayWidth == 720) &&
+	    (GSConfig.RR5DisplayMode == 1 || GSConfig.RR5DisplayMode == 2))
+	{
+		opts.vram_size = 8u * 1024u * 1024u;
+		opts.field_display_width = GSConfig.RR5DisplayWidth;
+		opts.field_display_mode = GSConfig.RR5DisplayMode;
+	}
 #if defined(ENABLE_PCSX2_PROFILER) && defined(LRPS2_TEST_PGS_VRAM_BYTES)
 	opts.vram_size = LRPS2_TEST_PGS_VRAM_BYTES;
 #endif
@@ -814,6 +821,25 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 {
 	iface.flush();
 	iface.get_priv_register_state() = *priv;
+	if (GSConfig.RR5DisplayWidth && iface.get_vram_size() == 8u * 1024u * 1024u)
+	{
+		PrivRegisterState &scanout = iface.get_priv_register_state();
+		uint64_t raw;
+		memcpy(&raw, &scanout.dispfb1, sizeof(raw));
+		raw = rr5_render_dispfb(raw, GSConfig.RR5DisplayWidth);
+		memcpy(&scanout.dispfb1, &raw, sizeof(raw));
+		memcpy(&raw, &scanout.dispfb2, sizeof(raw));
+		raw = rr5_render_dispfb(raw, GSConfig.RR5DisplayWidth);
+		memcpy(&scanout.dispfb2, &raw, sizeof(raw));
+		/* The game's display-environment builder still writes its native
+		 * rectangle after the flip hook. Scan the full derived raster. */
+		scanout.display1.DX = scanout.display2.DX = GSConfig.RR5DisplayWidth == 720 ? 232 : 280;
+		scanout.display1.DY = scanout.display2.DY = GSConfig.RR5DisplayWidth == 720 ? 35 : 18;
+		scanout.display1.MAGH = scanout.display2.MAGH = 1;
+		scanout.display1.MAGV = scanout.display2.MAGV = 0;
+		scanout.display1.DW = scanout.display2.DW = GSConfig.RR5DisplayWidth * 2 - 1;
+		scanout.display1.DH = scanout.display2.DH = 479;
+	}
 
 	VSyncInfo info = {};
 

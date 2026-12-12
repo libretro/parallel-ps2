@@ -138,6 +138,19 @@ struct FRAMEBits
 	FIELD32(FBMSK, 32);
 
 	inline bool compat(const FRAMEBits &other) const { return FBP == other.FBP && FBW == other.FBW && PSM == other.PSM; }
+	inline uint32_t page(uint32_t bytes) const
+	{
+		uint32_t raw;
+		memcpy(&raw, this, sizeof(raw));
+		return gs_frame_page_decode(raw, bytes);
+	}
+	inline bool compat_for_memory(const FRAMEBits &other, uint32_t bytes) const
+	{
+		uint32_t a, b;
+		memcpy(&a, this, sizeof(a));
+		memcpy(&b, &other, sizeof(b));
+		return gs_frame_compatible_decode(a, b, bytes) != 0;
+	}
 };
 
 struct ZBUFBits
@@ -633,6 +646,12 @@ struct DISPFBBits
 	FIELD32(DBX, 11);
 	FIELD32(DBY, 11);
 	PAD32(10);
+	inline uint32_t page(uint32_t bytes) const
+	{
+		uint32_t raw;
+		memcpy(&raw, this, sizeof(raw));
+		return gs_display_page_decode(raw, bytes);
+	}
 };
 
 struct DISPLAYBits

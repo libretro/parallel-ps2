@@ -40,7 +40,8 @@ bool triangles_form_parallelogram(const VertexPosition *pos, const VertexAttribu
 
 void compute_has_potential_feedback(const TEX0Bits &tex0, const CLAMPBits &clamp,
                                     const FRAMEBits &frame, const ZBUFBits &z,
-                                    uint32_t pages_in_vram, bool &color_feedback, bool &depth_feedback);
+                                    uint32_t pages_in_vram, bool &color_feedback, bool &depth_feedback,
+                                    uint32_t physical_texture_base = ~0u);
 
 struct Extent1D
 {

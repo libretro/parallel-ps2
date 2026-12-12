@@ -30,6 +30,7 @@
 #include "../pcsx2/ps2/BiosTools.h"
 #include "../pcsx2/CDVD/CDVD.h"
 #include "../pcsx2/CDVD/CDVD_host.h"
+#include "../pcsx2/CDVD/IsoFS/iso9660.h"
 #include "../pcsx2/USB/USB.h"
 #include "../pcsx2/USB/usb-eyetoy/eyetoy-frontend.h"
 #include "../pcsx2/USB/usb-python2/py2desc.h"
@@ -224,6 +225,7 @@ static s8 setting_ee_cycle_rate                = 0;
  * while retro_run waits for its frame; retro_run reads them for the
  * option's display and the frontend's timing. */
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
+#define PATCH_PAL_FPS_UNLOCK_KEY "pcsx2_patch_rr5_pal_fps_unlock"
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
 #define PATCH_TTT_DISPLAY_KEY "pcsx2_patch_ttt_display_enhancements"
 #define PATCH_TTT_GRAPHICS_KEY "pcsx2_patch_ttt_graphics"
@@ -234,11 +236,11 @@ static bool setting_ttt_expansion_auto = true;
 static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
-#define PATCH_INTERLACE_KEY  "pcsx2_patch_rr5_interlaced_output"
+#define PATCH_DISPLAY_KEY   "pcsx2_patch_rr5_display"
+#define PATCH_OUTPUT_KEY    "pcsx2_patch_rr5_progressive_output"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
 #define PATCH_TTT_WIDESCREEN_KEY "pcsx2_patch_ttt_widescreen"
 /* What the GS takes off its field rate for a non-interlaced picture. */
-#define PATCH_PROGRESSIVE_HZ 0.11f
 /* The running game's lrps2_patch_title and 1, 0 for a game without
  * patches. */
 /* A recognized projection routine does not imply support for the USA
@@ -253,6 +255,7 @@ static bool setting_ttt_fast_io_auto = true;
 static retro_atomic_int_t patch_ttt_features;
 static int patch_ttt_features_shown = -1;
 static retro_atomic_int_t patch_game_found;
+static retro_atomic_int_t patch_rr5_pal;
 static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
  * Widescreen hint numbers them; 0 for 4:3. */
@@ -320,6 +323,7 @@ static void update_patch_visibility(void)
 {
 	const int show = retro_atomic_load_acquire_int(&patch_game_found);
 	const int features = retro_atomic_load_acquire_int(&patch_ttt_features);
+	const int pal = retro_atomic_load_acquire_int(&patch_rr5_pal);
 
 	if (show != patch_option_shown || features != patch_ttt_features_shown)
 	{
@@ -346,13 +350,21 @@ static void update_patch_visibility(void)
 		option_display.visible = (features & PATCH_TTT_CAP_GRAPHICS) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_FPS_UNLOCK_KEY;
-		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1 && !pal;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_PAL_FPS_UNLOCK_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1 && pal;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_GRAPHICS_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
-		option_display.key     = PATCH_INTERLACE_KEY;
+		option_display.key     = PATCH_DISPLAY_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key     = PATCH_OUTPUT_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_WIDESCREEN_KEY;
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1 && !pal;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
 		patch_ttt_features_shown = features;
@@ -2797,6 +2809,7 @@ bool retro_load_game(const struct retro_game_info* game)
 	/* No game yet: its patches' options are hidden until it is named. */
 	retro_atomic_store_release_int(&patch_game_found, 0);
 	retro_atomic_store_release_int(&patch_ttt_features, 0);
+	retro_atomic_store_release_int(&patch_rr5_pal, 0);
 	retro_atomic_store_release_int(&patch_fps_unlock, 0);
 	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
@@ -3806,6 +3819,11 @@ bool retro_unserialize(const void* data, size_t size)
 	u8* backup = NULL;
 	bool have_backup = false, ok;
 	bool same_instance;
+	if (!state_ext_rr5_display_compatible(data, size))
+	{
+		log_cb(RETRO_LOG_ERROR, "State uses a different Display Enhancements layout; restart with matching options.\n");
+		return false;
+	}
 
 	if (!state_ext_display_compatible(data, size, lrps2_patch_manager_display_state_mode()))
 	{
@@ -3956,16 +3974,80 @@ bool emu_config_external_gameindex(void)
  * blank's rate and the EE cycle rate the patch needs go into the option
  * config, which the VM's settings are made from, and the patch's writes
  * join the game's other patches. */
+static lrps2_rr5_display rr5_boot_display;
+
+void host_prepare_boot_display(const char *elf_override)
+{
+	static const char *names[] = {"SLPS_200.01;1", "SLUS_200.02;1", "SCES_500.00;1"};
+	static const char *serials[] = {"SLPS-20001", "SLUS-20002", "SCES-50000"};
+	static const u32 crcs[] = {0x4f9c7fcfu, 0x06ad9ca0u, 0x5bbc2f40u};
+	struct retro_variable var;
+	char mode[16], output[16], path[512];
+	const char *base;
+	isofs_file_t *file;
+	elf_word_fingerprint words[3];
+	lrps2_rr5_display request;
+	unsigned i;
+	int region;
+	bool valid;
+	memset(&rr5_boot_display, 0, sizeof(rr5_boot_display));
+	state_ext_set_display_layout(0, 0, 0);
+	s_option_config.GS.RR5DisplayWidth = 0;
+	s_option_config.GS.RR5DisplayMode = 0;
+	s_option_config.GS.VesaVblankMilliHz = 0;
+	EmuConfig.GS.RR5DisplayWidth = 0;
+	EmuConfig.GS.RR5DisplayMode = 0;
+	if (!setting_hint_nointerlacing || !renderer_is("paraLLEl-GS") ||
+		(elf_override && *elf_override))
+		return;
+	var.key = PATCH_DISPLAY_KEY; var.value = NULL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
+		return;
+	strlcpy(mode, var.value, sizeof(mode));
+	if (strcmp(mode, "AUTO") && strcmp(mode, "AUTO (MAX)"))
+		return;
+	var.key = PATCH_OUTPUT_KEY; var.value = NULL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
+		return;
+	strlcpy(output, var.value, sizeof(output));
+	if (cdvdProbeBootElf(path, sizeof(path), &region) != 2)
+		return;
+	base = strrchr(path, '\\');
+	if (!base) base = strrchr(path, '/');
+	if (!base) return;
+	base++;
+	for (i = 0; i < 3; i++)
+		if (!strcmp(base, names[i])) break;
+	if (i == 3 || !lrps2_rr5_display_request(serials[i], crcs[i], mode,
+		1, output, &request))
+		return;
+	words[0].address = request.flip_entry; words[0].value = request.flip_word[0];
+	words[1].address = request.flip_entry + 4; words[1].value = request.flip_word[1];
+	words[2].address = request.half_line; words[2].value = 0x10600004u;
+	file = (isofs_file_t *)malloc(sizeof(*file));
+	if (!file) return;
+	valid = isofs_file_open(file, NULL, path) &&
+		elf_verify_iso_words(file, request.crc, words, 3);
+	free(file);
+	if (!valid) return;
+	rr5_boot_display = request;
+	state_ext_set_display_layout(request.width, request.mode, request.crc);
+	s_option_config.GS.RR5DisplayWidth = request.width;
+	s_option_config.GS.RR5DisplayMode = request.mode;
+	EmuConfig.GS.RR5DisplayWidth = request.width;
+	EmuConfig.GS.RR5DisplayMode = request.mode;
+	log_cb(RETRO_LOG_INFO, "[RR5] Verified %s: %ux480 progressive, mode %u.\n",
+		request.serial, request.width, request.mode);
+}
 static void patch_manager_game_changed(const char *serial, u32 game_crc)
 {
 	const int index       = lrps2_patch_manager_find(serial, game_crc);
 	const int ttt_wide = lrps2_patch_manager_ttt_widescreen_find(serial, game_crc);
 	const int ttt_title = lrps2_patch_manager_ttt_widescreen_title(serial);
 	const int title       = ttt_title ? LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT : lrps2_patch_manager_title(index);
+	const int pal = title == LRPS2_PATCH_TITLE_RIDGE_RACER_V && lrps2_patch_manager_native_fps(index) == 50;
 	unsigned fps          = 0;
 	int graphics          = 0;
-	int interlaced        = 1;
-	int whole             = 0;
 	int widescreen        = 0;
 	const int display = title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? lrps2_patch_manager_display_active() : 0;
 	unsigned vesa_mhz;
@@ -3998,24 +4080,17 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	else if (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
 	{
 		struct retro_variable var;
-		var.key   = PATCH_FPS_UNLOCK_KEY;
+		var.key   = pal ? PATCH_PAL_FPS_UNLOCK_KEY : PATCH_FPS_UNLOCK_KEY;
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			fps = lrps2_patch_manager_fps(var.value);
+		if (pal && fps != 60)
+			fps = 0;
 		var.key   = PATCH_GRAPHICS_KEY;
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			graphics = !strcmp(var.value, "enabled");
-		/* Auto follows the No Interlacing Hint. */
-		var.key   = PATCH_INTERLACE_KEY;
-		var.value = NULL;
-		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-		{
-			if (!strcmp(var.value, "disabled"))
-				interlaced = 0;
-			else if (strcmp(var.value, "enabled"))
-				interlaced = !setting_hint_nointerlacing;
-		}
+		/* The boot-validated Display Enhancements profile owns progressive output. */
 		/* Auto follows the Widescreen hint. */
 		widescreen = setting_hint_widescreen;
 		var.key    = PATCH_WIDESCREEN_KEY;
@@ -4032,6 +4107,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 				widescreen = 3;
 			else if (!strcmp(var.value, "32:9"))
 				widescreen = 4;
+		}
+		if (pal)
+		{
+			widescreen = setting_hint_widescreen;
 		}
 	}
 
@@ -4056,12 +4135,13 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
-	/* A non-interlaced picture keeps the vertical blank at the same rate. */
-	if (!interlaced)
-		vblank_hz += PATCH_PROGRESSIVE_HZ;
 	vesa_mhz = display ? lrps2_patch_manager_display_hz(display, fps) * 1000u : 0;
-	pal_hz = (float)lrps2_patch_manager_game_pal_hz(index, fps);
-	cycle_rate = (s8)lrps2_patch_manager_game_ee_cycle_rate(index, title, fps);
+	if (rr5_boot_display.mode && game_crc == rr5_boot_display.crc &&
+		!strcmp(serial, rr5_boot_display.serial))
+		vesa_mhz = (pal ? (fps ? fps : 50) : (fps ? fps : 60)) * 1000u;
+	pal_hz = pal && fps ? (float)fps : (float)lrps2_patch_manager_game_pal_hz(index, fps);
+	retro_atomic_store_release_int(&patch_rr5_pal, pal);
+	cycle_rate = (s8)(title == LRPS2_PATCH_TITLE_RIDGE_RACER_V ? lrps2_patch_manager_ee_cycle_rate_for_game(index, fps) : lrps2_patch_manager_game_ee_cycle_rate(index, title, fps));
 	retro_atomic_store_release_int(&patch_ttt_features,
   (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
   (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0) |
@@ -4147,13 +4227,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
 				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Code Optimizations" : "Graphics Enhancements");
 
-	/* A renderer that draws several rows to a line shows a field whole;
-	 * under another the menus stay interlaced, for their text. */
-	whole  = !interlaced && (renderer_is("paraLLEl-GS") ? setting_pgs_super_sampling != 0
-			: (!is_software_setting(setting_renderer) && setting_upscale_multiplier > 1));
-	writes = lrps2_patch_manager_interlace(index,
-			interlaced ? LRPS2_PATCH_INTERLACE_ON
-			: whole ? LRPS2_PATCH_INTERLACE_OFF : LRPS2_PATCH_INTERLACE_MENUS, &count);
+	/* AA1 follows Graphics Enhancements. Future upscaler suppression has
+	 * one group/policy entry point; no separate AA1 frontend option. */
+	writes = lrps2_patch_manager_aa1(index, graphics, 0, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
@@ -4161,9 +4237,35 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 				(unsigned)writes[i].address, (unsigned)writes[i].value);
 		LoadPatchesFromString(line);
 	}
-	lrps2_patch_fields_shown_whole = whole && count;
-	if (!interlaced && count)
-		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Interlaced Output off.\n", serial);
+	if (graphics && count)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Graphics Enhancements AA1 group.\n", serial);
+
+	/* Restore the native instructions in states made by the removed
+	 * Interlaced Output option before installing the verified profile. */
+	writes = lrps2_patch_manager_interlace(index, LRPS2_PATCH_INTERLACE_ON, &count);
+	for (i = 0; i < count; i++)
+	{
+		char line[48];
+		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+		LoadPatchesFromString(line);
+	}
+	lrps2_patch_fields_shown_whole = 0;
+	if (rr5_boot_display.mode && game_crc == rr5_boot_display.crc &&
+		!strcmp(serial, rr5_boot_display.serial))
+	{
+		writes = lrps2_rr5_display_boot(&rr5_boot_display, &count);
+		for (i = 0; i < count; i++)
+		{
+			char line[48];
+			snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
+				(unsigned)writes[i].address, (unsigned)writes[i].value);
+			LoadPatchesFromString(line);
+		}
+		/* The renderer now draws a full progressive raster, so the legacy
+		 * half-line reconstruction for 224-line fields must stay disabled. */
+		lrps2_patch_fields_shown_whole = 0;
+	}
 
 	writes = lrps2_patch_manager_widescreen(index, widescreen, &count);
 	for (i = 0; i < count; i++)
@@ -4211,7 +4313,10 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 				setting_hint_game_enhancements,
 				/* A game with a Widescreen patch of its own takes that one. */
 				lrps2_patch_manager_title(lrps2_patch_manager_find(game_serial, game_crc))
-					>= 0 ? 0 : setting_hint_widescreen,
+					== LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ||
+				(lrps2_patch_manager_title(lrps2_patch_manager_find(game_serial, game_crc)) == LRPS2_PATCH_TITLE_RIDGE_RACER_V &&
+				 lrps2_patch_manager_native_fps(lrps2_patch_manager_find(game_serial, game_crc)) != 50)
+					? 0 : setting_hint_widescreen,
 				setting_hint_uncapped_framerate,
 				setting_hint_language_unlock,
 				fastcdvd);

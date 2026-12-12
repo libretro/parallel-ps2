@@ -31,6 +31,9 @@ const char* host_option_memcard_path(void);
  * memory card; empty for the shared cards. */
 const char* host_content_name(void);
 
+/* Paused, after opening the disc and before constructing its renderer. */
+void host_prepare_boot_display(const char* elf_override);
+
 /* A file from the resources folder, read whole into memory the caller
  * frees; NULL when it cannot be read. */
 void* host_read_resource_file(const char* filename, int64_t* size);

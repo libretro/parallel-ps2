@@ -7,6 +7,7 @@
 #include "thread_prims.hpp"
 #include <features/features_cpu.h>
 #include "gs_renderer.hpp"
+#include "../../../../patch_manager/ridge_racer_v/mirror/generated.h"
 #include "pgs_vertex_kernels.h"
 #include "pgs_host_copy.h"
 #include "pgs_crtc_mode.h"
@@ -1298,6 +1299,14 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		cmd->extract_pipeline_state(deferred);
 		small_tasks.push_back(deferred);
 
+		if (rr5_mirror_program)
+		{
+			cmd->set_specialization_constant_mask(0);
+			cmd->set_program(rr5_mirror_program);
+			cmd->extract_pipeline_state(deferred);
+			small_tasks.push_back(deferred);
+		}
+
 		cmd->set_specialization_constant_mask(3);
 		cmd->set_program(shaders.extwrite);
 		cmd->set_specialization_constant(0, vram_size - 1);
@@ -1611,6 +1620,27 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	retired_scratch.clear();
 	device = device_;
 	vram_size = options.vram_size;
+	field_display_width = options.field_display_width;
+	if (field_display_width)
+	{
+		Vulkan::ResourceLayout mirror_layout = {};
+		mirror_layout.sets[0].storage_buffer_mask = 1;
+		mirror_layout.sets[0].meta[0].array_size = 1;
+		mirror_layout.push_constant_size = 20;
+		rr5_mirror_program = device->request_program(rr5_mirror_spirv, sizeof(rr5_mirror_spirv), &mirror_layout);
+		if (!rr5_mirror_program)
+			return false;
+		if (field_display_width == 720)
+		{
+			Vulkan::BufferCreateInfo spill = {};
+			spill.size = 28u * PageSize;
+			spill.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+			spill.domain = Vulkan::BufferDomain::Device;
+			rr5_depth_spill = device->create_buffer(spill);
+			if (!rr5_depth_spill)
+				return false;
+		}
+	}
 	next_clut_instance = 0;
 	base_clut_instance = 0;
 
@@ -2291,7 +2321,7 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 		         desc.samples > 1 ? " (SSAA)" : "",
 		         desc.rect.width, desc.rect.height,
 		         desc.rect.x, desc.rect.y,
-		         uint32_t(desc.tex0.desc.TBP0) * PGS_BLOCK_ALIGNMENT_BYTES,
+		         uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width)) * PGS_BLOCK_ALIGNMENT_BYTES,
 		         desc.palette_bank,
 		         uint32_t(desc.tex0.desc.CSA),
 		         psm_to_str(uint32_t(desc.tex0.desc.CSM)));
@@ -2666,7 +2696,7 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 	constants.coarse_tile_size_log2 = int(rp.coarse_tile_size_log2);
 	constants.coarse_fb_width = int(align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
 	constants.coarse_primitive_list_stride = int(num_primitives);
-	constants.fb_color_page = int(inst.fb.frame.desc.FBP);
+	constants.fb_color_page = int(inst.fb.frame.desc.page(vram_size));
 	constants.fb_depth_page = int(inst.fb.z.desc.page(vram_size));
 	constants.fb_page_stride = int(inst.fb.frame.desc.FBW);
 	constants.bindless_base = int(bindless_base);
@@ -3342,7 +3372,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 
 	uint32_t variant_flags = 0;
 
-	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.FBP == inst.fb.z.desc.page(vram_size);
+	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.page(vram_size) == inst.fb.z.desc.page(vram_size);
 	uint32_t first_primitive_index_z_sensitive = UINT32_MAX;
 	uint32_t last_primitive_index_single_step = 0;
 	uint32_t last_primitive_index_z_sensitive = 0;
@@ -3732,6 +3762,40 @@ void GSRenderer::upload_ring_end()
 	room->release_value = UINT64_MAX;
 }
 
+/* Materialize only the native byte-layout view consumed by the game's
+ * PSMT8 color lookups. Geometry and depth keep their full-height backing.
+ * This program and its sole pipeline are created by the boot warm-up. */
+void GSRenderer::materialize_rr5_native_view(uint32_t source_page, uint32_t destination_page, uint32_t width, uint32_t depth_mode)
+{
+	uint32_t push[5] = { source_page, destination_page, width, width == 720 ? 12u : 10u, depth_mode };
+	flush_transfer();
+	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
+	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	cmd.barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+	cmd.enable_subgroup_size_control(false);
+	cmd.set_specialization_constant_mask(0);
+	cmd.set_program(rr5_mirror_program);
+	cmd.set_storage_buffer(0, 0, *buffers.gpu);
+	cmd.push_constants(push, 0, sizeof(push));
+	cmd.dispatch(80, 28, 1);
+	cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+/* Cable's expanded depth wraps over 28 native colour-view pages. Keep
+ * those depth words on the GPU while a native view occupies the pages. */
+void GSRenderer::copy_rr5_wrapped_depth(unsigned preserve)
+{
+	flush_transfer();
+	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
+	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	cmd.barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+	cmd.copy_buffer(preserve ? *rr5_depth_spill : *buffers.gpu, 0,
+		preserve ? *buffers.gpu : *rr5_depth_spill, 0, 28u * PageSize);
+	cmd.barrier(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
 void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect)
 {
 	Vulkan::BufferBlockAllocation alloc = {};
@@ -3850,7 +3914,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 		             inst.base_x, inst.base_y,
 		             1u << rp.coarse_tile_size_log2,
 		             1u << rp.coarse_tile_size_log2,
-		             inst.fb.frame.desc.FBP * PGS_PAGE_ALIGNMENT_BYTES,
+		             inst.fb.frame.desc.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
 		             psm_to_str(inst.fb.frame.desc.PSM),
 		             (inst.z_sensitive ? inst.fb.z.desc.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
 		             psm_to_str(depth_psm),
@@ -3948,7 +4012,7 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 	{
 		const RenderPass::Instance &inst = instance[i];
 
-		fb_rects[i] = compute_page_rect(inst.fb.frame.desc.FBP * PGS_BLOCKS_PER_PAGE,
+		fb_rects[i] = compute_page_rect(inst.fb.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 		                                inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
 		                                inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 		                                inst.fb.frame.desc.PSM);
@@ -4440,7 +4504,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 	{
 		uint32_t addr, stride;
 	} table[] = {
-		{ uint32_t(desc.tex0.desc.TBP0), uint32_t(desc.tex0.desc.TBW) },
+		{ uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width)), uint32_t(desc.tex0.desc.TBW) },
 		{ uint32_t(desc.miptbp1_3.desc.TBP1), uint32_t(desc.miptbp1_3.desc.TBW1) },
 		{ uint32_t(desc.miptbp1_3.desc.TBP2), uint32_t(desc.miptbp1_3.desc.TBW2) },
 		{ uint32_t(desc.miptbp1_3.desc.TBP3), uint32_t(desc.miptbp1_3.desc.TBW3) },
@@ -5003,7 +5067,7 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
 		uint32_t phase_stride;
 	} push = {};
 
-	push.fbp = uint32_t(dispfb.FBP);
+	push.fbp = uint32_t(dispfb.page(vram_size));
 	push.fbw = uint32_t(dispfb.FBW);
 	push.dbx = uint32_t(dispfb.DBX);
 	push.dby = uint32_t(dispfb.DBY);
@@ -5395,6 +5459,15 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	    priv.smode1.CMOD, priv.smode2.INT,
 	    priv.pmode.EN1 && priv.dispfb1.FBW, priv.display1.DH,
 	    priv.pmode.EN2 && priv.dispfb2.FBW, priv.display2.DH);
+	/* The verified RR5 profile supplies a complete progressive raster.
+	 * Analog component timing otherwise takes the generic 640x448 crop. */
+	if (field_display_width && priv.smode1.CMOD == SMODE1Bits::CMOD_PROGRESSIVE && !priv.smode2.INT)
+	{
+		mode_width = field_display_width;
+		mode_height = 480;
+		scan_offset_x = int(priv.display2.DX + clock_divider / 2) / int(clock_divider);
+		scan_offset_y = int(priv.display2.DY);
+	}
 
 	// It's possible the input had higher resolution.
 	// Make a fake mode in this case that has more lines to compensate.
@@ -5497,7 +5570,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	if (EN1 && EN2 && anti_blur)
 	{
-		if (priv.dispfb1.FBP == priv.dispfb2.FBP &&
+		if (priv.dispfb1.page(vram_size) == priv.dispfb2.page(vram_size) &&
 		    priv.dispfb1.PSM == priv.dispfb2.PSM &&
 		    priv.dispfb1.FBW == priv.dispfb2.FBW &&
 		    priv.dispfb1.DBX == priv.dispfb2.DBX &&
@@ -5559,7 +5632,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		{
 			insert_label(cmd,
 			             "EN1: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
-			             priv.dispfb1.FBP * PGS_PAGE_ALIGNMENT_BYTES,
+			             priv.dispfb1.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
 			             psm_to_str(priv.dispfb1.PSM),
 			             priv.dispfb1.FBW * PGS_BUFFER_WIDTH_SCALE,
 			             priv.dispfb1.DBX, priv.dispfb1.DBY,
@@ -5617,7 +5690,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		{
 			insert_label(cmd,
 			             "EN2: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
-			             priv.dispfb2.FBP * PGS_PAGE_ALIGNMENT_BYTES,
+			             priv.dispfb2.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
 			             psm_to_str(priv.dispfb2.PSM),
 			             priv.dispfb2.FBW * PGS_BUFFER_WIDTH_SCALE,
 			             priv.dispfb2.DBX, priv.dispfb2.DBY,

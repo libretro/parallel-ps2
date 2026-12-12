@@ -319,6 +319,8 @@ public:
 	}
 
 	void set_field_aware_super_sampling(bool enable);
+	void materialize_rr5_native_view(uint32_t source_page, uint32_t destination_page, uint32_t width, uint32_t depth_mode);
+	void copy_rr5_wrapped_depth(unsigned preserve);
 
 private:
 	PageTracker &tracker;
@@ -330,6 +332,7 @@ private:
 	Vulkan::CommandBufferHandle heuristic_cmd;
 	Vulkan::CommandBufferHandle binning_cmd;
 	uint32_t vram_size = 0;
+	uint32_t field_display_width = 0;
 	uint32_t next_clut_instance = 0;
 	uint32_t base_clut_instance = 0;
 
@@ -385,6 +388,8 @@ private:
 	Vulkan::Program *triangle_setup_program = nullptr;
 	Vulkan::Program *single_sample_program = nullptr;
 	Vulkan::Program *clut_write_program = nullptr;
+	Vulkan::Program *rr5_mirror_program = nullptr;
+	Vulkan::BufferHandle rr5_depth_spill;
 
 	struct Scratch
 	{

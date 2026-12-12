@@ -286,7 +286,13 @@ u32 emu_config_vesa_framerate_mhz(void)
 	const u32 rate = EmuConfig.GS.VesaVblankMilliHz;
 	/* Only the measured enhancement cadences are supported. Zero and
 	 * invalid configuration retain the pre-existing VESA rate. */
-	return rate == 60000 || rate == 90000 || rate == 120000 ? rate : 60000;
+	return rate == 50000 || rate == 60000 || rate == 90000 || rate == 120000 ? rate : 60000;
+}
+
+u32 emu_config_rr5_progressive_framerate_mhz(void)
+{
+	return EmuConfig.GS.RR5DisplayWidth && EmuConfig.GS.RR5DisplayMode ?
+		emu_config_vesa_framerate_mhz() : 0;
 }
 
 u64 emu_fpcr_set_fpu(void)

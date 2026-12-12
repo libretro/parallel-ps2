@@ -784,7 +784,7 @@ bool vm_initialize(const VMBootParameters* boot_params)
 		return false;
 	}
 
-
+	host_prepare_boot_display(s_elf_override);
 	SPU2_Open();
 
 	if (PADinit() != 0 || PADopen() != 0)

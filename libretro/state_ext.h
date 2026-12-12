@@ -18,8 +18,9 @@
  * last bytes, and a state written before it existed loads as it did,
  * with the block's contents set to an idle machine's. Version 1 extensions
  * remain readable and default to no expansion allocation attempt. Versions
- * 1 and 2 have the original display mode. Fixed size, so
- * retro_serialize_size stays the same from frame to frame. */
+ * 1 and 2 have the original display mode. Version 4 additionally records
+ * the Ridge Racer V physical layout while retaining Version 3 Tekken modes.
+ * Fixed size, so retro_serialize_size stays the same from frame to frame. */
 #ifndef LRPS2_STATE_EXT_H
 #define LRPS2_STATE_EXT_H
 
@@ -32,6 +33,11 @@ extern "C" {
 
 /* Bytes the block takes, footer included. */
 size_t state_ext_size(void);
+
+/* Latched before renderer construction. Different physical framebuffer
+ * layouts cannot share a state; validate before changing any subsystem. */
+void state_ext_set_display_layout(uint32_t width, uint32_t mode, uint32_t crc);
+int state_ext_rr5_display_compatible(const void *state, size_t size);
 
 /* Writes the block, state_ext_size() bytes, at dst. EE paused. */
 void state_ext_write(void *dst);

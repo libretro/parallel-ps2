@@ -2,6 +2,7 @@
 #ifndef LRPS2_PATCH_RIDGE_RACER_V_H
 #define LRPS2_PATCH_RIDGE_RACER_V_H
 #include "../patch_manager.h"
+#include "aa1.h"
 
 /* FPS Unlock, SLUS-20002 and SLPS-20001.
  *
@@ -607,7 +608,8 @@ static const lrps2_patch_write_t slps20001_120[] = {
  *   list. The routine is compiled C; it keeps three maps of block
  *   numbers below its code, from LRPS2_PATCH_CAVE_BEGIN.
  *
- * Off, the two places it patches have the game's own words. */
+ * Character AA1 is selected separately from aa1.h. The other graphics writes
+ * restore their two instruction sites when disabled. */
 static const lrps2_patch_write_t slus20002_gfx_off[] = {
 	{0x0022718Cu, 0x00000000u}, {0x0021D8F8u, 0x0C08742Cu}
 };
