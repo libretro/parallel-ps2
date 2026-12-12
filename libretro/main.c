@@ -225,6 +225,8 @@ static s8 setting_ee_cycle_rate                = 0;
 #define PATCH_FPS_UNLOCK_KEY "pcsx2_patch_rr5_fps_unlock"
 #define PATCH_TTT_FPS_UNLOCK_KEY "pcsx2_patch_ttt_fps_unlock"
 #define PATCH_TTT_DISPLAY_KEY "pcsx2_patch_ttt_display_enhancements"
+#define PATCH_TTT_GRAPHICS_KEY "pcsx2_patch_ttt_graphics"
+static bool setting_ttt_graphics = false;
 #define PATCH_TTT_EXPANSION_KEY "pcsx2_patch_ttt_expansion_ram"
 static bool setting_ttt_expansion_auto = true;
 #define PATCH_TTT_FAST_IO_KEY "pcsx2_patch_ttt_fast_io"
@@ -246,6 +248,7 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_CAP_XRAM 2
 #define PATCH_TTT_CAP_DISPLAY 4
 #define PATCH_TTT_CAP_GRAPHICS 8
+#define PATCH_TTT_CAP_TEXTURE_DETAIL 16
 static retro_atomic_int_t patch_ttt_features;
 static int patch_ttt_features_shown = -1;
 static retro_atomic_int_t patch_game_found;
@@ -322,6 +325,9 @@ static void update_patch_visibility(void)
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_TTT_GRAPHICS_KEY;
+		option_display.visible = (features & PATCH_TTT_CAP_TEXTURE_DETAIL) != 0;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_TTT_DISPLAY_KEY;
 		option_display.visible = (features & PATCH_TTT_CAP_DISPLAY) != 0;
@@ -669,6 +675,10 @@ static void check_variables(bool first_run)
 			lrps2_patch_manager_output_request(setting_hint_display_output);
 			lrps2_patch_manager_display_request(display, hint);
 		}
+		var.key = PATCH_TTT_GRAPHICS_KEY;
+		var.value = NULL;
+		setting_ttt_graphics = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+		 var.value && !strcmp(var.value,"enabled");
 		var.key = PATCH_TTT_EXPANSION_KEY;
 		setting_ttt_expansion_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -3440,7 +3450,7 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static void patch_manager_apply_ttt(void)
 {
- lrps2_patch_manager_ttt_texture_detail(ElfCRC, lrps2_patch_manager_display_active(),
+ lrps2_patch_manager_ttt_texture_detail(ElfCRC, setting_ttt_graphics,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 
  lrps2_patch_manager_ttt_ground_lod(ElfCRC, setting_pgs_disable_mipmaps,
@@ -4045,7 +4055,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
   (lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc) ? PATCH_TTT_CAP_FAST_IO : 0) |
   (lrps2_patch_manager_ttt_expansion_supported(serial, game_crc) ? PATCH_TTT_CAP_XRAM : 0) |
   (lrps2_patch_manager_display_supported(serial, game_crc) ? PATCH_TTT_CAP_DISPLAY : 0) |
-  (lrps2_patch_manager_ttt_graphics_supported(serial, game_crc) ? PATCH_TTT_CAP_GRAPHICS : 0));
+  (lrps2_patch_manager_ttt_graphics_supported(serial, game_crc) ? PATCH_TTT_CAP_GRAPHICS : 0) |
+  (lrps2_patch_manager_ttt_texture_detail_supported(game_crc) ? PATCH_TTT_CAP_TEXTURE_DETAIL : 0));
 	retro_atomic_store_release_int(&patch_game_found, index < 0 && ttt_title ? PATCH_GAME_TTT_REGIONAL : title + 1);
 	/* Publish the VESA default as well as an explicit FPS Unlock rate. */
 	retro_atomic_store_release_int(&patch_fps_unlock, (int)lrps2_patch_manager_display_hz(display, fps));

@@ -1519,10 +1519,24 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
+      "pcsx2_patch_ttt_graphics",
+      "Patch Manager > Tekken Tag Tournament - Graphics Enhancements",
+      "Graphics Enhancements",
+      "Selects verified higher-detail stage materials already present in the game. Currently upgrades Temple railing ornaments from 32x32 to 64x64 with matching texture coordinates. Independent of Display Enhancements and Code Optimizations; supports all eight verified regional builds. Disabled preserves the original materials. Restart content to apply changes.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", NULL },
+         { "enabled", NULL },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
+   {
       "pcsx2_patch_ttt_display_enhancements",
       "Patch Manager > Tekken Tag Tournament - Display Enhancements",
       "Display Enhancements",
-      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) selects DTV 480p, and Progressive (VESA) selects VESA 640x480. Cable renders 720x480; VESA renders 640x480. Both use 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows (448x448 for Japanese v3 Cable output). Enabled progressive modes also select the authored 64x64 Temple railing textures in place of their 32x32 variants. OFF retains the original display. Supports both verified USA revisions, both European revisions and Japanese v3 with Vulkan and paraLLEl-GS. Early Japanese v1.20/v2.00 use a native 640x480 progressive baseline for every enabled tier. Korean SCPS-56002 preserves native 640x448 progressive output for every enabled tier. MAX depth and MAX FX shadows are not enabled for these baseline profiles. Restart content to apply changes. Save states require the same display mode.",
+      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) selects DTV 480p, and Progressive (VESA) selects VESA 640x480. Cable renders 720x480; VESA renders 640x480. Both use 8MB GS memory. AUTO (MAX) also increases depth precision; AUTO (MAX FX) adds 512x512 shadows (448x448 for Japanese v3 Cable output). OFF retains the original display. Supports both verified USA revisions, both European revisions and Japanese v3 with Vulkan and paraLLEl-GS. Early Japanese v1.20/v2.00 use a native 640x480 progressive baseline for every enabled tier. Korean SCPS-56002 preserves native 640x448 progressive output for every enabled tier. MAX depth and MAX FX shadows are not enabled for these baseline profiles. Restart content to apply changes. Save states require the same display mode.",
       NULL,
       "patch_manager",
       {

@@ -1,6 +1,6 @@
 # Authored higher-detail stage materials
 
-Enabled Tekken Display Enhancements progressive profiles remap Temple's 48
+Enabled Tekken Graphics Enhancements profiles remap Temple's 48
 32x32 railing-ornament strips to the existing 64x64 ornament. TEX0, CLAMP and
 the stored normalized UV coordinates move together. No new texture upload,
 replacement artwork, guest executable hook, allocation or retained RAM pointer
@@ -64,3 +64,13 @@ owned word on enable/restore, whole-asset corruption and bounds rejection.
 It contains no retail asset bytes. Native sanitizer, ARM64/QEMU, Windows and
 MinGW/Apple build checks cover the host implementation. Regional source identity
 is established independently; it is not a claim of eight live Temple captures.
+
+## Independent Graphics Enhancements option
+
+`pcsx2_patch_ttt_graphics` is a dedicated per-game disabled/enabled option,
+default disabled, visible for all eight exact texture-detail CRC profiles.
+It owns material remaps independently from Display Enhancements and Code
+Optimizations, including original interlaced output. Restart content after
+changing it. Existing display-mode state compatibility still applies; material
+ownership itself supports exact restoration from an enhanced state when the
+graphics setting is disabled.
