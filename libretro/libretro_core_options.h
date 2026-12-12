@@ -1506,7 +1506,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_fps_unlock",
       "Patch Manager > Tekken Tag Tournament - FPS Unlock",
       "FPS Unlock",
-      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 combat pictures between two steps interpolate fighter joint rotations and positions while preserving the joint hierarchy; other scene data uses guarded interpolation. A picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 300% where it is set lower. Restart content to take effect.",
+      "Runs the emulated display at the chosen rate. The fight is stepped sixty times a second at every rate, so its speed, its frame data and its input timing stay as the game has them. '60' is an exact 60 Hz display in place of the console's 59.94. At 90 and 120 combat pictures between two steps interpolate fighter joint rotations and positions while preserving the joint hierarchy; other scene data uses guarded interpolation. A picture shows the fight up to one step behind, and the EE Cycle Rate is raised to 300% where it is set lower. Korean enhanced FPS states require the same FPS setting when loaded. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
@@ -1566,7 +1566,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_renderer_optimizations",
       "Patch Manager > Tekken Tag Tournament - Code Optimizations",
       "Code Optimizations",
-      "Uses native code for supported VU1 transform and lighting batches, optimizes boot-image LZSS decoding, reduces the CPU cost of 90/120 FPS fighter pose interpolation, and batches rendering work. The game gives the GS a draw for every pass of every piece of a stage, some thousands a picture, and 560 more at every vertical blank to make the display from the picture in strips. The passes of a stage and the strips are given to the GS in an order it draws as far fewer: the same picture from a fraction of the draws, at every FPS Unlock setting. Japanese v1.20/v2.00 use only guarded LZSS optimization; native VU1, stage batching and FPS retain their original paths. Korean builds use guarded native VU1 batches and boot-image LZSS optimization; stage batching and FPS retain their original paths. Restart content to take effect.",
+      "Uses native code for supported VU1 transform and lighting batches, optimizes boot-image LZSS decoding, reduces the CPU cost of 90/120 FPS fighter pose interpolation, and batches rendering work. The game gives the GS a draw for every pass of every piece of a stage, some thousands a picture, and 560 more at every vertical blank to make the display from the picture in strips. The passes of a stage and the strips are given to the GS in an order it draws as far fewer: the same picture from a fraction of the draws, at every FPS Unlock setting. Japanese v1.20/v2.00 use only guarded LZSS optimization; native VU1, stage batching and FPS retain their original paths. Korean builds use guarded native VU1 batches, boot-image LZSS optimization and native fighter pose interpolation at 90/120 FPS; stage batching retains its original path. Restart content to take effect.",
       NULL,
       "patch_manager",
       {

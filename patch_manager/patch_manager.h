@@ -8,6 +8,12 @@
 extern "C" {
 #endif
 
+void lrps2_patch_manager_ttt_fps_boot_profile(uint32_t crc);
+int lrps2_patch_manager_ttt_fps_boot_verified(uint32_t crc);
+/* Guards Korean immutable FPS code; other profiles currently pass through. */
+int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc, unsigned fps, const void *ram, size_t size);
+int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc, unsigned fps, const void *ram, size_t size);
+
 /* The Patch Manager: enhancement patches built into the core for the
  * games it knows, offered as core options while one of them runs. */
 

@@ -1,12 +1,12 @@
-# Korean Code Optimizations
+# Korean Tekken Tag features
 
-SCPS-56002 CRC D73A8856 has independent Code Optimization capability, without
-claiming the still-unported FPS or progressive-display paths. A stale120FPS
-setting stays ignored and the FPS control stays hidden. Unknown serial/CRC
-pairs get no Korean instruction writes or native VU1 activation. Existing
-US/PAL/JP3 capability and Ridge Racer V paths retain their original selection.
+SCPS-56002 CRC D73A8856 has independently verified Code Optimizations,
+native640x448 progressive Display, and guarded interpolated90/120 FPS.
+The FPS ownership and timing proof is in KOREA_FPS_RESEARCH.md. Unknown
+serial/CRC pairs get no Korean instruction writes or native VU1 activation.
+Existing US/PAL/JP3 and Ridge Racer V selection remains independent.
 
-The complete .vudata section is 5910 bytes, SHA-256
+The complete .vudata section is22800 bytes (0x5910), SHA-256
 cbd9fdcd3e23aed494ad8c7a8afc6f3c2d7bdb3dc8079b51281d3ff6b322ac36,
 byte-identical to USA2 and Japan3. The existing native VU1 provider still checks
 the actual loaded microcode, input geometry, architectural status and lifetime
@@ -24,9 +24,9 @@ The standalone verifier requires the exact ELF SHA and checks those originals
 and the shared VU1 payload. The test executes both actual word streams with
 branch delay slots for every distance1..2048 and length1..32:131072 cases.
 
-Live School captures on the Korean stock field mode show identical ON/OFF
-frames with FPS59.940056 despite a requested120 value. The Code Optimizations
-control is visible while FPS is hidden. A diagnostic two-second window accepts
+The original CodeOpt-only School validation used stock field mode, before
+the separate FPS component, and showed identical ON/OFF frames at59.940056Hz.
+A diagnostic two-second window accepts
 96758 native batches: PC564 skinning46080, PC50 mesh27480, PC32 initialization
 10819, PC3204200, PC3A2 5779 and PC55A2400. OFF retains the original provider.
 Diagnostic counters are absent from production sources and cores.
@@ -41,9 +41,9 @@ unchanged. No new allocation, lock, pipeline creation or payload copy is added.
 The existing VU provider borrows inputs and writes VU memory directly; the GIF
 snapshot remains necessary for its asynchronous GS consumer.
 
-Korean main-loop simulation and several draw stages are inlined. The old
-US text mapping covers only 11 percent, so FPS remains hidden until its
-simulation/render boundaries are mapped and verified.
+Korean main-loop simulation and several draw stages are inlined. Its verified
+interpolated90/120 component is documented in KOREA_FPS_RESEARCH.md; it retains
+retail60Hz logic and independently guards boot and owned state images.
 
 ## Native 640x448 progressive display
 

@@ -195,6 +195,96 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/pal_feature_patches.h"
 #include "ttt/jp3_feature_patches.h"
 #include "ttt/korea_code_optimizations.h"
+#include "ttt/korea_fps_patches.h"
+
+static uint32_t s_fps_boot_crc;
+void lrps2_patch_manager_ttt_fps_boot_profile(uint32_t crc){s_fps_boot_crc=crc;}
+int lrps2_patch_manager_ttt_fps_boot_verified(uint32_t crc)
+{ return crc!=0xD73A8856u || s_fps_boot_crc==crc; }
+/* Read-only preflight: immutable instructions only; pose caches and snapshots
+ * are game progress and are never treated as executable identity. */
+static int ttt_korea_fps_word_valid(const unsigned char *ram, size_t size,
+ const lrps2_patch_write_t *p, int native)
+{
+ uint32_t v,w=p->value;
+ if (p->address > size || size-p->address < 4u) return 0;
+ memcpy(&v,ram+p->address,4u);
+ if (native && p->address==0x357E88u) w=0x0C03E902u;
+ if (native && (p->address==0xF84D8u || p->address==0xF8D80u)) w=0x0803E903u;
+ if (p->address==0x3A085Cu && v==0x8E020018u) return 1;
+ if (p->address==0x3A0860u && v==0) return 1;
+ return v==w;
+}
+static int ttt_fps_preflight(uint32_t crc, unsigned fps,
+ const void *memory, size_t size,int boot)
+{
+ const unsigned char *ram=(const unsigned char*)memory;
+ const lrps2_patch_write_t *rows;
+ size_t i,n;
+ uint32_t entry,pair_a,pair_b,phase,real;
+ int original=1,native,rate,zero=1;
+ uint32_t v;
+ if (crc!=0xD73A8856u) return 1;
+ if (!ram || size<0x2000000u) return 0;
+ memcpy(&pair_a,ram+0x3A085Cu,4u);
+ memcpy(&pair_b,ram+0x3A0860u,4u);
+ if(pair_a==0x8E020018u || pair_b==0)
+ {
+  if(pair_a!=0x8E020018u || pair_b!=0 || !ttt_display_korea() ||
+     !s_display_active || s_output_active==LRPS2_DISPLAY_OUTPUT_STOCK) return 0;
+ }
+ else if(!((pair_a==0xDC620000u && pair_b==0x0002137Au) ||
+           (pair_a==0x3C020010u && pair_b==0x8C42FF38u))) return 0;
+ for (i=0;i<COUNT(ttt_korea_off);i++)
+  if (!ttt_korea_fps_word_valid(ram,size,ttt_korea_off+i,0)) original=0;
+ /* An unverified boot cannot safely retain active FPS hooks at stock cadence. */
+ if (!original && !lrps2_patch_manager_ttt_fps_boot_verified(crc)) return 0;
+ if (original)
+ {
+  for (i=0;i<COUNT(ttt_korea_120);i++)
+   if (ttt_korea_120[i].address<0x100000u)
+   {
+    memcpy(&v,ram+ttt_korea_120[i].address,4u);
+    if(v)zero=0;
+   }
+  if(zero)
+  {
+   for(i=0xFFF00u;i<0xFFF40u;i+=4u)
+   {memcpy(&v,ram+i,4u);if(v)return 0;}
+   for(i=0xFC4D0u;i<0xFDD00u;i+=4u)
+   {memcpy(&v,ram+i,4u);if(v)return 0;}
+   return 1;
+  }
+  memcpy(&entry,ram+0xF84D8u,4u);
+  native=entry==0x0803E903u;
+ }
+ else
+ {
+  memcpy(&entry,ram+0x357E88u,4u);
+  native=entry==0x0C03E902u;
+ }
+ for (rate=0;rate<2;rate++)
+ {
+  rows=rate?ttt_korea_120:ttt_korea_90;
+  n=rate?COUNT(ttt_korea_120):COUNT(ttt_korea_90);
+  for (i=0;i<n;i++)
+   if ((!original || rows[i].address<0x100000u) &&
+       !ttt_korea_fps_word_valid(ram,size,rows+i,native)) break;
+  if (i==n)
+  {
+   memcpy(&phase,ram+0xFFF00u,4u);memcpy(&real,ram+0xFFF04u,4u);
+   /* The helper stores phase+60 before subtracting its period; a state
+    * can stop between those instructions. Preserve that bounded transient. */
+   if(phase>(rate?180u:150u) || phase%30u || real>1u)return 0;
+   return boot || fps==(rate?120u:90u);
+  }
+ }
+ return 0;
+}
+
+int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
+{ return ttt_fps_preflight(crc,fps,ram,size,0); }
+
 #include "ttt/early_jp_codeopt.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
@@ -233,6 +323,9 @@ typedef struct patch_manager_game
 	unsigned num_wide;
 } patch_manager_game_t;
 
+int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
+{ return ttt_fps_preflight(crc,fps,ram,size,1); }
+
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,
 		slps20001_gfx_off, slps20001_gfx, slps20001_interlaced, slps20001_progressive, slps20001_menus,
@@ -267,7 +360,12 @@ static const patch_manager_game_t games[] = {
  {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_jp3_off, ttt_jp3_off, ttt_jp3_90, ttt_jp3_120,
  ttt_jp3_gfx_off, ttt_jp3_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x06979F19u,
  COUNT(ttt_jp3_off), COUNT(ttt_jp3_off), COUNT(ttt_jp3_90), COUNT(ttt_jp3_120),
- COUNT(ttt_jp3_gfx_off), COUNT(ttt_jp3_gfx), 0, 0, 0, 0, 0}
+ COUNT(ttt_jp3_gfx_off), COUNT(ttt_jp3_gfx), 0, 0, 0, 0, 0},
+ /* Korean retail60Hz simulation with interpolated90/120 presentation. */
+ {"SCPS-56002", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_korea_off, ttt_korea_off, ttt_korea_90, ttt_korea_120,
+ ttt_korea_gfx_off, ttt_korea_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xD73A8856u,
+ COUNT(ttt_korea_off), COUNT(ttt_korea_off), COUNT(ttt_korea_90), COUNT(ttt_korea_120),
+ COUNT(ttt_korea_gfx_off), COUNT(ttt_korea_gfx), 0, 0, 0, 0, 0}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)
@@ -1079,6 +1177,8 @@ uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32
 {
 	if (mode >= LRPS2_PATCH_DISPLAY_AUTO && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 	{
+  if (ttt_display_korea() && address == 0x003A085Cu) return 0x8E020018u;
+  if (ttt_display_korea() && address == 0x003A0860u) return 0;
 		if (address == (ttt_display_jp3() ? 0x0039CCF4u : ttt_display_pal() ? 0x0039ED24u : ttt_display_usa1() ? 0x0039E20Cu : 0x0039E294u))
 			return 0x8E020018u;
 		if (address == (ttt_display_jp3() ? 0x0039CCF8u : ttt_display_pal() ? 0x0039ED28u : ttt_display_usa1() ? 0x0039E210u : 0x0039E298u))

@@ -18,6 +18,7 @@
 #include "../patch_manager/ttt/pose/generated_usa1.h"
 #include "../patch_manager/ttt/pose/generated_pal.h"
 #include "../patch_manager/ttt/pose/generated_jp3.h"
+#include "../patch_manager/ttt/pose/generated_korea.h"
 #include "Common.h"
 
 #include <string.h>
@@ -964,7 +965,8 @@ void intBREAK(void) {
 		(cpuRegs.code == TTT_POSE_BREAK_ENTRY || cpuRegs.code == TTT_POSE_BREAK_POST ||
          cpuRegs.code == TTT_USA1_POSE_BREAK_ENTRY || cpuRegs.code == TTT_USA1_POSE_BREAK_POST ||
          cpuRegs.code == TTT_PAL_POSE_BREAK_ENTRY || cpuRegs.code == TTT_PAL_POSE_BREAK_POST ||
-         cpuRegs.code == TTT_JP3_POSE_BREAK_ENTRY || cpuRegs.code == TTT_JP3_POSE_BREAK_POST))
+         cpuRegs.code == TTT_JP3_POSE_BREAK_ENTRY || cpuRegs.code == TTT_JP3_POSE_BREAK_POST ||
+         cpuRegs.code == TTT_KOREA_POSE_BREAK_ENTRY || cpuRegs.code == TTT_KOREA_POSE_BREAK_POST))
 	{
 		u32 next = lrps2_ttt_pose_break_hook(cpuRegs.pc, cpuRegs.code,
 			eeMem ? eeMem->Main : NULL, ps2_exposed_ram);

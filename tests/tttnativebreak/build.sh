@@ -27,6 +27,7 @@ void (*lrps2_ttt_cache_loader_hook)(uint32_t,uint32_t,uint32_t,uint32_t,unsigned
 #include "patch_manager/ttt/pose/generated_usa1.h"
 #include "patch_manager/ttt/pose/generated_pal.h"
 #include "patch_manager/ttt/pose/generated_jp3.h"
+#include "patch_manager/ttt/pose/generated_korea.h"
 uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t,uint32_t,unsigned char*,size_t);
 EOF
 awk '/^void intBREAK\(void\)/ { printing=1 } printing { print } printing && /^}/ { exit }' \

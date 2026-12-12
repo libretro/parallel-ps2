@@ -3816,6 +3816,21 @@ bool retro_unserialize(const void* data, size_t size)
 	GSSnapshotLoad = same_instance;
 	ok = state_read(data, size, same_instance);
 	GSSnapshotLoad = false;
+ if (ok)
+ {
+  struct retro_variable requested;
+  unsigned state_fps=0;
+  /* A pre-entry autoload still has BIOS timing. Validate against the
+   * requested game option, before identity refresh can rebuild patches. */
+  requested.key=PATCH_TTT_FPS_UNLOCK_KEY;
+  requested.value=NULL;
+  if(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE,&requested))
+   state_fps=lrps2_patch_manager_fps(requested.value);
+  ok=lrps2_patch_manager_ttt_fps_state_preflight(ElfCRC,state_fps,
+   eeMem->Main,ps2_exposed_ram);
+  if(!ok)log_cb(RETRO_LOG_ERROR,
+   "[PATCH] FPS state code or requested rate is incompatible with this boot.\n");
+ }
  /* Existing enhanced states keep their game progress and mutable templates.
   * Upgrade only verified immutable display code while both CPUs are parked. */
  if (ok && lrps2_patch_manager_display_active() && ElfCRC && g_GameStarted)
@@ -3998,6 +4013,12 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		}
 	}
 
+ /* An unverified regional executable/arena never changes cadence. */
+ if (!lrps2_patch_manager_ttt_fps_boot_verified(game_crc))
+ {
+  if(fps)log_cb(RETRO_LOG_WARN,"[PATCH] [%s]: FPS Unlock disabled: unverified boot executable or reserved code memory.\n",serial);
+  fps=0;
+ }
  /* Independently verified regional Code Optimizations do not imply FPS. */
 	if (index < 0)
 	{
@@ -4064,7 +4085,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics &&
   lrps2_patch_manager_ttt_native_vu1_supported(serial, game_crc));
 	lrps2_ttt_pose_profile(game_crc);
-	lrps2_ttt_pose_configure(((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u || game_crc == 0x06979F19u) &&
+	lrps2_ttt_pose_configure(((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u || game_crc == 0x06979F19u || game_crc == 0xD73A8856u) &&
   (fps == 90 || fps == 120)) || ((game_crc == 0x0DD8941Cu || game_crc == 0xD07E8F35u) &&
   (fps == 60 || fps == 90 || fps == 120)), graphics);
 	/* Typed display writes are owned by the actual game-entry hook and
@@ -4074,7 +4095,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
   log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, %s %s at %u mHz.\n", serial, display,
    lrps2_patch_manager_output_active() == LRPS2_DISPLAY_OUTPUT_CABLE ? "DTV progressive" : "VESA",
    game_crc == 0xD73A8856u ? "native 640x448 (MAX depth/shadows disabled)" : "640x480", vesa_mhz);
-	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
+	count=0;
+ writes=lrps2_patch_manager_ttt_fps_boot_verified(game_crc)?
+  lrps2_patch_manager_fps_unlock(index,fps,&count):NULL;
 	for (i = 0; i < count; i++)
 	{
 		char line[48];

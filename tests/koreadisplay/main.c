@@ -13,7 +13,7 @@ int main(void){size_t i,n;int output,mode;uint32_t value;const lrps2_patch_write
  assert(lrps2_patch_manager_display_supported("SCPS-56002",0xd73a8856u));
  assert(!lrps2_patch_manager_display_supported("SLUS-20001",0xd73a8856u));
  assert(!lrps2_patch_manager_display_supported("SCPS-56002",0x67454c1eu));
- assert(lrps2_patch_manager_find("SCPS-56002",0xd73a8856u)<0);
+ assert(lrps2_patch_manager_find("SCPS-56002",0xd73a8856u)>=0);
  lrps2_patch_manager_display_profile(0xd73a8856u);
  assert(COUNT(ttt_korea_display_native448_on)==19u);
  for(output=LRPS2_DISPLAY_OUTPUT_CABLE;output<=LRPS2_DISPLAY_OUTPUT_VESA;output++)for(mode=1;mode<=3;mode++){

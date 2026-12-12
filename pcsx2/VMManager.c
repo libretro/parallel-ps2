@@ -26,6 +26,7 @@
 #include "../patch_manager/ttt/native_vu1.h"
 #include "../patch_manager/patch_manager.h"
 #include "../patch_manager/ttt/display_fingerprints.h"
+#include "../patch_manager/ttt/fps_boot_fingerprints.h"
 #include "CDVD/IsoFS/iso9660.h"
 #include "GS/GSLocalMemory.h"
 #include "GS/Renderers/Common/GSCodeReserve.h"
@@ -671,6 +672,32 @@ static bool ApplyBootParameters(const VMBootParameters* params)
  * handshake publishes this immutable plan to the renderer-creation thread.
  * These buffers have one owner; the executable verifier does not publish
  * LastELF, ElfCRC, DiscSerial or a second region detection. */
+/* Independent of Display Enhancements: verify before cadence selection. */
+static void PrepareFPSBootProfile(void)
+{
+ static char boot_elf[PCSX2_PATH_MAX];
+ static isofs_file_t file;
+ const char *base;
+ char *p;
+ u32 selected;
+ lrps2_patch_manager_ttt_fps_boot_profile(0);
+ if(CDVDsys_GetSourceType()!=CDVD_SOURCE_ISO || s_elf_override[0] ||
+    cdvdProbeBootElf(boot_elf,sizeof(boot_elf),NULL)!=2)return;
+ base=boot_elf;
+ for(p=boot_elf;*p;p++)if(*p==47 || *p==92 || *p==58)base=p+1;
+ if(strncmp(base,"SCPS_560.02",11) || (base[11] && base[11]!=59))return;
+ p=strrchr(boot_elf,59);if(p)*p=0;
+ if(strlcat(boot_elf,";1",sizeof(boot_elf))>=sizeof(boot_elf) ||
+    !isofs_file_open(&file,NULL,boot_elf) ||
+    !elf_verify_iso_word_profiles(&file,ttt_fps_boot_profiles,
+     (u32)(sizeof(ttt_fps_boot_profiles)/sizeof(ttt_fps_boot_profiles[0])),&selected))return;
+ lrps2_patch_manager_ttt_fps_boot_profile(ttt_fps_boot_profiles[selected].crc);
+}
+static void PreflightFPSBootOwnership(void)
+{
+ if(!lrps2_patch_manager_ttt_fps_boot_preflight(ElfCRC,0,eeMem->Main,ps2_exposed_ram))
+  lrps2_patch_manager_ttt_fps_boot_profile(0);
+}
 static void PrepareDisplayBacking(void)
 {
  static char boot_elf[PCSX2_PATH_MAX];
@@ -817,6 +844,7 @@ bool vm_initialize(const VMBootParameters* boot_params)
 
 	UpdateRunningGame(true, false, false);
 	/* Game settings have selected the renderer; GSopen is still deferred. */
+	PrepareFPSBootProfile();
 	PrepareDisplayBacking();
 
 	SetEmuThreadAffinities();
@@ -1137,6 +1165,7 @@ bool vm_execution_interrupted(void)
 
 void vm_entry_point_compiling_on_cpu_thread(void)
 {
+ PreflightFPSBootOwnership();
 	/* The running game is not updated until its entry point runs, as
 	 * that can change settings and flush the recompiler; but a game whose
 	 * entry point is in a patch (WRC 4) needs its patches now. */
@@ -1150,6 +1179,7 @@ void vm_entry_point_compiling_on_cpu_thread(void)
 
 void vm_game_starting_on_cpu_thread(void)
 {
+ PreflightFPSBootOwnership();
 	UpdateRunningGame(false, true, false);
 	ApplyLoadedPatches((1u << PPT_ONCE_ON_LOAD) | (1u << PPT_COMBINED_0_1));
 	host_on_game_boot();
