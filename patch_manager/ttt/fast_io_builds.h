@@ -1,7 +1,8 @@
 /* Exact executable/driver identities. These five drivers have identical
  * text, relocation tables and buffer geometry. Their build strings differ,
  * so keep each complete normalized-code and raw-input hash independently.
- * Early Japanese and Korean layouts are deliberately absent. */
+ * The Korean driver has a separate relocation and geometry profile.
+ * Early Japanese layouts are deliberately absent. */
 #ifndef LRPS2_TTT_FAST_IO_BUILDS_H
 #define LRPS2_TTT_FAST_IO_BUILDS_H
 #include <stdint.h>
@@ -12,6 +13,7 @@ typedef struct TttFastIOIdentity
  uint64_t code_hash, image_hash;
 } TttFastIOIdentity;
 static const TttFastIOIdentity ttt_fastio_identities[] = {
+ {0xD73A8856u, 0x898108495f67e336ULL, 0x9ea363b28065d7dULL},
  {0x67454C1Eu, 0xfc3b59f784f293a9ULL, 0x5239d31cf048c450ULL},
  {0xE84C9242u, 0x43523ec4e2f8a7baULL, 0x99e6a27582106c21ULL},
  {0x0DD8941Cu, 0x6b40be5a8f7813a9ULL, 0x6e36b4f09ce803ccULL},

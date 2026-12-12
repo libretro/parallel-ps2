@@ -35,9 +35,9 @@ a regional driver does not authorize an expanded allocation on its own.
 ## Other layouts
 
 Japan v1.20/v2.00 have text sizes 0xBB80/0xBB90 and do not contain the
-same two read-limit instructions. Korea has text size 0x9AE0 and those
-instructions at 0x20F4/0x2100. They require separate semantic and relocation
-profiles, so Fast I/O remains disabled for these three executables.
+same two read-limit instructions. Korea has its independently verified layout described below. The early
+Japanese builds still require distinct semantic and relocation profiles, so
+Fast I/O remains disabled for those two executables.
 
 Other regional FPS, Display Enhancements, expansion-cache and native
 optimization profiles are not enabled by this change. Feature visibility
@@ -66,3 +66,31 @@ relocation profile and compares against the selected identity; no profile
 copy is made. The existing sector snapshot remains necessary because the
 IOP reuses its DMA destination. The existing raw-image hash remains part
 of allocation authorization, with the correct per-build expected value.
+
+## Korean DVD driver
+
+SCPS-56002 CRC D73A8856 selects an independent driver profile. The exact raw
+RSPU2DRV SHA-256 is abeef0724a6ce1dc031d72e1cbf618a612eefe3cc54bcaf5ddb36603d447355e.
+The normalized span is A070, with text/data/BSS sizes 9AE0/CF0/112484 and
+complete module size 11CC54. Its read-limit instructions are 20F4/2100, and
+its file/stream mode byte is 11B5E2. Registration and state restoration require
+the strict kernel-owned module chain with these dimensions and exact normalized
+relocation/import hash. Partial cap pairs and corrupt code decline.
+
+Auto uses 144 sectors (288 KiB) in the existing buffer geometry, whose banks
+already have the 48000-byte stride needed by that limit. OFF restores 128
+sectors after loading an enhanced state. The Korean driver does not reuse the
+USA 512-KiB loader/allocation proof. Its original buffer allocation and stream
+path remain unchanged. The mode/CRC selection borrows constant profile tables;
+no extra payload or profile copy, runtime allocation or synchronization is added.
+The existing sector snapshots remain required because the IOP reuses DMA memory.
+
+The profile generator requires the exact IRX SHA and reconstructs every HI/LO,
+J26, R32, import and stub table. The same derivation was independently checked
+against the existing USA profile, reproducing all tables and its hash exactly.
+Synthetic policy/offset/partial-pair/corruption tests and ASan/UBSan pass. The
+private Linux core builds and touched IOP/Patch Manager units compile in MinGW
+and Apple shapes. A cold Korean DVD boot reads both 144-sector instructions
+from its owned module; a fresh-process load of that enhanced state with OFF
+reads both original 128-sector instructions. These checks do not claim a
+physical-drive speedup or a complete Korean playthrough.

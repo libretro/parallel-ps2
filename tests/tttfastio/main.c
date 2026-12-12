@@ -19,7 +19,7 @@ static void regional_policy_checks(void)
  static const struct { const char* serial; uint32_t crc; } builds[] = {
   {"SLUS-20001",0x67454C1Eu}, {"SLUS-20001",0xE84C9242u},
   {"SCES-50001",0x0DD8941Cu}, {"SCES-50001",0xD07E8F35u},
-  {"SLPS-20015",0x06979F19u}
+  {"SLPS-20015",0x06979F19u},{"SCPS-56002",0xD73A8856u}
  };
  size_t i, j;
  for (i = 0; i < sizeof(builds)/sizeof(builds[0]); i++)
@@ -42,12 +42,23 @@ static void regional_policy_checks(void)
  }
  assert(!ttt_fastio_identity(0x40DA9BB8u));
  assert(!ttt_fastio_identity(0x844B58EEu));
- assert(!ttt_fastio_identity(0xD73A8856u));
  assert(!lrps2_patch_manager_ttt_fast_io("SLPS-20015",0x40DA9BB8u,"Auto",1));
  assert(!lrps2_patch_manager_ttt_fast_io("SLPS-20015",0x844B58EEu,"Auto",1));
- assert(!lrps2_patch_manager_ttt_fast_io("SCPS-56002",0xD73A8856u,"Auto",1));
 }
 
+static void korean_offset_checks(void)
+{
+ TttFastIOProfile p;uint64_t h;
+ memset(&p,0,sizeof(p));p.size=sizeof(original);p.imports_begin=p.imports_end=p.size;
+ memset(original,0,sizeof(original));put(original,0x20f4,TTT_FASTIO_OLD_CHECK);put(original,0x2100,TTT_FASTIO_OLD_LIMIT);
+ h=ttt_fastio_fingerprint_geometry_at(original,0,&p,0,0x20f4,0x2100);
+ assert(ttt_fastio_matches_hash_at(original,0,&p,h,0x20f4,0x2100));
+ put(original,0x20f4,TTT_FASTIO_NEW_CHECK);put(original,0x2100,TTT_FASTIO_NEW_LIMIT);
+ assert(ttt_fastio_matches_hash_at(original,0,&p,h,0x20f4,0x2100));
+ assert(!ttt_fastio_matches_hash(original,0,&p,h));
+ put(original,0x2100,TTT_FASTIO_OLD_LIMIT);assert(!ttt_fastio_matches_hash_at(original,0,&p,h,0x20f4,0x2100));
+ put(original,0x20f4,TTT_FASTIO_OLD_CHECK);put(original,0x20e0,1);assert(!ttt_fastio_matches_hash_at(original,0,&p,h,0x20f4,0x2100));
+}
 static void relocation_checks(void)
 {
  static const uint32_t hi[] = {0x00100014u};
@@ -317,6 +328,7 @@ int main(void)
   assert(lrps2_patch_manager_fast_io((int)g,"Auto",1)==lrps2_patch_manager_ttt_fast_io_supported(serial,crc));
  }
  regional_policy_checks();
+ korean_offset_checks();
  relocation_checks();
  ownership_checks();
  expansion_checks();

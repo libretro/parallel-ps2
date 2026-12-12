@@ -36,6 +36,7 @@
 #include "IopHw.h"
 #include "../patch_manager/ttt/fast_io_expansion.h"
 #include "../patch_manager/ttt/fast_io_profile.h"
+#include "../patch_manager/ttt/fast_io_korea_profile.h"
 #include "../patch_manager/ttt/fast_io_builds.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
@@ -1066,6 +1067,7 @@ static int loadcore_RegisterLibraryEntries_HLE(void)
  * System HLE Emulation and never replaces an RPC protocol or transfer. */
 static uint64_t s_ttt_fast_io_hash, s_ttt_fast_io_image_hash;
 static bool s_ttt_fast_io_supported;
+static bool s_ttt_fast_io_korea;
 static bool s_ttt_fast_io_enabled;
 static bool s_ttt_fast_io_expansion;
 static int sysmem_AllocSysMemory_FastIO(void);
@@ -1075,7 +1077,8 @@ void irxSetTTTFastIO(bool supported, bool enabled, bool expansion, u32 crc)
  supported = supported && identity != NULL;
  s_ttt_fast_io_hash = supported ? identity->code_hash : 0;
  s_ttt_fast_io_image_hash = supported ? identity->image_hash : 0;
- s_ttt_fast_io_expansion = supported && enabled && expansion;
+ s_ttt_fast_io_korea = supported && crc == 0xD73A8856u;
+ s_ttt_fast_io_expansion = supported && enabled && expansion && !s_ttt_fast_io_korea;
  s_ttt_fast_io_supported = supported;
  s_ttt_fast_io_enabled = supported && enabled;
 }
@@ -1090,6 +1093,25 @@ static u8* irxTTTFastIORam(void)
    return NULL;
  return (u8*)base;
 }
+/* Korea keeps its original owned buffers; only the ordinary 288-KiB cap
+ * changes. The USA loader/allocation proof cannot authorize this layout. */
+static bool irxTTTFastIOApplyKorea(u8* ram,u32 base)
+{
+ u8* code;u32 check,limit,old_check,old_limit;
+ if((base&3u) || base>=ps2_exposed_iop_ram || 0x11cc54u>ps2_exposed_iop_ram-base)return false;
+ code=ram+base;
+ check=s_ttt_fast_io_enabled && code[0x11b5e2u]==0?TTT_FASTIO_NEW_CHECK:TTT_FASTIO_OLD_CHECK;
+ limit=check==TTT_FASTIO_NEW_CHECK?TTT_FASTIO_NEW_LIMIT:TTT_FASTIO_OLD_LIMIT;
+ old_check=ttt_fastio_word(code+0x20f4u);old_limit=ttt_fastio_word(code+0x2100u);
+ if(old_check==check && old_limit==limit)return true;
+ if(!ttt_fastio_matches_hash_at(code,base,&ttt_korea_fastio_profile,s_ttt_fast_io_hash,0x20f4u,0x2100u))return false;
+ memcpy(code+0x20f4u,&check,4);memcpy(code+0x2100u,&limit,4);
+ psxCpu->Clear(base+0x20f4u,1);psxCpu->Clear(base+0x2100u,1);return true;
+}
+static unsigned irxTTTFastIOOwned(const u8* ram,u32* bases)
+{
+ return s_ttt_fast_io_korea?ttt_fastio_owned_modules_layout(ram,ps2_exposed_iop_ram,bases,0x9ae0u,0xcf0u,0x112484u):ttt_fastio_owned_modules(ram,ps2_exposed_iop_ram,bases);
+}
 static bool irxTTTFastIOApply(u32 base, bool registration)
 {
  u8* code;
@@ -1097,6 +1119,7 @@ static bool irxTTTFastIOApply(u32 base, bool registration)
  u32 check, limit, bank, old_check, old_limit;
  bool large, expanded, upgrade;
  unsigned i;
+ if (s_ttt_fast_io_korea)return ram && psxCpu?irxTTTFastIOApplyKorea(ram,base):false;
  if (!ram || !psxCpu || (base & 3) || base >= ps2_exposed_iop_ram ||
   TTT_FASTIO_MODULE_SIZE > ps2_exposed_iop_ram - base)
   return false;
@@ -1192,7 +1215,7 @@ static int sifcmd_RegisterRpc_FastIO(void)
  if (!ram)
   return 0;
  base = (a2 - 0xd0u) & 0x1fffffffu;
- count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
+ count = irxTTTFastIOOwned(ram,bases);
  for (i = 0; i < count; i++)
   if (bases[i] == base)
    irxTTTFastIOApply(base,
@@ -1212,7 +1235,7 @@ void irxRestoreTTTFastIO(void)
  ram = irxTTTFastIORam();
  if (!ram)
   return;
- count = ttt_fastio_owned_modules(ram, ps2_exposed_iop_ram, bases);
+ count = irxTTTFastIOOwned(ram,bases);
  for (i = 0; i < count; i++)
   irxTTTFastIOApply(bases[i], false);
 }
