@@ -31,6 +31,9 @@ int main(void)
   assert(p && n==4415 && bn==n);
   assert(word(p,n,0x357770u)==0x0C03E904u);
   assert(word(p,n,0xf8478u)==(0x24030000u|fps));
+  /* Retain live floor transforms: pre-logic floor snapshots can be zero. */
+  assert(word(p,n,0xf8710u)==0u);
+  assert(word(p,n,0xf8b94u)==0x12E30066u);
   assert(word(p,n,0xfa3a4u)==0x80000000u); /* No unverified stage-object snapshot group. */
   for(i=0xfa3e0u;i<0xfa408u;i+=4)
    assert(word(p,n,(uint32_t)i)==word(base,bn,(uint32_t)i));

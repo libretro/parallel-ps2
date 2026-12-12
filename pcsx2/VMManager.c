@@ -692,7 +692,7 @@ static void PrepareDisplayBacking(void)
  for (p = boot_elf; *p; p++)
   if (*p == '/' || *p == 0x5C || *p == ':')
    base = p + 1;
- if ((strncmp(base, "SLUS_200.01", 11) && strncmp(base, "SCES_500.01", 11)) || (base[11] && base[11] != ';'))
+ if ((strncmp(base, "SLUS_200.01", 11) && strncmp(base, "SCES_500.01", 11) && strncmp(base, "SLPS_200.15", 11)) || (base[11] && base[11] != ';'))
   return;
  /* The BIOS ignores the boot file's version suffix. Identify once and
   * select only an exact executable/fingerprint profile. */
@@ -705,7 +705,8 @@ static void PrepareDisplayBacking(void)
    (u32)(sizeof(ttt_display_boot_profiles) / sizeof(ttt_display_boot_profiles[0])), &selected))
   return;
  if (((ttt_display_boot_profiles[selected].crc == TTT_DISPLAY_USA_CRC || ttt_display_boot_profiles[selected].crc == 0xE84C9242u) && strncmp(base, "SLUS_200.01", 11)) ||
-  ((ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && ttt_display_boot_profiles[selected].crc != 0xE84C9242u) && strncmp(base, "SCES_500.01", 11))) return;
+  ((ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && ttt_display_boot_profiles[selected].crc != 0xE84C9242u && ttt_display_boot_profiles[selected].crc != 0x06979F19u) && strncmp(base, "SCES_500.01", 11))) return;
+ if (ttt_display_boot_profiles[selected].crc == 0x06979F19u && strncmp(base, "SLPS_200.15", 11)) return;
  mode = lrps2_patch_manager_display_select(requested, hint, 1, renderer);
  if (mode && gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE))
  {
