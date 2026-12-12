@@ -31,3 +31,16 @@ rate and return OFF. Stage mode-8 and LZSS tests cover both PAL revisions.
 Native VU1 retains its existing content guards. Full game completion,
 physical Windows GPU timing and full movie/audio synchronization remain
 outside this validation.
+
+## Floor visibility on extra presentation frames
+
+PAL 2.00 School at 120 FPS restores stale pre-logic floor transforms and
+then interpolates a render-derived floor descriptor. The supplied state
+loses the foreground floor on extra presentation frames even with the
+original VU provider. Skip the first-64-byte floor restore at F8710 and
+skip the floor interpolation descriptor at F8B94, retaining live transforms
+from the game render pass. These two guarded helper changes also apply to
+PAL 1.00 and all supported PAL presentation rates (60, 90, 120). The
+50 Hz simulation remains unchanged. This mirrors the independently verified
+Japanese 3.00 ownership fix; no native floor hook or new render effect is
+introduced.

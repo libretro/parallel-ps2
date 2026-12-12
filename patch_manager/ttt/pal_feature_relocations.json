@@ -723,6 +723,16 @@
           "address": "0x357c10",
           "original": "0xc0d7cdc",
           "target": "0xc0d7ce8"
+        },
+        {
+          "address": "0xf8710",
+          "original": "0x51000061",
+          "target": "0x0"
+        },
+        {
+          "address": "0xf8b94",
+          "original": "0x12e30390",
+          "target": "0x12e30066"
         }
       ]
     },
@@ -1422,6 +1432,16 @@
           "address": "0x357bf8",
           "original": "0xc0dd2a2",
           "target": "0xc0dd4f2"
+        },
+        {
+          "address": "0xf8710",
+          "original": "0x51000061",
+          "target": "0x0"
+        },
+        {
+          "address": "0xf8b94",
+          "original": "0x12e30390",
+          "target": "0x12e30066"
         }
       ]
     }

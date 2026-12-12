@@ -22,6 +22,9 @@ int main(void)
    assert(lrps2_patch_manager_game_pal_hz(index,fps)==fps);
    assert(word(p,n,0xf8478u)==(0x24030000u|fps));
    assert(word(p,n,0xf8728u)==0x24420032u);
+   /* Render-derived floor matrices must keep their live owner. */
+   assert(word(p,n,0xf8710u)==0u);
+   assert(word(p,n,0xf8b94u)==0x12e30066u);
    assert(word(p,n,0xf9d7cu)==0x24440032u);
    assert(word(p,n,0xf9f38u)==0x24440032u);
    assert(word(p,n,0xfa254u)==0x25ad0032u);
