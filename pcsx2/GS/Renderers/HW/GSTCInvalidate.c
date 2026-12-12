@@ -214,8 +214,23 @@ static void drop_target(const gs_tc_drop_env* de, gs_fast_list* l, u16 i, gs_tc_
 	de->destroy(de->ctx, t);
 }
 
+/* A physical page can occur in multiple unwrapped rows. Clearing its
+ * validity is idempotent, including each repeating-texture tile mask. */
+static void invalidate_source_page(gs_tc_source* source, u32 pos)
+{
+	if (source->m_repeating)
+	{
+		const gs_int2* k = source->m_p2t->entries + source->m_p2t->first[pos];
+		const gs_int2* const ke = source->m_p2t->entries + source->m_p2t->first[pos + 1];
+		for (; k != ke; k++)
+			source->m_valid[k->x] &= (u32)k->y;
+	}
+	else
+		source->m_valid[pos] = 0;
+}
+
 /* Expanded backing has a physical page domain larger than the legacy
- * source index. Walk the bounded source pool and its unwrapped page rows;
+ * source index. Index candidates by their complete physical footprint;
  * invalidate a whole overlapping source rather than aliasing its tiles.
  * The four-MiB indexed/partial-invalidation path stays unchanged. */
 static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u32 bw,
@@ -224,37 +239,63 @@ static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u
 	const gs_offset off = gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
 	gs_page_looper pages;
 	gs_page_rows rows;
-	u32 written[32], start, end, pos, i;
+	u32 written[32], candidates[GS_TC_PHYSICAL_SOURCE_WORDS], start, end, pos, i;
+	unsigned cursor = GS_TC_PHYSICAL_SOURCE_WORDS;
+	const int indexed = e->src->physical != NULL;
 	if (rect_empty(rect))
 		return;
 	memset(written, 0, sizeof(written));
 	gs_offset_page_looper(&pages, &off, rect[0], rect[1], rect[2], rect[3]);
 	gs_page_rows_init(&rows, &pages);
 	while (gs_page_rows_next(&rows, &start, &end))
-		for (pos = start; pos < end; pos++)
-			written[(pos & 1023u) >> 5] |= 1u << (pos & 31u);
-	for (i = e->src->count; i-- > 0;)
+		gs_tc_physical_range(written, start, end);
+	if (indexed && !gs_tc_physical_query(e->src->physical, written, candidates))
+		return;
+	i = e->src->count;
+	for (;;)
 	{
-		gs_tc_source* const source = e->src->surfaces[i];
+		gs_tc_source* source;
 		bool overlaps = false, lower_only = true;
 		const u32 half_bp = bp + bw * 0x10u;
-		const bool replace_base = !cpu_write && (source->m_base_block == bp ||
-			(bw >= 16 && half_bp < 16384 && source->m_base_block == half_bp));
+		bool replace_base;
+		if (indexed)
+		{
+			i = gs_tc_physical_next(candidates, &cursor);
+			if (i == 0xFFFFFFFFu)
+				break;
+		}
+		else
+		{
+			if (!i)
+				break;
+			--i;
+		}
+		source = e->src->surfaces[i];
+		replace_base = !cpu_write && (source->m_base_block == bp ||
+										 (bw >= 16 && half_bp < 16384 && source->m_base_block == half_bp));
 		if (write_leaves_source(psm, fbmsk, source->m_TEX0.PSM) ||
 			!gs_util_has_shared_bits(psm, source->m_TEX0.PSM))
 			continue;
-		gs_page_rows_init(&rows, &source->m_pages);
-		while (gs_page_rows_next(&rows, &start, &end))
+		if (indexed)
 		{
-			if (end > GS_MAX_PAGES)
-				lower_only = false;
-			if (!overlaps)
-				for (pos = start; pos < end; pos++)
-					if (written[(pos & 1023u) >> 5] & (1u << (pos & 31u)))
-					{
-						overlaps = true;
-						break;
-					}
+			overlaps = true;
+			lower_only = e->src->physical->lower_only[i] != 0;
+		}
+		else
+		{
+			gs_page_rows_init(&rows, &source->m_pages);
+			while (gs_page_rows_next(&rows, &start, &end))
+			{
+				if (end > GS_MAX_PAGES)
+					lower_only = false;
+				if (!overlaps)
+					for (pos = start; pos < end; pos++)
+						if (written[(pos & 1023u) >> 5] & (1u << (pos & 31u)))
+						{
+							overlaps = true;
+							break;
+						}
+			}
 		}
 		if (!overlaps)
 			continue;
@@ -268,23 +309,30 @@ static void invalidate_expanded_sources(const gs_tc_invalidate_env* e, u32 bp, u
 			{
 				if (source->m_repeating && !source->m_p2t)
 					memset(source->m_valid, 0, sizeof(source->m_valid));
+				else if (indexed)
+				{
+					u32 w, v, bit;
+					const u32* const footprint = e->src->physical->footprint[i];
+					/* lower_only guarantees a legacy tile index. Walk only
+					 * pages present in both cached source and write footprints. */
+					for (w = 0; w < GS_MAX_PAGES / 32u; w++)
+					{
+						v = written[w] & footprint[w];
+						while (v)
+						{
+							bit = gs_tc_physical_high_bit(v);
+							v &= ~(1u << bit);
+							invalidate_source_page(source, w * 32u + bit);
+						}
+					}
+				}
 				else
 				{
 					gs_page_rows_init(&rows, &source->m_pages);
 					while (gs_page_rows_next(&rows, &start, &end))
 						for (pos = start; pos < end; pos++)
 							if (written[pos >> 5] & (1u << (pos & 31u)))
-							{
-								if (source->m_repeating)
-								{
-									const gs_int2* k = source->m_p2t->entries + source->m_p2t->first[pos];
-									const gs_int2* const ke = source->m_p2t->entries + source->m_p2t->first[pos + 1];
-									for (; k != ke; k++)
-										source->m_valid[k->x] &= (u32)k->y;
-								}
-								else
-									source->m_valid[pos] = 0;
-							}
+								invalidate_source_page(source, pos);
 				}
 			}
 			source->m_complete_layers = 0;

@@ -351,6 +351,8 @@ void gs_tc_init(gs_tc* tc, const gs_tc_host* host)
 	tc->move_state.expected_dst_bp = -1;
 	tc->move_state.remembered_dst_bp = -1;
 	gs_tc_source_map_init(&tc->src);
+	if (host->mem && host->mem->m_vm_bytes == 2u * VM_SIZE)
+		(void)gs_tc_source_map_init_physical(&tc->src);
 	gs_fast_list_init(&tc->dst[0], sizeof(gs_tc_target*));
 	gs_fast_list_init(&tc->dst[1], sizeof(gs_tc_target*));
 	tc->lists[0] = &tc->dst[0];

@@ -1,5 +1,6 @@
 /* See GSTCSourceMap.h. C89. */
 #include <string.h>
+#include <stdlib.h>
 
 #include "GSTCSourceMap.h"
 #include "GSTCHashCache.h"
@@ -10,11 +11,22 @@ void gs_tc_source_map_init(gs_tc_source_map* m)
 {
 	u32 i;
 	m->count = 0;
+	m->physical = NULL;
 	for (i = 0; i < GS_MAX_PAGES; i++)
 		gs_fast_list_init(&m->map[i], sizeof(gs_tc_source*));
 	if (gs_fast_list_heap_init(&m->heap, GS_TC_SOURCE_MAP_HEAP))
 		for (i = 0; i < GS_MAX_PAGES; i++)
 			gs_fast_list_use_heap(&m->map[i], &m->heap);
+}
+
+int gs_tc_source_map_init_physical(gs_tc_source_map* m)
+{
+	if (m->physical)
+		return 1;
+	if (m->count)
+		return 0;
+	m->physical = (gs_tc_physical_index*)calloc(1, sizeof(*m->physical));
+	return m->physical != NULL;
 }
 
 void gs_tc_source_map_free(gs_tc_source_map* m)
@@ -24,6 +36,8 @@ void gs_tc_source_map_free(gs_tc_source_map* m)
 	for (i = 0; i < GS_MAX_PAGES; i++)
 		gs_fast_list_clear(&m->map[i]);
 	gs_fast_list_heap_free(&m->heap);
+	free(m->physical);
+	m->physical = NULL;
 }
 
 /* Each page of s's once: insert, or erase */
@@ -54,11 +68,32 @@ static void tc_pages(gs_tc_source_map* m, gs_tc_source* s, int insert)
 		}
 }
 
+/* Build from every unwrapped row, before the legacy modulo-512 lists
+ * suppress aliases. The high bank must not disappear behind the low one. */
+static void physical_add(gs_tc_source_map* m, gs_tc_source* s)
+{
+	gs_page_rows rows;
+	u32 start, end;
+	u32* const bits = m->physical->footprint[s->m_surface_index];
+	int lower_only = 1;
+	memset(bits, 0, GS_TC_PHYSICAL_WORDS * sizeof(*bits));
+	gs_page_rows_init(&rows, &s->m_pages);
+	while (gs_page_rows_next(&rows, &start, &end))
+	{
+		if (end > GS_MAX_PAGES)
+			lower_only = 0;
+		gs_tc_physical_range(bits, start, end);
+	}
+	gs_tc_physical_insert(m->physical, s->m_surface_index, bits, lower_only);
+}
+
 void gs_tc_source_map_add(gs_tc_source_map* m, gs_tc_source* s)
 {
 	/* (every source is the pool's: there is room for it) */
 	s->m_surface_index = m->count;
 	m->surfaces[m->count++] = s;
+	if (m->physical)
+		physical_add(m, s);
 	tc_pages(m, s, 1);
 }
 
@@ -82,6 +117,8 @@ void gs_tc_source_map_unlist(gs_tc_source_map* m, gs_tc_source* s)
 		if (i == m->count)
 			return;
 	}
+	if (m->physical)
+		gs_tc_physical_remove(m->physical, i, m->count - 1u);
 	m->surfaces[i] = m->surfaces[--m->count];
 	m->surfaces[i]->m_surface_index = i;
 }
@@ -111,6 +148,8 @@ void gs_tc_source_map_remove_all(gs_tc_source_map* m, gs_tc_source_destroy_fn de
 		destroy(s);
 	}
 	m->count = 0;
+	if (m->physical)
+		memset(m->physical, 0, sizeof(*m->physical));
 	for (i = 0; i < GS_MAX_PAGES; i++)
 		gs_fast_list_clear(&m->map[i]);
 }

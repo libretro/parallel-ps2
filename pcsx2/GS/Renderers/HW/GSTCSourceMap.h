@@ -21,6 +21,7 @@
 #define GS_TC_SOURCE_MAP_H
 
 #include "GSTCSurface.h"
+#include "GSTCPhysicalPages.h"
 #include "../Common/GSFastList.h"
 
 #ifdef __cplusplus
@@ -29,6 +30,9 @@ extern "C" {
 
 /* As many sources as the cache's pool holds */
 #define GS_TC_SOURCE_MAP_MAX 384u
+#if GS_TC_SOURCE_MAP_MAX != GS_TC_PHYSICAL_SOURCES
+#error Physical source index and source pool bounds must agree
+#endif
 /* What the page lists' arrays come from (other cache lists share it) */
 #define GS_TC_SOURCE_MAP_HEAP (4u * 1024u * 1024u)
 
@@ -42,12 +46,16 @@ typedef struct gs_tc_source_map
 	gs_fast_list_heap heap;
 	/* a gs_tc_source* each */
 	gs_fast_list map[GS_MAX_PAGES];
+	/* Allocated only for eight-MiB backing, before any source is live. */
+	gs_tc_physical_index* physical;
 } gs_tc_source_map;
 
 /* How a source taken out is destroyed: the cache's, the pool's object */
 typedef void (*gs_tc_source_destroy_fn)(gs_tc_source* s);
 
 void gs_tc_source_map_init(gs_tc_source_map* m);
+/* Renderer initialization only. Allocation failure retains the correct scalar fallback. */
+int gs_tc_source_map_init_physical(gs_tc_source_map* m);
 void gs_tc_source_map_free(gs_tc_source_map* m);
 
 /* s listed, and in the lists of its pages (m_pages) */

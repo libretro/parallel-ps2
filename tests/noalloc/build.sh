@@ -18,6 +18,9 @@ pcsx2/GS/Renderers/HW/GSTCCache.c:gs_tc_init
 pcsx2/GS/Renderers/HW/GSHWShuffle.c:
 pcsx2/GS/Renderers/HW/GSHWEmulate.c:
 pcsx2/GS/Renderers/HW/GSTCSurface.c:
+pcsx2/GS/Renderers/HW/GSTCSourceMap.c:gs_tc_source_map_init_physical
+pcsx2/GS/Renderers/HW/GSTCPhysicalPages.h:
+pcsx2/GS/Renderers/HW/GSTCInvalidate.c:
 pcsx2/GS/Renderers/HW/GSTCSources.c:
 pcsx2/GS/Renderers/HW/GSTCSourceLookup.c:
 pcsx2/GS/Renderers/HW/GSTCSourceCreate.c:gs_tc_merged_init

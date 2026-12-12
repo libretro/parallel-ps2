@@ -451,6 +451,74 @@ static void expanded_cpu_pages()
  s_w[0].rb.mem=nullptr;
  printf("  expanded CPU uploads: lower-page tile retention and upper-page whole invalidation\n");
 }
+
+/* The old scalar expanded-memory walk is retained as allocation-failure
+ * fallback. Exercise it and the index over identical worlds and compare
+ * source lifetime, destruction/hash order, dense moves and partial tiles. */
+static void expanded_differential()
+{
+ static gs_local_memory mem[2];
+ FastList<RefTarget*> targets[2][2];
+ gs_tc_drop_env drops[2] = {s_cenv,s_cenv};
+ gs_tc_park parks[2] = {};
+ gs_tc_invalidate_env env[2] = {s_env,s_env};
+ static const u32 formats[]={PSMCT32,PSMCT24,PSMCT16,PSMCT16S,PSMT8,PSMT4,PSMT8H,PSMT4HL,PSMT4HH,PSMZ32,PSMZ24,PSMZ16S};
+ unsigned tests=0;
+ CHECK(s_w[0].map.physical!=nullptr && s_w[1].map.physical==nullptr,"indexed/scalar worlds",0);
+ for(int wi=0;wi<2;wi++)
+ {
+  gs_tc_source_map_remove_all(&s_w[wi].map,src_destroy);
+  mem[wi].m_vm_bytes=2u*VM_SIZE;s_w[wi].rb.mem=&mem[wi];
+  drops[wi].lists[0]=targets[wi][0].C();drops[wi].lists[1]=targets[wi][1].C();
+  env[wi].src=&s_w[wi].map;env[wi].rb=&s_w[wi].rb;env[wi].drop_env=&drops[wi];env[wi].park=&parks[wi];
+ }
+ for(unsigned trial=0;trial<2500;trial++)
+ {
+  for(int wi=0;wi<2;wi++){gs_tc_source_map_remove_all(&s_w[wi].map,src_destroy);s_w[wi].log.clear();}
+  for(unsigned k=0;k<NS;k++)
+  {
+   const u32 bp=rnd(1024)*32u+rnd(2),bw=1u<<rnd(5),psm=formats[rnd(sizeof(formats)/sizeof(formats[0]))];
+   const unsigned tw=5+rnd(6),th=4+rnd(7),flags=rnd(64);const u32 valid=rnd(0xffffffffu);
+   for(int wi=0;wi<2;wi++)
+   {
+    RefSource& source=s_w[wi].s[k];memset(static_cast<gs_tc_source*>(&source),0,sizeof(gs_tc_source));
+    source.id=k;source.m_alive=GS_TC_SOURCE_ALIVE;source.m_base_block=bp;source.m_block_shift=15;
+    source.m_TEX0.TBP0=bp;source.m_TEX0.TBW=bw;source.m_TEX0.PSM=psm;source.m_TEX0.TW=tw;source.m_TEX0.TH=th;
+    source.m_valid_init=(flags&1)!=0;source.m_repeating=(flags&2)!=0;source.m_target=(flags&4)!=0;
+    source.m_complete_layers=3;if(flags&8)source.m_from_hash_cache=reinterpret_cast<gs_tc_hash_entry*>(&s_w[wi].hash[k]);
+    for(unsigned j=0;j<512;j++)source.m_valid[j]=valid^(j*0x10203u);
+    const gs_offset off=gs_offset_make(&gs_psm[psm].info,bp,bw,psm);
+    gs_offset_page_looper(&source.m_pages,&off,0,0,1<<tw,1<<th);
+    gs_tc_source_map_add(&s_w[wi].map,&source);
+   }
+  }
+  for(unsigned step=0;step<12;step++)
+  {
+   const u32 bp=step&1?rnd(1024)*32u:s_w[0].s[rnd(NS)].m_base_block;
+   const u32 bw=1u<<rnd(5),psm=formats[rnd(sizeof(formats)/sizeof(formats[0]))],mask=rnd(3)==0?0xff000000u:0;
+   const bool cpu=(rnd(2)!=0),partial=(rnd(2)!=0);const int preload=rnd(3);
+   const int x=rnd(32),y=rnd(32),rect[4]={x,y,x+(int)rnd(257),y+(int)rnd(513)};
+   for(int wi=0;wi<2;wi++)
+   {
+    env[wi].partial_off=partial;env[wi].preloading=preload;
+    gs_tc_invalidate_write(&env[wi],bp,bw,psm,rect,cpu,nullptr,mask);
+   }
+   CHECK(s_w[0].log==s_w[1].log,"indexed/scalar callbacks and destruction order",trial);
+   CHECK(s_w[0].map.count==s_w[1].map.count,"indexed/scalar survivor count",trial);
+   for(unsigned k=0;k<s_w[0].map.count;k++)
+    CHECK(static_cast<RefSource*>(s_w[0].map.surfaces[k])->id==static_cast<RefSource*>(s_w[1].map.surfaces[k])->id,"indexed/scalar dense order",trial);
+   for(unsigned k=0;k<NS;k++)
+   {
+    const RefSource& a=s_w[0].s[k];const RefSource& b=s_w[1].s[k];
+    CHECK(a.m_alive==b.m_alive && a.m_complete_layers==b.m_complete_layers,"indexed/scalar source lifetime and layers",trial);
+    CHECK(!memcmp(a.m_valid,b.m_valid,sizeof(a.m_valid)),"indexed/scalar partial valid tiles",trial);
+   }
+   tests++;
+  }
+ }
+ for(int wi=0;wi<2;wi++){gs_tc_source_map_remove_all(&s_w[wi].map,src_destroy);s_w[wi].rb.mem=nullptr;}
+ printf("  expanded index/scalar differential: %u writes over 2500 multi-source worlds, exact callbacks, dense order and partial tiles\n",tests);
+}
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
@@ -604,8 +672,11 @@ int main(int argc, char** argv)
 	CHECK(hits[3] > n / 20 && hits[4] > n / 100 && hits[5] > n / 400 && hits[6] > n / 50 && hits[7] > n / 400, "(the cases reach every path)", 0);
 	printf("  %d cases: %d draws' writes, %d uploads, %d reads; %d sources gone, %d targets gone, %d updates, %d reads queued, "
 		"%d hash entries given back\n", n, hits[0], hits[1], hits[2], hits[3], hits[4], hits[5], hits[6], hits[7]);
+	gs_tc_source_map_remove_all(&s_w[0].map,src_destroy);
+	CHECK(gs_tc_source_map_init_physical(&s_w[0].map),"physical index init",0);
 	expanded_pages();
 	expanded_cpu_pages();
+	expanded_differential();
 	for (int wi = 0; wi < 2; wi++)
 	{
 		gs_tc_source_map_free(&s_w[wi].map);
