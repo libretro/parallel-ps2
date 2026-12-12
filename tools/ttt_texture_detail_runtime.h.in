@@ -1,3 +1,13 @@
+/* Packed edit: word offset[0:18], relocation kind[19:20], then three
+ * 13-bit indices into the exact original/detailed/legacy value dictionary.
+ * Decode on the stack; no allocation or floating-point reconstruction. */
+static void ttt_texture_decode(const ttt_texture_asset* a, size_t index, ttt_texture_edit* e)
+{
+ uint64_t v=a->edits[index];
+ e->offset=(uint32_t)(v&0x7FFFFu)*4u; e->kind=(uint32_t)((v>>19)&3u);
+ e->original=a->values[(v>>21)&0x1FFFu]; e->detailed=a->values[(v>>34)&0x1FFFu];
+ e->legacy=a->values[(v>>47)&0x1FFFu];
+}
 static uint32_t ttt_texture_read(const unsigned char* p)
 { uint32_t v; memcpy(&v,p,4u); return v; }
 static uint32_t ttt_texture_word(uint32_t v, uint32_t kind, uint32_t base)
@@ -11,30 +21,38 @@ static uint32_t ttt_texture_expected(const ttt_texture_edit* e, unsigned mode)
 static int ttt_texture_representation(const ttt_texture_asset* a,
  const unsigned char* data, unsigned mode, uint32_t* base)
 {
- size_t i; int found=0; uint32_t expected;
- for(i=0;i<a->count;i++) if(a->edits[i].kind==1u)
- { *base=(ttt_texture_read(data+a->edits[i].offset)-ttt_texture_expected(&a->edits[i],mode))&0x3FFFu; found=1; break; }
+ size_t i; int found=0; uint32_t expected; ttt_texture_edit e;
+ for(i=0;i<a->count;i++)
+ { ttt_texture_decode(a,i,&e); if(e.kind==1u)
+  { *base=(ttt_texture_read(data+e.offset)-ttt_texture_expected(&e,mode))&0x3FFFu; found=1; break; } }
  if(!found) return 0;
  for(i=0;i<a->count;i++)
  {
-  expected=ttt_texture_word(ttt_texture_expected(&a->edits[i],mode),a->edits[i].kind,*base);
-  if(ttt_texture_read(data+a->edits[i].offset)!=expected) return 0;
+  ttt_texture_decode(a,i,&e);
+  expected=ttt_texture_word(ttt_texture_expected(&e,mode),e.kind,*base);
+  if(ttt_texture_read(data+e.offset)!=expected) return 0;
  }
  return 1;
 }
 static uint64_t ttt_texture_asset_hash(const ttt_texture_asset* a,
  const unsigned char* data, uint32_t base)
 {
- uint64_t h=14695981039346656037ULL; uint32_t off,v; size_t e=0,t=0,m=0;
+ uint64_t h=14695981039346656037ULL; uint32_t off,v; size_t e=0,t=0,m=0; ttt_texture_edit edit;
+ uint32_t tex=a->tex_count?(uint32_t)a->tex[0]*4u:0u;
+ uint32_t mscal=a->mscal_count?(uint32_t)a->mscal[0]*4u:0u;
+ if(a->count) ttt_texture_decode(a,0u,&edit);
  for(off=0;off<a->size;off+=4u)
  {
   v=ttt_texture_read(data+off);
-  while(t<a->tex_count && a->tex[t]+4u<off) t++;
-  if(t<a->tex_count && a->tex[t]==off) v=ttt_texture_word(v,1u,(0u-base)&0x3FFFu);
-  else if(t<a->tex_count && a->tex[t]+4u==off) v=ttt_texture_word(v,2u,(0u-base)&0x3FFFu);
-  if(e<a->count && a->edits[e].offset==off) { v=a->edits[e].original; e++; }
-  if(m<a->mscal_count && a->mscal[m]==off)
-  { if(v==0x15000050u) v=0x15000000u; m++; }
+  while(t<a->tex_count && tex+4u<off)
+  { t++; if(t<a->tex_count) tex+=(uint32_t)a->tex[t]*4u; }
+  if(t<a->tex_count && tex==off) v=ttt_texture_word(v,1u,(0u-base)&0x3FFFu);
+  else if(t<a->tex_count && tex+4u==off) v=ttt_texture_word(v,2u,(0u-base)&0x3FFFu);
+  if(e<a->count && edit.offset==off)
+  { v=edit.original; e++; if(e<a->count) ttt_texture_decode(a,e,&edit); }
+  if(m<a->mscal_count && mscal==off)
+  { if(v==0x15000050u) v=0x15000000u; m++;
+   if(m<a->mscal_count) mscal+=(uint32_t)a->mscal[m]*4u; }
   if(off==96u && (v==0x524F3031u || v==0x524F3032u)) v=0u;
   h=(h^v)*1099511628211ULL;
  }
@@ -44,7 +62,7 @@ static int ttt_texture_apply_asset(const ttt_texture_profile* p, const ttt_textu
  const unsigned char* ram, size_t size, void (*write_word)(uint32_t,uint32_t))
 {
  const unsigned char* data; uint32_t asset,stage,base=0,want;
- unsigned mode,target=enabled?1u:0u; size_t i; int matched=0;
+ unsigned mode,target=enabled?1u:0u; size_t i; int matched=0; ttt_texture_edit e;
  if(!p || !a || !ram || !write_word || p->getter>size || size-p->getter<12u ||
   p->pointer>size || size-p->pointer<4u || p->stage>size || size-p->stage<2u) return 0;
  for(i=0;i<3u;i++) if(ttt_texture_read(ram+p->getter+i*4u)!=p->words[i]) return 0;
@@ -59,8 +77,9 @@ static int ttt_texture_apply_asset(const ttt_texture_profile* p, const ttt_textu
  if(ttt_texture_asset_hash(a,data,base)!=a->hash) return 0;
  for(i=0;i<a->count;i++)
  {
-  want=ttt_texture_word(ttt_texture_expected(&a->edits[i],target),a->edits[i].kind,base);
-  if(ttt_texture_read(data+a->edits[i].offset)!=want) write_word(asset+a->edits[i].offset,want);
+  ttt_texture_decode(a,i,&e);
+  want=ttt_texture_word(ttt_texture_expected(&e,target),e.kind,base);
+  if(ttt_texture_read(data+e.offset)!=want) write_word(asset+e.offset,want);
  }
  return 1;
 }

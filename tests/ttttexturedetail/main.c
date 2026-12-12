@@ -7,13 +7,17 @@
 #define ASSET 0x100000u
 static unsigned char ram[0x2000000u], original[256], saved[256];
 static unsigned writes;
+static uint32_t edge_values[8192];
 static const ttt_texture_edit edits[] = {
  {0u,0x10000100u,0x10000200u,0x10000200u,1u},
  {4u,0x20002000u,0x20006000u,0x20006000u,2u},
  {8u,0x3E800000u,0x3F000000u,0x3E800000u,0u},
  {16u,0x000FC00Au,0x003FC00Au,0x000FC00Au,0u}
 };
-static const uint32_t tex[]={0u,32u}, mscal[]={64u};
+#define PACK(o,a,b,c,k) (((uint64_t)(o)/4u)|((uint64_t)(k)<<19)|((uint64_t)(a)<<21)|((uint64_t)(b)<<34)|((uint64_t)(c)<<47))
+static const uint32_t values[]={0x10000100u,0x10000200u,0x20002000u,0x20006000u,0x3E800000u,0x3F000000u,0x000FC00Au,0x003FC00Au};
+static const uint64_t packed[]={PACK(0u,0u,1u,1u,1u),PACK(4u,2u,3u,3u,2u),PACK(8u,4u,5u,4u,0u),PACK(16u,6u,7u,6u,0u)};
+static const uint16_t tex[]={0u,8u}, mscal[]={16u};
 static void set(uint32_t address,uint32_t value) { memcpy(ram+address,&value,4u); }
 static void write_word(uint32_t address,uint32_t value)
 { assert(address>=ASSET && address+4u<=ASSET+256u);set(address,value);writes++; }
@@ -25,7 +29,7 @@ static uint64_t reference_hash(const unsigned char* data)
 }
 static void fixture(const ttt_texture_profile* p,ttt_texture_asset* a,uint32_t base,unsigned mode)
 {
- size_t i;uint32_t v;
+ size_t i;uint32_t v,offset=0u;
  memset(ram,0,sizeof(ram));memset(ram+ASSET,0x5A,256u);
  for(i=0;i<3u;i++)set(p->getter+4u*(uint32_t)i,p->words[i]);
  set(p->pointer,ASSET);ram[p->stage]=42u;
@@ -35,21 +39,33 @@ static void fixture(const ttt_texture_profile* p,ttt_texture_asset* a,uint32_t b
  for(i=0;i<COUNT(edits);i++)set(ASSET+edits[i].offset,ttt_texture_expected(&edits[i],mode));
  for(i=0;i<COUNT(tex);i++)
  {
-  v=ttt_texture_word(ttt_texture_read(ram+ASSET+tex[i]),1u,base);set(ASSET+tex[i],v);
-  v=ttt_texture_word(ttt_texture_read(ram+ASSET+tex[i]+4u),2u,base);set(ASSET+tex[i]+4u,v);
+  offset+=(uint32_t)tex[i]*4u;
+  v=ttt_texture_word(ttt_texture_read(ram+ASSET+offset),1u,base);set(ASSET+offset,v);
+  v=ttt_texture_word(ttt_texture_read(ram+ASSET+offset+4u),2u,base);set(ASSET+offset+4u,v);
  }
  writes=0;
 }
 int main(void)
 {
- ttt_texture_asset a={42u,256u,edits,COUNT(edits),tex,COUNT(tex),mscal,COUNT(mscal),0u};
+ ttt_texture_asset a={42u,256u,packed,COUNT(packed),values,tex,COUNT(tex),mscal,COUNT(mscal),0u};
  const ttt_texture_profile* p;const ttt_texture_asset* real;
+ ttt_texture_edit decoded,previous;
  size_t pi,i,j;unsigned bi,mode,checks=0;uint32_t base,off,v;
+ /* Exercise every packed field at its boundary, independently of live data. */
+ {
+  static const uint64_t edge=PACK(0x1FFFFCu,8191u,0u,4096u,2u);
+  ttt_texture_asset limits=a;
+  edge_values[8191]=0xFFFFFFFFu;edge_values[0]=0x80000000u;edge_values[4096]=0x01234567u;
+  limits.edits=&edge;limits.count=1u;limits.values=edge_values;
+  ttt_texture_decode(&limits,0u,&decoded);
+  assert(decoded.offset==0x1FFFFCu && decoded.kind==2u);
+  assert(decoded.original==0xFFFFFFFFu && decoded.detailed==0x80000000u && decoded.legacy==0x01234567u);
+ }
  for(i=0;i<COUNT(ttt_assets);i++)
  {
   real=&ttt_assets[i];assert(real->size && !(real->size&3u) && real->count && real->tex_count);
-  for(j=0;j<real->count;j++) { assert(real->edits[j].offset+4u<=real->size);assert(!j||real->edits[j-1u].offset<real->edits[j].offset);assert(real->edits[j].kind<=2u); }
-  for(j=0;j<real->tex_count;j++) { assert(real->tex[j]+8u<=real->size);assert(!j||real->tex[j-1u]<real->tex[j]); }
+  for(j=0;j<real->count;j++) { ttt_texture_decode(real,j,&decoded);assert(decoded.offset+4u<=real->size);assert(!j||previous.offset<decoded.offset);assert(decoded.kind<=2u);previous=decoded; }
+  off=0u;for(j=0;j<real->tex_count;j++) { off+=(uint32_t)real->tex[j]*4u;assert(off+8u<=real->size);assert(!j||real->tex[j]); }
  }
  for(pi=0;pi<COUNT(ttt_texture_profiles);pi++)for(bi=0;bi<3u;bi++)
  {

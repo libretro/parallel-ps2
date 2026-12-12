@@ -137,6 +137,23 @@ Regional first-sector decryption was independently validated through a unique
 pack header, complete bounds and the existing LCG, rather than assuming the
 USA initial key applies to another release.
 
+## Compact generated representation
+
+The 30,414 exact edit records use 64-bit packed entries with a shared dictionary
+of 4,167 original/detailed/legacy words. Each entry contains a 19-bit word
+offset, two-bit relocation kind and three 13-bit value indices. All 48,660
+TEX0/MSCAL offsets are stored as checked 16-bit deltas in four-byte units.
+The runtime reconstructs integer words exactly; it does not recalculate UVs
+with floating point or allocate a decompression buffer.
+
+This reduces the generated header from 2,013,923 to approximately 929,000 bytes.
+Compiled edits, values and offset arrays total 357,300 bytes rather than
+802,920 bytes, excluding the small profile/asset descriptors. The generated
+header contains remap metadata, not texture pixel images. Complete known
+representation checks, hash ownership, restoration and legacy migration remain
+unchanged. Dictionary decoding adds a few integer operations and table reads;
+this is a storage optimization, not a claim of faster execution.
+
 ## Reproducibility
 
 The generated header is included, so building the core needs no disc or Python.

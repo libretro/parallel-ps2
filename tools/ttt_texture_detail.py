@@ -191,8 +191,8 @@ def generate(disc, config, runtime):
 #define TTT_N(a) (sizeof(a)/sizeof((a)[0]))
 typedef struct { uint32_t offset, original, detailed, legacy, kind; } ttt_texture_edit;
 typedef struct { uint32_t crc, getter, pointer, words[3], stage; } ttt_texture_profile;
-typedef struct { uint32_t stage,size; const ttt_texture_edit* edits; size_t count;
- const uint32_t* tex; size_t tex_count; const uint32_t* mscal; size_t mscal_count; uint64_t hash; } ttt_texture_asset;
+typedef struct { uint32_t stage,size; const uint64_t* edits; size_t count; const uint32_t* values;
+ const uint16_t* tex; size_t tex_count; const uint16_t* mscal; size_t mscal_count; uint64_t hash; } ttt_texture_asset;
 static const ttt_texture_profile ttt_texture_profiles[] = {
 '''
     for p in config['profiles']:
@@ -200,6 +200,8 @@ static const ttt_texture_profile ttt_texture_profiles[] = {
         text += ' {0x%08Xu,0x%08Xu,0x%08Xu,{0x%08Xu,0x%08Xu,0x%08Xu},0x%08Xu},\n' % tuple(v)
     text += '};\n'
     descriptors = []
+    generated_assets = []
+    values = set()
     for asset in config['assets']:
         stage = asset['stage']
         geometry, textures = disc.file(189 + stage * 7), disc.file(188 + stage * 7)
@@ -221,22 +223,44 @@ static const ttt_texture_profile ttt_texture_profiles[] = {
                 else:
                     entry[3] = entry[2]
                     edits[off] = entry
-        text += 'static const ttt_texture_edit ttt_edits_%u[] = {\n' % stage
-        for _, entry in sorted(edits.items()):
-            text += ' {%su,%su,%su,%su,%su},\n' % tuple(hex(v) for v in entry)
-        text += '};\n'
+        generated_assets.append((stage, sorted(edits.values())))
+        values.update(v for entry in edits.values() for v in entry[1:4])
         tex = sorted({p + 64 for p, _, _ in mats})
         mscal = [off for off in range(0, len(data) - 3, 4) if struct.unpack_from('<I', data, off)[0] == 0x15000000]
         check(struct.unpack_from('<I', data, 96)[0] == 0, 'unexpected source cache tag')
         for name, offsets in (('tex0_offsets', tex), ('mscal_offsets', mscal)):
-            text += 'static const uint32_t ttt_%s_%u[] = {' % (name, stage) + ','.join(hex(v) + 'u' for v in offsets or [0]) + '};\n'
+            deltas = [(v - (offsets[i - 1] if i else 0)) // 4 for i, v in enumerate(offsets)]
+            check(all(not (v & 3) for v in offsets) and all(0 <= v <= 65535 for v in deltas), 'offset delta overflow')
+            text += 'static const uint16_t ttt_%s_%u[] = {\n' % (name, stage)
+            for i in range(0, len(deltas), 24):
+                text += ' ' + ','.join(str(v) + 'u' for v in deltas[i:i + 24]) + ',\n'
+            if not deltas:
+                text += ' 0u,\n'
+            text += '};\n'
         h = 14695981039346656037
         for (word,) in struct.iter_unpack('<I', data):
             h = ((h ^ word) * 1099511628211) & 0xffffffffffffffff
         descriptors.append((stage, len(data), len(tex), len(mscal), h))
+    dictionary = sorted(values)
+    check(len(dictionary) <= 8192, 'packed value dictionary overflow')
+    indices = {v: i for i, v in enumerate(dictionary)}
+    text += 'static const uint32_t ttt_texture_values[] = {\n'
+    for i in range(0, len(dictionary), 8):
+        text += ' ' + ','.join('0x%08Xu' % v for v in dictionary[i:i + 8]) + ',\n'
+    text += '};\n'
+    for stage, entries in generated_assets:
+        text += 'static const uint64_t ttt_edits_%u[] = {\n' % stage
+        packed = []
+        for off, original, detailed, legacy, kind in entries:
+            check(not (off & 3) and off // 4 < (1 << 19) and kind <= 2, 'packed edit bounds')
+            value = (off // 4) | (kind << 19) | (indices[original] << 21) | (indices[detailed] << 34) | (indices[legacy] << 47)
+            packed.append(value)
+        for i in range(0, len(packed), 4):
+            text += ' ' + ','.join('0x%015XULL' % v for v in packed[i:i + 4]) + ',\n'
+        text += '};\n'
     text += 'static const ttt_texture_asset ttt_assets[] = {\n'
     for stage, size, nt, nm, h in descriptors:
-        text += ' {%uu,%uu,ttt_edits_%u,TTT_N(ttt_edits_%u),ttt_tex0_offsets_%u,%uu,ttt_mscal_offsets_%u,%uu,0x%016XULL},\n' % (stage, size, stage, stage, stage, nt, stage, nm, h)
+        text += ' {%uu,%uu,ttt_edits_%u,TTT_N(ttt_edits_%u),ttt_texture_values,ttt_tex0_offsets_%u,%uu,ttt_mscal_offsets_%u,%uu,0x%016XULL},\n' % (stage, size, stage, stage, stage, nt, stage, nm, h)
     return text + '};\n' + runtime + '\n#undef TTT_N\n#endif\n'
 
 
