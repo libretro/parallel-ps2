@@ -19,6 +19,7 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/patch_manager/patch_manager.c
    ${CMAKE_SOURCE_DIR}/patch_manager/ttt/cache_loader.c
    ${CMAKE_SOURCE_DIR}/patch_manager/ttt/native_pose.c
+   ${CMAKE_SOURCE_DIR}/patch_manager/ttt/early_fps.c
    ${CMAKE_SOURCE_DIR}/patch_manager/ttt/native_vu1.c
    ${CMAKE_SOURCE_DIR}/libretro/USB.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/compat/compat_strl.c

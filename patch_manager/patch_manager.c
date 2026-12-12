@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "patch_manager.h"
+#include "ttt/early_fps.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #include "ttt/cable_display_patches.h"
@@ -200,7 +201,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 static uint32_t s_fps_boot_crc;
 void lrps2_patch_manager_ttt_fps_boot_profile(uint32_t crc){s_fps_boot_crc=crc;}
 int lrps2_patch_manager_ttt_fps_boot_verified(uint32_t crc)
-{ return crc!=0xD73A8856u || s_fps_boot_crc==crc; }
+{ return (crc!=0xD73A8856u && !lrps2_ttt_early_fps_supported(crc)) || s_fps_boot_crc==crc; }
 /* Read-only preflight: immutable instructions only; pose caches and snapshots
  * are game progress and are never treated as executable identity. */
 static int ttt_korea_fps_word_valid(const unsigned char *ram, size_t size,
@@ -283,7 +284,8 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
 }
 
 int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
-{ return ttt_fps_preflight(crc,fps,ram,size,0); }
+{ if(lrps2_ttt_early_fps_supported(crc))return lrps2_ttt_early_fps_state_preflight(crc,lrps2_patch_manager_ttt_fps_boot_verified(crc)?fps:0,ram,size);
+ return ttt_fps_preflight(crc,fps,ram,size,0); }
 
 #include "ttt/early_jp_codeopt.h"
 #include "ttt/display_patches.h"
@@ -324,7 +326,8 @@ typedef struct patch_manager_game
 } patch_manager_game_t;
 
 int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
-{ return ttt_fps_preflight(crc,fps,ram,size,1); }
+{ if(lrps2_ttt_early_fps_supported(crc))return lrps2_ttt_early_fps_boot_preflight(crc,fps,ram,size);
+ return ttt_fps_preflight(crc,fps,ram,size,1); }
 
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,
@@ -365,7 +368,9 @@ static const patch_manager_game_t games[] = {
  {"SCPS-56002", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_korea_off, ttt_korea_off, ttt_korea_90, ttt_korea_120,
  ttt_korea_gfx_off, ttt_korea_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xD73A8856u,
  COUNT(ttt_korea_off), COUNT(ttt_korea_off), COUNT(ttt_korea_90), COUNT(ttt_korea_120),
- COUNT(ttt_korea_gfx_off), COUNT(ttt_korea_gfx), 0, 0, 0, 0, 0}
+ COUNT(ttt_korea_gfx_off), COUNT(ttt_korea_gfx), 0, 0, 0, 0, 0},
+ {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, NULL,NULL,NULL,NULL, ttt_jp120_lz_off,ttt_jp120_lz_on,NULL,NULL,NULL,NULL,NULL,0,0x40DA9BB8u, 0,0,0,0,8,8,0,0,0,0,0},
+ {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, NULL,NULL,NULL,NULL, ttt_jp200_lz_off,ttt_jp200_lz_on,NULL,NULL,NULL,NULL,NULL,0,0x844B58EEu, 0,0,0,0,8,8,0,0,0,0,0}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)

@@ -345,10 +345,17 @@ int main(void)
 		w60  = lrps2_patch_manager_fps_unlock((int)g, 60, &n60);
 		w90  = lrps2_patch_manager_fps_unlock((int)g, 90, &n90);
 		w120 = lrps2_patch_manager_fps_unlock((int)g, 120, &n120);
+  if(crc==0x40DA9BB8u || crc==0x844B58EEu)
+  {
+   /* These revisions use the typed owner-checked bootstrap, never PNACH. */
+   check(!w0 && !w60 && !w90 && !w120 && !n0 && !n60 && !n90 && !n120,"typed early FPS emitted unowned PNACH writes",crc,0);
+  }
+  else {
 		check_list(w0, n0, 0, 0);
 		check_list(w60, n60, 60, pal);
 		check_list(w90, n90, 90, 1);
 		check_list(w120, n120, 120, 1);
+  }
 		if (!w0 || !w60 || !w90 || !w120)
 			continue;
 		/* Off and at the console's own rate nothing of the patch's code
@@ -377,7 +384,7 @@ int main(void)
 			if (g0 || g1)
 			{
 				check_list(g0, ng0, 0, 0);
-				check_list(g1, ng1, 1, crc!=0xD73A8856u);
+				check_list(g1, ng1, 1, crc!=0xD73A8856u && crc!=0x40DA9BB8u && crc!=0x844B58EEu);
 			}
 			for (i = 0; g0 && g1 && i < ng1; i++)
 			{

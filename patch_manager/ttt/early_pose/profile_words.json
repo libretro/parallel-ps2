@@ -1,0 +1,50 @@
+{
+  "120": {
+    "PLAYER0": "0x84f5c0",
+    "PLAYER1": "0x85ae30",
+    "PROJECTION": "0x4f0470",
+    "MODE": "0x697aa4",
+    "TICK": "0x697a9c",
+    "MODEL_TABLE": "0x1f69168",
+    "POOL_POINTER": "0x697cf8",
+    "QUEUE_HEADERS": "0x89c770",
+    "HUD_CURSOR": "0x89a240",
+    "HUD_BASE": "0x89a244",
+    "HUD_BUFFER0": "0x6b9580",
+    "HUD_BUFFER1": "0x6c1580",
+    "DRAW_FLAGS": "0x698608",
+    "MAGIC": "0x454a503a"
+  },
+  "200": {
+    "PLAYER0": "0x84fac0",
+    "PLAYER1": "0x85b330",
+    "PROJECTION": "0x4f08f0",
+    "MODE": "0x697fa4",
+    "TICK": "0x697f9c",
+    "MODEL_TABLE": "0x1f69668",
+    "POOL_POINTER": "0x6981f8",
+    "QUEUE_HEADERS": "0x89cc70",
+    "HUD_CURSOR": "0x89a740",
+    "HUD_BASE": "0x89a744",
+    "HUD_BUFFER0": "0x6b9a80",
+    "HUD_BUFFER1": "0x6c1a80",
+    "DRAW_FLAGS": "0x698b08",
+    "MAGIC": "0x454a503b"
+  },
+  "source_token_counts": {
+    "0x84f5c0u": 2,
+    "0x85ae30u": 2,
+    "0x4f0470u": 1,
+    "0x697aa4u": 2,
+    "0x697a9cu": 2,
+    "0x1f69168u": 1,
+    "0x697cf8u": 1,
+    "0x89c770u": 6,
+    "0x89a240u": 2,
+    "0x89a244u": 1,
+    "0x6b9580u": 1,
+    "0x6c1580u": 1,
+    "0x698608u": 2,
+    "0x454a5034u": 2
+  }
+}

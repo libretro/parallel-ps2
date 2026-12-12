@@ -11,5 +11,5 @@ case "$("$CC" -dumpmachine)" in
  *mingw*) RUN="${WINE:-wine}"; STATIC=-static ;;
  aarch64*) [ "$(uname -m)" = aarch64 ] || { RUN="${QEMU:-qemu-aarch64}"; STATIC=-static; } ;;
 esac
-"$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$DIR/main.c" "$ROOT/patch_manager/patch_manager.c" -lm -o "$TMP/test.exe"
+"$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$DIR/main.c" "$ROOT/patch_manager/patch_manager.c" "$ROOT/patch_manager/ttt/early_fps.c" -lm -o "$TMP/test.exe"
 $RUN "$TMP/test.exe"

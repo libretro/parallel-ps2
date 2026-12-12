@@ -685,7 +685,7 @@ static void PrepareFPSBootProfile(void)
     cdvdProbeBootElf(boot_elf,sizeof(boot_elf),NULL)!=2)return;
  base=boot_elf;
  for(p=boot_elf;*p;p++)if(*p==47 || *p==92 || *p==58)base=p+1;
- if(strncmp(base,"SCPS_560.02",11) || (base[11] && base[11]!=59))return;
+ if((strncmp(base,"SCPS_560.02",11) && strncmp(base,"SLPS_200.15",11)) || (base[11] && base[11]!=59))return;
  p=strrchr(boot_elf,59);if(p)*p=0;
  if(strlcat(boot_elf,";1",sizeof(boot_elf))>=sizeof(boot_elf) ||
     !isofs_file_open(&file,NULL,boot_elf) ||

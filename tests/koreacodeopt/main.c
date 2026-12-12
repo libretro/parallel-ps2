@@ -40,7 +40,8 @@ int main(void)
  static const uint32_t original[7]={0x90e30000u,0x24e70001u,0x25290001u,0x0126102au,0xa0a30000u,0x1440fffau,0x24a50001u};
  unsigned mode,dist,len,i,pc,next,steps,cases=0;uint32_t w;size_t n;
  existing_profiles();
- assert(lrps2_patch_manager_find("SCPS-56002",0xD73A8856u)<0); /* FPS stays unexposed. */
+ assert(lrps2_patch_manager_find("SCPS-56002",0xD73A8856u)>=0); /* FPS has an independent verified boot gate. */
+ assert(!lrps2_patch_manager_ttt_fps_boot_verified(0xD73A8856u));
  assert(lrps2_patch_manager_ttt_graphics_supported("SCPS-56002",0xD73A8856u));
  assert(!lrps2_patch_manager_ttt_graphics_supported("SLPS-20015",0xD73A8856u));
  assert(!lrps2_patch_manager_ttt_graphics_supported("SCPS-56002",0xD73A8857u));

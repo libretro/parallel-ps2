@@ -13,5 +13,5 @@ case "$("$CC" -dumpmachine)" in
 esac
 FLAGS="${SANFLAGS:-}"
 [ -z "${SANITIZER:-}" ] || FLAGS="-fsanitize=$SANITIZER -fno-sanitize-recover=all"
-"$CC" -std=c89 -O2 -Wall -Wextra -Werror -pedantic -Wno-long-long -ffp-contract=off $FLAGS "$DIR/main.c" "$ROOT/patch_manager/patch_manager.c" $STATIC -lm -o "$TMP/test.exe"
+"$CC" -std=c89 -O2 -Wall -Wextra -Werror -pedantic -Wno-long-long -ffp-contract=off $FLAGS "$DIR/main.c" "$ROOT/patch_manager/patch_manager.c" "$ROOT/patch_manager/ttt/early_fps.c" $STATIC -lm -o "$TMP/test.exe"
 $RUN "$TMP/test.exe"

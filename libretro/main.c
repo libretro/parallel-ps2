@@ -1,3 +1,4 @@
+#include "../patch_manager/ttt/early_fps.h"
 #ifdef WIN32
 #include <windows.h>
 #endif
@@ -3448,11 +3449,15 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
  state_clear_ee_ram(address, 4u);
  memcpy(eeMem->Main + address, &value, 4);
 }
+static unsigned ttt_early_fps_requested;
+static int ttt_early_fps_boot_ready;
 static void patch_manager_apply_ttt(void)
 {
  lrps2_patch_manager_ttt_texture_detail(ElfCRC, setting_ttt_graphics,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 
+ if(ttt_early_fps_boot_ready)
+  lrps2_ttt_early_fps_apply(ElfCRC,ttt_early_fps_requested,eeMem->Main,ps2_exposed_ram,state_write_ee_patch,0);
  lrps2_patch_manager_ttt_ground_lod(ElfCRC, setting_pgs_disable_mipmaps,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 
@@ -3488,6 +3493,8 @@ void host_on_game_boot(void)
   ps2_exposed_ram, state_write_ee_patch);
  lrps2_patch_manager_display_apply_periodic(ElfCRC, eeMem->Main,
   ps2_exposed_ram, state_write_ee_patch);
+ lrps2_ttt_early_fps_apply(ElfCRC,ttt_early_fps_requested,eeMem->Main,ps2_exposed_ram,state_write_ee_patch,1);
+ ttt_early_fps_boot_ready=1;
 }
 
 static void state_clear_ee_scratch(u32 addr, u32 bytes) { Cpu->Clear(0x70000000u + addr, bytes / 4); }
@@ -3841,6 +3848,7 @@ bool retro_unserialize(const void* data, size_t size)
    state_fps=lrps2_patch_manager_fps(requested.value);
   ok=lrps2_patch_manager_ttt_fps_state_preflight(ElfCRC,state_fps,
    eeMem->Main,ps2_exposed_ram);
+  if(ok && lrps2_ttt_early_fps_supported(ElfCRC))ttt_early_fps_requested=state_fps;
   if(!ok)log_cb(RETRO_LOG_ERROR,
    "[PATCH] FPS state code or requested rate is incompatible with this boot.\n");
  }
@@ -3855,6 +3863,7 @@ bool retro_unserialize(const void* data, size_t size)
  if (ok)
   ok = lrps2_patch_manager_ttt_heap_apply(ElfCRC, eeMem->Main,
    ps2_exposed_ram, state_write_ee_patch);
+ if(ok)ok=lrps2_ttt_early_fps_apply(ElfCRC,ttt_early_fps_requested,eeMem->Main,ps2_exposed_ram,state_write_ee_patch,0);
  if (ok)
  {
   if (lrps2_patch_manager_display_active()) patch_manager_apply_ttt_display();
@@ -4038,6 +4047,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		fps = 0;
 		if (!lrps2_patch_manager_ttt_graphics_supported(serial,game_crc))graphics = 0;
 	}
+ ttt_early_fps_requested=fps;
+ ttt_early_fps_boot_ready=0;
 	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
 	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
 	SetPatchManagerApply(ttt_wide >= 0 ?

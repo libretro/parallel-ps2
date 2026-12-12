@@ -1,4 +1,4 @@
-/* Exact Korean retail FPS hooks, checked before choosing cadence. */
+/* Exact regional retail FPS hooks, checked before choosing cadence. */
 #ifndef TTT_FPS_BOOT_FINGERPRINTS_H
 #define TTT_FPS_BOOT_FINGERPRINTS_H
 #include "Elfheader.h"
@@ -18,7 +18,72 @@ static const elf_word_fingerprint ttt_korea_fps_boot_words[]={
  {0x003A085Cu,0xDC620000u},
  {0x003A0860u,0x0002137Au},
 };
+static const elf_word_fingerprint ttt_early120_fps_boot_words[]={
+ {0x00456460u,0x0C115B60u},
+ {0x00417318u,0x0C105D6Eu},
+ {0x00417324u,0x0C107588u},
+ {0x004175A0u,0x0C105D84u},
+ {0x00456418u,0x0C11524Cu},
+ {0x0041B134u,0x081060EEu},
+ {0x0041B128u,0x0C11E0FEu},
+ {0x004177A4u,0x0810CD46u},
+ {0x004174FCu,0x0C107ABCu},
+ {0x00417604u,0x08107052u},
+ {0x00455E18u,0x27BDFFE0u},
+ {0x00455E1Cu,0x8F829DE8u},
+ {0x00456430u,0xAF829DE8u},
+ {0x00456434u,0x00000000u},
+ {0x0041B0F4u,0x8F838C10u},
+ {0x0041B0F8u,0x3C020001u},
+ {0x0041B148u,0x24420001u},
+ {0x0041B14Cu,0x8F839CA0u},
+ {0x004175E0u,0x24420001u},
+ {0x004175E4u,0xA7828B2Cu},
+ {0x0045B718u,0x27BDFFA0u},
+ {0x0045B71Cu,0x3C031200u},
+ {0x00417330u,0x0C105D50u},
+ {0x00456428u,0x24020001u},
+ {0x0045642Cu,0x24030001u},
+ {0x0045B74Cu,0xDC620000u},
+ {0x0045B750u,0x0002137Au},
+ {0x00455E58u,0xDC620000u},
+ {0x00455E60u,0x0002137Au},
+};
+static const elf_word_fingerprint ttt_early200_fps_boot_words[]={
+ {0x00456820u,0x0C115C50u},
+ {0x00417318u,0x0C105D6Eu},
+ {0x00417324u,0x0C107594u},
+ {0x004175A0u,0x0C105D84u},
+ {0x004567D8u,0x0C11533Cu},
+ {0x0041B164u,0x081060EEu},
+ {0x0041B158u,0x0C11E222u},
+ {0x004177A4u,0x0810CD52u},
+ {0x004174FCu,0x0C107AC8u},
+ {0x00417604u,0x0810705Eu},
+ {0x004561D8u,0x27BDFFE0u},
+ {0x004561DCu,0x8F829DE8u},
+ {0x004567F0u,0xAF829DE8u},
+ {0x004567F4u,0x00000000u},
+ {0x0041B124u,0x8F838C10u},
+ {0x0041B128u,0x3C020001u},
+ {0x0041B178u,0x24420001u},
+ {0x0041B17Cu,0x8F839CA0u},
+ {0x004175E0u,0x24420001u},
+ {0x004175E4u,0xA7828B2Cu},
+ {0x0045BAD8u,0x27BDFFA0u},
+ {0x0045BADCu,0x3C031200u},
+ {0x00417330u,0x0C105D50u},
+ {0x004567E8u,0x24020001u},
+ {0x004567ECu,0x24030001u},
+ {0x0045BB0Cu,0xDC620000u},
+ {0x0045BB10u,0x0002137Au},
+ {0x00456218u,0xDC620000u},
+ {0x00456220u,0x0002137Au},
+};
 static const elf_word_profile ttt_fps_boot_profiles[]={
+ {0x40DA9BB8u,ttt_early120_fps_boot_words,sizeof(ttt_early120_fps_boot_words)/sizeof(ttt_early120_fps_boot_words[0])},
+ {0x844B58EEu,ttt_early200_fps_boot_words,sizeof(ttt_early200_fps_boot_words)/sizeof(ttt_early200_fps_boot_words[0])},
+
  {0xD73A8856u,ttt_korea_fps_boot_words,sizeof(ttt_korea_fps_boot_words)/sizeof(ttt_korea_fps_boot_words[0])}
 };
 #endif

@@ -1,0 +1,69 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "early_fps.c"
+static unsigned char *test_ram;
+static unsigned writes;
+static void write_test(uint32_t a,uint32_t v){assert(a+4u<=EARLY_RAM_MIN && !(a&3u));memcpy(test_ram+a,&v,4);writes++;}
+static void put(uint32_t a,uint32_t v){memcpy(test_ram+a,&v,4);}
+int main(int argc,char **argv)
+{
+ FILE *f;
+ const early_fps_profile *p;
+ unsigned char *base;
+ uint32_t crc,hz,a,v;
+ size_t i;
+ unsigned before,cases=0,st,hp;uint32_t heap;
+ assert(argc==2 || argc==3);crc=(uint32_t)strtoul(argv[1],NULL,16);p=early_profile(crc);assert(p);hz=90;
+ test_ram=(unsigned char*)malloc(EARLY_RAM_MIN);base=(unsigned char*)malloc(EARLY_RAM_MIN);assert(test_ram && base);
+ if(argc==3){f=fopen(argv[2],"rb");assert(f && fread(base,1,EARLY_RAM_MIN,f)==EARLY_RAM_MIN);fclose(f);}
+ else {memset(base,0,EARLY_RAM_MIN);for(i=0;i<p->hook_count;i++)memcpy(base+p->hooks[i].address,&p->hooks[i].original,4);for(i=0;i<p->owner_count;i++)memcpy(base+p->owners[i].address,&p->owners[i].original,4);}
+ memcpy(test_ram,base,EARLY_RAM_MIN);
+ assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ heap=crc==0x40DA9BB8u?0x748D0u:0x743D0u;
+ for(st=0;st<2u;st++)for(hp=0;hp<2u;hp++){
+  put(0x416F88u,st?0x3C0501F0u:0x3C050000u);put(0x416F9Cu,st?0x24A50000u:0x24A5FFFFu);
+  put(0x416FC0u,hp?(0x3C050000u|(heap>>16)):0x3C050000u);put(0x416FC8u,hp?(0x34A50000u|(heap&0xFFFFu)):0x24A5FFFFu);
+  assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));}
+ put(0x416F88u,0x3C050000u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(0x416F9Cu,0x24A5FFFFu);
+ put(0x416FC0u,0x3C050000u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(0x416FC8u,0x24A5FFFFu);
+ assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ assert(lrps2_ttt_early_fps_boot_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN));
+ assert(lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes);
+ assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+ assert(!lrps2_ttt_early_fps_state_preflight(crc,0,test_ram,EARLY_RAM_MIN));
+ before=writes;assert(lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes==before);assert(lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN));
+ /* Presentation metadata cannot publish an invalid token or context. */
+ for(a=EARLY_PRESENT_READY;a<=0xE716Cu;a+=4u){v=early_word(test_ram,a);put(a,a==0xE716Cu?4u:2u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(!lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes==before);put(a,v);}
+ /* Full immutable image and every retail hook are independently checked. */
+ for(i=0;i<p->image_words;i++){a=0xE1000u+(uint32_t)i*4u;v=early_word(test_ram,a);put(a,v^1u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(a,v);cases++;}
+ for(i=0;i<p->hook_count;i++){a=p->hooks[i].address;v=early_word(test_ram,a);put(a,v^1u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(a,v);cases++;}
+ for(i=0;i<p->owner_count;i++){a=p->owners[i].address;v=early_word(test_ram,a);put(a,v^1u);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(a,v);cases++;}
+ assert(writes==before);
+ put(p->state,p->magic);put(p->state+4u,hz);put(p->state+20u,1);
+ assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ /* Phase and movie accumulator must lie on the actual +60 modular orbit. */
+ put(p->state+8u,1);put(p->state+12u,0);put(EARLY_ACTIVE,0);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(p->state+8u,0);put(p->state+12u,1);put(EARLY_ACTIVE,1);
+ put(EARLY_IRQ_ACC,1);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(EARLY_IRQ_ACC,0);
+ put(p->state+8u,hz);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(p->state+8u,0);
+ put(p->restores,1);put(p->counts,163);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(p->restores,0);put(p->counts,0);
+ put(EARLY_DISPLAY_TAG,4);assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));put(p->movie_field,0x8E020018u);put(p->movie_field+4u,0);assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ /* OFF Display resume may restore the pair; typed FPS apply repairs only it. */
+ put(EARLY_DISPLAY_TAG,0);put(p->movie_field,0xDC620000u);put(p->movie_field+4u,0x0002137Au);
+ assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));before=writes;assert(lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes==before+2u);assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
+ /* Complete known image + freshly reloaded retail text is boot-only. */
+ for(i=0;i<p->hook_count;i++)put(p->hooks[i].address,p->hooks[i].original);
+ assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_boot_preflight(crc,120,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,1));assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+ put(p->state,p->magic);put(p->state+4u,120);put(p->state+8u,30);put(p->state+12u,0);put(EARLY_ACTIVE,0);assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));put(p->state+8u,0);put(p->state+12u,1);put(EARLY_ACTIVE,1);
+ before=writes;assert(!lrps2_ttt_early_fps_apply(crc,0,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes==before);
+ for(i=0;i<p->hook_count;i++)put(p->hooks[i].address,p->hooks[i].original);
+ assert(lrps2_ttt_early_fps_apply(crc,0,test_ram,EARLY_RAM_MIN,write_test,1));assert(early_zero(test_ram,EARLY_ARENA_BEGIN,EARLY_ARENA_END));assert(early_zero(test_ram,EARLY_FLAGS_BEGIN,EARLY_FLAGS_END));assert(lrps2_ttt_early_fps_state_preflight(crc,0,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_state_preflight(crc,90,test_ram,EARLY_RAM_MIN));
+ memcpy(test_ram,base,EARLY_RAM_MIN);for(i=0;i<p->hook_count;i++){a=p->hooks[i].address;v=early_word(test_ram,a);if(v==p->hooks[i].patched)continue;put(a,p->hooks[i].patched);assert(!lrps2_ttt_early_fps_state_preflight(crc,0,test_ram,EARLY_RAM_MIN));put(a,v);}
+ memcpy(test_ram,base,EARLY_RAM_MIN);put(EARLY_ARENA_BEGIN,1);before=writes;assert(!lrps2_ttt_early_fps_boot_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(!lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN));assert(!lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,1));assert(writes==before);
+ assert(lrps2_ttt_early_fps_state_preflight(0,90,NULL,0));assert(!lrps2_ttt_early_fps_state_preflight(crc,90,NULL,0));assert(!lrps2_ttt_early_fps_state_preflight(crc,90,test_ram,EARLY_RAM_MIN-1));
+ printf("early FPS %08X: %u immutable faults, boot/state/display composition passed\n",(unsigned)crc,cases);free(base);free(test_ram);return 0;
+}
+
+

@@ -1,0 +1,882 @@
+{
+  "120": {
+    "crc": 1088068536,
+    "magic": 1162498106,
+    "movie_field": 4568908,
+    "hooks": [
+      {
+        "address": 4547680,
+        "old": 202464096,
+        "symbol": "early_defer_clear",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289304,
+        "old": 202399086,
+        "symbol": "early_frame",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289316,
+        "old": 202405256,
+        "symbol": "early_begin",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289952,
+        "old": 202399108,
+        "symbol": "early_logic",
+        "opcode": 201326592
+      },
+      {
+        "address": 4547608,
+        "old": 202461772,
+        "symbol": "early_field_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4305204,
+        "old": 135291118,
+        "symbol": "early_prelogic_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305192,
+        "old": 202498302,
+        "symbol": "early_pad_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4290468,
+        "old": 135318854,
+        "symbol": "early_stage_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4289788,
+        "old": 202406588,
+        "symbol": "early_post_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4290052,
+        "old": 135295058,
+        "symbol": "early_reseed_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4546072,
+        "old": 666763232,
+        "symbol": "early_scanout_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4546076,
+        "old": 2407701992,
+        "new": 0
+      },
+      {
+        "address": 4547632,
+        "old": 2944572904,
+        "symbol": "early_publish_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4547636,
+        "old": 0,
+        "new": 0
+      },
+      {
+        "address": 4305140,
+        "old": 2407762960,
+        "symbol": "early_rng_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305144,
+        "old": 1006764033,
+        "new": 0
+      },
+      {
+        "address": 4305224,
+        "old": 608305153,
+        "symbol": "early_count_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305228,
+        "old": 2407767200,
+        "new": 0
+      },
+      {
+        "address": 4290016,
+        "old": 608305153,
+        "symbol": "early_parity_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4290020,
+        "old": 2810350380,
+        "new": 0
+      },
+      {
+        "address": 4568856,
+        "old": 666763168,
+        "symbol": "early_irq_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4568860,
+        "old": 1006834176,
+        "new": 0
+      },
+      {
+        "address": 4289328,
+        "old": 202399056,
+        "new": 202399056
+      },
+      {
+        "address": 4547624,
+        "old": 604110849,
+        "new": 604110849
+      },
+      {
+        "address": 4547628,
+        "old": 604176385,
+        "new": 604176385
+      },
+      {
+        "address": 4568908,
+        "old": 3697410048,
+        "new": 1006764046
+      },
+      {
+        "address": 4568912,
+        "old": 136058,
+        "new": 2353164616
+      },
+      {
+        "address": 4546136,
+        "old": 3697410048,
+        "new": 3697410048
+      },
+      {
+        "address": 4546144,
+        "old": 136058,
+        "new": 136058
+      }
+    ],
+    "owners": [
+      {
+        "address": 532480,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532484,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532488,
+        "original": 1006764041,
+        "patched": 1006764041
+      },
+      {
+        "address": 532492,
+        "original": 1006829577,
+        "patched": 1006829577
+      },
+      {
+        "address": 532496,
+        "original": 608309888,
+        "patched": 608309888
+      },
+      {
+        "address": 532500,
+        "original": 610489892,
+        "patched": 610489892
+      },
+      {
+        "address": 532504,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532508,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532512,
+        "original": 2084569088,
+        "patched": 2084569088
+      },
+      {
+        "address": 532516,
+        "original": 4393003,
+        "patched": 4393003
+      },
+      {
+        "address": 532520,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532524,
+        "original": 337707002,
+        "patched": 337707002
+      },
+      {
+        "address": 532528,
+        "original": 608305168,
+        "patched": 608305168
+      },
+      {
+        "address": 532532,
+        "original": 1006895114,
+        "patched": 1006895114
+      },
+      {
+        "address": 532536,
+        "original": 1006960649,
+        "patched": 1006960649
+      },
+      {
+        "address": 532540,
+        "original": 1007026176,
+        "patched": 1007026176
+      },
+      {
+        "address": 532544,
+        "original": 1007091721,
+        "patched": 1007091721
+      },
+      {
+        "address": 532548,
+        "original": 1007157256,
+        "patched": 1007157256
+      },
+      {
+        "address": 532552,
+        "original": 612668016,
+        "patched": 612668016
+      },
+      {
+        "address": 532556,
+        "original": 614797952,
+        "patched": 614797952
+      },
+      {
+        "address": 532560,
+        "original": 616964096,
+        "patched": 616964096
+      },
+      {
+        "address": 532564,
+        "original": 619131520,
+        "patched": 619131520
+      },
+      {
+        "address": 532568,
+        "original": 621289656,
+        "patched": 621289656
+      },
+      {
+        "address": 532572,
+        "original": 8445997,
+        "patched": 8445997
+      },
+      {
+        "address": 532576,
+        "original": 604176444,
+        "patched": 604176444
+      },
+      {
+        "address": 532580,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 532584,
+        "original": 4253741,
+        "patched": 4253741
+      },
+      {
+        "address": 532588,
+        "original": 1006895113,
+        "patched": 1006895113
+      },
+      {
+        "address": 532592,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 532596,
+        "original": 612652580,
+        "patched": 612652580
+      },
+      {
+        "address": 532600,
+        "original": 614801408,
+        "patched": 614801408
+      },
+      {
+        "address": 532604,
+        "original": 604176445,
+        "patched": 604176445
+      },
+      {
+        "address": 532608,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 532612,
+        "original": 201461288,
+        "patched": 201461288
+      },
+      {
+        "address": 4288388,
+        "original": 1006895210,
+        "patched": 1006895210
+      },
+      {
+        "address": 4288392,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 4288396,
+        "original": 1007026192,
+        "patched": 1007026192
+      },
+      {
+        "address": 4288400,
+        "original": 1007092216,
+        "patched": 1007092216
+      },
+      {
+        "address": 4288404,
+        "original": 1007157313,
+        "patched": 1007157313
+      },
+      {
+        "address": 4288408,
+        "original": 612691824,
+        "patched": 612691824
+      },
+      {
+        "address": 4288412,
+        "original": 614858751,
+        "patched": 614858751
+      },
+      {
+        "address": 4288416,
+        "original": 616955904,
+        "patched": 616955904
+      },
+      {
+        "address": 4288420,
+        "original": 619136256,
+        "patched": 619136256
+      },
+      {
+        "address": 4288424,
+        "original": 621309960,
+        "patched": 621309960
+      },
+      {
+        "address": 4288428,
+        "original": 8445997,
+        "patched": 8445997
+      },
+      {
+        "address": 4288432,
+        "original": 604176444,
+        "patched": 604176444
+      },
+      {
+        "address": 4288436,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 4288440,
+        "original": 4253741,
+        "patched": 4253741
+      },
+      {
+        "address": 4288444,
+        "original": 1006895609,
+        "patched": 1006895609
+      },
+      {
+        "address": 4288448,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 4288452,
+        "original": 612677424,
+        "patched": 612677424
+      },
+      {
+        "address": 4288456,
+        "original": 614858751,
+        "patched": 614858751
+      },
+      {
+        "address": 4288460,
+        "original": 604176445,
+        "patched": 604176445
+      },
+      {
+        "address": 4288464,
+        "original": 12,
+        "patched": 12
+      }
+    ]
+  },
+  "200": {
+    "crc": 2219530478,
+    "magic": 1162498107,
+    "movie_field": 4569868,
+    "hooks": [
+      {
+        "address": 4548640,
+        "old": 202464336,
+        "symbol": "early_defer_clear",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289304,
+        "old": 202399086,
+        "symbol": "early_frame",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289316,
+        "old": 202405268,
+        "symbol": "early_begin",
+        "opcode": 201326592
+      },
+      {
+        "address": 4289952,
+        "old": 202399108,
+        "symbol": "early_logic",
+        "opcode": 201326592
+      },
+      {
+        "address": 4548568,
+        "old": 202462012,
+        "symbol": "early_field_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4305252,
+        "old": 135291118,
+        "symbol": "early_prelogic_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305240,
+        "old": 202498594,
+        "symbol": "early_pad_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4290468,
+        "old": 135318866,
+        "symbol": "early_stage_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4289788,
+        "old": 202406600,
+        "symbol": "early_post_gate",
+        "opcode": 201326592
+      },
+      {
+        "address": 4290052,
+        "old": 135295070,
+        "symbol": "early_reseed_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4547032,
+        "old": 666763232,
+        "symbol": "early_scanout_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4547036,
+        "old": 2407701992,
+        "new": 0
+      },
+      {
+        "address": 4548592,
+        "old": 2944572904,
+        "symbol": "early_publish_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4548596,
+        "old": 0,
+        "new": 0
+      },
+      {
+        "address": 4305188,
+        "old": 2407762960,
+        "symbol": "early_rng_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305192,
+        "old": 1006764033,
+        "new": 0
+      },
+      {
+        "address": 4305272,
+        "old": 608305153,
+        "symbol": "early_count_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4305276,
+        "old": 2407767200,
+        "new": 0
+      },
+      {
+        "address": 4290016,
+        "old": 608305153,
+        "symbol": "early_parity_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4290020,
+        "old": 2810350380,
+        "new": 0
+      },
+      {
+        "address": 4569816,
+        "old": 666763168,
+        "symbol": "early_irq_gate",
+        "opcode": 134217728
+      },
+      {
+        "address": 4569820,
+        "old": 1006834176,
+        "new": 0
+      },
+      {
+        "address": 4289328,
+        "old": 202399056,
+        "new": 202399056
+      },
+      {
+        "address": 4548584,
+        "old": 604110849,
+        "new": 604110849
+      },
+      {
+        "address": 4548588,
+        "old": 604176385,
+        "new": 604176385
+      },
+      {
+        "address": 4569868,
+        "old": 3697410048,
+        "new": 1006764046
+      },
+      {
+        "address": 4569872,
+        "old": 136058,
+        "new": 2353164616
+      },
+      {
+        "address": 4547096,
+        "old": 3697410048,
+        "new": 3697410048
+      },
+      {
+        "address": 4547104,
+        "old": 136058,
+        "new": 136058
+      }
+    ],
+    "owners": [
+      {
+        "address": 532480,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532484,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532488,
+        "original": 1006764041,
+        "patched": 1006764041
+      },
+      {
+        "address": 532492,
+        "original": 1006829577,
+        "patched": 1006829577
+      },
+      {
+        "address": 532496,
+        "original": 608309888,
+        "patched": 608309888
+      },
+      {
+        "address": 532500,
+        "original": 610489892,
+        "patched": 610489892
+      },
+      {
+        "address": 532504,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532508,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532512,
+        "original": 2084569088,
+        "patched": 2084569088
+      },
+      {
+        "address": 532516,
+        "original": 4393003,
+        "patched": 4393003
+      },
+      {
+        "address": 532520,
+        "original": 0,
+        "patched": 0
+      },
+      {
+        "address": 532524,
+        "original": 337707002,
+        "patched": 337707002
+      },
+      {
+        "address": 532528,
+        "original": 608305168,
+        "patched": 608305168
+      },
+      {
+        "address": 532532,
+        "original": 1006895114,
+        "patched": 1006895114
+      },
+      {
+        "address": 532536,
+        "original": 1006960649,
+        "patched": 1006960649
+      },
+      {
+        "address": 532540,
+        "original": 1007026176,
+        "patched": 1007026176
+      },
+      {
+        "address": 532544,
+        "original": 1007091721,
+        "patched": 1007091721
+      },
+      {
+        "address": 532548,
+        "original": 1007157256,
+        "patched": 1007157256
+      },
+      {
+        "address": 532552,
+        "original": 612668016,
+        "patched": 612668016
+      },
+      {
+        "address": 532556,
+        "original": 614797952,
+        "patched": 614797952
+      },
+      {
+        "address": 532560,
+        "original": 616964096,
+        "patched": 616964096
+      },
+      {
+        "address": 532564,
+        "original": 619131520,
+        "patched": 619131520
+      },
+      {
+        "address": 532568,
+        "original": 621289656,
+        "patched": 621289656
+      },
+      {
+        "address": 532572,
+        "original": 8445997,
+        "patched": 8445997
+      },
+      {
+        "address": 532576,
+        "original": 604176444,
+        "patched": 604176444
+      },
+      {
+        "address": 532580,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 532584,
+        "original": 4253741,
+        "patched": 4253741
+      },
+      {
+        "address": 532588,
+        "original": 1006895113,
+        "patched": 1006895113
+      },
+      {
+        "address": 532592,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 532596,
+        "original": 612652580,
+        "patched": 612652580
+      },
+      {
+        "address": 532600,
+        "original": 614801408,
+        "patched": 614801408
+      },
+      {
+        "address": 532604,
+        "original": 604176445,
+        "patched": 604176445
+      },
+      {
+        "address": 532608,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 532612,
+        "original": 201461288,
+        "patched": 201461288
+      },
+      {
+        "address": 4288388,
+        "original": 1006895210,
+        "patched": 1006895210
+      },
+      {
+        "address": 4288392,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 4288396,
+        "original": 1007026192,
+        "patched": 1007026192
+      },
+      {
+        "address": 4288400,
+        "original": 1007092216,
+        "patched": 1007092216
+      },
+      {
+        "address": 4288404,
+        "original": 1007157313,
+        "patched": 1007157313
+      },
+      {
+        "address": 4288408,
+        "original": 612693104,
+        "patched": 612693104
+      },
+      {
+        "address": 4288412,
+        "original": 614858751,
+        "patched": 614858751
+      },
+      {
+        "address": 4288416,
+        "original": 616955904,
+        "patched": 616955904
+      },
+      {
+        "address": 4288420,
+        "original": 619137536,
+        "patched": 619137536
+      },
+      {
+        "address": 4288424,
+        "original": 621309960,
+        "patched": 621309960
+      },
+      {
+        "address": 4288428,
+        "original": 8445997,
+        "patched": 8445997
+      },
+      {
+        "address": 4288432,
+        "original": 604176444,
+        "patched": 604176444
+      },
+      {
+        "address": 4288436,
+        "original": 12,
+        "patched": 12
+      },
+      {
+        "address": 4288440,
+        "original": 4253741,
+        "patched": 4253741
+      },
+      {
+        "address": 4288444,
+        "original": 1006895609,
+        "patched": 1006895609
+      },
+      {
+        "address": 4288448,
+        "original": 1006960640,
+        "patched": 1006960640
+      },
+      {
+        "address": 4288452,
+        "original": 612678704,
+        "patched": 612678704
+      },
+      {
+        "address": 4288456,
+        "original": 614858751,
+        "patched": 614858751
+      },
+      {
+        "address": 4288460,
+        "original": 604176445,
+        "patched": 604176445
+      },
+      {
+        "address": 4288464,
+        "original": 12,
+        "patched": 12
+      }
+    ]
+  }
+}

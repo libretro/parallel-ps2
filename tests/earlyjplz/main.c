@@ -37,7 +37,8 @@ static void policy(void)
  }
  for(i=0;i<2;i++){
   uint32_t crc=i?0x844b58eeu:0x40da9bb8u;
-  assert(lrps2_patch_manager_find("SLPS-20015",crc)<0); /* FPS remains independently unsupported. */
+  assert(lrps2_patch_manager_find("SLPS-20015",crc)>=0); /* Typed FPS has an independent verified boot gate. */
+  assert(!lrps2_patch_manager_ttt_fps_boot_verified(crc));
   rows=lrps2_patch_manager_ttt_graphics("SLPS-20015",crc,1,&n);assert(rows && n==8);
   assert(!memcmp(rows,i?ttt_jp200_lz_on:ttt_jp120_lz_on,n*sizeof(*rows)));
   rows=lrps2_patch_manager_ttt_graphics("SLPS-20015",crc,0,&n);assert(rows && n==8);

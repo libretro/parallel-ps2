@@ -12,7 +12,7 @@ case "$("$CC" -dumpmachine)" in
  aarch64*) [ "$(uname -m)" = aarch64 ] || { RUN="${QEMU:-qemu-aarch64}"; STATIC=-static; } ;;
 esac
 build() {
- "$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$@" "$DIR/$SOURCE.c" "$ROOT/patch_manager/patch_manager.c" -lm -o "$TMP/test.exe"
+ "$CC" $STATIC -std=c89 -pedantic -Wall -Wextra -Werror -Wno-long-long "$@" "$DIR/$SOURCE.c" "$ROOT/patch_manager/patch_manager.c" "$ROOT/patch_manager/ttt/early_fps.c" -lm -o "$TMP/test.exe"
  $RUN "$TMP/test.exe"
 }
 for SOURCE in main guest crowd select_body fade title_clip; do
