@@ -41,8 +41,40 @@ unchanged. No new allocation, lock, pipeline creation or payload copy is added.
 The existing VU provider borrows inputs and writes VU memory directly; the GIF
 snapshot remains necessary for its asynchronous GS consumer.
 
-Korean main-loop simulation and several draw stages are inlined; old automated
-US text mapping covers only11 percent. FPS and display support require semantic
-ports rather than publishing those candidate relocations. Stock GS registers
-match Japan3: SMODE2=3, DISPLAY=001BF9FF0183227C,640x448 scanout with224lines per
-field. That is a geometry observation, not authorization to apply JP3 addresses.
+Korean main-loop simulation and several draw stages are inlined. The old
+US text mapping covers only 11 percent, so FPS remains hidden until its
+simulation/render boundaries are mapped and verified.
+
+## Native 640x448 progressive display
+
+The Korean world already renders 640x448. It differs from Japan v3 despite
+matching stock CRTC values: main colour occupies GS pages 0..139, the filtered
+224-line output uses 140..209, and the 448-line 16-bit depth surface uses
+210..279. Progressive output scans the full-height source at page 0. Existing
+filtered-output, depth, shadow and texture owners keep their original layout.
+There is no global packet-Y doubling, resolution reduction or new allocation.
+
+All enabled display values resolve to AUTO's native 640x448 baseline for Korea.
+MAX depth and MAX FX shadows are not enabled. Both VESA and Cable preserve
+640x448; the Korean mode does not claim the other revisions' 640x480/720x480
+raster or expanded shadow surfaces. OFF cold boot retains all retail words.
+
+The movie callback uses its own VBlank counter for alternating field parity,
+and startup waits for one real VBlank instead of waiting for a progressive
+FIELD bit to change. Its destination rectangle heights double while texture
+UV extents remain original. Both movie fields weave into the first surface;
+the second field uses the same source origin and half-texel phase. Exact retail
+originals for all nineteen changed instructions are checked by the ELF verifier.
+
+Boot writes accept only a complete retail or complete native installation.
+Mixed, corrupt or short buffers fail before any write. Normal frames add no
+patch writes or helper work. Resume accepts only the entire immutable native
+installation; existing state metadata rejects a different display/output mode.
+No code/data helper, payload copy, allocation, lock or pipeline creation is added.
+
+Cold captures reach the opening movie, character selection, VS screen and
+School. The movie retains all 448 destination lines. Fresh-process command-list
+captures show four complete rows and the blue fill meeting the inner lower frame.
+A Namco fade sampled every five frames covers the entire 640x448 canvas and
+reaches exact black. Native output does not depend on the asynchronous filtered
+copy finishing before scanout. The actual scene and GUI render paths are retained.

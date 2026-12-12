@@ -4065,7 +4065,9 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	 * recurring callback, so a pre-entry autoload cannot lose them when
 	 * the ordinary pnach list is rebuilt during entry compilation. */
 	if (display)
-		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, %s 640x480 at %u mHz.\n", serial, display, lrps2_patch_manager_output_active() == LRPS2_DISPLAY_OUTPUT_CABLE ? "DTV 480p" : "VESA", vesa_mhz);
+  log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Display Enhancements mode %d, %s %s at %u mHz.\n", serial, display,
+   lrps2_patch_manager_output_active() == LRPS2_DISPLAY_OUTPUT_CABLE ? "DTV progressive" : "VESA",
+   game_crc == 0xD73A8856u ? "native 640x448 (MAX depth/shadows disabled)" : "640x480", vesa_mhz);
 	writes = lrps2_patch_manager_fps_unlock(index, fps, &count);
 	for (i = 0; i < count; i++)
 	{

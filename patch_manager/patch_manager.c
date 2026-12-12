@@ -7,6 +7,7 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #include "ttt/cable_display_patches.h"
 #include "ttt/ui_draw_patches.h"
+#include "ttt/korea_display_native448.h"
 static const ttt_cable_display_profile* s_display_cable;
 static void ttt_wide_cache_projection(void);
 
@@ -19,6 +20,7 @@ static int s_display_active;
 static int s_output_requested = LRPS2_DISPLAY_OUTPUT_VESA;
 static int s_output_active;
 static uint32_t s_display_crc;
+static int ttt_display_korea(void) { return s_display_crc == 0xD73A8856u; }
 static int ttt_display_jp3(void) { return s_display_crc == 0x06979F19u; }
 static int ttt_display_usa1(void) { return s_display_crc == 0xE84C9242u; }
 static int ttt_display_pal(void) { return s_display_crc == 0x0DD8941Cu || s_display_crc == 0xD07E8F35u; }
@@ -28,7 +30,7 @@ void lrps2_patch_manager_display_profile(uint32_t crc)
  s_display_cable = NULL;
  for (i = 0; i < COUNT(ttt_cable_profiles); i++)
   if (ttt_cable_profiles[i].crc == crc) s_display_cable = &ttt_cable_profiles[i];
- s_display_crc = crc == 0x06979F19u || crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
+ s_display_crc = crc == 0xD73A8856u || crc == 0x06979F19u || crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
  ttt_wide_cache_projection();
 }
 int lrps2_patch_manager_display_pal_movie_rows(void)
@@ -42,6 +44,7 @@ int lrps2_patch_manager_display_crc_compatible(uint32_t crc)
 int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc)
 {
  if (!serial) return 0;
+ if (!strcmp(serial, "SCPS-56002") && crc == 0xD73A8856u) return 1;
  if (!strcmp(serial, "SLPS-20015") && crc == 0x06979F19u) return 1;
  if (!strcmp(serial, "SLUS-20001") && (crc == 0x67454C1Eu || crc == 0xE84C9242u)) return 1;
  return !strcmp(serial, "SCES-50001") && (crc == 0x0DD8941Cu || crc == 0xD07E8F35u);
@@ -67,6 +70,8 @@ uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t valu
 {
  const ttt_cable_display_profile* p = s_display_cable;
  size_t i;
+ if (ttt_display_korea())
+  return s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE && address == 0x0039B0ECu ? 0x24060050u : value;
  if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE || !p) return value;
  /* JP3 Cable needs 180 colour pages. A 448-square PSMCT16S shadow
   * occupies pages 180..228; UI resources occupy 229..255. Stage and
@@ -128,6 +133,7 @@ int lrps2_patch_manager_display_requested(void)
 void lrps2_patch_manager_display_latch(int mode)
 {
 	s_display_active = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
+ if (ttt_display_korea() && s_display_active) s_display_active = LRPS2_PATCH_DISPLAY_AUTO;
  s_output_active = s_display_active ? s_output_requested : LRPS2_DISPLAY_OUTPUT_STOCK;
  ttt_wide_cache_projection();
 }
@@ -158,7 +164,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 	if (requested < LRPS2_PATCH_DISPLAY_AUTO || requested > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ||
 		!hint || !verified_boot || !supported_renderer)
 		return LRPS2_PATCH_DISPLAY_OFF;
-	return requested;
+	return ttt_display_korea() ? LRPS2_PATCH_DISPLAY_AUTO : requested;
 }
 
 
@@ -513,7 +519,7 @@ int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 
 static int ttt_display_supported_index(int index)
 {
- return ttt_display_jp3() || ttt_display_pal() || ttt_display_usa1() ? index < 0 || ((size_t)index < COUNT(games) && games[index].crc == s_display_crc) : ttt_expansion_supported(index);
+ return ttt_display_korea() || ttt_display_jp3() || ttt_display_pal() || ttt_display_usa1() ? index < 0 || ((size_t)index < COUNT(games) && games[index].crc == s_display_crc) : ttt_expansion_supported(index);
 }
 
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
@@ -521,6 +527,12 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 	*count = 0;
 	if (!ttt_display_supported_index(index))
 		return NULL;
+ if (ttt_display_korea())
+ {
+  if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return NULL;
+  *count = COUNT(ttt_korea_display_native448_on);
+  return ttt_korea_display_native448_on;
+ }
 	if (mode == LRPS2_PATCH_DISPLAY_AUTO)
 	{
 		*count = ttt_display_jp3() ? COUNT(ttt_jp3_display_boot_1) : ttt_display_pal() ? COUNT(ttt_pal_display_boot_1) : ttt_display_usa1() ? COUNT(ttt_usa1_display_boot_1) : COUNT(ttt_display_boot_1);
@@ -542,6 +554,7 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count)
 {
 	*count = 0;
+ if (ttt_display_korea()) return NULL;
 	if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 		return NULL;
 	*count = ttt_display_jp3() ? COUNT(ttt_jp3_display_periodic) : ttt_display_pal() ? COUNT(ttt_pal_display_periodic) : ttt_display_usa1() ? COUNT(ttt_usa1_display_periodic) : COUNT(ttt_display_periodic);
@@ -552,7 +565,7 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int m
  * Stage VU packets do not pass through these scalar draw-list commits. */
 static unsigned ttt_ui_flags(void)
 {
- if (!s_display_active || s_output_active == LRPS2_DISPLAY_OUTPUT_STOCK) return 0;
+ if (!s_display_active || s_output_active == LRPS2_DISPLAY_OUTPUT_STOCK || ttt_display_korea()) return 0;
  return (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? 1u : 0u) |
   (s_display_active >= LRPS2_PATCH_DISPLAY_AUTO_MAX ? 2u : 0u) |
   (ttt_display_jp3() ? 4u : 0u);
@@ -608,6 +621,28 @@ static int ttt_display_apply_words(uint32_t crc, int boot,
  int index;
  if (!s_display_active || !s_display_crc || crc != s_display_crc) return 1;
  if (!ram || !write_word) return 0;
+ if (ttt_display_korea())
+ {
+  int original = 1, installed = 1;
+  if (!boot) return 1;
+  for (i = 0; i < COUNT(ttt_korea_display_native448_on); i++)
+  {
+   const lrps2_patch_write_t* p = &ttt_korea_display_native448_on[i];
+   if (p->address > size || size - p->address < 4u) return 0;
+   memcpy(&current, ram + p->address, 4u);
+   if (current != ttt_korea_display_native448_off[i].value) original = 0;
+   if (current != lrps2_patch_manager_display_output_word(p->address,p->value)) installed = 0;
+  }
+  /* Never complete a partial or unknown installation. */
+  if (!original && !installed) return 0;
+  if (!original) return 1;
+  for (i = 0; i < COUNT(ttt_korea_display_native448_on); i++)
+  {
+   const lrps2_patch_write_t* p = &ttt_korea_display_native448_on[i];
+   write_word(p->address,lrps2_patch_manager_display_output_word(p->address,p->value));
+  }
+  return 1;
+ }
  cable = boot && s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? s_display_cable : NULL;
  ui_flags = boot ? ttt_ui_flags() : 0;
  ui = ui_flags ? ttt_ui_find(crc) : NULL;
@@ -795,6 +830,21 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  unsigned ui_flags;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
  const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
+ /* Korea has no legacy helper or data migration. Its entire immutable
+  * native448 installation must match before a loaded state can run. */
+ if (ttt_display_korea())
+ {
+  if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return 1;
+  if (!ram || !clear) return 0;
+  for (i = 0; i < COUNT(ttt_korea_display_native448_on); i++)
+  {
+   const lrps2_patch_write_t* p = &ttt_korea_display_native448_on[i];
+   if (p->address > size || size - p->address < 4u) return 0;
+   memcpy(&current,ram+p->address,4u);
+   if (current != lrps2_patch_manager_display_output_word(p->address,p->value)) return 0;
+  }
+  return 1;
+ }
  /* Japan has no shipped legacy display installation. Accept only the
   * exact immutable code for this mode and the complete UI converter. */
  if (ttt_display_jp3())
