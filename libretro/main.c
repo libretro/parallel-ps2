@@ -24,6 +24,7 @@
 #include "../pcsx2/GS.h"
 #include "../pcsx2/MTGSOwner.h"
 #include "../patch_manager/ttt/native_vu1.h"
+#include "../patch_manager/ttt/cache_loader.h"
 #include "../pcsx2/SPU2/Global.h"
 #include "../pcsx2/ps2/BiosTools.h"
 #include "../pcsx2/CDVD/CDVD.h"
@@ -2789,7 +2790,8 @@ bool retro_load_game(const struct retro_game_info* game)
 	retro_atomic_store_release_int(&patch_widescreen, 0);
 	patch_option_shown  = -1;
 	patch_ee_cycle_rate = 0;
-	lrps2_ttt_pose_configure(0, 0);
+	lrps2_ttt_cache_loader_configure(0,0);
+ lrps2_ttt_pose_configure(0, 0);
 	lrps2_ttt_vu1_configure(0);
 	lrps2_ttt_pose_write_range = mmap_UnprotectRamRange;
 
@@ -3150,7 +3152,8 @@ void retro_unload_game(void)
 	cpu_thread = NULL;
 	vm_set_vm_thread(NULL);
 	libretro_teardown_cpu_thread();
-	lrps2_ttt_pose_configure(0, 0);
+	lrps2_ttt_cache_loader_configure(0,0);
+ lrps2_ttt_pose_configure(0, 0);
 	lrps2_ttt_vu1_configure(0);
 	lrps2_ttt_pose_write_range = NULL;
 	s_python1_content = false;
@@ -4045,6 +4048,13 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		lrps2_patch_manager_ttt_fast_io(serial, game_crc, setting_ttt_fast_io_auto ? "Auto" : "OFF",
 			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
+ lrps2_ttt_cache_loader_configure(game_crc,cdvdTTTCacheEnabled());
+ {uint32_t address,value;
+  if(lrps2_ttt_cache_loader_patch(game_crc,&address,&value)){
+   char line[48];snprintf(line,sizeof(line),"patch=1,EE,%08X,word,%08X",(unsigned)address,(unsigned)value);
+   LoadPatchesFromString(line);
+  }
+ }
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics &&
   lrps2_patch_manager_ttt_native_vu1_supported(serial, game_crc));
 	lrps2_ttt_pose_profile(game_crc);

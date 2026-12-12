@@ -6,7 +6,8 @@ The six later executables have the same 748-record, 16-byte EE file-table
 format. Each immutable profile records its actual table address, full
 table hash, SDK entry, BSS-derived retail heap allowance and unique
 GetMemorySize wrapper. Selection requires the exact serial/executable CRC.
-Early Japanese v1.20/v2.00 have no verified table profile and remain off.
+Early Japanese v1.20/v2.00 use separately guarded 12-byte tables and actual
+loader ownership, described below.
 
 | CRC | File table | Full table word hash | Retail heap bytes | GetMemorySize |
 | --- | --- | --- | --- | --- |
@@ -81,3 +82,46 @@ The existing 2048-byte cache snapshot is required because the IOP reuses
 its DMA destination. DVD headers remain generated directly in that final
 IOP destination; no 2064-byte packet copy is cached or retained. The cache
 read path keeps the established bounded guest storage and tag lookup.
+
+## Early Japanese request-owned admission
+
+JP1.20 CRC 40DA9BB8 has its 748-record, 12-byte archive table at 5B8000
+(word-FNV 34DB1385AFE5C237). JP2.00 CRC 844B58EE uses 5B84B0
+(6DD5C3E6112EFB77). The packed third word contains a record ID and sector
+count for every file, including voice/IOP data. It is not the later table's
+EE-ownership column; copying later IDs would misclassify reordered voices.
+
+The guarded loader entries 4556A8/455A68 provide the missing distinction.
+With a3=0 they normalize the destination to the EE uncached alias and the
+worker issues RPC 204E. With a3 nonzero the direct destination is retained
+and RPC 2045 selects the other/IOP transfer. The owned RSPU2DRV dispatcher
+confirms 204E queues type 2 and its EE SIF-DMA path, while 2045 queues type 3
+and its separate local/SPU transfer path. Streaming uses other commands.
+
+Auto starts with an empty filter. Before the loader queues an actual EE
+request, a guarded native callback marks only that file's physical sectors.
+The original entry's 96-byte stack adjustment executes exactly once and all
+other CPU/FPU state is preserved. Cold Off installs no EE hook or recurring
+patch; a live disable restores a hook installed by this instance. Declined
+admissions retain original drive behavior. The callback validates 19 loader
+words, the complete table hash, file/destination bounds and a guest-owned
+16-byte archive-placement header. No payload is copied by this hook.
+
+The header at TTT_XRAM_STATS+16 contains magic 45454A54, executable CRC,
+archive LBA and archive sector count. Tags, learned filter, payload and header
+survive in the existing guest-owned RAM/state. Fresh-process restore checks
+the header as well as table identity, without reopening the archive or
+clearing populated storage. EE/IOP/controller accesses stay on the VM's CPU
+owner; configuration happens while it is parked. There is no new allocation,
+lock or pipeline creation. Required immutable sector snapshots remain.
+
+The verified retail heap limits are 748D0/743D0 at entry 416F58, with unique
+GetMemorySize wrappers 4BD720/4BDBE0. Guest heap and reported RAM retain retail
+bounds while cache storage occupies the existing expanded-RAM reservation.
+Auto still requires 128 MiB EE/8MiB IOP memory and matching saved ownership.
+Both early cold boots populated 5740 slots, marked 9067 sectors and avoided 151
+backend requests in the short selection sequence. Fresh-process compatible
+loads preserved metadata/tags exactly and admitted additional stage sectors (4304 for JP1.20 and 4796 for JP2.00 in
+the composed Code Optimizations run).
+Off and corrupt-header states were rejected with all 128 MiB EE RAM unchanged.
+These are compatibility/caching proofs, not a full-game loading-speed claim.

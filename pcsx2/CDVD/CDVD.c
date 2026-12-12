@@ -79,7 +79,8 @@ static bool cdvdRestoreTTTCacheProfile(const TttMemoryProfile* profile)
 {
 	if (!eeMem || ps2_exposed_ram != PS2MEM_TOTAL_RAM ||
 		ps2_exposed_iop_ram != PS2MEM_TOTAL_IOP_RAM ||
-		!ttt_xram_profile_matches(eeMem->Main, ps2_exposed_ram, profile))
+		(!ttt_xram_profile_matches(eeMem->Main, ps2_exposed_ram, profile) ||
+   (profile->record_words==3u && !ttt_xram_early_meta_matches(eeMem->Main,ps2_exposed_ram,profile))))
 		return false;
 	s_ttt_cache_profile = profile;
 	s_ttt_cache = true;

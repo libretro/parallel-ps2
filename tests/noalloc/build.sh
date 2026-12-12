@@ -30,6 +30,7 @@ pcsx2/GS/GSRingHeap.c:gs_ring_buffer_create,gs_ring_heap_init
 pcsx2/DEV9/net_none.c:
 libretro/faulthandler_none.c:
 patch_manager/ttt/native_pose.c:
+patch_manager/ttt/cache_loader.c:
 patch_manager/ttt/native_vu1.c:
 patch_manager/ttt/pose/guest.c:
 "

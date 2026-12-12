@@ -14,6 +14,7 @@
  */
 
 
+#include "../patch_manager/ttt/cache_loader.h"
 #include "../patch_manager/ttt/pose/generated_usa1.h"
 #include "../patch_manager/ttt/pose/generated_pal.h"
 #include "../patch_manager/ttt/pose/generated_jp3.h"
@@ -948,7 +949,17 @@ void intSYSCALL(void)
 void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
 uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t, uint32_t, unsigned char *, size_t);
 
+void (*lrps2_ttt_cache_loader_hook)(uint32_t,uint32_t,uint32_t,uint32_t,unsigned char*,size_t);
 void intBREAK(void) {
+ if(!cpuRegs.branch && cpuRegs.code==TTT_CACHE_LOADER_BREAK &&
+  (cpuRegs.pc==0x004556ACu || cpuRegs.pc==0x00455A6Cu)){
+  if(lrps2_ttt_cache_loader_hook)lrps2_ttt_cache_loader_hook(cpuRegs.pc,
+   cpuRegs.GPR.r[4].UL[0],cpuRegs.GPR.r[5].UL[0],cpuRegs.GPR.r[7].UL[0],
+   eeMem?eeMem->Main:NULL,ps2_exposed_ram);
+  /* Replay the replaced entry instruction, including when cache is off. */
+  cpuRegs.GPR.r[29].UD[0]=(s64)(s32)(cpuRegs.GPR.r[29].UL[0]-96u);return;
+ }
+
 	if (!cpuRegs.branch && lrps2_ttt_pose_break_hook &&
 		(cpuRegs.code == TTT_POSE_BREAK_ENTRY || cpuRegs.code == TTT_POSE_BREAK_POST ||
          cpuRegs.code == TTT_USA1_POSE_BREAK_ENTRY || cpuRegs.code == TTT_USA1_POSE_BREAK_POST ||
