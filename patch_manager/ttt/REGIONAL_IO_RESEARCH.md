@@ -34,8 +34,8 @@ a regional driver does not authorize an expanded allocation on its own.
 
 ## Other layouts
 
-Japan v1.20/v2.00 have text sizes 0xBB80/0xBB90 and do not contain the
-same two read-limit instructions. Korea has its independently verified layout described below. The early
+Japan v1.20/v2.00 have text sizes 0xBB80/0xBB90 and use a distinct
+read-limit ABI, documented below. Korea has its independently verified layout described below. The early
 Japanese builds still require distinct semantic and relocation profiles, so
 Fast I/O remains disabled for those two executables.
 
@@ -94,3 +94,32 @@ and Apple shapes. A cold Korean DVD boot reads both 144-sector instructions
 from its owned module; a fresh-process load of that enhanced state with OFF
 reads both original 128-sector instructions. These checks do not claim a
 physical-drive speedup or a complete Korean playthrough.
+
+
+## Early Japanese 1.20 and 2.00
+
+These unoptimized drivers have independent full relocation/import profiles.
+The ordinary file-read clamp is at 3964/3970 for version 1.20 and
+3974/3980 for version 2.00. Its canonical instructions use v1/v0
+(28430081 / 24020080), unlike the later driver's v0/s0 pair. Changing
+only the two immediate bounds selects 144 sectors instead of 128, within
+the original buffers with 0x48000-byte stride. No bank, payload,
+stream/audio setting, RPC protocol or allocation is changed.
+
+The full normalized text/rodata hashes and exact raw IRX SHA-256 identities
+are separate for both revisions. The independent generator rebuilds every
+relocation pair, import ordinal and resolved-stub normalization from the
+exact supported image. Partial or foreign patches reject mutation.
+
+Kernel module ownership checks require text sizes BB80/BB90, initialized
+data D90 and BSS 1124B4. Registration uses callback 1EC rather than D0;
+subtracting the later callback offset would identify the wrong module.
+The existing owned-chain bounds and cycle checks remain. Mode bytes
+11D752 / 11D762 guard ordinary file reads. The neighboring stream-state
+halfwords have different semantics and are not used as mode gates.
+
+The older layouts retain their original allocation; the later USA
+512-KiB proof is not reused. Auto follows Fast CD/DVD Access, while OFF
+restores both original clamp instructions after a compatible state load.
+This component does not enable early Japanese FPS, Display Enhancements,
+expansion cache or Code Optimizations.

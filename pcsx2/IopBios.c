@@ -38,6 +38,7 @@
 #include "../patch_manager/ttt/fast_io_profile.h"
 #include "../patch_manager/ttt/fast_io_korea_profile.h"
 #include "../patch_manager/ttt/fast_io_builds.h"
+#include "../patch_manager/ttt/fast_io_early_jp.h"
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m)&S_IFMT) == S_IFREG)
@@ -1066,6 +1067,7 @@ static int loadcore_RegisterLibraryEntries_HLE(void)
  * original SIFCMD implementation still executes. This is independent of
  * System HLE Emulation and never replaces an RPC protocol or transfer. */
 static uint64_t s_ttt_fast_io_hash, s_ttt_fast_io_image_hash;
+static const TttEarlyJpFastIO* s_ttt_fast_io_early_jp;
 static bool s_ttt_fast_io_supported;
 static bool s_ttt_fast_io_korea;
 static bool s_ttt_fast_io_enabled;
@@ -1075,10 +1077,11 @@ void irxSetTTTFastIO(bool supported, bool enabled, bool expansion, u32 crc)
 {
  const TttFastIOIdentity* identity = ttt_fastio_identity(crc);
  supported = supported && identity != NULL;
+ s_ttt_fast_io_early_jp=supported?ttt_early_jp_fastio_layout(crc):NULL;
  s_ttt_fast_io_hash = supported ? identity->code_hash : 0;
  s_ttt_fast_io_image_hash = supported ? identity->image_hash : 0;
  s_ttt_fast_io_korea = supported && crc == 0xD73A8856u;
- s_ttt_fast_io_expansion = supported && enabled && expansion && !s_ttt_fast_io_korea;
+ s_ttt_fast_io_expansion = supported && enabled && expansion && !s_ttt_fast_io_korea && !s_ttt_fast_io_early_jp;
  s_ttt_fast_io_supported = supported;
  s_ttt_fast_io_enabled = supported && enabled;
 }
@@ -1095,6 +1098,16 @@ static u8* irxTTTFastIORam(void)
 }
 /* Korea keeps its original owned buffers; only the ordinary 288-KiB cap
  * changes. The USA loader/allocation proof cannot authorize this layout. */
+static bool irxTTTFastIOApplyEarlyJp(u8* ram,u32 base)
+{
+ const TttEarlyJpFastIO* layout=s_ttt_fast_io_early_jp;
+ u32 check,limit;u8* code;
+ if(!layout || (base&3u) || base>=ps2_exposed_iop_ram)return false;
+ code=ram+base;
+ if(!ttt_early_jp_fastio_plan(code,base,ps2_exposed_iop_ram-base,layout,s_ttt_fast_io_enabled,&check,&limit))return false;
+ if(ttt_fastio_word(code+layout->check)!=check){memcpy(code+layout->check,&check,4);memcpy(code+layout->limit,&limit,4);psxCpu->Clear(base+layout->check,1);psxCpu->Clear(base+layout->limit,1);}
+ return true;
+}
 static bool irxTTTFastIOApplyKorea(u8* ram,u32 base)
 {
  u8* code;u32 check,limit,old_check,old_limit;
@@ -1110,6 +1123,7 @@ static bool irxTTTFastIOApplyKorea(u8* ram,u32 base)
 }
 static unsigned irxTTTFastIOOwned(const u8* ram,u32* bases)
 {
+ if(s_ttt_fast_io_early_jp)return ttt_fastio_owned_modules_layout(ram,ps2_exposed_iop_ram,bases,s_ttt_fast_io_early_jp->text_size,0xd90u,0x1124b4u);
  return s_ttt_fast_io_korea?ttt_fastio_owned_modules_layout(ram,ps2_exposed_iop_ram,bases,0x9ae0u,0xcf0u,0x112484u):ttt_fastio_owned_modules(ram,ps2_exposed_iop_ram,bases);
 }
 static bool irxTTTFastIOApply(u32 base, bool registration)
@@ -1119,6 +1133,7 @@ static bool irxTTTFastIOApply(u32 base, bool registration)
  u32 check, limit, bank, old_check, old_limit;
  bool large, expanded, upgrade;
  unsigned i;
+ if(s_ttt_fast_io_early_jp)return ram && psxCpu?irxTTTFastIOApplyEarlyJp(ram,base):false;
  if (s_ttt_fast_io_korea)return ram && psxCpu?irxTTTFastIOApplyKorea(ram,base):false;
  if (!ram || !psxCpu || (base & 3) || base >= ps2_exposed_iop_ram ||
   TTT_FASTIO_MODULE_SIZE > ps2_exposed_iop_ram - base)
@@ -1207,14 +1222,15 @@ static int sysmem_AllocSysMemory_FastIO(void)
 static int sifcmd_RegisterRpc_FastIO(void)
 {
  u32 bases[TTT_FASTIO_MAX_MODULES], base;
+ u32 callback=s_ttt_fast_io_early_jp?s_ttt_fast_io_early_jp->rpc_callback:0xd0u;
  unsigned count, i;
  u8* ram;
- if (!s_ttt_fast_io_enabled || a1 != 0x80000601u || a2 < 0xd0u)
+ if (!s_ttt_fast_io_enabled || a1 != 0x80000601u || a2 < callback)
   return 0;
  ram = irxTTTFastIORam();
  if (!ram)
   return 0;
- base = (a2 - 0xd0u) & 0x1fffffffu;
+ base = (a2 - callback) & 0x1fffffffu;
  count = irxTTTFastIOOwned(ram,bases);
  for (i = 0; i < count; i++)
   if (bases[i] == base)

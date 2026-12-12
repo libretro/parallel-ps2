@@ -19,7 +19,7 @@ static void regional_policy_checks(void)
  static const struct { const char* serial; uint32_t crc; } builds[] = {
   {"SLUS-20001",0x67454C1Eu}, {"SLUS-20001",0xE84C9242u},
   {"SCES-50001",0x0DD8941Cu}, {"SCES-50001",0xD07E8F35u},
-  {"SLPS-20015",0x06979F19u},{"SCPS-56002",0xD73A8856u}
+  {"SLPS-20015",0x06979F19u}, {"SLPS-20015",0x40DA9BB8u}, {"SLPS-20015",0x844B58EEu},{"SCPS-56002",0xD73A8856u}
  };
  size_t i, j;
  for (i = 0; i < sizeof(builds)/sizeof(builds[0]); i++)
@@ -40,10 +40,6 @@ static void regional_policy_checks(void)
   assert(!lrps2_patch_manager_ttt_fast_io("WRONG",builds[i].crc,"Auto",1));
   assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc^1u,"Auto",1));
  }
- assert(!ttt_fastio_identity(0x40DA9BB8u));
- assert(!ttt_fastio_identity(0x844B58EEu));
- assert(!lrps2_patch_manager_ttt_fast_io("SLPS-20015",0x40DA9BB8u,"Auto",1));
- assert(!lrps2_patch_manager_ttt_fast_io("SLPS-20015",0x844B58EEu,"Auto",1));
 }
 
 static void korean_offset_checks(void)

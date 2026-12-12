@@ -51,8 +51,8 @@ static const uint32_t ttt_fastio_old_bank_words[15] = {
 /* The caller bounds the complete profile before borrowing guest RAM.
  * Inverse IRX relocation, without keeping any copy of guest instructions.
  * HI16 must use its paired signed LO16, including carry across bit15. */
-static uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
- uint32_t base, const TttFastIOProfile* profile, int expanded, uint32_t check_off, uint32_t limit_off)
+static uint64_t ttt_fastio_fingerprint_geometry_words(const unsigned char* code,
+ uint32_t base, const TttFastIOProfile* profile, int expanded, uint32_t check_off, uint32_t limit_off, uint32_t canonical_check, uint32_t canonical_limit)
 {
  uint32_t off, word, low, address;
  size_t hi = 0, lo = 0, j26 = 0, r32 = 0, imports = 0, stubs = 0;
@@ -103,9 +103,9 @@ static uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
    stubs++;
   }
   if (off == check_off)
-   word = TTT_FASTIO_OLD_CHECK;
+   word = canonical_check;
   if (off == limit_off)
-   word = TTT_FASTIO_OLD_LIMIT;
+   word = canonical_limit;
   if (expanded)
   {
    unsigned bank_word;
@@ -116,6 +116,22 @@ static uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
   hash = (hash ^ word) * 1099511628211ULL;
  }
  return hash;
+}
+
+static uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
+ uint32_t base,const TttFastIOProfile* profile,int expanded,uint32_t check_off,uint32_t limit_off)
+{
+ return ttt_fastio_fingerprint_geometry_words(code,base,profile,expanded,check_off,limit_off,TTT_FASTIO_OLD_CHECK,TTT_FASTIO_OLD_LIMIT);
+}
+
+static int ttt_fastio_matches_hash_words(const unsigned char* code,uint32_t base,
+ const TttFastIOProfile* profile,uint64_t expected,uint32_t check_off,uint32_t limit_off,
+ uint32_t canonical_check,uint32_t canonical_limit)
+{
+ uint32_t check=ttt_fastio_word(code+check_off),limit=ttt_fastio_word(code+limit_off);
+ if(!((check==canonical_check && limit==canonical_limit) ||
+      (check==canonical_check+16u && limit==canonical_limit+16u)))return 0;
+ return expected && ttt_fastio_fingerprint_geometry_words(code,base,profile,0,check_off,limit_off,canonical_check,canonical_limit)==expected;
 }
 
 static uint64_t ttt_fastio_fingerprint_geometry(const unsigned char* code,
