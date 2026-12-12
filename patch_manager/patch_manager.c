@@ -1246,6 +1246,6 @@ int lrps2_patch_manager_ttt_texture_detail(uint32_t crc, int enabled,
  size_t i;
  for(i=0;i<COUNT(ttt_texture_profiles);i++)
   if(ttt_texture_profiles[i].crc==crc)
-   return ttt_texture_apply(&ttt_texture_profiles[i],enabled,ram,size,write_word,TTT_TEXTURE_ASSET_HASH);
+   return ttt_texture_apply(&ttt_texture_profiles[i],enabled,ram,size,write_word);
  return 0;
 }

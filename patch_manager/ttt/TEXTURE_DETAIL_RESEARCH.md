@@ -1,76 +1,192 @@
-# Authored higher-detail stage materials
+# Authored higher-resolution stage materials
 
-Enabled Tekken Graphics Enhancements profiles remap Temple's 48
-32x32 railing-ornament strips to the existing 64x64 ornament. TEX0, CLAMP and
-the stored normalized UV coordinates move together. No new texture upload,
-replacement artwork, guest executable hook, allocation or retained RAM pointer
-is needed. The 64x64 variant uses its own authored palette/shading.
+Tekken Graphics Enhancements is a separate, disabled-by-default option. It
+does not require Display Enhancements or Code Optimizations. This table covers
+67 material locations across 14 stages (1953 strips and
+11177 stored UV pairs), using higher-resolution images already uploaded by
+the game. The work audits all 20 normal stages; it does not replace every texture.
+No character remaps are included in this stage patch.
 
-The feature is deliberately limited to this verified pair. Texture 87 in the
-research contact sheet is a separate 256x256 statue atlas, not a higher-resolution
-version of the urn, wall or railing artwork.
+Each remap moves TEX0, CLAMP and normalized UVs together. Wrapping stays
+wrapping rather than becoming clamping; non-power-of-two clamped regions are
+supported. Pixel coordinates account for both source and destination texture
+addressing extents. TCC and the original texture function remain unchanged
+except for the explicitly reviewed tint cases below. There are no additional
+texture uploads, draw calls, guest executable hooks, allocations, locks,
+pipeline creation or retained guest pointers.
 
-## Source evidence
+## Original-color corrections
 
-USA v2.00 archive 217, geometry part 4, is 1,201,200 bytes. Its SHA-256 is
-`b01732e6ac0ff1cfea7f9fe362b340b4f298cb7e46a9612d34ffd55cfce43e2e`.
-The corresponding texture archive is 216. Early Japanese builds use files
-214/213 instead. All eight builds' geometry/texture payloads after their
-region-dependent first scrambled sector match the USA files exactly; the
-background part and relevant texture bank lie entirely beyond that sector.
+- Review #31 uses the original CLUT with the authored higher-resolution image.
+- #17 uses an existing resident gray palette. Its source/target are different
+  index formats, so blindly copying the old CLUT would not work.
+- #3 scales existing vertex RGB, preserving its original modulation and alpha.
+- #18/#20/#22 retain the brown/green/orange colors through per-draw RGB tinting.
+- #29 uses the resident higher-resolution yellow light rather than the red
+  candidate, with a matching tint; this also applies to its night-stage copy.
 
-The low-detail material TEX0 values are `200124269d408120` and
-`200124469d408120`, with CLAMP rectangles [0,32..32,64] and [0,64..32,96].
-The existing high-detail material is `20012a669d4080c0`, rectangle [0,0..64,64].
-All use 128x1024 addressing extents; those extents are not their effective
-artwork resolution. UV remapping is S'=2*S and T'=2*(T-old_y/1024).
+The tint recipes quantize factors to the GS's 1/128 color units. A decal-to-
+modulate change is permitted only for an unlit source with neutral RGB and
+unity alpha (all four components 128), checked across every source color
+UNPACK. Alpha bytes are preserved. Existing modulated colors are scaled rather
+than replaced. Every revised comparison was explicitly reviewed and approved.
 
-3569 material records were checked against the loaded background. Their CLAMP
-regions match the disc; TEX0 differs only by the common GS relocation. Three
-decoded source samples match the runtime RGB pixels exactly. The captured GS
-TEX1 values are 0x61/0x1: MXL=0 and K=0, without hardware mipmapping or bias.
-Thus this change selects an authored alternative; it does not disable a newly
-discovered distance-based background LOD selector.
+## Held candidates
 
-## Ownership and restoration
+Review #4 (Law's repeated ornamental trim) remains original: its higher image
+occupies an atlas region beginning at x=416, which is not aligned for a 64-pixel
+region repeat. Clamping it would break the original repeated pattern. It needs
+geometry or atlas handling first. Reviews #9/#10 retain their original material
+because a satisfactory color/appearance correction has not been verified.
 
-Eight CRC-specific, independently extracted three-word mesh getters identify
-the current asset pointer. The complete 576-word edit set must be entirely
-original or entirely enhanced; mixed/unknown sets decline. GS relocation is
-derived separately for each representation and applied modulo the 14-bit
-texture/palette fields.
+## Source pairs
 
-Before a mutation, a normalized FNV-1a word fingerprint covers the whole asset.
-The 3569 loader-relocated TEX0 pairs and owned edit words are zeroed for that
-fingerprint; all owned values are checked separately. Stock MSCAL 0 words are
-expected at their loaded program-0x50 value. The normalized fingerprint is
-`e6ed91cad12d9024`. Any other source/layout declines without writes. The next
-stage can reuse the same RAM address without inheriting a cached decision.
-Already-correct states require no hash scan or writes.
+USA v2.00 geometry archives are 189 + stage*7, part 4; texture archives are
+188 + stage*7. Early Japan uses archive numbers three lower. Effective artwork
+rectangles below are distinct from the TEX0 TW/TH addressing extents.
 
-The frontend invokes the remap only while EE/GS work is quiescent, through its
-existing guarded patch callback and RAM unprotect/invalidation writer. It also
-calls the function with the enhancement disabled, which restores exact original
-TEX0/CLAMP/UV words. Existing display-mode savestate compatibility rules remain:
-this feature does not permit loading a progressive-owned state with Display OFF.
+| Stage | Original TEX0 | Authored higher TEX0 | Effective pixels | Correction |
+| --- | --- | --- | --- | --- |
+| Paul | `0x2001702699408260` | `0x200170069d408020` | 64x32 -> 128x64 | authored palette |
+| Paul | `0x20016b469d408260` | `0x20016e869d408160` | 32x32 -> 64x64 | authored palette |
+| Paul | `0x200168669d408280` | `0x20016e869d408160` | 32x32 -> 64x64 | authored palette |
+| Law (new) | `0x2001f2e695408840` | `0x2001eb6699420380` | 32x32 -> 64x64 | authored palette |
+| Law (new) | `0x2001eb26a5420400` | `0x2001eb46a5420300` | 64x32 -> 128x64 | authored palette |
+| Law (new) | `0x2001f52d99420580` | `0x2001f8cddd308900` | 64x64 -> 128x128 | authored palette |
+| Law (new) | `0x2001f286a5420500` | `0x2001ee66a5420500` | 16x32 -> 32x64 | authored palette |
+| Law (new) | `0x2001f6e695408820` | `0x2001eb6699420380` | 32x32 -> 64x64 | RGB [189, 97, 80] |
+| Law (new) | `0x2001f7069d408860` | `0x2001f146a5420480` | 32x32 -> 64x64 | authored palette |
+| Law (new) | `0x2001f70695408860` | `0x2001f146a5420480` | 32x32 -> 64x64 | authored palette |
+| Law (new) | `0x2001f4e6a5420500` | `0x2001ef86a5420480` | 64x16 -> 128x32 | authored palette |
+| Law (new) | `0x2001ef66a5420380` | `0x2001ed06a5420280` | 64x64 -> 128x128 | authored palette |
+| Law (new) | `0x2001ebe699420400` | `0x2001f506a5420200` | 64x64 -> 128x128 | authored palette |
+| Yoshimitsu (light snow) | `0x20020d6695408440` | `0x20020d469d408420` | 32x16 -> 128x64 | authored palette |
+| Ling | `0x20016dc555408280` | `0x20016a2599408040` | 32x32 -> 64x64 | authored palette |
+| Ling | `0x200168069d4081c0` | `0x20016cc69d4081a0` | 16x16 -> 32x32 | authored palette |
+| Ling | `0x20016dc55d408280` | `0x20016a2599408040` | 32x32 -> 64x64 | authored palette |
+| Hwoarang / Temple | `0x20012aa69d408180` | `0x20012ae69d4080c0` | 16x32 -> 32x64 | authored palette |
+| Hwoarang / Temple | `0x20012f26a53208a0` | `0x200124669d4080c0` | 64x64 -> 96x96 | authored palette |
+| Hwoarang / Temple | `0x200125469d408180` | `0x200127269d408160` | 32x16 -> 64x32 | authored palette |
+| Hwoarang / Temple | `0x200124269d408120` | `0x20012da6994080a0` | 32x32 -> 64x64 | authored palette |
+| Hwoarang / Temple | `0x200124469d408120` | `0x20012a66994080c0` | 32x32 -> 64x64 | authored palette |
+| Lei | `0x2001e8a69d408500` | `0x2001f7c69d408460` | 32x32 -> 64x64 | authored palette |
+| Lei | `0x2001fa26a5420ec0` | `0x2001f5cea1410300` | 32x64 -> 64x128 | authored palette |
+| Lei | `0x2001f7269d408440` | `0x2001f526a1410140` | 64x64 -> 128x128 | authored palette |
+| Lei | `0x2002068695310880` | `0x2001f026a14100c0` | 32x32 -> 128x128 | resident gray CLUT |
+| Lei | `0x20020686a1310880` | `0x2001f026a14100c0` | 32x32 -> 128x128 | resident gray CLUT |
+| Lei | `0x2001f1ae9d408540` | `0x20020286a1310b00` | 32x32 -> 128x128 | RGB [94, 69, 47] |
+| Lei | `0x2001e8a695408500` | `0x2001f7c69d408460` | 32x32 -> 64x64 | authored palette |
+| Lei | `0x2001ef66a5420ec0` | `0x20020286a1310b00` | 32x32 -> 128x128 | RGB [55, 92, 66] |
+| Lei | `0x2001ee0ea5420ec0` | `0x2001edcea5420e40` | 32x32 -> 57x57 | authored palette |
+| Lei | `0x2001ef46a5420ec0` | `0x20020286a1310b00` | 32x32 -> 128x128 | RGB [185, 109, 44] |
+| Lei | `0x2001eb66a5420ec0` | `0x20020286a1310b00` | 32x32 -> 128x128 | authored palette |
+| Ogre | `0x2000ef66a54205c0` | `0x2000e846a54205c0` | 16x128 -> 32x256 | authored palette |
+| School (evening) | `0x20019686a53205e0` | `0x20019706a5320360` | 32x32 -> 64x64 | authored palette |
+| Nina (day) | `0x2001c0a6a5420500` | `0x2001c0c69d4081a0` | 32x128 -> 64x256 | authored palette |
+| Nina (day) | `0x2001c686a5420500` | `0x2001c9869d4080a0` | 32x16 -> 64x32 | authored palette |
+| Nina (day) | `0x2001c3e6a5420500` | `0x2001c9869d4080a0` | 32x16 -> 64x32 | authored palette |
+| Nina (day) | `0x2001c4269d4080c0` | `0x2001c9869d4080a0` | 32x16 -> 64x32 | authored palette |
+| Nina (day) | `0x2001c4251d4080c0` | `0x2001c9869d4080a0` | 32x16 -> 64x32 | authored palette |
+| Nina (day) | `0x2001c18e9d408040` | `0x2001cc0ea1310240` | 64x64 -> 128x128 | authored palette |
+| Nina (day) | `0x2001cc8ea1310340` | `0x2001cc0ea1310240` | 32x32 -> 128x128 | RGB [57, 44, 2] |
+| Nina (day) | `0x2001c3269d408060` | `0x2001c5a69d4080a0` | 64x16 -> 128x32 | authored palette |
+| Nina (day) | `0x2001c1ce9d4080c0` | `0x2001c2869d408080` | 32x16 -> 128x64 | original CLUT |
+| King | `0x200198855d408100` | `0x200198c5994080c0` | 32x32 -> 64x64 | authored palette |
+| King | `0x2001a2869d308180` | `0x2001a0069d3081e0` | 32x32 -> 64x64 | authored palette |
+| King | `0x20019905994080a0` | `0x20019a65dd408000` | 64x64 -> 128x128 | authored palette |
+| Heihachi | `0x200213859d408500` | `0x20020e65dd4084a0` | 16x64 -> 32x128 | authored palette |
+| Heihachi | `0x20020ea59d4084c0` | `0x20021046a1410340` | 32x64 -> 64x128 | authored palette |
+| Heihachi | `0x2002132699408420` | `0x20020e869d4101c0` | 64x64 -> 128x128 | authored palette |
+| Heihachi | `0x200213a561410300` | `0x20021205a1410100` | 128x32 -> 256x64 | authored palette |
+| Heihachi | `0x200214ed55308640` | `0x2002156599308600` | 32x32 -> 64x64 | authored palette |
+| Law (old) | `0x20016fc69d4081c0` | `0x200169a69d4081e0` | 32x32 -> 64x64 | authored palette |
+| Law (old) | `0x20016fc6954081c0` | `0x200169a69d4081e0` | 32x32 -> 64x64 | authored palette |
+| Law (old) | `0x20016dc69d408080` | `0x20016b669d4081a0` | 64x16 -> 128x32 | authored palette |
+| Law (old) | `0x200167e69d408180` | `0x200170869d3083a0` | 64x64 -> 128x128 | authored palette |
+| Nina (night) | `0x2001c0e6a1410200` | `0x2001c766a1410180` | 64x64 -> 128x128 | authored palette |
+| Nina (night) | `0x2001c0c6a1410200` | `0x2001c9a6a1410300` | 32x16 -> 64x32 | authored palette |
+| Nina (night) | `0x2001c706a1410200` | `0x2001c9a6a1410300` | 32x16 -> 64x32 | authored palette |
+| Nina (night) | `0x2001c746a1410200` | `0x2001c9a6a1410300` | 32x16 -> 64x32 | authored palette |
+| Nina (night) | `0x2001c74521410200` | `0x2001c9a6a1410300` | 32x16 -> 64x32 | authored palette |
+| Nina (night) | `0x2001c02ea14100c0` | `0x2001ccaea13103c0` | 64x64 -> 128x128 | authored palette |
+| Nina (night) | `0x2001cd2ea13104c0` | `0x2001ccaea13103c0` | 32x32 -> 128x128 | RGB [57, 44, 2] |
+| Nina (night) | `0x2001c606a1410300` | `0x2001c886a1410280` | 64x16 -> 128x32 | authored palette |
+| Nina (night) | `0x2001c96ea1410300` | `0x2001c446a1410200` | 32x16 -> 128x64 | original CLUT |
+| Nina (night) | `0x2001c3e6a1410180` | `0x2001c406a1410280` | 32x128 -> 64x256 | authored palette |
+| Yoshimitsu (heavy snow) | `0x2001c56695408440` | `0x2001c5a69d408420` | 32x16 -> 128x64 | authored palette |
 
-## Validation scope
+## Ownership and regional evidence
 
-USA slot 109 supplies the actual Temple runtime proof on GSdx Vulkan and
-paraLLEl-GS. The full loaded asset restores and re-enables byte-for-byte through
-the public API. The synthetic C89 unit fixture exercises all eight getter
-identities, five GS relocation bases including wraparound, idempotence, every
-owned word on enable/restore, whole-asset corruption and bounds rejection.
-It contains no retail asset bytes. Native sanitizer, ARM64/QEMU, Windows and
-MinGW/Apple build checks cover the host implementation. Regional source identity
-is established independently; it is not a claim of eight live Temple captures.
+Each supported executable retains its exact three-word background getter
+guard. Its independently mapped u16 stage ID selects the descriptor. Before
+a mutation, the complete asset must match its normalized 64-bit FNV fingerprint
+and a complete original, current or legacy edit representation. All material
+TEX0 words remain in the fingerprint, with the common 14-bit GS relocation
+removed from TBP and CBP independently. Original edit words are reconstructed
+for hashing. Only the known native MSCAL 0/0x50 conversion and RO01/RO02 cache
+header tags are normalized. Mixed/unknown images cannot authorize writes.
+Already-correct recognized edit sets need no full-image rehash or writes.
 
-## Independent Graphics Enhancements option
+The background and each selected material's owning texture upload set were
+compared across eight regional sources. All selections match except both
+Yoshimitsu sky stages in Japan 1.20/2.00/3.00: those contain different backgrounds
+and textures. Their unknown image fails closed and remains original. A separate
+mapping is required; the asset guard is not bypassed. Other regional pack
+differences belong to unrelated resources, not the selected owning upload set.
+Regional first-sector decryption was independently validated through a unique
+pack header, complete bounds and the existing LCG, rather than assuming the
+USA initial key applies to another release.
 
-`pcsx2_patch_ttt_graphics` is a dedicated per-game disabled/enabled option,
-default disabled, visible for all eight exact texture-detail CRC profiles.
-It owns material remaps independently from Display Enhancements and Code
-Optimizations, including original interlaced output. Restart content after
-changing it. Existing display-mode state compatibility still applies; material
-ownership itself supports exact restoration from an enhanced state when the
-graphics setting is disabled.
+## Reproducibility
+
+The generated header is included, so building the core needs no disc or Python.
+To reproduce it with Python 3.10+ and an owned USA v2.00 BIN/ISO image:
+
+```
+python3 tools/ttt_texture_detail.py --disc /path/to/your/disc.bin --check
+```
+
+Omit `--check` to regenerate the header. The tool memory-maps the image and
+validates the exact executable, source geometry and texture-pack SHA-256 values
+before emitting anything. The small recipe file specifies the curated material
+pairs, rectangles, palettes and integer tint values; the runtime template keeps
+the ownership implementation readable. UV/color edits and legacy compatibility
+are re-derived from the disc, not copied from the generated word table.
+
+## Validation
+
+- Actual USA v2.00 Practice Mode selection of all 14 affected stages.
+- 56 combined-core GSdx Vulkan/paraLLEl-GS ON/OFF runs: each complete loaded
+  background matches its generated expected image byte-for-byte, accounting
+  only for GS relocation and existing native resource-cache state.
+- 268 original/higher texture samples match live VRAM exactly on both backends.
+- Three color-sensitive stages: 300-frame controlled playback on each backend,
+  then fresh-session restoration of the enhanced savestate with graphics OFF.
+  All six playback and six restoration runs preserve the exact expected asset.
+- Actual source-asset harness: 336 stage/profile/relocation cases, including
+  14-bit wrap, exact enable/restore and legacy/native-cache composition.
+- Repository synthetic fixture: 4,608 single-word corruption checks across
+  original/current/legacy states; idempotence, whole-image ownership and bounds.
+- Native C89 ASan/UBSan, ARM64/QEMU, native Windows/MinGW, Apple/C++98;
+  full Make/CMake, common patch suites and MinGW/Apple translation-unit shapes.
+- Portable disc-to-header regeneration produces identical numeric data,
+  descriptors and runtime code. The loaded runtime sections of the rebuilt
+  core are identical (only debug metadata/build ID changes).
+
+Live renderer captures above are USA v2.00. Regional source equivalence and the
+eight guarded profiles are separately checked; this is not a claim that every
+regional disc was played through every stage. No installed core is replaced by
+the validation tools.
+
+This selects authored higher-resolution alternatives. It is not evidence of
+a newly discovered background mip/LOD selector. Force Texture LOD0's existing
+ground behavior is independent. Character candidates remain a separate audit.
+
+## Original Temple compatibility
+
+The previously delivered two 32x32 railing variants have a complete legacy
+representation. Imported old states migrate to the newly reviewed higher
+variant; disabling restores all original fields, including old remap fields.
+The old 576-word representation and its original addressing extents are
+reconstructed by two legacy recipes. Texture 87 from the old Temple contact
+sheet remains a separate 256x256 statue atlas, not an upgrade for unrelated art.

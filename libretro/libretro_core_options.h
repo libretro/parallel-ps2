@@ -1522,7 +1522,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_ttt_graphics",
       "Patch Manager > Tekken Tag Tournament - Graphics Enhancements",
       "Graphics Enhancements",
-      "Selects verified higher-detail stage materials already present in the game. Currently upgrades Temple railing ornaments from 32x32 to 64x64 with matching texture coordinates. Independent of Display Enhancements and Code Optimizations; supports all eight verified regional builds. Disabled preserves the original materials. Restart content to apply changes.",
+      "Selects verified higher-resolution stage materials already present in the game, including architecture, foliage, sky and light effects. Texture coordinates and wrapping move with each material. Independent of Display Enhancements and Code Optimizations; exact stage-asset guards preserve unknown variants. Disabled restores the original materials. Restart content to apply changes.",
       NULL,
       "patch_manager",
       {

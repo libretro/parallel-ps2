@@ -1,0 +1,1682 @@
+{
+  "format": 1,
+  "source_elf_sha256": "8057ac6ffcdbe86f1956804797be85fca808811bf9ceb5e9e8dac1e4b05f889a",
+  "profiles": [
+    {
+      "crc": "0x0DD8941C",
+      "getter": "0x003681D8",
+      "pointer": "0x0087D4F0",
+      "words": [
+        "0x3C030088",
+        "0x03E00008",
+        "0x8C62D4F0"
+      ],
+      "stage": "0x5f9bb6"
+    },
+    {
+      "crc": "0xD07E8F35",
+      "getter": "0x003681D8",
+      "pointer": "0x0087D4F0",
+      "words": [
+        "0x3C030088",
+        "0x03E00008",
+        "0x8C62D4F0"
+      ],
+      "stage": "0x5f9bb6"
+    },
+    {
+      "crc": "0x40DA9BB8",
+      "getter": "0x00426590",
+      "pointer": "0x0084F570",
+      "words": [
+        "0x3C030085",
+        "0x03E00008",
+        "0x8C62F570"
+      ],
+      "stage": "0x697b36"
+    },
+    {
+      "crc": "0x844B58EE",
+      "getter": "0x004265C0",
+      "pointer": "0x0084FA70",
+      "words": [
+        "0x3C030085",
+        "0x03E00008",
+        "0x8C62FA70"
+      ],
+      "stage": "0x698036"
+    },
+    {
+      "crc": "0x06979F19",
+      "getter": "0x00366EF0",
+      "pointer": "0x0079D2F0",
+      "words": [
+        "0x3C03007A",
+        "0x03E00008",
+        "0x8C62D2F0"
+      ],
+      "stage": "0x5e5bb6"
+    },
+    {
+      "crc": "0xD73A8856",
+      "getter": "0x00368850",
+      "pointer": "0x00875DF0",
+      "words": [
+        "0x3C030087",
+        "0x03E00008",
+        "0x8C625DF0"
+      ],
+      "stage": "0x5f24b6"
+    },
+    {
+      "crc": "0xE84C9242",
+      "getter": "0x00367810",
+      "pointer": "0x008794F0",
+      "words": [
+        "0x3C030088",
+        "0x03E00008",
+        "0x8C6294F0"
+      ],
+      "stage": "0x5f5bb6"
+    },
+    {
+      "crc": "0x67454C1E",
+      "getter": "0x00367898",
+      "pointer": "0x008795F0",
+      "words": [
+        "0x3C030088",
+        "0x03E00008",
+        "0x8C6295F0"
+      ],
+      "stage": "0x5f5cb6"
+    }
+  ],
+  "assets": [
+    {
+      "stage": 0,
+      "geometry_sha256": "fdea03a27f650d6abcc15cf9d192afb61661fdf549a6c9ea6e4ebff4489628a8",
+      "texture_pack_sha256": "866812bf11ab74b7be992929e3946cf49c1b4421396e8639a192b01ed5287f13",
+      "recipes": [
+        {
+          "original_tex0": "0x2001702699408260",
+          "original_clamp": "0x7c000003fb",
+          "authored_tex0": "0x200170069d408020",
+          "authored_clamp": "0xfc000007fb",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            128,
+            64
+          ],
+          "desired_tex0": "0x200170069d408020",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x20016b469d408260",
+          "original_clamp": "0x1fc600fc20a",
+          "authored_tex0": "0x20016e869d408160",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            32,
+            96,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x20016e869d408160",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x200168669d408280",
+          "original_clamp": "0x1fc6007c00a",
+          "authored_tex0": "0x20016e869d408160",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            0,
+            96,
+            32,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x20016e869d408160",
+          "tint_rgb": null,
+          "review_id": 1
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 1,
+      "geometry_sha256": "0ec65f607ecaaa076ded1bedc08f57b59d8666969f9269de14a2f62f4e9e1e7e",
+      "texture_pack_sha256": "7dc0b7a3a0f1e0578588be19aeea529b1603d289ed38100ef7cae5555b8257d4",
+      "recipes": [
+        {
+          "original_tex0": "0x2001f2e695408840",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x2001eb6699420380",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x2001eb6699420380",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001eb26a5420400",
+          "original_clamp": "0x17c400fc00a",
+          "authored_tex0": "0x2001eb46a5420300",
+          "authored_clamp": "0x27c606fd40a",
+          "original_rectangle": [
+            0,
+            64,
+            64,
+            96
+          ],
+          "target_rectangle": [
+            320,
+            96,
+            448,
+            160
+          ],
+          "desired_tex0": "0x2001eb46a5420300",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001f52d99420580",
+          "original_clamp": "0x3f0003ff",
+          "authored_tex0": "0x2001f8cddd308900",
+          "authored_clamp": "0x7f0007ff",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001f8cddd308900",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001f286a5420500",
+          "original_clamp": "0x23c702fcb0a",
+          "authored_tex0": "0x2001ee66a5420500",
+          "authored_clamp": "0x1bc3037cc0a",
+          "original_rectangle": [
+            176,
+            112,
+            192,
+            144
+          ],
+          "target_rectangle": [
+            192,
+            48,
+            224,
+            112
+          ],
+          "desired_tex0": "0x2001ee66a5420500",
+          "tint_rgb": null,
+          "review_id": 2
+        },
+        {
+          "original_tex0": "0x2001f6e695408820",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x2001eb6699420380",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x2001eb6699420380",
+          "tint_rgb": [
+            189,
+            97,
+            80
+          ],
+          "review_id": 3
+        },
+        {
+          "original_tex0": "0x2001f7069d408860",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x2001f146a5420480",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x2001f146a5420480",
+          "tint_rgb": null,
+          "review_id": 5
+        },
+        {
+          "original_tex0": "0x2001f70695408860",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x2001f146a5420480",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x2001f146a5420480",
+          "tint_rgb": null,
+          "review_id": 5
+        },
+        {
+          "original_tex0": "0x2001f4e6a5420500",
+          "original_clamp": "0xbc2037ca0a",
+          "authored_tex0": "0x2001ef86a5420480",
+          "authored_clamp": "0x7c004fcc0a",
+          "original_rectangle": [
+            160,
+            32,
+            224,
+            48
+          ],
+          "target_rectangle": [
+            192,
+            0,
+            320,
+            32
+          ],
+          "desired_tex0": "0x2001ef86a5420480",
+          "tint_rgb": null,
+          "review_id": 6
+        },
+        {
+          "original_tex0": "0x2001ef66a5420380",
+          "original_clamp": "0x1fc400fc00a",
+          "authored_tex0": "0x2001ed06a5420280",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x2001ed06a5420280",
+          "tint_rgb": null,
+          "review_id": 7
+        },
+        {
+          "original_tex0": "0x2001ebe699420400",
+          "original_clamp": "0xfc000003fb",
+          "authored_tex0": "0x2001f506a5420200",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x2001f506a5420200",
+          "tint_rgb": null,
+          "review_id": 8
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 2,
+      "geometry_sha256": "69e7f19d176c72d8df8a55a6da7df75ea9c1f32bd721ec668212bdda716a72e2",
+      "texture_pack_sha256": "8226fbb76c7f320b8d8ac7d83a956a2dd9a60e24e3f5a85d9ee6154cf17d9b70",
+      "recipes": [
+        {
+          "original_tex0": "0x20020d6695408440",
+          "original_clamp": "0x3c000001fb",
+          "authored_tex0": "0x20020d469d408420",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x20020d469d408420",
+          "tint_rgb": null,
+          "review_id": null
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 3,
+      "geometry_sha256": "66a9354b3d5367059b0fb537b5a0e1824f6691ef4e3dac46300db1a38a715a60",
+      "texture_pack_sha256": "cacb830685412f5de8164dcd6e49480968e4e362fee82e9e8197360d1bb64318",
+      "recipes": [
+        {
+          "original_tex0": "0x20016dc555408280",
+          "original_clamp": "0x1f0001ff",
+          "authored_tex0": "0x20016a2599408040",
+          "authored_clamp": "0x3f0003ff",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20016a2599408040",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x200168069d4081c0",
+          "original_clamp": "0x13c401fc70a",
+          "authored_tex0": "0x20016cc69d4081a0",
+          "authored_clamp": "0x1fc601fc60a",
+          "original_rectangle": [
+            112,
+            64,
+            128,
+            80
+          ],
+          "target_rectangle": [
+            96,
+            96,
+            128,
+            128
+          ],
+          "desired_tex0": "0x20016cc69d4081a0",
+          "tint_rgb": null,
+          "review_id": 11
+        },
+        {
+          "original_tex0": "0x20016dc55d408280",
+          "original_clamp": "0x1f07c00e",
+          "authored_tex0": "0x20016a2599408040",
+          "authored_clamp": "0x3f0003ff",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20016a2599408040",
+          "tint_rgb": null,
+          "review_id": 12
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 4,
+      "geometry_sha256": "b01732e6ac0ff1cfea7f9fe362b340b4f298cb7e46a9612d34ffd55cfce43e2e",
+      "texture_pack_sha256": "3dcb02624846cd99131f48d1f61c72d89afb2b122f61989f3e815d3d4834d586",
+      "recipes": [
+        {
+          "original_tex0": "0x20012aa69d408180",
+          "original_clamp": "0x1fc6003c00a",
+          "authored_tex0": "0x20012ae69d4080c0",
+          "authored_clamp": "0x1fc4007c00a",
+          "original_rectangle": [
+            0,
+            96,
+            16,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            32,
+            128
+          ],
+          "desired_tex0": "0x20012ae69d4080c0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x20012f26a53208a0",
+          "original_clamp": "0xfc006fd80a",
+          "authored_tex0": "0x200124669d4080c0",
+          "authored_clamp": "0x27c401fc20a",
+          "original_rectangle": [
+            384,
+            0,
+            448,
+            64
+          ],
+          "target_rectangle": [
+            32,
+            64,
+            128,
+            160
+          ],
+          "desired_tex0": "0x200124669d4080c0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x200125469d408180",
+          "original_clamp": "0x17c5017c40a",
+          "authored_tex0": "0x200127269d408160",
+          "authored_clamp": "0x17c401fc40a",
+          "original_rectangle": [
+            64,
+            80,
+            96,
+            96
+          ],
+          "target_rectangle": [
+            64,
+            64,
+            128,
+            96
+          ],
+          "desired_tex0": "0x200127269d408160",
+          "tint_rgb": null,
+          "review_id": 13
+        },
+        {
+          "original_tex0": "0x200124269d408120",
+          "original_clamp": "0xfc2007c00a",
+          "authored_tex0": "0x20012da6994080a0",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            32,
+            32,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20012da6994080a0",
+          "tint_rgb": null,
+          "review_id": 14
+        },
+        {
+          "original_tex0": "0x200124469d408120",
+          "original_clamp": "0x17c4007c00a",
+          "authored_tex0": "0x20012a66994080c0",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            64,
+            32,
+            96
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20012a66994080c0",
+          "tint_rgb": null,
+          "review_id": 15
+        }
+      ],
+      "legacy_recipes": [
+        {
+          "original_tex0": "0x200124269d408120",
+          "original_clamp": "0xfc2007c00a",
+          "authored_tex0": "0x20012a66994080c0",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            32,
+            32,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20012a669d4080c0",
+          "tint_rgb": null,
+          "legacy_extent_override": true
+        },
+        {
+          "original_tex0": "0x200124469d408120",
+          "original_clamp": "0x17c4007c00a",
+          "authored_tex0": "0x20012a66994080c0",
+          "authored_clamp": "0xfc000003fb",
+          "original_rectangle": [
+            0,
+            64,
+            32,
+            96
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x20012a669d4080c0",
+          "tint_rgb": null,
+          "legacy_extent_override": true
+        }
+      ]
+    },
+    {
+      "stage": 5,
+      "geometry_sha256": "646e5a0d3ca5607b95f0f92bf3d3005fccbf84cb497682a3f1291038224bae6d",
+      "texture_pack_sha256": "39697df3d46061ef63175c6f4c810cf447d4eee3a08b07b0420a3d4d4d74275f",
+      "recipes": [
+        {
+          "original_tex0": "0x2001e8a69d408500",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x2001f7c69d408460",
+          "authored_clamp": "0xfc001fc40a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            64,
+            0,
+            128,
+            64
+          ],
+          "desired_tex0": "0x2001f7c69d408460",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001fa26a5420ec0",
+          "original_clamp": "0x17c2027c80a",
+          "authored_tex0": "0x2001f5cea1410300",
+          "authored_clamp": "0x39c683fcc0a",
+          "original_rectangle": [
+            128,
+            32,
+            160,
+            96
+          ],
+          "target_rectangle": [
+            192,
+            104,
+            256,
+            232
+          ],
+          "desired_tex0": "0x2001f5c6a1410300",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001f7269d408440",
+          "original_clamp": "0xfc001fc40a",
+          "authored_tex0": "0x2001f526a1410140",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            64,
+            0,
+            128,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001f526a1410140",
+          "tint_rgb": null,
+          "review_id": 16
+        },
+        {
+          "original_tex0": "0x2002068695310880",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x2001f026a14100c0",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001f106a14100c0",
+          "tint_rgb": null,
+          "review_id": 17
+        },
+        {
+          "original_tex0": "0x20020686a1310880",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x2001f026a14100c0",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001f106a14100c0",
+          "tint_rgb": null,
+          "review_id": 17
+        },
+        {
+          "original_tex0": "0x2001f1ae9d408540",
+          "original_clamp": "0x1fc6007c00a",
+          "authored_tex0": "0x20020286a1310b00",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            0,
+            96,
+            32,
+            128
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x20020286a1310b00",
+          "tint_rgb": [
+            94,
+            69,
+            47
+          ],
+          "review_id": 18
+        },
+        {
+          "original_tex0": "0x2001e8a695408500",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x2001f7c69d408460",
+          "authored_clamp": "0xfc001fc40a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            64,
+            0,
+            128,
+            64
+          ],
+          "desired_tex0": "0x2001f7c69d408460",
+          "tint_rgb": null,
+          "review_id": 19
+        },
+        {
+          "original_tex0": "0x2001ef66a5420ec0",
+          "original_clamp": "0xfc2037cc0a",
+          "authored_tex0": "0x20020286a1310b00",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            192,
+            32,
+            224,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x20020286a1310b00",
+          "tint_rgb": [
+            55,
+            92,
+            66
+          ],
+          "review_id": 20
+        },
+        {
+          "original_tex0": "0x2001ee0ea5420ec0",
+          "original_clamp": "0x1202917c40a",
+          "authored_tex0": "0x2001edcea5420e40",
+          "authored_clamp": "0x1a0301e040a",
+          "original_rectangle": [
+            64,
+            41,
+            96,
+            73
+          ],
+          "target_rectangle": [
+            64,
+            48,
+            121,
+            105
+          ],
+          "desired_tex0": "0x2001edcea5420e40",
+          "tint_rgb": null,
+          "review_id": 21
+        },
+        {
+          "original_tex0": "0x2001ef46a5420ec0",
+          "original_clamp": "0xfc203fce0a",
+          "authored_tex0": "0x20020286a1310b00",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            224,
+            32,
+            256,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x20020286a1310b00",
+          "tint_rgb": [
+            185,
+            109,
+            44
+          ],
+          "review_id": 22
+        },
+        {
+          "original_tex0": "0x2001eb66a5420ec0",
+          "original_clamp": "0xfc2047d00a",
+          "authored_tex0": "0x20020286a1310b00",
+          "authored_clamp": "0x27c203fc80a",
+          "original_rectangle": [
+            256,
+            32,
+            288,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            32,
+            256,
+            160
+          ],
+          "desired_tex0": "0x20020286a1310b00",
+          "tint_rgb": null,
+          "review_id": 23
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 6,
+      "geometry_sha256": "625a60a5824d9d0668668282071311b19e060496c4fd01e1fa973562de1b024c",
+      "texture_pack_sha256": "8074b2193fc593faba0380a44e2c3723c7b6e49535dabc829424a9b1177a4a31",
+      "recipes": [
+        {
+          "original_tex0": "0x2000ef66a54205c0",
+          "original_clamp": "0x37c604bd20a",
+          "authored_tex0": "0x2000e846a54205c0",
+          "authored_clamp": "0x4fc4053d30a",
+          "original_rectangle": [
+            288,
+            96,
+            304,
+            224
+          ],
+          "target_rectangle": [
+            304,
+            64,
+            336,
+            320
+          ],
+          "desired_tex0": "0x2000e846a54205c0",
+          "tint_rgb": null,
+          "review_id": null
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 7,
+      "geometry_sha256": "aad051a7be6d48ef750f53bd106b84c404374b6d54be872f0af307778473e246",
+      "texture_pack_sha256": "fb745bd8c86a0ba35193c012e8cdcc36bce734308af82776ad2c8dab0c6b7e5e",
+      "recipes": [
+        {
+          "original_tex0": "0x20019686a53205e0",
+          "original_clamp": "0x7c0017c40a",
+          "authored_tex0": "0x20019706a5320360",
+          "authored_clamp": "0xfc007fdc0a",
+          "original_rectangle": [
+            64,
+            0,
+            96,
+            32
+          ],
+          "target_rectangle": [
+            448,
+            0,
+            512,
+            64
+          ],
+          "desired_tex0": "0x20019706a5320360",
+          "tint_rgb": null,
+          "review_id": 24
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 9,
+      "geometry_sha256": "556ff57926a8ec9ee816c05e83c686d31ff82906e226b9fa8e4f24faa1433df2",
+      "texture_pack_sha256": "244868a23c69c7c107a79b7ebc82a8adcc9df0e0c9dba0a2860fe5c8269bbcd4",
+      "recipes": [
+        {
+          "original_tex0": "0x2001c0a6a5420500",
+          "original_clamp": "0x2fc4057d40a",
+          "authored_tex0": "0x2001c0c69d4081a0",
+          "authored_clamp": "0x4fc400fc00a",
+          "original_rectangle": [
+            320,
+            64,
+            352,
+            192
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            320
+          ],
+          "desired_tex0": "0x2001c0c69d4081a0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001c686a5420500",
+          "original_clamp": "0x17c503fce0a",
+          "authored_tex0": "0x2001c9869d4080a0",
+          "authored_clamp": "0x7c0017c20a",
+          "original_rectangle": [
+            224,
+            80,
+            256,
+            96
+          ],
+          "target_rectangle": [
+            32,
+            0,
+            96,
+            32
+          ],
+          "desired_tex0": "0x2001c9869d4080a0",
+          "tint_rgb": null,
+          "review_id": 25
+        },
+        {
+          "original_tex0": "0x2001c3e6a5420500",
+          "original_clamp": "0x17c5037cc0a",
+          "authored_tex0": "0x2001c9869d4080a0",
+          "authored_clamp": "0x7c0017c20a",
+          "original_rectangle": [
+            192,
+            80,
+            224,
+            96
+          ],
+          "target_rectangle": [
+            32,
+            0,
+            96,
+            32
+          ],
+          "desired_tex0": "0x2001c9869d4080a0",
+          "tint_rgb": null,
+          "review_id": 26
+        },
+        {
+          "original_tex0": "0x2001c4269d4080c0",
+          "original_clamp": "0x3c0007c00a",
+          "authored_tex0": "0x2001c9869d4080a0",
+          "authored_clamp": "0x7c0017c20a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            32,
+            0,
+            96,
+            32
+          ],
+          "desired_tex0": "0x2001c9869d4080a0",
+          "tint_rgb": null,
+          "review_id": 27
+        },
+        {
+          "original_tex0": "0x2001c4251d4080c0",
+          "original_clamp": "0xf07c00e",
+          "authored_tex0": "0x2001c9869d4080a0",
+          "authored_clamp": "0x7c0017c20a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            32,
+            0,
+            96,
+            32
+          ],
+          "desired_tex0": "0x2001c9869d4080a0",
+          "tint_rgb": null,
+          "review_id": 27
+        },
+        {
+          "original_tex0": "0x2001c18e9d408040",
+          "original_clamp": "0xfc001fc40a",
+          "authored_tex0": "0x2001cc0ea1310240",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            64,
+            0,
+            128,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001cc0ea1310240",
+          "tint_rgb": null,
+          "review_id": 28
+        },
+        {
+          "original_tex0": "0x2001cc8ea1310340",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x2001cc0ea1310240",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001cc06a1310240",
+          "tint_rgb": [
+            57,
+            44,
+            2
+          ],
+          "review_id": 29
+        },
+        {
+          "original_tex0": "0x2001c3269d408060",
+          "original_clamp": "0x3c001fc40a",
+          "authored_tex0": "0x2001c5a69d4080a0",
+          "authored_clamp": "0x1fc601fc00a",
+          "original_rectangle": [
+            64,
+            0,
+            128,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            96,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001c5a69d4080a0",
+          "tint_rgb": null,
+          "review_id": 30
+        },
+        {
+          "original_tex0": "0x2001c1ce9d4080c0",
+          "original_clamp": "0x3c001fc60a",
+          "authored_tex0": "0x2001c2869d408080",
+          "authored_clamp": "0x17c201fc00a",
+          "original_rectangle": [
+            96,
+            0,
+            128,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            32,
+            128,
+            96
+          ],
+          "desired_tex0": "0x2001c1ce9d408080",
+          "tint_rgb": null,
+          "review_id": 31
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 11,
+      "geometry_sha256": "9f8f8891bd4d054cb7b8f2cc63f41843f811c555f7cb2d3ce2b3f96cafce4629",
+      "texture_pack_sha256": "0a1a4bb9dde71653891fc2c66d95734ea87f793ba5887fcd63a2cfdd24191aba",
+      "recipes": [
+        {
+          "original_tex0": "0x200198855d408100",
+          "original_clamp": "0x1f07c00e",
+          "authored_tex0": "0x200198c5994080c0",
+          "authored_clamp": "0x3f0003ff",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x200198c5994080c0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001a2869d308180",
+          "original_clamp": "0x7c001fc60a",
+          "authored_tex0": "0x2001a0069d3081e0",
+          "authored_clamp": "0x13c100fc00a",
+          "original_rectangle": [
+            96,
+            0,
+            128,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            16,
+            64,
+            80
+          ],
+          "desired_tex0": "0x2001a0069d3081e0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x20019905994080a0",
+          "original_clamp": "0x3f0003ff",
+          "authored_tex0": "0x20019a65dd408000",
+          "authored_clamp": "0x7f0007ff",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            128,
+            128
+          ],
+          "desired_tex0": "0x20019a65dd408000",
+          "tint_rgb": null,
+          "review_id": 32
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 12,
+      "geometry_sha256": "f1874e1812f769312815ff4f9109058560304ba05a2ab81d2f5b9f4670fb1e3c",
+      "texture_pack_sha256": "93926d9d6651853da6132616d8b9ce9dce0607640966187b51c7164e4c566fa7",
+      "recipes": [
+        {
+          "original_tex0": "0x200213859d408500",
+          "original_clamp": "0x3f03c00e",
+          "authored_tex0": "0x20020e65dd4084a0",
+          "authored_clamp": "0x7f07c00e",
+          "original_rectangle": [
+            0,
+            0,
+            16,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            32,
+            128
+          ],
+          "desired_tex0": "0x20020e65dd4084a0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x20020ea59d4084c0",
+          "original_clamp": "0x3f07c00e",
+          "authored_tex0": "0x20021046a1410340",
+          "authored_clamp": "0x1fc000fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            128
+          ],
+          "desired_tex0": "0x20021046a1410340",
+          "tint_rgb": null,
+          "review_id": 33
+        },
+        {
+          "original_tex0": "0x2002132699408420",
+          "original_clamp": "0xfc000003fb",
+          "authored_tex0": "0x20020e869d4101c0",
+          "authored_clamp": "0x1fc000007fb",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            128,
+            128
+          ],
+          "desired_tex0": "0x20020e869d4101c0",
+          "tint_rgb": null,
+          "review_id": 34
+        },
+        {
+          "original_tex0": "0x200213a561410300",
+          "original_clamp": "0x1f1fc00e",
+          "authored_tex0": "0x20021205a1410100",
+          "authored_clamp": "0x3f3fc00e",
+          "original_rectangle": [
+            0,
+            0,
+            128,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            256,
+            64
+          ],
+          "desired_tex0": "0x20021205a1410100",
+          "tint_rgb": null,
+          "review_id": 35
+        },
+        {
+          "original_tex0": "0x200214ed55308640",
+          "original_clamp": "0x1f0001ff",
+          "authored_tex0": "0x2002156599308600",
+          "authored_clamp": "0x3f0003ff",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "desired_tex0": "0x2002156d99308600",
+          "tint_rgb": null,
+          "review_id": 36
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 15,
+      "geometry_sha256": "3b3a7d792ddbbb23fdf7ee328e891677f5739c7a6e70d5e8511acd3989d6d6f0",
+      "texture_pack_sha256": "0a56cad31b14203724cd5e898e370f3a7e4dd8dc53c934fa2a7551a7ee86111b",
+      "recipes": [
+        {
+          "original_tex0": "0x20016fc69d4081c0",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x200169a69d4081e0",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x200169a69d4081e0",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x20016fc6954081c0",
+          "original_clamp": "0x7c000001fb",
+          "authored_tex0": "0x200169a69d4081e0",
+          "authored_clamp": "0x1fc400fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            128
+          ],
+          "desired_tex0": "0x200169a69d4081e0",
+          "tint_rgb": null,
+          "review_id": 37
+        },
+        {
+          "original_tex0": "0x20016dc69d408080",
+          "original_clamp": "0xbc201fc40a",
+          "authored_tex0": "0x20016b669d4081a0",
+          "authored_clamp": "0x1fc601fc00a",
+          "original_rectangle": [
+            64,
+            32,
+            128,
+            48
+          ],
+          "target_rectangle": [
+            0,
+            96,
+            128,
+            128
+          ],
+          "desired_tex0": "0x20016b669d4081a0",
+          "tint_rgb": null,
+          "review_id": 38
+        },
+        {
+          "original_tex0": "0x200167e69d408180",
+          "original_clamp": "0xfc0017c20a",
+          "authored_tex0": "0x200170869d3083a0",
+          "authored_clamp": "0x2e43a1fc00a",
+          "original_rectangle": [
+            32,
+            0,
+            96,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            58,
+            128,
+            186
+          ],
+          "desired_tex0": "0x200170869d3083a0",
+          "tint_rgb": null,
+          "review_id": 39
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 18,
+      "geometry_sha256": "4b422fed6bd2fd84c0ca140980b7407c0687eb5739e83e31da16fac8c9001c79",
+      "texture_pack_sha256": "0f59a447817e616d78da1f0c0738b71650cd102ae7c48d8fd8f39735946a1d1e",
+      "recipes": [
+        {
+          "original_tex0": "0x2001c0e6a1410200",
+          "original_clamp": "0xfc0037ca0a",
+          "authored_tex0": "0x2001c766a1410180",
+          "authored_clamp": "0x2fc4027c20a",
+          "original_rectangle": [
+            160,
+            0,
+            224,
+            64
+          ],
+          "target_rectangle": [
+            32,
+            64,
+            160,
+            192
+          ],
+          "desired_tex0": "0x2001c766a1410180",
+          "tint_rgb": null,
+          "review_id": null
+        },
+        {
+          "original_tex0": "0x2001c0c6a1410200",
+          "original_clamp": "0xbc203fce0a",
+          "authored_tex0": "0x2001c9a6a1410300",
+          "authored_clamp": "0x7c003fcc0a",
+          "original_rectangle": [
+            224,
+            32,
+            256,
+            48
+          ],
+          "target_rectangle": [
+            192,
+            0,
+            256,
+            32
+          ],
+          "desired_tex0": "0x2001c9a6a1410300",
+          "tint_rgb": null,
+          "review_id": 25
+        },
+        {
+          "original_tex0": "0x2001c706a1410200",
+          "original_clamp": "0xfc303fce0a",
+          "authored_tex0": "0x2001c9a6a1410300",
+          "authored_clamp": "0x7c003fcc0a",
+          "original_rectangle": [
+            224,
+            48,
+            256,
+            64
+          ],
+          "target_rectangle": [
+            192,
+            0,
+            256,
+            32
+          ],
+          "desired_tex0": "0x2001c9a6a1410300",
+          "tint_rgb": null,
+          "review_id": 26
+        },
+        {
+          "original_tex0": "0x2001c746a1410200",
+          "original_clamp": "0x3c0007c00a",
+          "authored_tex0": "0x2001c9a6a1410300",
+          "authored_clamp": "0x7c003fcc0a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            192,
+            0,
+            256,
+            32
+          ],
+          "desired_tex0": "0x2001c9a6a1410300",
+          "tint_rgb": null,
+          "review_id": 27
+        },
+        {
+          "original_tex0": "0x2001c74521410200",
+          "original_clamp": "0xf07c00e",
+          "authored_tex0": "0x2001c9a6a1410300",
+          "authored_clamp": "0x7c003fcc0a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            192,
+            0,
+            256,
+            32
+          ],
+          "desired_tex0": "0x2001c9a6a1410300",
+          "tint_rgb": null,
+          "review_id": 27
+        },
+        {
+          "original_tex0": "0x2001c02ea14100c0",
+          "original_clamp": "0x1fc403fcc0a",
+          "authored_tex0": "0x2001ccaea13103c0",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            192,
+            64,
+            256,
+            128
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001ccaea13103c0",
+          "tint_rgb": null,
+          "review_id": 28
+        },
+        {
+          "original_tex0": "0x2001cd2ea13104c0",
+          "original_clamp": "0x7c0007c00a",
+          "authored_tex0": "0x2001ccaea13103c0",
+          "authored_clamp": "0x1fc003fc80a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            32
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001cca6a13103c0",
+          "tint_rgb": [
+            57,
+            44,
+            2
+          ],
+          "review_id": 29
+        },
+        {
+          "original_tex0": "0x2001c606a1410300",
+          "original_clamp": "0x13c402fc80a",
+          "authored_tex0": "0x2001c886a1410280",
+          "authored_clamp": "0x7c001fc00a",
+          "original_rectangle": [
+            128,
+            64,
+            192,
+            80
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            128,
+            32
+          ],
+          "desired_tex0": "0x2001c886a1410280",
+          "tint_rgb": null,
+          "review_id": 30
+        },
+        {
+          "original_tex0": "0x2001c96ea1410300",
+          "original_clamp": "0x17c5017c40a",
+          "authored_tex0": "0x2001c446a1410200",
+          "authored_clamp": "0x1fc403fc80a",
+          "original_rectangle": [
+            64,
+            80,
+            96,
+            96
+          ],
+          "target_rectangle": [
+            128,
+            64,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001c96ea1410200",
+          "tint_rgb": null,
+          "review_id": 31
+        },
+        {
+          "original_tex0": "0x2001c3e6a1410180",
+          "original_clamp": "0x27c203fce0a",
+          "authored_tex0": "0x2001c406a1410280",
+          "authored_clamp": "0x4fc400fc00a",
+          "original_rectangle": [
+            224,
+            32,
+            256,
+            160
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            64,
+            320
+          ],
+          "desired_tex0": "0x2001c406a1410280",
+          "tint_rgb": null,
+          "review_id": 40
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 19,
+      "geometry_sha256": "19533ba650fdff79e40b9917caa986aa92099eb6ccf93d1687677cda7bee58cc",
+      "texture_pack_sha256": "2b6154091119c868386bb184503065f495c4cbc0da4ec646348c7504bf02798f",
+      "recipes": [
+        {
+          "original_tex0": "0x2001c56695408440",
+          "original_clamp": "0x3c000001fb",
+          "authored_tex0": "0x2001c5a69d408420",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001c5a69d408420",
+          "tint_rgb": null,
+          "review_id": 41
+        }
+      ],
+      "legacy_recipes": []
+    }
+  ]
+}
