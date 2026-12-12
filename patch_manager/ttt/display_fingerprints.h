@@ -980,7 +980,10 @@ static const elf_word_fingerprint ttt_display_korea_words[] = {
  {0x003FA9D0u,0x26450019u},
  {0x003FA9F8u,0x64E3027Cu},
 };
+#include "early_japan_display_fingerprints.h"
 static const elf_word_profile ttt_display_boot_profiles[] = {
+ {0x40DA9BB8u,ttt_display_jp120_words,sizeof(ttt_display_jp120_words)/sizeof(ttt_display_jp120_words[0])},
+ {0x844B58EEu,ttt_display_jp200_words,sizeof(ttt_display_jp200_words)/sizeof(ttt_display_jp200_words[0])},
  {0xD73A8856u, ttt_display_korea_words, (sizeof(ttt_display_korea_words) / sizeof(ttt_display_korea_words[0]))},
  {0x06979F19u, ttt_display_jp3_words, 109u},
  {0xE84C9242u, ttt_display_usa1_words, (sizeof(ttt_display_usa1_words) / sizeof(ttt_display_usa1_words[0]))},

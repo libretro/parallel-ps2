@@ -8,6 +8,7 @@
 #include "ttt/cable_display_patches.h"
 #include "ttt/ui_draw_patches.h"
 #include "ttt/korea_display_native448.h"
+#include "ttt/early_japan_display_patches.h"
 static const ttt_cable_display_profile* s_display_cable;
 static void ttt_wide_cache_projection(void);
 
@@ -20,6 +21,15 @@ static int s_display_active;
 static int s_output_requested = LRPS2_DISPLAY_OUTPUT_VESA;
 static int s_output_active;
 static uint32_t s_display_crc;
+static const ttt_early_display_profile* ttt_display_early_profile(void)
+{
+ size_t i;
+ for (i=0;i<COUNT(ttt_early_display_profiles);i++)
+  if (ttt_early_display_profiles[i].crc==s_display_crc) return &ttt_early_display_profiles[i];
+ return NULL;
+}
+static int ttt_display_early_japan(void) { return ttt_display_early_profile()!=NULL; }
+
 static int ttt_display_korea(void) { return s_display_crc == 0xD73A8856u; }
 static int ttt_display_jp3(void) { return s_display_crc == 0x06979F19u; }
 static int ttt_display_usa1(void) { return s_display_crc == 0xE84C9242u; }
@@ -30,7 +40,7 @@ void lrps2_patch_manager_display_profile(uint32_t crc)
  s_display_cable = NULL;
  for (i = 0; i < COUNT(ttt_cable_profiles); i++)
   if (ttt_cable_profiles[i].crc == crc) s_display_cable = &ttt_cable_profiles[i];
- s_display_crc = crc == 0xD73A8856u || crc == 0x06979F19u || crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
+ s_display_crc = crc == 0x40DA9BB8u || crc == 0x844B58EEu || crc == 0xD73A8856u || crc == 0x06979F19u || crc == 0x67454C1Eu || crc == 0xE84C9242u || crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? crc : 0;
  ttt_wide_cache_projection();
 }
 int lrps2_patch_manager_display_pal_movie_rows(void)
@@ -45,7 +55,7 @@ int lrps2_patch_manager_display_supported(const char* serial, uint32_t crc)
 {
  if (!serial) return 0;
  if (!strcmp(serial, "SCPS-56002") && crc == 0xD73A8856u) return 1;
- if (!strcmp(serial, "SLPS-20015") && crc == 0x06979F19u) return 1;
+ if (!strcmp(serial, "SLPS-20015") && (crc == 0x06979F19u || crc == 0x40DA9BB8u || crc == 0x844B58EEu)) return 1;
  if (!strcmp(serial, "SLUS-20001") && (crc == 0x67454C1Eu || crc == 0xE84C9242u)) return 1;
  return !strcmp(serial, "SCES-50001") && (crc == 0x0DD8941Cu || crc == 0xD07E8F35u);
 }
@@ -70,6 +80,11 @@ uint32_t lrps2_patch_manager_display_output_word(uint32_t address, uint32_t valu
 {
  const ttt_cable_display_profile* p = s_display_cable;
  size_t i;
+ if (ttt_display_early_japan())
+ {
+  const ttt_early_display_profile* early=ttt_display_early_profile();
+  return s_output_active==LRPS2_DISPLAY_OUTPUT_CABLE && address==early->crt_mode ? 0x24060050u : value;
+ }
  if (ttt_display_korea())
   return s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE && address == 0x0039B0ECu ? 0x24060050u : value;
  if (s_output_active != LRPS2_DISPLAY_OUTPUT_CABLE || !p) return value;
@@ -133,7 +148,7 @@ int lrps2_patch_manager_display_requested(void)
 void lrps2_patch_manager_display_latch(int mode)
 {
 	s_display_active = mode >= LRPS2_PATCH_DISPLAY_OFF && mode <= LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ? mode : 0;
- if (ttt_display_korea() && s_display_active) s_display_active = LRPS2_PATCH_DISPLAY_AUTO;
+ if ((ttt_display_korea() || ttt_display_early_japan()) && s_display_active) s_display_active = LRPS2_PATCH_DISPLAY_AUTO;
  s_output_active = s_display_active ? s_output_requested : LRPS2_DISPLAY_OUTPUT_STOCK;
  ttt_wide_cache_projection();
 }
@@ -164,7 +179,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 	if (requested < LRPS2_PATCH_DISPLAY_AUTO || requested > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ||
 		!hint || !verified_boot || !supported_renderer)
 		return LRPS2_PATCH_DISPLAY_OFF;
-	return ttt_display_korea() ? LRPS2_PATCH_DISPLAY_AUTO : requested;
+	return ttt_display_korea() || ttt_display_early_japan() ? LRPS2_PATCH_DISPLAY_AUTO : requested;
 }
 
 
@@ -519,7 +534,7 @@ int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
 
 static int ttt_display_supported_index(int index)
 {
- return ttt_display_korea() || ttt_display_jp3() || ttt_display_pal() || ttt_display_usa1() ? index < 0 || ((size_t)index < COUNT(games) && games[index].crc == s_display_crc) : ttt_expansion_supported(index);
+ return ttt_display_early_japan() || ttt_display_korea() || ttt_display_jp3() || ttt_display_pal() || ttt_display_usa1() ? index < 0 || ((size_t)index < COUNT(games) && games[index].crc == s_display_crc) : ttt_expansion_supported(index);
 }
 
 const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode, size_t* count)
@@ -527,6 +542,12 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 	*count = 0;
 	if (!ttt_display_supported_index(index))
 		return NULL;
+ if (ttt_display_early_japan())
+ {
+  const ttt_early_display_profile* early=ttt_display_early_profile();
+  if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return NULL;
+  *count=early->count;return early->on;
+ }
  if (ttt_display_korea())
  {
   if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return NULL;
@@ -554,7 +575,7 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_boot(int index, int mode,
 const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int mode, size_t* count)
 {
 	*count = 0;
- if (ttt_display_korea()) return NULL;
+ if (ttt_display_korea() || ttt_display_early_japan()) return NULL;
 	if (!ttt_display_supported_index(index) || mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
 		return NULL;
 	*count = ttt_display_jp3() ? COUNT(ttt_jp3_display_periodic) : ttt_display_pal() ? COUNT(ttt_pal_display_periodic) : ttt_display_usa1() ? COUNT(ttt_usa1_display_periodic) : COUNT(ttt_display_periodic);
@@ -565,7 +586,7 @@ const lrps2_patch_write_t* lrps2_patch_manager_display_periodic(int index, int m
  * Stage VU packets do not pass through these scalar draw-list commits. */
 static unsigned ttt_ui_flags(void)
 {
- if (!s_display_active || s_output_active == LRPS2_DISPLAY_OUTPUT_STOCK || ttt_display_korea()) return 0;
+ if (!s_display_active || s_output_active == LRPS2_DISPLAY_OUTPUT_STOCK || ttt_display_korea() || ttt_display_early_japan()) return 0;
  return (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE ? 1u : 0u) |
   (s_display_active >= LRPS2_PATCH_DISPLAY_AUTO_MAX ? 2u : 0u) |
   (ttt_display_jp3() ? 4u : 0u);
@@ -621,6 +642,27 @@ static int ttt_display_apply_words(uint32_t crc, int boot,
  int index;
  if (!s_display_active || !s_display_crc || crc != s_display_crc) return 1;
  if (!ram || !write_word) return 0;
+ if (ttt_display_early_japan())
+ {
+  const ttt_early_display_profile* early=ttt_display_early_profile();
+  int original=1,installed=1;
+  if (!boot) return 1;
+  for (i=0;i<early->count;i++)
+  {
+   const lrps2_patch_write_t* p=&early->on[i];
+   if (p->address>size || size-p->address<4u) return 0;
+   memcpy(&current,ram+p->address,4u);
+   if (current!=early->off[i].value) original=0;
+   if (current!=lrps2_patch_manager_display_output_word(p->address,p->value)) installed=0;
+  }
+  /* The helper arena and every original site are verified as one owner.
+   * Never complete a mixed, occupied or unknown installation. */
+  if (!original && !installed) return 0;
+  if (!original) return 1;
+  for (i=0;i<early->count;i++)
+   write_word(early->on[i].address,lrps2_patch_manager_display_output_word(early->on[i].address,early->on[i].value));
+  return 1;
+ }
  if (ttt_display_korea())
  {
   int original = 1, installed = 1;
@@ -830,6 +872,22 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  unsigned ui_flags;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
  const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
+ /* Early Japanese states have one exact immutable native baseline.
+  * No experimental helper, mixed table or opposite output mode is accepted. */
+ if (ttt_display_early_japan())
+ {
+  const ttt_early_display_profile* early=ttt_display_early_profile();
+  if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return 1;
+  if (!ram || !clear) return 0;
+  for (i=0;i<early->count;i++)
+  {
+   const lrps2_patch_write_t* p=&early->on[i];
+   if (p->address>size || size-p->address<4u) return 0;
+   memcpy(&current,ram+p->address,4u);
+   if (current!=lrps2_patch_manager_display_output_word(p->address,p->value)) return 0;
+  }
+  return 1;
+ }
  /* Korea has no legacy helper or data migration. Its entire immutable
   * native448 installation must match before a loaded state can run. */
  if (ttt_display_korea())
