@@ -174,6 +174,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/pal_feature_patches.h"
 #include "ttt/jp3_feature_patches.h"
 #include "ttt/korea_code_optimizations.h"
+#include "ttt/early_jp_codeopt.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
@@ -373,7 +374,16 @@ int lrps2_patch_manager_ttt_graphics_supported(const char* serial,uint32_t crc)
 {
  int index=lrps2_patch_manager_find(serial,crc);
  if(index>=0)return games[index].title==LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && games[index].num_gfx!=0;
- return serial && !strcmp(serial,"SCPS-56002") && crc==0xD73A8856u;
+ return serial && ((!strcmp(serial,"SCPS-56002") && crc==0xD73A8856u) ||
+  (!strcmp(serial,"SLPS-20015") && (crc==0x40DA9BB8u || crc==0x844B58EEu)));
+}
+int lrps2_patch_manager_ttt_native_vu1_supported(const char* serial,uint32_t crc)
+{
+ switch(crc){
+  case 0x67454C1Eu:case 0xE84C9242u:case 0x0DD8941Cu:case 0xD07E8F35u:case 0x06979F19u:case 0xD73A8856u:
+   return lrps2_patch_manager_ttt_graphics_supported(serial,crc);
+  default:return 0;
+ }
 }
 const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,uint32_t crc,int enabled,size_t* count)
 {
@@ -381,6 +391,8 @@ const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,u
  if(index>=0 && games[index].title==LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT)return lrps2_patch_manager_graphics(index,enabled,count);
  *count=0;
  if(!lrps2_patch_manager_ttt_graphics_supported(serial,crc))return NULL;
+ if(crc==0x40DA9BB8u){*count=COUNT(ttt_jp120_lz_on);return enabled?ttt_jp120_lz_on:ttt_jp120_lz_off;}
+ if(crc==0x844B58EEu){*count=COUNT(ttt_jp200_lz_on);return enabled?ttt_jp200_lz_on:ttt_jp200_lz_off;}
  *count=enabled?COUNT(ttt_korea_gfx):COUNT(ttt_korea_gfx_off);
  return enabled?ttt_korea_gfx:ttt_korea_gfx_off;
 }

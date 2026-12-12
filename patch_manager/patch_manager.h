@@ -196,6 +196,8 @@ int lrps2_patch_manager_ttt_heap_apply(uint32_t crc, const unsigned char* ram,
 int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd);
 /* Code Optimizations may be verified before FPS/display for a region. */
 int lrps2_patch_manager_ttt_graphics_supported(const char* serial,uint32_t crc);
+/* Native VU1 requires an independently verified program layout. */
+int lrps2_patch_manager_ttt_native_vu1_supported(const char* serial,uint32_t crc);
 const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,uint32_t crc,int enabled,size_t* count);
 int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc);
 int lrps2_patch_manager_ttt_fast_io(const char* serial, uint32_t crc,
