@@ -1226,3 +1226,14 @@ int lrps2_patch_manager_ttt_ground_lod(uint32_t crc, int force_lod0,
  }
  return 1;
 }
+
+#include "ttt/texture_detail.h"
+int lrps2_patch_manager_ttt_texture_detail(uint32_t crc, int enabled,
+ const unsigned char* ram, size_t size, void (*write_word)(uint32_t,uint32_t))
+{
+ size_t i;
+ for(i=0;i<COUNT(ttt_texture_profiles);i++)
+  if(ttt_texture_profiles[i].crc==crc)
+   return ttt_texture_apply(&ttt_texture_profiles[i],enabled,ram,size,write_word,TTT_TEXTURE_ASSET_HASH);
+ return 0;
+}

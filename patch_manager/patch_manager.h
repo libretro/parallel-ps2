@@ -221,6 +221,9 @@ size_t lrps2_patch_manager_widescreen_factors(int index, unsigned aspect,
 
 /* Force game-side ground resource LOD independently of display/code options.
  * Exact CRC and complete original/installed routine required; reversible. */
+/* Authored higher-detail stage materials, guarded and reversible. */
+int lrps2_patch_manager_ttt_texture_detail(uint32_t crc, int enabled,
+ const unsigned char* ram, size_t size, void (*write_word)(uint32_t,uint32_t));
 int lrps2_patch_manager_ttt_ground_lod(uint32_t crc, int force_lod0,
  const unsigned char* ram, size_t size,
  void (*write_word)(uint32_t address, uint32_t value));

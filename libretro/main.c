@@ -3440,6 +3440,9 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static void patch_manager_apply_ttt(void)
 {
+ lrps2_patch_manager_ttt_texture_detail(ElfCRC, lrps2_patch_manager_display_active(),
+  eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
+
  lrps2_patch_manager_ttt_ground_lod(ElfCRC, setting_pgs_disable_mipmaps,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 
