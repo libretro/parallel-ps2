@@ -4045,7 +4045,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
 	lrps2_ttt_vu1_configure(title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT && graphics);
 	lrps2_ttt_pose_profile(game_crc);
-	lrps2_ttt_pose_configure(((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u) &&
+	lrps2_ttt_pose_configure(((game_crc == 0x67454C1Eu || game_crc == 0xE84C9242u || game_crc == 0x06979F19u) &&
   (fps == 90 || fps == 120)) || ((game_crc == 0x0DD8941Cu || game_crc == 0xD07E8F35u) &&
   (fps == 60 || fps == 90 || fps == 120)), graphics);
 	/* Typed display writes are owned by the actual game-entry hook and

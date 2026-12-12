@@ -146,6 +146,7 @@ int lrps2_patch_manager_display_select(int requested, int hint,
 #include "ttt/patches.h"
 #include "ttt/usa1_feature_patches.h"
 #include "ttt/pal_feature_patches.h"
+#include "ttt/jp3_feature_patches.h"
 #include "ttt/display_patches.h"
 #include "ttt/display_resume.h"
 #include "ttt/pal_display_patches.h"
@@ -212,7 +213,11 @@ static const patch_manager_game_t games[] = {
  {"SCES-50001", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_pal2_off, ttt_pal2_60, ttt_pal2_90, ttt_pal2_120,
   ttt_pal2_gfx_off, ttt_pal2_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0xD07E8F35u,
   COUNT(ttt_pal2_off), COUNT(ttt_pal2_60), COUNT(ttt_pal2_90), COUNT(ttt_pal2_120),
-  COUNT(ttt_pal2_gfx_off), COUNT(ttt_pal2_gfx), 0, 0, 0, 0, 0}
+  COUNT(ttt_pal2_gfx_off), COUNT(ttt_pal2_gfx), 0, 0, 0, 0, 0},
+ {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, ttt_jp3_off, ttt_jp3_off, ttt_jp3_90, ttt_jp3_120,
+ ttt_jp3_gfx_off, ttt_jp3_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x06979F19u,
+ COUNT(ttt_jp3_off), COUNT(ttt_jp3_off), COUNT(ttt_jp3_90), COUNT(ttt_jp3_120),
+ COUNT(ttt_jp3_gfx_off), COUNT(ttt_jp3_gfx), 0, 0, 0, 0, 0}
 };
 
 unsigned lrps2_patch_manager_fps(const char *value)

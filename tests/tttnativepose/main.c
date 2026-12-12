@@ -1,5 +1,5 @@
-static unsigned test_game_bias, test_region;
-#define POSE_GAME_ADDR(a) (test_region == 2 && (a) == 0x4334C0u ? 0x4377E0u : (a) - test_game_bias)
+static unsigned test_game_bias, test_sdata_bias, test_region;
+#define POSE_GAME_ADDR(a) ((a)==0x4334C0u ? (test_region==3?0x432110u:test_region==2?0x4377E0u:0x4334C0u-test_game_bias) : ((a)==0x5F5C18u || (a)==0x5F5C20u) ? (a)-test_sdata_bias : (a)-test_game_bias)
 #define POSE_EXTRA_HZ(hz) (test_region == 2 && (hz) == 60)
 /* Reuse the synthetic pose fixture; never a disc/BIOS/asset capture. */
 #define main pose_fixture_main
@@ -10,12 +10,13 @@ static unsigned test_game_bias, test_region;
 #include <stddef.h>
 #include "../../patch_manager/ttt/pose/generated_usa1.h"
 #include "../../patch_manager/ttt/pose/generated_pal.h"
+#include "../../patch_manager/ttt/pose/generated_jp3.h"
 static const uint32_t usa2_entry_marker = TTT_POSE_BREAK_ENTRY;
 static const uint32_t usa2_post_marker = TTT_POSE_BREAK_POST;
 #undef TTT_POSE_BREAK_ENTRY
 #undef TTT_POSE_BREAK_POST
-#define TTT_POSE_BREAK_ENTRY (test_region == 2 ? TTT_PAL_POSE_BREAK_ENTRY : test_region == 1 ? TTT_USA1_POSE_BREAK_ENTRY : usa2_entry_marker)
-#define TTT_POSE_BREAK_POST (test_region == 2 ? TTT_PAL_POSE_BREAK_POST : test_region == 1 ? TTT_USA1_POSE_BREAK_POST : usa2_post_marker)
+#define TTT_POSE_BREAK_ENTRY (test_region == 3 ? TTT_JP3_POSE_BREAK_ENTRY : test_region == 2 ? TTT_PAL_POSE_BREAK_ENTRY : test_region == 1 ? TTT_USA1_POSE_BREAK_ENTRY : usa2_entry_marker)
+#define TTT_POSE_BREAK_POST (test_region == 3 ? TTT_JP3_POSE_BREAK_POST : test_region == 2 ? TTT_PAL_POSE_BREAK_POST : test_region == 1 ? TTT_USA1_POSE_BREAK_POST : usa2_post_marker)
 
 void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
 static unsigned unprotect_calls;
@@ -90,7 +91,7 @@ static void run_native(unsigned hz, unsigned phase)
    assert(_mm_getcsr() == call_csr);
    _mm_setcsr(saved_csr);
 #endif
-   assert(next == (test_region == 1 ? 0x357B78u : 0x357BD0u));
+   assert(next == (test_region == 3 ? 0x357B38u : test_region == 1 ? 0x357B78u : 0x357BD0u));
    for (s = 0; s < 2; s++)
    {
       assert(
@@ -115,11 +116,12 @@ int main(void)
    lrps2_ttt_pose_write_range = unprotect_test;
    pose_test_ram = (unsigned char *)calloc(1, 0x2000000);
    assert(pose_test_ram);
-   for (region = 0; region < 4; region++)
+   for (region = 0; region < 5; region++)
    {
-   test_region = region >= 2 ? 2u : region;
-   test_game_bias = test_region == 2 ? 0u - 0x3F00u : test_region == 1 ? 0x100u : 0u;
-   test_crc = region == 0 ? 0x67454C1Eu : region == 1 ? 0xE84C9242u : region == 2 ? 0x0DD8941Cu : 0xD07E8F35u;
+   test_region = region == 4 ? 3u : region >= 2 ? 2u : region;
+   test_game_bias = test_region == 3 ? 0xDC300u : test_region == 2 ? 0u - 0x3F00u : test_region == 1 ? 0x100u : 0u;
+   test_sdata_bias = test_region == 3 ? 0x10100u : test_game_bias;
+   test_crc = region == 4 ? 0x06979F19u : region == 0 ? 0x67454C1Eu : region == 1 ? 0xE84C9242u : region == 2 ? 0x0DD8941Cu : 0xD07E8F35u;
    lrps2_ttt_pose_profile(test_crc);
 #if defined(__SSE2__) || defined(_M_X64)
    for (test_round = 0; test_round < 4; test_round++)
@@ -131,19 +133,19 @@ int main(void)
       run_native(90, 60);
    }
    lrps2_ttt_pose_configure(0, 1);
-   assert(lrps2_ttt_pose_patch_word((test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_region == 3 ? 0x357770u : test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           TTT_POSE_ENTRY_CALL);
    assert(!lrps2_ttt_pose_service(TTT_POSE_NATIVE_ENTRY + 4,
                                   TTT_POSE_BREAK_ENTRY, pose_test_ram,
                                   0x2000000));
    lrps2_ttt_pose_configure(1, 0);
-   assert(lrps2_ttt_pose_patch_word((test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_region == 3 ? 0x357770u : test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           TTT_POSE_ENTRY_CALL);
    assert(lrps2_ttt_pose_service(TTT_POSE_NATIVE_ENTRY + 4,
                                  TTT_POSE_BREAK_ENTRY, pose_test_ram,
                                  0x2000000) == TTT_POSE_ENTRY);
    lrps2_ttt_pose_configure(1, 1);
-   assert(lrps2_ttt_pose_patch_word((test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
+   assert(lrps2_ttt_pose_patch_word((test_region == 3 ? 0x357770u : test_region == 1 ? 0x3577B0u : 0x357808u), TTT_POSE_ENTRY_CALL) ==
           (0x0C000000u | (TTT_POSE_NATIVE_ENTRY >> 2)));
    assert(lrps2_ttt_pose_patch_word(0xF84D8, TTT_POSE_POST_JUMP) ==
           (0x08000000u | (TTT_POSE_NATIVE_POST >> 2)));
@@ -162,7 +164,7 @@ int main(void)
    baseline(120, 60);
    MEM(TTT_POSE_CACHE_BEGIN)[offsetof(pose_cache, next)] = 0;
    assert(lrps2_ttt_pose_service(TTT_POSE_NATIVE_POST + 4, TTT_POSE_BREAK_POST,
-                                 pose_test_ram, 0x2000000) == (test_region == 1 ? 0x357B78u : 0x357BD0u));
+                                 pose_test_ram, 0x2000000) == (test_region == 3 ? 0x357B38u : test_region == 1 ? 0x357B78u : 0x357BD0u));
    assert(!U32(TTT_POSE_CACHE_BEGIN + offsetof(pose_cache, magic)) &&
           !U32(TTT_POSE_FLAGS));
    U32(TTT_POSE_NATIVE_ENTRY) ^= 64;

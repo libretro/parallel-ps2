@@ -5,6 +5,7 @@
 #include "pose/generated.h"
 #include "pose/generated_usa1.h"
 #include "pose/generated_pal.h"
+#include "pose/generated_jp3.h"
 #include <math.h>
 #if defined(__SSE2__) || defined(_M_X64) ||                                    \
     (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
@@ -94,27 +95,28 @@ static float pose_native_sqrt(float x)
 #define TTT_POSE_NATIVE
 #define ttt_pose_prepare pose_native_prepare_impl
 /* Set with the EE parked, then read only by its native service. */
-static uint32_t pose_game_bias;
+static uint32_t pose_game_bias, pose_sdata_bias;
 static uint32_t pose_projection = 0x4334C0u;
 static unsigned pose_region;
-#define POSE_GAME_ADDR(a) ((a) == 0x4334C0u ? pose_projection : (a) - pose_game_bias)
+#define POSE_GAME_ADDR(a) ((a) == 0x4334C0u ? pose_projection : ((a) == 0x5F5C18u || (a) == 0x5F5C20u) ? (a) - pose_sdata_bias : (a) - pose_game_bias)
 #define POSE_EXTRA_HZ(hz) (pose_region == 2 && (hz) == 60)
 #define ttt_pose_apply pose_native_apply_impl
 #include "pose/guest.c"
 static int pose_supported, pose_enabled;
 void lrps2_ttt_pose_profile(uint32_t crc)
 {
-   pose_region = crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? 2u : crc == 0xE84C9242u ? 1u : 0u;
-   pose_game_bias = pose_region == 2 ? 0u - 0x3F00u : pose_region == 1 ? 0x100u : 0u;
-   pose_projection = pose_region == 2 ? 0x4377E0u : 0x4334C0u - pose_game_bias;
+   pose_region = crc == 0x06979F19u ? 3u : crc == 0x0DD8941Cu || crc == 0xD07E8F35u ? 2u : crc == 0xE84C9242u ? 1u : 0u;
+   pose_game_bias = pose_region == 3 ? 0xDC300u : pose_region == 2 ? 0u - 0x3F00u : pose_region == 1 ? 0x100u : 0u;
+   pose_sdata_bias = pose_region == 3 ? 0x10100u : pose_game_bias;
+   pose_projection = pose_region == 3 ? 0x432110u : pose_region == 2 ? 0x4377E0u : 0x4334C0u - pose_game_bias;
 }
 static uint32_t pose_entry_marker(void)
 {
-   return pose_region == 2 ? TTT_PAL_POSE_BREAK_ENTRY : pose_region == 1 ? TTT_USA1_POSE_BREAK_ENTRY : TTT_POSE_BREAK_ENTRY;
+   return pose_region == 3 ? TTT_JP3_POSE_BREAK_ENTRY : pose_region == 2 ? TTT_PAL_POSE_BREAK_ENTRY : pose_region == 1 ? TTT_USA1_POSE_BREAK_ENTRY : TTT_POSE_BREAK_ENTRY;
 }
 static uint32_t pose_post_marker(void)
 {
-   return pose_region == 2 ? TTT_PAL_POSE_BREAK_POST : pose_region == 1 ? TTT_USA1_POSE_BREAK_POST : TTT_POSE_BREAK_POST;
+   return pose_region == 3 ? TTT_JP3_POSE_BREAK_POST : pose_region == 2 ? TTT_PAL_POSE_BREAK_POST : pose_region == 1 ? TTT_USA1_POSE_BREAK_POST : TTT_POSE_BREAK_POST;
 }
 void lrps2_ttt_pose_configure(int supported, int enabled)
 {
@@ -130,7 +132,7 @@ uint32_t lrps2_ttt_pose_patch_word(uint32_t a, uint32_t w)
 {
    if (!pose_enabled)
       return w;
-   if (a == (pose_region == 1 ? 0x3577B0u : 0x357808u) && w == TTT_POSE_ENTRY_CALL)
+   if (a == (pose_region == 3 ? 0x357770u : pose_region == 1 ? 0x3577B0u : 0x357808u) && w == TTT_POSE_ENTRY_CALL)
       return 0x0C000000u | (TTT_POSE_NATIVE_ENTRY >> 2);
    if ((a == 0xF84D8u || a == 0xF8D80u) && w == TTT_POSE_POST_JUMP)
       return 0x08000000u | (TTT_POSE_NATIVE_POST >> 2);
@@ -205,7 +207,7 @@ uint32_t lrps2_ttt_pose_service(uint32_t pc, uint32_t code, unsigned char *ram,
    }
    else if (pc == TTT_POSE_NATIVE_POST + 4u && code == pose_post_marker())
    {
-      target = pose_region == 1 ? 0x357B78u : 0x357BD0u;
+      target = pose_region == 3 ? 0x357B38u : pose_region == 1 ? 0x357B78u : 0x357BD0u;
       fallback = TTT_POSE_POST;
    }
    else

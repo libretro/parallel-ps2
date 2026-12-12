@@ -1,0 +1,907 @@
+{
+  "source_sha256": {
+    "slus20001_off": "361cb1cff2d04d4570364bc8392573e13845c7aedf9e18f1906173524083223b",
+    "slus20001_90": "7d940ca7edc1d766a354bd203e8b21d00294abec9f8c73ea9104e98578ff3e6d",
+    "slus20001_120": "e3412ff2d865dd1e4bc3669fe21f6a956372144b97c8938a144863eddd41d24c",
+    "slus20001_gfx_off": "0f4863235b31c948c57f79d663539f203402f1c6cff79da579a2f2fa49145b78",
+    "slus20001_gfx": "e964ce82a3cbc54252d461c338591f36a4fcd56cde06487e50ebaf392b930639"
+  },
+  "sites": [
+    {
+      "address": "0x341cd0",
+      "target": "0x341ca8"
+    },
+    {
+      "address": "0x341cd4",
+      "target": "0x341cac"
+    },
+    {
+      "address": "0x357808",
+      "target": "0x357770"
+    },
+    {
+      "address": "0x357838",
+      "target": "0x3577a0"
+    },
+    {
+      "address": "0x3578cc",
+      "target": "0x357834"
+    },
+    {
+      "address": "0x3578d4",
+      "target": "0x35783c"
+    },
+    {
+      "address": "0x3578dc",
+      "target": "0x357844"
+    },
+    {
+      "address": "0x357bf8",
+      "target": "0x357b60"
+    },
+    {
+      "address": "0x357c10",
+      "target": "0x357b78"
+    },
+    {
+      "address": "0x3644bc",
+      "target": "0x363b04"
+    },
+    {
+      "address": "0x3644d4",
+      "target": "0x363b1c"
+    },
+    {
+      "address": "0x3644d8",
+      "target": "0x363b20"
+    },
+    {
+      "address": "0x3644dc",
+      "target": "0x363b24"
+    },
+    {
+      "address": "0x3644e0",
+      "target": "0x363b28"
+    },
+    {
+      "address": "0x3644e4",
+      "target": "0x363b2c"
+    },
+    {
+      "address": "0x3644e8",
+      "target": "0x363b30"
+    },
+    {
+      "address": "0x398e3c",
+      "target": "0x39784c"
+    },
+    {
+      "address": "0x39e268",
+      "target": "0x39ccc8"
+    },
+    {
+      "address": "0x39e26c",
+      "target": "0x39cccc"
+    },
+    {
+      "address": "0x39e294",
+      "target": "0x39ccf4"
+    },
+    {
+      "address": "0x39e298",
+      "target": "0x39ccf8"
+    }
+  ],
+  "words": [
+    {
+      "address": "0xf8198",
+      "original": "0x3c020076",
+      "target": "0x3c020069"
+    },
+    {
+      "address": "0xf81a0",
+      "original": "0x3c060079",
+      "target": "0x3c06006b"
+    },
+    {
+      "address": "0xf81a4",
+      "original": "0x3442d5c4",
+      "target": "0x344212c4"
+    },
+    {
+      "address": "0xf81b0",
+      "original": "0x34c69464",
+      "target": "0x34c6d164"
+    },
+    {
+      "address": "0xf81e8",
+      "original": "0x3c020076",
+      "target": "0x3c020069"
+    },
+    {
+      "address": "0xf81f0",
+      "original": "0x3c060079",
+      "target": "0x3c06006b"
+    },
+    {
+      "address": "0xf81f4",
+      "original": "0x3442d524",
+      "target": "0x34421224"
+    },
+    {
+      "address": "0xf8200",
+      "original": "0x34c693c4",
+      "target": "0x34c6d0c4"
+    },
+    {
+      "address": "0xf8238",
+      "original": "0x3c020076",
+      "target": "0x3c020069"
+    },
+    {
+      "address": "0xf8240",
+      "original": "0x3c060079",
+      "target": "0x3c06006b"
+    },
+    {
+      "address": "0xf8244",
+      "original": "0x3442d51c",
+      "target": "0x3442121c"
+    },
+    {
+      "address": "0xf8250",
+      "original": "0x34c693bc",
+      "target": "0x34c6d0bc"
+    },
+    {
+      "address": "0xf828c",
+      "original": "0x3c0601ec",
+      "target": "0x3c0601de"
+    },
+    {
+      "address": "0xf8294",
+      "original": "0x34c6ae80",
+      "target": "0x34c6eb80"
+    },
+    {
+      "address": "0xf832c",
+      "original": "0x3c03007e",
+      "target": "0x3c030070"
+    },
+    {
+      "address": "0xf8330",
+      "original": "0x3463b704",
+      "target": "0x3463f404"
+    },
+    {
+      "address": "0xf83d0",
+      "original": "0x3c02007e",
+      "target": "0x3c020070"
+    },
+    {
+      "address": "0xf83d4",
+      "original": "0x3442b730",
+      "target": "0x3442f430"
+    },
+    {
+      "address": "0xf8410",
+      "original": "0x3c02005f",
+      "target": "0x3c02005e"
+    },
+    {
+      "address": "0xf8418",
+      "original": "0x94425c18",
+      "target": "0x94425b18"
+    },
+    {
+      "address": "0xf84d4",
+      "original": "0x27397bd0",
+      "target": "0x27397b38"
+    },
+    {
+      "address": "0xf84fc",
+      "original": "0x3c06007d",
+      "target": "0x3c060070"
+    },
+    {
+      "address": "0xf8504",
+      "original": "0x24c668d0",
+      "target": "0x24c6a5d0"
+    },
+    {
+      "address": "0xf8538",
+      "original": "0x3c030076",
+      "target": "0x3c030069"
+    },
+    {
+      "address": "0xf853c",
+      "original": "0x3c060079",
+      "target": "0x3c06006b"
+    },
+    {
+      "address": "0xf8540",
+      "original": "0x3463d524",
+      "target": "0x34631224"
+    },
+    {
+      "address": "0xf8548",
+      "original": "0x34c693c4",
+      "target": "0x34c6d0c4"
+    },
+    {
+      "address": "0xf857c",
+      "original": "0x3c020076",
+      "target": "0x3c020069"
+    },
+    {
+      "address": "0xf8584",
+      "original": "0x3c060079",
+      "target": "0x3c06006b"
+    },
+    {
+      "address": "0xf8588",
+      "original": "0x3442d51c",
+      "target": "0x3442121c"
+    },
+    {
+      "address": "0xf8594",
+      "original": "0x34c693bc",
+      "target": "0x34c6d0bc"
+    },
+    {
+      "address": "0xf85cc",
+      "original": "0x3c02005f",
+      "target": "0x3c02005e"
+    },
+    {
+      "address": "0xf85d0",
+      "original": "0x8c4367b8",
+      "target": "0x8c436620"
+    },
+    {
+      "address": "0xf85e8",
+      "original": "0x3c0301ed",
+      "target": "0x3c0301df"
+    },
+    {
+      "address": "0xf85ec",
+      "original": "0x246327c4",
+      "target": "0x246364c4"
+    },
+    {
+      "address": "0xf8620",
+      "original": "0x3c0601ec",
+      "target": "0x3c0601df"
+    },
+    {
+      "address": "0xf8628",
+      "original": "0x24c66544",
+      "target": "0x24c6a244"
+    },
+    {
+      "address": "0xf867c",
+      "original": "0x3c09008c",
+      "target": "0x3c09007e"
+    },
+    {
+      "address": "0xf86a0",
+      "original": "0x8c63d310",
+      "target": "0x8c631010"
+    },
+    {
+      "address": "0xf86dc",
+      "original": "0x8ce7d310",
+      "target": "0x8ce71010"
+    },
+    {
+      "address": "0xf8714",
+      "original": "0x3c060075",
+      "target": "0x3c060067"
+    },
+    {
+      "address": "0xf87c8",
+      "original": "0x3c03008c",
+      "target": "0x3c03007e"
+    },
+    {
+      "address": "0xf87d8",
+      "original": "0xace8d310",
+      "target": "0xace81010"
+    },
+    {
+      "address": "0xf87f4",
+      "original": "0xace8d310",
+      "target": "0xace81010"
+    },
+    {
+      "address": "0xf880c",
+      "original": "0xace8d310",
+      "target": "0xace81010"
+    },
+    {
+      "address": "0xf8824",
+      "original": "0xac73d310",
+      "target": "0xac731010"
+    },
+    {
+      "address": "0xf88a4",
+      "original": "0x24c73900",
+      "target": "0x24c77600"
+    },
+    {
+      "address": "0xf88c8",
+      "original": "0x8cc238f4",
+      "target": "0x8cc275f4"
+    },
+    {
+      "address": "0xf88dc",
+      "original": "0x3c070075",
+      "target": "0x3c070067"
+    },
+    {
+      "address": "0xf8904",
+      "original": "0xac653900",
+      "target": "0xac657600"
+    },
+    {
+      "address": "0xf8908",
+      "original": "0x8ce238f4",
+      "target": "0x8ce275f4"
+    },
+    {
+      "address": "0xf8974",
+      "original": "0x24423400",
+      "target": "0x24422050"
+    },
+    {
+      "address": "0xf8a20",
+      "original": "0x8e52d310",
+      "target": "0x8e521010"
+    },
+    {
+      "address": "0xf8a50",
+      "original": "0x8cf2d310",
+      "target": "0x8cf21010"
+    },
+    {
+      "address": "0xf8a74",
+      "original": "0x8e52d310",
+      "target": "0x8e521010"
+    },
+    {
+      "address": "0xf8a88",
+      "original": "0x8e52d310",
+      "target": "0x8e521010"
+    },
+    {
+      "address": "0xf8b84",
+      "original": "0x24573400",
+      "target": "0x24572050"
+    },
+    {
+      "address": "0xf8b8c",
+      "original": "0x3c030075",
+      "target": "0x3c030067"
+    },
+    {
+      "address": "0xf8b90",
+      "original": "0x34633900",
+      "target": "0x34637600"
+    },
+    {
+      "address": "0xf8b9c",
+      "original": "0x3c0301fa",
+      "target": "0x3c0301ed"
+    },
+    {
+      "address": "0xf8ba0",
+      "original": "0x3463dbf0",
+      "target": "0x346318f0"
+    },
+    {
+      "address": "0xf8d7c",
+      "original": "0x27397bd0",
+      "target": "0x27397b38"
+    },
+    {
+      "address": "0xf8e64",
+      "original": "0x3c0201fb",
+      "target": "0x3c0201ee"
+    },
+    {
+      "address": "0xf8e68",
+      "original": "0x8c4f6100",
+      "target": "0x8c4f9e00"
+    },
+    {
+      "address": "0xf8e6c",
+      "original": "0x8c446104",
+      "target": "0x8c449e04"
+    },
+    {
+      "address": "0xf8e70",
+      "original": "0x8c436108",
+      "target": "0x8c439e08"
+    },
+    {
+      "address": "0xf8e74",
+      "original": "0x8c42610c",
+      "target": "0x8c429e0c"
+    },
+    {
+      "address": "0xf8fc4",
+      "original": "0x3c0201fa",
+      "target": "0x3c0201ed"
+    },
+    {
+      "address": "0xf8fc8",
+      "original": "0x3442dbf0",
+      "target": "0x344218f0"
+    },
+    {
+      "address": "0xf9080",
+      "original": "0x3c0401fb",
+      "target": "0x3c0401ed"
+    },
+    {
+      "address": "0xf9088",
+      "original": "0x8dbedc10",
+      "target": "0x8dbe1910"
+    },
+    {
+      "address": "0xf9114",
+      "original": "0x3c0401fa",
+      "target": "0x3c0401ed"
+    },
+    {
+      "address": "0xf9118",
+      "original": "0x3484dc90",
+      "target": "0x34841990"
+    },
+    {
+      "address": "0xf9260",
+      "original": "0x3c030075",
+      "target": "0x3c030067"
+    },
+    {
+      "address": "0xf9274",
+      "original": "0x247039b0",
+      "target": "0x247076b0"
+    },
+    {
+      "address": "0xf92a0",
+      "original": "0x3c0201fa",
+      "target": "0x3c0201ed"
+    },
+    {
+      "address": "0xf92a4",
+      "original": "0x3442dbf0",
+      "target": "0x344218f0"
+    },
+    {
+      "address": "0xf9304",
+      "original": "0x3c030075",
+      "target": "0x3c030067"
+    },
+    {
+      "address": "0xf9308",
+      "original": "0x346339b0",
+      "target": "0x346376b0"
+    },
+    {
+      "address": "0xf9310",
+      "original": "0x3c0301fa",
+      "target": "0x3c0301ed"
+    },
+    {
+      "address": "0xf931c",
+      "original": "0x3463dc70",
+      "target": "0x34631970"
+    },
+    {
+      "address": "0xf93a0",
+      "original": "0x3c1f01fa",
+      "target": "0x3c1f01ed"
+    },
+    {
+      "address": "0xf93a4",
+      "original": "0x37ffdbf0",
+      "target": "0x37ff18f0"
+    },
+    {
+      "address": "0xf9514",
+      "original": "0x3c0201fa",
+      "target": "0x3c0201ed"
+    },
+    {
+      "address": "0xf9518",
+      "original": "0x3442dbf0",
+      "target": "0x344218f0"
+    },
+    {
+      "address": "0xf9578",
+      "original": "0x3c0201fa",
+      "target": "0x3c0201ed"
+    },
+    {
+      "address": "0xf957c",
+      "original": "0x3442dbf0",
+      "target": "0x344218f0"
+    },
+    {
+      "address": "0xf9678",
+      "original": "0x3c0301fb",
+      "target": "0x3c0301ed"
+    },
+    {
+      "address": "0xf9680",
+      "original": "0x8c79dcc0",
+      "target": "0x8c7919c0"
+    },
+    {
+      "address": "0xf96a8",
+      "original": "0x3c0301fa",
+      "target": "0x3c0301ed"
+    },
+    {
+      "address": "0xf96ac",
+      "original": "0x3463dcc8",
+      "target": "0x346319c8"
+    },
+    {
+      "address": "0xf9740",
+      "original": "0x3c0301fa",
+      "target": "0x3c0301ed"
+    },
+    {
+      "address": "0xf9744",
+      "original": "0x3463dbf0",
+      "target": "0x346318f0"
+    },
+    {
+      "address": "0xf99e4",
+      "original": "0x3c020075",
+      "target": "0x3c020067"
+    },
+    {
+      "address": "0xf99e8",
+      "original": "0x8c4f38f4",
+      "target": "0x8c4f75f4"
+    },
+    {
+      "address": "0xf9a04",
+      "original": "0x3c0c008b",
+      "target": "0x3c0c007e"
+    },
+    {
+      "address": "0xf9a08",
+      "original": "0x358cfa3c",
+      "target": "0x358c373c"
+    },
+    {
+      "address": "0xf9a18",
+      "original": "0x3c0d00ba",
+      "target": "0x3c0d00ac"
+    },
+    {
+      "address": "0xf9a30",
+      "original": "0x25ad2e8c",
+      "target": "0x25ad6b8c"
+    },
+    {
+      "address": "0xf9ab4",
+      "original": "0x3c02008c",
+      "target": "0x3c02007e"
+    },
+    {
+      "address": "0xf9abc",
+      "original": "0x24422954",
+      "target": "0x24426654"
+    },
+    {
+      "address": "0xf9ad8",
+      "original": "0x3c02005f",
+      "target": "0x3c02005e"
+    },
+    {
+      "address": "0xf9ae0",
+      "original": "0xac4367b8",
+      "target": "0xac436620"
+    },
+    {
+      "address": "0xf9b1c",
+      "original": "0x3c02008c",
+      "target": "0x3c02007e"
+    },
+    {
+      "address": "0xf9b24",
+      "original": "0x24422954",
+      "target": "0x24426654"
+    },
+    {
+      "address": "0xf9d94",
+      "original": "0x3c03005f",
+      "target": "0x3c03005e"
+    },
+    {
+      "address": "0xf9d98",
+      "original": "0x94635c18",
+      "target": "0x94635b18"
+    },
+    {
+      "address": "0xf9dc8",
+      "original": "0x244278f0",
+      "target": "0x24427858"
+    },
+    {
+      "address": "0xf9e08",
+      "original": "0x3c170075",
+      "target": "0x3c170067"
+    },
+    {
+      "address": "0xf9e18",
+      "original": "0x3c0901fa",
+      "target": "0x3c0901ed"
+    },
+    {
+      "address": "0xf9e1c",
+      "original": "0x3c110076",
+      "target": "0x3c110068"
+    },
+    {
+      "address": "0xf9e20",
+      "original": "0x25083400",
+      "target": "0x25082050"
+    },
+    {
+      "address": "0xf9e24",
+      "original": "0x26f33900",
+      "target": "0x26f37600"
+    },
+    {
+      "address": "0xf9e40",
+      "original": "0x3529dbf0",
+      "target": "0x352918f0"
+    },
+    {
+      "address": "0xf9e44",
+      "original": "0x36318820",
+      "target": "0x3631c520"
+    },
+    {
+      "address": "0xf9f50",
+      "original": "0x3c06005f",
+      "target": "0x3c06005e"
+    },
+    {
+      "address": "0xf9f54",
+      "original": "0x94c35c18",
+      "target": "0x94c35b18"
+    },
+    {
+      "address": "0xf9f90",
+      "original": "0xa4c35c18",
+      "target": "0xa4c35b18"
+    },
+    {
+      "address": "0xfa16c",
+      "original": "0x273970c8",
+      "target": "0x27395ad8"
+    },
+    {
+      "address": "0xfa194",
+      "original": "0x37398758",
+      "target": "0x373986b8"
+    },
+    {
+      "address": "0xfa1bc",
+      "original": "0x3739ae40",
+      "target": "0x37399738"
+    },
+    {
+      "address": "0xfa1e4",
+      "original": "0x3739f370",
+      "target": "0x3739f270"
+    },
+    {
+      "address": "0xfa20c",
+      "original": "0x27394a88",
+      "target": "0x27394058"
+    },
+    {
+      "address": "0xfa240",
+      "original": "0x27ff7854",
+      "target": "0x27ff77bc"
+    },
+    {
+      "address": "0xfa27c",
+      "original": "0x80e789c",
+      "target": "0x80e7334"
+    },
+    {
+      "address": "0xfa2b0",
+      "original": "0x8bd390",
+      "target": "0x7e1090"
+    },
+    {
+      "address": "0xfa2b4",
+      "original": "0x5f61e0",
+      "target": "0x5e60e0"
+    },
+    {
+      "address": "0xfa2bc",
+      "original": "0x5f5e14",
+      "target": "0x5e5d14"
+    },
+    {
+      "address": "0xfa2d4",
+      "original": "0x8bec90",
+      "target": "0x7e2990"
+    },
+    {
+      "address": "0xfa2d8",
+      "original": "0x5f61e4",
+      "target": "0x5e60e4"
+    },
+    {
+      "address": "0xfa2e0",
+      "original": "0x5f5e18",
+      "target": "0x5e5d18"
+    },
+    {
+      "address": "0xfa2e8",
+      "original": "0x433400",
+      "target": "0x432050"
+    },
+    {
+      "address": "0xfa2f8",
+      "original": "0x415810",
+      "target": "0x414090"
+    },
+    {
+      "address": "0xfa308",
+      "original": "0x5f5c20",
+      "target": "0x5e5b20"
+    },
+    {
+      "address": "0xfa318",
+      "original": "0x5f5cd0",
+      "target": "0x5e5bd0"
+    },
+    {
+      "address": "0xfa328",
+      "original": "0x5f5e70",
+      "target": "0x5e5d70"
+    },
+    {
+      "address": "0xfa338",
+      "original": "0x5f5ee0",
+      "target": "0x5e5de0"
+    },
+    {
+      "address": "0xfa348",
+      "original": "0x5f6b00",
+      "target": "0x5e6980"
+    },
+    {
+      "address": "0xfa358",
+      "original": "0x5f6cd0",
+      "target": "0x5e6b48"
+    },
+    {
+      "address": "0xfa368",
+      "original": "0x5f6e10",
+      "target": "0x5e6c88"
+    },
+    {
+      "address": "0xfa378",
+      "original": "0x753600",
+      "target": "0x677300"
+    },
+    {
+      "address": "0xfa388",
+      "original": "0x753900",
+      "target": "0x677600"
+    },
+    {
+      "address": "0xfa398",
+      "original": "0x76d530",
+      "target": "0x691230"
+    },
+    {
+      "address": "0xfa3a4",
+      "original": "0x80000200",
+      "target": "0x80000000"
+    },
+    {
+      "address": "0xfa3a8",
+      "original": "0x1fadbf0",
+      "target": "0x1ed18f0"
+    },
+    {
+      "address": "0xfa3b8",
+      "original": "0x879420",
+      "target": "0x79d120"
+    },
+    {
+      "address": "0xfa3c8",
+      "original": "0x884ee0",
+      "target": "0x7a8be0"
+    },
+    {
+      "address": "0xfefbc",
+      "original": "0x8c4262a4",
+      "target": "0x8c424ef4"
+    },
+    {
+      "address": "0xff290",
+      "original": "0x80d0c0a",
+      "target": "0x80d0c00"
+    },
+    {
+      "address": "0xff2b8",
+      "original": "0x80d0736",
+      "target": "0x80d072c"
+    },
+    {
+      "address": "0xff2d8",
+      "original": "0x3c02005f",
+      "target": "0x3c02005e"
+    },
+    {
+      "address": "0xff2dc",
+      "original": "0x94425c20",
+      "target": "0x94425b20"
+    },
+    {
+      "address": "0x341cd0",
+      "original": "0x0803fca6",
+      "target": "0x27bdff80"
+    },
+    {
+      "address": "0x341cd4",
+      "original": "0x0",
+      "target": "0x24050070"
+    },
+    {
+      "address": "0x357808",
+      "original": "0xc0d5ef4",
+      "target": "0xc0d5ece"
+    },
+    {
+      "address": "0x357838",
+      "original": "0xc0d5e3c",
+      "target": "0xc0d5e16"
+    },
+    {
+      "address": "0x3578cc",
+      "original": "0xc0e5c32",
+      "target": "0xc0e56b6"
+    },
+    {
+      "address": "0x3578d4",
+      "original": "0xc0d61d6",
+      "target": "0xc0d61ae"
+    },
+    {
+      "address": "0x3578dc",
+      "original": "0xc0eeb90",
+      "target": "0xc0ee5ce"
+    },
+    {
+      "address": "0x357bf8",
+      "original": "0xc0dd2a2",
+      "target": "0xc0dd016"
+    },
+    {
+      "address": "0x357c10",
+      "original": "0xc0d7cdc",
+      "target": "0xc0d7c9c"
+    },
+    {
+      "address": "0x398e3c",
+      "original": "0x80d0c0a",
+      "target": "0x80d0c00"
+    }
+  ]
+}
