@@ -470,7 +470,7 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
  *   sixtieth and reads the field from the patch, the other one each
  *   time (0x39E294): a movie plays at its own rate.
  *
- * Off and at 60 the seven calls and the handler's four words are the
+ * Off and at 60 the seven calls, input-reseed tail and the handler's four words are the
  * game's own. The patch's code is
  * at LRPS2_PATCH_CAVE_BEGIN and its variables are the sixteen words at
  * 0x000FFF00; one of them is the loop's count of its turns as the next
@@ -483,7 +483,10 @@ static const lrps2_patch_write_t slus20001_gfx[] = {
 static const lrps2_patch_write_t slus20001_off[] = {
 	{0x00357808u, 0x0C0D5EF4u}, {0x00357838u, 0x0C0D5E3Cu}, {0x00357C10u, 0x0C0D7CDCu}, {0x00357BF8u, 0x0C0DD2A2u},
 	{0x003578CCu, 0x0C0E5C32u}, {0x003578D4u, 0x0C0D61D6u}, {0x003578DCu, 0x0C0EEB90u}, {0x0039E268u, 0x27BDFFA0u},
-	{0x0039E26Cu, 0x3C031200u}, {0x0039E294u, 0xDC620000u}, {0x0039E298u, 0x0002137Au}
+	{0x0039E26Cu, 0x3C031200u}, {0x0039E294u, 0xDC620000u}, {0x0039E298u, 0x0002137Au},
+ /* Input reseeding belongs to the planned simulation step, not each render. */
+ {0x003578E8u, 0x080D70DCu},
+
 };
 
 static const lrps2_patch_write_t slus20001_90[] = {
@@ -1068,6 +1071,9 @@ static const lrps2_patch_write_t slus20001_90[] = {
 	{0x003578DCu, 0x0C03E86Au}, {0x0039E268u, 0x0803E893u}, {0x0039E26Cu, 0x00000000u}, {0x0039E294u, 0x3C020010u},
 	{0x0039E298u, 0x8C42FF38u},
 #include "pose/generated.inc"
+ /* Input reseeding belongs to the planned simulation step, not each render. */
+ {0x003578E8u, 0x0803FFD0u}, {0x000FFF40u, 0x3C02000Fu}, {0x000FFF44u, 0x3442FF30u}, {0x000FFF48u, 0x8C420000u}, {0x000FFF4Cu, 0x10400004u}, {0x000FFF50u, 0x3C190035u}, {0x000FFF54u, 0x3739C370u}, {0x000FFF58u, 0x03200008u}, {0x000FFF5Cu, 0x00000000u}, {0x000FFF60u, 0x03E00008u}, {0x000FFF64u, 0x00000000u},
+
 };
 
 static const lrps2_patch_write_t slus20001_120[] = {
@@ -1652,6 +1658,9 @@ static const lrps2_patch_write_t slus20001_120[] = {
 	{0x003578DCu, 0x0C03E86Au}, {0x0039E268u, 0x0803E893u}, {0x0039E26Cu, 0x00000000u}, {0x0039E294u, 0x3C020010u},
 	{0x0039E298u, 0x8C42FF38u},
 #include "pose/generated.inc"
+ /* Input reseeding belongs to the planned simulation step, not each render. */
+ {0x003578E8u, 0x0803FFD0u}, {0x000FFF40u, 0x3C02000Fu}, {0x000FFF44u, 0x3442FF30u}, {0x000FFF48u, 0x8C420000u}, {0x000FFF4Cu, 0x10400004u}, {0x000FFF50u, 0x3C190035u}, {0x000FFF54u, 0x3739C370u}, {0x000FFF58u, 0x03200008u}, {0x000FFF5Cu, 0x00000000u}, {0x000FFF60u, 0x03E00008u}, {0x000FFF64u, 0x00000000u},
+
 };
 
 /* USA startup: InitHeap(_end=0x01fcdef0, size=-1). An explicit

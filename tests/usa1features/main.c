@@ -23,7 +23,7 @@ int main(void)
  assert(lrps2_patch_manager_find("SLUS-20001",0xE84C9243u)<0);
  off=lrps2_patch_manager_fps_unlock(index,0,&on);
  sixty=lrps2_patch_manager_fps_unlock(index,60,&sn);
- assert(off==sixty && on==11 && sn==on);
+ assert(off==sixty && on==12 && sn==on);
  assert(word(off,on,0x3577b0u)==0x0C0D5EDEu);
  assert(word(off,on,0x3577e0u)==0x0C0D5E26u);
  assert(word(off,on,0x357bb8u)==0x0C0D7CC6u);
@@ -31,7 +31,7 @@ int main(void)
  {
   p=lrps2_patch_manager_fps_unlock(index,fps,&n);
   base=lrps2_patch_manager_fps_unlock(lrps2_patch_manager_find("SLUS-20001",0x67454C1Eu),fps,&bn);
-  assert(p && n==4415 && bn==n);
+  assert(p && n==4426 && bn==n);
   assert(word(p,n,0x3577b0u)==0x0C03E904u);
   assert(word(p,n,0xf8478u)==(0x24030000u|fps));
   for(i=0;i<sizeof(table)/sizeof(table[0]);i++)

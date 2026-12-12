@@ -20,7 +20,7 @@ int main(void)
  assert(lrps2_patch_manager_find("SLUS-20001",0x06979F18u)<0);
  off=lrps2_patch_manager_fps_unlock(index,0,&on);
  sixty=lrps2_patch_manager_fps_unlock(index,60,&sn);
- assert(off==sixty && on==11 && sn==on);
+ assert(off==sixty && on==12 && sn==on);
  assert(word(off,on,0x357770u)==0x0C0D5ECEu);
  assert(word(off,on,0x3577A0u)==0x0C0D5E16u);
  assert(word(off,on,0x357B78u)==0x0C0D7C9Cu);
@@ -28,7 +28,7 @@ int main(void)
  {
   p=lrps2_patch_manager_fps_unlock(index,fps,&n);
   base=lrps2_patch_manager_fps_unlock(lrps2_patch_manager_find("SLUS-20001",0x67454C1Eu),fps,&bn);
-  assert(p && n==4415 && bn==n);
+  assert(p && n==4426 && bn==n);
   assert(word(p,n,0x357770u)==0x0C03E904u);
   assert(word(p,n,0xf8478u)==(0x24030000u|fps));
   /* Retain live floor transforms: pre-logic floor snapshots can be zero. */

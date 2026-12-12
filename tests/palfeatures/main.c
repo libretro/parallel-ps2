@@ -13,7 +13,7 @@ int main(void)
  for(rev=0;rev<2;rev++) {
   index=lrps2_patch_manager_find("SCES-50001",crc[rev]);assert(index>=0);
   assert(lrps2_patch_manager_game_pal_hz(index,0)==50);
-  p=lrps2_patch_manager_fps_unlock(index,0,&n);assert(n==11);
+  p=lrps2_patch_manager_fps_unlock(index,0,&n);assert(n==12);
   assert(word(p,n,0x357c10u)==(rev?0x0c0d7cdcu:0x0c0d7ce8u));
   assert(word(p,n,0x3578d4u)==(rev?0x0c0d61d6u:0x0c0d61dcu));
   for(fps=60;fps<=120;fps+=30) {

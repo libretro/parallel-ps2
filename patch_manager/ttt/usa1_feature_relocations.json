@@ -2,9 +2,9 @@
   "crc": "E84C9242",
   "source_crc": "67454C1E",
   "source_sha256": {
-    "slus20001_off": "361cb1cff2d04d4570364bc8392573e13845c7aedf9e18f1906173524083223b",
-    "slus20001_90": "7d940ca7edc1d766a354bd203e8b21d00294abec9f8c73ea9104e98578ff3e6d",
-    "slus20001_120": "e3412ff2d865dd1e4bc3669fe21f6a956372144b97c8938a144863eddd41d24c",
+    "slus20001_off": "e608b58c984122734e50ae8d8976390a5ab4303f107f68f5449d06106bca91a8",
+    "slus20001_90": "456ace620144980e9840a2556ff8b7075126882c7b8bb87433c1b521abbf522a",
+    "slus20001_120": "00bd1da1dcce786c0c715d44c9c3925ce9ec328888611f5331d920c611433ec7",
     "slus20001_gfx_off": "0f4863235b31c948c57f79d663539f203402f1c6cff79da579a2f2fa49145b78",
     "slus20001_gfx": "e964ce82a3cbc54252d461c338591f36a4fcd56cde06487e50ebaf392b930639"
   },
@@ -84,6 +84,10 @@
     {
       "address": "0x39e298",
       "target": "0x39e210"
+    },
+    {
+      "address": "0x3578e8",
+      "target": "0x357890"
     }
   ],
   "words": [
@@ -651,6 +655,16 @@
       "address": "0x357c10",
       "original": "0xc0d7cdc",
       "target": "0xc0d7cc6"
+    },
+    {
+      "address": "0x3578e8",
+      "original": "0x80d70dc",
+      "target": "0x80d70c6"
+    },
+    {
+      "address": "0xfff54",
+      "original": "0x3739c370",
+      "target": "0x3739c318"
     }
   ]
 }
