@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "source_elf_sha256": "8057ac6ffcdbe86f1956804797be85fca808811bf9ceb5e9e8dac1e4b05f889a",
   "profiles": [
     {
@@ -1677,6 +1677,69 @@
         }
       ],
       "legacy_recipes": []
+    },
+    {
+      "stage": 2,
+      "id": 1002,
+      "source": "japan",
+      "geometry_sha256": "325b08c9eec59c60c4c155274aa82cf3ed656b639ca3cee5821a4fb368382ef9",
+      "texture_pack_sha256": "d36fed8c89e273d5d3cf38555393e5bb075f6ab0db76aae3584abcf04fa68aed",
+      "recipes": [
+        {
+          "original_tex0": "0x200211c695408460",
+          "original_clamp": "0x3c000001fb",
+          "authored_tex0": "0x200211a69d408420",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x200211a69d408420",
+          "tint_rgb": null,
+          "review_id": null
+        }
+      ],
+      "legacy_recipes": []
+    },
+    {
+      "stage": 19,
+      "id": 1019,
+      "source": "japan",
+      "geometry_sha256": "8a98226acef8fb290103a5f70639f89be2fcaca1771357254490735a7a039059",
+      "texture_pack_sha256": "f54685036be5337f4ed18653062a69a21ca66c75c6345430c1e04f58f93608c3",
+      "recipes": [
+        {
+          "original_tex0": "0x2001ca0695408460",
+          "original_clamp": "0x3c000001fb",
+          "authored_tex0": "0x2001c9e69d408420",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            32,
+            16
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001c9e69d408420",
+          "tint_rgb": null,
+          "review_id": 41
+        }
+      ],
+      "legacy_recipes": []
     }
-  ]
+  ],
+  "japan_elf_sha256": "e9a8aa6c48b49296144aeffce6d2134e5fb007374b1c5d809687b038b048306a"
 }

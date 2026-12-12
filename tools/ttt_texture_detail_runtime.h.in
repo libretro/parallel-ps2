@@ -89,7 +89,7 @@ static int ttt_texture_apply(const ttt_texture_profile* p, int enabled,
  size_t i; uint32_t stage;
  if(!p || !ram || p->stage>size || size-p->stage<2u) return 0;
  stage=(uint32_t)ram[p->stage]|((uint32_t)ram[p->stage+1u]<<8);
- for(i=0;i<TTT_N(ttt_assets);i++) if(ttt_assets[i].stage==stage)
-  return ttt_texture_apply_asset(p,&ttt_assets[i],enabled,ram,size,write_word);
+ for(i=0;i<TTT_N(ttt_assets);i++) if(ttt_assets[i].stage==stage &&
+  ttt_texture_apply_asset(p,&ttt_assets[i],enabled,ram,size,write_word)) return 1;
  return 0;
 }

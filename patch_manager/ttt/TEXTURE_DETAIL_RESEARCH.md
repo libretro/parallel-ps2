@@ -129,9 +129,12 @@ Already-correct recognized edit sets need no full-image rehash or writes.
 
 The background and each selected material's owning texture upload set were
 compared across eight regional sources. All selections match except both
-Yoshimitsu sky stages in Japan 1.20/2.00/3.00: those contain different backgrounds
-and textures. Their unknown image fails closed and remains original. A separate
-mapping is required; the asset guard is not bypassed. Other regional pack
+Yoshimitsu sky stages in Japan 1.20/2.00/3.00: those use distinct background
+layouts and banks. Two additional exact-fingerprint descriptors now cover those
+layouts. All three Japanese releases share each corresponding background and
+texture pack byte-for-byte, and their low/high image pixels exactly match the
+approved USA artwork. The stage selector tries the alternative descriptor only
+after the other exact representation declines; unknown layouts still fail closed. Other regional pack
 differences belong to unrelated resources, not the selected owning upload set.
 Regional first-sector decryption was independently validated through a unique
 pack header, complete bounds and the existing LCG, rather than assuming the
@@ -139,16 +142,17 @@ USA initial key applies to another release.
 
 ## Compact generated representation
 
-The 30,414 exact edit records use 64-bit packed entries with a shared dictionary
-of 4,167 original/detailed/legacy words. Each entry contains a 19-bit word
-offset, two-bit relocation kind and three 13-bit value indices. All 48,660
+Exact edit records use 64-bit packed entries with a shared dictionary
+of original/detailed/legacy words. Each entry contains a 19-bit word
+offset, two-bit relocation kind and three 13-bit value indices. All
 TEX0/MSCAL offsets are stored as checked 16-bit deltas in four-byte units.
 The runtime reconstructs integer words exactly; it does not recalculate UVs
 with floating point or allocate a decompression buffer.
 
-This reduces the generated header from 2,013,923 to approximately 929,000 bytes.
-Compiled edits, values and offset arrays total 357,300 bytes rather than
-802,920 bytes, excluding the small profile/asset descriptors. The generated
+At the 14-layout baseline, this reduced the generated header from 2,013,923
+to 928,848 bytes, and compiled edits/value/offset arrays from 802,920 to
+357,300 bytes, excluding the small descriptors. The two Japanese layouts
+use the same compact representation. The generated
 header contains remap metadata, not texture pixel images. Complete known
 representation checks, hash ownership, restoration and legacy migration remain
 unchanged. Dictionary decoding adds a few integer operations and table reads;
@@ -157,15 +161,17 @@ this is a storage optimization, not a claim of faster execution.
 ## Reproducibility
 
 The generated header is included, so building the core needs no disc or Python.
-To reproduce it with Python 3.10+ and an owned USA v2.00 BIN/ISO image:
+To reproduce it with Python 3.10+ and owned USA v2.00 and Japan v1.20 BIN/ISO images:
 
 ```
-python3 tools/ttt_texture_detail.py --disc /path/to/your/disc.bin --check
+python3 tools/ttt_texture_detail.py --disc /path/to/usa-v2.bin --japan-disc /path/to/japan-v1.20.bin --check
 ```
 
 Omit `--check` to regenerate the header. The tool memory-maps the image and
 validates the exact executable, source geometry and texture-pack SHA-256 values
-before emitting anything. The small recipe file specifies the curated material
+before emitting anything. The Japanese source has its own verified executable, 12-byte archive table and
+uniquely validated first-sector decryption. Wrong regions/versions are rejected.
+The small recipe file specifies the curated material
 pairs, rectangles, palettes and integer tint values; the runtime template keeps
 the ownership implementation readable. UV/color edits and legacy compatibility
 are re-derived from the disc, not copied from the generated word table.
@@ -180,15 +186,14 @@ are re-derived from the disc, not copied from the generated word table.
 - Three color-sensitive stages: 300-frame controlled playback on each backend,
   then fresh-session restoration of the enhanced savestate with graphics OFF.
   All six playback and six restoration runs preserve the exact expected asset.
-- Actual source-asset harness: 336 stage/profile/relocation cases, including
+- Actual source-asset harness: 384 layout/profile/relocation cases, including
   14-bit wrap, exact enable/restore and legacy/native-cache composition.
 - Repository synthetic fixture: 4,608 single-word corruption checks across
   original/current/legacy states; idempotence, whole-image ownership and bounds.
 - Native C89 ASan/UBSan, ARM64/QEMU, native Windows/MinGW, Apple/C++98;
   full Make/CMake, common patch suites and MinGW/Apple translation-unit shapes.
 - Portable disc-to-header regeneration produces identical numeric data,
-  descriptors and runtime code. The loaded runtime sections of the rebuilt
-  core are identical (only debug metadata/build ID changes).
+  descriptors and runtime code; the complete generated header matches byte-for-byte.
 
 Live renderer captures above are USA v2.00. Regional source equivalence and the
 eight guarded profiles are separately checked; this is not a claim that every
@@ -207,3 +212,21 @@ variant; disabling restores all original fields, including old remap fields.
 The old 576-word representation and its original addressing extents are
 reconstructed by two legacy recipes. Texture 87 from the old Temple contact
 sheet remains a separate 256x256 statue atlas, not an upgrade for unrelated art.
+
+## Japanese snow-stage variants
+
+| Stage | Original TEX0 | Higher TEX0 | Effective pixels |
+| --- | --- | --- | --- |
+| Light snow | `0x200211c695408460` | `0x200211a69d408420` | 32x16 -> 128x64 |
+| Heavy snow | `0x2001ca0695408460` | `0x2001c9e69d408420` | 32x16 -> 128x64 |
+
+These add regional layouts for existing approved pairs, not different artwork
+or new texture uploads. The previous USA/common layouts remain in the table
+for their original versions and savestates.
+
+Validation of the additional Japanese layouts includes actual Practice Mode
+stage selection for both snow stages on all three releases; 24 GSdx Vulkan /
+paraLLEl-GS ON/OFF runs with complete background equality; six enhanced-state
+imports with Graphics disabled that restore the entire original background;
+and 24 live resident RGBA samples matching the decoded source images exactly.
+All 30,414 existing common-layout edits still decode to the same words.
