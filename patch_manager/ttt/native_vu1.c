@@ -1230,6 +1230,8 @@ static int batch050_prepare_native(const unsigned char* vu, const unsigned char*
 }
 
 
+#include "native_ground640.inl"
+
 #endif /* TTT_VU1_NATIVE */
 
 #ifndef TTT_VU1_TEST
@@ -1256,28 +1258,30 @@ static int try_native(u32 cycles)
 	ttt_fp_state csr;
 	u64 before;
 	float positions[TTT_VU1_MESH_MAX_VERTICES][4];
+	float ground_basis[4];
 	struct spherical_cache mesh_cache;
 	VURegs* vu = &vuRegs[1];
 	pc = vu->VI[REG_TPC].UL;
-	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x3a2u && pc != 0x55au && pc != 0x564u) || cycles != vu1RunCycles ||
+	if (!native_enabled || (pc != 0x32u && pc != 0x50u && pc != 0x320u && pc != 0x3a2u && pc != 0x55au && pc != 0x564u && pc != 0x640u) || cycles != vu1RunCycles ||
 		!EmuConfig.Speedhacks.vuFlagHack || CHECK_XGKICKHACK || CHECK_VU_EXACTMUL || CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTDIV ||
 		!ttt_fp_compatible(EmuConfig.Cpu.VU1FPCR.bitmask) || !vu->Mem || !vu->Micro)
 		return 0;
 	if (!THREAD_VU1 && !(vuRegs[0].VI[REG_VPU_STAT].UL & 0x100u))
 		return 0;
-	if ((pc == 0x320u || pc == 0x3a2u) && (vu->VI[12].UL & 65535u) != 32767u)
+	if ((pc == 0x320u || pc == 0x3a2u || pc == 0x640u) && (vu->VI[12].UL & 65535u) != 32767u)
 		return 0;
-	if (pc == 0x564u && rd(&vu->VI[REG_I].UL) != 0x43000000u)
+	if ((pc == 0x564u || pc == 0x640u) && rd(&vu->VI[REG_I].UL) != 0x43000000u)
 		return 0;
 	for (i = 0; i < 4; i++)
-		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x320u || pc == 0x3a2u || pc == 0x564u) && vu->VF[1].UL[i] != 0x3F800000u))
+		if (vu->VF[0].UL[i] != (i == 3 ? 0x3F800000u : 0u) || ((pc == 0x50u || pc == 0x320u || pc == 0x3a2u || pc == 0x564u || pc == 0x640u) && vu->VF[1].UL[i] != 0x3F800000u))
 			return 0;
 	if ((pc == 0x32u && XXH64(vu->Micro + 0x190u, 19u * 8u, 0) != 0x8300432DD6672492ULL) ||
 		(pc == 0x50u && XXH64(vu->Micro + 0x280u, 102u * 8u, 0) != 0xB24F701299A0C875ULL) ||
 		(pc == 0x320u && XXH64(vu->Micro + 0x1900u, 52u * 8u, 0) != 0xA7334FA514B2DC55ULL) ||
 		(pc == 0x3a2u && XXH64(vu->Micro + 0x1D10u, 56u * 8u, 0) != 0xECB42746D24C29A7ULL) ||
 		(pc == 0x55au && XXH64(vu->Micro + 0x2AD0u, 6u * 8u, 0) != 0x844492542A0C6ABBULL) ||
-		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL))
+		(pc == 0x564u && XXH64(vu->Micro + 0x2B20u, 77u * 8u, 0) != 0x40A025010DBEF192ULL) ||
+  (pc == 0x640u && XXH64(vu->Micro + 0x3200u, 84u * 8u, 0) != 0xA2DE0E9A4236874AULL))
 		return 0;
 	if (pc == 0x50u && !batch050_status_ready((const unsigned char*)vu))
 		return 0;
@@ -1286,7 +1290,9 @@ static int try_native(u32 cycles)
 	top = THREAD_VU1 ? vu1Thread.vifRegs.top : vif1Regs.top;
 	/* Validate every borrow and division before XGKICK publishes anything.
   * Prepared projected positions avoid recomputing that validated work. */
-	if (pc == 0x320u && !batch320_prepare((const unsigned char*)vu, vu->Mem, top))
+	if (pc == 0x640u && ((vu->VI[13].UL & 65535u) != 32768u ||
+  !batch640_prepare((const unsigned char*)vu,vu->Mem,top,&positions[0][0],ground_basis)))return 0;
+ if (pc == 0x320u && !batch320_prepare((const unsigned char*)vu, vu->Mem, top))
 		return 0;
 	if (pc == 0x3a2u && !batch3a2_prepare((const unsigned char*)vu, vu->Mem, top, &positions[0][0]))
 		return 0;
@@ -1306,7 +1312,12 @@ static int try_native(u32 cycles)
 	before = vu->cycle;
 	csr = ttt_fp_get();
 	ttt_fp_enter();
-	if (pc == 0x320u)
+	if (pc == 0x640u)
+ {
+  mVU_XGKICK_(vu->VI[7].UL);
+  (void)batch640_prepared((unsigned char*)vu,vu->Mem,top,&positions[0][0],ground_basis);
+ }
+ else if (pc == 0x320u)
 	{
 		mVU_XGKICK_(vu->VI[7].UL);
 		(void)batch320_prepared((unsigned char*)vu, vu->Mem, top);

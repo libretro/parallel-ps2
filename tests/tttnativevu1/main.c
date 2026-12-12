@@ -994,6 +994,7 @@ static void projection_depth_range(void)
 }
 #endif
 
+#include "../tttground640/cases.h"
 int main(void)
 {
 #ifdef TTT_VU1_NATIVE
@@ -1027,6 +1028,7 @@ int main(void)
 		textured_packet();
 		textured_rejects();
 		projection_depth_range();
+  test_ground640();
 	}
 	ttt_fp_restore(saved);
 	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
