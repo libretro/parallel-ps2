@@ -351,6 +351,21 @@ static __fi int fpuFloatCopy(int src, int scratch)
 	return scratch;
 }
 
+/* The ops below take their scratch register only when the path chosen
+ * for this instruction uses it. A scratch register taken for nothing
+ * can evict a cached guest register when the XMM file is full: a store
+ * now and a reload later, for no work. */
+static __fi int fpuScratchAlloc(int needed)
+{
+	return needed ? _allocTempXMMreg(XMMT_FPS) : -1;
+}
+
+static __fi void fpuScratchFree(int scratch)
+{
+	if (scratch >= 0)
+		_freeXMMreg(scratch);
+}
+
 /* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
@@ -581,7 +596,13 @@ static __fi void recComOpRev(int op, int regd, int regt)
 
 static int recCommutativeOp(int info, int regd, int op)
 {
-	int t0reg = _allocTempXMMreg(XMMT_FPS);
+	const int clamp = CHECK_FPU_EXTRA_OVERFLOW || (op >= 2);
+	const int srcs = info & (PROCESS_EE_S | PROCESS_EE_T);
+	/* Scratch carries an operand loaded from memory, or a clamped copy
+	 * of a cached operand. */
+	const int t0reg = fpuScratchAlloc(clamp || srcs == 0
+		|| (srcs == PROCESS_EE_S && regd == EEREC_S)
+		|| (srcs == PROCESS_EE_T && regd == EEREC_T));
 
 	switch (info & (PROCESS_EE_S | PROCESS_EE_T))
 	{
@@ -674,7 +695,7 @@ static int recCommutativeOp(int info, int regd, int op)
 			break;
 	}
 
-	_freeXMMreg(t0reg);
+	fpuScratchFree(t0reg);
 	return regd;
 }
 /* ------------------------------------------------------------------ */
@@ -980,7 +1001,10 @@ static void recDIVhelper1(int regd, int regt) /* Sets flags */
 
 void recDIV_S_xmm(int info)
 {
-	int t0reg = _allocTempXMMreg(XMMT_FPS);
+	const int srcs = info & (PROCESS_EE_S | PROCESS_EE_T);
+	/* Same cases as recSUBop, with EEREC_D as the destination. */
+	const int t0reg = fpuScratchAlloc(CHECK_FPU_EXTRA_OVERFLOW
+		|| !(srcs & PROCESS_EE_T) || EEREC_D == EEREC_T);
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUDivFPCR.bitmask);
@@ -1037,7 +1061,7 @@ void recDIV_S_xmm(int info)
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
-	_freeXMMreg(t0reg);
+	fpuScratchFree(t0reg);
 }
 
 FPURECOMPILE_CONSTCODE_SOFT(DIV_S, XMMINFO_WRITED | XMMINFO_READS | XMMINFO_READT);
@@ -1048,7 +1072,13 @@ FPURECOMPILE_CONSTCODE_SOFT(DIV_S, XMMINFO_WRITED | XMMINFO_READS | XMMINFO_READ
 /* ------------------------------------------------------------------ */
 void recMADDtemp(int info, int regd)
 {
-	const int t0reg = _allocTempXMMreg(XMMT_FPS);
+	/* Scratch goes unused only when Fs, Ft and ACC are all cached, no
+	 * extra clamping is on, and regd is not ACC (which needs Fs*Ft
+	 * formed apart from it). */
+	const int t0reg = fpuScratchAlloc(CHECK_FPU_EXTRA_OVERFLOW
+		|| !(info & PROCESS_EE_ACC)
+		|| (info & (PROCESS_EE_S | PROCESS_EE_T)) != (PROCESS_EE_S | PROCESS_EE_T)
+		|| regd == EEREC_ACC);
 
 	switch (info & (PROCESS_EE_S | PROCESS_EE_T))
 	{
@@ -1254,7 +1284,7 @@ void recMADDtemp(int info, int regd)
 	}
 
 	fpuFloat(regd);
-	_freeXMMreg(t0reg);
+	fpuScratchFree(t0reg);
 }
 
 void recMADD_S_xmm(int info)
@@ -1554,7 +1584,11 @@ static void recSUBhelper(int regd, int regt)
 
 static void recSUBop(int info, int regd)
 {
-	int t0reg = _allocTempXMMreg(XMMT_FPS);
+	const int srcs = info & (PROCESS_EE_S | PROCESS_EE_T);
+	/* Scratch carries Ft loaded from memory, Ft moved out of the way of
+	 * regd, or a clamped copy of Ft. */
+	const int t0reg = fpuScratchAlloc(CHECK_FPU_EXTRA_OVERFLOW
+		|| !(srcs & PROCESS_EE_T) || regd == EEREC_T);
 
 	/* xAND(ptr32[&fpuRegs.fprc[31]], ~(FPUflagO|FPUflagU)); // Clear O and U flags */
 
@@ -1604,7 +1638,7 @@ static void recSUBop(int info, int regd)
 	}
 
 	fpuFloat(regd);
-	_freeXMMreg(t0reg);
+	fpuScratchFree(t0reg);
 }
 
 void recSUB_S_xmm(int info)

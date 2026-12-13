@@ -392,6 +392,11 @@ void eeFPURecompileCode(R5900FNPTR_INFO xmmcode, R5900FNPTR fpucode, int xmminfo
 			mmregacc = _allocFPACCtoXMMreg(MODE_READ);
 	}
 
+	/* When the destination is not cached, it takes over a dead source's
+	 * register. Fs is tried before Ft: the non-commutative ops (SUB, DIV,
+	 * RSQRT, SUBA) compute d = s op t in place when d aliases s, but have
+	 * to copy t into a scratch register first when d aliases t. The
+	 * commutative ops handle either alias with no copy. */
 	if (xmminfo & XMMINFO_WRITEACC)
 	{
 
@@ -402,17 +407,7 @@ void eeFPURecompileCode(R5900FNPTR_INFO xmmcode, R5900FNPTR fpucode, int xmminfo
 
 		if (mmregacc < 0)
 		{
-			if ((xmminfo & XMMINFO_READT) && mmregt >= 0 && !FPUINST_USEDTEST(_Ft_))
-			{
-				if (xmmregs[mmregt].mode & MODE_WRITE)
-					_writebackXMMreg(mmregt);
-
-				xmmregs[mmregt].reg = 0;
-				xmmregs[mmregt].mode = readacc;
-				xmmregs[mmregt].type = XMMTYPE_FPACC;
-				mmregacc = mmregt;
-			}
-			else if ((xmminfo & XMMINFO_READS) && mmregs >= 0 && !FPUINST_USEDTEST(_Fs_))
+			if ((xmminfo & XMMINFO_READS) && mmregs >= 0 && !FPUINST_USEDTEST(_Fs_))
 			{
 				if (xmmregs[mmregs].mode & MODE_WRITE)
 					_writebackXMMreg(mmregs);
@@ -421,6 +416,16 @@ void eeFPURecompileCode(R5900FNPTR_INFO xmmcode, R5900FNPTR fpucode, int xmminfo
 				xmmregs[mmregs].mode = readacc;
 				xmmregs[mmregs].type = XMMTYPE_FPACC;
 				mmregacc = mmregs;
+			}
+			else if ((xmminfo & XMMINFO_READT) && mmregt >= 0 && !FPUINST_USEDTEST(_Ft_))
+			{
+				if (xmmregs[mmregt].mode & MODE_WRITE)
+					_writebackXMMreg(mmregt);
+
+				xmmregs[mmregt].reg = 0;
+				xmmregs[mmregt].mode = readacc;
+				xmmregs[mmregt].type = XMMTYPE_FPACC;
+				mmregacc = mmregt;
 			}
 			else
 				mmregacc = _allocFPACCtoXMMreg(readacc);
@@ -439,16 +444,7 @@ void eeFPURecompileCode(R5900FNPTR_INFO xmmcode, R5900FNPTR fpucode, int xmminfo
 
 		if (mmregd < 0)
 		{
-			if ((xmminfo & XMMINFO_READT) && mmregt >= 0 && !FPUINST_USEDTEST(_Ft_))
-			{
-				if (xmmregs[mmregt].mode & MODE_WRITE)
-					_writebackXMMreg(mmregt);
-
-				xmmregs[mmregt].reg = _Fd_;
-				xmmregs[mmregt].mode = readd;
-				mmregd = mmregt;
-			}
-			else if ((xmminfo & XMMINFO_READS) && mmregs >= 0 && !FPUINST_USEDTEST(_Fs_))
+			if ((xmminfo & XMMINFO_READS) && mmregs >= 0 && !FPUINST_USEDTEST(_Fs_))
 			{
 				if (xmmregs[mmregs].mode & MODE_WRITE)
 					_writebackXMMreg(mmregs);
@@ -457,6 +453,15 @@ void eeFPURecompileCode(R5900FNPTR_INFO xmmcode, R5900FNPTR fpucode, int xmminfo
 				xmmregs[mmregs].reg = _Fd_;
 				xmmregs[mmregs].mode = readd;
 				mmregd = mmregs;
+			}
+			else if ((xmminfo & XMMINFO_READT) && mmregt >= 0 && !FPUINST_USEDTEST(_Ft_))
+			{
+				if (xmmregs[mmregt].mode & MODE_WRITE)
+					_writebackXMMreg(mmregt);
+
+				xmmregs[mmregt].reg = _Fd_;
+				xmmregs[mmregt].mode = readd;
+				mmregd = mmregt;
 			}
 			else if ((xmminfo & XMMINFO_READACC) && mmregacc >= 0 && !FPUINST_USEDTEST(XMMFPU_ACC))
 			{
