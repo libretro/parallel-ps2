@@ -246,7 +246,9 @@ static __fi void mVUsetFlags(mV, microFlagCycles* mFC)
 
 		if (sFlagCond)
 		{
-			mFC->xStatus[xS] = mFC->cycles + 4;
+			/* an instance that only carries the div flag is seen
+			 * when Q is: divFlagDelay cycles on */
+			mFC->xStatus[xS] = mFC->cycles + ((mVUinfo.doDivFlag && !sFLAG.doFlag && !mVUlow.isFSSET) ? mVUinfo.divFlagDelay : 4);
 			xS = (xS + 1) & 3;
 		}
 

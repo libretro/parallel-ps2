@@ -369,6 +369,10 @@ static void mVUincCycles(mV, int x)
 		{
 			mVUregs.q = calcCycles(mVUregs.q, x);
 		}
+		/* the div flag lands with Q: nearer than four cycles when a
+		 * stall (WAITQ) carried q past 4 (x86: microVU_Pipeline.inl) */
+		if (mVUinfo.doDivFlag)
+			mVUinfo.divFlagDelay = (u8)mVUregs.q;
 		if (!mVUregs.q)
 			incQ(mVU);
 	}

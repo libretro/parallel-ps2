@@ -402,7 +402,7 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 			}
 
 			memset(vudiff_micro, 0, sizeof(vudiff_micro));
-			for (i = 0; i < 8; i++)
+			for (i = 0; i < 16; i++)
 			{
 				m[i * 2] = LNOP;
 				m[i * 2 + 1] = UNOP;
@@ -420,6 +420,15 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 				 * those rather than what an E-bit leaves in the registers. */
 				m[8] = 0x34000000u | (13u << 16) | (14u << 11);         /* FMAND vi13, vi14 */
 				m[10] = 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21); /* FSAND vi12, 0xfff */
+			}
+			if (op->fp && (code & 0x800007FCu) == 0x800003BCu)
+			{
+				/* DIV/SQRT/RSQRT: D and I land with Q, which WAITQ waits
+				 * for; the status read straight after must see them */
+				m[2] = 0x800003BFu;                                     /* WAITQ */
+				m[4] = m[10];                                           /* FSAND vi12 */
+				m[8] = LNOP;
+				m[10] = LNOP;
 			}
 			m[13] |= EBIT; /* pair 6, after the pipelines drain */
 
@@ -484,7 +493,7 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 			if (diff)
 			{
 				if (bad < verbose)
-					printf("  %-7s %08x: interp vs rec: %s\n", op->name, code, what);
+					printf("  %-7s %08x: interp vs rec: %s  fs=%08x ft=%08x st0=%03x\n", op->name, code, what, vudiff_start.VF[(code>>11)&31].UL[(code>>21)&3], vudiff_start.VF[(code>>16)&31].UL[(code>>23)&3], vudiff_start.VI[REG_STATUS_FLAG].UL);
 				bad++;
 			}
 		}
@@ -542,7 +551,13 @@ int vudiff_all(int trials, int verbose)
  *   options say), and sets no O or U flag; the accuracy options are
  *   what model those. On the normal range (fp 2) it is held to the
  *   interpreter up to the host's rounding.
- * - Flags at an E-bit nothing in the program read: the recompiler
- *   leaves MAC/STATUS as they were, the interpreter updates them. A
- *   following program, or the EE through VU0's window, could see it.
+ * - Flags at an E-bit nothing in the program read, on VU1: the
+ *   recompiler leaves MAC/STATUS as they were, the interpreter updates
+ *   them. VU0 forces them exact at its E-bit (COP2 reads them). On VU1
+ *   only a following VU1 program that reads a flag before it sets one,
+ *   or VU0 reading VU1's flag registers through 0x4000, could see it;
+ *   no game is known to, and forcing them would cost every VU1 program.
+ * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
+ *   the default recompiler and DIV; the model has no I for a negative
+ *   root. A console test should settle both.
  */

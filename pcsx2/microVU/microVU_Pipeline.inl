@@ -168,6 +168,12 @@ void mVUincCycles(mV, int x)
 		}
 		else
 			mVUregs.q = calcCycles(mVUregs.q, x);
+		/* The div flag lands with Q, which a status read sees four
+		 * cycles after the instruction that writes it -- unless a stall
+		 * (WAITQ) carried q past 4 within this instruction: then Q is
+		 * nearer than that. */
+		if (mVUinfo.doDivFlag)
+			mVUinfo.divFlagDelay = (u8)mVUregs.q;
 		if (!mVUregs.q)
 			incQ(mVU);
 	}
