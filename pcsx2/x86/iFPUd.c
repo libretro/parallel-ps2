@@ -599,22 +599,22 @@ PCSX2_ALIGN(16) static FPControlRegister roundmode_nearest;
 
 void DOUBLE_recDIV_S_xmm(int info)
 {
-	int sreg, treg;
+	int treg;
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUDivFPCR.bitmask);
 
-	ALLOC_S(sreg);
+	/* The quotient is built in Fd, as recFPUOp builds a sum: T is
+	 * copied out first in case Fd shares its register, then S is read
+	 * straight into Fd. */
 	ALLOC_T(treg);
+	GET_S(EEREC_D);
 
-	recDIVhelper1(sreg, treg);
-
-	xe_movss_xx(EEREC_D, sreg);
+	recDIVhelper1(EEREC_D, treg);
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
 
-	_freeXMMreg(sreg);
 	_freeXMMreg(treg);
 }
 
@@ -710,26 +710,26 @@ static void recMINMAX(int info, int ismin)
 		0xffffffff, 0x80000000, 0, 0,
 		0,          0x40000000, 0, 0,
 	};
-	int sreg, treg;
-	ALLOC_S(sreg);
+	const int regd = EEREC_D;
+	int treg;
+	/* Built in Fd: T is copied out first in case Fd shares its
+	 * register, then S is read straight into Fd. */
 	ALLOC_T(treg);
+	GET_S(regd);
 
 	CLEAR_OU_FLAGS;
 
-	xe_pshufd_xxi(sreg, sreg, 0x00);
-	xe_pand_xm(sreg, minmax_mask);
-	xe_por_xm(sreg, &minmax_mask[4]);
+	xe_pshufd_xxi(regd, regd, 0x00);
+	xe_pand_xm(regd, minmax_mask);
+	xe_por_xm(regd, &minmax_mask[4]);
 	xe_pshufd_xxi(treg, treg, 0x00);
 	xe_pand_xm(treg, minmax_mask);
 	xe_por_xm(treg, &minmax_mask[4]);
 	if (ismin)
-		xe_minsd_xx(sreg, treg);
+		xe_minsd_xx(regd, treg);
 	else
-		xe_maxsd_xx(sreg, treg);
+		xe_maxsd_xx(regd, treg);
 
-	xe_movss_xx(EEREC_D, sreg);
-
-	_freeXMMreg(sreg);
 	_freeXMMreg(treg);
 }
 
@@ -929,7 +929,7 @@ static void recRSQRThelper1(int regd, int regt) /* Preforms the RSQRT function w
 
 void DOUBLE_recRSQRT_S_xmm(int info)
 {
-	int sreg, treg;
+	int treg;
 
 	/* iFPU (regular FPU) doesn't touch roundmode for rSQRT. */
 	/* Should this do the same?  or is changing the roundmode to nearest the better */
@@ -945,15 +945,14 @@ void DOUBLE_recRSQRT_S_xmm(int info)
 		roundmodeFlag = 1;
 	}
 
-	ALLOC_S(sreg);
+	/* Built in Fd: T is copied out first in case Fd shares its
+	 * register, then S is read straight into Fd. */
 	ALLOC_T(treg);
+	GET_S(EEREC_D);
 
-	recRSQRThelper1(sreg, treg);
-
-	xe_movss_xx(EEREC_D, sreg);
+	recRSQRThelper1(EEREC_D, treg);
 
 	_freeXMMreg(treg);
-	_freeXMMreg(sreg);
 
 	if (roundmodeFlag)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
