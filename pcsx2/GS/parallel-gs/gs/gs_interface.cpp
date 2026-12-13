@@ -3047,7 +3047,17 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		rr5_render_indexed(unsigned(ctx.tex0.desc.PSM)) &&
 		(ctx.clamp.bits & 3u) <= 1 && ((ctx.clamp.bits >> 2) & 3u) <= 1)
 	{
-		unsigned x0, x1, y0, y1;
+		unsigned x0, x1, y0, y1, vertex;
+		if ((registers.ctx[prim.desc.CTXT].tex1.bits & 0x1e0u) == 0)
+		{
+			for (vertex = 0; vertex < 2; vertex++)
+			{
+				attr[vertex].uv.x = rr5_render_sprite_uv_end(pos[vertex ^ 1u].pos.x, pos[vertex].pos.x,
+					attr[vertex ^ 1u].uv.x, attr[vertex].uv.x, 1);
+				attr[vertex].uv.y = rr5_render_sprite_uv_end(pos[vertex ^ 1u].pos.y, pos[vertex].pos.y,
+					attr[vertex ^ 1u].uv.y, attr[vertex].uv.y, 2);
+			}
+		}
 		const uint64_t native_scissor = registers.ctx[prim.desc.CTXT].scissor.bits;
 		bool linear = ctx.tex1.desc.MMAG == TEX1Bits::LINEAR;
 		if (rr5_render_sprite_axis_clipped(pos[0].pos.x, pos[1].pos.x, attr[0].uv.x, attr[1].uv.x,
@@ -3092,9 +3102,9 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	 * TEX0 changes. Derive all vertices with the primitive's current state. */
 	if (field_display_width)
 	{
-		const auto &native = registers.ctx[prim.desc.CTXT];
-		const float foreground_scale = rr5_render_silhouette_copy(native.frame.bits, native.tex0.bits,
-			prim.bits, native.test.bits, native.alpha.bits) ? 6.0f / lrps2_rrv_backdrop_columns() : 1.0f;
+		const float foreground_scale = rr5_render_silhouette_copy(registers.ctx[prim.desc.CTXT].frame.bits,
+			registers.ctx[prim.desc.CTXT].tex0.bits, prim.bits, registers.ctx[prim.desc.CTXT].test.bits,
+			registers.ctx[prim.desc.CTXT].alpha.bits) ? 6.0f / lrps2_rrv_backdrop_columns() : 1.0f;
 		uint32_t count = (quad || field_point) ? 2 : num_vertices;
 		for (uint32_t i = 0; i < count; i++)
 		{

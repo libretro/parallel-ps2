@@ -57,6 +57,14 @@ GSdx and paraLLEl-GS derive this copy from native queued vertices without
 changing guest packets or allocating another image. At 4:3 the coordinates
 are unchanged.
 
+Nearest-sampled indexed UI sprites with an exact N-to-N+1 endpoint
+mapping omit the surplus endpoint texel when enlarged. Their original
+integer GS sample positions still select the same texels, including the
+half-line phase of field-height artwork. This keeps menu button cells
+and batched title sprites from extending into their atlas neighbours.
+Other UV phases, flipped sprites and filtered or mipmapped materials keep
+their original mapping. The existing per-cell clamp remains in place.
+
 Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line
 endpoints from reading neighboring atlas rows, including the stray

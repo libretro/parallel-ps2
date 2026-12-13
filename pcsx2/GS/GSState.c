@@ -359,6 +359,10 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	const gs_drawing_context* c = GS_STATE_CTX(s);
 	unsigned i, main, channel, native_page;
 	bool field_point;
+	bool nearest_ui = s->PRIM->PRIM == GS_SPRITE && s->PRIM->TME && s->PRIM->FST &&
+		rr5_render_main(c->FRAME.U64) && rr5_render_indexed(c->TEX0.PSM) &&
+		c->CLAMP.WMS <= 1 && c->CLAMP.WMT <= 1 &&
+		(c->TEX1.U64 & 0x1e0u) == 0 && !(s->m_vertex.tail & 1u);
 	float foreground_scale = 1.0f;
 	if (rr5_render_silhouette_copy(c->FRAME.U64, c->TEX0.U64, s->PRIM->U64, c->TEST.U64, c->ALPHA.U64))
 	{
@@ -416,6 +420,14 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 		int x, y;
 		if (s->m_index.buff == v->guest_indices)
 			*d = v->guest_vertices[i];
+		if (nearest_ui)
+		{
+			const union gs_vertex *other = &v->guest_vertices[i ^ 1u];
+			d->f.U = (u16)rr5_render_sprite_uv_end((int)other->f.XYZ.X - (int)c->XYOFFSET.OFX,
+				(int)d->f.XYZ.X - (int)c->XYOFFSET.OFX, other->f.U, d->f.U, 1);
+			d->f.V = (u16)rr5_render_sprite_uv_end((int)other->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+				(int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY, other->f.V, d->f.V, 2);
+		}
 		if (main && !(channel && v->full_overlay))
 		{
 			x = (int)d->f.XYZ.X - (int)c->XYOFFSET.OFX;

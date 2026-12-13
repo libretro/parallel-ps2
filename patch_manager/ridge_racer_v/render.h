@@ -145,9 +145,25 @@ RR5_RENDER_INLINE int32_t rr5_render_scale(int32_t value, unsigned numerator, un
 	return (int32_t)((n + denominator / 2) / denominator);
 }
 
+/* A nearest UI sprite often maps N pixels to N+1 texels (2N+1
+ * vertically in the field raster). Native integer sample positions
+ * never reach the extra texel, but enlarged subpixel positions do.
+ * Removing that endpoint texel preserves every native nearest sample
+ * for these exact grid phases; all other mappings remain untouched. */
+RR5_RENDER_INLINE unsigned rr5_render_sprite_uv_end(int x0, int x1,
+	unsigned u0, unsigned u1, unsigned ratio)
+{
+	int span = x1 - x0;
+	if (x0 < 0 || span <= 0 || (span & 15) || (ratio != 1 && ratio != 2) ||
+		(u0 & 15u) || u1 <= u0 || ((unsigned)x0 & (ratio == 1 ? 15u : 7u)) ||
+		(uint64_t)(u1 - u0) != (uint64_t)(unsigned)span * ratio + 16u)
+		return u1;
+	return u1 - 16u;
+}
+
 /* Bound an enlarged atlas sprite to the texels touched by its native
  * raster. Half-pixel endpoint sprites otherwise reach neighboring rows
- * that no native sample could see. Preserve the original UV mapping. */
+ * that no native sample could see. Preserve the supplied UV mapping. */
 RR5_RENDER_INLINE int rr5_render_sprite_axis_clipped(int x0, int x1, unsigned u0,
 	unsigned u1, unsigned dimension, int linear, unsigned clip_lo, unsigned clip_hi,
 	unsigned *lo, unsigned *hi)
