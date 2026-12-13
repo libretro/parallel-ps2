@@ -29,7 +29,14 @@ static __fi void testZero(int xmmReg, int xmmTemp, int gprTemp)
 {
 	xe_xorps_xx(xmmTemp, xmmTemp);
 	xe_cmpeqss_xx(xmmTemp, xmmReg);
-	xe_ptest_xx(xmmTemp, xmmTemp);
+	if (CPU_HAS_SSE41)
+		xe_ptest_xx(xmmTemp, xmmTemp);
+	else
+	{
+		/* only lane 0 can be set: ZF from its sign bit */
+		xe_movmskps_rx(gprTemp, xmmTemp);
+		xe_test32_rr(gprTemp, gprTemp);
+	}
 }
 
 /* Test if Vector is Negative (Set Flags and Makes Positive) */
@@ -100,7 +107,9 @@ mVUop(mVU_DIV)
 		xe_andps_xm(Fs, mVUglob.signbit);
 		xe_orps_xm(Fs, mVUglob.maxvals); /* If division by zero, then xmmFs = +/- fmax */
 
-		 xe_fwd_jcc8(Jcc_Unconditional, djmp);
+		/* SSE2's operand clamps in SSE_DIVSS outgrow a rel8 */
+		if (CPU_HAS_SSE41) xe_fwd_jcc8(Jcc_Unconditional, djmp);
+		else               xe_fwd_jcc32(Jcc_Unconditional, djmp);
 
 		xe_fwd_set8(cjmp);
 
@@ -108,7 +117,8 @@ mVUop(mVU_DIV)
 		SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 		mVUclamp1(mVU, Fs, t1, 8, 1);
 
-		xe_fwd_set8(djmp);
+		if (CPU_HAS_SSE41) xe_fwd_set8(djmp);
+		else               xe_fwd_set32(djmp);
 
 div_write:
 		writeQreg(Fs, mVUinfo.writeQ);
@@ -214,11 +224,14 @@ mVUop(mVU_RSQRT)
 			xe_andps_xm(Fs, mVUglob.signbit);
 			xe_orps_xm(Fs, mVUglob.maxvals); /* xmmFs = +/-Max */
 
-			 xe_fwd_jcc8(Jcc_Unconditional, djmp);
+			/* SSE2's operand clamps in SSE_DIVSS outgrow a rel8 */
+			if (CPU_HAS_SSE41) xe_fwd_jcc8(Jcc_Unconditional, djmp);
+			else               xe_fwd_jcc32(Jcc_Unconditional, djmp);
 		xe_fwd_set8(ajmp);
 			SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 			mVUclamp1(mVU, Fs, t1, 8, 1);
-		xe_fwd_set8(djmp);
+		if (CPU_HAS_SSE41) xe_fwd_set8(djmp);
+		else               xe_fwd_set32(djmp);
 
 div_write:
 		writeQreg(Fs, mVUinfo.writeQ);
@@ -405,8 +418,24 @@ mVUop(mVU_EEXP)
 /* sumXYZ(): PQ.x = x ^ 2 + y ^ 2 + z ^ 2 */
 static __fi void mVU_sumXYZ(mV, int PQ, int Fs)
 {
-	xe_dpps_xxi(Fs, Fs, 0x71);
-	xe_movss_xx(PQ, Fs);
+	/* dpps $0x71's sum from SSE2 ops on every CPU: (y*y + x*x) + z*z, */
+	/* each add rounded under the VU's MXCSR, with y*y as the first */
+	/* operand of the first add (whose NaN wins when both are NaN), as */
+	/* the instruction behaves; its masked w adds +0, which changes no */
+	/* square. y*y and z*z come straight off the products, so only the */
+	/* two adds are serial. Measured on Ice Lake against dpps: latency */
+	/* 8.5 vs 11.8 and throughput 1.4 vs 3.9 TSC ticks. tests/mvuisa */
+	/* checks it against dpps bit for bit. Fs is clobbered as dpps did. */
+	const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int t2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	xe_mulps_xx(Fs, Fs);
+	xe_pshufd_xxi(t1, Fs, 0x55);
+	xe_movhlps_xx(t2, Fs);
+	xe_addss_xx(t1, Fs);
+	xe_addss_xx(t1, t2);
+	xe_movss_xx(PQ, t1);
+	mVUra_clearNeededXMM(mVU->regAlloc, t2);
+	mVUra_clearNeededXMM(mVU->regAlloc, t1);
 }
 
 mVUop(mVU_ELENG)

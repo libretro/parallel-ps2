@@ -24,6 +24,13 @@ PCSX2_ALIGN(16) const u32 sse4_minvals[2][4] = {
 	{0xff7fffff, 0xffffffff, 0xffffffff, 0xffffffff}, /* 1000 */
 	{0xff7fffff, 0xff7fffff, 0xff7fffff, 0xff7fffff}, /* 1111 */
 };
+PCSX2_ALIGN(16) static const u32 mvu_abs4[4]  = { 0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff };
+PCSX2_ALIGN(16) static const u32 mvu_ones4[4] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
+/* sse4_maxvals + 1, wrapping */
+PCSX2_ALIGN(16) static const u32 mvu_maxp1[2][4] = {
+	{0x7f800000, 0x80000000, 0x80000000, 0x80000000},
+	{0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000},
+};
 PCSX2_ALIGN(16) const u32 sse4_maxvals[2][4] = {
 	{0x7f7fffff, 0x7fffffff, 0x7fffffff, 0x7fffffff}, /* 1000 */
 	{0x7f7fffff, 0x7f7fffff, 0x7f7fffff, 0x7f7fffff}, /* 1111 */
@@ -63,8 +70,29 @@ void mVUclamp2(microVU* mVU, int reg, int regT1in, int xyzw, int bClampE)
 	if (((!clampE && CHECK_VU_SIGN_OVERFLOW(mVU->index)) || (clampE && bClampE && CHECK_VU_SIGN_OVERFLOW(mVU->index))) && mVUra_checkVFClamp(mVU->regAlloc, reg))
 	{
 		int i = (xyzw == 1 || xyzw == 2 || xyzw == 4 || xyzw == 8) ? 0 : 1;
-		xe_pminsd_xm(reg, &sse4_maxvals[i][0]);
-		xe_pminud_xm(reg, &sse4_minvals[i][0]);
+		if (CPU_HAS_SSE41)
+		{
+			xe_pminsd_xm(reg, &sse4_maxvals[i][0]);
+			xe_pminud_xm(reg, &sse4_minvals[i][0]);
+		}
+		else
+		{
+			/* The same integer result on SSE2, with no register but reg: */
+			/* result = x + min(T - |x|, 0), T the lane's sse4_maxvals */
+			/* entry, so a magnitude above T becomes sign | T and the */
+			/* 0x7fffffff lanes keep their value, as pminsd/pminud leave */
+			/* them. T - |x| = ~|x| + (T + 1). The two spills go to this */
+			/* VU's own scratch: allocating temps here disturbs operands. */
+			u32* sc = mVU->clampScratch;
+			xe_movaps_mx(&sc[0], reg);
+			xe_pand_xm(reg, &mvu_abs4[0]);
+			xe_pxor_xm(reg, &mvu_ones4[0]);
+			xe_paddd_xm(reg, &mvu_maxp1[i][0]);   /* T - |x| */
+			xe_movaps_mx(&sc[4], reg);
+			xe_psrad_xi(reg, 31);
+			xe_pand_xm(reg, &sc[4]);              /* min(T - |x|, 0) */
+			xe_paddd_xm(reg, &sc[0]);
+		}
 	}
 	else
 		mVUclamp1(mVU, reg, regT1in, xyzw, bClampE);

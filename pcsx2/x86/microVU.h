@@ -56,6 +56,7 @@ struct microVU
 	PCSX2_ALIGN(16) u32 statFlag[4]; /* 4 instances of status flag (backup for xgkick) */
 	PCSX2_ALIGN(16) u32 exactMulBuf[16];      /* exact-multiply stub I/O: ma, mb, p02, p13 */
 	PCSX2_ALIGN(16) u32 exactMulSave[16][4];  /* stub xmm spill area (all of xmm0-15) */
+	PCSX2_ALIGN(16) u32 clampScratch[8];      /* mVUclamp2 on SSE2: two 16-byte spills */
 	u8* exactMulStub;                     /* emitted tree stub (in dispCache) */
 	PCSX2_ALIGN(16) u32 exactDivBuf[4];       /* exact div/sqrt/rsqrt I/O: a, b, op-in result-out */
 	u32 exactDivMxcsr;                    /* MXCSR across the stub's C call */

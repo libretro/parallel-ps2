@@ -128,8 +128,19 @@ void mVUra_writeVIBackup(struct microRegAlloc* r, int reg)
 /* P/Q Reg Allocators */
 /* ------------------------------------------------------------------ */
 
-#define writeQreg(reg, qInstance) \
-	if (qInstance) \
-		xe_insertps_xxi(xmmPQ, (reg), _MM_MK_INSERTPS_NDX(0, 1, 0)); \
-	else \
-		xe_movss_xx(xmmPQ, (reg))
+/* Q instance 1 is lane 1 of xmmPQ: insertps on SSE4.1, on SSE2 swap the */
+/* lane into x, movss, and swap it back. */
+static __fi void mVUwriteQreg(int reg, int qInstance)
+{
+	if (!qInstance)
+		xe_movss_xx(xmmPQ, reg);
+	else if (CPU_HAS_SSE41)
+		xe_insertps_xxi(xmmPQ, reg, _MM_MK_INSERTPS_NDX(0, 1, 0));
+	else
+	{
+		xe_pshufd_xxi(xmmPQ, xmmPQ, 0xe1);
+		xe_movss_xx(xmmPQ, reg);
+		xe_pshufd_xxi(xmmPQ, xmmPQ, 0xe1);
+	}
+}
+#define writeQreg(reg, qInstance) mVUwriteQreg((reg), (qInstance))

@@ -187,6 +187,48 @@ static void mVUemitExactMulStubAVX512(mV)
  * call in the recompiler -- every other emitted fastcall sits in the
  * block-exit paths of microVU_Branch.inl, where register state is
  * being torn down under the long-established upstream discipline. */
+/* SSE2 hosts: the tree stubs need pshufb and pblendw, so the same memory */
+/* ABI is served by ps2float's scalar correction, the reference the stubs */
+/* were proven against. The thunk keeps every register the stubs keep: */
+/* all sixteen vector registers and the caller-saved GPRs. Only taken on */
+/* CPUs without SSE4.1, which had no exact multiply at all before. */
+static void mVUexactMulFixC(u32* buf)
+{
+	int lane;
+	for (lane = 0; lane < 4; lane++)
+	{
+		/* p02 holds lanes 0 and 2, p13 lanes 1 and 3, as 64-bit products */
+		u32* p = &buf[(lane & 1) ? 12 : 8] + (lane >> 1) * 2;
+		u64 full = (u64)p[0] | ((u64)p[1] << 32);
+		full = ps2f_mul_correct(buf[lane], buf[4 + lane], full);
+		p[0] = (u32)full;
+		p[1] = (u32)(full >> 32);
+	}
+}
+
+static void mVUemitExactMulThunkC(mV)
+{
+	static const int saved[9] = { XE_AX, XE_CX, XE_DX, 6 /* rsi */, 7 /* rdi */, 8, 9, 10, 11 };
+	int i;
+
+	mVU->exactMulStub = x86Ptr;
+	for (i = 0; i < 16; i++)
+		xe_movaps_mx(&mVU->exactMulSave[i][0], i);
+	/* entered with rsp 8 mod 16: nine pushes realign it, plus the */
+	/* Win64 shadow space (harmless on SysV) */
+	for (i = 0; i < 9; i++)
+		xe_push64_r(saved[i]);
+	xe_sub64_ri(XE_SP, 32);
+	xe_mov64_ri(XE_ARG1, (intptr_t)mVU->exactMulBuf);
+	xe_call_ptr((const void*)mVUexactMulFixC);
+	xe_add64_ri(XE_SP, 32);
+	for (i = 8; i >= 0; i--)
+		xe_pop64_r(saved[i]);
+	for (i = 0; i < 16; i++)
+		xe_movaps_xm(i, &mVU->exactMulSave[i][0]);
+	xe_ret();
+}
+
 static void mVUemitExactMulStub(mV)
 {
 	u32* buf = mVU->exactMulBuf;

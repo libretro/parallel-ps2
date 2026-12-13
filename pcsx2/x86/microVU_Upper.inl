@@ -768,7 +768,15 @@ mVUop(mVU_CLIP)
 		xe_pcmpgtd_xx(t1, Ft); /* +w, +z, +y, +x */
 		xe_pcmpgtd_xx(Fs, Ft); /* -w, -z, -y, -x */
 
-		xe_pblendw_xxi(Fs, t1, 0x55); /* Squish together */
+		if (CPU_HAS_SSE41)
+			xe_pblendw_xxi(Fs, t1, 0x55); /* Squish together */
+		else
+		{
+			/* both are whole-dword masks: t1's low half, Fs's high half */
+			xe_psrld_xi(t1, 16);
+			xe_pslld_xi(Fs, 16);
+			xe_por_xx(Fs, t1);
+		}
 		xe_packsswb_xx(Fs, Fs);       /* Convert u16 to u8 */
 		xe_pmovmskb_rx(gprT2, Fs);    /* Get bitmask */
 		xe_and32_ri(gprT2, 0x3f);  /* Mask unused stuff */

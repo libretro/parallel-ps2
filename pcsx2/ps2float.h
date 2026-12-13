@@ -58,6 +58,9 @@ typedef uint64_t ps2f_u64;
 #define ps2f_raw(r) ((ps2f_u32)(r))
 
 ps2f_u64 ps2f_add(ps2f_u32 a, ps2f_u32 b);
+/* full = a * b (the operands' mantissas, or the raw words: only the low
+ * 16 bits of each matter) corrected to what the PS2 multiplier makes. */
+ps2f_u64 ps2f_mul_correct(ps2f_u32 a, ps2f_u32 b, ps2f_u64 full);
 ps2f_u64 ps2f_sub(ps2f_u32 a, ps2f_u32 b);
 ps2f_u64 ps2f_mul(ps2f_u32 a, ps2f_u32 b);
 ps2f_u64 ps2f_div(ps2f_u32 a, ps2f_u32 b);

@@ -188,9 +188,11 @@ static PS2F_INLINE ps2f_addres_t ps2f_add3(ps2f_u32 a, ps2f_u32 b, ps2f_u32 c)
 	return r;
 }
 
-static ps2f_u64 ps2f_mul_mantissa(ps2f_u32 a, ps2f_u32 b)
+/* The low word of the PS2 multiplier tree's own sum: only its bit 15
+ * decides how the true product is corrected, and only the low 16 bits
+ * of a and b reach it. */
+static PS2F_INLINE ps2f_u32 ps2f_booth_lo(ps2f_u32 a, ps2f_u32 b)
 {
-	ps2f_u64 full = (ps2f_u64)a * (ps2f_u64)b;
 	ps2f_booth_t b0 = ps2f_booth(a, b, 0);
 	ps2f_booth_t b1 = ps2f_booth(a, b, 1);
 	ps2f_booth_t b2 = ps2f_booth(a, b, 2);
@@ -229,7 +231,18 @@ static ps2f_u64 ps2f_mul_mantissa(ps2f_u32 a, ps2f_u32 b)
 	t5.lo &= ~0x7fffu;
 	t5.hi &= ~0x7fffu;
 	ps2lo = t5.lo + t5.hi;
-	return full - ((ps2lo ^ full) & 0x8000u);
+	return ps2lo;
+}
+
+static ps2f_u64 ps2f_mul_mantissa(ps2f_u32 a, ps2f_u32 b)
+{
+	const ps2f_u64 full = (ps2f_u64)a * (ps2f_u64)b;
+	return full - ((ps2f_booth_lo(a, b) ^ full) & 0x8000u);
+}
+
+ps2f_u64 ps2f_mul_correct(ps2f_u32 a, ps2f_u32 b, ps2f_u64 full)
+{
+	return full - ((ps2f_booth_lo(a, b) ^ full) & 0x8000u);
 }
 
 /****************************************************************

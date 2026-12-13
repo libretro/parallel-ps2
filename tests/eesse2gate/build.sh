@@ -22,6 +22,6 @@ if ! command -v "$QEMU" >/dev/null 2>&1; then
 	exit 0
 fi
 
-for s in eemuldiv eemmiword eemmihalf eepmfhl eemmiops eehilo eefpusse2 vifkernels; do
+for s in eemuldiv eemmiword eemmihalf eepmfhl eemmiops eehilo eefpusse2 vifkernels mvuisa; do
 	EERUN="$QEMU -cpu qemu64,-pni" sh "$ROOT/tests/$s/build.sh"
 done

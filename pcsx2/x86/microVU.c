@@ -108,8 +108,9 @@ void mVUreset(microVU* mVU, int resetReserve)
 	x86Ptr = (u8*)(mVU->dispCache);
 	mVUdispatcherAB(mVU);
 	mVUdispatcherCD(mVU);
-	if (CPU_HAS_AVX512) mVUemitExactMulStubAVX512(mVU);
-	else                mVUemitExactMulStub(mVU);
+	if (CPU_HAS_AVX512)     mVUemitExactMulStubAVX512(mVU);
+	else if (CPU_HAS_SSE41) mVUemitExactMulStub(mVU);
+	else                    mVUemitExactMulThunkC(mVU);
 	mVUGenerateWaitMTVU(mVU);
 	mVUGenerateCopyPipelineState(mVU);
 	mVUGenerateCompareState(mVU);

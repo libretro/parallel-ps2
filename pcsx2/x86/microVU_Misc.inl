@@ -43,14 +43,30 @@ void mVUloadReg(int reg, struct e_mem ptr, int xyzw)
 	}
 }
 
+/* Store word `lane` of reg at ptr + off: extractps on SSE4.1; on SSE2 */
+/* pshufd brings it to lane 0 first (mVUsaveReg may modify its source). */
+/* `later` is a second lane that still has to be stored after this one: */
+/* the SSE2 shuffle parks it in lane 1. */
+static void mVUstoreLane(int reg, struct e_mem ptr, int off, int lane, int later)
+{
+	struct e_mem xm = e_mem_off(ptr, off);
+	if (CPU_HAS_SSE41)
+		xe_extractps_memxi(xm, reg, lane);
+	else
+	{
+		xe_pshufd_xxi(reg, reg, (u8)(lane | ((later < 0 ? lane : later) << 2)));
+		xe_movss_memxg(xm, reg);
+	}
+}
+
 /* Modifies the Source Reg! */
 void mVUsaveReg(int reg, struct e_mem ptr, int xyzw, int modXYZW)
 {
 	switch (xyzw)
 	{
 		case 5: /* YW */
-			{ struct e_mem xm = e_mem_off(ptr, 4); xe_extractps_memxi(xm, reg, 1); }
-			{ struct e_mem xm = e_mem_off(ptr, 12); xe_extractps_memxi(xm, reg, 3); }
+			mVUstoreLane(reg, ptr, 4, 1, 3);
+			mVUstoreLane(reg, ptr, 12, CPU_HAS_SSE41 ? 3 : 1, -1);
 			break;
 		case 6: /* YZ */
 			xe_pshufd_xxi(reg, reg, 0xc9);
@@ -58,15 +74,15 @@ void mVUsaveReg(int reg, struct e_mem ptr, int xyzw, int modXYZW)
 			break;
 		case 7: /* YZW */
 			{ struct e_mem xm = e_mem_off(ptr, 8); xe_movhps_memxg(xm, reg); }
-			{ struct e_mem xm = e_mem_off(ptr, 4); xe_extractps_memxi(xm, reg, 1); }
+			mVUstoreLane(reg, ptr, 4, 1, -1);
 			break;
 		case 9: /* XW */
 			{ struct e_mem xm = e_mem_off(ptr, 0); xe_movss_memxg(xm, reg); }
-			{ struct e_mem xm = e_mem_off(ptr, 12); xe_extractps_memxi(xm, reg, 3); }
+			mVUstoreLane(reg, ptr, 12, 3, -1);
 			break;
 		case 10: /* XZ */
 			{ struct e_mem xm = e_mem_off(ptr, 0); xe_movss_memxg(xm, reg); }
-			{ struct e_mem xm = e_mem_off(ptr, 8); xe_extractps_memxi(xm, reg, 2); }
+			mVUstoreLane(reg, ptr, 8, 2, -1);
 			break;
 		case 11: /* XZW */
 			{ struct e_mem xm = e_mem_off(ptr, 0); xe_movss_memxg(xm, reg); }
@@ -74,11 +90,11 @@ void mVUsaveReg(int reg, struct e_mem ptr, int xyzw, int modXYZW)
 			break;
 		case 13: /* XYW */
 			{ struct e_mem xm = e_mem_off(ptr, 0); xe_movlps_memxg(xm, reg); }
-			{ struct e_mem xm = e_mem_off(ptr, 12); xe_extractps_memxi(xm, reg, 3); }
+			mVUstoreLane(reg, ptr, 12, 3, -1);
 			break;
 		case 14: /* XYZ */
 			{ struct e_mem xm = e_mem_off(ptr, 0); xe_movlps_memxg(xm, reg); }
-			{ struct e_mem xm = e_mem_off(ptr, 8); xe_extractps_memxi(xm, reg, 2); }
+			mVUstoreLane(reg, ptr, 8, 2, -1);
 			break;
 		case 4: /* Y */
 			if (!modXYZW)
@@ -111,6 +127,14 @@ void mVUsaveReg(int reg, struct e_mem ptr, int xyzw, int modXYZW)
 }
 
 /* Modifies the Source Reg! (ToDo: Optimize modXYZW = 1 cases) */
+/* lanes of dest a merge with xyzw keeps (x = 8 ... w = 1), for SSE2 */
+PCSX2_ALIGN(16) static const u32 mvu_merge_keep[16][4] = {
+	{ ~0u, ~0u, ~0u, ~0u }, { ~0u, ~0u, ~0u,  0u }, { ~0u, ~0u,  0u, ~0u }, { ~0u, ~0u,  0u,  0u },
+	{ ~0u,  0u, ~0u, ~0u }, { ~0u,  0u, ~0u,  0u }, { ~0u,  0u,  0u, ~0u }, { ~0u,  0u,  0u,  0u },
+	{  0u, ~0u, ~0u, ~0u }, {  0u, ~0u, ~0u,  0u }, {  0u, ~0u,  0u, ~0u }, {  0u, ~0u,  0u,  0u },
+	{  0u,  0u, ~0u, ~0u }, {  0u,  0u, ~0u,  0u }, {  0u,  0u,  0u, ~0u }, {  0u,  0u,  0u,  0u },
+};
+
 void mVUmergeRegs(int dest, int src, int xyzw, int modXYZW)
 {
 	xyzw &= 0xf;
@@ -124,12 +148,36 @@ void mVUmergeRegs(int dest, int src, int xyzw, int modXYZW)
 		{
 			if (modXYZW)
 			{
-				if      (xyzw == 1) { xe_insertps_xxi(dest, src, _MM_MK_INSERTPS_NDX(0, 3, 0)); return; }
-				else if (xyzw == 2) { xe_insertps_xxi(dest, src, _MM_MK_INSERTPS_NDX(0, 2, 0)); return; }
-				else if (xyzw == 4) { xe_insertps_xxi(dest, src, _MM_MK_INSERTPS_NDX(0, 1, 0)); return; }
+				/* src's x into one lane of dest */
+				const int lane = xyzw == 1 ? 3 : xyzw == 2 ? 2 : xyzw == 4 ? 1 : -1;
+				if (lane >= 0 && CPU_HAS_SSE41)
+				{
+					xe_insertps_xxi(dest, src, _MM_MK_INSERTPS_NDX(0, lane, 0));
+					return;
+				}
+				if (lane >= 0)
+				{
+					/* SSE2: swap the lane into x, movss, swap back */
+					static const u8 swap0[4] = { 0xe4, 0xe1, 0xc6, 0x27 };
+					xe_pshufd_xxi(dest, dest, swap0[lane]);
+					xe_movss_xx(dest, src);
+					xe_pshufd_xxi(dest, dest, swap0[lane]);
+					return;
+				}
 			}
-			xyzw = ((xyzw & 1) << 3) | ((xyzw & 2) << 1) | ((xyzw & 4) >> 1) | ((xyzw & 8) >> 3);
-			xe_blendps_xxi(dest, src, xyzw);
+			if (CPU_HAS_SSE41)
+			{
+				xyzw = ((xyzw & 1) << 3) | ((xyzw & 2) << 1) | ((xyzw & 4) >> 1) | ((xyzw & 8) >> 3);
+				xe_blendps_xxi(dest, src, xyzw);
+			}
+			else
+			{
+				/* SSE2, no temp, src untouched: dest ^= src, keep dest's */
+				/* lanes outside xyzw as dest ^ src, then ^= src again */
+				xe_xorps_xx(dest, src);
+				xe_andps_xm(dest, &mvu_merge_keep[xyzw][0]);
+				xe_xorps_xx(dest, src);
+			}
 		}
 	}
 }
@@ -516,7 +564,17 @@ static void mVUmaskAddSubFused(mV, int a, int b, int tD, int tM, int tS)
 	xe_pand_xm(tS, mVUglob.exponent);
 	xe_psrld_xi(tS, 23);
 	xe_psubd_xx(tD, tS);              /* d */
-	xe_pabsd_xx(tS, tD);
+	if (CPU_HAS_SSSE3)
+		xe_pabsd_xx(tS, tD);
+	else
+	{
+		/* |d| = (d ^ s) - s, s = d >> 31; tM is free until it is set below */
+		xe_movaps_xx(tM, tD);
+		xe_psrad_xi(tM, 31);
+		xe_movaps_xx(tS, tD);
+		xe_pxor_xx(tS, tM);
+		xe_psubd_xx(tS, tM);
+	}
 	xe_psubd_xm(tS, mVUglob.addm1);   /* c = |d| - 1 */
 	xe_movaps_xm(tM, mVUglob.addm24);
 	xe_pcmpgtd_xx(tM, tS);            /* 24 > c  <=>  |d| <= 24 */
