@@ -321,7 +321,13 @@ static unsigned xp_opword(const op_t* o, unsigned mask, const unsigned* sh)
 			return LOWER(code, mask, sh[0], 5); /* vi5 */
 		if (code == C_MFP)
 			return LOWER(code, mask, sh[0], 0);
-		if (code >= 0x73Cu) /* EFU: fsf in dest bits 21-22 */
+		/* vector EFU ops: dest is .xyz (ESUM .xyzw), the only encoding
+		 * the architecture defines */
+		if ((code >= 0x73Cu && code <= 0x73Fu) || code == 0x77Cu || code == 0x77Du)
+			return LOWER(code, 0xEu, 0, sh[1]);
+		if (code == 0x77Eu)
+			return LOWER(code, 0xFu, 0, sh[1]);
+		if (code >= 0x73Cu) /* scalar EFU ops: fsf in dest bits 21-22 */
 			return LOWER(code, mask & 3, 0, sh[1]);
 		return LOWER(code, mask, sh[0], sh[1]);
 	}
