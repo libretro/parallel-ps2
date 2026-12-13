@@ -49,6 +49,14 @@ full-height channel copies pass decoder culling; ordinary scene vertices
 keep their native scissor. MAX retains packed fractional Z bits in unused host FOG bits, removed before shaders
 and native state serialization. The OFF handler family is unchanged.
 
+In progressive widescreen output the menu silhouette's page-210 mask
+copy keeps its original physical width-to-height ratio. Only that
+foreground copy is narrowed about the screen centre; its source texture,
+the circle backdrop, text and car previews keep their existing mapping.
+GSdx and paraLLEl-GS derive this copy from native queued vertices without
+changing guest packets or allocating another image. At 4:3 the coordinates
+are unchanged.
+
 Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line
 endpoints from reading neighboring atlas rows, including the stray

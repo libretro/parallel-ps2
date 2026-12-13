@@ -3092,9 +3092,16 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	 * TEX0 changes. Derive all vertices with the primitive's current state. */
 	if (field_display_width)
 	{
+		const auto &native = registers.ctx[prim.desc.CTXT];
+		const float foreground_scale = rr5_render_silhouette_copy(native.frame.bits, native.tex0.bits,
+			prim.bits, native.test.bits, native.alpha.bits) ? 6.0f / lrps2_rrv_backdrop_columns() : 1.0f;
 		uint32_t count = (quad || field_point) ? 2 : num_vertices;
 		for (uint32_t i = 0; i < count; i++)
+		{
+			if (foreground_scale != 1.0f)
+				pos[i].pos.x = rr5_render_foreground_x(pos[i].pos.x, foreground_scale);
 			finish_field_vertex(pos[i], attr[i]);
+		}
 	}
 
 	// Take into account line expansion just to be safe.

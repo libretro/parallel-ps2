@@ -359,6 +359,12 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	const gs_drawing_context* c = GS_STATE_CTX(s);
 	unsigned i, main, channel, native_page;
 	bool field_point;
+	float foreground_scale = 1.0f;
+	if (rr5_render_silhouette_copy(c->FRAME.U64, c->TEX0.U64, s->PRIM->U64, c->TEST.U64, c->ALPHA.U64))
+	{
+		extern float lrps2_rrv_backdrop_columns(void);
+		foreground_scale = 6.0f / lrps2_rrv_backdrop_columns();
+	}
 	if (rr5_render_full_lookup(c->TEX0.U64, GSConfig.RR5DisplayWidth))
 		v->full_overlay = 1;
 	else if (rr5_render_colour_lookup(c->TEX0.U64, c->CLAMP.U64, &native_page))
@@ -414,6 +420,8 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 		{
 			x = (int)d->f.XYZ.X - (int)c->XYOFFSET.OFX;
 			y = (int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+			if (foreground_scale != 1.0f)
+				x = rr5_render_foreground_x(x, foreground_scale);
 			/* Snap the untextured point to its native pixel before scaling. */
 			if (field_point)
 			{

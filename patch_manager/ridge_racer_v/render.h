@@ -44,6 +44,23 @@ RR5_RENDER_INLINE int rr5_render_depth_target(uint64_t frame)
 		(psm == 0x30 || psm == 0x31);
 }
 
+/* The menu's model mask is composed from native page 210. Unlike the
+ * circle backdrop, this foreground keeps its 4:3 proportions. Match the
+ * observed mask copy, not other auxiliary textures or car materials. */
+RR5_RENDER_INLINE int rr5_render_silhouette_copy(uint64_t frame, uint64_t texture,
+	uint64_t prim, uint64_t test, uint64_t alpha)
+{
+	return rr5_render_main(frame) && ((frame >> 24) & 63u) == 0 &&
+		texture == (((uint64_t)6 << 32) | 0x28029a40u) && prim == 0x35cu &&
+		test == 0x3001du && alpha == (((uint64_t)128 << 32) | 0x44u);
+}
+
+RR5_RENDER_INLINE int32_t rr5_render_foreground_x(int32_t x, float scale)
+{
+	float delta = (float)(x - 320 * 16) * scale;
+	return 320 * 16 + (int32_t)(delta < 0.0f ? delta - 0.5f : delta + 0.5f);
+}
+
 /* The additive channel passes repeat one 64x32 page, with half-texel UVs.
  * Their nominal 1024x256 view includes neighboring pages;
  * native pixel centres never reach those pages, enlarged sprites do. */
