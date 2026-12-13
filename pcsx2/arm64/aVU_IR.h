@@ -109,6 +109,14 @@ static INLINE a64_mem mvuAbsMem(microVU* mVU, const void* addr, unsigned size)
 
 /* PQ latency NEON register. */
 #define mVU_xmmPQ a64_vreg(24, 128, 1)
+/* Block-local vector scratch outside the VF pool (v0-v23), PQ (v24) and
+ * the emitter's RQSCRATCH/2/3 (v30, v31, v29). Emitters must not borrow a
+ * pool register for scratch: v0 up is where the allocator caches guest
+ * VFs first. */
+#define mVU_RQS4 A64_Q(28)
+#define mVU_RQS5 A64_Q(27)
+#define mVU_RQS6 A64_Q(26)
+#define mVU_RQS7 A64_Q(25)
 
 /* Sentinel "no register" for optional NEON params (x86: xEmptyReg): the
  * zero a64r, which A64_ISREG rejects. Its code reads as 0. */

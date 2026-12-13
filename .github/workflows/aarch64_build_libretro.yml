@@ -89,3 +89,16 @@ jobs:
           LRPS2_RUN: qemu-aarch64 -L /usr/aarch64-linux-gnu
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
         run: sh tests/eefpuclamp/build.sh
+
+      # The arm64 VU recompiler: ops leave alone the registers they only
+      # read, in every clamp mode (an emitter once borrowed v0-v2, where
+      # the allocator caches guest VFs first, as scratch). Micro mode: the
+      # COP2 third takes about an hour under qemu-user.
+      - name: Run the VU clamp suite on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_RUN: qemu-aarch64 -L /usr/aarch64-linux-gnu
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+          VUCLAMPSRC_ARGS: micro
+        run: sh tests/vuclampsrc/build.sh

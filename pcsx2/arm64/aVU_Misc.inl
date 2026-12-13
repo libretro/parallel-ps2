@@ -384,16 +384,16 @@ static void mVUmaskAddSubPS(mV, a64r a, a64r b,
 	a64_movi(armAsm, a64_as(vm, A64K_16B), 0xff);
 	a64_ushl(armAsm, a64_as(vm, A64K_4S), a64_as(vm, A64K_4S), a64_as(vs, A64K_4S)); /* keep = ~0 << c */
 	a64_orr_vimm(armAsm, a64_as(vm, A64K_4S), 0x80, 24); /* keep' (sign survives garbage) */
-	a64_movi(armAsm, a64_as(A64_Q(0), A64K_4S), 24);
-	a64_cmgt(armAsm, a64_as(A64_Q(0), A64K_4S), a64_as(A64_Q(0), A64K_4S), a64_as(vs, A64K_4S)); /* 24 > c */
-	a64_orr_vimm(armAsm, a64_as(A64_Q(0), A64K_4S), 0x80, 24);
-	a64_and(armAsm, a64_as(vm, A64K_16B), a64_as(vm, A64K_16B), a64_as(A64_Q(0), A64K_16B)); /* M */
-	a64_cmge_zero(armAsm, a64_as(A64_Q(0), A64K_4S), a64_as(vc, A64K_4S)); /* d >= 0: a side inactive */
-	a64_orr(armAsm, a64_as(A64_Q(0), A64K_16B), a64_as(A64_Q(0), A64K_16B), a64_as(vm, A64K_16B));
-	a64_and(armAsm, a64_as(a, A64K_16B), a64_as(a, A64K_16B), a64_as(A64_Q(0), A64K_16B));
-	a64_cmle_zero(armAsm, a64_as(A64_Q(0), A64K_4S), a64_as(vc, A64K_4S)); /* d <= 0: b side inactive */
-	a64_orr(armAsm, a64_as(A64_Q(0), A64K_16B), a64_as(A64_Q(0), A64K_16B), a64_as(vm, A64K_16B));
-	a64_and(armAsm, a64_as(vc, A64K_16B), a64_as(b, A64K_16B), a64_as(A64_Q(0), A64K_16B)); /* masked b copy */
+	a64_movi(armAsm, a64_as(mVU_RQS4, A64K_4S), 24);
+	a64_cmgt(armAsm, a64_as(mVU_RQS4, A64K_4S), a64_as(mVU_RQS4, A64K_4S), a64_as(vs, A64K_4S)); /* 24 > c */
+	a64_orr_vimm(armAsm, a64_as(mVU_RQS4, A64K_4S), 0x80, 24);
+	a64_and(armAsm, a64_as(vm, A64K_16B), a64_as(vm, A64K_16B), a64_as(mVU_RQS4, A64K_16B)); /* M */
+	a64_cmge_zero(armAsm, a64_as(mVU_RQS4, A64K_4S), a64_as(vc, A64K_4S)); /* d >= 0: a side inactive */
+	a64_orr(armAsm, a64_as(mVU_RQS4, A64K_16B), a64_as(mVU_RQS4, A64K_16B), a64_as(vm, A64K_16B));
+	a64_and(armAsm, a64_as(a, A64K_16B), a64_as(a, A64K_16B), a64_as(mVU_RQS4, A64K_16B));
+	a64_cmle_zero(armAsm, a64_as(mVU_RQS4, A64K_4S), a64_as(vc, A64K_4S)); /* d <= 0: b side inactive */
+	a64_orr(armAsm, a64_as(mVU_RQS4, A64K_16B), a64_as(mVU_RQS4, A64K_16B), a64_as(vm, A64K_16B));
+	a64_and(armAsm, a64_as(vc, A64K_16B), a64_as(b, A64K_16B), a64_as(mVU_RQS4, A64K_16B)); /* masked b copy */
 }
 
 
@@ -436,13 +436,13 @@ static void mVUclampedArith(mV, a64r to, a64r from, a64r t1, int op, bool isPS)
 		 * GPRs anywhere - the x86 rework's GPR scalar path broke
 		 * rendering through a mechanism never identified, and the
 		 * empirical boundary applies here too. */
-		a64_mov(armAsm, a64_as(A64_Q(1), A64K_16B), a64_as(to, A64K_16B));
-		mVUmaskAddSubPS(mVU, A64_Q(1), from, RQSCRATCH, RQSCRATCH2, RQSCRATCH3);
-		if (op == mVU_SUB_OP) a64_fsub(armAsm, a64_as(A64_Q(1), A64K_S), a64_as(A64_Q(1), A64K_S), a64_as(RQSCRATCH, A64K_S));
-		else                  a64_fadd(armAsm, a64_as(A64_Q(1), A64K_S), a64_as(A64_Q(1), A64K_S), a64_as(RQSCRATCH, A64K_S));
+		a64_mov(armAsm, a64_as(mVU_RQS5, A64K_16B), a64_as(to, A64K_16B));
+		mVUmaskAddSubPS(mVU, mVU_RQS5, from, RQSCRATCH, RQSCRATCH2, RQSCRATCH3);
+		if (op == mVU_SUB_OP) a64_fsub(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
+		else                  a64_fadd(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
 		/* not ct: with no caller scratch ct aliases RQSCRATCH */
-		mVUclamp4(mVU, A64_Q(1), RQSCRATCH2, 0x8);
-		a64_ins_elem(armAsm, a64_as(to, A64K_4S), 0, a64_as(A64_Q(1), A64K_4S), 0);
+		mVUclamp4(mVU, mVU_RQS5, RQSCRATCH2, 0x8);
+		a64_ins_elem(armAsm, a64_as(to, A64K_4S), 0, a64_as(mVU_RQS5, A64K_4S), 0);
 		return;
 	}
 	else
@@ -494,15 +494,16 @@ static void SSE_SUBSS(mV, a64r to, a64r from, a64r t1, a64r t2) { mVUclampedArit
  * constant-free guard (shift up, compare against zero), Shrn extracts
  * the mantissas, the carry-normalize is one per-lane Ushl by negated
  * counts, and Bic with immediates does the field masking.
- * Scratch: v0, v1, q29-q31; from is not modified; dst may equal to.
+ * Scratch: mVU_RQS4/5/7 (v28, v27, v25), q29-q31; from is not modified;
+ * dst may equal to.
  * The stub's operand words are stored on the slow path only, so the hot
  * path carries no stores at all.
  * ------------------------------------------------------------------ */
 
 static void mVUexactMulPS(mV, a64r dst, a64r to, a64r from)
 {
-	const a64r vA = A64_Q(0);
-	const a64r vB = A64_Q(1);
+	const a64r vA = mVU_RQS4;
+	const a64r vB = mVU_RQS5;
 	const a64r vC = RQSCRATCH;
 	const a64r vD = RQSCRATCH2;
 	const a64r vE = RQSCRATCH3;
@@ -549,8 +550,8 @@ static void mVUexactMulPS(mV, a64r dst, a64r to, a64r from)
 	a64_cmeq_zero(armAsm, a64_as(vE, A64K_4S), a64_as(vE, A64K_4S));
 	a64_orr(armAsm, a64_as(vD, A64K_16B), a64_as(vD, A64K_16B), a64_as(vE, A64K_16B));
 	a64_bic(armAsm, a64_as(vB, A64K_16B), a64_as(vB, A64K_16B), a64_as(vD, A64K_16B));
-	a64_umaxv(armAsm, A64_S(2), a64_as(vB, A64K_4S)); /* v2 low used transiently */
-	a64_fmov(armAsm, gprT1, A64_S(2));
+	a64_umaxv(armAsm, a64_as(mVU_RQS7, A64K_S), a64_as(vB, A64K_4S));
+	a64_fmov(armAsm, gprT1, a64_as(mVU_RQS7, A64K_S));
 	a64_cbnz(armAsm, gprT1, &slow);
 
 	/* ---- shared pack (fast path falls in; slow path branches back) ---- */
@@ -636,10 +637,9 @@ static void SSE_MULSS(mV, a64r to, a64r from, a64r t1, a64r t2)
 	if (CHECK_VU_EXACTMUL)
 	{
 		/* lane 0 through the same pipeline into a scratch, then insert:
-		 * the upper lanes of the destination must survive. v2 is free
-		 * here alongside the pipeline's own scratch. */
-		mVUexactMulPS(mVU, A64_Q(2), to, from);
-		a64_ins_elem(armAsm, a64_as(to, A64K_4S), 0, a64_as(A64_Q(2), A64K_4S), 0);
+		 * the upper lanes of the destination must survive. */
+		mVUexactMulPS(mVU, mVU_RQS6, to, from);
+		a64_ins_elem(armAsm, a64_as(to, A64K_4S), 0, a64_as(mVU_RQS6, A64K_4S), 0);
 		return;
 	}
 	mVUclampedArith(mVU, to, from, t1, mVU_MUL_OP, false);
