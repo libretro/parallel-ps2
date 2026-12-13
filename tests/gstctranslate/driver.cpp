@@ -278,6 +278,10 @@ int main(int argc, char** argv)
 		rt.m_valid = valid;
 		g_ref_added.clear();
 		s_c_added.clear();
+        /* Indexed byte writes deliberately differ from this page-rounded
+         * oracle; gstcindexedbyte checks their physical byte coverage. */
+        if (spsm == PSMT8 && tpsm == PSMCT32 && sbw && tbw && !(tbp & 31u) && r.x >= 0 && r.y >= 0 && !r.rempty())
+            continue;
 		RefTC::DirtyRectByPage(sbp, spsm, sbw, &rt, r);
 		gs_tc_dirty_rect_by_page(sbp, spsm, sbw, &t, r.v);
 		bool ok = g_ref_added.size() == s_c_added.size();

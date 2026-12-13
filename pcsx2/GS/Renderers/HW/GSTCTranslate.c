@@ -448,6 +448,71 @@ static bool tc_dirty_by_block(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	return true;
 }
 
+/* Indexed host writes address individual bytes of a 32-bit target.
+ * Preserve the other bytes instead of uploading their stale CPU mirrors. */
+static bool tc_dirty_indexed_bytes(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const int r[4])
+{
+	const gs_psm_attr* si = &gs_psm[spsm];
+	const gs_psm_attr* ti = &gs_psm[t->m_TEX0.PSM];
+	gs_offset so, to;
+	u8 inverse[64], blocks[32], masks[64];
+	u32 block_mask, tbw, end;
+	int bx, by, x, y;
+	if (spsm != PSMT8 || t->m_TEX0.PSM != PSMCT32 || !sbw || !t->m_TEX0.TBW ||
+		(t->m_base_block & 31u) || r[0] < 0 || r[1] < 0)
+		return false;
+	so = gs_offset_make(&si->info, sbp, sbw, spsm);
+	to = gs_offset_make(&ti->info, 0, 1, PSMCT32);
+	for (y = 0; y < 8; y++)
+		for (x = 0; x < 8; x++)
+			inverse[gs_offset_pa(&to, x, y) & 63u] = (u8)(y * 8 + x);
+	for (y = 0; y < 32; y += 8)
+		for (x = 0; x < 64; x += 8)
+			blocks[gs_offset_bn_nowrap(&to, x, y)] = (u8)(y + x / 8);
+	block_mask = t->m_block_shift == 15 ? 2u * GS_MAX_BLOCKS - 1u : GS_MAX_BLOCKS - 1u;
+	tbw = t->m_TEX0.TBW;
+	end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)t);
+	for (by = r[1] & ~15; by < r[3]; by += 16)
+		for (bx = r[0] & ~15; bx < r[2]; bx += 16)
+		{
+			const u32 rel = (gs_offset_bn_nowrap(&so, bx, by) - t->m_base_block) & block_mask;
+			const u32 page = rel >> 5;
+			int ox, oy;
+			if (t->m_base_block + rel > end)
+				continue;
+			ox = (int)(page % tbw) * 64 + (blocks[rel & 31u] & 7) * 8;
+			oy = (int)(page / tbw) * 32 + (blocks[rel & 31u] >> 3) * 8;
+			/* A complete indexed block overwrites all four bytes of every word. */
+			if (bx >= r[0] && by >= r[1] && bx + 16 <= r[2] && by + 16 <= r[3])
+			{
+				int part[4];
+				tc_set(part, ox, oy, ox + 8, oy + 8);
+				tc_dirty_valid(t, part, 15u);
+				continue;
+			}
+			memset(masks, 0, sizeof(masks));
+			for (y = tc_max(by, r[1]); y < tc_min(by + 16, r[3]); y++)
+				for (x = tc_max(bx, r[0]); x < tc_min(bx + 16, r[2]); x++)
+				{
+					const u32 a = gs_offset_pa(&so, x, y);
+					masks[inverse[(a >> 2) & 63u]] |= (u8)(1u << (a & 3u));
+				}
+			for (y = 0; y < 8; y++)
+				for (x = 0; x < 8;)
+				{
+					const u32 mask = masks[y * 8 + x];
+					int part[4], x0 = x++;
+					while (x < 8 && masks[y * 8 + x] == mask)
+						x++;
+					if (!mask)
+						continue;
+					tc_set(part, ox + x0, oy + y, ox + x, oy + y + 1);
+					tc_dirty_valid(t, part, mask);
+				}
+		}
+	return true;
+}
+
 void gs_tc_dirty_rect_by_page(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const int src_r[4])
 {
 	const gs_psm_attr* src_info = &gs_psm[spsm];
@@ -465,6 +530,9 @@ void gs_tc_dirty_rect_by_page(u32 sbp, u32 spsm, u32 sbw, gs_tc_target* t, const
 	bool address_offset, width_okay;
 
 	if (tc_rempty(src_r))
+		return;
+
+	if (tc_dirty_indexed_bytes(sbp, spsm, sbw, t, src_r))
 		return;
 
 	/* Resolve small cross-type writes before legacy wrapped range tests. */

@@ -33,9 +33,7 @@ static void tc_dirty_at(int out[4], const gs_tc_target* t, size_t i, gs_vec4i cl
 	tc_get(out, gs_dirty_rect_clamped(&t->m_dirty.items[i], t->m_TEX0.PSM, clamp, align));
 }
 
-/* GSDevice::DrawMultiStretchRects: the batch at once when the device can,
- * one by one otherwise (masked by the first rect's mask through the plain
- * copy, as that does) */
+/* Batch when supported; otherwise preserve each rectangle's byte mask. */
 static void tc_draw(const gs_multi_stretch_rect* rects, u32 n, gs_texture* dst, int shader)
 {
 	gs_device* const d = g_gs_device_c;
@@ -47,9 +45,9 @@ static void tc_draw(const gs_multi_stretch_rect* rects, u32 n, gs_texture* dst, 
 	}
 	for (i = 0; i < n; i++)
 	{
-		if (rects[0].wmask.wrgba != 0xf)
-			d->m_ops->stretch_rect_mask(d, rects[i].src, &rects[i].src_rect, dst, &rects[i].dst_rect, rects[0].wmask.wr,
-				rects[0].wmask.wg, rects[0].wmask.wb, rects[0].wmask.wa, GS_SHADER_CONVERT_COPY);
+		if (rects[i].wmask.wrgba != 0xf)
+			d->m_ops->stretch_rect_mask(d, rects[i].src, &rects[i].src_rect, dst, &rects[i].dst_rect, rects[i].wmask.wr,
+				rects[i].wmask.wg, rects[i].wmask.wb, rects[i].wmask.wa, GS_SHADER_CONVERT_COPY);
 		else
 			d->m_ops->stretch_rect(d, rects[i].src, &rects[i].src_rect, dst, &rects[i].dst_rect, shader, rects[i].linear);
 	}
