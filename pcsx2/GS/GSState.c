@@ -218,6 +218,9 @@ typedef struct gs_rr5_view
 	gs_drawing_context* guest_context;
 	union gs_vertex* guest_vertices;
 	u32 guest_tail;
+	u32 guest_next;
+	u16 *guest_indices;
+	u16 backdrop_indices[672];
 	unsigned full_overlay;
 	union gs_vertex vertices[GS_STATE_VERTEX_CAPACITY];
 } gs_rr5_view;
@@ -255,6 +258,101 @@ static void gs_rr5_context(struct gs_state* s, gs_drawing_context* to, const gs_
 	gss_ctx_offsets(s, to, &to->FRAME, &to->ZBUF, true, true);
 }
 
+static union gs_vertex gs_rr5_backdrop_vertex(const union gs_vertex *l, const union gs_vertex *r,
+	float weight, float u, float t)
+{
+	union gs_vertex v = *l;
+	const float q = 1.0f / ((1.0f - weight) / l->f.RGBAQ.Q + weight / r->f.RGBAQ.Q);
+	const float f = (q - l->f.RGBAQ.Q) / (r->f.RGBAQ.Q - l->f.RGBAQ.Q);
+#define BACKDROP_MIX(a, b) ((float)(a) + ((float)(b) - (float)(a)) * f)
+	v.f.XYZ.X = (u16)(BACKDROP_MIX(l->f.XYZ.X, r->f.XYZ.X) + 0.5f);
+	v.f.XYZ.Y = (u16)(BACKDROP_MIX(l->f.XYZ.Y, r->f.XYZ.Y) + 0.5f);
+	v.f.XYZ.Z = (u32)((double)l->f.XYZ.Z + ((double)r->f.XYZ.Z - l->f.XYZ.Z) * f);
+	v.f.RGBAQ.R = (u8)(BACKDROP_MIX(l->f.RGBAQ.R, r->f.RGBAQ.R) + 0.5f);
+	v.f.RGBAQ.G = (u8)(BACKDROP_MIX(l->f.RGBAQ.G, r->f.RGBAQ.G) + 0.5f);
+	v.f.RGBAQ.B = (u8)(BACKDROP_MIX(l->f.RGBAQ.B, r->f.RGBAQ.B) + 0.5f);
+	v.f.RGBAQ.A = (u8)(BACKDROP_MIX(l->f.RGBAQ.A, r->f.RGBAQ.A) + 0.5f);
+#undef BACKDROP_MIX
+	v.f.RGBAQ.Q = q;
+	v.f.ST.S = u * q;
+	v.f.ST.T = t * q;
+	return v;
+}
+
+/* The menu draws an atlas cell for each tile of a perspective grid.
+ * Keep the camera and foreground intact, and sample additional cells
+ * across the original frame. The first rows are clipped in the packet;
+ * extend the first complete row to recover their visible coverage. */
+static void gs_rr5_expand_backdrop(struct gs_state* s, gs_rr5_view* v, const gs_drawing_context* c)
+{
+	extern float lrps2_rrv_backdrop_columns(void);
+	const union gs_vertex* src = v->guest_vertices;
+	float columns;
+	unsigned row, col, count = 0, indices = 0;
+	if (s->m_af_seg_count || s->PRIM->U64 != 0x25c || (s->m_vertex.tail != 119 && s->m_vertex.tail != 146 && s->m_vertex.tail != 174 && s->m_vertex.tail != 202) ||
+		c->TEX0.U64 != UINT64_C(0x2006840621413380) || !rr5_render_main(c->FRAME.U64))
+		return;
+	columns = lrps2_rrv_backdrop_columns();
+	if (!(columns > 6.0f && columns <= 16.0f))
+		return;
+	for (row = 0; row < 7; row++)
+	{
+		const bool pal_grid = s->m_vertex.tail == 119;
+		const unsigned stride = pal_grid ? 24 : 24 + 4 * ((s->m_vertex.tail - 146) / 28);
+		const unsigned first = pal_grid ? 11 : 2 * stride - 22;
+		const int grid_row = (int)row - (pal_grid ? 1 : 2);
+		const int last = pal_grid ? 3 : 4;
+		const int source_row = pcsx2_max_i(0, pcsx2_min_i(grid_row, last));
+		const int repeat = grid_row - source_row;
+		const unsigned base = first + source_row * stride;
+		union gs_vertex tl = src[base], bl = src[base + 1];
+		union gs_vertex tr = src[base + stride - 2], br = src[base + stride - 1];
+		if (repeat)
+		{
+			const int left = repeat * ((int)bl.f.XYZ.Y - tl.f.XYZ.Y);
+			const int right = repeat * ((int)br.f.XYZ.Y - tr.f.XYZ.Y);
+			tl.f.XYZ.Y += left;
+			bl.f.XYZ.Y += left;
+			tr.f.XYZ.Y += right;
+			br.f.XYZ.Y += right;
+		}
+		if (!(tl.f.RGBAQ.Q > tr.f.RGBAQ.Q && tr.f.RGBAQ.Q > 0.0f &&
+		      bl.f.RGBAQ.Q > br.f.RGBAQ.Q && br.f.RGBAQ.Q > 0.0f))
+			return;
+		for (col = 0; col < columns; col++)
+		{
+			const float end = pcsx2_min_f(col + 1.0f, columns);
+			const float span = end - col;
+			const float a = col / columns, b = end / columns;
+			v->vertices[count]     = gs_rr5_backdrop_vertex(&tl, &tr, a, 0.0f, 0.0f);
+			v->vertices[count + 1] = gs_rr5_backdrop_vertex(&bl, &br, a, 0.5f, 0.0f);
+			v->vertices[count + 2] = gs_rr5_backdrop_vertex(&tl, &tr, b, 0.0f, 0.6f * span);
+			v->vertices[count + 3] = gs_rr5_backdrop_vertex(&bl, &br, b, 0.5f, 0.6f * span);
+			{
+				unsigned i;
+				const float width = (float)tr.f.XYZ.X - tl.f.XYZ.X;
+				if (width <= 0.0f)
+					return;
+				for (i = count; i < count + 4; i++)
+				{
+					const float x = ((float)v->vertices[i].f.XYZ.X - tl.f.XYZ.X) / width;
+					v->vertices[i].f.XYZ.X = (u16)((int)c->XYOFFSET.OFX - 119 + (int)(10883.0f * x + 0.5f));
+				}
+			}
+			v->backdrop_indices[indices++] = (u16)count;
+			v->backdrop_indices[indices++] = (u16)(count + 1);
+			v->backdrop_indices[indices++] = (u16)(count + 2);
+			v->backdrop_indices[indices++] = (u16)(count + 1);
+			v->backdrop_indices[indices++] = (u16)(count + 2);
+			v->backdrop_indices[indices++] = (u16)(count + 3);
+			count += 4;
+		}
+	}
+	s->m_vertex.next = s->m_vertex.tail = count;
+	s->m_index.buff = v->backdrop_indices;
+	s->m_index.tail = indices;
+}
+
 static void gs_rr5_draw_begin(struct gs_state* s)
 {
 	gs_rr5_view* v = (gs_rr5_view*)s->m_derived_draw_view;
@@ -269,6 +367,8 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	v->guest_context = s->m_context;
 	v->guest_vertices = s->m_vertex.buff;
 	v->guest_tail = s->m_vertex.tail;
+	v->guest_next = s->m_vertex.next;
+	v->guest_indices = s->m_index.buff;
 	v->trace = *GS_STATE_VT(s);
 	v->env = *s->m_draw_env;
 	gs_rr5_context(s, &v->env.CTXT[0], &v->guest_env->CTXT[0]);
@@ -303,11 +403,13 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	field_point = s->PRIM->PRIM == GS_POINTLIST && !s->PRIM->TME && rr5_render_main(c->FRAME.U64);
 	channel = rr5_render_channel_tile(c->TEX0.U64, c->CLAMP.U64, c->ALPHA.U64, c->FRAME.U64);
 
-	for (i = 0; i < v->guest_tail; i++)
+	gs_rr5_expand_backdrop(s, v, c);
+	for (i = 0; i < s->m_vertex.tail; i++)
 	{
 		union gs_vertex* d = &v->vertices[i];
 		int x, y;
-		*d = v->guest_vertices[i];
+		if (s->m_index.buff == v->guest_indices)
+			*d = v->guest_vertices[i];
 		if (main && !(channel && v->full_overlay))
 		{
 			x = (int)d->f.XYZ.X - (int)c->XYOFFSET.OFX;
@@ -346,6 +448,8 @@ static void gs_rr5_draw_end(struct gs_state* s)
 	s->m_context = v->guest_context;
 	s->m_vertex.buff = v->guest_vertices;
 	s->m_vertex.tail = v->guest_tail;
+	s->m_vertex.next = v->guest_next;
+	s->m_index.buff = v->guest_indices;
 	*GS_STATE_VT(s) = v->trace;
 }
 

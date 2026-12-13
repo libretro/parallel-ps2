@@ -259,6 +259,18 @@ static retro_atomic_int_t patch_fps_unlock;
 /* The aspect a game with a Widescreen patch is shown at, as the
  * Widescreen hint numbers them; 0 for 4:3. */
 static retro_atomic_int_t patch_widescreen;
+
+int lrps2_rrv_backdrop_pal(void)
+{
+	return retro_atomic_load_acquire_int(&patch_rr5_pal);
+}
+
+float lrps2_rrv_backdrop_columns(void)
+{
+	static const float columns[] = {6.0f, 8.0f, 7.2f, 10.5f, 16.0f};
+	const unsigned aspect = (unsigned)retro_atomic_load_acquire_int(&patch_widescreen);
+	return aspect < sizeof(columns) / sizeof(columns[0]) ? columns[aspect] : columns[0];
+}
 static int patch_option_shown             = -1;
 static s8 patch_ee_cycle_rate             = 0;
 static bool setting_fpu_softfloat              = false;

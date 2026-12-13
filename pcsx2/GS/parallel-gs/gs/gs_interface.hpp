@@ -688,7 +688,7 @@ private:
 	template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
 	void drawing_kick_primitive(bool adc);
 	template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
-	void drawing_kick_append();
+	void drawing_kick_append(const VertexPosition *derived_pos = nullptr, const VertexAttribute *derived_attr = nullptr);
 	template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
 	void drawing_kick_maintain_queue();
 
