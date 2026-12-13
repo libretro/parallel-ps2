@@ -300,30 +300,6 @@ REC_FPUFUNC(RSQRT_S);
 /* Clamp Functions (Converts NaN's and Infinities to Normal Numbers) */
 /* ------------------------------------------------------------------ */
 
-static int fpuCopyToTempForClamp(int fpureg, int xmmreg)
-{
-	if (FPUINST_USEDTEST(fpureg))
-	{
-		const int tempreg = _allocTempXMMreg(XMMT_FPS);
-		xe_movss_xx(tempreg, xmmreg);
-		return tempreg;
-	}
-
-	/* flush back the original value, before we mess with it below */
-	_flushXMMreg(xmmreg);
-
-	/* turn it into a temp, so in case the liveness was incorrect, 
-	 * we don't reuse it after clamp */
-	_reallocateXMMreg(xmmreg, XMMTYPE_TEMP, 0, 0, 1);
-	return xmmreg;
-}
-
-static void fpuFreeIfTemp(int xmmreg)
-{
-	if (xmmregs[xmmreg].inuse && xmmregs[xmmreg].type == XMMTYPE_TEMP)
-		_freeXMMreg(xmmreg);
-}
-
 static __fi void fpuFloat3(int regd) /* +NaN -> +fMax, -NaN -> -fMax, +Inf -> +fMax, -Inf -> -fMax */
 {
 	/* SSE4 codepath */
@@ -357,6 +333,22 @@ static __fi void fpuFloat2(int regd) /* +NaN -> +fMax, -NaN -> -fMax, +Inf -> +f
 	{
 		fpuFloat3(regd);
 	}
+}
+
+/* Clamp a cached guest source into scratch; the register itself is
+ * read-only to the instruction. */
+static __fi int fpuFloat2Copy(int src, int scratch)
+{
+	xe_movaps_xx(scratch, src);
+	fpuFloat2(scratch);
+	return scratch;
+}
+
+static __fi int fpuFloatCopy(int src, int scratch)
+{
+	xe_movaps_xx(scratch, src);
+	fpuFloat(scratch);
+	return scratch;
 }
 
 /* ------------------------------------------------------------------ */
@@ -607,12 +599,15 @@ static int recCommutativeOp(int info, int regd, int op)
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Ft_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 				{
-					fpuFloat2(regd);
-					fpuFloat2(EEREC_S);
+					int src = EEREC_S;
+					if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
+					{
+						fpuFloat2(regd);
+						src = fpuFloat2Copy(EEREC_S, t0reg);
+					}
+					recComOpRev(op, regd, src);
 				}
-				recComOpRev(op, regd, EEREC_S);
 			}
 			break;
 		case PROCESS_EE_T:
@@ -629,33 +624,42 @@ static int recCommutativeOp(int info, int regd, int op)
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Fs_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 				{
-					fpuFloat2(regd);
-					fpuFloat2(EEREC_T);
+					int src = EEREC_T;
+					if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
+					{
+						fpuFloat2(regd);
+						src = fpuFloat2Copy(EEREC_T, t0reg);
+					}
+					recComOp(op, regd, src);
 				}
-				recComOp(op, regd, EEREC_T);
 			}
 			break;
 		case (PROCESS_EE_S | PROCESS_EE_T):
 			if (regd == EEREC_T)
 			{
-				if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 				{
-					fpuFloat2(regd);
-					fpuFloat2(EEREC_S);
+					int src = EEREC_S;
+					if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
+					{
+						fpuFloat2(regd);
+						src = fpuFloat2Copy(EEREC_S, t0reg);
+					}
+					recComOpRev(op, regd, src);
 				}
-				recComOpRev(op, regd, EEREC_S);
 			}
 			else
 			{
 				xe_movss_xx(regd, EEREC_S);
-				if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
 				{
-					fpuFloat2(regd);
-					fpuFloat2(EEREC_T);
+					int src = EEREC_T;
+					if (CHECK_FPU_EXTRA_OVERFLOW || (op >= 2))
+					{
+						fpuFloat2(regd);
+						src = fpuFloat2Copy(EEREC_T, t0reg);
+					}
+					recComOp(op, regd, src);
 				}
-				recComOp(op, regd, EEREC_T);
 			}
 			break;
 		default:
@@ -1000,8 +1004,10 @@ void recDIV_S_xmm(int info)
 			else
 			{
 				xe_movss_xm(EEREC_D, &fpuRegs.fpr[_Fs_]);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+					xe_movaps_xx(t0reg, EEREC_T);
 				/* Sets D/I flags on FPU instructions */
-				recDIVhelper1(EEREC_D, EEREC_T);
+				recDIVhelper1(EEREC_D, CHECK_FPU_EXTRA_OVERFLOW ? t0reg : EEREC_T);
 			}
 			break;
 		case (PROCESS_EE_S | PROCESS_EE_T):
@@ -1015,8 +1021,10 @@ void recDIV_S_xmm(int info)
 			else
 			{
 				xe_movss_xx(EEREC_D, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+					xe_movaps_xx(t0reg, EEREC_T);
 				/* Sets D/I flags on FPU instructions */
-				recDIVhelper1(EEREC_D, EEREC_T);
+				recDIVhelper1(EEREC_D, CHECK_FPU_EXTRA_OVERFLOW ? t0reg : EEREC_T);
 			}
 			break;
 		default:
@@ -1052,8 +1060,8 @@ void recMADDtemp(int info, int regd)
 				xe_mulss_xx(regd, t0reg);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(regd); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1065,20 +1073,27 @@ void recMADDtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xm(t0reg, &fpuRegs.fpr[_Ft_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(EEREC_S); fpuFloat2(t0reg); }
-				xe_mulss_xx(t0reg, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_S, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_S);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_ADD(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Ft_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_S); }
-				xe_mulss_xx(regd, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_S, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_S);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(regd); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1096,8 +1111,8 @@ void recMADDtemp(int info, int regd)
 				xe_mulss_xx(regd, t0reg);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(regd); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1109,20 +1124,27 @@ void recMADDtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xm(t0reg, &fpuRegs.fpr[_Fs_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(EEREC_T); fpuFloat2(t0reg); }
-				xe_mulss_xx(t0reg, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_T, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_T);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_ADD(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Fs_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(regd); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1135,12 +1157,12 @@ void recMADDtemp(int info, int regd)
 		case (PROCESS_EE_S | PROCESS_EE_T):
 			if (regd == EEREC_S)
 			{
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(EEREC_ACC); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1151,12 +1173,12 @@ void recMADDtemp(int info, int regd)
 			}
 			else if (regd == EEREC_T)
 			{
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_S); }
-				xe_mulss_xx(regd, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_S, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_S);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(EEREC_ACC); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1168,20 +1190,27 @@ void recMADDtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xx(t0reg, EEREC_S);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(t0reg); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(t0reg, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_T, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_T);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_ADD(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xx(regd, EEREC_S);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(EEREC_ACC); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1211,8 +1240,8 @@ void recMADDtemp(int info, int regd)
 				xe_mulss_xx(regd, t0reg);
 				if (info & PROCESS_EE_ACC)
 				{
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(EEREC_ACC); }
-					FPU_ADD(regd, EEREC_ACC);
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloatCopy(EEREC_ACC, t0reg); FPU_ADD(regd, t0reg); }
+					else FPU_ADD(regd, EEREC_ACC);
 				}
 				else
 				{
@@ -1301,16 +1330,23 @@ void recMSUBtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xm(t0reg, &fpuRegs.fpr[_Ft_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(EEREC_S); fpuFloat2(t0reg); }
-				xe_mulss_xx(t0reg, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_S, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_S);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_SUB(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Ft_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_S); }
-				xe_mulss_xx(regd, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_S, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_S);
 				if (info & PROCESS_EE_ACC)
 					xe_movss_xx(t0reg, EEREC_ACC);
 				else
@@ -1337,16 +1373,23 @@ void recMSUBtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xm(t0reg, &fpuRegs.fpr[_Fs_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(EEREC_T); fpuFloat2(t0reg); }
-				xe_mulss_xx(t0reg, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_T, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_T);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_SUB(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Fs_]);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 					xe_movss_xx(t0reg, EEREC_ACC);
 				else
@@ -1359,8 +1402,8 @@ void recMSUBtemp(int info, int regd)
 		case (PROCESS_EE_S | PROCESS_EE_T):
 			if (regd == EEREC_S)
 			{
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 					xe_movss_xx(t0reg, EEREC_ACC);
 				else
@@ -1371,8 +1414,8 @@ void recMSUBtemp(int info, int regd)
 			}
 			else if (regd == EEREC_T)
 			{
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_S); }
-				xe_mulss_xx(regd, EEREC_S);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_S, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_S);
 				if (info & PROCESS_EE_ACC)
 					xe_movss_xx(t0reg, EEREC_ACC);
 				else
@@ -1384,16 +1427,23 @@ void recMSUBtemp(int info, int regd)
 			else if ((info & PROCESS_EE_ACC) && regd == EEREC_ACC)
 			{
 				xe_movss_xx(t0reg, EEREC_S);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(t0reg); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(t0reg, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+				{
+					const int t1reg = _allocTempXMMreg(XMMT_FPS);
+					fpuFloat2(t0reg);
+					fpuFloat2Copy(EEREC_T, t1reg); xe_mulss_xx(t0reg, t1reg);
+					_freeXMMreg(t1reg);
+				}
+				else
+					xe_mulss_xx(t0reg, EEREC_T);
 				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 				FPU_SUB(regd, t0reg);
 			}
 			else
 			{
 				xe_movss_xx(regd, EEREC_S);
-				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2(EEREC_T); }
-				xe_mulss_xx(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat2(regd); fpuFloat2Copy(EEREC_T, t0reg); xe_mulss_xx(regd, t0reg); }
+				else xe_mulss_xx(regd, EEREC_T);
 				if (info & PROCESS_EE_ACC)
 					xe_movss_xx(t0reg, EEREC_ACC);
 				else
@@ -1526,7 +1576,9 @@ static void recSUBop(int info, int regd)
 			else
 			{
 				xe_movss_xm(regd, &fpuRegs.fpr[_Fs_]);
-				recSUBhelper(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+					xe_movaps_xx(t0reg, EEREC_T);
+				recSUBhelper(regd, CHECK_FPU_EXTRA_OVERFLOW ? t0reg : EEREC_T);
 			}
 			break;
 		case (PROCESS_EE_S | PROCESS_EE_T):
@@ -1539,7 +1591,9 @@ static void recSUBop(int info, int regd)
 			else
 			{
 				xe_movss_xx(regd, EEREC_S);
-				recSUBhelper(regd, EEREC_T);
+				if (CHECK_FPU_EXTRA_OVERFLOW)
+					xe_movaps_xx(t0reg, EEREC_T);
+				recSUBhelper(regd, CHECK_FPU_EXTRA_OVERFLOW ? t0reg : EEREC_T);
 			}
 			break;
 		default:

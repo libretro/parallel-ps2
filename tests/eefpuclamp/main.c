@@ -16,6 +16,11 @@
  * programs as a check on the harness, and the op's result must change
  * from its seed, so a program that never ran cannot pass.
  *
+ * A second pass seeds the op's own sources and ACC with that value and
+ * caches the sources dirty first: the extra clamp mode clamps what an op
+ * reads, but only in a copy. The guest registers it reads keep their
+ * bits, as the interpreter and the console keep them.
+ *
  * The grid runs with the EE accurate FPU option on (the double-precision
  * emitter, iFPUd.c) and off (iFPU.c, the one the clamp modes shape).
  * The programs set Status.CU1 first: the synthetic boot leaves COP1
@@ -178,6 +183,7 @@ static const unsigned s_ops[][2] = {
 	{0x00u, 0}, /* add.s   */
 	{0x01u, 0}, /* sub.s   */
 	{0x02u, 0}, /* mul.s   */
+	{0x03u, 0}, /* div.s   */
 	{0x18u, 1}, /* adda.s  */
 	{0x19u, 1}, /* suba.s  */
 	{0x1Au, 1}, /* mula.s  */
@@ -186,7 +192,7 @@ static const unsigned s_ops[][2] = {
 	{0x1Eu, 1}, /* madda.s */
 	{0x1Fu, 1}, /* msuba.s */
 };
-static const char* const s_op_names[] = {"add.s", "sub.s", "mul.s", "adda.s", "suba.s", "mula.s",
+static const char* const s_op_names[] = {"add.s", "sub.s", "mul.s", "div.s", "adda.s", "suba.s", "mula.s",
 	"madd.s", "msub.s", "madda.s", "msuba.s"};
 
 /* fd, fs, ft: distinct, and each of the destination-equals-source and
@@ -198,14 +204,17 @@ static const unsigned s_shapes[][3] = {
 static int s_failures;
 static int s_cases;
 
+static int s_raw_src;
+
 static void xp_fail(const char* what, int clamp, int interp, unsigned op, unsigned park,
 	unsigned cache, const unsigned* shape, int reg, unsigned got, unsigned want)
 {
 	if (++s_failures <= 20)
 		printf("  FAIL %s: accurate=%s %s clamp=%d %s park=%u cache=%u fd=%u fs=%u ft=%u: "
-			"%s%d = %08x, want %08x\n", what, s_ee_accurate, s_op_names[op], clamp,
+			"%s%d = %08x, want %08x%s\n", what, s_ee_accurate, s_op_names[op], clamp,
 			interp ? "interp" : "rec", park, cache, shape[0], shape[1], shape[2],
-			reg < 0 ? "acc" : "f", reg < 0 ? 0 : reg, got, want);
+			reg < 0 ? "acc" : "f", reg < 0 ? 0 : reg, got, want,
+			s_raw_src ? " (raw sources)" : "");
 }
 
 static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int interp,
@@ -217,11 +226,14 @@ static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int inter
 	const unsigned fd = shape[0], fs = shape[1], ft = shape[2];
 	const int writes_acc = (int)s_ops[op][1];
 
-	/* bystanders hold the canary, the op's operands ordinary values */
+	/* bystanders hold the canary; the op's operands ordinary values, or
+	 * the canary too in the raw-sources pass */
 	for (i = 0; i < 32; i++)
 		seed[i] = CANARY;
-	seed[fs] = 0x40000000u; /* 2.0 */
-	seed[ft] = (ft == fs) ? seed[fs] : 0x40400000u; /* 3.0 */
+	seed[fs] = s_raw_src ? CANARY : 0x40000000u; /* 2.0 */
+	seed[ft] = (ft == fs) ? seed[fs] : (s_raw_src ? CANARY : 0x40400000u); /* 3.0 */
+	if (s_raw_src)
+		acc_seed = CANARY;
 	if (!writes_acc && fd != fs && fd != ft)
 		seed[fd] = 0x41200000u; /* 10.0 */
 
@@ -258,7 +270,7 @@ static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int inter
 		const unsigned got = xp_get32(io + IO_FPR(i));
 		if (!writes_acc && i == fd)
 		{
-			if (got == seed[i])
+			if (!s_raw_src && got == seed[i])
 				xp_fail("result unchanged", clamp, interp, op, park, cache, shape, (int)i, got, seed[i]);
 			continue;
 		}
@@ -267,7 +279,7 @@ static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int inter
 	}
 	if (writes_acc)
 	{
-		if (xp_get32(io + IO_ACC) == acc_seed)
+		if (!s_raw_src && xp_get32(io + IO_ACC) == acc_seed)
 			xp_fail("result unchanged", clamp, interp, op, park, cache, shape, -1, acc_seed, acc_seed);
 	}
 	else if (xp_get32(io + IO_ACC) != acc_seed)
@@ -353,6 +365,7 @@ int main(int argc, char** argv)
 		for (clamp = 0; clamp <= 3; clamp++)
 		{
 			ee_clamp(clamp);
+			for (s_raw_src = 0; s_raw_src < 2; s_raw_src++)
 			for (interp = 0; interp < 2; interp++)
 				for (op = 0; op < sizeof(s_ops) / sizeof(s_ops[0]); op++)
 					for (park = 0; park < 3; park++)
