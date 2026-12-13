@@ -11,17 +11,17 @@ int main(void)
 		for (bank = 0; bank < 2; bank++)
 		{
 			uint64_t f = (512u + bank * rr5_render_pages(width)) | ((uint64_t)(width == 720 ? 12 : 10) << 16);
-			assert(rr5_gsdx_line_footprint(f, width, s));
+			assert(rr5_gsdx_display_footprint(f, width, s));
 			assert(s[0] == (float)width / 640.0f && s[1] == 480.0f / 224.0f);
 			/* A horizontal native-pixel band covers the entire 480-row raster;
     * a vertical one retains the independent horizontal width. */
 			assert((int)(224.0f * s[1] + 0.5f) == 480);
 			assert((int)(640.0f * s[0] + 0.5f) == (int)width);
 		}
-		assert(!rr5_gsdx_line_footprint(((uint64_t)10 << 16) | 210u, width, s));
-		assert(!rr5_gsdx_line_footprint(((uint64_t)10 << 16) | 140u, width, s));
+		assert(!rr5_gsdx_display_footprint(((uint64_t)10 << 16) | 210u, width, s));
+		assert(!rr5_gsdx_display_footprint(((uint64_t)10 << 16) | 140u, width, s));
 	}
-	assert(!rr5_gsdx_line_footprint(((uint64_t)10 << 16) | 512u, 0, s));
+	assert(!rr5_gsdx_display_footprint(((uint64_t)10 << 16) | 512u, 0, s));
 	for (fraction = 0; fraction < 16; fraction++)
 	{
 		uint32_t raw = 0x1234560u | fraction, tag = rr5_gsdx_depth_tag(raw);

@@ -260,6 +260,7 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	gs_rr5_view* v = (gs_rr5_view*)s->m_derived_draw_view;
 	const gs_drawing_context* c = GS_STATE_CTX(s);
 	unsigned i, main, channel, native_page;
+	bool field_point;
 	if (rr5_render_full_lookup(c->TEX0.U64, GSConfig.RR5DisplayWidth))
 		v->full_overlay = 1;
 	else if (rr5_render_colour_lookup(c->TEX0.U64, c->CLAMP.U64, &native_page))
@@ -291,6 +292,7 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	}
 
 	main = rr5_render_main(c->FRAME.U64) || rr5_render_depth_target(c->FRAME.U64);
+	field_point = s->PRIM->PRIM == GS_POINTLIST && !s->PRIM->TME && rr5_render_main(c->FRAME.U64);
 	channel = rr5_render_channel_tile(c->TEX0.U64, c->CLAMP.U64, c->ALPHA.U64, c->FRAME.U64);
 
 	for (i = 0; i < v->guest_tail; i++)
@@ -300,8 +302,16 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 		*d = v->guest_vertices[i];
 		if (main && !(channel && v->full_overlay))
 		{
-			x = rr5_render_scale((int)d->f.XYZ.X - (int)c->XYOFFSET.OFX, GSConfig.RR5DisplayWidth, 640) + (int)c->XYOFFSET.OFX;
-			y = rr5_render_scale((int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY, 480, 224) + (int)c->XYOFFSET.OFY;
+			x = (int)d->f.XYZ.X - (int)c->XYOFFSET.OFX;
+			y = (int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+			/* Snap the untextured point to its native pixel before scaling. */
+			if (field_point)
+			{
+				x &= ~15;
+				y &= ~15;
+			}
+			x = rr5_render_scale(x, GSConfig.RR5DisplayWidth, 640) + (int)c->XYOFFSET.OFX;
+			y = rr5_render_scale(y, 480, 224) + (int)c->XYOFFSET.OFY;
 			d->f.XYZ.X = (u16)(x < 0 ? 0 : x > 65535 ? 65535 :
 													   x);
 			d->f.XYZ.Y = (u16)(y < 0 ? 0 : y > 65535 ? 65535 :

@@ -3039,19 +3039,24 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy)
 				 * sized point, which spans half the size either way. */
 				const int ofx = static_cast<int>(m_context->XYOFFSET.OFX);
 				const int ofy = static_cast<int>(m_context->XYOFFSET.OFY);
-				const int centre = (unscale_pt_ln && !features.point_expand && features.vs_expand) ? 0 : 8;
-				u32 i;
-				for (i = 0; i < m_vertex.next; i++)
+				float footprint[2] = {1.0f, 1.0f};
+				const bool field_point = features.vs_expand && !PRIM->TME &&
+					rr5_gsdx_display_footprint(m_cached_ctx.FRAME.U64, GSConfig.RR5DisplayWidth, footprint);
+				if (!field_point)
 				{
-					GSVertex* const v = &m_vertex.buff[i];
-					v->XYZ.X = static_cast<u16>((((static_cast<int>(v->XYZ.X) - ofx) & ~15) + ofx + centre) & 0xFFFF);
-					v->XYZ.Y = static_cast<u16>((((static_cast<int>(v->XYZ.Y) - ofy) & ~15) + ofy + centre) & 0xFFFF);
+					const int centre = (unscale_pt_ln && !features.point_expand && features.vs_expand) ? 0 : 8;
+					for (u32 i = 0; i < m_vertex.next; i++)
+					{
+						GSVertex* const v = &m_vertex.buff[i];
+						v->XYZ.X = static_cast<u16>((((static_cast<int>(v->XYZ.X) - ofx) & ~15) + ofx + centre) & 0xFFFF);
+						v->XYZ.Y = static_cast<u16>((((static_cast<int>(v->XYZ.Y) - ofy) & ~15) + ofy + centre) & 0xFFFF);
+					}
 				}
 				m_conf.topology = GSHWDrawConfig::Topology::Point;
 				m_conf.indices_per_prim = 1;
-				if (unscale_pt_ln)
+				if (field_point || unscale_pt_ln)
 				{
-					if (features.point_expand)
+					if (!field_point && features.point_expand)
 					{
 						m_conf.vs.point_size = true;
 						m_conf.cb_vs.point_size = GSVector2(target_scale);
@@ -3059,7 +3064,7 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy)
 					else if (features.vs_expand)
 					{
 						m_conf.vs.expand = GSHWDrawConfig::VSExpand::Point;
-						m_conf.cb_vs.point_size = GSVector2(16.0f * sx, 16.0f * sy);
+						m_conf.cb_vs.point_size = GSVector2(16.0f * sx * footprint[0], 16.0f * sy * footprint[1]);
 						m_conf.topology = GSHWDrawConfig::Topology::Triangle;
 						m_conf.verts = m_vertex.buff;
 						m_conf.nverts = m_vertex.next;
@@ -3082,7 +3087,7 @@ void GSRendererHW::SetupIA(float target_scale, float sx, float sy)
 		case GS_LINE_CLASS:
 			{
 				float footprint[2];
-				if (features.vs_expand && rr5_gsdx_line_footprint(m_cached_ctx.FRAME.U64, GSConfig.RR5DisplayWidth, footprint))
+				if (features.vs_expand && rr5_gsdx_display_footprint(m_cached_ctx.FRAME.U64, GSConfig.RR5DisplayWidth, footprint))
 				{
 					m_conf.topology = GSHWDrawConfig::Topology::Triangle;
 					m_conf.vs.expand = GSHWDrawConfig::VSExpand::Line;

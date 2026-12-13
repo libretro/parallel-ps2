@@ -2894,17 +2894,27 @@ void GSInterface::drawing_kick_append()
 	uint64_t saved_clamp = ctx.clamp.bits;
 	uint64_t saved_tex1 = ctx.tex1.bits;
 	unsigned atlas_changed = 0;
+	const bool field_point = field_display_width && num_vertices == 1 &&
+		!prim.desc.TME && rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits);
 
 	if (num_vertices == 1)
 	{
 		pos[0] = vertex_queue.pos[vertex_queue.slot(vertex_queue.count - 1)];
 		attr[0] = vertex_queue.attr[vertex_queue.slot(vertex_queue.count - 1)];
 
-		// According to TJnotJT: half pixel points round up.
-		// Make use of top-left rules here to contruct a primitive
-		// which has bottom-right wins rules.
-		pos[0].pos.x -= (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
-		pos[0].pos.y -= (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
+		if (field_point)
+		{
+			pos[0].pos.x &= ~((1 << PGS_SUBPIXEL_BITS) - 1);
+			pos[0].pos.y &= ~((1 << PGS_SUBPIXEL_BITS) - 1);
+		}
+		else
+		{
+			// According to TJnotJT: half pixel points round up.
+			// Make use of top-left rules here to contruct a primitive
+			// which has bottom-right wins rules.
+			pos[0].pos.x -= (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
+			pos[0].pos.y -= (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
+		}
 
 		pos[1] = pos[0];
 		attr[1] = attr[0];
@@ -2978,7 +2988,7 @@ void GSInterface::drawing_kick_append()
 	 * TEX0 changes. Derive all vertices with the primitive's current state. */
 	if (field_display_width)
 	{
-		uint32_t count = quad ? 2 : num_vertices;
+		uint32_t count = (quad || field_point) ? 2 : num_vertices;
 		for (uint32_t i = 0; i < count; i++)
 			finish_field_vertex(pos[i], attr[i]);
 	}
@@ -3142,7 +3152,7 @@ void GSInterface::drawing_kick_append()
 	PrimitiveAttribute prim_attr;
 	memcpy(&prim_attr, &state_tracker.prim_attr_base, sizeof(prim_attr));
 
-	if (quad || field_line)
+	if (quad || field_line || field_point)
 	{
 		prim_attr.state |= 1u << STATE_BIT_PARALLELOGRAM;
 		prim_attr.state |= 1u << STATE_BIT_SPRITE;

@@ -25,10 +25,9 @@ RR5_GSDX_INLINE int rr5_gsdx_full_channel(unsigned prim, unsigned full_overlay,
 {
 	return prim == 6 && full_overlay && rr5_render_channel_tile(texture, clamp, alpha, frame);
 }
-/* Expand a line in native GS space before applying the display transform.
- * The anisotropic footprint keeps vertical lines narrow and fills the
- * enlarged horizontal menu bands. Native auxiliary buffers are unchanged. */
-RR5_GSDX_INLINE int rr5_gsdx_line_footprint(uint64_t frame, unsigned width, float scale[2])
+/* Points and lines on the progressive surface keep their native pixel
+ * footprint after the display transform scales each axis separately. */
+RR5_GSDX_INLINE int rr5_gsdx_display_footprint(uint64_t frame, unsigned width, float scale[2])
 {
 	unsigned page = (unsigned)frame & 1023u;
 	if ((width != 640 && width != 720) ||
