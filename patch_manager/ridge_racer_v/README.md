@@ -121,6 +121,32 @@ the floor. Native race checks at both outputs and both display levels
 advance 50 game-time ticks and deliver 48,000 audio frames over 60
 displayed frames.
 
+## Memory configuration
+
+The current enhanced-output captures and texture-remap validation use
+`System Memory > 128MB + 8MB IOP (TOOL)`. This exposes 128 MiB of EE RAM and
+8 MiB of IOP RAM instead of the retail 32 MiB / 2 MiB layout. It is an
+explicit, restart-only system-memory setting: Ridge Racer V's enhancement
+options do not automatically select TOOL or make the game use all of the
+extra EE/IOP memory.
+
+With a verified progressive display profile (`AUTO` or `AUTO (MAX)` plus
+Progressive (VESA/Cable) on GSdx or paraLLEl-GS), the core also uses **8 MiB
+of GS EDRAM backing in total**, rather than the native 4 MiB. Expanded
+colour/depth views use the private upper bank and the wrapped-depth
+handling described above; native GS addresses and the guest-visible
+register layout are retained. This is separate from the TOOL EE/IOP memory
+setting. The 8 MiB describes the emulated GS address space, not total host
+GPU memory usage.
+
+`Force Texture LOD0 (Restart)` and Code Optimizations can be used with this
+TOOL/progressive configuration. Neither option, by itself, enables the
+expanded GS backing or changes EE/IOP RAM size. Restart after changing
+these restart-only options or System Memory. States captured with TOOL and
+the expanded progressive GS layout require matching memory and display
+settings; they are not interchangeable with retail-memory/native-output
+states.
+
 ## States and generated code
 
 State-extension version 4 records width, enhancement level and executable
