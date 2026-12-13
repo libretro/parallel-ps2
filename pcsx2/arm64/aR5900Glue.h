@@ -72,6 +72,7 @@ void eeWriteU64_arm64(u32 addr, u64 val);
 void eeJitReserve_arm64(void);
 void eeJitShutdown_arm64(void);
 void eeJitReset_arm64(void);
+void eeJitAuditReset_arm64(void);
 void eeJitClear_arm64(u32 addr, u32 size);
 void eeJitRunBlock_arm64(void);
 /* vtlb.c's fault handler hands fastmem faults in JIT code here. */

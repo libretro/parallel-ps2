@@ -824,6 +824,9 @@ void ps2_audit_ee_game_started(void)
 }
 
 extern void ps2_audit_ee_stepn(unsigned n); /* Interpreter.c */
+#ifdef ARCH_ARM64
+extern void eeJitAuditReset_arm64(void); /* arm64/recR5900_arm64.c */
+#endif
 
 PS2_AUDIT_EXPORT
 void ps2_audit_ee_prep(const unsigned* words, unsigned nwords)
@@ -839,7 +842,12 @@ void ps2_audit_ee_prep(const unsigned* words, unsigned nwords)
 	 * program, so no block-cache or branch state leaks between audit
 	 * programs (its absence produced ordering-dependent takenness on
 	 * branch batteries). */
-	Cpu->Reset();
+#ifdef ARCH_ARM64
+	if (Cpu == &recCpu)
+		eeJitAuditReset_arm64();
+	else
+#endif
+		Cpu->Reset();
 	for (i = 0; i < nwords; i++)
 		memWrite32(PS2_AUDIT_EE_SCRATCH + i * 4, words[i]);
 	Cpu->Clear(PS2_AUDIT_EE_SCRATCH, nwords);

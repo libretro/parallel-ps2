@@ -4897,8 +4897,23 @@ void eeJitReserve_arm64(void)
 	log_cb(RETRO_LOG_INFO, "arm64 EE rec (C.7): %s.\n", s_ok ? "native ALU+mem+branch+FPU-mov+MMI+muldiv JIT (block-linking)" : "FAILED");
 }
 
-void eeJitReset_arm64(void)
+static void JitReset(bool full_lut)
 {
+	if (full_lut)
+		LutClearAll();
+	else if (s_lut)
+	{
+		/* Every LUT slot was set from a key-0 record's start, which
+		 * is end less its snapshot; nulling those is the whole clear. */
+		u32 i;
+		for (i = 0; i < s_blocks.rec_top; i++)
+		{
+			const a64_block* r = &s_blocks.recs[i];
+			const u32 ns = r->end - r->nsrc * 4;
+			if (!r->key && InRam(ns))
+				s_lut[ns >> 2] = NULL;
+		}
+	}
 	a64_blocks_clear(&s_blocks);
 	/* With the blocks gone, so is the protection RegisterPages put on their
 	 * pages, as the x86 rec's reset does: a reset is what makes RAM
@@ -4907,7 +4922,6 @@ void eeJitReset_arm64(void)
 	 * had gone manual start counting again. */
 	mmap_ResetBlockTracking();
 	memset(s_page_clears, 0, (ps2_exposed_ram >> 12) * sizeof(s_page_clears[0]));
-	LutClearAll();
 	VPageRouteAll();
 	s_code_pos = 0;
 	/* C.50: the code these sites point at is about to be overwritten. Faulting
@@ -4915,6 +4929,18 @@ void eeJitReset_arm64(void)
 	 * them would mean re-taking every fault. */
 	s_fm_nsites = 0;
 	s_fm_npending = 0;
+}
+
+void eeJitReset_arm64(void)
+{
+	JitReset(true);
+}
+
+/* The audit exports reset before every program; the whole-RAM LUT wipe
+ * dominated them under qemu-user. */
+void eeJitAuditReset_arm64(void)
+{
+	JitReset(false);
 }
 
 void eeJitClear_arm64(u32 addr, u32 size)
