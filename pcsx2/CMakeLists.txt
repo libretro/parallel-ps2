@@ -802,6 +802,7 @@ set(pcsx2x86Headers
 	x86/BaseblockEx.h
 	x86/iCOP0.h
 	x86/iCore.h
+	x86/iDelaySwap.h
 	x86/iFPU.h
 	x86/iMMI.h
 	x86/iR3000A.h

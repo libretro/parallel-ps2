@@ -35,6 +35,7 @@
 #endif
 
 #include "iCore.h"
+#include "iDelaySwap.h"
 
 #include "../Config.h"
 
@@ -372,138 +373,14 @@ void _psxOnWriteReg(int reg)
 
 int psxTrySwapDelaySlot(u32 rs, u32 rt, u32 rd)
 {
-	u32 opcode_encoded;
-	u32 opcode_rs;
-	u32 opcode_rt;
-	u32 opcode_rd;
-#if 1
 	if (s_recompilingDelaySlot)
 		return 0;
 
-	opcode_encoded = iopMemRead32(psxpc);
-	if (opcode_encoded == 0)
-	{
-		psxRecompileNextInstruction(1, 1);
-		return 1;
-	}
-
-	opcode_rs = ((opcode_encoded >> 21) & 0x1F);
-	opcode_rt = ((opcode_encoded >> 16) & 0x1F);
-	opcode_rd = ((opcode_encoded >> 11) & 0x1F);
-
-	switch (opcode_encoded >> 26)
-	{
-		case 8: /* ADDI */
-		case 9: /* ADDIU */
-		case 10: /* SLTI */
-		case 11: /* SLTIU */
-		case 12: /* ANDIU */
-		case 13: /* ORI */
-		case 14: /* XORI */
-		case 15: /* LUI */
-		case 32: /* LB */
-		case 33: /* LH */
-		case 34: /* LWL */
-		case 35: /* LW */
-		case 36: /* LBU */
-		case 37: /* LHU */
-		case 38: /* LWR */
-		case 39: /* LWU */
-		case 40: /* SB */
-		case 41: /* SH */
-		case 42: /* SWL */
-		case 43: /* SW */
-		case 46: /* SWR */
-		{
-			if ((rs != 0 && rs == opcode_rt) || (rt != 0 && rt == opcode_rt) || (rd != 0 && (rd == opcode_rs || rd == opcode_rt)))
-				goto is_unsafe;
-		}
-		break;
-
-		case 50: /* LWC2 */
-		case 58: /* SWC2 */
-			break;
-
-		case 0: /* SPECIAL */
-		{
-			switch (opcode_encoded & 0x3F)
-			{
-				case 0: /* SLL */
-				case 2: /* SRL */
-				case 3: /* SRA */
-				case 4: /* SLLV */
-				case 6: /* SRLV */
-				case 7: /* SRAV */
-				case 32: /* ADD */
-				case 33: /* ADDU */
-				case 34: /* SUB */
-				case 35: /* SUBU */
-				case 36: /* AND */
-				case 37: /* OR */
-				case 38: /* XOR */
-				case 39: /* NOR */
-				case 42: /* SLT */
-				case 43: /* SLTU */
-				{
-					if ((rs != 0 && rs == opcode_rd) || (rt != 0 && rt == opcode_rd) || (rd != 0 && (rd == opcode_rs || rd == opcode_rt)))
-						goto is_unsafe;
-				}
-				break;
-
-				case 15: /* SYNC */
-				case 24: /* MULT */
-				case 25: /* MULTU */
-				case 26: /* DIV */
-				case 27: /* DIVU */
-					break;
-
-				default:
-					goto is_unsafe;
-			}
-		}
-		break;
-
-		case 16: /* COP0 */
-		case 17: /* COP1 */
-		case 18: /* COP2 */
-		case 19: /* COP3 */
-		{
-			switch ((opcode_encoded >> 21) & 0x1F)
-			{
-				case 0: /* MFC0 */
-				case 2: /* CFC0 */
-				{
-					if ((rs != 0 && rs == opcode_rt) || (rt != 0 && rt == opcode_rt) || (rd != 0 && rd == opcode_rt))
-						goto is_unsafe;
-				}
-				break;
-
-				case 4: /* MTC0 */
-				case 6: /* CTC0 */
-					break;
-
-				default:
-				{
-					/* swap when it's GTE */
-					if ((opcode_encoded >> 26) != 18)
-						goto is_unsafe;
-				}
-				break;
-			}
-			break;
-		}
-		break;
-
-		default:
-			goto is_unsafe;
-	}
+	if (!psxDelaySlotSwapSafe(iopMemRead32(psxpc), rs, rt, rd))
+		return 0;
 
 	psxRecompileNextInstruction(1, 1);
 	return 1;
-
-is_unsafe:
-#endif
-	return 0;
 }
 
 int psxTryRenameReg(int to, int from, int fromx86, int other, int xmminfo)
