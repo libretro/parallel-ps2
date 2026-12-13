@@ -660,8 +660,10 @@ static void recLUT_SetPage4K(u32 page, BASEBLOCK* slots, u32 phys)
 	hwLUT[page]  = phys - (page << 12);
 }
 
-/* 64K of a segment onto memory, as recAlloc maps it */
-static void recLUT_SetStatic(BASEBLOCK* mapbase, uint pagebase, uint pageidx, uint mappage)
+/* 64K of a segment onto memory, as recAlloc maps it. Kept out of line:
+ * inlined into recAlloc's loops, gcc 13's vectorizer spilled the
+ * unrolled stores into a 6.8 KiB frame in recResetRaw. */
+static __noinline void recLUT_SetStatic(BASEBLOCK* mapbase, uint pagebase, uint pageidx, uint mappage)
 {
 	const u32 page = (pagebase + pageidx) << 4;
 	u32 k;

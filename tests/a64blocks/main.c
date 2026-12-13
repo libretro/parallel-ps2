@@ -56,41 +56,41 @@ int main(void)
 	memset(s_page_head, 0x5a, sizeof(s_page_head));
 	a64_blocks_clear(&s_b);
 	CHECK(s_b.nrecs == 0 && s_b.nlinks == 0 && s_b.src_top == 0);
-	CHECK(a64_blocks_find(&s_b, 0x1000) == NULL);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == NULL);
 
 	/* 0x1000, 0x1010, 0x1020 share a hash chain (mask 3 over pc >> 2) */
-	a = a64_blocks_get(&s_b, 0x1000);
-	b = a64_blocks_get(&s_b, 0x1010);
-	c = a64_blocks_get(&s_b, 0x1020);
-	d = a64_blocks_get(&s_b, 0x1004);
+	a = a64_blocks_get(&s_b, 0x1000, 0);
+	b = a64_blocks_get(&s_b, 0x1010, 0);
+	c = a64_blocks_get(&s_b, 0x1020, 0);
+	d = a64_blocks_get(&s_b, 0x1004, 0);
 	CHECK(a && b && c && d && s_b.nrecs == 4);
 	CHECK(a->pc == 0x1000 && a->fn == NULL && !a->live);
 	a->live = 1;
-	CHECK(a64_blocks_get(&s_b, 0x1000) == a && s_b.nrecs == 4); /* found, not a second record */
+	CHECK(a64_blocks_get(&s_b, 0x1000, 0) == a && s_b.nrecs == 4); /* found, not a second record */
 	CHECK(a->live == 1);                                         /* and not zeroed */
-	CHECK(a64_blocks_find(&s_b, 0x1010) == b && a64_blocks_find(&s_b, 0x1020) == c);
-	CHECK(a64_blocks_find(&s_b, 0x1004) == d && a64_blocks_find(&s_b, 0x1030) == NULL);
+	CHECK(a64_blocks_find(&s_b, 0x1010, 0) == b && a64_blocks_find(&s_b, 0x1020, 0) == c);
+	CHECK(a64_blocks_find(&s_b, 0x1004, 0) == d && a64_blocks_find(&s_b, 0x1030, 0) == NULL);
 
 	/* erasing the middle of a chain keeps the rest reachable, in place */
-	a64_blocks_erase(&s_b, 0x1010);
+	a64_blocks_erase(&s_b, 0x1010, 0);
 	CHECK(s_b.nrecs == 3);
-	CHECK(a64_blocks_find(&s_b, 0x1010) == NULL);
-	CHECK(a64_blocks_find(&s_b, 0x1000) == a && a64_blocks_find(&s_b, 0x1020) == c);
-	a64_blocks_erase(&s_b, 0x1030); /* absent: nothing happens */
+	CHECK(a64_blocks_find(&s_b, 0x1010, 0) == NULL);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == a && a64_blocks_find(&s_b, 0x1020, 0) == c);
+	a64_blocks_erase(&s_b, 0x1030, 0); /* absent: nothing happens */
 	CHECK(s_b.nrecs == 3);
 
 	/* the freed record is the next one handed out, zeroed */
 	b->live = 1;
-	CHECK(a64_blocks_get(&s_b, 0x2000) == b && b->pc == 0x2000 && !b->live);
-	CHECK(a64_blocks_find(&s_b, 0x1000) == a && a64_blocks_find(&s_b, 0x1004) == d);
+	CHECK(a64_blocks_get(&s_b, 0x2000, 0) == b && b->pc == 0x2000 && !b->live);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == a && a64_blocks_find(&s_b, 0x1004, 0) == d);
 
 	/* fill to the cap: room says no once every record is taken */
 	CHECK(a64_blocks_room(&s_b, 0, 0));
 	for (i = 0; s_b.nrecs < RECS; i++)
-		a64_blocks_get(&s_b, 0x3000 + i * 4);
+		a64_blocks_get(&s_b, 0x3000 + i * 4, 0);
 	CHECK(!a64_blocks_room(&s_b, 0, 0));
-	CHECK(a64_blocks_find(&s_b, 0x1000) == a && a->pc == 0x1000); /* nothing moved */
-	a64_blocks_erase(&s_b, 0x3000);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == a && a->pc == 0x1000); /* nothing moved */
+	a64_blocks_erase(&s_b, 0x3000, 0);
 	CHECK(a64_blocks_room(&s_b, 0, 0));
 
 	/* page lists: a pc once per page, links given back on unlink */
@@ -131,13 +131,29 @@ int main(void)
 	CHECK(a64_blocks_src(&s_b, 4) == 0 && a64_blocks_src(&s_b, 3) == 4);
 	CHECK(a64_blocks_room(&s_b, 3, 0) && !a64_blocks_room(&s_b, 4, 0));
 
+	/* keyed records: one per pc and key, found only by their own key;
+	 * a kill reaches every key at the pc, an erase only its own */
+	a64_blocks_clear(&s_b);
+	a = a64_blocks_get(&s_b, 0x1000, 0);
+	b = a64_blocks_get(&s_b, 0x1000, 7);
+	c = a64_blocks_get(&s_b, 0x1010, 7);
+	CHECK(a && b && c && a != b && s_b.nrecs == 3);
+	CHECK(b->key == 7 && a->key == 0);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == a && a64_blocks_find(&s_b, 0x1000, 7) == b);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 9) == NULL && a64_blocks_find(&s_b, 0x1010, 0) == NULL);
+	a->live = b->live = c->live = 1;
+	a64_blocks_kill(&s_b, 0x1000);
+	CHECK(!a->live && !b->live && c->live);
+	a64_blocks_erase(&s_b, 0x1000, 7);
+	CHECK(s_b.nrecs == 2 && a64_blocks_find(&s_b, 0x1000, 7) == NULL && a64_blocks_find(&s_b, 0x1000, 0) == a);
+
 	/* a clear forgets everything */
-	a64_blocks_get(&s_b, 0x1000);
+	a64_blocks_get(&s_b, 0x1000, 0);
 	a64_blocks_list(&s_b, 1, 0x1000);
 	a64_blocks_clear(&s_b);
 	CHECK(s_b.nrecs == 0 && s_b.nlinks == 0 && s_b.src_top == 0);
-	CHECK(a64_blocks_find(&s_b, 0x1000) == NULL && s_page_head[1] == 0);
-	CHECK(a64_blocks_get(&s_b, 0x4000) == &s_recs[0]);
+	CHECK(a64_blocks_find(&s_b, 0x1000, 0) == NULL && s_page_head[1] == 0);
+	CHECK(a64_blocks_get(&s_b, 0x4000, 0) == &s_recs[0]);
 
 	printf(s_fail ? "a64blocks: FAIL\n" : "a64blocks: ok\n");
 	return s_fail;

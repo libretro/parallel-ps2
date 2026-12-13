@@ -21,7 +21,10 @@ def build(args):
               '#ifndef TTT_EARLY_JAPAN_DISPLAY_PATCHES_H\n'
               '#define TTT_EARLY_JAPAN_DISPLAY_PATCHES_H\n'
               '#include "../patch_manager.h"\n')
-    fingerprints = '/* Original retail words; generated with the display tables. */\n'
+    fingerprints = ('/* Original retail words; generated with the display tables. */\n'
+                    '#ifndef TTT_EARLY_JAPAN_DISPLAY_FINGERPRINTS_H\n'
+                    '#define TTT_EARLY_JAPAN_DISPLAY_FINGERPRINTS_H\n'
+                    '#include "Elfheader.h"\n')
     profiles = []
     for spec in schema['profiles']:
         suffix = '120' if spec['crc'] == '40DA9BB8' else '200'
@@ -70,6 +73,7 @@ def build(args):
         header += (' {0x%su,0x%08Xu,ttt_early_display_%s_on,ttt_early_display_%s_off,'
                    'sizeof(ttt_early_display_%s_on)/sizeof(ttt_early_display_%s_on[0])},\n') % (crc, crt, suffix, suffix, suffix, suffix)
     header += '};\n#endif\n'
+    fingerprints += '#endif\n'
     return {'early_japan_display_patches.h': header, 'early_japan_display_fingerprints.h': fingerprints}
 
 if __name__ == '__main__':

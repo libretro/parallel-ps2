@@ -46,6 +46,8 @@ void intDoBranch(u32) { }
 void vtlb_VMap(u32, u32, u32) { }
 void vtlb_VMapBuffer(u32, void*, u32) { }
 void vtlb_VMapUnmap(u32, u32) { }
+void vtlb_VMapTLB(u32, u32, u32, int) { }
+void vtlb_VUnmapTLB(u32, u32) { }
 void intSetBranch() { }
 static R5900cpu s_cpu = {};
 R5900cpu* Cpu = &s_cpu;

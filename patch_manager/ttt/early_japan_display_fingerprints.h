@@ -1,4 +1,7 @@
 /* Original retail words; generated with the display tables. */
+#ifndef TTT_EARLY_JAPAN_DISPLAY_FINGERPRINTS_H
+#define TTT_EARLY_JAPAN_DISPLAY_FINGERPRINTS_H
+#include "Elfheader.h"
 static const elf_word_fingerprint ttt_display_jp120_words[] = {
  {0x0040064Cu,0x3C0144F2u},
  {0x004006B0u,0x3C014507u},
@@ -373,3 +376,4 @@ static const elf_word_fingerprint ttt_display_jp200_words[] = {
  {0x005BB2B4u,0x00007900u},
  {0x005BB2C4u,0x00008700u},
 };
+#endif
