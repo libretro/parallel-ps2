@@ -316,7 +316,8 @@ static void recDIVconst(int upper)
 		quot = (g_cpuConstRegs[_Rs_].SL[0] < 0) ? 1 : -1;
 		rem  = g_cpuConstRegs[_Rs_].SL[0];
 	}
-	recWritebackConstHILO((u64)quot | ((u64)rem << 32), 0, upper);
+	/* Widen through u32: a negative quot sign-extends over rem (#15252). */
+	recWritebackConstHILO((u64)(u32)quot | ((u64)(u32)rem << 32), 0, upper);
 }
 
 static void recDIV_const(void)

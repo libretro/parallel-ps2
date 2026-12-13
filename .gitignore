@@ -401,3 +401,6 @@ tests/stdlib/.probe.cpp
 /tests/iopidle/iopidle_test
 /tests/iopidle/iopidle_test.exe
 /tests/tlbproc/tlbproc
+tests/eemuldiv/eemuldiv
+tests/eemuldiv/eemuldiv.exe
+tests/eemuldiv/.obj/
