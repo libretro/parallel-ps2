@@ -170,8 +170,23 @@ void recPMFHL(void)
 			/* word sign-extended; otherwise it clamps to 0x7fffffff or */
 			/* 0x80000000 by the sign of HI. MMI.c tests the top with >=, but */
 			/* at exactly 0x7fffffff both forms give the same answer. */
-			int t1reg = _allocTempXMMreg(XMMT_INT);
-			int t2reg = _allocTempXMMreg(XMMT_INT);
+			int t1reg;
+			int t2reg;
+			if (CPU_HAS_AVX512)
+			{
+				/* Build each lane's HI:LO as a qword and narrow it with */
+				/* signed saturation: 5 instructions. */
+				t0reg = _allocTempXMMreg(XMMT_INT);
+				xe_vpunpckldq_xxx(t0reg, EEREC_LO, EEREC_HI, 0);   /* L0, H0, L1, H1 */
+				xe_vpunpckhdq_xxx(EEREC_D, EEREC_LO, EEREC_HI, 0); /* L2, H2, L3, H3 */
+				xe_vpunpcklqdq_xxx(t0reg, t0reg, EEREC_D, 0);      /* HI:LO lane 0, lane 1 */
+				xe_vpmovsqd_xx(EEREC_D, t0reg);
+				xe_vpmovsxdq_xx(EEREC_D, EEREC_D, 0);
+				_freeXMMreg(t0reg);
+				break;
+			}
+			t1reg = _allocTempXMMreg(XMMT_INT);
+			t2reg = _allocTempXMMreg(XMMT_INT);
 			t0reg = _allocTempXMMreg(XMMT_INT);
 
 			xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88); /* L0, L2, L0, L2 */
@@ -1186,6 +1201,8 @@ void recPEXTLH(void)
 *                                                        *
 *********************************************************/
 
+PCSX2_ALIGN(16) static const u32 s_pabsw_max[4] = { 0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff };
+
 void recPABSW(void) /* needs clamping */
 {
 	int info;
@@ -1195,6 +1212,16 @@ void recPABSW(void) /* needs clamping */
 
 	info = eeRecompileCodeXMM(XMMINFO_READT | XMMINFO_WRITED);
 	t0reg = _allocTempXMMreg(XMMT_INT);
+	if (CPU_HAS_SSE41)
+	{
+		/* |0x80000000| stays 0x80000000; an unsigned min with 0x7fffffff */
+		/* clamps it and leaves every other absolute value alone. */
+		xe_pabsd_xx(EEREC_D, EEREC_T);
+		xe_pminud_xm(EEREC_D, &s_pabsw_max[0]);
+		_freeXMMreg(t0reg);
+		_clearNeededXMMregs();
+		return;
+	}
 	if (CPU_HAS_SSSE3)
 		xe_pabsd_xx(EEREC_D, EEREC_T);
 	else
@@ -1739,9 +1766,31 @@ static void recPMUL_words(int info, int dst, int is_signed)
 
 /* src holds the 64-bit results {r0, r2}: LO and HI get the sign-extended */
 /* low and high words, read straight from src, which may be LO or HI. */
-static void recPMUL_split(int info, int src)
+static void recPMUL_split(int info, int src, int accumulate)
 {
-	if (CPU_HAS_SSE41)
+	if (accumulate && CPU_HAS_AVX512)
+	{
+		/* HI = src >> 32 and LO = (src << 32) >> 32, arithmetic on qwords: */
+		/* 3 shifts where SSE4.1 takes 2 shuffles and 2 pmovsxdq. Whichever */
+		/* of LO/HI src is gets written last. Only for PMADDW/PMADDUW/PMSUBW, */
+		/* where LO/HI feed the next accumulate: there it is faster in both */
+		/* latency and throughput (tools/eerecbench). For PMULTW/PMULTUW the */
+		/* split is off the dependency chain and the shifts compete with the */
+		/* multiply for ports, so the SSE4.1 shuffles measure faster. */
+		if (src == EEREC_HI)
+		{
+			xe_vpsllq_xxi(EEREC_LO, src, 32, 0);
+			xe_vpsraq_xxi(EEREC_LO, EEREC_LO, 32);
+			xe_vpsraq_xxi(EEREC_HI, src, 32);
+		}
+		else
+		{
+			xe_vpsraq_xxi(EEREC_HI, src, 32);
+			xe_vpsllq_xxi(EEREC_LO, src, 32, 0);
+			xe_vpsraq_xxi(EEREC_LO, EEREC_LO, 32);
+		}
+	}
+	else if (CPU_HAS_SSE41)
 	{
 		if (src == EEREC_LO)
 		{
@@ -1793,7 +1842,7 @@ static void recPMADD_words(int is_signed, int sub)
 	}
 	if (_Rd_ && src != EEREC_D)
 		xe_movdqa_xx(EEREC_D, src);
-	recPMUL_split(info, src);
+	recPMUL_split(info, src, 1);
 	_clearNeededXMMregs();
 }
 
@@ -1812,7 +1861,7 @@ static void recPMULT_words(int is_signed)
 	{
 		const int dst = _Rd_ ? EEREC_D : EEREC_HI;
 		recPMUL_words(info, dst, is_signed);
-		recPMUL_split(info, dst);
+		recPMUL_split(info, dst, 0);
 	}
 	_clearNeededXMMregs();
 }
@@ -1820,6 +1869,25 @@ static void recPMULT_words(int is_signed)
 void recPMADDW(void)
 {
 	recPMADD_words(1, 0);
+}
+
+/* PSLLVW/PSRLVW/PSRAVW on AVX2: one variable shift does both words. The */
+/* counts are rs words 0 and 2 masked to 5 bits in place (odd words 0, so */
+/* rt words 1 and 3 shift by nothing and are dropped by the pshufd). */
+static void recPSxxVW_avx2(int info, int kind)
+{
+	const int t0reg = _allocTempXMMreg(XMMT_INT);
+	xe_vpsllq_xxi(t0reg, EEREC_S, 27 + 32, 0);
+	xe_vpsrlq_xxi(t0reg, t0reg, 27 + 32, 0);
+	if (kind == 0)
+		xe_vpsllvd_xxx(EEREC_D, EEREC_T, t0reg, 0);
+	else if (kind == 1)
+		xe_vpsrlvd_xxx(EEREC_D, EEREC_T, t0reg, 0);
+	else
+		xe_vpsravd_xxx(EEREC_D, EEREC_T, t0reg, 0);
+	xe_pshufd_xxi(EEREC_D, EEREC_D, 0x88);
+	xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+	_freeXMMreg(t0reg);
 }
 
 void recPSLLVW(void)
@@ -1845,6 +1913,8 @@ void recPSLLVW(void)
 	{
 		xe_pxor_xx(EEREC_D, EEREC_D);
 	}
+	else if (CPU_HAS_AVX2)
+		recPSxxVW_avx2(info, 0);
 	else
 	{
 		int t0reg = _allocTempXMMreg(XMMT_INT);
@@ -1900,6 +1970,8 @@ void recPSRLVW(void)
 	{
 		xe_pxor_xx(EEREC_D, EEREC_D);
 	}
+	else if (CPU_HAS_AVX2)
+		recPSxxVW_avx2(info, 1);
 	else
 	{
 		int t0reg = _allocTempXMMreg(XMMT_INT);
@@ -2499,6 +2571,8 @@ void recPSRAVW(void)
 	{
 		xe_pxor_xx(EEREC_D, EEREC_D);
 	}
+	else if (CPU_HAS_AVX2)
+		recPSxxVW_avx2(info, 2);
 	else
 	{
 		int t0reg = _allocTempXMMreg(XMMT_INT);

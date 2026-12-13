@@ -173,17 +173,18 @@ void recMFC1(void)
 	{
 		/* both in xmm, sign extend and insert lower bits */
 		const int temp = _allocTempXMMreg(XMMT_FPS);
-		xe_movaps_xx(temp, regs);
-		xe_psrad_xi(temp, 31);
 		if (CPU_HAS_SSE41)
 		{
-			xe_movss_xx(xmmregt, regs);
-			xe_insertps_xxi(xmmregt, temp, _MM_MK_INSERTPS_NDX(0, 1, 0));
+			/* sign-extend word 0 to a qword, merge it into the low half */
+			xe_pmovsxdq_xx(temp, regs);
+			xe_movsd_xx(xmmregt, temp);
 		}
 		else
 		{
 			/* {fs, sign} built in a second temp, merged into the low half */
 			const int temp2 = _allocTempXMMreg(XMMT_FPS);
+			xe_movaps_xx(temp, regs);
+			xe_psrad_xi(temp, 31);
 			xe_movaps_xx(temp2, regs);
 			xe_punpckldq_xx(temp2, temp);
 			xe_movsd_xx(xmmregt, temp2);

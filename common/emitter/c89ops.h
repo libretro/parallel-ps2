@@ -1089,6 +1089,32 @@ static uintptr_t xe_opaque_uptr(const void *p)
 #define xe_vpternlogd_xxmi(d, s1, addr, imm) do { XE_OPEN(); \
 	E_EVEX3A(xep, (d), (s1), 0); EW8(xep, 0x25); \
 	E_MODRM_ABS(xep, (d), (addr), 1); EW8(xep, (uint8_t)(imm)); XE_CLOSE(); } while (0)
+/* General EVEX.128 reg-reg prefix, xmm0-15, no masking: mm is the map */
+/* (1 = 0F, 2 = 0F38, 3 = 0F3A), pp the implied prefix (0, 1 = 66, */
+/* 2 = F3, 3 = F2), W the operand-size bit. vvvv 0 encodes "unused". */
+#define E_EVEX(p, mm, pp, W, regf, vvvv, rm) do { \
+	EW8((p), 0x62); \
+	EW8((p), (uint8_t)(((((regf) & 8)) ? 0 : 0x80) | 0x40 | \
+		((((rm) & 8)) ? 0 : 0x20) | 0x10 | (mm))); \
+	EW8((p), (uint8_t)(((W) ? 0x80 : 0) | ((~(vvvv) & 0xF) << 3) | 0x04 | (pp))); \
+	EW8((p), 0x08); } while (0)
+/* vpsraq xmm, xmm, imm8: EVEX.128.66.0F.W1 72 /4 ib (AVX-512F+VL) */
+#define xe_vpsraq_xxi(d, s, i) do { XE_OPEN(); \
+	E_EVEX(xep, 1, 1, 1, 4, (d), (s)); EW8(xep, 0x72); \
+	E_MODRM_RR(xep, 4, (s)); EW8(xep, (uint8_t)(i)); XE_CLOSE(); } while (0)
+/* vpmovsqd xmm1, xmm2: signed-saturating qword -> dword narrow, */
+/* EVEX.128.F3.0F38.W0 25 /r with the source in ModRM.reg */
+#define xe_vpmovsqd_xx(d, s) do { XE_OPEN(); \
+	E_EVEX(xep, 2, 2, 0, (s), 0, (d)); EW8(xep, 0x25); \
+	E_MODRM_RR(xep, (s), (d)); XE_CLOSE(); } while (0)
+/* AVX2 per-lane variable dword shifts (vpsllvd is above), VEX unpacks */
+/* and pmovsxdq */
+#define xe_vpsrlvd_xxx(d, s1, s2, L) do { XE_OPEN(); E_VEX38_RRR(xep, 0x66, 0x45, (d), (s1), (s2), (L)); XE_CLOSE(); } while (0)
+#define xe_vpsravd_xxx(d, s1, s2, L) do { XE_OPEN(); E_VEX38_RRR(xep, 0x66, 0x46, (d), (s1), (s2), (L)); XE_CLOSE(); } while (0)
+#define xe_vpunpckldq_xxx(d, s1, s2, L)  do { XE_OPEN(); E_VEX_RRR(xep, 0x66, 0x62, (d), (s1), (s2), (L)); XE_CLOSE(); } while (0)
+#define xe_vpunpckhdq_xxx(d, s1, s2, L)  do { XE_OPEN(); E_VEX_RRR(xep, 0x66, 0x6a, (d), (s1), (s2), (L)); XE_CLOSE(); } while (0)
+#define xe_vpunpcklqdq_xxx(d, s1, s2, L) do { XE_OPEN(); E_VEX_RRR(xep, 0x66, 0x6c, (d), (s1), (s2), (L)); XE_CLOSE(); } while (0)
+#define xe_vpmovsxdq_xx(d, s, L)         do { XE_OPEN(); E_VEX38_RRR(xep, 0x66, 0x25, (d), 0, (s), (L)); XE_CLOSE(); } while (0)
 #define xe_vpabsd_xx(d, s, L)        do { XE_OPEN(); E_VEX38_RRR(xep, 0x66, 0x1e, (d), 0, (s), (L)); XE_CLOSE(); } while (0)
 #define xe_vpslld_xxi(d, s, i, L)    do { XE_OPEN(); E_VEX_SHIFT_I(xep, 0x66, 6, (d), (s), (i), (L)); XE_CLOSE(); } while (0)
 #define xe_vpsrld_xxi(d, s, i, L)    do { XE_OPEN(); E_VEX_SHIFT_I(xep, 0x66, 2, (d), (s), (i), (L)); XE_CLOSE(); } while (0)
