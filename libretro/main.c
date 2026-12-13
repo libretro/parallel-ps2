@@ -846,12 +846,10 @@ static void check_variables(bool first_run)
 	/* Options for both paraLLEl-GS and GSdx HW/SW */
 	{
 		var.key = "pcsx2_pgs_disable_mipmaps";
-		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+		if (first_run && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 		{
-			u8 pgs_disable_mipmaps_prev = setting_pgs_disable_mipmaps;
 			setting_pgs_disable_mipmaps = !strcmp(var.value, "enabled");
 
-			if (first_run || setting_pgs_disable_mipmaps != pgs_disable_mipmaps_prev)
 			{
 				const u8 mipmap_mode = (u8)(setting_pgs_disable_mipmaps ? GS_MIPMAP_DISABLED : GS_MIPMAP_ENABLED);
 				s_option_config.GS.HWMipmapMode = (mipmap_mode);

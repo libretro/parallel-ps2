@@ -44,6 +44,22 @@ for fixture in mip_shaded mip_direct; do
     VN_OPTIONS="pcsx2_pgs_disable_mipmaps=$force" \
     "$TMP/harness" "$CORE" "$scratch" "$mode"
   done
+  if [ "$fixture" = mip_direct ]; then
+   # A frontend can edit a restart-only option while the core runs.
+   # Keep the startup choice until the content/core is restarted.
+   for initial in disabled enabled; do
+    changed=enabled
+    expected=8000ff00
+    if [ "$initial" = enabled ]; then changed=disabled; expected=800000ff; fi
+    scratch="$TMP/restart-$renderer-$initial"
+    mkdir "$scratch"
+    VN_RENDERER="$renderer" VN_FRAMES=60 VN_IDLE_BIOS=1 \
+     LRPS2_BIOS="$TMP/$fixture.bin" VN_EXPECT_RUN="$expected" \
+     VN_OPTIONS="pcsx2_pgs_disable_mipmaps=$initial" \
+     VN_OPTIONS_AT="30:pcsx2_pgs_disable_mipmaps=$changed" \
+     "$TMP/harness" "$CORE" "$scratch" "$mode"
+   done
+  fi
  done
  # A forced trilinear setting must not generate lower levels behind an
  # explicit LOD0 request. Test the direct-color path that can do this.
@@ -55,4 +71,4 @@ for fixture in mip_shaded mip_direct; do
    "$TMP/harness" "$CORE" "$TMP/forced" v1
  fi
 done
-echo 'Force Texture LOD0: authored mips, generated mips and all three renderers passed'
+echo 'Force Texture LOD0: authored mips, generated mips, restart-only changes and all three renderers passed'

@@ -514,9 +514,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
    },
    {
       "pcsx2_pgs_disable_mipmaps",
-      "Video > Force Texture LOD0",
-      "Force Texture LOD0",
-      "In Tekken Tag Tournament, also keeps the highest-detail ground resources. Disable this for traditional hardware mipmapping. Enabling this will bypass mipmapping and always use texture LOD0 instead. The result is better image quality. Only a small handful of games have graphics rendering issues with this enabled.",
+      "Video > Force Texture LOD0 (Restart)",
+      "Force Texture LOD0 (Restart)",
+      "Requires a content restart after changing this setting. Bypasses mipmapping and samples texture LOD0. In Tekken Tag Tournament, also keeps the highest-detail ground resources. Disable this for traditional hardware mipmapping. Some games have rendering issues with this enabled.",
       NULL,
       "video",
       {
