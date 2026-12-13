@@ -27,6 +27,10 @@ extern void yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *rgb32);
  * sign flip applied on the way out, in one pass. */
 extern void yuv2rgb_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32,
                         int sgn, const u16 *thresh);
+/* The same, dithered (dte) and packed straight to RGB16, with no RGB32
+ * macroblock in between. */
+extern void yuv2rgb_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16,
+                          int sgn, const u16 *thresh, int dte);
 
 #ifdef __cplusplus
 }

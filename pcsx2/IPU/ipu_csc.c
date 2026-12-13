@@ -24,6 +24,12 @@ void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
 	yuv2rgb_csc(mb8, rgb32, sgn, thresh);
 }
 
+void ipu_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16, int sgn,
+               const u16 *thresh, int dte)
+{
+	yuv2rgb_csc16(mb8, rgb16, sgn, thresh, dte);
+}
+
 static u8 closest_index(const macroblock_rgb16 *rgb16, const rgb16_t *clut,
                         int i, int j)
 {

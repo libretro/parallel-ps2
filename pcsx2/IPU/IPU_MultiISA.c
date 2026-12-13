@@ -745,13 +745,15 @@ __ri static bool mpeg2sliceIDEC(void)
 						}
 
 						/* Send The MacroBlock via DmaIpuFrom */
-						ipu_csc(&decoder.mb8, &decoder.rgb32, decoder.sgn, g_ipu_thresh);
-
 						if (decoder.ofm == 0)
+						{
+							ipu_csc(&decoder.mb8, &decoder.rgb32, decoder.sgn, g_ipu_thresh);
 							ipu_decoder_set_output(&decoder, &decoder.rgb32, sizeof(decoder.rgb32));
+						}
 						else
 						{
-							ipu_dither(&decoder.rgb32, &decoder.rgb16, decoder.dte);
+							/* straight to RGB16, no RGB32 in between */
+							ipu_csc16(&decoder.mb8, &decoder.rgb16, decoder.sgn, g_ipu_thresh, decoder.dte);
 							ipu_decoder_set_output(&decoder, &decoder.rgb16, sizeof(decoder.rgb16));
 						}
 						ipu_cmd.pos[1] = 2;
@@ -1396,9 +1398,10 @@ __ri static bool ipuCSC(tIPU_CMD_CSC csc)
 		 * buffers sit in decoder, which savestates carry. */
 		if (!ipu_cmd.pos[2])
 		{
-			ipu_csc(&decoder.mb8, &decoder.rgb32, 0, g_ipu_thresh);
 			if (csc.OFM)
-				ipu_dither(&decoder.rgb32, &decoder.rgb16, csc.DTE);
+				ipu_csc16(&decoder.mb8, &decoder.rgb16, 0, g_ipu_thresh, csc.DTE);
+			else
+				ipu_csc(&decoder.mb8, &decoder.rgb32, 0, g_ipu_thresh);
 			ipu_cmd.pos[2] = 1;
 		}
 

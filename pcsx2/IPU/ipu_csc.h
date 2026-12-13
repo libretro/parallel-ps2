@@ -32,6 +32,11 @@ extern "C" {
 void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
              const u16 *thresh);
 
+/* ipu_csc followed by ipu_dither, in one pass and without the RGB32
+ * macroblock in between: what the IDEC and CSC commands do for OFM=1. */
+void ipu_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16, int sgn,
+               const u16 *thresh, int dte);
+
 /* Vector quantisation against a 16-entry CLUT: each pixel becomes the index
  * of the nearest entry by squared distance, two pixels to a byte, low nibble
  * first. Ties go to the lower index, which is the sequential scan the manual

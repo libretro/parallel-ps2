@@ -322,6 +322,19 @@ int main(int argc, char **argv)
 			model_csc(&decoder.mb8, &ref_csc, sgn, th);
 			cmp("ipu_csc", &got_csc, &ref_csc, sizeof(ref_csc), k);
 			hash_bytes(&h_csc, &got_csc, sizeof(got_csc));
+
+			/* csc16: the same, dithered and packed to RGB16 in one
+			 * pass; it has to equal the dither of the csc above. */
+			for (int dte = 0; dte < 2; dte++)
+			{
+				alignas(16) macroblock_rgb16 got_csc16, ref_csc16;
+				memset(&got_csc16, 0xcd, sizeof(got_csc16));
+				memset(&ref_csc16, 0xab, sizeof(ref_csc16));
+				ipu_csc16(&decoder.mb8, &got_csc16, sgn, th, dte);
+				model_dither(&ref_csc, &ref_csc16, dte);
+				cmp(dte ? "ipu_csc16 dte=1" : "ipu_csc16 dte=0",
+				    &got_csc16, &ref_csc16, sizeof(ref_csc16), k);
+			}
 		}
 
 		/* dither, both with the matrix and without */

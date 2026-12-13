@@ -74,6 +74,12 @@
  *   else max(R, G, B) < TH1     -> A = 0x40
  *   sgn                         -> R, G, B ^= 0x80
  * TH0/TH1 are 9 bits; 0 never matches and 256 or more always does.
+ *
+ * For RGB16 output the dither and 5:5:5:1 pack happen here as well, so
+ * the 1 KiB RGB32 macroblock is never written just to be read back:
+ *   R, G, B += the 4x4 matrix entry for the pixel (-4..3), clamped
+ *   RGB16 = R >> 3 | (G >> 3) << 5 | (B >> 3) << 10 | (A == 0x40) << 15
+ * ipu_dither() stays for PACK, whose RGB32 comes from the bitstream.
  */
 
 #define IPU_Y_BIAS    16
@@ -104,8 +110,29 @@ static PCSX2_INLINE s32 ipu_csc_div64(s32 p)
 }
 #endif
 
-void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
-                 int sgn, const u16 *thresh)
+/* Row class y & 3 of the dither matrix, as a saturating add and a
+ * saturating subtract per pixel (never both non-zero), repeating every
+ * four pixels:
+ *   { -4, 0, -3, 1 }, { 2, -2, 3, -1 }, { -3, 1, -4, 0 }, { 3, -1, 2, -2 } */
+static const u8 ipu_csc16_dither_add[4][16] = {
+	{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
+	{ 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 0 },
+	{ 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0 },
+	{ 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0 }
+};
+static const u8 ipu_csc16_dither_sub[4][16] = {
+	{ 4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0 },
+	{ 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1 },
+	{ 3, 0, 4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0, 4, 0 },
+	{ 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2, 0, 1, 0, 2 }
+};
+
+/* One of rgb32_out / rgb16_out is set; the two entry points below inline
+ * this with a constant, so the per-row choice folds away. */
+static __fi void yuv2rgb_kernel(const macroblock_8 *mb8_in,
+                                macroblock_rgb32 *rgb32_out,
+                                macroblock_rgb16 *rgb16_out,
+                                int sgn, const u16 *thresh, int dte)
 {
 	int n;
 	int m;
@@ -128,6 +155,13 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 	const __m128i sgn_bits = _mm_set1_epi8((s8)csc_sgn);
 	/* 0x80 ^ 0xc0 = 0x40, the half-transparent alpha */
 	const __m128i alpha_th1 = _mm_set1_epi8((s8)0xc0);
+	/* RGB16 pack masks, see the store */
+	const __m128i pack_1f = _mm_set1_epi8(0x1f);
+	const __m128i pack_e0 = _mm_set1_epi8((s8)0xe0);
+	const __m128i pack_03 = _mm_set1_epi8(0x03);
+	const __m128i pack_7c = _mm_set1_epi8(0x7c);
+	const __m128i pack_a40 = _mm_set1_epi8(0x40);
+	const __m128i pack_80 = _mm_set1_epi8((s8)0x80);
 	const __m128i c_bias = _mm_set1_epi8((s8)(IPU_C_BIAS));
 	const __m128i y_round = _mm_set1_epi8(IPU_Y_ROUND);
 	const __m128i y_bias_folded = _mm_set1_epi16(IPU_Y_BIAS_FOLDED);
@@ -192,7 +226,6 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 		for (m = 0; m < 2; ++m) {
 			const __m128i y = _mm_load_si128((const __m128i *)(&mb8_in->Y[n * 2 + m][0]));
 			__m128i y_lo, y_hi, r, g, b, a, rg, ba;
-			__m128i *out = (__m128i *)(&rgb32_out->c[n * 2 + m][0]);
 
 			/* Y << 8 | IPU_Y_ROUND for pixels 0-7, then 8-15 */
 			y_lo = _mm_unpacklo_epi8(y_round, y);
@@ -227,15 +260,50 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 				b = _mm_xor_si128(_mm_andnot_si128(z, b), sgn_bits);
 			}
 
-			/* RGBA quads */
-			rg = _mm_unpacklo_epi8(r, g);
-			ba = _mm_unpacklo_epi8(b, a);
-			_mm_store_si128(out + 0, _mm_unpacklo_epi16(rg, ba));
-			_mm_store_si128(out + 1, _mm_unpackhi_epi16(rg, ba));
-			rg = _mm_unpackhi_epi8(r, g);
-			ba = _mm_unpackhi_epi8(b, a);
-			_mm_store_si128(out + 2, _mm_unpacklo_epi16(rg, ba));
-			_mm_store_si128(out + 3, _mm_unpackhi_epi16(rg, ba));
+			if (rgb16_out)
+			{
+				__m128i *out = (__m128i *)(&rgb16_out->c[n * 2 + m][0]);
+				__m128i lo8, hi8;
+
+				if (dte)
+				{
+					const int row = (n * 2 + m) & 3;
+					const __m128i d_add = _mm_loadu_si128((const __m128i *)ipu_csc16_dither_add[row]);
+					const __m128i d_sub = _mm_loadu_si128((const __m128i *)ipu_csc16_dither_sub[row]);
+					r = _mm_subs_epu8(_mm_adds_epu8(r, d_add), d_sub);
+					g = _mm_subs_epu8(_mm_adds_epu8(g, d_add), d_sub);
+					b = _mm_subs_epu8(_mm_adds_epu8(b, d_add), d_sub);
+				}
+
+				/* Each pixel's two bytes, built on the byte vectors; the
+				 * 16-bit shifts' spill into the neighbouring byte is
+				 * masked off every time.
+				 *   low:  R >> 3 | (G & 0x38) << 2
+				 *   high: G >> 6 | (B & 0xf8) >> 1 | (A == 0x40) << 7 */
+				lo8 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(r, 3), pack_1f),
+				                   _mm_and_si128(_mm_slli_epi16(g, 2), pack_e0));
+				hi8 = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(g, 6), pack_03),
+				                   _mm_and_si128(_mm_srli_epi16(b, 1), pack_7c));
+				if (csc_post) /* otherwise A is 0x80 throughout */
+					hi8 = _mm_or_si128(hi8, _mm_and_si128(_mm_cmpeq_epi8(a, pack_a40), pack_80));
+
+				_mm_store_si128(out + 0, _mm_unpacklo_epi8(lo8, hi8));
+				_mm_store_si128(out + 1, _mm_unpackhi_epi8(lo8, hi8));
+			}
+			else
+			{
+				__m128i *out = (__m128i *)(&rgb32_out->c[n * 2 + m][0]);
+
+				/* RGBA quads */
+				rg = _mm_unpacklo_epi8(r, g);
+				ba = _mm_unpacklo_epi8(b, a);
+				_mm_store_si128(out + 0, _mm_unpacklo_epi16(rg, ba));
+				_mm_store_si128(out + 1, _mm_unpackhi_epi16(rg, ba));
+				rg = _mm_unpackhi_epi8(r, g);
+				ba = _mm_unpackhi_epi8(b, a);
+				_mm_store_si128(out + 2, _mm_unpacklo_epi16(rg, ba));
+				_mm_store_si128(out + 3, _mm_unpackhi_epi16(rg, ba));
+			}
 		}
 	}
 #elif (defined(_M_ARM64) || defined(__aarch64__)) /* ARM64 codepath */
@@ -250,6 +318,7 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 	const uint8x16_t sgn_bits = vdupq_n_u8(csc_sgn);
 	/* 0x80 ^ 0xc0 = 0x40, the half-transparent alpha */
 	const uint8x16_t alpha_th1 = vdupq_n_u8(0xc0);
+	const uint8x16_t pack_a40 = vdupq_n_u8(0x40);
 
 	const uint16x8_t y_coefficient = vdupq_n_u16((u16)(IPU_Y_COEFF << 2));
 	const uint16x8_t gcr_coefficient = vdupq_n_u16((u16)((-IPU_GCR_COEFF) << 2));
@@ -328,14 +397,41 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 				rgba.val[2] = veorq_u8(vbicq_u8(rgba.val[2], z), sgn_bits);
 			}
 
-			/* the interleaving store writes the RGBA quads */
-			vst4q_u8((u8 *)(&rgb32_out->c[n * 2 + m][0]), rgba);
+			if (rgb16_out)
+			{
+				uint8x16x2_t px16;
+
+				if (dte)
+				{
+					const int row = (n * 2 + m) & 3;
+					const uint8x16_t d_add = vld1q_u8(ipu_csc16_dither_add[row]);
+					const uint8x16_t d_sub = vld1q_u8(ipu_csc16_dither_sub[row]);
+					rgba.val[0] = vqsubq_u8(vqaddq_u8(rgba.val[0], d_add), d_sub);
+					rgba.val[1] = vqsubq_u8(vqaddq_u8(rgba.val[1], d_add), d_sub);
+					rgba.val[2] = vqsubq_u8(vqaddq_u8(rgba.val[2], d_add), d_sub);
+				}
+
+				/* low byte  R >> 3, G >> 3 inserted at bit 5;
+				 * high byte G >> 6, B >> 3 inserted at bit 2, then
+				 * (A == 0x40) inserted at bit 7 */
+				px16.val[0] = vsliq_n_u8(vshrq_n_u8(rgba.val[0], 3), vshrq_n_u8(rgba.val[1], 3), 5);
+				px16.val[1] = vsliq_n_u8(vshrq_n_u8(rgba.val[1], 6), vshrq_n_u8(rgba.val[2], 3), 2);
+				if (csc_post) /* otherwise A is 0x80 throughout */
+					px16.val[1] = vsliq_n_u8(px16.val[1], vceqq_u8(rgba.val[3], pack_a40), 7);
+
+				/* the interleaving store pairs the bytes into pixels */
+				vst2q_u8((u8 *)(&rgb16_out->c[n * 2 + m][0]), px16);
+			}
+			else
+			{
+				/* the interleaving store writes the RGBA quads */
+				vst4q_u8((u8 *)(&rgb32_out->c[n * 2 + m][0]), rgba);
+			}
 		}
 	}
 #else /* Reference C implementation */
 	int y, x;
 	const macroblock_8 *mb8 = mb8_in;
-	macroblock_rgb32 *rgb32 = rgb32_out;
 
 	(void)n;
 	(void)m;
@@ -369,12 +465,42 @@ void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
 				}
 			}
 
-			rgb32->c[y][x].r = (u8)r;
-			rgb32->c[y][x].g = (u8)g;
-			rgb32->c[y][x].b = (u8)b;
-			rgb32->c[y][x].a = (u8)a;
+			if (rgb16_out)
+			{
+				if (dte)
+				{
+					const s32 d = (s32)ipu_csc16_dither_add[y & 3][x & 3]
+					            - (s32)ipu_csc16_dither_sub[y & 3][x & 3];
+					r = pcsx2_max_i(0, pcsx2_min_i(255, r + d));
+					g = pcsx2_max_i(0, pcsx2_min_i(255, g + d));
+					b = pcsx2_max_i(0, pcsx2_min_i(255, b + d));
+				}
+				rgb16_out->c[y][x].r = (u16)(r >> 3);
+				rgb16_out->c[y][x].g = (u16)(g >> 3);
+				rgb16_out->c[y][x].b = (u16)(b >> 3);
+				rgb16_out->c[y][x].a = (u16)(a == 0x40);
+			}
+			else
+			{
+				rgb32_out->c[y][x].r = (u8)r;
+				rgb32_out->c[y][x].g = (u8)g;
+				rgb32_out->c[y][x].b = (u8)b;
+				rgb32_out->c[y][x].a = (u8)a;
+			}
 		}
 #endif
+}
+
+void yuv2rgb_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32,
+                 int sgn, const u16 *thresh)
+{
+	yuv2rgb_kernel(mb8, rgb32, NULL, sgn, thresh, 0);
+}
+
+void yuv2rgb_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16,
+                   int sgn, const u16 *thresh, int dte)
+{
+	yuv2rgb_kernel(mb8, NULL, rgb16, sgn, thresh, dte);
 }
 
 void yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *rgb32)
