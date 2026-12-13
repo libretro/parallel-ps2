@@ -127,9 +127,9 @@ jobs:
       - name: Run the state bound suite on it
         run: sh tests/statebound/build.sh
 
-      # MADD/MSUB in every EE FPU clamp mode leave the registers they do
-      # not write alone (PCSX2 issue 15254). It needs the core, so the
-      # suites job skips it.
+      # The EE FPU arithmetic ops in every clamp mode leave the registers
+      # they do not write alone (PCSX2 issue 15254). It needs the core, so
+      # the suites job skips it.
       - name: Run the EE FPU clamp suite on it
         run: sh tests/eefpuclamp/build.sh
 

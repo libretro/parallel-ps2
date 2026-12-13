@@ -255,7 +255,10 @@ static void ToPS2FPU_Full(int reg, int flags, int absreg, int acc, int addsub)
 #define GET_S(sreg) \
 	do { \
 		if (info & PROCESS_EE_S) \
-			xe_movss_xx(sreg, EEREC_S); \
+		{ \
+			if ((sreg) != EEREC_S) \
+				xe_movss_xx(sreg, EEREC_S); \
+		} \
 		else \
 			xe_movss_xm(sreg, &fpuRegs.fpr[_Fs_]); \
 	} while (0)
@@ -269,7 +272,10 @@ static void ToPS2FPU_Full(int reg, int flags, int absreg, int acc, int addsub)
 #define GET_T(treg) \
 	do { \
 		if (info & PROCESS_EE_T) \
-			xe_movss_xx(treg, EEREC_T); \
+		{ \
+			if ((treg) != EEREC_T) \
+				xe_movss_xx(treg, EEREC_T); \
+		} \
 		else \
 			xe_movss_xm(treg, &fpuRegs.fpr[_Ft_]); \
 	} while (0)
@@ -283,7 +289,10 @@ static void ToPS2FPU_Full(int reg, int flags, int absreg, int acc, int addsub)
 #define GET_ACC(areg) \
 	do { \
 		if (info & PROCESS_EE_ACC) \
-			xe_movss_xx(areg, EEREC_ACC); \
+		{ \
+			if ((areg) != EEREC_ACC) \
+				xe_movss_xx(areg, EEREC_ACC); \
+		} \
 		else \
 			xe_movss_xm(areg, &fpuRegs.ACC); \
 	} while (0)
@@ -414,7 +423,8 @@ static void FPU_MUL(int info, int regd, int sreg, int treg, int acc)
 	ToDouble(treg);
 	xe_mulsd_xx(sreg, treg);
 	ToPS2FPU_Full(sreg, 1, treg, acc, 0);
-	xe_movss_xx(regd, sreg);
+	if (regd != sreg)
+		xe_movss_xx(regd, sreg);
 
 	if (CHECK_FPUMULHACK)
 		xe_fwd_set32(endMul);
@@ -434,23 +444,24 @@ static __fi void recFPUOpEmit(int op, int regd, int regt)
 		xe_subsd_xx(regd, regt);
 }
 
+/* S is read straight into regd, after T is copied out in case they
+ * share a register. */
 static void recFPUOp(int info, int regd, int op, int acc)
 {
-	int sreg, treg;
-	ALLOC_S(sreg);
+	int treg;
 	ALLOC_T(treg);
+	GET_S(regd);
 
-	FPU_ADD_SUB(sreg, treg);
+	FPU_ADD_SUB(regd, treg);
 
-	ToDouble(sreg);
+	ToDouble(regd);
 	ToDouble(treg);
 
-	recFPUOpEmit(op, sreg, treg);
+	recFPUOpEmit(op, regd, treg);
 
-	ToPS2FPU_Full(sreg, 1, treg, acc, 1);
-	xe_movss_xx(regd, sreg);
+	ToPS2FPU_Full(regd, 1, treg, acc, 1);
 
-	_freeXMMreg(sreg); _freeXMMreg(treg);
+	_freeXMMreg(treg);
 }
 /* ------------------------------------------------------------------ */
 
@@ -630,10 +641,12 @@ static void recMaddsub(int info, int regd, int op, int acc)
 	ALLOC_T(treg);
 
 	FPU_MUL(info, sreg, sreg, treg, 0);
+	_freeXMMreg(treg);
 
-	GET_ACC(treg);
+	/* the sum is built in regd: S and T were copied out above */
+	GET_ACC(regd);
 
-	FPU_ADD_SUB(treg, sreg); /* might be problematic for something!!!! */
+	FPU_ADD_SUB(regd, sreg); /* might be problematic for something!!!! */
 
 	/*          TEST FOR ACC/MUL OVERFLOWS, PROPOGATE THEM IF THEY OCCUR */
 
@@ -643,16 +656,16 @@ static void recMaddsub(int info, int regd, int op, int acc)
 
 	xe_test32_mi(&fpuRegs.ACCflag, 1);
 	 xe_fwd_jcc8(Jcc_NotZero, accovf);
-	ToDouble(treg); /* else, convert */
+	ToDouble(regd); /* else, convert */
 	 xe_fwd_jcc8(Jcc_Unconditional, operation);
 
 	xe_fwd_set8(mulovf);
 	if (op == 1) /* sub */
 		xe_xorps_xm(sreg, s_const.neg);
-	xe_movaps_xx(treg, sreg); /* fall through below */
+	xe_movaps_xx(regd, sreg); /* fall through below */
 
 	xe_fwd_set8(accovf);
-	SetMaxValue(treg); /* just in case... I think it has to be a MaxValue already here */
+	SetMaxValue(regd); /* just in case... I think it has to be a MaxValue already here */
 	CLEAR_OU_FLAGS; /* clear U flag */
 	xe_or32_mi(&fpuRegs.fprc[31], FPUflagO | FPUflagSO);
 	if (acc)
@@ -663,17 +676,14 @@ static void recMaddsub(int info, int regd, int op, int acc)
 
 	xe_fwd_set8(operation);
 	if (op == 1)
-		xe_subsd_xx(treg, sreg);
+		xe_subsd_xx(regd, sreg);
 	else
-		xe_addsd_xx(treg, sreg);
+		xe_addsd_xx(regd, sreg);
 
-	ToPS2FPU_Full(treg, 1, sreg, acc, 1);
+	ToPS2FPU_Full(regd, 1, sreg, acc, 1);
 	xe_fwd_set32(skipall);
 
-	xe_movss_xx(regd, treg);
-
 	_freeXMMreg(sreg);
-	_freeXMMreg(treg);
 }
 
 void DOUBLE_recMADD_S_xmm(int info)
@@ -766,23 +776,21 @@ void DOUBLE_recMSUBA_S_xmm(int info)
 /* ------------------------------------------------------------------ */
 void DOUBLE_recMUL_S_xmm(int info)
 {
-	int sreg, treg;
-	ALLOC_S(sreg);
+	int treg;
 	ALLOC_T(treg);
+	GET_S(EEREC_D);
 
-	FPU_MUL(info, EEREC_D, sreg, treg, 0);
-	_freeXMMreg(sreg);
+	FPU_MUL(info, EEREC_D, EEREC_D, treg, 0);
 	_freeXMMreg(treg);
 }
 
 void DOUBLE_recMULA_S_xmm(int info)
 {
-	int sreg, treg;
-	ALLOC_S(sreg);
+	int treg;
 	ALLOC_T(treg);
+	GET_S(EEREC_ACC);
 
-	FPU_MUL(info, EEREC_ACC, sreg, treg, 1);
-	_freeXMMreg(sreg);
+	FPU_MUL(info, EEREC_ACC, EEREC_ACC, treg, 1);
 	_freeXMMreg(treg);
 }
 

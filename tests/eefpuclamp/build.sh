@@ -1,7 +1,7 @@
 #!/bin/sh
-# MADD.S, MSUB.S, MADDA.S and MSUBA.S compiled by the shipping EE
-# recompiler in every FPU clamp mode leave every FPU register they do not
-# write as it was, with a guest register parked in xmm0 beside them. The
+# The EE FPU arithmetic ops compiled by the shipping recompiler in every
+# FPU clamp mode leave every FPU register they do not write as it was,
+# with a guest register parked in xmm0 beside them. The
 # extra clamp mode once clamped xmm0 in place of ACC when ACC was not
 # cached, so whatever guest register sat there came out as fMax.
 #

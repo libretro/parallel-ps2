@@ -1,6 +1,6 @@
-/* eefpuclamp: MADD.S, MSUB.S, MADDA.S and MSUBA.S from the shipping EE
- * recompiler, in every FPU clamp mode, must leave alone every FPU
- * register they do not write.
+/* eefpuclamp: the EE FPU arithmetic ops from the shipping recompiler, in
+ * every FPU clamp mode, must leave alone every FPU register they do not
+ * write.
  *
  * In the extra clamp mode recMADDtemp clamped EEREC_ACC on the paths
  * where ACC is not in a register. EEREC_ACC then decodes as 0, so the
@@ -175,12 +175,19 @@ static unsigned xp_get32(const unsigned char* p)
 
 /* funct, writes ACC rather than fd */
 static const unsigned s_ops[][2] = {
+	{0x00u, 0}, /* add.s   */
+	{0x01u, 0}, /* sub.s   */
+	{0x02u, 0}, /* mul.s   */
+	{0x18u, 1}, /* adda.s  */
+	{0x19u, 1}, /* suba.s  */
+	{0x1Au, 1}, /* mula.s  */
 	{0x1Cu, 0}, /* madd.s  */
 	{0x1Du, 0}, /* msub.s  */
 	{0x1Eu, 1}, /* madda.s */
 	{0x1Fu, 1}, /* msuba.s */
 };
-static const char* const s_op_names[] = {"madd.s", "msub.s", "madda.s", "msuba.s"};
+static const char* const s_op_names[] = {"add.s", "sub.s", "mul.s", "adda.s", "suba.s", "mula.s",
+	"madd.s", "msub.s", "madda.s", "msuba.s"};
 
 /* fd, fs, ft: distinct, and each of the destination-equals-source and
  * shared-source forms the emitter treats separately */
