@@ -70,3 +70,16 @@ else
 	echo
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"
 fi
+
+# The C fallbacks: the whole chain on its plain C branches, decoding the
+# same streams.
+echo
+echo "=== C fallbacks (IPU_C_KERNELS) ==="
+for k in ipu_idct yuv2rgb IPUdither ipu_csc ipu_tables; do
+	gcc -O2 -std=gnu89 -DIPU_C_KERNELS $INC \
+	    -c "$ROOT/pcsx2/IPU/$k.c" -o "$TMP/c_$k.o"
+done
+gcc -O2 -std=gnu99 $INC -c "$DIR/slice_hash.c" -o "$TMP/c_slice.o"
+gcc -O2 "$TMP/c_slice.o" "$TMP/c_ipu_idct.o" "$TMP/c_yuv2rgb.o" "$TMP/c_IPUdither.o" \
+    "$TMP/c_ipu_csc.o" "$TMP/c_ipu_tables.o" -o "$TMP/slice_hash_c"
+"$TMP/slice_hash_c" "$1"

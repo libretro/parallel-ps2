@@ -18,6 +18,14 @@
 #include "ipu_csc.h"
 #include "yuv2rgb.h"
 
+/* The test harness (tests/ipu) builds these kernels with IPU_C_KERNELS to
+ * run their plain C branches on x86, the ones a target with neither SSE2
+ * nor NEON would build. Nothing else defines it. */
+#ifdef IPU_C_KERNELS
+#undef _M_SSE
+#define _M_SSE 0
+#endif
+
 #if (defined(_M_ARM64) || defined(__aarch64__))
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <arm64_neon.h>

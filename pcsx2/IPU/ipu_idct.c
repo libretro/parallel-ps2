@@ -45,6 +45,14 @@
 /* One quadword moved, zeroed or splatted. The decoder walks the block a row
  * at a time and these are the three things it does to a row, so they are
  * spelled once here per target rather than at each use. */
+/* The test harness (tests/ipu) builds these kernels with IPU_C_KERNELS to
+ * run their plain C branches on x86, the ones a target with neither SSE2
+ * nor NEON would build. Nothing else defines it. */
+#ifdef IPU_C_KERNELS
+#undef _M_SSE
+#define _M_SSE 0
+#endif
+
 #if _M_SSE >= 0x200
 #define QW_COPY(dst, src) \
 	_mm_store_si128((__m128i *)(dst), _mm_load_si128((const __m128i *)(src)))

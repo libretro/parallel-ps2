@@ -57,6 +57,16 @@ else
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"
 fi
 
+# The C fallbacks: the scalar column pass and both C clamps (bytes and
+# 16-bit), held to the same hashes.
+echo
+echo "=== C fallbacks (IPU_C_KERNELS) ==="
+gcc -O2 -std=gnu89 -Wall -DIPU_C_KERNELS $INC \
+    -c "$ROOT/pcsx2/IPU/ipu_idct.c" -o "$TMP/idct_c.o"
+g++ -O2 -std=c++17 $INC -c "$DIR/idct_hash.cpp" -o "$TMP/hash_c.o"
+g++ -O2 "$TMP/hash_c.o" "$TMP/idct_c.o" -lm -o "$TMP/idct_hash_c"
+"$TMP/idct_hash_c" "$N" "$1"
+
 # mingw builds the kernel as C, where __forceinline carries a storage class
 # that static collides with. The tree spells it __fi for exactly that
 # reason; this is what keeps it spelled that way.

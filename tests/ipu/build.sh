@@ -67,6 +67,20 @@ else
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"
 fi
 
+# The C fallbacks: every kernel's plain C branch, the one a target with
+# neither SSE2 nor NEON builds. Nothing this core ships builds them, so
+# this lane is what keeps them holding the same hashes.
+echo
+echo "=== C fallbacks (IPU_C_KERNELS) ==="
+for u in $UNITS; do
+	gcc -O2 -std=gnu89 -Wdeclaration-after-statement -DIPU_C_KERNELS $INC \
+	    -c "$ROOT/pcsx2/$u.c" -o "$TMP/c_$(basename $u).o"
+done
+g++ -O2 -std=c++17 $INC -c "$DIR/ipu_kernel_hash.cpp" -o "$TMP/c_hash.o"
+g++ -O2 "$TMP/c_hash.o" "$TMP/c_yuv2rgb.o" "$TMP/c_IPUdither.o" "$TMP/c_ipu_csc.o" \
+    -o "$TMP/ipu_kernel_hash_c"
+"$TMP/ipu_kernel_hash_c" "$N" "$1"
+
 # The decoder's own harnesses: the bit window, the inverse DCT, and real
 # MPEG-2 slices through the slice decoder with its tables. They were
 # reachable only by name, and the slice one had stopped building when the
