@@ -75,14 +75,15 @@ void allocate_block(IndirectDispatch dispatch_va, WorkGroupBuffer workgroup_va, 
 
     if ((mask & old_mask) == 0u)
     {
-        uint old_value = atomicExchange(workgroup_va.valid, 1u);
-        if (old_value == 0u)
+        uint index = atomicAdd(dispatch_va.dispatch[0], 1u);
+        /* Both headers start cleared. The first list entry owns header
+         * publication; consumers wait for the complete analysis dispatch. */
+        if (index == 0u)
         {
+            workgroup_va.valid = 1u;
             dispatch_va.dispatch[1] = 1;
             dispatch_va.dispatch[2] = layers;
         }
-
-        uint index = atomicAdd(dispatch_va.dispatch[0], 1u);
         workgroup_va.workgroup_indices[index] = block;
     }
 }
