@@ -23,6 +23,7 @@
 #include "IPUdma.h"
 #include "ipu_modes.h"
 #include "ipu_tables.h"
+#include "ipu_csc.h"
 
 PCSX2_ALIGN(16) tIPU_cmd ipu_cmd;
 PCSX2_ALIGN(16) tIPU_BP g_BP;
@@ -187,6 +188,12 @@ bool ipuFreeze(SaveStateBase *s)
 		 * runs the loop billions of times. */
 		if (ipu_cmd.index < 0)
 			ipu_cmd.index = 0;
+
+		/* PACK's VQ output is not part of the state: a PACK resumed
+		 * mid-macroblock writes the rest of it from here without
+		 * redoing the VQ, so rebuild it from the rgb16 and CLUT that
+		 * are. Anything else overwrites it before reading it. */
+		ipu_vq(&decoder.rgb16, g_ipu_indx4, g_ipu_vqclut);
 	}
 
 	return SaveState_IsOkay(s);

@@ -670,8 +670,10 @@ __ri static bool mpeg2sliceIDEC(void)
 						}
 
 						decoder.coded_block_pattern = 0x3F;/* all 6 blocks */
-						memset(&decoder.mb8, 0, sizeof(decoder.mb8));
-						memset(&decoder.rgb32, 0, sizeof(decoder.rgb32));
+						/* No clearing: all six blocks are intra, and each
+						 * slice_intra_DCT stores its whole 8x8 (the four Y
+						 * blocks tile the 16x16 in both DCT layouts), and the
+						 * CSC below writes every rgb32 pixel. */
 						/* fall-through */
 
 					case 1:
@@ -1388,11 +1390,20 @@ __ri static bool ipuCSC(tIPU_CMD_CSC csc)
 			if (!getBits64((u8*)&decoder.mb8 + 8 * ipu_cmd.pos[0])) return false;
 		}
 
-		ipu_csc(&decoder.mb8, &decoder.rgb32, 0, g_ipu_thresh);
+		/* A macroblock is 32 or 64 qwords against an 8-qword FIFO, so this
+		 * is re-entered several times per macroblock; convert it on the
+		 * first entry only. pos[2] marks it done, and the converted
+		 * buffers sit in decoder, which savestates carry. */
+		if (!ipu_cmd.pos[2])
+		{
+			ipu_csc(&decoder.mb8, &decoder.rgb32, 0, g_ipu_thresh);
+			if (csc.OFM)
+				ipu_dither(&decoder.rgb32, &decoder.rgb16, csc.DTE);
+			ipu_cmd.pos[2] = 1;
+		}
 
 		if (csc.OFM)
 		{
-			ipu_dither(&decoder.rgb32, &decoder.rgb16, csc.DTE);
 			ipu_cmd.pos[1] += ipu_fifo_out_write(((u32*) & decoder.rgb16) + 4 * ipu_cmd.pos[1], 32 - ipu_cmd.pos[1]);
 			if (ipu_cmd.pos[1] < 32)
 			{
@@ -1412,6 +1423,7 @@ __ri static bool ipuCSC(tIPU_CMD_CSC csc)
 
 		ipu_cmd.pos[0] = 0;
 		ipu_cmd.pos[1] = 0;
+		ipu_cmd.pos[2] = 0;
 	}
 
 	return true;
@@ -1426,7 +1438,15 @@ __ri static bool ipuPACK(tIPU_CMD_CSC csc)
 			if (!getBits64((u8*)&decoder.rgb32 + 8 * ipu_cmd.pos[0])) return false;
 		}
 
-		ipu_dither(&decoder.rgb32, &decoder.rgb16, csc.DTE);
+		/* Dither (and VQ) once per macroblock, as in ipuCSC; a savestate
+		 * load rebuilds g_ipu_indx4, which is not saved, from rgb16. */
+		if (!ipu_cmd.pos[2])
+		{
+			ipu_dither(&decoder.rgb32, &decoder.rgb16, csc.DTE);
+			if (!csc.OFM)
+				ipu_vq(&decoder.rgb16, g_ipu_indx4, g_ipu_vqclut);
+			ipu_cmd.pos[2] = 1;
+		}
 
 		if (csc.OFM)
 		{
@@ -1439,7 +1459,6 @@ __ri static bool ipuPACK(tIPU_CMD_CSC csc)
 		}
 		else
 		{
-			ipu_vq(&decoder.rgb16, g_ipu_indx4, g_ipu_vqclut);
 			ipu_cmd.pos[1] += ipu_fifo_out_write(((u32*)g_ipu_indx4) + 4 * ipu_cmd.pos[1], 8 - ipu_cmd.pos[1]);
 			if (ipu_cmd.pos[1] < 8)
 			{
@@ -1450,6 +1469,7 @@ __ri static bool ipuPACK(tIPU_CMD_CSC csc)
 
 		ipu_cmd.pos[0] = 0;
 		ipu_cmd.pos[1] = 0;
+		ipu_cmd.pos[2] = 0;
 	}
 
 	return true;
