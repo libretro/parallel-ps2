@@ -24,6 +24,7 @@
 #include "GSRendererHW.h"
 #include "../../../../patch_manager/ridge_racer_v/gsdx_view.h"
 #include "GSSpriteSnap.h"
+#include "GSSampleMap.h"
 #include "../../../../libretro/patch_manager.h"
 #include "../../GSUtil.h"
 #include "../../GSVR.h"
@@ -4239,9 +4240,12 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	m_conf.ps.ltf = bilinear && shader_sampler;
 	m_conf.ps.native_taps = native_taps && bilinear;
 	/* A read of the target being drawn is fetched at the fragment's own
-	 * position, not through the map's texture. */
+	 * position, not through the map's texture. Moving divided ST with
+	 * derivatives is exact only for affine coordinates; perspective car
+	 * atlases in RR5 otherwise read unrelated material texels. */
 	m_conf.ps.sample_map = ((tex->m_scaled_indexed && tex->m_palette && !target_region) || IsSampleMapDraw(tex)) &&
-		!bilinear && !need_mipmap && !m_conf.ps.tex_is_fb;
+		!bilinear && !need_mipmap && !m_conf.ps.tex_is_fb &&
+		gs_sample_map_affine(m_vt.m_primclass == GS_SPRITE_CLASS, PRIM->FST, m_vt.m_eq.q);
 	/* The map's native pixels half a line tall: 4096 on the grid's offset
 	 * (see tfx's NativeOffset). */
 	if (m_conf.ps.sample_map && m_field_rows)

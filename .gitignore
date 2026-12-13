@@ -208,6 +208,7 @@ tests/gsinterlace/fastmad_rule
 tests/gspagegather/page_gather
 tests/gssamplemap/native_grid
 tests/gssamplemap/half_rows
+tests/gssamplemap/perspective
 tests/pgs/pgs_field_scanout
 tests/pgs/pgs_empty_instance
 tests/pgs/pgs_ss_copies
