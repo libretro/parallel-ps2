@@ -425,13 +425,23 @@ bool mtvuFreeze(SaveStateBase* s)
 	if (!(SaveState_FreezeTag(s, "MTVU")))
 		return false;
 
+	/* Loading: state_quiesce has the worker idle with the ring empty.
+	 * VU1's data and micro memory are not the ring's business here: the
+	 * memory blocks read after this one load them in place and
+	 * invalidate microVU1 for exactly what changed (state_read_code, or
+	 * vm_clear_cpu_execution_caches). Sending them through the ring
+	 * copied the PRE-load contents and woke the worker to write them
+	 * back while the EE loaded the new ones into the same memory and
+	 * cleared the same microVU1 -- and its unconditional Clear threw
+	 * away the keep-code path runahead takes every frame. Only the
+	 * worker's own VIF masks need the loaded values; the worker is
+	 * idle, and the next publish orders these stores as it does
+	 * mtvu_reset's. */
 	if (!SaveState_IsSaving(s))
 	{
 		mtvu_reset();
-		mtvu_write_col();
-		mtvu_write_row();
-		mtvu_write_micro_mem(0, vuRegs[1].Micro, 0x4000);
-		mtvu_write_data_mem(0, vuRegs[1].Mem, 0x4000);
+		vu1Thread.vif.MaskCol = vif1.MaskCol;
+		vu1Thread.vif.MaskRow = vif1.MaskRow;
 	}
 	/* Each of these loads, freezes and stores back, so a load restores
 	 * what the state holds rather than the zeros the reset just wrote. */
