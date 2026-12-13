@@ -257,7 +257,7 @@ static void gs_rr5_context(struct gs_state* s, gs_drawing_context* to, const gs_
 
 static void gs_rr5_draw_begin(struct gs_state* s)
 {
-	gs_rr5_view* v = (gs_rr5_view*)s->m_rr5_view;
+	gs_rr5_view* v = (gs_rr5_view*)s->m_derived_draw_view;
 	const gs_drawing_context* c = GS_STATE_CTX(s);
 	unsigned i, main, channel, native_page;
 	if (rr5_render_full_lookup(c->TEX0.U64, GSConfig.RR5DisplayWidth))
@@ -323,7 +323,7 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 
 static void gs_rr5_draw_end(struct gs_state* s)
 {
-	gs_rr5_view* v = (gs_rr5_view*)s->m_rr5_view;
+	gs_rr5_view* v = (gs_rr5_view*)s->m_derived_draw_view;
 	s->m_draw_env = v->guest_env;
 	s->m_context = v->guest_context;
 	s->m_vertex.buff = v->guest_vertices;
@@ -384,10 +384,10 @@ void gs_state_init(struct gs_state* s)
 
 	if (GSConfig.Renderer != GS_RENDERER_PARALLEL_GS && GSConfig.RR5DisplayWidth && GSConfig.RR5DisplayMode)
 	{
-		s->m_rr5_view = memalign_alloc(32, sizeof(gs_rr5_view));
-		if (!s->m_rr5_view)
+		s->m_derived_draw_view = memalign_alloc(32, sizeof(gs_rr5_view));
+		if (!s->m_derived_draw_view)
 			abort();
-		memset(s->m_rr5_view, 0, offsetof(gs_rr5_view, vertices));
+		memset(s->m_derived_draw_view, 0, offsetof(gs_rr5_view, vertices));
 	}
 	s->m_v.f.RGBAQ.Q = 1.0f;
 	gs_array_init(&s->m_draw_transfers, sizeof(gs_upload_queue));
@@ -416,8 +416,8 @@ void gs_state_init(struct gs_state* s)
 
 void gs_state_deinit(struct gs_state* s)
 {
-	if (s->m_rr5_view)
-		memalign_free(s->m_rr5_view);
+	if (s->m_derived_draw_view)
+		memalign_free(s->m_derived_draw_view);
 	memalign_free(s->m_vertex.buff);
 	memalign_free(s->m_index.buff);
 	memalign_free(s->m_af_saved_vertex);
@@ -952,7 +952,7 @@ void gs_state_flush_prim(struct gs_state* s)
 		}
 	}
 
-	if (s->m_rr5_view)
+	if (s->m_derived_draw_view)
 		gs_rr5_draw_begin(s);
 	gs_state_vt_update(s, s->m_vertex.buff, s->m_index.buff, s->m_vertex.tail, s->m_index.tail,
 		gs_util_get_prim_class(s->PRIM->PRIM));
@@ -1020,7 +1020,7 @@ void gs_state_flush_prim(struct gs_state* s)
 			gss_draw(s);
 	}
 
-	if (s->m_rr5_view)
+	if (s->m_derived_draw_view)
 		gs_rr5_draw_end(s);
 	s->m_index.tail     = 0;
 	s->m_vertex.head    = 0;
@@ -1846,7 +1846,7 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 	scissor_in = s->m_context->scissor.in;
 	/* The original overlay loop now emits full-height channel destinations.
   * They must survive decoder culling before the backend borrows its view. */
-	if (rr5 && rr5_gsdx_full_channel(prim, ((gs_rr5_view*)s->m_rr5_view)->full_overlay,
+	if (rr5 && rr5_gsdx_full_channel(prim, ((gs_rr5_view*)s->m_derived_draw_view)->full_overlay,
 				   s->m_context->TEX0.U64, s->m_context->CLAMP.U64, s->m_context->ALPHA.U64, s->m_context->FRAME.U64))
 	{
 		GIFRegSCISSOR full;
@@ -2976,7 +2976,7 @@ GSS_KICK_RR5_PRIM(7) /* GS_INVALID */
 
 static void gss_set_prim_handlers(struct gs_state* s, bool index_swap)
 {
-	if (s->m_rr5_view)
+	if (s->m_derived_draw_view)
 	{
 
 		GSS_SET_XYZ_RR5(s, 0, 0, 0);
@@ -3348,7 +3348,7 @@ int gs_state_freeze(struct gs_state* s, freezeData* fd, bool sizeonly)
 	}
 
 	parts = gs_state_get_parts(s);
-	if (s->m_rr5_view)
+	if (s->m_derived_draw_view)
 	{
 		native_vertex = s->m_v;
 		native_vertex.f.FOG &= 255u;

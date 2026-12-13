@@ -309,7 +309,7 @@ struct gs_state
 	GSPrivRegSet* m_regs;
 	GSDrawingEnvironment m_env;
 	GSDrawingEnvironment m_prev_env;
-	void* m_rr5_view; /* boot-owned derived draw storage; NULL when OFF */
+	void* m_derived_draw_view; /* boot-owned derived draw storage; NULL when unused */
 	const GSDrawingEnvironment* m_draw_env;
 	PCSX2_LANG_TYPE(GSDrawingContext, gs_drawing_context)* m_context;
 
