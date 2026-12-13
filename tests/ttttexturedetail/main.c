@@ -16,7 +16,7 @@ static const ttt_texture_edit edits[] = {
 };
 #define PACK(o,a,b,c,k) (((uint64_t)(o)/4u)|((uint64_t)(k)<<19)|((uint64_t)(a)<<21)|((uint64_t)(b)<<34)|((uint64_t)(c)<<47))
 static const uint32_t values[]={0x10000100u,0x10000200u,0x20002000u,0x20006000u,0x3E800000u,0x3F000000u,0x000FC00Au,0x003FC00Au};
-static const uint64_t packed[]={PACK(0u,0u,1u,1u,1u),PACK(4u,2u,3u,3u,2u),PACK(8u,4u,5u,4u,0u),PACK(16u,6u,7u,6u,0u)};
+static const uint64_t packed[]={PACK(0u,0u,1u,1u,1u),PACK(4u,2u,3u,3u,2u),PACK(8u,4u,5u,4u,0u)|(1ULL<<60),PACK(16u,6u,7u,6u,0u)};
 static const uint16_t tex[]={0u,8u}, mscal[]={16u};
 static void set(uint32_t address,uint32_t value) { memcpy(ram+address,&value,4u); }
 static void write_word(uint32_t address,uint32_t value)
@@ -36,7 +36,8 @@ static void fixture(const ttt_texture_profile* p,ttt_texture_asset* a,uint32_t b
  for(i=0;i<COUNT(edits);i++)set(ASSET+edits[i].offset,edits[i].original);
  set(ASSET+32u,0x10000300u);set(ASSET+36u,0x20006000u);set(ASSET+64u,0x15000000u);set(ASSET+96u,0u);
  memcpy(original,ram+ASSET,256u);a->hash=reference_hash(original);
- for(i=0;i<COUNT(edits);i++)set(ASSET+edits[i].offset,ttt_texture_expected(&edits[i],mode));
+ for(i=0;i<COUNT(edits);i++)set(ASSET+edits[i].offset,mode==3u?
+  (i==2u?edits[i].original:edits[i].detailed):ttt_texture_expected(&edits[i],mode));
  for(i=0;i<COUNT(tex);i++)
  {
   offset+=(uint32_t)tex[i]*4u;
@@ -74,7 +75,8 @@ int main(void)
   assert(ttt_texture_apply_asset(p,&a,1,ram,sizeof(ram),write_word));assert(writes);
   writes=0;assert(ttt_texture_apply_asset(p,&a,1,ram,sizeof(ram),write_word));assert(!writes);
   assert(ttt_texture_apply_asset(p,&a,0,ram,sizeof(ram),write_word));assert(!memcmp(saved,ram+ASSET,256u));
-  for(mode=0u;mode<3u;mode++)
+  /* Mode 3 mixes the previous enhanced edits with original newly-added fields. */
+  for(mode=0u;mode<4u;mode++)
   {
    fixture(p,&a,base,mode);
    for(off=0u;off<256u;off+=4u)
@@ -82,6 +84,16 @@ int main(void)
     v=ttt_texture_read(ram+ASSET+off);set(ASSET+off,v^1u);writes=0;
     assert(!ttt_texture_apply_asset(p,&a,mode==1u?0:1,ram,sizeof(ram),write_word));assert(!writes);
     set(ASSET+off,v);checks++;
+   }
+   if(mode==3u)
+   {
+    fixture(p,&a,base,mode);
+    assert(ttt_texture_apply_asset(p,&a,1,ram,sizeof(ram),write_word));
+    assert(writes && ttt_texture_representation(&a,ram+ASSET,1u,&v));
+    fixture(p,&a,base,mode);
+    assert(ttt_texture_apply_asset(p,&a,0,ram,sizeof(ram),write_word));
+    assert(writes && ttt_texture_representation(&a,ram+ASSET,0u,&v));
+    fixture(p,&a,base,mode);
    }
    set(ASSET+64u,0x15000050u);set(ASSET+96u,0x524F3032u);
    assert(ttt_texture_apply_asset(p,&a,mode==1u?0:1,ram,sizeof(ram),write_word));

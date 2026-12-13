@@ -2,10 +2,64 @@
 
 Tekken Graphics Enhancements is a separate, disabled-by-default option. It
 does not require Display Enhancements or Code Optimizations. This table covers
-67 material locations across 14 stages (1953 strips and
-11177 stored UV pairs), using higher-resolution images already uploaded by
-the game. The work audits all 20 normal stages; it does not replace every texture.
+81 material locations across 15 stages, using higher-resolution images already
+uploaded by the game. The work audits all 20 normal stages; it does not replace
+every texture.
 No character remaps are included in this stage patch.
+
+## Additional one-axis and non-square alternatives
+
+The expanded audit accepts authored alternatives that add detail along one
+axis, as well as clamped non-square regions. It does not infer a better match
+from area or a luminance correlation alone. Nine additional comparisons cover
+14 material locations and 516 strips across Law (new), Lei, School (evening
+and daytime), Nina (day and night), and Heihachi. Matching source pixels and
+shared owning upload sets identify the additional material occurrences.
+
+The N identifiers below belong to the expanded audit, separately from the
+earlier numbered 41-comparison review.
+
+| Review | Stage | Material IDs (USA audit) | Effective pixels | Palette |
+| --- | --- | --- | --- | --- |
+| N1 | Nina day/night | 54 -> 60 | 32x32 -> 128x32 | original CLUT |
+| N3 | Lei | 174 -> 173 | 64x32 -> 128x32 | authored CLUT |
+| N4 | Lei | 77 -> 71 | 32x32 -> 128x64 | original CLUT |
+| N9 | School evening | 54/68 -> 65 | 64x128 -> 64x256 | original CLUT |
+| N9 | School daytime | 18/59 -> 57 | 64x128 -> 64x256 | original CLUT |
+| N15 | Law new | 77 -> 111 | 256x64 -> 512x64 | authored CLUT |
+| N18 | Lei | 132 -> 133 | 64x32 -> 128x32 | original CLUT |
+| N19 | Heihachi | 65 -> 81 | 86x240 -> 128x384 | original CLUT |
+| N25 | Heihachi | 47 -> 48 | 64x256 -> 128x256 | original CLUT |
+| N37 | Lei | 39/80 -> 184 | 64x64 -> 128x64 | original CLUT |
+
+Original CLUTs cannot be substituted blindly: N3 and N15 have different index
+semantics, and their original-CLUT previews visibly change the pattern or
+shading. These two retain the authored palette. All nine retain source TCC,
+TFX, alpha modulation, geometry, and repeat-versus-clamp behavior. No new
+texture upload or retained image copy is needed; the draw already borrows
+resident game texture storage.
+
+N13 (Lei 145 -> 154) remains a research candidate. Its original CLUT restores
+the brown color, but the higher 128-pixel region begins at x=64 and cannot
+use a 128-pixel region repeat. A complete address comparison found no exact
+aligned rebasing among 16,128 positive-buffer-width register mappings. This
+does not rule out a geometry or atlas solution; clamping would change the
+existing repeated surface and is not substituted.
+
+## Previous enhanced-state representation
+
+Adding new edits must not make a previously published enhanced background
+unknown. Packed bit 60 marks words introduced after `previous_recipe_count`;
+the fourth exact representation takes original values at those words and
+previous enhanced values elsewhere. Original, current enhanced, and the older
+Temple legacy representation remain independently recognized. New recipes
+must not overlap a previous recipe's edits. The complete normalized background
+fingerprint still authorizes every mutation, and OFF restores original fields.
+No additional runtime array, allocation, or decompression copy is introduced.
+
+The independent synthetic migration fixture fails against the old header.
+Actual-asset checks compare the complete pre-change enhanced images against
+the new runtime for upgrade and OFF restoration, including relocation wrap.
 
 Each remap moves TEX0, CLAMP and normalized UVs together. Wrapping stays
 wrapping rather than becoming clamping; non-power-of-two clamped regions are
@@ -230,3 +284,23 @@ paraLLEl-GS ON/OFF runs with complete background equality; six enhanced-state
 imports with Graphics disabled that restore the entire original background;
 and 24 live resident RGBA samples matching the decoded source images exactly.
 All 30,414 existing common-layout edits still decode to the same words.
+
+## Validation of the additional remaps
+
+- 112 fresh candidate-location checks across all eight owned release profiles:
+  exact source backgrounds and owning texture upload sets.
+- 28 GSdx Vulkan / paraLLEl-GS ON/OFF runs across all seven affected stages;
+  each complete resident background equals its independently generated image.
+- 56 complete resident RGBA regions equal the original or selected source,
+  including original-CLUT variants, on both renderers.
+- 14 enhanced-savestate imports with Graphics OFF restore original backgrounds;
+  four 300-frame playback runs retain exact expected geometry/material data.
+- 408 actual layout/profile/relocation ASan/UBSan cases and 6,144 synthetic
+  single-word faults; previous enhanced, legacy and native-cache composition.
+- Full CMake core, 20 relevant patch suites, native Windows and ARM64/QEMU,
+  Apple/C++98 material fixtures, and MinGW/Apple main/Patch Manager shapes.
+- Exact disc-to-header regeneration and clean mailbox application checks.
+
+Live captures are USA v2.00; regional source equivalence and synthetic profile
+coverage are separate evidence. Playback checks validate retained asset data,
+not every camera angle, nor performance while other jobs are running.

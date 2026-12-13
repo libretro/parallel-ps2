@@ -249,9 +249,15 @@ static const ttt_texture_profile ttt_texture_profiles[] = {
         check(hashlib.sha256(data).hexdigest() == asset['geometry_sha256'], 'background fingerprint mismatch')
         check(hashlib.sha256(textures).hexdigest() == asset['texture_pack_sha256'], 'texture pack fingerprint mismatch')
         mats, edits = materials(data), {}
-        for recipe in asset['recipes']:
+        previous_original = set()
+        previous_count = asset.get('previous_recipe_count', len(asset['recipes']))
+        check(0 <= previous_count <= len(asset['recipes']), 'bad previous recipe count')
+        for recipe_index, recipe in enumerate(asset['recipes']):
             for off, entry in recipe_edits(data, mats, recipe).items():
                 check(off not in edits or edits[off] == entry, 'overlapping current recipes disagree')
+                if recipe_index >= previous_count:
+                    check(off not in edits, 'new recipe overlaps a previous recipe')
+                    previous_original.add(off)
                 edits[off] = entry
         for recipe in asset['legacy_recipes']:
             for off, entry in recipe_edits(data, mats, recipe).items():
@@ -261,7 +267,7 @@ static const ttt_texture_profile ttt_texture_profiles[] = {
                 else:
                     entry[3] = entry[2]
                     edits[off] = entry
-        generated_assets.append((stage, sorted(edits.values())))
+        generated_assets.append((stage, sorted(edits.values()), previous_original))
         values.update(v for entry in edits.values() for v in entry[1:4])
         if asset.get('source') != 'japan':
             common_values.update(v for entry in edits.values() for v in entry[1:4])
@@ -289,12 +295,14 @@ static const ttt_texture_profile ttt_texture_profiles[] = {
     for i in range(0, len(dictionary), 8):
         text += ' ' + ','.join('0x%08Xu' % v for v in dictionary[i:i + 8]) + ',\n'
     text += '};\n'
-    for stage, entries in generated_assets:
+    for stage, entries, previous_original in generated_assets:
         text += 'static const uint64_t ttt_edits_%u[] = {\n' % stage
         packed = []
         for off, original, detailed, legacy, kind in entries:
             check(not (off & 3) and off // 4 < (1 << 19) and kind <= 2, 'packed edit bounds')
             value = (off // 4) | (kind << 19) | (indices[original] << 21) | (indices[detailed] << 34) | (indices[legacy] << 47)
+            if off in previous_original:
+                value |= 1 << 60
             packed.append(value)
         for i in range(0, len(packed), 4):
             text += ' ' + ','.join('0x%015XULL' % v for v in packed[i:i + 4]) + ',\n'

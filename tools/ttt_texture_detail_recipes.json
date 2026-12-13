@@ -381,9 +381,31 @@
           "desired_tex0": "0x2001f506a5420200",
           "tint_rgb": null,
           "review_id": 8
+        },
+        {
+          "original_tex0": "0x2001ebaea1420100",
+          "original_clamp": "0xfc00000ffb",
+          "authored_tex0": "0x2001eb8ea5420000",
+          "authored_clamp": "0xfc00001ffb",
+          "original_rectangle": [
+            0,
+            0,
+            256,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            512,
+            64
+          ],
+          "desired_tex0": "0x2001eb8ea5420000",
+          "tint_rgb": null,
+          "review_id": "N15"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 10
     },
     {
       "stage": 2,
@@ -888,9 +910,115 @@
           "desired_tex0": "0x20020286a1310b00",
           "tint_rgb": null,
           "review_id": 23
+        },
+        {
+          "original_tex0": "0x2001eb46a5420dc0",
+          "original_clamp": "0x23c701fc40a",
+          "authored_tex0": "0x2001eb2e9d4084e0",
+          "authored_clamp": "0x1fc601fc00a",
+          "original_rectangle": [
+            64,
+            112,
+            128,
+            144
+          ],
+          "target_rectangle": [
+            0,
+            96,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001eb269d4084e0",
+          "tint_rgb": null,
+          "review_id": "N3"
+        },
+        {
+          "original_tex0": "0x2001fbe6a5420ec0",
+          "original_clamp": "0x1fc600fc20a",
+          "authored_tex0": "0x2001fba69d4084a0",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            32,
+            96,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001fbe69d4084a0",
+          "tint_rgb": null,
+          "review_id": "N4"
+        },
+        {
+          "original_tex0": "0x2001ee2ea5420dc0",
+          "original_clamp": "0x23c702fc80a",
+          "authored_tex0": "0x2001ebae9d408500",
+          "authored_clamp": "0xfc201fc00a",
+          "original_rectangle": [
+            128,
+            112,
+            192,
+            144
+          ],
+          "target_rectangle": [
+            0,
+            32,
+            128,
+            64
+          ],
+          "desired_tex0": "0x2001ee2e9d408500",
+          "tint_rgb": null,
+          "review_id": "N18"
+        },
+        {
+          "original_tex0": "0x2001f76699410340",
+          "original_clamp": "0xfc000003fb",
+          "authored_tex0": "0x2001f7869d408480",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001f7669d408480",
+          "tint_rgb": null,
+          "review_id": "N37"
+        },
+        {
+          "original_tex0": "0x2001f766a1410340",
+          "original_clamp": "0xfc000fc00a",
+          "authored_tex0": "0x2001f7869d408480",
+          "authored_clamp": "0x1fc401fc00a",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            64
+          ],
+          "target_rectangle": [
+            0,
+            64,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001f7669d408480",
+          "tint_rgb": null,
+          "review_id": "N37"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 11
     },
     {
       "stage": 6,
@@ -946,9 +1074,52 @@
           "desired_tex0": "0x20019706a5320360",
           "tint_rgb": null,
           "review_id": 24
+        },
+        {
+          "original_tex0": "0x20019165dd408060",
+          "original_clamp": "0x7f0fc00e",
+          "authored_tex0": "0x20018ca61d408020",
+          "authored_clamp": "0xff0fc00e",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            256
+          ],
+          "desired_tex0": "0x200191661d408020",
+          "tint_rgb": null,
+          "review_id": "N9"
+        },
+        {
+          "original_tex0": "0x200191669d408060",
+          "original_clamp": "0x1fc000fc00a",
+          "authored_tex0": "0x20018ca61d408020",
+          "authored_clamp": "0xff0fc00e",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            256
+          ],
+          "desired_tex0": "0x200191661d408020",
+          "tint_rgb": null,
+          "review_id": "N9"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 1
     },
     {
       "stage": 9,
@@ -1147,9 +1318,31 @@
           "desired_tex0": "0x2001c1ce9d408080",
           "tint_rgb": null,
           "review_id": 31
+        },
+        {
+          "original_tex0": "0x2001c5269d4080a0",
+          "original_clamp": "0x7c001fc60a",
+          "authored_tex0": "0x2001c5669d408080",
+          "authored_clamp": "0x1fc601fc00a",
+          "original_rectangle": [
+            96,
+            0,
+            128,
+            32
+          ],
+          "target_rectangle": [
+            0,
+            96,
+            128,
+            128
+          ],
+          "desired_tex0": "0x2001c5269d408080",
+          "tint_rgb": null,
+          "review_id": "N1"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 9
     },
     {
       "stage": 11,
@@ -1331,9 +1524,52 @@
           "desired_tex0": "0x2002156d99308600",
           "tint_rgb": null,
           "review_id": 36
+        },
+        {
+          "original_tex0": "0x200214269d4084a0",
+          "original_clamp": "0x53c601d420a",
+          "authored_tex0": "0x20020e06a1410140",
+          "authored_clamp": "0x5fc003fc80a",
+          "original_rectangle": [
+            32,
+            96,
+            118,
+            336
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            384
+          ],
+          "desired_tex0": "0x20021426a1410140",
+          "tint_rgb": null,
+          "review_id": "N19"
+        },
+        {
+          "original_tex0": "0x200213c69d408540",
+          "original_clamp": "0x4fc400fc00a",
+          "authored_tex0": "0x20021226a1410200",
+          "authored_clamp": "0x3fc003fc80a",
+          "original_rectangle": [
+            0,
+            64,
+            64,
+            320
+          ],
+          "target_rectangle": [
+            128,
+            0,
+            256,
+            256
+          ],
+          "desired_tex0": "0x200213c6a1410200",
+          "tint_rgb": null,
+          "review_id": "N25"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 5
     },
     {
       "stage": 15,
@@ -1645,9 +1881,31 @@
           "desired_tex0": "0x2001c406a1410280",
           "tint_rgb": null,
           "review_id": 40
+        },
+        {
+          "original_tex0": "0x2001c806a14101c0",
+          "original_clamp": "0xfc2007c00a",
+          "authored_tex0": "0x2001c846a1410240",
+          "authored_clamp": "0x1fc603fc80a",
+          "original_rectangle": [
+            0,
+            32,
+            32,
+            64
+          ],
+          "target_rectangle": [
+            128,
+            96,
+            256,
+            128
+          ],
+          "desired_tex0": "0x2001c806a1410240",
+          "tint_rgb": null,
+          "review_id": "N1"
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 10
     },
     {
       "stage": 19,
@@ -1739,6 +1997,57 @@
         }
       ],
       "legacy_recipes": []
+    },
+    {
+      "stage": 16,
+      "geometry_sha256": "32b197015255205cd9c2776a63a2f76f5407858d3b5ba2081a7e5e3ee6429d7e",
+      "texture_pack_sha256": "8ff5f6a1e403bb2d8f162f9cd2d981919b5c9cb1da0623b34035e0bda34b1f80",
+      "recipes": [
+        {
+          "original_tex0": "0x2001ad85dd408040",
+          "original_clamp": "0x7f0fc00e",
+          "authored_tex0": "0x2001ad461d408000",
+          "authored_clamp": "0xff0fc00e",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            256
+          ],
+          "desired_tex0": "0x2001ad861d408000",
+          "tint_rgb": null,
+          "review_id": "N9"
+        },
+        {
+          "original_tex0": "0x2001ad869d408040",
+          "original_clamp": "0x1fc000fc00a",
+          "authored_tex0": "0x2001ad461d408000",
+          "authored_clamp": "0xff0fc00e",
+          "original_rectangle": [
+            0,
+            0,
+            64,
+            128
+          ],
+          "target_rectangle": [
+            0,
+            0,
+            64,
+            256
+          ],
+          "desired_tex0": "0x2001ad861d408000",
+          "tint_rgb": null,
+          "review_id": "N9"
+        }
+      ],
+      "legacy_recipes": [],
+      "previous_recipe_count": 0
     }
   ],
   "japan_elf_sha256": "e9a8aa6c48b49296144aeffce6d2134e5fb007374b1c5d809687b038b048306a"
