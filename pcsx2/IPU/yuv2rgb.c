@@ -27,12 +27,46 @@
 #else
 #include <arm_neon.h>
 #endif
-#define MULHI16(a, b) vshrq_n_s16(vqdmulhq_s16((a), (b)), 1)
 #endif
 
 /* The IPU's colour space conversion conforms to ITU-R Recommendation BT.601 if anyone wants to make a */
 /* faster or "more accurate" implementation, but this is the precise documented integer method used by */
 /* the hardware and is fast enough with SSE2. */
+/*
+ * Per pixel, with Y, Cb, Cr the 8-bit samples:
+ *
+ *   lum = (0x95  * (Y  - 16))  / 64      no clamp of Y - 16 at zero
+ *   rcr = (0xcc  * (Cr - 128)) / 64      every / 64 truncates toward
+ *   gcr = (-0x68 * (Cr - 128)) / 64      zero, so a negative term
+ *   gcb = (-0x32 * (Cb - 128)) / 64      rounds up
+ *   bcb = (0x102 * (Cb - 128)) / 64
+ *   R = clamp((lum + rcr + 1) >> 1), G = clamp((lum + gcr + gcb + 1) >> 1),
+ *   B = clamp((lum + bcb + 1) >> 1)
+ *
+ * The no-clamp and truncation are what the hardware does (PCSX2/pcsx2#15315,
+ * with readings taken on a PS2); flooring and clamping Y - 16 were off by
+ * one in dark and desaturated areas.
+ *
+ * The vector paths:
+ *  - Chroma: multiply |(C - 128) << 8| as u16 and put the sign back after,
+ *    which truncates. C = 0 gives -32768, whose magnitude only fits as
+ *    u16. The green coefficients are negative: their magnitudes are used
+ *    and the green term is subtracted from luma.
+ *  - Luma: the same unsigned multiply of Y << 8 the old code used, but
+ *    with IPU_Y_ROUND (83) in the low byte rather than 0, which adds
+ *    83 * 596 / 65536 = 0.7548 before the floor:
+ *        t = floor(149 * Y / 64 + 0.7548)
+ *    149 * Y / 64 moves in steps of 1/64, so that is floor(149 * Y / 64 +
+ *    0.75) = floor(149 * (Y - 16) / 64) + 1 + 37, the + 1 being the
+ *    final rounding's. For Y >= 16 that floor is the truncation; for
+ *    Y < 16 the quotient is never whole (|Y - 16| < 64, 149 odd), so
+ *    truncation is one more, and t <= 35 exactly there (t is 35 at
+ *    Y = 15, 38 at Y = 16). So lum + 1 = t - 37 + (t < 37), and the
+ *    - 37 is folded into the chroma terms, once per two rows.
+ *  - Pixels stay in order: Y is widened low/high half rather than
+ *    split even/odd, and each chroma term is doubled across its pixel
+ *    pair once per two rows, so nothing has to be re-interleaved.
+ */
 
 #define IPU_Y_BIAS    16
 #define IPU_C_BIAS    128
@@ -41,209 +75,204 @@
 #define IPU_GCB_COEFF (-0x32)	/* -0.390625 */
 #define IPU_RCR_COEFF 0xcc	/* 1.59375 */
 #define IPU_BCB_COEFF 0x102	/* 2.015625 */
+/* Luma's low byte and the bias it leaves for the chroma terms, see above */
+#define IPU_Y_ROUND       83
+#define IPU_Y_BIAS_FOLDED 37
+
+#if _M_SSE >= 0x200
+#elif (defined(_M_ARM64) || defined(__aarch64__))
+/* High half of an unsigned 16x16 product, as _mm_mulhi_epu16 */
+#define IPU_MULHI_U16(a, b) vuzp2q_u16( \
+	vreinterpretq_u16_u32(vmull_u16(vget_low_u16(a), vget_low_u16(b))), \
+	vreinterpretq_u16_u32(vmull_high_u16((a), (b))))
+/* (m ^ s) - s: negate where s is -1 */
+#define IPU_APPLY_SIGN(m, s) vsubq_s16(veorq_s16((m), (s)), (s))
+#else
+/* p / 64 truncated toward zero; spelled out because C89 leaves the
+ * rounding of a negative quotient to the implementation. */
+static PCSX2_INLINE s32 ipu_csc_div64(s32 p)
+{
+	return p < 0 ? -((-p) >> 6) : (p >> 6);
+}
+#endif
 
 void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 {
 	int n;
 	int m;
 #if _M_SSE >= 0x200 /* SSE2 codepath */
-	/* An AVX2 version is only slightly faster than an SSE2 version (+2-3fps) */
-	/* (or I'm a poor optimiser), though it might be worth attempting again */
-	/* once we've ported to 64 bits (the extra registers should help). */
+	const __m128i zero = _mm_setzero_si128();
 	const __m128i c_bias = _mm_set1_epi8((s8)(IPU_C_BIAS));
-	const __m128i y_bias = _mm_set1_epi8(IPU_Y_BIAS);
-	const __m128i y_mask = _mm_set1_epi16((s16)(0xFF00));
-	/* Specifying round off instead of round down as everywhere else */
-	/* implies that this is right */
-	const __m128i round_1bit = _mm_set1_epi16(0x0001);
+	const __m128i y_round = _mm_set1_epi8(IPU_Y_ROUND);
+	const __m128i y_bias_folded = _mm_set1_epi16(IPU_Y_BIAS_FOLDED);
+	/* Alpha is 0x80, the same constant as the chroma bias; the
+	 * threshold stuff is done later. */
+	const __m128i alpha = c_bias;
 
 	const __m128i y_coefficient = _mm_set1_epi16((s16)(IPU_Y_COEFF << 2));
-	const __m128i gcr_coefficient = _mm_set1_epi16((s16)((u16)(IPU_GCR_COEFF) << 2));
-	const __m128i gcb_coefficient = _mm_set1_epi16((s16)((u16)(IPU_GCB_COEFF) << 2));
+	const __m128i gcr_coefficient = _mm_set1_epi16((s16)((-IPU_GCR_COEFF) << 2));
+	const __m128i gcb_coefficient = _mm_set1_epi16((s16)((-IPU_GCB_COEFF) << 2));
 	const __m128i rcr_coefficient = _mm_set1_epi16((s16)(IPU_RCR_COEFF << 2));
 	const __m128i bcb_coefficient = _mm_set1_epi16((s16)(IPU_BCB_COEFF << 2));
 
-	/* Alpha is set to 0x80 here, the same constant as the chroma bias;
-	 * the threshold stuff is done later. */
-
 	for (n = 0; n < 8; ++n) {
-		/* could skip the loadl_epi64 but most SSE instructions require
-		 * 128-bit alignment so two versions would be needed. */
 		__m128i cb = _mm_loadl_epi64((const __m128i *)(&mb8_in->Cb[n][0]));
 		__m128i cr = _mm_loadl_epi64((const __m128i *)(&mb8_in->Cr[n][0]));
-		__m128i rc, gc, bc;
+		__m128i cb_mag, cr_mag, rc, gc, bc, gcr, gcb;
+		__m128i rc_lo, rc_hi, gc_lo, gc_hi, bc_lo, bc_hi;
+#if _M_SSE < 0x401
+		__m128i cb_sign, cr_sign;
+#endif
 
 		/* (Cb - 128) << 8, (Cr - 128) << 8 */
-		cb = _mm_xor_si128(cb, c_bias);
-		cr = _mm_xor_si128(cr, c_bias);
-		cb = _mm_unpacklo_epi8(_mm_setzero_si128(), cb);
-		cr = _mm_unpacklo_epi8(_mm_setzero_si128(), cr);
+		cb = _mm_unpacklo_epi8(zero, _mm_xor_si128(cb, c_bias));
+		cr = _mm_unpacklo_epi8(zero, _mm_xor_si128(cr, c_bias));
 
-		rc = _mm_mulhi_epi16(cr, rcr_coefficient);
-		gc = _mm_adds_epi16(_mm_mulhi_epi16(cr, gcr_coefficient), _mm_mulhi_epi16(cb, gcb_coefficient));
-		bc = _mm_mulhi_epi16(cb, bcb_coefficient);
+#if _M_SSE >= 0x401 /* SSSE3 abs/sign */
+		cb_mag = _mm_abs_epi16(cb);
+		cr_mag = _mm_abs_epi16(cr);
+		rc  = _mm_sign_epi16(_mm_mulhi_epu16(cr_mag, rcr_coefficient), cr);
+		gcr = _mm_sign_epi16(_mm_mulhi_epu16(cr_mag, gcr_coefficient), cr);
+		gcb = _mm_sign_epi16(_mm_mulhi_epu16(cb_mag, gcb_coefficient), cb);
+		bc  = _mm_sign_epi16(_mm_mulhi_epu16(cb_mag, bcb_coefficient), cb);
+#else
+		/* -1 where C < 128; (m ^ s) - s negates there */
+		cb_sign = _mm_srai_epi16(cb, 15);
+		cr_sign = _mm_srai_epi16(cr, 15);
+		cb_mag = _mm_sub_epi16(_mm_xor_si128(cb, cb_sign), cb_sign);
+		cr_mag = _mm_sub_epi16(_mm_xor_si128(cr, cr_sign), cr_sign);
+		rc  = _mm_mulhi_epu16(cr_mag, rcr_coefficient);
+		gcr = _mm_mulhi_epu16(cr_mag, gcr_coefficient);
+		gcb = _mm_mulhi_epu16(cb_mag, gcb_coefficient);
+		bc  = _mm_mulhi_epu16(cb_mag, bcb_coefficient);
+		rc  = _mm_sub_epi16(_mm_xor_si128(rc,  cr_sign), cr_sign);
+		gcr = _mm_sub_epi16(_mm_xor_si128(gcr, cr_sign), cr_sign);
+		gcb = _mm_sub_epi16(_mm_xor_si128(gcb, cb_sign), cb_sign);
+		bc  = _mm_sub_epi16(_mm_xor_si128(bc,  cb_sign), cb_sign);
+#endif
+		/* the luma bias rides here; gc is minus the green term */
+		rc = _mm_sub_epi16(rc, y_bias_folded);
+		bc = _mm_sub_epi16(bc, y_bias_folded);
+		gc = _mm_add_epi16(_mm_add_epi16(gcr, gcb), y_bias_folded);
+
+		/* one chroma sample per pixel pair */
+		rc_lo = _mm_unpacklo_epi16(rc, rc);
+		rc_hi = _mm_unpackhi_epi16(rc, rc);
+		gc_lo = _mm_unpacklo_epi16(gc, gc);
+		gc_hi = _mm_unpackhi_epi16(gc, gc);
+		bc_lo = _mm_unpacklo_epi16(bc, bc);
+		bc_hi = _mm_unpackhi_epi16(bc, bc);
 
 		for (m = 0; m < 2; ++m) {
-			__m128i y = _mm_load_si128((const __m128i *)(&mb8_in->Y[n * 2 + m][0]));
-			/* Y << 8 for pixels 0, 2, 4, 6, 8, 10, 12, 14, then for
-			 * pixels 1, 3, 5, 7, 9, 11, 13, 15 */
-			__m128i y_even, y_odd;
-			__m128i r_even, r_odd, g_even, g_odd, b_even, b_odd;
-			__m128i r, g, b;
-			__m128i rg_l, ba_l, rgba_ll, rgba_lh;
-			__m128i rg_h, ba_h, rgba_hl, rgba_hh;
+			const __m128i y = _mm_load_si128((const __m128i *)(&mb8_in->Y[n * 2 + m][0]));
+			__m128i y_lo, y_hi, r, g, b, rg, ba;
+			__m128i *out = (__m128i *)(&rgb32_out->c[n * 2 + m][0]);
 
-			y = _mm_subs_epu8(y, y_bias);
-			y_even = _mm_slli_epi16(y, 8);
-			y_odd = _mm_and_si128(y, y_mask);
+			/* Y << 8 | IPU_Y_ROUND for pixels 0-7, then 8-15 */
+			y_lo = _mm_unpacklo_epi8(y_round, y);
+			y_hi = _mm_unpackhi_epi8(y_round, y);
 
-			y_even = _mm_mulhi_epu16(y_even, y_coefficient);
-			y_odd  = _mm_mulhi_epu16(y_odd,  y_coefficient);
+			/* lum + 1 + 37, see the top of the file */
+			y_lo = _mm_mulhi_epu16(y_lo, y_coefficient);
+			y_hi = _mm_mulhi_epu16(y_hi, y_coefficient);
+			y_lo = _mm_sub_epi16(y_lo, _mm_cmplt_epi16(y_lo, y_bias_folded));
+			y_hi = _mm_sub_epi16(y_hi, _mm_cmplt_epi16(y_hi, y_bias_folded));
 
-			r_even = _mm_adds_epi16(rc, y_even);
-			r_odd  = _mm_adds_epi16(rc, y_odd);
-			g_even = _mm_adds_epi16(gc, y_even);
-			g_odd  = _mm_adds_epi16(gc, y_odd);
-			b_even = _mm_adds_epi16(bc, y_even);
-			b_odd  = _mm_adds_epi16(bc, y_odd);
+			/* (lum + term + 1) >> 1, clamped by the pack; the sums
+			 * stay well inside s16 */
+			r = _mm_packus_epi16(_mm_srai_epi16(_mm_add_epi16(y_lo, rc_lo), 1),
+			                     _mm_srai_epi16(_mm_add_epi16(y_hi, rc_hi), 1));
+			g = _mm_packus_epi16(_mm_srai_epi16(_mm_sub_epi16(y_lo, gc_lo), 1),
+			                     _mm_srai_epi16(_mm_sub_epi16(y_hi, gc_hi), 1));
+			b = _mm_packus_epi16(_mm_srai_epi16(_mm_add_epi16(y_lo, bc_lo), 1),
+			                     _mm_srai_epi16(_mm_add_epi16(y_hi, bc_hi), 1));
 
-			/* round */
-			r_even = _mm_srai_epi16(_mm_add_epi16(r_even, round_1bit), 1);
-			r_odd  = _mm_srai_epi16(_mm_add_epi16(r_odd,  round_1bit), 1);
-			g_even = _mm_srai_epi16(_mm_add_epi16(g_even, round_1bit), 1);
-			g_odd  = _mm_srai_epi16(_mm_add_epi16(g_odd,  round_1bit), 1);
-			b_even = _mm_srai_epi16(_mm_add_epi16(b_even, round_1bit), 1);
-			b_odd  = _mm_srai_epi16(_mm_add_epi16(b_odd,  round_1bit), 1);
-
-			/* combine even and odd bytes in original order */
-			r = _mm_packus_epi16(r_even, r_odd);
-			g = _mm_packus_epi16(g_even, g_odd);
-			b = _mm_packus_epi16(b_even, b_odd);
-
-			r = _mm_unpacklo_epi8(r, _mm_shuffle_epi32(r, _MM_SHUFFLE(3, 2, 3, 2)));
-			g = _mm_unpacklo_epi8(g, _mm_shuffle_epi32(g, _MM_SHUFFLE(3, 2, 3, 2)));
-			b = _mm_unpacklo_epi8(b, _mm_shuffle_epi32(b, _MM_SHUFFLE(3, 2, 3, 2)));
-
-			/* Create RGBA (we could generate A here, but we do not) quads */
-			rg_l = _mm_unpacklo_epi8(r, g);
-			ba_l = _mm_unpacklo_epi8(b, c_bias);
-			rgba_ll = _mm_unpacklo_epi16(rg_l, ba_l);
-			rgba_lh = _mm_unpackhi_epi16(rg_l, ba_l);
-
-			rg_h = _mm_unpackhi_epi8(r, g);
-			ba_h = _mm_unpackhi_epi8(b, c_bias);
-			rgba_hl = _mm_unpacklo_epi16(rg_h, ba_h);
-			rgba_hh = _mm_unpackhi_epi16(rg_h, ba_h);
-
-			_mm_store_si128((__m128i *)(&rgb32_out->c[n * 2 + m][0]), rgba_ll);
-			_mm_store_si128((__m128i *)(&rgb32_out->c[n * 2 + m][4]), rgba_lh);
-			_mm_store_si128((__m128i *)(&rgb32_out->c[n * 2 + m][8]), rgba_hl);
-			_mm_store_si128((__m128i *)(&rgb32_out->c[n * 2 + m][12]), rgba_hh);
+			/* RGBA quads */
+			rg = _mm_unpacklo_epi8(r, g);
+			ba = _mm_unpacklo_epi8(b, alpha);
+			_mm_store_si128(out + 0, _mm_unpacklo_epi16(rg, ba));
+			_mm_store_si128(out + 1, _mm_unpackhi_epi16(rg, ba));
+			rg = _mm_unpackhi_epi8(r, g);
+			ba = _mm_unpackhi_epi8(b, alpha);
+			_mm_store_si128(out + 2, _mm_unpacklo_epi16(rg, ba));
+			_mm_store_si128(out + 3, _mm_unpackhi_epi16(rg, ba));
 		}
 	}
 #elif (defined(_M_ARM64) || defined(__aarch64__)) /* ARM64 codepath */
-	const int8x16_t c_bias = vdupq_n_s8((s8)(IPU_C_BIAS));
-	const uint8x16_t y_bias = vdupq_n_u8(IPU_Y_BIAS);
-	const int16x8_t y_mask = vdupq_n_s16((s16)(0xFF00));
-	/* Specifying round off instead of round down as everywhere else */
-	/* implies that this is right */
-	const int16x8_t round_1bit = vdupq_n_s16(0x0001);
+	const int8x8_t c_bias = vdup_n_s8((s8)(IPU_C_BIAS));
+	const uint8x16_t y_round = vdupq_n_u8(IPU_Y_ROUND);
+	const int16x8_t y_bias_folded = vdupq_n_s16(IPU_Y_BIAS_FOLDED);
+	const uint8x16_t alpha = vdupq_n_u8(IPU_C_BIAS);
 
-	const int16x8_t y_coefficient = vdupq_n_s16((s16)(IPU_Y_COEFF << 2));
-	const int16x8_t gcr_coefficient = vdupq_n_s16((s16)((u16)(IPU_GCR_COEFF) << 2));
-	const int16x8_t gcb_coefficient = vdupq_n_s16((s16)((u16)(IPU_GCB_COEFF) << 2));
-	const int16x8_t rcr_coefficient = vdupq_n_s16((s16)(IPU_RCR_COEFF << 2));
-	const int16x8_t bcb_coefficient = vdupq_n_s16((s16)(IPU_BCB_COEFF << 2));
-
-	const uint8x16_t alpha = vreinterpretq_u8_s8(c_bias);
-
-	int8x16_t cb, cr;
-	int16x8_t rc, gc, bc;
-	uint8x16_t y, r, g, b, rg_l, ba_l, rg_h, ba_h;
-	int16x8_t y_even, y_odd;
-	uint16x4_t a3210, b3210;
-	uint32x4_t ab3210, ab7654;
-	int16x8_t r_even, r_odd, g_even, g_odd, b_even, b_odd;
-	uint16x8_t rgba_ll, rgba_lh, rgba_hl, rgba_hh;
+	const uint16x8_t y_coefficient = vdupq_n_u16((u16)(IPU_Y_COEFF << 2));
+	const uint16x8_t gcr_coefficient = vdupq_n_u16((u16)((-IPU_GCR_COEFF) << 2));
+	const uint16x8_t gcb_coefficient = vdupq_n_u16((u16)((-IPU_GCB_COEFF) << 2));
+	const uint16x8_t rcr_coefficient = vdupq_n_u16((u16)(IPU_RCR_COEFF << 2));
+	const uint16x8_t bcb_coefficient = vdupq_n_u16((u16)(IPU_BCB_COEFF << 2));
 
 	for (n = 0; n < 8; ++n)
 	{
-		/* could skip the loadl_epi64 but most SSE instructions require 128-bit */
-		/* alignment so two versions would be needed. */
-		cb = vcombine_s8(vld1_s8((const s8 *)(&mb8_in->Cb[n][0])), vdup_n_s8(0));
-		cr = vcombine_s8(vld1_s8((const s8 *)(&mb8_in->Cr[n][0])), vdup_n_s8(0));
+		int8x8_t cb8, cr8;
+		int16x8_t cb, cr, cb_sign, cr_sign;
+		uint16x8_t cb_mag, cr_mag;
+		int16x8_t rc, gc, bc, gcr, gcb;
+		int16x8_t rc_lo, rc_hi, gc_lo, gc_hi, bc_lo, bc_hi;
 
 		/* (Cb - 128) << 8, (Cr - 128) << 8 */
-		cb = veorq_s8(cb, c_bias);
-		cr = veorq_s8(cr, c_bias);
-		cb = vzip1q_s8(vdupq_n_s8(0), cb);
-		cr = vzip1q_s8(vdupq_n_s8(0), cr);
+		cb8 = veor_s8(vld1_s8((const s8 *)(&mb8_in->Cb[n][0])), c_bias);
+		cr8 = veor_s8(vld1_s8((const s8 *)(&mb8_in->Cr[n][0])), c_bias);
+		cb = vshll_n_s8(cb8, 8);
+		cr = vshll_n_s8(cr8, 8);
 
-		rc = MULHI16(vreinterpretq_s16_s8(cr), rcr_coefficient);
-		gc = vqaddq_s16(MULHI16(vreinterpretq_s16_s8(cr), gcr_coefficient), MULHI16(vreinterpretq_s16_s8(cb), gcb_coefficient));
-		bc = MULHI16(vreinterpretq_s16_s8(cb), bcb_coefficient);
+		cb_sign = vshrq_n_s16(cb, 15);
+		cr_sign = vshrq_n_s16(cr, 15);
+		/* vabsq wraps -32768 to itself, which is 32768 as u16 */
+		cb_mag = vreinterpretq_u16_s16(vabsq_s16(cb));
+		cr_mag = vreinterpretq_u16_s16(vabsq_s16(cr));
+
+		/* trunc(coeff * (C - 128) / 64), see the top of the file */
+		rc  = IPU_APPLY_SIGN(vreinterpretq_s16_u16(IPU_MULHI_U16(cr_mag, rcr_coefficient)), cr_sign);
+		gcr = IPU_APPLY_SIGN(vreinterpretq_s16_u16(IPU_MULHI_U16(cr_mag, gcr_coefficient)), cr_sign);
+		gcb = IPU_APPLY_SIGN(vreinterpretq_s16_u16(IPU_MULHI_U16(cb_mag, gcb_coefficient)), cb_sign);
+		bc  = IPU_APPLY_SIGN(vreinterpretq_s16_u16(IPU_MULHI_U16(cb_mag, bcb_coefficient)), cb_sign);
+		/* the luma bias rides here; gc is minus the green term */
+		rc  = vsubq_s16(rc, y_bias_folded);
+		bc  = vsubq_s16(bc, y_bias_folded);
+		gc  = vaddq_s16(vaddq_s16(gcr, gcb), y_bias_folded);
+
+		/* one chroma sample per pixel pair */
+		rc_lo = vzip1q_s16(rc, rc);
+		rc_hi = vzip2q_s16(rc, rc);
+		gc_lo = vzip1q_s16(gc, gc);
+		gc_hi = vzip2q_s16(gc, gc);
+		bc_lo = vzip1q_s16(bc, bc);
+		bc_hi = vzip2q_s16(bc, bc);
 
 		for (m = 0; m < 2; ++m)
 		{
-			y = vld1q_u8(&mb8_in->Y[n * 2 + m][0]);
-			y = vqsubq_u8(y, y_bias);
-			/* Y << 8 for pixels 0, 2, 4, 6, 8, 10, 12, 14 */
-			y_even = vshlq_n_s16(vreinterpretq_s16_u8(y), 8);
-			/* Y << 8 for pixels 1, 3, 5, 7 ,9, 11, 13, 15 */
-			y_odd = vandq_s16(vreinterpretq_s16_u8(y), y_mask);
+			const uint8x16_t y = vld1q_u8(&mb8_in->Y[n * 2 + m][0]);
+			int16x8_t y_lo, y_hi;
+			uint8x16x4_t rgba;
 
+			/* (Y << 8 | IPU_Y_ROUND) * coeff for pixels 0-7, then 8-15:
+			 * lum + 1 + 37, see the top of the file */
+			y_lo = vreinterpretq_s16_u16(IPU_MULHI_U16(vreinterpretq_u16_u8(vzip1q_u8(y_round, y)), y_coefficient));
+			y_hi = vreinterpretq_s16_u16(IPU_MULHI_U16(vreinterpretq_u16_u8(vzip2q_u8(y_round, y)), y_coefficient));
+			y_lo = vsubq_s16(y_lo, vreinterpretq_s16_u16(vcltq_s16(y_lo, y_bias_folded)));
+			y_hi = vsubq_s16(y_hi, vreinterpretq_s16_u16(vcltq_s16(y_hi, y_bias_folded)));
 
-			a3210 = vget_low_u16(vreinterpretq_u16_s16(y_even));
-			b3210 = vget_low_u16(vreinterpretq_u16_s16(y_coefficient));
-			ab3210 = vmull_u16(a3210, b3210);
-			ab7654 = vmull_high_u16(vreinterpretq_u16_s16(y_even), vreinterpretq_u16_s16(y_coefficient));
-			y_even = vreinterpretq_s16_u16(vuzp2q_u16(vreinterpretq_u16_u32(ab3210), vreinterpretq_u16_u32(ab7654)));
+			/* (lum + term + 1) >> 1, clamped by the narrow; the sums
+			 * stay well inside s16 */
+			rgba.val[0] = vcombine_u8(vqshrun_n_s16(vaddq_s16(y_lo, rc_lo), 1),
+			                          vqshrun_n_s16(vaddq_s16(y_hi, rc_hi), 1));
+			rgba.val[1] = vcombine_u8(vqshrun_n_s16(vsubq_s16(y_lo, gc_lo), 1),
+			                          vqshrun_n_s16(vsubq_s16(y_hi, gc_hi), 1));
+			rgba.val[2] = vcombine_u8(vqshrun_n_s16(vaddq_s16(y_lo, bc_lo), 1),
+			                          vqshrun_n_s16(vaddq_s16(y_hi, bc_hi), 1));
+			rgba.val[3] = alpha;
 
-			a3210 = vget_low_u16(vreinterpretq_u16_s16(y_odd));
-			b3210 = vget_low_u16(vreinterpretq_u16_s16(y_coefficient));
-			ab3210 = vmull_u16(a3210, b3210);
-			ab7654 = vmull_high_u16(vreinterpretq_u16_s16(y_odd), vreinterpretq_u16_s16(y_coefficient));
-			y_odd = vreinterpretq_s16_u16(vuzp2q_u16(vreinterpretq_u16_u32(ab3210), vreinterpretq_u16_u32(ab7654)));
-
-			r_even = vqaddq_s16(rc, y_even);
-			r_odd = vqaddq_s16(rc, y_odd);
-			g_even = vqaddq_s16(gc, y_even);
-			g_odd = vqaddq_s16(gc, y_odd);
-			b_even = vqaddq_s16(bc, y_even);
-			b_odd = vqaddq_s16(bc, y_odd);
-
-			/* round */
-			r_even = vshrq_n_s16(vaddq_s16(r_even, round_1bit), 1);
-			r_odd = vshrq_n_s16(vaddq_s16(r_odd, round_1bit), 1);
-			g_even = vshrq_n_s16(vaddq_s16(g_even, round_1bit), 1);
-			g_odd = vshrq_n_s16(vaddq_s16(g_odd, round_1bit), 1);
-			b_even = vshrq_n_s16(vaddq_s16(b_even, round_1bit), 1);
-			b_odd = vshrq_n_s16(vaddq_s16(b_odd, round_1bit), 1);
-
-			/* combine even and odd bytes in original order */
-			r = vcombine_u8(vqmovun_s16(r_even), vqmovun_s16(r_odd));
-			g = vcombine_u8(vqmovun_s16(g_even), vqmovun_s16(g_odd));
-			b = vcombine_u8(vqmovun_s16(b_even), vqmovun_s16(b_odd));
-
-			r = vzip1q_u8(r, vreinterpretq_u8_u64(vdupq_laneq_u64(vreinterpretq_u64_u8(r), 1)));
-			g = vzip1q_u8(g, vreinterpretq_u8_u64(vdupq_laneq_u64(vreinterpretq_u64_u8(g), 1)));
-			b = vzip1q_u8(b, vreinterpretq_u8_u64(vdupq_laneq_u64(vreinterpretq_u64_u8(b), 1)));
-
-			/* Create RGBA (we could generate A here, but we do not) quads */
-			rg_l = vzip1q_u8(r, g);
-			ba_l = vzip1q_u8(b, alpha);
-			rgba_ll = vzip1q_u16(vreinterpretq_u16_u8(rg_l), vreinterpretq_u16_u8(ba_l));
-			rgba_lh = vzip2q_u16(vreinterpretq_u16_u8(rg_l), vreinterpretq_u16_u8(ba_l));
-
-			rg_h = vzip2q_u8(r, g);
-			ba_h = vzip2q_u8(b, alpha);
-			rgba_hl = vzip1q_u16(vreinterpretq_u16_u8(rg_h), vreinterpretq_u16_u8(ba_h));
-			rgba_hh = vzip2q_u16(vreinterpretq_u16_u8(rg_h), vreinterpretq_u16_u8(ba_h));
-
-			vst1q_u8((u8 *)(&rgb32_out->c[n * 2 + m][0]), vreinterpretq_u8_u16(rgba_ll));
-			vst1q_u8((u8 *)(&rgb32_out->c[n * 2 + m][4]), vreinterpretq_u8_u16(rgba_lh));
-			vst1q_u8((u8 *)(&rgb32_out->c[n * 2 + m][8]), vreinterpretq_u8_u16(rgba_hl));
-			vst1q_u8((u8 *)(&rgb32_out->c[n * 2 + m][12]), vreinterpretq_u8_u16(rgba_hh));
+			/* the interleaving store writes the RGBA quads */
+			vst4q_u8((u8 *)(&rgb32_out->c[n * 2 + m][0]), rgba);
 		}
 	}
 #else /* Reference C implementation */
@@ -251,14 +280,17 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 	const macroblock_8 *mb8 = mb8_in;
 	macroblock_rgb32 *rgb32 = rgb32_out;
 
+	(void)n;
+	(void)m;
+
 	for (y = 0; y < 16; y++)
 		for (x = 0; x < 16; x++)
 		{
-			s32 lum = (IPU_Y_COEFF * (pcsx2_max_i(0, (s32)mb8->Y[y][x] - IPU_Y_BIAS))) >> 6;
-			s32 rcr = (IPU_RCR_COEFF * ((s32)mb8->Cr[y>>1][x>>1] - 128)) >> 6;
-			s32 gcr = (IPU_GCR_COEFF * ((s32)mb8->Cr[y>>1][x>>1] - 128)) >> 6;
-			s32 gcb = (IPU_GCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - 128)) >> 6;
-			s32 bcb = (IPU_BCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - 128)) >> 6;
+			s32 lum = ipu_csc_div64(IPU_Y_COEFF * ((s32)mb8->Y[y][x] - IPU_Y_BIAS));
+			s32 rcr = ipu_csc_div64(IPU_RCR_COEFF * ((s32)mb8->Cr[y>>1][x>>1] - IPU_C_BIAS));
+			s32 gcr = ipu_csc_div64(IPU_GCR_COEFF * ((s32)mb8->Cr[y>>1][x>>1] - IPU_C_BIAS));
+			s32 gcb = ipu_csc_div64(IPU_GCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - IPU_C_BIAS));
+			s32 bcb = ipu_csc_div64(IPU_BCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - IPU_C_BIAS));
 
 			rgb32->c[y][x].r = pcsx2_max_i(0, pcsx2_min_i(255, (lum + rcr + 1) >> 1));
 			rgb32->c[y][x].g = pcsx2_max_i(0, pcsx2_min_i(255, (lum + gcr + gcb + 1) >> 1));

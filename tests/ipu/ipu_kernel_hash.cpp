@@ -131,6 +131,10 @@ static void fill_rgb32(macroblock_rgb32 *rgb, int k)
 
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
+/* Hardware truncates each scaled term toward zero and does not clamp
+ * Y - 16 (PCSX2/pcsx2#15315). */
+static int div64_trunc(int p) { return p < 0 ? -((-p) / 64) : p / 64; }
+
 static void model_yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *out)
 {
 	int y, x;
@@ -140,11 +144,11 @@ static void model_yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *out)
 			const int Y  = (int)mb8->Y[y][x] - IPU_Y_BIAS;
 			const int cb = (int)mb8->Cb[y >> 1][x >> 1] - 128;
 			const int cr = (int)mb8->Cr[y >> 1][x >> 1] - 128;
-			const int lum = (IPU_Y_COEFF * (Y < 0 ? 0 : Y)) >> 6;
-			const int rcr = (IPU_RCR_COEFF * cr) >> 6;
-			const int gcr = (IPU_GCR_COEFF * cr) >> 6;
-			const int gcb = (IPU_GCB_COEFF * cb) >> 6;
-			const int bcb = (IPU_BCB_COEFF * cb) >> 6;
+			const int lum = div64_trunc(IPU_Y_COEFF * Y);
+			const int rcr = div64_trunc(IPU_RCR_COEFF * cr);
+			const int gcr = div64_trunc(IPU_GCR_COEFF * cr);
+			const int gcb = div64_trunc(IPU_GCB_COEFF * cb);
+			const int bcb = div64_trunc(IPU_BCB_COEFF * cb);
 
 			out->c[y][x].r = (u8)clamp255((lum + rcr + 1) >> 1);
 			out->c[y][x].g = (u8)clamp255((lum + gcr + gcb + 1) >> 1);
@@ -263,10 +267,10 @@ int main(int argc, char **argv)
 	int k;
 
 	/* Pinned from the tree as it stands, at the default 20000 blocks. */
-	const uint64_t want_rgb = 0x61e1becba7406f39ull;
+	const uint64_t want_rgb = 0x0c6858f44b250308ull;
 	const uint64_t want_d1  = 0x46fa8d3aefd74da2ull;
 	const uint64_t want_d0  = 0x3a4261bc98fd5da4ull;
-	const uint64_t want_csc = 0xe3d24f86c3865f05ull;
+	const uint64_t want_csc = 0x3c51ab33d7a94bfbull;
 	const uint64_t want_vq  = 0x171c29283a27fe37ull;
 
 	printf("tier: ");
