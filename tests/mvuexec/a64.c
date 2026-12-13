@@ -95,6 +95,12 @@ int main(void)
 	printf("== float ops, exact mul/div, accurate add/sub ==\n");
 	if (vudiff_run(trials, env ? 4 : 1, 1))
 		failures++;
+	EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
+	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+	EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
+	printf("== float ops, defaults, normal range ==\n");
+	if (vudiff_run(trials, env ? 4 : 1, 2))
+		failures++;
 	printf(failures ? "mvuexec a64: %d failure(s)\n" : "mvuexec a64: ok\n", failures);
 	return failures != 0;
 }

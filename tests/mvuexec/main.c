@@ -193,22 +193,21 @@ int main(void)
 		if (vudiff_run(trials, env ? 4 : 1, 0))
 			failures++;
 		/* The float arithmetic under exact mul/div and accurate add/sub,
-		 * where every float op is exact. MVUEXEC_FLOAT=1 also reports
-		 * them under the defaults. */
+		 * where every float op is exact. */
 		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
 		printf("== float ops, exact mul/div, accurate add/sub ==\n");
 		if (vudiff_run(trials, env ? 4 : 1, 1))
 			failures++;
-		if (getenv("MVUEXEC_FLOAT"))
-		{
-			EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
-			EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
-			EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
-			printf("== float ops, defaults (reported) ==\n");
-			vudiff_run(trials, 4, 1);
-		}
+		/* The same under the defaults, on the range the host-float
+		 * recompiler is built for (diff.c, fp 2) */
+		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
+		printf("== float ops, defaults, normal range ==\n");
+		if (vudiff_run(trials, env ? 4 : 1, 2))
+			failures++;
 		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;

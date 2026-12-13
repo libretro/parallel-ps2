@@ -142,10 +142,25 @@ static u32 vudiff_rnd(void)
 	return vudiff_rng;
 }
 
+/* fp == 2: the default (host float) recompiler on the range it is
+ * built for -- no denormal, no exponent 255, and exponents that keep
+ * every product and sum clear of overflow and underflow. There the
+ * host's rounding is allowed a last-bit difference, and nothing else. */
+static int vudiff_normal;
+
 /* A float with its edges: zero, denormal, ones, large, exponent 255. */
 static u32 vudiff_float(void)
 {
 	const u32 sign = vudiff_rnd() & 0x80000000u;
+	if (vudiff_normal)
+	{
+		switch (vudiff_rnd() & 7)
+		{
+			case 0: return sign;
+			case 1: return sign | 0x3f800000u;
+			default: return sign | ((0x60u + (vudiff_rnd() % 0x40u)) << 23) | (vudiff_rnd() & 0x007fffffu);
+		}
+	}
 	switch (vudiff_rnd() & 7)
 	{
 		case 0: return sign;
@@ -233,6 +248,32 @@ static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
 	memcpy(mem, vudiff_mem, sizeof(vudiff_mem));
 }
 
+/* Bit for bit. On the normal range the host's rounding is allowed:
+ * a last-bit difference of the same sign; and for the fused ops, whose
+ * product the host rounds before the add, any difference of the same
+ * sign (cancellation magnifies that one rounding). The VU's exponent-255
+ * saturation read as FLT_MAX is the default recompiler's design too. */
+static int vudiff_fused;
+static u32 vudiff_ulps; /* 1; RSQRT 2: the host divides by its own rounded root */
+static int vudiff_lane_ok(u32 x, u32 y)
+{
+	if (x == y)
+		return 1;
+	if (!vudiff_normal || ((x ^ y) & 0x80000000u))
+		return 0;
+	if ((x > y ? x - y : y - x) <= vudiff_ulps || vudiff_fused)
+		return 1;
+	return ((x | y) & 0x7fffffffu) == 0x7fffffffu && ((x ^ y) & 0x7fffffffu) == 0x00800000u;
+}
+static int vudiff_same(const VECTOR* a, const VECTOR* b)
+{
+	int i;
+	for (i = 0; i < 4; i++)
+		if (!vudiff_lane_ok(a->UL[i], b->UL[i]))
+			return 0;
+	return 1;
+}
+
 static const char* vudiff_regname(int i, char* buf)
 {
 	sprintf(buf, "VI%d", i);
@@ -249,13 +290,16 @@ int vudiff_run(int trials, int verbose, int fp)
 	vuRegs[1].Mem = vudiff_mem;
 	vuRegs[1].Micro = vudiff_micro;
 	vucpu_rec_vu1.Reset(); /* programs compiled against the earlier memory go */
+	vudiff_normal = (fp == 2);
 
 	for (o = 0; o < nops; o++)
 	{
 		const struct vudiff_op* op = &vudiff_ops[o];
 		int bad = 0;
-		if (op->fp != fp)
+		if (op->fp != (fp != 0))
 			continue;
+		vudiff_ulps = strcmp(op->name, "RSQRT") ? 1 : 2;
+		vudiff_fused = !strncmp(op->name, "MADD", 4) || !strncmp(op->name, "MSUB", 4) || !strcmp(op->name, "OPMSUB");
 		for (t = 0; t < trials; t++)
 		{
 			u32* m = (u32*)vudiff_micro;
@@ -289,7 +333,12 @@ int vudiff_run(int trials, int verbose, int fp)
 			vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
 			vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
 			vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
-			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0xffff;
+			/* on the normal range nothing has overflowed: no O going
+			 * into MADDA/MSUBA's hold, which only the accuracy options
+			 * model */
+			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & (vudiff_normal ? 0x0fff : 0xffff);
+			if (vudiff_normal)
+				vudiff_start.VI[REG_STATUS_FLAG].UL &= ~0x208u;
 			/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
 			 * recompiler's status instances hold its internal layout
 			 * (mVUallocSFLAGd's mapping), the interpreter reads its
@@ -343,14 +392,14 @@ int vudiff_run(int trials, int verbose, int fp)
 			memcpy(&vudiff_after[1], &vuRegs[1], sizeof(vuRegs[1]));
 
 			for (r = 0; r < 32 && !diff; r++)
-				if (memcmp(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r], 16))
+				if (!vudiff_same(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r]))
 				{
 					diff = 1;
 					sprintf(what, "VF%d %08x %08x %08x %08x vs %08x %08x %08x %08x", r,
 						vudiff_after[0].VF[r].UL[0], vudiff_after[0].VF[r].UL[1], vudiff_after[0].VF[r].UL[2], vudiff_after[0].VF[r].UL[3],
 						vudiff_after[1].VF[r].UL[0], vudiff_after[1].VF[r].UL[1], vudiff_after[1].VF[r].UL[2], vudiff_after[1].VF[r].UL[3]);
 				}
-			if (!diff && memcmp(&vudiff_after[0].ACC, &vudiff_after[1].ACC, 16))
+			if (!diff && !vudiff_same(&vudiff_after[0].ACC, &vudiff_after[1].ACC))
 			{
 				diff = 1;
 				sprintf(what, "ACC %08x %08x %08x %08x vs %08x %08x %08x %08x",
@@ -370,7 +419,9 @@ int vudiff_run(int trials, int verbose, int fp)
 				vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
 				vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
 				for (i = 0; i < (op->fp ? 3 : 6) && !diff; i++)
-					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL)
+					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL
+						&& !(regs[i] == REG_Q && vudiff_normal && !vudiff_fused
+							&& vudiff_lane_ok(vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL)))
 					{
 						diff = 1;
 						sprintf(what, "%s %08x vs %08x", names[i],
@@ -412,6 +463,12 @@ int vudiff_run(int trials, int verbose, int fp)
  *   the interpreter holds ACC on that lane (ps2f_madd's acc_of, the
  *   hardware model); x86 microVU models it under the accuracy options
  *   only.
+ * - The defaults off the normal range: the host-float recompiler
+ *   flushes denormals as the host does, reads exponent-255 values as
+ *   IEEE infinities and NaNs (clamped to FLT_MAX where the clamp
+ *   options say), and sets no O or U flag; the accuracy options are
+ *   what model those. On the normal range (fp 2) it is held to the
+ *   interpreter up to the host's rounding.
  * - Flags at an E-bit nothing in the program read: the recompiler
  *   leaves MAC/STATUS as they were, the interpreter updates them. A
  *   following program, or the EE through VU0's window, could see it.
