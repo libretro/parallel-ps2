@@ -439,7 +439,10 @@ private:
 	};
 
 	// Tracks state for a render pass
-	enum { NumMemoizedPalettes = 16 };
+	/* A pass can cycle through more than sixteen read-only palettes.
+	 * Keep 64 entries: the bounded CLUT history and invalidation rules
+	 * still apply; only capacity evictions are reduced. */
+	enum { NumMemoizedPalettes = 64 };
 	struct RenderPassState
 	{
 		VertexPosition *positions = nullptr;
