@@ -4087,6 +4087,9 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, 
 	{
 		case GS_TRIFILTER_FORCED:
 		{
+			/* Force Texture LOD0 takes precedence over generated mipmaps. */
+			if (GSConfig.PGSDisableMipmaps)
+				break;
 			// Force bilinear otherwise we can end up with min/mag nearest and mip linear.
 			// We don't need to check for HWMipmapLevel::Off here, because forced trilinear implies forced mipmaps.
 			bilinear = true;

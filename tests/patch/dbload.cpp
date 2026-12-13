@@ -234,6 +234,20 @@ static int fixture(void)
 		&& a->gsHWFixes[2].value == GSLookupGetSkipCountFunctionId("GSC_GiTS", 8) && a->gsHWFixes[2].value >= 0
 		&& a->gsHWFixes[3].id == GAMEDB_HWFIX_MOVE_HANDLER && a->gsHWFixes[3].value == 0,
 		"GS fixes in order, a bad value, an unknown name and an unknown function dropped");
+	{
+		EmuGSOptions requested;
+		emu_gs_defaults(&requested);
+		requested.HWMipmapMode = GS_MIPMAP_DISABLED;
+		requested.Mipmap = false;
+		requested.PGSDisableMipmaps = true;
+		GameDatabase_ApplyGSHardwareFixes(a, &requested);
+		FCHECK(requested.HWMipmapMode == GS_MIPMAP_DISABLED && !requested.Mipmap,
+			"Force Texture LOD0 overrides the database mipmap recommendation");
+		requested.PGSDisableMipmaps = false;
+		GameDatabase_ApplyGSHardwareFixes(a, &requested);
+		FCHECK(requested.HWMipmapMode == GS_MIPMAP_ENABLED && requested.Mipmap,
+			"the database mipmap recommendation applies when Force Texture LOD0 is off");
+	}
 	FCHECK(!strcmp(a->memcardFilters, "SLUS-00001/SLUS-00002") && !strcmp(b->memcardFilters, ""),
 		"memory card filters joined with '/', empty when there are none");
 	p = GameDatabase_FindPatch(a, 0xABCD1234u);

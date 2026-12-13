@@ -853,7 +853,7 @@ static void check_variables(bool first_run)
 
 			if (first_run || setting_pgs_disable_mipmaps != pgs_disable_mipmaps_prev)
 			{
-				const u8 mipmap_mode = (u8)(setting_pgs_disable_mipmaps ? GS_MIPMAP_UNCLAMPED : GS_MIPMAP_ENABLED);
+				const u8 mipmap_mode = (u8)(setting_pgs_disable_mipmaps ? GS_MIPMAP_DISABLED : GS_MIPMAP_ENABLED);
 				s_option_config.GS.HWMipmapMode = (mipmap_mode);
 				s_option_config.GS.Mipmap = !setting_pgs_disable_mipmaps;
 				s_option_config.GS.PGSDisableMipmaps = (setting_pgs_disable_mipmaps);

@@ -291,6 +291,10 @@ u32 GameDatabase_ApplyGSHardwareFixes(const GameDatabaseEntry* e, EmuGSOptions* 
 	{
 		const u32 id = e->gsHWFixes[i].id;
 		const s32 value = e->gsHWFixes[i].value;
+		/* An explicit LOD0 request takes precedence over database mipmaps,
+		 * consistently with paraLLEl-GS's disable_mipmaps gate. */
+		if (id == GAMEDB_HWFIX_MIPMAP && config->PGSDisableMipmaps)
+			continue;
 		if (gamedb_hwfix_is_user_hack(id) && !apply_auto_fixes)
 		{
 			if (configMatchesHWFix(config, id, value))
