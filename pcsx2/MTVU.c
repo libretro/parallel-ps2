@@ -57,6 +57,15 @@ enum MTVU_EVENT
 	MTVU_RESET
 };
 
+/* ---- the GS Signal queue ---- */
+
+#define MTVU_SIGNAL_POS_MASK (2 * MTVU_SIGNAL_SLOTS - 1)
+
+static __fi s32 mtvu_signal_count(s32 head, s32 tail)
+{
+	return (head - tail) & MTVU_SIGNAL_POS_MASK;
+}
+
 /* ---- the ring, EE side ---- */
 
 static __fi u32* mtvu_write_ptr(void)
@@ -377,6 +386,8 @@ void mtvu_reset(void)
 	for (i = 0; i < 4; ++i)
 		retro_atomic_store_release_int(&vu1Thread.vuCycles[i], 0);
 	retro_atomic_store_release_int(&vu1Thread.mtvuInterrupts, 0);
+	retro_atomic_store_release_int(&vu1Thread.ato_gsSignalHead, 0);
+	retro_atomic_store_release_int(&vu1Thread.ato_gsSignalTail, 0);
 }
 
 void mtvu_open(void)
@@ -449,9 +460,21 @@ bool mtvuFreeze(SaveStateBase* s)
 	gsInterrupts = (u32)retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts);
 	SaveState_Freeze(s, gsInterrupts);
 	retro_atomic_store_release_int(&vu1Thread.mtvuInterrupts, (int)gsInterrupts);
-	gsSignal = (u64)retro_atomic_load_acquire_64(&vu1Thread.gsSignal);
+	/* The state holds one pending signal, the oldest, with 0 for none:
+	 * the format of the single slot this queue replaced. The worker is
+	 * idle, and on load mtvu_reset has emptied the queue. */
+	{
+		const s32 head = retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalHead);
+		const s32 tail = retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalTail);
+		gsSignal = (head != tail) ? vu1Thread.gsSignalSlots[tail & (MTVU_SIGNAL_SLOTS - 1)] : 0;
+	}
 	SaveState_Freeze(s, gsSignal);
-	retro_atomic_store_release_64(&vu1Thread.gsSignal, (int64_t)gsSignal);
+	if (SaveState_IsLoading(s) && gsSignal != 0)
+	{
+		vu1Thread.gsSignalSlots[0] = gsSignal;
+		retro_atomic_store_release_int(&vu1Thread.ato_gsSignalTail, 0);
+		retro_atomic_store_release_int(&vu1Thread.ato_gsSignalHead, 1);
+	}
 	gsLabel = (u64)retro_atomic_load_acquire_64(&vu1Thread.gsLabel);
 	SaveState_Freeze(s, gsLabel);
 	retro_atomic_store_release_64(&vu1Thread.gsLabel, (int64_t)gsLabel);
@@ -475,25 +498,29 @@ void mtvu_get_changes(void)
 
 	if (interrupts & MTVU_INT_SIGNAL)
 	{
-		u64 signal;
-		/* Clear the flag first, then take gsSignal by exchanging it to
-		 * zero. The clear synchronizes with the producer's fetch_or, so
-		 * the value read is the one written before the flag was set; and
-		 * with the flag clear the producer may publish a new value, which
-		 * the exchange then picks up -- reading first and clearing after
-		 * would drop it. A zero is a value already taken, or a flag set
-		 * again before its store was visible, which the next call
-		 * handles; it raises nothing, so no stale SIGID reaches the
-		 * game. */
+		s32 tail = retro_atomic_load_relaxed_int(&vu1Thread.ato_gsSignalTail);
+		s32 head;
+		/* Clear the flag before looking at the head: a push after the
+		 * look sets it again with its fetch_or, which comes after this
+		 * fetch_and, so no signal waits on a clear flag. */
 		retro_atomic_fetch_and_int(&vu1Thread.mtvuInterrupts, ~MTVU_INT_SIGNAL);
-		signal = (u64)retro_atomic_exchange_64(&vu1Thread.gsSignal, 0);
-		if (signal != 0)
+		head = retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalHead);
+		while (tail != head)
 		{
+			const u64 signal     = vu1Thread.gsSignalSlots[tail & (MTVU_SIGNAL_SLOTS - 1)];
 			const u32 signalMsk  = (u32)(signal >> 32);
 			const u32 signalData = (u32)signal;
 			if (gsCSRload() & GS_CSR_SIGNAL)
 			{
-				/* Queue signal */
+				/* One is pending already and one is queued behind it:
+				 * the GIF would stall here until the game acknowledges
+				 * (gsCSRwrite fires the queued one). Leave the rest in
+				 * the queue and the flag up, and take them then. */
+				if (gifUnit.gsSIGNAL.queued)
+				{
+					retro_atomic_fetch_or_int(&vu1Thread.mtvuInterrupts, MTVU_INT_SIGNAL);
+					break;
+				}
 				gifUnit.gsSIGNAL.queued  = true;
 				gifUnit.gsSIGNAL.data[0] = signalData;
 				gifUnit.gsSIGNAL.data[1] = signalMsk;
@@ -506,6 +533,9 @@ void mtvu_get_changes(void)
 				if (!GSIMR.SIGMSK)
 					hwIntcIrq(INTC_GS);
 			}
+			/* The slot is read: the worker may reuse it. */
+			tail = (tail + 1) & MTVU_SIGNAL_POS_MASK;
+			retro_atomic_store_release_int(&vu1Thread.ato_gsSignalTail, tail);
 		}
 	}
 	if (interrupts & MTVU_INT_FINISH)
@@ -554,22 +584,20 @@ void Gif_HandlerAD_MTVU(u8* pMem)
 
 	if (reg == GIF_A_D_REG_SIGNAL)
 	{
-		int spin;
-		/* gsSignal has one producer (this thread) and one consumer (the
-		 * EE). While the EE has not cleared MTVU_INT_SIGNAL the previous
-		 * value is still its own, and overwriting it drops that signal.
-		 * A bounded wait gives a running EE a few yields to reach a
-		 * mtvu_get_changes; it must be bounded, because an EE asleep in
-		 * mtvu_wait_vu cannot drain until this ring item is done, and
-		 * waiting for it here would deadlock. Past the bound the second
-		 * signal is lost, as it always was upstream. */
-		for (spin = 0; spin < 16; spin++)
+		/* Single producer (this thread), single consumer (the EE, in
+		 * mtvu_get_changes), so a push is a slot store and a release
+		 * store of the head, and nothing waits: an EE asleep in
+		 * mtvu_wait_vu cannot pop until this ring item is done. Full
+		 * means MTVU_SIGNAL_SLOTS signals the game has not
+		 * acknowledged, where the GIF would have stalled on the second;
+		 * the new one is dropped, as upstream drops every second. */
+		const s32 head = retro_atomic_load_relaxed_int(&vu1Thread.ato_gsSignalHead);
+		const s32 tail = retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalTail);
+		if (mtvu_signal_count(head, tail) < MTVU_SIGNAL_SLOTS)
 		{
-			if (!((u32)retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts) & MTVU_INT_SIGNAL))
-				break;
-			sthread_yield();
+			vu1Thread.gsSignalSlots[head & (MTVU_SIGNAL_SLOTS - 1)] = ((u64)data[1] << 32) | data[0];
+			retro_atomic_store_release_int(&vu1Thread.ato_gsSignalHead, (head + 1) & MTVU_SIGNAL_POS_MASK);
 		}
-		retro_atomic_store_release_64(&vu1Thread.gsSignal, (int64_t)(((u64)data[1] << 32) | data[0]));
 		retro_atomic_fetch_or_int(&vu1Thread.mtvuInterrupts, MTVU_INT_SIGNAL);
 	}
 	else if (reg == GIF_A_D_REG_FINISH)

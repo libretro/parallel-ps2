@@ -40,6 +40,24 @@ static void log_stub(enum retro_log_level level, const char* fmt, ...) { (void)l
 retro_log_printf_t log_cb = log_stub;
 
 static int irqs_gs, finished, transfers, xgkicks_finished;
+
+/* The signal queue across threads: one pusher, as the worker. */
+#define SIGNAL_STRESS 200000
+static retro_atomic_int_t signal_stress_done;
+static void signal_stress_pusher(void* arg)
+{
+	u32 i;
+	u8 a[16];
+	(void)arg;
+	memset(a, 0, sizeof(a));
+	for (i = 1; i <= SIGNAL_STRESS; i++)
+	{
+		memcpy(a, &i, 4);
+		a[4] = 0xFF; a[5] = 0xFF; a[6] = 0xFF; a[7] = 0xFF; a[8] = 0x60;
+		Gif_HandlerAD_MTVU(a);
+	}
+	retro_atomic_store_release_int(&signal_stress_done, 1);
+}
 static u32 vu_start_pc, vu_cleared_addr, vu_cleared_size, unpack_bytes, unpack_first;
 static u16 unpack_num;
 static int programs;
@@ -140,6 +158,90 @@ static void run_once(int round)
 	CHECK(finished == 1, "FINISH reaches the GIF");
 	CHECK(GSSIGLBLID.SIGID == 3 && irqs_gs == 1, "SIGNAL reaches the register and raises the GS interrupt");
 	CHECK(retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts) == 0, "and every flag is taken");
+
+	/* Signals the game has not acknowledged: the first is taken, the
+	 * second queued behind it, and the rest wait in the worker's queue
+	 * until the game writes CSR.SIGNAL, in order and none lost. */
+	{
+		int i;
+		GSCSRr = 0;
+		GSSIGLBLID.SIGID = 0;
+		gifUnit.gsSIGNAL.queued = false;
+		irqs_gs = 0;
+		for (i = 1; i <= 4; i++)
+		{
+			ad[0] = (u8)i; ad[4] = 0xFF; ad[8] = 0x60;
+			Gif_HandlerAD_MTVU(ad);
+		}
+		mtvu_get_changes();
+		CHECK(GSSIGLBLID.SIGID == 1 && irqs_gs == 1, "the first signal is taken");
+		CHECK(gifUnit.gsSIGNAL.queued && gifUnit.gsSIGNAL.data[0] == 2, "the second is queued behind it");
+		CHECK(retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts) == MTVU_INT_SIGNAL, "the rest keep the flag up");
+		mtvu_get_changes();
+		CHECK(gifUnit.gsSIGNAL.data[0] == 2 && irqs_gs == 1, "and wait while nothing is acknowledged");
+		for (i = 3; i <= 4; i++)
+		{
+			/* The game acknowledges: gsCSRwrite fires the queued one. */
+			GSSIGLBLID.SIGID = gifUnit.gsSIGNAL.data[0];
+			gifUnit.gsSIGNAL.queued = false;
+			mtvu_get_changes();
+			CHECK(gifUnit.gsSIGNAL.queued && gifUnit.gsSIGNAL.data[0] == (u32)i, "the next one is queued after an acknowledge");
+		}
+		CHECK(retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts) == 0, "and the queue is drained");
+		for (i = 0; i < MTVU_SIGNAL_SLOTS + 3; i++)
+		{
+			ad[0] = (u8)(0x10 + i); ad[4] = 0xFF; ad[8] = 0x60;
+			Gif_HandlerAD_MTVU(ad); /* a full queue drops, never waits */
+		}
+		GSCSRr = 0;
+		gifUnit.gsSIGNAL.queued = false;
+		mtvu_get_changes();
+		CHECK(GSSIGLBLID.SIGID == 0x10 && gifUnit.gsSIGNAL.data[0] == 0x11, "a full queue keeps the oldest");
+		mtvu_reset();
+		gifUnit.gsSIGNAL.queued = false;
+	}
+
+	/* Across threads: what the EE takes is in push order, and once the
+	 * pusher is done and the flag is down, nothing is left queued. */
+	{
+		sthread_t* th;
+		u32 last = 0, taken = 0;
+		bool ordered = true;
+		retro_atomic_store_release_int(&signal_stress_done, 0);
+		GSCSRr = 0;
+		gifUnit.gsSIGNAL.queued = false;
+		th = sthread_create(signal_stress_pusher, NULL);
+		for (;;)
+		{
+			const bool done = retro_atomic_load_acquire_int(&signal_stress_done) != 0;
+			mtvu_get_changes();
+			/* Acknowledge everything at once: take SIGID and the queued one. */
+			if (GSCSRr & GS_CSR_SIGNAL)
+			{
+				if (GSSIGLBLID.SIGID <= last && GSSIGLBLID.SIGID != 0) ordered = false;
+				if (GSSIGLBLID.SIGID) { last = GSSIGLBLID.SIGID; taken++; }
+				if (gifUnit.gsSIGNAL.queued)
+				{
+					if (gifUnit.gsSIGNAL.data[0] <= last) ordered = false;
+					last = gifUnit.gsSIGNAL.data[0]; taken++;
+				}
+				GSSIGLBLID.SIGID = 0;
+				gifUnit.gsSIGNAL.queued = false;
+				GSCSRr = 0;
+			}
+			if (done && !(retro_atomic_load_acquire_int(&vu1Thread.mtvuInterrupts) & MTVU_INT_SIGNAL)
+			    && !(GSCSRr & GS_CSR_SIGNAL))
+				break;
+		}
+		sthread_join(th);
+		CHECK(ordered, "signals across threads arrive in push order");
+		CHECK(retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalHead) ==
+		      retro_atomic_load_acquire_int(&vu1Thread.ato_gsSignalTail), "nothing is stranded behind a clear flag");
+		printf("  signal stress: %u of %u taken (the rest dropped on a full queue)\n", taken, SIGNAL_STRESS);
+		mtvu_reset();
+		gifUnit.gsSIGNAL.queued = false;
+		GSSIGLBLID.SIGID = 0;
+	}
 
 	mtvu_close();
 	CHECK(!mtvu_is_open(), "close");

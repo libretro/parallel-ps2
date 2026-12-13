@@ -33,6 +33,11 @@
 #define MTVU_INT_VU_EBIT (1 << 3)
 #define MTVU_INT_VU_TBIT (1 << 4)
 
+/* GS Signal commands the EE has not taken yet, a power of two. Without
+ * MTVU a second SIGNAL while CSR.SIGNAL is set stalls the GIF until the
+ * game acknowledges the first; the worker cannot stall, so it queues. */
+#define MTVU_SIGNAL_SLOTS 16
+
 typedef struct VU_Thread
 {
 	u32 buffer[MTVU_BUFFER_SIZE];
@@ -62,7 +67,12 @@ typedef struct VU_Thread
 
 	retro_atomic_int_t mtvuInterrupts; /* MTVU_INT_* */
 	retro_atomic_64_t  gsLabel;        /* the GS Label command */
-	retro_atomic_64_t  gsSignal;       /* the GS Signal command */
+	/* The GS Signal commands, oldest first: the worker pushes at the
+	 * head, the EE pops at the tail. Positions run modulo twice the
+	 * slot count, so full and empty differ. */
+	u64 gsSignalSlots[MTVU_SIGNAL_SLOTS];
+	retro_atomic_int_t ato_gsSignalHead; /* published by the worker */
+	retro_atomic_int_t ato_gsSignalTail; /* published by the EE */
 } VU_Thread;
 
 #ifdef __cplusplus
