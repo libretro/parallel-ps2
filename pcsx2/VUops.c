@@ -1609,6 +1609,7 @@ static __fi void _vuOPMULA(VURegs* VU)
 	VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.z));
 	VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.x));
 	VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.y));
+	VU_MACw_CLEAR(VU); /* w is not written: its MAC bits clear, as every op's unwritten fields */
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1632,6 +1633,7 @@ static __fi void _vuOPMSUB(VURegs* VU)
 	dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, fsy, ftz, 0));
 	dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, fsz, ftx, 0));
 	dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, fsx, fty, 0));
+	VU_MACw_CLEAR(VU); /* as OPMULA */
 	VU_STAT_UPDATE(VU);
 }
 

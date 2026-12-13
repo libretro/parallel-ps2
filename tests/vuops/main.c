@@ -58,6 +58,7 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_SQD   0x37F
 #define OP_LQD   0x37E
 #define OP_RSQRT 0x3BE
+#define OP_OPMULA 0x2FE
 #define OP_XITOP 0x6BD
 #define LOWER    0x80000000u
 
@@ -197,6 +198,12 @@ int main(void)
 	vu->statusflag = 0;
 	lower(LOWER | OP_RSQRT | FT(12) | FS(12));
 	check(vu->q.UL == 0x7fffffff && (vu->statusflag & 0x30) == 0x30, "RSQRT 0/0: Q saturated, I and D set");
+
+	/* OPMULA writes xyz: w's MAC bits clear, not left from the last op */
+	set_vf(13, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000);
+	vu->macflag = 0x1111;
+	upper(OP_OPMULA | DEST(14) | FT(13) | FS(13));
+	check((vu->macflag & 0x1111) == 0, "OPMULA clears w's MAC bits");
 
 	/* XITOP on VU0 reads 8 bits of VIF0's ITOP */
 	vif0Regs.itop = 0x3ff;
