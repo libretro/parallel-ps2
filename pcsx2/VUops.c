@@ -1825,23 +1825,12 @@ static __fi void _vuRSQRT(VURegs* VU)
 		 * rig as the only exactdiv RSQRT residual (7/400, every
 		 * case ft = -0). */
 		VU->statusflag |= 0x20;
-
-		if ((fs & PS2F_MAX_FLOATING_POINT_VALUE) != 0)
-		{
-			if (fs & 0x80000000)
-				VU->q.UL = PS2F_MIN_FLOATING_POINT_VALUE;
-			else
-				VU->q.UL = PS2F_MAX_FLOATING_POINT_VALUE;
-		}
-		else
-		{
-			if (fs & 0x80000000)
-				VU->q.UL = 0x80000000;
-			else
-				VU->q.UL = 0;
-
+		/* 0/0 is I as well; its value, like x/0's, is the model's
+		 * (ps2f_rsqrt): saturated, where this had 0/0 as zero against
+		 * the model and the recompiler alike */
+		if ((fs & PS2F_MAX_FLOATING_POINT_VALUE) == 0)
 			VU->statusflag |= 0x10;
-		}
+		VU->q.UL = ps2f_raw(ps2f_rsqrt(fs, ft));
 	}
 	else
 	{

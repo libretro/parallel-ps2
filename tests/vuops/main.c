@@ -57,6 +57,7 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_SQI   0x37D
 #define OP_SQD   0x37F
 #define OP_LQD   0x37E
+#define OP_RSQRT 0x3BE
 #define OP_XITOP 0x6BD
 #define LOWER    0x80000000u
 
@@ -190,6 +191,12 @@ int main(void)
 		check(((u32*)vumem)[0x3ff0 / 4] == 0xcafef00d && v1->VI[0].UL == 0, "SQD through VI0 stores the last quadword");
 		vu->Mem = vumem;
 	}
+
+	/* RSQRT 0/0: I set, Q saturated as the model has it (was 0) */
+	set_vf(12, 0, 0, 0, 0);
+	vu->statusflag = 0;
+	lower(LOWER | OP_RSQRT | FT(12) | FS(12));
+	check(vu->q.UL == 0x7fffffff && (vu->statusflag & 0x30) == 0x30, "RSQRT 0/0: Q saturated, I and D set");
 
 	/* XITOP on VU0 reads 8 bits of VIF0's ITOP */
 	vif0Regs.itop = 0x3ff;
