@@ -330,7 +330,7 @@ int main(void)
 	check(!lrps2_patch_manager_fps_unlock(-1, 120, &count) && !count, "writes for no disc", 0, (unsigned)count);
 	check(!lrps2_patch_manager_fps_unlock(-1, 0, &count) && !count, "writes for no disc with the option off", 0, (unsigned)count);
 	check(!lrps2_patch_manager_graphics(-1, 1, &count) && !count, "graphics writes for no disc", 0, (unsigned)count);
-	check(lrps2_patch_manager_aa1_enabled(1, 0), "graphics enables AA1 by default", 0, 0);
+	check(!lrps2_patch_manager_aa1_enabled(1, 0), "graphics must not enable AA1", 0, 0);
     check(!lrps2_patch_manager_aa1_enabled(0, 0) && !lrps2_patch_manager_aa1_enabled(1, 1) &&
         !lrps2_patch_manager_aa1_enabled(0, 1), "AA1 central enable policy", 0, 0);
     check(!lrps2_patch_manager_aa1(-1, 1, 0, &count) && !count, "AA1 writes for no disc", 0, 0);
@@ -401,7 +401,9 @@ int main(void)
 		{
 			size_t ng0 = 0, ng1 = 0, k;
 			const lrps2_patch_write_t *g0 = lrps2_patch_manager_graphics((int)g, 0, &ng0);
-			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
+			const lrps2_patch_write_t *g1 = lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_RIDGE_RACER_V ?
+    lrps2_patch_manager_rr5_graphics((int)g, 1, 1, 1, &ng1) :
+    lrps2_patch_manager_graphics((int)g, 1, &ng1);
 			check((g0 != NULL) == (g1 != NULL) && (ng0 != 0) == (ng1 != 0), "graphics writes one way only", (unsigned)ng0, (unsigned)ng1);
 			if (g0 || g1)
 			{
@@ -428,18 +430,17 @@ int main(void)
 				check(na0 >= 2 && na1 >= 2, "character AA1 has both builders", (unsigned)na0, (unsigned)na1);
 				check(a0[0].address == a1[0].address && a0[1].address == a1[1].address,
 					"character AA1 restores its own builders", a0[0].address, a1[0].address);
-				check(a0[0].value == 0x3c02303eu && a1[0].value == 0x3c02307eu,
+				check(a0[0].value == 0x3c02303eu && a1[0].value == 0x3c02303eu,
 					"intro GIF builder opcode fingerprint", a0[0].value, a1[0].value);
-				check(a0[1].value == 0x3405c6f9u && a1[1].value == 0x3405c7f9u,
+				check(a0[1].value == 0x3405c6f9u && a1[1].value == 0x3405c6f9u,
 					"menu GIF builder opcode fingerprint", a0[1].value, a1[1].value);
-				/* Execute the relevant immediate/shift composition. Both
-				 * native paths change only PRIM.AA1 in the resulting tag. */
+				/* Execute both builder compositions: all settings retain native tags. */
 				intro0 = ((uint64_t)(a0[0].value & 65535u) << 48) | ((uint64_t)0xc000 << 32);
 				intro1 = ((uint64_t)(a1[0].value & 65535u) << 48) | ((uint64_t)0xc000 << 32);
 				mesh0 = (uint64_t)(a0[1].value & 65535u) << 46;
 				mesh1 = (uint64_t)(a1[1].value & 65535u) << 46;
-				check((intro0 ^ intro1) == ((uint64_t)1 << 54), "intro changes only AA1", 0, 0);
-				check((mesh0 ^ mesh1) == ((uint64_t)1 << 54), "menu changes only AA1", 0, 0);
+				check(intro0 == intro1, "intro always retains native AA1", 0, 0);
+				check(mesh0 == mesh1, "menu always retains native AA1", 0, 0);
 				check(!(intro0 & ((uint64_t)1 << 54)) && !(mesh0 & ((uint64_t)1 << 54)),
 					"original character tags have AA1 off", 0, 0);
 			}
@@ -488,7 +489,9 @@ int main(void)
 			const lrps2_patch_write_t *x0 = lrps2_patch_manager_widescreen((int)g, 0, &nw0);
 			const lrps2_patch_write_t *x1 = lrps2_patch_manager_widescreen((int)g, 1, &nw1);
 			size_t ng1 = 0;
-			const lrps2_patch_write_t *g1 = lrps2_patch_manager_graphics((int)g, 1, &ng1);
+			const lrps2_patch_write_t *g1 = lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_RIDGE_RACER_V ?
+    lrps2_patch_manager_rr5_graphics((int)g, 1, 1, 1, &ng1) :
+    lrps2_patch_manager_graphics((int)g, 1, &ng1);
 			check((x0 != NULL) == (x1 != NULL) && (nw0 != 0) == (nw1 != 0), "widescreen writes one way only", (unsigned)nw0, (unsigned)nw1);
 			if (x0 || x1)
 			{

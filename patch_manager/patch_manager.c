@@ -536,6 +536,9 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, 
 	*count = 0;
 	if (index < 0 || (size_t)index >= COUNT(games))
 		return NULL;
+	/* RR5's legacy bundle cannot bypass the independent option gates. */
+	if (games[index].title == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
+		enabled = 0;
 	if (enabled)
 	{
 		*count = games[index].num_gfx;
@@ -543,6 +546,45 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index, int enabled, 
 	}
 	*count = games[index].num_gfx_off;
 	return games[index].gfx_off;
+}
+
+int lrps2_patch_manager_rr5_draw_distance_visible(int rr5, int graphics)
+{
+ return rr5 && graphics;
+}
+
+const lrps2_patch_write_t *lrps2_patch_manager_rr5_graphics(int index,
+ int graphics, int draw_distance, int force_texture_lod0, size_t *count)
+{
+ *count = 0;
+ if (index < 0 || (size_t)index >= COUNT(games) ||
+  games[index].title != LRPS2_PATCH_TITLE_RIDGE_RACER_V) return NULL;
+ if (graphics && (draw_distance || force_texture_lod0))
+ {
+  *count = games[index].num_gfx;
+  return games[index].gfx;
+ }
+ *count = games[index].num_gfx_off;
+ return games[index].gfx_off;
+}
+
+uint32_t lrps2_patch_manager_rr5_graphics_word(uint32_t address, uint32_t value,
+ int draw_distance, int car_detail)
+{
+ /* The course wrapper and car selector have distinct native entry sites. */
+ if (!draw_distance && (address == 0x0021d8f8u || address == 0x0021d900u))
+  return address == 0x0021d8f8u ? 0x0c08742cu : 0x0c08742eu;
+ if (address >= 0x000fc084u && address < 0x000fc19cu)
+ {
+  unsigned offset = (unsigned)(address - 0x000fc084u);
+  unsigned row = offset / 20u, column = (offset % 20u) / 4u;
+  /* Seven detailed rows followed by seven original-detail safety rows.
+   * First four detailed thresholds are exactly four times native values.
+   * The last entry is the independent disappearance distance. */
+  if (column == 4u) return draw_distance ? 0x41800000u : 0x41000000u;
+  if (!car_detail && row < 7u && value) return value - 0x01000000u;
+ }
+ return value;
 }
 
 /* Regional Code Optimizations are independent of FPS/display support. */
@@ -575,7 +617,9 @@ const lrps2_patch_write_t *lrps2_patch_manager_ttt_graphics(const char* serial,u
 
 int lrps2_patch_manager_aa1_enabled(int graphics_enabled, int suppressed)
 {
-	return graphics_enabled && !suppressed;
+ (void)graphics_enabled;
+ (void)suppressed;
+ return 0;
 }
 
 const lrps2_patch_write_t *lrps2_patch_manager_aa1(int index,

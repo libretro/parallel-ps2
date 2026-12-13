@@ -4,8 +4,10 @@
 /* Existing user-facing help strings exceed C90's minimum supported length. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Woverlength-strings"
+#ifdef __clang__
+#pragma GCC diagnostic ignored "-Wc99-extensions" /* Third-party libretro bool ABI. */
+#endif
 #include "../../libretro/libretro_core_options.h"
-#pragma GCC diagnostic pop
 
 static const struct retro_core_option_v2_definition *registered;
 
@@ -30,6 +32,8 @@ int check_rr5_options(void)
 	const struct retro_core_option_v2_definition *rr5 = NULL;
 	const struct retro_core_option_v2_definition *ttt = NULL;
 	const struct retro_core_option_v2_definition *hint = NULL;
+ const struct retro_core_option_v2_definition *distance = NULL;
+ const struct retro_core_option_v2_definition *graphics = NULL;
 	bool categories = false;
 	int failed = 0;
 	libretro_set_core_options(options_environment, &categories);
@@ -41,9 +45,17 @@ int check_rr5_options(void)
 		if (!strcmp(p->key, "pcsx2_patch_rr5_display")) rr5 = p;
 		if (!strcmp(p->key, "pcsx2_patch_ttt_display_enhancements")) ttt = p;
 		if (!strcmp(p->key, "pcsx2_display_output_hint")) hint = p;
+  if (!strcmp(p->key, "pcsx2_patch_rr5_graphics")) graphics = p;
+  if (!strcmp(p->key, "pcsx2_patch_rr5_draw_distance")) distance = p;
 	}
-	if (!rr5 || !ttt || !hint)
+	if (!rr5 || !ttt || !hint || !distance || !graphics)
 		return failed + 1;
+ if (distance != graphics + 1) failed++;
+ if (strcmp(distance->desc_categorized,"Draw Distance Enhancements") ||
+  strcmp(distance->default_value,"disabled") ||
+  strcmp(distance->values[0].value,"disabled") || strcmp(distance->values[0].label,"OFF") ||
+  strcmp(distance->values[1].value,"enabled") || strcmp(distance->values[1].label,"ON") ||
+  distance->values[2].value) failed++;
 	if (strcmp(rr5->desc_categorized, ttt->desc_categorized)) failed++;
 	if (strcmp(rr5->default_value, ttt->default_value)) failed++;
 	if (strcmp(rr5->values[0].value, "AUTO") ||
@@ -55,3 +67,5 @@ int check_rr5_options(void)
 	if (failed) printf("RR5 shared display options: %d failures\n", failed);
 	return failed;
 }
+
+#pragma GCC diagnostic pop

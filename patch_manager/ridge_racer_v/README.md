@@ -159,21 +159,21 @@ code writes on repeated loads.
 
 ## Graphics and PAL 60fps
 
-Graphics Enhancements selects a separate AA1 patch group, containing two
-native GIF-tag builder immediates per executable. These change only
-PRIM.AA1 in an intro builder and a menu mesh builder. Disabling the option
-selects the original instructions. AA1 coverage is implemented by paraLLEl-GS and Software;
-setting the native flag does not itself implement GSdx hardware AA1.
-Japan and US retain their existing graphics additions. PAL currently
-receives character AA1 without an unverified port of those additions.
+Graphics Enhancements does not enable AA1. Original intro/menu builder
+words are restored for Japan, US and PAL, including states created with the
+removed patch. Any future AA1 work needs independent path-specific validation.
 
-`lrps2_patch_manager_aa1` selects the AA1 group with one shared policy:
-Graphics Enhancements enabled and AA1 suppression disabled. Suppression
-selects the same original words as Graphics Enhancements OFF. The current
-frontend supplies no suppression and offers no separate AA1 option. This
-keeps future upscaler integration independent of the other graphics writes.
-It does not yet provide immediate runtime suppression of already-built
-model packets; that requires the corresponding draw-time policy.
+Draw Distance Enhancements is shown below Graphics Enhancements while the
+parent is enabled. It defaults to OFF. For verified Japan/US executables,
+ON extends car disappearance distance from 8 to 16 and adds up to sixteen
+course sections. With it OFF, both retain their native disappearance range.
+The existing four-times car-detail thresholds require Graphics Enhancements
+and Force Texture LOD0 together. Native detail thresholds are otherwise used,
+including when only draw distance is enabled. The native-detail fallback for
+limited display-list space is retained. PAL has no verified distance/detail
+payload and receives no speculative port. All these patch choices require a
+content restart. Composition runs while building the existing patch list;
+there are no extra draw/vertex callbacks, buffers, copies or rendering passes.
 
 The full intro opaque-body and hair paths are still being audited. An
 AA1 bit in a builder is insufficient proof that every character draw uses

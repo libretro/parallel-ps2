@@ -236,6 +236,9 @@ static bool setting_ttt_expansion_auto = true;
 static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
+#define PATCH_DRAW_DISTANCE_KEY "pcsx2_patch_rr5_draw_distance"
+static bool setting_rr5_graphics;
+static int patch_rr5_graphics_shown = -1;
 #define PATCH_RR5_CODE_KEY   "pcsx2_patch_rr5_code_optimizations"
 static bool setting_rr5_code_optimizations;
 #define PATCH_DISPLAY_KEY   "pcsx2_patch_rr5_display"
@@ -338,7 +341,8 @@ static void update_patch_visibility(void)
 	const int features = retro_atomic_load_acquire_int(&patch_ttt_features);
 	const int pal = retro_atomic_load_acquire_int(&patch_rr5_pal);
 
-	if (show != patch_option_shown || features != patch_ttt_features_shown)
+	if (show != patch_option_shown || features != patch_ttt_features_shown ||
+		patch_rr5_graphics_shown != (int)setting_rr5_graphics)
 	{
 		struct retro_core_option_display option_display;
 		option_display.key     = PATCH_TTT_FPS_UNLOCK_KEY;
@@ -371,6 +375,11 @@ static void update_patch_visibility(void)
 		option_display.key     = PATCH_GRAPHICS_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_DRAW_DISTANCE_KEY;
+		option_display.visible = lrps2_patch_manager_rr5_draw_distance_visible(
+			show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1, setting_rr5_graphics);
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
 		option_display.key = PATCH_RR5_CODE_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_DISPLAY_KEY;
@@ -380,6 +389,7 @@ static void update_patch_visibility(void)
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1 && !pal;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		patch_option_shown     = show;
+		patch_rr5_graphics_shown = setting_rr5_graphics;
 		patch_ttt_features_shown = features;
 	}
 }
@@ -701,6 +711,10 @@ static void check_variables(bool first_run)
 			lrps2_patch_manager_output_request(setting_hint_display_output);
 			lrps2_patch_manager_display_request(display, hint);
 		}
+		var.key = PATCH_GRAPHICS_KEY;
+		var.value = NULL;
+		setting_rr5_graphics = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+		 var.value && !strcmp(var.value,"enabled");
 		var.key = PATCH_TTT_GRAPHICS_KEY;
 		var.value = NULL;
 		setting_ttt_graphics = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
@@ -4103,6 +4117,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	const int pal = title == LRPS2_PATCH_TITLE_RIDGE_RACER_V && lrps2_patch_manager_native_fps(index) == 50;
 	unsigned fps          = 0;
 	int graphics          = 0;
+	int draw_distance     = 0;
 	int widescreen        = 0;
 	const int display = title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? lrps2_patch_manager_display_active() : 0;
 	unsigned vesa_mhz;
@@ -4145,6 +4160,10 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		var.value = NULL;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			graphics = !strcmp(var.value, "enabled");
+		var.key = PATCH_DRAW_DISTANCE_KEY;
+		var.value = NULL;
+		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+			draw_distance = !strcmp(var.value, "enabled");
 		/* The boot-validated Display Enhancements profile owns progressive output. */
 		/* Auto follows the Widescreen hint. */
 		widescreen = setting_hint_widescreen;
@@ -4271,21 +4290,23 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: FPS Unlock at %u.\n", serial, fps);
 
 	writes = title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ?
-  lrps2_patch_manager_ttt_graphics(serial, game_crc, graphics, &count) : lrps2_patch_manager_graphics(index, graphics, &count);
+  lrps2_patch_manager_ttt_graphics(serial, game_crc, graphics, &count) :
+  lrps2_patch_manager_rr5_graphics(index, graphics, draw_distance, setting_pgs_disable_mipmaps, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
-				(unsigned)writes[i].address, (unsigned)writes[i].value);
+				(unsigned)writes[i].address, (unsigned)(title == LRPS2_PATCH_TITLE_RIDGE_RACER_V ?
+     lrps2_patch_manager_rr5_graphics_word(writes[i].address, writes[i].value,
+      graphics && draw_distance, graphics && setting_pgs_disable_mipmaps) : writes[i].value));
 		LoadPatchesFromString(line);
 	}
 	if (graphics && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
 				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Code Optimizations" : "Graphics Enhancements");
 
-	/* AA1 follows Graphics Enhancements. Future upscaler suppression has
-	 * one group/policy entry point; no separate AA1 frontend option. */
-	writes = lrps2_patch_manager_aa1(index, graphics, 0, &count);
+	/* AA1 enabling was removed. Restore old patched states to native builders. */
+	writes = lrps2_patch_manager_aa1(index, 0, 0, &count);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
@@ -4293,8 +4314,6 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 				(unsigned)writes[i].address, (unsigned)writes[i].value);
 		LoadPatchesFromString(line);
 	}
-	if (graphics && count)
-		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Graphics Enhancements AA1 group.\n", serial);
 
 	/* Restore the native instructions in states made by the removed
 	 * Interlaced Output option before installing the verified profile. */

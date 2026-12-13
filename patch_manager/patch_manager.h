@@ -83,18 +83,22 @@ const lrps2_patch_write_t *lrps2_patch_manager_fps_unlock(int index,
 /* The options below are a game's own: for a disc of a game without the
  * one asked for there are no writes, NULL and 0. */
 
-/* The non-AA1 writes of disc index's Graphics Enhancements (Ridge Racer
- * V) or Code Optimizations (Tekken Tag Tournament), enabled or not, and
- * how many they are. Not enabled, they are the game's own words at the
- * places the option patches. The frontend also applies the AA1 group. */
+/* Legacy graphics selector: Tekken Code Optimizations, or restoration of
+ * RR5's old bundled hooks. RR5 enabling uses the independent gates below. */
 const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 		int enabled, size_t *count);
 
-/* AA1 is part of Graphics Enhancements in the frontend. Keep its writes
- * separate so an upscaler can suppress this group without changing the
- * other graphics patches. Suppression selects the original words.
- * This only selects builder writes; already-built packets also need a
- * draw-time policy before a caller can promise immediate live switching. */
+/* RR5 options compose at patch-list construction time. The shared immutable
+ * payload contains independent course and car hooks. Force Texture LOD0 is
+ * required for the existing car-detail enhancement; distance is opt-in. */
+int lrps2_patch_manager_rr5_draw_distance_visible(int rr5, int graphics);
+const lrps2_patch_write_t *lrps2_patch_manager_rr5_graphics(int index,
+ int graphics, int draw_distance, int force_texture_lod0, size_t *count);
+uint32_t lrps2_patch_manager_rr5_graphics_word(uint32_t address, uint32_t value,
+ int draw_distance, int car_detail);
+
+/* Restoration only: AA1 enabling has been removed. Legacy arguments cannot
+ * enable it; original builder words also clear patches from old states. */
 int lrps2_patch_manager_aa1_enabled(int graphics_enabled, int suppressed);
 const lrps2_patch_write_t *lrps2_patch_manager_aa1(int index,
 		int graphics_enabled, int suppressed, size_t *count);

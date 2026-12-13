@@ -1455,12 +1455,26 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_graphics",
       "Patch Manager > Ridge Racer V - Graphics Enhancements",
       "Graphics Enhancements",
-      "Enables AA1 in the character rendering paths, including the intro and menu silhouette. Japan and US also keep detailed car models four times as far, draw cars to twice the distance, and draw the course up to sixteen sections further ahead. AA1 requires renderer support. Costs host performance. Restart content to take effect.",
+      "Enables verified graphics patches. In Japan and US, detailed car models are retained four times as far only when Force Texture LOD0 is also enabled. Draw Distance Enhancements is controlled separately below. Does not enable AA1. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
          { "disabled", NULL },
          { "enabled", NULL },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
+   {
+      "pcsx2_patch_rr5_draw_distance",
+      "Patch Manager > Ridge Racer V - Draw Distance Enhancements",
+      "Draw Distance Enhancements",
+      "Requires Graphics Enhancements. In Japan and US, draws cars to twice the original distance and the course up to sixteen sections further ahead. Retains the display-list safety limit. Costs host performance. Restart content to take effect.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", "OFF" },
+         { "enabled", "ON" },
          { NULL, NULL },
       },
       "disabled"
