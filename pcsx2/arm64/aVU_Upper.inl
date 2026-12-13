@@ -225,6 +225,7 @@ static bool doSafeSub(microVU* mVU, int opCase, int opType, bool isACC)
 		if ((opType == 1) && (_Ft_ == _Fs_) && (opCase == 1)) /* Don't do this with BC's! */
 		{
 			const a64r Fs = mVUra_allocReg(mVU->regAlloc, -1, isACC ? 32 : _Fd_, _X_Y_Z_W, true);
+			mVU->ovfDetectOK = false; /* zero overflows nothing; the gate is per op */
 			a64_eor(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B)); /* Set to Positive 0 */
 			mVUupdateFlags(mVU, Fs, xEmptyReg, xEmptyReg, true);
 			mVUra_clearNeeded(mVU->regAlloc, Fs);

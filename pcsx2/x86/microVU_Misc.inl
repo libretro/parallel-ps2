@@ -695,14 +695,10 @@ static void mVUexactAddSubStage(mV, int X, int Y, bool issub,
 	/* Export the saturation EVENT per lane for the flag block:
 	 * result-value proxies over-fire on pass-through all-ones
 	 * operands (fpaudit), so overflow flags for accurate add/sub
-	 * come from this mask, spilled here where it exists. The stage's
-	 * internal lane order is reversed relative to the mac-nibble
-	 * convention at this point (fpaudit: the mac O nibble read back
-	 * bit-reversed), so the spill shuffles to architectural order
-	 * and restores. */
-	xe_pshufd_xxi(tB, tB, 0x1B);
+	 * come from this mask, spilled here where it exists, in the
+	 * result register's lane order; the flag block reorders it as it
+	 * does the result. */
 	xe_movaps_mx(&s_vuAddSubOvfEvent[0], tB);
-	xe_pshufd_xxi(tB, tB, 0x1B);
 	xe_movaps_xx(tZ, tE); xe_pandn_xx(tZ, tA);
 	xe_pand_xx(tE, tC); xe_por_xx(tZ, tE);                               /* flush->s */
 	xe_movaps_xx(tE, tC); xe_por_xm(tE, mVUglob.absclip); xe_pand_xx(tE, tB);
@@ -991,6 +987,10 @@ void SSE_SUBSS(mV, int to, int from, int t1, int t2)
 static void mVUaddSubVF0(mV, int reg, bool isSub, bool isSS)
 {
 	const int T = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	/* adding zero overflows nothing: clear the event spill the flag
+	 * block reads for accurate add/sub, or it reads a stale one */
+	xe_movaps_xm(T, &s_vuZeroQuad[0]);
+	xe_movaps_mx(&s_vuAddSubOvfEvent[0], T);
 	xe_movaps_xx(T, reg);
 	xe_pslld_xi(T, 1);
 	xe_psrld_xi(T, 24);

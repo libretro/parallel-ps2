@@ -124,7 +124,10 @@ static void mVUupdateFlags(mV, int reg, int regT1in, int regT2in, int modXYZW)
 			 * pass-through all-ones operands); the fused blends OR
 			 * their mul-overflow lanes into the same spill. */
 			extern u32 s_vuAddSubOvfEvent[4];
+			/* in the result's lane order: reorder it as regT2 was */
 			xe_movaps_xm(regT1, &s_vuAddSubOvfEvent[0]);
+			if (regT2 != reg)
+				xe_pshufd_xxi(regT1, regT1, 0x1B);
 		}
 		else
 		{
@@ -226,6 +229,9 @@ static int doSafeSub(microVU* mVU, int opCase, int opType, int isACC)
 		if ((opType == 1) && (_Ft_ == _Fs_) && (opCase == 1)) /* Don't do this with BC's! */
 		{
 			const int Fs = mVUra_allocReg(mVU->regAlloc, -1, isACC ? 32 : _Fd_, _X_Y_Z_W, 1);
+			/* zero overflows nothing; the gate is per op, not stale from the last */
+			mVU->ovfDetectOK = false;
+			mVU->ovfUseEventMask = false;
 			xe_pxor_xx(Fs, Fs); /* Set to Positive 0 */
 			mVUupdateFlags(mVU, Fs, -1, -1, 1);
 			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
@@ -344,8 +350,9 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, int isA
 		 * closing add/sub O needs the composite's internal
 		 * saturation-event mask exported to the flag block, ledgered
 		 * as the flag front's remaining design item. */
-		mVU->ovfDetectOK = (opType == 2) || ((opType <= 1) && CHECK_VU_ACC_ADDSUB);
-		mVU->ovfUseEventMask = ((opType <= 1) && CHECK_VU_ACC_ADDSUB);
+		/* ADDi is opType 5, the same exact add */
+		mVU->ovfDetectOK = (opType == 2) || ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
+		mVU->ovfUseEventMask = ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
 
 		if ((opType <= 1) && (CHECK_VU_ACC_ADDSUB || CHECK_VUADDSUBHACK) && (opCase == 2) && (_Ft_ == 0) && (_bc_ != 3))
 			mVUaddSubVF0(mVU, Fs, opType == 1, _XYZW_SS);
@@ -441,16 +448,13 @@ static __fi void mVUfusedOvfPost(mV, int dst, int ovf)
 	xe_pcmpeqd_xx(keep, ovf);                 /* lanes the add keeps */
 	{
 		/* mac_finish sets O on mul-overflow lanes regardless of the
-		 * add; fold them into the composite's event spill so the
-		 * flag block sees the union. The spill is stored in the
-		 * reversed convention the flag block's movmsk/shl path
-		 * expects, so the lane mask is reversed for the OR, or the
-		 * blend lanes land mirrored in the mac nibble. */
+		 * add; fold them into the composite's event spill, which is
+		 * in the result's lane order, so the flag block sees the
+		 * union. */
 		extern u32 s_vuAddSubOvfEvent[4];
 		const int t = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 		xe_pcmpeqd_xx(t, t);
 		xe_pxor_xx(t, keep);                  /* overflow lanes */
-		xe_pshufd_xxi(t, t, 0x1B);
 		xe_por_xm(t, &s_vuAddSubOvfEvent[0]);
 		xe_movaps_mx(&s_vuAddSubOvfEvent[0], t);
 		mVUra_clearNeededXMM(mVU->regAlloc, t);
@@ -640,8 +644,10 @@ mVUop(mVU_OPMULA)
 	{
 		int Ft;
 		int Fs;
+		/* a multiply alone: the pattern detector, not the add stage's
+		 * event spill, which nothing on this path writes */
 		mVU->ovfDetectOK = true;
-		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseEventMask = false;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, _X_Y_Z_W, 1);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 32, _X_Y_Z_W, 1);
 

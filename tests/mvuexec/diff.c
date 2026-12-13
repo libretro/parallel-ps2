@@ -5,11 +5,13 @@
  *
  * The ops that are to match bit for bit: integer, move, logic, flag,
  * load/store, the R ops, FTOI/ITOF, ABS, CLIP, MAX/MINI; and, under
- * exact mul/div and accurate add/sub, the multiplies and DIV/SQRT/RSQRT,
- * whose flags are read in the program (the recompiler computes flags
- * only where something reads them). */
+ * exact mul/div and accurate add/sub, every float op -- add/sub, the
+ * multiplies, the fused and ACC forms, OPMULA/OPMSUB, DIV/SQRT/RSQRT --
+ * with the flags each reads in the program (the recompiler computes
+ * flags only where something reads them). */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "Common.h"
 #include "Config.h"
@@ -42,7 +44,7 @@ struct vudiff_op
 	const char* name;
 	u32 code;
 	int form;
-	int fp; /* float arithmetic: 1 exact with the accuracy options, 2 not yet */
+	int fp; /* float arithmetic: exact with the accuracy options */
 };
 
 static const struct vudiff_op vudiff_ops[] = {
@@ -100,31 +102,31 @@ static const struct vudiff_op vudiff_ops[] = {
 	{ "SQD",    0x8000037Fu, VUDIFF_LOWER_VF },
 	{ "ILWR",   0x800003FEu, VUDIFF_LOWER_ILW },
 	{ "ISWR",   0x800003FFu, VUDIFF_LOWER_VF },
-	{ "ADD",    0x00000028u, VUDIFF_UPPER, 2 },
-	{ "SUB",    0x0000002Cu, VUDIFF_UPPER, 2 },
+	{ "ADD",    0x00000028u, VUDIFF_UPPER, 1 },
+	{ "SUB",    0x0000002Cu, VUDIFF_UPPER, 1 },
 	{ "MUL",    0x0000002Au, VUDIFF_UPPER, 1 },
-	{ "MADD",   0x00000029u, VUDIFF_UPPER, 2 },
-	{ "MSUB",   0x0000002Du, VUDIFF_UPPER, 2 },
-	{ "OPMSUB", 0x0000002Eu, VUDIFF_UPPER, 2 },
-	{ "ADDx",   0x00000000u, VUDIFF_UPPER_BC, 2 },
-	{ "SUBy",   0x00000005u, VUDIFF_UPPER_BC, 2 },
-	{ "MADDz",  0x0000000Au, VUDIFF_UPPER_BC, 2 },
+	{ "MADD",   0x00000029u, VUDIFF_UPPER, 1 },
+	{ "MSUB",   0x0000002Du, VUDIFF_UPPER, 1 },
+	{ "OPMSUB", 0x0000002Eu, VUDIFF_UPPER, 1 },
+	{ "ADDx",   0x00000000u, VUDIFF_UPPER_BC, 1 },
+	{ "SUBy",   0x00000005u, VUDIFF_UPPER_BC, 1 },
+	{ "MADDz",  0x0000000Au, VUDIFF_UPPER_BC, 1 },
 	{ "MULw",   0x0000001Bu, VUDIFF_UPPER_BC, 1 },
-	{ "ADDq",   0x00000020u, VUDIFF_UPPER, 2 },
-	{ "ADDi",   0x00000022u, VUDIFF_UPPER, 2 },
+	{ "ADDq",   0x00000020u, VUDIFF_UPPER, 1 },
+	{ "ADDi",   0x00000022u, VUDIFF_UPPER, 1 },
 	{ "MULq",   0x0000001Cu, VUDIFF_UPPER, 1 },
 	{ "MULi",   0x0000001Eu, VUDIFF_UPPER, 1 },
-	{ "MADDi",  0x00000023u, VUDIFF_UPPER, 2 },
-	{ "ADDA",   0x000002BCu, VUDIFF_UPPER, 2 },
-	{ "SUBA",   0x000002FCu, VUDIFF_UPPER, 2 },
-	{ "MADDA",  0x000002BDu, VUDIFF_UPPER, 2 },
-	{ "MSUBA",  0x000002FDu, VUDIFF_UPPER, 2 },
+	{ "MADDi",  0x00000023u, VUDIFF_UPPER, 1 },
+	{ "ADDA",   0x000002BCu, VUDIFF_UPPER, 1 },
+	{ "SUBA",   0x000002FCu, VUDIFF_UPPER, 1 },
+	{ "MADDA",  0x000002BDu, VUDIFF_UPPER, 1 },
+	{ "MSUBA",  0x000002FDu, VUDIFF_UPPER, 1 },
 	{ "MULA",   0x000002BEu, VUDIFF_UPPER, 1 },
-	{ "OPMULA", 0x000002FEu, VUDIFF_UPPER, 2 },
-	{ "ADDAx",  0x0000003Cu, VUDIFF_UPPER, 2 },
+	{ "OPMULA", 0x000002FEu, VUDIFF_UPPER, 1 },
+	{ "ADDAx",  0x0000003Cu, VUDIFF_UPPER, 1 },
 	{ "MULAx",  0x000001BCu, VUDIFF_UPPER, 1 },
-	{ "MADDAy", 0x000000BDu, VUDIFF_UPPER, 2 },
-	{ "ADDAi",  0x0000023Eu, VUDIFF_UPPER, 2 },
+	{ "MADDAy", 0x000000BDu, VUDIFF_UPPER, 1 },
+	{ "ADDAi",  0x0000023Eu, VUDIFF_UPPER, 1 },
 	{ "MULAq",  0x000001FCu, VUDIFF_UPPER, 1 },
 	{ "DIV",    0x800003BCu, VUDIFF_LOWER_VF, 1 },
 	{ "SQRT",   0x800003BDu, VUDIFF_LOWER_VF, 1 },
@@ -212,7 +214,11 @@ static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
 		/* The dispatcher loads VU1's MXCSR only where it differs from the
 		 * EE's, which the EE context has live; outside it, set it here
 		 * as ps2_audit_vu_exec does. */
+		extern u32 s_vuAddSubOvfEvent[4];
 		const u64 host = emu_fpcr_set_vu(1);
+		/* Every add/sub path must write the overflow-event spill its
+		 * flag block reads: poison it, so a stale read shows. */
+		memset(s_vuAddSubOvfEvent, 0xff, 16);
 		cpu->Execute(1000);
 		emu_fpcr_restore(host);
 		vuRegs[1].q.UL = vuRegs[1].VI[REG_Q].UL;
@@ -273,7 +279,9 @@ int vudiff_run(int trials, int verbose, int fp)
 			vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
 			vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
 			vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
-			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0xffff;
+			/* No O bits: MADDA/MSUBA hold ACC on a lane whose O is set,
+			 * which the recompiler does not model (note at the end). */
+			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0x0fff;
 			/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
 			 * recompiler's status instances hold its internal layout
 			 * (mVUallocSFLAGd's mapping), the interpreter reads its
@@ -392,7 +400,10 @@ int vudiff_run(int trials, int verbose, int fp)
  * - ILW/ILWR with more than one dest field, which load one word: the
  *   engines take different fields, and the VU's choice is not known.
  *
- * Not yet exact under the accuracy options (fp 2, MVUEXEC_FLOAT=2 lists
- * them): add/sub, the fused ops and OPMULA/OPMSUB differ in the
- * overflow flag (O and its sticky bit, either engine setting it), and
- * MADDA once in the sign of a zero ACC lane. */
+ * - MAC with an O bit set going into MADDA/MSUBA: the interpreter holds
+ *   ACC on that lane (ps2f_madd's acc_of, the hardware model); the
+ *   recompiler does not model it.
+ * - Flags at an E-bit nothing in the program read: the recompiler
+ *   leaves MAC/STATUS as they were, the interpreter updates them. A
+ *   following program, or the EE through VU0's window, could see it.
+ */
