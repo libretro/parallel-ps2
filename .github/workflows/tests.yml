@@ -138,6 +138,11 @@ jobs:
       - name: Run the VU clamp suite on it
         run: sh tests/vuclampsrc/build.sh
 
+      # With VU accurate add/sub and exact multiply on, every VU upper op
+      # gives the interpreter's result bits.
+      - name: Run the VU exact arithmetic suite on it
+        run: sh tests/vuexact/build.sh
+
       # The Vulkan renderers against lavapipe: negotiation, savestates,
       # pictures against the software renderer, and what a frame
       # allocates. The suites job has no Vulkan device, so these skip

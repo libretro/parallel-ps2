@@ -263,6 +263,47 @@ static int split_buffer_test(void)
 	return 0;
 }
 
+/* Forms vixl never emitted for the recompilers, held to their
+ * architectural encodings (checked against binutils' disassembly).
+ * a64_neg on a vector register once encoded a GPR SUB with the same
+ * register numbers: the exact multiplier's carry shift never happened,
+ * and another register choice would have overwritten a live GPR. */
+static int check_fixed(void)
+{
+	static const struct
+	{
+		const char* text;
+		unsigned kind, rd, rn;
+		u32 word;
+	} k[] = {
+		{"neg v31.4s, v30.4s", A64K_4S,  31, 30, 0x6ea0bbdfu},
+		{"neg v1.2s, v2.2s",   A64K_2S,   1,  2, 0x2ea0b841u},
+		{"neg v5.8h, v7.8h",   A64K_8H,   5,  7, 0x6e60b8e5u},
+		{"neg v16.16b, v17.16b", A64K_16B, 16, 17, 0x6e20ba30u},
+		{"neg v3.2d, v4.2d",   A64K_2D,   3,  4, 0x6ee0b883u},
+		{"neg v0.8b, v9.8b",   A64K_8B,   0,  9, 0x2e20b920u},
+		{"neg v12.4h, v13.4h", A64K_4H,  12, 13, 0x2e60b9acu},
+		{"neg d3, d4",         A64K_D,    3,  4, 0x7ee0b883u},
+		{"neg w1, w2",         A64K_W,    1,  2, 0x4b0203e1u},
+		{"neg x1, x2",         A64K_X,    1,  2, 0xcb0203e1u},
+	};
+	static u32 buf[4];
+	unsigned i;
+	int fails = 0;
+	for (i = 0; i < sizeof(k) / sizeof(k[0]); i++)
+	{
+		a64_emit e;
+		a64_init(&e, buf, sizeof(buf));
+		a64_neg(&e, a64_reg(k[i].kind, k[i].rd), a64_reg(k[i].kind, k[i].rn));
+		if (e.error || e.pos != 4 || buf[0] != k[i].word)
+		{
+			printf("%s: %08x, want %08x\n", k[i].text, (unsigned)buf[0], (unsigned)k[i].word);
+			fails++;
+		}
+	}
+	return fails;
+}
+
 int main(int argc, char** argv)
 {
 	static u32 buf[BUF_BYTES / 4];
@@ -319,6 +360,8 @@ int main(int argc, char** argv)
 			fails++;
 		}
 	}
+	if (dump_op < 0)
+		fails += check_fixed();
 	if (dump_op < 0)
 		printf(fails ? "a64emit: %d FAILED\n" : "a64emit: all %d ops match\n", fails ? fails : OP_COUNT);
 	return fails ? 1 : 0;

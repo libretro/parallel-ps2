@@ -782,7 +782,19 @@ void a64_cmp_imm(a64_emit* e, a64r rn, s64 imm) { a64_subs_imm(e, zr_for(rn), rn
 void a64_cmp_shift(a64_emit* e, a64r rn, a64r rm, unsigned shift, unsigned amount) { addsub_reg(e, zr_for(rn), rn, rm, OPND_SHIFT, shift, amount, AS_SUB | AS_S); }
 void a64_cmn(a64_emit* e, a64r rn, a64r rm) { a64_adds(e, zr_for(rn), rn, rm); }
 void a64_cmn_imm(a64_emit* e, a64r rn, s64 imm) { a64_adds_imm(e, zr_for(rn), rn, imm); }
-void a64_neg(a64_emit* e, a64r rd, a64r rm) { addsub_reg(e, rd, zr_for(rd), rm, OPND_SHIFT, A64_LSL, 0, AS_SUB); }
+static void neon2misc(a64_emit* e, a64r vd, a64r vn, u32 op);
+
+void a64_neg(a64_emit* e, a64r rd, a64r rm)
+{
+	/* a vector operand takes NEG (vector); the GPR form would encode a
+	 * SUB on the general registers with the same numbers */
+	if (is_v(rd))
+	{
+		neon2misc(e, rd, rm, 0x2E20B800u);
+		return;
+	}
+	addsub_reg(e, rd, zr_for(rd), rm, OPND_SHIFT, A64_LSL, 0, AS_SUB);
+}
 
 /* Shifts, bitfields */
 
