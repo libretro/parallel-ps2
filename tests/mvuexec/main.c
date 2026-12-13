@@ -52,7 +52,7 @@ extern const struct VUmicroCpu vucpu_rec_vu1;
 void vucpu_rec_vu1_reserve(void);
 
 static SysMainMemory s_mem;
-int vudiff_run(int trials, int verbose);
+int vudiff_run(int trials, int verbose, int fp);
 
 u64 emu_fpcr_set_vu(int unit)
 {
@@ -190,8 +190,35 @@ int main(void)
 	{
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
-		if (vudiff_run(trials, env ? 4 : 1))
+		if (vudiff_run(trials, env ? 4 : 1, 0))
 			failures++;
+		/* The float arithmetic under exact mul/div and accurate add/sub,
+		 * where the multiplies and the Q ops are exact. MVUEXEC_FLOAT=1
+		 * reports every float op with the defaults, 2 the rest under the
+		 * options. */
+		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
+		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
+		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
+		printf("== float ops, exact mul/div, accurate add/sub ==\n");
+		if (vudiff_run(trials, env ? 4 : 1, 1))
+			failures++;
+		if (getenv("MVUEXEC_FLOAT"))
+		{
+			const int mode = atoi(getenv("MVUEXEC_FLOAT"));
+			if (mode < 2)
+			{
+				EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
+				EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+				EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
+				printf("== float ops, defaults (reported) ==\n");
+				vudiff_run(trials, 4, 1);
+			}
+			printf("== float ops not yet exact (reported) ==\n");
+			vudiff_run(trials, 4, 2);
+		}
+		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
 	}
 
 	printf(failures ? "mvuexec: %d failure(s)\n" : "mvuexec: ok\n", failures);

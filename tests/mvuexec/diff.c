@@ -3,8 +3,11 @@
  * the same start, and every architectural register, the flags and VU
  * memory compared after.
  *
- * Covers the ops that are to match bit for bit: integer, move, logic,
- * flag, load/store, the R ops, FTOI/ITOF, ABS, CLIP, MAX/MINI. */
+ * The ops that are to match bit for bit: integer, move, logic, flag,
+ * load/store, the R ops, FTOI/ITOF, ABS, CLIP, MAX/MINI; and, under
+ * exact mul/div and accurate add/sub, the multiplies and DIV/SQRT/RSQRT,
+ * whose flags are read in the program (the recompiler computes flags
+ * only where something reads them). */
 #include <stdio.h>
 #include <string.h>
 
@@ -39,6 +42,7 @@ struct vudiff_op
 	const char* name;
 	u32 code;
 	int form;
+	int fp; /* float arithmetic: 1 exact with the accuracy options, 2 not yet */
 };
 
 static const struct vudiff_op vudiff_ops[] = {
@@ -96,6 +100,35 @@ static const struct vudiff_op vudiff_ops[] = {
 	{ "SQD",    0x8000037Fu, VUDIFF_LOWER_VF },
 	{ "ILWR",   0x800003FEu, VUDIFF_LOWER_ILW },
 	{ "ISWR",   0x800003FFu, VUDIFF_LOWER_VF },
+	{ "ADD",    0x00000028u, VUDIFF_UPPER, 2 },
+	{ "SUB",    0x0000002Cu, VUDIFF_UPPER, 2 },
+	{ "MUL",    0x0000002Au, VUDIFF_UPPER, 1 },
+	{ "MADD",   0x00000029u, VUDIFF_UPPER, 2 },
+	{ "MSUB",   0x0000002Du, VUDIFF_UPPER, 2 },
+	{ "OPMSUB", 0x0000002Eu, VUDIFF_UPPER, 2 },
+	{ "ADDx",   0x00000000u, VUDIFF_UPPER_BC, 2 },
+	{ "SUBy",   0x00000005u, VUDIFF_UPPER_BC, 2 },
+	{ "MADDz",  0x0000000Au, VUDIFF_UPPER_BC, 2 },
+	{ "MULw",   0x0000001Bu, VUDIFF_UPPER_BC, 1 },
+	{ "ADDq",   0x00000020u, VUDIFF_UPPER, 2 },
+	{ "ADDi",   0x00000022u, VUDIFF_UPPER, 2 },
+	{ "MULq",   0x0000001Cu, VUDIFF_UPPER, 1 },
+	{ "MULi",   0x0000001Eu, VUDIFF_UPPER, 1 },
+	{ "MADDi",  0x00000023u, VUDIFF_UPPER, 2 },
+	{ "ADDA",   0x000002BCu, VUDIFF_UPPER, 2 },
+	{ "SUBA",   0x000002FCu, VUDIFF_UPPER, 2 },
+	{ "MADDA",  0x000002BDu, VUDIFF_UPPER, 2 },
+	{ "MSUBA",  0x000002FDu, VUDIFF_UPPER, 2 },
+	{ "MULA",   0x000002BEu, VUDIFF_UPPER, 1 },
+	{ "OPMULA", 0x000002FEu, VUDIFF_UPPER, 2 },
+	{ "ADDAx",  0x0000003Cu, VUDIFF_UPPER, 2 },
+	{ "MULAx",  0x000001BCu, VUDIFF_UPPER, 1 },
+	{ "MADDAy", 0x000000BDu, VUDIFF_UPPER, 2 },
+	{ "ADDAi",  0x0000023Eu, VUDIFF_UPPER, 2 },
+	{ "MULAq",  0x000001FCu, VUDIFF_UPPER, 1 },
+	{ "DIV",    0x800003BCu, VUDIFF_LOWER_VF, 1 },
+	{ "SQRT",   0x800003BDu, VUDIFF_LOWER_VF, 1 },
+	{ "RSQRT",  0x800003BEu, VUDIFF_LOWER_VF, 1 },
 };
 
 static u32 vudiff_rng = 0x9e3779b9u;
@@ -132,6 +165,9 @@ static u32 vudiff_encode(const struct vudiff_op* op)
 	{
 		case VUDIFF_UPPER:
 		case VUDIFF_UPPER_BC:
+			/* OPMULA/OPMSUB are xyz by encoding */
+			if ((op->code & 0x7ff) == 0x2FE || (op->code & 0x3f) == 0x2E)
+				return op->code | (14u << 21) | ft | fs | ((op->code & 0x3f) == 0x2E ? fd : 0);
 			return op->code | dest | ft | fs | (op->code >= 0x3c && (op->code & 0x3c) == 0x3c ? 0 : fd);
 		case VUDIFF_LOWER_VF:
 			/* MOVE/MR32/... keep their T3 bits; fsf/ftf ride in dest */
@@ -194,8 +230,8 @@ static const char* vudiff_regname(int i, char* buf)
 }
 
 /* Returns the number of cases that differed; prints the first few. */
-int vudiff_run(int trials, int verbose);
-int vudiff_run(int trials, int verbose)
+int vudiff_run(int trials, int verbose, int fp);
+int vudiff_run(int trials, int verbose, int fp)
 {
 	int o, t, total = 0;
 	const int nops = (int)(sizeof(vudiff_ops) / sizeof(vudiff_ops[0]));
@@ -208,6 +244,8 @@ int vudiff_run(int trials, int verbose)
 	{
 		const struct vudiff_op* op = &vudiff_ops[o];
 		int bad = 0;
+		if (op->fp != fp)
+			continue;
 		for (t = 0; t < trials; t++)
 		{
 			u32* m = (u32*)vudiff_micro;
@@ -225,6 +263,7 @@ int vudiff_run(int trials, int verbose)
 				vudiff_start.ACC.UL[i] = vudiff_float();
 			for (r = 1; r < 16; r++)
 				vudiff_start.VI[r].UL = vudiff_rnd() & 0xffff;
+			vudiff_start.VI[14].UL = 0xffff; /* the FMAND mask */
 			vudiff_start.VI[REG_R].UL = 0x3f800000u | (vudiff_rnd() & 0x7fffff);
 			vudiff_start.VI[REG_I].UL = vudiff_float();
 			vudiff_start.VI[REG_Q].UL = vudiff_float();
@@ -272,6 +311,14 @@ int vudiff_run(int trials, int verbose)
 				m[1] = code;
 			else
 				m[0] = code;
+			if (op->fp)
+			{
+				/* The recompiler computes flags only where they are read:
+				 * read them four cycles on, into VI13 and VI12, and compare
+				 * those rather than what an E-bit leaves in the registers. */
+				m[8] = 0x34000000u | (13u << 16) | (14u << 11);         /* FMAND vi13, vi14 */
+				m[10] = 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21); /* FSAND vi12, 0xfff */
+			}
 			m[13] |= EBIT; /* pair 6, after the pipelines drain */
 
 			vudiff_exec(&vucpu_interp_vu1, vudiff_memA);
@@ -290,7 +337,9 @@ int vudiff_run(int trials, int verbose)
 			if (!diff && memcmp(&vudiff_after[0].ACC, &vudiff_after[1].ACC, 16))
 			{
 				diff = 1;
-				strcpy(what, "ACC");
+				sprintf(what, "ACC %08x %08x %08x %08x vs %08x %08x %08x %08x",
+					vudiff_after[0].ACC.UL[0], vudiff_after[0].ACC.UL[1], vudiff_after[0].ACC.UL[2], vudiff_after[0].ACC.UL[3],
+					vudiff_after[1].ACC.UL[0], vudiff_after[1].ACC.UL[1], vudiff_after[1].ACC.UL[2], vudiff_after[1].ACC.UL[3]);
 			}
 			for (r = 0; r < 16 && !diff; r++)
 				if ((vudiff_after[0].VI[r].UL & 0xffff) != (vudiff_after[1].VI[r].UL & 0xffff))
@@ -304,7 +353,7 @@ int vudiff_run(int trials, int verbose)
 		vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
 		vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
 				static const char* names[] = { "R", "I", "Q", "STATUS", "MAC", "CLIP" };
-				for (i = 0; i < 6 && !diff; i++)
+				for (i = 0; i < (op->fp ? 3 : 6) && !diff; i++)
 					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL)
 					{
 						diff = 1;
@@ -341,4 +390,9 @@ int vudiff_run(int trials, int verbose)
  *   recompiler leaves STATUS alone for ops that do not set flags. Which
  *   the VU does is not known.
  * - ILW/ILWR with more than one dest field, which load one word: the
- *   engines take different fields, and the VU's choice is not known. */
+ *   engines take different fields, and the VU's choice is not known.
+ *
+ * Not yet exact under the accuracy options (fp 2, MVUEXEC_FLOAT=2 lists
+ * them): add/sub, the fused ops and OPMULA/OPMSUB differ in the
+ * overflow flag (O and its sticky bit, either engine setting it), and
+ * MADDA once in the sign of a zero ACC lane. */
