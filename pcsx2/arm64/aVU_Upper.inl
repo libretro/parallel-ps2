@@ -481,27 +481,33 @@ static void mVUaccOfMarkPrev(mV)
 
 #define mVUaccOfActive() (CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB)
 
-PCSX2_ALIGN(16) static u32 s_vuAccOfOld[4];
 /* MAC O nibble bit (x at bit 3) per register lane; ss: lane 0 is the
  * one dest field */
 PCSX2_ALIGN(16) static const u32 s_vuAccOfBits[4] = {8, 4, 2, 1};
 PCSX2_ALIGN(16) static const u32 s_vuAccOfBitsSS[4][4] = {{8, 0, 0, 0}, {4, 0, 0, 0}, {2, 0, 0, 0}, {1, 0, 0, 0}};
 
-/* Before the add: ACC to memory, so no register is held across it */
-static void mVUaccOfSave(mV, a64r acc)
+/* Before an add that writes ACC in place: the old ACC in a register
+ * held across it, as mVUfusedOvfPre holds its pattern */
+static a64r mVUaccOfSave(mV, a64r acc)
 {
-	if (mVUaccOfActive())
-		mvuStrQ(mVU, &s_vuAccOfOld[0], acc);
+	a64r old;
+	if (!mVUaccOfActive())
+		return xEmptyReg;
+	old = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	a64_mov(armAsm, a64_as(old, A64K_16B), a64_as(acc, A64K_16B));
+	return old;
 }
 
 /* After the add, before the fused blend: held lanes take the old ACC
  * and an overflow event (a held zero reads Z, not O, as in
- * VU_MAC_UPDATE_SOFT); the blend then saturates product overflows. */
-static void mVUaccOfHold(mV, a64r res, bool ss)
+ * VU_MAC_UPDATE_SOFT); the blend then saturates product overflows.
+ * old is mVUaccOfSave's register, or ACC itself where the add went to
+ * a copy (owned false: not released here). */
+static void mVUaccOfHold(mV, a64r res, a64r old, bool ss, bool owned)
 {
 	extern u32 s_vuAddSubOvfEvent[4];
-	const a64r h = RQSCRATCH, old = RQSCRATCH2, t = RQSCRATCH3, ev = mVU_RQS4;
-	if (!mVUaccOfActive())
+	const a64r h = RQSCRATCH, t = RQSCRATCH3, ev = mVU_RQS4;
+	if (!A64_ISREG(old))
 		return;
 	mVUallocMFLAGa(mVU, gprT1, mFLAG.lastWrite);
 	a64_lsr_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 12);
@@ -510,7 +516,6 @@ static void mVUaccOfHold(mV, a64r res, bool ss)
 	a64_and(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B), a64_as(t, A64K_16B));
 	a64_cmeq_zero(armAsm, a64_as(h, A64K_4S), a64_as(h, A64K_4S));
 	a64_mvn(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B));   /* held lanes */
-	mvuLdrQ(mVU, old, &s_vuAccOfOld[0]);
 	a64_shl(armAsm, a64_as(t, A64K_4S), a64_as(old, A64K_4S), 1);
 	a64_cmeq_zero(armAsm, a64_as(t, A64K_4S), a64_as(t, A64K_4S)); /* old is +-0 */
 	a64_bic(armAsm, a64_as(t, A64K_16B), a64_as(h, A64K_16B), a64_as(t, A64K_16B));
@@ -518,6 +523,8 @@ static void mVUaccOfHold(mV, a64r res, bool ss)
 	a64_orr(armAsm, a64_as(ev, A64K_16B), a64_as(ev, A64K_16B), a64_as(t, A64K_16B));
 	mvuStrQ(mVU, &s_vuAddSubOvfEvent[0], ev);
 	a64_bit(armAsm, a64_as(res, A64K_16B), a64_as(old, A64K_16B), a64_as(h, A64K_16B));
+	if (owned)
+		mVUra_clearNeeded(mVU->regAlloc, old);
 }
 
 static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOpcode opEnum, int clampType)
@@ -556,10 +563,10 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 		if (_XYZW_SS || _X_Y_Z_W == 0xf)
 		{
 			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
-			mVUaccOfSave(mVU, ACC);
+			const a64r accOld = mVUaccOfSave(mVU, ACC);
 			if (_XYZW_SS) SSE_SS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
 			else          SSE_PS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
-			mVUaccOfHold(mVU, ACC, _XYZW_SS);
+			mVUaccOfHold(mVU, ACC, accOld, _XYZW_SS, true);
 			mVUfusedOvfPost(mVU, ACC, fov);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);
 			if (_XYZW_SS && _X_Y_Z_W != 8)
@@ -570,9 +577,9 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 			const a64r tempACC = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
 			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, false);
 			a64_mov(armAsm, a64_as(tempACC, A64K_16B), a64_as(ACC, A64K_16B));
-			mVUaccOfSave(mVU, ACC);
+			/* the add goes to the copy: ACC is the old value, untouched */
 			SSE_PS[opType](mVU, tempACC, Fs, tempFt, xEmptyReg);
-			mVUaccOfHold(mVU, tempACC, false);
+			mVUaccOfHold(mVU, tempACC, mVUaccOfActive() ? ACC : xEmptyReg, false, false);
 			mVUfusedOvfPost(mVU, tempACC, fov);
 			mVUmergeRegs(ACC, tempACC, _X_Y_Z_W, false);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);

@@ -491,7 +491,6 @@ static __ri void mVUaccOfMarkPrev(mV)
 
 #define mVUaccOfActive() (CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB)
 
-PCSX2_ALIGN(16) static u32 s_vuAccOfOld[4];
 PCSX2_ALIGN(16) static const u32 s_vuAccOfZero[4] = {0, 0, 0, 0};
 /* MAC O nibble (x at bit 3) to a lane mask in register lane order */
 PCSX2_ALIGN(16) static const u32 s_vuAccOfLanes[16][4] = {
@@ -501,21 +500,28 @@ PCSX2_ALIGN(16) static const u32 s_vuAccOfLanes[16][4] = {
 	{~0u,~0u,0,0}, {~0u,~0u,0,~0u}, {~0u,~0u,~0u,0}, {~0u,~0u,~0u,~0u},
 };
 
-/* Before the add: ACC to memory, so no register is held across it */
-static __fi void mVUaccOfSave(mV, int acc)
+/* Before an add that writes ACC in place: the old ACC in a register
+ * held across it, as mVUfusedOvfPre holds its pattern (-1: inactive) */
+static __fi int mVUaccOfSave(mV, int acc)
 {
-	if (mVUaccOfActive())
-		xe_movaps_mx(&s_vuAccOfOld[0], acc);
+	int old;
+	if (!mVUaccOfActive())
+		return -1;
+	old = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	xe_movaps_xx(old, acc);
+	return old;
 }
 
 /* After the add, before the fused blend: held lanes take the old ACC
- * and an overflow event; the blend then saturates product overflows. */
-static __fi void mVUaccOfHold(mV, int res, bool ss)
+ * and an overflow event; the blend then saturates product overflows.
+ * old is mVUaccOfSave's register, or ACC itself where the add went to
+ * a copy (owned 0: not released here). */
+static __fi void mVUaccOfHold(mV, int res, int old, bool ss, bool owned)
 {
 	extern u32 s_vuAddSubOvfEvent[4];
 	int h, t;
 	struct e_mem m;
-	if (!mVUaccOfActive())
+	if (old < 0)
 		return;
 	h = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	t = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
@@ -534,19 +540,21 @@ static __fi void mVUaccOfHold(mV, int res, bool ss)
 	xe_complexaddr(m, gprT2q, &s_vuAccOfLanes[0][0], gprT1q);
 	xe_movaps_xmemg(h, m);
 	/* a held zero reads Z, not O (VU_MAC_UPDATE_SOFT) */
-	xe_movaps_xm(t, &s_vuAccOfOld[0]);
+	xe_movaps_xx(t, old);
 	xe_pand_xm(t, mVUglob.absclip);
 	xe_pcmpeqd_xm(t, &s_vuAccOfZero[0]);
 	xe_pandn_xx(t, h);
 	xe_por_xm(t, &s_vuAddSubOvfEvent[0]);
 	xe_movaps_mx(&s_vuAddSubOvfEvent[0], t);
-	xe_movaps_xm(t, &s_vuAccOfOld[0]);
+	xe_movaps_xx(t, old);
 	xe_pand_xx(t, h);
 	xe_pandn_xx(h, res);
 	xe_por_xx(h, t);
 	xe_movaps_xx(res, h);
 	mVUra_clearNeededXMM(mVU->regAlloc, h);
 	mVUra_clearNeededXMM(mVU->regAlloc, t);
+	if (owned)
+		mVUra_clearNeededXMM(mVU->regAlloc, old);
 }
 
 /* MADDA/MSUBA Opcodes */
@@ -586,10 +594,10 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 		if (_XYZW_SS || _X_Y_Z_W == 0xf)
 		{
 			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
-			mVUaccOfSave(mVU, ACC);
+			const int accOld = mVUaccOfSave(mVU, ACC);
 			if (_XYZW_SS) SSE_SS[opType](mVU, ACC, Fs, tempFt, -1);
 			else          SSE_PS[opType](mVU, ACC, Fs, tempFt, -1);
-			mVUaccOfHold(mVU, ACC, _XYZW_SS);
+			mVUaccOfHold(mVU, ACC, accOld, _XYZW_SS, true);
 			mVUfusedOvfPost(mVU, ACC, fov);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, 1);
 			if (_XYZW_SS && _X_Y_Z_W != 8)
@@ -600,9 +608,9 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 			const int tempACC = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
 			xe_movaps_xx(tempACC, ACC);
-			mVUaccOfSave(mVU, ACC);
+			/* the add goes to the copy: ACC is the old value, untouched */
 			SSE_PS[opType](mVU, tempACC, Fs, tempFt, -1);
-			mVUaccOfHold(mVU, tempACC, false);
+			mVUaccOfHold(mVU, tempACC, mVUaccOfActive() ? ACC : -1, false, false);
 			mVUfusedOvfPost(mVU, tempACC, fov);
 			mVUmergeRegs(ACC, tempACC, _X_Y_Z_W, 0);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, 1);
