@@ -2030,46 +2030,103 @@ void recPDIVBW(void)
 
 /* upper word of each doubleword in LO and HI is undocumented/undefined */
 /* contains the upper multiplication result (before the addition with the lower multiplication result) */
+/* PMULTH/PMADDH/PMSUBH: the eight halfword products of rs and rt, as */
+/* 32-bit words, lo = {p0, p1, p4, p5} and hi = {p2, p3, p6, p7}. rs and rt */
+/* are shuffled to that order before multiplying, so one unpack each puts */
+/* the product halves together. hi is also the shuffled-rt scratch, and h */
+/* is written only after rs and rt are read, so it may be rd. */
+static void recPMULH_halves(int info, int lo, int hi, int h)
+{
+	xe_pshufd_xxi(lo, EEREC_S, 0xd8); /* S0, S1, S4, S5, S2, S3, S6, S7 */
+	xe_pshufd_xxi(hi, EEREC_T, 0xd8); /* T0, T1, T4, T5, T2, T3, T6, T7 */
+	xe_movdqa_xx(h, lo);
+	xe_pmulhw_xx(h, hi);
+	xe_pmullw_xx(lo, hi);
+	xe_movdqa_xx(hi, lo);
+	xe_punpcklwd_xx(lo, h); /* 0,1,4,5 */
+	xe_punpckhwd_xx(hi, h); /* 2,3,6,7 */
+}
+
+/* rd = {LO[0], HI[0], LO[2], HI[2]} */
+static void recPMULH_rd(int info, int tmp)
+{
+	xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88);
+	xe_pshufd_xxi(tmp, EEREC_HI, 0x88);
+	xe_punpckldq_xx(EEREC_D, tmp);
+}
+
+static void recPMADDH_sub(int sub)
+{
+	int info = eeRecompileCodeXMM((_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_READS | XMMINFO_READT | XMMINFO_READLO | XMMINFO_READHI | XMMINFO_WRITELO | XMMINFO_WRITEHI);
+	int t0reg = _allocTempXMMreg(XMMT_INT);
+	int t1reg = _allocTempXMMreg(XMMT_INT);
+	int t2reg = _Rd_ ? -1 : _allocTempXMMreg(XMMT_INT);
+
+	recPMULH_halves(info, t0reg, t1reg, _Rd_ ? EEREC_D : t2reg);
+	if (sub)
+	{
+		xe_psubd_xx(EEREC_LO, t0reg);
+		xe_psubd_xx(EEREC_HI, t1reg);
+	}
+	else
+	{
+		xe_paddd_xx(EEREC_LO, t0reg);
+		xe_paddd_xx(EEREC_HI, t1reg);
+	}
+	if (_Rd_)
+		recPMULH_rd(info, t0reg);
+
+	if (t2reg >= 0)
+		_freeXMMreg(t2reg);
+	_freeXMMreg(t0reg);
+	_freeXMMreg(t1reg);
+	_clearNeededXMMregs();
+}
+
+/* PHMADH/PHMSBH: sums (or differences) in src, upper-halfword products */
+/* (or their NOT) in prod. LO = {r0, p0, r2, p2}, HI = {r1, p1, r3, p3}, */
+/* both read straight from src, which may be LO or HI. */
+static void recPHMxxH_split(int info, int src, int prod)
+{
+	xe_pshufd_xxi(prod, prod, 0xd8);
+	if (src == EEREC_LO)
+	{
+		xe_pshufd_xxi(EEREC_HI, src, 0xd8);
+		xe_pshufd_xxi(EEREC_LO, src, 0xd8);
+	}
+	else
+	{
+		xe_pshufd_xxi(EEREC_LO, src, 0xd8);
+		xe_pshufd_xxi(EEREC_HI, src, 0xd8);
+	}
+	xe_punpckldq_xx(EEREC_LO, prod);
+	xe_punpckhdq_xx(EEREC_HI, prod);
+}
+
 void recPHMADH(void)
 {
 	int info = eeRecompileCodeXMM((_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
 	int t0reg = _allocTempXMMreg(XMMT_INT);
+	int sums = _Rd_ ? EEREC_D : EEREC_HI;
 
+	/* upper halfword products */
 	xe_movdqa_xx(t0reg, EEREC_S);
 	xe_psrld_xi(t0reg, 16);
 	xe_pslld_xi(t0reg, 16);
 	xe_pmaddwd_xx(t0reg, EEREC_T);
 
-	if (_Rd_)
-	{
-		if (EEREC_D == EEREC_S)
-		{
-			xe_pmaddwd_xx(EEREC_D, EEREC_T);
-		}
-		else if (EEREC_D == EEREC_T)
-		{
-			xe_pmaddwd_xx(EEREC_D, EEREC_S);
-		}
-		else
-		{
-			xe_movdqa_xx(EEREC_D, EEREC_T);
-			xe_pmaddwd_xx(EEREC_D, EEREC_S);
-		}
-		xe_movdqa_xx(EEREC_LO, EEREC_D);
-	}
+	/* sums of both products; rd gets them as they are */
+	if (sums == EEREC_S)
+		xe_pmaddwd_xx(sums, EEREC_T);
+	else if (sums == EEREC_T)
+		xe_pmaddwd_xx(sums, EEREC_S);
 	else
 	{
-		xe_movdqa_xx(EEREC_LO, EEREC_T);
-		xe_pmaddwd_xx(EEREC_LO, EEREC_S);
+		xe_movdqa_xx(sums, EEREC_T);
+		xe_pmaddwd_xx(sums, EEREC_S);
 	}
 
-	xe_movdqa_xx(EEREC_HI, EEREC_LO);
-
-	xe_shufps_xxi(EEREC_LO, t0reg, 0x88);
-	xe_shufps_xxi(EEREC_LO, EEREC_LO, 0xd8);
-
-	xe_shufps_xxi(EEREC_HI, t0reg, 0xdd);
-	xe_shufps_xxi(EEREC_HI, EEREC_HI, 0xd8);
+	recPHMxxH_split(info, sums, t0reg);
 
 	_freeXMMreg(t0reg);
 	_clearNeededXMMregs();
@@ -2077,63 +2134,7 @@ void recPHMADH(void)
 
 void recPMSUBH(void)
 {
-	int info = eeRecompileCodeXMM((_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_READS | XMMINFO_READT | XMMINFO_READLO | XMMINFO_READHI | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	int t0reg = _allocTempXMMreg(XMMT_INT);
-	int t1reg = _allocTempXMMreg(XMMT_INT);
-
-	if (!_Rd_)
-	{
-		xe_pxor_xx(t0reg, t0reg);
-		xe_pshufd_xxi(t1reg, EEREC_S, 0xd8); /* S0, S1, S4, S5, S2, S3, S6, S7 */
-		xe_punpcklwd_xx(t1reg, t0reg); /* S0, 0, S1, 0, S4, 0, S5, 0 */
-		xe_pshufd_xxi(t0reg, EEREC_T, 0xd8); /* T0, T1, T4, T5, T2, T3, T6, T7 */
-		xe_punpcklwd_xx(t0reg, t0reg); /* T0, T0, T1, T1, T4, T4, T5, T5 */
-		xe_pmaddwd_xx(t0reg, t1reg); /* S0*T0+0*T0, S1*T1+0*T1, S4*T4+0*T4, S5*T5+0*T5 */
-
-		xe_psubd_xx(EEREC_LO, t0reg);
-
-		xe_pxor_xx(t0reg, t0reg);
-		xe_pshufd_xxi(t1reg, EEREC_S, 0xd8); /* S0, S1, S4, S5, S2, S3, S6, S7 */
-		xe_punpckhwd_xx(t1reg, t0reg); /* S2, 0, S3, 0, S6, 0, S7, 0 */
-		xe_pshufd_xxi(t0reg, EEREC_T, 0xd8); /* T0, T1, T4, T5, T2, T3, T6, T7 */
-		xe_punpckhwd_xx(t0reg, t0reg); /* T2, T2, T3, T3, T6, T6, T7, T7 */
-		xe_pmaddwd_xx(t0reg, t1reg); /* S2*T2+0*T2, S3*T3+0*T3, S6*T6+0*T6, S7*T7+0*T7 */
-
-		xe_psubd_xx(EEREC_HI, t0reg);
-	}
-	else
-	{
-		xe_movdqa_xx(t0reg, EEREC_S);
-		xe_movdqa_xx(t1reg, EEREC_S);
-
-		xe_pmullw_xx(t0reg, EEREC_T);
-		xe_pmulhw_xx(t1reg, EEREC_T);
-		xe_movdqa_xx(EEREC_D, t0reg);
-
-		/* 0-3 */
-		xe_punpcklwd_xx(t0reg, t1reg);
-		/* 4-7 */
-		xe_punpckhwd_xx(EEREC_D, t1reg);
-		xe_movdqa_xx(t1reg, t0reg);
-
-		/* 0,1,4,5, L->H */
-		xe_punpcklqdq_xx(t0reg, EEREC_D);
-		/* 2,3,6,7, L->H */
-		xe_punpckhqdq_xx(t1reg, EEREC_D);
-
-		xe_psubd_xx(EEREC_LO, t0reg);
-		xe_psubd_xx(EEREC_HI, t1reg);
-
-		/* 0,2,4,6, L->H */
-		xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88);
-		xe_pshufd_xxi(t0reg, EEREC_HI, 0x88);
-		xe_punpckldq_xx(EEREC_D, t0reg);
-	}
-
-	_freeXMMreg(t0reg);
-	_freeXMMreg(t1reg);
-
-	_clearNeededXMMregs();
+	recPMADDH_sub(1);
 }
 
 /* upper word of each doubleword in LO and HI is undocumented/undefined */
@@ -2142,7 +2143,7 @@ void recPHMSBH(void)
 {
 	int info = eeRecompileCodeXMM((_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
 	int t0reg = _allocTempXMMreg(XMMT_INT);
-
+	/* LO = upper, HI = lower halfword products */
 	xe_pcmpeqd_xx(EEREC_LO, EEREC_LO);
 	xe_psrld_xi(EEREC_LO, 16);
 	xe_movdqa_xx(EEREC_HI, EEREC_S);
@@ -2151,21 +2152,14 @@ void recPHMSBH(void)
 	xe_pslld_xi(EEREC_LO, 16);
 	xe_pand_xx(EEREC_LO, EEREC_S);
 	xe_pmaddwd_xx(EEREC_LO, EEREC_T);
-	xe_movdqa_xx(t0reg, EEREC_LO);
+
+	/* the upper words hold the NOT of the upper product (undocumented) */
+	xe_pcmpeqd_xx(t0reg, t0reg);
+	xe_pxor_xx(t0reg, EEREC_LO);
 	xe_psubd_xx(EEREC_LO, EEREC_HI);
 	if (_Rd_)
 		xe_movdqa_xx(EEREC_D, EEREC_LO);
-
-	xe_pcmpeqd_xx(EEREC_HI, EEREC_HI);
-	xe_pxor_xx(t0reg, EEREC_HI);
-
-	xe_movdqa_xx(EEREC_HI, EEREC_LO);
-
-	xe_shufps_xxi(EEREC_LO, t0reg, 0x88);
-	xe_shufps_xxi(EEREC_LO, EEREC_LO, 0xd8);
-
-	xe_shufps_xxi(EEREC_HI, t0reg, 0xdd);
-	xe_shufps_xxi(EEREC_HI, EEREC_HI, 0xd8);
+	recPHMxxH_split(info, EEREC_LO, t0reg);
 
 	_freeXMMreg(t0reg);
 	_clearNeededXMMregs();
@@ -2246,32 +2240,9 @@ void recPMULTH(void)
 	int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI);
 	int t0reg = _allocTempXMMreg(XMMT_INT);
 
-	xe_movdqa_xx(EEREC_LO, EEREC_S);
-	xe_movdqa_xx(EEREC_HI, EEREC_S);
-
-	xe_pmullw_xx(EEREC_LO, EEREC_T);
-	xe_pmulhw_xx(EEREC_HI, EEREC_T);
-	xe_movdqa_xx(t0reg, EEREC_LO);
-
-	/* 0-3 */
-	xe_punpcklwd_xx(EEREC_LO, EEREC_HI);
-	/* 4-7 */
-	xe_punpckhwd_xx(t0reg, EEREC_HI);
-
+	recPMULH_halves(info, EEREC_LO, EEREC_HI, t0reg);
 	if (_Rd_)
-	{
-		/* 0,2,4,6, L->H */
-		xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88);
-		xe_pshufd_xxi(EEREC_HI, t0reg, 0x88);
-		xe_punpcklqdq_xx(EEREC_D, EEREC_HI);
-	}
-
-	xe_movdqa_xx(EEREC_HI, EEREC_LO);
-
-	/* 0,1,4,5, L->H */
-	xe_punpcklqdq_xx(EEREC_LO, t0reg);
-	/* 2,3,6,7, L->H */
-	xe_punpckhqdq_xx(EEREC_HI, t0reg);
+		recPMULH_rd(info, t0reg);
 
 	_freeXMMreg(t0reg);
 	_clearNeededXMMregs();
@@ -2378,63 +2349,7 @@ void recPCPYLD(void)
 
 void recPMADDH(void)
 {
-	int info = eeRecompileCodeXMM((_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_READS | XMMINFO_READT | XMMINFO_READLO | XMMINFO_READHI | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	int t0reg = _allocTempXMMreg(XMMT_INT);
-	int t1reg = _allocTempXMMreg(XMMT_INT);
-
-	if (!_Rd_)
-	{
-		xe_pxor_xx(t0reg, t0reg);
-		xe_pshufd_xxi(t1reg, EEREC_S, 0xd8); /* S0, S1, S4, S5, S2, S3, S6, S7 */
-		xe_punpcklwd_xx(t1reg, t0reg); /* S0, 0, S1, 0, S4, 0, S5, 0 */
-		xe_pshufd_xxi(t0reg, EEREC_T, 0xd8); /* T0, T1, T4, T5, T2, T3, T6, T7 */
-		xe_punpcklwd_xx(t0reg, t0reg); /* T0, T0, T1, T1, T4, T4, T5, T5 */
-		xe_pmaddwd_xx(t0reg, t1reg); /* S0*T0+0*T0, S1*T1+0*T1, S4*T4+0*T4, S5*T5+0*T5 */
-
-		xe_paddd_xx(EEREC_LO, t0reg);
-
-		xe_pxor_xx(t0reg, t0reg);
-		xe_pshufd_xxi(t1reg, EEREC_S, 0xd8); /* S0, S1, S4, S5, S2, S3, S6, S7 */
-		xe_punpckhwd_xx(t1reg, t0reg); /* S2, 0, S3, 0, S6, 0, S7, 0 */
-		xe_pshufd_xxi(t0reg, EEREC_T, 0xd8); /* T0, T1, T4, T5, T2, T3, T6, T7 */
-		xe_punpckhwd_xx(t0reg, t0reg); /* T2, T2, T3, T3, T6, T6, T7, T7 */
-		xe_pmaddwd_xx(t0reg, t1reg); /* S2*T2+0*T2, S3*T3+0*T3, S6*T6+0*T6, S7*T7+0*T7 */
-
-		xe_paddd_xx(EEREC_HI, t0reg);
-	}
-	else
-	{
-		xe_movdqa_xx(t0reg, EEREC_S);
-		xe_movdqa_xx(t1reg, EEREC_S);
-
-		xe_pmullw_xx(t0reg, EEREC_T);
-		xe_pmulhw_xx(t1reg, EEREC_T);
-		xe_movdqa_xx(EEREC_D, t0reg);
-
-		/* 0-3 */
-		xe_punpcklwd_xx(t0reg, t1reg);
-		/* 4-7 */
-		xe_punpckhwd_xx(EEREC_D, t1reg);
-		xe_movdqa_xx(t1reg, t0reg);
-
-		/* 0,1,4,5, L->H */
-		xe_punpcklqdq_xx(t0reg, EEREC_D);
-		/* 2,3,6,7, L->H */
-		xe_punpckhqdq_xx(t1reg, EEREC_D);
-
-		xe_paddd_xx(EEREC_LO, t0reg);
-		xe_paddd_xx(EEREC_HI, t1reg);
-
-		/* 0,2,4,6, L->H */
-		xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88);
-		xe_pshufd_xxi(t0reg, EEREC_HI, 0x88);
-		xe_punpckldq_xx(EEREC_D, t0reg);
-	}
-
-	_freeXMMreg(t0reg);
-	_freeXMMreg(t1reg);
-
-	_clearNeededXMMregs();
+	recPMADDH_sub(0);
 }
 
 /*********************************************************

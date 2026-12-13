@@ -407,3 +407,6 @@ tests/eemuldiv/.obj/
 tests/eemmiword/eemmiword
 tests/eemmiword/eemmiword.exe
 tests/eemmiword/.obj/
+tests/eemmihalf/eemmihalf
+tests/eemmihalf/eemmihalf.exe
+tests/eemmihalf/.obj/
