@@ -43,6 +43,25 @@
 #if defined(__AVX2__)
 #define GS_BLOCK_AVX2 1
 #endif
+/* AVX-512 (x86-64-v4: F, BW, DQ, VL) where it measures faster than the
+ * AVX2 path (tools/gsblockbench): the 4-bit palette expansion. The AVX2
+ * build compiles it as a function of its own, targeted at AVX-512 alone
+ * (GS_BLOCK_AVX512_FN), for its caller to choose once from the CPU's
+ * features; a build for AVX-512 throughout uses it directly. */
+#if defined(GS_BLOCK_AVX2)
+#if defined(__AVX512F__) && defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512DQ__)
+#define GS_BLOCK_AVX512 1
+#define GS_BLOCK_HAVE_AVX512 1
+#define GS_BLOCK_AVX512_FN
+#elif defined(__GNUC__) || defined(__clang__)
+#define GS_BLOCK_HAVE_AVX512 1
+#define GS_BLOCK_AVX512_FN __attribute__((target("avx2,fma,bmi,bmi2,avx512f,avx512bw,avx512vl,avx512dq")))
+#elif defined(_MSC_VER)
+/* (MSVC takes AVX-512 intrinsics without /arch) */
+#define GS_BLOCK_HAVE_AVX512 1
+#define GS_BLOCK_AVX512_FN
+#endif
+#endif
 /* (from AVX on, unaligned loads cost what aligned ones do) */
 #if defined(__AVX__)
 #define GS_BLOCK_FAST_UNALIGNED 1
@@ -1045,6 +1064,30 @@ GS_BLOCK_INLINE void gs_block_pal_vecs8(const u32* pal, __m256i* p0, __m256i* p1
 		_mm256_store_si256((__m256i*)(d3), r3_);                                       \
 	} while (0)
 
+#ifdef GS_BLOCK_HAVE_AVX512
+/* GS_BLOCK_CLUT4_8 into one row of 32 pixels (d0..d3 of it consecutive),
+ * with the sixteen-entry palette in one register: each 128-bit half of
+ * idx widened to dwords and looked up with one vpermd, then the halves'
+ * 128-bit lanes interleaved into the same order (the first 32 bytes take
+ * indexes 0-3 and 16-19, the next 4-7 and 20-23, ...) and the row written
+ * with two 64-byte stores. Six shuffle-port operations and two stores for
+ * 32 pixels where the byte-plane form takes twelve and four, and no
+ * palette split beforehand. (The 4-bit-in-32-bit reads, block4h, write
+ * four separate rows and measured no faster this way.) */
+#define GS_BLOCK_CLUT4_ROWZ(palz, idx, row)                                                  \
+	do                                                                                       \
+	{                                                                                        \
+		__m512i a_ = _mm512_cvtepu8_epi32(_mm256_castsi256_si128(idx));                      \
+		__m512i b_ = _mm512_cvtepu8_epi32(_mm256_extracti128_si256((idx), 1));               \
+		a_ = _mm512_permutexvar_epi32(a_, (palz));                                           \
+		b_ = _mm512_permutexvar_epi32(b_, (palz));                                           \
+		_mm512_storeu_si512((void*)(row),                                                    \
+			_mm512_permutex2var_epi64(a_, _mm512_set_epi64(11, 10, 3, 2, 9, 8, 1, 0), b_));    \
+		_mm512_storeu_si512((void*)((u8*)(row) + 64),                                        \
+			_mm512_permutex2var_epi64(a_, _mm512_set_epi64(15, 14, 7, 6, 13, 12, 5, 4), b_));  \
+	} while (0)
+#endif
+
 #endif
 
 /* ---- expanding a block in its own layout (GSBlock::ExpandBlock*) ---- */
@@ -1564,8 +1607,44 @@ GS_BLOCK_INLINE void gs_block_read_and_expand_block8_32(const u8* src, u8* dst, 
 #endif
 }
 
+#ifdef GS_BLOCK_HAVE_AVX512
+/* gs_block_read_and_expand_block4_32's AVX2 path with the AVX-512 lookup */
+GS_BLOCK_AVX512_FN GS_BLOCK_INLINE void gs_block_read_and_expand_block4_32_avx512(const u8* src, u8* dst, int dstpitch, const u32* pal)
+{
+	int i;
+	const __m256i* s = (const __m256i*)src;
+	const __m256i shuf = GS_BLOCK_BCAST(gs_block_palvec_mask);
+	const __m256i mask = _mm256_set1_epi32(0x0f0f0f0f);
+	const __m512i palz = _mm512_loadu_si512((const void*)pal);
+	for (i = 0; i < 2; i++)
+	{
+		int h;
+		for (h = 0; h < 2; h++, dst += dstpitch * 4)
+		{
+			__m256i v0, v1;
+			if (h == 0)
+				GS_BLOCK_LOADSW128(v0, v1, &s[i * 4 + 0], &s[i * 4 + 1]);
+			else
+				GS_BLOCK_LOADSW128(v0, v1, &s[i * 4 + 3], &s[i * 4 + 2]);
+			GS_BLOCK_SW64_8(v0, v1);
+			v0 = _mm256_shuffle_epi8(v0, shuf);
+			v1 = _mm256_shuffle_epi8(v1, shuf);
+			GS_BLOCK_CLUT4_ROWZ(palz, _mm256_and_si256(v0, mask), dst + dstpitch * 0);
+			GS_BLOCK_CLUT4_ROWZ(palz, _mm256_and_si256(v1, mask), dst + dstpitch * 1);
+			v0 = _mm256_srli_epi32(_mm256_permute4x64_epi64(v0, 0x4E), 4);
+			v1 = _mm256_srli_epi32(_mm256_permute4x64_epi64(v1, 0x4E), 4);
+			GS_BLOCK_CLUT4_ROWZ(palz, _mm256_and_si256(v0, mask), dst + dstpitch * 2);
+			GS_BLOCK_CLUT4_ROWZ(palz, _mm256_and_si256(v1, mask), dst + dstpitch * 3);
+		}
+	}
+}
+#endif
+
 GS_BLOCK_INLINE void gs_block_read_and_expand_block4_32(const u8* src, u8* dst, int dstpitch, const u32* pal)
 {
+#ifdef GS_BLOCK_AVX512
+	gs_block_read_and_expand_block4_32_avx512(src, dst, dstpitch, pal);
+#else
 	int i;
 #ifdef GS_BLOCK_AVX2
 	const __m256i* s = (const __m256i*)src;
@@ -1633,6 +1712,7 @@ GS_BLOCK_INLINE void gs_block_read_and_expand_block4_32(const u8* src, u8* dst, 
 			GS_BLOCK_CLUT4(p0, p1, p2, p3, gs_v4i_and(GS_V4I_SRL32(v3, 4), mask), d3[x + 0], d3[x + 2], d3[x + 4], d3[x + 6]);
 		}
 	}
+#endif
 #endif
 }
 

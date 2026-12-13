@@ -53,7 +53,18 @@
 #define RE16(aem, s, d, p, t0, t1) gs_block_read_and_expand_block16(aem, s, d, p, t0, t1)
 #define RE8_32(s, d, p, pal) gs_block_read_and_expand_block8_32(s, d, p, pal)
 #define RE8_32HSW(s, d, p, pal) gs_block_read_and_expand_block8_32hsw(s, d, p, pal)
+#ifdef GSBLOCK_AVX512FN
+/* The AVX2 build's AVX-512-targeted expansion (GS_BLOCK_AVX512_FN), which
+ * the core's AVX2 tier calls on an AVX-512 CPU: through a function of the
+ * same target, as the core's callers are */
+GS_BLOCK_AVX512_FN static void re4_32_avx512(const u8* s, u8* d, int p, const u32* pal)
+{
+	gs_block_read_and_expand_block4_32_avx512(s, d, p, pal);
+}
+#define RE4_32(s, d, p, pal) re4_32_avx512(s, d, p, pal)
+#else
 #define RE4_32(s, d, p, pal) gs_block_read_and_expand_block4_32(s, d, p, pal)
+#endif
 #define RE8H_32(s, d, p, pal) gs_block_read_and_expand_block8h_32(s, d, p, pal)
 #define RE8H_32HSW(s, d, p, pal) gs_block_read_and_expand_block8h_32hsw(s, d, p, pal)
 #define RE4HL_32(s, d, p, pal) gs_block_read_and_expand_block4hl_32(s, d, p, pal)

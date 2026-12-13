@@ -1,6 +1,7 @@
 #!/bin/sh
 # The multi-ISA tiers draw alike. The GS/IPU sources are built once per
-# tier (sse2, sse4, avx, avx2) and the core picks one from the CPU's
+# tier (sse2, sse4, avx, avx2, the last with AVX-512 reads where the CPU
+# has it) and the core picks one from the CPU's
 # features at startup; this relinks the built core with a cpu_features_get
 # that can hide features (mask.c), then runs tests/swdraw once per tier the
 # host can execute and requires each to pass against the golden and to
@@ -42,12 +43,16 @@ hide() { printf '0x%x' $(( ~($1) & 0xffffffff )); }
 SSE2=$(hide '(1<<7)|(1<<10)|(1<<11)|(1<<4)|(1<<12)|(1<<22)|(1<<29)')
 SSE4=$(hide '(1<<4)|(1<<12)|(1<<22)|(1<<29)')
 AVX=$(hide '(1<<12)|(1<<22)|(1<<29)')
+AVX2=$(hide '(1<<22)')
 
 failed=0
 ref=""
-for t in "avx2 0xffffffff" "avx $AVX" "sse4 $SSE4" "sse2 $SSE2"; do
+# (the avx2 tier twice: on an AVX-512 CPU it takes the AVX-512 4-bit
+# texture reads, gs_block.h's GS_BLOCK_AVX512_FN, and without one its own)
+for t in "avx512 0xffffffff" "avx2 $AVX2" "avx $AVX" "sse4 $SSE4" "sse2 $SSE2"; do
 	set -- $t
 	case $1 in
+		avx512) grep -qw avx512bw /proc/cpuinfo || { echo "skip: avx2 tier with AVX-512 reads, host lacks AVX-512"; continue; } ;;
 		avx2) grep -qw avx2 /proc/cpuinfo || { echo "skip: avx2 tier, host lacks it"; continue; } ;;
 		avx)  grep -qw avx /proc/cpuinfo || { echo "skip: avx tier, host lacks it"; continue; } ;;
 		sse4) grep -qw sse4_1 /proc/cpuinfo || { echo "skip: sse4 tier, host lacks it"; continue; } ;;

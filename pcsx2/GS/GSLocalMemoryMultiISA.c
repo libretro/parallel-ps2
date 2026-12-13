@@ -864,6 +864,15 @@ static void lm_read_texture16(gs_local_memory* mem, const gs_offset* off, const 
 }
 LM_READ_TEXTURE(lm_read_texture8, gs_swizzle8, 32, gs_block_read_and_expand_block8_32(src, read_dst, dstpitch, pal))
 LM_READ_TEXTURE(lm_read_texture4, gs_swizzle4, 32, gs_block_read_and_expand_block4_32(src, read_dst, dstpitch, pal))
+#if defined(GS_BLOCK_HAVE_AVX512) && !defined(GS_BLOCK_AVX512)
+/* The AVX2 tier's 4-bit reads for an AVX-512 CPU (gs_block.h's
+ * GS_BLOCK_AVX512_FN), chosen once in gs_lm_populate below */
+#define LM_HAVE_AVX512_READS 1
+GS_BLOCK_AVX512_FN static void lm_read_texture4_avx512(gs_local_memory* mem, const gs_offset* off, const int r[4],
+	u8* dst, int dstpitch, const GIFRegTEXA* TEXA);
+LM_READ_TEXTURE(lm_read_texture4_avx512, gs_swizzle4, 32,
+	gs_block_read_and_expand_block4_32_avx512(src, read_dst, dstpitch, pal))
+#endif
 LM_READ_TEXTURE(lm_read_texture8h, gs_swizzle32, 32,
 	gs_block_read_and_expand_block8h_32(src, read_dst, dstpitch, pal))
 LM_READ_TEXTURE(lm_read_texture4hl, gs_swizzle32, 32,
@@ -921,6 +930,11 @@ LM_READ_BLOCK(lm_read_block16, if (TEXA->AEM) gs_block_read_and_expand_block16(1
 	else gs_block_read_and_expand_block16(0, src, dst, dstpitch, TEXA->TA0, TEXA->TA1))
 LM_READ_BLOCK(lm_read_block8, gs_block_read_and_expand_block8_32(src, dst, dstpitch, pal))
 LM_READ_BLOCK(lm_read_block4, gs_block_read_and_expand_block4_32(src, dst, dstpitch, pal))
+#ifdef LM_HAVE_AVX512_READS
+GS_BLOCK_AVX512_FN static void lm_read_block4_avx512(const gs_local_memory* mem, u32 bp, u8* dst, int dstpitch,
+	const GIFRegTEXA* TEXA);
+LM_READ_BLOCK(lm_read_block4_avx512, gs_block_read_and_expand_block4_32_avx512(src, dst, dstpitch, pal))
+#endif
 LM_READ_BLOCK(lm_read_block8h, gs_block_read_and_expand_block8h_32(src, dst, dstpitch, pal))
 LM_READ_BLOCK(lm_read_block4hl, gs_block_read_and_expand_block4hl_32(src, dst, dstpitch, pal))
 LM_READ_BLOCK(lm_read_block4hh, gs_block_read_and_expand_block4hh_32(src, dst, dstpitch, pal))
@@ -1024,6 +1038,13 @@ void LM_POPULATE(void)
 		t[PSMT8].rtxb  = lm_read_block8_hsw;
 		t[PSMT8H].rtxb = lm_read_block8h_hsw;
 	}
+#ifdef LM_HAVE_AVX512_READS
+	if (CPU_HAS_AVX512)
+	{
+		t[PSMT4].rtx  = lm_read_texture4_avx512;
+		t[PSMT4].rtxb = lm_read_block4_avx512;
+	}
+#endif
 }
 
 /* What one build holds for all: the first tier's, or the native build's */
