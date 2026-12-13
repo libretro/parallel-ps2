@@ -49,7 +49,8 @@ RefSource* RefTC::CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, R
 
 	if (dst && page_gather)
 	{
-		/* The read's pages, each copied from its place in the target to
+		/* Corrected partial-page oracle: never copy past the allocation.
+		 * The read's pages, each copied from its place in the target to
 		 * its place in the read. The texture runs from texel 0 to the end
 		 * of the pages read; what is not a page of the target stays clear. */
 		const GSVector2i& pgs = psm.pgs;
@@ -76,21 +77,23 @@ RefSource* RefTC::CreateSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, R
 				const u32 block = TEX0.TBP0 + static_cast<u32>(py * static_cast<int>(bw) + px) * GS_BLOCKS_PER_PAGE;
 				u32 n;
 				int sx, sy;
+				const int cw = pcsx2_min_i(pgs.x, w - px * pgs.x);
+				const int ch = pcsx2_min_i(pgs.y, h - py * pgs.y);
 				if (block < dst->m_TEX0.TBP0 || block >= dst->UnwrappedEndBlock() || px * pgs.x >= w || py * pgs.y >= h)
 					continue;
 				n = (block - dst->m_TEX0.TBP0) >> 5;
 				sx = static_cast<int>((n % tbw) * pgs.x);
 				sy = static_cast<int>((n / tbw) * pgs.y);
-				if (sx + pgs.x > dst->m_unscaled_size.x || sy + pgs.y > dst->m_unscaled_size.y)
+				if (sx + cw > dst->m_unscaled_size.x || sy + ch > dst->m_unscaled_size.y)
 					continue;
 				if (dst->m_rt_alpha_scale)
 				{
-					const GSVector4 sRectF = GSVector4(sx, sy, sx + pgs.x, sy + pgs.y) * GSVector4(scale) / GSVector4(dst->m_texture->GetWidth(), dst->m_texture->GetHeight()).xyxy();
-					const GSVector4 dRect = GSVector4(px * pgs.x, py * pgs.y, (px + 1) * pgs.x, (py + 1) * pgs.y) * GSVector4(scale);
+					const GSVector4 sRectF = GSVector4(sx, sy, sx + cw, sy + ch) * GSVector4(scale) / GSVector4(dst->m_texture->GetWidth(), dst->m_texture->GetHeight()).xyxy();
+					const GSVector4 dRect = GSVector4(px * pgs.x, py * pgs.y, px * pgs.x + cw, py * pgs.y + ch) * GSVector4(scale);
 					g_ref_device.StretchRect(dst->m_texture, sRectF, dTex, dRect, ShaderConvert::RTA_DECORRECTION, false);
 				}
 				else
-					g_ref_device.CopyRect(dst->m_texture, dTex, GSVector4i(GSVector4(sx, sy, sx + pgs.x, sy + pgs.y) * GSVector4(scale)),
+					g_ref_device.CopyRect(dst->m_texture, dTex, GSVector4i(GSVector4(sx, sy, sx + cw, sy + ch) * GSVector4(scale)),
 						static_cast<int>(px * pgs.x * scale), static_cast<int>(py * pgs.y * scale));
 			}
 		}

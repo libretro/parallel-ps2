@@ -109,29 +109,32 @@ static bool gather_pages(const gs_tc_sources_env* e, const gs_tc_source_args* a,
 			const u32 block = gs_tc_source_args_base(a) + (u32)(py * (int)bw + px) * GS_BLOCKS_PER_PAGE;
 			gs_texture* const sTex = tex_of(dst->m_texture);
 			u32 n;
-			int sx, sy;
+			int sx, sy, cw, ch;
 			if (block < dst->m_base_block || block >= gs_tc_surface_unwrapped_end((const gs_tc_surface*)dst) || px * pgs.x >= w ||
 				py * pgs.y >= h)
 				continue;
+			/* The final page may be only a fragment of the texture. */
+			cw = imin(pgs.x, w - px * pgs.x);
+			ch = imin(pgs.y, h - py * pgs.y);
 			n = (block - dst->m_base_block) >> 5;
 			sx = (int)((n % tbw) * (u32)pgs.x);
 			sy = (int)((n / tbw) * (u32)pgs.y);
-			if (sx + pgs.x > dst->m_unscaled_size.x || sy + pgs.y > dst->m_unscaled_size.y)
+			if (sx + cw > dst->m_unscaled_size.x || sy + ch > dst->m_unscaled_size.y)
 				continue;
 			if (dst->m_rt_alpha_scale)
 			{
 				gs_rectf sr, dr;
 				rectf(&sr, (float)sx * scale / (float)sTex->m_size.x, (float)sy * scale / (float)sTex->m_size.y,
-					(float)(sx + pgs.x) * scale / (float)sTex->m_size.x, (float)(sy + pgs.y) * scale / (float)sTex->m_size.y);
-				rectf(&dr, (float)(px * pgs.x) * scale, (float)(py * pgs.y) * scale, (float)((px + 1) * pgs.x) * scale,
-					(float)((py + 1) * pgs.y) * scale);
+					(float)(sx + cw) * scale / (float)sTex->m_size.x, (float)(sy + ch) * scale / (float)sTex->m_size.y);
+				rectf(&dr, (float)(px * pgs.x) * scale, (float)(py * pgs.y) * scale, (float)(px * pgs.x + cw) * scale,
+					(float)(py * pgs.y + ch) * scale);
 				stretch_rect(sTex, &sr, dTex, &dr, GS_SHADER_CONVERT_RTA_DECORRECTION);
 			}
 			else
 			{
 				gs_recti r;
-				recti(&r, (int)((float)sx * scale), (int)((float)sy * scale), (int)((float)(sx + pgs.x) * scale),
-					(int)((float)(sy + pgs.y) * scale));
+				recti(&r, (int)((float)sx * scale), (int)((float)sy * scale), (int)((float)(sx + cw) * scale),
+					(int)((float)(sy + ch) * scale));
 				copy_rect(sTex, dTex, &r, (u32)(int)((float)(px * pgs.x) * scale), (u32)(int)((float)(py * pgs.y) * scale));
 			}
 		}

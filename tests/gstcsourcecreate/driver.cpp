@@ -61,6 +61,8 @@ static u64 s_cmem;
 static u32 s_clut[256];
 static gs_texture s_gpu_clut;
 static unsigned s_seed;
+static bool s_check_gather;
+static u64 s_gather_area;
 
 void RefLog(long long a, long long b, long long c, long long d, long long e)
 {
@@ -163,10 +165,22 @@ retro_log_printf_t log_cb = log_any;
 
 static void dev_copy_rect(gs_device*, gs_texture* s, gs_texture* d, const gs_recti* r, u32 x, u32 y)
 {
+	if (s_check_gather)
+	{
+		CHECK(r->x >= 0 && r->y >= 0 && r->z <= s->m_size.x && r->w <= s->m_size.y, "gather source bounds", 0);
+		CHECK((u64)x + r->z - r->x <= (u64)d->m_size.x && (u64)y + r->w - r->y <= (u64)d->m_size.y, "gather destination bounds", 0);
+		s_gather_area += (u64)(r->z-r->x)*(u64)(r->w-r->y);
+	}
 	logw(51, RefTexId(s) * 100 + RefTexId(d), RefRect(&r->x), x, y);
 }
 static void dev_stretch_rect(gs_device*, gs_texture* s, const gs_rectf* sr, gs_texture* d, const gs_rectf* dr, int shader, bool linear)
 {
+	if (s_check_gather)
+	{
+		CHECK(sr->x >= 0 && sr->y >= 0 && sr->z <= 1 && sr->w <= 1, "gather normalized source bounds", 0);
+		CHECK(dr->x >= 0 && dr->y >= 0 && dr->z <= d->m_size.x && dr->w <= d->m_size.y, "gather stretch destination bounds", 0);
+		s_gather_area += (u64)((dr->z-dr->x)*(dr->w-dr->y));
+	}
 	logw(50, RefTexId(s) * 100 + RefTexId(d), RefF4(&sr->x), RefF4(&dr->x), shader * 2 + linear);
 }
 static void dev_convert_indexed(gs_device*, gs_texture* s, float scale, u32 x, u32 y, u32 sbw, u32 spsm, gs_texture* d, u32 dbw, u32 dpsm)
@@ -362,6 +376,52 @@ static void sig_world(std::vector<long long>& v, int wi)
 	v.push_back(w->map.count);
 }
 
+static void keep_source(gs_tc_source*) {}
+
+/* The device callbacks independently check bounds and exact written area.
+ * The allocation is smaller than a page in either or both dimensions. */
+static void gather_fragments()
+{
+	static const int scales[3] = {1,2,8};
+	int si, alpha, tw, th, width, height, scale, cases = 0;
+	gs_tc_source_args a;
+	gs_tc_source* src;
+	RefTarget* t;
+	gs_tc_region region;
+	u64 memory;
+	s_check_gather = true;
+	for (si=0;si<3;si++)
+		for (alpha=0;alpha<2;alpha++)
+			for (tw=0;tw<=7;tw++)
+				for (th=0;th<=7;th++)
+				{
+					make_world(4096);
+					s_seed = 0x3fffffffu; s_cur=0; s_ctemp=nullptr; s_cmem=1000000;
+					scale=scales[si]; width=1<<tw; height=1<<th;
+					t=&s_w[0].t[0];
+					t->m_TEX0=tex0(4096,10,PSMCT32,0,0); t->m_base_block=4096;
+					t->m_end_block=gs_psm_end_block(4096,10,PSMCT32,640,224);
+					t->m_unscaled_size.x=640;t->m_unscaled_size.y=224;t->m_scale=(float)scale;
+					t->m_rt_alpha_scale=alpha!=0;t->m_32_bits_fmt=true;
+					s_w[0].ttex[0].m_size.x=640*scale;s_w[0].ttex[0].m_size.y=224*scale;
+					memset(&a,0,sizeof(a));a.TEX0=tex0(4096+15*32,1,PSMCT32,tw,th);
+					a.r[2]=width;a.r[3]=height;
+					region=gs_tc_region_create(a.TEX0,a.CLAMP);s_gather_area=0;
+					src=gs_tc_create_source(&s_env,&a,t,false,0,0,1,region,nullptr);
+					CHECK(src != nullptr,"gather source made",cases);
+					CHECK(s_gather_area == (u64)width*height*scale*scale,"gather exact destination area",cases);
+					if(src)
+					{
+						CHECK(src->m_unscaled_size.x==width && src->m_unscaled_size.y==height,"gather native dimensions",cases);
+						gs_tc_source_map_remove_all(&s_w[0].map,keep_source);
+						src->m_shared_texture=true;memory=0;gs_tc_source_delete(src,&memory);
+					}
+					cases++;
+				}
+	s_check_gather=false;
+	printf("  page fragments: %d cases, exact coverage and bounds\n",cases);
+}
+
 int main(int argc, char** argv)
 {
 	const int n = argc > 1 ? atoi(argv[1]) : 40000;
@@ -400,6 +460,7 @@ int main(int argc, char** argv)
 	s_env.channel_shuffle = c_shuffle;
 	s_env.draw_query = c_draw_query;
 	g_ref_clut = s_clut;
+	gather_fragments();
 
 	for (i = 0; i < n; i++)
 	{
