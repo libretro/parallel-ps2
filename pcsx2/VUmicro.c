@@ -225,3 +225,31 @@ unsigned ps2_audit_vu_memhash(int unit)
 		h = (h ^ vu->Mem[i]) * 16777619u;
 	return h;
 }
+
+/* VU0's VF, ACC, Q, P and I for COP2 macro audits, whose EE regs_io does
+ * not carry them (tests/vuclampsrc).
+ * io layout: VF[0..31] 16 bytes each | ACC 16 | Q 4 | P 4 | I 4 */
+PS2_AUDIT_EXPORT
+void ps2_audit_vu_regs(int unit, int write, unsigned char* io)
+{
+	VURegs* vu = &vuRegs[unit];
+	if (write)
+	{
+		memcpy(vu->VF, io, 512);
+		vu->VF[0].f.x = 0; vu->VF[0].f.y = 0; vu->VF[0].f.z = 0; vu->VF[0].f.w = 1.0f;
+		memcpy(&vu->ACC, io + 512, 16);
+		memcpy(&vu->VI[REG_Q].UL, io + 528, 4);
+		memcpy(&vu->q.UL, io + 528, 4);
+		memcpy(&vu->VI[REG_P].UL, io + 532, 4);
+		memcpy(&vu->p.UL, io + 532, 4);
+		memcpy(&vu->VI[REG_I].UL, io + 536, 4);
+	}
+	else
+	{
+		memcpy(io, vu->VF, 512);
+		memcpy(io + 512, &vu->ACC, 16);
+		memcpy(io + 528, &vu->VI[REG_Q].UL, 4);
+		memcpy(io + 532, &vu->VI[REG_P].UL, 4);
+		memcpy(io + 536, &vu->VI[REG_I].UL, 4);
+	}
+}

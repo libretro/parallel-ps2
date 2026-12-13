@@ -236,6 +236,27 @@ void ps2_audit_ee_clamp(int mode)
 	EmuConfig.Cpu.Recompiler.fpuFullMode      = (mode >= 3);
 }
 
+/* The VU clamp mode GameDB's vu0ClampMode/vu1ClampMode set (0 none,
+ * 1 normal, 2 extra, 3 extra + preserve sign), for tests/vuclampsrc;
+ * microprograms compiled after it follow it. */
+PS2_AUDIT_EXPORT
+void ps2_audit_vu_clamp(int unit, int mode)
+{
+	if (unit == 0)
+	{
+		EmuConfig.Cpu.Recompiler.vu0Overflow      = (mode >= 1);
+		EmuConfig.Cpu.Recompiler.vu0ExtraOverflow = (mode >= 2);
+		EmuConfig.Cpu.Recompiler.vu0SignOverflow  = (mode >= 3);
+	}
+	else
+	{
+		EmuConfig.Cpu.Recompiler.vu1Overflow      = (mode >= 1);
+		EmuConfig.Cpu.Recompiler.vu1ExtraOverflow = (mode >= 2);
+		EmuConfig.Cpu.Recompiler.vu1SignOverflow  = (mode >= 3);
+	}
+	emu_config_sync_hot();
+}
+
 u32 emu_hot;
 s32 emu_hot_ee_cycle_rate;
 u32 emu_hot_ee_cycle_skip;

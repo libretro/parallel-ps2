@@ -56,8 +56,10 @@ mVUop(mVU_DIV)
 		uint8_t* ajmp;
 		uint8_t* bjmp;
 		uint8_t* djmp;
-		if (_Ftf_) Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, (1 << (3 - _Ftf_)), 1);
-		else       Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, -1, 0, 1);
+		/* Ft.x is used in place unless the divide's operand clamp will run
+		 * on it: then a copy, so the guest Ft keeps its bits */
+		if (_Ftf_ || (clampE && !CHECK_VU_EXACTDIV)) Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, (1 << (3 - _Ftf_)), 1);
+		else                                         Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, -1, 0, 1);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), 1);
 		t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 

@@ -213,8 +213,10 @@ mVUop(mVU_DIV)
 		a64r Fs;
 		a64r t1;
 		a64r Ft;
-		if (_Ftf_) Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, (1 << (3 - _Ftf_)), true);
-		else       Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, -1, 0, true);
+		/* Ft.x is used in place unless the divide's operand clamp will run
+		 * on it: then a copy, so the guest Ft keeps its bits */
+		if (_Ftf_ || (clampE && !CHECK_VU_EXACTDIV)) Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, (1 << (3 - _Ftf_)), true);
+		else                                         Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, -1, 0, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), true);
 		t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
 

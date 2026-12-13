@@ -432,10 +432,17 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 	{
 		int bcLane = -1;
 		a64r Fs, Ft, ACC, tempFt;
+		bool accClamp;
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, true);
 
 		mVU->ovfDetectOK = true;
-		ACC = mVUra_allocReg(mVU->regAlloc, 32, -1, 0, true);
+		/* ACC is only read: where a clamp below will run on it (the cACC
+		 * clamp, or mVUclampedArith's operand clamp on the add), take a
+		 * copy so the guest ACC keeps its bits. */
+		accClamp = ((clampType & cACC) && !clampE && (CHECK_VU_OVERFLOW(mVU->index) || CHECK_VU_SIGN_OVERFLOW(mVU->index)))
+			|| clampE;
+		if (accClamp) ACC = mVUra_allocReg(mVU->regAlloc, 32, 0, 0xf, true);
+		else          ACC = mVUra_allocReg(mVU->regAlloc, 32, -1, 0, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, _Fd_, _X_Y_Z_W, true);
 
 		if (_XYZW_SS2)
@@ -459,7 +466,7 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 			SSE_PS[0](mVU, Fs, ACC, tempFt, xEmptyReg);
 		}
 
-		if (_XYZW_SS2)
+		if (_XYZW_SS2 && !accClamp)
 			mVUshufflePS(ACC, ACC, shuffleSS(_X_Y_Z_W));
 
 		mVUupdateFlags(mVU, Fs, tempFt, xEmptyReg, true);
