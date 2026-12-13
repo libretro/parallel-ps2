@@ -503,9 +503,62 @@
           "desired_tex0": "0x20016a2599408040",
           "tint_rgb": null,
           "review_id": 12
+        },
+        {
+          "original_tex0": "0x20016a6691408380",
+          "original_clamp": "0x3c000000fb",
+          "authored_tex0": "0x20016ec69d408080",
+          "authored_clamp": "0x13c101fc40a",
+          "original_rectangle": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "target_rectangle": [
+            64,
+            16,
+            128,
+            80
+          ],
+          "desired_tex0": "0x200164469d408080",
+          "tint_rgb": [
+            173,
+            161,
+            157
+          ],
+          "review_id": 9
+        },
+        {
+          "original_tex0": "0x20016e8e9d4081c0",
+          "original_clamp": "0x17c5003c00a",
+          "authored_tex0": "0x20016e069d4081c0",
+          "authored_clamp": "0x7c001fc60a",
+          "original_rectangle": [
+            0,
+            80,
+            16,
+            96
+          ],
+          "target_rectangle": [
+            96,
+            0,
+            128,
+            32
+          ],
+          "uv_rectangle": [
+            93,
+            3,
+            131,
+            27
+          ],
+          "desired_tex0": "0x20016e8e9d4081c0",
+          "tint_rgb": null,
+          "review_id": 10
         }
       ],
-      "legacy_recipes": []
+      "legacy_recipes": [],
+      "previous_recipe_count": 3
     },
     {
       "stage": 4,

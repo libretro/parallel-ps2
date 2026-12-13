@@ -2,7 +2,7 @@
 
 Tekken Graphics Enhancements is a separate, disabled-by-default option. It
 does not require Display Enhancements or Code Optimizations. This table covers
-81 material locations across 15 stages, using higher-resolution images already
+83 material locations across 15 stages, using higher-resolution images already
 uploaded by the game. The work audits all 20 normal stages; it does not replace
 every texture.
 No character remaps are included in this stage patch.
@@ -304,3 +304,43 @@ All 30,414 existing common-layout edits still decode to the same words.
 Live captures are USA v2.00; regional source equivalence and synthetic profile
 coverage are separate evidence. Playback checks validate retained asset data,
 not every camera angle, nor performance while other jobs are running.
+
+## Approved Ling roof trim and stair-light caps
+
+Historical review #9 and #10 are approved in their revised forms. They add
+two locations in Ling's stage; their review numbers are unrelated to N9.
+
+| Review | Original -> resident source | Effective pixels | Color and texture state |
+| --- | --- | --- | --- |
+| #9 roof trim | 48 -> 151 | 16x16 -> 64x64 | reviewed resident CLUT and tint; original TFX |
+| #10 stair-light caps | 101 -> 49 | 16x16 -> 32x24 sampled | original TEX0, CLUT, TFX and vertex colors |
+
+For #10 the resident source is 32x32. The approved UV rectangle is
+[93,3,131,27], clamped to physical [96,0,128,32]; its edge extension and
+vertical crop retain the original artwork proportions. The generator permits
+a UV rectangle distinct from physical CLAMP only on clamped axes. A changed
+repeat period is rejected. Recipes without this property regenerate exactly.
+
+The discarded 64x64 #10 proposal changed DECAL to MODULATE and darkened the
+caps in both renderers: source VIF colors did not describe the post-VU colors.
+The approved 32x32 revision retains DECAL and the complete original TEX0.
+Source pixel comparisons alone cannot validate a texture-function change;
+actual in-game lighting and emitted material behavior must also be reviewed.
+
+Both locations match the owning background and upload sets in all eight
+supported release profiles. USA v2.00 roof and lamp views were compared on
+GSdx Vulkan and paraLLEl-GS. Earlier enhanced states, OFF restoration, full
+background validation and corruption rejection continue through the existing
+packed representation; no renderer path or runtime template changes are needed.
+The draws continue to borrow resident assets, with no new pixel copies,
+uploads, allocations or locks. No frame-time claims are made.
+
+Validation of these two additions: 21 patch suites; a synthetic clamped-UV
+regression that fails with the previous generator; 408 actual asset/profile/
+relocation cases and 6,144 synthetic corruption cases under ASan/UBSan;
+exact USA/Japan header regeneration; full CMake core; MinGW/Apple consuming
+units and Windows/ARM64-QEMU/Apple/C++98 fixtures. All 39,280 existing edit
+records and 34 offset arrays remain exact; 100 records are added.
+Sixteen final USA renderer runs cover two camera views on both backends,
+ON/OFF, four enhanced-state OFF restores and four 300-frame playback cases.
+The final ON images match the approved research build byte-for-byte.

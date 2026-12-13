@@ -138,6 +138,14 @@ def recipe_edits(data, mats, recipe):
     old, clamp, authored, ac, desired = (int(recipe[k], 0) for k in ('original_tex0', 'original_clamp', 'authored_tex0', 'authored_clamp', 'desired_tex0'))
     source_rect, target_rect = recipe['original_rectangle'], recipe['target_rectangle']
     check(rectangle(old, clamp) == source_rect and rectangle(authored, ac) == target_rect, 'recipe/source rectangle mismatch')
+    uv_rect = recipe.get('uv_rectangle', target_rect)
+    check(isinstance(uv_rect, list) and len(uv_rect) == 4 and
+          all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1024 for v in uv_rect) and
+          uv_rect[2] > uv_rect[0] and uv_rect[3] > uv_rect[1], 'bad UV rectangle')
+    for axis, mode in ((0, clamp & 3), (1, clamp >> 2 & 3)):
+        check(mode not in (0, 3) or
+              (uv_rect[axis] == target_rect[axis] and uv_rect[axis + 2] == target_rect[axis + 2]),
+              'UV rectangle changes the repeated period')
     check(any(t == authored and c == ac for _, t, c in mats), 'authored target missing from source background')
     image_mask = (1 << 34) - 1
     if recipe.get('legacy_extent_override'):
@@ -152,7 +160,8 @@ def recipe_edits(data, mats, recipe):
         check(old >> 35 & 3 in (0, 1) and desired >> 35 & 3 == 0, 'unsupported tint function')
     ax, ay, ar, ab = source_rect
     bx, by, br, bb = target_rect
-    sx, sy = (br - bx) / (ar - ax), (bb - by) / (ab - ay)
+    ux, uy, ur, ub = uv_rect
+    sx, sy = (ur - ux) / (ar - ax), (ub - uy) / (ab - ay)
     tw, th, nw, nh = (1 << (t >> shift & 15) for t, shift in ((old, 26), (old, 30), (desired, 26), (desired, 30)))
     nc = 0
     for mode, start, extent, shift, ls, hs in ((clamp & 3, bx, br - bx, 0, 4, 14), (clamp >> 2 & 3, by, bb - by, 2, 24, 34)):
@@ -197,7 +206,7 @@ def recipe_edits(data, mats, recipe):
             if command & 0x6f == 0x64:
                 for vertex in range(off + 4, off + 4 + size - 7, 8):
                     s, t = struct.unpack_from('<2f', data, vertex)
-                    u, v = ((s * tw - ax) * sx + bx) / nw, ((t * th - ay) * sy + by) / nh
+                    u, v = ((s * tw - ax) * sx + ux) / nw, ((t * th - ay) * sy + uy) / nh
                     check(all(map(math.isfinite, (s, t, u, v))), 'nonfinite UV')
                     put(vertex, struct.unpack('<I', struct.pack('<f', u))[0])
                     put(vertex + 4, struct.unpack('<I', struct.pack('<f', v))[0])
