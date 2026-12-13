@@ -7,10 +7,44 @@ CC=${CC:-cc}
 SANFLAGS="${SANFLAGS:-}"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
 
+# arm64 microVU: diff.c through a64.c, native on an ARM host, otherwise
+# with the cross compiler under qemu-user when both are there.
+a64() {
+	A64CC=""
+	A64RUN=""
+	case "$("$CC" -dumpmachine 2>/dev/null)" in
+	  aarch64*) A64CC="$CC"; [ "$(uname -m)" = aarch64 ] || A64RUN="${QEMU:-qemu-aarch64} -L /usr/aarch64-linux-gnu" ;;
+	  *mingw*) ;;
+	  *) if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
+	       A64CC=aarch64-linux-gnu-gcc; A64RUN="qemu-aarch64 -L /usr/aarch64-linux-gnu"
+	     fi ;;
+	esac
+	echo "== VU1 ops through arm64 microVU against the interpreter =="
+	if [ -z "$A64CC" ]; then
+		echo "  skipped: no AArch64 compiler and qemu-aarch64"
+		return 0
+	fi
+	A64OBJ="$DIR/.obja64"
+	rm -rf "$A64OBJ" && mkdir -p "$A64OBJ"
+	A64INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/common -I$ROOT/common/include -I$ROOT/libretro/libretro-common/include -I$ROOT/3rdparty -I$ROOT/3rdparty/include"
+	A64FLAGS="-std=gnu89 -O1 -g -D_GNU_SOURCE -D__LIBRETRO__ -DPCSX2_CORE"
+	for src in arm64/aVU arm64/a64emit arm64/AsmHelpers VUops VU1microInterp EmuOptions; do
+		"$A64CC" $A64FLAGS -w $A64INC -c "$ROOT/pcsx2/$src.c" -o "$A64OBJ/$(basename $src).o"
+	done
+	"$A64CC" $A64FLAGS -w -frounding-math $A64INC -c "$ROOT/pcsx2/ps2float.c" -o "$A64OBJ/ps2float.o"
+	"$A64CC" $A64FLAGS -w $A64INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$A64OBJ/memalign.o"
+	"$A64CC" $A64FLAGS -Wall -Wno-unused-function $A64INC -c "$DIR/diff.c" -o "$A64OBJ/diff.o"
+	"$A64CC" $A64FLAGS -Wall -Wno-unused-function $A64INC -c "$DIR/a64.c" -o "$A64OBJ/a64.o"
+	"$A64CC" -o "$DIR/mvuexec_a64" "$A64OBJ"/*.o -lm
+	rm -rf "$A64OBJ"
+	$A64RUN "$DIR/mvuexec_a64" || { rm -f "$DIR/mvuexec_a64"; return 1; }
+	rm -f "$DIR/mvuexec_a64"
+}
+
 echo "== VU1 micro programs through x86 microVU, run =="
 case "$("$CC" -dumpmachine 2>/dev/null)" in
   x86_64*|amd64*) ;;
-  *) echo "  skipped: the emitted code is x86-64"; exit 0 ;;
+  *) echo "  skipped: the emitted code is x86-64"; a64; exit $? ;;
 esac
 EXE=""
 RUN=""
@@ -35,5 +69,9 @@ done
 "$CC" $FLAGS -w $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$OBJ/memalign.o"
 "$CC" $SANFLAGS $LPIE -o "$DIR/mvuexec_test$EXE" "$OBJ"/*.o -lm
 rm -rf "$OBJ"
-$RUN "$DIR/mvuexec_test$EXE"
+$RUN "$DIR/mvuexec_test$EXE" || { rm -f "$DIR/mvuexec_test$EXE"; exit 1; }
 rm -f "$DIR/mvuexec_test$EXE"
+case "$("$CC" -dumpmachine 2>/dev/null)" in
+  *mingw*) ;;
+  *) a64 ;;
+esac

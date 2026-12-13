@@ -1,4 +1,4 @@
-/* x86 microVU against the VU interpreter, op by op: each case is one
+/* microVU (x86, or arm64 through a64.c) against the VU interpreter, op by op: each case is one
  * instruction in a VU1 program on random state, run through both from
  * the same start, and every architectural register, the flags and VU
  * memory compared after.
@@ -214,11 +214,15 @@ static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
 		/* The dispatcher loads VU1's MXCSR only where it differs from the
 		 * EE's, which the EE context has live; outside it, set it here
 		 * as ps2_audit_vu_exec does. */
-		extern u32 s_vuAddSubOvfEvent[4];
 		const u64 host = emu_fpcr_set_vu(1);
-		/* Every add/sub path must write the overflow-event spill its
-		 * flag block reads: poison it, so a stale read shows. */
-		memset(s_vuAddSubOvfEvent, 0xff, 16);
+#if defined(__x86_64__) || defined(_M_X64)
+		{
+			/* Every add/sub path must write the overflow-event spill its
+			 * flag block reads: poison it, so a stale read shows. */
+			extern u32 s_vuAddSubOvfEvent[4];
+			memset(s_vuAddSubOvfEvent, 0xff, 16);
+		}
+#endif
 		cpu->Execute(1000);
 		emu_fpcr_restore(host);
 		vuRegs[1].q.UL = vuRegs[1].VI[REG_Q].UL;
@@ -362,9 +366,9 @@ int vudiff_run(int trials, int verbose, int fp)
 				}
 			{
 				static const int regs[] = { REG_R, REG_I, REG_Q, REG_STATUS_FLAG, REG_MAC_FLAG, REG_CLIP_FLAG };
-		vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
-		vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
 				static const char* names[] = { "R", "I", "Q", "STATUS", "MAC", "CLIP" };
+				vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
+				vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
 				for (i = 0; i < (op->fp ? 3 : 6) && !diff; i++)
 					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL)
 					{
@@ -404,9 +408,10 @@ int vudiff_run(int trials, int verbose, int fp)
  * - ILW/ILWR with more than one dest field, which load one word: the
  *   engines take different fields, and the VU's choice is not known.
  *
- * - MAC with an O bit set going into MADDA/MSUBA: the interpreter holds
- *   ACC on that lane (ps2f_madd's acc_of, the hardware model); the
- *   recompiler does not model it.
+ * - MAC with an O bit set going into MADDA/MSUBA under the defaults:
+ *   the interpreter holds ACC on that lane (ps2f_madd's acc_of, the
+ *   hardware model); x86 microVU models it under the accuracy options
+ *   only.
  * - Flags at an E-bit nothing in the program read: the recompiler
  *   leaves MAC/STATUS as they were, the interpreter updates them. A
  *   following program, or the EE through VU0's window, could see it.
