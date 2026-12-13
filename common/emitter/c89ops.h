@@ -960,6 +960,7 @@ static uintptr_t xe_opaque_uptr(const void *p)
 #define xe_movss_memxg(m, x) do { XE_OPEN(); E_SSE_R_MEM(xep, 0xf3, 0x11, (x), (m)); XE_CLOSE(); } while (0)
 #define xe_movaps_xmemg(x, m) do { XE_OPEN(); E_SSE_R_MEM(xep, 0x00, 0x28, (x), (m)); XE_CLOSE(); } while (0)
 #define xe_movaps_memxg(m, x) do { XE_OPEN(); E_SSE_R_MEM(xep, 0x00, 0x29, (x), (m)); XE_CLOSE(); } while (0)
+#define xe_movq_xmemg(x, m) do { XE_OPEN(); E_SSE_R_MEM(xep, 0xf3, 0x7e, (x), (m)); XE_CLOSE(); } while (0)
 #define xe_movlps_memxg(m, x) do { XE_OPEN(); E_SSE_R_MEM(xep, 0x00, 0x13, (x), (m)); XE_CLOSE(); } while (0)
 #define xe_movhps_memxg(m, x) do { XE_OPEN(); E_SSE_R_MEM(xep, 0x00, 0x17, (x), (m)); XE_CLOSE(); } while (0)
 /* extractps [mem], xmm, imm: 66 0F 3A 17, xmm in the reg field */

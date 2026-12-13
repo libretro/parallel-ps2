@@ -15,6 +15,7 @@
 
 #include "newVif_UnpackSSE.h"
 #include "common/emitter/c89ops.h"
+#include "common/CpuFeatures.h"
 
 /* alignas(__pagesize) static u8 nVifUpkExec[__pagesize*4]; */
 static struct CodeReserve nVifUpkExec;
@@ -64,16 +65,50 @@ void VifUnpackSSE_xMovDest(const struct VifUnpackSSE* p)
 	}
 }
 
+/* The kernels are emitted once at startup, so the ISA choice here costs */
+/* nothing per unpack; an SSE4.1 host gets the same kernels as before. */
+/* SSE2: load the bytes (halfwords), copy each to the top of its dword */
+/* with self-unpacks, and shift back down logically or arithmetically. */
 void VifUnpackSSE_xPMOVXX8(const struct VifUnpackSSE* p, int regX)
 {
-	if (p->usn) xe_pmovzxbd_xmemg(regX, p->srcIndirect);
-	else     xe_pmovsxbd_xmemg(regX, p->srcIndirect);
+	if (CPU_HAS_SSE41)
+	{
+		if (p->usn) xe_pmovzxbd_xmemg(regX, p->srcIndirect);
+		else     xe_pmovsxbd_xmemg(regX, p->srcIndirect);
+		return;
+	}
+	xe_movss_xmemg(regX, p->srcIndirect);
+	xe_punpcklbw_xx(regX, regX);
+	xe_punpcklwd_xx(regX, regX);
+	if (p->usn) xe_psrld_xi(regX, 24);
+	else     xe_psrad_xi(regX, 24);
 }
 
 void VifUnpackSSE_xPMOVXX16(const struct VifUnpackSSE* p, int regX)
 {
-	if (p->usn) xe_pmovzxwd_xmemg(regX, p->srcIndirect);
-	else     xe_pmovsxwd_xmemg(regX, p->srcIndirect);
+	if (CPU_HAS_SSE41)
+	{
+		if (p->usn) xe_pmovzxwd_xmemg(regX, p->srcIndirect);
+		else     xe_pmovsxwd_xmemg(regX, p->srcIndirect);
+		return;
+	}
+	xe_movq_xmemg(regX, p->srcIndirect);
+	xe_punpcklwd_xx(regX, regX);
+	if (p->usn) xe_psrld_xi(regX, 16);
+	else     xe_psrad_xi(regX, 16);
+}
+
+/* Zero the W word: insertps's zero mask on SSE4.1, a shift out and back */
+/* on SSE2. */
+static void VifUnpackSSE_xZeroW(int reg)
+{
+	if (CPU_HAS_SSE41)
+		xe_insertps_xxi(reg, reg, 0x08);
+	else
+	{
+		xe_pslldq_xi(reg, 4);
+		xe_psrldq_xi(reg, 4);
+	}
 }
 
 void VifUnpackSSE_xUPK_S_32(const struct VifUnpackSSE* p)
@@ -169,7 +204,7 @@ void VifUnpackSSE_xUPK_V2_32(const struct VifUnpackSSE* p)
 		xe_pshufd_xxi(p->destReg, p->workReg, 0xEE); /* v3v2v3v2 */
 	}
 	if (p->IsAligned)
-		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
+		VifUnpackSSE_xZeroW(p->destReg); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V2_16(const struct VifUnpackSSE* p)
@@ -215,7 +250,7 @@ void VifUnpackSSE_xUPK_V3_32(const struct VifUnpackSSE* p)
 
 	xe_movups_xmemg(p->destReg, p->srcIndirect);
 	if (p->UnpkLoopIteration != p->IsAligned)
-		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
+		VifUnpackSSE_xZeroW(p->destReg); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V3_16(const struct VifUnpackSSE* p)
@@ -233,7 +268,7 @@ void VifUnpackSSE_xUPK_V3_16(const struct VifUnpackSSE* p)
 	result = (((p->UnpkLoopIteration / 4) + 1 + (4 - p->IsAligned)) & 0x3);
 
 	if ((p->UnpkLoopIteration & 0x1) == 0 && result == 0)
-		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
+		VifUnpackSSE_xZeroW(p->destReg); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V3_8(const struct VifUnpackSSE* p)
@@ -243,7 +278,7 @@ void VifUnpackSSE_xUPK_V3_8(const struct VifUnpackSSE* p)
 
 	VifUnpackSSE_xPMOVXX8(p, p->destReg);
 	if (p->UnpkLoopIteration != p->IsAligned)
-		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
+		VifUnpackSSE_xZeroW(p->destReg); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V4_32(const struct VifUnpackSSE* p)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SSE2 is the floor for the x86 EE recompiler: every SSSE3 or SSE4.1
 # sequence it emits needs an SSE2 path picked at recompile time. This runs
-# the EE recompiler suites on an emulated CPU with nothing above SSE2
+# the EE recompiler and VIF kernel suites on an emulated CPU with nothing above SSE2
 # (qemu-x86_64 -cpu qemu64,-pni), where each suite runs only its SSE2
 # level (tests/eeisa.h) and an instruction above SSE2 faults rather than
 # passing as it would on the host.
@@ -22,6 +22,6 @@ if ! command -v "$QEMU" >/dev/null 2>&1; then
 	exit 0
 fi
 
-for s in eemuldiv eemmiword eemmihalf eepmfhl eemmiops eehilo eefpusse2; do
+for s in eemuldiv eemmiword eemmihalf eepmfhl eemmiops eehilo eefpusse2 vifkernels; do
 	EERUN="$QEMU -cpu qemu64,-pni" sh "$ROOT/tests/$s/build.sh"
 done

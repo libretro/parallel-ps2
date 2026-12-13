@@ -47,6 +47,9 @@ static SysMainMemory s_mem;
 static PCSX2_ALIGN(16) u8 s_vu1mem[0x4000];
 
 SysMainMemory* GetVmMemory(void) { return &s_mem; }
+/* Built with -msse4.1: the SSE4.1 kernels and blocks (tests/vifkernels
+ * runs every ISA level). */
+uint64_t cpu_features_get(void) { return RETRO_SIMD_SSSE3 | RETRO_SIMD_SSE4; }
 void code_reserve_init(struct CodeReserve* r) { memset(r, 0, sizeof(*r)); }
 void code_reserve_assign(struct CodeReserve* r, const VirtualMemoryManager* a, size_t off, size_t size)
 {
