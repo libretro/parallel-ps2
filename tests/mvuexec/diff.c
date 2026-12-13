@@ -1,0 +1,344 @@
+/* x86 microVU against the VU interpreter, op by op: each case is one
+ * instruction in a VU1 program on random state, run through both from
+ * the same start, and every architectural register, the flags and VU
+ * memory compared after.
+ *
+ * Covers the ops that are to match bit for bit: integer, move, logic,
+ * flag, load/store, the R ops, FTOI/ITOF, ABS, CLIP, MAX/MINI. */
+#include <stdio.h>
+#include <string.h>
+
+#include "Common.h"
+#include "Config.h"
+#include "VU.h"
+#include "VUmicro.h"
+
+extern const struct VUmicroCpu vucpu_rec_vu1;
+extern const struct VUmicroCpu vucpu_interp_vu1;
+
+#define UNOP 0x000002FFu
+#define LNOP 0x8000033Cu
+#define EBIT 0x40000000u
+
+enum vudiff_form
+{
+	VUDIFF_UPPER,   /* dest ft fs fd, all VF */
+	VUDIFF_UPPER_BC,/* as UPPER */
+	VUDIFF_LOWER_VF,/* dest ft fs (VF), lower */
+	VUDIFF_LOWER_VI,/* it is id (VI) */
+	VUDIFF_LOWER_IMM5,
+	VUDIFF_LOWER_IMM15,
+	VUDIFF_LOWER_IMM11,
+	VUDIFF_LOWER_IMM24,
+	VUDIFF_LOWER_MEM, /* dest it/ft is imm11 */
+	VUDIFF_LOWER_ILW  /* one dest field: ILW reads one word, more is undefined */
+};
+
+struct vudiff_op
+{
+	const char* name;
+	u32 code;
+	int form;
+};
+
+static const struct vudiff_op vudiff_ops[] = {
+	{ "ABS",    0x000001FDu, VUDIFF_UPPER },
+	{ "CLIP",   0x000001FFu, VUDIFF_UPPER },
+	{ "FTOI0",  0x0000017Cu, VUDIFF_UPPER },
+	{ "FTOI4",  0x0000017Du, VUDIFF_UPPER },
+	{ "FTOI12", 0x0000017Eu, VUDIFF_UPPER },
+	{ "FTOI15", 0x0000017Fu, VUDIFF_UPPER },
+	{ "ITOF0",  0x0000013Cu, VUDIFF_UPPER },
+	{ "ITOF4",  0x0000013Du, VUDIFF_UPPER },
+	{ "ITOF12", 0x0000013Eu, VUDIFF_UPPER },
+	{ "ITOF15", 0x0000013Fu, VUDIFF_UPPER },
+	{ "MAX",    0x0000002Bu, VUDIFF_UPPER },
+	{ "MINI",   0x0000002Fu, VUDIFF_UPPER },
+	{ "MAXx",   0x00000010u, VUDIFF_UPPER_BC },
+	{ "MAXw",   0x00000013u, VUDIFF_UPPER_BC },
+	{ "MINIy",  0x00000015u, VUDIFF_UPPER_BC },
+	{ "MAXi",   0x0000001Du, VUDIFF_UPPER },
+	{ "MINIi",  0x0000001Fu, VUDIFF_UPPER },
+	{ "IADD",   0x80000030u, VUDIFF_LOWER_VI },
+	{ "ISUB",   0x80000031u, VUDIFF_LOWER_VI },
+	{ "IAND",   0x80000034u, VUDIFF_LOWER_VI },
+	{ "IOR",    0x80000035u, VUDIFF_LOWER_VI },
+	{ "IADDI",  0x80000032u, VUDIFF_LOWER_IMM5 },
+	{ "IADDIU", 0x10000000u, VUDIFF_LOWER_IMM15 },
+	{ "ISUBIU", 0x12000000u, VUDIFF_LOWER_IMM15 },
+	{ "MOVE",   0x8000033Cu, VUDIFF_LOWER_VF },
+	{ "MR32",   0x8000033Du, VUDIFF_LOWER_VF },
+	{ "MFIR",   0x800003FDu, VUDIFF_LOWER_VF },
+	{ "MTIR",   0x800003FCu, VUDIFF_LOWER_VF },
+	{ "RGET",   0x8000043Du, VUDIFF_LOWER_VF },
+	{ "RNEXT",  0x8000043Cu, VUDIFF_LOWER_VF },
+	{ "RINIT",  0x8000043Eu, VUDIFF_LOWER_VF },
+	{ "RXOR",   0x8000043Fu, VUDIFF_LOWER_VF },
+	{ "FCSET",  0x22000000u, VUDIFF_LOWER_IMM24 },
+	{ "FCEQ",   0x20000000u, VUDIFF_LOWER_IMM24 },
+	{ "FCAND",  0x24000000u, VUDIFF_LOWER_IMM24 },
+	{ "FCOR",   0x26000000u, VUDIFF_LOWER_IMM24 },
+	{ "FCGET",  0x38000000u, VUDIFF_LOWER_VI },
+	{ "FSSET",  0x2A000000u, VUDIFF_LOWER_IMM11 },
+	{ "FSEQ",   0x28000000u, VUDIFF_LOWER_IMM11 },
+	{ "FSAND",  0x2C000000u, VUDIFF_LOWER_IMM11 },
+	{ "FSOR",   0x2E000000u, VUDIFF_LOWER_IMM11 },
+	{ "FMEQ",   0x30000000u, VUDIFF_LOWER_VI },
+	{ "FMAND",  0x34000000u, VUDIFF_LOWER_VI },
+	{ "FMOR",   0x36000000u, VUDIFF_LOWER_VI },
+	{ "LQ",     0x00000000u, VUDIFF_LOWER_MEM },
+	{ "SQ",     0x02000000u, VUDIFF_LOWER_MEM },
+	{ "ILW",    0x08000000u, VUDIFF_LOWER_ILW },
+	{ "ISW",    0x0A000000u, VUDIFF_LOWER_MEM },
+	{ "LQI",    0x8000037Cu, VUDIFF_LOWER_VF },
+	{ "SQI",    0x8000037Du, VUDIFF_LOWER_VF },
+	{ "LQD",    0x8000037Eu, VUDIFF_LOWER_VF },
+	{ "SQD",    0x8000037Fu, VUDIFF_LOWER_VF },
+	{ "ILWR",   0x800003FEu, VUDIFF_LOWER_ILW },
+	{ "ISWR",   0x800003FFu, VUDIFF_LOWER_VF },
+};
+
+static u32 vudiff_rng = 0x9e3779b9u;
+static u32 vudiff_rnd(void)
+{
+	vudiff_rng ^= vudiff_rng << 13;
+	vudiff_rng ^= vudiff_rng >> 17;
+	vudiff_rng ^= vudiff_rng << 5;
+	return vudiff_rng;
+}
+
+/* A float with its edges: zero, denormal, ones, large, exponent 255. */
+static u32 vudiff_float(void)
+{
+	const u32 sign = vudiff_rnd() & 0x80000000u;
+	switch (vudiff_rnd() & 7)
+	{
+		case 0: return sign;
+		case 1: return sign | (vudiff_rnd() & 0x007fffffu);
+		case 2: return sign | 0x7f800000u | (vudiff_rnd() & 0x007fffffu);
+		case 3: return sign | 0x3f800000u;
+		case 4: return vudiff_rnd(); /* any bits, integers for ITOF */
+		default: return sign | ((0x60u + (vudiff_rnd() % 0x40u)) << 23) | (vudiff_rnd() & 0x007fffffu);
+	}
+}
+
+static u32 vudiff_encode(const struct vudiff_op* op)
+{
+	const u32 dest = (1 + vudiff_rnd() % 15) << 21;
+	const u32 ft = (vudiff_rnd() & 31) << 16;
+	const u32 fs = (vudiff_rnd() & 31) << 11;
+	const u32 fd = (vudiff_rnd() & 31) << 6;
+	switch (op->form)
+	{
+		case VUDIFF_UPPER:
+		case VUDIFF_UPPER_BC:
+			return op->code | dest | ft | fs | (op->code >= 0x3c && (op->code & 0x3c) == 0x3c ? 0 : fd);
+		case VUDIFF_LOWER_VF:
+			/* MOVE/MR32/... keep their T3 bits; fsf/ftf ride in dest */
+			return op->code | dest | ft | fs;
+		case VUDIFF_LOWER_VI:
+			return op->code | ft | fs | ((op->code & 0x80000000u) ? fd : 0);
+		case VUDIFF_LOWER_IMM5:
+			return op->code | ft | fs | fd;
+		case VUDIFF_LOWER_IMM15:
+			return op->code | ft | fs | (vudiff_rnd() & 0x7ff) | ((vudiff_rnd() & 0xf) << 21);
+		case VUDIFF_LOWER_IMM11:
+			return op->code | ft | (vudiff_rnd() & 0x7ff) | (vudiff_rnd() & 0x00200000u);
+		case VUDIFF_LOWER_IMM24:
+			return op->code | (vudiff_rnd() & 0x00ffffffu);
+		case VUDIFF_LOWER_ILW:
+			return op->code | ((8u >> (vudiff_rnd() & 3)) << 21) | ft | fs | ((op->code & 0x80000000u) ? 0 : (vudiff_rnd() & 0x7ff));
+		default: /* MEM */
+			return op->code | dest | ft | fs | (vudiff_rnd() & 0x7ff);
+	}
+}
+
+static PCSX2_ALIGN(16) VURegs vudiff_start;
+static PCSX2_ALIGN(16) u8 vudiff_mem0[0x4000];
+/* One VU1 memory for both: the recompiler bakes its address into blocks */
+static PCSX2_ALIGN(16) u8 vudiff_mem[0x4000];
+static PCSX2_ALIGN(16) u8 vudiff_memA[0x4000];
+static PCSX2_ALIGN(16) u8 vudiff_memB[0x4000];
+static PCSX2_ALIGN(16) u8 vudiff_micro[0x4000];
+static PCSX2_ALIGN(16) VURegs vudiff_after[2];
+
+static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
+{
+	memcpy(&vuRegs[1], &vudiff_start, sizeof(vuRegs[1]));
+	memcpy(vudiff_mem, vudiff_mem0, sizeof(vudiff_mem0));
+	vuRegs[1].Mem = vudiff_mem;
+	vuRegs[1].Micro = vudiff_micro;
+	vuRegs[0].VI[REG_VPU_STAT].UL = 0x100;
+	vuRegs[1].VI[REG_TPC].UL = 0;
+	cpu->Reset();
+	if (cpu == &vucpu_rec_vu1)
+	{
+		/* The dispatcher loads VU1's MXCSR only where it differs from the
+		 * EE's, which the EE context has live; outside it, set it here
+		 * as ps2_audit_vu_exec does. */
+		const u64 host = emu_fpcr_set_vu(1);
+		cpu->Execute(1000);
+		emu_fpcr_restore(host);
+		vuRegs[1].q.UL = vuRegs[1].VI[REG_Q].UL;
+		vuRegs[1].p.UL = vuRegs[1].VI[REG_P].UL;
+	}
+	else
+		cpu->Execute(1000);
+	memcpy(mem, vudiff_mem, sizeof(vudiff_mem));
+}
+
+static const char* vudiff_regname(int i, char* buf)
+{
+	sprintf(buf, "VI%d", i);
+	return buf;
+}
+
+/* Returns the number of cases that differed; prints the first few. */
+int vudiff_run(int trials, int verbose);
+int vudiff_run(int trials, int verbose)
+{
+	int o, t, total = 0;
+	const int nops = (int)(sizeof(vudiff_ops) / sizeof(vudiff_ops[0]));
+
+	vuRegs[1].Mem = vudiff_mem;
+	vuRegs[1].Micro = vudiff_micro;
+	vucpu_rec_vu1.Reset(); /* programs compiled against the earlier memory go */
+
+	for (o = 0; o < nops; o++)
+	{
+		const struct vudiff_op* op = &vudiff_ops[o];
+		int bad = 0;
+		for (t = 0; t < trials; t++)
+		{
+			u32* m = (u32*)vudiff_micro;
+			const u32 code = vudiff_encode(op);
+			int i, r, diff = 0;
+			char what[160] = "";
+			char nb[16];
+
+			memset(&vudiff_start, 0, sizeof(vudiff_start));
+			for (r = 1; r < 32; r++)
+				for (i = 0; i < 4; i++)
+					vudiff_start.VF[r].UL[i] = vudiff_float();
+			vudiff_start.VF[0].UL[3] = 0x3f800000u;
+			for (i = 0; i < 4; i++)
+				vudiff_start.ACC.UL[i] = vudiff_float();
+			for (r = 1; r < 16; r++)
+				vudiff_start.VI[r].UL = vudiff_rnd() & 0xffff;
+			vudiff_start.VI[REG_R].UL = 0x3f800000u | (vudiff_rnd() & 0x7fffff);
+			vudiff_start.VI[REG_I].UL = vudiff_float();
+			vudiff_start.VI[REG_Q].UL = vudiff_float();
+			/* Z/S/U/O/I/D only ever set with their sticky copies; FSSET
+			 * clearing a sticky bit under a set flag is left out (see
+			 * the note at the end of the file). */
+			vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
+			vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
+			vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
+			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0xffff;
+			/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
+			 * recompiler's status instances hold its internal layout
+			 * (mVUallocSFLAGd's mapping), the interpreter reads its
+			 * flag latches and q/p, the recompiler VI[REG_Q]/VI[REG_P]. */
+			{
+				const u32 sf = vudiff_start.VI[REG_STATUS_FLAG].UL;
+				const u32 inst = ((sf >> 3) & 0x18) | ((sf << 11) & 0x1800) | ((sf << 14) & 0x3CF0000);
+				for (i = 0; i < 4; i++)
+				{
+					vudiff_start.micro_statusflags[i] = inst;
+					vudiff_start.micro_macflags[i] = vudiff_start.VI[REG_MAC_FLAG].UL;
+					vudiff_start.micro_clipflags[i] = vudiff_start.VI[REG_CLIP_FLAG].UL;
+				}
+			}
+			vudiff_start.statusflag = vudiff_start.VI[REG_STATUS_FLAG].UL;
+			vudiff_start.macflag = vudiff_start.VI[REG_MAC_FLAG].UL;
+			vudiff_start.clipflag = vudiff_start.VI[REG_CLIP_FLAG].UL;
+			vudiff_start.q.UL = vudiff_start.VI[REG_Q].UL;
+			vudiff_start.p.UL = vudiff_float();
+			vudiff_start.VI[REG_P].UL = vudiff_start.p.UL;
+			vudiff_start.pending_q = vudiff_start.q.UL;
+			vudiff_start.pending_p = vudiff_start.p.UL;
+			for (i = 0; i < (int)(sizeof(vudiff_mem0) / 4); i++)
+				((u32*)vudiff_mem0)[i] = vudiff_float();
+
+			memset(vudiff_micro, 0, sizeof(vudiff_micro));
+			for (i = 0; i < 8; i++)
+			{
+				m[i * 2] = LNOP;
+				m[i * 2 + 1] = UNOP;
+			}
+			if (code & 0x80000000u && op->form != VUDIFF_UPPER && op->form != VUDIFF_UPPER_BC)
+				m[0] = code;
+			else if (op->form == VUDIFF_UPPER || op->form == VUDIFF_UPPER_BC)
+				m[1] = code;
+			else
+				m[0] = code;
+			m[13] |= EBIT; /* pair 6, after the pipelines drain */
+
+			vudiff_exec(&vucpu_interp_vu1, vudiff_memA);
+			memcpy(&vudiff_after[0], &vuRegs[1], sizeof(vuRegs[1]));
+			vudiff_exec(&vucpu_rec_vu1, vudiff_memB);
+			memcpy(&vudiff_after[1], &vuRegs[1], sizeof(vuRegs[1]));
+
+			for (r = 0; r < 32 && !diff; r++)
+				if (memcmp(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r], 16))
+				{
+					diff = 1;
+					sprintf(what, "VF%d %08x %08x %08x %08x vs %08x %08x %08x %08x", r,
+						vudiff_after[0].VF[r].UL[0], vudiff_after[0].VF[r].UL[1], vudiff_after[0].VF[r].UL[2], vudiff_after[0].VF[r].UL[3],
+						vudiff_after[1].VF[r].UL[0], vudiff_after[1].VF[r].UL[1], vudiff_after[1].VF[r].UL[2], vudiff_after[1].VF[r].UL[3]);
+				}
+			if (!diff && memcmp(&vudiff_after[0].ACC, &vudiff_after[1].ACC, 16))
+			{
+				diff = 1;
+				strcpy(what, "ACC");
+			}
+			for (r = 0; r < 16 && !diff; r++)
+				if ((vudiff_after[0].VI[r].UL & 0xffff) != (vudiff_after[1].VI[r].UL & 0xffff))
+				{
+					diff = 1;
+					sprintf(what, "%s %04x vs %04x", vudiff_regname(r, nb),
+						vudiff_after[0].VI[r].UL & 0xffff, vudiff_after[1].VI[r].UL & 0xffff);
+				}
+			{
+				static const int regs[] = { REG_R, REG_I, REG_Q, REG_STATUS_FLAG, REG_MAC_FLAG, REG_CLIP_FLAG };
+		vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
+		vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
+				static const char* names[] = { "R", "I", "Q", "STATUS", "MAC", "CLIP" };
+				for (i = 0; i < 6 && !diff; i++)
+					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL)
+					{
+						diff = 1;
+						sprintf(what, "%s %08x vs %08x", names[i],
+							vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL);
+					}
+			}
+			if (!diff && memcmp(vudiff_memA, vudiff_memB, sizeof(vudiff_memA)))
+			{
+				for (i = 0; i < (int)(sizeof(vudiff_memA) / 4); i++)
+					if (((u32*)vudiff_memA)[i] != ((u32*)vudiff_memB)[i])
+						break;
+				diff = 1;
+				sprintf(what, "mem[%x] %08x vs %08x", i * 4, ((u32*)vudiff_memA)[i], ((u32*)vudiff_memB)[i]);
+			}
+			if (diff)
+			{
+				if (bad < verbose)
+					printf("  %-7s %08x: interp vs rec: %s\n", op->name, code, what);
+				bad++;
+			}
+		}
+		printf("%s: %-7s %d of %d differ\n", bad ? "DIFF" : "ok  ", op->name, bad, trials);
+		total += bad;
+	}
+	return total;
+}
+
+/* Left out, open until a console test settles them:
+ *
+ * - A STATUS with a flag set and its sticky copy clear, which only FSSET
+ *   can leave. The interpreter ORs the flags into their sticky copies
+ *   whenever an FMAC-pipe op retires, ABS and MAX included; the
+ *   recompiler leaves STATUS alone for ops that do not set flags. Which
+ *   the VU does is not known.
+ * - ILW/ILWR with more than one dest field, which load one word: the
+ *   engines take different fields, and the VU's choice is not known. */

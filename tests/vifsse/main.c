@@ -57,13 +57,26 @@ void code_reserve_assign(struct CodeReserve* r, const VirtualMemoryManager* a, s
 #ifdef _WIN32
 	r->baseptr = (u8*)VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
 #else
-	/* near the (non-PIE) image, as the core places it: blocks call the
-	 * dispatchers rel32 */
-	static uptr hint = 0x40000000;
-	r->baseptr = (u8*)mmap((void*)hint, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (r->baseptr == (u8*)MAP_FAILED)
-		r->baseptr = NULL;
-	hint += (size + 0xffff) & ~(uptr)0xffff;
+	/* Near the (non-PIE) image, as the core places it: blocks call the
+	 * dispatchers rel32. A hint alone can be passed over, so take the
+	 * first free spot that lands exactly. */
+	uptr at;
+	r->baseptr = NULL;
+	for (at = 0x20000000; at < 0x70000000 && !r->baseptr; at += 0x1000000)
+	{
+		void* p = mmap((void*)at, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			continue;
+		if (p == (void*)at)
+			r->baseptr = (u8*)p;
+		else
+			munmap(p, size);
+	}
+	if (!r->baseptr)
+	{
+		fprintf(stderr, "no code memory within reach of the image\n");
+		abort();
+	}
 #endif
 	r->size = size;
 }

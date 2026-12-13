@@ -29,6 +29,8 @@
 #include "x86/iR5900.h"
 #include "R3000A.h"
 #include "libretro.h"
+#include "EmuOptions.h"
+#include "common/FPControl.h"
 
 PCSX2_ALIGN(16) cpuRegisters cpuRegs;
 PCSX2_ALIGN(16) fpuRegisters fpuRegs;
@@ -50,6 +52,20 @@ extern const struct VUmicroCpu vucpu_rec_vu1;
 void vucpu_rec_vu1_reserve(void);
 
 static SysMainMemory s_mem;
+int vudiff_run(int trials, int verbose);
+
+u64 emu_fpcr_set_vu(int unit)
+{
+	const FPControlRegister prev = fpcr_get_current();
+	fpcr_set_current(unit ? EmuConfig.Cpu.VU1FPCR : EmuConfig.Cpu.VU0FPCR);
+	return prev.bitmask;
+}
+void emu_fpcr_restore(u64 saved)
+{
+	FPControlRegister r;
+	r.bitmask = saved;
+	fpcr_set_current(r);
+}
 static PCSX2_ALIGN(16) u8 s_vu1mem[0x4000];
 static PCSX2_ALIGN(16) u8 s_vu1micro[0x4000];
 
@@ -62,13 +78,26 @@ void code_reserve_assign(struct CodeReserve* r, const VirtualMemoryManager* a, s
 #ifdef _WIN32
 	r->baseptr = (u8*)VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
 #else
-	/* near the (non-PIE) image, as the core places it: blocks call the
-	 * dispatchers rel32 */
-	static uptr hint = 0x40000000;
-	r->baseptr = (u8*)mmap((void*)hint, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (r->baseptr == (u8*)MAP_FAILED)
-		r->baseptr = NULL;
-	hint += (size + 0xffff) & ~(uptr)0xffff;
+	/* Near the (non-PIE) image, as the core places it: blocks call the
+	 * dispatchers rel32. A hint alone can be passed over, so take the
+	 * first free spot that lands exactly. */
+	uptr at;
+	r->baseptr = NULL;
+	for (at = 0x20000000; at < 0x70000000 && !r->baseptr; at += 0x1000000)
+	{
+		void* p = mmap((void*)at, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			continue;
+		if (p == (void*)at)
+			r->baseptr = (u8*)p;
+		else
+			munmap(p, size);
+	}
+	if (!r->baseptr)
+	{
+		fprintf(stderr, "no code memory within reach of the image\n");
+		abort();
+	}
 #endif
 	r->size = size;
 }
@@ -131,6 +160,9 @@ int main(void)
 	const u32 r0 = 0x3fad0015;
 	int i;
 
+	emu_cpu_defaults(&EmuConfig.Cpu);
+	emu_speedhack_defaults(&EmuConfig.Speedhacks);
+	EmuConfig.Speedhacks.vuFlagHack = 0; /* the flags exact, as the interpreter has them */
 	vuRegs[1].Mem = s_vu1mem;
 	vuRegs[1].Micro = s_vu1micro;
 	vuRegs[0].Mem = s_vu1mem;
@@ -154,6 +186,13 @@ int main(void)
 	check(vuRegs[1].VF[5].i.x == lfsr_step(lfsr_step(r0)) && vuRegs[1].VF[5].i.w == lfsr_step(lfsr_step(r0)),
 		"RNEXT to VF5 writes the second step");
 	check(vuRegs[1].VF[0].i.x == 0 && vuRegs[1].VF[0].i.w == 0x3f800000, "VF0 untouched");
+
+	{
+		const char* env = getenv("MVUEXEC_TRIALS");
+		const int trials = env ? atoi(env) : 200;
+		if (vudiff_run(trials, env ? 4 : 1))
+			failures++;
+	}
 
 	printf(failures ? "mvuexec: %d failure(s)\n" : "mvuexec: ok\n", failures);
 	return failures != 0;
