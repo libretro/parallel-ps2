@@ -413,3 +413,12 @@ tests/eemmihalf/.obj/
 tests/eepmfhl/eepmfhl
 tests/eepmfhl/eepmfhl.exe
 tests/eepmfhl/.obj/
+tests/eemmiops/eemmiops
+tests/eemmiops/eemmiops.exe
+tests/eemmiops/.obj/
+tests/eehilo/eehilo
+tests/eehilo/eehilo.exe
+tests/eehilo/.obj/
+tests/eefpusse2/eefpusse2
+tests/eefpusse2/eefpusse2.exe
+tests/eefpusse2/.obj/

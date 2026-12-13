@@ -15,6 +15,11 @@
  *  dirty and the final flush writes them back, which also proves the
  *  other pipeline's lane comes back untouched.
  *
+ *  Every case runs at each ISA level the host can execute (eeisa.h):
+ *  without SSE4.1 the pipeline-1 MADD accumulate and the parallel
+ *  divides read words without pextrd and write them without pinsrq or
+ *  pinsrd.
+ *
  *  Constant-folded DIV/DIV1 sign-extended a negative quotient over HI
  *  (PCSX2/pcsx2#15252).
  *
@@ -49,15 +54,12 @@ u32 g_cpuHasConstReg, g_cpuFlushedConstReg;
 u32 g_psxConstRegs[32];
 u32 g_psxHasConstReg, g_psxFlushedConstReg;
 static EEINST s_inst[2];
+#include "../eeisa.h"
 retro_log_printf_t log_cb;
 
 void mVUFreeCOP2GPR(int hostreg) { (void)hostreg; }
 void mVUFreeCOP2XMMreg(int hostreg) { (void)hostreg; }
 int mVUIsReservedCOP2(int hostreg) { (void)hostreg; return 0; }
-uint64_t cpu_features_get(void)
-{
-	return RETRO_SIMD_SSE | RETRO_SIMD_SSE2 | RETRO_SIMD_SSE3 | RETRO_SIMD_SSSE3 | RETRO_SIMD_SSE4 | RETRO_SIMD_SSE42;
-}
 
 /* Transcribed from ix86-32/iR5900-32.c, which drags in the whole rec. */
 void _eeMoveGPRtoR64(int to, int fromgpr, int allow_preload)
@@ -288,6 +290,7 @@ int main(void)
 #define NPAIRS (sizeof(kPairs) / sizeof(kPairs[0]))
 	int fails = 0, cases = 0;
 	unsigned op, form, pl, p, sd;
+	int isa;
 	u8* code = code_buffer();
 
 	if (!code)
@@ -296,12 +299,15 @@ int main(void)
 		return 1;
 	}
 
+	for (isa = 0; isa < EEISA_COUNT; isa++)
 	for (op = 0; op < sizeof(kOps) / sizeof(kOps[0]); op++)
 	for (form = 0; form < FORM_COUNT; form++)
 	for (pl = 0; pl < sizeof(kPlace) / sizeof(kPlace[0]); pl++)
 	for (p = 0; p < sizeof(kPairs) / sizeof(kPairs[0]); p++)
 	for (sd = 0; sd < 2; sd++)
 	{
+		if (!eeisa_select(isa))
+			continue;
 		const unsigned f = kPlace[pl];
 		const u32 a = kPairs[p][0], b = kPairs[p][1];
 				const int rs = 4, rt = 5;
@@ -382,10 +388,10 @@ int main(void)
 		if (bad)
 		{
 			if (fails < 40)
-				printf("  FAIL %-6s %-6s place %u seed %u %08x, %08x:\n"
+				printf("  FAIL %-6s %s %-6s place %u seed %u %08x, %08x:\n"
 				       "       got  HI=%016llx:%016llx LO=%016llx:%016llx rd=%016llx\n"
 				       "       want HI=%016llx:%016llx LO=%016llx:%016llx rd=%016llx\n",
-					kOps[op].name, kFormName[form], pl, sd, (unsigned)a, (unsigned)b,
+					kOps[op].name, kEeIsaName[isa], kFormName[form], pl, sd, (unsigned)a, (unsigned)b,
 					(unsigned long long)cpuRegs.HI.UD[1], (unsigned long long)cpuRegs.HI.UD[0],
 					(unsigned long long)cpuRegs.LO.UD[1], (unsigned long long)cpuRegs.LO.UD[0],
 					(unsigned long long)cpuRegs.GPR.r[rd].UD[0],

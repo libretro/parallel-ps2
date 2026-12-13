@@ -13,6 +13,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "common/CpuFeatures.h"
 #include "../../common/VectorIntrin.h"
 
 #include "../Common.h"
@@ -73,6 +74,7 @@ void DOUBLE_recRSQRT_S_xmm(int info);
 
 PCSX2_ALIGN(16) static const u32 s_neg[4] = {0x80000000, 0xffffffff, 0xffffffff, 0xffffffff};
 PCSX2_ALIGN(16) static const u32 s_pos[4] = {0x7fffffff, 0xffffffff, 0xffffffff, 0xffffffff};
+PCSX2_ALIGN(16) static const u32 s_abs4[4] = {0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff};
 
 #define REC_FPUBRANCH(f) \
 	void f(); \
@@ -173,8 +175,20 @@ void recMFC1(void)
 		const int temp = _allocTempXMMreg(XMMT_FPS);
 		xe_movaps_xx(temp, regs);
 		xe_psrad_xi(temp, 31);
-		xe_movss_xx(xmmregt, regs);
-		xe_insertps_xxi(xmmregt, temp, _MM_MK_INSERTPS_NDX(0, 1, 0));
+		if (CPU_HAS_SSE41)
+		{
+			xe_movss_xx(xmmregt, regs);
+			xe_insertps_xxi(xmmregt, temp, _MM_MK_INSERTPS_NDX(0, 1, 0));
+		}
+		else
+		{
+			/* {fs, sign} built in a second temp, merged into the low half */
+			const int temp2 = _allocTempXMMreg(XMMT_FPS);
+			xe_movaps_xx(temp2, regs);
+			xe_punpckldq_xx(temp2, temp);
+			xe_movsd_xx(xmmregt, temp2);
+			_freeXMMreg(temp2);
+		}
 		_freeXMMreg(temp);
 		return;
 	}
@@ -302,20 +316,29 @@ REC_FPUFUNC(RSQRT_S);
 
 static __fi void fpuFloat3(int regd) /* +NaN -> +fMax, -NaN -> -fMax, +Inf -> +fMax, -Inf -> -fMax */
 {
-	/* SSE4 codepath */
-#if _M_SSE >= 0x401
-	xe_pminsd_xm(regd, &g_maxvals[0]);
-	xe_pminud_xm(regd, &g_minvals[0]);
-	/* SSE2 codepath */
-#elif _M_SSE >= 0x200
-	const int t1reg = _allocTempXMMreg(XMMT_FPS);
-	xe_movss_xx(t1reg, regd);
-	xe_andps_xm(t1reg, &s_neg[0]);
-	xe_minss_xm(regd, &g_maxvals[0]);
-	xe_maxss_xm(regd, &g_minvals[0]);
-	xe_orps_xx(regd, t1reg);
-	_freeXMMreg(t1reg);
-#endif
+	if (CPU_HAS_SSE41)
+	{
+		xe_pminsd_xm(regd, &g_maxvals[0]);
+		xe_pminud_xm(regd, &g_minvals[0]);
+	}
+	else
+	{
+		/* The same integer result on SSE2: a magnitude above 0x7f7fffff */
+		/* (exponent all ones) loses the excess and becomes sign | */
+		/* 0x7f7fffff. Integer ops, so DAZ cannot touch a denormal the */
+		/* way minss/maxss would. */
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		const int t1reg = _allocTempXMMreg(XMMT_INT);
+		xe_movdqa_xx(t0reg, regd);
+		xe_pand_xm(t0reg, &s_abs4[0]);
+		xe_movdqa_xx(t1reg, t0reg);
+		xe_pcmpgtd_xm(t1reg, &g_maxvals[0]);
+		xe_psubd_xm(t0reg, &g_maxvals[0]);
+		xe_pand_xx(t0reg, t1reg);
+		xe_psubd_xx(regd, t0reg);
+		_freeXMMreg(t1reg);
+		_freeXMMreg(t0reg);
+	}
 }
 
 static __fi void fpuFloat(int regd) /* +/-NaN -> +fMax, +Inf -> +fMax, -Inf -> -fMax */

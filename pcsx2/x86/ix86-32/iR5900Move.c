@@ -13,6 +13,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "common/CpuFeatures.h"
 #include "Common.h"
 #include "R5900OpcodeTables.h"
 #include "x86/iR5900.h"
@@ -42,6 +43,39 @@ void recLUI(void)
 	g_cpuConstRegs[_Rt_].UD[0] = (s32)(cpuRegs.code << 16);
 }
 
+/* One 64-bit half of an XMM register to or from memory or a GPR: */
+/* pinsrq/pextrq on SSE4.1, movlps/movhps/pshufd+movq on SSE2. */
+static void recInsertQm(int xmm, const void* addr, int upper)
+{
+	if (CPU_HAS_SSE41)
+		xe_pinsrq_xm(xmm, addr, (u8)upper);
+	else if (upper)
+		xe_movhps_xm(xmm, addr);
+	else
+		xe_movlps_xm(xmm, addr);
+}
+
+static void recExtractQ1(int gpr, int xmm)
+{
+	if (CPU_HAS_SSE41)
+		xe_pextrq_rx(gpr, xmm, 1);
+	else
+	{
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		xe_pshufd_xxi(t0reg, xmm, 0xee);
+		xe_movq_rx(gpr, t0reg);
+		_freeXMMreg(t0reg);
+	}
+}
+
+static void recExtractQ1m(void* addr, int xmm)
+{
+	if (CPU_HAS_SSE41)
+		xe_pextrq_mx(addr, xmm, 1);
+	else
+		xe_movhps_mx(addr, xmm);
+}
+
 static void recMFHILO(int hi, int upper)
 {
 	int reg;
@@ -69,9 +103,9 @@ static void recMFHILO(int hi, int upper)
 		{
 			const int gprhilo = upper ? -1 : _allocIfUsedGPRtoX86(reg, MODE_READ);
 			if (gprhilo >= 0)
-				xe_pinsrq(xmmd, gprhilo, 0);
+				_eeInsertXMMQFromGPR(xmmd, gprhilo, 0);
 			else
-				xe_pinsrq_xm(xmmd, hi ? &cpuRegs.HI.UD[(u8)(upper)] : &cpuRegs.LO.UD[(u8)(upper)], 0);
+				recInsertQm(xmmd, hi ? &cpuRegs.HI.UD[(u8)(upper)] : &cpuRegs.LO.UD[(u8)(upper)], 0);
 		}
 	}
 	else
@@ -86,14 +120,14 @@ static void recMFHILO(int hi, int upper)
 		if (gprd >= 0 && xmmhilo >= 0)
 		{
 			if (upper)
-				xe_pextrq_rx(gprd, xmmhilo, 1);
+				recExtractQ1(gprd, xmmhilo);
 			else
 				xe_movq_rx(gprd, xmmhilo);
 		}
 		else if (gprd < 0 && xmmhilo >= 0)
 		{
 			if (upper)
-				xe_pextrq_mx(&cpuRegs.GPR.r[_Rd_].UD[0], xmmhilo, 1);
+				recExtractQ1m(&cpuRegs.GPR.r[_Rd_].UD[0], xmmhilo);
 			else
 				xe_movq_mx(&cpuRegs.GPR.r[_Rd_].UD[0], xmmhilo);
 		}
@@ -151,18 +185,18 @@ static void recMTHILO(int hi, int upper)
 		{
 			if (gprs >= 0)
 			{
-				xe_pinsrq(xmmhilo, gprs, (u8)(upper));
+				_eeInsertXMMQFromGPR(xmmhilo, gprs, upper);
 			}
 			else if (GPR_IS_CONST1(_Rs_))
 			{
 				/* rs is dead here (live ones were allocated above): load the
 				 * constant into scratch rather than spend a register on it. */
 				xe_mov64_ri(XE_AX, g_cpuConstRegs[_Rs_].UD[0]);
-				xe_pinsrq(xmmhilo, XE_AX, (u8)(upper));
+				_eeInsertXMMQFromGPR(xmmhilo, XE_AX, upper);
 			}
 			else
 			{
-				xe_pinsrq_xm(xmmhilo, &cpuRegs.GPR.r[_Rs_].UD[0], (u8)(upper));
+				recInsertQm(xmmhilo, &cpuRegs.GPR.r[_Rs_].UD[0], upper);
 			}
 		}
 		else

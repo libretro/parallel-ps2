@@ -98,7 +98,13 @@ void recPLZCW(void)
 
 	if (xmmregs >= 0)
 	{
-		xe_pextrd_rxi(XE_AX, xmmregs, 1);
+		if (CPU_HAS_SSE41)
+			xe_pextrd_rxi(XE_AX, xmmregs, 1);
+		else
+		{
+			xe_movq_rx(XE_AX, xmmregs);
+			xe_shr64_ri(XE_AX, 32);
+		}
 	}
 	else if (x86regs >= 0)
 	{
@@ -232,7 +238,17 @@ void recPMTHL(void)
 
 	info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READLO | XMMINFO_READHI | XMMINFO_WRITELO | XMMINFO_WRITEHI);
 
-	xe_blendps_xxi(EEREC_LO, EEREC_S, 0x5);
+	if (CPU_HAS_SSE41)
+		xe_blendps_xxi(EEREC_LO, EEREC_S, 0x5);
+	else
+	{
+		/* LO = {S0, LO1, S2, LO3} */
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		xe_movaps_xx(t0reg, EEREC_S);
+		xe_shufps_xxi(t0reg, EEREC_LO, 0xd8); /* S0, S2, LO1, LO3 */
+		xe_pshufd_xxi(EEREC_LO, t0reg, 0xd8);
+		_freeXMMreg(t0reg);
+	}
 	xe_shufps_xxi(EEREC_HI, EEREC_S, 0xdd);
 	xe_shufps_xxi(EEREC_HI, EEREC_HI, 0x72);
 
@@ -358,7 +374,24 @@ void recPSLLW(void)
 *                                                        *
 *********************************************************/
 
-void recPMAXW(void)
+/* Sign-extend the low two words of reg into its two 64-bit lanes. */
+static void recSextLowDQ(int reg)
+{
+	if (CPU_HAS_SSE41)
+		xe_pmovsxdq_xx(reg, reg);
+	else
+	{
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		xe_movdqa_xx(t0reg, reg);
+		xe_psrad_xi(t0reg, 31);
+		xe_punpckldq_xx(reg, t0reg);
+		_freeXMMreg(t0reg);
+	}
+}
+
+/* PMAXW/PMINW: pmaxsd/pminsd, or on SSE2 a pcmpgtd mask selecting */
+/* between rs and rt. */
+static void recPMAXMINW(int is_max)
 {
 	int info;
 	if (!_Rd_)
@@ -366,17 +399,44 @@ void recPMAXW(void)
 
 	info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITED);
 	if (EEREC_S == EEREC_T)
-		xe_movdqa_xx(EEREC_D, EEREC_S);
-	else if (EEREC_D == EEREC_S)
-		xe_pmaxsd_xx(EEREC_D, EEREC_T);
-	else if (EEREC_D == EEREC_T)
-		xe_pmaxsd_xx(EEREC_D, EEREC_S);
+	{
+		if (EEREC_D != EEREC_S)
+			xe_movdqa_xx(EEREC_D, EEREC_S);
+	}
+	else if (CPU_HAS_SSE41)
+	{
+		const int other = (EEREC_D == EEREC_T) ? EEREC_S : EEREC_T;
+		if (EEREC_D != EEREC_S && EEREC_D != EEREC_T)
+			xe_movdqa_xx(EEREC_D, EEREC_S);
+		if (is_max)
+			xe_pmaxsd_xx(EEREC_D, other);
+		else
+			xe_pminsd_xx(EEREC_D, other);
+	}
 	else
 	{
-		xe_movdqa_xx(EEREC_D, EEREC_S);
-		xe_pmaxsd_xx(EEREC_D, EEREC_T);
+		/* m = rs > rt; max = rs & m | rt & ~m, min the other way round. */
+		/* rs and rt are read before rd is written. */
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		const int t1reg = _allocTempXMMreg(XMMT_INT);
+		const int keep = is_max ? EEREC_S : EEREC_T;
+		const int other = is_max ? EEREC_T : EEREC_S;
+		xe_movdqa_xx(t0reg, EEREC_S);
+		xe_pcmpgtd_xx(t0reg, EEREC_T);
+		xe_movdqa_xx(t1reg, keep);
+		xe_pand_xx(t1reg, t0reg);
+		xe_pandn_xx(t0reg, other);
+		xe_por_xx(t0reg, t1reg);
+		xe_movdqa_xx(EEREC_D, t0reg);
+		_freeXMMreg(t1reg);
+		_freeXMMreg(t0reg);
 	}
 	_clearNeededXMMregs();
+}
+
+void recPMAXW(void)
+{
+	recPMAXMINW(1);
 }
 
 void recPPACW(void)
@@ -1135,11 +1195,23 @@ void recPABSW(void) /* needs clamping */
 
 	info = eeRecompileCodeXMM(XMMINFO_READT | XMMINFO_WRITED);
 	t0reg = _allocTempXMMreg(XMMT_INT);
-	xe_pcmpeqd_xx(t0reg, t0reg);
-	xe_pslld_xi(t0reg, 31);
-	xe_pcmpeqd_xx(t0reg, EEREC_T); /* 0xffffffff if equal to 0x80000000 */
-	xe_pabsd_xx(EEREC_D, EEREC_T); /* 0x80000000 -> 0x80000000 */
-	xe_pxor_xx(EEREC_D, t0reg); /* 0x80000000 -> 0x7fffffff */
+	if (CPU_HAS_SSSE3)
+		xe_pabsd_xx(EEREC_D, EEREC_T);
+	else
+	{
+		/* (x ^ s) - s with s = x >> 31 */
+		xe_movdqa_xx(t0reg, EEREC_T);
+		xe_psrad_xi(t0reg, 31);
+		if (EEREC_D != EEREC_T)
+			xe_movdqa_xx(EEREC_D, EEREC_T);
+		xe_pxor_xx(EEREC_D, t0reg);
+		xe_psubd_xx(EEREC_D, t0reg);
+	}
+	/* 0x80000000 is the one result still negative; adding -1 clamps it */
+	/* to 0x7fffffff */
+	xe_movdqa_xx(t0reg, EEREC_D);
+	xe_psrad_xi(t0reg, 31);
+	xe_paddd_xx(EEREC_D, t0reg);
 	_freeXMMreg(t0reg);
 	_clearNeededXMMregs();
 }
@@ -1151,36 +1223,22 @@ void recPABSH(void)
 	if (!_Rd_)
 		return;
 
+	/* max(x, 0 - x) with a saturating subtract: 0x8000 -> 0x7fff on its */
+	/* own, one instruction shorter than pabsw plus a fix-up, and SSE2. */
 	info = eeRecompileCodeXMM(XMMINFO_READT | XMMINFO_WRITED);
 	t0reg = _allocTempXMMreg(XMMT_INT);
-	xe_pcmpeqw_xx(t0reg, t0reg);
-	xe_psllw_xi(t0reg, 15);
-	xe_pcmpeqw_xx(t0reg, EEREC_T); /* 0xffff if equal to 0x8000 */
-	xe_pabsw_xx(EEREC_D, EEREC_T); /* 0x8000 -> 0x8000 */
-	xe_pxor_xx(EEREC_D, t0reg); /* 0x8000 -> 0x7fff */
+	xe_pxor_xx(t0reg, t0reg);
+	xe_psubsw_xx(t0reg, EEREC_T);
+	if (EEREC_D != EEREC_T)
+		xe_movdqa_xx(EEREC_D, EEREC_T);
+	xe_pmaxsw_xx(EEREC_D, t0reg);
 	_freeXMMreg(t0reg);
 	_clearNeededXMMregs();
 }
 
 void recPMINW(void)
 {
-	int info;
-	if (!_Rd_)
-		return;
-
-	info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITED);
-	if (EEREC_S == EEREC_T)
-		xe_movdqa_xx(EEREC_D, EEREC_S);
-	else if (EEREC_D == EEREC_S)
-		xe_pminsd_xx(EEREC_D, EEREC_T);
-	else if (EEREC_D == EEREC_T)
-		xe_pminsd_xx(EEREC_D, EEREC_S);
-	else
-	{
-		xe_movdqa_xx(EEREC_D, EEREC_S);
-		xe_pminsd_xx(EEREC_D, EEREC_T);
-	}
-	_clearNeededXMMregs();
+	recPMAXMINW(0);
 }
 
 void recPADSBH(void)
@@ -1643,14 +1701,40 @@ void recPADDUH(void)
 static void recPMUL_words(int info, int dst, int is_signed)
 {
 	int other = EEREC_T;
+	int corr = -1;
+
+	if (is_signed && !CPU_HAS_SSE41)
+	{
+		/* SSE2 has only the unsigned multiply. The signed product is the */
+		/* unsigned one minus ((rs < 0 ? rt : 0) + (rt < 0 ? rs : 0)) << 32, */
+		/* worked out before dst, which may be rs or rt, is written. */
+		const int t1reg = _allocTempXMMreg(XMMT_INT);
+		corr = _allocTempXMMreg(XMMT_INT);
+		xe_movdqa_xx(corr, EEREC_S);
+		xe_psrad_xi(corr, 31);
+		xe_pand_xx(corr, EEREC_T);
+		xe_movdqa_xx(t1reg, EEREC_T);
+		xe_psrad_xi(t1reg, 31);
+		xe_pand_xx(t1reg, EEREC_S);
+		xe_paddd_xx(corr, t1reg);
+		xe_psllq_xi(corr, 32);
+		_freeXMMreg(t1reg);
+	}
+
 	if (dst == EEREC_T)
 		other = EEREC_S;
 	else if (dst != EEREC_S)
 		xe_movdqa_xx(dst, EEREC_S);
-	if (is_signed)
+	if (is_signed && corr < 0)
 		xe_pmuldq_xx(dst, other);
 	else
 		xe_pmuludq_xx(dst, other);
+
+	if (corr >= 0)
+	{
+		xe_psubq_xx(dst, corr);
+		_freeXMMreg(corr);
+	}
 }
 
 /* src holds the 64-bit results {r0, r2}: LO and HI get the sign-extended */
@@ -1754,7 +1838,7 @@ void recPSLLVW(void)
 		else
 		{
 			xe_pshufd_xxi(EEREC_D, EEREC_T, 0x88);
-			xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+			recSextLowDQ(EEREC_D);
 		}
 	}
 	else if (_Rt_ == 0)
@@ -1785,7 +1869,7 @@ void recPSLLVW(void)
 
 		/* merge & sign extend */
 		xe_punpckldq_xx(EEREC_D, t1reg);
-		xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+		recSextLowDQ(EEREC_D);
 
 		_freeXMMreg(t0reg);
 		_freeXMMreg(t1reg);
@@ -1809,7 +1893,7 @@ void recPSRLVW(void)
 		else
 		{
 			xe_pshufd_xxi(EEREC_D, EEREC_T, 0x88);
-			xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+			recSextLowDQ(EEREC_D);
 		}
 	}
 	else if (_Rt_ == 0)
@@ -1840,7 +1924,7 @@ void recPSRLVW(void)
 
 		/* merge & sign extend */
 		xe_punpckldq_xx(EEREC_D, t1reg);
-		xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+		recSextLowDQ(EEREC_D);
 
 		_freeXMMreg(t0reg);
 		_freeXMMreg(t1reg);
@@ -1861,21 +1945,62 @@ void recPMULTW(void)
  * other MMI ops and move one word at a time through EAX/ECX/EDX, the
  * scratch registers the allocator never hands out. LO and HI are written
  * whole, so they are allocated write-only. */
-static void recPDIVload(int gpr, int xmm, int word)
+/* Without SSE4.1 a word above 1 comes out through tmp, a temp the op */
+/* allocates once (recPDIVtemp); with it, tmp is -1 and PEXTRD is used. */
+static void recPDIVload(int gpr, int xmm, int word, int tmp)
 {
-	if (word)
-		xe_pextrd_rxi(gpr, xmm, word);
-	else
+	if (!word)
 		xe_movd_rx(gpr, xmm);
+	else if (tmp < 0)
+		xe_pextrd_rxi(gpr, xmm, word);
+	else if (word == 1)
+	{
+		xe_movq_rx(gpr, xmm);
+		xe_shr64_ri(gpr, 32);
+	}
+	else
+	{
+		xe_pshufd_xxi(tmp, xmm, word);
+		xe_movd_rx(gpr, tmp);
+	}
+}
+
+static int recPDIVtemp(void)
+{
+	return CPU_HAS_SSE41 ? -1 : _allocTempXMMreg(XMMT_INT);
+}
+
+static void recPDIVtempfree(int tmp)
+{
+	if (tmp >= 0)
+		_freeXMMreg(tmp);
 }
 
 /* LO/HI hold 64-bit lanes; quotient and remainder are sign-extended in. */
-static void recPDIVstore64(int info, int hilo)
+/* LO and HI are write-only and lane 0 is written first, so lane 0 is a */
+/* plain movq (one uop where pinsrq is two) that clears lane 1 for the */
+/* second half to fill. */
+static void recPDIVstore64(int info, int hilo, int tmp)
 {
 	xe_movsxd_rr(XE_AX, XE_AX);
-	xe_pinsrq(EEREC_LO, XE_AX, (u8)hilo);
 	xe_movsxd_rr(XE_DX, XE_DX);
-	xe_pinsrq(EEREC_HI, XE_DX, (u8)hilo);
+	if (!hilo)
+	{
+		xe_movq_xr(EEREC_LO, XE_AX);
+		xe_movq_xr(EEREC_HI, XE_DX);
+	}
+	else if (tmp < 0)
+	{
+		xe_pinsrq(EEREC_LO, XE_AX, 1);
+		xe_pinsrq(EEREC_HI, XE_DX, 1);
+	}
+	else
+	{
+		xe_movq_xr(tmp, XE_AX);
+		xe_punpcklqdq_xx(EEREC_LO, tmp);
+		xe_movq_xr(tmp, XE_DX);
+		xe_punpcklqdq_xx(EEREC_HI, tmp);
+	}
 }
 
 /* PDIVW divides the signed words 0 and 2 of Rs by those of Rt, putting the */
@@ -1887,7 +2012,7 @@ static void recPDIVstore64(int info, int hilo)
 /* twice: INT_MIN / -1 is defined to give INT_MIN remainder 0 rather than */
 /* trapping, and division by zero gives quotient (dividend < 0) ? 1 : -1 with */
 /* the dividend as remainder. */
-static void recPDIVW_half(int info, int hilo, int word)
+static void recPDIVW_half(int info, int hilo, int word, int tmp)
 {
 	u8* end1 = NULL;
 	u8* end2;
@@ -1895,8 +2020,8 @@ static void recPDIVW_half(int info, int hilo, int word)
 	u8* cont2;
 	u8* cont3;
 
-	recPDIVload(XE_CX, EEREC_T, word);
-	recPDIVload(XE_AX, EEREC_S, word);
+	recPDIVload(XE_CX, EEREC_T, word, tmp);
+	recPDIVload(XE_AX, EEREC_S, word, tmp);
 
 	/* INT_MIN / -1: quotient stays 0x80000000, remainder 0. x86 would raise */
 	/* #DE here, so the case has to be branched around rather than divided. */
@@ -1928,14 +2053,16 @@ static void recPDIVW_half(int info, int hilo, int word)
 	xe_fwd_set8(end1);
 	xe_fwd_set8(end2);
 
-	recPDIVstore64(info, hilo);
+	recPDIVstore64(info, hilo, tmp);
 }
 
 void recPDIVW(void)
 {
 	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	recPDIVW_half(info, 0, 0);
-	recPDIVW_half(info, 1, 2);
+	const int tmp = recPDIVtemp();
+	recPDIVW_half(info, 0, 0, tmp);
+	recPDIVW_half(info, 1, 2, tmp);
+	recPDIVtempfree(tmp);
 	_clearNeededXMMregs();
 }
 
@@ -1946,7 +2073,7 @@ void recPDIVW(void)
 /* Both interpreter tests fall out of the sign-extended divisor in ECX: */
 /* Rt.US[0] == 0xffff is ECX == -1, and Rt.US[0] == 0 is ECX == 0. IDIV does */
 /* not clobber ECX, so the divisor is loaded once for all four lanes. */
-static void recPDIVBW_lane(int info, int n)
+static void recPDIVBW_lane(int info, int n, int tmp)
 {
 	u8* end1;
 	u8* end2;
@@ -1954,7 +2081,7 @@ static void recPDIVBW_lane(int info, int n)
 	u8* cont2;
 	u8* cont3;
 
-	recPDIVload(XE_AX, EEREC_S, n);
+	recPDIVload(XE_AX, EEREC_S, n, tmp);
 
 	xe_cmp32_ri(XE_AX, 0x80000000);
 	xe_fwd_jcc8(Jcc_NotEqual, cont1);
@@ -1981,19 +2108,40 @@ static void recPDIVBW_lane(int info, int n)
 	xe_fwd_set8(end1);
 	xe_fwd_set8(end2);
 
-	xe_pinsrd(EEREC_LO, XE_AX, (u8)n);
-	xe_pinsrd(EEREC_HI, XE_DX, (u8)n);
+	if (!n)
+	{
+		/* write-only, lane 0 first: movd clears the rest */
+		xe_movd_xr(EEREC_LO, XE_AX);
+		xe_movd_xr(EEREC_HI, XE_DX);
+	}
+	else if (tmp < 0)
+	{
+		xe_pinsrd(EEREC_LO, XE_AX, (u8)n);
+		xe_pinsrd(EEREC_HI, XE_DX, (u8)n);
+	}
+	else
+	{
+		/* SSE2: two pinsrw per word */
+		xe_pinsrw(EEREC_LO, XE_AX, (u8)(n * 2));
+		xe_pinsrw(EEREC_HI, XE_DX, (u8)(n * 2));
+		xe_shr32_ri(XE_AX, 16);
+		xe_shr32_ri(XE_DX, 16);
+		xe_pinsrw(EEREC_LO, XE_AX, (u8)(n * 2 + 1));
+		xe_pinsrw(EEREC_HI, XE_DX, (u8)(n * 2 + 1));
+	}
 }
 
 void recPDIVBW(void)
 {
 	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
+	const int tmp = recPDIVtemp();
 	int n;
 
 	xe_movd_rx(XE_CX, EEREC_T);
 	xe_movsx32_r16(XE_CX, XE_CX);
 	for (n = 0; n < 4; n++)
-		recPDIVBW_lane(info, n);
+		recPDIVBW_lane(info, n, tmp);
+	recPDIVtempfree(tmp);
 	_clearNeededXMMregs();
 }
 
@@ -2344,7 +2492,7 @@ void recPSRAVW(void)
 		else
 		{
 			xe_pshufd_xxi(EEREC_D, EEREC_T, 0x88);
-			xe_pmovsxdq_xx(EEREC_D, EEREC_D);
+			recSextLowDQ(EEREC_D);
 		}
 	}
 	else if (_Rt_ == 0)
@@ -2470,13 +2618,13 @@ void recPMADDUW(void)
 /* with EDX zeroed a 32-bit unsigned divide can only fault on a zero divisor */
 /* -- so only that one branch is needed. The interpreter casts each result to */
 /* s32 before storing into the 64-bit LO/HI lane, so both sign-extend. */
-static void recPDIVUW_half(int info, int hilo, int word)
+static void recPDIVUW_half(int info, int hilo, int word, int tmp)
 {
 	u8* cont;
 	u8* end;
 
-	recPDIVload(XE_CX, EEREC_T, word);
-	recPDIVload(XE_AX, EEREC_S, word);
+	recPDIVload(XE_CX, EEREC_T, word, tmp);
+	recPDIVload(XE_AX, EEREC_S, word, tmp);
 
 	xe_cmp32_ri(XE_CX, 0);
 	xe_fwd_jcc8(Jcc_NotEqual, cont);
@@ -2491,14 +2639,16 @@ static void recPDIVUW_half(int info, int hilo, int word)
 
 	xe_fwd_set8(end);
 
-	recPDIVstore64(info, hilo);
+	recPDIVstore64(info, hilo, tmp);
 }
 
 void recPDIVUW(void)
 {
 	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	recPDIVUW_half(info, 0, 0);
-	recPDIVUW_half(info, 1, 2);
+	const int tmp = recPDIVtemp();
+	recPDIVUW_half(info, 0, 0, tmp);
+	recPDIVUW_half(info, 1, 2, tmp);
+	recPDIVtempfree(tmp);
 	_clearNeededXMMregs();
 }
 

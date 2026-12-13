@@ -9,7 +9,8 @@
  *  rs, rt, LO and HI are placed in memory or in XMM registers first, and
  *  a placed register's memory copy is poisoned, so a read of a stale copy
  *  -- or of a register the allocator never loaded -- shows up as a wrong
- *  result. Each case runs with SSE4.1 reported present and absent.
+ *  result. Each case runs at every ISA level the host can execute
+ *  (eeisa.h).
  *
  *  recPMADDUW multiplied unallocated XMM registers when rs or rt was $zero
  *  (PCSX2/pcsx2#15253).
@@ -146,8 +147,7 @@ static void place(int gpr, int x86, int xmm, int lanes)
 }
 
 
-static uint64_t s_features;
-uint64_t cpu_features_get(void) { return s_features; }
+#include "../eeisa.h"
 
 void recPMULTW(void); void recPMULTUW(void); void recPMADDW(void);
 void recPMADDUW(void); void recPMSUBW(void);
@@ -193,7 +193,7 @@ int main(void)
 		return 1;
 	}
 
-	for (sse = 0; sse < 2; sse++)
+	for (sse = 0; sse < EEISA_COUNT; sse++)
 	for (op = 0; op < sizeof(kOps) / sizeof(kOps[0]); op++)
 	for (rg = 0; rg < sizeof(kRegs) / sizeof(kRegs[0]); rg++)
 	for (rdk = 0; rdk < RD_COUNT; rdk++)
@@ -201,6 +201,8 @@ int main(void)
 	for (w = 0; w < sizeof(kWords) / sizeof(kWords[0]); w++)
 	for (sd = 0; sd < 2; sd++)
 	{
+		if (!eeisa_select(sse))
+			continue;
 		const int rs = kRegs[rg][0], rt = kRegs[rg][1];
 		const int rd = rdk == RD_SEP ? 6 : rdk == RD_ZERO ? 0 : rdk == RD_RS ? rs : rt;
 		const u8 used = (u8)(EEINST_USED | EEINST_XMM);
@@ -247,7 +249,6 @@ int main(void)
 			if (rs) s_inst[0].regs[rs] = used;
 			if (rt) s_inst[0].regs[rt] = used;
 		}
-		s_features = sse ? RETRO_SIMD_SSE4 : 0;
 
 		g_pCurInstInfo = &s_inst[0];
 		_initX86regs();
@@ -286,7 +287,7 @@ int main(void)
 				printf("  FAIL %-7s %s rs=%d rt=%d rd=%d place %u words %u seed %u: "
 					"LO=%016llx,%016llx HI=%016llx,%016llx rd=%016llx,%016llx, "
 					"want LO=%016llx,%016llx HI=%016llx,%016llx rd=%016llx,%016llx\n",
-					kOps[op].name, sse ? "sse4.1" : "sse2", rs, rt, rd, pl, w, sd,
+					kOps[op].name, kEeIsaName[sse], rs, rt, rd, pl, w, sd,
 					(unsigned long long)cpuRegs.LO.UD[0], (unsigned long long)cpuRegs.LO.UD[1],
 					(unsigned long long)cpuRegs.HI.UD[0], (unsigned long long)cpuRegs.HI.UD[1],
 					(unsigned long long)cpuRegs.GPR.r[rd].UD[0], (unsigned long long)cpuRegs.GPR.r[rd].UD[1],

@@ -110,6 +110,7 @@
 #define xe_cdqe()                  do { XE_OPEN(); EW8(xep, 0x48); EW8(xep, 0x98); XE_CLOSE(); } while (0)  /* macro twin */
 
 /* pinsrd/pinsrq xmm, r32/r64, imm8 (66 0f 3a 22 /r ib, REX.W selects Q) */
+#define xe_pinsrw(xmm, gpr, imm)   do { XE_OPEN(); E_SSE_RRI_W(xep, 0x66, 0xc4, (xmm), (gpr), (imm), 0); XE_CLOSE(); } while (0)
 #define xe_pinsrd(xmm, gpr, imm)   do { XE_OPEN(); E_SSE_RRI_W(xep, 0x66, 0x223a, (xmm), (gpr), (imm), 0); XE_CLOSE(); } while (0)
 #define xe_pinsrq(xmm, gpr, imm)   do { XE_OPEN(); E_SSE_RRI_W(xep, 0x66, 0x223a, (xmm), (gpr), (imm), 1); XE_CLOSE(); } while (0)
 
@@ -260,6 +261,18 @@
 #define xe_movq_mx(addr, xmm)  do { XE_OPEN();  \
 	{ struct e_mem xm_; XE_MEM_ABS(xm_, addr); \
 	  E_SSE_R_MEM_W(xep, 0x66, 0xd6, (xmm), xm_, 0); }; XE_CLOSE(); } while (0)
+
+/* movlps/movhps on absolute addresses: the SSE2 stand-ins for pinsrq and */
+/* pextrq with a memory operand (load into / store from one 64-bit half) */
+#define xe_movlps_xm(xmm, addr) do { XE_OPEN();  \
+	{ struct e_mem xm_; XE_MEM_ABS(xm_, addr); \
+	  E_SSE_R_MEM_W(xep, 0x00, 0x12, (xmm), xm_, 0); }; XE_CLOSE(); } while (0)
+#define xe_movhps_xm(xmm, addr) do { XE_OPEN();  \
+	{ struct e_mem xm_; XE_MEM_ABS(xm_, addr); \
+	  E_SSE_R_MEM_W(xep, 0x00, 0x16, (xmm), xm_, 0); }; XE_CLOSE(); } while (0)
+#define xe_movhps_mx(addr, xmm) do { XE_OPEN();  \
+	{ struct e_mem xm_; XE_MEM_ABS(xm_, addr); \
+	  E_SSE_R_MEM_W(xep, 0x00, 0x17, (xmm), xm_, 0); }; XE_CLOSE(); } while (0)
 
 /* pinsrq/pextrq with memory forms on absolute addresses */
 #define xe_pinsrq_xm(xmm, addr, imm) do { XE_OPEN();  \

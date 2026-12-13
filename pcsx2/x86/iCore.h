@@ -176,6 +176,8 @@ typedef struct _xmmregs
 void _initXMMregs(void);
 int _getFreeXMMreg(u32 maxreg);
 int _allocTempXMMreg(XMMSSEType type);
+void _eeLoadXMMLowFromGPR(int xmm, int gpr, const void* mem);
+void _eeInsertXMMQFromGPR(int xmm, int gpr, int upper);
 int _allocFPtoXMMreg(int fpreg, int mode);
 int _allocGPRtoXMMreg(int gprreg, int mode);
 int _allocFPACCtoXMMreg(int mode);

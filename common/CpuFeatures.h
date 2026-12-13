@@ -11,6 +11,7 @@
 #include <libretro.h>
 
 /* Plain bit tests over the cached mask; no wrapper functions to inline. */
+#define CPU_HAS_SSSE3 ((cpu_features_get() & RETRO_SIMD_SSSE3) != 0)
 #define CPU_HAS_SSE41 ((cpu_features_get() & RETRO_SIMD_SSE4) != 0)
 #define CPU_HAS_AVX   ((cpu_features_get() & RETRO_SIMD_AVX)  != 0)
 #define CPU_HAS_AVX2  ((cpu_features_get() & RETRO_SIMD_AVX2) != 0)

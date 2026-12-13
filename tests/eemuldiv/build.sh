@@ -28,4 +28,5 @@ for c in x86/ix86-32/iR5900MultDiv x86/ix86-32/iR5900Move x86/iMMI x86/ix86-32/i
 done
 "$CC" -std=gnu89 -O2 -g -Wall -Wno-unused-function -D__LIBRETRO__ $SANFLAGS $INC -c "$DIR/main.c" -o "$OBJ/main.o"
 "$CC" $SANFLAGS -o "$DIR/eemuldiv$EXE" "$OBJ"/*.o
-"$DIR/eemuldiv$EXE"
+# EERUN runs the binary under an emulator (tests/eesse2gate).
+${EERUN:-} "$DIR/eemuldiv$EXE"

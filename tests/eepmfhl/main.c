@@ -4,7 +4,7 @@
  *  interpreter (MMI.c) as the oracle. Emits PMFHL.LW, UW, SLW, LH and SH
  *  and PMTHL.LW with LO and HI around the s16 and s32 saturation edges,
  *  rd or rs $zero or not, LO and HI placed in memory or in XMM registers
- *  (memory copy poisoned), with SSE4.1 reported present and absent, and
+ *  (memory copy poisoned), at every ISA level the host can run, and
  *  compares rd, LO and HI with what intPMFHL/intPMTHL leave.
  *
  *  x86-64 only: the emitted code is x86 machine code.
@@ -139,8 +139,7 @@ static void place(int gpr, int x86, int xmm, int lanes)
 }
 
 
-static uint64_t s_features;
-uint64_t cpu_features_get(void) { return s_features; }
+#include "../eeisa.h"
 
 void recPMFHL(void); void recPMTHL(void);
 void intPMFHL(void); void intPMTHL(void);
@@ -173,7 +172,7 @@ int main(void)
 		return 1;
 	}
 
-	for (sse = 0; sse < 2; sse++)
+	for (sse = 0; sse < EEISA_COUNT; sse++)
 	for (sa = 0; sa < 6; sa++) /* 0-4 PMFHL, 5 PMTHL.LW */
 	for (reg = 0; reg < 2; reg++)
 	for (pl = 0; pl < 4; pl++)
@@ -181,6 +180,8 @@ int main(void)
 	for (j = 0; j < nv; j += 3)
 	for (k = 0; k < 2; k++)
 	{
+		if (!eeisa_select(sse))
+			continue;
 		const int thl = sa == 5;
 		const int r = reg ? 6 : 0; /* rd for PMFHL, rs for PMTHL */
 		const u8 used = (u8)(EEINST_USED | EEINST_XMM);
@@ -216,7 +217,6 @@ int main(void)
 			s_inst[0].regs[XMMGPR_LO] = s_inst[0].regs[XMMGPR_HI] = used;
 			if (r) s_inst[0].regs[r] = used;
 		}
-		s_features = sse ? RETRO_SIMD_SSE4 : 0;
 
 		g_pCurInstInfo = &s_inst[0];
 		_initX86regs();
@@ -248,7 +248,7 @@ int main(void)
 				printf("  FAIL %s.%d %s r=%d place %d vals %d,%d,%d: "
 					"rd=%08x %08x %08x %08x LO=%08x %08x %08x %08x HI=%08x %08x %08x %08x, "
 					"want rd=%08x %08x %08x %08x LO=%08x %08x %08x %08x HI=%08x %08x %08x %08x\n",
-					thl ? "PMTHL" : "PMFHL", thl ? 0 : sa, sse ? "sse4.1" : "sse2", r, pl, i, j, k,
+					thl ? "PMTHL" : "PMFHL", thl ? 0 : sa, kEeIsaName[sse], r, pl, i, j, k,
 					cpuRegs.GPR.r[r].UL[0], cpuRegs.GPR.r[r].UL[1], cpuRegs.GPR.r[r].UL[2], cpuRegs.GPR.r[r].UL[3],
 					cpuRegs.LO.UL[0], cpuRegs.LO.UL[1], cpuRegs.LO.UL[2], cpuRegs.LO.UL[3],
 					cpuRegs.HI.UL[0], cpuRegs.HI.UL[1], cpuRegs.HI.UL[2], cpuRegs.HI.UL[3],

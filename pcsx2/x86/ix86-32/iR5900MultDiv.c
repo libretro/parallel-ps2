@@ -13,6 +13,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "common/CpuFeatures.h"
 #include "Common.h"
 #include "R5900OpcodeTables.h"
 #include "x86/iR5900.h"
@@ -41,7 +42,7 @@ static void recWritebackHILO(int info, int writed, int upper)
 		{
 			/* we use CDQE over MOVSX because it's shorter. */
 			xe_cdqe();
-			xe_pinsrq(xmmlo, XE_AX, (u8)(upper));
+			_eeInsertXMMQFromGPR(xmmlo, XE_AX, upper);
 		}
 		else
 		{
@@ -65,7 +66,7 @@ static void recWritebackHILO(int info, int writed, int upper)
 		if (xmmhi >= 0)
 		{
 			xe_movsxd_rr(XE_DX, XE_DX);
-			xe_pinsrq(xmmhi, XE_DX, (u8)(upper));
+			_eeInsertXMMQFromGPR(xmmhi, XE_DX, upper);
 		}
 		else
 		{
@@ -118,7 +119,7 @@ static void recWritebackConstHILO(u64 res, int writed, int upper)
 		if (xmmlo >= 0)
 		{
 			xe_mov64_ri(XE_AX, loval);
-			xe_pinsrq(xmmlo, XE_AX, (u8)(upper));
+			_eeInsertXMMQFromGPR(xmmlo, XE_AX, upper);
 		}
 		else
 		{
@@ -137,7 +138,7 @@ static void recWritebackConstHILO(u64 res, int writed, int upper)
 		if (xmmhi >= 0)
 		{
 			xe_mov64_ri(XE_AX, hival);
-			xe_pinsrq(xmmhi, XE_AX, (u8)(upper));
+			_eeInsertXMMQFromGPR(xmmhi, XE_AX, upper);
 		}
 		else
 		{
@@ -512,12 +513,20 @@ static void recMADDaccumulate(int upper)
 	const int xhi = upper ? -1 : _checkX86reg(X86TYPE_GPR, XMMGPR_HI, MODE_READ);
 	const int mlo = (xlo < 0) ? _checkXMMreg(XMMTYPE_GPRREG, XMMGPR_LO, MODE_READ) : -1;
 	const int mhi = (xhi < 0) ? _checkXMMreg(XMMTYPE_GPRREG, XMMGPR_HI, MODE_READ) : -1;
+	/* SSE2 has no pextrd: pipeline 1's word comes out through a temp, */
+	/* allocated here so nothing is spilled between the ADD and the ADC. */
+	const int t0reg = (upper && !CPU_HAS_SSE41 && (mlo >= 0 || mhi >= 0)) ? _allocTempXMMreg(XMMT_INT) : -1;
 
 	if (xlo >= 0)
 		xe_add32_rr(XE_AX, xlo);
 	else if (mlo >= 0)
 	{
-		if (upper)
+		if (t0reg >= 0)
+		{
+			xe_pshufd_xxi(t0reg, mlo, 0x02);
+			xe_movd_rx(XE_CX, t0reg);
+		}
+		else if (upper)
 			xe_pextrd_rxi(XE_CX, mlo, 2);
 		else
 			xe_movd_rx(XE_CX, mlo);
@@ -530,7 +539,12 @@ static void recMADDaccumulate(int upper)
 		xe_adc32_rr(XE_DX, xhi);
 	else if (mhi >= 0)
 	{
-		if (upper)
+		if (t0reg >= 0)
+		{
+			xe_pshufd_xxi(t0reg, mhi, 0x02);
+			xe_movd_rx(XE_CX, t0reg);
+		}
+		else if (upper)
 			xe_pextrd_rxi(XE_CX, mhi, 2);
 		else
 			xe_movd_rx(XE_CX, mhi);
@@ -538,6 +552,9 @@ static void recMADDaccumulate(int upper)
 	}
 	else
 		xe_adc32_rm(XE_DX, &cpuRegs.HI.UL[upper * 2]);
+
+	if (t0reg >= 0)
+		_freeXMMreg(t0reg);
 }
 
 /* Both operands constant. Rd is not: it takes LO, which is not known. */

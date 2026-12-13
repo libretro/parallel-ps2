@@ -28,4 +28,5 @@ for c in MMI x86/iMMI x86/ix86-32/iR5900Templates x86/ix86-32/iCore-32 x86/iCore
 done
 "$CC" -std=gnu89 -O2 -g -Wall -Wno-unused-function -D__LIBRETRO__ $SANFLAGS $INC -c "$DIR/main.c" -o "$OBJ/main.o"
 "$CC" $SANFLAGS -o "$DIR/eepmfhl$EXE" "$OBJ"/*.o
-"$DIR/eepmfhl$EXE"
+# EERUN runs the binary under an emulator (tests/eesse2gate).
+${EERUN:-} "$DIR/eepmfhl$EXE"

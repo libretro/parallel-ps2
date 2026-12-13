@@ -1,4 +1,5 @@
 #include "common/emitter/c89ops.h"
+#include "common/CpuFeatures.h"
 #include <stdlib.h> /* abort */
 #include "../Config.h"
 /*  PCSX2 - PS2 Emulator for PCs
@@ -184,6 +185,41 @@ int _getFreeXMMreg(u32 maxreg)
 }
 
 /* Reserve a XMM register for temporary operation. */
+/* xmm = {gpr, upper half of the 128-bit value at mem}. SSE4.1: load all */
+/* of it and pinsrq the low half; SSE2: movq the low half, movhps the */
+/* upper. Two instructions either way, no temporary. */
+void _eeLoadXMMLowFromGPR(int xmm, int gpr, const void* mem)
+{
+	if (CPU_HAS_SSE41)
+	{
+		xe_movdqa_xm(xmm, mem);
+		xe_pinsrq(xmm, gpr, 0);
+	}
+	else
+	{
+		xe_movq_xr(xmm, gpr);
+		xe_movhps_xm(xmm, (const u8*)mem + 8);
+	}
+}
+
+/* One 64-bit half of a live xmm from a GPR: pinsrq on SSE4.1, a temp */
+/* and movsd/punpcklqdq on SSE2. */
+void _eeInsertXMMQFromGPR(int xmm, int gpr, int upper)
+{
+	if (CPU_HAS_SSE41)
+		xe_pinsrq(xmm, gpr, (u8)upper);
+	else
+	{
+		const int t0reg = _allocTempXMMreg(XMMT_INT);
+		xe_movq_xr(t0reg, gpr);
+		if (upper)
+			xe_punpcklqdq_xx(xmm, t0reg);
+		else
+			xe_movsd_xx(xmm, t0reg);
+		_freeXMMreg(t0reg);
+	}
+}
+
 int _allocTempXMMreg(XMMSSEType type)
 {
 	const int xmmreg        = _getFreeXMMreg(iREGCNT_XMM);
@@ -338,9 +374,8 @@ int _allocGPRtoXMMreg(int gprreg, int mode)
 			if (GPR_IS_CONST1(gprreg))
 			{
 				/* load lower+upper, replace lower */
-				xe_movdqa_xm(xmmreg, &_eeGetGPRPtr(gprreg)->UQ);
 				xe_mov64_ri(XE_AX, g_cpuConstRegs[gprreg].SD[0]);
-				xe_pinsrq(xmmreg, XE_AX, 0);
+				_eeLoadXMMLowFromGPR(xmmreg, XE_AX, &_eeGetGPRPtr(gprreg)->UQ);
 				xmmregs[xmmreg].mode |= MODE_WRITE; /* reg is dirty */
 				g_cpuFlushedConstReg |= (1u << gprreg);
 
@@ -351,15 +386,15 @@ int _allocGPRtoXMMreg(int gprreg, int mode)
 			else if (hostx86reg >= 0)
 			{
 				/* load lower+upper, replace lower if dirty */
-				xe_movdqa_xm(xmmreg, &_eeGetGPRPtr(gprreg)->UQ);
-
 				/* if the gpr was written to (dirty), we need to invalidate it */
 				if (x86regs[hostx86reg].mode & MODE_WRITE)
 				{
-					xe_pinsrq(xmmreg, hostx86reg, 0);
+					_eeLoadXMMLowFromGPR(xmmreg, hostx86reg, &_eeGetGPRPtr(gprreg)->UQ);
 					_freeX86regWithoutWriteback(hostx86reg);
 					xmmregs[xmmreg].mode |= MODE_WRITE;
 				}
+				else
+					xe_movdqa_xm(xmmreg, &_eeGetGPRPtr(gprreg)->UQ);
 			}
 			else
 			{

@@ -13,6 +13,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "common/CpuFeatures.h"
 #include "Common.h"
 #include "iR5900.h"
 #include "common/emitter/c89ops.h"
@@ -78,7 +79,10 @@ void recMFSA(void)
 		/* have to zero out bits 63:32 */
 		const int temp = _allocTempXMMreg(XMMT_INT);
 		xe_movss_xm(temp, &cpuRegs.sa);
-		xe_blendpd_xxi(mmreg, temp, 1);
+		if (CPU_HAS_SSE41)
+			xe_blendpd_xxi(mmreg, temp, 1);
+		else
+			xe_movsd_xx(mmreg, temp);
 		_freeXMMreg(temp);
 	}
 	else if ((gprreg = _allocIfUsedGPRtoX86(_Rd_, MODE_WRITE)) >= 0)
