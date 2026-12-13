@@ -88,15 +88,12 @@ int main(void)
 	printf("== arm64 microVU against the interpreter ==\n");
 	if (vudiff_run(trials, env ? 4 : 1, 0))
 		failures++;
-	/* The float ops under the accuracy options are reported: arm64 has
-	 * not got the x86 overflow model yet (s_vuAddSubOvfEvent, the fused
-	 * overflow blend, the MADDA/MSUBA hold). MVUEXEC_A64_FLOAT=1 holds
-	 * them to the interpreter. */
+	/* The float ops under the accuracy options, every one exact */
 	EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
 	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
 	EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
-	printf("== float ops, exact mul/div, accurate add/sub (%s) ==\n", getenv("MVUEXEC_A64_FLOAT") ? "held" : "reported");
-	if (vudiff_run(trials, env ? 4 : 1, 1) && getenv("MVUEXEC_A64_FLOAT"))
+	printf("== float ops, exact mul/div, accurate add/sub ==\n");
+	if (vudiff_run(trials, env ? 4 : 1, 1))
 		failures++;
 	printf(failures ? "mvuexec a64: %d failure(s)\n" : "mvuexec a64: ok\n", failures);
 	return failures != 0;

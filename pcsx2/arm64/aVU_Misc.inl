@@ -319,9 +319,24 @@ static void MIN_MAX_SS(mV, a64r to, a64r from, a64r t1in, bool min)
  * need, and Bic folds the select into one op. Fixed scratch
  * registers, zero allocator pressure. Broadcast forms only - the
  * census puts the whole measured class there. */
+/* Accurate add/sub's per-lane saturation event, in the result
+ * register's lane order, for the flag block (x86: microVU_Misc.inl):
+ * value proxies over-fire on pass-through exponent-255 operands. The
+ * fused blends and the MADDA/MSUBA hold OR their lanes in. Every
+ * accurate add/sub path writes it, so the flag block never reads a
+ * stale one. */
+PCSX2_ALIGN(16) u32 s_vuAddSubOvfEvent[4];
+
+static void mVUovfEventClear(microVU* mVU)
+{
+	a64_str(armAsm, A64_XZR, mvuAbsMem(mVU, &s_vuAddSubOvfEvent[0], 8));
+	a64_str(armAsm, A64_XZR, mvuAbsMem(mVU, &s_vuAddSubOvfEvent[2], 8));
+}
+
 static void mVUaddSubVF0(microVU* mVU, a64r reg, bool isSub, bool isSS)
 {
 	a64r T = RQSCRATCH;
+	mVUovfEventClear(mVU); /* adding zero saturates nothing */
 	a64_shl(armAsm, a64_as(T, A64K_4S), a64_as(reg, A64K_4S), 1);
 	a64_ushr(armAsm, a64_as(T, A64K_4S), a64_as(T, A64K_4S), 24);
 	a64_cmeq_zero(armAsm, a64_as(T, A64K_4S), a64_as(T, A64K_4S));
@@ -484,6 +499,7 @@ static void mVUexactAddSub(mV, a64r X, a64r Y, bool issub, bool ss)
 	a64_bsl(armAsm, a64_as(A, A64K_16B), a64_as(T3, A64K_16B), a64_as(X, A64K_16B)); /* flush -> s */
 	a64_movi(armAsm, a64_as(T6, A64K_4S), 0xff);
 	a64_cmgt(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), a64_as(T6, A64K_4S));
+	mvuStrQ(mVU, &s_vuAddSubOvfEvent[0], T2); /* the saturation event */
 	a64_mvni(armAsm, a64_as(T6, A64K_4S), 0x80, A64_LSL, 24);
 	a64_orr(armAsm, a64_as(T6, A64K_16B), a64_as(T6, A64K_16B), a64_as(T3, A64K_16B));
 	a64_bsl(armAsm, a64_as(T2, A64K_16B), a64_as(T6, A64K_16B), a64_as(A, A64K_16B)); /* sat -> s|max */
@@ -507,6 +523,7 @@ static void mVUclampedArith(mV, a64r to, a64r from, a64r t1, int op, bool isPS)
 	{
 		if (isAddSub && (CHECK_VU_ACC_ADDSUB || CHECK_VUADDSUBHACK))
 		{
+			mVUovfEventClear(mVU); /* the exact stage sets it where it saturates */
 			/* the fused mask leaves the masked copy in RQSCRATCH and
 			 * never touches the cached source register. */
 			mVUmaskAddSubPS(mVU, to, from, RQSCRATCH, RQSCRATCH2, RQSCRATCH3);
@@ -530,6 +547,7 @@ static void mVUclampedArith(mV, a64r to, a64r from, a64r t1, int op, bool isPS)
 	}
 	else if (isAddSub && (CHECK_VU_ACC_ADDSUB || CHECK_VUADDSUBHACK))
 	{
+		mVUovfEventClear(mVU);
 		/* Lane 0 result only, through the same fused vector mask: compute
 		 * on a copy of the destination so its upper lanes survive. No
 		 * GPRs anywhere - the x86 rework's GPR scalar path broke

@@ -125,10 +125,30 @@ static void mVUupdateFlags(mV, a64r reg, a64r regT1in, a64r regT2in, bool modXYZ
 	{
 		a64_label oJMP = A64_LABEL_INIT;
 		/* Calculate overflow */
+		if (mVU->ovfUseEventMask)
+		{
+			/* Accurate add/sub: the exact stage's saturation event,
+			 * with the fused blends' lanes ORed in (x86 likewise), in
+			 * the result's lane order: reorder it as regT2 was. */
+			extern u32 s_vuAddSubOvfEvent[4];
+			mvuLdrQ(mVU, regT1, &s_vuAddSubOvfEvent[0]);
+			if (A64_CODE(regT2) != A64_CODE(reg))
+				mVUshufflePS(regT1, regT1, 0x1B);
+		}
+		else
+		{
 		mvuLdrQ(mVU, RQSCRATCH, &mVU_sse4_compvals[1][0]);
 		a64_and(armAsm, a64_as(regT1, A64K_16B), a64_as(regT2, A64K_16B), a64_as(RQSCRATCH, A64K_16B)); /* Remove sign flags (we don't care) */
-		mvuLdrQ(mVU, RQSCRATCH, &mVU_sse4_compvals[0][0]);
-		a64_fcmge(armAsm, a64_as(regT1, A64K_4S), a64_as(regT1, A64K_4S), a64_as(RQSCRATCH, A64K_4S)); /* Compare if T1 >= FLT_MAX */
+		if (CHECK_VU_ACC_ADDSUB || CHECK_VU_EXACTMUL)
+			/* Exact composites: FLT_MAX is a real value, and overflow
+			 * is exactly the all-ones exponent-255 pattern (x86). */
+			a64_cmeq(armAsm, a64_as(regT1, A64K_4S), a64_as(regT1, A64K_4S), a64_as(RQSCRATCH, A64K_4S));
+		else
+		{
+			mvuLdrQ(mVU, RQSCRATCH, &mVU_sse4_compvals[0][0]);
+			a64_fcmge(armAsm, a64_as(regT1, A64K_4S), a64_as(regT1, A64K_4S), a64_as(RQSCRATCH, A64K_4S)); /* Compare if T1 >= FLT_MAX */
+		}
+		}
 		mVUmovemask(gprT2, regT1); /* Grab sign bits for equal results */
 		a64_and_imm(armAsm, gprT2, gprT2, AND_XYZW); /* Grab "Is FLT_MAX" bits from the previous calculation */
 		a64_cbz(armAsm, gprT2, &oJMP);
@@ -226,6 +246,7 @@ static bool doSafeSub(microVU* mVU, int opCase, int opType, bool isACC)
 		{
 			const a64r Fs = mVUra_allocReg(mVU->regAlloc, -1, isACC ? 32 : _Fd_, _X_Y_Z_W, true);
 			mVU->ovfDetectOK = false; /* zero overflows nothing; the gate is per op */
+			mVU->ovfUseEventMask = false;
 			a64_eor(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B)); /* Set to Positive 0 */
 			mVUupdateFlags(mVU, Fs, xEmptyReg, xEmptyReg, true);
 			mVUra_clearNeeded(mVU->regAlloc, Fs);
@@ -314,7 +335,9 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, bool is
 		if (doSafeSub(mVU, opCase, opType, isACC))
 			return;
 
-		mVU->ovfDetectOK = (opType == 2);
+		/* ADDi is opType 5, the same exact add (x86 likewise) */
+		mVU->ovfDetectOK = (opType == 2) || ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
+		mVU->ovfUseEventMask = ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, opType == 2);
 
 		if (isACC)
@@ -417,22 +440,100 @@ static a64r mVUfusedOvfPre(mV, a64r prod, bool msub, bool ss)
 
 static void mVUfusedOvfPost(mV, a64r dst, a64r ovf)
 {
+	extern u32 s_vuAddSubOvfEvent[4];
 	if (!A64_ISREG(ovf))
 		return;
 	a64_cmeq_zero(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(ovf, A64K_4S));
+	/* mac_finish sets O on mul-overflow lanes whatever the add gives:
+	 * OR them into the add's event spill (result lane order). */
+	a64_mvn(armAsm, a64_as(RQSCRATCH2, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
+	mvuLdrQ(mVU, RQSCRATCH3, &s_vuAddSubOvfEvent[0]);
+	a64_orr(armAsm, a64_as(RQSCRATCH2, A64K_16B), a64_as(RQSCRATCH2, A64K_16B), a64_as(RQSCRATCH3, A64K_16B));
+	mvuStrQ(mVU, &s_vuAddSubOvfEvent[0], RQSCRATCH2);
 	a64_and(armAsm, a64_as(dst, A64K_16B), a64_as(dst, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
 	a64_orr(armAsm, a64_as(dst, A64K_16B), a64_as(dst, A64K_16B), a64_as(ovf, A64K_16B));
 	mVUra_clearNeeded(mVU->regAlloc, ovf);
 }
 
+/* MADDA/MSUBA hold ACC on a lane whose MAC O the last flag-setting op
+ * left set, unless the product itself overflows (ps2f_mac_finish's
+ * acc_of, which the interpreter passes for the ACC forms alone); as on
+ * x86, under the accuracy options only: the analysis makes that op
+ * compute its MAC, which ACC chains otherwise skip.
+ *
+ * Analysis: the nearest earlier flag-setting op in the block. */
+static void mVUaccOfMarkPrev(mV)
+{
+	const int curPC = iPC;
+	int i;
+	for (i = mVUcount; i > 0; i--)
+	{
+		incPC(-2);
+		if (sFLAG.doFlag)
+		{
+			mFLAG.doFlag = true;
+			break;
+		}
+	}
+	iPC = curPC;
+	setCode();
+}
+
+#define mVUaccOfActive() (CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB)
+
+PCSX2_ALIGN(16) static u32 s_vuAccOfOld[4];
+/* MAC O nibble bit (x at bit 3) per register lane; ss: lane 0 is the
+ * one dest field */
+PCSX2_ALIGN(16) static const u32 s_vuAccOfBits[4] = {8, 4, 2, 1};
+PCSX2_ALIGN(16) static const u32 s_vuAccOfBitsSS[4][4] = {{8, 0, 0, 0}, {4, 0, 0, 0}, {2, 0, 0, 0}, {1, 0, 0, 0}};
+
+/* Before the add: ACC to memory, so no register is held across it */
+static void mVUaccOfSave(mV, a64r acc)
+{
+	if (mVUaccOfActive())
+		mvuStrQ(mVU, &s_vuAccOfOld[0], acc);
+}
+
+/* After the add, before the fused blend: held lanes take the old ACC
+ * and an overflow event (a held zero reads Z, not O, as in
+ * VU_MAC_UPDATE_SOFT); the blend then saturates product overflows. */
+static void mVUaccOfHold(mV, a64r res, bool ss)
+{
+	extern u32 s_vuAddSubOvfEvent[4];
+	const a64r h = RQSCRATCH, old = RQSCRATCH2, t = RQSCRATCH3, ev = mVU_RQS4;
+	if (!mVUaccOfActive())
+		return;
+	mVUallocMFLAGa(mVU, gprT1, mFLAG.lastWrite);
+	a64_lsr_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 12);
+	a64_dup(armAsm, a64_as(h, A64K_4S), a64_asw(gprT1));
+	mvuLdrQ(mVU, t, ss ? &s_vuAccOfBitsSS[_X ? 0 : (_Y ? 1 : (_Z ? 2 : 3))][0] : &s_vuAccOfBits[0]);
+	a64_and(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B), a64_as(t, A64K_16B));
+	a64_cmeq_zero(armAsm, a64_as(h, A64K_4S), a64_as(h, A64K_4S));
+	a64_mvn(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B));   /* held lanes */
+	mvuLdrQ(mVU, old, &s_vuAccOfOld[0]);
+	a64_shl(armAsm, a64_as(t, A64K_4S), a64_as(old, A64K_4S), 1);
+	a64_cmeq_zero(armAsm, a64_as(t, A64K_4S), a64_as(t, A64K_4S)); /* old is +-0 */
+	a64_bic(armAsm, a64_as(t, A64K_16B), a64_as(h, A64K_16B), a64_as(t, A64K_16B));
+	mvuLdrQ(mVU, ev, &s_vuAddSubOvfEvent[0]);
+	a64_orr(armAsm, a64_as(ev, A64K_16B), a64_as(ev, A64K_16B), a64_as(t, A64K_16B));
+	mvuStrQ(mVU, &s_vuAddSubOvfEvent[0], ev);
+	a64_bit(armAsm, a64_as(res, A64K_16B), a64_as(old, A64K_16B), a64_as(h, A64K_16B));
+}
+
 static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOpcode opEnum, int clampType)
 {
-	pass1 { setupPass1(mVU, opCase, true, false); }
+	pass1
+	{
+		setupPass1(mVU, opCase, true, false);
+		if (mVUaccOfActive())
+			mVUaccOfMarkPrev(mVU);
+	}
 	pass2
 	{
 		int bcLane = -1;
 		a64r Fs, Ft, ACC, tempFt;
 		mVU->ovfDetectOK = true;
+		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, true);
 
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
@@ -455,8 +556,10 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 		if (_XYZW_SS || _X_Y_Z_W == 0xf)
 		{
 			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
+			mVUaccOfSave(mVU, ACC);
 			if (_XYZW_SS) SSE_SS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
 			else          SSE_PS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
+			mVUaccOfHold(mVU, ACC, _XYZW_SS);
 			mVUfusedOvfPost(mVU, ACC, fov);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);
 			if (_XYZW_SS && _X_Y_Z_W != 8)
@@ -467,7 +570,9 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 			const a64r tempACC = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
 			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, false);
 			a64_mov(armAsm, a64_as(tempACC, A64K_16B), a64_as(ACC, A64K_16B));
+			mVUaccOfSave(mVU, ACC);
 			SSE_PS[opType](mVU, tempACC, Fs, tempFt, xEmptyReg);
+			mVUaccOfHold(mVU, tempACC, false);
 			mVUfusedOvfPost(mVU, tempACC, fov);
 			mVUmergeRegs(ACC, tempACC, _X_Y_Z_W, false);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);
@@ -494,6 +599,7 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, true);
 
 		mVU->ovfDetectOK = true;
+		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
 		/* ACC is only read: where a clamp below will run on it (the cACC
 		 * clamp, or mVUclampedArith's operand clamp on the add), take a
 		 * copy so the guest ACC keeps its bits. */
@@ -548,6 +654,7 @@ static void mVU_FMACd(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, true);
 
 		mVU->ovfDetectOK = true;
+		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
 		Fd = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, true);
 
@@ -609,6 +716,7 @@ mVUop(mVU_OPMULA)
 		a64r Ft;
 		a64r Fs;
 		mVU->ovfDetectOK = true;
+		mVU->ovfUseEventMask = false;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, _X_Y_Z_W, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 32, _X_Y_Z_W, true);
 
@@ -638,6 +746,7 @@ mVUop(mVU_OPMSUB)
 		a64r Fs;
 		a64r ACC;
 		mVU->ovfDetectOK = true;
+		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, 0xf, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xf, true);
 		ACC = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, true);

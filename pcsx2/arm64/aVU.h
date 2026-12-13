@@ -423,6 +423,7 @@ typedef struct microVU
 	microArena                     arena; /* Programs, blocks and their lists (microVU_Arena.h) */
 	microRegAlloc*                 regAlloc; /* Reg Alloc state */
 	bool ovfDetectOK; /* overflow-hack detector valid for the current op (multiply-family finals) */
+	bool ovfUseEventMask; /* flag block reads s_vuAddSubOvfEvent (accurate add/sub), as on x86 */
 	FILE*                          logFile; /* Log File Pointer */
 
 	u8* cache; /* Dynarec Cache Start (where we will start writing the recompiled code to) */

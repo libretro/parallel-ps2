@@ -215,7 +215,7 @@ static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
 		 * EE's, which the EE context has live; outside it, set it here
 		 * as ps2_audit_vu_exec does. */
 		const u64 host = emu_fpcr_set_vu(1);
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 		{
 			/* Every add/sub path must write the overflow-event spill its
 			 * flag block reads: poison it, so a stale read shows. */
