@@ -273,21 +273,29 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	v->env = *s->m_draw_env;
 	gs_rr5_context(s, &v->env.CTXT[0], &v->guest_env->CTXT[0]);
 	gs_rr5_context(s, &v->env.CTXT[1], &v->guest_env->CTXT[1]);
-	if (s->m_vertex.tail == 2)
+	if (s->m_vertex.tail == 2 || s->m_vertex.tail == 4)
 	{
 		const union gs_vertex *a = &s->m_vertex.buff[0], *b = &s->m_vertex.buff[1];
+		const union gs_vertex *c0 = a + 2, *c1 = a + 3;
 		int x0 = (int)a->f.XYZ.X - (int)c->XYOFFSET.OFX, y0 = (int)a->f.XYZ.Y - (int)c->XYOFFSET.OFY;
 		int x1 = (int)b->f.XYZ.X - (int)c->XYOFFSET.OFX, y1 = (int)b->f.XYZ.Y - (int)c->XYOFFSET.OFY;
 		if (s->PRIM->PRIM == GS_SPRITE && s->PRIM->TME && s->PRIM->FST && rr5_render_main(c->FRAME.U64) &&
 			rr5_render_indexed(c->TEX0.PSM) && c->CLAMP.WMS <= 1 && c->CLAMP.WMT <= 1)
 		{
 			unsigned u0, u1, v0, v1;
+			unsigned u2, u3, v2, v3;
 			if (rr5_render_sprite_axis_clipped(x0, x1, a->f.U, b->f.U, 1u << c->TEX0.TW, c->TEX1.MMAG, c->SCISSOR.SCAX0, c->SCISSOR.SCAX1, &u0, &u1) &&
-				rr5_render_sprite_axis_clipped(y0, y1, a->f.V, b->f.V, 1u << c->TEX0.TH, c->TEX1.MMAG, c->SCISSOR.SCAY0, c->SCISSOR.SCAY1, &v0, &v1))
+				rr5_render_sprite_axis_clipped(y0, y1, a->f.V, b->f.V, 1u << c->TEX0.TH, c->TEX1.MMAG, c->SCISSOR.SCAY0, c->SCISSOR.SCAY1, &v0, &v1) &&
+				(s->m_vertex.tail == 2 ||
+				 (rr5_render_sprite_axis_clipped((int)c0->f.XYZ.X - (int)c->XYOFFSET.OFX, (int)c1->f.XYZ.X - (int)c->XYOFFSET.OFX,
+					  c0->f.U, c1->f.U, 1u << c->TEX0.TW, c->TEX1.MMAG, c->SCISSOR.SCAX0, c->SCISSOR.SCAX1, &u2, &u3) &&
+				  rr5_render_sprite_axis_clipped((int)c0->f.XYZ.Y - (int)c->XYOFFSET.OFY, (int)c1->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+					  c0->f.V, c1->f.V, 1u << c->TEX0.TH, c->TEX1.MMAG, c->SCISSOR.SCAY0, c->SCISSOR.SCAY1, &v2, &v3) &&
+				  u0 == u2 && u1 == u3 && v0 == v2 && v1 == v3)))
 				v->env.CTXT[s->PRIM->CTXT].CLAMP.U64 = rr5_render_sprite_clamp(c->CLAMP.U64, u0, u1, v0, v1);
 		}
 
-		if (rr5_render_aux_min_filter(c->TEX0.U64, c->TEX1.U64, c->FRAME.U64, s->PRIM->U64, x0, y0, x1, y1, a->f.U, a->f.V, b->f.U, b->f.V))
+		if (s->m_vertex.tail == 2 && rr5_render_aux_min_filter(c->TEX0.U64, c->TEX1.U64, c->FRAME.U64, s->PRIM->U64, x0, y0, x1, y1, a->f.U, a->f.V, b->f.U, b->f.V))
 			v->env.CTXT[s->PRIM->CTXT].TEX1.MMAG = 1;
 	}
 
