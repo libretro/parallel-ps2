@@ -2,7 +2,7 @@
 # The vertex trace (GS/Renderers/Common/GSVertexTrace.c, GSVertexTraceFMM.c)
 # over scenario.h's draws: the hash is what the C++ GSVertexTrace gave
 # on the same architecture (ORACLE_X86, ORACLE_ARM64). On x86 the finders
-# are built three times, as the SSE4.1, AVX and AVX2 tiers are (the last
+# are built four times, as the SSE2, SSE4.1, AVX and AVX2 tiers are (the last
 # where the host can run it), and sanitized where the host runs that.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,7 +14,7 @@ SAN=""
 ORACLE_X86=ff0518c9afe47a3b
 ORACLE_ARM64=d045fbffcee83327
 ORACLE=$ORACLE_X86
-TIERS="-msse4.1 -mavx avx2"
+TIERS="-msse2 -msse4.1 -mavx avx2"
 case "$("$CC" -dumpmachine 2>/dev/null)" in
   *mingw*) EXE=.exe; [ "$(uname -s 2>/dev/null)" = Linux ] && RUN="${WINE:-wine}" ;;
   aarch64*) ORACLE=$ORACLE_ARM64; TIERS="native"

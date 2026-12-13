@@ -2,7 +2,7 @@
 # The GS block swizzle in C (GS/gs_block.h) against the C++ GSBlock it
 # replaced: ORACLE is oracle.cpp's output when built against the tree
 # before the port (with its GS/GSBlock.cpp), the same on every tier. Each
-# x86 tier the host runs (SSE4.1, AVX, AVX2), sanitized on Linux, and
+# x86 tier the host runs (SSE2, SSE4.1, AVX, AVX2), sanitized on Linux, and
 # mingw-w64 (wine) and AArch64 (NEON) when CC is one of those.
 set -e
 ORACLE=1d2a4526647870e3
@@ -16,7 +16,7 @@ TIERS="none"
 SAN="${SANFLAGS:-}"
 x86_tiers()
 {
-	TIERS="-msse4.1"
+	TIERS="-msse2 -msse4.1"
 	if grep -q ' avx ' /proc/cpuinfo 2>/dev/null; then TIERS="$TIERS -mavx"; fi
 	if grep -q ' avx2 ' /proc/cpuinfo 2>/dev/null; then TIERS="$TIERS -mavx2"; fi
 }
