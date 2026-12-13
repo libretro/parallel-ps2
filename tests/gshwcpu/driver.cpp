@@ -99,7 +99,9 @@ static u8* s_vm;
 static u8* s_vm_pristine;
 static GSPixelOffset4* s_po4;
 static u32 s_clut[256];
-static int s_rl; /* the rasterizer list's stand-in */
+static gs_rasterizer_list s_rl; /* the rasterizer list's stand-in */
+static std::vector<u64> s_warm_keys;
+static bool s_warm_fail;
 
 /* the case's answers to the queries, which are pure */
 static struct
@@ -407,6 +409,13 @@ void GS_SW(gs_rasterizer_list_draw)(gs_rasterizer_list* rl, gs_rasterizer_data* 
 	}
 	s_drawn.assign(reinterpret_cast<const unsigned char*>(&d), reinterpret_cast<const unsigned char*>(&d) + sizeof(d));
 	logb(&d, sizeof(d));
+}
+
+bool GS_SW(gs_draw_scanline_setup_draw)(gs_draw_scanline* ds, gs_rasterizer_data* data)
+{
+	(void)ds;
+	s_warm_keys.push_back(data->global.sel.key);
+	return !s_warm_fail;
 }
 
 } /* extern "C" */
@@ -860,6 +869,63 @@ int main(int argc, char** argv)
 		"the rasterizer, on this thread", 0);
 #else
 	CHECK(s_made == 0 && s_r->hw.m_sw_rasterizer == NULL, "no rasterizer on arm64", 0);
+#endif
+	/* Expanded-memory data writes must be accepted from this draw's
+	 * vertices, even though the early dispatch still holds a previous,
+	 * wide draw in m_r. Nothing may address the upper bank or wrap it. */
+#ifndef ARCH_ARM64
+	{
+		gs_state* gs = &s_r->gs;
+		GSDrawingContext* c;
+		rnd_state(false);
+		c = gs->m_context;
+		reinterpret_cast<gs_state_mem*>(&gs->m_mem)->lm.m_vm_bytes = 2u * VM_SIZE;
+		gs->m_env.PRIM.U64 = 0x206;
+		gs->m_env.SCANMSK.U64 = 0;
+		c->FRAME.U64 = 0x100c0;
+		c->TEST.U64 = 0x20000;
+		c->ZBUF.U64 = 0;
+		c->XYOFFSET.U64 = 0;
+		c->scissor.in = GSVector4i(0,0,66,2048);
+		gs->m_vt.m_primclass = GS_SPRITE_CLASS;
+		gs->m_vertex.next = gs->m_vertex.tail = 2;
+		s_vtx[0].XYZ.X = s_vtx[0].XYZ.Y = 0;
+		s_vtx[1].XYZ.X = 64 * 16;
+		s_vtx[1].XYZ.Y = 1104 * 16;
+		gs->m_r = GSVector4i(0,0,720,480);
+		s_warm_keys.clear();
+		GS_SW(gs_renderer_hw_sw_rasterizer_make)(s_r);
+		std::sort(s_warm_keys.begin(),s_warm_keys.end());
+		CHECK(s_warm_keys.size()==16 && std::adjacent_find(s_warm_keys.begin(),s_warm_keys.end())==s_warm_keys.end(),"complete boot-time data-write cover",0);
+		CHECK(gs_renderer_hw_is_low_bank_sprite_data(s_r),"bounded expanded-memory data draw",0);
+		{
+			const float lo[4] = {0,0,0,0}, hi[4] = {64,1104,0,0};
+			memcpy(&gs->m_vt.m_min.p,lo,sizeof(lo));
+			memcpy(&gs->m_vt.m_max.p,hi,sizeof(hi));
+			gs->m_index.tail = 2;
+			s_idx[0] = 0;
+			s_idx[1] = 1;
+			s_r->hw.m_cached_ctx.FRAME = c->FRAME;
+			s_r->hw.m_cached_ctx.ZBUF = c->ZBUF;
+			s_r->hw.m_cached_ctx.TEST = c->TEST;
+			s_q.opaque = true;
+			s_drawn.clear();
+			CHECK(gs_renderer_hw_sw_prim_render(s_r,true,true) && !s_drawn.empty(),"expanded-memory data draw reaches native rasterizer",0);
+		}
+		s_vtx[0].XYZ.X = 1;
+		CHECK(gs_renderer_hw_is_low_bank_sprite_data(s_r),"fractional edges conservatively bounded",0);
+		c->FRAME.FBP = 511;
+		CHECK(!gs_renderer_hw_is_low_bank_sprite_data(s_r),"cross-bank draw rejected",0);
+		c->FRAME.FBP = 192;
+		gs->m_env.PRIM.TME = 1;
+		CHECK(!gs_renderer_hw_is_low_bank_sprite_data(s_r),"textured draw rejected",0);
+		gs->m_env.PRIM.TME = 0;
+		s_warm_fail = true;
+		GS_SW(gs_renderer_hw_sw_rasterizer_make)(s_r);
+		CHECK(!gs_renderer_hw_is_low_bank_sprite_data(s_r),"exhausted warm-up retains GPU path",0);
+		s_warm_fail = false;
+		reinterpret_cast<gs_state_mem*>(&gs->m_mem)->lm.m_vm_bytes = 0;
+	}
 #endif
 	s_made = 0;
 

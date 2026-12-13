@@ -126,8 +126,40 @@ static gs_sw_texture* level_texture(gs_renderer_hw* r, int i, u32 tw0, const GIF
 void GS_SW(gs_renderer_hw_sw_rasterizer_make)(gs_renderer_hw* r)
 {
 #ifndef ARCH_ARM64
+	r->hw.m_low_bank_sprites_ready = false;
 	r->hw.m_sw_rasterizer = GS_SW(gs_rasterizer_list_create)(0, NULL);
 	r->hw.m_sw_rasterizer_destroy = GS_SW(gs_rasterizer_list_destroy);
+	if (GS_STATE_LM(&r->gs)->m_vm_bytes == 2u * VM_SIZE && r->hw.m_sw_rasterizer)
+	{
+		gs_rasterizer_data data;
+		gs_draw_scanline* ds = &r->hw.m_sw_rasterizer->ds;
+		unsigned flags;
+		bool ready = true;
+		memset(&data, 0, sizeof(data));
+		/* Complete cover of the bounded path: no texture, alpha/depth
+		 * tests, blending or masks. Generate before the first frame,
+		 * including both horizontal-alignment variants. */
+		data.global.sel.zpsm = 3;
+		data.global.sel.atst = ATST_ALWAYS;
+		data.global.sel.tfx = TFX_NONE;
+		data.global.sel.ababcd = 0xff;
+		data.global.sel.prim = GS_SPRITE_CLASS;
+		data.global.sel.fwrite = 1;
+		for (flags = 0; flags < 16; flags++)
+		{
+			data.global.sel.colclamp = flags & 1u;
+			data.global.sel.fba = (flags >> 1) & 1u;
+			data.global.sel.dthe = (flags >> 2) & 1u;
+			data.global.sel.notest = (flags >> 3) & 1u;
+			if (!GS_SW(gs_draw_scanline_setup_draw)(ds, &data))
+				ready = false;
+		}
+#ifdef GS_DS_JIT
+		ds->made_ahead = ds->sp_map.made + ds->ds_map.made;
+#endif
+		/* An exhausted boot-time code reserve keeps the GPU fallback. */
+		r->hw.m_low_bank_sprites_ready = ready;
+	}
 #else
 	/* (the CPU-side draw is not there on arm64) */
 	(void)r;
@@ -162,7 +194,7 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 	u32 fm, zm;
 	bool fwrite, ftest, zwrite, ztest;
 
-	if (GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE)
+	if (GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE && !gs_renderer_hw_is_low_bank_sprite_data(r))
 		return false;
 
 	memset(&data, 0, sizeof(data));
@@ -176,9 +208,18 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 		const gs_recti* rr = (const gs_recti*)&s->m_r;
 		const u32 fbp = (u32)cc->FRAME.FBP << 5;
 		const u32 zbp = gs_zbuf_block_for_memory(&cc->ZBUF, GS_STATE_LM(s)->m_vm_bytes);
+		union gs_v4i_view low_bank_rect;
+		if (GS_STATE_LM(s)->m_vm_bytes == 2u * VM_SIZE)
+		{
+			/* The early dispatch has not updated m_r yet. Use this draw's
+			 * bounds when resolving any parked lower-bank target. */
+			low_bank_rect.v = gs_v4i_rintersect(gs_v4i_cvtt_i32(gs_v4i_upl64v(
+				v_ffloor(vt_bits(vt->m_min.p)), v_fceil(vt_bits(vt->m_max.p)))), context->scissor.in);
+			rr = (const gs_recti*)&low_bank_rect.v;
+		}
 
 		gs_tc_flush_parked(fbp, gs_psm_end_block_unwrapped(fbp, cc->FRAME.FBW, cc->FRAME.PSM, rr->z, rr->w));
-		if (!cc->ZBUF.ZMSK || cc->TEST.ZTE)
+		if (GS_STATE_LM(s)->m_vm_bytes != 2u * VM_SIZE && (!cc->ZBUF.ZMSK || cc->TEST.ZTE))
 			gs_tc_flush_parked(zbp, gs_psm_end_block_unwrapped(zbp, cc->FRAME.FBW, cc->ZBUF.PSM, rr->z, rr->w));
 		if (PRIM->TME)
 			gs_tc_flush_parked(cc->TEX0.TBP0, gs_psm_end_block_unwrapped(cc->TEX0.TBP0, cc->TEX0.TBW, cc->TEX0.PSM,

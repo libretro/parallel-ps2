@@ -202,3 +202,13 @@ resumed overlay code is written.
 `tests/rr5mirror` executes the colour/depth mirror kernel and Cable spill
 transfers on Vulkan and checks all eight MiB, including untouched bytes.
 `tests/stateext` covers layout compatibility and older state extensions.
+
+With Display Enhancements, GSdx renders RRV's narrow, untextured texture-data
+sprite runs through the native CPU rasterizer. This preserves the car's door
+number instead of repeatedly rebuilding it through a scaled render target.
+Only opaque, depth-free PSMCT32 writes with a 64-pixel stride and a bounded
+clipped footprint wholly inside the lower four MiB qualify; expanded-bank and wrapping draws retain the GPU
+path. `tests/gslowbanksprites` checks the lower-bank boundary and rejected
+rendering features. The existing software rasterizer performs the writes and
+texture-cache invalidation; guest vertices and savestate layouts are unchanged.
+The fast path uses the x86 software vertex conversion; ARM64 retains its GPU path.

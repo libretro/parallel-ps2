@@ -5973,7 +5973,7 @@ GSRendererHW::CLUTDrawTestResult GSRendererHW::PossibleCLUTDrawAggressive()
 bool GSRendererHW::CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex)
 {
 	if (m_mem.m_vm_bytes == 2u * VM_SIZE)
-		return false;
+		return GSConfig.RR5DisplayWidth && gs_renderer_hw_is_low_bank_sprite_data(AsC());
 
 	// Master enable.
 	const int bw = GSConfig.UserHacks_CPUSpriteRenderBW;

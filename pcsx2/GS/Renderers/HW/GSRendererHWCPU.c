@@ -24,6 +24,7 @@
 #include <memalign.h>
 
 #include "GSRendererHWState.h"
+#include "GSHWLowBankSprites.h"
 #include "../../GSPsm.h"
 #include "../../gs_vector.h"
 #include "../SW/GSRasterizer.h"
@@ -75,6 +76,50 @@ void gs_renderer_hw_cpu_init(gs_renderer_hw* r)
 bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer)
 {
 	return r->hw.SwPrimRender(r, invalidate_tc, add_ee_transfer);
+}
+
+bool gs_renderer_hw_is_low_bank_sprite_data(const gs_renderer_hw* r)
+{
+#ifdef ARCH_ARM64
+	/* The hardware renderer's software vertex conversion is x86-only. */
+	(void)r;
+	return false;
+#else
+	const struct gs_state* s = &r->gs;
+	const gs_drawing_context* c = s->m_context;
+	int left = 2048, top = 2048, right = 0, bottom = 0;
+	union gs_v4i_view clip;
+	unsigned i;
+	if (!r->hw.m_low_bank_sprites_ready || s->m_vt.m_primclass != GS_SPRITE_CLASS || !s->m_vertex.next ||
+		!gs_hw_low_bank_sprite_bounds(GS_STATE_LM(s)->m_vm_bytes, c->FRAME.U64,
+			s->PRIM->U64, c->TEST.U64, c->ZBUF.U64, s->m_draw_env->SCANMSK.U64,
+			0, 0, 64, 1))
+		return false;
+	/* m_r belongs to the previous draw at the early CPU dispatch point.
+	 * Derive a conservative footprint from this draw's actual vertices. */
+	for (i = 0; i < s->m_vertex.next; i++)
+	{
+		const union gs_vertex* v = &s->m_vertex.buff[i];
+		const int x = (int)v->f.XYZ.X - (int)c->XYOFFSET.OFX;
+		const int y = (int)v->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+		const int x0 = x >= 0 ? x / 16 : -((-x + 15) / 16);
+		const int y0 = y >= 0 ? y / 16 : -((-y + 15) / 16);
+		const int x1 = x >= 0 ? (x + 15) / 16 : -((-x) / 16);
+		const int y1 = y >= 0 ? (y + 15) / 16 : -((-y) / 16);
+		if (x0 < left) left = x0;
+		if (x1 > right) right = x1;
+		if (y0 < top) top = y0;
+		if (y1 > bottom) bottom = y1;
+	}
+	clip.v = c->scissor.in;
+	if (left < clip.i32[0]) left = clip.i32[0];
+	if (top < clip.i32[1]) top = clip.i32[1];
+	if (right > clip.i32[2]) right = clip.i32[2];
+	if (bottom > clip.i32[3]) bottom = clip.i32[3];
+	return gs_hw_low_bank_sprite_bounds(GS_STATE_LM(s)->m_vm_bytes, c->FRAME.U64,
+		s->PRIM->U64, c->TEST.U64, c->ZBUF.U64, s->m_draw_env->SCANMSK.U64,
+		left, top, right, bottom) != 0;
+#endif
 }
 
 void gs_renderer_hw_sw_release(gs_renderer_hw* r)

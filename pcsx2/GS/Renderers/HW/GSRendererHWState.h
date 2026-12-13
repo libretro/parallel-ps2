@@ -293,6 +293,7 @@ typedef struct gs_hw_state
 	u32 m_sw_vertex_capacity;
 	gs_sw_texture* m_sw_texture[7 + 1];
 	struct gs_rasterizer_list* m_sw_rasterizer;
+	bool m_low_bank_sprites_ready;
 	void (*m_sw_rasterizer_destroy)(struct gs_rasterizer_list* rl);
 	/* (the software textures' room taken: let go with the rest) */
 	bool m_sw_room;
@@ -338,6 +339,7 @@ void gs_renderer_hw_cpu_init(gs_renderer_hw* r);
  * cache, and queueing it as a transfer for the targets made after it:
  * false when it draws nothing */
 bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+bool gs_renderer_hw_is_low_bank_sprite_data(const gs_renderer_hw* r);
 /* Each tier's */
 bool gs_renderer_hw_sw_prim_render_isa_native(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
 bool gs_renderer_hw_sw_prim_render_isa_sse4(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
