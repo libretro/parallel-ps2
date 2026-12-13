@@ -573,7 +573,9 @@ __ri static bool get_non_intra_block(int * last)
 	return true;
 }
 
-__ri static bool slice_intra_DCT(const int cc, u8 * const dest, const int stride, const bool skip)
+/* The bitstream half of an intra block: DC prediction, then the AC
+ * coefficients into decoder.DCTblock. */
+static __fi bool slice_intra_coeffs(const int cc, const bool skip)
 {
 	if (!skip || ipu_cmd.pos[3])
 	{
@@ -593,10 +595,26 @@ __ri static bool slice_intra_DCT(const int cc, u8 * const dest, const int stride
 		decoder.DCTblock[0] = decoder.dc_dct_pred[cc] << (3 - decoder.intra_dc_precision);
 	}
 
-	if (!get_intra_block())
+	return get_intra_block();
+}
+
+__ri static bool slice_intra_DCT(const int cc, u8 * const dest, const int stride, const bool skip)
+{
+	if (!slice_intra_coeffs(cc, skip))
 		return false;
 
 	ipu_idct_copy(decoder.DCTblock, dest, stride);
+
+	return true;
+}
+
+/* BDEC's intra blocks: straight into the 16-bit macroblock. */
+__ri static bool slice_intra_DCT16(const int cc, s16 * const dest, const int stride, const bool skip)
+{
+	if (!slice_intra_coeffs(cc, skip))
+		return false;
+
+	ipu_idct_copy16(decoder.DCTblock, dest, stride);
 
 	return true;
 }
@@ -923,8 +941,12 @@ __fi static bool mpeg2_slice(void)
 
 			ipuRegs.ctrl.ECD = 0;
 			ipuRegs.top = 0;
-			memset(&decoder.mb8, 0, sizeof(decoder.mb8));
+			/* mb8 is not used by BDEC; intra blocks go straight to mb16.
+			 * pos[2] says so to a savestate load, which converts a state
+			 * from before this that stopped mid-way through an intra
+			 * macroblock (see ipuFreeze). */
 			memset(&decoder.mb16, 0, sizeof(decoder.mb16));
+			ipu_cmd.pos[2] = 1;
 			/* fallthrough */
 
 		case 1:
@@ -965,7 +987,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 1:
-						if (!slice_intra_DCT(0, (u8*)decoder.mb8.Y, DCT_stride, ipu_cmd.pos[1] == 1))
+						if (!slice_intra_DCT16(0, (s16*)decoder.mb16.Y, DCT_stride, ipu_cmd.pos[1] == 1))
 						{
 							ipu_cmd.pos[1] = 1;
 							return false;
@@ -973,7 +995,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 2:
-						if (!slice_intra_DCT(0, (u8*)decoder.mb8.Y + 8, DCT_stride, ipu_cmd.pos[1] == 2))
+						if (!slice_intra_DCT16(0, (s16*)decoder.mb16.Y + 8, DCT_stride, ipu_cmd.pos[1] == 2))
 						{
 							ipu_cmd.pos[1] = 2;
 							return false;
@@ -981,7 +1003,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 3:
-						if (!slice_intra_DCT(0, (u8*)decoder.mb8.Y + DCT_offset, DCT_stride, ipu_cmd.pos[1] == 3))
+						if (!slice_intra_DCT16(0, (s16*)decoder.mb16.Y + DCT_offset, DCT_stride, ipu_cmd.pos[1] == 3))
 						{
 							ipu_cmd.pos[1] = 3;
 							return false;
@@ -989,7 +1011,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 4:
-						if (!slice_intra_DCT(0, (u8*)decoder.mb8.Y + DCT_offset + 8, DCT_stride, ipu_cmd.pos[1] == 4))
+						if (!slice_intra_DCT16(0, (s16*)decoder.mb16.Y + DCT_offset + 8, DCT_stride, ipu_cmd.pos[1] == 4))
 						{
 							ipu_cmd.pos[1] = 4;
 							return false;
@@ -997,7 +1019,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 5:
-						if (!slice_intra_DCT(1, (u8*)decoder.mb8.Cb, decoder_stride >> 1, ipu_cmd.pos[1] == 5))
+						if (!slice_intra_DCT16(1, (s16*)decoder.mb16.Cb, decoder_stride >> 1, ipu_cmd.pos[1] == 5))
 						{
 							ipu_cmd.pos[1] = 5;
 							return false;
@@ -1005,7 +1027,7 @@ __fi static bool mpeg2_slice(void)
 						/* fall-through */
 
 					case 6:
-						if (!slice_intra_DCT(2, (u8*)decoder.mb8.Cr, decoder_stride >> 1, ipu_cmd.pos[1] == 6))
+						if (!slice_intra_DCT16(2, (s16*)decoder.mb16.Cr, decoder_stride >> 1, ipu_cmd.pos[1] == 6))
 						{
 							ipu_cmd.pos[1] = 6;
 							return false;
@@ -1013,52 +1035,6 @@ __fi static bool mpeg2_slice(void)
 						break;
 					default:
 						break;
-				}
-
-				/* Copy macroblock8 to macroblock16 - without sign extension. */
-				{
-					const u8	*s = (const u8*)&decoder.mb8;
-					u16		*d = (u16*)&decoder.mb16;
-					uint i;
-					/* Y  bias	- 16 * 16 */
-					/* Cr bias	- 8 * 8 */
-					/* Cb bias	- 8 * 8 */
-#if _M_SSE >= 0x200 /* SSE2 codepath */
-					/* Manually inlined due to MSVC refusing to inline the SSE-optimized version. */
-					const __m128i zeroreg = _mm_setzero_si128();
-
-					for (i = 0; i < (256+64+64) / 32; ++i)
-					{
-						__m128i a1 = _mm_load_si128((__m128i*)s);
-						__m128i a2 = _mm_load_si128((__m128i*)s+1);
-						_mm_store_si128((__m128i*)d,	_mm_unpacklo_epi8(a1, zeroreg));
-						_mm_store_si128((__m128i*)d+1,	_mm_unpackhi_epi8(a1, zeroreg));
-						_mm_store_si128((__m128i*)d+2,	_mm_unpacklo_epi8(a2, zeroreg));
-						_mm_store_si128((__m128i*)d+3,	_mm_unpackhi_epi8(a2, zeroreg));
-						s += 32;
-						d += 32;
-					}
-#elif (defined(_M_ARM64) || defined(__aarch64__)) /* ARM64 codepath */
-				const uint8x16_t zeroreg = vmovq_n_u8(0);
-
-				for (i = 0; i < (256 + 64 + 64) / 32; ++i)
-				{
-					/* *d++ = *s++; */
-					uint8x16_t woot1 = vld1q_u8((uint8_t*)s);
-					uint8x16_t woot2 = vld1q_u8((uint8_t*)s + 16);
-					vst1q_u8((uint8_t*)d, vzip1q_u8(woot1, zeroreg));
-					vst1q_u8((uint8_t*)d + 16, vzip2q_u8(woot1, zeroreg));
-					vst1q_u8((uint8_t*)d + 32, vzip1q_u8(woot2, zeroreg));
-					vst1q_u8((uint8_t*)d + 48, vzip2q_u8(woot2, zeroreg));
-					s += 32;
-					d += 32;
-				}
-#else
-					/* Reference C version */
-					for (i = 0; i < 256; i++) *d++ = *s++; /* Y  */
-					for (i = 0; i < 64; i++)  *d++ = *s++; /* Cr */
-					for (i = 0; i < 64; i++)  *d++ = *s++; /* Cb */
-#endif
 				}
 			}
 			else

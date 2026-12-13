@@ -233,6 +233,28 @@ int main(int argc, char **argv)
 		}
 		hash_bytes(&h_copy, dst8, sizeof(dst8));
 
+		/* ---- ipu_idct_copy16: the same clamp kept in 16 bits, so it
+		 * must be ipu_idct_copy's bytes widened, and clear the block */
+		{
+			alignas(16) s16 dst16c[8 * 16];
+			memcpy(block, src, sizeof(block));
+			memset(dst16c, 0xcd, sizeof(dst16c));
+			ipu_idct_copy16(block, dst16c, 16);
+			compared++;
+			for (int i = 0; i < 64; i++)
+				if (block[i] != 0)
+				{
+					fail("ipu_idct_copy16 left the block dirty", k);
+					break;
+				}
+			for (int i = 0; i < 8 * 16; i++)
+				if ((i & 15) < 8 && dst16c[i] != (s16)dst8[i])
+				{
+					fail("ipu_idct_copy16 differs from ipu_idct_copy", k);
+					break;
+				}
+		}
+
 		/* ---- ipu_idct_add, full path: last != 129 */
 		memcpy(block, src, sizeof(block));
 		memset(dst16, 0xcd, sizeof(dst16));

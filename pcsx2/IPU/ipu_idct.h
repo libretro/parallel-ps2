@@ -29,6 +29,11 @@ extern "C" {
  * at a time with aligned moves. */
 void ipu_idct_copy(s16 *block, u8 *dest, const int stride);
 
+/* ipu_idct_copy's clamp to 0..255, stored as 16-bit: an intra block for a
+ * 16-bit macroblock without going through bytes. stride in 16-bit units;
+ * dest rows 16-byte aligned. */
+void ipu_idct_copy16(s16 *block, s16 *dest, const int stride);
+
 /* stride is the increment for dest in 16-bit units, always a multiple of
  * QWC. last == 129 with the low bits of block[0] not 4 takes the DC-only
  * shortcut. */

@@ -189,6 +189,25 @@ bool ipuFreeze(SaveStateBase *s)
 		if (ipu_cmd.index < 0)
 			ipu_cmd.index = 0;
 
+		/* BDEC used to decode intra blocks into mb8 and widen the whole
+		 * macroblock into mb16 after the last one; it now decodes them
+		 * into mb16 directly and marks the command with pos[2]. A state
+		 * from before that, stopped inside an intra macroblock, has its
+		 * finished blocks in mb8: widen it now, as the old code would
+		 * have at the end, and the remaining blocks land on top. */
+		if (ipu_cmd.CMD == SCE_IPU_BDEC && !ipu_cmd.pos[2])
+		{
+			if (ipu_cmd.pos[0] == 2 && (decoder.macroblock_modes & MACROBLOCK_INTRA))
+			{
+				const u8 *src = (const u8 *)&decoder.mb8;
+				s16 *dst = (s16 *)&decoder.mb16;
+				int i;
+				for (i = 0; i < (int)sizeof(decoder.mb8); i++)
+					dst[i] = src[i];
+			}
+			ipu_cmd.pos[2] = 1;
+		}
+
 		/* PACK's VQ output is not part of the state: a PACK resumed
 		 * mid-macroblock writes the rest of it from here without
 		 * redoing the VQ, so rebuild it from the rgb16 and CLUT that

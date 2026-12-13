@@ -461,6 +461,57 @@ void ipu_idct_copy(s16 *block, u8 *dest, const int stride)
 #endif
 }
 
+void ipu_idct_copy16(s16 *block, s16 *dest, const int stride)
+{
+	int i;
+
+	IDCT_Block(block);
+
+	/* The same clamp as ipu_idct_copy, kept in 16 bits. */
+#if _M_SSE >= 0x200
+	{
+		const __m128i zero = _mm_setzero_si128();
+		const __m128i max8 = _mm_set1_epi16(255);
+		for (i = 0; i < 8; i++)
+		{
+			const __m128i row = _mm_load_si128((const __m128i *)block);
+			_mm_store_si128((__m128i *)dest, _mm_min_epi16(_mm_max_epi16(row, zero), max8));
+			QW_ZERO(block);
+
+			dest += stride;
+			block += 8;
+		}
+	}
+#elif defined(_M_ARM64) || defined(__aarch64__)
+	{
+		const int16x8_t zero = vdupq_n_s16(0);
+		const int16x8_t max8 = vdupq_n_s16(255);
+		for (i = 0; i < 8; i++)
+		{
+			vst1q_s16(dest, vminq_s16(vmaxq_s16(vld1q_s16(block), zero), max8));
+			QW_ZERO(block);
+
+			dest += stride;
+			block += 8;
+		}
+	}
+#else
+	for (i = 0; i < 8; i++)
+	{
+		int j;
+		for (j = 0; j < 8; j++)
+		{
+			const int v = block[j];
+			dest[j] = (s16)((v < 0) ? 0 : ((v > 255) ? 255 : v));
+			block[j] = 0;
+		}
+
+		dest += stride;
+		block += 8;
+	}
+#endif
+}
+
 void ipu_idct_add(const int last, s16 *block, s16 *dest, const int stride)
 {
 	int i;

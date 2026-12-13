@@ -115,7 +115,8 @@ int ipu_fifo_in_read(void *value)
 	return fifo_in_read(value);
 }
 
-/* ---- the output FIFO is not what this checks; mb8 is ---- */
+/* ---- the output FIFO is not what this checks; mb16 is (see
+ * bdec_out_to_mb8) ---- */
 
 int ipu_fifo_out_write(const u32 *value, uint size)
 {
@@ -151,6 +152,29 @@ static long interlace_checked, interlace_bad;
 static long failures;
 static int worst_err;
 static long errhist[16];
+
+/* BDEC's output is mb16; intra blocks are written there directly, clamped
+ * to 0..255. The checks below were written against bytes, so narrow it
+ * into mb8, which BDEC itself no longer touches -- and count anything
+ * outside 0..255, which narrowing would otherwise hide. */
+static void bdec_out_to_mb8(void)
+{
+	const s16 *src = (const s16 *)&decoder.mb16;
+	u8 *dst = (u8 *)&decoder.mb8;
+	size_t i;
+	int bad = 0;
+	for (i = 0; i < sizeof(decoder.mb8); i++)
+	{
+		if (src[i] < 0 || src[i] > 255)
+			bad = 1;
+		dst[i] = (u8)src[i];
+	}
+	if (bad)
+	{
+		printf("  mb16 holds a value outside 0..255\n");
+		failures++;
+	}
+}
 static const char *worst_where = "";
 
 static void note(int err, const char *where)
@@ -320,6 +344,7 @@ static uint64_t starved_hash(long *resumed)
 				}
 				g_starve = 0;
 				decoder.dcr = 0;
+				bdec_out_to_mb8();
 				hash_bytes(&h, &decoder.mb8, sizeof(decoder.mb8));
 			}
 		}
@@ -483,6 +508,7 @@ int main(int argc, char **argv)
 					stream_bad = 1;
 					break;
 				}
+				bdec_out_to_mb8();
 				mb_total++;
 
 				/* Only the first macroblock of a slice resets the
@@ -563,6 +589,7 @@ int main(int argc, char **argv)
 
 					if (done)
 					{
+						bdec_out_to_mb8();
 						if (getenv("IPU_ILMAP") && si == 0 && s == 0 && mx == 0)
 						{
 							printf("    rows that match frame row k:\n");
