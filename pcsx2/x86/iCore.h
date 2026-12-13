@@ -290,7 +290,6 @@ static __fi int EEINST_RENAMETEST(u32 reg)
 	return (reg == 0 || !EEINST_USEDTEST(reg));
 }
 
-static __fi int FPUINST_ISLIVE(u32 reg)   { return !!(g_pCurInstInfo->fpuregs[reg] & EEINST_LIVE); }
 static __fi int FPUINST_LASTUSE(u32 reg)  { return !!(g_pCurInstInfo->fpuregs[reg] & EEINST_LASTUSE); }
 
 /* / Returns true if the register is used later in the block, and this isn't the last instruction to use it. */

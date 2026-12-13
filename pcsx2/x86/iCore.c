@@ -132,6 +132,11 @@ int _getFreeXMMreg(u32 maxreg)
 						continue;
 					break;
 
+				case XMMTYPE_FPACC:
+					if (FPUINST_USEDTEST(XMMFPU_ACC))
+						continue;
+					break;
+
 				case XMMTYPE_VFREG:
 					if (EEINST_VFUSEDTEST(xmmregs[i].reg))
 						continue;
