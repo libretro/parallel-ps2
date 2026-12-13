@@ -7,10 +7,58 @@ static unsigned sample(unsigned u0, unsigned u1, unsigned delta, unsigned span)
 {
 	return (unsigned)(((uint64_t)u0 * span + (uint64_t)delta * (u1 - u0)) / (span * 16u));
 }
+static void check_progressive_rows(void)
+{
+	rr5_field_ui_axis ui;
+	unsigned phase, y, height, endphase, checked = 0;
+	assert(rr5_render_field_ui_axis(72, 144, 2304, 2464, 256, &ui));
+	assert(ui.p[0] == 160 && ui.p[1] == 288);
+	assert(ui.uv[0] == 2304 && ui.uv[1] == 2432);
+	assert(!rr5_render_field_ui_axis(73, 144, 2304, 2462, 256, &ui));
+	assert(!rr5_render_field_ui_axis(72, 145, 2304, 2466, 256, &ui));
+	assert(!rr5_render_field_ui_axis(144, 72, 2304, 2464, 256, &ui));
+	assert(!rr5_render_field_ui_axis(-8, 144, 2304, 2624, 256, &ui));
+	assert(!rr5_render_field_ui_axis(72, 144, 2305, 2465, 256, &ui));
+	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2464, 128, &ui));
+	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2448, 256, &ui));
+	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2464, 0, &ui));
+	for (phase = 0; phase <= 8; phase += 8)
+		for (endphase = 0; endphase <= 8; endphase += 8)
+			for (y = 0; y < 224; y++)
+				for (height = 1; y + height < 224; height++)
+				{
+					int y0 = (int)y * 16 + (int)phase;
+					int y1 = (int)(y + height) * 16 + (int)endphase;
+					unsigned first = (unsigned)(y0 + 15) / 16;
+					unsigned last = (unsigned)(y1 + 15) / 16;
+					unsigned v0 = 32 * 16, v1 = v0 + 2 * (unsigned)(y1 - y0) + 16;
+					unsigned row;
+					if (first == last)
+					{
+						assert(!rr5_render_field_ui_axis(y0, y1, v0, v1, 1024, &ui));
+						continue;
+					}
+					assert(rr5_render_field_ui_axis(y0, y1, v0, v1, 1024, &ui));
+					assert(!(ui.p[0] & 15) && !(ui.p[1] & 15));
+					assert(ui.uv[0] == v0 && ui.uv[1] == v0 + (last - first) * 32);
+					assert((unsigned)(ui.p[1] - ui.p[0]) == ui.uv[1] - ui.uv[0]);
+					/* Each complete source row maps to exactly one progressive pixel;
+						* no duplicate field rows or neighboring-cell texels appear. */
+					for (row = 0; row < (last - first) * 2; row++)
+					{
+						unsigned actual = sample(ui.uv[0], ui.uv[1], row * 16,
+							(unsigned)(ui.p[1] - ui.p[0]));
+						assert(actual == v0 / 16 + row);
+						checked++;
+					}
+				}
+	printf("Progressive UI: %u glyph rows sampled once on an integer grid\n", checked);
+}
 int main(void)
 {
 	unsigned ratio, phase, width, n, checked = 0;
 	const uint64_t button = ((uint64_t)0x20068446u << 32) | 0x21413380u;
+	check_progressive_rows();
 	{
 		rr5_button_shape shape;
 		unsigned mask, row;

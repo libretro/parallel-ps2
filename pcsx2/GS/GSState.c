@@ -397,6 +397,8 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 		rr5_render_main(c->FRAME.U64) && rr5_render_indexed(c->TEX0.PSM) &&
 		c->CLAMP.WMS <= 1 && c->CLAMP.WMT <= 1 &&
 		(c->TEX1.U64 & 0x1e0u) == 0 && !(s->m_vertex.tail & 1u);
+	bool field_ui_draw = nearest_ui && !(s->PRIM->U64 & 0xa8u) &&
+		c->SCISSOR.SCAY0 == 0 && c->SCISSOR.SCAY1 == 223;
 	float foreground_scale = 1.0f;
 	if (rr5_render_silhouette_copy(c->FRAME.U64, c->TEX0.U64, s->PRIM->U64, c->TEST.U64, c->ALPHA.U64))
 	{
@@ -423,6 +425,16 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 		const union gs_vertex *c0 = a + 2, *c1 = a + 3;
 		int x0 = (int)a->f.XYZ.X - (int)c->XYOFFSET.OFX, y0 = (int)a->f.XYZ.Y - (int)c->XYOFFSET.OFY;
 		int x1 = (int)b->f.XYZ.X - (int)c->XYOFFSET.OFX, y1 = (int)b->f.XYZ.Y - (int)c->XYOFFSET.OFY;
+		if (field_ui_draw && s->m_vertex.tail == 4)
+		{
+			rr5_field_ui_axis first, second;
+			if (!rr5_render_field_ui_axis(y0, y1, a->f.V, b->f.V, 1u << c->TEX0.TH, &first) ||
+				!rr5_render_field_ui_axis((int)c0->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+				 (int)c1->f.XYZ.Y - (int)c->XYOFFSET.OFY, c0->f.V, c1->f.V, 1u << c->TEX0.TH, &second) ||
+				first.uv[0] != second.uv[0] || first.uv[1] != second.uv[1])
+				field_ui_draw = false;
+		}
+
 		if (s->PRIM->PRIM == GS_SPRITE && s->PRIM->TME && s->PRIM->FST && rr5_render_main(c->FRAME.U64) &&
 			rr5_render_indexed(c->TEX0.PSM) && c->CLAMP.WMS <= 1 && c->CLAMP.WMT <= 1)
 		{
@@ -436,7 +448,16 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 				  rr5_render_sprite_axis_clipped((int)c0->f.XYZ.Y - (int)c->XYOFFSET.OFY, (int)c1->f.XYZ.Y - (int)c->XYOFFSET.OFY,
 					  c0->f.V, c1->f.V, 1u << c->TEX0.TH, c->TEX1.MMAG, c->SCISSOR.SCAY0, c->SCISSOR.SCAY1, &v2, &v3) &&
 				  u0 == u2 && u1 == u3 && v0 == v2 && v1 == v3)))
+			{
+				rr5_field_ui_axis ui;
+				if (field_ui_draw && rr5_render_field_ui_axis(y0, y1, a->f.V, b->f.V,
+					1u << c->TEX0.TH, &ui))
+				{
+					v0 = ui.uv[0] / 16;
+					v1 = ui.uv[1] / 16 - 1;
+				}
 				v->env.CTXT[s->PRIM->CTXT].CLAMP.U64 = rr5_render_sprite_clamp(c->CLAMP.U64, u0, u1, v0, v1);
+			}
 		}
 
 		if (s->m_vertex.tail == 2 && rr5_render_aux_min_filter(c->TEX0.U64, c->TEX1.U64, c->FRAME.U64, s->PRIM->U64, x0, y0, x1, y1, a->f.U, a->f.V, b->f.U, b->f.V))
@@ -454,15 +475,23 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	for (i = 0; i < s->m_vertex.tail; i++)
 	{
 		union gs_vertex* d = &v->vertices[i];
-		int x, y;
+		int x, y, field_ui = 0;
+		rr5_field_ui_axis ui;
 		if (s->m_index.buff == v->guest_indices)
 			*d = v->guest_vertices[i];
 		if (nearest_ui)
 		{
 			const union gs_vertex *other = &v->guest_vertices[i ^ 1u];
+			const union gs_vertex *a = &v->guest_vertices[i & ~1u], *b = a + 1;
 			d->f.U = (u16)rr5_render_sprite_uv_end((int)other->f.XYZ.X - (int)c->XYOFFSET.OFX,
 				(int)d->f.XYZ.X - (int)c->XYOFFSET.OFX, other->f.U, d->f.U, 1);
-			d->f.V = (u16)rr5_render_sprite_uv_end((int)other->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+			field_ui = field_ui_draw && rr5_render_field_ui_axis(
+				(int)a->f.XYZ.Y - (int)c->XYOFFSET.OFY, (int)b->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+				a->f.V, b->f.V, 1u << c->TEX0.TH, &ui);
+			if (field_ui)
+				d->f.V = (u16)ui.uv[i & 1u];
+			else
+				d->f.V = (u16)rr5_render_sprite_uv_end((int)other->f.XYZ.Y - (int)c->XYOFFSET.OFY,
 				(int)d->f.XYZ.Y - (int)c->XYOFFSET.OFY, other->f.V, d->f.V, 2);
 		}
 		if (main && !(channel && v->full_overlay))
@@ -478,7 +507,7 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 				y &= ~15;
 			}
 			x = rr5_render_scale(x, GSConfig.RR5DisplayWidth, 640) + (int)c->XYOFFSET.OFX;
-			y = rr5_render_scale(y, 480, 224) + (int)c->XYOFFSET.OFY;
+			y = (field_ui ? ui.p[i & 1u] : rr5_render_scale(y, 480, 224)) + (int)c->XYOFFSET.OFY;
 			d->f.XYZ.X = (u16)(x < 0 ? 0 : x > 65535 ? 65535 :
 													   x);
 			d->f.XYZ.Y = (u16)(y < 0 ? 0 : y > 65535 ? 65535 :

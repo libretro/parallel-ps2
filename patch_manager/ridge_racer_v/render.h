@@ -308,6 +308,37 @@ RR5_RENDER_INLINE int rr5_render_sprite_axis(int x0, int x1, unsigned u0,
 		0, 2047, lo, hi);
 }
 
+typedef struct rr5_field_ui_axis
+{
+	int p[2];
+	unsigned uv[2];
+} rr5_field_ui_axis;
+
+/* A nearest UI cell stores two texture rows per native field sample.
+ * Recover both rows instead of stretching its half-line endpoint into
+ * the next atlas cell. Pixel-aligned output preserves each glyph row. */
+RR5_RENDER_INLINE int rr5_render_field_ui_axis(int y0, int y1,
+	unsigned v0, unsigned v1, unsigned dimension, rr5_field_ui_axis *out)
+{
+	unsigned rows, end;
+	int top;
+	if (y0 < 0 || y1 <= y0 || y1 > 224 * 16 || ((y0 | y1) & 7) ||
+		(v0 & 15u) || v1 <= v0 || !dimension || dimension > 1024 ||
+		(uint64_t)(v1 - v0) != (uint64_t)(unsigned)(y1 - y0) * 2 + 16)
+		return 0;
+	if (v0 >= dimension * 16) return 0;
+	rows = (unsigned)((y1 + 15) / 16 - (y0 + 15) / 16);
+	end = v0 + rows * 32;
+	if (!rows || end > dimension * 16) return 0;
+	top = rr5_render_scale(y0, 480, 224);
+	top = ((top + 8) / 16) * 16;
+	out->p[0] = top;
+	out->p[1] = top + (int)rows * 32;
+	out->uv[0] = v0;
+	out->uv[1] = end;
+	return 1;
+}
+
 /* Preserve CLAMP's original zero lower border. Only its far edge needs
  * tightening when an enlarged, clipped sprite reaches a neighboring
  * atlas row. REPEAT sprites need both ends bounded to their native span. */

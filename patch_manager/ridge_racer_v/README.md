@@ -80,6 +80,15 @@ and batched title sprites from extending into their atlas neighbours.
 Other UV phases, flipped sprites and filtered or mipmapped materials keep
 their original mapping. The existing per-cell clamp remains in place.
 
+GSdx reconstructs verified nearest-sampled field-height UI cells from both
+source rows per field sample and aligns their output to the progressive
+pixel grid. The field raster's covered row count determines each cell's
+height, so fractional endpoints cannot expose the next atlas entry.
+Filtered, reversed, clipped, mipmapped and unmatched mappings keep their
+existing paths. Batched sprites retain one draw; the existing transient
+vertex view carries the adjusted coordinates without a new pixel buffer,
+texture, shader, pipeline, index table or allocation during play.
+
 Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line
 endpoints from reading neighboring atlas rows, including the stray
