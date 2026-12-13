@@ -2187,7 +2187,7 @@ GSS_INLINE void gss_vertex_kick(struct gs_state* s, u32 skip, u32 prim, bool aut
 
 		gs_vk_prim_bbox(prim, v0, v1, v2, &pmin, &pmax);
 		skip |= gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, cull_min, cull_max,
-			s->m_nativeres);
+			rr5_gsdx_native_cull(s->m_nativeres, rr5, s->m_context->FRAME.U64));
 	}
 
 	if (skip != 0)

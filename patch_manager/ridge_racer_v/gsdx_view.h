@@ -18,6 +18,14 @@ RR5_GSDX_INLINE uint32_t rr5_gsdx_vertex_depth(uint32_t native, uint32_t fog)
 {
 	return (fog & 0x1000u) ? ((native << 4) | ((fog >> 8) & 15u)) : rr5_render_depth(native, 0);
 }
+/* A 1x host scale still renders the enhanced main surface at 480 rows.
+ * Native integer-grid rejection would discard triangles which cover pixels
+ * after that transform. Keep the subpixel cull used for other upscaled draws;
+ * native auxiliary textures retain their original rejection rules. */
+RR5_GSDX_INLINE int rr5_gsdx_native_cull(int nativeres, int enhanced, uint64_t frame)
+{
+ return nativeres && (!enhanced || !rr5_render_main(frame));
+}
 /* Only these original GS channel copies already carry full-height
  * positions. Ordinary scene vertices remain on their native culling grid. */
 RR5_GSDX_INLINE int rr5_gsdx_full_channel(unsigned prim, unsigned full_overlay,

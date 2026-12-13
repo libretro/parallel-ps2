@@ -2,10 +2,59 @@
 #include "../../patch_manager/ridge_racer_v/gsdx_view.h"
 #include <assert.h>
 #include <stdio.h>
+#ifdef RR5_TEST_CULL_KERNEL
+#include "GS/GSVertexKick.h"
+static gs_vec4i vertex(int x, int y)
+{
+ int q[4];
+ q[0] = x; q[1] = y; q[2] = x >> 4; q[3] = y >> 4;
+ return gs_v4i_loadu(q);
+}
+static void check_progressive_cull(void)
+{
+ unsigned prim, phase, span, cases = 0;
+ gs_vec4i lo = vertex(0, 0), hi = vertex(640 * 16, 224 * 16);
+ for (prim = GS_TRIANGLELIST; prim <= GS_TRIANGLEFAN; prim++)
+  for (phase = 0; phase < 16; phase++)
+   for (span = 1; span + phase < 16; span++)
+   {
+    int y0 = 100 * 16 + (int)phase, y1 = y0 + (int)span;
+    gs_vec4i v0, v1, v2, pmin, pmax;
+    int native;
+    if ((rr5_render_scale(y0, 480, 224) >> 4) == (rr5_render_scale(y1, 480, 224) >> 4)) continue;
+    v0 = vertex(300 * 16, y0); v1 = vertex(320 * 16, y0); v2 = vertex(310 * 16, y1);
+    gs_vk_prim_bbox(prim, v0, v1, v2, &pmin, &pmax);
+    assert(gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, lo, hi, 1));
+    native = rr5_gsdx_native_cull(1, 1, 0xa0046);
+#ifdef RR5_TEST_LEGACY_CULL
+    native = 1;
+#endif
+    assert(!gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, lo, hi, native));
+    /* Coincident vertices and an out-of-scissor primitive still reject. */
+    gs_vk_prim_bbox(prim, v0, v0, v2, &pmin, &pmax);
+    assert(gs_vk_cull_skip(prim, pmin, pmax, v0, v0, v2, lo, hi, native));
+    v0 = vertex(650 * 16, y0); v1 = vertex(670 * 16, y0); v2 = vertex(660 * 16, y1);
+    gs_vk_prim_bbox(prim, v0, v1, v2, &pmin, &pmax);
+    assert(gs_vk_cull_skip(prim, pmin, pmax, v0, v1, v2, lo, hi, native));
+    cases++;
+   }
+ assert(cases);
+ printf("RRV progressive cull: %u thin triangles kept; degenerates/scissor still reject\n", cases);
+}
+#endif
 int main(void)
 {
 	unsigned width, bank, fraction;
 	float s[2];
+ assert(rr5_gsdx_native_cull(1, 0, 0xa0000));
+ assert(!rr5_gsdx_native_cull(1, 1, 0xa0000));
+ assert(!rr5_gsdx_native_cull(1, 1, 0xa0046));
+ assert(rr5_gsdx_native_cull(1, 1, 0x100d2));
+ assert(!rr5_gsdx_native_cull(0, 0, 0x100d2));
+#ifdef RR5_TEST_CULL_KERNEL
+ check_progressive_cull();
+#endif
+
 	for (width = 640; width <= 720; width += 80)
 	{
 		for (bank = 0; bank < 2; bank++)

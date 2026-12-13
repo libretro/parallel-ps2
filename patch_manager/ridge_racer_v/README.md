@@ -41,6 +41,11 @@ No per-frame CPU framebuffer readback is used for these views.
 GSdx lends a boot-allocated vertex/context view to each hardware draw and
 restores the native records afterwards. Source and target cache entries
 carry explicit physical addresses, independently of the guest TEX0 bits.
+At a 1x host scale, decoder culling still uses subpixel extents for the
+progressive main surface. Rejecting on the old 224-line integer grid removed
+thin distant triangles which cover pixels after the 480-line transform,
+leaving sky-coloured holes in the tunnel. Native auxiliary texture draws
+keep their original culling rules, as do all unenhanced games.
 Its line expansion scales the native pixel footprint independently on
 both axes, including the menu's horizontal bands. Native auxiliary depth
 is copied on the GPU; a newer Z-swizzled FRAME clear is synchronized into
