@@ -151,6 +151,7 @@ int main(void)
    (0x05u << 25) | (8u << 21) | (2u << 16), 0x000002ffu,             /* ISW.x vi2, 0(vi0) */
    0x8000043cu | (15u << 21), 0x000002ffu,                           /* RNEXT vf0 */
    0x8000043cu | (15u << 21) | (5u << 16), 0x000002ffu,              /* RNEXT vf5 */
+   0x8000037eu | (8u << 21) | (6u << 16), 0x000002ffu,                 /* LQD.x vf6, (--vi0) */
    0x8000033cu, 0x400002ffu,
    0x8000033cu, 0x000002ffu,
   };
@@ -167,6 +168,7 @@ int main(void)
   vuRegs[1].VF[0].UL[3] = 0x3f800000u;
   vuRegs[1].VI[2].UL = 0xffffu;
   vuRegs[1].VI[REG_R].UL = r;
+  ((u32*)memory)[0x3ff0 / 4] = 0x5a5a1234u;
   vuRegs[0].VI[REG_VPU_STAT].UL = 0x100u;
   vucpu_rec_vu1.Execute(3000000);
   for (i = 0; i < 2; i++)
@@ -176,9 +178,10 @@ int main(void)
   CHECK(vuRegs[1].VI[REG_R].UL == r);
   CHECK(vuRegs[1].VF[5].UL[0] == r && vuRegs[1].VF[5].UL[3] == r);
   CHECK(vuRegs[1].VF[0].UL[0] == 0 && vuRegs[1].VF[0].UL[3] == 0x3f800000u);
+  CHECK(vuRegs[1].VF[6].UL[0] == 0x5a5a1234u); /* LQD through VI0: the last quadword */
  }
  if (failures) return 1;
  puts("vuflagdeps: ARM JIT MAC sign/zero/overflow, real STATUS reads and flag-hack-off behavior passed");
- puts("vuflagdeps: ARM JIT MFIR keeps the VI zero-extended, RNEXT steps R into VF0 and VF5");
+ puts("vuflagdeps: ARM JIT MFIR keeps the VI zero-extended, RNEXT steps R into VF0 and VF5, LQD through VI0 reads the last quadword");
  return 0;
 }

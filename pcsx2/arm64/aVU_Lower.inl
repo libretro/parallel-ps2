@@ -1635,7 +1635,7 @@ mVUop(mVU_LQD)
 		}
 		else
 		{
-			ptr = (void*)((sptr)ptr + (0xffff & (mVU->microMemSize - 8)));
+			ptr = (void*)((sptr)ptr + (mVU->microMemSize - 16)); /* VI0 - 1: the last quadword */
 		}
 		if (!mVUlow.noWriteVF)
 		{
@@ -1757,7 +1757,7 @@ mVUop(mVU_SQD)
 		}
 		else
 		{
-			ptr = (void*)((sptr)ptr + (0xffff & (mVU->microMemSize - 8)));
+			ptr = (void*)((sptr)ptr + (mVU->microMemSize - 16)); /* VI0 - 1: the last quadword */
 		}
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, _XYZW_PS ? -1 : 0, _X_Y_Z_W, true);
 		base = gprT2q;

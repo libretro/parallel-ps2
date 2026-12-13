@@ -56,6 +56,7 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_LQI   0x37C
 #define OP_SQI   0x37D
 #define OP_SQD   0x37F
+#define OP_LQD   0x37E
 #define OP_XITOP 0x6BD
 #define LOWER    0x80000000u
 
@@ -170,6 +171,25 @@ int main(void)
 	vu->VI[3].UL = 5;
 	lower(LOWER | OP_SQI | DEST(XYZW) | FT(3) | FS(9));
 	check(vu->VI[3].UL == 6, "SQI still steps a real VI");
+
+	/* LQD/SQD through VI0 address VI0 - 1, the last quadword (0x3ff0 on
+	 * VU1's 16 KB), and leave VI0 zero. On VU1: VU0's wraps into its
+	 * window onto VU1's registers. */
+	{
+		VURegs* v1 = &vuRegs[1];
+		v1->Mem = vumem;
+		memset(vumem, 0, sizeof(vumem));
+		((u32*)vumem)[0x3ff0 / 4] = 0x12345678;
+		v1->VI[0].UL = 0;
+		v1->code = LOWER | OP_LQD | DEST(8) | FT(10) | FS(0);
+		VU1_LOWER_OPCODE[v1->code >> 25]();
+		check(v1->VF[10].i.x == 0x12345678 && v1->VI[0].UL == 0, "LQD through VI0 loads the last quadword");
+		v1->VF[11].i.x = 0xcafef00d;
+		v1->code = LOWER | OP_SQD | DEST(8) | FT(0) | FS(11);
+		VU1_LOWER_OPCODE[v1->code >> 25]();
+		check(((u32*)vumem)[0x3ff0 / 4] == 0xcafef00d && v1->VI[0].UL == 0, "SQD through VI0 stores the last quadword");
+		vu->Mem = vumem;
+	}
 
 	/* XITOP on VU0 reads 8 bits of VIF0's ITOP */
 	vif0Regs.itop = 0x3ff;

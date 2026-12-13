@@ -2001,14 +2001,17 @@ static __ri void _vuLQ(VURegs* VU)
 
 static __ri void _vuLQD(VURegs* VU)
 {
+	/* The address is VI - 1 also for VI0, whose write alone is dropped,
+	 * as the recompilers have it: the last quadword */
+	const u16 addr = (u16)(VU->VI[_Is_].US[0] - 1);
 	u32* ptr;
 	_vuBackupVI(VU, _Is_);
 	if (_Is_ != 0)
-		VU->VI[_Is_].US[0]--;
+		VU->VI[_Is_].US[0] = addr;
 	if (_Ft_ == 0)
 		return;
 
-	ptr = (u32*)GET_VU_MEM(VU, (u32)(VU->VI[_Is_].US[0] * 16));
+	ptr = (u32*)GET_VU_MEM(VU, (u32)addr * 16);
 	if (_X) VU->VF[_Ft_].UL[0] = ptr[0];
 	if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
 	if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
@@ -2044,11 +2047,13 @@ static __ri void _vuSQ(VURegs* VU)
 
 static __ri void _vuSQD(VURegs* VU)
 {
+	/* as LQD: VI - 1 also for VI0 */
+	const u16 addr = (u16)(VU->VI[_It_].US[0] - 1);
 	u32* ptr;
 	_vuBackupVI(VU, _It_);
 	if (_It_ != 0)
-		VU->VI[_It_].US[0]--;
-	ptr = (u32*)GET_VU_MEM(VU, (u32)(VU->VI[_It_].US[0] * 16));
+		VU->VI[_It_].US[0] = addr;
+	ptr = (u32*)GET_VU_MEM(VU, (u32)addr * 16);
 	if (_X) ptr[0] = VU->VF[_Fs_].UL[0];
 	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
 	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
