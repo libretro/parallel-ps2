@@ -410,3 +410,6 @@ tests/eemmiword/.obj/
 tests/eemmihalf/eemmihalf
 tests/eemmihalf/eemmihalf.exe
 tests/eemmihalf/.obj/
+tests/eepmfhl/eepmfhl
+tests/eepmfhl/eepmfhl.exe
+tests/eepmfhl/.obj/

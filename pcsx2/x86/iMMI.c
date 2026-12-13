@@ -159,55 +159,34 @@ void recPMFHL(void)
 
 		case 0x02: /* SLW */
 		{
-			/* Saturating 64-to-32 narrow, twice: each lane forms a signed */
-			/* 64-bit value from HI:LO and clamps it into a sign-extended */
-			/* s32. Transcribed from MMI.c (PMFHL). */
+			/* Each lane's HI:LO clamped to s32 and sign-extended, branchless */
+			/* and in registers. A lane is in range when its HI word is its LO */
+			/* word sign-extended; otherwise it clamps to 0x7fffffff or */
+			/* 0x80000000 by the sign of HI. MMI.c tests the top with >=, but */
+			/* at exactly 0x7fffffff both forms give the same answer. */
+			int t1reg = _allocTempXMMreg(XMMT_INT);
+			int t2reg = _allocTempXMMreg(XMMT_INT);
+			t0reg = _allocTempXMMreg(XMMT_INT);
 
-			/* Note the upper bound is tested with >=, not >, so a value of */
-			/* exactly 0x7fffffff takes the saturating branch rather than the */
-			/* pass-through one. It reaches the same answer either way, but */
-			/* only because the clamp constant equals the input; writing it */
-			/* as > would be wrong for no visible reason on most inputs. */
-			int lane;
+			xe_pshufd_xxi(EEREC_D, EEREC_LO, 0x88); /* L0, L2, L0, L2 */
+			xe_pshufd_xxi(t1reg, EEREC_HI, 0x88);   /* H0, H2, H0, H2 */
+			xe_movdqa_xx(t0reg, EEREC_D);
+			xe_psrad_xi(t0reg, 31);
+			xe_pcmpeqd_xx(t0reg, t1reg);            /* in range */
+			xe_psrad_xi(t1reg, 31);
+			xe_pcmpeqd_xx(t2reg, t2reg);
+			xe_psrld_xi(t2reg, 1);
+			xe_pxor_xx(t1reg, t2reg);               /* H < 0 ? 0x80000000 : 0x7fffffff */
+			xe_pand_xx(EEREC_D, t0reg);
+			xe_pandn_xx(t0reg, t1reg);
+			xe_por_xx(EEREC_D, t0reg);
+			xe_movdqa_xx(t0reg, EEREC_D);
+			xe_psrad_xi(t0reg, 31);
+			xe_punpckldq_xx(EEREC_D, t0reg);        /* sign-extend to 64 */
 
-			_deleteEEreg(_Rd_, 0);
-			_deleteEEreg(XMMGPR_LO, 1);
-			_deleteEEreg(XMMGPR_HI, 1);
-
-			for (lane = 0; lane < 2; lane++)
-			{
-				const int w = lane * 2;
-				uint8_t* sat_hi;
-				uint8_t* sat_lo;
-				uint8_t* done;
-				uint8_t* done2;
-
-				xe_mov32_rm(XE_AX, &cpuRegs.LO.UL[w]); /* zero-extends into rax */
-				xe_mov32_rm(XE_DX, &cpuRegs.HI.UL[w]);
-				xe_shl64_ri(XE_DX, 32);
-				xe_or64_rr(XE_AX, XE_DX);                       /* rax = HI:LO, signed */
-
-				xe_mov64_ri(XE_CX, 0x000000007fffffffLL);
-				xe_cmp64_rr(XE_AX, XE_CX);
-				 xe_fwd_jcc8(Jcc_GreaterOrEqual, sat_hi);
-				xe_mov64_ri(XE_CX, -0x80000000LL);
-				xe_cmp64_rr(XE_AX, XE_CX);
-				 xe_fwd_jcc8(Jcc_LessOrEqual, sat_lo);
-
-				xe_movsxd_rm(XE_AX, &cpuRegs.LO.UL[w]);
-				 xe_fwd_jmp8(done);
-
-				xe_fwd_set8(sat_hi);
-				xe_mov64_ri(XE_AX, 0x000000007fffffffLL);
-				 xe_fwd_jmp8(done2);
-
-				xe_fwd_set8(sat_lo);
-				xe_mov64_ri(XE_AX, (s64)0xffffffff80000000ULL);
-
-				xe_fwd_set8(done);
-				xe_fwd_set8(done2);
-				xe_mov64_mr(&cpuRegs.GPR.r[_Rd_].UD[lane], XE_AX);
-			}
+			_freeXMMreg(t0reg);
+			_freeXMMreg(t1reg);
+			_freeXMMreg(t2reg);
 			break;
 		}
 
