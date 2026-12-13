@@ -39,6 +39,8 @@ PCSX2_ALIGN(16) VURegs vuRegs[2];
 PCSX2_ALIGN(__pagealignsize) u8 eeHw[PS2MEM_HARDWARE];
 Pcsx2Config EmuConfig;
 u32 emu_hot;
+s32 emu_hot_ee_cycle_rate; /* VU0microInterp's cycle scaling: off */
+bool emu_config_vusync_hack(void) { return false; }
 GPR_reg64 g_cpuConstRegs[32];
 u32 g_cpuHasConstReg, g_cpuFlushedConstReg;
 u32 pc;
@@ -50,9 +52,11 @@ const struct VUmicroCpu* CpuVU0;
 const struct VUmicroCpu* CpuVU1;
 extern const struct VUmicroCpu vucpu_rec_vu1;
 void vucpu_rec_vu1_reserve(void);
+void vucpu_rec_vu0_reserve(void);
+extern const struct VUmicroCpu vucpu_rec_vu0;
 
 static SysMainMemory s_mem;
-int vudiff_run(int trials, int verbose, int fp);
+int vudiff_all(int trials, int verbose);
 
 u64 emu_fpcr_set_vu(int unit)
 {
@@ -168,7 +172,9 @@ int main(void)
 	vuRegs[0].Mem = s_vu1mem;
 	vuRegs[0].Micro = s_vu1micro;
 	CpuVU1 = &vucpu_rec_vu1;
+	vucpu_rec_vu0_reserve();
 	vucpu_rec_vu1_reserve();
+	CpuVU0 = &vucpu_rec_vu0;
 	vucpu_rec_vu1.Reset();
 
 	for (i = 0; i < 16; i++)
@@ -190,27 +196,7 @@ int main(void)
 	{
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
-		if (vudiff_run(trials, env ? 4 : 1, 0))
-			failures++;
-		/* The float arithmetic under exact mul/div and accurate add/sub,
-		 * where every float op is exact. */
-		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
-		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
-		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
-		printf("== float ops, exact mul/div, accurate add/sub ==\n");
-		if (vudiff_run(trials, env ? 4 : 1, 1))
-			failures++;
-		/* The same under the defaults, on the range the host-float
-		 * recompiler is built for (diff.c, fp 2) */
-		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
-		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
-		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
-		printf("== float ops, defaults, normal range ==\n");
-		if (vudiff_run(trials, env ? 4 : 1, 2))
-			failures++;
-		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
-		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
-		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
+		failures += vudiff_all(trials, env ? 4 : 1);
 	}
 
 	printf(failures ? "mvuexec: %d failure(s)\n" : "mvuexec: ok\n", failures);

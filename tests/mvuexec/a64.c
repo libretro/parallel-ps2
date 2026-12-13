@@ -24,6 +24,8 @@ retro_log_printf_t log_cb = quiet;
 
 Pcsx2Config EmuConfig;
 u32 emu_hot;
+s32 emu_hot_ee_cycle_rate; /* VU0microInterp's cycle scaling: off */
+bool emu_config_vusync_hack(void) { return false; }
 PCSX2_ALIGN(16) cpuRegisters cpuRegs;
 PCSX2_ALIGN(16) VURegs vuRegs[2];
 PCSX2_ALIGN(__pagealignsize) u8 eeHw[PS2MEM_HARDWARE];
@@ -33,7 +35,7 @@ const struct VUmicroCpu* CpuVU0;
 const struct VUmicroCpu* CpuVU1;
 extern const struct VUmicroCpu vucpu_rec_vu1;
 void vucpu_rec_vu1_reserve(void);
-int vudiff_run(int trials, int verbose, int fp);
+int vudiff_all(int trials, int verbose);
 
 void hwIntcIrq(int n) { (void)n; }
 void CPU_INT(EE_EventType n, s32 ecycle) { (void)n; (void)ecycle; abort(); }
@@ -82,25 +84,13 @@ int main(void)
 	emu_cpu_defaults(&EmuConfig.Cpu);
 	emu_speedhack_defaults(&EmuConfig.Speedhacks);
 	EmuConfig.Speedhacks.vuFlagHack = 0;
+	CpuVU0 = &vucpu_rec_vu0;
 	CpuVU1 = &vucpu_rec_vu1;
+	vucpu_rec_vu0_reserve();
 	vucpu_rec_vu1_reserve();
 
 	printf("== arm64 microVU against the interpreter ==\n");
-	if (vudiff_run(trials, env ? 4 : 1, 0))
-		failures++;
-	/* The float ops under the accuracy options, every one exact */
-	EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
-	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
-	EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
-	printf("== float ops, exact mul/div, accurate add/sub ==\n");
-	if (vudiff_run(trials, env ? 4 : 1, 1))
-		failures++;
-	EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
-	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
-	EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
-	printf("== float ops, defaults, normal range ==\n");
-	if (vudiff_run(trials, env ? 4 : 1, 2))
-		failures++;
+	failures += vudiff_all(trials, env ? 4 : 1);
 	printf(failures ? "mvuexec a64: %d failure(s)\n" : "mvuexec a64: ok\n", failures);
 	return failures != 0;
 }

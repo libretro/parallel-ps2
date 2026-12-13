@@ -1,4 +1,5 @@
-/* microVU (x86, or arm64 through a64.c) against the VU interpreter, op by op: each case is one
+/* microVU (x86, or arm64 through a64.c) against the VU interpreter, VU1
+ * and VU0, op by op: each case is one
  * instruction in a VU1 program on random state, run through both from
  * the same start, and every architectural register, the flags and VU
  * memory compared after.
@@ -18,8 +19,19 @@
 #include "VU.h"
 #include "VUmicro.h"
 
+extern const struct VUmicroCpu vucpu_rec_vu0;
+extern const struct VUmicroCpu vucpu_interp_vu0;
 extern const struct VUmicroCpu vucpu_rec_vu1;
 extern const struct VUmicroCpu vucpu_interp_vu1;
+
+/* The unit under test. VU0 has 4 KB of data memory, which an address
+ * wraps in, and sees VU1's VF and VI registers at 0x4000 (GET_VU_MEM,
+ * VUops.c): a VU0 load or store there reads or writes VU1's, so VU1's
+ * registers are seeded and compared too. */
+static int vudiff_unit;
+static const struct VUmicroCpu* vudiff_rec;
+static const struct VUmicroCpu* vudiff_interp;
+static u32 vudiff_msize;
 
 #define UNOP 0x000002FFu
 #define LNOP 0x8000033Cu
@@ -220,22 +232,28 @@ static PCSX2_ALIGN(16) u8 vudiff_memA[0x4000];
 static PCSX2_ALIGN(16) u8 vudiff_memB[0x4000];
 static PCSX2_ALIGN(16) u8 vudiff_micro[0x4000];
 static PCSX2_ALIGN(16) VURegs vudiff_after[2];
+/* VU0's view of VU1: its VF and VI, before and after each engine */
+static PCSX2_ALIGN(16) u8 vudiff_peer0[0x400];
+static PCSX2_ALIGN(16) u8 vudiff_peer[2][0x400];
 
-static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
+static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem, u8* peer)
 {
-	memcpy(&vuRegs[1], &vudiff_start, sizeof(vuRegs[1]));
+	VURegs* vu = &vuRegs[vudiff_unit];
+	memcpy(vu, &vudiff_start, sizeof(*vu));
 	memcpy(vudiff_mem, vudiff_mem0, sizeof(vudiff_mem0));
-	vuRegs[1].Mem = vudiff_mem;
-	vuRegs[1].Micro = vudiff_micro;
-	vuRegs[0].VI[REG_VPU_STAT].UL = 0x100;
-	vuRegs[1].VI[REG_TPC].UL = 0;
+	if (!vudiff_unit)
+		memcpy(vuRegs[1].VF, vudiff_peer0, sizeof(vudiff_peer0));
+	vu->Mem = vudiff_mem;
+	vu->Micro = vudiff_micro;
+	vuRegs[0].VI[REG_VPU_STAT].UL = vudiff_unit ? 0x100 : 0x1;
+	vu->VI[REG_TPC].UL = 0;
 	cpu->Reset();
-	if (cpu == &vucpu_rec_vu1)
+	if (cpu == vudiff_rec)
 	{
 		/* The dispatcher loads VU1's MXCSR only where it differs from the
 		 * EE's, which the EE context has live; outside it, set it here
 		 * as ps2_audit_vu_exec does. */
-		const u64 host = emu_fpcr_set_vu(1);
+		const u64 host = emu_fpcr_set_vu(vudiff_unit);
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 		{
 			/* Every add/sub path must write the overflow-event spill its
@@ -246,12 +264,14 @@ static void vudiff_exec(const struct VUmicroCpu* cpu, u8* mem)
 #endif
 		cpu->Execute(1000);
 		emu_fpcr_restore(host);
-		vuRegs[1].q.UL = vuRegs[1].VI[REG_Q].UL;
-		vuRegs[1].p.UL = vuRegs[1].VI[REG_P].UL;
+		vu->q.UL = vu->VI[REG_Q].UL;
+		vu->p.UL = vu->VI[REG_P].UL;
 	}
 	else
 		cpu->Execute(1000);
 	memcpy(mem, vudiff_mem, sizeof(vudiff_mem));
+	if (!vudiff_unit)
+		memcpy(peer, vuRegs[1].VF, sizeof(vudiff_peer0));
 }
 
 /* Bit for bit. On the normal range the host's rounding is allowed:
@@ -287,15 +307,19 @@ static const char* vudiff_regname(int i, char* buf)
 }
 
 /* Returns the number of cases that differed; prints the first few. */
-int vudiff_run(int trials, int verbose, int fp);
-int vudiff_run(int trials, int verbose, int fp)
+int vudiff_run(int unit, int trials, int verbose, int fp);
+int vudiff_run(int unit, int trials, int verbose, int fp)
 {
 	int o, t, total = 0;
 	const int nops = (int)(sizeof(vudiff_ops) / sizeof(vudiff_ops[0]));
 
-	vuRegs[1].Mem = vudiff_mem;
-	vuRegs[1].Micro = vudiff_micro;
-	vucpu_rec_vu1.Reset(); /* programs compiled against the earlier memory go */
+	vudiff_unit = unit;
+	vudiff_rec = unit ? &vucpu_rec_vu1 : &vucpu_rec_vu0;
+	vudiff_interp = unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0;
+	vudiff_msize = unit ? 0x4000 : 0x1000;
+	vuRegs[unit].Mem = vudiff_mem;
+	vuRegs[unit].Micro = vudiff_micro;
+	vudiff_rec->Reset(); /* programs compiled against the earlier memory go */
 	vudiff_normal = (fp == 2);
 
 	for (o = 0; o < nops; o++)
@@ -369,6 +393,13 @@ int vudiff_run(int trials, int verbose, int fp)
 			vudiff_start.pending_p = vudiff_start.p.UL;
 			for (i = 0; i < (int)(sizeof(vudiff_mem0) / 4); i++)
 				((u32*)vudiff_mem0)[i] = vudiff_float();
+			if (!unit)
+			{
+				for (i = 0; i < 0x200 / 4; i++)
+					((u32*)vudiff_peer0)[i] = vudiff_float();
+				for (i = 0x200 / 4; i < 0x400 / 4; i++)
+					((u32*)vudiff_peer0)[i] = vudiff_rnd() & 0xffff;
+			}
 
 			memset(vudiff_micro, 0, sizeof(vudiff_micro));
 			for (i = 0; i < 8; i++)
@@ -392,10 +423,10 @@ int vudiff_run(int trials, int verbose, int fp)
 			}
 			m[13] |= EBIT; /* pair 6, after the pipelines drain */
 
-			vudiff_exec(&vucpu_interp_vu1, vudiff_memA);
-			memcpy(&vudiff_after[0], &vuRegs[1], sizeof(vuRegs[1]));
-			vudiff_exec(&vucpu_rec_vu1, vudiff_memB);
-			memcpy(&vudiff_after[1], &vuRegs[1], sizeof(vuRegs[1]));
+			vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+			memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+			memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
 
 			for (r = 0; r < 32 && !diff; r++)
 				if (!vudiff_same(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r]))
@@ -434,13 +465,21 @@ int vudiff_run(int trials, int verbose, int fp)
 							vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL);
 					}
 			}
-			if (!diff && memcmp(vudiff_memA, vudiff_memB, sizeof(vudiff_memA)))
+			if (!diff && memcmp(vudiff_memA, vudiff_memB, vudiff_msize))
 			{
-				for (i = 0; i < (int)(sizeof(vudiff_memA) / 4); i++)
+				for (i = 0; i < (int)(vudiff_msize / 4); i++)
 					if (((u32*)vudiff_memA)[i] != ((u32*)vudiff_memB)[i])
 						break;
 				diff = 1;
 				sprintf(what, "mem[%x] %08x vs %08x", i * 4, ((u32*)vudiff_memA)[i], ((u32*)vudiff_memB)[i]);
+			}
+			if (!diff && !unit && memcmp(vudiff_peer[0], vudiff_peer[1], sizeof(vudiff_peer0)))
+			{
+				for (i = 0; i < 0x400 / 4; i++)
+					if (((u32*)vudiff_peer[0])[i] != ((u32*)vudiff_peer[1])[i])
+						break;
+				diff = 1;
+				sprintf(what, "VU1 reg window [%x] %08x vs %08x", i * 4, ((u32*)vudiff_peer[0])[i], ((u32*)vudiff_peer[1])[i]);
 			}
 			if (diff)
 			{
@@ -453,6 +492,34 @@ int vudiff_run(int trials, int verbose, int fp)
 		total += bad;
 	}
 	return total;
+}
+
+/* The three sweeps -- exact ops, float ops under the accuracy options,
+ * float ops under the defaults on the normal range -- on VU1 and VU0.
+ * Returns how many sweeps had a difference. */
+int vudiff_all(int trials, int verbose);
+int vudiff_all(int trials, int verbose)
+{
+	int unit, failures = 0;
+	for (unit = 1; unit >= 0; unit--)
+	{
+		printf("== VU%d: exact ops ==\n", unit);
+		if (vudiff_run(unit, trials, verbose, 0))
+			failures++;
+		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
+		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
+		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
+		printf("== VU%d: float ops, exact mul/div, accurate add/sub ==\n", unit);
+		if (vudiff_run(unit, trials, verbose, 1))
+			failures++;
+		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
+		printf("== VU%d: float ops, defaults, normal range ==\n", unit);
+		if (vudiff_run(unit, trials, verbose, 2))
+			failures++;
+	}
+	return failures;
 }
 
 /* Left out, open until a console test settles them:

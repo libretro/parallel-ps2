@@ -28,7 +28,7 @@ a64() {
 	rm -rf "$A64OBJ" && mkdir -p "$A64OBJ"
 	A64INC="-I$ROOT -I$ROOT/pcsx2 -I$ROOT/common -I$ROOT/common/include -I$ROOT/libretro/libretro-common/include -I$ROOT/3rdparty -I$ROOT/3rdparty/include"
 	A64FLAGS="-std=gnu89 -O1 -g -D_GNU_SOURCE -D__LIBRETRO__ -DPCSX2_CORE"
-	for src in arm64/aVU arm64/a64emit arm64/AsmHelpers VUops VU1microInterp EmuOptions; do
+	for src in arm64/aVU arm64/a64emit arm64/AsmHelpers VUops VU1microInterp VU0microInterp EmuOptions; do
 		"$A64CC" $A64FLAGS -w $A64INC -c "$ROOT/pcsx2/$src.c" -o "$A64OBJ/$(basename $src).o"
 	done
 	"$A64CC" $A64FLAGS -w -frounding-math $A64INC -c "$ROOT/pcsx2/ps2float.c" -o "$A64OBJ/ps2float.o"
@@ -59,7 +59,7 @@ INC="-I $ROOT -I $ROOT/pcsx2 -I $ROOT/common -I $ROOT/common/include -I $ROOT/3r
 OBJ="$DIR/.obj"
 rm -rf "$OBJ" && mkdir -p "$OBJ"
 FLAGS="-std=gnu89 -O1 -g -msse4.1 -D__LIBRETRO__ $PIE $SANFLAGS"
-for c in x86/microVU VUops x86/iCore VU1microInterp EmuOptions; do
+for c in x86/microVU VUops x86/iCore VU1microInterp VU0microInterp EmuOptions; do
 	"$CC" $FLAGS -w $INC -c "$ROOT/pcsx2/$c.c" -o "$OBJ/$(basename $c).o"
 done
 "$CC" $FLAGS -w -frounding-math $INC -c "$ROOT/pcsx2/ps2float.c" -o "$OBJ/ps2float.o"
