@@ -142,7 +142,43 @@ int main(void)
    for (i = 0; i < 4; i++) CHECK(vuRegs[1].micro_statusflags[i] == 0xffu);
   }
  }
+ /* MFIR sign-extends into a temp: an ISW after it stores the VI
+  * zero-extended. RNEXT steps R also when it writes VF0. */
+ {
+  static const u32 prog[] = {
+   0x8000033cu, 0x000002ffu,
+   0x800003fdu | (8u << 21) | (1u << 16) | (2u << 11), 0x000002ffu, /* MFIR.x vf1, vi2 */
+   (0x05u << 25) | (8u << 21) | (2u << 16), 0x000002ffu,             /* ISW.x vi2, 0(vi0) */
+   0x8000043cu | (15u << 21), 0x000002ffu,                           /* RNEXT vf0 */
+   0x8000043cu | (15u << 21) | (5u << 16), 0x000002ffu,              /* RNEXT vf5 */
+   0x8000033cu, 0x400002ffu,
+   0x8000033cu, 0x000002ffu,
+  };
+  u32 r = 0x3fad0015u;
+  mode = 6;
+  vuRegs[0].VI[REG_VPU_STAT].UL = 0;
+  vucpu_rec_vu1.Reset();
+  memset(&vuRegs[1], 0, sizeof(vuRegs[1]));
+  memset(memory, 0, sizeof(memory));
+  memset(micro, 0, sizeof(micro));
+  memcpy(micro, prog, sizeof(prog));
+  vuRegs[1].Mem = memory;
+  vuRegs[1].Micro = (u8*)micro;
+  vuRegs[1].VF[0].UL[3] = 0x3f800000u;
+  vuRegs[1].VI[2].UL = 0xffffu;
+  vuRegs[1].VI[REG_R].UL = r;
+  vuRegs[0].VI[REG_VPU_STAT].UL = 0x100u;
+  vucpu_rec_vu1.Execute(3000000);
+  for (i = 0; i < 2; i++)
+   r = (((r << 1) ^ (((r >> 4) ^ (r >> 22)) & 1u)) & 0x7fffffu) | 0x3f800000u;
+  CHECK(vuRegs[1].VF[1].UL[0] == 0xffffffffu);
+  CHECK(((u32*)memory)[0] == 0xffffu);
+  CHECK(vuRegs[1].VI[REG_R].UL == r);
+  CHECK(vuRegs[1].VF[5].UL[0] == r && vuRegs[1].VF[5].UL[3] == r);
+  CHECK(vuRegs[1].VF[0].UL[0] == 0 && vuRegs[1].VF[0].UL[3] == 0x3f800000u);
+ }
  if (failures) return 1;
  puts("vuflagdeps: ARM JIT MAC sign/zero/overflow, real STATUS reads and flag-hack-off behavior passed");
+ puts("vuflagdeps: ARM JIT MFIR keeps the VI zero-extended, RNEXT steps R into VF0 and VF5");
  return 0;
 }

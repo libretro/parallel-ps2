@@ -1295,12 +1295,14 @@ mVUop(mVU_MFIR)
 		if (_Is_ != 0)
 		{
 			const a64r regS = mVUra_allocGPR(mVU->regAlloc, _Is_, -1, false, false);
-			a64_sxth(armAsm, a64_asw(regS), a64_asw(regS));
+			/* sign-extend into a temp: the VI's cached copy stays
+			 * zero-extended for ISW and the rest */
+			a64_sxth(armAsm, a64_asw(gprT1), a64_asw(regS));
+			mVUra_clearNeeded(mVU->regAlloc, regS);
 			/* TODO: Broadcast instead */
-			a64_fmov(armAsm, a64_as(Ft, A64K_S), a64_asw(regS));
+			a64_fmov(armAsm, a64_as(Ft, A64K_S), a64_asw(gprT1));
 			if (!_XYZW_SS)
 				mVUunpack_xyzw(Ft, Ft, 0);
-			mVUra_clearNeeded(mVU->regAlloc, regS);
 		}
 		else
 		{
@@ -1859,20 +1861,13 @@ mVUop(mVU_RNEXT)
 	pass1 { mVUanalyzeR2(mVU, _Ft_, false); }
 	pass2
 	{
-		/* algorithm from www.project-fao.org */
+		/* algorithm from www.project-fao.org: R << 1 | (R[4] ^ R[22]),
+		 * the feedback bit as bit 4 of R ^ (R >> 18) */
 		const a64r temp3 = mVUra_allocGPR(mVU->regAlloc, -1, -1, false, false);
 		mvuLdr32(mVU, temp3, Rmem);
-		a64_mov(armAsm, a64_asw(gprT1), a64_asw(temp3));
-		a64_lsr_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 4);
-		a64_and_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 1);
-
-		a64_mov(armAsm, a64_asw(gprT2), a64_asw(temp3));
-		a64_lsr_imm(armAsm, a64_asw(gprT2), a64_asw(gprT2), 22);
-		a64_and_imm(armAsm, a64_asw(gprT2), a64_asw(gprT2), 1);
-
-		a64_lsl_imm(armAsm, a64_asw(temp3), a64_asw(temp3), 1);
-		a64_eor(armAsm, a64_asw(gprT1), a64_asw(gprT1), a64_asw(gprT2));
-		a64_eor(armAsm, a64_asw(temp3), a64_asw(temp3), a64_asw(gprT1));
+		a64_eor_shift(armAsm, a64_asw(gprT1), a64_asw(temp3), a64_asw(temp3), A64_LSR, 18);
+		a64_ubfx(armAsm, a64_asw(gprT1), a64_asw(gprT1), 4, 1);
+		a64_eor_shift(armAsm, a64_asw(temp3), a64_asw(gprT1), a64_asw(temp3), A64_LSL, 1);
 		a64_and_imm(armAsm, a64_asw(temp3), a64_asw(temp3), 0x007fffff);
 		a64_orr_imm(armAsm, a64_asw(temp3), a64_asw(temp3), 0x3f800000);
 		mvuStr32(mVU, Rmem, temp3);

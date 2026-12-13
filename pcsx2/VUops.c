@@ -2133,12 +2133,10 @@ As an example for setting the polynomial variable correctly, the 23-bit M-series
 
 static __ri void AdvanceLFSR(VURegs* VU)
 {
-	/* code from www.project-fao.org (which is no longer there) */
-	int x = (VU->VI[REG_R].UL >> 4) & 1;
-	int y = (VU->VI[REG_R].UL >> 22) & 1;
-	VU->VI[REG_R].UL <<= 1;
-	VU->VI[REG_R].UL ^= x ^ y;
-	VU->VI[REG_R].UL = (VU->VI[REG_R].UL & 0x7fffff) | 0x3f800000;
+	/* code from www.project-fao.org (which is no longer there):
+	 * R << 1 | (R[4] ^ R[22]) */
+	const u32 r = VU->VI[REG_R].UL;
+	VU->VI[REG_R].UL = (((r << 1) ^ (((r ^ (r >> 18)) >> 4) & 1)) & 0x7fffff) | 0x3f800000;
 }
 
 static __ri void _vuRGET(VURegs* VU)

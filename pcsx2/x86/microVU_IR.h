@@ -367,7 +367,7 @@ int mVUra_getFreeGPRCount(struct microRegAlloc* r)
 
 		for (i = 0; i < gprTotal; i++)
 		{
-			if (!r->gprMap[i].usable && (r->gprMap[i].VIreg < 0))
+			if (r->gprMap[i].usable && !r->gprMap[i].isNeeded && (r->gprMap[i].VIreg < 0))
 				count++;
 		}
 

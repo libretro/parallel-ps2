@@ -1112,13 +1112,13 @@ mVUop(mVU_MFIR)
 		const int Ft = mVUra_allocReg(mVU->regAlloc, -1, _Ft_, _X_Y_Z_W, 1);
 		if (_Is_ != 0)
 		{
-			const int regS = mVUra_allocGPR(mVU->regAlloc, _Is_, -1, 0, 0);
-			xe_movsx32_rr16(regS, regS);
+			/* sign-extend into a temp: the VI's cached copy stays
+			 * zero-extended for ISW and the rest */
+			mVUra_moveVIToGPR(mVU->regAlloc, gprT1, _Is_, 1);
 			/* TODO: Broadcast instead */
-			xe_movdzx_xr(Ft, regS);
+			xe_movdzx_xr(Ft, gprT1);
 			if (!_XYZW_SS)
 				mVUunpack_xyzw(Ft, Ft, 0);
-			mVUra_clearNeededGPR(mVU->regAlloc, regS);
 		}
 		else
 		{
@@ -1645,19 +1645,16 @@ mVUop(mVU_RNEXT)
 	pass1 { mVUanalyzeR2(mVU, _Ft_, 0); }
 	pass2
 	{
-		/* algorithm from www.project-fao.org */
+		/* algorithm from www.project-fao.org: R << 1 | (R[4] ^ R[22]),
+		 * the feedback bit as bit 4 of R ^ (R >> 18) */
 		const int temp3 = mVUra_allocGPR(mVU->regAlloc, -1, -1, 0, 0);
 		xe_mov32_rm(temp3, Rmem);
 		xe_mov32_rr(gprT1, temp3);
+		xe_shr32_ri(gprT1, 18);
+		xe_xor32_rr(gprT1, temp3);
 		xe_shr32_ri(gprT1, 4);
 		xe_and32_ri(gprT1, 1);
-
-		xe_mov32_rr(gprT2, temp3);
-		xe_shr32_ri(gprT2, 22);
-		xe_and32_ri(gprT2, 1);
-
-		xe_shl32_ri(temp3, 1);
-		xe_xor32_rr(gprT1, gprT2);
+		xe_add32_rr(temp3, temp3);
 		xe_xor32_rr(temp3, gprT1);
 		xe_and32_ri(temp3, 0x007fffff);
 		xe_or32_ri(temp3, 0x3f800000);
