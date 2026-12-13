@@ -37,6 +37,23 @@ VU_Thread vu1Thread;
  * matters to a sleeping worker: see mtvu_kick_start. EE thread only. */
 static bool s_kickPending = false;
 
+/* An UNPACK that arrives in parts (Vif_Unpack.c) is gathered straight
+ * into the ring: the first part reserves the whole packet at write_pos
+ * and the parts land after its header, unpublished, until the last part
+ * writes the header and publishes. Any other ring write while one is
+ * open spills the parts back to vifUnpackBuffer[1], where they went
+ * before, so the commands keep the order they always had: whatever was
+ * written in between runs first. EE thread only. */
+static bool s_vifPartialOpen = false;
+static s32  s_vifPartialPos  = 0; /* write_pos when it opened: the header */
+
+/* The words of an UNPACK packet before its data. */
+static u32 mtvu_vif_unpack_header_words(void)
+{
+	const u32 vif_copy_size = (u32)((uptr)&vif1.StructEnd - (uptr)&vif1.tag);
+	return 1 + SIZE_U32(vif_copy_size) + SIZE_U32(sizeof(VIFregistersMTVU)) + 1;
+}
+
 /* The A+D registers the worker hands the EE (GS/GSRegs.h is C++). */
 enum
 {
@@ -221,10 +238,24 @@ static bool mtvu_wait_on_size(s32 size)
 	}
 }
 
+/* The parts of an open UNPACK back to vifUnpackBuffer[1]; write_pos never
+ * moved, so the space is simply given up. */
+void mtvu_vif_partial_spill(void)
+{
+	VifUnpackBuffer* v;
+	if (!s_vifPartialOpen)
+		return;
+	s_vifPartialOpen = false;
+	v = &vifUnpackBuffer[1];
+	if (v->bSize)
+		memcpy(v->buffer, &vu1Thread.buffer[s_vifPartialPos + mtvu_vif_unpack_header_words()], v->bSize);
+}
+
 /* One decision for both the wrap and the space it lands in, so the two
  * cannot disagree. */
 static void mtvu_reserve(s32 size)
 {
+	mtvu_vif_partial_spill();
 	if (mtvu_wait_on_size(size))
 	{
 		mtvu_write(MTVU_NULL_PACKET);
@@ -377,6 +408,7 @@ void mtvu_reset(void)
 	size_t i;
 	vu1Thread.vuCycleIdx = 0;
 	s_kickPending        = false; /* the ring is being cleared */
+	s_vifPartialOpen     = false; /* a load brings vifUnpackBuffer back with it */
 	retro_atomic_store_release_int(&vu1Thread.ato_write_pos, 0);
 	vu1Thread.write_pos = 0;
 	retro_atomic_store_release_int(&vu1Thread.ato_read_pos, 0);
@@ -407,6 +439,7 @@ void mtvu_close(void)
 	if (!mtvu_is_open())
 		return;
 
+	mtvu_vif_partial_spill(); /* the ring is gone with the worker */
 	retro_atomic_store_release_int(&vu1Thread.shutdown_flag, 1);
 	/* An EE parked on ring space would never be woken by a worker on its
 	 * way out, and the join would then wait on a thread the EE waits
@@ -686,6 +719,51 @@ void mtvu_vif_unpack(const u8* data, u32 size)
 	mtvu_write_bytes(data, size);
 	mtvu_publish();
 	s_kickPending = true; /* published; the notify waits for a flush point */
+}
+
+/* One part of an UNPACK that arrives in parts: held is what the parts
+ * before it came to, total the whole UNPACK in bytes. False when it is
+ * not the ring's to hold -- the earlier parts are in vifUnpackBuffer[1]
+ * -- and the caller copies it there. */
+bool mtvu_vif_partial_add(const u8* data, u32 size, u32 held, u32 total)
+{
+	/* A first part with one still open: that UNPACK was dropped (a VM
+	 * reset, an abandoned one), and its space may be too small for this
+	 * one. write_pos never moved, so reserve again from there. */
+	if (s_vifPartialOpen && !held)
+		s_vifPartialOpen = false;
+	if (!s_vifPartialOpen)
+	{
+		if (held)
+			return false;
+		mtvu_reserve((s32)(mtvu_vif_unpack_header_words() + SIZE_U32(total)));
+		s_vifPartialOpen = true;
+		s_vifPartialPos  = vu1Thread.write_pos;
+	}
+	memcpy((u8*)&vu1Thread.buffer[s_vifPartialPos + mtvu_vif_unpack_header_words()] + held, data, size);
+	return true;
+}
+
+bool mtvu_vif_partial_held(void)
+{
+	return s_vifPartialOpen;
+}
+
+/* The last part: the header, from vif1's state now, ahead of the parts
+ * already in place, then the rest of the data, and publish. The space was
+ * reserved for exactly this when the first part came. */
+void mtvu_vif_partial_finish(const u8* data, u32 size, u32 held)
+{
+	const u32 vif_copy_size = (u32)((uptr)&vif1.StructEnd - (uptr)&vif1.tag);
+	s_vifPartialOpen = false;
+	mtvu_write(MTVU_VIF_UNPACK);
+	mtvu_write_bytes(&vif1.tag, vif_copy_size);
+	mtvu_write_regs(&vif1Regs);
+	mtvu_write(held + size);
+	vu1Thread.write_pos += SIZE_U32(held);
+	mtvu_write_bytes(data, size);
+	mtvu_publish();
+	s_kickPending = true;
 }
 
 void* mtvu_write_mem_begin(int data_mem, u32 addr, u32 size)

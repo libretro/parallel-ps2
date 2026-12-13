@@ -353,24 +353,41 @@ int vif_unpack(int idx, const u8* data)
 
 	if (ret == vif->tag.size)
 	{ /* Full transfer */
+		bool in_ring = false;
 		if (v->bSize)
 		{ /* The last transfer was partial: the rest joins it */
-			memcpy(&v->buffer[v->bSize], data, size);
-			v->bSize += size;
-			size = v->bSize;
-			data = v->buffer;
-
 			vif->cl = 0;
 			/* NUM from the original VIFcode */
 			vifRegs->num = (vifRegs->code >> 16) & 0xff;
 			if (!vifRegs->num)
 				vifRegs->num = 256;
+
+			if (idx && mtvu_vif_partial_held())
+			{
+				if (EMU_THREAD_VU1)
+				{ /* The parts are in the ring already: no gather copy */
+					mtvu_vif_partial_finish(data, size, v->bSize);
+					in_ring = true;
+				}
+				else
+					mtvu_vif_partial_spill(); /* MTVU went off mid-UNPACK */
+			}
+			if (!in_ring)
+			{
+				memcpy(&v->buffer[v->bSize], data, size);
+				v->bSize += size;
+				size = v->bSize;
+				data = v->buffer;
+			}
 		}
 
-		if (!idx || !EMU_THREAD_VU1)
-			dvif_unpack(idx, data, isFill);
-		else
-			mtvu_vif_unpack(data, size);
+		if (!in_ring)
+		{
+			if (!idx || !EMU_THREAD_VU1)
+				dvif_unpack(idx, data, isFill);
+			else
+				mtvu_vif_unpack(data, size);
+		}
 
 		vif->pass     = 0;
 		vif->tag.size = 0;
@@ -392,7 +409,10 @@ int vif_unpack(int idx, const u8* data)
 			return ret;
 		}
 
-		memcpy(&v->buffer[v->bSize], data, size);
+		/* With MTVU, VIF1's parts go straight into the ring; the first
+		 * reserves the whole UNPACK, which tag.size still holds. */
+		if (!(idx && EMU_THREAD_VU1 && mtvu_vif_partial_add(data, (u32)size, v->bSize, vif->tag.size << 2)))
+			memcpy(&v->buffer[v->bSize], data, size);
 		v->bSize += size;
 		vif->tag.size -= ret;
 

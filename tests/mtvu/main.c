@@ -31,6 +31,7 @@
 PCSX2_ALIGN(16) u8 g_RealGSMem[PS2MEM_GS_REGS];
 Gif_Unit gifUnit;
 PCSX2_ALIGN(16) vifStruct vif0, vif1;
+PCSX2_ALIGN(16) VifUnpackBuffer vifUnpackBuffer[2];
 VURegs vuRegs[2];
 cpuRegisters cpuRegs;
 u32 emu_hot;
@@ -60,6 +61,7 @@ static void signal_stress_pusher(void* arg)
 }
 static u32 vu_start_pc, vu_cleared_addr, vu_cleared_size, unpack_bytes, unpack_first;
 static u16 unpack_num;
+static u8 unpack_head[64];
 static int programs;
 
 static void vu_set_start_pc(u32 pc) { vu_start_pc = pc; }
@@ -73,6 +75,7 @@ void dvif_unpack(int idx, const u8* data, int isFill)
 {
 	(void)idx; (void)isFill;
 	memcpy(&unpack_first, data, 4);
+	memcpy(unpack_head, data, sizeof(unpack_head));
 	unpack_num = vu1Thread.vifRegs.num;
 	unpack_bytes++;
 }
@@ -126,6 +129,47 @@ static void run_once(int round)
 	mtvu_vif_unpack((const u8*)data, sizeof(data));
 	mtvu_wait_vu();
 	CHECK(unpack_bytes == 1 && unpack_first == 0xCAFEF00D && unpack_num == 33, "an unpack sees its data and VIF1's registers");
+
+	/* An UNPACK in three parts, gathered in the ring: one unpack, with
+	 * the parts in order and the registers as they are at the last. */
+	{
+		u8 whole[64], part_bytes;
+		VifUnpackBuffer* v = &vifUnpackBuffer[1];
+		for (part_bytes = 0; part_bytes < 64; part_bytes++)
+			whole[part_bytes] = (u8)(part_bytes * 7 + 1);
+		v->bSize     = 0;
+		unpack_bytes = 0;
+		CHECK(mtvu_vif_partial_add(whole, 16, 0, 64), "the first part goes to the ring");
+		v->bSize = 16;
+		CHECK(mtvu_vif_partial_add(whole + 16, 16, 16, 64), "and the next");
+		v->bSize = 32;
+		CHECK(retro_atomic_load_acquire_int(&vu1Thread.ato_write_pos) == vu1Thread.write_pos, "nothing published while parts arrive");
+		vif1Regs.num = 21;
+		CHECK(mtvu_vif_partial_held(), "the parts are held");
+		mtvu_vif_partial_finish(whole + 32, 32, 32);
+		v->bSize = 0;
+		mtvu_wait_vu();
+		CHECK(unpack_bytes == 1 && !memcmp(unpack_head, whole, 64) && unpack_num == 21, "the gathered unpack is the whole one");
+
+		/* Another write between the parts: they spill to the buffer, and
+		 * the rest of that UNPACK takes the buffer's path. */
+		unpack_bytes = 0;
+		CHECK(mtvu_vif_partial_add(whole, 16, 0, 64), "a first part");
+		v->bSize = 16;
+		mtvu_write_row();
+		CHECK(!mtvu_vif_partial_held() && !memcmp(v->buffer, whole, 16), "a write in between spills it back");
+		CHECK(!mtvu_vif_partial_add(whole + 16, 16, 16, 64), "and the next part is the buffer's");
+		mtvu_wait_vu();
+		CHECK(unpack_bytes == 0, "no unpack ran early");
+
+		/* A first part with a stale one open reserves afresh. */
+		CHECK(mtvu_vif_partial_add(whole, 16, 0, 64), "a part left open");
+		CHECK(mtvu_vif_partial_add(whole + 8, 16, 0, 32), "then a new UNPACK's first part");
+		mtvu_vif_partial_finish(whole + 24, 16, 16);
+		mtvu_wait_vu();
+		CHECK(unpack_bytes == 1 && !memcmp(unpack_head, whole + 8, 32), "runs the new one only");
+		v->bSize = 0;
+	}
 
 	/* VU1's whole data memory a packet, 16 KB against a 16 MB ring:
 	 * 2048 of them wrap it twice. */

@@ -128,6 +128,11 @@ extern void mtvu_write_row(void);
 extern struct vifStruct* mtvu_vif(void);
 extern struct VIFregisters* mtvu_vif_regs(void);
 extern void mtvu_vif_unpack(const u8* data, u32 size);
+/* An UNPACK that arrives in parts, gathered in the ring (MTVU.c). */
+extern bool mtvu_vif_partial_add(const u8* data, u32 size, u32 held, u32 total);
+extern bool mtvu_vif_partial_held(void);
+extern void mtvu_vif_partial_finish(const u8* data, u32 size, u32 held);
+extern void mtvu_vif_partial_spill(void);
 /* The VU1 thread's eventcounts MTGS waits on: a path-1 packet queued
  * (xgkick), and one popped (p1_progress). Fixed for the process. */
 struct retro_asym_eventcount;

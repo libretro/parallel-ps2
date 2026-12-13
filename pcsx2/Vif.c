@@ -72,6 +72,11 @@ bool vif1Freeze(SaveStateBase *s)
 
 	SaveState_Freeze(s, vif1);
 
+	/* Parts of an UNPACK the ring is gathering go back to the buffer the
+	 * state holds them in. */
+	if (SaveState_IsSaving(s))
+		mtvu_vif_partial_spill();
+
 	/* See vif0Freeze. */
 	SaveState_Freeze(s, vifUnpackBuffer[1].bSize);
 	if (vifUnpackBuffer[1].bSize > sizeof(vifUnpackBuffer[1].buffer))
