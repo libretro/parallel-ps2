@@ -58,10 +58,13 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_SQD   0x37F
 #define OP_LQD   0x37E
 #define OP_RSQRT 0x3BE
+#define OP_DIV   0x3BC
+#define OP_SQRT  0x3BD
 #define OP_OPMULA 0x2FE
 #define OP_XITOP 0x6BD
 #define LOWER    0x80000000u
 
+void VDIV(void);
 static PCSX2_ALIGN(16) u8 vumem[0x4000];
 static int failures;
 static void check(int ok, const char* what)
@@ -193,11 +196,33 @@ int main(void)
 		vu->Mem = vumem;
 	}
 
-	/* RSQRT 0/0: I set, Q saturated as the model has it (was 0) */
+	/* RSQRT 0/0: Q saturated as the model has it (was 0); I alone, as
+	 * DIV's 0/0, the model and both recompilers have it (was I and D) */
 	set_vf(12, 0, 0, 0, 0);
 	vu->statusflag = 0;
 	lower(LOWER | OP_RSQRT | FT(12) | FS(12));
-	check(vu->q.UL == 0x7fffffff && (vu->statusflag & 0x30) == 0x30, "RSQRT 0/0: Q saturated, I and D set");
+	check(vu->q.UL == 0x7fffffff && (vu->statusflag & 0xc30) == 0x410, "RSQRT 0/0: Q saturated, I and sticky I");
+
+	/* D and I set their sticky copies (bits 11, 10) with them; an
+	 * exponent-0 divisor is a zero divide; RSQRT of a negative is I */
+	set_vf(13, 0x3f800000, 0, 0, 0);
+	set_vf(14, 0x00000001, 0xc0800000, 0, 0);
+	vu->statusflag = 0;
+	lower(LOWER | OP_DIV | FT(14) | FS(13));
+	check((vu->statusflag & 0xc30) == 0x820 && vu->q.UL == 0x7fffffff, "DIV by a denormal: D and sticky D, Q saturated");
+	vu->statusflag = 0;
+	lower(LOWER | OP_RSQRT | (1u << 23) | FT(14) | FS(13));
+	check((vu->statusflag & 0xc30) == 0x410, "RSQRT of a negative root: I and sticky I");
+	vu->statusflag = 0;
+	lower(LOWER | OP_SQRT | (1u << 23) | FT(14));
+	check((vu->statusflag & 0xc30) == 0x410, "SQRT of a negative: I and sticky I");
+
+	/* COP2 VDIV keeps a sticky D/I an earlier divide left */
+	vu->VI[REG_STATUS_FLAG].UL = 0x800;
+	set_vf(14, 0x3f800000, 0, 0, 0);
+	cpuRegs.code = LOWER | OP_DIV | FT(14) | FS(13);
+	VDIV();
+	check(vu->VI[REG_STATUS_FLAG].UL == 0x800, "VDIV keeps sticky D");
 
 	/* OPMULA writes xyz: w's MAC bits clear, not left from the last op */
 	set_vf(13, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000);

@@ -1769,78 +1769,48 @@ static __fi void _vuCLIP(VURegs* VU)
 /*   VU Lower instructions    */
 /******************************/
 
+/* D and I set their sticky copies with them (0x820, 0x410); FSSET is
+ * the only thing that clears those. Both come from the model, which
+ * reads an exponent-0 operand as zero as the VU does: a denormal
+ * divisor is a zero divide. */
 static __fi void _vuDIV(VURegs* VU)
 {
-	u32 ft = VU->VF[_Ft_].UL[_Ftf_];
-	u32 fs = VU->VF[_Fs_].UL[_Fsf_];
+	const ps2f_u64 r = ps2f_div(VU->VF[_Fs_].UL[_Fsf_], VU->VF[_Ft_].UL[_Ftf_]);
 
 	VU->statusflag &= ~0x30;
-
-	/* D and I come only from the zero-divisor cases; the divider's own
-	 * overflow already clamps inside the raw result. */
-	if ((ft & PS2F_MAX_FLOATING_POINT_VALUE) == 0)
-	{
-		if ((fs & PS2F_MAX_FLOATING_POINT_VALUE) == 0)
-			VU->statusflag |= 0x10;
-		else
-			VU->statusflag |= 0x20;
-
-		if ((ft ^ fs) & 0x80000000)
-			VU->q.UL = PS2F_MIN_FLOATING_POINT_VALUE;
-		else
-			VU->q.UL = PS2F_MAX_FLOATING_POINT_VALUE;
-	}
-	else
-	{
-		VU->q.UL = ps2f_raw(ps2f_div(fs, ft));
-	}
+	if (r & PS2F_IV)
+		VU->statusflag |= 0x410;
+	else if (r & PS2F_DZ)
+		VU->statusflag |= 0x820;
+	VU->q.UL = ps2f_raw(r);
 }
 
 static __fi void _vuSQRT(VURegs* VU)
 {
-	u32 ft = VU->VF[_Ft_].UL[_Ftf_];
+	/* a negative operand, zero included, is I */
+	const ps2f_u64 r = ps2f_sqrt(VU->VF[_Ft_].UL[_Ftf_]);
 
 	VU->statusflag &= ~0x30;
-
-	/* Sign bit set means negative to the reference's negative test. */
-	if (ft & 0x80000000)
-		VU->statusflag |= 0x10;
-	VU->q.UL = ps2f_raw(ps2f_sqrt(ft));
+	if (r & PS2F_IV)
+		VU->statusflag |= 0x410;
+	VU->q.UL = ps2f_raw(r);
 }
 
+/* RSQRT's flags: D for x/0, I for 0/0 (as DIV: I alone) and for a
+ * negative root, the default recompiler's rule; zero is any exponent-0
+ * operand, as the model reads it. Its value is the model's (ps2f_rsqrt),
+ * whose sqrt stage drops the denominator's sign. */
 static __fi void _vuRSQRT(VURegs* VU)
 {
-	u32 ft = VU->VF[_Ft_].UL[_Ftf_];
-	u32 fs = VU->VF[_Fs_].UL[_Fsf_];
+	const u32 ft = VU->VF[_Ft_].UL[_Ftf_];
+	const u32 fs = VU->VF[_Fs_].UL[_Fsf_];
 
 	VU->statusflag &= ~0x30;
-
-	if ((ft & PS2F_MAX_FLOATING_POINT_VALUE) == 0)
-	{
-		/* RSQRT's denominator passes through the sqrt stage, which
-		 * strips its sign (ps2f_rsqrt packs sign 0 before the sqrt),
-		 * so a zero denominator saturates by the NUMERATOR's sign
-		 * alone -- unlike DIV, whose zero rule XORs both signs. The
-		 * hand-coded XOR here disagreed with the hardware-verified
-		 * model, the exact stub, and the recompiler's default path
-		 * (three-way consensus); found by the per-op differential
-		 * rig as the only exactdiv RSQRT residual (7/400, every
-		 * case ft = -0). */
-		VU->statusflag |= 0x20;
-		/* 0/0 is I as well; its value, like x/0's, is the model's
-		 * (ps2f_rsqrt): saturated, where this had 0/0 as zero against
-		 * the model and the recompiler alike */
-		if ((fs & PS2F_MAX_FLOATING_POINT_VALUE) == 0)
-			VU->statusflag |= 0x10;
-		VU->q.UL = ps2f_raw(ps2f_rsqrt(fs, ft));
-	}
-	else
-	{
-		if (ft & 0x80000000)
-			VU->statusflag |= 0x10;
-
-		VU->q.UL = ps2f_raw(ps2f_rsqrt(fs, ft));
-	}
+	if (!(ft & 0x7f800000u))
+		VU->statusflag |= (fs & 0x7f800000u) ? 0x820 : 0x410;
+	else if (ft & 0x80000000u)
+		VU->statusflag |= 0x410;
+	VU->q.UL = ps2f_raw(ps2f_rsqrt(fs, ft));
 }
 
 static __fi void _vuIADDI(VURegs* VU)
@@ -4764,7 +4734,7 @@ _vuRegsTables(vuRegs[1], VU1regs, FnPtr_VuRegsN)
 
 #define SYNCFDIV() \
 	vuRegs[0].VI[REG_Q].UL = vuRegs[0].q.UL; \
-	vuRegs[0].VI[REG_STATUS_FLAG].UL = (vuRegs[0].VI[REG_STATUS_FLAG].UL & 0x3CF) | (vuRegs[0].statusflag & 0x30) | ((vuRegs[0].statusflag & 0x30) << 6)
+	vuRegs[0].VI[REG_STATUS_FLAG].UL = (vuRegs[0].VI[REG_STATUS_FLAG].UL & 0xFCF) | (vuRegs[0].statusflag & 0x30) | ((vuRegs[0].statusflag & 0x30) << 6)
 
 void VABS(void)  { vuRegs[0].code = cpuRegs.code; _vuABS(&vuRegs[0]); }
 void VADD(void)  { vuRegs[0].code = cpuRegs.code; _vuADD(&vuRegs[0]); SYNCMSFLAGS(); }
