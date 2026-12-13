@@ -23,6 +23,10 @@ extern "C" {
 
 /* One build; see the note beside ipu_dither in IPU_MultiISA.h. */
 extern void yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *rgb32);
+/* The conversion with the CSC's alpha thresholds (9-bit TH0, TH1) and
+ * sign flip applied on the way out, in one pass. */
+extern void yuv2rgb_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32,
+                        int sgn, const u16 *thresh);
 
 #ifdef __cplusplus
 }

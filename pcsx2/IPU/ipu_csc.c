@@ -19,57 +19,9 @@
 void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
              const u16 *thresh)
 {
-	int y, x;
-
-	yuv2rgb(mb8, rgb32);
-
-	/* Walk the pixels as the struct declares them: the channels are named
-	 * fields, so there is no cast to make and nothing for the aliasing
-	 * rules to object to. Doing it a word at a time also made the sign
-	 * flip depend on byte order, since the mask named the low three bytes
-	 * rather than the three colour channels. */
-	if (thresh[0] > 0)
-	{
-		for (y = 0; y < 16; y++)
-			for (x = 0; x < 16; x++)
-			{
-				if (rgb32->c[y][x].r < thresh[0]
-				 && rgb32->c[y][x].g < thresh[0]
-				 && rgb32->c[y][x].b < thresh[0])
-				{
-					rgb32->c[y][x].r = 0;
-					rgb32->c[y][x].g = 0;
-					rgb32->c[y][x].b = 0;
-					rgb32->c[y][x].a = 0;
-				}
-				else if (rgb32->c[y][x].r < thresh[1]
-				      && rgb32->c[y][x].g < thresh[1]
-				      && rgb32->c[y][x].b < thresh[1])
-					rgb32->c[y][x].a = 0x40;
-			}
-	}
-	else if (thresh[1] > 0)
-	{
-		for (y = 0; y < 16; y++)
-			for (x = 0; x < 16; x++)
-				if (rgb32->c[y][x].r < thresh[1]
-				 && rgb32->c[y][x].g < thresh[1]
-				 && rgb32->c[y][x].b < thresh[1])
-					rgb32->c[y][x].a = 0x40;
-	}
-
-	if (sgn)
-	{
-		/* Only the three colour channels flip; alpha keeps whatever the
-		 * threshold pass left. */
-		for (y = 0; y < 16; y++)
-			for (x = 0; x < 16; x++)
-			{
-				rgb32->c[y][x].r ^= 0x80;
-				rgb32->c[y][x].g ^= 0x80;
-				rgb32->c[y][x].b ^= 0x80;
-			}
-	}
+	/* The thresholds and sign flip ride on the conversion's own byte
+	 * vectors; see yuv2rgb.c. */
+	yuv2rgb_csc(mb8, rgb32, sgn, thresh);
 }
 
 static u8 closest_index(const macroblock_rgb16 *rgb16, const rgb16_t *clut,

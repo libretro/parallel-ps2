@@ -270,7 +270,7 @@ int main(int argc, char **argv)
 	const uint64_t want_rgb = 0x0c6858f44b250308ull;
 	const uint64_t want_d1  = 0x46fa8d3aefd74da2ull;
 	const uint64_t want_d0  = 0x3a4261bc98fd5da4ull;
-	const uint64_t want_csc = 0x3c51ab33d7a94bfbull;
+	const uint64_t want_csc = 0x87b1ed0cd188c2cbull;
 	const uint64_t want_vq  = 0x171c29283a27fe37ull;
 
 	printf("tier: ");
@@ -305,14 +305,16 @@ int main(int argc, char **argv)
 
 		/* csc: the conversion plus the two alpha thresholds and the
 		 * sign flip. Both thresholds are swept, including the
-		 * disabled cases, since which branch runs depends on them. */
+		 * disabled cases, TH0 above TH1, and the 9-bit values from
+		 * 0x100 up that every pixel is below. */
 		{
 			alignas(16) macroblock_rgb32 got_csc, ref_csc;
-			static const u16 thresh_sets[4][2] = {
-				{ 0, 0 }, { 0, 0x60 }, { 0x30, 0x90 }, { 0xff, 0xff }
+			static const u16 thresh_sets[6][2] = {
+				{ 0, 0 }, { 0, 0x60 }, { 0x30, 0x90 }, { 0xff, 0xff },
+				{ 0x90, 0x30 }, { 0x100, 0x1ff }
 			};
-			const u16 *th = thresh_sets[k & 3];
-			const int sgn = (k >> 2) & 1;
+			const u16 *th = thresh_sets[k % 6];
+			const int sgn = (k / 6) & 1;
 
 			memset(&got_csc, 0xcd, sizeof(got_csc));
 			memset(&ref_csc, 0xab, sizeof(ref_csc));

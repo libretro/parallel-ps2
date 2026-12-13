@@ -66,6 +66,14 @@
  *  - Pixels stay in order: Y is widened low/high half rather than
  *    split even/odd, and each chroma term is doubled across its pixel
  *    pair once per two rows, so nothing has to be re-interleaved.
+ *
+ * The CSC's alpha thresholds and sign flip are applied here too, on the
+ * R, G, B byte vectors before they are interleaved, rather than as
+ * separate passes over the finished macroblock. Per pixel, in order:
+ *   max(R, G, B) < TH0          -> R = G = B = A = 0
+ *   else max(R, G, B) < TH1     -> A = 0x40
+ *   sgn                         -> R, G, B ^= 0x80
+ * TH0/TH1 are 9 bits; 0 never matches and 256 or more always does.
  */
 
 #define IPU_Y_BIAS    16
@@ -96,12 +104,30 @@ static PCSX2_INLINE s32 ipu_csc_div64(s32 p)
 }
 #endif
 
-void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
+void yuv2rgb_csc(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out,
+                 int sgn, const u16 *thresh)
 {
 	int n;
 	int m;
+	const int csc_post = sgn || thresh[0] || thresh[1];
+#if _M_SSE >= 0x200 || (defined(_M_ARM64) || defined(__aarch64__))
+	/* max(R, G, B) < TH as max(R, G, B) - (TH - 1) == 0, saturating;
+	 * the enable byte drops TH = 0 */
+	const u8 csc_th0_lim = (u8)(thresh[0] > 0xff ? 0xff : thresh[0] - 1);
+	const u8 csc_th1_lim = (u8)(thresh[1] > 0xff ? 0xff : thresh[1] - 1);
+	const u8 csc_th0_en  = thresh[0] ? 0xff : 0;
+	const u8 csc_th1_en  = thresh[1] ? 0xff : 0;
+	const u8 csc_sgn     = sgn ? 0x80 : 0;
+#endif
 #if _M_SSE >= 0x200 /* SSE2 codepath */
 	const __m128i zero = _mm_setzero_si128();
+	const __m128i th0_lim = _mm_set1_epi8((s8)csc_th0_lim);
+	const __m128i th1_lim = _mm_set1_epi8((s8)csc_th1_lim);
+	const __m128i th0_en  = _mm_set1_epi8((s8)csc_th0_en);
+	const __m128i th1_en  = _mm_set1_epi8((s8)csc_th1_en);
+	const __m128i sgn_bits = _mm_set1_epi8((s8)csc_sgn);
+	/* 0x80 ^ 0xc0 = 0x40, the half-transparent alpha */
+	const __m128i alpha_th1 = _mm_set1_epi8((s8)0xc0);
 	const __m128i c_bias = _mm_set1_epi8((s8)(IPU_C_BIAS));
 	const __m128i y_round = _mm_set1_epi8(IPU_Y_ROUND);
 	const __m128i y_bias_folded = _mm_set1_epi16(IPU_Y_BIAS_FOLDED);
@@ -165,7 +191,7 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 
 		for (m = 0; m < 2; ++m) {
 			const __m128i y = _mm_load_si128((const __m128i *)(&mb8_in->Y[n * 2 + m][0]));
-			__m128i y_lo, y_hi, r, g, b, rg, ba;
+			__m128i y_lo, y_hi, r, g, b, a, rg, ba;
 			__m128i *out = (__m128i *)(&rgb32_out->c[n * 2 + m][0]);
 
 			/* Y << 8 | IPU_Y_ROUND for pixels 0-7, then 8-15 */
@@ -187,13 +213,27 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 			b = _mm_packus_epi16(_mm_srai_epi16(_mm_add_epi16(y_lo, bc_lo), 1),
 			                     _mm_srai_epi16(_mm_add_epi16(y_hi, bc_hi), 1));
 
+			a = alpha;
+			if (csc_post)
+			{
+				const __m128i mx = _mm_max_epu8(_mm_max_epu8(r, g), b);
+				const __m128i z = _mm_and_si128(th0_en,
+					_mm_cmpeq_epi8(_mm_subs_epu8(mx, th0_lim), zero));
+				const __m128i h = _mm_and_si128(th1_en,
+					_mm_cmpeq_epi8(_mm_subs_epu8(mx, th1_lim), zero));
+				a = _mm_andnot_si128(z, _mm_xor_si128(a, _mm_and_si128(h, alpha_th1)));
+				r = _mm_xor_si128(_mm_andnot_si128(z, r), sgn_bits);
+				g = _mm_xor_si128(_mm_andnot_si128(z, g), sgn_bits);
+				b = _mm_xor_si128(_mm_andnot_si128(z, b), sgn_bits);
+			}
+
 			/* RGBA quads */
 			rg = _mm_unpacklo_epi8(r, g);
-			ba = _mm_unpacklo_epi8(b, alpha);
+			ba = _mm_unpacklo_epi8(b, a);
 			_mm_store_si128(out + 0, _mm_unpacklo_epi16(rg, ba));
 			_mm_store_si128(out + 1, _mm_unpackhi_epi16(rg, ba));
 			rg = _mm_unpackhi_epi8(r, g);
-			ba = _mm_unpackhi_epi8(b, alpha);
+			ba = _mm_unpackhi_epi8(b, a);
 			_mm_store_si128(out + 2, _mm_unpacklo_epi16(rg, ba));
 			_mm_store_si128(out + 3, _mm_unpackhi_epi16(rg, ba));
 		}
@@ -203,6 +243,13 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 	const uint8x16_t y_round = vdupq_n_u8(IPU_Y_ROUND);
 	const int16x8_t y_bias_folded = vdupq_n_s16(IPU_Y_BIAS_FOLDED);
 	const uint8x16_t alpha = vdupq_n_u8(IPU_C_BIAS);
+	const uint8x16_t th0_lim = vdupq_n_u8(csc_th0_lim);
+	const uint8x16_t th1_lim = vdupq_n_u8(csc_th1_lim);
+	const uint8x16_t th0_en  = vdupq_n_u8(csc_th0_en);
+	const uint8x16_t th1_en  = vdupq_n_u8(csc_th1_en);
+	const uint8x16_t sgn_bits = vdupq_n_u8(csc_sgn);
+	/* 0x80 ^ 0xc0 = 0x40, the half-transparent alpha */
+	const uint8x16_t alpha_th1 = vdupq_n_u8(0xc0);
 
 	const uint16x8_t y_coefficient = vdupq_n_u16((u16)(IPU_Y_COEFF << 2));
 	const uint16x8_t gcr_coefficient = vdupq_n_u16((u16)((-IPU_GCR_COEFF) << 2));
@@ -270,6 +317,16 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 			rgba.val[2] = vcombine_u8(vqshrun_n_s16(vaddq_s16(y_lo, bc_lo), 1),
 			                          vqshrun_n_s16(vaddq_s16(y_hi, bc_hi), 1));
 			rgba.val[3] = alpha;
+			if (csc_post)
+			{
+				const uint8x16_t mx = vmaxq_u8(vmaxq_u8(rgba.val[0], rgba.val[1]), rgba.val[2]);
+				const uint8x16_t z = vandq_u8(th0_en, vceqzq_u8(vqsubq_u8(mx, th0_lim)));
+				const uint8x16_t h = vandq_u8(th1_en, vceqzq_u8(vqsubq_u8(mx, th1_lim)));
+				rgba.val[3] = vbicq_u8(veorq_u8(alpha, vandq_u8(h, alpha_th1)), z);
+				rgba.val[0] = veorq_u8(vbicq_u8(rgba.val[0], z), sgn_bits);
+				rgba.val[1] = veorq_u8(vbicq_u8(rgba.val[1], z), sgn_bits);
+				rgba.val[2] = veorq_u8(vbicq_u8(rgba.val[2], z), sgn_bits);
+			}
 
 			/* the interleaving store writes the RGBA quads */
 			vst4q_u8((u8 *)(&rgb32_out->c[n * 2 + m][0]), rgba);
@@ -292,10 +349,36 @@ void yuv2rgb(const macroblock_8 *mb8_in, macroblock_rgb32 *rgb32_out)
 			s32 gcb = ipu_csc_div64(IPU_GCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - IPU_C_BIAS));
 			s32 bcb = ipu_csc_div64(IPU_BCB_COEFF * ((s32)mb8->Cb[y>>1][x>>1] - IPU_C_BIAS));
 
-			rgb32->c[y][x].r = pcsx2_max_i(0, pcsx2_min_i(255, (lum + rcr + 1) >> 1));
-			rgb32->c[y][x].g = pcsx2_max_i(0, pcsx2_min_i(255, (lum + gcr + gcb + 1) >> 1));
-			rgb32->c[y][x].b = pcsx2_max_i(0, pcsx2_min_i(255, (lum + bcb + 1) >> 1));
-			rgb32->c[y][x].a = 0x80; /* the norm to save doing this on the alpha pass */
+			s32 r = pcsx2_max_i(0, pcsx2_min_i(255, (lum + rcr + 1) >> 1));
+			s32 g = pcsx2_max_i(0, pcsx2_min_i(255, (lum + gcr + gcb + 1) >> 1));
+			s32 b = pcsx2_max_i(0, pcsx2_min_i(255, (lum + bcb + 1) >> 1));
+			s32 a = 0x80;
+
+			if (csc_post)
+			{
+				const s32 mx = pcsx2_max_i(r, pcsx2_max_i(g, b));
+				if (mx < (s32)thresh[0])
+					r = g = b = a = 0;
+				else if (mx < (s32)thresh[1])
+					a = 0x40;
+				if (sgn)
+				{
+					r ^= 0x80;
+					g ^= 0x80;
+					b ^= 0x80;
+				}
+			}
+
+			rgb32->c[y][x].r = (u8)r;
+			rgb32->c[y][x].g = (u8)g;
+			rgb32->c[y][x].b = (u8)b;
+			rgb32->c[y][x].a = (u8)a;
 		}
 #endif
+}
+
+void yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *rgb32)
+{
+	static const u16 no_thresh[2] = { 0, 0 };
+	yuv2rgb_csc(mb8, rgb32, 0, no_thresh);
 }
