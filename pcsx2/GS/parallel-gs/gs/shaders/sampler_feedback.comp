@@ -222,6 +222,8 @@ shared uint shared_large_access_count;
 shared uint shared_tex_index[256];
 shared ivec2 shared_tex_lo[256];
 shared ivec2 shared_tex_hi[256];
+/* One bit per large region. Arrays are immutable after publication. */
+shared uint shared_duplicate_mask[8];
 
 uint lo_word(uint word)
 {
@@ -241,6 +243,7 @@ void main()
 
     if (gl_LocalInvocationIndex == 0)
         shared_large_access_count = 0;
+    if (gl_LocalInvocationIndex < 8u) shared_duplicate_mask[gl_LocalInvocationIndex] = 0u;
     barrier();
 
     uint index = gl_GlobalInvocationID.x;
@@ -283,8 +286,28 @@ void main()
 
     barrier();
 
+    /* Each lane classifies one region. Exact duplicates cover the same
+     * blocks, including wrapping, and the original bitmask already unions
+     * their uploads. Keep the first region and avoid repeated traversal.
+     * The count is workgroup-uniform; every lane reaches this barrier. */
+    if (shared_large_access_count > 1u) {
+        uint slot = gl_LocalInvocationIndex;
+        if (slot < shared_large_access_count) {
+            uint t = shared_tex_index[slot];
+            ivec2 a = shared_tex_lo[slot], b = shared_tex_hi[slot];
+            for (uint j = 0; j < slot; j++) {
+                if (shared_tex_index[j] == t && all(equal(shared_tex_lo[j], a)) && all(equal(shared_tex_hi[j], b))) {
+                    atomicOr(shared_duplicate_mask[slot >> 5], 1u << (slot & 31u));
+                    break;
+                }
+            }
+        }
+        barrier();
+    }
+
     for (uint i = 0; i < shared_large_access_count; i++)
     {
+        if ((shared_duplicate_mask[i >> 5] & (1u << (i & 31u))) != 0u) continue;
         tex_index = shared_tex_index[i];
         lo = shared_tex_lo[i];
         hi = shared_tex_hi[i];
