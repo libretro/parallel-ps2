@@ -3042,6 +3042,26 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		return;
 	}
 
+ if (field_display_width && !quad && num_vertices == 2 && !derived_pos &&
+  prim.bits == 0x24a && rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits) &&
+  registers.ctx[prim.desc.CTXT].scissor.bits == UINT64_C(0xdf0000027f0000) &&
+  rr5_render_field_line_alpha(registers.ctx[prim.desc.CTXT].alpha.bits) &&
+  attr[0].rgba == attr[1].rgba && rr5_render_field_line_segment(
+   pos[0].pos.x, pos[0].pos.y, pos[1].pos.x, pos[1].pos.y, attr[0].rgba))
+  return;
+ int qualify_shift = 0, qualify_y = 0;
+ if (field_display_width && num_vertices == 2 && !derived_pos &&
+  rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits))
+ {
+  int a = pos[0].pos.x < pos[1].pos.x ? 0 : 1;
+  int b = a ^ 1;
+  int span = rr5_render_qualify_piece(registers.ctx[prim.desc.CTXT].tex0.bits,
+   unsigned(prim.bits), pos[a].pos.x, pos[a].pos.y, pos[b].pos.x, pos[b].pos.y,
+   attr[a].uv.x, attr[a].uv.y, attr[b].uv.x, attr[b].uv.y);
+  if (span) qualify_shift = rr5_render_qualify_shift(span, pos[b].pos.x - pos[a].pos.x,
+   6.0f / lrps2_rrv_backdrop_columns());
+  qualify_y = rr5_render_qualify_panel_offset(span);
+ }
 	if (field_display_width && quad && num_vertices == 2 && !derived_pos &&
 		rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits))
 	{
@@ -3138,6 +3158,8 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		uint32_t count = (quad || field_point) ? 2 : num_vertices;
 		for (uint32_t i = 0; i < count; i++)
 		{
+			pos[i].pos.x -= qualify_shift;
+			pos[i].pos.y += qualify_y;
 			if (foreground_scale != 1.0f)
 				pos[i].pos.x = rr5_render_foreground_x(pos[i].pos.x, foreground_scale);
 			finish_field_vertex(pos[i], attr[i]);

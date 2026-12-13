@@ -81,13 +81,28 @@ Other UV phases, flipped sprites and filtered or mipmapped materials keep
 their original mapping. The existing per-cell clamp remains in place.
 
 GSdx reconstructs verified nearest-sampled field-height UI cells from both
-source rows per field sample and aligns their output to the progressive
-pixel grid. The field raster's covered row count determines each cell's
-height, so fractional endpoints cannot expose the next atlas entry.
+source rows per field sample. Source extents depend on each sprite's span,
+not its scrolling phase; shared destination endpoints use the same subpixel
+transform, preserving tiled joins and smooth motion. The recovered cell
+bounds exclude neighbouring atlas entries.
 Filtered, reversed, clipped, mipmapped and unmatched mappings keep their
 existing paths. Batched sprites retain one draw; the existing transient
 vertex view carries the adjusted coordinates without a new pixel buffer,
 texture, shader, pipeline, index table or allocation during play.
+
+Centred atlas cells with the retail linear-minifier/nearest-magnifier pair
+also reconstruct their complete rows. The batch is validated before its
+transient sampler is made point-sampled, and centre-addressed UVs become
+cell edges; unmatched batches keep their original filter. Native full-frame
+STQ copies retain their linear filter in the expanded framebuffer view,
+including the logo's offset copies, and clamp to the view's visible extent.
+The verified 112-line decorative overlay is omitted by its native geometry,
+colour, blend and scissor signature. GSdx validates the complete batch;
+paraLLEl-GS validates each segment, including reversed endpoints. The unused
+ALPHA FIX field does not change this blend. Other line art stays on its
+normal path. This removes draws rather than adding a post-processing pass.
+These renderer-view rules are shared by the independently guarded Japan,
+US and PAL display profiles; no region-specific guest addresses are added.
 
 Indexed UI sprites retain their UV mapping but are bounded against the
 texels visible in the native scissor. This prevents enlarged, half-line
@@ -100,6 +115,14 @@ This prevents nearest magnification from exposing the course-selection
 background's high-frequency mesh. The adjustment requires the observed
 complete one-to-one sprite and restores the transient sampler afterwards;
 subrectangles, other textures and native magnifying draws keep their filter.
+
+The qualifying panel, heading, rule and rank numeral share a left anchor
+at 16:9, 16:10, 21:9 and 32:9. The already left-anchored red RANK label
+retains its position. Both renderers recognize the same native cells;
+paraLLEl-GS normalizes its reversed sprite endpoint order for recognition.
+The panel background alone moves down half a native field line so its
+lower endpoint reaches row 480. Geometry that has not undergone the
+widescreen transform keeps its existing horizontal position.
 
 ## Full-height intro colour effect
 

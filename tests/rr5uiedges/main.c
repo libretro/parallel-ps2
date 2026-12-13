@@ -9,56 +9,149 @@ static unsigned sample(unsigned u0, unsigned u1, unsigned delta, unsigned span)
 }
 static void check_progressive_rows(void)
 {
-	rr5_field_ui_axis ui;
-	unsigned phase, y, height, endphase, checked = 0;
-	assert(rr5_render_field_ui_axis(72, 144, 2304, 2464, 256, &ui));
-	assert(ui.p[0] == 160 && ui.p[1] == 288);
-	assert(ui.uv[0] == 2304 && ui.uv[1] == 2432);
-	assert(!rr5_render_field_ui_axis(73, 144, 2304, 2462, 256, &ui));
-	assert(!rr5_render_field_ui_axis(72, 145, 2304, 2466, 256, &ui));
-	assert(!rr5_render_field_ui_axis(144, 72, 2304, 2464, 256, &ui));
-	assert(!rr5_render_field_ui_axis(-8, 144, 2304, 2624, 256, &ui));
-	assert(!rr5_render_field_ui_axis(72, 144, 2305, 2465, 256, &ui));
-	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2464, 128, &ui));
-	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2448, 256, &ui));
-	assert(!rr5_render_field_ui_axis(72, 144, 2304, 2464, 0, &ui));
+ rr5_field_ui_axis ui = {{0, 0}, {0, 0}}, next = {{0, 0}, {0, 0}};
+ unsigned phase, y, height, checked = 0;
+ assert(rr5_render_field_ui_axis(72, 144, 2304, 2464, 256, &ui));
+ assert(ui.p[0] == rr5_render_scale(72, 480, 224));
+ assert(ui.p[1] == rr5_render_scale(144, 480, 224));
+ assert(ui.uv[0] == 2304 && ui.uv[1] == 2432);
+ assert(!rr5_render_field_ui_axis(-8, 144, 2304, 2464, 256, &ui));
+ assert(!rr5_render_field_ui_axis(72, 144, 2304, 2464, 128, &ui));
+ assert(!rr5_render_field_ui_axis(72, 144, 2305, 2465, 256, &ui));
+ for (phase = 0; phase <= 8; phase += 8)
+  for (y = 0; y < 224; y++)
+   for (height = 1; y + height + 1 < 224; height++)
+   {
+    int y0 = (int)y * 16 + (int)phase;
+    int y1 = y0 + (int)height * 16;
+    unsigned span, pixel;
+    assert(rr5_render_field_ui_axis(y0, y1, 512, 512 + height * 32 + 16, 1024, &ui));
+    assert(rr5_render_field_ui_axis(y1, y1 + 16, 512, 560, 1024, &next));
+    assert(ui.p[1] == next.p[0]);
+    assert(ui.uv[1] == 512 + height * 32);
+    span = (unsigned)(ui.p[1] - ui.p[0]);
+    for (pixel = 0; pixel < span; pixel++)
+    {
+     unsigned texel = sample(ui.uv[0], ui.uv[1], pixel, span);
+     assert(texel >= 32 && texel < 32 + height * 2);
+     checked++;
+    }
+   }
+ printf("Progressive UI: %u subpixel samples within cells; shared tile edges preserved\n", checked);
+}
+static void check_centred_cells(void)
+{
+	rr5_field_ui_axis axis;
+	unsigned edges[2], phase, start, rows, tested = 0;
+	assert(rr5_render_field_ui_axis(3144, 3272, 14856, 15112, 1024, &axis));
+	assert(axis.uv[0] == 14848 && axis.uv[1] == 15104);
+	assert(rr5_render_field_ui_axis(3368, 3496, 4360, 4616, 512, &axis));
+	assert(axis.uv[0] == 4352 && axis.uv[1] == 4608);
+	assert(rr5_render_ui_texel_edges(4616, 4864, 512, edges));
+	assert(edges[0] == 4608 && edges[1] == 4864);
+	assert(rr5_render_ui_texel_edges(8, 264, 512, edges));
+	assert(edges[0] == 0 && edges[1] == 256);
+	assert(!rr5_render_ui_texel_edges(1, 256, 512, edges));
+	assert(!rr5_render_ui_texel_edges(256, 8, 512, edges));
+	assert(!rr5_render_ui_texel_edges(8, 264, 8, edges));
+	assert(!rr5_render_field_ui_axis(72, 144, 2312, 2456, 256, &axis));
 	for (phase = 0; phase <= 8; phase += 8)
-		for (endphase = 0; endphase <= 8; endphase += 8)
-			for (y = 0; y < 224; y++)
-				for (height = 1; y + height < 224; height++)
+		for (start = 0; start < 224; start++)
+			for (rows = 1; start + rows < 224; rows++)
+			{
+				unsigned cell;
+				int y0 = (int)start * 16 + (int)phase, y1 = y0 + (int)rows * 16;
+				for (cell = 0; cell <= 8; cell += 8)
 				{
-					int y0 = (int)y * 16 + (int)phase;
-					int y1 = (int)(y + height) * 16 + (int)endphase;
-					unsigned first = (unsigned)(y0 + 15) / 16;
-					unsigned last = (unsigned)(y1 + 15) / 16;
-					unsigned v0 = 32 * 16, v1 = v0 + 2 * (unsigned)(y1 - y0) + 16;
+					unsigned first = 32 * 16 + cell;
+					unsigned end = first + rows * 32;
 					unsigned row;
-					if (first == last)
+					assert(rr5_render_field_ui_axis(y0, y1, first, end, 1024, &axis));
+					for (row = 0; row < rows * 2; row++)
 					{
-						assert(!rr5_render_field_ui_axis(y0, y1, v0, v1, 1024, &ui));
-						continue;
-					}
-					assert(rr5_render_field_ui_axis(y0, y1, v0, v1, 1024, &ui));
-					assert(!(ui.p[0] & 15) && !(ui.p[1] & 15));
-					assert(ui.uv[0] == v0 && ui.uv[1] == v0 + (last - first) * 32);
-					assert((unsigned)(ui.p[1] - ui.p[0]) == ui.uv[1] - ui.uv[0]);
-					/* Each complete source row maps to exactly one progressive pixel;
-						* no duplicate field rows or neighboring-cell texels appear. */
-					for (row = 0; row < (last - first) * 2; row++)
-					{
-						unsigned actual = sample(ui.uv[0], ui.uv[1], row * 16,
-							(unsigned)(ui.p[1] - ui.p[0]));
-						assert(actual == v0 / 16 + row);
-						checked++;
+						assert(sample(axis.uv[0], axis.uv[1],
+                            (unsigned)(((uint64_t)row * (unsigned)(axis.p[1] - axis.p[0]) + rows * 2 - 1) / (rows * 2)),
+                            (unsigned)(axis.p[1] - axis.p[0])) == 32 + row);
+						tested++;
 					}
 				}
-	printf("Progressive UI: %u glyph rows sampled once on an integer grid\n", checked);
+			}
+	printf("Centred/edge atlas cells: %u complete source rows, no neighboring cell sampled\n", tested);
+}
+static void check_linear_frame_copy(void)
+{
+	uint64_t texture = (((uint64_t)6 << 32) | 0x28028000u);
+	int x, y;
+	for (x = -16; x <= 16; x += 16)
+		for (y = -16; y <= 16; y += 16)
+			assert(rr5_render_linear_frame_copy(texture, 0x40, 5, 0xa0046, 0x56,
+				x, y, x + 10240, y + 3584, 0, 0, 1, 0.625f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, 0, 5, 0xa0046, 0x56,
+		0, 0, 10240, 3584, 0, 0, 1, 0.625f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, (((uint64_t)1 << 32) | 0x40u), 5, 0xa0046, 0x56,
+		0, 0, 10240, 3584, 0, 0, 1, 0.625f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, 0x40, 5, 0xa0046, 0x156,
+		0, 0, 10240, 3584, 0, 0, 1, 0.625f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, 0x40, 5, 0xa0046, 0x56,
+		0, 0, 10000, 3584, 0, 0, 1, 0.625f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, 0x40, 5, 0xa0046, 0x56,
+		0, 0, 10240, 3584, 0, 0, 1, 0.5f, 0.875f, 1));
+	assert(!rr5_render_linear_frame_copy(texture, 0x40, 5, 0xa0046, 0x56,
+		0, 0, 10240, 3584, 0, 0, 1, 0.625f, 0.875f, 2));
 }
 int main(void)
 {
 	unsigned ratio, phase, width, n, checked = 0;
 	const uint64_t button = ((uint64_t)0x20068446u << 32) | 0x21413380u;
+ {
+  unsigned i;
+  for (i = 0; i < 224; i++)
+  {
+   int x = (i & 1u) ? 10240 : 0, y = (222 - (int)(i / 2) * 2) * 16;
+   assert(rr5_render_field_line_vertex(i, x, y, 0x20408700u));
+   assert(!rr5_render_field_line_vertex(i, x + 1, y, 0x20408700u));
+   assert(!rr5_render_field_line_vertex(i, x, y + 1, 0x20408700u));
+   assert(!rr5_render_field_line_vertex(i, x, y, 0x21408700u));
+  }
+  assert(!rr5_render_field_line_vertex(224, 0, -32, 0x20408700u));
+  assert(rr5_render_field_line_alpha(0x44));
+  assert(rr5_render_field_line_alpha(((uint64_t)128 << 32) | 0x44u));
+  assert(!rr5_render_field_line_alpha(0x45));
+  for (i = 0; i < 223; i++)
+  {
+   int x0 = (i & 1u) ? 10240 : 0, y0 = (222 - (int)(i / 2) * 2) * 16;
+   int x1 = ((i + 1) & 1u) ? 10240 : 0, y1 = (222 - (int)((i + 1) / 2) * 2) * 16;
+   assert(rr5_render_field_line_segment(x0, y0, x1, y1, 0x20408700u));
+   assert(rr5_render_field_line_segment(x1, y1, x0, y0, 0x20408700u));
+   assert(!rr5_render_field_line_segment(x0, y0 + 1, x1, y1, 0x20408700u));
+  }
+
+ }
+ {
+  const uint64_t panel = ((uint64_t)5 << 32) | 0xe5419a80u;
+  const uint64_t font = ((uint64_t)6 << 32) | 0x65421a80u;
+  unsigned aspect;
+  static const float scale[4] = {0.75f, 5.0f / 6.0f, 4.0f / 7.0f, 0.375f};
+  assert(rr5_render_qualify_piece(panel, 0x356, 1268, 2744, 5876, 3576, 0, 0, 6128, 1664));
+  assert(rr5_render_qualify_piece(font, 0x356, 2060, 3008, 2300, 3168, 328, 5128, 624, 5448));
+  assert(!rr5_render_qualify_piece(font, 0x356, 1164, 3240, 1404, 3400, 648, 5128, 944, 5448));
+  assert(!rr5_render_qualify_piece(panel, 0x356, 1268, 2744, 5876, 3576, 0, 0, 6128, 1680));
+  assert(rr5_render_qualify_shift(6144, 6144, 1.0f) == 0);
+  assert(rr5_render_qualify_shift(6144, 6144, 0.75f) == 0);
+  assert(rr5_render_qualify_shift(6144, 4608, 0.75f) == 1280);
+  assert(rr5_render_qualify_panel_offset(6144) == 8);
+  assert(rr5_render_qualify_panel_offset(320) == 0);
+  assert(rr5_render_scale(3576 + rr5_render_qualify_panel_offset(6144), 480, 224) == 480 * 16);
+  for (aspect = 0; aspect < 4; aspect++)
+  {
+   int centred = rr5_render_foreground_x(0, scale[aspect]);
+   int left = centred - rr5_render_qualify_shift(6144, (int)(6144 * scale[aspect]), scale[aspect]);
+   assert(left >= -1 && left <= 1);
+  }
+ }
 	check_progressive_rows();
+	check_centred_cells();
+	check_linear_frame_copy();
 	{
 		rr5_button_shape shape;
 		unsigned mask, row;

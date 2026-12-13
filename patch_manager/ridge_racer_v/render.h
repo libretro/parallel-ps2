@@ -44,6 +44,38 @@ RR5_RENDER_INLINE int rr5_render_depth_target(uint64_t frame)
 		(psm == 0x30 || psm == 0x31);
 }
 
+/* Verified full-screen decorative field-line overlay: 112 horizontal
+ * lines, descending every two native rows. Match every vertex before
+ * omitting it in the progressive view; arbitrary line art stays intact. */
+RR5_RENDER_INLINE int rr5_render_field_line_vertex(unsigned i, int x, int y,
+ unsigned rgba)
+{
+ return i < 224 && x == ((i & 1u) ? 640 * 16 : 0) &&
+  y == (222 - (int)(i / 2) * 2) * 16 && rgba == 0x20408700u;
+}
+
+RR5_RENDER_INLINE int rr5_render_field_line_alpha(uint64_t alpha)
+{
+ /* FIX is unused when C selects source alpha. */
+ return (alpha & ~((uint64_t)255 << 32)) == 0x44;
+}
+RR5_RENDER_INLINE int rr5_render_field_line_segment(int x0, int y0,
+ int x1, int y1, unsigned rgba)
+{
+ int swap;
+ unsigned i;
+ if (y0 < y1 || (y0 == y1 && x0 > x1))
+ {
+  swap = x0; x0 = x1; x1 = swap;
+  swap = y0; y0 = y1; y1 = swap;
+ }
+ if (y0 < 0 || y0 > 222 * 16 || (y0 & 31)) return 0;
+ i = (unsigned)(222 * 16 - y0) / 32 * 2;
+ if (x0 == 640 * 16) i++;
+ return rr5_render_field_line_vertex(i, x0, y0, rgba) &&
+  rr5_render_field_line_vertex(i + 1, x1, y1, rgba);
+}
+
 /* The menu's model mask is composed from native page 210. Unlike the
  * circle backdrop, this foreground keeps its 4:3 proportions. Match the
  * observed mask copy, not other auxiliary textures or car materials. */
@@ -61,6 +93,36 @@ RR5_RENDER_INLINE int32_t rr5_render_foreground_x(int32_t x, float scale)
 	return 320 * 16 + (int32_t)(delta < 0.0f ? delta - 0.5f : delta + 0.5f);
 }
 
+/* Qualification overlay packets mix centre-anchored and already left-
+ * anchored pieces. Match the panel cell and its fixed HUD rows, not all
+ * bottom-screen sprites (the red RANK label already has the right anchor).
+ * CBP is deliberately excluded: palette allocation is region-dependent. */
+RR5_RENDER_INLINE int rr5_render_qualify_piece(uint64_t texture, unsigned prim,
+ int x0, int y0, int x1, int y1, unsigned u0, unsigned v0, unsigned u1, unsigned v1)
+{
+ uint64_t descriptor = texture & ((((uint64_t)1) << 37) - 1);
+ if (x1 <= x0) return 0;
+ if (prim == 0x356u && descriptor == (((uint64_t)5 << 32) | 0xe5419a80u))
+  return (y0 == 2744 && y1 == 3576 && u0 == 0 && v0 == 0 && u1 == 6128 && v1 == 1664) ? 6144 : 0;
+ if (descriptor != (((uint64_t)6 << 32) | 0x65421a80u)) return 0;
+ if (prim == 0x24au) return (y0 == 3128 && y1 == 3128) ? 4064 : 0;
+ if (prim != 0x356u) return 0;
+ if (y0 == 3008 && y1 == 3168) return (u1 > u0 && v1 - v0 == 320) ? 320 : 0;
+ return (y0 == 3192 && y1 == 3352 && u0 == 4160 && v0 == 4416 && u1 == 4480 && v1 == 4752) ? 320 : 0;
+}
+RR5_RENDER_INLINE int rr5_render_qualify_panel_offset(int native_span)
+{
+ /* The original panel ends at field row 223.5. Cover the last progressive
+  * row by moving this background alone to its integral field endpoint. */
+ return native_span == 6144 ? 8 : 0;
+}
+RR5_RENDER_INLINE int rr5_render_qualify_shift(int native_span, int span, float scale)
+{
+ float expected = native_span * scale, shift;
+ if (!native_span || span < expected - 2.0f || span > expected + 2.0f) return 0;
+ shift = (1.0f - scale) * 5120.0f;
+ return (int)(shift < 0.0f ? shift - 0.5f : shift + 0.5f);
+}
 /* The additive channel passes repeat one 64x32 page, with half-texel UVs.
  * Their nominal 1024x256 view includes neighboring pages;
  * native pixel centres never reach those pages, enlarged sprites do. */
@@ -316,27 +378,63 @@ typedef struct rr5_field_ui_axis
 
 /* A nearest UI cell stores two texture rows per native field sample.
  * Recover both rows instead of stretching its half-line endpoint into
- * the next atlas cell. Pixel-aligned output preserves each glyph row. */
+ * the next atlas cell. Shared endpoint scaling preserves tiled joins
+ * and smooth scrolling. */
 RR5_RENDER_INLINE int rr5_render_field_ui_axis(int y0, int y1,
 	unsigned v0, unsigned v1, unsigned dimension, rr5_field_ui_axis *out)
 {
-	unsigned rows, end;
-	int top;
+	unsigned rows, end, phase, delta, native_span;
+	phase = v0 & 15u;
 	if (y0 < 0 || y1 <= y0 || y1 > 224 * 16 || ((y0 | y1) & 7) ||
-		(v0 & 15u) || v1 <= v0 || !dimension || dimension > 1024 ||
-		(uint64_t)(v1 - v0) != (uint64_t)(unsigned)(y1 - y0) * 2 + 16)
+		(phase != 0 && phase != 8) || (v1 & 15u) != phase ||
+		v1 <= v0 || !dimension || dimension > 1024 || v0 >= dimension * 16)
 		return 0;
-	if (v0 >= dimension * 16) return 0;
-	rows = (unsigned)((y1 + 15) / 16 - (y0 + 15) / 16);
+	delta = v1 - v0;
+	native_span = (unsigned)(y1 - y0) * 2;
+	if (delta != native_span && (phase || delta != native_span + 16))
+		return 0;
+	rows = (unsigned)(y1 - y0) / 16;
+	if (!rows || (delta == native_span && rows * 32 != delta)) return 0;
+	v0 -= phase;
 	end = v0 + rows * 32;
-	if (!rows || end > dimension * 16) return 0;
-	top = rr5_render_scale(y0, 480, 224);
-	top = ((top + 8) / 16) * 16;
-	out->p[0] = top;
-	out->p[1] = top + (int)rows * 32;
+	if (end > dimension * 16) return 0;
+	out->p[0] = rr5_render_scale(y0, 480, 224);
+	out->p[1] = rr5_render_scale(y1, 480, 224);
 	out->uv[0] = v0;
 	out->uv[1] = end;
 	return 1;
+}
+
+/* Convert centre-addressed atlas endpoints to cell edges for the
+ * reconstructed point-sampled output, without entering adjacent cells. */
+RR5_RENDER_INLINE int rr5_render_ui_texel_edges(unsigned u0, unsigned u1,
+	unsigned dimension, unsigned edges[2])
+{
+	unsigned p0 = u0 & 15u, p1 = u1 & 15u;
+	if (!dimension || dimension > 1024 || u1 <= u0 ||
+		(p0 != 0 && p0 != 8) || (p1 != 0 && p1 != 8)) return 0;
+	u0 -= p0; u1 -= p1;
+	if (u1 <= u0 || u1 > dimension * 16) return 0;
+	edges[0] = u0; edges[1] = u1;
+	return 1;
+}
+
+/* A native full-frame STQ copy uses the linear minifier at rho=1.
+ * Keep that filter after the framebuffer view and destination grow. */
+RR5_RENDER_INLINE int rr5_render_linear_frame_copy(uint64_t texture,
+	uint64_t tex1, uint64_t clamp, uint64_t frame, uint64_t prim,
+	int x0, int y0, int x1, int y1,
+	float s0, float t0, float q0, float s1, float t1, float q1)
+{
+	unsigned base = (unsigned)texture & 16383u;
+	return rr5_render_main(frame) && ((prim & 0x1bfu) == 0x16u) &&
+		(base == 0 || base == 2240) && ((texture >> 14) & 63u) == 10 &&
+		((texture >> 20) & 63u) <= 1 && ((texture >> 26) & 15u) == 10 &&
+		(((texture >> 30) & 15u) == 8 || ((texture >> 30) & 15u) == 9) && tex1 == 0x40u &&
+		(clamp & 15u) == 5 && x0 >= -16 && x0 <= 16 && y0 >= -16 && y0 <= 16 &&
+		x1 - x0 == 640 * 16 && y1 - y0 == 224 * 16 &&
+		s0 == 0.0f && t0 == 0.0f && q0 == 1.0f &&
+		s1 == 0.625f && t1 == (((texture >> 30) & 15u) == 8 ? 0.875f : 0.4375f) && q1 == 1.0f;
 }
 
 /* Preserve CLAMP's original zero lower border. Only its far edge needs
