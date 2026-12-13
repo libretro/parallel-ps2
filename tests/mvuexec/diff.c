@@ -266,7 +266,13 @@ int vudiff_run(int trials, int verbose, int fp)
 					vudiff_start.VF[r].UL[i] = vudiff_float();
 			vudiff_start.VF[0].UL[3] = 0x3f800000u;
 			for (i = 0; i < 4; i++)
+			{
+				/* ACC only ever holds FMAC results, which flush: no
+				 * denormal (a held one would read as zero on the host) */
 				vudiff_start.ACC.UL[i] = vudiff_float();
+				if (!(vudiff_start.ACC.UL[i] & 0x7f800000u))
+					vudiff_start.ACC.UL[i] &= 0x80000000u;
+			}
 			for (r = 1; r < 16; r++)
 				vudiff_start.VI[r].UL = vudiff_rnd() & 0xffff;
 			vudiff_start.VI[14].UL = 0xffff; /* the FMAND mask */
@@ -279,9 +285,7 @@ int vudiff_run(int trials, int verbose, int fp)
 			vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
 			vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
 			vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
-			/* No O bits: MADDA/MSUBA hold ACC on a lane whose O is set,
-			 * which the recompiler does not model (note at the end). */
-			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0x0fff;
+			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & 0xffff;
 			/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
 			 * recompiler's status instances hold its internal layout
 			 * (mVUallocSFLAGd's mapping), the interpreter reads its
