@@ -1466,6 +1466,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
+      "pcsx2_patch_rr5_code_optimizations",
+      "Patch Manager > Ridge Racer V - Code Optimizations (Restart)",
+      "Code Optimizations (Restart)",
+      "Reduces CPU work in the verified archive LZSS decoder while preserving forward overlapping copies. Independent of Display Enhancements and Force Texture LOD0. Restart content to apply changes.",
+      NULL,
+      "patch_manager",
+      {
+         { "disabled", NULL },
+         { "enabled", NULL },
+         { NULL, NULL },
+      },
+      "disabled"
+   },
+   {
       "pcsx2_patch_rr5_display",
       "Patch Manager > Ridge Racer V - Display Enhancements",
       "Display Enhancements",

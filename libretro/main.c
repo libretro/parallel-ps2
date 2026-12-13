@@ -236,6 +236,8 @@ static bool setting_ttt_expansion_auto = true;
 static bool setting_ttt_fast_io_auto = true;
 #define PATCH_TTT_RENDERER_KEY "pcsx2_patch_ttt_renderer_optimizations"
 #define PATCH_GRAPHICS_KEY   "pcsx2_patch_rr5_graphics"
+#define PATCH_RR5_CODE_KEY   "pcsx2_patch_rr5_code_optimizations"
+static bool setting_rr5_code_optimizations;
 #define PATCH_DISPLAY_KEY   "pcsx2_patch_rr5_display"
 #define PATCH_WIDESCREEN_KEY "pcsx2_patch_rr5_widescreen"
 #define PATCH_TTT_WIDESCREEN_KEY "pcsx2_patch_ttt_widescreen"
@@ -368,6 +370,8 @@ static void update_patch_visibility(void)
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_GRAPHICS_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.key = PATCH_RR5_CODE_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_DISPLAY_KEY;
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
@@ -701,6 +705,12 @@ static void check_variables(bool first_run)
 		var.value = NULL;
 		setting_ttt_graphics = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
 		 var.value && !strcmp(var.value,"enabled");
+		if (first_run) {
+			var.key = PATCH_RR5_CODE_KEY;
+			var.value = NULL;
+			setting_rr5_code_optimizations = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
+				var.value && !strcmp(var.value, "enabled");
+		}
 		var.key = PATCH_TTT_EXPANSION_KEY;
 		setting_ttt_expansion_auto = true;
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -3473,6 +3483,14 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
+#include "../patch_manager/ridge_racer_v/code_optimizations.h"
+static void patch_manager_apply_rr5_code(void)
+{
+ if (rr5_code_apply(ElfCRC, setting_rr5_code_optimizations,
+  eeMem->Main, ps2_exposed_ram, cpuRegs.pc,
+  cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch) != 2)
+  SetPatchManagerApply(NULL);
+}
 static void patch_manager_apply_ttt(void)
 {
  lrps2_patch_manager_ttt_texture_detail(ElfCRC, setting_ttt_graphics,
@@ -3900,6 +3918,10 @@ bool retro_unserialize(const void* data, size_t size)
  if(ok)ok=lrps2_ttt_early_fps_apply(ElfCRC,ttt_early_fps_requested,eeMem->Main,ps2_exposed_ram,state_write_ee_patch,0);
  if (ok)
  {
+  if (rr5_code_base(ElfCRC)) {
+   SetPatchManagerApply(patch_manager_apply_rr5_code);
+   patch_manager_apply_rr5_code();
+  }
   if (lrps2_patch_manager_display_active()) patch_manager_apply_ttt_display();
   else patch_manager_apply_ttt();
  }
@@ -4166,7 +4188,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
 	lrps2_patch_manager_ttt_widescreen_configure(serial, game_crc, (unsigned)widescreen);
 	SetPatchManagerApply(ttt_wide >= 0 ?
-  (display ? patch_manager_apply_ttt_display : patch_manager_apply_ttt) : NULL);
+  (display ? patch_manager_apply_ttt_display : patch_manager_apply_ttt) :
+  (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V ? patch_manager_apply_rr5_code : NULL));
 
 
 	vblank_hz  = fps ? (float)lrps2_patch_manager_vblank_hz(fps) : EMU_GS_DEFAULT_FRAME_RATE_NTSC;
