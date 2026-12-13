@@ -182,14 +182,19 @@ static void aVUexactDivC(microVU* m)
 	const u32 op = m->exactDivBuf[2];
 	const ps2f_u64 r = (op == 0) ? ps2f_div(a, b)
 	                 : (op == 1) ? ps2f_sqrt(b)
-	                             : ps2f_rsqrt(a, b);
+	                 : (op == 2) ? ps2f_rsqrt(a, b)
+	                 : (op == 3) ? ps2f_esqrt(b)
+	                 : (op == 4) ? ps2f_ersqrt(b)
+	                             : ps2f_ercpr(b);
 	m->exactDivBuf[0] = ps2f_raw(r);
-	m->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
+	/* the EFU ops (3..5) leave the D and I flags alone */
+	if (op < 3)
+		m->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
 }
 
 static void mVUexactDivCall(microVU* mVU, a64r fs, a64r ft, int op, a64r dstReg)
 {
-	if (op != 1)
+	if (op == 0 || op == 2)
 	{
 		a64_umov(armAsm, a64_asw(gprT1), a64_as(fs, A64K_4S), 0);
 		mvuStr32(mVU, &mVU->exactDivBuf[0], gprT1);
@@ -198,7 +203,7 @@ static void mVUexactDivCall(microVU* mVU, a64r fs, a64r ft, int op, a64r dstReg)
 	mvuStr32(mVU, &mVU->exactDivBuf[1], gprT1);
 	mvuStrImm32(mVU, &mVU->exactDivBuf[2], op, gprT1);
 	mVUbackupRegs(mVU, true, true);
-	a64_mov_imm(armAsm, RWARG1, ((uintptr_t)(mVU)));
+	a64_mov_imm(armAsm, RXARG1, ((uintptr_t)(mVU)));
 	armEmitCall(((const void*)(&aVUexactDivC)));
 	mVUrestoreRegs(mVU, true, true);
 	mvuLdr32(mVU, gprT1, &mVU->exactDivBuf[0]);
@@ -600,6 +605,16 @@ mVUop(mVU_ERCPR)
 	pass2
 	{
 		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), true);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactDivCall(mVU, Fs, Fs, 5, Fs);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeeded(mVU->regAlloc, Fs);
+			return;
+		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
 		mvuLdrSS(mVU, Fs, mVU->glob.one);
@@ -676,6 +691,16 @@ mVUop(mVU_ERSQRT)
 	pass2
 	{
 		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), true);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactDivCall(mVU, Fs, Fs, 4, Fs);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeeded(mVU->regAlloc, Fs);
+			return;
+		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mvuLdrQ(mVU, RQSCRATCH, mVU->glob.absclip);
 		a64_and(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
@@ -773,6 +798,16 @@ mVUop(mVU_ESQRT)
 	pass2
 	{
 		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), true);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactDivCall(mVU, Fs, Fs, 3, Fs);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+			mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeeded(mVU->regAlloc, Fs);
+			return;
+		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mvuLdrQ(mVU, RQSCRATCH, mVU->glob.absclip);
 		a64_and(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH, A64K_16B));

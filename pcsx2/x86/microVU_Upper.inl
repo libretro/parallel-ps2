@@ -396,7 +396,7 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, int isA
  * overflow lanes and zero elsewhere. The pattern is never zero (its
  * magnitude is 0x7FFFFFFF), so the lane mask is recovered from it after
  * the add, when the add's own temps are released. */
-static __fi int mVUfusedOvfPre(mV, int prod, bool msub)
+static __fi int mVUfusedOvfPre(mV, int prod, bool msub, bool ss)
 {
 	int ovf, pat;
 	if (!(CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB))
@@ -419,6 +419,14 @@ static __fi int mVUfusedOvfPre(mV, int prod, bool msub)
 		xe_pxor_xm(pat, mVUglob.signbit);
 	xe_por_xm(pat, mVUglob.absclip);          /* sign | 0x7FFFFFFF */
 	xe_pand_xx(ovf, pat);                     /* pattern on ovf lanes */
+	if (ss)
+	{
+		/* only lane 0 holds the product; the rest are the
+		 * destination's other lanes and must pass through */
+		xe_pxor_xx(pat, pat);
+		xe_movss_xx(pat, ovf);
+		xe_movaps_xx(ovf, pat);
+	}
 	mVUra_clearNeededXMM(mVU->regAlloc, pat);
 	return ovf;
 }
@@ -484,7 +492,7 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 
 		if (_XYZW_SS || _X_Y_Z_W == 0xf)
 		{
-			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1);
+			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[opType](mVU, ACC, Fs, tempFt, -1);
 			else          SSE_PS[opType](mVU, ACC, Fs, tempFt, -1);
 			mVUfusedOvfPost(mVU, ACC, fov);
@@ -495,7 +503,7 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 		else
 		{
 			const int tempACC = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
-			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1);
+			const int fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
 			xe_movaps_xx(tempACC, ACC);
 			SSE_PS[opType](mVU, tempACC, Fs, tempFt, -1);
 			mVUfusedOvfPost(mVU, tempACC, fov);
@@ -549,7 +557,7 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, int clampType)
 			else          SSE_PS[2](mVU, Fs, Ft, -1, -1);
 		}
 		{
-			const int fov = mVUfusedOvfPre(mVU, Fs, false);
+			const int fov = mVUfusedOvfPre(mVU, Fs, false, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[0](mVU, Fs, ACC, tempFt, -1);
 			else          SSE_PS[0](mVU, Fs, ACC, tempFt, -1);
 			mVUfusedOvfPost(mVU, Fs, fov);
@@ -594,7 +602,7 @@ static void mVU_FMACd(microVU* mVU, int recPass, int opCase, int clampType)
 			else          SSE_PS[2](mVU, Fs, Ft, -1, -1);
 		}
 		{
-			const int fov = mVUfusedOvfPre(mVU, Fs, true);
+			const int fov = mVUfusedOvfPre(mVU, Fs, true, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[1](mVU, Fd, Fs, tempFt, -1);
 			else          SSE_PS[1](mVU, Fd, Fs, tempFt, -1);
 			mVUfusedOvfPost(mVU, Fd, fov);
@@ -665,7 +673,11 @@ mVUop(mVU_OPMSUB)
 		xe_pshufd_xxi(Fs, Fs, 0xC9); /* WXZY */
 		xe_pshufd_xxi(Ft, Ft, 0xD2); /* WYXZ */
 		SSE_MULPS(mVU, Fs,  Ft, -1, -1);
-		SSE_SUBPS(mVU, ACC, Fs, -1, -1);
+		{
+			const int fov = mVUfusedOvfPre(mVU, Fs, true, false);
+			SSE_SUBPS(mVU, ACC, Fs, -1, -1);
+			mVUfusedOvfPost(mVU, ACC, fov);
+		}
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 		mVUra_clearNeededXMM(mVU->regAlloc, Ft);
 		mVUupdateFlags(mVU, ACC, -1, -1, 1);

@@ -13,9 +13,8 @@
 #
 # A core for another architecture runs through LRPS2_RUN, with CC its
 # cross compiler, e.g. the arm64 core under qemu-user:
-#   CC=aarch64-linux-gnu-gcc LRPS2_RUN="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
-#   VUEXACT_ARGS=micro
-# (micro: VU0/VU1 micro mode only; the COP2 third is slow under qemu-user.)
+#   CC=aarch64-linux-gnu-gcc LRPS2_RUN="qemu-aarch64 -L /usr/aarch64-linux-gnu"
+# VUEXACT_ARGS=micro runs VU0/VU1 micro mode only.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)

@@ -243,6 +243,25 @@ void ps2_audit_vu_regs(int unit, int write, unsigned char* io)
 		memcpy(&vu->VI[REG_P].UL, io + 532, 4);
 		memcpy(&vu->p.UL, io + 532, 4);
 		memcpy(&vu->VI[REG_I].UL, io + 536, 4);
+		/* A seeded ACC is a fresh value: clear the flags in every
+		 * representation, or the soft-float MADDA/MSUBA take a stale
+		 * MAC overflow left by the previous case as an overflowed
+		 * ACC and keep it. */
+		{
+			int i;
+			vu->VI[REG_STATUS_FLAG].UL = 0;
+			vu->VI[REG_MAC_FLAG].UL    = 0;
+			vu->VI[REG_CLIP_FLAG].UL   = 0;
+			vu->statusflag = 0;
+			vu->macflag    = 0;
+			vu->clipflag   = 0;
+			for (i = 0; i < 4; i++)
+			{
+				vu->micro_statusflags[i] = 0;
+				vu->micro_macflags[i]    = 0;
+				vu->micro_clipflags[i]   = 0;
+			}
+		}
 	}
 	else
 	{

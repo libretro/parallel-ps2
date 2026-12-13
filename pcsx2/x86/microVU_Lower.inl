@@ -431,6 +431,20 @@ mVUop(mVU_ELENG)
 	}
 }
 
+/* Exact ESQRT/ERSQRT/ERCPR: the divider's model through the exact
+ * divide call, leaving lane 0 of Fs with the result. */
+static void mVUexactEfu(mV, int Fs, int op)
+{
+	xe_movss_mx(&mVU->exactDivBuf[1], Fs);
+	xe_mov32_mi(&mVU->exactDivBuf[2], op);
+	xe_stmxcsr_m(&mVU->exactDivMxcsr);
+	mVUbackupRegs(mVU, 1, 1);
+	xe_fastcall0(mVUexactDivVU1);
+	mVUrestoreRegs(mVU, 1, 1);
+	xe_ldmxcsr_m(&mVU->exactDivMxcsr);
+	xe_movss_xm(Fs, &mVU->exactDivBuf[0]);
+}
+
 mVUop(mVU_ERCPR)
 {
 	pass1
@@ -445,6 +459,16 @@ mVUop(mVU_ERCPR)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactEfu(mVU, Fs, 5);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			xe_movss_xx(xmmPQ, Fs);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_movss_xx(xmmPQ, Fs);
 		xe_movss_xm(Fs, mVUglob.one);
@@ -518,6 +542,16 @@ mVUop(mVU_ERSQRT)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactEfu(mVU, Fs, 4);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			xe_movss_xx(xmmPQ, Fs);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_andps_xm(Fs, mVUglob.absclip);
 		xe_sqrtss_xx(xmmPQ, Fs);
@@ -609,6 +643,16 @@ mVUop(mVU_ESQRT)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			/* the divider's model, as the interpreter runs it */
+			mVUexactEfu(mVU, Fs, 3);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			xe_movss_xx(xmmPQ, Fs);
+			xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_andps_xm(Fs, mVUglob.absclip);
 		xe_sqrtss_xx(xmmPQ, Fs);

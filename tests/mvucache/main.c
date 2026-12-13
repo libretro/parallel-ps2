@@ -38,6 +38,9 @@ void gif_path_copy(Gif_Path* path, const u8* pMem, u32 size) { (void)path; (void
 ps2f_u64 ps2f_div(ps2f_u32 a, ps2f_u32 b) { (void)a; (void)b; return 0; }
 ps2f_u64 ps2f_sqrt(ps2f_u32 a) { (void)a; return 0; }
 ps2f_u64 ps2f_rsqrt(ps2f_u32 a, ps2f_u32 b) { (void)a; (void)b; return 0; }
+ps2f_u64 ps2f_esqrt(ps2f_u32 a) { (void)a; return 0; }
+ps2f_u64 ps2f_ersqrt(ps2f_u32 a) { (void)a; return 0; }
+ps2f_u64 ps2f_ercpr(ps2f_u32 a) { (void)a; return 0; }
 VU_Thread vu1Thread;
 void mtvu_get_changes(void) { }
 bool mtvu_is_open(void) { return false; }

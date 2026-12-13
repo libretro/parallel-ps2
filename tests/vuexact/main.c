@@ -5,16 +5,20 @@
  * on the recompiler and on the interpreter, and the whole VF and ACC
  * state after it must agree.
  *
- * Operands are finite with moderate exponents, drawn afresh per case, and
- * include mantissas whose products carry into a second integer bit: the
- * arm64 exact multiplier once dropped that carry's normalising shift
- * (a64_neg encoded a GPR SUB for a vector operand), so those products
- * came back with the mantissa doubled. OPMULA and OPMSUB are defined for
- * .xyz only and run with that mask. The EFU and divide ops are left out:
- * the recompilers compute those in host floats.
+ * Two passes draw finite operands with moderate exponents, including
+ * mantissas whose products carry into a second integer bit: the arm64
+ * exact multiplier once dropped that carry's normalising shift (a64_neg
+ * encoded a GPR SUB for a vector operand), so those products came back
+ * with the mantissa doubled. The edge pass draws exponent 255 and the top
+ * and bottom few as well: arm64 once sent exponent-255 operands and
+ * saturating sums through the host adder, and the fused-overflow
+ * saturation of x86 single-lane MADDA/MSUBA landed on ACC's other lanes.
+ * The div pass runs DIV, SQRT and RSQRT, and the EFU square roots and
+ * reciprocal, with exact divide on. OPMULA and OPMSUB are defined for
+ * .xyz only and run with that mask.
  *
  * Usage: vuexact <path-to-core> <scratch-dir> [micro]
- *   micro: VU0/VU1 micro mode only (the COP2 third is slow under qemu-user). */
+ *   micro: VU0/VU1 micro mode only. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +55,7 @@ typedef void vu_regs_t(int, int, unsigned char*);
 static char s_system_dir[1024];
 static const char* s_exact_mul  = "disabled";
 static const char* s_acc_addsub = "disabled";
+static const char* s_exact_div = "disabled";
 
 static xp_fn_t xp_sym(XP_HANDLE h, const char* name)
 {
@@ -106,6 +111,7 @@ static bool xp_environment(unsigned cmd, void* data)
 			else if (!strcmp(var->key, "pcsx2_renderer"))           var->value = "Software (SW)";
 			else if (!strcmp(var->key, "pcsx2_vu_exact_mul"))       var->value = s_exact_mul;
 			else if (!strcmp(var->key, "pcsx2_vu_accurate_addsub")) var->value = s_acc_addsub;
+			else if (!strcmp(var->key, "pcsx2_vu_exact_div"))       var->value = s_exact_div;
 			else if (!strcmp(var->key, "pcsx2_mtvu"))               var->value = "disabled";
 			else if (!strcmp(var->key, "pcsx2_ee_cpu"))             var->value = "Recompiler";
 			return var->value != NULL;
@@ -154,6 +160,8 @@ static int xp_write_bios(const char* path)
 #define C_DIV   0x3BCu
 #define C_SQRT  0x3BDu
 #define C_RSQRT 0x3BEu
+#define C_WAITQ 0x3BFu
+#define C_WAITP 0x7BFu
 #define C_MFIR  0x3FDu
 #define C_MFP   0x67Cu
 #define MOVE(dest, ft, fs) LOWER(C_MOVE, dest, ft, fs)
@@ -273,11 +281,20 @@ static unsigned xp_rand(void)
 /* mantissas whose products with themselves or each other carry */
 static const unsigned s_carry_mant[] = {0x490fdbu, 0x4ccccdu, 0x7fffffu, 0x6a09e6u, 0x5db3d7u, 0x400001u};
 
+/* the edge pass draws an eighth of its exponents at 255 and an eighth
+ * each from the top and bottom few, where products overflow and
+ * underflow and the adder saturates */
+static int s_edge;
+
 static unsigned xp_value(void)
 {
 	unsigned r = xp_rand();
 	unsigned sign = (r & 1u) << 31;
-	unsigned e = 112u + ((r >> 1) % 32u); /* 2^-15 .. 2^16 */
+	unsigned sel = s_edge ? ((r >> 12) & 7u) : 7u;
+	unsigned e = sel == 0 ? 255u
+		: sel == 1 ? 254u - ((r >> 16) & 3u)
+		: sel == 2 ? 1u + ((r >> 16) & 3u)
+		: 112u + ((r >> 1) % 32u); /* 2^-15 .. 2^16 */
 	unsigned m = ((r >> 8) & 3u) ? (xp_rand() & 0x7FFFFFu) : s_carry_mant[(r >> 10) % 6u];
 	return sign | (e << 23) | m;
 }
@@ -325,7 +342,13 @@ static unsigned xp_opword(const op_t* o, unsigned mask, const unsigned* sh)
 			return LOWER(code, mask, sh[0], 5); /* vi5 */
 		if (code == C_MFP)
 			return LOWER(code, mask, sh[0], 0);
-		if (code >= 0x73Cu) /* EFU: fsf in dest bits 21-22 */
+		/* vector EFU ops: dest is .xyz (ESUM .xyzw), the only encoding
+		 * the architecture defines */
+		if ((code >= 0x73Cu && code <= 0x73Fu) || code == 0x77Cu || code == 0x77Du)
+			return LOWER(code, 0xEu, 0, sh[1]);
+		if (code == 0x77Eu)
+			return LOWER(code, 0xFu, 0, sh[1]);
+		if (code >= 0x73Cu) /* scalar EFU ops: fsf in dest bits 21-22 */
 			return LOWER(code, mask & 3, 0, sh[1]);
 		return LOWER(code, mask, sh[0], sh[1]);
 	}
@@ -344,7 +367,7 @@ static void xp_run(int where, int interp, const op_t* o, unsigned mask, const un
 	if (where < 2)
 	{
 		static unsigned char io[IO_SIZE];
-		unsigned prog[12];
+		unsigned prog[16];
 		unsigned n = 0;
 		/* pair 0/1: caching */
 		if (cache == 1)
@@ -364,6 +387,8 @@ static void xp_run(int where, int interp, const op_t* o, unsigned mask, const un
 		}
 		if (o->lower) { prog[n++] = with_op ? opw : LNOP; prog[n++] = UNOP; }
 		else          { prog[n++] = LNOP; prog[n++] = with_op ? opw : UNOP; }
+		if (o->wkind == W_Q) { prog[n++] = LOWER(C_WAITQ, 0, 0, 0); prog[n++] = UNOP; }
+		if (o->wkind == W_P) { prog[n++] = LOWER(C_WAITP, 0, 0, 0); prog[n++] = UNOP; }
 		prog[n++] = MOVE(0xF, 31, s1); prog[n++] = s_accobs ? ((s_accobs << 21) | (10u << 6) | 0x3Cu) : UNOP;
 		prog[n++] = MOVE(0xF, 30, s2); prog[n++] = UNOP | EBIT;
 		prog[n++] = LNOP; prog[n++] = UNOP;
@@ -409,6 +434,8 @@ static void xp_run(int where, int interp, const op_t* o, unsigned mask, const un
 		}
 		if (with_op)
 			prog[n++] = COP2CO(opw & 0x01FFFFFFu);
+		if (o->wkind == W_Q)
+			prog[n++] = COP2CO(LOWER(C_WAITQ, 0, 0, 0) & 0x01FFFFFFu);
 		if (s_accobs)
 			prog[n++] = COP2CO((s_accobs << 21) | (10u << 6) | 0x3Cu);
 		prog[n++] = COP2CO(MOVE(0xF, 31, s1) & 0x01FFFFFFu);
@@ -445,6 +472,14 @@ static void xp_run(int where, int interp, const op_t* o, unsigned mask, const un
 static long s_cases;
 static int s_printed;
 static int s_executed[160];
+
+/* the div pass's ops: DIV, SQRT, RSQRT, and the EFU ops the interpreter
+ * runs through the divider's model */
+static int xp_divop(const op_t* o)
+{
+	return o->wkind == W_Q || !strcmp(o->name, "L.ESQRT") || !strcmp(o->name, "L.ERSQRT") ||
+		!strcmp(o->name, "L.ERCPR");
+}
 
 /* per-op/mode failure summary */
 static int s_opfail[160][3]; /* op, where */
@@ -483,6 +518,22 @@ static void xp_case(int where, int oi, unsigned mask, const unsigned* sh, int ca
 						s_opt_name, s_where[where], o->name, mask, sh[0], sh[1], sh[2], cache, name, "xyzw"[l], t, i);
 			}
 		}
+	if (o->wkind == W_Q || o->wkind == W_P)
+	{
+		const unsigned t = o->wkind == W_Q ? rec.q : rec.p;
+		const unsigned i = o->wkind == W_Q ? itp.q : itp.p;
+		if (t != (o->wkind == W_Q ? ref.q : ref.p))
+			s_executed[oi] = 1;
+		if (t != i)
+		{
+			s_fail[0]++;
+			s_opfail[oi][where]++;
+			if (s_printed++ < 40)
+				printf("  FAIL %s %s %-7s mask=%x ft=%u fs=%u cache=%d %c: rec %08x, interpreter %08x\n",
+					s_opt_name, s_where[where], o->name, mask, sh[0], sh[1], cache,
+					o->wkind == W_Q ? 'Q' : 'P', t, i);
+		}
+	}
 }
 
 static const char* const s_onoff[] = {"disabled", "enabled"};
@@ -554,12 +605,18 @@ int main(int argc, char** argv)
 	init_fn();
 	xp_build_ops();
 
-	/* accurate add/sub and exact multiply on; two passes, two seed streams */
-	for (opt = 0; opt < 2; opt++)
+	/* accurate add/sub and exact multiply on; two passes, two seed
+	 * streams, then the edge pass. The div pass checks DIV, SQRT and
+	 * RSQRT's Q, and ESQRT, ERSQRT and ERCPR's P, with exact divide on,
+	 * on edge seeds. */
+	for (opt = 0; opt < 4; opt++)
 	{
+		const int divpass = opt == 3;
 		s_acc_addsub = s_onoff[1];
 		s_exact_mul  = s_onoff[1];
-		s_opt_name   = opt ? "pass2" : "pass1";
+		s_exact_div  = s_onoff[divpass];
+		s_edge       = opt >= 2;
+		s_opt_name   = divpass ? "div" : opt == 2 ? "edge" : opt ? "pass2" : "pass1";
 		s_prepacc = 0x01E00000u | (25u << 11) | (6u << 6) | 0x3Fu; /* MULAw.xyzw vf25, vf0w */
 		if (!load_game(NULL))
 		{
@@ -575,10 +632,17 @@ int main(int argc, char** argv)
 			{
 				const op_t* o = &s_ops[oi];
 				const int opm = !strcmp(o->name, "OPMULA") || !strcmp(o->name, "OPMSUB");
-				if (o->lower)
+				if (divpass ? !xp_divop(o) : o->lower)
+					continue;
+				if (o->efu && where != 1)
 					continue;
 				if (where == 2 && !o->macro_ok)
 					continue;
+				/* clamp mode 1 clamps COP2 MADDw's ACC on purpose, a game
+				 * fix the interpreter does not share: its edge cases run
+				 * unclamped */
+				if (s_edge && where == 2 && !strcmp(o->name, "MADDw"))
+					s_vu_clamp(0, 0);
 				for (m = 0; m < NMASKS; m++)
 				{
 					if (opm && s_masks[m] != 0xE)
@@ -593,13 +657,14 @@ int main(int argc, char** argv)
 								xp_case(where, oi, s_masks[m], s_shapes[s], cache);
 							}
 				}
+				s_vu_clamp(0, 1);
 			}
 		unload_game();
 	}
 
 	for (oi = 0; oi < s_nops; oi++)
 	{
-		if (s_ops[oi].lower)
+		if (s_ops[oi].lower && !xp_divop(&s_ops[oi]))
 			continue;
 		if (!s_executed[oi] && s_ops[oi].wkind != W_NONE) /* CLIP writes only the clip flag */
 		{

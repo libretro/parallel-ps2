@@ -146,9 +146,14 @@ static void mVUexactDivC(microVU* mVU)
 	const u32 op = mVU->exactDivBuf[2];
 	const ps2f_u64 r = (op == 0) ? ps2f_div(a, b)
 	                 : (op == 1) ? ps2f_sqrt(b)
-	                             : ps2f_rsqrt(a, b);
+	                 : (op == 2) ? ps2f_rsqrt(a, b)
+	                 : (op == 3) ? ps2f_esqrt(b)
+	                 : (op == 4) ? ps2f_ersqrt(b)
+	                             : ps2f_ercpr(b);
 	mVU->exactDivBuf[0] = ps2f_raw(r);
-	mVU->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
+	/* the EFU ops (3..5) leave the D and I flags alone */
+	if (op < 3)
+		mVU->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
 }
 static void mVUexactDivVU0(void) { mVUexactDivC(&microVU0); }
 static void mVUexactDivVU1(void) { mVUexactDivC(&microVU1); }

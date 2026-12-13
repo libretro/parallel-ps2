@@ -692,7 +692,10 @@ static void mVUra_TDwritebackAll(microRegAlloc* ra)
 
 static bool mVUra_checkVFClamp(microRegAlloc* ra, int regId)
 {
-	if (regId != ((int)(A64_CODE(mVU_xmmPQ))) && ((ra->xmmMap[regId].VFreg == 33 && !EmuConfig.Gamefixes.IbitHack) || ra->xmmMap[regId].isZero))
+	/* PQ and the scratch registers above the pool map no guest register */
+	if (regId >= xmmTotal)
+		return true;
+	if (((ra->xmmMap[regId].VFreg == 33 && !EmuConfig.Gamefixes.IbitHack) || ra->xmmMap[regId].isZero))
 		return false;
 	else
 		return true;

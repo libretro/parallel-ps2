@@ -397,6 +397,100 @@ static void mVUmaskAddSubPS(mV, a64r a, a64r b,
 }
 
 
+/* Exact add/sub (x86: mVUexactAddSubStage and its fast path in
+ * mVUmaskedAddSubOp). X holds the masked a and receives the result, Y
+ * the masked b copy (clobbered). The chop fadd is the hardware result
+ * unless an operand has exponent 255 or the sum reaches the top two
+ * exponents; those quads take the exact stage: each lane encoded as a
+ * double (sign | (e+896)<<52 | mant<<29, zero exponents to signed
+ * zero), one exact 2D add per pair, decoded with flush at es<=0 and
+ * saturation to sign|0x7fffffff above 255. For ss only lane 0 decides
+ * the branch. Scratch: q29-q31 less RQSCRATCH, mVU_RQS4/6/7, gprT1. */
+static void mVUexactAddSubEncode(mV, a64r src, a64r tz, a64r thi, a64r k)
+{
+	/* out: src = lanes 0,1 as 2D, tz = lanes 2,3 */
+	a64_shl(armAsm, a64_as(tz, A64K_4S), a64_as(src, A64K_4S), 1);
+	a64_ushr(armAsm, a64_as(tz, A64K_4S), a64_as(tz, A64K_4S), 24);
+	a64_cmeq_zero(armAsm, a64_as(tz, A64K_4S), a64_as(tz, A64K_4S)); /* e == 0 */
+	a64_sshr(armAsm, a64_as(thi, A64K_4S), a64_as(src, A64K_4S), 3);
+	a64_bic_vimm(armAsm, a64_as(thi, A64K_4S), 0x70, 24);
+	a64_add(armAsm, a64_as(thi, A64K_4S), a64_as(thi, A64K_4S), a64_as(k, A64K_4S)); /* hi */
+	a64_shl(armAsm, a64_as(src, A64K_4S), a64_as(src, A64K_4S), 29);
+	a64_bic(armAsm, a64_as(src, A64K_16B), a64_as(src, A64K_16B), a64_as(tz, A64K_16B)); /* lo */
+	a64_bic_vimm(armAsm, a64_as(tz, A64K_4S), 0x80, 24);
+	a64_bic(armAsm, a64_as(thi, A64K_16B), a64_as(thi, A64K_16B), a64_as(tz, A64K_16B)); /* zero: sign only */
+	a64_zip2(armAsm, a64_as(tz, A64K_4S), a64_as(src, A64K_4S), a64_as(thi, A64K_4S));
+	a64_zip1(armAsm, a64_as(src, A64K_4S), a64_as(src, A64K_4S), a64_as(thi, A64K_4S));
+}
+
+static void mVUexactAddSub(mV, a64r X, a64r Y, bool issub, bool ss)
+{
+	const a64r A = mVU_RQS4;
+	const a64r T2 = RQSCRATCH2;
+	const a64r T3 = RQSCRATCH3;
+	const a64r T6 = mVU_RQS6;
+	const a64r K = mVU_RQS7;
+	a64_label done = A64_LABEL_INIT;
+
+	if (issub)
+	{
+		a64_movi(armAsm, a64_as(T2, A64K_4S), 0x80000000u);
+		a64_eor(armAsm, a64_as(Y, A64K_16B), a64_as(Y, A64K_16B), a64_as(T2, A64K_16B));
+	}
+	a64_mov(armAsm, a64_as(A, A64K_16B), a64_as(X, A64K_16B));
+	a64_fadd(armAsm, a64_as(X, A64K_4S), a64_as(X, A64K_4S), a64_as(Y, A64K_4S));
+	a64_movi(armAsm, a64_as(T6, A64K_4S), 0xff);
+	a64_shl(armAsm, a64_as(T2, A64K_4S), a64_as(A, A64K_4S), 1);
+	a64_ushr(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), 24);
+	a64_cmeq(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), a64_as(T6, A64K_4S));
+	a64_shl(armAsm, a64_as(T3, A64K_4S), a64_as(Y, A64K_4S), 1);
+	a64_ushr(armAsm, a64_as(T3, A64K_4S), a64_as(T3, A64K_4S), 24);
+	a64_cmeq(armAsm, a64_as(T3, A64K_4S), a64_as(T3, A64K_4S), a64_as(T6, A64K_4S));
+	a64_orr(armAsm, a64_as(T2, A64K_16B), a64_as(T2, A64K_16B), a64_as(T3, A64K_16B));
+	a64_movi(armAsm, a64_as(T6, A64K_4S), 0xfd);
+	a64_shl(armAsm, a64_as(T3, A64K_4S), a64_as(X, A64K_4S), 1);
+	a64_ushr(armAsm, a64_as(T3, A64K_4S), a64_as(T3, A64K_4S), 24);
+	a64_cmgt(armAsm, a64_as(T3, A64K_4S), a64_as(T3, A64K_4S), a64_as(T6, A64K_4S));
+	a64_orr(armAsm, a64_as(T2, A64K_16B), a64_as(T2, A64K_16B), a64_as(T3, A64K_16B));
+	if (!ss)
+		a64_umaxv(armAsm, a64_as(T2, A64K_S), a64_as(T2, A64K_4S));
+	a64_fmov(armAsm, gprT1, a64_as(T2, A64K_S));
+	a64_cbz(armAsm, gprT1, &done);
+
+	a64_mov(armAsm, a64_as(X, A64K_16B), a64_as(A, A64K_16B));
+	a64_movi(armAsm, a64_as(K, A64K_4S), 0x38000000u); /* 896 << 20 */
+	mVUexactAddSubEncode(mVU, X, T2, T3, K);           /* X: a01, T2: a23 */
+	mVUexactAddSubEncode(mVU, Y, A, T3, K);            /* Y: b01, A: b23  */
+	a64_fadd(armAsm, a64_as(X, A64K_2D), a64_as(X, A64K_2D), a64_as(Y, A64K_2D));
+	a64_fadd(armAsm, a64_as(T2, A64K_2D), a64_as(T2, A64K_2D), a64_as(A, A64K_2D));
+	/* hi words to Y, bits 29..60 to A */
+	a64_shrn(armAsm, a64_as(Y, A64K_2S), a64_as(X, A64K_2D), 32);
+	a64_shrn(armAsm, a64_as(Y, A64K_4S), a64_as(T2, A64K_2D), 32);
+	a64_shrn(armAsm, a64_as(A, A64K_2S), a64_as(X, A64K_2D), 29);
+	a64_shrn(armAsm, a64_as(A, A64K_4S), a64_as(T2, A64K_2D), 29);
+	a64_bic_vimm(armAsm, a64_as(A, A64K_4S), 0xff, 24);
+	a64_bic_vimm(armAsm, a64_as(A, A64K_4S), 0x80, 16);  /* mant */
+	a64_ushr(armAsm, a64_as(T3, A64K_4S), a64_as(Y, A64K_4S), 31);
+	a64_shl(armAsm, a64_as(T3, A64K_4S), a64_as(T3, A64K_4S), 31); /* s */
+	a64_shl(armAsm, a64_as(T2, A64K_4S), a64_as(Y, A64K_4S), 1);
+	a64_ushr(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), 21);
+	a64_movi(armAsm, a64_as(T6, A64K_4S), 0x300);
+	a64_orr_vimm(armAsm, a64_as(T6, A64K_4S), 0x80, 0);
+	a64_sub(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), a64_as(T6, A64K_4S)); /* es */
+	a64_shl(armAsm, a64_as(X, A64K_4S), a64_as(T2, A64K_4S), 23);
+	a64_orr(armAsm, a64_as(X, A64K_16B), a64_as(X, A64K_16B), a64_as(A, A64K_16B));
+	a64_orr(armAsm, a64_as(X, A64K_16B), a64_as(X, A64K_16B), a64_as(T3, A64K_16B));
+	a64_cmle_zero(armAsm, a64_as(A, A64K_4S), a64_as(T2, A64K_4S));
+	a64_bsl(armAsm, a64_as(A, A64K_16B), a64_as(T3, A64K_16B), a64_as(X, A64K_16B)); /* flush -> s */
+	a64_movi(armAsm, a64_as(T6, A64K_4S), 0xff);
+	a64_cmgt(armAsm, a64_as(T2, A64K_4S), a64_as(T2, A64K_4S), a64_as(T6, A64K_4S));
+	a64_mvni(armAsm, a64_as(T6, A64K_4S), 0x80, A64_LSL, 24);
+	a64_orr(armAsm, a64_as(T6, A64K_16B), a64_as(T6, A64K_16B), a64_as(T3, A64K_16B));
+	a64_bsl(armAsm, a64_as(T2, A64K_16B), a64_as(T6, A64K_16B), a64_as(A, A64K_16B)); /* sat -> s|max */
+	a64_mov(armAsm, a64_as(X, A64K_16B), a64_as(T2, A64K_16B));
+	a64_bind(armAsm, &done);
+}
+
 /* to (op)= from, sign-clamping operands and range-clamping the result when the
  * extra-overflow gamefix is enabled (x86: clampOp macro). isPS selects 4-lane vs
  * single-scalar. t1 is the caller-provided clamp scratch (xEmptyReg ⇒ RQSCRATCH). */
@@ -416,6 +510,11 @@ static void mVUclampedArith(mV, a64r to, a64r from, a64r t1, int op, bool isPS)
 			/* the fused mask leaves the masked copy in RQSCRATCH and
 			 * never touches the cached source register. */
 			mVUmaskAddSubPS(mVU, to, from, RQSCRATCH, RQSCRATCH2, RQSCRATCH3);
+			if (!clampE)
+			{
+				mVUexactAddSub(mVU, to, RQSCRATCH, op == mVU_SUB_OP, false);
+				return;
+			}
 			if (op == mVU_SUB_OP) a64_fsub(armAsm, a64_as(to, A64K_4S), a64_as(to, A64K_4S), a64_as(RQSCRATCH, A64K_4S));
 			else                  a64_fadd(armAsm, a64_as(to, A64K_4S), a64_as(to, A64K_4S), a64_as(RQSCRATCH, A64K_4S));
 			mVUclamp4(mVU, to, ct, xyzw);
@@ -438,10 +537,15 @@ static void mVUclampedArith(mV, a64r to, a64r from, a64r t1, int op, bool isPS)
 		 * empirical boundary applies here too. */
 		a64_mov(armAsm, a64_as(mVU_RQS5, A64K_16B), a64_as(to, A64K_16B));
 		mVUmaskAddSubPS(mVU, mVU_RQS5, from, RQSCRATCH, RQSCRATCH2, RQSCRATCH3);
-		if (op == mVU_SUB_OP) a64_fsub(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
-		else                  a64_fadd(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
-		/* not ct: with no caller scratch ct aliases RQSCRATCH */
-		mVUclamp4(mVU, mVU_RQS5, RQSCRATCH2, 0x8);
+		if (!clampE)
+			mVUexactAddSub(mVU, mVU_RQS5, RQSCRATCH, op == mVU_SUB_OP, true);
+		else
+		{
+			if (op == mVU_SUB_OP) a64_fsub(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
+			else                  a64_fadd(armAsm, a64_as(mVU_RQS5, A64K_S), a64_as(mVU_RQS5, A64K_S), a64_as(RQSCRATCH, A64K_S));
+			/* not ct: with no caller scratch ct aliases RQSCRATCH */
+			mVUclamp4(mVU, mVU_RQS5, RQSCRATCH2, 0x8);
+		}
 		a64_ins_elem(armAsm, a64_as(to, A64K_4S), 0, a64_as(mVU_RQS5, A64K_4S), 0);
 		return;
 	}
@@ -589,7 +693,7 @@ static void mVUexactMulPS(mV, a64r dst, a64r to, a64r from)
 	a64_orr(armAsm, a64_as(vB, A64K_16B), a64_as(vB, A64K_16B), a64_as(vE, A64K_16B));
 	a64_bsl(armAsm, a64_as(vC, A64K_16B), a64_as(vB, A64K_16B), a64_as(vA, A64K_16B)); /* mo ? clamp : normal */
 	/* underflow (e < 1) or a zero-exponent operand -> sign */
-	a64_cmlt_zero(armAsm, a64_as(vD, A64K_4S), a64_as(vD, A64K_4S)); /* e <= 0 */
+	a64_cmle_zero(armAsm, a64_as(vD, A64K_4S), a64_as(vD, A64K_4S)); /* e <= 0 */
 	a64_shl(armAsm, a64_as(vB, A64K_4S), a64_as(to, A64K_4S), 1);
 	a64_ushr(armAsm, a64_as(vB, A64K_4S), a64_as(vB, A64K_4S), 24);
 	a64_cmeq_zero(armAsm, a64_as(vB, A64K_4S), a64_as(vB, A64K_4S));

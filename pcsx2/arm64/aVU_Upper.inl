@@ -328,8 +328,16 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, bool is
 			Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, _Fd_, _X_Y_Z_W, true);
 		}
 
-		if ((clampType & cFt) && bcLane < 0) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
-		if (clampType & cFs)                 mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
+		/* Operand clamps are elided where an accuracy option's exact
+		 * stage owns the operands, as on x86: exact multiply for MUL,
+		 * accurate add/sub for ADD and SUB. Clamping only flattens the
+		 * exponent-255 values those stages compute with. */
+		{
+			const bool elide = ((opType == 2) && CHECK_VU_EXACTMUL)
+			                || ((opType <= 1) && CHECK_VU_ACC_ADDSUB);
+			if ((clampType & cFt) && bcLane < 0 && !elide) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
+			if ((clampType & cFs) && !elide)               mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
+		}
 
 		/* Lane-fold (bcLane>=0) == Dup + SSE_PS[2] under the no-clamp gate; opType==2
 		 * (MUL) is the only foldable FMACa op. vm MUST be the scalar S view — the
@@ -371,6 +379,51 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, bool is
 }
 
 /* MADDA/MSUBA Opcodes */
+/* Hardware fused-MAC overflow rule (x86: mVUfusedOvfPre/Post): a
+ * product that overflowed in the exact multiplier (|p| == 0x7fffffff)
+ * makes the fused result the sign-selected saturation pattern whatever
+ * the add gives; MSUB flips the sign. Active when both accuracy options
+ * own their stages. The pattern rides in an allocated register across
+ * the add (whose scratch is all of q25-q31); for ss only lane 0 is the
+ * product. */
+static a64r mVUfusedOvfPre(mV, a64r prod, bool msub, bool ss)
+{
+	a64r ovf;
+	if (!(CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB))
+		return xEmptyReg;
+	ovf = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	a64_shl(armAsm, a64_as(ovf, A64K_4S), a64_as(prod, A64K_4S), 1);
+	a64_mvni(armAsm, a64_as(RQSCRATCH, A64K_4S), 0x01, A64_LSL, 0);
+	a64_cmeq(armAsm, a64_as(ovf, A64K_4S), a64_as(ovf, A64K_4S), a64_as(RQSCRATCH, A64K_4S));
+	a64_ushr(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(prod, A64K_4S), 31);
+	a64_shl(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(RQSCRATCH, A64K_4S), 31);
+	if (msub)
+	{
+		a64_movi(armAsm, a64_as(RQSCRATCH2, A64K_4S), 0x80000000u);
+		a64_eor(armAsm, a64_as(RQSCRATCH, A64K_16B), a64_as(RQSCRATCH, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	}
+	a64_mvni(armAsm, a64_as(RQSCRATCH2, A64K_4S), 0x80, A64_LSL, 24);
+	a64_orr(armAsm, a64_as(RQSCRATCH, A64K_16B), a64_as(RQSCRATCH, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_and(armAsm, a64_as(ovf, A64K_16B), a64_as(ovf, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
+	if (ss)
+	{
+		a64_movi(armAsm, a64_as(RQSCRATCH, A64K_4S), 0);
+		a64_ins_elem(armAsm, a64_as(RQSCRATCH, A64K_4S), 0, a64_as(ovf, A64K_4S), 0);
+		a64_mov(armAsm, a64_as(ovf, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
+	}
+	return ovf;
+}
+
+static void mVUfusedOvfPost(mV, a64r dst, a64r ovf)
+{
+	if (!A64_ISREG(ovf))
+		return;
+	a64_cmeq_zero(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(ovf, A64K_4S));
+	a64_and(armAsm, a64_as(dst, A64K_16B), a64_as(dst, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
+	a64_orr(armAsm, a64_as(dst, A64K_16B), a64_as(dst, A64K_16B), a64_as(ovf, A64K_16B));
+	mVUra_clearNeeded(mVU->regAlloc, ovf);
+}
+
 static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOpcode opEnum, int clampType)
 {
 	pass1 { setupPass1(mVU, opCase, true, false); }
@@ -387,8 +440,8 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 		if (_XYZW_SS2)
 			mVUshufflePS(ACC, ACC, shuffleSS(_X_Y_Z_W));
 
-		if ((clampType & cFt) && bcLane < 0) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
-		if (clampType & cFs)                 mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFt) && bcLane < 0 && !CHECK_VU_EXACTMUL) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFs) && !CHECK_VU_EXACTMUL)               mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
 
 		/* Step 1: Multiply Fs * Ft (lane-fold when bcLane>=0; see mVU_FMACa). */
 		if (CHECK_VU_EXACTMUL && mVUexactMulVF0(mVU, Fs, opCase, _XYZW_SS))
@@ -400,8 +453,10 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 
 		if (_XYZW_SS || _X_Y_Z_W == 0xf)
 		{
+			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
 			else          SSE_PS[opType](mVU, ACC, Fs, tempFt, xEmptyReg);
+			mVUfusedOvfPost(mVU, ACC, fov);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);
 			if (_XYZW_SS && _X_Y_Z_W != 8)
 				mVUshufflePS(ACC, ACC, shuffleSS(_X_Y_Z_W));
@@ -409,8 +464,10 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 		else
 		{
 			const a64r tempACC = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+			const a64r fov = mVUfusedOvfPre(mVU, Fs, opType == 1, false);
 			a64_mov(armAsm, a64_as(tempACC, A64K_16B), a64_as(ACC, A64K_16B));
 			SSE_PS[opType](mVU, tempACC, Fs, tempFt, xEmptyReg);
+			mVUfusedOvfPost(mVU, tempACC, fov);
 			mVUmergeRegs(ACC, tempACC, _X_Y_Z_W, false);
 			mVUupdateFlags(mVU, ACC, Fs, tempFt, true);
 			mVUra_clearNeeded(mVU->regAlloc, tempACC);
@@ -448,22 +505,22 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 		if (_XYZW_SS2)
 			mVUshufflePS(ACC, ACC, shuffleSS(_X_Y_Z_W));
 
-		if ((clampType & cFt) && bcLane < 0) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
-		if (clampType & cFs)                 mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFt) && bcLane < 0 && !CHECK_VU_EXACTMUL) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFs) && !CHECK_VU_EXACTMUL)               mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
 		if (clampType & cACC)                mVUclamp2(mVU, ACC, xEmptyReg, _X_Y_Z_W, false);
 
 		/* Step 1: Fs = Fs * Ft (lane-fold when bcLane>=0). Step 2: Fs = Fs + ACC. */
 		if (CHECK_VU_EXACTMUL && mVUexactMulVF0(mVU, Fs, opCase, _XYZW_SS))
 		{
+		}
+		else if (_XYZW_SS)  SSE_SS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+		else if (bcLane >= 0) a64_fmul_elem(armAsm, a64_as(Fs, A64K_4S), a64_as(Fs, A64K_4S), a64_as(Ft, A64K_S), bcLane);
+		else                SSE_PS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+		{
+			const a64r fov = mVUfusedOvfPre(mVU, Fs, false, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[0](mVU, Fs, ACC, tempFt, xEmptyReg);
 			else          SSE_PS[0](mVU, Fs, ACC, tempFt, xEmptyReg);
-		}
-		else if (_XYZW_SS) { SSE_SS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg); SSE_SS[0](mVU, Fs, ACC, tempFt, xEmptyReg); }
-		else
-		{
-			if (bcLane >= 0) a64_fmul_elem(armAsm, a64_as(Fs, A64K_4S), a64_as(Fs, A64K_4S), a64_as(Ft, A64K_S), bcLane);
-			else             SSE_PS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
-			SSE_PS[0](mVU, Fs, ACC, tempFt, xEmptyReg);
+			mVUfusedOvfPost(mVU, Fs, fov);
 		}
 
 		if (_XYZW_SS2 && !accClamp)
@@ -493,22 +550,22 @@ static void mVU_FMACd(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
 		Fd = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, true);
 
-		if ((clampType & cFt) && bcLane < 0) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
-		if (clampType & cFs)                 mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFt) && bcLane < 0 && !CHECK_VU_EXACTMUL) mVUclamp2(mVU, Ft, xEmptyReg, _X_Y_Z_W, false);
+		if ((clampType & cFs) && !CHECK_VU_EXACTMUL)               mVUclamp2(mVU, Fs, xEmptyReg, _X_Y_Z_W, false);
 		if (clampType & cACC)                mVUclamp2(mVU, Fd, xEmptyReg, _X_Y_Z_W, false);
 
 		/* Step 1: Fs = Fs * Ft (lane-fold when bcLane>=0). Step 2: Fd = Fd - Fs. */
 		if (CHECK_VU_EXACTMUL && mVUexactMulVF0(mVU, Fs, opCase, _XYZW_SS))
 		{
+		}
+		else if (_XYZW_SS)  SSE_SS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+		else if (bcLane >= 0) a64_fmul_elem(armAsm, a64_as(Fs, A64K_4S), a64_as(Fs, A64K_4S), a64_as(Ft, A64K_S), bcLane);
+		else                SSE_PS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+		{
+			const a64r fov = mVUfusedOvfPre(mVU, Fs, true, _XYZW_SS);
 			if (_XYZW_SS) SSE_SS[1](mVU, Fd, Fs, tempFt, xEmptyReg);
 			else          SSE_PS[1](mVU, Fd, Fs, tempFt, xEmptyReg);
-		}
-		else if (_XYZW_SS) { SSE_SS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg); SSE_SS[1](mVU, Fd, Fs, tempFt, xEmptyReg); }
-		else
-		{
-			if (bcLane >= 0) a64_fmul_elem(armAsm, a64_as(Fs, A64K_4S), a64_as(Fs, A64K_4S), a64_as(Ft, A64K_S), bcLane);
-			else             SSE_PS[2](mVU, Fs, Ft, xEmptyReg, xEmptyReg);
-			SSE_PS[1](mVU, Fd, Fs, tempFt, xEmptyReg);
+			mVUfusedOvfPost(mVU, Fd, fov);
 		}
 
 		mVUupdateFlags(mVU, Fd, Fs, tempFt, true);
@@ -587,7 +644,11 @@ mVUop(mVU_OPMSUB)
 		mVUshufflePS(Fs, Fs, 0xC9); /* WXZY */
 		mVUshufflePS(Ft, Ft, 0xD2); /* WYXZ */
 		SSE_MULPS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
-		SSE_SUBPS(mVU, ACC, Fs, xEmptyReg, xEmptyReg);
+		{
+			const a64r fov = mVUfusedOvfPre(mVU, Fs, true, false);
+			SSE_SUBPS(mVU, ACC, Fs, xEmptyReg, xEmptyReg);
+			mVUfusedOvfPost(mVU, ACC, fov);
+		}
 		mVUra_clearNeeded(mVU->regAlloc, Fs);
 		mVUra_clearNeeded(mVU->regAlloc, Ft);
 		mVUupdateFlags(mVU, ACC, xEmptyReg, xEmptyReg, true);
