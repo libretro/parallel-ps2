@@ -17,6 +17,7 @@
 #include "Gif_Unit.h"
 #include "MTVU.h"
 #include "HotConfig.h"
+#include "Vif.h"
 
 /* What VUops.c reaches for on paths this never takes: XGKICK, the MTVU
  * handoff and the EE's event queue. */
@@ -49,7 +50,16 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_ABS   0x1FD
 #define OP_CLIP  0x1FF
 #define OP_ESADD 0x73C
+/* lower ops, bit 31 set: 0x3C-0x3F pick a T3 table, bits 6-10 the op */
+#define OP_RNEXT 0x43C
+#define OP_RGET  0x43D
+#define OP_LQI   0x37C
+#define OP_SQI   0x37D
+#define OP_SQD   0x37F
+#define OP_XITOP 0x6BD
+#define LOWER    0x80000000u
 
+static PCSX2_ALIGN(16) u8 vumem[0x4000];
 static int failures;
 static void check(int ok, const char* what)
 {
@@ -136,6 +146,35 @@ int main(void)
 	emu_hot = EMU_HOT_VU0_EXTRA_OVERFLOW;
 	lower(0x80000000u | OP_ESADD | FS(7));
 	check(p_bits() == 0x7f800000, "vu0ExtraOverflow on: x clamps, its square is infinity");
+
+	/* RNEXT steps R whatever it writes, VF0 included (PCSX2/pcsx2#15250):
+	 * 0x3fad0015 steps to 0x3fda002b on hardware. */
+	vu->Mem = vumem;
+	vu->VI[REG_R].UL = 0x3fad0015;
+	set_vf(0, 0, 0, 0, 0x3f800000);
+	lower(LOWER | OP_RNEXT | DEST(XYZW) | FT(0));
+	check(vu->VI[REG_R].UL == 0x3fda002b, "RNEXT to VF0 still advances R");
+	check(vu->VF[0].i.x == 0 && vu->VF[0].i.w == 0x3f800000, "RNEXT to VF0 writes nothing");
+	lower(LOWER | OP_RGET | DEST(DEST_XZ) | FT(8));
+	check(vu->VF[8].i.x == 0x3fda002b && vu->VF[8].i.z == 0x3fda002b, "RGET reads the advanced R");
+
+	/* LQI/SQI/SQD step VI by the 4-bit index: a field of 16 is VI0,
+	 * which stays zero. */
+	vu->VI[0].UL = 0;
+	lower(LOWER | OP_LQI | DEST(XYZW) | FT(9) | FS(16));
+	check(vu->VI[0].UL == 0, "LQI with is=16 leaves VI0 zero");
+	lower(LOWER | OP_SQI | DEST(XYZW) | FT(16) | FS(9));
+	check(vu->VI[0].UL == 0, "SQI with it=16 leaves VI0 zero");
+	lower(LOWER | OP_SQD | DEST(XYZW) | FT(16) | FS(9));
+	check(vu->VI[0].UL == 0, "SQD with it=16 leaves VI0 zero");
+	vu->VI[3].UL = 5;
+	lower(LOWER | OP_SQI | DEST(XYZW) | FT(3) | FS(9));
+	check(vu->VI[3].UL == 6, "SQI still steps a real VI");
+
+	/* XITOP on VU0 reads 8 bits of VIF0's ITOP */
+	vif0Regs.itop = 0x3ff;
+	lower(LOWER | OP_XITOP | FT(4));
+	check(vu->VI[4].UL == 0xff, "XITOP on VU0 keeps 8 bits");
 
 	printf(failures ? "vuops: %d failure(s)\n" : "vuops: ok\n", failures);
 	return failures != 0;
