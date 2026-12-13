@@ -221,6 +221,7 @@ typedef struct gs_rr5_view
 	u32 guest_next;
 	u16 *guest_indices;
 	u16 backdrop_indices[672];
+	u16 button_indices[1024];
 	unsigned full_overlay;
 	union gs_vertex vertices[GS_STATE_VERTEX_CAPACITY];
 } gs_rr5_view;
@@ -353,6 +354,39 @@ static void gs_rr5_expand_backdrop(struct gs_state* s, gs_rr5_view* v, const gs_
 	s->m_index.tail = indices;
 }
 
+static int gs_rr5_expand_button(struct gs_state* s, gs_rr5_view* v, const gs_drawing_context* c)
+{
+	const union gs_vertex *a = v->guest_vertices, *b = a + 1;
+	rr5_button_shape shape;
+	unsigned row, count = 0;
+	int xy[4];
+	unsigned uv[2];
+	if (s->m_af_seg_count || s->m_vertex.tail != 2 || !rr5_render_main(c->FRAME.U64) ||
+		!rr5_render_button_mask(c->TEX0.U64, c->TEX1.U64, s->PRIM->U64,
+			c->TEST.U64, c->ALPHA.U64, a->f.U, a->f.V, b->f.U, b->f.V) ||
+		!rr5_render_button_shape((int)a->f.XYZ.X - (int)c->XYOFFSET.OFX, (int)a->f.XYZ.Y - (int)c->XYOFFSET.OFY,
+			(int)b->f.XYZ.X - (int)c->XYOFFSET.OFX, (int)b->f.XYZ.Y - (int)c->XYOFFSET.OFY, a->f.U, b->f.U, &shape))
+		return 0;
+	for (row = 0; row <= 2 * shape.ry; row++)
+	{
+		unsigned corner;
+		rr5_render_button_piece(&shape, row, xy, uv);
+		for (corner = 0; corner < 2; corner++)
+		{
+			union gs_vertex *d = &v->vertices[count++];
+			*d = *b;
+			d->f.XYZ.X = (u16)(xy[2 * corner] + (int)c->XYOFFSET.OFX);
+			d->f.XYZ.Y = (u16)(xy[2 * corner + 1] + (int)c->XYOFFSET.OFY);
+			d->f.U = (u16)uv[0];
+			d->f.V = (u16)uv[1];
+		}
+	}
+	s->m_vertex.tail = s->m_vertex.next = count;
+	s->m_index.buff = v->button_indices;
+	s->m_index.tail = count;
+	return 1;
+}
+
 static void gs_rr5_draw_begin(struct gs_state* s)
 {
 	gs_rr5_view* v = (gs_rr5_view*)s->m_derived_draw_view;
@@ -413,7 +447,10 @@ static void gs_rr5_draw_begin(struct gs_state* s)
 	field_point = s->PRIM->PRIM == GS_POINTLIST && !s->PRIM->TME && rr5_render_main(c->FRAME.U64);
 	channel = rr5_render_channel_tile(c->TEX0.U64, c->CLAMP.U64, c->ALPHA.U64, c->FRAME.U64);
 
-	gs_rr5_expand_backdrop(s, v, c);
+	if (gs_rr5_expand_button(s, v, c))
+		nearest_ui = false;
+	else
+		gs_rr5_expand_backdrop(s, v, c);
 	for (i = 0; i < s->m_vertex.tail; i++)
 	{
 		union gs_vertex* d = &v->vertices[i];
@@ -526,10 +563,13 @@ void gs_state_init(struct gs_state* s)
 
 	if (GSConfig.Renderer != GS_RENDERER_PARALLEL_GS && GSConfig.RR5DisplayWidth && GSConfig.RR5DisplayMode)
 	{
+		unsigned index;
 		s->m_derived_draw_view = memalign_alloc(32, sizeof(gs_rr5_view));
 		if (!s->m_derived_draw_view)
 			abort();
 		memset(s->m_derived_draw_view, 0, offsetof(gs_rr5_view, vertices));
+		for (index = 0; index < 1024; index++)
+			((gs_rr5_view*)s->m_derived_draw_view)->button_indices[index] = (u16)index;
 	}
 	s->m_v.f.RGBAQ.Q = 1.0f;
 	gs_array_init(&s->m_draw_transfers, sizeof(gs_upload_queue));

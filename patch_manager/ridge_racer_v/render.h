@@ -145,11 +145,114 @@ RR5_RENDER_INLINE int32_t rr5_render_scale(int32_t value, unsigned numerator, un
 	return (int32_t)((n + denominator / 2) / denominator);
 }
 
-/* A nearest UI sprite often maps N pixels to N+1 texels (2N+1
- * vertically in the field raster). Native integer sample positions
- * never reach the extra texel, but enlarged subpixel positions do.
- * Removing that endpoint texel preserves every native nearest sample
- * for these exact grid phases; all other mappings remain untouched. */
+/* The menu's two binary oval masks share one indexed atlas. */
+RR5_RENDER_INLINE int rr5_render_button_mask(uint64_t texture, uint64_t tex1,
+	uint64_t prim, uint64_t test, uint64_t alpha,
+	unsigned u0, unsigned v0, unsigned u1, unsigned v1)
+{
+	unsigned swap;
+	unsigned palette = (unsigned)(texture >> 37) & 16383u;
+	if (u0 > u1)
+	{
+		swap = u0; u0 = u1; u1 = swap;
+		swap = v0; v0 = v1; v1 = swap;
+	}
+	return palette >= 0x3421u && palette <= 0x3423u &&
+		(texture & 16383u) == 0x3380u && ((texture >> 14) & 63u) == 4 &&
+		((texture >> 20) & 63u) == 20 && ((texture >> 26) & 15u) == 8 &&
+		((texture >> 30) & 15u) == 8 && ((texture >> 34) & 7u) == 1 &&
+		(tex1 & 0x1e0u) == 0 && (prim & 0x1ffu) == 0x156u &&
+		test == 0x3140du && alpha == 0x44u &&
+		(u0 == 128 * 16 || u0 == 192 * 16) &&
+		(u1 == u0 + 64 * 16 || u1 == u0 + 65 * 16) &&
+		v0 == 80 * 16 && (v1 == 144 * 16 || v1 == 145 * 16);
+}
+
+typedef struct rr5_button_shape
+{
+	int cx, cy;
+	int bounds[4];
+	unsigned rx, ry, u, v;
+} rr5_button_shape;
+
+/* Fit the original 48x46 / 64x62 mask bounds. Bands retain the native
+ * sprite material and sample its filled centre, preserving its palette.
+ * One GS subpixel per band leaves no bitmap stair steps at high scanout. */
+RR5_RENDER_INLINE int rr5_render_button_shape(int x0, int y0, int x1, int y1,
+	unsigned u0, unsigned u1, rr5_button_shape *shape)
+{
+	int swap;
+	unsigned left = u0 < u1 ? u0 : u1;
+	if (x0 > x1)
+	{
+		swap = x0; x0 = x1; x1 = swap;
+		swap = y0; y0 = y1; y1 = swap;
+	}
+	if (x0 < 0 || y0 < 0 || x1 - x0 != 64 * 16 || y1 - y0 != 32 * 16 ||
+		(left != 128 * 16 && left != 192 * 16))
+		return 0;
+	shape->cx = (x0 + x1) / 2;
+	shape->cy = (y0 + y1) / 2;
+	shape->bounds[0] = x0; shape->bounds[1] = y0;
+	shape->bounds[2] = x1; shape->bounds[3] = y1;
+	shape->rx = left == 128 * 16 ? 24 * 16 : 32 * 16;
+	shape->ry = left == 128 * 16 ? 23 * 8 : 31 * 8;
+	shape->u = left + 32 * 16;
+	shape->v = 112 * 16;
+	return 1;
+}
+
+RR5_RENDER_INLINE unsigned rr5_render_button_sqrt(unsigned value)
+{
+	unsigned root = 0, bit = 1u << 18;
+	while (bit > value) bit >>= 2;
+	while (bit)
+	{
+		if (value >= root + bit)
+		{
+			value -= root + bit;
+			root = (root >> 1) + bit;
+		}
+		else root >>= 1;
+		bit >>= 2;
+	}
+	return root;
+}
+
+RR5_RENDER_INLINE void rr5_render_button_band(const rr5_button_shape *shape,
+	unsigned row, int xy[4])
+{
+	int dy = 2 * (int)row + 1 - 2 * (int)shape->ry;
+	unsigned denominator = 4 * shape->ry * shape->ry;
+	uint64_t numerator = (uint64_t)shape->rx * shape->rx * (denominator - (unsigned)(dy * dy));
+	unsigned half = rr5_render_button_sqrt((unsigned)(numerator / denominator));
+	if (4 * numerator >= ((uint64_t)4 * half * (half + 1) + 1) * denominator)
+		half++;
+	xy[0] = shape->cx - (int)half;
+	xy[1] = shape->cy - (int)shape->ry + (int)row;
+	xy[2] = shape->cx + (int)half;
+	xy[3] = xy[1] + 1;
+}
+
+/* AFAIL=FB_ONLY lets transparent bitmap texels write destination alpha.
+ * Keep that full rectangle as the first piece, then paint the oval. */
+RR5_RENDER_INLINE void rr5_render_button_piece(const rr5_button_shape *shape,
+	unsigned piece, int xy[4], unsigned uv[2])
+{
+	if (!piece)
+	{
+		unsigned i;
+		for (i = 0; i < 4; i++) xy[i] = shape->bounds[i];
+		uv[0] = shape->u - 32 * 16; uv[1] = 80 * 16;
+	}
+	else
+	{
+		rr5_render_button_band(shape, piece - 1, xy);
+		uv[0] = shape->u; uv[1] = shape->v;
+	}
+}
+
+/* Exact N-to-N+1 endpoint mappings retain their native nearest samples. */
 RR5_RENDER_INLINE unsigned rr5_render_sprite_uv_end(int x0, int x1,
 	unsigned u0, unsigned u1, unsigned ratio)
 {

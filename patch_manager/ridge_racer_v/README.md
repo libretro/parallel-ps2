@@ -57,6 +57,21 @@ GSdx and paraLLEl-GS derive this copy from native queued vertices without
 changing guest packets or allocating another image. At 4:3 the coordinates
 are unchanged.
 
+Progressive output reconstructs the menu's 48x46 and 64x62 binary button
+masks as precise ovals at GS subpixel resolution. The generated sprites
+sample the original mask's filled centre, retaining its palette colours,
+blend, depth and alpha tests. A transparent first rectangle retains the
+bitmap's AFAIL=FB_ONLY destination-alpha writes. Lettering remains on the
+original textured-sprite path. The exact atlas, three palette addresses,
+register state, UV cells and 64x32 destination size must match; other
+draws retain their original rendering.
+
+GSdx reuses its existing derived vertex storage with a two-KiB index
+table prepared at boot. paraLLEl-GS consumes derived sprites without
+changing the guest vertex queue and checks its normal bounded-queue
+limits between pieces. Neither path adds a texture, pixel-buffer copy,
+shader or pipeline. Native output retains the original masks.
+
 Nearest-sampled indexed UI sprites with an exact N-to-N+1 endpoint
 mapping omit the surplus endpoint texel when enlarged. Their original
 integer GS sample positions still select the same texels, including the

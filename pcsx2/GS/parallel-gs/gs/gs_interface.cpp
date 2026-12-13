@@ -2968,9 +2968,9 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		}
 	}
 
-	if (num_vertices == 3 && derived_pos)
+	if ((num_vertices == 2 || num_vertices == 3) && derived_pos)
 	{
-		for (unsigned i = 0; i < 3; i++)
+		for (unsigned i = 0; i < num_vertices; i++)
 		{
 			pos[i] = derived_pos[i];
 			attr[i] = derived_attr[i];
@@ -3042,7 +3042,37 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		return;
 	}
 
-	if (field_display_width && quad && num_vertices == 2 && prim.desc.TME && prim.desc.FST &&
+	if (field_display_width && quad && num_vertices == 2 && !derived_pos &&
+		rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits))
+	{
+		rr5_button_shape shape;
+		if (rr5_render_button_mask(registers.ctx[prim.desc.CTXT].tex0.bits,
+			registers.ctx[prim.desc.CTXT].tex1.bits, prim.bits, registers.ctx[prim.desc.CTXT].test.bits,
+			registers.ctx[prim.desc.CTXT].alpha.bits, attr[0].uv.x, attr[0].uv.y, attr[1].uv.x, attr[1].uv.y) &&
+			rr5_render_button_shape(pos[0].pos.x, pos[0].pos.y, pos[1].pos.x, pos[1].pos.y,
+				attr[0].uv.x, attr[1].uv.x, &shape))
+		{
+			unsigned row;
+			for (row = 0; row <= 2 * shape.ry; row++)
+			{
+				int xy[4];
+				unsigned uv[2];
+				VertexPosition band_pos[2];
+				VertexAttribute band_attr[2];
+				band_pos[0] = band_pos[1] = pos[0];
+				band_attr[0] = band_attr[1] = attr[0];
+				rr5_render_button_piece(&shape, row, xy, uv);
+				band_pos[0].pos.x = xy[0]; band_pos[0].pos.y = xy[1];
+				band_pos[1].pos.x = xy[2]; band_pos[1].pos.y = xy[3];
+				band_attr[0].uv.x = band_attr[1].uv.x = uv[0];
+				band_attr[0].uv.y = band_attr[1].uv.y = uv[1];
+				drawing_kick_append<list_primitive, fan_primitive, quad, num_vertices>(band_pos, band_attr);
+				post_draw_kick_handler();
+			}
+			return;
+		}
+	}
+	if (field_display_width && quad && num_vertices == 2 && !derived_pos && prim.desc.TME && prim.desc.FST &&
 		rr5_render_main(registers.ctx[prim.desc.CTXT].frame.bits) &&
 		rr5_render_indexed(unsigned(ctx.tex0.desc.PSM)) &&
 		(ctx.clamp.bits & 3u) <= 1 && ((ctx.clamp.bits >> 2) & 3u) <= 1)
