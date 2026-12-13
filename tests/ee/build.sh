@@ -71,6 +71,14 @@ echo "== arm64 EE/IOP recs: JALR reads its target before the link =="
 "$CC" -O1 -g -Wall $SANFLAGS -o "$DIR/ee_linkorder" "$DIR/linkorder.c"
 "$DIR/ee_linkorder" "$ROOT/pcsx2/arm64/recR5900_arm64.c" "$ROOT/pcsx2/arm64/recR3000A_arm64.c"
 
+echo "== EE interpreter SUB/DSUB traps and LD \$zero, run =="
+EEINC="-I $ROOT -I $ROOT/pcsx2 -I $ROOT/common -I $ROOT/common/include -I $ROOT/3rdparty/include -I $ROOT/libretro/libretro-common/include"
+${CC:-cc} -std=gnu89 -O1 -w $SANFLAGS -D__LIBRETRO__ $EEINC -c "$ROOT/pcsx2/R5900OpcodeImpl.c" -o "$DIR/ee_intops_impl.o"
+${CC:-cc} -std=gnu89 -O1 -Wall -Wno-unused-function $SANFLAGS -D__LIBRETRO__ $EEINC -c "$DIR/intops.c" -o "$DIR/ee_intops_main.o"
+${CC:-cc} $SANFLAGS -o "$DIR/ee_intops" "$DIR/ee_intops_main.o" "$DIR/ee_intops_impl.o"
+rm -f "$DIR/ee_intops_main.o" "$DIR/ee_intops_impl.o"
+"$DIR/ee_intops"
+
 echo "== EE ALU driven through R5900OpcodeImpl.c vs console =="
 EXPECTED="${PS2AUTOTESTS:-}/tests/cpu/ee"
 if [ -d "$EXPECTED" ]; then

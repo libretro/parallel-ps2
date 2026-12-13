@@ -46,7 +46,7 @@ bool gsIsInterlaced = false;
 
 static __fi bool _add64_Overflow( s64 x, s64 y, s64* ret )
 {
-	const s64 result = x + y;
+	const s64 result = (s64)((u64)x + (u64)y);
 
 	/* Let's all give gigaherz a big round of applause for finding this gem, */
 	/* which apparently works, and generates compact/fast x86 code too (the */
@@ -77,6 +77,36 @@ static __fi bool _add32_Overflow( s32 x, s32 y, s64* ret )
 
 	*ret = result.SD[0];
 
+	return false;
+}
+
+/* Subtracts check the difference directly: negating y overflows for the
+ * most negative value and hides the trap (0 - INT_MIN). */
+static __fi bool _sub64_Overflow(s64 x, s64 y, s64* ret)
+{
+	const s64 result = (s64)((u64)x - (u64)y);
+
+	/* Overflow only when the signs of x and y differ and the result's
+	 * sign is not x's. */
+	if (((x ^ y) & (x ^ result)) < 0)
+	{
+		cpuException(0x30, cpuRegs.branch);
+		return true;
+	}
+	*ret = result;
+	return false;
+}
+
+static __fi bool _sub32_Overflow(s32 x, s32 y, s64* ret)
+{
+	const s64 result = (s64)x - y;
+
+	if (result != (s32)result)
+	{
+		cpuException(0x30, cpuRegs.branch);
+		return true;
+	}
+	*ret = result;
 	return false;
 }
 
@@ -274,7 +304,7 @@ void intDADD(void)
 void intSUB(void)
 {
 	s64 result;
-	bool overflow = _add32_Overflow( cpuRegs.GPR.r[_Rs_].SD[0], -cpuRegs.GPR.r[_Rt_].SD[0], &result );
+	bool overflow = _sub32_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], cpuRegs.GPR.r[_Rt_].SD[0], &result);
 	if (overflow || !_Rd_) return;
 	cpuRegs.GPR.r[_Rd_].SD[0] = result;
 }
@@ -283,7 +313,7 @@ void intSUB(void)
 void intDSUB(void)
 {
 	s64 result;
-	bool overflow = _add64_Overflow( cpuRegs.GPR.r[_Rs_].SD[0], -cpuRegs.GPR.r[_Rt_].SD[0], &result );
+	bool overflow = _sub64_Overflow(cpuRegs.GPR.r[_Rs_].SD[0], cpuRegs.GPR.r[_Rt_].SD[0], &result);
 	if (overflow || !_Rd_) return;
 	cpuRegs.GPR.r[_Rd_].SD[0] = result;
 }
@@ -590,7 +620,10 @@ void intLD(void)
 	if (unlikely(addr & 7))
 		Cpu->CancelInstruction();
 
+	/* The read happens even into $zero: it can raise a TLB miss. */
 	temp = memRead64(addr);
+	if (!_Rt_)
+		return;
 
 	cpuRegs.GPR.r[_Rt_].UD[0] = temp;
 }
