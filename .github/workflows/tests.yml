@@ -115,6 +115,11 @@ jobs:
       - name: Run the software renderer suite on it
         run: sh tests/swdraw/build.sh
 
+      # The same draws on every multi-ISA tier the runner can execute
+      # (sse2, sse4, avx, avx2), forced through a relinked copy of the core.
+      - name: Run the software renderer suite on every ISA tier
+        run: sh tests/isatiers/build.sh
+
       # Every swdraw case's picture on paraLLEl-GS, against golden ones:
       # the cases mostly set no video mode, which paraLLEl-GS shows none
       # for, so its pictures were compared in a few cases only.

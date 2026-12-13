@@ -64,12 +64,7 @@ struct ipu_decode_state ipu_decode = { 0, 1, 1 };
 /* IPU.c's way to the decoder for this CPU. */
 ipu_worker_fn ipu_select_worker(void)
 {
-#ifdef MULTI_ISA_UNSHARED_COMPILATION
-	return CPU_HAS_AVX2 ? IPUWorker_isa_avx2
-	     : CPU_HAS_AVX  ? IPUWorker_isa_avx : IPUWorker_isa_sse4;
-#else
-	return IPUWorker_isa_native;
-#endif
+	return MULTI_ISA_PICK(IPUWorker);
 }
 
 #endif

@@ -65,15 +65,8 @@ static GS_VEC_INLINE gs_vt_vec4f vt_from_floats(const float f[4])
 	return v;
 }
 
-/* GSVector4::floor */
-static GS_VEC_INLINE gs_vec4i v_ffloor(gs_vec4i v)
-{
-#if defined(GS_VEC_X86)
-	return _mm_castps_si128(_mm_round_ps(_mm_castsi128_ps(v), _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC));
-#else
-	return vreinterpretq_s32_f32(vrndmq_f32(vreinterpretq_f32_s32(v)));
-#endif
-}
+/* GSVector4::floor, gs_vector.h's */
+#define v_ffloor gs_v4i_ffloor
 
 static GS_VEC_INLINE int v_rempty(gs_vec4i v)
 {

@@ -23,6 +23,7 @@
 #define GS_RENDERER_SW_H
 
 #include <retro_atomic.h>
+#include "common/CpuFeatures.h"
 #include "../../GSState.h"
 #include "GSTextureCacheSW.h"
 #include "GSRasterizer.h"
@@ -110,10 +111,7 @@ typedef struct gs_renderer_sw
 struct gs_state* GS_SW(gs_renderer_sw_create)(int threads);
 
 /* (each tier's, for the one the CPU takes) */
-struct gs_state* gs_renderer_sw_create_isa_native(int threads);
-struct gs_state* gs_renderer_sw_create_isa_sse4(int threads);
-struct gs_state* gs_renderer_sw_create_isa_avx(int threads);
-struct gs_state* gs_renderer_sw_create_isa_avx2(int threads);
+MULTI_ISA_PROTOS(struct gs_state*, gs_renderer_sw_create, (int threads));
 
 #ifdef __cplusplus
 }

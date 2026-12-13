@@ -41,10 +41,7 @@
  * defined below in one tier's build */
 extern gs_lm_psm gs_lm_psm_table[64];
 
-void gs_lm_populate_isa_native(void);
-void gs_lm_populate_isa_sse4(void);
-void gs_lm_populate_isa_avx(void);
-void gs_lm_populate_isa_avx2(void);
+MULTI_ISA_PROTOS(void, gs_lm_populate, (void));
 
 /* The swizzle of each format the block transfers take */
 static LM_INLINE const gs_swizzle_info* lm_swizzle(u32 psm)
@@ -1040,16 +1037,7 @@ void gs_local_memory_populate_transfers(void)
 	int i;
 	for (i = 0; i < 64; i++)
 		gs_lm_psm_table[i].attr = gs_psm[i];
-#ifdef MULTI_ISA_UNSHARED_COMPILATION
-	if (CPU_HAS_AVX2)
-		gs_lm_populate_isa_avx2();
-	else if (CPU_HAS_AVX)
-		gs_lm_populate_isa_avx();
-	else
-		gs_lm_populate_isa_sse4();
-#else
-	gs_lm_populate_isa_native();
-#endif
+	MULTI_ISA_PICK(gs_lm_populate)();
 }
 
 void gs_local_memory_read_texture_blocks(gs_local_memory* mem, const gs_offset* off, const int r[4], u8* dst,

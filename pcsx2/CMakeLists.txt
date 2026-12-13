@@ -679,7 +679,7 @@ set(pcsx2IPUHeaders
 	IPU/yuv2rgb.h
 )
 
-# The multi-ISA tier build (sse4/avx/avx2 unshared libs) is x86-only: it bakes
+# The multi-ISA tier build (sse2/sse4/avx/avx2 unshared libs) is x86-only: it bakes
 # x86 SIMD feature flags into per-tier copies. On aarch64 there is a single NEON
 # tier, so fall through to the else() branch and compile the unshared GS/IPU/SPU2
 # sources once (mirrors the modern PCSX2/ARMSX2 layout).
@@ -688,18 +688,24 @@ if(DISABLE_ADVANCE_SIMD AND _M_X86)
 	if(USE_GCC)
 		target_link_options(PCSX2_FLAGS INTERFACE -Wno-odr)
 	endif()
+	# The sse2 tier takes everything above SSE2 away from the global flags
+	# (-mno-sse3 drops SSSE3, SSE4.x and AVX with it) and undefines the
+	# __SSE4_1__ the Windows build defines for the whole tree.
 	if(MSVC)
 		set(compile_options_avx2 /arch:AVX2)
 		set(compile_options_avx  /arch:AVX)
+		set(compile_options_sse2 /U__SSE4_1__)
 	elseif(USE_GCC)
 		# GCC can't inline into multi-isa functions if we use march and mtune, but can if we use feature flags
 		set(compile_options_avx2 -msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma)
 		set(compile_options_avx  -msse4.1 -mavx)
 		set(compile_options_sse4 -msse4.1)
+		set(compile_options_sse2 -mno-sse3 -U__SSE4_1__)
 	else()
 		set(compile_options_avx2 -march=haswell -mtune=haswell)
 		set(compile_options_avx  -march=sandybridge -mtune=sandybridge)
 		set(compile_options_sse4 -msse4.1 -mtune=nehalem)
+		set(compile_options_sse2 -mno-sse3 -U__SSE4_1__)
 	endif()
 	# ODR violation time!
 	# Everything would be fine if we only defined things in cpp files, but C++ tends to like inline functions (STL anyone?)
@@ -707,7 +713,7 @@ if(DISABLE_ADVANCE_SIMD AND _M_X86)
 	# Thankfully, most linkers don't choose at random.  When presented with a bunch of .o files, most linkers seem to choose the first implementation they see, so make sure you order these from oldest to newest
 	# Note: ld64 (macOS's linker) does not act the same way when presented with .a files, unless linked with `-force_load` (cmake WHOLE_ARCHIVE).
 	set(is_first_isa "1")
-	foreach(isa "sse4" "avx" "avx2")
+	foreach(isa "sse2" "sse4" "avx" "avx2")
 		add_library(GS-${isa} STATIC ${pcsx2GSSourcesUnshared} ${pcsx2IPUSourcesUnshared} ${pcsx2SPU2SourcesUnshared})
 		target_link_libraries(GS-${isa} PRIVATE PCSX2_FLAGS)
 		target_compile_definitions(GS-${isa} PRIVATE MULTI_ISA_UNSHARED_COMPILATION=isa_${isa} MULTI_ISA_IS_FIRST=${is_first_isa} ${pcsx2_defs_${isa}})

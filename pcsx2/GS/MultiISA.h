@@ -22,7 +22,7 @@
 
 // For multiple-isa compilation
 #ifdef MULTI_ISA_UNSHARED_COMPILATION
-	// Preprocessor should have MULTI_ISA_UNSHARED_COMPILATION defined to `isa_sse4`, `isa_avx`, or `isa_avx2`
+	// Preprocessor should have MULTI_ISA_UNSHARED_COMPILATION defined to `isa_sse2`, `isa_sse4`, `isa_avx`, or `isa_avx2`
 	#define CURRENT_ISA MULTI_ISA_UNSHARED_COMPILATION
 #else
 	// Define to isa_native in shared section in addition to multi-isa-off so if someone tries to use it they'll hopefully get a linker error and notice
@@ -58,18 +58,21 @@
 
 #if defined(MULTI_ISA_UNSHARED_COMPILATION) || defined(MULTI_ISA_SHARED_COMPILATION)
 	#define MULTI_ISA_DEF(...) \
+		namespace isa_sse2 { __VA_ARGS__ } \
 		namespace isa_sse4 { __VA_ARGS__ } \
 		namespace isa_avx  { __VA_ARGS__ } \
 		namespace isa_avx2 { __VA_ARGS__ }
 
 	#define MULTI_ISA_FRIEND(klass) \
+		friend class isa_sse2::klass; \
 		friend class isa_sse4::klass; \
 		friend class isa_avx ::klass; \
 		friend class isa_avx2::klass;
 
 	#define MULTI_ISA_SELECT(fn) (\
 		CPU_HAS_AVX2 ? isa_avx2::fn : \
-		CPU_HAS_AVX  ? isa_avx ::fn : isa_sse4::fn)
+		CPU_HAS_AVX  ? isa_avx ::fn : \
+		CPU_HAS_SSE41 ? isa_sse4::fn : isa_sse2::fn)
 #else
 	#define MULTI_ISA_DEF(...) namespace isa_native { __VA_ARGS__ }
 	#define MULTI_ISA_FRIEND(klass) friend class isa_native::klass;

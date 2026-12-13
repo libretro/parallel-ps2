@@ -588,13 +588,11 @@ pcsx2/GameDatabaseBuiltin.c: bin/resources/GameIndex.yaml tools/gen_gamedb_built
 # Multi-ISA runtime SIMD dispatch (default ON; set ENABLE_MULTI_ISA=0 to opt
 # out and get the single-ISA SSE4.1 build).
 #
-# When ON (default), the unshared MultiISA sources are compiled three times
-# (sse4/avx/avx2) into separate objects and all tiers are linked;
+# When ON (default), the unshared MultiISA sources are compiled once per tier
+# (sse2/sse4/avx/avx2) into separate objects and all tiers are linked;
 # features_cpu selects the best path the host CPU supports at runtime
-# (MULTI_ISA_SELECT in
-# MultiISA.h). The sse4 tier remains and is the path chosen on any CPU lacking
-# AVX/AVX2, so this does NOT regress support for SSE4-or-earlier hosts -- those
-# CPUs run exactly the SSE4.1 code they did before.
+# (MULTI_ISA_PICK in common/CpuFeatures.h). A CPU without SSE4.1 takes the
+# sse2 tier; every other CPU runs exactly the code it did before.
 #
 # When OFF (ENABLE_MULTI_ISA=0), the GS/IPU/SPU2 MultiISA sources are compiled
 # once at the SSE4.1 baseline and MultiISA.h resolves CURRENT_ISA to
@@ -615,19 +613,24 @@ ENABLE_MULTI_ISA ?= 1
 # the wider tiers.
 ifeq ($(IS_X86),1)
 ifeq ($(ENABLE_MULTI_ISA),1)
+   # The sse2 tier takes everything above SSE2 away from the global flags
+   # (-mno-sse3 drops SSSE3, SSE4.x and AVX with it) and undefines the
+   # __SSE4_1__ the Windows builds define for the whole tree.
    ifneq (,$(findstring msvc,$(platform)))
+      MULTI_ISA_FLAGS_sse2 := /U__SSE4_1__
       MULTI_ISA_FLAGS_sse4 :=
       MULTI_ISA_FLAGS_avx  := /arch:AVX
       MULTI_ISA_FLAGS_avx2 := /arch:AVX2
    else
+      MULTI_ISA_FLAGS_sse2 := -mno-sse3 -U__SSE4_1__
       MULTI_ISA_FLAGS_sse4 := -msse4.1
       MULTI_ISA_FLAGS_avx  := -msse4.1 -mavx
       MULTI_ISA_FLAGS_avx2 := -msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma
    endif
    # Tiers in oldest->newest order. Link/archive order MUST follow this so the
-   # linker resolves shared inline (ODR-duplicated) symbols to the SSE4-safe
+   # linker resolves shared inline (ODR-duplicated) symbols to the SSE2-safe
    # copy; see the ordering note where tier objects are archived.
-   MULTI_ISA_TIERS := sse4 avx avx2
+   MULTI_ISA_TIERS := sse2 sse4 avx avx2
 endif
 endif
 
@@ -636,7 +639,7 @@ endif
 #
 # The "unshared" GS/IPU sources contain the SIMD-templated code that
 # MultiISA.h splits into per-ISA namespaces. When multi-ISA is enabled they
-# must be compiled once per tier (sse4/avx/avx2) with that tier's feature
+# must be compiled once per tier (sse2/sse4/avx/avx2) with that tier's feature
 # flags and MULTI_ISA_UNSHARED_COMPILATION=isa_<tier>, producing distinct
 # objects (e.g. GSRasterizer.sse4.o). Every other TU is compiled once as the
 # "shared" build with MULTI_ISA_SHARED_COMPILATION defined.
@@ -671,7 +674,7 @@ ifeq ($(ENABLE_MULTI_ISA),1)
 
    # First tier in MULTI_ISA_TIERS is the "is-first" one (drives
    # MULTI_ISA_IS_FIRST / MULTI_ISA_COMPILE_ONCE so compile-once globals are
-   # emitted exactly once, in the sse4 tier).
+   # emitted exactly once, in the sse2 tier).
    MULTI_ISA_FIRST_TIER := $(firstword $(MULTI_ISA_TIERS))
 
    MULTI_ISA_OBJECTS :=
@@ -716,12 +719,12 @@ ifeq ($(ENABLE_MULTI_ISA),1)
    # isa_sse4 dispatch path still calls these shared inlines), it would issue
    # an illegal instruction and crash -- exactly the regression we must avoid.
    #
-   # Therefore ALL sse4 objects must precede ALL avx objects, which must
-   # precede ALL avx2 objects, in the order presented to ar/ld, so the
-   # SSE4-safe copy of every shared inline wins. We accumulate the objects
-   # tier-outer (sse4 group, then avx group, then avx2 group) to guarantee
-   # this globally -- not merely per-file. This mirrors cmake building
-   # GS-sse4 / GS-avx / GS-avx2 as separate archives linked oldest-first.
+   # Therefore the tiers' objects go to ar/ld oldest first -- all sse2,
+   # then all sse4, then all avx, then all avx2 -- so the SSE2-safe copy of
+   # every shared inline wins. We accumulate the objects tier-outer to
+   # guarantee this globally -- not merely per-file. This mirrors cmake
+   # building GS-sse2 / GS-sse4 / GS-avx / GS-avx2 as separate archives
+   # linked oldest-first.
    $(foreach tier,$(MULTI_ISA_TIERS),\
      $(foreach src,$(MULTI_ISA_UNSHARED_SRC),\
        $(eval $(call MULTI_ISA_template,$(src),$(tier))))\

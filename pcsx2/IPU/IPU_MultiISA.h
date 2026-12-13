@@ -16,6 +16,7 @@
 #pragma once
 
 #include <stddef.h>
+#include "../../common/CpuFeatures.h"
 #include "IPU.h"
 #include "ipu_tables.h"
 
@@ -56,10 +57,7 @@ void ipu_dither(const macroblock_rgb32 *rgb32, macroblock_rgb16 *rgb16, const in
 extern "C" {
 #endif
 
-void IPUWorker_isa_sse4(void);
-void IPUWorker_isa_avx(void);
-void IPUWorker_isa_avx2(void);
-void IPUWorker_isa_native(void);
+MULTI_ISA_PROTOS(void, IPUWorker, (void));
 
 /* The zig-zag and alternate scans, each index with its low and high
  * three bits swapped, as the IDCT's transposed blocks want them. */

@@ -20,6 +20,7 @@
 #ifndef GS_RENDERER_HW_STATE_H
 #define GS_RENDERER_HW_STATE_H
 
+#include "common/CpuFeatures.h"
 #include "../../GSState.h"
 #include "../Common/GSHWDrawConfig.h"
 #include "../SW/GSRaster.h"
@@ -341,15 +342,9 @@ void gs_renderer_hw_cpu_init(gs_renderer_hw* r);
 bool gs_renderer_hw_sw_prim_render(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
 bool gs_renderer_hw_is_low_bank_sprite_data(const gs_renderer_hw* r);
 /* Each tier's */
-bool gs_renderer_hw_sw_prim_render_isa_native(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
-bool gs_renderer_hw_sw_prim_render_isa_sse4(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
-bool gs_renderer_hw_sw_prim_render_isa_avx(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
-bool gs_renderer_hw_sw_prim_render_isa_avx2(gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer);
+MULTI_ISA_PROTOS(bool, gs_renderer_hw_sw_prim_render, (gs_renderer_hw* r, bool invalidate_tc, bool add_ee_transfer));
 /* Each tier's rasterizer for them, made on the CPU's tier */
-void gs_renderer_hw_sw_rasterizer_make_isa_native(gs_renderer_hw* r);
-void gs_renderer_hw_sw_rasterizer_make_isa_sse4(gs_renderer_hw* r);
-void gs_renderer_hw_sw_rasterizer_make_isa_avx(gs_renderer_hw* r);
-void gs_renderer_hw_sw_rasterizer_make_isa_avx2(gs_renderer_hw* r);
+MULTI_ISA_PROTOS(void, gs_renderer_hw_sw_rasterizer_make, (gs_renderer_hw* r));
 /* What the CPU draws hold: its vertices, textures and rasterizer */
 void gs_renderer_hw_sw_release(gs_renderer_hw* r);
 /* Whether the draw is a small sprite (or a strip of two triangles as

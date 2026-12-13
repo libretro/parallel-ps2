@@ -17,3 +17,26 @@
 #define CPU_HAS_AVX2  ((cpu_features_get() & RETRO_SIMD_AVX2) != 0)
 #define CPU_HAS_AVX512 ((cpu_features_get() & RETRO_SIMD_AVX512) != 0)
 
+/* The multi-ISA tiers (the GS and IPU sources built once per instruction
+ * set, each naming its functions after its tier: fn_isa_sse2, fn_isa_sse4,
+ * ...). MULTI_ISA_PROTOS declares one function of every tier, and of the
+ * single build that has no tiers (fn_isa_native); MULTI_ISA_PICK is the
+ * newest tier the CPU runs. Selection happens once, where a renderer or
+ * worker is made, so the hot paths call their tier's code directly. A new
+ * tier is added here, in the Makefile's MULTI_ISA_TIERS and in
+ * pcsx2/CMakeLists.txt, and nowhere else. */
+#define MULTI_ISA_PROTOS(ret, fn, params) \
+	ret fn##_isa_native params; \
+	ret fn##_isa_sse2 params; \
+	ret fn##_isa_sse4 params; \
+	ret fn##_isa_avx params; \
+	ret fn##_isa_avx2 params
+
+#if defined(MULTI_ISA_SHARED_COMPILATION) || defined(MULTI_ISA_UNSHARED_COMPILATION)
+#define MULTI_ISA_PICK(fn) \
+	(CPU_HAS_AVX2  ? fn##_isa_avx2 : \
+	 CPU_HAS_AVX   ? fn##_isa_avx  : \
+	 CPU_HAS_SSE41 ? fn##_isa_sse4 : fn##_isa_sse2)
+#else
+#define MULTI_ISA_PICK(fn) (fn##_isa_native)
+#endif

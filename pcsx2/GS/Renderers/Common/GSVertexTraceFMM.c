@@ -267,15 +267,6 @@ void gs_vertex_trace_init(struct gs_vertex_trace* vt, int provoking_vertex_first
 	/* Not the tail padding: C++ may keep a derived class's member there. */
 	memset(vt, 0, offsetof(struct gs_vertex_trace, m_lod) + sizeof(vt->m_lod));
 	vt->m_primclass = GS_INVALID_CLASS;
-#ifdef MULTI_ISA_UNSHARED_COMPILATION
-	if (CPU_HAS_AVX2)
-		gs_vertex_trace_populate_isa_avx2(vt, provoking_vertex_first);
-	else if (CPU_HAS_AVX)
-		gs_vertex_trace_populate_isa_avx(vt, provoking_vertex_first);
-	else
-		gs_vertex_trace_populate_isa_sse4(vt, provoking_vertex_first);
-#else
-	gs_vertex_trace_populate_isa_native(vt, provoking_vertex_first);
-#endif
+	MULTI_ISA_PICK(gs_vertex_trace_populate)(vt, provoking_vertex_first);
 }
 #endif

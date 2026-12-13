@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
 static uint64_t X = 0x243F6A8885A308D3ull;
 static uint32_t rnd(void)
@@ -470,6 +471,42 @@ int main(int argc, char **argv)
          w[j] = (f == f) ? ra[j] : rb[j];
       }
       chk("replace_nan_f32", gs_v4i_replace_nan_f32(a, b), w);
+   }
+
+   /* floor and ceil against libm, bit for bit: -0.0 kept, a NaN quieted
+    * with its payload, Inf and every magnitude of 2^23 or more untouched.
+    * Random bit patterns reach the NaN, Inf and large cases; the rest are
+    * fractions within a few units of zero and either side of 2^23, where
+    * the SSE2 path's truncate-and-step is decided. */
+   for (k = 0; k < iters; k++)
+   {
+      uint32_t ra[4], w[4], v[4];
+      gs_vec4i a;
+      int j;
+      for (j = 0; j < 4; j++)
+      {
+         uint32_t r = rnd();
+         float f;
+         switch (r & 3)
+         {
+            case 0: ra[j] = rnd(); continue;
+            case 1: f = (float)((int32_t)(rnd() % 4001u) - 2000) / 512.0f; break;
+            case 2: f = (float)((int32_t)(rnd() % 67108864u) - 33554432) / (float)(1 << (rnd() % 4)); break;
+            default: f = (float)((int32_t)(rnd() % 16u) - 8) * 0.25f; break;
+         }
+         memcpy(&ra[j], &f, 4);
+      }
+      a = gs_v4i_load(ra);
+      for (j = 0; j < 4; j++)
+      {
+         float f;
+         memcpy(&f, &ra[j], 4);
+         if (f != f) { w[j] = ra[j] | 0x00400000u; v[j] = w[j]; continue; }
+         { float r = (float)floor((double)f); memcpy(&w[j], &r, 4); }
+         { float r = (float)ceil((double)f);  memcpy(&v[j], &r, 4); }
+      }
+      chk("ffloor", gs_v4i_ffloor(a), w);
+      chk("fceil", gs_v4i_fceil(a), v);
    }
 
    printf("%s: gs_vector oracle, %ld comparisons, %ld mismatches\n",

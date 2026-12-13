@@ -139,15 +139,7 @@ static const struct gs_renderer_ops gsdx_renderer_ops = {
 
 static struct gs_state* sw_create(int threads)
 {
-#ifdef MULTI_ISA_SHARED_COMPILATION
-	if (CPU_HAS_AVX2)
-		return gs_renderer_sw_create_isa_avx2(threads);
-	if (CPU_HAS_AVX)
-		return gs_renderer_sw_create_isa_avx(threads);
-	return gs_renderer_sw_create_isa_sse4(threads);
-#else
-	return gs_renderer_sw_create_isa_native(threads);
-#endif
+	return MULTI_ISA_PICK(gs_renderer_sw_create)(threads);
 }
 
 const struct gs_renderer_ops* gs_gsdx_open(GSRendererType renderer, u8* basemem)

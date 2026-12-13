@@ -36,8 +36,13 @@ for CC in gcc clang; do
 		echo
 		echo "=== $CC $ISA ==="
 		$CC -O2 -std=c89 -pedantic -Wall -Wextra -Wno-long-long $ISA $CINC \
-		    -o "$TMP/oracle" "$DIR/gs_vector_oracle.c"
+		    -o "$TMP/oracle" "$DIR/gs_vector_oracle.c" -lm
 		"$TMP/oracle" "$N"
+		# GSVertexTraceVec.h's helpers; the GS headers it pulls in are
+		# gnu99, as the core builds them
+		$CC -O2 -std=gnu99 -Wall $ISA $INC $CINC \
+		    -o "$TMP/vtoracle" "$DIR/vt_vec_oracle.c"
+		"$TMP/vtoracle" "$N"
 
 		# The class needs SSE4.1, so the side-by-side lane starts there.
 		case $ISA in
@@ -93,7 +98,7 @@ if [ "$1" = "--neon" ]; then
 	echo
 	echo "=== aarch64 / NEON ==="
 	aarch64-linux-gnu-gcc -O2 -std=c89 -pedantic -Wall -Wextra -Wno-long-long \
-	    $CINC -o "$TMP/oracle64" "$DIR/gs_vector_oracle.c"
+	    $CINC -o "$TMP/oracle64" "$DIR/gs_vector_oracle.c" -lm
 	qemu-aarch64 -L /usr/aarch64-linux-gnu "$TMP/oracle64" $((N / 4))
 	# and against the class's NEON implementation
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$TMP/equiv64" "$DIR/gs_vector_equiv.cpp"

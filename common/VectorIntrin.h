@@ -32,7 +32,9 @@
 #define _M_SSE 0x500
 #elif defined(__SSE4_1__)
 #define _M_SSE 0x401
-#elif defined(__SSE2__)
+#elif defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+/* (MSVC states SSE2 by _M_X64 / _M_IX86_FP alone; it is what the SSE2
+ * multi-ISA tier sees on Windows, which undefines the tree's __SSE4_1__) */
 #define _M_SSE 0x200
 #else
 #error PCSX2 requires compiling for at least SSE2, SSE 4.1 recommended

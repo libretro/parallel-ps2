@@ -39,26 +39,8 @@ void gs_renderer_hw_cpu_init(gs_renderer_hw* r)
 	gs_hw_state* hw = &r->hw;
 	size_t i;
 
-#ifdef MULTI_ISA_SHARED_COMPILATION
-	if (CPU_HAS_AVX2)
-	{
-		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx2;
-		gs_renderer_hw_sw_rasterizer_make_isa_avx2(r);
-	}
-	else if (CPU_HAS_AVX)
-	{
-		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_avx;
-		gs_renderer_hw_sw_rasterizer_make_isa_avx(r);
-	}
-	else
-	{
-		hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_sse4;
-		gs_renderer_hw_sw_rasterizer_make_isa_sse4(r);
-	}
-#else
-	hw->SwPrimRender = gs_renderer_hw_sw_prim_render_isa_native;
-	gs_renderer_hw_sw_rasterizer_make_isa_native(r);
-#endif
+	hw->SwPrimRender = MULTI_ISA_PICK(gs_renderer_hw_sw_prim_render);
+	MULTI_ISA_PICK(gs_renderer_hw_sw_rasterizer_make)(r);
 
 	/* the largest draw: every vertex the state holds, rounded up to the
 	 * pair the conversion writes */

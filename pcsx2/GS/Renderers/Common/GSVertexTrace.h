@@ -20,6 +20,7 @@
  * texture filter the draw ends up with. */
 
 #include "common/Pcsx2Defs.h"
+#include "common/CpuFeatures.h"
 #include "../../GSRegs.h"
 
 #ifdef __cplusplus
@@ -128,10 +129,7 @@ void gs_vertex_trace_update(struct gs_vertex_trace* vt, const void* vertex, cons
 void gs_vertex_trace_correct_depth(struct gs_vertex_trace* vt, const void* vertex, int count);
 
 /* The finders of one instruction set (GSVertexTraceFMM.c). */
-void gs_vertex_trace_populate_isa_sse4(struct gs_vertex_trace* vt, int provoking_vertex_first);
-void gs_vertex_trace_populate_isa_avx(struct gs_vertex_trace* vt, int provoking_vertex_first);
-void gs_vertex_trace_populate_isa_avx2(struct gs_vertex_trace* vt, int provoking_vertex_first);
-void gs_vertex_trace_populate_isa_native(struct gs_vertex_trace* vt, int provoking_vertex_first);
+MULTI_ISA_PROTOS(void, gs_vertex_trace_populate, (struct gs_vertex_trace* vt, int provoking_vertex_first));
 
 #ifdef __cplusplus
 }
