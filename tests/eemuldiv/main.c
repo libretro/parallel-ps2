@@ -5,7 +5,8 @@
  *  MADD, MADDU and their pipeline-1 forms through every entry point (both
  *  operands constant, rs constant, rt constant, neither), runs the code and
  *  checks HI, LO and rd against the interpreter's semantics
- *  (R5900OpcodeImpl.c, MMI.c).
+ *  (R5900OpcodeImpl.c, MMI.c). MFHI/MFLO/MTHI/MTLO and the parallel
+ *  divides PDIVW, PDIVUW and PDIVBW (iR5900Move.c, iMMI.c) run the same way.
  *
  *  Each case first places rs, rt, LO and HI the way a block might have
  *  left them -- in memory, in an x86 register or in an XMM register --
@@ -26,6 +27,7 @@
 #include "x86/iR3000A.h"
 #include "VU.h"
 #include "Config.h"
+#include <features/features_cpu.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -52,6 +54,10 @@ retro_log_printf_t log_cb;
 void mVUFreeCOP2GPR(int hostreg) { (void)hostreg; }
 void mVUFreeCOP2XMMreg(int hostreg) { (void)hostreg; }
 int mVUIsReservedCOP2(int hostreg) { (void)hostreg; return 0; }
+uint64_t cpu_features_get(void)
+{
+	return RETRO_SIMD_SSE | RETRO_SIMD_SSE2 | RETRO_SIMD_SSE3 | RETRO_SIMD_SSSE3 | RETRO_SIMD_SSE4 | RETRO_SIMD_SSE42;
+}
 
 /* Transcribed from ix86-32/iR5900-32.c, which drags in the whole rec. */
 void _eeMoveGPRtoR64(int to, int fromgpr, int allow_preload)
@@ -85,8 +91,11 @@ void _eeMoveGPRtoR64(int to, int fromgpr, int allow_preload)
 void recDIV(void); void recDIVU(void); void recDIV1(void); void recDIVU1(void);
 void recMULT(void); void recMULTU(void); void recMULT1(void); void recMULTU1(void);
 void recMADD(void); void recMADDU(void); void recMADD1(void); void recMADDU1(void);
+void recMFHI(void); void recMFLO(void); void recMFHI1(void); void recMFLO1(void);
+void recMTHI(void); void recMTLO(void); void recMTHI1(void); void recMTLO1(void);
+void recPDIVW(void); void recPDIVUW(void); void recPDIVBW(void);
 
-enum { K_DIV, K_MULT, K_MADD };
+enum { K_DIV, K_MULT, K_MADD, K_MF, K_MT, K_PDIVW, K_PDIVBW };
 static const struct { const char* name; void (*fn)(void); int kind, sign, upper; } kOps[] = {
 	{ "DIV",    recDIV,    K_DIV,  1, 0 }, { "DIVU",   recDIVU,   K_DIV,  0, 0 },
 	{ "DIV1",   recDIV1,   K_DIV,  1, 1 }, { "DIVU1",  recDIVU1,  K_DIV,  0, 1 },
@@ -94,6 +103,13 @@ static const struct { const char* name; void (*fn)(void); int kind, sign, upper;
 	{ "MULT1",  recMULT1,  K_MULT, 1, 1 }, { "MULTU1", recMULTU1, K_MULT, 0, 1 },
 	{ "MADD",   recMADD,   K_MADD, 1, 0 }, { "MADDU",  recMADDU,  K_MADD, 0, 0 },
 	{ "MADD1",  recMADD1,  K_MADD, 1, 1 }, { "MADDU1", recMADDU1, K_MADD, 0, 1 },
+	/* for MF/MT, sign means HI */
+	{ "MFHI",   recMFHI,   K_MF,   1, 0 }, { "MFLO",   recMFLO,   K_MF,   0, 0 },
+	{ "MFHI1",  recMFHI1,  K_MF,   1, 1 }, { "MFLO1",  recMFLO1,  K_MF,   0, 1 },
+	{ "MTHI",   recMTHI,   K_MT,   1, 0 }, { "MTLO",   recMTLO,   K_MT,   0, 0 },
+	{ "MTHI1",  recMTHI1,  K_MT,   1, 1 }, { "MTLO1",  recMTLO1,  K_MT,   0, 1 },
+	{ "PDIVW",  recPDIVW,  K_PDIVW, 1, 0 }, { "PDIVUW", recPDIVUW, K_PDIVW, 0, 0 },
+	{ "PDIVBW", recPDIVBW, K_PDIVBW, 1, 0 },
 };
 
 enum { FORM_CONST, FORM_CONSTS, FORM_CONSTT, FORM_REG, FORM_COUNT };
@@ -189,31 +205,69 @@ static void place(int gpr, int x86, int xmm, int lanes)
 		xe_mov64_mi(&m->UD[1], XE_AX, POISON);
 }
 
-static void expect(int op, u32 a, u32 b, u64 lo_in, u64 hi_in, s64* lo, s64* hi)
+static void divide(int sign, u32 a, u32 b, s32* q, s32* r)
 {
-	const int sign = kOps[op].sign;
-	if (kOps[op].kind == K_DIV)
+	if (sign)
 	{
-		if (sign)
-		{
-			const s32 sa = (s32)a, sb = (s32)b;
-			if (a == 0x80000000u && b == 0xffffffffu) { *lo = (s32)0x80000000; *hi = 0; }
-			else if (sb != 0) { *lo = sa / sb; *hi = sa % sb; }
-			else { *lo = (sa < 0) ? 1 : -1; *hi = sa; }
-		}
-		else
-		{
-			if (b != 0) { *lo = (s32)(a / b); *hi = (s32)(a % b); }
-			else { *lo = -1; *hi = (s32)a; }
-		}
+		const s32 sa = (s32)a, sb = (s32)b;
+		if (a == 0x80000000u && b == 0xffffffffu) { *q = (s32)0x80000000; *r = 0; }
+		else if (sb != 0) { *q = sa / sb; *r = sa % sb; }
+		else { *q = (sa < 0) ? 1 : -1; *r = sa; }
 	}
 	else
 	{
-		u64 r = sign ? (u64)((s64)(s32)a * (s64)(s32)b) : (u64)a * (u64)b;
-		if (kOps[op].kind == K_MADD)
-			r += (u64)(u32)lo_in | ((u64)(u32)hi_in << 32);
-		*lo = (s32)(u32)r;
-		*hi = (s32)(u32)(r >> 32);
+		if (b != 0) { *q = (s32)(a / b); *r = (s32)(a % b); }
+		else { *q = -1; *r = (s32)a; }
+	}
+}
+
+/* The interpreter's result: HI, LO and rd as they stand after the op. */
+static void model(int op, const GPR_reg* s, const GPR_reg* t, int rd, GPR_reg* hi, GPR_reg* lo, u64* rdv)
+{
+	const int sign = kOps[op].sign, up = kOps[op].upper;
+	const u32 a = s->UL[0], b = t->UL[0];
+	s32 q, r;
+	int n;
+	switch (kOps[op].kind)
+	{
+		case K_DIV:
+			divide(sign, a, b, &q, &r);
+			lo->SD[up] = q; hi->SD[up] = r;
+			break;
+		case K_MULT:
+		case K_MADD:
+		{
+			u64 m = sign ? (u64)((s64)(s32)a * (s64)(s32)b) : (u64)a * (u64)b;
+			if (kOps[op].kind == K_MADD)
+				m += (u64)lo->UL[up * 2] | ((u64)hi->UL[up * 2] << 32);
+			lo->SD[up] = (s32)(u32)m;
+			hi->SD[up] = (s32)(u32)(m >> 32);
+			if (rd) *rdv = (u64)lo->SD[up];
+			break;
+		}
+		case K_MF:
+			if (rd) *rdv = sign ? hi->UD[up] : lo->UD[up];
+			break;
+		case K_MT:
+			if (sign) hi->UD[up] = s->UD[0]; else lo->UD[up] = s->UD[0];
+			break;
+		case K_PDIVW:
+			for (n = 0; n < 2; n++)
+			{
+				divide(sign, s->UL[n * 2], t->UL[n * 2], &q, &r);
+				lo->SD[n] = q; hi->SD[n] = r;
+			}
+			break;
+		case K_PDIVBW:
+			for (n = 0; n < 4; n++)
+			{
+				const u16 d = t->US[0];
+				if (s->UL[n] == 0x80000000u && d == 0xffff) { q = (s32)0x80000000; r = 0; }
+				else if (d != 0) { q = s->SL[n] / (s16)d; r = s->SL[n] % (s16)d; }
+				else { q = (s->SL[n] < 0) ? 1 : -1; r = s->SL[n]; }
+				lo->SL[n] = q; hi->SL[n] = r;
+			}
+			break;
 	}
 }
 
@@ -231,6 +285,7 @@ int main(void)
 		{ 0x0123456789ABCDEFull, 0x123456789ABCDEF0ull, 0x23456789ABCDEF01ull, 0x456789ABCDEF0123ull },
 		{ 0x111111117FFFFFFFull, 0x22222222FFFFFFFFull, 0x33333333FFFFFFFFull, 0x44444444FFFFFFFEull },
 	}; /* hi0, lo0, hi1, lo1 */
+#define NPAIRS (sizeof(kPairs) / sizeof(kPairs[0]))
 	int fails = 0, cases = 0;
 	unsigned op, form, pl, p, sd;
 	u8* code = code_buffer();
@@ -249,15 +304,19 @@ int main(void)
 	{
 		const unsigned f = kPlace[pl];
 		const u32 a = kPairs[p][0], b = kPairs[p][1];
-		const int up = kOps[op].upper;
-		const int rs = 4, rt = 5;
+				const int rs = 4, rt = 5;
 		const int rd = (f & P_RD_ZERO) ? 0 : (f & P_RD_RS) ? rs : 6;
 		const int sconst = (form == FORM_CONST || form == FORM_CONSTS);
 		const int tconst = (form == FORM_CONST || form == FORM_CONSTT);
 		const u8 used = (u8)(EEINST_USED | ((f & P_XMMHINT) ? EEINST_XMM : 0));
 		const u64* seed = kSeed[sd];
-		s64 elo, ehi;
+		GPR_reg op_rs, op_rt, ehi, elo;
+		u64 erd;
 		int bad;
+
+		/* MF has no operands: one form is enough. */
+		if (kOps[op].kind == K_MF && form != FORM_REG)
+			continue;
 
 		memset(&cpuRegs, 0, sizeof(cpuRegs));
 		memset(g_cpuConstRegs, 0, sizeof(g_cpuConstRegs));
@@ -265,9 +324,17 @@ int main(void)
 		/* Garbage above bit 31: these ops read only the low word. */
 		cpuRegs.GPR.r[rs].UD[0] = 0xA5A5A5A500000000ull | a;
 		cpuRegs.GPR.r[rt].UD[0] = 0x5A5A5A5A00000000ull | b;
-		cpuRegs.GPR.r[rs].UD[1] = 0x1111111111111111ull;
-		cpuRegs.GPR.r[rt].UD[1] = 0x2222222222222222ull;
+		/* Words 1-3 get the neighbouring pairs, so the parallel divides
+		 * see different operands per lane. */
+		cpuRegs.GPR.r[rs].UL[1] = kPairs[(p + 3) % NPAIRS][0];
+		cpuRegs.GPR.r[rs].UL[2] = kPairs[(p + 1) % NPAIRS][0];
+		cpuRegs.GPR.r[rs].UL[3] = kPairs[(p + 2) % NPAIRS][0];
+		cpuRegs.GPR.r[rt].UL[1] = kPairs[(p + 3) % NPAIRS][1];
+		cpuRegs.GPR.r[rt].UL[2] = kPairs[(p + 1) % NPAIRS][1];
+		cpuRegs.GPR.r[rt].UL[3] = kPairs[(p + 2) % NPAIRS][1];
 		cpuRegs.GPR.r[6].UD[0] = 0x6666666666666666ull;
+		op_rs = cpuRegs.GPR.r[rs];
+		op_rt = cpuRegs.GPR.r[rt];
 		g_cpuConstRegs[rs].UD[0] = cpuRegs.GPR.r[rs].UD[0];
 		g_cpuConstRegs[rt].UD[0] = cpuRegs.GPR.r[rt].UD[0];
 		cpuRegs.HI.UD[0] = seed[0]; cpuRegs.LO.UD[0] = seed[1];
@@ -303,22 +370,28 @@ int main(void)
 		emit_epilogue();
 		((void (*)(void))code)();
 
-		expect((int)op, a, b, seed[up ? 3 : 1], seed[up ? 2 : 0], &elo, &ehi);
+		ehi.UD[0] = seed[0]; elo.UD[0] = seed[1];
+		ehi.UD[1] = seed[2]; elo.UD[1] = seed[3];
+		erd = rd ? 0x6666666666666666ull : 0;
+		if (rd == rs) erd = op_rs.UD[0];
+		model((int)op, &op_rs, &op_rt, rd, &ehi, &elo, &erd);
 		cases++;
-		bad = cpuRegs.LO.SD[up] != elo || cpuRegs.HI.SD[up] != ehi ||
-		      cpuRegs.HI.UD[!up] != seed[up ? 0 : 2] || cpuRegs.LO.UD[!up] != seed[up ? 1 : 3];
-		if (kOps[op].kind != K_DIV && rd && cpuRegs.GPR.r[rd].SD[0] != elo)
-			bad = 1;
+		bad = cpuRegs.LO.UD[0] != elo.UD[0] || cpuRegs.LO.UD[1] != elo.UD[1] ||
+		      cpuRegs.HI.UD[0] != ehi.UD[0] || cpuRegs.HI.UD[1] != ehi.UD[1] ||
+		      (rd && cpuRegs.GPR.r[rd].UD[0] != erd);
 		if (bad)
 		{
 			if (fails < 40)
-				printf("  FAIL %-6s %-6s place %u seed %u %08x, %08x: LO=%016llx HI=%016llx rd=%016llx, want LO=%016llx HI=%016llx%s\n",
+				printf("  FAIL %-6s %-6s place %u seed %u %08x, %08x:\n"
+				       "       got  HI=%016llx:%016llx LO=%016llx:%016llx rd=%016llx\n"
+				       "       want HI=%016llx:%016llx LO=%016llx:%016llx rd=%016llx\n",
 					kOps[op].name, kFormName[form], pl, sd, (unsigned)a, (unsigned)b,
-					(unsigned long long)cpuRegs.LO.UD[up], (unsigned long long)cpuRegs.HI.UD[up],
+					(unsigned long long)cpuRegs.HI.UD[1], (unsigned long long)cpuRegs.HI.UD[0],
+					(unsigned long long)cpuRegs.LO.UD[1], (unsigned long long)cpuRegs.LO.UD[0],
 					(unsigned long long)cpuRegs.GPR.r[rd].UD[0],
-					(unsigned long long)elo, (unsigned long long)ehi,
-					(cpuRegs.HI.UD[!up] != seed[up ? 0 : 2] || cpuRegs.LO.UD[!up] != seed[up ? 1 : 3])
-						? " (other lane clobbered)" : "");
+					(unsigned long long)ehi.UD[1], (unsigned long long)ehi.UD[0],
+					(unsigned long long)elo.UD[1], (unsigned long long)elo.UD[0],
+					(unsigned long long)erd);
 			fails++;
 		}
 	}

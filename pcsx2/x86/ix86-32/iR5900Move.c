@@ -155,9 +155,10 @@ static void recMTHILO(int hi, int upper)
 			}
 			else if (GPR_IS_CONST1(_Rs_))
 			{
-				/* force it into a register, since we need to load the constant anyway */
-				gprs = _allocX86reg(X86TYPE_GPR, _Rs_, MODE_READ);
-				xe_pinsrq(xmmhilo, gprs, (u8)(upper));
+				/* rs is dead here (live ones were allocated above): load the
+				 * constant into scratch rather than spend a register on it. */
+				xe_mov64_ri(XE_AX, g_cpuConstRegs[_Rs_].UD[0]);
+				xe_pinsrq(xmmhilo, XE_AX, (u8)(upper));
 			}
 			else
 			{
@@ -176,11 +177,14 @@ static void recMTHILO(int hi, int upper)
 			{
 				_eeMoveGPRtoR64(gprreg, _Rs_, 1);
 			}
+			else if (gprs >= 0)
+				xe_mov64_mr(hi ? &cpuRegs.HI.UD[(u8)(upper)] : &cpuRegs.LO.UD[(u8)(upper)], gprs);
 			else
 			{
-				/* force into a register, since we need to load it to write anyway */
-				gprs = _allocX86reg(X86TYPE_GPR, _Rs_, MODE_READ);
-				xe_mov64_mr(hi ? &cpuRegs.HI.UD[(u8)(upper)] : &cpuRegs.LO.UD[(u8)(upper)], gprs);
+				/* rs is dead and not in an XMM: a constant or memory. Go
+				 * through scratch; allocating it could spill a live value. */
+				_eeMoveGPRtoR64(XE_AX, _Rs_, 0);
+				xe_mov64_mr(hi ? &cpuRegs.HI.UD[(u8)(upper)] : &cpuRegs.LO.UD[(u8)(upper)], XE_AX);
 			}
 		}
 	}

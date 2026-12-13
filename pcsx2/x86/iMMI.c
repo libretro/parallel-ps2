@@ -1857,6 +1857,27 @@ void recPMULTW(void)
 {
 	recPMULT_words(1);
 }
+/* The parallel divides take Rs, Rt, LO and HI in XMM registers like the
+ * other MMI ops and move one word at a time through EAX/ECX/EDX, the
+ * scratch registers the allocator never hands out. LO and HI are written
+ * whole, so they are allocated write-only. */
+static void recPDIVload(int gpr, int xmm, int word)
+{
+	if (word)
+		xe_pextrd_rxi(gpr, xmm, word);
+	else
+		xe_movd_rx(gpr, xmm);
+}
+
+/* LO/HI hold 64-bit lanes; quotient and remainder are sign-extended in. */
+static void recPDIVstore64(int info, int hilo)
+{
+	xe_movsxd_rr(XE_AX, XE_AX);
+	xe_pinsrq(EEREC_LO, XE_AX, (u8)hilo);
+	xe_movsxd_rr(XE_DX, XE_DX);
+	xe_pinsrq(EEREC_HI, XE_DX, (u8)hilo);
+}
+
 /* PDIVW divides the signed words 0 and 2 of Rs by those of Rt, putting the */
 /* quotients in LO.SD[0..1] and the remainders in HI.SD[0..1], sign-extended. */
 /* Rd is not written. */
@@ -1866,7 +1887,7 @@ void recPMULTW(void)
 /* twice: INT_MIN / -1 is defined to give INT_MIN remainder 0 rather than */
 /* trapping, and division by zero gives quotient (dividend < 0) ? 1 : -1 with */
 /* the dividend as remainder. */
-static void recPDIVW_half(int hilo, int word)
+static void recPDIVW_half(int info, int hilo, int word)
 {
 	u8* end1 = NULL;
 	u8* end2;
@@ -1874,8 +1895,8 @@ static void recPDIVW_half(int hilo, int word)
 	u8* cont2;
 	u8* cont3;
 
-	xe_mov32_rm(XE_CX, &cpuRegs.GPR.r[_Rt_].UL[word]);
-	xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[word]);
+	recPDIVload(XE_CX, EEREC_T, word);
+	recPDIVload(XE_AX, EEREC_S, word);
 
 	/* INT_MIN / -1: quotient stays 0x80000000, remainder 0. x86 would raise */
 	/* #DE here, so the case has to be branched around rather than divided. */
@@ -1907,34 +1928,15 @@ static void recPDIVW_half(int hilo, int word)
 	xe_fwd_set8(end1);
 	xe_fwd_set8(end2);
 
-	/* LO/HI hold 64-bit lanes; both results are sign-extended into them. */
-	xe_movsxd_rr(XE_AX, XE_AX);
-	xe_mov64_mr(&cpuRegs.LO.UD[hilo], XE_AX);
-	xe_movsxd_rr(XE_DX, XE_DX);
-	xe_mov64_mr(&cpuRegs.HI.UD[hilo], XE_DX);
+	recPDIVstore64(info, hilo);
 }
 
 void recPDIVW(void)
 {
-	/* Flush everything the sequence reads or clobbers: it works out of */
-	/* memory and needs eax, ecx and edx. Same preamble recMADD uses. */
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	/* Const-propagated registers do not live in cpuRegs.GPR.r[] until they */
-	/* are flushed there, and none of the deletes above does that -- recMADD */
-	/* checks GPR_IS_CONST1 after the very same sequence for exactly this */
-	/* reason. Materialise them instead, which also covers the four-word case */
-	/* below where the manual check would only cover the low half. */
-	_flushConstReg(_Rs_);
-	_flushConstReg(_Rt_);
-
-	recPDIVW_half(0, 0);
-	recPDIVW_half(1, 2);
+	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
+	recPDIVW_half(info, 0, 0);
+	recPDIVW_half(info, 1, 2);
+	_clearNeededXMMregs();
 }
 
 /* PDIVBW divides all four words of Rs by a single divisor: halfword 0 of Rt, */
@@ -1944,7 +1946,7 @@ void recPDIVW(void)
 /* Both interpreter tests fall out of the sign-extended divisor in ECX: */
 /* Rt.US[0] == 0xffff is ECX == -1, and Rt.US[0] == 0 is ECX == 0. IDIV does */
 /* not clobber ECX, so the divisor is loaded once for all four lanes. */
-static void recPDIVBW_lane(int n)
+static void recPDIVBW_lane(int info, int n)
 {
 	u8* end1;
 	u8* end2;
@@ -1952,7 +1954,7 @@ static void recPDIVBW_lane(int n)
 	u8* cont2;
 	u8* cont3;
 
-	xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[n]);
+	recPDIVload(XE_AX, EEREC_S, n);
 
 	xe_cmp32_ri(XE_AX, 0x80000000);
 	xe_fwd_jcc8(Jcc_NotEqual, cont1);
@@ -1979,32 +1981,20 @@ static void recPDIVBW_lane(int n)
 	xe_fwd_set8(end1);
 	xe_fwd_set8(end2);
 
-	xe_mov32_mr(&cpuRegs.LO.UL[n], XE_AX);
-	xe_mov32_mr(&cpuRegs.HI.UL[n], XE_DX);
+	xe_pinsrd(EEREC_LO, XE_AX, (u8)n);
+	xe_pinsrd(EEREC_HI, XE_DX, (u8)n);
 }
 
 void recPDIVBW(void)
 {
+	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
 	int n;
 
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	/* Const-propagated registers do not live in cpuRegs.GPR.r[] until they */
-	/* are flushed there, and none of the deletes above does that -- recMADD */
-	/* checks GPR_IS_CONST1 after the very same sequence for exactly this */
-	/* reason. Materialise them instead, which also covers the four-word case */
-	/* below where the manual check would only cover the low half. */
-	_flushConstReg(_Rs_);
-	_flushConstReg(_Rt_);
-
-	xe_movsx32_rm16(XE_CX, &cpuRegs.GPR.r[_Rt_].US[0]);
+	xe_movd_rx(XE_CX, EEREC_T);
+	xe_movsx32_r16(XE_CX, XE_CX);
 	for (n = 0; n < 4; n++)
-		recPDIVBW_lane(n);
+		recPDIVBW_lane(info, n);
+	_clearNeededXMMregs();
 }
 
 /* upper word of each doubleword in LO and HI is undocumented/undefined */
@@ -2480,13 +2470,13 @@ void recPMADDUW(void)
 /* with EDX zeroed a 32-bit unsigned divide can only fault on a zero divisor */
 /* -- so only that one branch is needed. The interpreter casts each result to */
 /* s32 before storing into the 64-bit LO/HI lane, so both sign-extend. */
-static void recPDIVUW_half(int hilo, int word)
+static void recPDIVUW_half(int info, int hilo, int word)
 {
 	u8* cont;
 	u8* end;
 
-	xe_mov32_rm(XE_CX, &cpuRegs.GPR.r[_Rt_].UL[word]);
-	xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[word]);
+	recPDIVload(XE_CX, EEREC_T, word);
+	recPDIVload(XE_AX, EEREC_S, word);
 
 	xe_cmp32_ri(XE_CX, 0);
 	xe_fwd_jcc8(Jcc_NotEqual, cont);
@@ -2501,31 +2491,15 @@ static void recPDIVUW_half(int hilo, int word)
 
 	xe_fwd_set8(end);
 
-	xe_movsxd_rr(XE_AX, XE_AX);
-	xe_mov64_mr(&cpuRegs.LO.UD[hilo], XE_AX);
-	xe_movsxd_rr(XE_DX, XE_DX);
-	xe_mov64_mr(&cpuRegs.HI.UD[hilo], XE_DX);
+	recPDIVstore64(info, hilo);
 }
 
 void recPDIVUW(void)
 {
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	/* Const-propagated registers do not live in cpuRegs.GPR.r[] until they */
-	/* are flushed there, and none of the deletes above does that -- recMADD */
-	/* checks GPR_IS_CONST1 after the very same sequence for exactly this */
-	/* reason. Materialise them instead, which also covers the four-word case */
-	/* below where the manual check would only cover the low half. */
-	_flushConstReg(_Rs_);
-	_flushConstReg(_Rt_);
-
-	recPDIVUW_half(0, 0);
-	recPDIVUW_half(1, 2);
+	const int info = eeRecompileCodeXMM(XMMINFO_READS | XMMINFO_READT | XMMINFO_WRITELO | XMMINFO_WRITEHI);
+	recPDIVUW_half(info, 0, 0);
+	recPDIVUW_half(info, 1, 2);
+	_clearNeededXMMregs();
 }
 
 void recPEXCW(void)

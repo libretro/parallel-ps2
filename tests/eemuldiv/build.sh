@@ -8,7 +8,7 @@ CC=${CC:-cc}
 SANFLAGS="${SANFLAGS:-}"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
 
-echo "== EE recompiler DIV/MULT/MADD families, emitted and run =="
+echo "== EE recompiler mult/div, HI/LO moves and MMI divides, emitted and run =="
 case "$(uname -m 2>/dev/null)" in
   x86_64|amd64|AMD64) ;;
   *) echo "  skipped: the emitted code is x86-64"; exit 0 ;;
@@ -23,7 +23,7 @@ OBJ="$DIR/.obj"
 rm -rf "$OBJ" && mkdir -p "$OBJ"
 # The real register allocator, so values held in x86 and XMM registers
 # take the paths a block takes.
-for c in x86/ix86-32/iR5900MultDiv x86/ix86-32/iR5900Templates x86/ix86-32/iCore-32 x86/iCore; do
+for c in x86/ix86-32/iR5900MultDiv x86/ix86-32/iR5900Move x86/iMMI x86/ix86-32/iR5900Templates x86/ix86-32/iCore-32 x86/iCore; do
 	"$CC" -std=gnu89 -O2 -g -w -D__LIBRETRO__ $SANFLAGS $INC -c "$ROOT/pcsx2/$c.c" -o "$OBJ/$(basename $c).o"
 done
 "$CC" -std=gnu89 -O2 -g -Wall -Wno-unused-function -D__LIBRETRO__ $SANFLAGS $INC -c "$DIR/main.c" -o "$OBJ/main.o"
