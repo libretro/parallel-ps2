@@ -15,8 +15,8 @@
 # cross compiler, e.g. the arm64 core under qemu-user:
 #   CC=aarch64-linux-gnu-gcc LRPS2_RUN="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
 #   VUCLAMPSRC_ARGS=micro
-# (micro: the EE audit exec does not run the arm64 recompiler under
-# qemu-user, so the COP2 macro half is left to the x86-64 run.)
+# (micro: under qemu-user the COP2 macro third takes about an hour;
+# micro mode runs the same arm64 VU emitters.)
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)

@@ -22,8 +22,8 @@
  * with the VU accurate add/sub and exact multiply options off and on.
  *
  * Usage: vuclampsrc <path-to-core> <scratch-dir> [micro]
- *   micro: VU0/VU1 micro mode only, for a core whose EE audit exec cannot
- *   run the recompiler (the arm64 one under qemu-user). */
+ *   micro: VU0/VU1 micro mode only. Under qemu-user the COP2 macro third
+ *   takes about an hour; micro mode runs the same arm64 VU emitters. */
 
 #include <stdio.h>
 #include <stdlib.h>

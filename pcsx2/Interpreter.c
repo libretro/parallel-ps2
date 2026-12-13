@@ -29,6 +29,8 @@ u32 cpuBlockCycles = 0;			/* 3 bit fixed point version of cycle count (shared wi
 static u32 cpuBlockCycles = 0;		/* 3 bit fixed point version of cycle count */
 #endif
 static bool intExitExecution = false;
+/* Set while eeExecuteLoop holds a valid intJmpBuf. */
+static bool intInExecute = false;
 static fastjmp_buf intJmpBuf;
 static u32 intLastBranchTo;
 
@@ -452,7 +454,10 @@ static void intSafeExitExecution(void)
 {
 	/* If we're currently processing events, we can't safely jump out of the interpreter here, because we'll */
 	/* leave things in an inconsistent state. So instead, we flag it for exiting once cpuEventTest() returns. */
-	if (eeEventTestIsActive)
+	/* Outside Execute there is no jump buffer to return through: the flag
+	 * makes the next Execute stop at its first event test, as a pre-armed
+	 * exit does on the x86 recompiler. */
+	if (eeEventTestIsActive || !intInExecute)
 		intExitExecution = true;
 	else
 		fastjmp_jmp(&intJmpBuf, 1);
@@ -489,7 +494,11 @@ static void eeExecuteLoop(void)
 	/* This will come back as zero the first time it runs, or on instruction cancel. */
 	/* It will come back as nonzero when we exit execution. */
 	if (fastjmp_set(&intJmpBuf) != 0)
+	{
+		intInExecute = false;
 		return;
+	}
+	intInExecute = true;
 
 	/* I hope this doesn't cause issues with the optimizer... infinite loop with a constant expression. */
 	for (;;)

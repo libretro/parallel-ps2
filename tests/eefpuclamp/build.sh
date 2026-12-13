@@ -12,6 +12,10 @@
 #
 # The harness is not built with SANITIZER: what it checks happens inside
 # the core, which is built separately.
+#
+# A core for another architecture runs through LRPS2_RUN, with CC its
+# cross compiler, e.g. the arm64 core under qemu-user:
+#   CC=aarch64-linux-gnu-gcc LRPS2_RUN="qemu-aarch64 -L /usr/aarch64-linux-gnu"
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -29,8 +33,8 @@ ${CC:-cc} -std=c89 -pedantic -Wall -Wno-long-long -O2 \
 echo "built: $DIR/eefpuclamp"
 
 case "$(uname -m)" in
-	x86_64|amd64|AMD64) ;;
-	*) echo "skip: the x86-64 recompiler is what this checks"; exit 0 ;;
+	x86_64|amd64|AMD64|aarch64|arm64) ;;
+	*) echo "skip: the x86-64 and arm64 recompilers are what this checks"; exit 0 ;;
 esac
 if [ ! -f "$CORE" ]; then
 	echo "skip: no core at $CORE (build it, or set LRPS2_CORE)"
@@ -39,4 +43,4 @@ fi
 
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
-"$DIR/eefpuclamp" "$CORE" "$SCRATCH"
+${LRPS2_RUN:-} "$DIR/eefpuclamp" "$CORE" "$SCRATCH"

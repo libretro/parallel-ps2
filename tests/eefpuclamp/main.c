@@ -297,6 +297,7 @@ int main(int argc, char** argv)
 	ee_prep_t* ee_prep;
 	ee_exec_t* ee_exec;
 	ee_clamp_t* ee_clamp;
+	retro_simple_t* game_started;
 	int acc, clamp, interp;
 	unsigned op, park, cache, shape;
 
@@ -341,6 +342,7 @@ int main(int argc, char** argv)
 	ee_prep         = (ee_prep_t*)xp_sym(h, "ps2_audit_ee_prep");
 	ee_exec         = (ee_exec_t*)xp_sym(h, "ps2_audit_ee_exec");
 	ee_clamp        = (ee_clamp_t*)xp_sym(h, "ps2_audit_ee_clamp");
+	game_started    = (retro_simple_t*)xp_sym(h, "ps2_audit_ee_game_started");
 	if (!set_environment || !init_fn || !deinit_fn || !unload_game || !load_game ||
 		!set_video || !ee_prep || !ee_exec || !ee_clamp)
 	{
@@ -362,6 +364,9 @@ int main(int argc, char** argv)
 			fprintf(stderr, "eefpuclamp: retro_load_game failed\n");
 			return 3;
 		}
+		/* the arm64 EE runs its JIT only past a game's entry point */
+		if (game_started)
+			game_started();
 		for (clamp = 0; clamp <= 3; clamp++)
 		{
 			ee_clamp(clamp);

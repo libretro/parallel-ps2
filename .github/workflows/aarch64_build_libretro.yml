@@ -24,7 +24,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,7 @@ jobs:
         if: matrix.name == 'linux-aarch64-gles'
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-aarch64-linux-gnu ninja-build
+          sudo apt-get install -y g++-aarch64-linux-gnu ninja-build qemu-user
 
       - name: Install ninja
         if: matrix.abi
@@ -78,3 +78,14 @@ jobs:
 
       - name: Build
         run: cmake --build build --target pcsx2_libretro -- -j"$(nproc)"
+
+      # The cross-built core's recompilers run under qemu-user. The EE
+      # suite drives the arm64 EE recompiler through the audit exports
+      # (a pre-armed exit once jumped through an unset jump buffer there).
+      - name: Run the EE FPU clamp suite on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_RUN: qemu-aarch64 -L /usr/aarch64-linux-gnu
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+        run: sh tests/eefpuclamp/build.sh
