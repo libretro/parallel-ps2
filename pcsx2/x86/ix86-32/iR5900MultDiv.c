@@ -171,7 +171,8 @@ static void recMULT_const(void)
 	recWritebackConstHILO(res, 1, 0);
 }
 
-static void recMULTsuper(int info, int sign, int upper, int process)
+/* EDX:EAX = rs * rt, operands from their registers, immediates or memory. */
+static void recMULTemit(int info, int sign, int process)
 {
 	/* TODO(Stenzek): Use MULX where available. */
 	if (process & PROCESS_CONSTS)
@@ -203,7 +204,11 @@ static void recMULTsuper(int info, int sign, int upper, int process)
 		else
 			if (sign) xe_imul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]); else xe_mul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]);
 	}
+}
 
+static void recMULTsuper(int info, int sign, int upper, int process)
+{
+	recMULTemit(info, sign, process);
 	recWritebackHILO(info, 1, upper);
 }
 
@@ -496,181 +501,87 @@ static void recDIVU1_constt(int info)
 
 EERECOMPILE_CODERC0(DIVU1, /*XMMINFO_READS |*/ XMMINFO_READT);
 
-/* TODO(Stenzek): All of these :( */
+/* // MADD */
 
-static void writeBackMAddToHiLoRd(int hiloID)
+/* EDX:EAX += HI:LO of one pipeline, read where the allocator holds it.
+ * An x86 register only ever caches pipeline 0. ECX is scratch, and
+ * neither MOVD nor PEXTRD touches the carry between the ADD and ADC. */
+static void recMADDaccumulate(int upper)
 {
-	/* eax -> LO, edx -> HI */
-	xe_cdqe();
+	const int xlo = upper ? -1 : _checkX86reg(X86TYPE_GPR, XMMGPR_LO, MODE_READ);
+	const int xhi = upper ? -1 : _checkX86reg(X86TYPE_GPR, XMMGPR_HI, MODE_READ);
+	const int mlo = (xlo < 0) ? _checkXMMreg(XMMTYPE_GPRREG, XMMGPR_LO, MODE_READ) : -1;
+	const int mhi = (xhi < 0) ? _checkXMMreg(XMMTYPE_GPRREG, XMMGPR_HI, MODE_READ) : -1;
+
+	if (xlo >= 0)
+		xe_add32_rr(XE_AX, xlo);
+	else if (mlo >= 0)
+	{
+		if (upper)
+			xe_pextrd_rxi(XE_CX, mlo, 2);
+		else
+			xe_movd_rx(XE_CX, mlo);
+		xe_add32_rr(XE_AX, XE_CX);
+	}
+	else
+		xe_add32_rm(XE_AX, &cpuRegs.LO.UL[upper * 2]);
+
+	if (xhi >= 0)
+		xe_adc32_rr(XE_DX, xhi);
+	else if (mhi >= 0)
+	{
+		if (upper)
+			xe_pextrd_rxi(XE_CX, mhi, 2);
+		else
+			xe_movd_rx(XE_CX, mhi);
+		xe_adc32_rr(XE_DX, XE_CX);
+	}
+	else
+		xe_adc32_rm(XE_DX, &cpuRegs.HI.UL[upper * 2]);
+}
+
+/* Both operands constant. Rd is not: it takes LO, which is not known. */
+static void recMADDconst(int sign, int upper)
+{
+	const u64 res = sign
+		? (u64)((s64)g_cpuConstRegs[_Rs_].SL[0] * (s64)g_cpuConstRegs[_Rt_].SL[0])
+		: (u64)g_cpuConstRegs[_Rs_].UL[0] * (u64)g_cpuConstRegs[_Rt_].UL[0];
+
 	if (_Rd_)
-	{
-		_eeOnWriteReg(_Rd_, 1);
-		_deleteEEreg(_Rd_, 0);
-		xe_mov64_mr(&cpuRegs.GPR.r[_Rd_].UD[0], XE_AX);
-	}
-	xe_mov64_mr(&cpuRegs.LO.UD[hiloID], XE_AX);
-
-	xe_movsxd_rr(XE_AX, XE_DX);
-	xe_mov64_mr(&cpuRegs.HI.UD[hiloID], XE_AX);
+		GPR_DEL_CONST(_Rd_);
+	xe_mov32_ri(XE_AX, (u32)res);
+	xe_mov32_ri(XE_DX, (u32)(res >> 32));
+	recMADDaccumulate(upper);
+	recWritebackHILO(0, 1, upper);
 }
 
-static void addConstantAndWriteBackToHiLoRd(int hiloID, u64 constant)
+static void recMADDsuper(int info, int sign, int upper, int process)
 {
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-
-	xe_mov32_rm(XE_AX, &cpuRegs.LO.UL[hiloID * 2]);
-	xe_mov32_rm(XE_DX, &cpuRegs.HI.UL[hiloID * 2]);
-	xe_add32_ri(XE_AX, (u32)(constant & 0xffffffff));
-	xe_adc32_ri(XE_DX, (u32)(constant >> 32));
-	writeBackMAddToHiLoRd(hiloID);
+	recMULTemit(info, sign, process);
+	recMADDaccumulate(upper);
+	recWritebackHILO(info, 1, upper);
 }
 
-static void addEaxEdxAndWriteBackToHiLoRd(int hiloID)
-{
-	xe_add32_rm(XE_AX, &cpuRegs.LO.UL[hiloID * 2]);
-	xe_adc32_rm(XE_DX, &cpuRegs.HI.UL[hiloID * 2]);
+static void recMADD_const(void) { recMADDconst(1, 0); }
+static void recMADD_(int info) { recMADDsuper(info, 1, 0, 0); }
+static void recMADD_consts(int info) { recMADDsuper(info, 1, 0, PROCESS_CONSTS); }
+static void recMADD_constt(int info) { recMADDsuper(info, 1, 0, PROCESS_CONSTT); }
+EERECOMPILE_CODERC0(MADD, XMMINFO_READS | XMMINFO_READT | (_Rd_ ? XMMINFO_WRITED : 0));
 
-	writeBackMAddToHiLoRd(hiloID);
-}
+static void recMADDU_const(void) { recMADDconst(0, 0); }
+static void recMADDU_(int info) { recMADDsuper(info, 0, 0, 0); }
+static void recMADDU_consts(int info) { recMADDsuper(info, 0, 0, PROCESS_CONSTS); }
+static void recMADDU_constt(int info) { recMADDsuper(info, 0, 0, PROCESS_CONSTT); }
+EERECOMPILE_CODERC0(MADDU, XMMINFO_READS | XMMINFO_READT | (_Rd_ ? XMMINFO_WRITED : 0));
 
-void recMADD(void)
-{
-	if (GPR_IS_CONST2(_Rs_, _Rt_))
-	{
-		u64 result = ((s64)g_cpuConstRegs[_Rs_].SL[0] * (s64)g_cpuConstRegs[_Rt_].SL[0]);
-		addConstantAndWriteBackToHiLoRd(0, result);
-		return;
-	}
+static void recMADD1_const(void) { recMADDconst(1, 1); }
+static void recMADD1_(int info) { recMADDsuper(info, 1, 1, 0); }
+static void recMADD1_consts(int info) { recMADDsuper(info, 1, 1, PROCESS_CONSTS); }
+static void recMADD1_constt(int info) { recMADDsuper(info, 1, 1, PROCESS_CONSTT); }
+EERECOMPILE_CODERC0(MADD1, XMMINFO_READS | XMMINFO_READT | (_Rd_ ? XMMINFO_WRITED : 0));
 
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	if (GPR_IS_CONST1(_Rs_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rs_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-	else if (GPR_IS_CONST1(_Rt_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rt_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]);
-	}
-	else
-	{
-		xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-
-	addEaxEdxAndWriteBackToHiLoRd(0);
-}
-
-void recMADDU(void)
-{
-	if (GPR_IS_CONST2(_Rs_, _Rt_))
-	{
-		u64 result = ((u64)g_cpuConstRegs[_Rs_].UL[0] * (u64)g_cpuConstRegs[_Rt_].UL[0]);
-		addConstantAndWriteBackToHiLoRd(0, result);
-		return;
-	}
-
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	if (GPR_IS_CONST1(_Rs_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rs_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-	else if (GPR_IS_CONST1(_Rt_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rt_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]);
-	}
-	else
-	{
-		xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-
-	addEaxEdxAndWriteBackToHiLoRd(0);
-}
-
-void recMADD1(void)
-{
-	if (GPR_IS_CONST2(_Rs_, _Rt_))
-	{
-		u64 result = ((s64)g_cpuConstRegs[_Rs_].SL[0] * (s64)g_cpuConstRegs[_Rt_].SL[0]);
-		addConstantAndWriteBackToHiLoRd(1, result);
-		return;
-	}
-
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	if (GPR_IS_CONST1(_Rs_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rs_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-	else if (GPR_IS_CONST1(_Rt_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rt_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]);
-	}
-	else
-	{
-		xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[0]);
-		xe_imul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-
-	addEaxEdxAndWriteBackToHiLoRd(1);
-}
-
-void recMADDU1(void)
-{
-	if (GPR_IS_CONST2(_Rs_, _Rt_))
-	{
-		u64 result = ((u64)g_cpuConstRegs[_Rs_].UL[0] * (u64)g_cpuConstRegs[_Rt_].UL[0]);
-		addConstantAndWriteBackToHiLoRd(1, result);
-		return;
-	}
-
-	_deleteEEreg(XMMGPR_LO, 1);
-	_deleteEEreg(XMMGPR_HI, 1);
-	_deleteGPRtoX86reg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoX86reg(_Rt_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rs_, DELETE_REG_FLUSH);
-	_deleteGPRtoXMMreg(_Rt_, DELETE_REG_FLUSH);
-
-	if (GPR_IS_CONST1(_Rs_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rs_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-	else if (GPR_IS_CONST1(_Rt_))
-	{
-		xe_mov32_ri(XE_AX, g_cpuConstRegs[_Rt_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rs_].UL[0]);
-	}
-	else
-	{
-		xe_mov32_rm(XE_AX, &cpuRegs.GPR.r[_Rs_].UL[0]);
-		xe_mul32_m(&cpuRegs.GPR.r[_Rt_].UL[0]);
-	}
-
-	addEaxEdxAndWriteBackToHiLoRd(1);
-}
-
+static void recMADDU1_const(void) { recMADDconst(0, 1); }
+static void recMADDU1_(int info) { recMADDsuper(info, 0, 1, 0); }
+static void recMADDU1_consts(int info) { recMADDsuper(info, 0, 1, PROCESS_CONSTS); }
+static void recMADDU1_constt(int info) { recMADDsuper(info, 0, 1, PROCESS_CONSTT); }
+EERECOMPILE_CODERC0(MADDU1, XMMINFO_READS | XMMINFO_READT | (_Rd_ ? XMMINFO_WRITED : 0));

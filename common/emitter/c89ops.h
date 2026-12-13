@@ -174,6 +174,7 @@
 #define XE_G1_RR_(name, opn, cxx, w, RT) \
 	/* nothing -- expanded manually below for twin fidelity */
 #define xe_add32_rr(dst, src)  do { XE_OPEN(); E_G1_RR(xep, 0, 0, (dst), (src)); XE_CLOSE(); } while (0)
+#define xe_adc32_rr(dst, src)  do { XE_OPEN(); E_G1_RR(xep, 0, 2, (dst), (src)); XE_CLOSE(); } while (0)
 #define xe_add64_rr(dst, src)  do { XE_OPEN(); E_G1_RR(xep, 1, 0, (dst), (src)); XE_CLOSE(); } while (0)
 #define xe_sub32_rr(dst, src)  do { XE_OPEN(); E_G1_RR(xep, 0, 5, (dst), (src)); XE_CLOSE(); } while (0)
 #define xe_sub64_rr(dst, src)  do { XE_OPEN(); E_G1_RR(xep, 1, 5, (dst), (src)); XE_CLOSE(); } while (0)

@@ -1,14 +1,21 @@
-/*  The x86 EE recompiler's DIV/DIVU/DIV1/DIVU1, run as emitted code.
+/*  The x86 EE recompiler's multiply and divide ops, run as emitted code.
  *
- *  Links the real pcsx2/x86/ix86-32/iR5900MultDiv.c, emits each op through
- *  each of its four entry points (both operands constant, rs constant, rt
- *  constant, neither), runs the code and checks HI and LO against the
- *  interpreter's semantics (intDIV, intDIV1 and friends), which match
- *  console captures (PCSX2/pcsx2#15252, SCPH-77001).
+ *  Links the real iR5900MultDiv.c with the real register allocator
+ *  (iCore.c, iCore-32.c, iR5900Templates.c), emits DIV, DIVU, MULT, MULTU,
+ *  MADD, MADDU and their pipeline-1 forms through every entry point (both
+ *  operands constant, rs constant, rt constant, neither), runs the code and
+ *  checks HI, LO and rd against the interpreter's semantics
+ *  (R5900OpcodeImpl.c, MMI.c).
  *
- *  The allocator stubs hand out no registers, so every result goes
- *  through memory and lands in cpuRegs where it can be read back. The
- *  other pipeline's HI/LO lane is seeded and must come back untouched.
+ *  Each case first places rs, rt, LO and HI the way a block might have
+ *  left them -- in memory, in an x86 register or in an XMM register --
+ *  then overwrites their copies in memory with poison, so a read of a
+ *  stale memory copy shows up as a wrong result. The placed registers are
+ *  dirty and the final flush writes them back, which also proves the
+ *  other pipeline's lane comes back untouched.
+ *
+ *  Constant-folded DIV/DIV1 sign-extended a negative quotient over HI
+ *  (PCSX2/pcsx2#15252).
  *
  *  x86-64 only: the emitted code is x86 machine code.
  */
@@ -16,6 +23,9 @@
 #include "Common.h"
 #include "R5900OpcodeTables.h"
 #include "x86/iR5900.h"
+#include "x86/iR3000A.h"
+#include "VU.h"
+#include "Config.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -28,53 +38,97 @@
 #endif
 
 PCSX2_ALIGN(16) cpuRegisters cpuRegs;
+PCSX2_ALIGN(16) fpuRegisters fpuRegs;
+PCSX2_ALIGN(16) psxRegisters psxRegs;
+VURegs vuRegs[2];
+Pcsx2Config EmuConfig;
 GPR_reg64 g_cpuConstRegs[32];
 u32 g_cpuHasConstReg, g_cpuFlushedConstReg;
-static EEINST s_inst;
-EEINST* g_pCurInstInfo = &s_inst;
-PCSX2_THREAD_LOCAL u8* x86Ptr PCSX2_TLS_INITIAL_EXEC;
+u32 g_psxConstRegs[32];
+u32 g_psxHasConstReg, g_psxFlushedConstReg;
+static EEINST s_inst[2];
+retro_log_printf_t log_cb;
 
-void recDIV(void);
-void recDIVU(void);
-void recDIV1(void);
-void recDIVU1(void);
+void mVUFreeCOP2GPR(int hostreg) { (void)hostreg; }
+void mVUFreeCOP2XMMreg(int hostreg) { (void)hostreg; }
+int mVUIsReservedCOP2(int hostreg) { (void)hostreg; return 0; }
 
-/* Which entry point eeRecompileCodeRC0 takes. */
-enum { FORM_CONST, FORM_CONSTS, FORM_CONSTT, FORM_REG, FORM_COUNT };
-static const char* const kFormName[FORM_COUNT] = { "const", "consts", "constt", "reg" };
-static int s_form;
-
-int _allocX86reg(int type, int reg, int mode) { (void)type; (void)reg; (void)mode; return -1; }
-int _checkX86reg(int type, int reg, int mode) { (void)type; (void)reg; (void)mode; return -1; }
-int _allocGPRtoXMMreg(int gprreg, int mode) { (void)gprreg; (void)mode; return -1; }
-int _checkXMMreg(int type, int reg, int mode) { (void)type; (void)reg; (void)mode; return -1; }
-void _deleteGPRtoX86reg(int reg, int flush) { (void)reg; (void)flush; }
-void _deleteGPRtoXMMreg(int reg, int flush) { (void)reg; (void)flush; }
-void _deleteEEreg(int reg, int flush) { (void)reg; (void)flush; }
-void _eeOnWriteReg(int reg, int signext) { (void)reg; (void)signext; }
-
+/* Transcribed from ix86-32/iR5900-32.c, which drags in the whole rec. */
 void _eeMoveGPRtoR64(int to, int fromgpr, int allow_preload)
 {
-	(void)allow_preload;
-	xe_mov64_rm(to, &cpuRegs.GPR.r[fromgpr].UD[0]);
-}
-
-void eeRecompileCodeRC0(R5900FNPTR constcode, R5900FNPTR_INFO constscode,
-	R5900FNPTR_INFO consttcode, R5900FNPTR_INFO noconstcode, int xmminfo)
-{
-	(void)xmminfo;
-	switch (s_form)
+	if (fromgpr == 0)
+		xe_xor32_rr(to, to);
+	else if (GPR_IS_CONST1(fromgpr))
+		xe_mov64_ri(to, g_cpuConstRegs[fromgpr].UD[0]);
+	else
 	{
-		case FORM_CONST:  constcode(); break;
-		case FORM_CONSTS: constscode(0); break;
-		case FORM_CONSTT: consttcode(0); break;
-		default:          noconstcode(0); break;
+		int x86reg = _checkX86reg(X86TYPE_GPR, fromgpr, MODE_READ);
+		int xmmreg = _checkXMMreg(XMMTYPE_GPRREG, fromgpr, MODE_READ);
+
+		if (allow_preload && x86reg < 0 && xmmreg < 0)
+		{
+			if (EEINST_XMMUSEDTEST(fromgpr))
+				xmmreg = _allocGPRtoXMMreg(fromgpr, MODE_READ);
+			else if (EEINST_USEDTEST(fromgpr))
+				x86reg = _allocX86reg(X86TYPE_GPR, fromgpr, MODE_READ);
+		}
+
+		if (x86reg >= 0)
+			xe_mov64_rr(to, x86reg);
+		else if (xmmreg >= 0)
+			xe_movq_rx(to, xmmreg);
+		else
+			xe_mov64_rm(to, &cpuRegs.GPR.r[fromgpr].UD[0]);
 	}
 }
+
+void recDIV(void); void recDIVU(void); void recDIV1(void); void recDIVU1(void);
+void recMULT(void); void recMULTU(void); void recMULT1(void); void recMULTU1(void);
+void recMADD(void); void recMADDU(void); void recMADD1(void); void recMADDU1(void);
+
+enum { K_DIV, K_MULT, K_MADD };
+static const struct { const char* name; void (*fn)(void); int kind, sign, upper; } kOps[] = {
+	{ "DIV",    recDIV,    K_DIV,  1, 0 }, { "DIVU",   recDIVU,   K_DIV,  0, 0 },
+	{ "DIV1",   recDIV1,   K_DIV,  1, 1 }, { "DIVU1",  recDIVU1,  K_DIV,  0, 1 },
+	{ "MULT",   recMULT,   K_MULT, 1, 0 }, { "MULTU",  recMULTU,  K_MULT, 0, 0 },
+	{ "MULT1",  recMULT1,  K_MULT, 1, 1 }, { "MULTU1", recMULTU1, K_MULT, 0, 1 },
+	{ "MADD",   recMADD,   K_MADD, 1, 0 }, { "MADDU",  recMADDU,  K_MADD, 0, 0 },
+	{ "MADD1",  recMADD1,  K_MADD, 1, 1 }, { "MADDU1", recMADDU1, K_MADD, 0, 1 },
+};
+
+enum { FORM_CONST, FORM_CONSTS, FORM_CONSTT, FORM_REG, FORM_COUNT };
+static const char* const kFormName[FORM_COUNT] = { "const", "consts", "constt", "reg" };
+
+/* Where the inputs live before the op, and what is used after it. */
+#define P_S_X86   0x001
+#define P_S_XMM   0x002
+#define P_T_X86   0x004
+#define P_T_XMM   0x008
+#define P_LO_X86  0x010
+#define P_LO_XMM  0x020
+#define P_HI_X86  0x040
+#define P_HI_XMM  0x080
+#define P_USED    0x100 /* rs, rt, rd, LO and HI live after the op */
+#define P_XMMHINT 0x200 /* ... in XMM ops */
+#define P_RD_RS   0x400 /* rd == rs, rs dead after: the template renames */
+#define P_RD_ZERO 0x800
+static const unsigned kPlace[] = {
+	0,
+	P_S_X86 | P_T_X86 | P_LO_X86 | P_HI_X86 | P_USED,
+	P_S_XMM | P_T_XMM | P_LO_XMM | P_HI_XMM | P_USED | P_XMMHINT,
+	P_S_X86 | P_T_XMM | P_LO_X86 | P_HI_XMM | P_USED,
+	P_S_XMM | P_T_X86 | P_LO_XMM | P_HI_X86,
+	P_S_X86 | P_RD_RS | P_LO_X86 | P_HI_X86 | P_USED,
+	P_RD_ZERO | P_LO_XMM | P_HI_XMM | P_USED | P_XMMHINT,
+	P_USED | P_XMMHINT,
+};
+
+#define POISON 0xDEADBEEFCAFEF00Dull
 
 /* Code buffer in .bss, next to cpuRegs, so every operand is in rel32 reach. */
 #define CODE_SIZE 65536
 static u8 s_code[CODE_SIZE + 65536];
+PCSX2_ALIGN(16) static u8 s_xmmsave[10 * 16];
 
 static u8* code_buffer(void)
 {
@@ -90,25 +144,76 @@ static u8* code_buffer(void)
 	return p;
 }
 
-#define SEED_HI0 0x0123456789ABCDEFull
-#define SEED_LO0 0x123456789ABCDEF0ull
-#define SEED_HI1 0x23456789ABCDEF01ull
-#define SEED_LO1 0x456789ABCDEF0123ull
-
-/* Interpreter semantics: intDIV/intDIVU in R5900OpcodeImpl.c, intDIV1/intDIVU1 in MMI.c. */
-static void expect(int sign, u32 a, u32 b, s64* lo, s64* hi)
+static void emit_bytes(const u8* b, size_t n)
 {
-	if (sign)
+	memcpy(x86Ptr, b, n);
+	x86Ptr += n;
+}
+
+/* push/pop every callee-saved GPR, and xmm6-15 for Win64. */
+static void emit_prologue(void)
+{
+	static const u8 push[] = { 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
+	int i;
+	emit_bytes(push, sizeof(push));
+	for (i = 6; i < 16; i++)
+		xe_movdqa_mx(&s_xmmsave[(i - 6) * 16], i);
+}
+
+static void emit_epilogue(void)
+{
+	static const u8 pop[] = { 0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5f, 0x5e, 0x5d, 0x5b, 0xc3 };
+	int i;
+	for (i = 6; i < 16; i++)
+		xe_movdqa_xm(i, &s_xmmsave[(i - 6) * 16]);
+	emit_bytes(pop, sizeof(pop));
+}
+
+static GPR_reg* gpr_ptr(int gpr)
+{
+	return gpr == XMMGPR_LO ? &cpuRegs.LO : gpr == XMMGPR_HI ? &cpuRegs.HI : &cpuRegs.GPR.r[gpr];
+}
+
+static void place(int gpr, int x86, int xmm, int lanes)
+{
+	GPR_reg* m = gpr_ptr(gpr);
+	if (x86)
+		_allocX86reg(X86TYPE_GPR, gpr, MODE_READ | MODE_WRITE);
+	else if (xmm)
+		_allocGPRtoXMMreg(gpr, MODE_READ | MODE_WRITE);
+	else
+		return;
+	/* The register holds the value now; the memory copy is stale. */
+	xe_mov64_mi(&m->UD[0], XE_AX, POISON);
+	if (xmm && lanes > 1)
+		xe_mov64_mi(&m->UD[1], XE_AX, POISON);
+}
+
+static void expect(int op, u32 a, u32 b, u64 lo_in, u64 hi_in, s64* lo, s64* hi)
+{
+	const int sign = kOps[op].sign;
+	if (kOps[op].kind == K_DIV)
 	{
-		const s32 sa = (s32)a, sb = (s32)b;
-		if (a == 0x80000000u && b == 0xffffffffu) { *lo = (s32)0x80000000; *hi = 0; }
-		else if (sb != 0) { *lo = sa / sb; *hi = sa % sb; }
-		else { *lo = (sa < 0) ? 1 : -1; *hi = sa; }
+		if (sign)
+		{
+			const s32 sa = (s32)a, sb = (s32)b;
+			if (a == 0x80000000u && b == 0xffffffffu) { *lo = (s32)0x80000000; *hi = 0; }
+			else if (sb != 0) { *lo = sa / sb; *hi = sa % sb; }
+			else { *lo = (sa < 0) ? 1 : -1; *hi = sa; }
+		}
+		else
+		{
+			if (b != 0) { *lo = (s32)(a / b); *hi = (s32)(a % b); }
+			else { *lo = -1; *hi = (s32)a; }
+		}
 	}
 	else
 	{
-		if (b != 0) { *lo = (s32)(a / b); *hi = (s32)(a % b); }
-		else { *lo = -1; *hi = (s32)a; }
+		u64 r = sign ? (u64)((s64)(s32)a * (s64)(s32)b) : (u64)a * (u64)b;
+		if (kOps[op].kind == K_MADD)
+			r += (u64)(u32)lo_in | ((u64)(u32)hi_in << 32);
+		*lo = (s32)(u32)r;
+		*hi = (s32)(u32)(r >> 32);
 	}
 }
 
@@ -118,15 +223,16 @@ int main(void)
 		{ 10, (u32)-3 }, { (u32)-10, 4 }, { 10, 3 }, { (u32)-10, (u32)-3 },
 		{ 0x80000000u, 0xffffffffu }, { 0x80000000u, 1 }, { 0x7fffffffu, 0xffffffffu },
 		{ 5, 0 }, { (u32)-5, 0 }, { 0, 7 }, { (u32)-7, 7 }, { 0xfffffffeu, 0xffffffffu },
-		{ 0x80000001u, 2 }, { 1, 0x80000000u },
+		{ 0x80000001u, 2 }, { 1, 0x80000000u }, { 0x7fffffffu, 0x7fffffffu },
+		{ 0x80000000u, 0x80000000u }, { 0xffffffffu, 2 }, { 12345, (u32)-678 }, { 1, 1 },
 	};
-	static const struct { const char* name; void (*fn)(void); int sign, upper; } kOps[] = {
-		{ "DIV", recDIV, 1, 0 }, { "DIVU", recDIVU, 0, 0 },
-		{ "DIV1", recDIV1, 1, 1 }, { "DIVU1", recDIVU1, 0, 1 },
-	};
-	const int rs = 4, rt = 5;
+	/* HI:LO seeds per lane; the second set carries out of LO and HI. */
+	static const u64 kSeed[2][4] = {
+		{ 0x0123456789ABCDEFull, 0x123456789ABCDEF0ull, 0x23456789ABCDEF01ull, 0x456789ABCDEF0123ull },
+		{ 0x111111117FFFFFFFull, 0x22222222FFFFFFFFull, 0x33333333FFFFFFFFull, 0x44444444FFFFFFFEull },
+	}; /* hi0, lo0, hi1, lo1 */
 	int fails = 0, cases = 0;
-	unsigned op, form, p;
+	unsigned op, form, pl, p, sd;
 	u8* code = code_buffer();
 
 	if (!code)
@@ -137,44 +243,82 @@ int main(void)
 
 	for (op = 0; op < sizeof(kOps) / sizeof(kOps[0]); op++)
 	for (form = 0; form < FORM_COUNT; form++)
+	for (pl = 0; pl < sizeof(kPlace) / sizeof(kPlace[0]); pl++)
 	for (p = 0; p < sizeof(kPairs) / sizeof(kPairs[0]); p++)
+	for (sd = 0; sd < 2; sd++)
 	{
+		const unsigned f = kPlace[pl];
 		const u32 a = kPairs[p][0], b = kPairs[p][1];
 		const int up = kOps[op].upper;
+		const int rs = 4, rt = 5;
+		const int rd = (f & P_RD_ZERO) ? 0 : (f & P_RD_RS) ? rs : 6;
+		const int sconst = (form == FORM_CONST || form == FORM_CONSTS);
+		const int tconst = (form == FORM_CONST || form == FORM_CONSTT);
+		const u8 used = (u8)(EEINST_USED | ((f & P_XMMHINT) ? EEINST_XMM : 0));
+		const u64* seed = kSeed[sd];
 		s64 elo, ehi;
+		int bad;
 
 		memset(&cpuRegs, 0, sizeof(cpuRegs));
 		memset(g_cpuConstRegs, 0, sizeof(g_cpuConstRegs));
+		memset(s_inst, 0, sizeof(s_inst));
 		/* Garbage above bit 31: these ops read only the low word. */
 		cpuRegs.GPR.r[rs].UD[0] = 0xA5A5A5A500000000ull | a;
 		cpuRegs.GPR.r[rt].UD[0] = 0x5A5A5A5A00000000ull | b;
+		cpuRegs.GPR.r[rs].UD[1] = 0x1111111111111111ull;
+		cpuRegs.GPR.r[rt].UD[1] = 0x2222222222222222ull;
+		cpuRegs.GPR.r[6].UD[0] = 0x6666666666666666ull;
 		g_cpuConstRegs[rs].UD[0] = cpuRegs.GPR.r[rs].UD[0];
 		g_cpuConstRegs[rt].UD[0] = cpuRegs.GPR.r[rt].UD[0];
-		cpuRegs.HI.UD[0] = SEED_HI0; cpuRegs.LO.UD[0] = SEED_LO0;
-		cpuRegs.HI.UD[1] = SEED_HI1; cpuRegs.LO.UD[1] = SEED_LO1;
-		cpuRegs.code = ((u32)rs << 21) | ((u32)rt << 16);
-		g_cpuHasConstReg = 1;
-		if (form == FORM_CONST || form == FORM_CONSTS) g_cpuHasConstReg |= 1u << rs;
-		if (form == FORM_CONST || form == FORM_CONSTT) g_cpuHasConstReg |= 1u << rt;
-		s_form = (int)form;
+		cpuRegs.HI.UD[0] = seed[0]; cpuRegs.LO.UD[0] = seed[1];
+		cpuRegs.HI.UD[1] = seed[2]; cpuRegs.LO.UD[1] = seed[3];
+		cpuRegs.code = ((u32)rs << 21) | ((u32)rt << 16) | ((u32)rd << 11);
+		g_cpuHasConstReg = g_cpuFlushedConstReg = 1;
+		if (sconst) g_cpuHasConstReg |= 1u << rs;
+		if (tconst) g_cpuHasConstReg |= 1u << rt;
+		g_cpuFlushedConstReg = g_cpuHasConstReg;
+		if (f & P_USED)
+		{
+			s_inst[0].regs[XMMGPR_LO] = s_inst[0].regs[XMMGPR_HI] = used;
+			if (rd) s_inst[0].regs[rd] = used;
+			if (!(f & P_RD_RS)) s_inst[0].regs[rs] = used;
+			s_inst[0].regs[rt] = used;
+		}
 
+		g_pCurInstInfo = &s_inst[0];
+		_initX86regs();
+		_initXMMregs();
 		x86Ptr = code;
+		emit_prologue();
+		if (!sconst) place(rs, f & P_S_X86, f & P_S_XMM, 2);
+		if (!tconst) place(rt, f & P_T_X86, f & P_T_XMM, 2);
+		place(XMMGPR_LO, f & P_LO_X86, f & P_LO_XMM, 2);
+		place(XMMGPR_HI, f & P_HI_X86, f & P_HI_XMM, 2);
+
 		kOps[op].fn();
-		*x86Ptr++ = 0xC3; /* ret */
+
+		_flushConstRegs();
+		_flushX86regs();
+		_flushXMMregs();
+		emit_epilogue();
 		((void (*)(void))code)();
 
-		expect(kOps[op].sign, a, b, &elo, &ehi);
+		expect((int)op, a, b, seed[up ? 3 : 1], seed[up ? 2 : 0], &elo, &ehi);
 		cases++;
-		if (cpuRegs.LO.SD[up] != elo || cpuRegs.HI.SD[up] != ehi ||
-		    cpuRegs.HI.UD[!up] != (up ? SEED_HI0 : SEED_HI1) ||
-		    cpuRegs.LO.UD[!up] != (up ? SEED_LO0 : SEED_LO1))
+		bad = cpuRegs.LO.SD[up] != elo || cpuRegs.HI.SD[up] != ehi ||
+		      cpuRegs.HI.UD[!up] != seed[up ? 0 : 2] || cpuRegs.LO.UD[!up] != seed[up ? 1 : 3];
+		if (kOps[op].kind != K_DIV && rd && cpuRegs.GPR.r[rd].SD[0] != elo)
+			bad = 1;
+		if (bad)
 		{
-			printf("  FAIL %-5s %-6s %08x / %08x: LO=%016llx HI=%016llx, want LO=%016llx HI=%016llx%s\n",
-				kOps[op].name, kFormName[form], (unsigned)a, (unsigned)b,
-				(unsigned long long)cpuRegs.LO.UD[up], (unsigned long long)cpuRegs.HI.UD[up],
-				(unsigned long long)elo, (unsigned long long)ehi,
-				(cpuRegs.HI.UD[!up] != (up ? SEED_HI0 : SEED_HI1) ||
-				 cpuRegs.LO.UD[!up] != (up ? SEED_LO0 : SEED_LO1)) ? " (other lane clobbered)" : "");
+			if (fails < 40)
+				printf("  FAIL %-6s %-6s place %u seed %u %08x, %08x: LO=%016llx HI=%016llx rd=%016llx, want LO=%016llx HI=%016llx%s\n",
+					kOps[op].name, kFormName[form], pl, sd, (unsigned)a, (unsigned)b,
+					(unsigned long long)cpuRegs.LO.UD[up], (unsigned long long)cpuRegs.HI.UD[up],
+					(unsigned long long)cpuRegs.GPR.r[rd].UD[0],
+					(unsigned long long)elo, (unsigned long long)ehi,
+					(cpuRegs.HI.UD[!up] != seed[up ? 0 : 2] || cpuRegs.LO.UD[!up] != seed[up ? 1 : 3])
+						? " (other lane clobbered)" : "");
 			fails++;
 		}
 	}
