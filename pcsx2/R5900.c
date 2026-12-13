@@ -800,7 +800,8 @@ void eeloadHook2(void)
  * export (Interpreter.c). regs_io layout:
  *   fpr[0..31] 4 bytes each | ACC 4 | FCR31 4 | ACCflag 4  (= 140)
  * -------------------------------------------------------------------------- */
-#define PS2_AUDIT_EE_SCRATCH 0x01000000u
+/* kseg0: kuseg is mapped only by the TLB, which the audit never sets up. */
+#define PS2_AUDIT_EE_SCRATCH 0x81000000u
 
 /* Write-protects the RAM page under vaddr as a recompiler does once it has
  * compiled code from it. swdraw puts it on by hand: in its BIOS-only run

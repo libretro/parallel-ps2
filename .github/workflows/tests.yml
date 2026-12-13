@@ -127,6 +127,12 @@ jobs:
       - name: Run the state bound suite on it
         run: sh tests/statebound/build.sh
 
+      # MADD/MSUB in every EE FPU clamp mode leave the registers they do
+      # not write alone (PCSX2 issue 15254). It needs the core, so the
+      # suites job skips it.
+      - name: Run the EE FPU clamp suite on it
+        run: sh tests/eefpuclamp/build.sh
+
       # The Vulkan renderers against lavapipe: negotiation, savestates,
       # pictures against the software renderer, and what a frame
       # allocates. The suites job has no Vulkan device, so these skip

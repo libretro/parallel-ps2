@@ -1058,7 +1058,7 @@ void recMADDtemp(int info, int regd)
 				else
 				{
 					xe_movss_xm(t0reg, &fpuRegs.ACC);
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(t0reg); }
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 					FPU_ADD(regd, t0reg);
 				}
 			}
@@ -1083,7 +1083,7 @@ void recMADDtemp(int info, int regd)
 				else
 				{
 					xe_movss_xm(t0reg, &fpuRegs.ACC);
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(t0reg); }
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 					FPU_ADD(regd, t0reg);
 				}
 			}
@@ -1102,7 +1102,7 @@ void recMADDtemp(int info, int regd)
 				else
 				{
 					xe_movss_xm(t0reg, &fpuRegs.ACC);
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(t0reg); }
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 					FPU_ADD(regd, t0reg);
 				}
 			}
@@ -1127,7 +1127,7 @@ void recMADDtemp(int info, int regd)
 				else
 				{
 					xe_movss_xm(t0reg, &fpuRegs.ACC);
-					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(EEREC_ACC); fpuFloat(t0reg); }
+					if (CHECK_FPU_EXTRA_OVERFLOW) { fpuFloat(regd); fpuFloat(t0reg); }
 					FPU_ADD(regd, t0reg);
 				}
 			}

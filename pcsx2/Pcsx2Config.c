@@ -225,6 +225,17 @@ bool emu_config_vusync_hack(void)
 	return EmuConfig.Gamefixes.VUSyncHack;
 }
 
+/* The EE FPU clamp mode GameDB's eeClampMode sets (0 none, 1 normal,
+ * 2 extra, 3 full), for tests/eefpuclamp; blocks compiled after it
+ * follow it. */
+PS2_AUDIT_EXPORT
+void ps2_audit_ee_clamp(int mode)
+{
+	EmuConfig.Cpu.Recompiler.fpuOverflow      = (mode >= 1);
+	EmuConfig.Cpu.Recompiler.fpuExtraOverflow = (mode >= 2);
+	EmuConfig.Cpu.Recompiler.fpuFullMode      = (mode >= 3);
+}
+
 u32 emu_hot;
 s32 emu_hot_ee_cycle_rate;
 u32 emu_hot_ee_cycle_skip;

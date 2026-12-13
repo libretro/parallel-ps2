@@ -168,6 +168,8 @@ build*/
 /tests/faultstress/fault_test_tsan
 /tests/faultstress/fault_test.exe
 /tests/xmmpressure/xmmpressure
+/tests/eefpuclamp/eefpuclamp
+/tests/eefpuclamp/eefpuclamp.exe
 /tests/xmmpressure/xmmpressure.exe
 /tests/secondload/secondload
 /tests/secondload/secondload.exe
