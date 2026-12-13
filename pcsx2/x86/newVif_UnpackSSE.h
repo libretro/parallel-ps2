@@ -50,6 +50,8 @@ struct VifUnpackSSE
 	struct e_mem srcIndirect;
 	int workReg;
 	int destReg;
+	int rowReg;  /* DYNAREC: the mask row, and the mode temp */
+	int tempReg;
 
 	/* SIMPLE */
 	int curCycle;

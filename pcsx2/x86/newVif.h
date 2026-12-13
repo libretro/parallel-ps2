@@ -37,5 +37,3 @@ extern void  mVUsaveReg(int reg, struct e_mem ptr, int xyzw, int modXYZW);
 #define xmmCol1 3
 #define xmmCol2 4
 #define xmmCol3 5
-#define xmmRow 6
-#define xmmTemp 7

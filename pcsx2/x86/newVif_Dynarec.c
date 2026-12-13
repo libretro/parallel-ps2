@@ -85,7 +85,7 @@ static void VifUnpackSSE_SetMasks(const struct VifUnpackSSE* p, int cS)
 
 	if ((p->doMask && m2) || p->doMode)
 	{
-		xe_movaps_xm(xmmRow, &vif->MaskRow);
+		xe_movaps_xm(p->rowReg, &vif->MaskRow);
 	}
 	if (p->doMask && m3)
 	{
@@ -111,7 +111,7 @@ void VifUnpackSSE_doMaskWrite_Dynarec(const struct VifUnpackSSE* p, int regX)
 
 	if (p->doMask && m2) /* Merge MaskRow */
 	{
-		mVUmergeRegs(regX, xmmRow, m2, 0);
+		mVUmergeRegs(regX, p->rowReg, m2, 0);
 	}
 	if (p->doMask && m3) /* Merge MaskCol */
 	{
@@ -127,30 +127,30 @@ void VifUnpackSSE_doMaskWrite_Dynarec(const struct VifUnpackSSE* p, int regX)
 
 		if (m5 < 0xf)
 		{
-			xe_pxor_xx(xmmTemp, xmmTemp);
+			xe_pxor_xx(p->tempReg, p->tempReg);
 			if (p->doMode == 3)
 			{
-				mVUmergeRegs(xmmRow, regX, m5, 0);
+				mVUmergeRegs(p->rowReg, regX, m5, 0);
 			}
 			else
 			{
-				mVUmergeRegs(xmmTemp, xmmRow, m5, 0);
-				xe_paddd_xx(regX, xmmTemp);
+				mVUmergeRegs(p->tempReg, p->rowReg, m5, 0);
+				xe_paddd_xx(regX, p->tempReg);
 				if (p->doMode == 2)
-					mVUmergeRegs(xmmRow, regX, m5, 0);
+					mVUmergeRegs(p->rowReg, regX, m5, 0);
 			}
 		}
 		else
 		{
 			if (p->doMode == 3)
 			{
-				xe_movaps_xx(xmmRow, regX);
+				xe_movaps_xx(p->rowReg, regX);
 			}
 			else
 			{
-				xe_paddd_xx(regX, xmmRow);
+				xe_paddd_xx(regX, p->rowReg);
 				if (p->doMode == 2)
-					xe_movaps_xx(xmmRow, regX);
+					xe_movaps_xx(p->rowReg, regX);
 			}
 		}
 	}
@@ -255,23 +255,52 @@ void VifUnpackSSE_CompileRoutine(struct VifUnpackSSE* p)
 #endif
 	p->doMode    = (upkNum == 0xf) ? 0 : p->doMode; /* V4_5 has no mode feature. */
 
+	/* The row and mode temp take the volatile registers the columns leave
+	 * free; failing that xmm6/xmm7, which are the caller's on Win64 (the
+	 * EE recompiler keeps guest registers there across a hardware write). */
+	{
+		const u32 m0 = p->vB->f.mask;
+		const u32 m3 = ((m0 & 0xaaaaaaaa) >> 1) & ~m0;
+		const int cS = p->isFill ? blockSize : cycleSize;
+		int used = 0;
+		int r;
+		if (p->doMask && m3) /* as VifUnpackSSE_SetMasks loads them */
+		{
+			used |= 1 << xmmCol0;
+			if (cS >= 2 && (m3 & 0x0000ff00)) used |= 1 << xmmCol1;
+			if (cS >= 3 && (m3 & 0x00ff0000)) used |= 1 << xmmCol2;
+			if (cS >= 4 && (m3 & 0xff000000)) used |= 1 << xmmCol3;
+		}
+		p->rowReg  = 6;
+		p->tempReg = 7;
+		for (r = xmmCol3; r >= xmmCol0; r--)
+			if (!(used & (1 << r)))
+			{
+				if (p->rowReg == 6)
+					p->rowReg = r;
+				else
+				{
+					p->tempReg = r;
+					break;
+				}
+			}
+	}
+
 #if XE_FRAME_WIN64
-	/* The row and mode temp live in xmm6/xmm7, which are the caller's on
-	 * Win64 (the EE recompiler keeps guest registers there across a
-	 * hardware write): save what this block touches, as SetMasks and
+	/* Save what this block touches of xmm6/xmm7, as SetMasks and
 	 * doMaskWrite_Dynarec use them. Entry leaves rsp at 8 mod 16. */
-	save_row  = (p->doMask && ((p->vB->f.mask & 0x55555555) & (~p->vB->f.mask >> 1))) || p->doMode;
-	save_temp = p->doMask && p->doMode;
+	save_row  = p->rowReg == 6 && ((p->doMask && ((p->vB->f.mask & 0x55555555) & (~p->vB->f.mask >> 1))) || p->doMode);
+	save_temp = p->tempReg == 7 && p->doMask && p->doMode;
 	if (save_row || save_temp)
 	{
 		struct e_mem sp_;
 		xe_sub64_ri(XE_SP, 40);
 		E_MEM(sp_, XE_SP, E_NOREG, 0, 0);
 		if (save_row)
-			xe_movaps_memxg(sp_, xmmRow);
+			xe_movaps_memxg(sp_, 6);
 		sp_.disp = 16;
 		if (save_temp)
-			xe_movaps_memxg(sp_, xmmTemp);
+			xe_movaps_memxg(sp_, 7);
 	}
 #endif
 
@@ -322,7 +351,7 @@ void VifUnpackSSE_CompileRoutine(struct VifUnpackSSE* p)
 	if (p->doMode >= 2)
 	{
 		const int idx = p->v->idx;
-		xe_movaps_mx(&nvif_state(idx)->MaskRow, xmmRow);
+		xe_movaps_mx(&nvif_state(idx)->MaskRow, p->rowReg);
 	}
 
 #if XE_FRAME_WIN64
@@ -331,10 +360,10 @@ void VifUnpackSSE_CompileRoutine(struct VifUnpackSSE* p)
 		struct e_mem sp_;
 		E_MEM(sp_, XE_SP, E_NOREG, 0, 0);
 		if (save_row)
-			xe_movaps_xmemg(xmmRow, sp_);
+			xe_movaps_xmemg(6, sp_);
 		sp_.disp = 16;
 		if (save_temp)
-			xe_movaps_xmemg(xmmTemp, sp_);
+			xe_movaps_xmemg(7, sp_);
 		xe_add64_ri(XE_SP, 40);
 	}
 #endif

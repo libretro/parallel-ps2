@@ -229,10 +229,10 @@ static void kernels(void)
 }
 
 /* One VIF1 UNPACK through the dynarec, then its block called directly. */
-static void dynarec(u32 mode, const char* name)
+static void dynarec(u32 mode, u32 mask, int cl, int saves, const char* name)
 {
 	PCSX2_ALIGN(16) u32 src[4 * 4];
-	const u32* row;
+	u32 row[4];
 	const u32* col;
 	u32* out = (u32*)s_vu1mem;
 	const u8* block;
@@ -247,7 +247,7 @@ static void dynarec(u32 mode, const char* name)
 		vif1.MaskRow._u32[v] = rnd() & 0x7fffffff;
 		vif1.MaskCol._u32[v] = rnd();
 	}
-	row = vif1.MaskRow._u32;
+	memcpy(row, vif1.MaskRow._u32, sizeof(row));
 	col = vif1.MaskCol._u32;
 
 	dVifReserve(1);
@@ -258,28 +258,47 @@ static void dynarec(u32 mode, const char* name)
 	vif1.tag.addr = 0;
 	vif1.start_aligned = 0;
 	vif1Regs.num = 4;
-	vif1Regs.cycle.cl = 1;
-	vif1Regs.cycle.wl = 1;
+	vif1Regs.cycle.cl = (u8)cl;
+	vif1Regs.cycle.wl = (u8)cl;
 	vif1Regs.mode = mode;
-	/* x data, y row, z column, w data */
-	vif1Regs.mask = 0x24242424;
+	vif1Regs.mask = mask;
 
 	dvif_unpack(1, (const u8*)src, 0);
 	block = nVif[1].recReserve.baseptr;
 	memset(s_vu1mem, 0, sizeof(s_vu1mem));
+	memcpy(vif1.MaskRow._u32, row, sizeof(row));
 	call_checked(block, s_vu1mem, src, junk, after);
 
 	for (v = 0; v < 4; v++)
 	{
 		const u32* d = &out[v * 4];
 		const u32* s = &src[v * 4];
-		const u32 add_x = mode == 1 ? row[0] : 0;
-		const u32 add_w = mode == 1 ? row[3] : 0;
-		if (d[0] != s[0] + add_x || d[1] != row[1] || d[2] != col[0] || d[3] != s[3] + add_w)
-			ok = 0;
+		int l;
+		for (l = 0; l < 4; l++)
+		{
+			const int cyc = v % cl;
+			const u32 m = (mask >> (cyc * 8 + l * 2)) & 3;
+			u32 want = m == 1 ? row[l] : m == 2 ? col[cyc] : s[l] + (mode ? row[l] : 0);
+			if (m == 0 && mode == 2)
+				row[l] = want; /* difference mode accumulates in the row */
+			if (d[l] != want)
+				ok = 0;
+		}
 	}
-	sprintf(what, "dynarec V4-32 %s: data, row, column, data", name);
+	sprintf(what, "dynarec V4-32 %s: masked fields", name);
 	check(ok, what);
+	if (mode == 2)
+	{
+		sprintf(what, "dynarec V4-32 %s: row written back", name);
+		check(memcmp(vif1.MaskRow._u32, row, sizeof(row)) == 0, what);
+	}
+	{
+		/* sub rsp, 40: the Win64 save, only where the columns take the
+		 * volatile registers */
+		static const u8 sub_rsp_40[4] = { 0x48, 0x83, 0xec, 0x28 };
+		sprintf(what, "dynarec V4-32 %s: %s xmm6/xmm7", name, saves ? "saves" : "does not touch");
+		check((memcmp(block, sub_rsp_40, 4) == 0) == saves, what);
+	}
 	sprintf(what, "dynarec V4-32 %s: xmm6-xmm15 kept", name);
 	check(memcmp(junk, after, sizeof(junk)) == 0, what);
 }
@@ -293,8 +312,18 @@ int main(void)
 
 	VifUnpackSSE_Init();
 	kernels();
-	dynarec(0, "masked");
-	dynarec(1, "masked, offset mode");
+	/* x data, y row, z column, w data: the columns take xmm2 */
+	dynarec(0, 0x24242424, 1, 0, "row and column");
+	dynarec(1, 0x24242424, 1, 0, "row and column, offset mode");
+	/* x, y, z data, w row: no columns */
+	dynarec(0, 0x40404040, 1, 0, "row");
+	dynarec(1, 0x40404040, 1, 0, "row, offset mode");
+	dynarec(2, 0x40404040, 1, 0, "row, difference mode");
+	dynarec(2, 0x24242424, 1, 0, "row and column, difference mode");
+	/* columns in all four cycles (CL 4): no volatile register left */
+	dynarec(0, 0x06060606, 4, 1, "columns in every cycle");
+	dynarec(1, 0x06060606, 4, 1, "columns in every cycle, offset mode");
+	dynarec(2, 0x06060606, 4, 1, "columns in every cycle, difference mode");
 
 	printf(failures ? "vifsse: %d failure(s)\n" : "vifsse: ok\n", failures);
 	return failures != 0;
