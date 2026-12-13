@@ -1708,7 +1708,9 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	recycled_image_handles.reserve(MaxTextures);
 	retired_scratch.reserve(RETIRED_SCRATCH_MAX);
 	for (auto &bucket : recycled_image_pool)
-		bucket.reserve(RECYCLED_IMAGE_BUCKET_ROOM);
+		bucket.resize(RECYCLED_IMAGE_BUCKET_ROOM);
+	image_slab_index.reset(new pgs_image_slab_index);
+	pgs_image_slab_reset(image_slab_index.get());
 	/* (the images and views those buckets and a pass's textures hold) */
 	if (!device->reserve_image_handles(RECYCLED_IMAGE_BUCKETS * RECYCLED_IMAGE_BUCKET_ROOM + MaxTextures))
 		return false;
@@ -4239,11 +4241,6 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	move_image_handles_to_slab();
 }
 
-uint32_t GSRenderer::recycled_image_bucket(uint32_t width, uint32_t height, uint32_t levels, uint32_t layers)
-{
-	return (width * 31u + height * 17u + levels * 7u + layers) & (RECYCLED_IMAGE_BUCKETS - 1);
-}
-
 /* The size an image counts for in the slab: its base level, as before. */
 VkDeviceSize GSRenderer::recycled_image_size(uint32_t width, uint32_t height, uint32_t layers)
 {
@@ -4251,35 +4248,22 @@ VkDeviceSize GSRenderer::recycled_image_size(uint32_t width, uint32_t height, ui
 }
 
 Vulkan::ImageHandle GSRenderer::pull_image_handle_from_slab(
-	uint32_t width, uint32_t height,
-	uint32_t levels, uint32_t samples)
+	uint32_t width, uint32_t height, uint32_t levels, uint32_t samples)
 {
 	const uint32_t layers = samples > 1 ? samples + 1 : 1;
-	std::vector<RecycledImage> &pool = recycled_image_pool[recycled_image_bucket(width, height, levels, layers)];
-	size_t i;
-
+	unsigned id;
 	if (width == 0 || height == 0 || width > RECYCLED_IMAGE_MAX_DIM || height > RECYCLED_IMAGE_MAX_DIM)
 		return {};
-
 	assert(levels == 1 || samples == 1);
 	assert(levels > 0);
-
-	/* The newest first: the last given up is the likeliest still warm. */
-	for (i = pool.size(); i-- > 0;)
-	{
-		RecycledImage &entry = pool[i];
-		Vulkan::ImageHandle res;
-		if (entry.width != width || entry.height != height || entry.levels != levels || entry.layers != layers)
-			continue;
-		res = std::move(entry.image);
-		assert(total_image_slab_size >= recycled_image_size(width, height, layers));
-		total_image_slab_size -= recycled_image_size(width, height, layers);
-		if (i + 1 != pool.size())
-			pool[i] = std::move(pool.back());
-		pool.pop_back();
-		return res;
-	}
-	return {};
+	id = pgs_image_slab_take(image_slab_index.get(), width, height, levels, layers);
+	if (id == PGS_IMAGE_SLAB_NONE)
+		return {};
+	RecycledImage &entry = recycled_image_pool[id / RECYCLED_IMAGE_BUCKET_ROOM][id % RECYCLED_IMAGE_BUCKET_ROOM];
+	assert(entry.image);
+	assert(total_image_slab_size >= recycled_image_size(width, height, layers));
+	total_image_slab_size -= recycled_image_size(width, height, layers);
+	return std::move(entry.image);
 }
 
 void GSRenderer::move_image_handles_to_slab()
@@ -4293,16 +4277,20 @@ void GSRenderer::move_image_handles_to_slab()
 		entry.height = handle->get_height();
 		entry.levels = handle->get_create_info().levels;
 		entry.layers = handle->get_create_info().layers;
-		std::vector<RecycledImage> &pool = recycled_image_pool[recycled_image_bucket(entry.width, entry.height, entry.levels, entry.layers)];
-		/* A full bucket gives up its oldest, never grows. */
-		if (pool.size() == RECYCLED_IMAGE_BUCKET_ROOM)
+		int evicted;
+		unsigned id = pgs_image_slab_give(image_slab_index.get(), entry.width, entry.height,
+		                                entry.levels, entry.layers, &evicted);
+		RecycledImage &slot = recycled_image_pool[id / RECYCLED_IMAGE_BUCKET_ROOM][id % RECYCLED_IMAGE_BUCKET_ROOM];
+		if (evicted)
 		{
-			total_image_slab_size -= recycled_image_size(pool.front().width, pool.front().height, pool.front().layers);
-			pool.erase(pool.begin());
+			assert(slot.image);
+			total_image_slab_size -= recycled_image_size(slot.width, slot.height, slot.layers);
 		}
+		else
+			assert(!slot.image);
 		total_image_slab_size += recycled_image_size(entry.width, entry.height, entry.layers);
 		entry.image = std::move(handle);
-		pool.push_back(std::move(entry));
+		slot = std::move(entry);
 	}
 	recycled_image_handles.clear();
 
@@ -4324,7 +4312,10 @@ void GSRenderer::flush_slab_cache()
 {
 	uint32_t b;
 	for (b = 0; b < RECYCLED_IMAGE_BUCKETS; b++)
-		recycled_image_pool[b].clear();
+		for (auto &entry : recycled_image_pool[b])
+			entry.image.reset();
+	if (image_slab_index)
+		pgs_image_slab_reset(image_slab_index.get());
 	total_image_slab_size = 0;
 }
 

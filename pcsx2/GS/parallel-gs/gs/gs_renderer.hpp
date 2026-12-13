@@ -15,6 +15,7 @@
 #include "shaders/data_structures.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
+#include "pgs_image_slab.h"
 
 namespace ParallelGS
 {
@@ -721,12 +722,10 @@ private:
 	uint64_t query_timeline(const Vulkan::Semaphore &sem) const;
 
 	std::vector<Vulkan::ImageHandle> recycled_image_handles;
-	/* The images textures gave up, kept for the next of the same size
-	 * (any size up to RECYCLED_IMAGE_MAX_DIM a side, as the clamped
-	 * extents textures are cut to are rarely powers of two), bucketed
-	 * by their dimensions, each bucket's room made at init; a small slab
-	 * allocator. */
-	enum { RECYCLED_IMAGE_BUCKETS = 64, RECYCLED_IMAGE_BUCKET_ROOM = 64, RECYCLED_IMAGE_MAX_DIM = 4096 };
+	/* 4096 startup-sized handle slots shared by all shapes. The C89
+	 * index hashes exact dimensions and tracks oldest-first exhaustion;
+	 * a hot shape is not capped to a single bucket's 64 slots. */
+	enum { RECYCLED_IMAGE_BUCKETS = PGS_IMAGE_SLAB_BUCKETS, RECYCLED_IMAGE_BUCKET_ROOM = PGS_IMAGE_SLAB_SLOTS / PGS_IMAGE_SLAB_BUCKETS, RECYCLED_IMAGE_MAX_DIM = 4096 };
 	struct RecycledImage
 	{
 		uint32_t width;
@@ -736,7 +735,7 @@ private:
 		Vulkan::ImageHandle image;
 	};
 	std::vector<RecycledImage> recycled_image_pool[RECYCLED_IMAGE_BUCKETS];
-	static uint32_t recycled_image_bucket(uint32_t width, uint32_t height, uint32_t levels, uint32_t layers);
+	std::unique_ptr<pgs_image_slab_index> image_slab_index;
 	static VkDeviceSize recycled_image_size(uint32_t width, uint32_t height, uint32_t layers);
 	void move_image_handles_to_slab();
 	Vulkan::ImageHandle pull_image_handle_from_slab(uint32_t width, uint32_t height, uint32_t levels, uint32_t samples);
