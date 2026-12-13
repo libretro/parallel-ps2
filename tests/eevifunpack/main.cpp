@@ -135,6 +135,30 @@ vifStruct* mtvu_vif(void) { return &s_mtvu_vif; }
 VIFregisters* mtvu_vif_regs(void) { return &s_mtvu_regs; }
 void mtvu_vif_unpack(const u8* data, u32 size) { mtvu_unpack(data, size); }
 void dvif_unpack(int idx, const u8* data, int isFill) { dynarec(idx, data, isFill); }
+/* MTVU gathers a split VIF1 UNPACK's parts in its ring, and the last
+ * part runs the whole UNPACK as the VU1 thread would. vifUnpackBuffer[1]
+ * stands in for the ring: V3 reads W past the UNPACK's end, and the
+ * transcript has the buffer's bytes there. */
+static bool s_mtvu_parts_open;
+bool mtvu_vif_partial_add(const u8* data, u32 size, u32 held, u32 total)
+{
+	(void)total;
+	if (s_mtvu_parts_open && !held)
+		s_mtvu_parts_open = false;
+	if (!s_mtvu_parts_open && held)
+		return false;
+	s_mtvu_parts_open = true;
+	memcpy(vifUnpackBuffer[1].buffer + held, data, size);
+	return true;
+}
+bool mtvu_vif_partial_held(void) { return s_mtvu_parts_open; }
+void mtvu_vif_partial_finish(const u8* data, u32 size, u32 held)
+{
+	s_mtvu_parts_open = false;
+	memcpy(vifUnpackBuffer[1].buffer + held, data, size);
+	mtvu_unpack(vifUnpackBuffer[1].buffer, held + size);
+}
+void mtvu_vif_partial_spill(void) { s_mtvu_parts_open = false; }
 }
 #define MTVU_VIF      (s_mtvu_vif)
 #define MTVU_VIFREGS  (s_mtvu_regs)
