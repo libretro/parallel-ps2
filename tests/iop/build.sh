@@ -207,3 +207,15 @@ ${CXX:-c++} -std=c++17 -O1 -w $RLEQ_SANFLAGS -I "$ROOT" -I "$ROOT/pcsx2" \
 	-I "$ROOT/libretro/libretro-common/include" \
 	-o "$DIR/iop_rleq" "$DIR/rleq_probe.cpp"
 "$DIR/iop_rleq"
+
+echo "== x86 IOP recompiler marks IOP registers needed, not EE ones =="
+# _addNeededGPRtoX86reg looks for X86TYPE_GPR (EE) entries: from the IOP
+# recompiler it marks nothing, and the IOP register can be evicted under
+# the op that holds it (PCSX2/pcsx2#15256, psxRecompileCodeConst0).
+for f in "$ROOT/pcsx2/x86/iR3000A.c" "$ROOT/pcsx2/x86/iR3000Atables.c"; do
+	if grep -n '_addNeededGPRtoX86reg' "$f"; then
+		echo "  FAIL: $f marks EE GPRs needed"
+		exit 1
+	fi
+done
+echo "  ok"

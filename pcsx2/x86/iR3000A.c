@@ -435,11 +435,11 @@ void psxRecompileCodeConst0(R3000AFNPTR constcode, R3000AFNPTR_INFO constscode, 
 	t_is_used = !!(EEINST_USEDTEST(_Rt_));
 
 	if (!s_is_const)
-		_addNeededGPRtoX86reg(_Rs_);
+		_addNeededPSXtoX86reg(_Rs_);
 	if (!t_is_const)
-		_addNeededGPRtoX86reg(_Rt_);
+		_addNeededPSXtoX86reg(_Rt_);
 	if (!d_is_const)
-		_addNeededGPRtoX86reg(_Rd_);
+		_addNeededPSXtoX86reg(_Rd_);
 
 	info = 0;
 	regs = _checkX86reg(X86TYPE_PSX, _Rs_, MODE_READ);
@@ -638,9 +638,9 @@ void psxRecompileCodeConst3(R3000AFNPTR constcode, R3000AFNPTR_INFO constscode, 
 	t_is_used = !!(EEINST_USEDTEST(_Rt_));
 
 	if (!s_is_const)
-		_addNeededGPRtoX86reg(_Rs_);
+		_addNeededPSXtoX86reg(_Rs_);
 	if (!t_is_const)
-		_addNeededGPRtoX86reg(_Rt_);
+		_addNeededPSXtoX86reg(_Rt_);
 	if (LOHI)
 	{
 		_addNeededPSXtoX86reg(PSX_LO);
