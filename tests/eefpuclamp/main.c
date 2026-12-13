@@ -178,22 +178,31 @@ static unsigned xp_get32(const unsigned char* p)
 	return (unsigned)p[0] | ((unsigned)p[1] << 8) | ((unsigned)p[2] << 16) | ((unsigned)p[3] << 24);
 }
 
-/* funct, writes ACC rather than fd */
-static const unsigned s_ops[][2] = {
-	{0x00u, 0}, /* add.s   */
-	{0x01u, 0}, /* sub.s   */
-	{0x02u, 0}, /* mul.s   */
-	{0x03u, 0}, /* div.s   */
-	{0x18u, 1}, /* adda.s  */
-	{0x19u, 1}, /* suba.s  */
-	{0x1Au, 1}, /* mula.s  */
-	{0x1Cu, 0}, /* madd.s  */
-	{0x1Du, 0}, /* msub.s  */
-	{0x1Eu, 1}, /* madda.s */
-	{0x1Fu, 1}, /* msuba.s */
+/* funct, writes ACC rather than fd, result can equal a source (so an
+ * fd aliasing a source may legitimately come back unchanged) */
+static const unsigned s_ops[][3] = {
+	{0x00u, 0, 0}, /* add.s   */
+	{0x01u, 0, 0}, /* sub.s   */
+	{0x02u, 0, 0}, /* mul.s   */
+	{0x03u, 0, 0}, /* div.s   */
+	{0x16u, 0, 0}, /* rsqrt.s */
+	{0x18u, 1, 0}, /* adda.s  */
+	{0x19u, 1, 0}, /* suba.s  */
+	{0x1Au, 1, 0}, /* mula.s  */
+	{0x1Cu, 0, 0}, /* madd.s  */
+	{0x1Du, 0, 0}, /* msub.s  */
+	{0x1Eu, 1, 0}, /* madda.s */
+	{0x1Fu, 1, 0}, /* msuba.s */
+	{0x28u, 0, 1}, /* max.s   */
+	{0x29u, 0, 1}, /* min.s   */
 };
-static const char* const s_op_names[] = {"add.s", "sub.s", "mul.s", "div.s", "adda.s", "suba.s", "mula.s",
-	"madd.s", "msub.s", "madda.s", "msuba.s"};
+static const char* const s_op_names[] = {"add.s", "sub.s", "mul.s", "div.s", "rsqrt.s", "adda.s", "suba.s",
+	"mula.s", "madd.s", "msub.s", "madda.s", "msuba.s", "max.s", "min.s"};
+
+/* EEFPUCLAMP_DUMP=<file>: one line per program with the op's result
+ * and ACC, so two cores can be diffed for bit-identical output (the
+ * checks above only see that a result changed, not its value). */
+static FILE* s_dump;
 
 /* fd, fs, ft: distinct, and each of the destination-equals-source and
  * shared-source forms the emitter treats separately */
@@ -270,7 +279,8 @@ static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int inter
 		const unsigned got = xp_get32(io + IO_FPR(i));
 		if (!writes_acc && i == fd)
 		{
-			if (!s_raw_src && got == seed[i])
+			if (!s_raw_src && got == seed[i]
+				&& !(s_ops[op][2] && (fd == fs || fd == ft)))
 				xp_fail("result unchanged", clamp, interp, op, park, cache, shape, (int)i, got, seed[i]);
 			continue;
 		}
@@ -284,6 +294,11 @@ static void xp_case(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int clamp, int inter
 	}
 	else if (xp_get32(io + IO_ACC) != acc_seed)
 		xp_fail("acc changed", clamp, interp, op, park, cache, shape, -1, xp_get32(io + IO_ACC), acc_seed);
+
+	if (s_dump)
+		fprintf(s_dump, "%s clamp=%d raw=%d %s %s park=%u cache=%u fd=%u fs=%u ft=%u: fd=%08x acc=%08x fcr31=%08x\n",
+			s_ee_accurate, clamp, s_raw_src, interp ? "interp" : "rec", s_op_names[op], park, cache,
+			fd, fs, ft, xp_get32(io + IO_FPR(fd)), xp_get32(io + IO_ACC), xp_get32(io + IO_FCR31));
 }
 
 int main(int argc, char** argv)
@@ -316,6 +331,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	strcpy(s_system_dir, argv[2]);
+	if (getenv("EEFPUCLAMP_DUMP"))
+		s_dump = fopen(getenv("EEFPUCLAMP_DUMP"), "w");
 	sprintf(path, "%s/pcsx2", s_system_dir);
 	xp_mkdir(path);
 	sprintf(path, "%s/pcsx2/bios", s_system_dir);
