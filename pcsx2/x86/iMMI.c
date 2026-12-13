@@ -1659,56 +1659,104 @@ void recPADDUH(void)
 *                                                        *
 *********************************************************/
 
-void recPMADDW(void)
+/* PMULTW/PMULTUW/PMADDW/PMADDUW/PMSUBW: multiply words 0 and 2 of rs and */
+/* rt into dst, which may already hold rs or rt. */
+static void recPMUL_words(int info, int dst, int is_signed)
+{
+	int other = EEREC_T;
+	if (dst == EEREC_T)
+		other = EEREC_S;
+	else if (dst != EEREC_S)
+		xe_movdqa_xx(dst, EEREC_S);
+	if (is_signed)
+		xe_pmuldq_xx(dst, other);
+	else
+		xe_pmuludq_xx(dst, other);
+}
+
+/* src holds the 64-bit results {r0, r2}: LO and HI get the sign-extended */
+/* low and high words, read straight from src, which may be LO or HI. */
+static void recPMUL_split(int info, int src)
+{
+	if (CPU_HAS_SSE41)
+	{
+		if (src == EEREC_LO)
+		{
+			xe_pshufd_xxi(EEREC_HI, src, 0xdd);
+			xe_pshufd_xxi(EEREC_LO, src, 0x88);
+		}
+		else
+		{
+			xe_pshufd_xxi(EEREC_LO, src, 0x88);
+			xe_pshufd_xxi(EEREC_HI, src, 0xdd);
+		}
+		xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
+		xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
+	}
+	else
+	{
+		int t0reg = _allocTempXMMreg(XMMT_INT);
+		xe_pshufd_xxi(t0reg, src, 0xd8);
+		xe_movdqa_xx(EEREC_LO, t0reg);
+		xe_movdqa_xx(EEREC_HI, t0reg);
+		xe_psrad_xi(t0reg, 31); /* get the signs */
+		xe_punpckldq_xx(EEREC_LO, t0reg);
+		xe_punpckhdq_xx(EEREC_HI, t0reg);
+		_freeXMMreg(t0reg);
+	}
+}
+
+/* PMADDW/PMADDUW/PMSUBW: HI:LO of each pipeline -/+ rs * rt. A $zero */
+/* operand makes the product zero and the result the packed HI:LO itself, */
+/* used where it is without touching rs or rt (PCSX2/pcsx2#15253). */
+static void recPMADD_words(int is_signed, int sub)
 {
 	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI | XMMINFO_READLO | XMMINFO_READHI);
+	int src = EEREC_LO;
+
 	xe_shufps_xxi(EEREC_LO, EEREC_HI, 0x88);
 	xe_pshufd_xxi(EEREC_LO, EEREC_LO, 0xd8); /* LO = {LO[0], HI[0], LO[2], HI[2]} */
-	if (_Rd_)
+	if (_Rs_ && _Rt_)
 	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_D, EEREC_D);
-		else if (EEREC_D == EEREC_S)
-			xe_pmuldq_xx(EEREC_D, EEREC_T);
-		else if (EEREC_D == EEREC_T)
-			xe_pmuldq_xx(EEREC_D, EEREC_S);
+		const int prod = _Rd_ ? EEREC_D : EEREC_HI;
+		recPMUL_words(info, prod, is_signed);
+		if (sub)
+			xe_psubq_xx(EEREC_LO, prod);
 		else
 		{
-			xe_movdqa_xx(EEREC_D, EEREC_S);
-			xe_pmuldq_xx(EEREC_D, EEREC_T);
+			xe_paddq_xx(prod, EEREC_LO);
+			src = prod;
 		}
 	}
-	else
-	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_HI, EEREC_HI);
-		else
-		{
-			xe_movdqa_xx(EEREC_HI, EEREC_S);
-			xe_pmuldq_xx(EEREC_HI, EEREC_T);
-		}
-	}
-
-	/* add from LO/HI */
-	if (_Rd_)
-		xe_paddq_xx(EEREC_D, EEREC_LO);
-	else
-		xe_paddq_xx(EEREC_HI, EEREC_LO);
-
-	/* interleave & sign extend */
-	if (_Rd_)
-	{
-		xe_pshufd_xxi(EEREC_LO, EEREC_D, 0x88);
-		xe_pshufd_xxi(EEREC_HI, EEREC_D, 0xdd);
-	}
-	else
-	{
-		xe_pshufd_xxi(EEREC_LO, EEREC_HI, 0x88);
-		xe_pshufd_xxi(EEREC_HI, EEREC_HI, 0xdd);
-	}
-	xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
-	xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
+	if (_Rd_ && src != EEREC_D)
+		xe_movdqa_xx(EEREC_D, src);
+	recPMUL_split(info, src);
 	_clearNeededXMMregs();
+}
+
+/* PMULTW/PMULTUW */
+static void recPMULT_words(int is_signed)
+{
+	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI);
+	if (!_Rs_ || !_Rt_)
+	{
+		if (_Rd_)
+			xe_pxor_xx(EEREC_D, EEREC_D);
+		xe_pxor_xx(EEREC_LO, EEREC_LO);
+		xe_pxor_xx(EEREC_HI, EEREC_HI);
+	}
+	else
+	{
+		const int dst = _Rd_ ? EEREC_D : EEREC_HI;
+		recPMUL_words(info, dst, is_signed);
+		recPMUL_split(info, dst);
+	}
+	_clearNeededXMMregs();
+}
+
+void recPMADDW(void)
+{
+	recPMADD_words(1, 0);
 }
 
 void recPSLLVW(void)
@@ -1823,107 +1871,12 @@ void recPSRLVW(void)
 
 void recPMSUBW(void)
 {
-	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI | XMMINFO_READLO | XMMINFO_READHI);
-	xe_shufps_xxi(EEREC_LO, EEREC_HI, 0x88);
-	xe_pshufd_xxi(EEREC_LO, EEREC_LO, 0xd8); /* LO = {LO[0], HI[0], LO[2], HI[2]} */
-	if (_Rd_)
-	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_D, EEREC_D);
-		else if (EEREC_D == EEREC_S)
-			xe_pmuldq_xx(EEREC_D, EEREC_T);
-		else if (EEREC_D == EEREC_T)
-			xe_pmuldq_xx(EEREC_D, EEREC_S);
-		else
-		{
-			xe_movdqa_xx(EEREC_D, EEREC_S);
-			xe_pmuldq_xx(EEREC_D, EEREC_T);
-		}
-	}
-	else
-	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_HI, EEREC_HI);
-		else
-		{
-			xe_movdqa_xx(EEREC_HI, EEREC_S);
-			xe_pmuldq_xx(EEREC_HI, EEREC_T);
-		}
-	}
-
-	/* sub from LO/HI */
-	if (_Rd_)
-	{
-		xe_psubq_xx(EEREC_LO, EEREC_D);
-		xe_movdqa_xx(EEREC_D, EEREC_LO);
-	}
-	else
-	{
-		xe_psubq_xx(EEREC_LO, EEREC_HI);
-		xe_movdqa_xx(EEREC_HI, EEREC_LO);
-	}
-
-	/* interleave & sign extend */
-	if (_Rd_)
-	{
-		xe_pshufd_xxi(EEREC_LO, EEREC_D, 0x88);
-		xe_pshufd_xxi(EEREC_HI, EEREC_D, 0xdd);
-	}
-	else
-	{
-		xe_pshufd_xxi(EEREC_LO, EEREC_HI, 0x88);
-		xe_pshufd_xxi(EEREC_HI, EEREC_HI, 0xdd);
-	}
-	xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
-	xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
-	_clearNeededXMMregs();
+	recPMADD_words(1, 1);
 }
 
 void recPMULTW(void)
 {
-	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	if (!_Rs_ || !_Rt_)
-	{
-		if (_Rd_)
-			xe_pxor_xx(EEREC_D, EEREC_D);
-		xe_pxor_xx(EEREC_LO, EEREC_LO);
-		xe_pxor_xx(EEREC_HI, EEREC_HI);
-	}
-	else
-	{
-		if (_Rd_)
-		{
-			if (EEREC_D == EEREC_S)
-				xe_pmuldq_xx(EEREC_D, EEREC_T);
-			else if (EEREC_D == EEREC_T)
-				xe_pmuldq_xx(EEREC_D, EEREC_S);
-			else
-			{
-				xe_movdqa_xx(EEREC_D, EEREC_S);
-				xe_pmuldq_xx(EEREC_D, EEREC_T);
-			}
-		}
-		else
-		{
-			xe_movdqa_xx(EEREC_HI, EEREC_S);
-			xe_pmuldq_xx(EEREC_HI, EEREC_T);
-		}
-
-		/* interleave & sign extend */
-		if (_Rd_)
-		{
-			xe_pshufd_xxi(EEREC_LO, EEREC_D, 0x88);
-			xe_pshufd_xxi(EEREC_HI, EEREC_D, 0xdd);
-		}
-		else
-		{
-			xe_pshufd_xxi(EEREC_LO, EEREC_HI, 0x88);
-			xe_pshufd_xxi(EEREC_HI, EEREC_HI, 0xdd);
-		}
-		xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
-		xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
-	}
-	_clearNeededXMMregs();
+	recPMULT_words(1);
 }
 /* PDIVW divides the signed words 0 and 2 of Rs by those of Rt, putting the */
 /* quotients in LO.SD[0..1] and the remainders in HI.SD[0..1], sign-extended. */
@@ -2621,119 +2574,12 @@ void recPINTEH(void)
 
 void recPMULTUW(void)
 {
-	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI);
-	if (!_Rs_ || !_Rt_)
-	{
-		if (_Rd_)
-			xe_pxor_xx(EEREC_D, EEREC_D);
-		xe_pxor_xx(EEREC_LO, EEREC_LO);
-		xe_pxor_xx(EEREC_HI, EEREC_HI);
-	}
-	else
-	{
-		if (_Rd_)
-		{
-			if (EEREC_D == EEREC_S)
-				xe_pmuludq_xx(EEREC_D, EEREC_T);
-			else if (EEREC_D == EEREC_T)
-				xe_pmuludq_xx(EEREC_D, EEREC_S);
-			else
-			{
-				xe_movdqa_xx(EEREC_D, EEREC_S);
-				xe_pmuludq_xx(EEREC_D, EEREC_T);
-			}
-			xe_movdqa_xx(EEREC_HI, EEREC_D);
-		}
-		else
-		{
-			xe_movdqa_xx(EEREC_HI, EEREC_S);
-			xe_pmuludq_xx(EEREC_HI, EEREC_T);
-		}
-
-		/* interleave & sign extend */
-		if (CPU_HAS_SSE41)
-		{
-			xe_pshufd_xxi(EEREC_LO, EEREC_HI, 0x88);
-			xe_pshufd_xxi(EEREC_HI, EEREC_HI, 0xdd);
-			xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
-			xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
-		}
-		else
-		{
-			int t0reg = _allocTempXMMreg(XMMT_INT);
-			xe_pshufd_xxi(t0reg, EEREC_HI, 0xd8);
-			xe_movdqa_xx(EEREC_LO, t0reg);
-			xe_movdqa_xx(EEREC_HI, t0reg);
-			xe_psrad_xi(t0reg, 31); /* get the signs */
-
-			xe_punpckldq_xx(EEREC_LO, t0reg);
-			xe_punpckhdq_xx(EEREC_HI, t0reg);
-			_freeXMMreg(t0reg);
-		}
-	}
-	_clearNeededXMMregs();
+	recPMULT_words(0);
 }
 
 void recPMADDUW(void)
 {
-	int info = eeRecompileCodeXMM((((_Rs_) && (_Rt_)) ? XMMINFO_READS : 0) | (((_Rs_) && (_Rt_)) ? XMMINFO_READT : 0) | (_Rd_ ? XMMINFO_WRITED : 0) | XMMINFO_WRITELO | XMMINFO_WRITEHI | XMMINFO_READLO | XMMINFO_READHI);
-	xe_shufps_xxi(EEREC_LO, EEREC_HI, 0x88);
-	xe_pshufd_xxi(EEREC_LO, EEREC_LO, 0xd8); /* LO = {LO[0], HI[0], LO[2], HI[2]} */
-	if (_Rd_)
-	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_D, EEREC_D);
-		else if (EEREC_D == EEREC_S)
-			xe_pmuludq_xx(EEREC_D, EEREC_T);
-		else if (EEREC_D == EEREC_T)
-			xe_pmuludq_xx(EEREC_D, EEREC_S);
-		else
-		{
-			xe_movdqa_xx(EEREC_D, EEREC_S);
-			xe_pmuludq_xx(EEREC_D, EEREC_T);
-		}
-	}
-	else
-	{
-		if (!_Rs_ || !_Rt_)
-			xe_pxor_xx(EEREC_HI, EEREC_HI);
-		else
-		{
-			xe_movdqa_xx(EEREC_HI, EEREC_S);
-			xe_pmuludq_xx(EEREC_HI, EEREC_T);
-		}
-	}
-
-	/* add from LO/HI */
-	if (_Rd_)
-	{
-		xe_paddq_xx(EEREC_D, EEREC_LO);
-		xe_movdqa_xx(EEREC_HI, EEREC_D);
-	}
-	else
-		xe_paddq_xx(EEREC_HI, EEREC_LO);
-
-	/* interleave & sign extend */
-	if (CPU_HAS_SSE41)
-	{
-		xe_pshufd_xxi(EEREC_LO, EEREC_HI, 0x88);
-		xe_pshufd_xxi(EEREC_HI, EEREC_HI, 0xdd);
-		xe_pmovsxdq_xx(EEREC_LO, EEREC_LO);
-		xe_pmovsxdq_xx(EEREC_HI, EEREC_HI);
-	}
-	else
-	{
-		int t0reg = _allocTempXMMreg(XMMT_INT);
-		xe_pshufd_xxi(t0reg, EEREC_HI, 0xd8);
-		xe_movdqa_xx(EEREC_LO, t0reg);
-		xe_movdqa_xx(EEREC_HI, t0reg);
-		xe_psrad_xi(t0reg, 31); /* get the signs */
-
-		xe_punpckldq_xx(EEREC_LO, t0reg);
-		xe_punpckhdq_xx(EEREC_HI, t0reg);
-		_freeXMMreg(t0reg);
-	}
-	_clearNeededXMMregs();
+	recPMADD_words(0, 0);
 }
 
 /* PDIVUW: unsigned divide of words 0 and 2. No INT_MIN/-1 case exists -- */
