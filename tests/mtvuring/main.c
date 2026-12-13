@@ -145,39 +145,28 @@ static int space_state(int size, int *need_wrap)
 }
 
 /* Returns 1 when the caller must write the wrap packet first. */
-#ifndef SPIN_BUDGET
-#define SPIN_BUDGET 8
-#endif
-
 static int wait_on_size(int size)
 {
    int need_wrap;
-   int spins = 0;
    for (;;)
    {
+      int key;
       if (space_state(size, &need_wrap))
          return need_wrap;
       if (retro_atomic_load_acquire_int(&ran_off))
          return 0;
       retro_atomic_store_release_int(&writer_filled, 1);
-      /* MTVU.c's wait: a spin budget, then park on the eventcount the
-       * reader notifies after publishing. A missed notify shows up here
-       * as a hang, which is the failure this models. */
-      if (spins < SPIN_BUDGET)
+      /* MTVU.c's wait: park on the eventcount the reader notifies after
+       * publishing, with no spin first, so every full ring parks. A
+       * missed notify shows up here as a hang, which is the failure
+       * this models. */
+      key = retro_asym_eventcount_prepare_wait(&ec_space);
+      if (space_state(size, &need_wrap))
       {
-         spins++;
-         sthread_yield();
+         retro_asym_eventcount_cancel_wait(&ec_space);
+         return need_wrap;
       }
-      else
-      {
-         int key = retro_asym_eventcount_prepare_wait(&ec_space);
-         if (space_state(size, &need_wrap))
-         {
-            retro_asym_eventcount_cancel_wait(&ec_space);
-            return need_wrap;
-         }
-         retro_asym_eventcount_commit_wait(&ec_space, key);
-      }
+      retro_asym_eventcount_commit_wait(&ec_space, key);
    }
 }
 #else

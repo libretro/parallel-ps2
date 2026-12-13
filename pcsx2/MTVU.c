@@ -186,8 +186,6 @@ static __fi bool mtvu_has_space(s32 size, bool* need_wrap)
 static bool mtvu_wait_on_size(s32 size)
 {
 	bool need_wrap;
-	const s32 budget = WorkEventCount_SpinBudget();
-	s32 spins = 0;
 	for (;;)
 	{
 		int key;
@@ -198,17 +196,13 @@ static bool mtvu_wait_on_size(s32 size)
 		if (retro_atomic_load_acquire_int(&vu1Thread.shutdown_flag) || !mtvu_is_open())
 			return need_wrap;
 		/* The ring is 16 MB, so reaching here means the worker has fallen
-		 * a long way behind. Kick it, spin briefly in case it is about to
-		 * publish, then park rather than take a core from the thread
-		 * being waited for. The budget is 0 on a single-core host. */
+		 * a long way behind: one packet's worth of space will not come in
+		 * a few yields. Kick it and park on the space it publishes; the
+		 * worker notifies after every packet and once more after it
+		 * drains, so no yield or spin is needed, and none takes a core
+		 * from the thread being waited for. */
 		mtvu_kick_start();
-		if (spins < budget)
-		{
-			spins++;
-			sthread_yield();
-			continue;
-		}
-		key = retro_asym_eventcount_prepare_wait(&vu1Thread.ecRingSpace);
+		key =retro_asym_eventcount_prepare_wait(&vu1Thread.ecRingSpace);
 		if (mtvu_has_space(size, &need_wrap))
 		{
 			retro_asym_eventcount_cancel_wait(&vu1Thread.ecRingSpace);

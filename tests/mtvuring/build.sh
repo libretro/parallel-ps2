@@ -30,8 +30,3 @@ ${CC:-cc} -O1 -g -std=gnu99 -Wall -fsanitize=thread -DHAVE_THREADS -I "$LC/inclu
 	-o "$DIR/mtvu_ring_tsan" "$DIR/main.c" $SRC -lpthread
 "$DIR/mtvu_ring_tsan" 20000
 
-# And with the spin budget at zero, so every wait parks: a notify the
-# reader fails to send is a hang here rather than a rare one in a game.
-${CC:-cc} -O2 -g -std=gnu99 -Wall -DHAVE_THREADS -DSPIN_BUDGET=0 -I "$LC/include" \
-	-o "$DIR/mtvu_ring_park" "$DIR/main.c" $SRC -lpthread
-"$DIR/mtvu_ring_park" 50000
