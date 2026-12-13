@@ -31,7 +31,6 @@ void VifUnpackSSE_Init_State(struct VifUnpackSSE* p, int kind)
 	p->kind        = kind;
 	p->dstIndirect = e_mem_bd(XE_ARG1, 0);
 	p->srcIndirect = e_mem_bd(XE_ARG2, 0);
-	p->zeroReg     = 15;
 	p->workReg     = 1;
 	p->destReg     = 0;
 }
@@ -170,7 +169,7 @@ void VifUnpackSSE_xUPK_V2_32(const struct VifUnpackSSE* p)
 		xe_pshufd_xxi(p->destReg, p->workReg, 0xEE); /* v3v2v3v2 */
 	}
 	if (p->IsAligned)
-		xe_blendps_xxi(p->destReg, p->zeroReg, 0x8); /* zero last word - tested on ps2 */
+		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V2_16(const struct VifUnpackSSE* p)
@@ -216,7 +215,7 @@ void VifUnpackSSE_xUPK_V3_32(const struct VifUnpackSSE* p)
 
 	xe_movups_xmemg(p->destReg, p->srcIndirect);
 	if (p->UnpkLoopIteration != p->IsAligned)
-		xe_blendps_xxi(p->destReg, p->zeroReg, 0x8); /* zero last word - tested on ps2 */
+		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V3_16(const struct VifUnpackSSE* p)
@@ -234,7 +233,7 @@ void VifUnpackSSE_xUPK_V3_16(const struct VifUnpackSSE* p)
 	result = (((p->UnpkLoopIteration / 4) + 1 + (4 - p->IsAligned)) & 0x3);
 
 	if ((p->UnpkLoopIteration & 0x1) == 0 && result == 0)
-		xe_blendps_xxi(p->destReg, p->zeroReg, 0x8); /* zero last word - tested on ps2 */
+		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V3_8(const struct VifUnpackSSE* p)
@@ -244,7 +243,7 @@ void VifUnpackSSE_xUPK_V3_8(const struct VifUnpackSSE* p)
 
 	VifUnpackSSE_xPMOVXX8(p, p->destReg);
 	if (p->UnpkLoopIteration != p->IsAligned)
-		xe_blendps_xxi(p->destReg, p->zeroReg, 0x8); /* zero last word - tested on ps2 */
+		xe_insertps_xxi(p->destReg, p->destReg, 0x08); /* zero last word - tested on ps2 */
 }
 
 void VifUnpackSSE_xUPK_V4_32(const struct VifUnpackSSE* p)
@@ -330,14 +329,16 @@ static void VifUnpackSSE_doMaskWrite_Simple(const struct VifUnpackSSE* p, int re
 	struct e_mem xm_;
 	int offX = C89_MIN(p->curCycle, 3);
 
-	xe_movaps_xmemg(7, p->dstIndirect);
+	/* xmm3: these kernels are called from C, and xmm6-xmm15 are the
+	 * caller's on Win64 */
+	xe_movaps_xmemg(3, p->dstIndirect);
 	xe_complexaddr(xm_, 0 /* rax */, &nVifMask[0][offX], E_NOREG);
 	xe_pand_xmem(regX, xm_);
-	xm_.disp += sizeof(nVifMask[0]) / 4; /* -> nVifMask[1][offX] */
-	xe_pand_xmem(7, xm_);
-	xm_.disp += sizeof(nVifMask[0]) / 4; /* -> nVifMask[2][offX] */
+	xm_.disp += sizeof(nVifMask[0]); /* -> nVifMask[1][offX] */
+	xe_pand_xmem(3, xm_);
+	xm_.disp += sizeof(nVifMask[0]); /* -> nVifMask[2][offX] */
 	xe_por_xmem(regX, xm_);
-	xe_por_xx(regX, 7);
+	xe_por_xx(regX, 3);
 	xe_movaps_memxg(p->dstIndirect, regX);
 }
 

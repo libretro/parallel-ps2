@@ -48,7 +48,6 @@ struct VifUnpackSSE
 
 	struct e_mem dstIndirect;
 	struct e_mem srcIndirect;
-	int zeroReg;
 	int workReg;
 	int destReg;
 

@@ -19,6 +19,7 @@
 
 #include "newVif_UnpackSSE.h"
 #include "common/emitter/c89ops.h"
+#include "common/emitter/c89frame.h"
 #include "../MTVU.h"
 #include "../Config.h"
 
@@ -248,14 +249,34 @@ void VifUnpackSSE_CompileRoutine(struct VifUnpackSSE* p)
 	const int skipSize  = blockSize - cycleSize;
 
 	uint vNum = p->vB->f.num ? p->vB->f.num : 256;
+#if XE_FRAME_WIN64
+	int save_row;
+	int save_temp;
+#endif
 	p->doMode    = (upkNum == 0xf) ? 0 : p->doMode; /* V4_5 has no mode feature. */
+
+#if XE_FRAME_WIN64
+	/* The row and mode temp live in xmm6/xmm7, which are the caller's on
+	 * Win64 (the EE recompiler keeps guest registers there across a
+	 * hardware write): save what this block touches, as SetMasks and
+	 * doMaskWrite_Dynarec use them. Entry leaves rsp at 8 mod 16. */
+	save_row  = (p->doMask && ((p->vB->f.mask & 0x55555555) & (~p->vB->f.mask >> 1))) || p->doMode;
+	save_temp = p->doMask && p->doMode;
+	if (save_row || save_temp)
+	{
+		struct e_mem sp_;
+		xe_sub64_ri(XE_SP, 40);
+		E_MEM(sp_, XE_SP, E_NOREG, 0, 0);
+		if (save_row)
+			xe_movaps_memxg(sp_, xmmRow);
+		sp_.disp = 16;
+		if (save_temp)
+			xe_movaps_memxg(sp_, xmmTemp);
+	}
+#endif
 
 	/* Value passed determines # of col regs we need to load */
 	VifUnpackSSE_SetMasks(p, p->isFill ? blockSize : cycleSize);
-
-	/* Need a zero register for V2_32/V3 unpacks. */
-	if ((upkNum >= 8 && upkNum <= 10) || upkNum == 4)
-		xe_xorps_xx(p->zeroReg, p->zeroReg);
 
 	while (vNum)
 	{
@@ -304,6 +325,19 @@ void VifUnpackSSE_CompileRoutine(struct VifUnpackSSE* p)
 		xe_movaps_mx(&nvif_state(idx)->MaskRow, xmmRow);
 	}
 
+#if XE_FRAME_WIN64
+	if (save_row || save_temp)
+	{
+		struct e_mem sp_;
+		E_MEM(sp_, XE_SP, E_NOREG, 0, 0);
+		if (save_row)
+			xe_movaps_xmemg(xmmRow, sp_);
+		sp_.disp = 16;
+		if (save_temp)
+			xe_movaps_xmemg(xmmTemp, sp_);
+		xe_add64_ri(XE_SP, 40);
+	}
+#endif
 	xe_ret();
 }
 
