@@ -70,6 +70,7 @@ struct microVU
 	bool addsubMaskNoop;
 	bool ovfDetectOK;                     /* overflow-hack detector valid for the current op (multiply-family finals) */
 	bool ovfUseEventMask;                 /* flag block should read the composite's saturation-EVENT mask (accurate add/sub) */
+	bool ovfUseMulEvent;                  /* flag block reads the exact multiply's overflow lanes (s_vuMulOvfEvent) */
 	u32  addsubRecTotal;
 	u32  addsubRecElided;
 	PCSX2_ALIGN(16) u32 macFlag [4]; /* 4 instances of mac    flag (used in execution) */

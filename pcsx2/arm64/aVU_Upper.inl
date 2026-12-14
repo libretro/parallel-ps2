@@ -135,6 +135,14 @@ static void mVUupdateFlags(mV, a64r reg, a64r regT1in, a64r regT2in, bool modXYZ
 			if (A64_CODE(regT2) != A64_CODE(reg))
 				mVUshufflePS(regT1, regT1, 0x1B);
 		}
+		else if (mVU->ovfUseMulEvent)
+		{
+			/* the exact multiply's own overflow lanes (x86 likewise) */
+			extern u32 s_vuMulOvfEvent[4];
+			mvuLdrQ(mVU, regT1, &s_vuMulOvfEvent[0]);
+			if (A64_CODE(regT2) != A64_CODE(reg))
+				mVUshufflePS(regT1, regT1, 0x1B);
+		}
 		else
 		{
 		mvuLdrQ(mVU, RQSCRATCH, &mVU_sse4_compvals[1][0]);
@@ -247,6 +255,7 @@ static bool doSafeSub(microVU* mVU, int opCase, int opType, bool isACC)
 			const a64r Fs = mVUra_allocReg(mVU->regAlloc, -1, isACC ? 32 : _Fd_, _X_Y_Z_W, true);
 			mVU->ovfDetectOK = false; /* zero overflows nothing; the gate is per op */
 			mVU->ovfUseEventMask = false;
+			mVU->ovfUseMulEvent = false;
 			a64_eor(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B)); /* Set to Positive 0 */
 			mVUupdateFlags(mVU, Fs, xEmptyReg, xEmptyReg, true);
 			mVUra_clearNeeded(mVU->regAlloc, Fs);
@@ -338,6 +347,7 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, bool is
 		/* ADDi is opType 5, the same exact add (x86 likewise) */
 		mVU->ovfDetectOK = (opType == 2) || ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
 		mVU->ovfUseEventMask = ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
+		mVU->ovfUseMulEvent = (opType == 2 && CHECK_VU_EXACTMUL);
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, opType == 2);
 
 		if (isACC)
@@ -416,9 +426,13 @@ static a64r mVUfusedOvfPre(mV, a64r prod, bool msub, bool ss)
 	if (!(CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB))
 		return xEmptyReg;
 	ovf = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
-	a64_shl(armAsm, a64_as(ovf, A64K_4S), a64_as(prod, A64K_4S), 1);
-	a64_mvni(armAsm, a64_as(RQSCRATCH, A64K_4S), 0x01, A64_LSL, 0);
-	a64_cmeq(armAsm, a64_as(ovf, A64K_4S), a64_as(ovf, A64K_4S), a64_as(RQSCRATCH, A64K_4S));
+	/* which lanes overflowed comes from the exact multiply itself: the
+	 * sign|0x7FFFFFFF pattern in the product is also an exact product
+	 * (the largest exp-255 value times 1.0), which must not saturate */
+	{
+		extern u32 s_vuMulOvfEvent[4];
+		mvuLdrQ(mVU, ovf, &s_vuMulOvfEvent[0]);
+	}
 	a64_ushr(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(prod, A64K_4S), 31);
 	a64_shl(armAsm, a64_as(RQSCRATCH, A64K_4S), a64_as(RQSCRATCH, A64K_4S), 31);
 	if (msub)
@@ -541,6 +555,7 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, microOp
 		a64r Fs, Ft, ACC, tempFt;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType, &bcLane, true);
 
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
@@ -607,6 +622,7 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		/* ACC is only read: where a clamp below will run on it (the cACC
 		 * clamp, or mVUclampedArith's operand clamp on the add), take a
 		 * copy so the guest ACC keeps its bits. */
@@ -662,6 +678,7 @@ static void mVU_FMACd(microVU* mVU, int recPass, int opCase, microOpcode opEnum,
 
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
 		Fd = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, true);
 
@@ -724,6 +741,7 @@ mVUop(mVU_OPMULA)
 		a64r Fs;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = false;
+		mVU->ovfUseMulEvent = CHECK_VU_EXACTMUL;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, _X_Y_Z_W, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 32, _X_Y_Z_W, true);
 
@@ -754,6 +772,7 @@ mVUop(mVU_OPMSUB)
 		a64r ACC;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, 0xf, true);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xf, true);
 		ACC = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, true);

@@ -425,6 +425,7 @@ typedef struct microVU
 	microRegAlloc*                 regAlloc; /* Reg Alloc state */
 	bool ovfDetectOK; /* overflow-hack detector valid for the current op (multiply-family finals) */
 	bool ovfUseEventMask; /* flag block reads s_vuAddSubOvfEvent (accurate add/sub), as on x86 */
+	bool ovfUseMulEvent; /* flag block reads the exact multiply's overflow lanes (s_vuMulOvfEvent) */
 	FILE*                          logFile; /* Log File Pointer */
 
 	u8* cache; /* Dynarec Cache Start (where we will start writing the recompiled code to) */

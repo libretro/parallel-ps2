@@ -352,11 +352,21 @@ static void mVUaddSubVF0(microVU* mVU, a64r reg, bool isSub, bool isSS)
 		a64_bic(armAsm, a64_as(reg, A64K_16B), a64_as(reg, A64K_16B), a64_as(T, A64K_16B));
 }
 
+/* The exact multiply's overflow lanes (biased exponent past 255), in
+ * the product's lane order, for the fused ops' blend (x86 likewise): a
+ * product of magnitude exactly 0x7FFFFFFF that did not overflow must not
+ * saturate there, nor read as an overflow in the flag block. Written by
+ * every exact multiply. */
+PCSX2_ALIGN(16) u32 s_vuMulOvfEvent[4];
+
 static bool mVUexactMulVF0(microVU* mVU, a64r reg, int opCase, bool isSS)
 {
 	a64r T = RQSCRATCH;
 	if (opCase != 2 || _Ft_ != 0)
 		return false;
+	/* by 0 or 1.0: nothing overflows */
+	a64_str(armAsm, A64_XZR, mvuAbsMem(mVU, &s_vuMulOvfEvent[0], 8));
+	a64_str(armAsm, A64_XZR, mvuAbsMem(mVU, &s_vuMulOvfEvent[2], 8));
 	if (_bc_ != 3)
 	{
 		a64_movi_shift(armAsm, a64_as(T, A64K_4S), 0x80, A64_LSL, 24);
@@ -707,6 +717,7 @@ static void mVUexactMulPS(mV, a64r dst, a64r to, a64r from)
 	/* overflow: e > 255 -> sign | 0x7fffffff */
 	a64_movi(armAsm, a64_as(vC, A64K_4S), 255);
 	a64_cmgt(armAsm, a64_as(vC, A64K_4S), a64_as(vD, A64K_4S), a64_as(vC, A64K_4S)); /* mo */
+	mvuStrQ(mVU, &s_vuMulOvfEvent[0], vC);
 	a64_mvni(armAsm, a64_as(vB, A64K_4S), 0x80, A64_LSL, 24); /* 0x7fffffff */
 	a64_orr(armAsm, a64_as(vB, A64K_16B), a64_as(vB, A64K_16B), a64_as(vE, A64K_16B));
 	a64_bsl(armAsm, a64_as(vC, A64K_16B), a64_as(vB, A64K_16B), a64_as(vA, A64K_16B)); /* mo ? clamp : normal */

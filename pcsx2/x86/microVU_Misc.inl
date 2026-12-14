@@ -1066,6 +1066,23 @@ static void mVUaddSubVF0(mV, int reg, bool isSub, bool isSS)
 }
 
 /* ------------------------------------------------------------------ */
+/* The exact multiply's overflow lanes (biased exponent past 255), in
+ * the product's lane order, for the fused ops' blend (mVUfusedOvfPre):
+ * a product whose magnitude is exactly 0x7FFFFFFF without overflowing
+ * (-FLT_MAX-pattern times 1.0) must not saturate there. Written by every
+ * exact multiply while the fused ops' accuracy pair is on. */
+PCSX2_ALIGN(16) u32 s_vuMulOvfEvent[4];
+
+static void mVUmulOvfClear(mV)
+{
+	{
+		const int z = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+		xe_pxor_xx(z, z);
+		xe_movaps_mx(&s_vuMulOvfEvent[0], z);
+		mVUra_clearNeededXMM(mVU->regAlloc, z);
+	}
+}
+
 static bool mVUexactMulVF0(mV, int reg, int opCase, bool isSS)
 {
 	bool byOne, mixed = false;
@@ -1078,6 +1095,7 @@ static bool mVUexactMulVF0(mV, int reg, int opCase, bool isSS)
 	 * masked identity and blacking out the scene. */
 	if (!(opCase == 1 || opCase == 2) || (_Ft_ != 0))
 		return false;
+	mVUmulOvfClear(mVU); /* by 0 or 1.0: nothing overflows */
 	if (opCase == 2)
 		byOne = (_bc_ == 3);
 	else if (isSS)
@@ -1216,6 +1234,7 @@ static void mVUexactMulPS_AVX2(mV, int dst, int to, int from)
 	xe_vpor_xxx(T4, T4, T6, 0);
 	xe_vpor_xxx(T4, T4, T2, 0);
 	xe_vpcmpgtd_xxm(T3, T5, mVUglob.mul255, 0);
+	xe_movaps_mx(&s_vuMulOvfEvent[0], T3);
 	xe_vpor_xxm(S, T2, mVUglob.absclip, 0);
 	xe_vblendvps_xxxx(T4, T4, S, T3, 0);
 	xe_vpcmpgtd_xxm(T6, T5, mVUglob.addzero, 0);
@@ -1371,6 +1390,7 @@ static void mVUexactMulPS(mV, int dst, int to, int from)
 	/* overflow: e > 255 -> sign | 0x7fffffff */
 	xe_movaps_xx(T4, T5);
 	xe_pcmpgtd_xm(T4, mVUglob.mul255);
+	xe_movaps_mx(&s_vuMulOvfEvent[0], T4);
 	xe_movaps_xx(T7, T2);
 	xe_por_xm(T7, mVUglob.absclip);
 	xe_pand_xx(T7, T4);

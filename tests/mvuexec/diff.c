@@ -183,7 +183,9 @@ static u32 vudiff_float(void)
 	{
 		case 0: return sign;
 		case 1: return sign | (vudiff_rnd() & 0x007fffffu);
-		case 2: return sign | 0x7f800000u | (vudiff_rnd() & 0x007fffffu);
+		/* exponent 255, a quarter of them the largest magnitude, which
+		 * an exact product can be without overflowing */
+		case 2: return sign | 0x7f800000u | ((vudiff_rnd() & 3) ? (vudiff_rnd() & 0x007fffffu) : 0x007fffffu);
 		case 3: return sign | 0x3f800000u;
 		case 4: return vudiff_rnd(); /* any bits, integers for ITOF */
 		default: return sign | ((0x60u + (vudiff_rnd() % 0x40u)) << 23) | (vudiff_rnd() & 0x007fffffu);

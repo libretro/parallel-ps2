@@ -129,6 +129,17 @@ static void mVUupdateFlags(mV, int reg, int regT1in, int regT2in, int modXYZW)
 			if (regT2 != reg)
 				xe_pshufd_xxi(regT1, regT1, 0x1B);
 		}
+		else if (mVU->ovfUseMulEvent)
+		{
+			/* Exact multiply: which lanes overflowed, from the multiply
+			 * itself; an exact product can have the saturation
+			 * pattern's magnitude (the largest exp-255 value times
+			 * 1.0) without overflowing. */
+			extern u32 s_vuMulOvfEvent[4];
+			xe_movaps_xm(regT1, &s_vuMulOvfEvent[0]);
+			if (regT2 != reg)
+				xe_pshufd_xxi(regT1, regT1, 0x1B);
+		}
 		else
 		{
 		xe_movaps_xx(regT1, regT2);
@@ -232,6 +243,7 @@ static int doSafeSub(microVU* mVU, int opCase, int opType, int isACC)
 			/* zero overflows nothing; the gate is per op, not stale from the last */
 			mVU->ovfDetectOK = false;
 			mVU->ovfUseEventMask = false;
+			mVU->ovfUseMulEvent = false;
 			xe_pxor_xx(Fs, Fs); /* Set to Positive 0 */
 			mVUupdateFlags(mVU, Fs, -1, -1, 1);
 			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
@@ -353,6 +365,7 @@ static void mVU_FMACa(microVU* mVU, int recPass, int opCase, int opType, int isA
 		/* ADDi is opType 5, the same exact add */
 		mVU->ovfDetectOK = (opType == 2) || ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
 		mVU->ovfUseEventMask = ((opType <= 1 || opType == 5) && CHECK_VU_ACC_ADDSUB);
+		mVU->ovfUseMulEvent = (opType == 2 && CHECK_VU_EXACTMUL);
 
 		if ((opType <= 1) && (CHECK_VU_ACC_ADDSUB || CHECK_VUADDSUBHACK) && (opCase == 2) && (_Ft_ == 0) && (_bc_ != 3))
 			mVUaddSubVF0(mVU, Fs, opType == 1, _XYZW_SS);
@@ -410,16 +423,15 @@ static __fi int mVUfusedOvfPre(mV, int prod, bool msub, bool ss)
 		return -1;
 	ovf = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	pat = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
-	/* True mul-stage overflow saturates to the all-ones pattern
-	 * (sign|0x7FFFFFFF -- plain-MUL rows prove the exact mul emits
-	 * exactly this); exp-255 products with a computed mantissa come
-	 * from exp-255 INPUTS, carry no overflow in the model, and flow
-	 * into the add normally, so the detector matches the full
-	 * magnitude pattern, not the exponent field. */
-	xe_movaps_xm(pat, mVUglob.absclip);
-	xe_movaps_xx(ovf, prod);
-	xe_pand_xx(ovf, pat);
-	xe_pcmpeqd_xx(ovf, pat);                  /* |prod| == 0x7FFFFFFF */
+	/* True mul-stage overflow saturates to sign|0x7FFFFFFF. Which
+	 * lanes overflowed comes from the exact multiply itself
+	 * (s_vuMulOvfEvent): matching the pattern in the product also took
+	 * an exact product of that magnitude (the largest exp-255 value
+	 * times 1.0) for an overflow and saturated the add. */
+	{
+		extern u32 s_vuMulOvfEvent[4];
+		xe_movaps_xm(ovf, &s_vuMulOvfEvent[0]);
+	}
 	xe_movaps_xx(pat, prod);
 	xe_pand_xm(pat, mVUglob.signbit);
 	if (msub)
@@ -574,6 +586,7 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 		int tempFt;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType);
 
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
@@ -637,6 +650,7 @@ static void mVU_FMACc(microVU* mVU, int recPass, int opCase, int clampType)
 		int accClamp;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType);
 
 		/* ACC is only read: where a clamp below will run on it (the cACC
@@ -692,6 +706,7 @@ static void mVU_FMACd(microVU* mVU, int recPass, int opCase, int clampType)
 		int tempFt;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		setupFtReg(mVU, &Ft, &tempFt, opCase, clampType);
 
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_,  0, _X_Y_Z_W, 1);
@@ -749,6 +764,7 @@ mVUop(mVU_OPMULA)
 		 * event spill, which nothing on this path writes */
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = false;
+		mVU->ovfUseMulEvent = CHECK_VU_EXACTMUL;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, _X_Y_Z_W, 1);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 32, _X_Y_Z_W, 1);
 
@@ -773,6 +789,7 @@ mVUop(mVU_OPMSUB)
 		int ACC;
 		mVU->ovfDetectOK = true;
 		mVU->ovfUseEventMask = (CHECK_VU_ACC_ADDSUB && CHECK_VU_EXACTMUL);
+		mVU->ovfUseMulEvent = false;
 		Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, 0xf, 1);
 		Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xf, 1);
 		ACC = mVUra_allocReg(mVU->regAlloc, 32, _Fd_, _X_Y_Z_W, 1);
