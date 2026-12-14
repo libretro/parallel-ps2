@@ -6,6 +6,7 @@
  *   WEC_FN(name)  a function's name
  *   WEC_WORK(op)  the work eventcount's operation op
  *   WEC_HAS_TIMED whether the timed wait is there
+ *   WEC_SPIN_BUDGET() the reads to spin before the eventcount's own wait
  * No include guard on purpose.
  */
 
@@ -110,7 +111,7 @@ static INLINE void WEC_FN(drained)(WEC_TYPE *w, int epoch, int pending)
 
 static INLINE void WEC_FN(wait)(WEC_TYPE *w)
 {
-	const s32 spin_budget = WorkEventCount_SpinBudget();
+	const s32 spin_budget = WEC_SPIN_BUDGET();
 	int epoch, key;
 
 	if (retro_atomic_load_acquire_int(&w->dead))
@@ -160,7 +161,7 @@ static INLINE void WEC_FN(wait)(WEC_TYPE *w)
 #if WEC_HAS_TIMED
 static INLINE int WEC_FN(wait_timed)(WEC_TYPE *w, u32 timeout_ms)
 {
-	const s32 spin_budget = WorkEventCount_SpinBudget();
+	const s32 spin_budget = WEC_SPIN_BUDGET();
 	int epoch, key;
 
 	if (retro_atomic_load_acquire_int(&w->dead))

@@ -40,7 +40,10 @@ extern "C" {
 
 /* The header wants this from its host; MTGS.c defines it in the core.
  * Two here, so the spin path is exercised even on a one-core box. */
-s32 WorkEventCount_SpinBudget(void) { return 2000; }
+/* Counted: the symmetric variant (the rasterizer's) waits on the plain
+ * eventcount's own short spin and asks for no budget of its own. */
+static retro_atomic_int_t g_spin_budget_asks;
+s32 WorkEventCount_SpinBudget(void) { retro_atomic_fetch_add_int(&g_spin_budget_asks, 1); return 2000; }
 
 static int fails = 0;
 #define CHECK(c, msg) do { if (!(c)) { printf("  FAIL: %s\n", msg); fails++; } } while (0)
@@ -159,6 +162,7 @@ static void contract_pair(int symmetric)
 		work_eventcount_sym_init(&g_wss);
 	else
 		work_eventcount_init(&g_ws);
+	retro_atomic_store_relaxed_int(&g_spin_budget_asks, 0);
 #ifdef WS_COUNT_LOCKS
 	retro_atomic_store_relaxed_int(&g_slock_calls, 0);
 #endif
@@ -190,6 +194,9 @@ static void contract_pair(int symmetric)
 	   == retro_atomic_load_acquire_int(&g_queue), "final drain complete");
 	CHECK(retro_atomic_load_acquire_int(&g_bad_empty) == 0,
 	      "WaitForEmpty never returned with work outstanding");
+	if (symmetric)
+		CHECK(retro_atomic_load_acquire_int(&g_spin_budget_asks) == 0,
+		      "the symmetric pair waited without a spin of its own");
 #ifdef WS_COUNT_LOCKS
 	if (symmetric && !strcmp(retro_eventcount_backend_name(), "futex"))
 		CHECK(retro_atomic_load_acquire_int(&g_slock_calls) == 0,

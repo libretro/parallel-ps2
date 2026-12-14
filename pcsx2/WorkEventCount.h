@@ -97,29 +97,38 @@ extern s32 WorkEventCount_SpinBudget(void);
  *     many small jobs that parks between them (the software rasterizer's).
  *     It was the asymmetric one in its symmetric mode, whose park and wake
  *     are a mutex and a condition variable: the wake under the mutex sent
- *     the woken worker straight into it, a second futex call each time. */
+ *     the woken worker straight into it, a second futex call each time.
+ *     It spins only as the eventcount itself does before its wait (a few
+ *     microseconds); WorkEventCount_SpinBudget's reads on top were a busy
+ *     wait that took a fifth of the software renderer's CPU time and bought
+ *     no frame rate. The asymmetric variant keeps them: its park pays the
+ *     process-wide barrier. */
 #define WEC_TYPE WorkEventCount
 #define WEC_WORK_T retro_asym_eventcount_t
 #define WEC_FN(name) work_eventcount_##name
 #define WEC_WORK(op) retro_asym_eventcount_##op
 #define WEC_HAS_TIMED 1
+#define WEC_SPIN_BUDGET() WorkEventCount_SpinBudget()
 #include "WorkEventCountBody.h"
 #undef WEC_TYPE
 #undef WEC_WORK_T
 #undef WEC_FN
 #undef WEC_WORK
 #undef WEC_HAS_TIMED
+#undef WEC_SPIN_BUDGET
 
 #define WEC_TYPE WorkEventCountSym
 #define WEC_WORK_T retro_eventcount_t
 #define WEC_FN(name) work_eventcount_sym_##name
 #define WEC_WORK(op) retro_eventcount_##op
 #define WEC_HAS_TIMED 0
+#define WEC_SPIN_BUDGET() 0
 #include "WorkEventCountBody.h"
 #undef WEC_TYPE
 #undef WEC_WORK_T
 #undef WEC_FN
 #undef WEC_WORK
 #undef WEC_HAS_TIMED
+#undef WEC_SPIN_BUDGET
 
 #endif
