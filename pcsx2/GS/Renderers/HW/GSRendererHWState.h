@@ -394,6 +394,21 @@ bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
 /* --- how the draw reads its texture (GSRendererHWSampler.c) -------------- */
 
+/* What the start of a draw found, for the rest of it */
+typedef struct gs_hw_draw_start
+{
+	u32 draw_fm;      /* the frame's write mask, the alpha test's no-op taken */
+	u32 draw_zm;      /* the depth's: all ones when not written */
+	u32 draw_fm_mask; /* the bits of the frame's format */
+	bool draw_no_rt;  /* no colour written */
+	bool draw_no_ds;  /* no depth written or tested */
+	bool draw_all_depth_tests_pass;
+	bool draw_sprite_tex; /* textured sprites */
+} gs_hw_draw_start;
+/* The start of a draw (GSRendererHWDrawBegin.c): the registers cached,
+ * RR5's native depth view, the alpha test simplified, the draws dropped
+ * early or done on the CPU, and the draw's rect. false: the draw is done. */
+bool gs_hw_draw_begin(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);
