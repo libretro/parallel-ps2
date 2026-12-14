@@ -26,7 +26,7 @@
 #include "GSDeviceSW.h"
 #include "GSTextureSW.h"
 
-/* (x86's SSE 4.1, the core's baseline there; elsewhere the scalar code,
+/* (x86's SSE 4.1, where this tier has it; elsewhere the scalar code,
  * which makes the same pixels) */
 #if defined(_M_SSE) && _M_SSE >= 0x401
 #define GS_DEVICE_SW_SIMD 1
@@ -1173,7 +1173,7 @@ const struct gs_device_ops gs_device_sw_ops = {
 	NULL  /* clear_sampler_cache */
 };
 
-gs_device* gs_device_new_sw(void)
+gs_device* MULTI_ISA_NAME(gs_device_new_sw)(void)
 {
 	gs_device_sw* dev = (gs_device_sw*)memalign_alloc(32, sizeof(gs_device_sw));
 	if (!dev)

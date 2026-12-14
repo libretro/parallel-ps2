@@ -10,6 +10,7 @@
 #include <boolean.h>
 
 #include "common/Pcsx2Defs.h"
+#include "common/CpuFeatures.h"
 #include "../../gs_rect.h"
 
 #ifdef __cplusplus
@@ -120,6 +121,17 @@ typedef struct gs_raster
 	double* zgrid;
 	gs_raster_rect_fn draw_rect; /* gs_raster_fill_rect */
 } gs_raster;
+
+/* Built once per multi-ISA tier, with the rasterizer and renderers that
+ * call it (all per-tier themselves): each calls its own tier's copy, so
+ * the setup takes roundss/roundsd where the tier has SSE4.1, with no
+ * check at run time. (Outside a multi-ISA build: one copy.) */
+#define gs_raster_init             MULTI_ISA_NAME(gs_raster_init)
+#define gs_raster_free             MULTI_ISA_NAME(gs_raster_free)
+#define gs_raster_draw_bands       MULTI_ISA_NAME(gs_raster_draw_bands)
+#define gs_raster_draw_whole       MULTI_ISA_NAME(gs_raster_draw_whole)
+#define gs_raster_fill_rect        MULTI_ISA_NAME(gs_raster_fill_rect)
+#define gs_raster_convert_vertices MULTI_ISA_NAME(gs_raster_convert_vertices)
 
 /* Thread id of threads, bands of 1 << thread_height rows; local and its
  * grids, and draw_rect, are the caller's to set */

@@ -51,7 +51,9 @@ typedef struct gs_device_sw
 	struct gs_scratch scratch_mad;
 } gs_device_sw;
 
-/* The device's table (gs_device_ops) */
+/* The device's table (gs_device_ops), one per multi-ISA tier as the
+ * device is (GSDeviceBase.h has CpuFeatures.h) */
+#define gs_device_sw_ops MULTI_ISA_NAME(gs_device_sw_ops)
 extern const struct gs_device_ops gs_device_sw_ops;
 
 /* (gs_device_open's, GSDeviceBase.h: gs_device_new_sw) */

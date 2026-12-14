@@ -266,7 +266,7 @@ extern "C" WindowInfo host_acquire_render_window(void)
 	return w;
 }
 extern "C" const char* GSTextureCacheMemoryUsage(void) { return "-"; }
-extern "C" gs_device* gs_device_new_sw(void) { return NULL; }
+extern "C" gs_device* MULTI_ISA_NAME(gs_device_new_sw)(void) { return NULL; }
 extern "C" gs_device* gs_device_new_opengl(void) { return NULL; }
 extern "C" gs_device* gs_device_new_vulkan(void) { return NULL; }
 extern "C" gs_device* gs_device_new_d3d11(void) { return NULL; }

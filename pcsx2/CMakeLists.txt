@@ -329,6 +329,10 @@ set(pcsx2GSSourcesUnshared
 	GS/Renderers/SW/GSDrawScanline.c
 	GS/Renderers/SW/GSRasterizer.c
 	GS/Renderers/SW/GSRendererSW.c
+	# The software renderer's setup and present: each tier's copy takes
+	# that tier's rounding and shuffles (GSRaster.h, GSDeviceBase.h)
+	GS/Renderers/SW/GSRaster.c
+	GS/Renderers/SW/GSDeviceSW.c
 )
 
 set(pcsx2GSSources
@@ -444,10 +448,8 @@ set(pcsx2GSSources
 	GS/Renderers/Common/GSScratch.h
 	GS/Renderers/HW/GSObjectPool.h
 	GS/Renderers/HW/GSTextureCache.cpp
-	GS/Renderers/SW/GSDeviceSW.c
 	GS/Renderers/SW/GSHiresMem.c
 	GS/Renderers/SW/GSHiresMem.h
-	GS/Renderers/SW/GSRaster.c
 	GS/Renderers/SW/GSRasterList.c
 	GS/Renderers/SW/GSTextureCacheSW.c
 	GS/Renderers/SW/GSTextureSW.c

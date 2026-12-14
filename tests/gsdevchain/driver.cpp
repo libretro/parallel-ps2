@@ -32,7 +32,7 @@ extern "C" const char* GSTextureCacheMemoryUsage(void) { return "-"; }
 #ifdef GS_DEVICE_BASE_H
 /* (gs_device_open's devices: not made here, and not every linker drops
  * the unreferenced open) */
-extern "C" gs_device* gs_device_new_sw(void) { return NULL; }
+extern "C" gs_device* MULTI_ISA_NAME(gs_device_new_sw)(void) { return NULL; }
 extern "C" gs_device* gs_device_new_opengl(void) { return NULL; }
 extern "C" gs_device* gs_device_new_vulkan(void) { return NULL; }
 extern "C" gs_device* gs_device_new_d3d11(void) { return NULL; }

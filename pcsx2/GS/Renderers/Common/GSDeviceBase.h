@@ -24,6 +24,7 @@
 #include <libretro.h>
 
 #include "common/Pcsx2Defs.h"
+#include "common/CpuFeatures.h"
 #include "common/WindowInfo.h"
 #include "../../GSRegs.h"
 #include "../../gs_rect.h"
@@ -412,8 +413,11 @@ typedef struct gs_hw_blend
 extern const gs_hw_blend gs_hw_blend_map[81];
 
 /* A new device of each kind, made in its backend's own file; NULL where
- * the kind is not built */
-gs_device* gs_device_new_sw(void);
+ * the kind is not built. The software one is built once per multi-ISA
+ * tier, so its present (interlace, merge, scaling) takes that tier's
+ * shuffles: made with MULTI_ISA_PICK(gs_device_new_sw)(), once, at
+ * device creation. */
+MULTI_ISA_PROTOS(gs_device*, gs_device_new_sw, (void));
 gs_device* gs_device_new_opengl(void);
 gs_device* gs_device_new_vulkan(void);
 gs_device* gs_device_new_d3d11(void);

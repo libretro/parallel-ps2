@@ -169,7 +169,7 @@ bool gs_device_open(enum retro_hw_context_type context, GSRendererType renderer)
 		case RETRO_HW_CONTEXT_NONE:
 			/* No hardware context (an SDL2 frontend, say): only the software
 			 * renderer runs, and the caller forced it before reaching here */
-			if (!dev_open(gs_device_new_sw()))
+			if (!dev_open(MULTI_ISA_PICK(gs_device_new_sw)()))
 				return false;
 			break;
 		default:
