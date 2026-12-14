@@ -346,6 +346,16 @@ bool gs_hw_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds)
 /* FRAME and ZBUF at one page writing the same bits: the one kept that
  * writes more of them (or has a target there) */
 bool gs_hw_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds, u32 fm_mask);
+/* rc of off (the frame's or depth buffer's) set to vert_color in local
+ * memory: whole pages as a fill, the rest pixel by pixel; a 32-bit frame
+ * with its alpha masked keeps the alpha */
+void gs_hw_clear_gs_local_memory(gs_renderer_hw* r, const gs_offset* off, const gs_recti* rc, u32 vert_color);
+/* The draw, one clear of the whole buffer, done in local memory: the
+ * frame unless no_rt or preserve_rt, the depth unless no_ds or preserve_z;
+ * what was cleared invalidated in the cache where asked. Whether both
+ * that the draw writes were (no GPU draw left to do) */
+bool gs_hw_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
+	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp);
 
 /* --- what the draw in hand is (GSRendererHWQuery.c) --------------------- */
 

@@ -4,7 +4,8 @@
  * it was: the bodies are the class's, made free functions of the C state,
  * their members its fields; the texture cache's lookups and invalidate are
  * the ones the C calls (driver.c's stand-ins). Cut from GSRendererHW.cpp
- * at b4f8907d3 (DetectDoubleHalfClear at 7b90eb3a7). */
+ * at b4f8907d3 (DetectDoubleHalfClear at 7b90eb3a7, TryGSMemClear and
+ * ClearGSLocalMemory at e441a4770). */
 #include <stdlib.h>
 #include "common/Pcsx2Defs.h"
 #include "common/MathUtils.h"
@@ -15,6 +16,7 @@
 #include "GS/Renderers/HW/GSTCTargetFind.h"
 #include "GS/Renderers/HW/GSTCCache.h"
 #include "GS/Renderers/HW/GSTCDisplay.h"
+#include "GS/Renderers/HW/GSTCInvalidate.h"
 
 static const gs_tc_target* ref_shared_bits(u32 bp, u32 psm)
 {
@@ -257,6 +259,7 @@ static GSVector4i ref_unscaled_rect(const gs_tc_target* t) { return GSVector4i::
 #undef PRIM
 #define m_env (r->gs.m_env)
 #define m_state_flush_reason (r->gs.m_state_flush_reason)
+#define m_primitive_covers_without_gaps (r->gs.m_primitive_covers_without_gaps)
 
 extern "C" bool ref_detect_double_half_clear(gs_renderer_hw* r, bool& no_rt, bool& no_ds)
 {
@@ -462,4 +465,182 @@ extern "C" bool ref_detect_double_half_clear(gs_renderer_hw* r, bool& no_rt, boo
 	ref_invalidate(GS_TC_RENDER_TARGET, half * GS_BLOCKS_PER_PAGE);
 	ref_invalidate(GS_TC_DEPTH_STENCIL, half * GS_BLOCKS_PER_PAGE);
 	return true;
+}
+
+/* --- the GS memory clear --- */
+static void ref_invalidate_video_mem(const GSOffset& off, const GSVector4i& rc, bool target)
+{
+	gs_tc_invalidate_write(gs_tc_invalidate_env_of(g_tc), off.bp(), off.bw(), off.psm(), rc.v, target, nullptr, 0);
+}
+static void ref_invalidate_contained(u32 start_bp, u32 end_bp, u32 write_psm)
+{
+	gs_tc_invalidate_contained_targets(gs_tc_drop_env_of(g_tc), start_bp, end_bp, write_psm);
+}
+typedef gs_upload_queue GSUploadQueue;
+
+/* (a zero-initialised queue: the C++ left the bits of BITBLTBUF it did
+ * not set as whatever was on the stack, which nothing read) */
+extern "C" void ref_clear_gs_local_memory(gs_renderer_hw* r, const GSOffset& off, const GSVector4i& rc_, u32 vert_color)
+{
+	const u32 psm = (off.psm() == PSMCT32 && m_cached_ctx.FRAME.FBMSK == 0xFF000000u) ? static_cast<u32>(PSMCT24) : off.psm();
+	const int format = GSLocalMemory::m_psm[psm].fmt;
+
+	const int left = rc_.left;
+	const int right = rc_.right;
+	const int bottom = rc_.bottom;
+	int top = rc_.top;
+
+	// Process the page aligned region first, then fall back to anything which is not.
+	// Since pages are linear in memory, we can do it basically with a vector memset.
+	// If the draw area is greater than the FBW.. I don't want to deal with that here..
+
+	const u32 fbw = m_cached_ctx.FRAME.FBW;
+	const u32 pages_wide = rc_.z / 64u;
+	const GSVector2i& pgs = GSLocalMemory::m_psm[psm].pgs;
+	if (left == 0 && top == 0 && (right & (pgs.x - 1)) == 0 && pages_wide <= fbw)
+	{
+		const u32 pixels_per_page = pgs.x * pgs.y;
+		const int page_aligned_bottom = (bottom & ~(pgs.y - 1));
+
+		if (format == GSLocalMemory::PSM_FMT_32)
+		{
+			const GSVector4i vcolor = GSVector4i(vert_color);
+			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
+			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			{
+				current_page &= (GS_MAX_PAGES - 1);
+				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
+				GSVector4i* const ptr_end = ptr + iterations_per_page;
+				while (ptr != ptr_end)
+					*(ptr++) = vcolor;
+			}
+		}
+		else if (format == GSLocalMemory::PSM_FMT_24)
+		{
+			const GSVector4i mask = GSVector4i::xff000000();
+			const GSVector4i vcolor = GSVector4i(vert_color & 0x00ffffffu);
+			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 4;
+			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			{
+				current_page &= (GS_MAX_PAGES - 1);
+				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
+				GSVector4i* const ptr_end = ptr + iterations_per_page;
+				while (ptr != ptr_end)
+				{
+					*ptr = (*ptr & mask) | vcolor;
+					ptr++;
+				}
+			}
+		}
+		else if (format == GSLocalMemory::PSM_FMT_16)
+		{
+			const u16 converted_color = ((vert_color >> 16) & 0x8000) | ((vert_color >> 9) & 0x7C00) |
+										((vert_color >> 6) & 0x7E0) | ((vert_color >> 3) & 0x1F);
+			const GSVector4i vcolor = GSVector4i::broadcast16(converted_color);
+			const u32 iterations_per_page = (pages_wide * pixels_per_page) / 8;
+			for (u32 current_page = off.bp() >> 5; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			{
+				current_page &= (GS_MAX_PAGES - 1);
+				GSVector4i* ptr = reinterpret_cast<GSVector4i*>(m_mem.vm8() + current_page * GS_PAGE_SIZE);
+				GSVector4i* const ptr_end = ptr + iterations_per_page;
+				while (ptr != ptr_end)
+					*(ptr++) = vcolor;
+			}
+		}
+	}
+
+	if (format == GSLocalMemory::PSM_FMT_32)
+	{
+		// Based on WritePixel32
+		u32* vm = m_mem.vm32();
+		for (int y = top; y < bottom; y++)
+		{
+			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+
+			for (int x = left; x < right; x++)
+				vm[pa.value(x)] = vert_color;
+		}
+	}
+	else if (format == GSLocalMemory::PSM_FMT_24)
+	{
+		// Based on WritePixel24
+		u32* vm = m_mem.vm32();
+		const u32 write_color = vert_color & 0xffffffu;
+		for (int y = top; y < bottom; y++)
+		{
+			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle32).paMulti(0, y);
+
+			for (int x = left; x < right; x++)
+				vm[pa.value(x)] = (vm[pa.value(x)] & 0xff000000u) | write_color;
+		}
+	}
+	else if (format == GSLocalMemory::PSM_FMT_16)
+	{
+		const u16 converted_color = ((vert_color >> 16) & 0x8000) | ((vert_color >> 9) & 0x7C00) | ((vert_color >> 6) & 0x7E0) | ((vert_color >> 3) & 0x1F);
+
+		// Based on WritePixel16
+		u16* vm = m_mem.vm16();
+		for (int y = top; y < bottom; y++)
+		{
+			GSOffset::PAHelper pa = off.assertSizesMatch(GSLocalMemory::swizzle16).paMulti(0, y);
+
+			for (int x = left; x < right; x++)
+				vm[pa.value(x)] = converted_color;
+		}
+	}
+}
+
+extern "C" bool ref_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
+	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp)
+{
+	if (m_mem.m_vm_bytes == 2u * VM_SIZE &&
+		gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) >= 512u)
+		return false;
+
+	if (m_primitive_covers_without_gaps == GS_GAPS_FOUND)
+		return false;
+
+	// Limit the hack to a single full buffer clear. Some games might use severals column to clear a screen
+	// but hopefully it will be enough.
+	if (m_r.width() < ((static_cast<int>(m_cached_ctx.FRAME.FBW) - 1) * 64))
+		return false;
+
+	if (!no_rt && !preserve_rt)
+	{
+		ref_clear_gs_local_memory(r, m_context->offset.fb, m_r, gs_hw_constant_clear_color(r));
+
+		if (invalidate_rt)
+		{
+			ref_invalidate_video_mem(m_context->offset.fb, m_r, false);
+			ref_invalidate_contained(
+				m_mem.GetStartBlockAddressForMemory(
+					gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r),
+				rt_end_bp, m_cached_ctx.FRAME.PSM);
+
+			GSUploadQueue clear_queue = {};
+			clear_queue.draw = gs_state_n;
+			clear_queue.rect = m_r;
+			clear_queue.blit.DBP = gs_frame_block_for_memory(&m_cached_ctx.FRAME, m_mem.m_vm_bytes);
+			clear_queue.blit.DBW = m_cached_ctx.FRAME.FBW;
+			clear_queue.blit.DPSM = m_cached_ctx.FRAME.PSM;
+			clear_queue.zero_clear = true;
+			gs_state_push_draw_transfer(&r->gs, &clear_queue);
+		}
+	}
+
+	if (!no_ds && !preserve_z)
+	{
+		ref_clear_gs_local_memory(r, m_context->offset.zb, m_r, m_vertex.buff[1].XYZ.Z);
+
+		if (invalidate_z)
+		{
+			ref_invalidate_video_mem(m_context->offset.zb, m_r, false);
+			ref_invalidate_contained(
+				m_mem.GetStartBlockAddressForMemory(
+					gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.PSM, m_r),
+				ds_end_bp, m_cached_ctx.ZBUF.PSM);
+		}
+	}
+
+	return ((invalidate_rt || no_rt) && (invalidate_z || no_ds));
 }

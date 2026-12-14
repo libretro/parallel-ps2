@@ -69,8 +69,14 @@ private:
 	// Require special argument
 	bool OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Source* t, const GSVector4i& r_draw);
 	bool TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp, bool no_ds,
-		bool preserve_z, bool invalidate_z, u32 ds_end_bp);
-	void ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color);
+		bool preserve_z, bool invalidate_z, u32 ds_end_bp)
+	{
+		return gs_hw_try_gs_mem_clear(AsC(), no_rt, preserve_rt, invalidate_rt, rt_end_bp, no_ds, preserve_z, invalidate_z, ds_end_bp);
+	}
+	void ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color)
+	{
+		gs_hw_clear_gs_local_memory(AsC(), &off, reinterpret_cast<const gs_recti*>(&r), vert_color);
+	}
 	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_double_half_clear(AsC(), &no_rt, &no_ds); }
 	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_striped_double_clear(AsC(), &no_rt, &no_ds); }
 	bool WriteDepthIntoColourMemory(bool no_rt, bool& no_ds);

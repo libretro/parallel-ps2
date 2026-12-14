@@ -1,10 +1,13 @@
 #!/bin/sh
-# The hardware renderer's draw queries (GS/Renderers/HW/
-# GSRendererHWClear.c) held to the C++ they replace (reference.cpp, kept
-# as it was) on random draws. The C, and the driver, built as C89; on x86 at SSE2, SSE4.1
-# and, where the CPU has it, AVX2, the reference with it (both without
-# fused multiply-adds, so the floats are the same operations). Sanitized
-# on Linux x86. Runnable from ANY directory.
+# The hardware renderer's clear handling (GS/Renderers/HW/
+# GSRendererHWClear.c, and the sprite replace in GSRendererHWVertex.c)
+# held to the C++ it replaces (reference.cpp, kept as it was) on random
+# draws. The C, and the driver, built as C89; on x86 at SSE2, SSE4.1 and,
+# where the CPU has it, AVX2, the reference with it (both without fused
+# multiply-adds, so the floats are the same operations), the tiers built
+# and run side by side; what they link that is not under test (tables,
+# containers, allocators) built once. Sanitized on Linux x86. Runnable
+# from ANY directory.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -29,6 +32,27 @@ C89W=""
 "$CC" --version 2>/dev/null | grep -q clang && C89W=-Wno-c99-extensions
 LC="$ROOT/libretro/libretro-common"
 
+BASE=""
+[ -n "$X86" ] && BASE="-msse2 -mno-sse3"
+
+# What every tier links that is not under test: built once, side by side
+support() {
+	CF="-O2 -g -DNDEBUG -DPCSX2_CORE -fno-strict-aliasing -ffp-contract=off $BASE $SAN"
+	O="$TMP/support"
+	mkdir -p "$O"
+	for u in GSDrawQuery GSUtil GSPsm GSTables GSLocalMemoryMaps GSOffset GSPage2Tile Renderers/Common/GSFlatMap \
+		Renderers/Common/GSBuddy Renderers/HW/GSSpriteSnap; do
+		"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/$u.c" -o "$O/c_$(basename "$u").o" &
+	done
+	for u in encodings/encoding_xxh3 features/features_cpu memmap/memalign; do
+		"$CC" $CF -w -I"$LC/include" -c "$LC/$u.c" -o "$O/c_lc_$(basename "$u").o" &
+	done
+	wait
+	for f in GSDrawQuery GSUtil GSPsm GSTables GSLocalMemoryMaps GSOffset GSPage2Tile GSFlatMap GSBuddy GSSpriteSnap; do
+		[ -f "$O/c_$f.o" ] || { echo "support: $f did not build"; exit 1; }
+	done
+}
+
 tier() {
 	T=$1
 	ARCH=$2
@@ -43,30 +67,38 @@ tier() {
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
 		-c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWVertex.c" -o "$O/c_vertex.o" 2> "$O/v.log" || { cat "$O/v.log"; exit 1; }
 	grep -E "GSRendererHWVertex\.c:[0-9]+:[0-9]+: (warning|error)" "$O/v.log" && exit 1
-	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSSpriteSnap.c" -o "$O/c_snap.o"
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWQuery.c" -o "$O/c_query.o"
-	for u in GSDrawQuery GSUtil GSPsm GSTables GSLocalMemoryMaps GSOffset GSPage2Tile Renderers/Common/GSFlatMap Renderers/Common/GSBuddy; do
-		"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/$u.c" -o "$O/c_$(basename "$u").o"
-	done
-	for u in encodings/encoding_xxh3 features/features_cpu; do
-		"$CC" $CF -w -I"$LC/include" -c "$LC/$u.c" -o "$O/c_lc_$(basename "$u").o"
-	done
-	"$CC" $CF -w -I"$LC/include" -c "$LC/memmap/memalign.c" -o "$O/c_memalign.o"
 	"$CXX" $CF -std=c++17 -w $INC -c "$DIR/reference.cpp" -o "$O/ref.o"
 	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC -c "$DIR/driver.c" -o "$O/driver.o" 2> "$O/d.log" || { cat "$O/d.log"; exit 1; }
 	grep -E "driver\.c:[0-9]+:[0-9]+: (warning|error)" "$O/d.log" && exit 1
-	"$CXX" $SAN $LDSTATIC "$O/driver.o" "$O/ref.o" "$O"/c_*.o -o "$O/gshwclear$EXE"
+	"$CXX" $SAN $LDSTATIC "$O/driver.o" "$O/ref.o" "$O"/c_*.o "$TMP"/support/c_*.o -o "$O/gshwclear$EXE"
 	echo "[$T]"
 	$RUN "$O/gshwclear$EXE" ${GSHWCLEAR_N:-}
 }
 
+# The tiers side by side, each into its own log; reported in order, and
+# the suite fails if any did
+TIERS=""
+run_tier() {
+	mkdir -p "$TMP/$1"
+	( tier "$1" "$2" ) > "$TMP/$1.log" 2>&1 &
+	TIERS="$TIERS $1:$!"
+}
+
+support
 if [ -n "$X86" ]; then
-	tier sse2 "-msse2 -mno-sse3"
-	tier sse4 -msse4.1
+	run_tier sse2 "-msse2 -mno-sse3"
+	run_tier sse4 -msse4.1
 	if [ -n "$RUN" ] || grep -q " avx2 " /proc/cpuinfo 2>/dev/null; then
-		tier avx2 "-msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma"
+		run_tier avx2 "-msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma"
 	fi
 else
-	tier native ""
+	run_tier native ""
 fi
+FAILED=0
+for t in $TIERS; do
+	wait "${t#*:}" || FAILED=1
+	cat "$TMP/${t%%:*}.log"
+done
+exit $FAILED

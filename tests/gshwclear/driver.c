@@ -31,6 +31,9 @@ void ref_set_new_zbuf(gs_renderer_hw* r, u32 bp, u32 psm);
 bool ref_detect_striped_double_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
 bool ref_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds, u32 fm_mask);
 bool ref_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
+void ref_clear_gs_local_memory(gs_renderer_hw* r, const gs_offset* off, const gs_recti* rc, u32 vert_color);
+bool ref_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
+	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp);
 
 gs_lm_psm gs_lm_psm_table[64];
 EmuGSOptions GSConfig;
@@ -102,6 +105,51 @@ void gs_tc_invalidate_type(const gs_tc_drop_env* e, int type, u32 bp, u32 write_
 	hwc_hash(keep ? 23u : 29u);
 }
 
+static gs_tc_invalidate_env s_inv_env;
+const gs_tc_invalidate_env* gs_tc_invalidate_env_of(gs_tc* tc)
+{
+	return tc == &s_tc ? &s_inv_env : NULL;
+}
+void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 psm, const int rect[4], bool target,
+	const gs_tc_target* keep, u32 fbmsk)
+{
+	hwc_hash(e == &s_inv_env ? 31u : 37u);
+	hwc_hash(bp);
+	hwc_hash(bw);
+	hwc_hash(psm);
+	hwc_hash((u32)rect[0]);
+	hwc_hash((u32)rect[1]);
+	hwc_hash((u32)rect[2]);
+	hwc_hash((u32)rect[3]);
+	hwc_hash(target ? 41u : 43u);
+	hwc_hash(keep ? 47u : 53u);
+	hwc_hash(fbmsk);
+}
+void gs_tc_invalidate_contained_targets(const gs_tc_drop_env* e, u32 start_bp, u32 end_bp, u32 write_psm)
+{
+	hwc_hash(e == &s_drop_env ? 59u : 61u);
+	hwc_hash(start_bp);
+	hwc_hash(end_bp);
+	hwc_hash(write_psm);
+}
+/* The draw transfer the memory clear queues: the fields it sets */
+int gs_state_n;
+void gs_state_push_draw_transfer(struct gs_state* st, const gs_upload_queue* q)
+{
+	const gs_recti* rc = (const gs_recti*)&q->rect;
+	(void)st;
+	hwc_hash(67u);
+	hwc_hash(q->blit.DBP);
+	hwc_hash(q->blit.DBW);
+	hwc_hash(q->blit.DPSM);
+	hwc_hash((u32)rc->x);
+	hwc_hash((u32)rc->y);
+	hwc_hash((u32)rc->z);
+	hwc_hash((u32)rc->w);
+	hwc_hash((u32)q->draw);
+	hwc_hash(q->zero_clear ? 71u : 73u);
+}
+
 /* The case's targets and the order they answer in */
 static void make_targets(void)
 {
@@ -151,7 +199,10 @@ typedef struct side
 	u16* idx;
 	gs_drawing_context* ctx;
 	GIFRegPRIM* prim;
+	u8* vm; /* local memory, its own */
 } side;
+
+#define HWC_VM_BYTES (2u * VM_SIZE)
 
 static void side_init(side* s)
 {
@@ -160,10 +211,12 @@ static void side_init(side* s)
 	s->idx  = (u16*)memalign_alloc(64, sizeof(u16) * VCAP * 3);
 	s->ctx  = (gs_drawing_context*)memalign_alloc(64, sizeof(gs_drawing_context));
 	s->prim = (GIFRegPRIM*)memalign_alloc(64, sizeof(GIFRegPRIM));
+	s->vm   = (u8*)memalign_alloc(64, HWC_VM_BYTES);
 }
 
 static void side_free(side* s)
 {
+	memalign_free(s->vm);
 	memalign_free(s->prim);
 	memalign_free(s->ctx);
 	memalign_free(s->idx);
@@ -177,6 +230,7 @@ static void side_point(side* s)
 	s->r->gs.m_index.buff  = s->idx;
 	s->r->gs.m_context     = s->ctx;
 	s->r->gs.PRIM          = s->prim;
+	GS_STATE_LM(&s->r->gs)->m_vm8 = s->vm;
 }
 
 static void side_copy(side* b, const side* a)
@@ -381,6 +435,40 @@ static void steer_double_half(side* s)
 	}
 }
 
+/* A whole-buffer clear for local memory: sane frame and depth offsets
+ * (widths up to 10 pages, heights up to 512, which keeps every address in
+ * 8MB), rects from the page-aligned fill's case to ragged ones */
+static void steer_mem_clear(side* s)
+{
+	struct gs_state* g  = &s->r->gs;
+	gs_hw_cached_ctx* c = &s->r->hw.m_cached_ctx;
+	gs_recti* rr        = (gs_recti*)&g->m_r;
+	const u32 vm        = GS_STATE_LM(g)->m_vm_bytes;
+	u32 pg;
+	c->FRAME.PSM   = s_fpsm[rnd_n(4)];
+	c->ZBUF.PSM    = s_zpsm[rnd_n(4)];
+	c->FRAME.FBW   = 1 + rnd_n(10);
+	c->FRAME.FBP   = rnd_n(512);
+	c->ZBUF.ZBP    = rnd_n(512);
+	c->ZBUF.ZMSK   = 0;
+	c->FRAME.FBMSK = (rnd() & 1) ? 0 : (rnd() & 1) ? 0xFF000000u : rnd();
+	s->ctx->offset.fb = gs_offset_make(&gs_lm_psm_table[c->FRAME.PSM].attr.info, gs_frame_block_for_memory(&c->FRAME, vm),
+		c->FRAME.FBW, c->FRAME.PSM);
+	s->ctx->offset.zb = gs_offset_make(&gs_lm_psm_table[c->ZBUF.PSM].attr.info, gs_zbuf_block_for_memory(&c->ZBUF, vm),
+		c->FRAME.FBW, c->ZBUF.PSM);
+	g->m_primitive_covers_without_gaps = (int)rnd_n(3);
+	gs_state_n = (int)rnd();
+	pg = 64;
+	rr->x = (rnd() & 3) ? 0 : (int)rnd_n(64);
+	rr->y = (rnd() & 3) ? 0 : (int)rnd_n(64);
+	rr->z = (rnd() & 1) ? (int)(c->FRAME.FBW * pg) - (int)(rnd_n(3) * pg) : rr->x + (int)rnd_n((u32)c->FRAME.FBW * pg);
+	if (rnd_n(8) == 0)
+		rr->z += (int)pg; /* past the frame's width */
+	if (rr->z < rr->x)
+		rr->z = rr->x;
+	rr->w = rr->y + (int)rnd_n(512 - (u32)rr->y);
+}
+
 /* The contexts the same, but for the padding after each offset's last
  * field, which a C++ GSOffset copy zeroes and a C gs_offset copy leaves */
 static int ctx_same(const gs_drawing_context* a, const gs_drawing_context* b)
@@ -417,7 +505,7 @@ static void compare(const side* a, const side* b, u32 seed, const char* what, lo
 }
 
 static long s_checks, s_fails;
-static u32 s_rewrites, s_found[7];
+static u32 s_rewrites, s_found[9], s_mem_cases;
 
 int main(int argc, char** argv)
 {
@@ -431,9 +519,14 @@ int main(int argc, char** argv)
 		memcpy(&gs_lm_psm_table[i].attr, &gs_psm[i], sizeof(gs_psm[i]));
 	side_init(&c);
 	side_init(&ref);
+	/* both local memories the same random bytes, kept the same after */
+	s_rng = 0x1234567890abcdefull;
+	for (i = 0; i < HWC_VM_BYTES / 4; i++)
+		((u32*)ref.vm)[i] = rnd();
+	memcpy(c.vm, ref.vm, HWC_VM_BYTES);
 	for (seed = 1; seed <= n; seed++)
 	{
-		const u32 which = seed % 7;
+		const u32 which = (seed % 100 == 7 || seed % 100 == 8) ? 7 : (seed % 100 == 9 || seed % 100 == 10) ? 8 : seed % 7;
 		u32 ra = 0, rb = 0, la, lb;
 		bool art = false, ads = false, brt = false, bds = false;
 		s_rng = 0x9e3779b97f4a7c15ull ^ ((u64)seed * 0x2545F4914F6CDD1Dull);
@@ -442,6 +535,8 @@ int main(int argc, char** argv)
 		make_targets();
 		if (which == 6)
 			steer_double_half(&ref);
+		if (which >= 7)
+			steer_mem_clear(&ref);
 		side_copy(&c, &ref);
 		s_asked   = 0;
 		s_lookups = 0;
@@ -494,6 +589,32 @@ int main(int argc, char** argv)
 				rb = ref_detect_striped_double_clear(ref.r, &brt, &bds);
 				lb = s_lookups;
 				break;
+			case 7:
+			{
+				/* the frame's or the depth buffer's, any rect in it */
+				const bool z = (rnd() & 1) != 0;
+				const gs_offset* oc = z ? &c.ctx->offset.zb : &c.ctx->offset.fb;
+				const gs_offset* orf = z ? &ref.ctx->offset.zb : &ref.ctx->offset.fb;
+				const u32 col = rnd();
+				gs_recti rc;
+				memcpy(&rc, &c.r->gs.m_r, sizeof(rc));
+				gs_hw_clear_gs_local_memory(c.r, oc, &rc, col);
+				ref_clear_gs_local_memory(ref.r, orf, &rc, col);
+				break;
+			}
+			case 8:
+			{
+				const bool nrt = rnd_n(4) == 0, prt = rnd_n(4) == 0, irt = (rnd() & 1) != 0;
+				const bool nds = rnd_n(4) == 0, pz = rnd_n(4) == 0, iz = (rnd() & 1) != 0;
+				const u32 rte = rnd() & 0x3fff, dse = rnd() & 0x3fff;
+				ra = gs_hw_try_gs_mem_clear(c.r, nrt, prt, irt, rte, nds, pz, iz, dse);
+				la = s_lookups;
+				s_lookups = 0;
+				s_asked   = 0;
+				rb = ref_try_gs_mem_clear(ref.r, nrt, prt, irt, rte, nds, pz, iz, dse);
+				lb = s_lookups;
+				break;
+			}
 			case 6:
 				/* (no_rt and no_ds go in, as Draw has them) */
 				art = brt = (rnd() & 3) == 0;
@@ -517,20 +638,32 @@ int main(int argc, char** argv)
 				break;
 			}
 		}
-		if (which < 4)
+		if (which < 4 || which == 7)
 			la = lb = 0;
+		if (which >= 7)
+		{
+			s_mem_cases++;
+			if (memcmp(c.vm, ref.vm, HWC_VM_BYTES) != 0)
+			{
+				if (s_fails++ < 12)
+					printf("FAIL seed %u case %u: local memory differs\n", seed, which);
+				memcpy(c.vm, ref.vm, HWC_VM_BYTES);
+			}
+		}
 		s_checks++;
 		s_rewrites += ra;
 		s_found[which] += ra;
 		if ((ra != rb || art != brt || ads != bds || la != lb) && s_fails++ < 12)
 			printf("FAIL seed %u case %u: C %u %d %d (%u), C++ %u %d %d (%u)\n", seed, which, ra, art, ads, la,
 				rb, brt, bds, lb);
-		compare(&c, &ref, seed, which == 4 ? "striped" : which == 5 ? "redundant" : which == 6 ? "double half" : "replace/set",
+		compare(&c, &ref, seed,
+			which == 4 ? "striped" : which == 5 ? "redundant" : which == 6 ? "double half" : which >= 7 ? "mem clear" : "replace/set",
 			&s_fails);
 	}
 	side_free(&c);
 	side_free(&ref);
-	printf("%s: gshwclear, %u draws, %u detected (striped %u, redundant %u, double half %u), %ld checks, %ld differ\n",
-		s_fails ? "FAIL" : "PASS", n, s_rewrites, s_found[4], s_found[5], s_found[6], s_checks, s_fails);
+	printf("%s: gshwclear, %u draws, %u detected (striped %u, redundant %u, double half %u), %u memory clears (%u whole), "
+		"%ld checks, %ld differ\n",
+		s_fails ? "FAIL" : "PASS", n, s_rewrites, s_found[4], s_found[5], s_found[6], s_mem_cases, s_found[8], s_checks, s_fails);
 	return s_fails != 0;
 }

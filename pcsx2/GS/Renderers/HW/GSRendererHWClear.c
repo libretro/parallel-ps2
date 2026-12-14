@@ -17,7 +17,9 @@
  * (GSRendererHW::SetNewFRAME, SetNewZBUF, DetectStripedDoubleClear,
  * DetectDoubleHalfClear, DetectRedundantBufferClear): games clearing
  * colour and depth with one draw, the depth written through the frame or
- * the frame through the depth, made one clear of the one buffer kept.
+ * the frame through the depth, made one clear of the one buffer kept;
+ * and a clear done in GS local memory itself (TryGSMemClear,
+ * ClearGSLocalMemory).
  * tests/gshwclear holds each to that C++ on random draws. */
 
 #include "common/Pcsx2Defs.h"
@@ -28,12 +30,15 @@
 #include "GSRendererHWState.h"
 #include "GSTCCache.h"
 #include "GSTCDisplay.h"
+#include "GSTCInvalidate.h"
 #include "GSTCSurface.h"
 #include "GSTCTargetFind.h"
 #include "../../GSLocalMemory.h"
 #include "../../gs_rect.h"
 #include "../../GSUtil.h"
 #include "../../GSPsm.h"
+#include "../../GSOffset.h"
+#include "../../gs_vector.h"
 
 extern gs_lm_psm gs_lm_psm_table[64];
 #define HWC_PSM(psm) (&gs_lm_psm_table[(psm)].attr)
@@ -400,4 +405,157 @@ bool gs_hw_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds)
 		gs_tc_invalidate_type(e, GS_TC_DEPTH_STENCIL, half * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
 	}
 	return true;
+}
+
+/* A colour as a 16-bit pixel: alpha's top bit, five bits each of RGB */
+static INLINE u16 hwc_color16(u32 c)
+{
+	return (u16)(((c >> 16) & 0x8000u) | ((c >> 9) & 0x7C00u) | ((c >> 6) & 0x7E0u) | ((c >> 3) & 0x1Fu));
+}
+
+void gs_hw_clear_gs_local_memory(gs_renderer_hw* r, const gs_offset* off, const gs_recti* rc, u32 vert_color)
+{
+	struct gs_state* s     = &r->gs;
+	u8* const vm8          = GS_STATE_LM(s)->m_vm8;
+	/* a 32-bit frame with its alpha masked: written as 24 bits */
+	const u32 psm          = ((u32)off->psm == PSMCT32 && r->hw.m_cached_ctx.FRAME.FBMSK == 0xFF000000u) ? (u32)PSMCT24 : (u32)off->psm;
+	const int format       = HWC_PSM(psm)->fmt;
+	const gs_int2 pgs      = HWC_PSM(psm)->pgs;
+	const u32 fbw          = r->hw.m_cached_ctx.FRAME.FBW;
+	const u32 pages_wide   = (u32)rc->z / 64u;
+	const int left         = rc->x;
+	const int right        = rc->z;
+	const int bottom       = rc->w;
+	int top                = rc->y;
+	int x, y;
+
+	/* The whole pages first: they are linear in memory, a vector fill;
+	 * then what is left, pixel by pixel. (Not past the frame's width.) */
+	if (left == 0 && top == 0 && (right & (pgs.x - 1)) == 0 && pages_wide <= fbw)
+	{
+		const u32 pixels_per_page     = (u32)(pgs.x * pgs.y);
+		const int page_aligned_bottom = bottom & ~(pgs.y - 1);
+		u32 current_page              = (u32)off->bp >> 5;
+
+		if (format == GS_PSM_FMT_32 || format == GS_PSM_FMT_24 || format == GS_PSM_FMT_16)
+		{
+			const u32 vecs = (pages_wide * pixels_per_page) / (format == GS_PSM_FMT_16 ? 8u : 4u);
+			const gs_vec4i mask = gs_v4i_set32((int32_t)0xFF000000u);
+			const gs_vec4i vcolor = (format == GS_PSM_FMT_32) ? gs_v4i_set32((int32_t)vert_color)
+				: (format == GS_PSM_FMT_24) ? gs_v4i_set32((int32_t)(vert_color & 0x00FFFFFFu))
+				: gs_v4i_set32((int32_t)(0x00010001u * hwc_color16(vert_color)));
+			for (; top < page_aligned_bottom; top += pgs.y, current_page += fbw)
+			{
+				gs_vec4i* p;
+				gs_vec4i* p_end;
+				current_page &= (GS_MAX_PAGES - 1);
+				p     = (gs_vec4i*)(vm8 + current_page * GS_PAGE_SIZE);
+				p_end = p + vecs;
+				if (format == GS_PSM_FMT_24)
+				{
+					/* the alpha byte kept */
+					for (; p != p_end; p++)
+						gs_v4i_store(p, gs_v4i_or(gs_v4i_and(gs_v4i_load(p), mask), vcolor));
+				}
+				else
+				{
+					for (; p != p_end; p++)
+						gs_v4i_store(p, vcolor);
+				}
+			}
+		}
+	}
+
+	if (format == GS_PSM_FMT_32 || format == GS_PSM_FMT_24)
+	{
+		/* (as WritePixel32 / WritePixel24; off's own sizes are 32-bit
+		 * swizzle's for every format here: GSOffset::assertSizesMatch
+		 * changed nothing, and off is read where it is) */
+		u32* const vm32      = (u32*)vm8;
+		const bool keep_a    = format == GS_PSM_FMT_24;
+		const u32 color      = keep_a ? (vert_color & 0x00FFFFFFu) : vert_color;
+		for (y = top; y < bottom; y++)
+		{
+			gs_pa_helper pa;
+			gs_pa_init(&pa, off, 0, y);
+			for (x = left; x < right; x++)
+			{
+				u32* const px = &vm32[gs_pa_value(&pa, x)];
+				*px = keep_a ? ((*px & 0xFF000000u) | color) : color;
+			}
+		}
+	}
+	else if (format == GS_PSM_FMT_16)
+	{
+		/* (as WritePixel16; off's sizes 16-bit swizzle's, likewise) */
+		u16* const vm16      = (u16*)vm8;
+		const u16 color      = hwc_color16(vert_color);
+		for (y = top; y < bottom; y++)
+		{
+			gs_pa_helper pa;
+			gs_pa_init(&pa, off, 0, y);
+			for (x = left; x < right; x++)
+				vm16[gs_pa_value(&pa, x)] = color;
+		}
+	}
+}
+
+bool gs_hw_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
+	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp)
+{
+	struct gs_state* s     = &r->gs;
+	gs_hw_cached_ctx* c    = &r->hw.m_cached_ctx;
+	const u32 vm           = GS_STATE_LM(s)->m_vm_bytes;
+	const gs_recti* rr     = HWC_R(r);
+
+	if (vm == 2u * VM_SIZE && gs_zbuf_page_for_memory(&c->ZBUF, vm) >= 512u)
+		return false;
+	if (s->m_primitive_covers_without_gaps == GS_GAPS_FOUND)
+		return false;
+	/* One clear of the whole buffer; some games clear a screen in
+	 * columns, which this leaves */
+	if ((rr->z - rr->x) < (((int)c->FRAME.FBW - 1) * 64))
+		return false;
+
+	if (!no_rt && !preserve_rt)
+	{
+		const gs_offset* fb = &s->m_context->offset.fb;
+		gs_hw_clear_gs_local_memory(r, fb, rr, gs_hw_constant_clear_color(r));
+		if (invalidate_rt)
+		{
+			const u32 fbp = gs_frame_block_for_memory(&c->FRAME, vm);
+			gs_upload_queue q;
+			gs_tc_invalidate_write(gs_tc_invalidate_env_of(g_tc), (u32)fb->bp, gs_offset_bw(fb), (u32)fb->psm, (const int*)rr, false,
+				NULL, 0);
+			gs_tc_invalidate_contained_targets(gs_tc_drop_env_of(g_tc),
+				gs_psm_start_block_for_memory(fbp, c->FRAME.FBW, c->FRAME.PSM, rr->x, rr->y, vm), rt_end_bp, c->FRAME.PSM);
+
+			/* the clear, for whatever reads the memory before the GPU's
+			 * copy of it is written back */
+			memset(&q, 0, sizeof(q));
+			q.draw          = gs_state_n;
+			memcpy(&q.rect, rr, sizeof(*rr));
+			q.blit.DBP      = fbp;
+			q.blit.DBW      = c->FRAME.FBW;
+			q.blit.DPSM     = c->FRAME.PSM;
+			q.zero_clear    = true;
+			gs_state_push_draw_transfer(s, &q);
+		}
+	}
+
+	if (!no_ds && !preserve_z)
+	{
+		const gs_offset* zb = &s->m_context->offset.zb;
+		gs_hw_clear_gs_local_memory(r, zb, rr, s->m_vertex.buff[1].f.XYZ.Z);
+		if (invalidate_z)
+		{
+			gs_tc_invalidate_write(gs_tc_invalidate_env_of(g_tc), (u32)zb->bp, gs_offset_bw(zb), (u32)zb->psm, (const int*)rr, false,
+				NULL, 0);
+			gs_tc_invalidate_contained_targets(gs_tc_drop_env_of(g_tc),
+				gs_psm_start_block_for_memory(gs_zbuf_block_for_memory(&c->ZBUF, vm), c->FRAME.FBW, c->ZBUF.PSM, rr->x, rr->y, vm),
+				ds_end_bp, c->ZBUF.PSM);
+		}
+	}
+
+	return (invalidate_rt || no_rt) && (invalidate_z || no_ds);
 }
