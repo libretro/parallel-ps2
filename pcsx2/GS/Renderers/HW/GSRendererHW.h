@@ -62,9 +62,9 @@ private:
 #define VR_DEPTH_PAIRS GS_HW_VR_DEPTH_PAIRS
 #define VR_FRAME_BUFFERS GS_HW_VR_FRAME_BUFFERS
 
-	void VRDepthDrawn(u32 fbp, u32 zbp, u32 zpsm);
-	void VRColorDrawn(u32 fbp);
-	u32 VRColorAge(u32 fbp) const;
+	void VRDepthDrawn(u32 fbp, u32 zbp, u32 zpsm) { gs_hw_vr_depth_drawn(AsC(), fbp, zbp, zpsm); }
+	void VRColorDrawn(u32 fbp) { gs_hw_vr_color_drawn(AsC(), fbp); }
+	u32 VRColorAge(u32 fbp) const { return gs_hw_vr_color_age(AsC(), fbp); }
 
 	// Require special argument
 	bool OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Source* t, const GSVector4i& r_draw);
@@ -277,7 +277,10 @@ public:
 
 	GSTexture* GetOutput(int i, float& scale, int& y_offset);
 	GSTexture* GetFeedbackOutput(float& scale);
-	bool GetVRDepth(GSTexture* color, GSTexture** depth, bool* encoded, float* z_scale);
+	bool GetVRDepth(GSTexture* color, GSTexture** depth, bool* encoded, float* z_scale)
+	{
+		return gs_hw_get_vr_depth(AsC(), color, reinterpret_cast<gs_texture**>(depth), encoded, z_scale);
+	}
 	void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r);
 	void InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false);
 	void Move();

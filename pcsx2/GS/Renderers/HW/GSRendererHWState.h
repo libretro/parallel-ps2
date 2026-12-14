@@ -386,6 +386,19 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- the VR eyes' depth (GSRendererHWVR.c) -------------------------------- */
+
+/* Frame buffer fbp drawn to now; when it last was (0: not recently) */
+void gs_hw_vr_color_drawn(gs_renderer_hw* r, u32 fbp);
+u32 gs_hw_vr_color_age(const gs_renderer_hw* r, u32 fbp);
+/* fbp drawn with depth buffer zbp (format zpsm); a depth buffer about to
+ * be begun again is snapshotted first */
+void gs_hw_vr_depth_drawn(gs_renderer_hw* r, u32 fbp, u32 zbp, u32 zpsm);
+/* The depth of the frame the picture color shows: a live depth buffer,
+ * or the snapshot (encoded as bytes); its Z as a fraction. One call a
+ * vsync */
+bool gs_hw_get_vr_depth(gs_renderer_hw* r, gs_texture* color, gs_texture** depth, bool* encoded, float* z_scale);
+
 /* --- blending (GSRendererHWBlend.c) --------------------------------------- */
 
 /* How the draw is blended, into m_conf: the GS equation as the GPU's blend

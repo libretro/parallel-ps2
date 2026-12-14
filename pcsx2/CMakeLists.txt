@@ -367,6 +367,7 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWClear.c
 	GS/Renderers/HW/GSRendererHWBlend.c
 	GS/Renderers/HW/GSRendererHWRuns.c
+	GS/Renderers/HW/GSRendererHWVR.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c
