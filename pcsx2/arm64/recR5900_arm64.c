@@ -1257,7 +1257,8 @@ static void EmitDivS(a64_emit* m, a64r xfbase, u32 fd, u32 fs, u32 ft)
 /* funct 0x04 SQRT.S: single operand in the Ft field (not Fs -- matches the
  * x86 recompiler's XMMINFO_READT, a real EE quirk vs standard MIPS unary
  * COP1 encoding). Unconditionally clears I|D, then: Ft exponent-field==0 ->
- * fd = signed zero (Ft's sign, no extra flags); Ft negative -> sets I|SI,
+ * fd = +0, and I|SI if Ft is -0 (the console's +0 for sqrt(-0); PCSX2/pcsx2
+ * 6d05c7e); Ft negative -> sets I|SI,
  * fd = +sqrt(|fpuDouble(Ft)|) (positive magnitude only -- sqrt of a negative
  * does NOT reapply the sign); Ft positive -> fd = sqrt(fpuDouble(Ft)). No
  * overflow/underflow clamp at all in any path (ground truth has none). */
@@ -1297,16 +1298,26 @@ static void EmitSqrtS(a64_emit* m, a64r xfbase, u32 fd, u32 ft)
 	a64_b(m, &done);
 
 	a64_bind(m, &isZero);
-	a64_and_imm(m, A64_W(0), A64_W(0), 0x80000000);
+	{
+		a64_label pos = A64_LABEL_INIT;
+		a64_tbz(m, A64_W(0), 31, &pos);
+		a64_ldr(m, A64_W(3), a64_mem_off(xfbase, 252));
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x20000); /* I */
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x40); /* SI */
+		a64_str(m, A64_W(3), a64_mem_off(xfbase, 252));
+		a64_bind(m, &pos);
+	}
+	a64_mov_imm(m, A64_W(0), 0); /* +0 */
 	a64_str(m, A64_W(0), a64_mem_off(xfbase, fd * 4));
 
 	a64_bind(m, &done);
 }
 
 /* funct 0x16 RSQRT.S: fd = Fs / rsqrt-source(Ft). Unconditionally clears D|I,
- * then: Ft exponent-field==0 -> sets D|SD, fd = sign(Ft raw) | posFmax
- * (NOT xor'd with Fs, unlike DIV.S's INLINE zero-check -- a genuine
- * asymmetry in the ground truth), EARLY RETURN (no overflow/underflow).
+ * then: Ft exponent-field==0 -> I|SI if Ft is -0, then I|SI for 0/0 (Fs
+ * exponent 0 too) or D|SD for x/0, fd = sign(Fs) | posFmax, as the console
+ * signs it (PCSX2/pcsx2 6d05c7e; this took Ft's sign and set D for 0/0),
+ * EARLY RETURN (no overflow/underflow).
  * Ft negative -> sets I|SI, divisor = fpuDouble(sqrt(|fpuDouble(Ft)|)) (the
  * sqrt RESULT is re-clamped through fpuDouble before dividing). Ft positive
  * -> divisor = sqrt(fpuDouble(Ft)) (sqrt result NOT re-clamped -- another
@@ -1360,11 +1371,26 @@ static void EmitRsqrtS(a64_emit* m, a64r xfbase, u32 fd, u32 fs, u32 ft)
 	a64_b(m, &done);
 
 	a64_bind(m, &isZero);
-	a64_ldr(m, A64_W(3), a64_mem_off(xfbase, 252));
-	a64_orr_imm(m, A64_W(3), A64_W(3), 0x10000); /* D */
-	a64_orr_imm(m, A64_W(3), A64_W(3), 0x20); /* SD */
-	a64_str(m, A64_W(3), a64_mem_off(xfbase, 252));
-	a64_and_imm(m, A64_W(0), A64_W(5), 0x80000000);
+	{
+		a64_label pos = A64_LABEL_INIT, xdiv0 = A64_LABEL_INIT, flagged = A64_LABEL_INIT;
+		a64_ldr(m, A64_W(3), a64_mem_off(xfbase, 252));
+		a64_tbz(m, A64_W(5), 31, &pos);
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x20000); /* I: -0 */
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x40); /* SI */
+		a64_bind(m, &pos);
+		a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4)); /* raw Fs */
+		a64_and_imm(m, A64_W(2), A64_W(0), 0x7f800000);
+		a64_cbnz(m, A64_W(2), &xdiv0);
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x20000); /* I: 0/0 */
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x40); /* SI */
+		a64_b(m, &flagged);
+		a64_bind(m, &xdiv0);
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x10000); /* D: x/0 */
+		a64_orr_imm(m, A64_W(3), A64_W(3), 0x20); /* SD */
+		a64_bind(m, &flagged);
+		a64_str(m, A64_W(3), a64_mem_off(xfbase, 252));
+	}
+	a64_and_imm(m, A64_W(0), A64_W(0), 0x80000000); /* Fs's sign */
 	a64_orr_imm(m, A64_W(0), A64_W(0), 0x7f7fffff);
 	a64_str(m, A64_W(0), a64_mem_off(xfbase, fd * 4));
 

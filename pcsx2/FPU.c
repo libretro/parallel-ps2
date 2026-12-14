@@ -402,9 +402,11 @@ void intRSQRT_S(void) {
 
 	res = ps2f_rsqrt(_FsValUl_, ft);
 	_FdValUl_ = ps2f_raw(res);
-	/* ps2f_rsqrt drops Ft's sign before the sqrt, so a negative non-zero
-	 * Ft raises I here. O/U stay untouched, as in both recompilers. */
-	if ((ft & 0x80000000) && (ft & 0x7F800000))
+	/* ps2f_rsqrt drops Ft's sign before the sqrt, so a negative Ft, -0
+	 * included, raises I here, beside a zero divide's D (PCSX2/pcsx2
+	 * 6d05c7e; the x86 recompilers' rule). O/U stay untouched, as in
+	 * both recompilers. */
+	if (ft & 0x80000000)
 		_ContVal_ |= FPUflagI | FPUflagSI;
 	checkDivideByZeroInvalidSoft(res, FPUflagD | FPUflagSD, FPUflagI | FPUflagSI);
 }
