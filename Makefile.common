@@ -579,6 +579,7 @@ SOURCES_CXX += \
 	$(PGS_DIR)/gs/gs_renderer.cpp
 SOURCES_C += \
 	$(PGS_DIR)/gs/pgs_page_tracker.c \
+	$(PGS_DIR)/gs/pgs_phase_lut.c \
 	$(PGS_DIR)/gs/pgs_util.c
 
 # Granite math is gone entirely: nothing in paraLLEl-GS or the Granite subset

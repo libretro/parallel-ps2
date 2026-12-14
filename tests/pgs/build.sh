@@ -58,6 +58,9 @@
 # pgs_upload_tex0_equiv : pgs_texture_upload_tex0 (pgs_util.c) against
 #                     the texture descriptor clean-up it replaces, every
 #                     texture and palette format and CSA.
+# pgs_phase_lut_equiv : pgs_phase_lut.c against the init_phase_lut it
+#                     replaces, every super-sampling setting, both levels.
+#                     Built against libstdc++, whose std::sort it follows.
 # pgs_page_tracker_equiv : pgs_page_tracker.c against the C++ page tracker
 #                     it replaces (kept as pgs_page_tracker_reference.*),
 #                     answers, host calls in order and images released;
@@ -235,6 +238,10 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_page_tracker_equiv"
 	LRPS2_TEST_PGS_PAGE_TEXTURES=3 "$DIR/pgs_page_tracker_equiv"
 	rm -f "$DIR/pgs_page_tracker.o" "$DIR/pgs_memalign.o" "$DIR/pgs_page_tracker_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_phase_lut.c" -o "$DIR/pgs_phase_lut.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_phase_lut_equiv" "$DIR/pgs_phase_lut_equiv.cpp" "$DIR/pgs_phase_lut.o"
+	"$DIR/pgs_phase_lut_equiv"
+	rm -f "$DIR/pgs_phase_lut.o" "$DIR/pgs_phase_lut_equiv"
 	"$DIR/pgs_kick_bench" 2500 25
 	done
 done
@@ -283,6 +290,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_page_tracker_equiv"
 	LRPS2_TEST_PGS_PAGE_TEXTURES=3 qemu-aarch64 "$DIR/a_pgs_page_tracker_equiv"
 	rm -f "$DIR/a_pgs_page_tracker.o" "$DIR/a_pgs_memalign.o" "$DIR/a_pgs_page_tracker_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_phase_lut.c" -o "$DIR/a_pgs_phase_lut.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_phase_lut_equiv" "$DIR/pgs_phase_lut_equiv.cpp" "$DIR/a_pgs_phase_lut.o"
+	qemu-aarch64 "$DIR/a_pgs_phase_lut_equiv"
+	rm -f "$DIR/a_pgs_phase_lut.o" "$DIR/a_pgs_phase_lut_equiv"
 else
 	echo
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"
