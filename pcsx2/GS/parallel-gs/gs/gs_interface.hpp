@@ -590,10 +590,10 @@ private:
 
 	enum class FBFeedbackMode
 	{
-		None,
-		Pixel,
-		Sliced,
-		BypassHazards
+		None = PGS_FB_FEEDBACK_NONE,
+		Pixel = PGS_FB_FEEDBACK_PIXEL,
+		Sliced = PGS_FB_FEEDBACK_SLICED,
+		BypassHazards = PGS_FB_FEEDBACK_BYPASS_HAZARDS
 	};
 
 	uint32_t drawing_kick_update_texture(FBFeedbackMode feedback_mode, const ivec4 &uv_bb, const ivec4 &bb);

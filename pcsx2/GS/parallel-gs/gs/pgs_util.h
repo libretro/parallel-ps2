@@ -75,6 +75,36 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* What a primitive reading the frame buffer it draws to can be given:
+ * none (it cannot read back what it draws), one pixel each (its texels
+ * land 1:1 on its pixels), slices, or no hazard tracking at all. */
+enum
+{
+	PGS_FB_FEEDBACK_NONE = 0,
+	PGS_FB_FEEDBACK_PIXEL,
+	PGS_FB_FEEDBACK_SLICED,
+	PGS_FB_FEEDBACK_BYPASS_HAZARDS
+};
+
+/* The texels a sprite (quad: two vertices) or triangle reads, as a box
+ * of texel coordinates (x0, y0, x1, y1). Conservative, the box takes in
+ * linear filtering's neighbours and float rounding; otherwise the last
+ * row and column, which raster rules leave unused, are taken off. With
+ * a Q of zero or NaN the widest box. uvs, when given, gets the vertices'
+ * coordinates in subtexels (two or three pairs); needs_perspective,
+ * when given, whether the vertices' Q differ or one is unusable. */
+void pgs_compute_uv_bb(const VertexAttribute *attr, uint64_t tex0, uint64_t tex1, uint64_t prim, int quad,
+	int conservative, int32_t *uv_bb, int32_t *uvs, int *needs_perspective);
+
+/* A PGS_FB_FEEDBACK_* for a primitive of num_vertices (quad: a sprite)
+ * drawn over bb (x0, y0, x1, y1) that reads the buffer it draws to: one
+ * pixel each only when its texels land 1:1 within the texture (nearest
+ * in [0, 1) subtexels off its pixels, linear on their centres). uv_bb
+ * gets its conservative texel box. */
+int pgs_deduce_color_feedback_mode(const VertexPosition *pos, const VertexAttribute *attr, uint64_t tex0,
+	uint64_t tex1, uint64_t clamp, uint64_t prim, int quad, uint32_t num_vertices, int32_t *uv_bb,
+	const int32_t *bb);
+
 /* A local transfer's pixels (width by height at x, y of a buffer at
  * base_256 with page_stride, in format psm) copied out of the GS memory
  * into packed rows (readback) or from packed rows into it (upload):

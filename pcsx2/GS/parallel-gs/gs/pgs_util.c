@@ -401,6 +401,186 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- what a primitive reading its own frame buffer reads -------------- */
+
+#define PGS_TEX1_MMAG(r) PGS_REG(r, 5, 1)
+#define PGS_TEX1_LINEAR  1u
+
+/* (a box this wide still takes adding and subtracting in an int32) */
+#define PGS_UV_LIMIT (INT32_MAX / 2)
+static int32_t pgs_uv_clamp(int32_t v)
+{
+	return v < INT32_MIN / 2 ? INT32_MIN / 2 : v > PGS_UV_LIMIT ? PGS_UV_LIMIT : v;
+}
+
+void pgs_compute_uv_bb(const VertexAttribute *attr, uint64_t tex0, uint64_t tex1, uint64_t prim, int quad,
+	int conservative, int32_t *uv_bb, int32_t *uvs, int *needs_perspective)
+{
+	const uint32_t num = quad ? 2u : 3u;
+	const float fwidth  = (float)((1 << PGS_TEX0_TW(tex0)) * 16);
+	const float fheight = (float)((1 << PGS_TEX0_TH(tex0)) * 16);
+	int32_t local_uvs[6];
+	int32_t uv_min[2], uv_max[2];
+	uint32_t k;
+
+	if (needs_perspective)
+		*needs_perspective = 0;
+	if (!uvs)
+		uvs = local_uvs;
+
+	if (PGS_PRIM_FST(prim))
+	{
+		for (k = 0; k < num; k++)
+		{
+			uvs[2 * k + 0] = (int32_t)attr[k].uv.x;
+			uvs[2 * k + 1] = (int32_t)attr[k].uv.y;
+		}
+	}
+	else
+	{
+		/* Perspective rules out pixel correctness. A sprite's Q is flat:
+		 * only Q0 is used. */
+		if (!quad && needs_perspective)
+			if (attr[0].q != attr[1].q || attr[1].q != attr[2].q)
+				*needs_perspective = 1;
+
+		/* No texel bound comes from a Q of zero or NaN: the widest box,
+		 * which sends every consumer down its conservative branch. */
+		if (!pgs_q_is_usable(attr[0].q) || !pgs_q_is_usable(attr[1].q)
+			|| (!quad && !pgs_q_is_usable(attr[2].q)))
+		{
+			if (needs_perspective)
+				*needs_perspective = 1;
+			uv_bb[0] = INT32_MIN / 2;
+			uv_bb[1] = INT32_MIN / 2;
+			uv_bb[2] = PGS_UV_LIMIT;
+			uv_bb[3] = PGS_UV_LIMIT;
+			return;
+		}
+
+		/* S/Q can still land past an int32: the conversions saturate,
+		 * then clamp to the widest box's range */
+		for (k = 0; k < num; k++)
+		{
+			const float inv_q = 1.0f / attr[k].q;
+			uvs[2 * k + 0] = pgs_uv_clamp(pgs_f32_to_i32_sat(fwidth * (attr[k].st.x * inv_q)));
+			uvs[2 * k + 1] = pgs_uv_clamp(pgs_f32_to_i32_sat(fheight * (attr[k].st.y * inv_q)));
+		}
+	}
+
+	pgs_pair_min2(&uvs[0], &uvs[2], uv_min);
+	pgs_pair_max2(&uvs[0], &uvs[2], uv_max);
+	if (!quad)
+	{
+		pgs_pair_min2(uv_min, &uvs[4], uv_min);
+		pgs_pair_max2(uv_max, &uvs[4], uv_max);
+	}
+
+	if (conservative)
+	{
+		if (PGS_TEX1_MMAG(tex1) != 0)
+		{
+			/* linear filtering reads half a texel further */
+			uv_min[0] -= 1 << (PGS_SUBPIXEL_BITS - 1);
+			uv_min[1] -= 1 << (PGS_SUBPIXEL_BITS - 1);
+			uv_max[0] += (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
+			uv_max[1] += (1 << (PGS_SUBPIXEL_BITS - 1)) - 1;
+		}
+		else if (!PGS_PRIM_FST(prim))
+		{
+			/* float rounding */
+			uv_min[0] -= 1;
+			uv_min[1] -= 1;
+			uv_max[0] += 1;
+			uv_max[1] += 1;
+		}
+	}
+
+	/* (this can safely become a REGION_CLAMP) */
+	uv_bb[0] = uv_min[0] >> PGS_SUBPIXEL_BITS;
+	uv_bb[1] = uv_min[1] >> PGS_SUBPIXEL_BITS;
+	uv_bb[2] = uv_max[0] >> PGS_SUBPIXEL_BITS;
+	uv_bb[3] = uv_max[1] >> PGS_SUBPIXEL_BITS;
+
+	if (!conservative)
+	{
+		/* Raster rules leave the bottom-right texels unused: a one-texel
+		 * overlap there is all but always a false positive. */
+		uv_bb[2] = uv_bb[2] - 1 > 0 ? uv_bb[2] - 1 : 0;
+		uv_bb[3] = uv_bb[3] - 1 > 0 ? uv_bb[3] - 1 : 0;
+	}
+}
+
+int pgs_deduce_color_feedback_mode(const VertexPosition *pos, const VertexAttribute *attr, uint64_t tex0,
+	uint64_t tex1, uint64_t clamp, uint64_t prim, int quad, uint32_t num_vertices, int32_t *uv_bb,
+	const int32_t *bb)
+{
+	const int32_t width  = 1 << PGS_TEX0_TW(tex0);
+	const int32_t height = 1 << PGS_TEX0_TH(tex0);
+	const uint32_t num   = quad ? 2u : 3u;
+	int needs_perspective = 0;
+	int32_t uvs[6] = { 0, 0, 0, 0, 0, 0 };
+	int32_t min_delta[2], max_delta[2], delta[2];
+	int32_t min_delta2, max_delta2;
+	uint32_t k;
+
+	/* sprites and triangles; never lines */
+	if (!(num_vertices == 3 || (quad && num_vertices == 2)))
+		return PGS_FB_FEEDBACK_NONE;
+
+	pgs_compute_uv_bb(attr, tex0, tex1, prim, quad, 1, uv_bb, uvs, &needs_perspective);
+
+	/* Sampling outside the texture clamps or repeats: no 1:1 mapping.
+	 * Equal is allowed, the bottom-right pixels going unrendered as a
+	 * rule. Perspective rules it out too. */
+	if (needs_perspective)
+		return PGS_FB_FEEDBACK_SLICED;
+
+	/* a region clamp holding the whole primitive cannot be seen */
+	if (PGS_CLAMP_WMS(clamp) == PGS_CLAMP_REGION_CLAMP)
+	{
+		if (bb[0] < (int32_t)PGS_CLAMP_MINU(clamp) || bb[2] > (int32_t)PGS_CLAMP_MAXU(clamp))
+			return PGS_FB_FEEDBACK_SLICED;
+	}
+	else if (bb[2] >= width)
+		return PGS_FB_FEEDBACK_SLICED;
+
+	if (PGS_CLAMP_WMT(clamp) == PGS_CLAMP_REGION_CLAMP)
+	{
+		if (bb[1] < (int32_t)PGS_CLAMP_MINV(clamp) || bb[3] > (int32_t)PGS_CLAMP_MAXV(clamp))
+			return PGS_FB_FEEDBACK_SLICED;
+	}
+	else if (bb[3] >= height)
+		return PGS_FB_FEEDBACK_SLICED;
+
+	min_delta[0] = max_delta[0] = uvs[0] - pos[0].pos.x;
+	min_delta[1] = max_delta[1] = uvs[1] - pos[0].pos.y;
+	for (k = 1; k < num; k++)
+	{
+		delta[0] = uvs[2 * k + 0] - pos[k].pos.x;
+		delta[1] = uvs[2 * k + 1] - pos[k].pos.y;
+		pgs_pair_min2(min_delta, delta, min_delta);
+		pgs_pair_max2(max_delta, delta, max_delta);
+	}
+	min_delta2 = min_delta[0] < min_delta[1] ? min_delta[0] : min_delta[1];
+	max_delta2 = max_delta[0] > max_delta[1] ? max_delta[0] : max_delta[1];
+
+	if (PGS_TEX1_MMAG(tex1) == PGS_TEX1_LINEAR)
+	{
+		/* linear only on the pixel centres */
+		if (min_delta2 != (1 << (PGS_SUBPIXEL_BITS - 1)) || max_delta2 != (1 << (PGS_SUBPIXEL_BITS - 1)))
+			return PGS_FB_FEEDBACK_SLICED;
+	}
+	else if (min_delta2 < 0 || max_delta2 >= (1 << PGS_SUBPIXEL_BITS))
+	{
+		/* nearest snaps within [0, 1) texel: 8 subtexels is ideal */
+		return PGS_FB_FEEDBACK_SLICED;
+	}
+	return PGS_FB_FEEDBACK_PIXEL;
+}
+
+#undef PGS_UV_LIMIT
+
 /* --- local transfers through the host's copy of the GS memory ---------- */
 
 /* One loop per format, each with its format a constant, so the swizzle and
