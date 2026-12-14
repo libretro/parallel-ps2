@@ -249,11 +249,6 @@ public:
 		return image;
 	}
 
-	VkFormat get_format() const
-	{
-		return create_info.format;
-	}
-
 	uint32_t get_width(uint32_t lod = 0) const
 	{
 		return std::max<uint32_t>(1u, create_info.width >> lod);
@@ -267,11 +262,6 @@ public:
 	const ImageCreateInfo &get_create_info() const
 	{
 		return create_info;
-	}
-
-	const DeviceAllocation &get_allocation() const
-	{
-		return alloc;
 	}
 
 private:

@@ -226,7 +226,6 @@ public:
 	// Set names for objects for debuggers and profilers.
 	void set_name(const Buffer &buffer, const char *name);
 	void set_name(const Image &image, const char *name);
-	void set_name(const CommandBuffer &cmd, const char *name);
 	// Generic version.
 	void set_name(uint64_t object, VkObjectType type, const char *name);
 
@@ -307,11 +306,6 @@ public:
 	inline VkPhysicalDevice get_physical_device() const
 	{
 		return gpu;
-	}
-
-	inline VkInstance get_instance() const
-	{
-		return instance;
 	}
 
 	inline const VkPhysicalDeviceMemoryProperties &get_memory_properties() const
@@ -504,13 +498,6 @@ private:
 	                  Semaphore *semaphore = nullptr);
 
 	PerFrame &frame()
-	{
-		VK_ASSERT(frame_context_index < per_frame.size());
-		VK_ASSERT(per_frame[frame_context_index]);
-		return *per_frame[frame_context_index];
-	}
-
-	const PerFrame &frame() const
 	{
 		VK_ASSERT(frame_context_index < per_frame.size());
 		VK_ASSERT(per_frame[frame_context_index]);

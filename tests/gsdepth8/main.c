@@ -238,7 +238,7 @@ int main(void)
    ParallelGS::Reg64<ParallelGS::ZBUFBits> a(z.U64), b(z.U64 ^ 512u);
    CHECK(sizeof(a) == 8 && a.desc.ZBP == p);
    CHECK(a.desc.page(VM_SIZE) == p && a.desc.page(2u * VM_SIZE) == p + 512);
-   CHECK(a.desc.compat(b.desc) && a.desc.compat_for_memory(b.desc, VM_SIZE));
+   CHECK(a.desc.compat_for_memory(b.desc, VM_SIZE));
    CHECK(!a.desc.compat_for_memory(b.desc, 2u * VM_SIZE));
    b.bits = a.bits ^ ((u64)1 << 32);
    CHECK(a.desc.compat_for_memory(b.desc, 2u * VM_SIZE));

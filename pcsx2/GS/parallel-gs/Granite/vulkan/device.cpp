@@ -2603,11 +2603,6 @@ void Device::set_name(const Image &image, const char *name)
 	set_name((uint64_t)image.get_image(), VK_OBJECT_TYPE_IMAGE, name);
 }
 
-void Device::set_name(const CommandBuffer &cmd, const char *name)
-{
-	set_name((uint64_t)cmd.get_command_buffer(), VK_OBJECT_TYPE_COMMAND_BUFFER, name);
-}
-
 const VulkanDeviceTable &Device::get_device_table() const
 {
 	return *table;

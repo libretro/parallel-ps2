@@ -137,7 +137,6 @@ struct FRAMEBits
 	PAD32(2);
 	FIELD32(FBMSK, 32);
 
-	inline bool compat(const FRAMEBits &other) const { return FBP == other.FBP && FBW == other.FBW && PSM == other.PSM; }
 	inline uint32_t page(uint32_t bytes) const
 	{
 		uint32_t raw;
@@ -163,7 +162,6 @@ struct ZBUFBits
 	PAD32(31);
 	enum { PSM_MSB = 3 << 4 };
 
-	inline bool compat(const ZBUFBits &other) const { return ZBP == other.ZBP && PSM == other.PSM; }
 	inline uint32_t page(uint32_t bytes) const
 	{
 		uint32_t raw;
@@ -329,11 +327,8 @@ struct CLAMPBits
 	PAD(20);
 	enum { REPEAT = 0, CLAMP = 1, REGION_CLAMP = 2, REGION_REPEAT = 3 };
 
-	inline bool has_horizontal_repeat() const { return WMS == REPEAT || WMS == REGION_REPEAT; }
-	inline bool has_vertical_repeat() const { return WMT == REPEAT || WMT == REGION_REPEAT; }
 	inline bool has_horizontal_region() const { return WMS >= REGION_CLAMP; }
 	inline bool has_vertical_region() const { return WMT >= REGION_CLAMP; }
-	inline bool has_region_repeat() const { return WMS == REGION_REPEAT || WMT == REGION_REPEAT; }
 	inline bool has_horizontal_clamp() const { return WMS == CLAMP || WMS == REGION_CLAMP; }
 	inline bool has_vertical_clamp() const { return WMT == CLAMP || WMT == REGION_CLAMP; }
 };

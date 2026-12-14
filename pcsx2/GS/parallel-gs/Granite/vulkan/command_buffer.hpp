@@ -149,11 +149,6 @@ public:
 		thread_index = index_;
 	}
 
-	unsigned get_thread_index() const
-	{
-		return thread_index;
-	}
-
 	void fill_buffer(const Buffer &dst, uint32_t value);
 	void fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size);
 	void copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
@@ -255,11 +250,6 @@ public:
 		SET_STATIC_STATE(dst_color_blend);
 		SET_STATIC_STATE(src_alpha_blend);
 		SET_STATIC_STATE(dst_alpha_blend);
-	}
-
-	inline void set_blend_factors(VkBlendFactor src_blend, VkBlendFactor dst_blend)
-	{
-		set_blend_factors(src_blend, src_blend, dst_blend, dst_blend);
 	}
 
 	inline void set_blend_op(VkBlendOp color_blend_op, VkBlendOp alpha_blend_op)

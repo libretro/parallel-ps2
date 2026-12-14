@@ -47,7 +47,6 @@ public:
 
 	BufferBlockAllocation allocate(VkDeviceSize allocate_size);
 	bool is_mapped() const { return mapped != nullptr; }
-	const Buffer &get_buffer() const { return *buffer; }
 	void unmap(Device &device);
 
 	VkDeviceSize get_offset() const { return offset; }

@@ -4704,24 +4704,11 @@ void GSInterface::a_d_HWREG_multi(const uint64_t *payload, size_t count)
 	}
 }
 
-// For debugging?
-void GSInterface::a_d_SIGNAL(uint64_t payload)
-{
-	if (signal_interface && signal_interface->on_signal(payload))
-		flush();
-}
-
-void GSInterface::a_d_FINISH(uint64_t payload)
-{
-	if (signal_interface && signal_interface->on_finish(payload))
-		flush();
-}
-
-void GSInterface::a_d_LABEL(uint64_t payload)
-{
-	if (signal_interface && signal_interface->on_label(payload))
-		flush();
-}
+// SIGNAL, FINISH and LABEL: nothing in the core listens for them (the
+// GS side of the core handles CSR), so the writes have no effect here.
+void GSInterface::a_d_SIGNAL(uint64_t) {}
+void GSInterface::a_d_FINISH(uint64_t) {}
+void GSInterface::a_d_LABEL(uint64_t) {}
 
 void GSInterface::reglist_nop(uint64_t) {}
 void GSInterface::packed_nop(const void *) {}
@@ -5154,27 +5141,12 @@ RegisterState &GSInterface::get_register_state()
 	return registers;
 }
 
-const RegisterState &GSInterface::get_register_state() const
-{
-	return registers;
-}
-
 PrivRegisterState &GSInterface::get_priv_register_state()
 {
 	return priv_registers;
 }
 
-const PrivRegisterState &GSInterface::get_priv_register_state() const
-{
-	return priv_registers;
-}
-
 GIFPath &GSInterface::get_gif_path(uint32_t path)
-{
-	return paths[path];
-}
-
-const GIFPath &GSInterface::get_gif_path(uint32_t path) const
 {
 	return paths[path];
 }
@@ -5458,18 +5430,4 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	return result;
 }
 
-bool GSInterface::vsync_can_skip(const VSyncInfo &info) const
-{
-	return state_tracker.has_complex_scanmsk_timeout == 0 && renderer.vsync_can_skip(priv_registers, info);
-}
-
-FlushStats GSInterface::consume_flush_stats()
-{
-	return renderer.consume_flush_stats();
-}
-
-void GSInterface::set_signal_interface(SignalInterface *iface)
-{
-	signal_interface = iface;
-}
 }

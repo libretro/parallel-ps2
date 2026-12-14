@@ -24,7 +24,6 @@ public:
 	void Transfer(const u8 *mem, u32 size);
 
 	void VSync(u32 field, bool registers_written);
-	inline ParallelGS::GSInterface &get_interface() { return iface; };
 	void ReadFIFO(u8 *mem, u32 size);
 
 	void UpdateConfig();

@@ -84,11 +84,6 @@ public:
 		return info;
 	}
 
-	DeviceAllocation &get_allocation()
-	{
-		return alloc;
-	}
-
 	const DeviceAllocation &get_allocation() const
 	{
 		return alloc;
@@ -134,11 +129,6 @@ public:
 	{
 		VK_ASSERT(view.view);
 		return view.view;
-	}
-
-	const BufferViewCreateInfo &get_create_info()
-	{
-		return info;
 	}
 
 	const Buffer &get_buffer() const

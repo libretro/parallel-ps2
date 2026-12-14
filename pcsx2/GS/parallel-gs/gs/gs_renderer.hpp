@@ -60,7 +60,6 @@ struct FlushStats
 	uint32_t num_palette_updates;
 	uint32_t num_copies;
 	uint32_t num_copy_threads;
-	uint32_t num_copy_barriers;
 };
 
 struct TexRect
@@ -97,10 +96,6 @@ struct TextureDescriptor
 		       samples == other.samples;
 	}
 
-	inline bool operator!=(const TextureDescriptor &other) const
-	{
-		return !(*this == other);
-	}
 };
 
 struct PaletteUploadDescriptor
@@ -298,11 +293,8 @@ public:
 	ScanoutResult vsync(const PrivRegisterState &priv, const VSyncInfo &info,
 	                    uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2,
 	                    const Vulkan::Image *promoted1, const Vulkan::Image *promoted2);
-	bool vsync_can_skip(const PrivRegisterState &priv, const VSyncInfo &info) const;
 
 	static TexRect compute_effective_texture_rect(const TextureDescriptor &desc);
-
-	FlushStats consume_flush_stats();
 
 
 	void invalidate_super_sampling_state(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2, bool copies_only);
@@ -642,7 +634,7 @@ private:
 	                    const uint32_t *dispatch_order,
 	                    uint32_t num_dispatches, bool prepare_only);
 
-	FlushStats stats = {}, total_stats = {};
+	FlushStats stats = {};
 	void check_flush_stats();
 
 	Vulkan::ImageHandle vsync_last_fields[4];

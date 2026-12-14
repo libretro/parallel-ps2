@@ -2053,14 +2053,6 @@ void GSRenderer::flush_submit(uint64_t value)
 	if (!device)
 		return;
 
-	total_stats.allocated_scratch_memory += stats.allocated_scratch_memory;
-	total_stats.allocated_image_memory += stats.allocated_image_memory;
-	total_stats.num_copies += stats.num_copies;
-	total_stats.num_primitives += stats.num_primitives;
-	total_stats.num_palette_updates += stats.num_palette_updates;
-	total_stats.num_render_passes += stats.num_render_passes;
-	total_stats.num_copy_barriers += stats.num_copy_barriers;
-	total_stats.num_copy_threads += stats.num_copy_threads;
 	stats = {};
 
 	flush_attribute_scratch(buffers.pos_scratch);
@@ -2197,13 +2189,6 @@ void GSRenderer::check_bug_feedback()
 		abort();
 	}
 #endif
-}
-
-FlushStats GSRenderer::consume_flush_stats()
-{
-	FlushStats s = total_stats;
-	total_stats = {};
-	return s;
 }
 
 TexRect GSRenderer::compute_effective_texture_rect(const TextureDescriptor &desc)
@@ -4816,7 +4801,6 @@ void GSRenderer::mark_shadow_page_sync(uint32_t page_index)
 void GSRenderer::flush_transfer()
 {
 	tracker.clear_copy_pages();
-	total_stats.num_copy_threads += stats.num_copy_threads;
 	stats.num_copy_threads = 0;
 
 	if (pending_copies.empty())
@@ -5006,7 +4990,6 @@ void GSRenderer::flush_transfer()
 void GSRenderer::transfer_overlap_barrier()
 {
 	flush_transfer();
-	stats.num_copy_barriers++;
 }
 
 void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::Image &img, const DISPFBBits &dispfb,
@@ -5144,11 +5127,6 @@ bool GSRenderer::scanout_is_interlaced(const PrivRegisterState &priv, const VSyn
 	if (alternative_sampling && force_progressive)
 		is_interlaced = false;
 	return is_interlaced;
-}
-
-bool GSRenderer::vsync_can_skip(const PrivRegisterState &priv, const VSyncInfo &info) const
-{
-	return !scanout_is_interlaced(priv, info);
 }
 
 Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,

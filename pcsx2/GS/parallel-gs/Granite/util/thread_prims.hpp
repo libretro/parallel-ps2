@@ -61,7 +61,6 @@ class atomic_uint32_t
 
 public:
 	atomic_uint32_t() { retro_atomic_int_init(&v, 0); }
-	explicit atomic_uint32_t(uint32_t init) { retro_atomic_int_init(&v, (int)init); }
 	atomic_uint32_t(const atomic_uint32_t &) = delete;
 	atomic_uint32_t &operator=(const atomic_uint32_t &) = delete;
 
@@ -81,25 +80,6 @@ public:
 	{
 		return (uint32_t)retro_atomic_fetch_sub_int(&v, (int)value);
 	}
-	uint32_t fetch_and(uint32_t value, memory_order = memory_order_seq_cst)
-	{
-		return (uint32_t)retro_atomic_fetch_and_int(&v, (int)value);
-	}
-	bool compare_exchange_weak(uint32_t &expected, uint32_t desired,
-	                           memory_order = memory_order_seq_cst,
-	                           memory_order = memory_order_seq_cst)
-	{
-		if (retro_atomic_cas_int(&v, (int)expected, (int)desired))
-			return true;
-		expected = load();
-		return false;
-	}
-	bool compare_exchange_strong(uint32_t &expected, uint32_t desired,
-	                             memory_order = memory_order_seq_cst,
-	                             memory_order = memory_order_seq_cst)
-	{
-		return compare_exchange_weak(expected, desired);
-	}
 };
 
 class atomic_uint64_t
@@ -108,7 +88,6 @@ class atomic_uint64_t
 
 public:
 	atomic_uint64_t() { retro_atomic_64_init(&v, 0); }
-	explicit atomic_uint64_t(uint64_t init) { retro_atomic_64_init(&v, (int64_t)init); }
 	atomic_uint64_t(const atomic_uint64_t &) = delete;
 	atomic_uint64_t &operator=(const atomic_uint64_t &) = delete;
 
@@ -185,8 +164,6 @@ public:
 
 	thread(const thread &) = delete;
 	thread &operator=(const thread &) = delete;
-
-	thread(thread &&other) noexcept : m_thread(other.m_thread) { other.m_thread = nullptr; }
 
 	thread &operator=(thread &&other) noexcept
 	{

@@ -56,17 +56,6 @@ public:
 		u32(uint32_t(value));
 	}
 
-	inline void f32(float value)
-	{
-		union
-		{
-			float f32;
-			uint32_t u32;
-		} u;
-		u.f32 = value;
-		u32(u.u32);
-	}
-
 	inline void u64(uint64_t value)
 	{
 		u32(value & 0xffffffffu);
@@ -77,21 +66,6 @@ public:
 	inline void pointer(T *ptr)
 	{
 		u64(reinterpret_cast<uintptr_t>(ptr));
-	}
-
-	inline void string(const char *str)
-	{
-		char c;
-		u32(0xff);
-		while ((c = *str++) != '\0')
-			u32(uint8_t(c));
-	}
-
-	inline void string(const std::string &str)
-	{
-		u32(0xff);
-		for (auto &c : str)
-			u32(uint8_t(c));
 	}
 
 	inline Hash get() const

@@ -274,18 +274,6 @@ struct Hacks
 	bool allow_blend_demote = false;
 };
 
-class SignalInterface
-{
-public:
-	virtual ~SignalInterface() = default;
-
-	// If true is returned, an implicit flush() is performed before returning.
-	// There is no extra CPU <-> GPU synchronization beyond that.
-	virtual bool on_signal(uint64_t payload) = 0;
-	virtual bool on_finish(uint64_t payload) = 0;
-	virtual bool on_label(uint64_t payload) = 0;
-};
-
 class GSInterface final
 {
 public:
@@ -298,9 +286,6 @@ public:
 
 	void set_super_sampling_rate(SuperSampling super_sampling, bool ordered_grid, bool super_sampled_textures);
 	void set_hacks(const Hacks &hacks);
-
-	// Optional interface if application wants to listen for these IRQ related events.
-	void set_signal_interface(SignalInterface *iface);
 
 	// GIF payload format.
 	void gif_transfer(uint32_t path, const void *data, size_t size);
@@ -328,18 +313,12 @@ public:
 	void clobber_register_state();
 
 	RegisterState &get_register_state();
-	const RegisterState &get_register_state() const;
 
 	PrivRegisterState &get_priv_register_state();
-	const PrivRegisterState &get_priv_register_state() const;
 
 	GIFPath &get_gif_path(uint32_t path);
-	const GIFPath &get_gif_path(uint32_t path) const;
 
 	ScanoutResult vsync(const VSyncInfo &info);
-	bool vsync_can_skip(const VSyncInfo &info) const;
-
-	FlushStats consume_flush_stats();
 
 	void read_transfer_fifo(void *data, uint32_t num_128b_words);
 
@@ -750,6 +729,5 @@ private:
 	PromotedBackbuffer *find_promoted_backbuffer(uint32_t fbp);
 	void invalidate_promoted_backbuffer(uint32_t fbp);
 
-	SignalInterface *signal_interface = nullptr;
 };
 }
