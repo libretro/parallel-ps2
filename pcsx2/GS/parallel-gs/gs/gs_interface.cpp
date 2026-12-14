@@ -3786,35 +3786,12 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 
 		if (copy_cpu)
 		{
-			// TODO: vram_upload.
 			void *mapped = renderer.begin_host_vram_access();
-			switch (transfer_state.copy.bitbltbuf.desc.DPSM)
-			{
-#define PSM_DISPATCH(psm) \
-		case psm: \
-			vram_upload<psm>(mapped, transfer_state.copy.host_data, \
-			                 transfer_state.copy.bitbltbuf.desc.DBP, transfer_state.copy.bitbltbuf.desc.DBW, \
-			                 transfer_state.copy.trxpos.desc.DSAX, transfer_state.copy.trxpos.desc.DSAY, \
-			                 transfer_state.copy.trxreg.desc.RRW, transfer_state.copy.trxreg.desc.RRH, vram_size - 1); \
-			break
-			PSM_DISPATCH(PSMT4);
-			PSM_DISPATCH(PSMT4HL);
-			PSM_DISPATCH(PSMT4HH);
-			PSM_DISPATCH(PSMT8);
-			PSM_DISPATCH(PSMT8H);
-			PSM_DISPATCH(PSMCT16);
-			PSM_DISPATCH(PSMCT16S);
-			PSM_DISPATCH(PSMZ16);
-			PSM_DISPATCH(PSMZ16S);
-			PSM_DISPATCH(PSMCT32);
-			PSM_DISPATCH(PSMZ32);
-			PSM_DISPATCH(PSMCT24);
-			PSM_DISPATCH(PSMZ24);
-#undef PSM_DISPATCH
-			default:
-				copy_cpu = false;
-				break;
-			}
+			copy_cpu = pgs_vram_upload(mapped, transfer_state.copy.host_data, transfer_state.copy.bitbltbuf.desc.DPSM,
+			                           transfer_state.copy.bitbltbuf.desc.DBP, transfer_state.copy.bitbltbuf.desc.DBW,
+			                           transfer_state.copy.trxpos.desc.DSAX, transfer_state.copy.trxpos.desc.DSAY,
+			                           transfer_state.copy.trxreg.desc.RRW, transfer_state.copy.trxreg.desc.RRH,
+			                           vram_size - 1) != 0;
 
 			if (copy_cpu)
 				tracker.commit_host_write(dst_rect);
@@ -4028,35 +4005,14 @@ void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 
 	void *mapped = renderer.begin_host_vram_access();
 
-	switch (transfer_state.copy.bitbltbuf.desc.SPSM)
+	if (!pgs_vram_readback(dst, mapped, transfer_state.copy.bitbltbuf.desc.SPSM,
+	                       transfer_state.copy.bitbltbuf.desc.SBP, transfer_state.copy.bitbltbuf.desc.SBW,
+	                       transfer_state.copy.trxpos.desc.SSAX, transfer_state.copy.trxpos.desc.SSAY,
+	                       transfer_state.copy.trxreg.desc.RRW, transfer_state.copy.trxreg.desc.RRH, vram_size - 1))
 	{
-#define PSM_DISPATCH(psm) \
-	case psm: \
-		vram_readback<psm>(dst, mapped, \
-		                   transfer_state.copy.bitbltbuf.desc.SBP, transfer_state.copy.bitbltbuf.desc.SBW, \
-		                   transfer_state.copy.trxpos.desc.SSAX, transfer_state.copy.trxpos.desc.SSAY, \
-		                   transfer_state.copy.trxreg.desc.RRW, transfer_state.copy.trxreg.desc.RRH, vram_size - 1); \
-		break
-		PSM_DISPATCH(PSMCT32);
-		PSM_DISPATCH(PSMZ32);
-		PSM_DISPATCH(PSMCT24);
-		PSM_DISPATCH(PSMZ24);
-		PSM_DISPATCH(PSMCT16);
-		PSM_DISPATCH(PSMCT16S);
-		PSM_DISPATCH(PSMZ16);
-		PSM_DISPATCH(PSMZ16S);
-		PSM_DISPATCH(PSMT8);
-		PSM_DISPATCH(PSMT8H);
-		PSM_DISPATCH(PSMT4);
-		PSM_DISPATCH(PSMT4HL);
-		PSM_DISPATCH(PSMT4HH);
-#undef PSM_DISPATCH
-
-	default:
 		// An invalid PSM reads zeros, not a previous readback.
 		LOGW("Unrecognized FIFO readback PSM: %u\n", transfer_state.copy.bitbltbuf.desc.SPSM);
 		memset(dst, 0, bytes);
-		break;
 	}
 }
 

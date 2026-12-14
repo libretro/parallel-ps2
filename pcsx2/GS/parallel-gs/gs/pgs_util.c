@@ -400,3 +400,150 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 
 	return 1;
 }
+
+/* --- local transfers through the host's copy of the GS memory ---------- */
+
+/* One loop per format, each with its format a constant, so the swizzle and
+ * the pixel's switch fold to that format alone. */
+#define PGS_VRAM_LOOP(psm, body)                                                                   \
+	for (y = 0; y < height; y++)                                                                   \
+	{                                                                                              \
+		const uint32_t pgs_vram_y = (y + y0) & 2047;                                               \
+		uint32_t pixel            = y * width;                                                     \
+		for (x = 0; x < width; x++, pixel++)                                                       \
+		{                                                                                          \
+			const uint32_t addr = swizzle_PS2((x + x0) & 2047, pgs_vram_y, base_256, page_stride, \
+				psm, vram_mask);                                                                   \
+			body                                                                                   \
+		}                                                                                          \
+	}
+
+#define PGS_READ_U32(i) (((const uint32_t *)host_data)[i])
+
+static void pgs_vram_readback_4(uint8_t *out, const void *host_data, uint32_t psm, uint32_t base_256,
+	uint32_t page_stride, uint32_t x0, uint32_t y0, uint32_t width, uint32_t height, uint32_t vram_mask)
+{
+	uint32_t x, y;
+	/* (three loops, so that each one's format stays a constant) */
+#define PGS_VRAM_NIBBLE_OUT(nib)                                                     \
+	{                                                                                \
+		const uint32_t pgs_vram_nibble = (nib) & 0xfu;                               \
+		if (pixel & 1)                                                               \
+			out[pixel / 2] = (uint8_t)(out[pixel / 2] | (pgs_vram_nibble << 4));     \
+		else                                                                         \
+			out[pixel / 2] = (uint8_t)pgs_vram_nibble;                               \
+	}
+	if (psm == PSMT4)
+	{
+		PGS_VRAM_LOOP(PSMT4, PGS_VRAM_NIBBLE_OUT(((const uint8_t *)host_data)[addr / 2] >> (4 * (addr & 1))))
+	}
+	else if (psm == PSMT4HL)
+	{
+		PGS_VRAM_LOOP(PSMT4HL, PGS_VRAM_NIBBLE_OUT(PGS_READ_U32(addr) >> 24))
+	}
+	else
+	{
+		PGS_VRAM_LOOP(PSMT4HH, PGS_VRAM_NIBBLE_OUT(PGS_READ_U32(addr) >> 28))
+	}
+#undef PGS_VRAM_NIBBLE_OUT
+}
+
+int pgs_vram_readback(void *readback_data, const void *host_data, uint32_t psm, uint32_t base_256,
+	uint32_t page_stride, uint32_t x0, uint32_t y0, uint32_t width, uint32_t height, uint32_t vram_mask)
+{
+	uint32_t x, y;
+	uint32_t *const out32 = (uint32_t *)readback_data;
+	uint16_t *const out16 = (uint16_t *)readback_data;
+	uint8_t *const out8   = (uint8_t *)readback_data;
+	switch (psm)
+	{
+#define PGS_VRAM_CASE(p, body) \
+	case p:                    \
+		PGS_VRAM_LOOP(p, body) \
+		return 1;
+	PGS_VRAM_CASE(PSMCT32, out32[pixel] = PGS_READ_U32(addr);)
+	PGS_VRAM_CASE(PSMZ32, out32[pixel] = PGS_READ_U32(addr);)
+#define PGS_VRAM_OUT24                                    \
+	{                                                     \
+		const uint32_t pgs_vram_word = PGS_READ_U32(addr); \
+		uint8_t *const dst24 = out8 + pixel * 3;           \
+		dst24[0] = (uint8_t)(pgs_vram_word >> 0);          \
+		dst24[1] = (uint8_t)(pgs_vram_word >> 8);          \
+		dst24[2] = (uint8_t)(pgs_vram_word >> 16);         \
+	}
+	PGS_VRAM_CASE(PSMCT24, PGS_VRAM_OUT24)
+	PGS_VRAM_CASE(PSMZ24, PGS_VRAM_OUT24)
+#undef PGS_VRAM_OUT24
+	PGS_VRAM_CASE(PSMCT16, out16[pixel] = ((const uint16_t *)host_data)[addr];)
+	PGS_VRAM_CASE(PSMCT16S, out16[pixel] = ((const uint16_t *)host_data)[addr];)
+	PGS_VRAM_CASE(PSMZ16, out16[pixel] = ((const uint16_t *)host_data)[addr];)
+	PGS_VRAM_CASE(PSMZ16S, out16[pixel] = ((const uint16_t *)host_data)[addr];)
+	PGS_VRAM_CASE(PSMT8, out8[pixel] = ((const uint8_t *)host_data)[addr];)
+	PGS_VRAM_CASE(PSMT8H, out8[pixel] = ((const uint8_t *)host_data)[4 * addr + 3];)
+#undef PGS_VRAM_CASE
+	case PSMT4:
+	case PSMT4HL:
+	case PSMT4HH:
+		pgs_vram_readback_4(out8, host_data, psm, base_256, page_stride, x0, y0, width, height, vram_mask);
+		return 1;
+	default:
+		break;
+	}
+	return 0;
+}
+
+int pgs_vram_upload(void *vram_data, const void *upload_data, uint32_t psm, uint32_t base_256,
+	uint32_t page_stride, uint32_t x0, uint32_t y0, uint32_t width, uint32_t height, uint32_t vram_mask)
+{
+	uint32_t x, y;
+	uint32_t *const vram32    = (uint32_t *)vram_data;
+	uint16_t *const vram16    = (uint16_t *)vram_data;
+	uint8_t *const vram8      = (uint8_t *)vram_data;
+	const uint8_t *const in8  = (const uint8_t *)upload_data;
+	/* a 4-bit pixel of the upload, first in the low nibble */
+#define PGS_VRAM_IN4 ((uint32_t)(in8[pixel / 2] >> (4 * (pixel & 1))) & 0xfu)
+	switch (psm)
+	{
+#define PGS_VRAM_CASE(p, body) \
+	case p:                    \
+		PGS_VRAM_LOOP(p, body) \
+		return 1;
+	PGS_VRAM_CASE(PSMCT32, vram32[addr] = ((const uint32_t *)upload_data)[pixel];)
+	PGS_VRAM_CASE(PSMZ32, vram32[addr] = ((const uint32_t *)upload_data)[pixel];)
+#define PGS_VRAM_IN24                                 \
+	{                                                 \
+		uint8_t *const dst24       = vram8 + addr * 4;  \
+		const uint8_t *const src24 = in8 + pixel * 3;   \
+		dst24[0] = src24[0];                            \
+		dst24[1] = src24[1];                            \
+		dst24[2] = src24[2];                            \
+	}
+	PGS_VRAM_CASE(PSMCT24, PGS_VRAM_IN24)
+	PGS_VRAM_CASE(PSMZ24, PGS_VRAM_IN24)
+#undef PGS_VRAM_IN24
+	PGS_VRAM_CASE(PSMCT16, vram16[addr] = ((const uint16_t *)upload_data)[pixel];)
+	PGS_VRAM_CASE(PSMCT16S, vram16[addr] = ((const uint16_t *)upload_data)[pixel];)
+	PGS_VRAM_CASE(PSMZ16, vram16[addr] = ((const uint16_t *)upload_data)[pixel];)
+	PGS_VRAM_CASE(PSMZ16S, vram16[addr] = ((const uint16_t *)upload_data)[pixel];)
+	PGS_VRAM_CASE(PSMT8, vram8[addr] = in8[pixel];)
+	PGS_VRAM_CASE(PSMT8H, vram8[4 * addr + 3] = in8[pixel];)
+	PGS_VRAM_CASE(PSMT4,
+		{
+			uint8_t *const pix4 = &vram8[addr / 2];
+			if (addr & 1)
+				*pix4 = (uint8_t)((*pix4 & 0xfu) | (PGS_VRAM_IN4 << 4));
+			else
+				*pix4 = (uint8_t)((*pix4 & 0xf0u) | PGS_VRAM_IN4);
+		})
+	PGS_VRAM_CASE(PSMT4HL, vram32[addr] = (vram32[addr] & 0xf0ffffffu) | (PGS_VRAM_IN4 << 24);)
+	PGS_VRAM_CASE(PSMT4HH, vram32[addr] = (vram32[addr] & 0x0fffffffu) | (PGS_VRAM_IN4 << 28);)
+#undef PGS_VRAM_CASE
+	default:
+		break;
+	}
+#undef PGS_VRAM_IN4
+	return 0;
+}
+
+#undef PGS_READ_U32
+#undef PGS_VRAM_LOOP

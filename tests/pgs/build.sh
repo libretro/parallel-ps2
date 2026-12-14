@@ -39,6 +39,9 @@
 # pgs_util_equiv    : pgs_util.c (paraLLEl-GS's page rects, texture extents,
 #                     feedback and parallelogram tests, and the header's
 #                     block mask) against the C++ it replaces.
+# pgs_vram_copy_equiv : pgs_vram_readback/pgs_vram_upload (pgs_util.c)
+#                     against the vram_readback/vram_upload templates they
+#                     replace, every pixel format, wrapping rects and masks.
 # pgs_page_tracker_equiv : pgs_page_tracker.c against the C++ page tracker
 #                     it replaces (kept as pgs_page_tracker_reference.*),
 #                     answers, host calls in order and images released;
@@ -193,7 +196,9 @@ for CXX in g++ clang++; do
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_util.c" -o "$DIR/pgs_util.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_util_equiv"
-	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_vram_copy_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_vram_copy_equiv"
+	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
 	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
 	$CXX -O2 -std=c++17 $ISA $INC -I"$PGS/Granite/util" -o "$DIR/pgs_page_tracker_equiv" \
@@ -227,7 +232,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_util.c" -o "$DIR/a_pgs_util.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_util_equiv"
-	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_vram_copy_equiv" "$DIR/pgs_vram_copy_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_vram_copy_equiv" 1500
+	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
 	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -I"$PGS/Granite/util" -o "$DIR/a_pgs_page_tracker_equiv" \

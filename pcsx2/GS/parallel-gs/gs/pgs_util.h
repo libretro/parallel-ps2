@@ -75,6 +75,16 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* A local transfer's pixels (width by height at x, y of a buffer at
+ * base_256 with page_stride, in format psm) copied out of the GS memory
+ * into packed rows (readback) or from packed rows into it (upload):
+ * 24-bit pixels three bytes, 4-bit two to a byte, the first in the low
+ * nibble. 0 for a format with no copy (nothing written). */
+int pgs_vram_readback(void *readback_data, const void *host_data, uint32_t psm, uint32_t base_256,
+	uint32_t page_stride, uint32_t src_x, uint32_t src_y, uint32_t width, uint32_t height, uint32_t vram_mask);
+int pgs_vram_upload(void *vram_data, const void *upload_data, uint32_t psm, uint32_t base_256,
+	uint32_t page_stride, uint32_t dst_x, uint32_t dst_y, uint32_t width, uint32_t height, uint32_t vram_mask);
+
 #ifdef __cplusplus
 }
 }
