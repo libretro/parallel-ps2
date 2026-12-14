@@ -392,6 +392,12 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- how the draw reads its texture (GSRendererHWSampler.c) -------------- */
+
+/* The sampler, the shader's texture options and constants of a draw of tex */
+void gs_hw_emulate_texture_sampler(gs_renderer_hw* r, const gs_tc_target* rt, const gs_tc_target* ds, gs_tc_source* tex,
+	const gs_tex_minmax* tmm, GS_TC_TEX** src_copy);
+
 /* --- the renderer's life between draws (GSRendererHWLife.c) -------------- */
 
 /* The texture coordinate offsets the user's setting asks for */

@@ -150,10 +150,16 @@ private:
 	void CleanupDraw(bool invalidate_temp_src) { gs_hw_cleanup_draw(AsC(), invalidate_temp_src); }
 
 	void EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
-			GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTexture*& src_copy);
-	void HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
-		const GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTextureCache::SourceRegion& source_region,
-		bool& target_region, GSVector2i& unscaled_size, float& scale, GSTexture*& src_copy);
+			GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTexture*& src_copy)
+	{
+		gs_tex_minmax m;
+		m.coverage.x = tmm.coverage.x;
+		m.coverage.y = tmm.coverage.y;
+		m.coverage.z = tmm.coverage.z;
+		m.coverage.w = tmm.coverage.w;
+		m.uses_boundary = tmm.uses_boundary;
+		gs_hw_emulate_texture_sampler(AsC(), rt, ds, tex, &m, reinterpret_cast<GS_TC_TEX**>(&src_copy));
+	}
 	bool CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextureCache::Source* tex, const TextureMinMaxResult& tmm)
 	{
 		gs_tex_minmax m;
@@ -242,7 +248,7 @@ private:
 	bool MagnifiesTexture() const { return gs_hw_magnifies_texture(AsC()); }
 	bool ShuffleKeepsLayout() const { return gs_hw_shuffle_keeps_layout(AsC()); }
 
-	/* The copy of the render target the draw reads (HandleTextureHazards),
+	/* The copy of the render target the draw reads (GSRendererHWSampler.c),
 	 * for RenderRuns (gs_hw_runs_copy) */
 	typedef gs_hw_runs_copy RunsCopy;
 

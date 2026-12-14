@@ -54,4 +54,13 @@ static INLINE float gs_roundf(float f)
 	return (float)((d >= 0.0) ? floor(d + 0.5) : ceil(d - 0.5));
 }
 
+/* log2f, which is C99 and which a C89 header may leave undeclared: the C
+ * library's own, so the result is the C++ callers' to the bit (a double
+ * log2 rounded to float would differ now and then). MSVC's math.h and
+ * C++ declare it. */
+#if !defined(__cplusplus) && !defined(_MSC_VER) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 199901L)
+float log2f(float x);
+#endif
+static INLINE float gs_log2f(float f) { return log2f(f); }
+
 #endif

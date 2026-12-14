@@ -152,6 +152,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawTests.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWHle.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWLife.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWSampler.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSTexturePool.c \
