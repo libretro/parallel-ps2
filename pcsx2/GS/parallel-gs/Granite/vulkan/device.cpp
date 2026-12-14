@@ -2651,4 +2651,73 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
 	// We need requiredSubgroupSizeStages support here.
 	return (ext.vk13_props.requiredSubgroupSizeStages & stage) != 0;
 }
+
+/* --- what the device allocator (memory_allocator.c) takes from the device */
+
+void DeviceAllocator::init(Device *device)
+{
+	const auto &features = device->get_device_features();
+	granite_device_allocator_init(&allocator, device->get_device(), device->get_physical_device(),
+	                              &device->get_device_table(), &device->get_memory_properties(),
+	                              device->get_gpu_properties().limits.nonCoherentAtomSize,
+	                              features.memory_priority_features.memoryPriority,
+	                              features.vk12_features.bufferDeviceAddress,
+	                              features.supports_memory_budget);
+}
+
+/* --- views and samplers ------------------------------------------------ */
+
+bool ViewFactory::init(Vulkan::Device *device_)
+{
+	device = device_;
+	return true;
+}
+
+VkSampler ViewFactory::create_sampler(const VkSamplerCreateInfo *info)
+{
+	VkSampler samp = VK_NULL_HANDLE;
+	if (device->get_device_table().vkCreateSampler(device->get_device(), info, nullptr, &samp) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	return samp;
+}
+
+void ViewFactory::destroy_sampler(VkSampler sampler)
+{
+	device->get_device_table().vkDestroySampler(device->get_device(), sampler, nullptr);
+}
+
+bool ViewFactory::create_image_view(const VkImageViewCreateInfo &info, VkImageUsageFlags usage,
+                                    CachedImageView &view)
+{
+	VkImageViewUsageCreateInfo view_usage_create_info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO };
+	auto tmpinfo = info;
+	view = {};
+	view_usage_create_info.usage = usage;
+	view_usage_create_info.pNext = tmpinfo.pNext;
+	tmpinfo.pNext = &view_usage_create_info;
+	return device->get_device_table().vkCreateImageView(device->get_device(), &tmpinfo, nullptr, &view.view) == VK_SUCCESS;
+}
+
+void ViewFactory::free_image_view(const CachedImageView &view)
+{
+	if (view.view)
+		device->get_device_table().vkDestroyImageView(device->get_device(), view.view, nullptr);
+}
+
+bool ViewFactory::create_buffer_view(const BufferViewCreateInfo &info, CachedBufferView &view)
+{
+	VkBufferViewCreateInfo vk_info = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
+	view = {};
+	vk_info.buffer = info.buffer->get_buffer();
+	vk_info.format = info.format;
+	vk_info.offset = info.offset;
+	vk_info.range = info.range;
+	return device->get_device_table().vkCreateBufferView(device->get_device(), &vk_info, nullptr, &view.view) == VK_SUCCESS;
+}
+
+void ViewFactory::free_buffer_view(const CachedBufferView &view)
+{
+	if (view.view)
+		device->get_device_table().vkDestroyBufferView(device->get_device(), view.view, nullptr);
+}
 }

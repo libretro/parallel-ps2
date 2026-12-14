@@ -24,38 +24,33 @@
 
 #include "vulkan_headers.hpp"
 #include "vulkan_common.hpp"
-#include "../../../Renderers/Vulkan/GSVulkanHeap.h"
+#include "memory_allocator.h"
 #include <stddef.h>
 #include <stdint.h>
 
-/* Device memory is the core's heap (GS/Renderers/Vulkan/GSVulkanHeap.c),
- * the one the Vulkan renderer uses: blocks taken from the driver and
- * kept, allocations an offset inside one, host-visible blocks mapped
- * once. On top of what that renderer asks of it, this asks for memory
- * priorities, device addresses for buffers, dedicated memory where the
- * driver prefers it, and a limit on a small shared PCI BAR heap. */
+/* Device memory: memory_allocator.c (memory_allocator.h), here as the
+ * classes the rest of Granite calls. */
 
 namespace Vulkan
 {
 class Device;
 
-
 /* What the memory is for: whether it is a buffer (linear) or an image,
  * and its priority under pressure. */
 enum class AllocationMode : uint8_t
 {
-	LinearHostMappable = 0,
-	LinearDevice,
-	LinearDeviceHighPriority,
-	OptimalResource,
-	OptimalRenderTarget,
+	LinearHostMappable = GRANITE_ALLOCATION_LINEAR_HOST_MAPPABLE,
+	LinearDevice = GRANITE_ALLOCATION_LINEAR_DEVICE,
+	LinearDeviceHighPriority = GRANITE_ALLOCATION_LINEAR_DEVICE_HIGH_PRIORITY,
+	OptimalResource = GRANITE_ALLOCATION_OPTIMAL_RESOURCE,
+	OptimalRenderTarget = GRANITE_ALLOCATION_OPTIMAL_RENDER_TARGET,
 	Count
 };
 
 enum MemoryAccessFlag : uint32_t
 {
-	MEMORY_ACCESS_WRITE_BIT = 1,
-	MEMORY_ACCESS_READ_BIT = 2,
+	MEMORY_ACCESS_WRITE_BIT = GRANITE_MEMORY_ACCESS_WRITE_BIT,
+	MEMORY_ACCESS_READ_BIT = GRANITE_MEMORY_ACCESS_READ_BIT,
 	MEMORY_ACCESS_READ_WRITE_BIT = MEMORY_ACCESS_WRITE_BIT | MEMORY_ACCESS_READ_BIT
 };
 using MemoryAccessFlags = uint32_t;
@@ -82,50 +77,68 @@ public:
 		return alloc.size;
 	}
 
-	void free_immediate(DeviceAllocator &allocator);
+	inline void free_immediate(DeviceAllocator &allocator);
 
 private:
 	gs_vk_alloc_t alloc = {};
 };
 
-struct HeapBudget
-{
-	VkDeviceSize max_size;
-	VkDeviceSize budget_size;
-	VkDeviceSize tracked_usage;
-	VkDeviceSize device_usage;
-};
+typedef granite_heap_budget HeapBudget;
 
 class DeviceAllocator
 {
 public:
+	/* (in device.cpp: what it takes from the device) */
 	void init(Device *device);
-	~DeviceAllocator();
+	~DeviceAllocator()
+	{
+		granite_device_allocator_deinit(&allocator);
+	}
 
 	bool allocate_generic_memory(VkDeviceSize size, VkDeviceSize alignment, AllocationMode mode,
-	                             uint32_t memory_type, DeviceAllocation *alloc);
+	                             uint32_t memory_type, DeviceAllocation *alloc)
+	{
+		return granite_device_allocator_allocate_buffer(&allocator, size, alignment, unsigned(mode), memory_type,
+		                                                &alloc->alloc) != 0;
+	}
 	bool allocate_image_memory(VkDeviceSize size, VkDeviceSize alignment, AllocationMode mode,
-	                           uint32_t memory_type, VkImage image, DeviceAllocation *alloc);
-	void free(DeviceAllocation &alloc);
+	                           uint32_t memory_type, VkImage image, DeviceAllocation *alloc)
+	{
+		return granite_device_allocator_allocate_image(&allocator, size, alignment, unsigned(mode), memory_type,
+		                                               image, &alloc->alloc) != 0;
+	}
+	void free(DeviceAllocation &alloc)
+	{
+		granite_device_allocator_free(&allocator, &alloc.alloc);
+	}
 
 	/* Empty blocks back to the driver. */
-	void garbage_collect();
-	void *map_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length);
-	void unmap_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length);
+	void garbage_collect()
+	{
+		granite_device_allocator_garbage_collect(&allocator);
+	}
+	void *map_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length)
+	{
+		return granite_device_allocator_map(&allocator, &alloc.alloc, flags, offset, length);
+	}
+	void unmap_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length)
+	{
+		granite_device_allocator_unmap(&allocator, &alloc.alloc, flags, offset, length);
+	}
 
-	void get_memory_budget(HeapBudget *heaps);
+	void get_memory_budget(HeapBudget *heaps)
+	{
+		granite_device_allocator_get_budget(&allocator, heaps);
+	}
 
 private:
-	bool allocate(VkDeviceSize size, VkDeviceSize alignment, AllocationMode mode, bool linear,
-	              uint32_t memory_type, VkImage dedicated, DeviceAllocation *alloc);
-	void range(const DeviceAllocation &alloc, VkDeviceSize offset, VkDeviceSize length,
-	           VkMappedMemoryRange *out) const;
-
-	Device *device = nullptr;
-	const VulkanDeviceTable *table = nullptr;
-	gs_vk_heap_t heap = {};
-	bool initialized = false;
+	granite_device_allocator allocator = {};
 };
+
+inline void DeviceAllocation::free_immediate(DeviceAllocator &allocator)
+{
+	allocator.free(*this);
+}
 
 // Avoid cross-dependency in header.
 class Buffer;

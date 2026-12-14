@@ -14,7 +14,7 @@ add_granite_internal_lib(granite-vulkan
         render_pass.cpp render_pass.hpp
         buffer.cpp buffer.hpp
         semaphore.hpp
-        memory_allocator.cpp memory_allocator.hpp
+        memory_allocator.c memory_allocator.h memory_allocator.hpp
         format.hpp
         limits.hpp
         quirks.hpp
