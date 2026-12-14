@@ -193,7 +193,7 @@ int main(int argc, char **argv)
 	const unsigned n = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 200000;
 	unsigned i;
 	uint32_t psm, base, bx, by, nx, ny;
-	unsigned candidates = 0, pairs = 0, feedback = 0, wrapped = 0;
+	unsigned candidates = 0, pairs = 0, feedback = 0, wrapped = 0, by_corner[3] = { 0, 0, 0 };
 
 	for (psm = 0; psm < 64; psm++)
 		CHECK(ParallelGS::pgs_psm_word_write_mask(psm) == RefPGS::psm_word_write_mask(psm), "write mask psm %u", psm);
@@ -285,6 +285,8 @@ int main(int argc, char **argv)
 			rlcand = RefPGS::triangle_is_parallelogram_candidate(lpos, lattr, llo, lhi, from_bits<PRIMBits>(prim), lro);
 			CHECK((clcand != 0) == rlcand && memcmp(&lco, &lro, sizeof(lco)) == 0, "last candidate");
 			candidates += rcand;
+			if (rcand)
+				by_corner[ro.x]++;
 			if (rcand && rlcand)
 			{
 				const int cp = ParallelGS::pgs_triangles_form_parallelogram(lpos, lattr, &lco, pos, attr, &co, prim);
@@ -294,8 +296,15 @@ int main(int argc, char **argv)
 			}
 		}
 	}
-	printf("%s: pgs_util, %u checks (%u candidates, %u parallelograms, %u with feedback, %u page rects with a "
-	       "wrapped block walk), %u differ\n",
-		s_fails ? "FAIL" : "PASS", s_checks, candidates, pairs, feedback, wrapped, s_fails);
+	printf("%s: pgs_util, %u checks (%u candidates, right-angled at A/B/C %u/%u/%u, %u parallelograms, %u with "
+	       "feedback, %u page rects with a wrapped block walk), %u differ\n",
+		s_fails ? "FAIL" : "PASS", s_checks, candidates, by_corner[0], by_corner[1], by_corner[2], pairs, feedback,
+		wrapped, s_fails);
+	/* every corner provokes: a right angle at B is a candidate too */
+	if (!by_corner[0] || !by_corner[1] || !by_corner[2])
+	{
+		printf("FAIL: a corner never provokes\n");
+		return 1;
+	}
 	return s_fails != 0;
 }

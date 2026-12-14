@@ -3,8 +3,9 @@
  * swizzle_utils.h (a template over a lambda per layout), cut as they were
  * at 412e6bf3c and kept as they were, in a namespace of their own. Their types
  * as gs_util.hpp and page_tracker.hpp had them; the shared structs, the
- * registers and the other swizzle helpers are the tree's. Generated; not
- * edited. */
+ * registers and the other swizzle helpers are the tree's. One line differs:
+ * the right angle at B is tested at B, as pgs_util.c now does (it tested
+ * the angle at A, so took no such triangle). Generated; not edited. */
 #include <stdint.h>
 #include <string.h>
 #include <cmath>
@@ -433,7 +434,8 @@ bool triangle_is_parallelogram_candidate(const VertexPosition *pos, const Vertex
 		// AC is the diagonal, B is provoking.
 		parallelogram_order.x = 1; parallelogram_order.y = 2; parallelogram_order.z = 0;
 
-		int64_t cos_angle = int64_t(ac_x) * ab_x + int64_t(ac_y) * ab_y;
+		/* (fixed here as in pgs_util.c: the angle at B, not at A) */
+		int64_t cos_angle = int64_t(ab_x) * bc_x + int64_t(ab_y) * bc_y;
 		if (cos_angle != 0)
 			return false;
 	}

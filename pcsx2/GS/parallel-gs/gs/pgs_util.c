@@ -311,9 +311,9 @@ int pgs_triangle_is_parallelogram_candidate(const VertexPosition *pos, const Ver
 	}
 	else if (ac_x != 0 && ac_y != 0)
 	{
-		/* AC the diagonal, B provoking */
+		/* AC the diagonal, B provoking: the angle at B, between BA and BC */
 		order.x = 1; order.y = 2; order.z = 0;
-		cos_angle = (int64_t)ac_x * ab_x + (int64_t)ac_y * ab_y;
+		cos_angle = (int64_t)ab_x * bc_x + (int64_t)ab_y * bc_y;
 	}
 	else
 	{
