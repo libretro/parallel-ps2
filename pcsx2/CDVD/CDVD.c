@@ -826,11 +826,14 @@ static u32 cdvdRotationTime(CDVD_MODE_TYPE mode)
 	u32 offset      = 0;
 	u64 ss_ptm, cap_x10, speed_x10;
 
-	/* CAV rotation is constant (minimum speed to maintain exact speed on outer edge) */
+	/* CAV rotation is constant: the minimum rotation, scaled by the
+	 * speed, so the outer edge reads at that speed exactly (PCSX2/pcsx2
+	 * 68cca12; this took the maximum, the inner edge's) */
 	if (cdvd.SpindlCtrl & CDVD_SPINDLE_CAV)
 	{
+		const u64 cav = (mode == MODE_CDROM) ? CD_MIN_ROTATION_X1 : DVD_MIN_ROTATION_X1;
 		/* cycles for one rotation = PSXCLK * 60s / (RPM * speed) */
-		return (u32)((u64)PSXCLK * 60ULL / (rot * cdvdDriveSpeed()));
+		return (u32)((u64)PSXCLK * 60ULL / (cav * cdvdDriveSpeed()));
 	}
 
 	/* CLV adjusts its speed based on where it is on the disc, so we can take the max RPM and use the sector to work it out */
@@ -1462,17 +1465,18 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 
 	if (cdvd.Spinning && transition_to_CLV)
 	{
-		/* A rough cycles-per-RPM-change cost based on 333ms for a full */
-		/* spin up.  The old float constant 0.054950495049505 is exactly */
-		/* the rational 333/6060 (= 111/2020); with rpm = PSXCLK*60 / */
-		/* rotation_cycles this reduces to one exact u64 expression. */
-		/* A rotation time of zero is not reachable now that the position */
-		/* factor is clamped, but these two divisions are the second half */
-		/* of the same trap and cost nothing to close. */
+		/* The ramp from one speed to another: a full spin up (a third of
+		 * a second) over the fastest CAV speed's RPM, per RPM changed,
+		 * taken as linear (PCSX2/pcsx2 1e4f91a), in u64: rpm =
+		 * PSXCLK*60 / rotation_cycles, cycles = PSXCLK/3 * d_rpm /
+		 * max_cav_rpm. A rotation time of zero is not reachable now that
+		 * the position factor is clamped, but these two divisions cost
+		 * nothing to guard. */
+		const u64 max_cav_rpm = (mode == MODE_CDROM) ? (u64)CD_MIN_ROTATION_X1 * 24ULL : (u64)DVD_MIN_ROTATION_X1 * 4ULL;
 		const u64 old_rpm = old_rotspeed ? ((u64)PSXCLK * 60ULL / (u64)old_rotspeed) : 0ULL;
 		const u64 new_rpm = cdvd.RotSpeed ? ((u64)PSXCLK * 60ULL / (u64)cdvd.RotSpeed) : 0ULL;
 		const u64 d_rpm   = (new_rpm > old_rpm) ? (new_rpm - old_rpm) : (old_rpm - new_rpm);
-		drive_speed_change_cycles = (int)((u64)PSXCLK * d_rpm * 111ULL / 2020000ULL);
+		drive_speed_change_cycles = (int)((u64)PSXCLK * d_rpm / (3ULL * max_cav_rpm));
 		cdvd.nextSectorsBuffered = 0;
 		psxRegs.interrupt &= ~(1 << IopEvt_CdvdSectorReady);
 	}
@@ -1529,7 +1533,9 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 			}
 			else
 			{
-				if (delta >= cdvd.nextSectorsBuffered)
+				/* Read ahead is no use to a seek behind it, or past what it
+				 * has buffered (PCSX2/pcsx2 68cca12) */
+				if ((s32)(cdvd.SeekToSector - cdvd.CurrentSector) < 0 || delta >= cdvd.nextSectorsBuffered)
 				{
 					cdvd.nextSectorsBuffered = 0;
 					psxRegs.interrupt &= ~(1 << IopEvt_CdvdSectorReady);

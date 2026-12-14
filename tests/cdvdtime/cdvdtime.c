@@ -1,4 +1,6 @@
-/*  CDVD seek and read timing treats a DVD-Video disc as a DVD.
+/*  CDVD seek and read timing.
+ *
+ *  A DVD-Video disc times as a DVD.
  *
  *  The callers already pick the DVD rotation and sector rates for it via
  *  cdvdIsDVD(), but the CLV/CAV position curve used the CD's 360000-sector
@@ -6,9 +8,22 @@
  *  and dual-layer discs lost their layer-1 offset. A DVD-Video disc must
  *  time exactly as a PS2 DVD does at the same sector.
  *
+ *
+ *  CAV turns at the minimum rotation times the speed, so the outer edge
+ *  reads at that speed exactly; it took the maximum, the inner edge's
+ *  (PCSX2/pcsx2 68cca12).
+ *
+ *  A seek to a sector behind the current one cancels the read ahead:
+ *  nothing buffered ahead serves it. It used to keep the read ahead,
+ *  less the distance, as for a seek forward (68cca12).
+ *
+ *  Changing from CAV to CLV costs a ramp of a full spin up (a third of a
+ *  second) over the fastest CAV speed's RPM, per RPM changed
+ *  (PCSX2/pcsx2 1e4f91a).
+ *
  *  Includes CDVD.c to reach its static timing functions; the build drops
  *  every section the test does not reach, so only the CDVD API pointer
- *  needs a stub.
+ *  and what cdvdStartSeek reaches of the IOP need stubs.
  */
 
 #include "../../pcsx2/CDVD/CDVD.c"
@@ -25,6 +40,12 @@ static s32 CALLBACK stub_getDualInfo(s32* dualType, u32* layer1Start)
 
 static CDVD_API s_api;
 CDVD_API* CDVD = &s_api;
+
+/* What cdvdStartSeek reaches of the IOP: no events are run. */
+psxRegisters psxRegs;
+EEVM_MemoryAllocMess* eeMem;
+void PSX_INT(IopEventId n, s32 ecycle) { psxRegs.interrupt |= 1u << n; (void)ecycle; }
+int psxRemainingCycles(IopEventId n) { (void)n; return 0; }
 
 static int failures;
 
@@ -52,6 +73,79 @@ static void same_as_ps2dvd(const char* name, u8 spindle, u32 sector)
 	}
 }
 
+static void check(int ok, const char* what)
+{
+	if (!ok)
+	{
+		printf("  FAIL %s\n", what);
+		failures++;
+	}
+}
+
+static void cav_rotation(void)
+{
+	cdvd.SpindlCtrl = CDVD_SPINDLE_CAV;
+	cdvd.Speed      = 4;
+	cdvd.DiscType   = CDVD_TYPE_PS2DVD;
+	check(cdvdRotationTime(MODE_DVDROM) == (u32)((u64)PSXCLK * 60 / (DVD_MIN_ROTATION_X1 * 4)),
+		"CAV DVD 4x turns at the minimum rotation times four");
+	cdvd.Speed    = 24;
+	cdvd.DiscType = CDVD_TYPE_PS2CD;
+	check(cdvdRotationTime(MODE_CDROM) == (u32)((u64)PSXCLK * 60 / (CD_MIN_ROTATION_X1 * 24)),
+		"CAV CD 24x turns at the minimum rotation times 24");
+}
+
+/* A spinning DVD, reading at sector 1000 with eight sectors buffered */
+static void reading_at_1000(void)
+{
+	memset(&cdvd, 0, sizeof(cdvd));
+	cdvd.DiscType      = CDVD_TYPE_PS2DVD;
+	cdvd.Spinning      = true;
+	cdvd.Action        = cdvdAction_Read;
+	cdvd.Speed         = 4;
+	cdvd.BlockSize     = 2064;
+	cdvd.CurrentSector = 1000;
+	cdvd.nextSectorsBuffered = 8;
+	cdvd.RotSpeed      = cdvdRotationTime(MODE_DVDROM);
+}
+
+static void read_ahead(void)
+{
+	reading_at_1000();
+	cdvdStartSeek(1002, MODE_DVDROM, false);
+	check(cdvd.nextSectorsBuffered == 6, "a seek 2 sectors forward keeps the rest of the read ahead");
+
+	reading_at_1000();
+	cdvdStartSeek(998, MODE_DVDROM, false);
+	check(cdvd.nextSectorsBuffered == 0, "a seek 2 sectors back cancels the read ahead");
+}
+
+static void clv_ramp(void)
+{
+	u32 cav_rot, clv_rot, got;
+	u64 d_rpm, want;
+
+	reading_at_1000();
+	cdvd.SpindlCtrl = CDVD_SPINDLE_CAV;
+	cav_rot = cdvdRotationTime(MODE_DVDROM);
+	cdvd.SpindlCtrl = 0;
+	cdvd.SeekToSector = 1000000;
+	clv_rot = cdvdRotationTime(MODE_DVDROM);
+
+	reading_at_1000();
+	cdvd.SpindlCtrl = 0;
+	cdvd.RotSpeed   = cav_rot;
+	/* a full seek: the seek, then the ramp, nothing else */
+	got = cdvdStartSeek(1000000, MODE_DVDROM, true);
+	d_rpm = (u64)PSXCLK * 60 / clv_rot - (u64)PSXCLK * 60 / cav_rot;
+	if ((s64)d_rpm < 0)
+		d_rpm = (u64)(-(s64)d_rpm);
+	want = Cdvd_FullSeek_Cycles + (u64)PSXCLK * d_rpm / (3ULL * DVD_MIN_ROTATION_X1 * 4);
+	if (got != (u32)want)
+		printf("    full seek from CAV to CLV took %u cycles, want %u\n", (unsigned)got, (unsigned)want);
+	check(got == (u32)want, "CAV to CLV costs a third of a second over the fastest CAV RPM, per RPM");
+}
+
 int main(void)
 {
 	s_api.getDualInfo = stub_getDualInfo;
@@ -65,6 +159,12 @@ int main(void)
 	s_layer1 = 2000000;
 	same_as_ps2dvd("CLV dual layer, layer 1", 0, 2100000);
 	same_as_ps2dvd("CAV dual layer, layer 1", CDVD_SPINDLE_CAV, 2100000);
+
+	s_dual   = 0;
+	s_layer1 = 0xFFFFFFFFu;
+	cav_rotation();
+	read_ahead();
+	clv_ramp();
 
 	if (failures)
 	{
