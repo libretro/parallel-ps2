@@ -266,6 +266,8 @@ extern "C" WindowInfo host_acquire_render_window(void)
 	return w;
 }
 extern "C" const char* GSTextureCacheMemoryUsage(void) { return "-"; }
+/* GSPCRTC.c asks the patch manager whether a PAL movie keeps all its rows */
+extern "C" int lrps2_patch_manager_display_pal_movie_rows(void) { return 0; }
 extern "C" gs_device* MULTI_ISA_NAME(gs_device_new_sw)(void) { return NULL; }
 extern "C" gs_device* gs_device_new_opengl(void) { return NULL; }
 extern "C" gs_device* gs_device_new_vulkan(void) { return NULL; }
