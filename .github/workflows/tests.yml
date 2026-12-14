@@ -120,6 +120,12 @@ jobs:
       - name: Run the software renderer suite on every ISA tier
         run: sh tests/isatiers/build.sh
 
+      # Outside those tiers the core is plain SSE2, so it loads on any
+      # x86_64 CPU: no object of it may hold SSE4.1, AVX or wider code
+      # that is not chosen from the CPU at run time.
+      - name: Check the core outside the tiers is SSE2
+        run: sh tests/sse2baseline/build.sh
+
       # The GIF path (GSState.c and its tiered vertex kicks) built for an
       # SSE2-only CPU, against the same C++ reference
       - name: Run the GIF path suite built for SSE2

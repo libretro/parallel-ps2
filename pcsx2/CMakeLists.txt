@@ -72,7 +72,6 @@ endif()
 if(WIN32)
 	set(MIN_WIN32 0x0A00)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE
-		__SSE4_1__
 		WINVER=${MIN_WIN32}
 		_WIN32_WINNT=${MIN_WIN32}
 		WIN32_LEAN_AND_MEAN
@@ -707,23 +706,28 @@ if(DISABLE_ADVANCE_SIMD AND _M_X86)
 		target_link_options(PCSX2_FLAGS INTERFACE -Wno-odr)
 	endif()
 	# The sse2 tier takes everything above SSE2 away from the global flags
-	# (-mno-sse3 drops SSSE3, SSE4.x and AVX with it) and undefines the
-	# __SSE4_1__ the Windows build defines for the whole tree.
-	if(MSVC)
-		set(compile_options_avx2 /arch:AVX2)
-		set(compile_options_avx  /arch:AVX)
-		set(compile_options_sse2 /U__SSE4_1__)
+	# (-mno-sse3 drops SSSE3, SSE4.x and AVX with it). MSVC never defines
+	# __SSE4_1__, so its sse4 and wider tiers define it themselves; clang-cl
+	# takes the feature flags, which define it and enable the instructions.
+	if(USE_CLANG_CL)
+		set(compile_options_avx2 -msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma)
+		set(compile_options_avx  -msse4.1 -mavx)
+		set(compile_options_sse4 -msse4.1)
+	elseif(MSVC)
+		set(compile_options_avx2 /D__SSE4_1__ /arch:AVX2)
+		set(compile_options_avx  /D__SSE4_1__ /arch:AVX)
+		set(compile_options_sse4 /D__SSE4_1__)
 	elseif(USE_GCC)
 		# GCC can't inline into multi-isa functions if we use march and mtune, but can if we use feature flags
 		set(compile_options_avx2 -msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma)
 		set(compile_options_avx  -msse4.1 -mavx)
 		set(compile_options_sse4 -msse4.1)
-		set(compile_options_sse2 -mno-sse3 -U__SSE4_1__)
+		set(compile_options_sse2 -mno-sse3)
 	else()
 		set(compile_options_avx2 -march=haswell -mtune=haswell)
 		set(compile_options_avx  -march=sandybridge -mtune=sandybridge)
 		set(compile_options_sse4 -msse4.1 -mtune=nehalem)
-		set(compile_options_sse2 -mno-sse3 -U__SSE4_1__)
+		set(compile_options_sse2 -mno-sse3)
 	endif()
 	# ODR violation time!
 	# Everything would be fine if we only defined things in cpp files, but C++ tends to like inline functions (STL anyone?)

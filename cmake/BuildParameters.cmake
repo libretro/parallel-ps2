@@ -127,25 +127,20 @@ if(${PCSX2_TARGET_ARCHITECTURES} MATCHES "x86_64")
 
 	if(NOT DEFINED ARCH_FLAG AND NOT MSVC)
 		if (DISABLE_ADVANCE_SIMD)
-			set(ARCH_FLAG "-msse -msse2 -msse4.1 -mfxsr")
+			set(ARCH_FLAG "-msse -msse2 -mfxsr")
 		else()
 			# Can't use march=native on Apple Silicon.
 			if(NOT APPLE OR "${CMAKE_HOST_SYSTEM_PROCESSOR}" STREQUAL "x86_64")
 				set(ARCH_FLAG "-march=native")
 			endif()
 		endif()
-	elseif(NOT DEFINED ARCH_FLAG AND USE_CLANG_CL)
-		set(ARCH_FLAG "-msse4.1")
 	endif()
 	list(APPEND PCSX2_DEFS _ARCH_64=1 _M_X86=1)
 	set(_ARCH_64 1)
 	set(_M_X86 1)
 
-	# SSE4.1 is not set by MSVC, it uses _M_SSE instead.
-	# TODO/FIXME (LIBRETRO) - we want to make this runtime optional in the future instead of compile time
-	if(MSVC)
-		list(APPEND PCSX2_DEFS __SSE4_1__=1)
-	endif()
+	# The baseline is plain SSE2: code that gains from SSE4.1 and wider is
+	# built once per tier (pcsx2/CMakeLists.txt) and picked at run time.
 elseif(${PCSX2_TARGET_ARCHITECTURES} MATCHES "aarch64")
 	# NEON is baseline in ARMv8; x86 SIMD flags do not apply.
 	message(STATUS "Compiling a ${PCSX2_TARGET_ARCHITECTURES} build on a ${CMAKE_HOST_SYSTEM_PROCESSOR} host.")
