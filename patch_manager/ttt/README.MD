@@ -158,6 +158,163 @@ native VU1, LZSS and higher-FPS native pose work; stage batching stays original.
 Interpolation/Real selector. Partial timing fixes do not qualify the whole
 game at native 50/60/90/120 simulation rates.
 
+## Real FPS research ledger
+
+Research checkpoint: 14 December 2026. This section documents private work;
+it does not describe an available production feature. Preserve the existing
+higher-FPS interpolation as the default. Do not expose **Unlocked FPS Type =
+Interpolation / Real** until Real passes the complete qualification below.
+The requested native simulation/output rates are **50, 60, 90 and 120 FPS**.
+No Real selector, core installation or user-option change is delivered here.
+
+Private evidence checkpoints: 1190 (original call order), 1194 (linear matrix
+results), 1200 (normalized observations), 1215 (actual conditional cache
+continuity) and 1218 (original-bytecode predicate). Capture payloads and private
+diagnostic binaries are not part of this source documentation patch.
+
+### Timing and regional scope
+
+PAL50 and NTSC60 are starting points for investigation, not evidence of one
+uniformly scaled timestep. A 300-to-250 constant can identify a particular
+30/25-FPS duration or cadence; it cannot establish the timing of every system.
+Research each executable independently. The eight identities below have
+source inventory/mapping evidence, but they do not have equivalent Real FPS
+runtime qualification.
+
+Original-bytecode tests cover selected type-25 eligibility, completed-ramp
+clearing, reaction construction and source/age flag predicates across all
+eight releases. Early Japanese field offsets and branch-likely sequences
+can differ. The source/age flag is not a generic fractional-animation reset.
+Selected PAL descriptors, tables and compressed motion spans match their
+NTSC counterparts; that does not prove a uniformly scaled PAL port. Regional
+runtime, all move sets and all options remain open.
+
+### Motion and input prototype
+
+The private USA v2.00 prototype evaluates input, commands and matching on
+each output. It does not put input back on a 50/60-Hz queue. Bounded fixtures
+exercise fractional animation, 57 decoded pose channels, separately consumed
+root motion, forward/reverse paths, blend/recovery transitions, timestamped
+input history, cooldowns and script-event deduplication. Original trig and
+original consumed root history determine movement; positions, RNG and state
+are not aligned to a reference run to make comparisons pass.
+
+Two owned reaction profiles have independently checked impulse integration.
+The selected P0 reaction has scoped 50/60/90/120 evidence. Real-input phase
+probes at 90 and 120 cover a reaction admitted with zero old-animation steps;
+the original constructor still installs frame/age one while the fractional
+origin resets. These are selected grounded fixtures, not complete collision,
+physics, hitstop, throw, tag or move-set qualification. The coarse 50-FPS
+endpoint fixture has no nonzero endpoint-correction coverage.
+
+### Auxiliary timer, RNG and matrix findings
+
+The original USA2 auxiliary update at `0x362C28` gates itself, evaluates
+animation-dependent requests, services a zero timer, decrements a raw 16-bit
+counter, then advances blend progress. Negative raw timer values wrap; they
+are not clamped expiry sentinels. Constructor `0x362B38` resets timers even
+when the requested state is unchanged. A state-zero request draws an odd
+random delay from 1 through 255 before its state-equality early return.
+Do not deduplicate these calls merely because the state did not change.
+
+Uncorrected 60/120 captures show the same first zero at output 30 and the
+same three-output state transition at both rates. The measured wall time
+therefore changes with output rate. Call-level observations distinguish
+actual constructor, RNG draw and reseed calls; a seed snapshot alone is
+not a call count. This auxiliary state selects render data and supplies
+matrix blend progress. Its full visual/gameplay identity remains unclassified.
+
+A read-only observer preserved all seven existing simulation capture streams
+and both complete fighter blocks. For 2,160 native60 and 4,320 high120 blend
+pairs, an independent exact-rational, separate round-toward-zero multiply/add
+model matches all **77,760** captured coefficients. Observed weights are only
+0, 0.5 and 1; arbitrary weights, denormals, overflow and complete VU flags are
+not qualified. Default CHOP configuration is source-pinned, but the live global
+FPCR was not sampled. Nearest-rounding comparison includes signed-zero and
+nonzero coefficient mismatches.
+
+The helper subsequently orthonormalizes the basis. A linear-blend result
+captured before that step is not the final persistent cache. The preceding
+98-slot skeleton loop explicitly skips auxiliary slots 7 through 28.
+Post-normalization captures preserve the earlier streams and matrix records.
+A separate independent exact-rational binary32 round-toward-zero model of
+normalization, projection and cross product also matches all 77,760 captured
+post-normalization coefficients (private checkpoint 1225), with no unsupported
+input in this corpus. The 6,480 matrices contain 1,143 distinct inputs. This
+finite agreement does not qualify arbitrary PS2 divider behavior, degenerate
+bases, denormals, overflow or complete VU flags. All seven altered models differ from the captured outputs: omitted first or
+second normalization, omitted projection, reversed cross product, and nearest
+rounding for square root, reciprocal or multiplication (private checkpoint
+1226). This demonstrates sensitivity to those specific changes, not complete
+arithmetic or hardware qualification. Matrix time integration is not enabled.
+Five of seven tested in-place matrix slots retain their previous normalized
+result. Slots 21/22 also pass through a separate matrix-adjustment routine.
+
+That routine saves 64-byte matrices at actor offsets `0x8D10`/`0x8D50` into
+frame-local storage, may modify them, and conditionally copies them back.
+The common epilogue is not an unconditional copy-back point. In the owned
+native60 fixture, actual S8 observations distinguish **189 copy-back calls**
+from **51 skipped calls**. Both temporary matrices change in every observed
+copy-back call. The resulting final state exactly matches the next output's
+input for both slots, **238 adjacent comparisons per slot**. The added flag
+observation preserves all nine prior streams (including the linear and
+normalized matrix records), previous cache records apart from the new flag,
+and both full fighter blocks. This is bounded cache continuity, not proof
+that no other writer can ever reach these matrices.
+
+The original S8 predicate is:
+
+```text
+actor B132 != 0 AND helper 36E160 != 0 AND descriptor bit 22 AND
+(byte 2C == 0 OR (signed frame C4 >= byte 2D AND frame C4 >= byte 18 - 17))
+```
+
+An original-bytecode interpreter matches this independent predicate in
+48,600 synthetic cases, with behavioral rejection of missing branch-likely
+delay-slot and unsigned-comparison mutants. Helper-return and one bounded
+FPR-load adapters are explicit; this is not execution of every helper body.
+
+### Failed assumptions and next integration work
+
+Preserved failed trials corrected these assumptions: integer target fields
+were initially mixed into a float-nonzero count; in-place aliasing alone was
+treated as persistent recurrence; pre-normalization results were compared
+with later cache inputs; the common epilogue was labeled an unconditional
+restore; and `SLT` followed by `XORI` was misread as an upper frame bound.
+The corrected frame thresholds are lower bounds. Failed fixtures and refused
+or budget-unrun captures are not counted as passes.
+
+A proposed 1/1800-second integer component clock represents output steps
+50/60/90/120 exactly as 36/30/20/15 quanta. Native NTSC ticks are 30 quanta.
+A timer reaching zero exactly at an interval end must retain the original
+check-before-decrement event order. At 50 FPS, one output can cross two
+minimum-delay NTSC events, requiring bounded component event advancement.
+A disconnected C89 planner now implements the integer timer slices without
+calling RNG or writing game RAM. GCC and Clang strict-C89 ASan/UBSan tests each
+pass all 65,536 native raw-counter values, independent event deadlines at all
+four rates, exact-end deferral, two interior events/three slices, pause,
+same-state reset and refusal controls. Eight compiled behavioral mutants per
+compiler are assertion-rejected (private checkpoint 1223). This verifies timer
+arithmetic only; PAL timing and native integration remain unqualified.
+Intermediate cache advancement, orthonormalization and animation-dependent
+adjustments must be resolved before changing timer and blend timing together. Scaling one global
+timestep or the absolute blend weight does not establish equivalence. A
+synthetic fixed 45-degree target gives a concrete counterexample: one native
+half-weight step produces 22.5000 degrees, while two half-duration steps using
+absolute ramp weights produce 27.8995 degrees. Two exponential-weight steps
+produce 22.0566 degrees. These calculations use the independently checked
+normalizer; they are synthetic integration counterexamples, not new gameplay
+captures. Neither shortcut is accepted as the matrix time integration rule.
+
+Remaining qualification includes game/round clocks; all movement, animation
+and hitstop paths; airborne physics, collisions, throws and tags; input/event,
+AI and RNG cadence; camera, particles, stage/floor rendering and UI; audio and
+movies; every regional version; pause/reset/replay/load/save and option changes;
+TOOL/GS memory combinations; and actual performance. Private fixed-rate host
+ledgers are not production state serialization. Partial fixture proofs must
+not be used to claim this checklist is complete. Interpolation stays the
+production default and Real stays hidden while these items remain open.
+
 ## Regional identities
 
 Expansion-cache and retail-stack profiles cover these eight executable
