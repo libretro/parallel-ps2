@@ -322,6 +322,10 @@ public:
 	void get_memory_budget(HeapBudget *budget);
 
 	VkSampler get_stock_sampler(StockSampler sampler) const;
+	const VkSampler *get_stock_samplers() const
+	{
+		return stock_samplers;
+	}
 
 	// For some platforms, the device and queue might be shared, possibly across threads, so need some mechanism to
 	// lock the global device and queue.

@@ -391,9 +391,8 @@ private:
 	VkFramebuffer framebuffer = VK_NULL_HANDLE;
 	const RenderPass *actual_render_pass = nullptr;
 
-	ResourceBindings bindings;
-	VkDescriptorSet bindless_sets[VULKAN_NUM_DESCRIPTOR_SETS] = {};
-	VkDescriptorSet allocated_sets[VULKAN_NUM_DESCRIPTOR_SETS] = {};
+	/* what is bound, and which sets need writing or binding again */
+	granite_descriptor_binder binder;
 
 	Pipeline current_pipeline = {};
 	VkPipelineLayout current_pipeline_layout = VK_NULL_HANDLE;
@@ -404,8 +403,6 @@ private:
 	VkRect2D scissor = {};
 
 	CommandBufferDirtyFlags dirty = ~0u;
-	uint32_t dirty_sets_realloc = 0;
-	uint32_t dirty_sets_rebind = 0;
 	bool is_compute = true;
 	bool is_secondary = false;
 	bool is_ended = false;
@@ -440,15 +437,6 @@ private:
 	void flush_dynamic_render_state();
 	void flush_descriptor_sets();
 	void begin_graphics();
-	void flush_descriptor_set(
-		uint32_t set, VkDescriptorSet *sets,
-		uint32_t &first_set, uint32_t &set_count);
-	void push_descriptor_set(uint32_t set);
-	void rebind_descriptor_set(
-		uint32_t set, VkDescriptorSet *sets,
-		uint32_t &first_set, uint32_t &set_count);
-	void flush_descriptor_binds(const VkDescriptorSet *sets,
-		uint32_t &first_set, uint32_t &set_count);
 
 	void begin_compute();
 	void begin_context();
@@ -458,7 +446,6 @@ private:
 
 	void set_texture(unsigned set, unsigned binding,
 	                 VkImageView view, VkImageLayout layout, uint64_t cookie);
-	void set_buffer_view_common(unsigned set, unsigned binding, const BufferView &view, VkDescriptorType type);
 
 	void init_viewport_scissor(uint32_t width, uint32_t height);
 

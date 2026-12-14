@@ -196,6 +196,12 @@ public:
 		return granite_descriptor_allocator_bindless_pool(&allocator, num_sets, num_descriptors);
 	}
 
+	/* the allocator the descriptor binder asks for sets */
+	granite_descriptor_allocator *get_set_allocator()
+	{
+		return &allocator;
+	}
+
 private:
 	friend class BindlessDescriptorPool;
 	Device *device;

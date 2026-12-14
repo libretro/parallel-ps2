@@ -24,6 +24,12 @@
 #include "command_buffer.hpp"
 #include "pipeline_hash.h"
 #include "pipeline_build.h"
+#include "descriptor_binder.h"
+
+static_assert(GRANITE_NUM_BINDINGS == Vulkan::VULKAN_NUM_BINDINGS &&
+              GRANITE_PUSH_CONSTANT_SIZE == Vulkan::VULKAN_PUSH_CONSTANT_SIZE &&
+              GRANITE_NUM_DESCRIPTOR_SETS == Vulkan::VULKAN_NUM_DESCRIPTOR_SETS,
+              "descriptor_binder.h's limits are Granite's");
 
 static_assert(GRANITE_DYNAMIC_VIEWPORT_BIT == Vulkan::COMMAND_BUFFER_DIRTY_VIEWPORT_BIT &&
               GRANITE_DYNAMIC_SCISSOR_BIT == Vulkan::COMMAND_BUFFER_DIRTY_SCISSOR_BIT &&
@@ -76,7 +82,7 @@ CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCa
 	pipeline_state.cache = cache;
 	begin_compute();
 	memset(&pipeline_state.static_state, 0, sizeof(pipeline_state.static_state));
-	memset(&bindings, 0, sizeof(bindings));
+	granite_binder_init(&binder);
 
 	// Set up extra state which PSO creation depends on implicitly.
 	// This needs to affect hashing to make Fossilize path behave as expected.
@@ -230,14 +236,12 @@ void CommandBuffer::image_barriers(uint32_t image_barriers, const VkImageMemoryB
 void CommandBuffer::begin_context()
 {
 	dirty = ~0u;
-	dirty_sets_realloc = ~0u;
+	granite_binder_begin(&binder);
 	current_pipeline = {};
 	current_pipeline_layout = VK_NULL_HANDLE;
 	pipeline_state.layout = nullptr;
 	pipeline_state.program = nullptr;
 	pipeline_state.potential_static_state.spec_constant_mask = 0;
-	memset(bindings.cookies, 0, sizeof(bindings.cookies));
-	memset(bindings.secondary_cookies, 0, sizeof(bindings.secondary_cookies));
 
 	VK_ASSERT(!barrier_batch.active);
 }
@@ -659,7 +663,7 @@ VkPipeline CommandBuffer::flush_compute_state(bool synchronous)
 			VK_ASSERT(range.offset == 0);
 			table.vkCmdPushConstants(cmd, current_pipeline_layout, range.stageFlags,
 									 0, range.size,
-									 bindings.push_constant_data);
+									 binder.push_constant_data);
 		}
 	}
 
@@ -701,7 +705,7 @@ VkPipeline CommandBuffer::flush_render_state(bool synchronous)
 			VK_ASSERT(range.offset == 0);
 			table.vkCmdPushConstants(cmd, current_pipeline_layout, range.stageFlags,
 									 0, range.size,
-									 bindings.push_constant_data);
+									 binder.push_constant_data);
 		}
 	}
 
@@ -744,7 +748,7 @@ void CommandBuffer::set_scissor(const VkRect2D &rect)
 void CommandBuffer::push_constants(const void *data, VkDeviceSize offset, VkDeviceSize range)
 {
 	VK_ASSERT(offset + range <= VULKAN_PUSH_CONSTANT_SIZE);
-	memcpy(bindings.push_constant_data + offset, data, range);
+	memcpy(binder.push_constant_data + offset, data, range);
 	set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
 }
 
@@ -766,60 +770,10 @@ void CommandBuffer::set_program(Program *program)
 void CommandBuffer::set_program_layout(const PipelineLayout *layout)
 {
 	VK_ASSERT(layout);
-	if (!pipeline_state.layout)
-	{
-		dirty_sets_realloc = ~0u;
+	if (granite_binder_change_layout(&binder,
+	                                 pipeline_state.layout ? &pipeline_state.layout->get_binder_layout() : nullptr,
+	                                 &layout->get_binder_layout()))
 		set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
-	}
-	else if (layout->get_hash() != pipeline_state.layout->get_hash())
-	{
-		auto &new_layout = layout->get_resource_layout();
-		auto &old_layout = pipeline_state.layout->get_resource_layout();
-
-		uint32_t first_invalidated_set_index = VULKAN_NUM_DESCRIPTOR_SETS;
-		uint32_t new_push_set = layout->get_push_set_index();
-		uint32_t old_push_set = pipeline_state.layout->get_push_set_index();
-		if (new_push_set == old_push_set)
-		{
-			new_push_set = UINT32_MAX;
-			old_push_set = UINT32_MAX;
-		}
-
-		// If the push constant layout changes, all descriptor sets
-		// are invalidated.
-		if (new_layout.push_constant_layout_hash != old_layout.push_constant_layout_hash)
-		{
-			first_invalidated_set_index = 0;
-			set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
-		}
-		else
-		{
-			// Find the first set whose descriptor set layout differs.
-			for (unsigned set = 0; set < VULKAN_NUM_DESCRIPTOR_SETS; set++)
-			{
-				if (layout->get_allocator(set) != pipeline_state.layout->get_allocator(set) ||
-				    set == new_push_set || set == old_push_set)
-				{
-					first_invalidated_set_index = set;
-					break;
-				}
-			}
-		}
-
-		if (first_invalidated_set_index < VULKAN_NUM_DESCRIPTOR_SETS)
-		{
-			dirty_sets_rebind |= ~((1u << first_invalidated_set_index) - 1u);
-
-			for (unsigned set = first_invalidated_set_index; set < VULKAN_NUM_DESCRIPTOR_SETS; set++)
-			{
-				if (layout->get_allocator(set) != pipeline_state.layout->get_allocator(set) ||
-					set == new_push_set || set == old_push_set)
-				{
-					dirty_sets_realloc |= 1u << set;
-				}
-			}
-		}
-	}
 
 	pipeline_state.layout = layout;
 	current_pipeline_layout = pipeline_state.layout->get_layout();
@@ -867,17 +821,7 @@ void CommandBuffer::set_uniform_buffer(unsigned set, unsigned binding, const Buf
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
 	VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-	auto &b = bindings.bindings[set][binding];
-
-	if (buffer.get_cookie() != bindings.cookies[set][binding] ||
-	         b.buffer.range != range || b.buffer.offset != offset)
-	{
-		b.buffer = { buffer.get_buffer(), offset, range };
-	}
-
-	bindings.cookies[set][binding] = buffer.get_cookie();
-	bindings.secondary_cookies[set][binding] = 0;
-	dirty_sets_realloc |= 1u << set;
+	granite_binder_set_buffer(&binder, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
 }
 
 void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
@@ -886,17 +830,7 @@ void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buf
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
 	VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-	auto &b = bindings.bindings[set][binding];
-
-	if (buffer.get_cookie() != bindings.cookies[set][binding] ||
-	         b.buffer.offset != offset || b.buffer.range != range)
-	{
-		b.buffer = { buffer.get_buffer(), offset, range };
-	}
-
-	bindings.cookies[set][binding] = buffer.get_cookie();
-	bindings.secondary_cookies[set][binding] = 0;
-	dirty_sets_realloc |= 1u << set;
+	granite_binder_set_buffer(&binder, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
 }
 
 void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer)
@@ -904,28 +838,13 @@ void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buf
 	set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
 }
 
-void CommandBuffer::set_buffer_view_common(unsigned set, unsigned binding, const BufferView &view,
-                                           VkDescriptorType desc_type)
+void CommandBuffer::set_buffer_view(unsigned set, unsigned binding, const BufferView &view)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-
-	auto cookie = view.get_cookie() + (desc_type == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER);
-	if (cookie == bindings.cookies[set][binding])
-		return;
-	auto &b = bindings.bindings[set][binding];
-
-	b.buffer_view.handle = view.get_view();
-
-	bindings.cookies[set][binding] = cookie;
-	bindings.secondary_cookies[set][binding] = 0;
-	dirty_sets_realloc |= 1u << set;
-}
-
-void CommandBuffer::set_buffer_view(unsigned set, unsigned binding, const BufferView &view)
-{
 	VK_ASSERT(view.get_buffer().get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);
-	set_buffer_view_common(set, binding, view, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER);
+	/* a uniform texel buffer's cookie: the view's, plus one */
+	granite_binder_set_buffer_view(&binder, set, binding, view.get_view(), view.get_cookie() + 1);
 }
 
 void CommandBuffer::set_texture(unsigned set, unsigned binding,
@@ -933,23 +852,14 @@ void CommandBuffer::set_texture(unsigned set, unsigned binding,
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-
-	if (cookie == bindings.cookies[set][binding] && bindings.bindings[set][binding].image.imageLayout == layout)
-		return;
-
-	auto &b = bindings.bindings[set][binding];
-	b.image.imageLayout = layout;
-	b.image.imageView = view;
-	bindings.cookies[set][binding] = cookie;
-	dirty_sets_realloc |= 1u << set;
+	granite_binder_set_image(&binder, set, binding, view, layout, cookie);
 }
 
 void CommandBuffer::set_bindless(unsigned set, const BindlessDescriptorSet &handle)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(handle.valid);
-	bindless_sets[set] = handle.handle.set;
-	dirty_sets_realloc |= 1u << set;
+	granite_binder_set_bindless(&binder, set, handle.handle.set);
 }
 
 void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view)
@@ -977,18 +887,9 @@ void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView 
 
 void CommandBuffer::set_sampler(unsigned set, unsigned binding, StockSampler stock)
 {
-	/* The stock samplers are the only ones: their cookies are their
-	 * numbers past zero, which says none is bound. */
-	uint64_t cookie = uint64_t(stock) + 1;
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	if (cookie == bindings.secondary_cookies[set][binding])
-		return;
-
-	auto &b = bindings.bindings[set][binding];
-	b.image.sampler = device->get_stock_sampler(stock);
-	dirty_sets_realloc |= 1u << set;
-	bindings.secondary_cookies[set][binding] = cookie;
+	granite_binder_set_sampler(&binder, set, binding, device->get_stock_samplers(), unsigned(stock));
 }
 
 void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
@@ -1001,113 +902,11 @@ void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
 	            view.get_cookie() | COOKIE_BIT_PER_MIP | level);
 }
 
-void CommandBuffer::flush_descriptor_binds(const VkDescriptorSet *sets,
-                                           uint32_t &first_set, uint32_t &set_count)
-{
-	if (!set_count)
-		return;
-
-	table.vkCmdBindDescriptorSets(
-			cmd, actual_render_pass ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE,
-			current_pipeline_layout, first_set, set_count, sets, 0, nullptr);
-
-	set_count = 0;
-}
-
-void CommandBuffer::rebind_descriptor_set(uint32_t set, VkDescriptorSet *sets, uint32_t &first_set, uint32_t &set_count)
-{
-	if (set_count == 0)
-	{
-		first_set = set;
-	}
-	else if (first_set + set_count != set)
-	{
-		flush_descriptor_binds(sets, first_set, set_count);
-		first_set = set;
-	}
-
-	auto &layout = pipeline_state.layout->get_resource_layout();
-	if (layout.bindless_descriptor_set_mask & (1u << set))
-	{
-		VK_ASSERT(bindless_sets[set]);
-		sets[set_count++] = bindless_sets[set];
-	}
-	else
-		sets[set_count++] = allocated_sets[set];
-}
-
-void CommandBuffer::push_descriptor_set(uint32_t set)
-{
-
-	VkDescriptorUpdateTemplate update_template = pipeline_state.layout->get_update_template(set);
-	VK_ASSERT(update_template);
-	table.vkCmdPushDescriptorSetWithTemplate(
-		cmd, update_template,
-		pipeline_state.layout->get_layout(), set, bindings.bindings[set]);
-}
-
-void CommandBuffer::flush_descriptor_set(uint32_t set, VkDescriptorSet *sets,
-                                         uint32_t &first_set, uint32_t &set_count)
-{
-	if (set_count == 0)
-	{
-		first_set = set;
-	}
-	else if (first_set + set_count != set)
-	{
-		flush_descriptor_binds(sets, first_set, set_count);
-		first_set = set;
-	}
-
-	auto &layout = pipeline_state.layout->get_resource_layout();
-	if (layout.bindless_descriptor_set_mask & (1u << set))
-	{
-		VK_ASSERT(bindless_sets[set]);
-		sets[set_count++] = bindless_sets[set];
-		return;
-	}
-
-
-	auto vk_set = pipeline_state.layout->get_allocator(set)->request_descriptor_set(thread_index, device->frame_context_index);
-
-	VkDescriptorUpdateTemplate update_template = pipeline_state.layout->get_update_template(set);
-	VK_ASSERT(update_template);
-	table.vkUpdateDescriptorSetWithTemplate(device->get_device(), vk_set, update_template, bindings.bindings[set]);
-	sets[set_count++] = vk_set;
-	allocated_sets[set] = vk_set;
-}
-
 void CommandBuffer::flush_descriptor_sets()
 {
-	auto &layout = pipeline_state.layout->get_resource_layout();
-
-	uint32_t first_set = 0;
-	uint32_t set_count = 0;
-
-	dirty_sets_rebind |= dirty_sets_realloc;
-	uint32_t set_update_mask = layout.descriptor_set_mask & dirty_sets_rebind;
-
-	VkDescriptorSet sets[VULKAN_NUM_DESCRIPTOR_SETS];
-
-	uint32_t push_set_index = pipeline_state.layout->get_push_set_index();
-	if (push_set_index != UINT32_MAX && (dirty_sets_rebind & (1u << push_set_index)) != 0)
-	{
-		push_descriptor_set(push_set_index);
-		set_update_mask &= ~(1u << push_set_index);
-	}
-
-	for_each_bit(set_update_mask, [&](uint32_t set)
-	{
-		if ((dirty_sets_realloc & (1u << set)) != 0)
-			flush_descriptor_set(set, sets, first_set, set_count);
-		else
-			rebind_descriptor_set(set, sets, first_set, set_count);
-	});
-
-	flush_descriptor_binds(sets, first_set, set_count);
-
-	dirty_sets_realloc = 0;
-	dirty_sets_rebind = 0;
+	granite_binder_flush(&binder, &pipeline_state.layout->get_binder_layout(), &table, device->get_device(), cmd,
+	                     actual_render_pass ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE,
+	                     thread_index, device->frame_context_index);
 }
 
 void CommandBuffer::draw(uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance)

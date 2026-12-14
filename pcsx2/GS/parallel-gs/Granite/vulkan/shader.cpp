@@ -49,6 +49,14 @@ PipelineLayout::PipelineLayout(Hash hash, Device *device_, const CombinedResourc
 	granite_pipeline_layout_create(device->get_device(), &device->get_device_table(), layout.descriptor_set_mask,
 	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, sets,
 	                               layout.stages_for_sets, &layout.push_constant_range, &pipeline_layout);
+
+	binder_layout.hash = hash;
+	binder_layout.push_constant_layout_hash = layout.push_constant_layout_hash;
+	binder_layout.pipeline_layout = &pipeline_layout;
+	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
+		binder_layout.allocators[i] = set_allocators[i]->get_set_allocator();
+	binder_layout.descriptor_set_mask = layout.descriptor_set_mask;
+	binder_layout.bindless_set_mask = layout.bindless_descriptor_set_mask;
 }
 
 PipelineLayout::~PipelineLayout()

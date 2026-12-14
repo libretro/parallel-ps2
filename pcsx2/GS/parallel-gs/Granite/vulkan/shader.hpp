@@ -23,6 +23,7 @@
 #pragma once
 
 #include "pipeline_layout.h"
+#include "descriptor_binder.h"
 
 #include "cookie.hpp"
 #include "descriptor_set.hpp"
@@ -75,14 +76,6 @@ struct CombinedResourceLayout
 /* (pipeline_layout.h: every member at offset 0, as update templates read it) */
 typedef granite_resource_binding ResourceBinding;
 
-struct ResourceBindings
-{
-	ResourceBinding bindings[VULKAN_NUM_DESCRIPTOR_SETS][VULKAN_NUM_BINDINGS];
-	uint64_t cookies[VULKAN_NUM_DESCRIPTOR_SETS][VULKAN_NUM_BINDINGS];
-	uint64_t secondary_cookies[VULKAN_NUM_DESCRIPTOR_SETS][VULKAN_NUM_BINDINGS];
-	uint8_t push_constant_data[VULKAN_PUSH_CONSTANT_SIZE];
-};
-
 class PipelineLayout : public HashedObject<PipelineLayout>
 {
 public:
@@ -115,12 +108,19 @@ public:
 		return pipeline_layout.push_set_index;
 	}
 
+	const granite_binder_layout &get_binder_layout() const
+	{
+		return binder_layout;
+	}
+
 private:
 	Device *device;
 	CombinedResourceLayout layout;
 	DescriptorSetAllocator *set_allocators[VULKAN_NUM_DESCRIPTOR_SETS] = {};
 	/* (pipeline_layout.c makes it) */
 	granite_pipeline_layout pipeline_layout = {};
+	/* what this layout means to a command buffer's descriptor binder */
+	granite_binder_layout binder_layout = {};
 };
 
 class Shader : public HashedObject<Shader>
