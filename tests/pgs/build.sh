@@ -162,9 +162,9 @@ else
 	echo "skipping the scanout circuit lane (no Vulkan loader / glslangValidator)"
 fi
 
-# -msse2 selects the scalar pair bodies, which is the shape an MSVC build
-# below SSE4.1 takes; -msse4.1 selects the vector ones. Both have to be
-# built and run, or the fallback is only a claim.
+# -msse2 selects the SSE2 pair bodies (one compare per min/max pair),
+# the shape a build below SSE4.1 takes; -msse4.1 selects pminsd/pmaxsd.
+# Both have to be built and run, or the fallback is only a claim.
 for CXX in g++ clang++; do
 	command -v "$CXX" >/dev/null 2>&1 || continue
 	for ISA in "-msse2" "-msse4.1"; do
