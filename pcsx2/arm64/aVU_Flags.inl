@@ -48,6 +48,28 @@ static __fi void mVUdivSetFrom(mV, const u32* src)
 			a64_mov(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.lastWrite));
 		a64_and_imm(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.write), 0xfff3ffff);
 		a64_orr(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.write), gprT1);
+		if (sFLAG.doFlag && mVUinfo.divFlagDelay < 4)
+		{
+			/* Q lands before this instance is seen: the pair it lands
+			 * by takes D/I into every instance (x86 likewise) */
+			a64_str(armAsm, gprT1, mvuAbsMem(mVU, &mVU->divFlagLate, 4));
+		}
+	}
+}
+
+/* An earlier pair's D/I, whose Q lands by this one: into every status
+ * instance, before this pair's reads (x86 likewise) */
+static __fi void mVUdivSetLate(mV)
+{
+	if (mVUinfo.doDivFlagLate)
+	{
+		int i;
+		a64_ldr(armAsm, gprT1, mvuAbsMem(mVU, &mVU->divFlagLate, 4));
+		for (i = 0; i < 4; i++)
+		{
+			a64_and_imm(armAsm, getFlagReg(i), getFlagReg(i), 0xfff3ffff);
+			a64_orr(armAsm, getFlagReg(i), getFlagReg(i), gprT1);
+		}
 	}
 }
 #define mVUdivSet(mV) mVUdivSetFrom(mVU, &mVU->divFlag)
@@ -148,6 +170,7 @@ static __fi void mVUsetFlags(mV, microFlagCycles* mFC)
 {
 	int i;
 	int xS = 0, xM = 0, xC = 0;
+	int lateCycle; /* when the last FMAC-and-div pair's Q lands, or -1 */
 	u32 xCount;
 	int endPC = iPC;
 	u32 aCount = 0; /* Amount of instructions needed to get valid mac flag instances for block linking */
@@ -217,6 +240,7 @@ static __fi void mVUsetFlags(mV, microFlagCycles* mFC)
 	}
 
 	mFC->cycles = 0;
+	lateCycle = -1;
 	xCount = mVUcount; /* Backup count */
 	iPC = mVUstartPC;
 	for (mVUcount = 0; mVUcount < xCount; mVUcount++)
@@ -232,6 +256,11 @@ static __fi void mVUsetFlags(mV, microFlagCycles* mFC)
 				mVUstatusFlagOp(mVU);
 		}
 		mFC->cycles += mVUstall;
+		if (lateCycle >= 0 && mFC->cycles >= lateCycle)
+		{
+			mVUinfo.doDivFlagLate = 1;
+			lateCycle = -1;
+		}
 
 		sFLAG.read = doSFlagInsts ? findFlagInst(mFC->xStatus, mFC->cycles) : 0;
 		mFLAG.read = doMFlagInsts ? findFlagInst(mFC->xMac,    mFC->cycles) : 0;
@@ -264,6 +293,9 @@ static __fi void mVUsetFlags(mV, microFlagCycles* mFC)
 			/* an instance that only carries the div flag is seen
 			 * when Q is: divFlagDelay cycles on */
 			mFC->xStatus[xS] = mFC->cycles + ((mVUinfo.doDivFlag && !sFLAG.doFlag && !mVUlow.isFSSET) ? mVUinfo.divFlagDelay : 4);
+			/* carrying FMAC flags too: the pair Q lands by takes D/I (x86 likewise) */
+			if (mVUinfo.doDivFlag && sFLAG.doFlag && mVUinfo.divFlagDelay > 0 && mVUinfo.divFlagDelay < 4)
+				lateCycle = mFC->cycles + mVUinfo.divFlagDelay;
 			xS = (xS + 1) & 3;
 		}
 

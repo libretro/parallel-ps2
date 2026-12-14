@@ -163,6 +163,7 @@ void doSwapOp(mV)
 
 void mVUexecuteInstruction(mV)
 {
+	mVUdivSetLate(mVU);
 	if (mVUlow.isNOP)
 	{
 		incPC(1);

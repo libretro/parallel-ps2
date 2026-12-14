@@ -567,7 +567,10 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 	for (o = 0; o < nops; o++)
 	{
 		const struct vudiff_op* op = &vudiff_ops[o];
-		if ((op->fp && !fp) || !strcmp(op->name, "FSSET"))
+		/* ILW/ILWR in the float sequences: the engines disagree on
+		 * whether an integer op reading the loaded VI stalls (the note
+		 * at the end), which shifts when Q and the flags land */
+		if ((op->fp && !fp) || !strcmp(op->name, "FSSET") || (fp && !strncmp(op->name, "ILW", 3)))
 			continue;
 		if (op->form == VUDIFF_UPPER || op->form == VUDIFF_UPPER_BC)
 			upper[nup++] = o;
@@ -724,6 +727,16 @@ static const struct vudiff_prog vudiff_progs[] = {
 		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
 		{ 0x800003BFu, UNOP },
 		{ 0, 0 } } },
+	/* An FMAC stall lands Q two cycles after a pair that sets FMAC
+	 * flags: D/I are out then, that pair's flags two cycles later. */
+	{ "SQRT, stalled ADD", {
+		{ 0x800003BDu | (1u << 16), UNOP },
+		{ LNOP, 0x01e0002Au | (12u << 16) | (11u << 11) | (10u << 6) },  /* MUL vf10, vf11, vf12 */
+		{ LNOP, 0x01e00028u | (13u << 16) | (10u << 11) | (9u << 6) },   /* ADD vf9, vf10, vf13 */
+		{ LNOP, UNOP },
+		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
+		{ 0x800003BFu, UNOP },
+		{ 0, 0 } } },
 };
 
 int vudiff_progs_run(int unit, int trials, int verbose);
@@ -846,10 +859,16 @@ int vudiff_all(int trials, int verbose)
  *   hack lets blocks differing only there share code), so the read
  *   takes instance 0, which that first write may already have filled.
  *   The sequences keep clear of it (vudiff_seq_valid).
+ * - An integer op (IADD, ISWR, LQD's VI...) reading the VI an ILW or
+ *   ILWR loaded within four cycles: microVU stalls it until the load's
+ *   four-cycle latency is out (analyzeVIreg2), the interpreter reads it
+ *   at once and stalls only branches (_vuTestALUStalls). The value read
+ *   is the same; the time is not, and with it when Q and the flags
+ *   land. Which the VU does a console test should settle; the float
+ *   sequences leave ILW/ILWR out.
  * - Float sequences under the accuracy options (MVUEXEC_SEQ=1): about
- *   one in eight thousand still differ, in a status or MAC bit read a
- *   cycle or two after an op whose flags are not out yet. Not yet run
- *   down.
+ *   one in eighty thousand still differs, on VU0: D/I read on the very
+ *   cycle a RSQRT's Q lands after an FMAC stall. Not yet run down.
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.

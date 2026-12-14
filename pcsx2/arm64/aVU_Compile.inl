@@ -180,6 +180,7 @@ static void doSwapOp(mV)
 
 static void mVUexecuteInstruction(mV)
 {
+	mVUdivSetLate(mVU);
 	if (mVUlow.isNOP)
 	{
 		incPC(1);

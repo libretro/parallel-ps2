@@ -222,6 +222,7 @@ typedef struct microOp
 	u32  XGKICKPC; /* The PC in which the XGKick has taken place, so if we break early (before it) we don run it. */
 	bool doDivFlag; /* Transfer Div flag to Status Flag on this instruction */
 	u8   divFlagDelay; /* cycles from this instruction to Q, when it carries the div flag: 4, or less after a stall */
+	bool doDivFlagLate; /* Q of an earlier pair's late div flag lands by here: D/I into every status instance */
 	int  readQ; /* Q instance for reading */
 	int  writeQ; /* Q instance for writing */
 	int  readP; /* P instance for reading */
@@ -410,6 +411,7 @@ typedef struct microVU
 	u32 code; /* Contains the current Instruction */
 	u32 divFlag; /* 1 instance of I/D flags */
 	u32 divFlagHeld; /* divFlag kept across a lower FDIV op that runs before its pair's flag transfer */
+	u32 divFlagLate; /* D/I a pair with FMAC flags carried, for the pair Q lands by (doDivFlagLate) */
 	u32 VIbackup; /* Holds a backup of a VI reg if modified before a branch */
 	u32 VIxgkick; /* Holds a backup of a VI reg used for xgkick-delays */
 	u32 branch; /* Holds branch compare result (IBxx) OR Holds address to Jump to (JALR/JR) */
