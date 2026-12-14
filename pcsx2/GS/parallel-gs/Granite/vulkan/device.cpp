@@ -2752,4 +2752,88 @@ RenderPass::~RenderPass()
 {
 	granite_render_pass_destroy(device->get_device(), &device->get_device_table(), render_pass);
 }
+
+/* --- the upload blocks (buffer_pool.c decides) -------------------------- */
+
+void BufferPool::init(Device *device_, VkDeviceSize block_size_, VkDeviceSize alignment_, VkBufferUsageFlags usage_)
+{
+	device = device_;
+	granite_buffer_pool_init(&pool, block_size_, alignment_, usage_);
+}
+
+void BufferPool::set_max_retained_blocks(size_t max_blocks)
+{
+	/* (all it keeps, made now: recycling never grows the list) */
+	if (!granite_buffer_pool_set_max_retained_blocks(&pool, max_blocks))
+		LOGE("No room for %u retained buffer blocks.\n", unsigned(max_blocks));
+}
+
+/* (a kept block's reference adopted, and dropped) */
+static void buffer_pool_release(void *, void *buffer)
+{
+	BufferHandle(static_cast<Buffer *>(buffer));
+}
+
+void BufferPool::reset()
+{
+	granite_buffer_pool_clear(&pool, buffer_pool_release, nullptr);
+}
+
+BufferPool::~BufferPool()
+{
+	VK_ASSERT(pool.count == 0);
+	reset();
+	granite_buffer_pool_deinit(&pool);
+}
+
+BufferBlock BufferPool::make_block(BufferHandle buffer, VkDeviceSize size)
+{
+	BufferBlock block;
+	block.buffer = std::move(buffer);
+	// Try to map it, will fail unless the memory is host visible.
+	block.mapped = static_cast<uint8_t *>(device->map_host_buffer(*block.buffer, MEMORY_ACCESS_WRITE_BIT));
+	block.offset = 0;
+	block.alignment = pool.alignment;
+	block.size = size;
+	return block;
+}
+
+BufferBlock BufferPool::request_block(VkDeviceSize minimum_size)
+{
+	VkDeviceSize size;
+	void *kept = granite_buffer_pool_take(&pool, minimum_size, &size);
+	if (kept)
+		return make_block(BufferHandle(static_cast<Buffer *>(kept)), size);
+
+	BufferCreateInfo info;
+	info.domain = (pool.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0 ? BufferDomain::Host : BufferDomain::LinkedDeviceHost;
+	info.size = size;
+	info.usage = pool.usage;
+	BufferHandle buffer = device->create_buffer(info, nullptr);
+	device->set_name(*buffer, "chain-allocated-block");
+	return make_block(std::move(buffer), size);
+}
+
+void BufferPool::recycle_block(BufferBlock &block)
+{
+	VK_ASSERT(block.size >= pool.block_size);
+	/* (kept: the pool takes the block's reference) */
+	if (granite_buffer_pool_keep(&pool, block.buffer.get(), block.size))
+		block.buffer.release();
+	block = {};
+}
+
+BufferBlockAllocation BufferBlock::allocate(VkDeviceSize allocate_size)
+{
+	VkDeviceSize at;
+	if (!granite_buffer_block_carve(&offset, alignment, size, allocate_size, &at))
+		return { nullptr, {}, 0, 0 };
+	return { mapped + at, buffer, at, allocate_size };
+}
+
+void BufferBlock::unmap(Device &device_)
+{
+	device_.unmap_host_buffer(*buffer, MEMORY_ACCESS_WRITE_BIT);
+	mapped = nullptr;
+}
 }

@@ -2,7 +2,7 @@ add_granite_internal_lib(granite-vulkan
         context.cpp context.hpp
         vulkan_headers.hpp
         device.cpp device.hpp
-        buffer_pool.cpp buffer_pool.hpp
+        buffer_pool.c buffer_pool.h buffer_pool.hpp
         image.cpp image.hpp
         cookie.hpp
         sampler.hpp

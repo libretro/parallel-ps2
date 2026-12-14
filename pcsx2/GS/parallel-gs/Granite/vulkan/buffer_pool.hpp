@@ -24,8 +24,11 @@
 
 #include "vulkan_headers.hpp"
 #include "intrusive.hpp"
-#include <vector>
-#include <algorithm>
+#include "buffer_pool.h"
+
+/* The device's upload blocks: buffer_pool.c decides which block a
+ * request gets and which are kept, and carves them; these classes hold
+ * the buffers (their methods in device.cpp). */
 
 namespace Vulkan
 {
@@ -43,12 +46,9 @@ struct BufferBlockAllocation
 class BufferBlock
 {
 public:
-	~BufferBlock();
-
 	BufferBlockAllocation allocate(VkDeviceSize allocate_size);
 	bool is_mapped() const { return mapped != nullptr; }
 	void unmap(Device &device);
-
 	VkDeviceSize get_offset() const { return offset; }
 	VkDeviceSize get_size() const { return size; }
 
@@ -67,12 +67,11 @@ public:
 	~BufferPool();
 	void init(Device *device, VkDeviceSize block_size, VkDeviceSize alignment, VkBufferUsageFlags usage);
 	void reset();
-
 	void set_max_retained_blocks(size_t max_blocks);
 
 	VkDeviceSize get_block_size() const
 	{
-		return block_size;
+		return pool.block_size;
 	}
 
 	BufferBlock request_block(VkDeviceSize minimum_size);
@@ -80,16 +79,7 @@ public:
 
 private:
 	Device *device = nullptr;
-	VkDeviceSize block_size = 0;
-	VkDeviceSize alignment = 0;
-	VkBufferUsageFlags usage = 0;
-	size_t max_retained_blocks = 0;
-	/* The blocks kept, any size: one larger than block_size (a host
-	 * upload bigger than a block takes one of its own) comes back for
-	 * the next request it fits, within max_retained_blocks blocks'
-	 * worth of bytes. */
-	VkDeviceSize retained_bytes = 0;
-	std::vector<BufferBlock> blocks;
-	BufferBlock allocate_block(VkDeviceSize size);
+	granite_buffer_pool pool = {};
+	BufferBlock make_block(Util::IntrusivePtr<Buffer> buffer, VkDeviceSize size);
 };
 }

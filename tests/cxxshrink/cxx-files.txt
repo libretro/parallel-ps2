@@ -19,7 +19,6 @@ pcsx2/GS/parallel-gs/Granite/util/thread_id.hpp
 pcsx2/GS/parallel-gs/Granite/util/thread_prims.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/buffer_pool.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer_pool.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.hpp

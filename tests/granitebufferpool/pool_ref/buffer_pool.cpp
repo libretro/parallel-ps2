@@ -1,3 +1,5 @@
+/* Granite's BufferPool as buffer_pool.cpp had it at bbbd5487e, kept as the
+ * reference tests/granitebufferpool checks buffer_pool.c against. */
 /* Copyright (c) 2017-2026 Hans-Kristian Arntzen
  *
  * Permission is hereby granted, free of charge, to any person obtaining
