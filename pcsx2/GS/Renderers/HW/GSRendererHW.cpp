@@ -4310,7 +4310,10 @@ void GSRendererHW::RenderRuns()
 				}
 			}
 		}
-		memcpy(&m_conf, &m_runs_conf, sizeof(m_conf));
+		/* Each run starts from the draw's config, which a run's
+		 * RenderHW may have changed; the first starts from it already */
+		if (p0 > 0)
+			memcpy(&m_conf, &m_runs_conf, sizeof(m_conf));
 		/* (the draw list counts runs of the whole draw) */
 		m_conf.drawlist = nullptr;
 		m_conf.drawlist_count = 0;
@@ -4341,13 +4344,13 @@ void GSRendererHW::RenderRuns()
 			m_conf.verts = m_runs_conf.verts + vmin;
 			m_conf.nverts = vmax - vmin + 1;
 		}
-		if (rebase)
+		if (rebase && vmin != 0)
 		{
 			for (k = p0 * ipp; k < p1 * ipp; k++)
 				m_runs_index[k - p0 * ipp] = static_cast<u16>(m_runs_conf.indices[k] - vmin);
 			m_conf.indices = m_runs_index;
 		}
-		else if (!expand)
+		else if (!expand) /* (rebased to 0: the draw's own, lent) */
 			m_conf.indices = m_runs_conf.indices + p0 * ipp;
 		g_gs_device->RenderHW(m_conf);
 		p0 = p1;
