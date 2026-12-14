@@ -447,6 +447,11 @@ bool gs_hw_draw_texture(gs_renderer_hw* r, gs_hw_draw_start* d);
  * targets looked up or made, a clear with no target done in local memory.
  * false: the draw is done. */
 bool gs_hw_draw_targets(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw's source fitted to its targets (GSRendererHWDrawSource.c): texture
+ * shuffles detected (a split one left for later), a channel shuffle's
+ * source made its target, a repeat the source cannot do moved, the mip
+ * levels uploaded, the targets' 32-bit flags. false: the draw is done. */
+bool gs_hw_draw_source(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);
