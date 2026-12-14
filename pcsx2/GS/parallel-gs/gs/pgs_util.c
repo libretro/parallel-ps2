@@ -402,6 +402,81 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- the renderer's small decisions ---------------------------------- */
+
+#define PGS_BITBLTBUF_SPSM(r) PGS_REG(r, 24, 6)
+#define PGS_BITBLTBUF_DPSM(r) PGS_REG(r, 56, 6)
+#define PGS_TRXPOS_DSAX(r)    PGS_REG(r, 32, 11)
+#define PGS_TRXPOS_DSAY(r)    PGS_REG(r, 48, 11)
+#define PGS_TRXREG_RRW(r)     PGS_REG(r, 0, 12)
+#define PGS_TRXREG_RRH(r)     PGS_REG(r, 32, 12)
+#define PGS_TRXDIR_XDIR(r)    PGS_REG(r, 0, 2)
+
+uint32_t pgs_effective_z_psm(uint32_t color_psm, uint32_t depth_psm)
+{
+	/* Somewhat speculative: mostly a colour-swizzled frame with depth
+	 * wanting the depth swizzle, or the reverse. (Group 2, CT16 and Z16,
+	 * is left alone: fixing it up only seems to cause trouble.) */
+	if (color_psm == (uint32_t)PSMCT32 || color_psm == (uint32_t)PSMCT24 || color_psm == (uint32_t)PSMCT16S)
+	{
+		if (depth_psm == (uint32_t)PSMCT32)
+			return PSMZ32;
+		if (depth_psm == (uint32_t)PSMCT24)
+			return PSMZ24;
+		if (depth_psm == (uint32_t)PSMCT16 || depth_psm == (uint32_t)PSMCT16S)
+			return PSMZ16S;
+	}
+	else if (color_psm == (uint32_t)PSMZ32 || color_psm == (uint32_t)PSMZ24 || color_psm == (uint32_t)PSMZ16S)
+	{
+		if (depth_psm == (uint32_t)PSMZ32)
+			return PSMCT32;
+		if (depth_psm == (uint32_t)PSMZ24)
+			return PSMCT24;
+		if (depth_psm == (uint32_t)PSMZ16S || depth_psm == (uint32_t)PSMZ16)
+			return PSMCT16S;
+	}
+	return depth_psm;
+}
+
+int pgs_copy_is_fused_nibble(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint64_t trxdir)
+{
+	if (PGS_BITBLTBUF_DPSM(bitbltbuf) != (uint32_t)PSMT4)
+		return 0;
+	/* offsets or a size off the 8x8 block need sub-byte writes: atomics */
+	if (((PGS_TRXPOS_DSAX(trxpos) | PGS_TRXPOS_DSAY(trxpos) | PGS_TRXREG_RRW(trxreg) | PGS_TRXREG_RRH(trxreg))
+			& 7) != 0)
+		return 0;
+	/* a local copy between different depths goes the fallback way */
+	if (PGS_TRXDIR_XDIR(trxdir) == (uint32_t)LOCAL_TO_LOCAL && get_bits_per_pixel(PGS_BITBLTBUF_SPSM(bitbltbuf)) != 4)
+		return 0;
+	return 1;
+}
+
+uint32_t pgs_copy_pipeline_key(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint64_t trxdir)
+{
+	return PGS_BITBLTBUF_SPSM(bitbltbuf) | PGS_BITBLTBUF_DPSM(bitbltbuf) << 8 | PGS_TRXDIR_XDIR(trxdir) << 16
+		| (uint32_t)pgs_copy_is_fused_nibble(bitbltbuf, trxpos, trxreg, trxdir) << 24;
+}
+
+uint32_t pgs_clut_upload_format(uint32_t psm, uint32_t cpsm)
+{
+	if (psm != (uint32_t)PSMT8 && psm != (uint32_t)PSMT8H && psm != (uint32_t)PSMT4 && psm != (uint32_t)PSMT4HH
+		&& psm != (uint32_t)PSMT4HL)
+		return 0;
+	return (cpsm == (uint32_t)PSMCT16 || cpsm == (uint32_t)PSMCT16S) ? (uint32_t)PSMCT16 : (uint32_t)PSMCT32;
+}
+
+uint32_t pgs_align_coarse_tiles(uint32_t num_tiles, uint32_t hier_binning)
+{
+	return (num_tiles + hier_binning - 1) & ~(hier_binning - 1);
+}
+
+int pgs_instance_might_field_render(uint32_t base_y, uint32_t coarse_tiles_height, uint32_t coarse_tile_size_log2)
+{
+	/* (a shaky heuristic: it cannot catch every case) */
+	return base_y + (coarse_tiles_height << coarse_tile_size_log2) <= 256;
+}
+
 /* --- instances of a render pass that collide -------------------------- */
 
 /* (page wrap not taken into account) */

@@ -76,6 +76,32 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* The depth format a render pass binds: a depth buffer given a colour
+ * format (or the reverse) takes the depth (colour) format of the same
+ * swizzle group as its frame. */
+uint32_t pgs_effective_z_psm(uint32_t color_psm, uint32_t depth_psm);
+
+/* Whether a transfer (its BITBLTBUF, TRXPOS, TRXREG, TRXDIR) can be run
+ * with a thread writing two 4-bit pixels: a PSMT4 destination with
+ * 8-aligned offsets and size, and a 4-bit source when local to local. */
+int pgs_copy_is_fused_nibble(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint64_t trxdir);
+
+/* The pipeline a transfer runs with: source and destination formats,
+ * direction and whether it writes nibbles in pairs, one key. */
+uint32_t pgs_copy_pipeline_key(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint64_t trxdir);
+
+/* The format a palette for a texture of psm loads as: 0 for a format
+ * with no palette, else CT16 for a 16-bit palette format, CT32. */
+uint32_t pgs_clut_upload_format(uint32_t psm, uint32_t cpsm);
+
+/* num_tiles rounded up to a multiple of hier_binning (a power of two) */
+uint32_t pgs_align_coarse_tiles(uint32_t num_tiles, uint32_t hier_binning);
+
+/* Whether a render pass instance may be a field drawn at half height:
+ * it ends within the first 256 rows (a game drawing at full height, to
+ * halve it after, goes past). */
+int pgs_instance_might_field_render(uint32_t base_y, uint32_t coarse_tiles_height, uint32_t coarse_tile_size_log2);
+
 /* A render pass instance's depth use, for pgs_instance_hazard_mask */
 #define PGS_INSTANCE_Z_SENSITIVE 1u
 #define PGS_INSTANCE_Z_WRITE     2u

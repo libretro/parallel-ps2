@@ -121,6 +121,23 @@ struct RangeMerger
 	VkDeviceSize merged_range;
 };
 
+/* (the C helpers in pgs_util.c, from the renderer's structs) */
+static inline uint32_t copy_pipeline_key(const CopyDescriptor &desc)
+{
+	return pgs_copy_pipeline_key(desc.bitbltbuf.bits, desc.trxpos.bits, desc.trxreg.bits, desc.trxdir.bits);
+}
+
+static inline bool copy_is_fused_nibble(const CopyDescriptor &desc)
+{
+	return pgs_copy_is_fused_nibble(desc.bitbltbuf.bits, desc.trxpos.bits, desc.trxreg.bits, desc.trxdir.bits) != 0;
+}
+
+static inline bool instance_might_field_render(const RenderPass &rp, uint32_t instance)
+{
+	return pgs_instance_might_field_render(rp.instances[instance].base_y, rp.instances[instance].coarse_tiles_height,
+	                                       rp.coarse_tile_size_log2) != 0;
+}
+
 static void range_merger_init(RangeMerger *m)
 {
 	m->merged_offset = 0;
@@ -2438,11 +2455,6 @@ void GSRenderer::bind_frame_resources(const RenderPass &rp)
 	commit_attribute_scratch(rp.num_primitives * sizeof(PrimitiveAttribute), buffers.prim_scratch);
 }
 
-static uint32_t align_coarse_tiles(uint32_t num_tiles, uint32_t hier_binning)
-{
-	return (num_tiles + hier_binning - 1) & ~(hier_binning - 1);
-}
-
 void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t instance, uint32_t num_primitives)
 {
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
@@ -2457,7 +2469,7 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 	constants.base_pixel.x = int(inst.base_x);
 	constants.base_pixel.y = int(inst.base_y);
 	constants.coarse_tile_size_log2 = int(rp.coarse_tile_size_log2);
-	constants.coarse_fb_width = int(align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
+	constants.coarse_fb_width = int(pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
 	constants.coarse_primitive_list_stride = int(num_primitives);
 	constants.fb_color_page = int(inst.fb.frame.desc.page(vram_size));
 	constants.fb_depth_page = int(inst.fb.z.desc.page(vram_size));
@@ -2553,8 +2565,8 @@ void GSRenderer::allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, 
 
 	uint32_t hier_binning = get_target_hierarchical_binning(
 			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
-	uint32_t aligned_width = align_coarse_tiles(inst.coarse_tiles_width, hier_binning);
-	uint32_t aligned_height = align_coarse_tiles(inst.coarse_tiles_height, hier_binning);
+	uint32_t aligned_width = pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning);
+	uint32_t aligned_height = pgs_align_coarse_tiles(inst.coarse_tiles_height, hier_binning);
 
 	VkDeviceSize num_coarse_tiles = aligned_width * aligned_height;
 	VkDeviceSize primitive_count_size = num_coarse_tiles * sizeof(uint32_t);
@@ -2636,16 +2648,6 @@ bool GSRenderer::render_pass_instance_is_deduced_blur(const RenderPass &rp, uint
 	return false;
 }
 
-static bool render_pass_instance_might_field_render(const RenderPass &rp, uint32_t instance)
-{
-	// Some "field" rendered games actually render the frame in full res first, then downsample.
-	// In this case, we can deduce we should use normal snapping rules.
-	// Very shaky heuristic since it obviously cannot catch every case.
-	const RenderPass::Instance &inst = rp.instances[instance];
-	bool is_tall_render_pass = (inst.base_y + (inst.coarse_tiles_height << rp.coarse_tile_size_log2)) > 256;
-	return !is_tall_render_pass;
-}
-
 void GSRenderer::dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 {
 	struct Push
@@ -2701,7 +2703,7 @@ void GSRenderer::dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const Rende
 				insert_label(cmd, "Instance %u, deduced blur kernel", i);
 		}
 
-		if (field_aware_super_sampling && render_pass_instance_might_field_render(rp, i))
+		if (field_aware_super_sampling && instance_might_field_render(rp, i))
 			allow_field_render = true;
 	}
 
@@ -2865,56 +2867,19 @@ void GSRenderer::dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &
 		base_primitive, instance, base_primitive + num_primitives,
 		1u << (inst.sampling_rate_x_log2 + inst.sampling_rate_y_log2),
 		// Technically we can decay to 2x SSAA here and splat, but that too complicated to support.
-		uint32_t(field_aware_super_sampling && render_pass_instance_might_field_render(rp, instance)),
+		uint32_t(field_aware_super_sampling && instance_might_field_render(rp, instance)),
 		allow_blend_demote ? BlendDemoteBudget : 0,
 	};
 
 	cmd.push_constants(&push, 0, sizeof(push));
 	cmd.set_program(binning_program);
 
-	uint32_t tiles_x = align_coarse_tiles(inst.coarse_tiles_width, hier_binning) / hier_binning;
-	uint32_t tiles_y = align_coarse_tiles(inst.coarse_tiles_height, hier_binning) / hier_binning;
+	uint32_t tiles_x = pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning) / hier_binning;
+	uint32_t tiles_y = pgs_align_coarse_tiles(inst.coarse_tiles_height, hier_binning) / hier_binning;
 	cmd.dispatch(tiles_x, tiles_y, 1);
 
 	cmd.enable_subgroup_size_control(false);
 	cmd.set_specialization_constant_mask(0);
-}
-
-static uint32_t deduce_effectice_z_psm(uint32_t color_psm, uint32_t depth_psm)
-{
-	// Somewhat speculative, and may not be relevant anymore.
-	// Probably only really relevant if color is Z swizzle and depth needs to be CT swizzle (?).
-
-	if (color_psm == PSMCT32 || color_psm == PSMCT24 || color_psm == PSMCT16S) // Group 1
-	{
-		if (depth_psm == PSMCT32)
-			return PSMZ32;
-		else if (depth_psm == PSMCT24)
-			return PSMZ24;
-		else if (depth_psm == PSMCT16 || depth_psm == PSMCT16S)
-			return PSMZ16S;
-	}
-	else if (color_psm == PSMZ32 || color_psm == PSMZ24 || color_psm == PSMZ16S)
-	{
-		// Whacky group 1 (does this make sense? Does color or depth win?)
-		if (depth_psm == PSMZ32)
-			return PSMCT32;
-		else if (depth_psm == PSMZ24)
-			return PSMCT24;
-		else if (depth_psm == PSMZ16S || depth_psm == PSMZ16)
-			return PSMCT16S;
-	}
-
-#if 0
-	// Trying to fix up anything here only seems to cause issues.
-	// FIXME: Figure out what is supposed to happen.
-	else if (color_psm == PSMCT16) // Group 2
-		return PSMZ16;
-	else if (color_psm == PSMZ16) // Whacky group 2
-		return PSMCT16;
-#endif
-
-	return depth_psm;
 }
 
 void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
@@ -3118,7 +3083,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 
 	if (inst.z_sensitive)
 	{
-		depth_psm = deduce_effectice_z_psm(color_psm, depth_psm);
+		depth_psm = pgs_effective_z_psm(color_psm, depth_psm);
 
 #ifdef PARALELL_GS_DEBUG
 		if (depth_psm != (rp.fb.z.desc.PSM | ZBUFBits::PSM_MSB))
@@ -3207,7 +3172,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 	ivec2 snap_raster_mask = ivec2{ -(1 << inst.sampling_rate_y_log2),
 	                               -(1 << inst.sampling_rate_y_log2) };
 	// Snap single-sampled raster to half-texel instead.
-	if (inst.sampling_rate_y_log2 && field_aware_super_sampling && render_pass_instance_might_field_render(rp, instance))
+	if (inst.sampling_rate_y_log2 && field_aware_super_sampling && instance_might_field_render(rp, instance))
 		snap_raster_mask.y >>= 1;
 
 	// If we're doing channel shuffle, but insist on super-sampling, we must make sure
@@ -3284,43 +3249,6 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 
 	cmd.end_region();
 	cmd.enable_subgroup_size_control(false);
-}
-
-static bool copy_is_fused_nibble(const CopyDescriptor &desc)
-{
-	// One thread will write two values in PSMT4 mode.
-	bool is_fused_nibble = desc.bitbltbuf.desc.DPSM == PSMT4;
-
-	// If the address offsets are quirky (i.e., do not align to an 8x8 block),
-	// the fused nibble approach is not going to work (without extremely hackery).
-	// Fallback to atomics in this case to get sub-byte writes.
-	if (is_fused_nibble && ((desc.trxpos.desc.DSAX | desc.trxpos.desc.DSAY |
-	                         desc.trxreg.desc.RRW | desc.trxreg.desc.RRH) & 7) != 0)
-		is_fused_nibble = false;
-
-	// If we need to handle broken case of different BPP in local copies,
-	// have to deal with it in the fallback path.
-	if (is_fused_nibble && desc.trxdir.desc.XDIR == LOCAL_TO_LOCAL &&
-	    get_bits_per_pixel(desc.bitbltbuf.desc.SPSM) != 4)
-	{
-		is_fused_nibble = false;
-	}
-
-	return is_fused_nibble;
-}
-
-static uint32_t copy_pipeline_key(const CopyDescriptor &desc)
-{
-	// One thread will write two values in PSMT4 mode.
-	bool is_fused_nibble = copy_is_fused_nibble(desc);
-
-	uint32_t key = 0;
-	key |= desc.bitbltbuf.desc.SPSM << 0;
-	key |= desc.bitbltbuf.desc.DPSM << 8;
-	key |= desc.trxdir.desc.XDIR << 16;
-	key |= int(is_fused_nibble) << 24;
-
-	return key;
 }
 
 const Vulkan::Buffer *GSRenderer::copy_source_buffer(const CopyDescriptorPayload &copy) const
@@ -4135,13 +4063,6 @@ void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const Ren
 /* The CLUT format an upload pipeline is built for: upload.comp reads it
  * for a palette only, and then only whether it is 16-bit; one value for
  * each, so TEX0.CPSM's other bits make no variant of their own. */
-static uint32_t upload_clut_format(uint32_t psm, uint32_t cpsm)
-{
-	if (psm != PSMT8 && psm != PSMT8H && psm != PSMT4 && psm != PSMT4HH && psm != PSMT4HL)
-		return 0;
-	return (cpsm == PSMCT16 || cpsm == PSMCT16S) ? PSMCT16 : PSMCT32;
-}
-
 void GSRenderer::upload_texture(const TextureUpload &upload)
 {
 	const TextureDescriptor &desc = upload.desc;
@@ -4225,7 +4146,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 	cmd.enable_subgroup_size_control(false);
 	cmd.set_specialization_constant_mask(0xf);
 	cmd.set_specialization_constant(0, uint32_t(desc.tex0.desc.PSM));
-	cmd.set_specialization_constant(2, upload_clut_format(uint32_t(desc.tex0.desc.PSM), uint32_t(desc.tex0.desc.CPSM)));
+	cmd.set_specialization_constant(2, pgs_clut_upload_format(uint32_t(desc.tex0.desc.PSM), uint32_t(desc.tex0.desc.CPSM)));
 	cmd.set_specialization_constant(3, bool(upload.indirection.buffer));
 
 	// Makes it feasible to handle REGION_CLAMP where we only access one page, but at an offset.
