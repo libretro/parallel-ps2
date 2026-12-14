@@ -30,11 +30,11 @@ trap 'rm -rf "$TMP"' EXIT
 CF="-O1 -g -DNDEBUG -DPCSX2_CORE $ARCH $SAN"
 C89W=""
 "$CC" --version 2>/dev/null | grep -q clang && C89W=-Wno-c99-extensions
-for u in GS/Renderers/HW/GSTCSurface GS/Renderers/Common/GSDirtyRect; do
+for u in GS/Renderers/HW/GSTCSurface GS/Renderers/HW/GSTCDirtyMultiISA GS/Renderers/Common/GSDirtyRect; do
 	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
 		-c "$ROOT/pcsx2/$u.c" -o "$TMP/c_$(basename "$u").o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
-	grep -E "(GSTCSurface|GSDirtyRect)\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
+	grep -E "(GSTCSurface|GSTCDirtyMultiISA|GSDirtyRect)\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
 done
 for u in GS/GSPsm GS/GSTables GS/GSUtil GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/c_$(basename "$u").o"

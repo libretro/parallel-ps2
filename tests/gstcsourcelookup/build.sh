@@ -43,6 +43,8 @@ done
 # (its source pages set are the test's)
 "$CC" $CF -std=gnu99 -w $INC -Dgs_tc_source_set_pages=gs_tc_source_set_pages_unused \
 	-c "$ROOT/pcsx2/GS/Renderers/HW/GSTCSurface.c" -o "$TMP/c_GSTCSurface.o"
+# (its dirty rectangles, built per tier in the core)
+"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSTCDirtyMultiISA.c" -o "$TMP/c_GSTCDirty.o"
 for u in encodings/encoding_xxh3 features/features_cpu time/rtime compat/compat_strl memmap/memalign; do
 	"$CC" $CF -w -I"$LC/include" -c "$LC/$u.c" -o "$TMP/c_$(basename "$u").o"
 done

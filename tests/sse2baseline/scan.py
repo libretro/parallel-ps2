@@ -6,6 +6,9 @@ wider CPU on purpose, behind a target attribute and a runtime CPU check,
 say so in their name (..._avx2, ..._sse41, ..._vpclmul); the few that
 cannot are listed in ALLOWED.
 
+In a multi-ISA build it also requires the sse4 tier's copy of each
+function in TIERED, the ones SSE2 measurably slows in play.
+
 usage: python3 scan.py <build dir>   (the repo root for the make build)"""
 import os
 import re
@@ -29,6 +32,11 @@ NAMED = re.compile(r"(ssse3|sse4|sse41|sse42|avx|pclmul|vpclmul)", re.I)
 # run time (encoding_deflate.c, encoding_crc32.c)
 ALLOWED = {"rd_adler_blocks32", "rd_adler_blocks64", "crc_msb_tail"}
 
+# Built per tier because SSE2 makes them measurably slower in play (each
+# takes signed or rounding 16/32-bit min, max or multiply SSE2 lacks, on
+# every call); a multi-ISA build must carry the sse4 tier's copy of each.
+TIERED = ["ReverbUpsample", "ReverbDownsample", "gs_tc_target_add_dirty"]
+
 # Tier objects: the make build's foo.sse4.o, CMake's GS-sse4.dir/...
 TIER_MAKE = re.compile(r"\.(sse4|avx|avx2)\.o$")
 TIER_CMAKE = re.compile(r"-(sse4|avx|avx2)\.dir(/|$)")
@@ -42,6 +50,14 @@ def objects(root):
 			continue
 		for f in fn:
 			if f.endswith(".o") and not TIER_MAKE.search(f):
+				yield os.path.join(dp, f)
+
+
+def all_objects(root):
+	for dp, dn, fn in os.walk(root):
+		dn[:] = [d for d in dn if d not in SKIP_DIRS]
+		for f in fn:
+			if f.endswith(".o"):
 				yield os.path.join(dp, f)
 
 
@@ -84,8 +100,18 @@ def main():
 	if count == 0:
 		print("skip: no objects under %s (build the core first)" % root)
 		return 0
+	tier_objs = [p for p in all_objects(root) if TIER_MAKE.search(p) or TIER_CMAKE.search(p)]
+	if tier_objs:
+		have = set()
+		for p in tier_objs:
+			out = subprocess.run(["nm", "--defined-only", p], capture_output=True, text=True).stdout
+			have.update(l.split()[-1] for l in out.splitlines() if l.strip())
+		for name in TIERED:
+			if name + "_isa_sse4" not in have:
+				bad += 1
+				print("FAIL: %s is not built per tier (no %s_isa_sse4)" % (name, name))
 	if bad:
-		print("%d function(s) outside the tiers need more than SSE2" % bad)
+		print("%d function(s) outside the tiers need more than SSE2, or not tiered" % bad)
 		return 1
 	print("ok: %d objects outside the tiers stay within SSE2" % count)
 	return 0

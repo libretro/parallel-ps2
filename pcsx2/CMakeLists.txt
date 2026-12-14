@@ -327,6 +327,7 @@ set(pcsx2GSSourcesUnshared
 	GS/GSStateKickMultiISA.c
 	GS/Renderers/Common/GSVertexTraceFMM.c
 	GS/Renderers/HW/GSRendererHWMultiISA.c
+	GS/Renderers/HW/GSTCDirtyMultiISA.c
 	GS/Renderers/SW/GSDrawScanline.c
 	GS/Renderers/SW/GSRasterizer.c
 	GS/Renderers/SW/GSRendererSW.c

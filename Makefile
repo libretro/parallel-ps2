@@ -657,6 +657,7 @@ MULTI_ISA_UNSHARED_SRC_C := \
 	$(LRPS2_DIR)/GS/GSStateKickMultiISA.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTraceFMM.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWMultiISA.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCDirtyMultiISA.c \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSDrawScanline.c \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSRasterizer.c \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSRendererSW.c \
