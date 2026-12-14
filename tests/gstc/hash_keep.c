@@ -20,7 +20,7 @@
  *  - the shape of the real code: Reset keeps the hash cache, the two ways
  *    a source is dropped wholesale give their references back.
  *
- * Usage: hash_keep <GSRendererHW.cpp> <GSTCCache.c> <GSTCSourceMap.c> */
+ * Usage: hash_keep <GSRendererHWLife.c> <GSTCCache.c> <GSTCSourceMap.c> */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -202,7 +202,7 @@ int main(int argc, char** argv)
 
 	if (argc != 4)
 	{
-		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTCCache.c> <GSTCSourceMap.c>\n", argv[0]);
+		fprintf(stderr, "usage: %s <GSRendererHWLife.c> <GSTCCache.c> <GSTCSourceMap.c>\n", argv[0]);
 		return 2;
 	}
 
@@ -234,10 +234,10 @@ int main(int argc, char** argv)
 		return 2;
 	}
 
-	s = body(hw, "void GSRendererHW::Reset(bool hardware_reset)", &e);
-	if (!within(s, e, "RemoveAll(true, true, false)") || within(s, e, "RemoveAll(true, true, true)"))
+	s = body(hw, "void gs_hw_reset(gs_renderer_hw* r, bool hardware_reset)", &e);
+	if (!within(s, e, "gs_tc_remove_all(g_tc, true, true, false)") || within(s, e, "gs_tc_remove_all(g_tc, true, true, true)"))
 	{
-		printf("  GSRendererHW::Reset does not keep the hash cache\n");
+		printf("  gs_hw_reset does not keep the hash cache\n");
 		bad++;
 	}
 
