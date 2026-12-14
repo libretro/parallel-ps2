@@ -62,7 +62,10 @@ private:
 	u32 VRColorAge(u32 fbp) const { return gs_hw_vr_color_age(AsC(), fbp); }
 
 	// Require special argument
-	bool OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Source* t, const GSVector4i& r_draw);
+	bool OI_BlitFMV(GSTextureCache::Target* _rt, GSTextureCache::Source* t, const GSVector4i& r_draw)
+	{
+		return gs_hw_oi_blit_fmv(AsC(), _rt, t, r_draw.v);
+	}
 	bool TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp, bool no_ds,
 		bool preserve_z, bool invalidate_z, u32 ds_end_bp)
 	{
@@ -89,7 +92,7 @@ private:
 
 	void SwSpriteRender() { gs_renderer_hw_sw_sprite_render(AsC()); }
 	bool CanUseSwSpriteRender() { return gs_renderer_hw_can_use_sw_sprite_render(AsC()); }
-	int IsScalingDraw(GSTextureCache::Source* src, bool no_gaps);
+	int IsScalingDraw(GSTextureCache::Source* src, bool no_gaps) { return gs_hw_is_scaling_draw(AsC(), src, no_gaps); }
 	ClearType IsConstantDirectWriteMemClear() { return (ClearType)gs_hw_constant_direct_write_mem_clear(AsC()); }
 	u32 GetConstantDirectWriteMemClearColor() const { return gs_hw_constant_clear_color(AsC()); }
 	u32 GetConstantDirectWriteMemClearDepth() const { return gs_hw_constant_clear_depth(AsC()); }
@@ -98,7 +101,7 @@ private:
 	bool IsDiscardingDstColor() { return gs_hw_is_discarding_dst_color(AsC()); }
 	bool IsDiscardingDstRGB() { return gs_hw_is_discarding_dst_rgb(AsC()); }
 	bool IsDiscardingDstAlpha() const { return gs_hw_is_discarding_dst_alpha(AsC()); }
-	bool TextureCoversWithoutGapsNotEqual();
+	bool TextureCoversWithoutGapsNotEqual() { return gs_hw_texture_covers_without_gaps_not_equal(AsC()); }
 
 	enum class CLUTDrawTestResult
 	{
@@ -120,7 +123,10 @@ private:
 	{
 		return static_cast<CLUTDrawTestResult>(gs_hw_possible_clut_draw_aggressive(AsC()));
 	}
-	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex);
+	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex)
+	{
+		return gs_hw_can_use_sw_prim_render(AsC(), no_rt, no_ds, draw_sprite_tex);
+	}
 
 
 	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm);

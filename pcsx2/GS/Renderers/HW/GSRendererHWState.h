@@ -392,6 +392,19 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- what kind of draw this is (GSRendererHWDrawTests.c) ------------------ */
+
+/* The sprite may be drawn on the CPU */
+bool gs_hw_can_use_sw_prim_render(gs_renderer_hw* r, bool no_rt, bool no_ds, bool draw_sprite_tex);
+/* An FMV drawn past the RT blitted down its texture instead (false: the
+ * draw is skipped) */
+bool gs_hw_oi_blit_fmv(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_source* tex, const int r_draw[4]);
+/* Sprites whose texture coordinates pave without gaps */
+bool gs_hw_texture_covers_without_gaps_not_equal(const gs_renderer_hw* r);
+/* A blit that scales a target: 1 down, 2 up, -1 one already downscaled
+ * at its size, 0 neither */
+int gs_hw_is_scaling_draw(gs_renderer_hw* r, const gs_tc_source* src, bool no_gaps);
+
 /* --- draws that make a CLUT (GSRendererHWClut.c) -------------------------- */
 
 /* GSRendererHW::CLUTDrawTestResult */
