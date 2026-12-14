@@ -319,6 +319,7 @@ int main(int argc, char** argv)
 		{
 			bool can_update_size, preserve_rt_color, preserve_depth;
 			u32 old_rt, old_ds;
+			gs_point resolution;
 			GIFRegTEX0 tex0[HWR_NTGT];
 			u32 base[HWR_NTGT], end[HWR_NTGT];
 			bool alpha_low[HWR_NTGT], alpha_high[HWR_NTGT];
@@ -516,6 +517,7 @@ int main(int argc, char** argv)
 			out[k].preserve_depth = d.draw_preserve_depth;
 			out[k].old_rt = hwr_tgt_id(d.draw_old_rt);
 			out[k].old_ds = hwr_tgt_id(d.draw_old_ds);
+			out[k].resolution = d.draw_resolution;
 			for (i = 0; i < HWR_NTGT; i++)
 			{
 				const gs_tc_target* const t = s->tgt[i];

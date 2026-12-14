@@ -430,6 +430,7 @@ typedef struct gs_hw_draw_start
 	bool draw_can_update_size;  /* the targets' valid rects may grow */
 	gs_tc_target* draw_old_rt;  /* copied into the grown colour target, */
 	gs_tc_target* draw_old_ds;  /* depth target: invalidated after the draw */
+	gs_point draw_resolution;   /* the display's */
 } gs_hw_draw_start;
 /* The start of a draw (GSRendererHWDrawBegin.c): the registers cached,
  * RR5's native depth view, the alpha test simplified, the draws dropped
@@ -461,6 +462,12 @@ bool gs_hw_draw_source(gs_renderer_hw* r, gs_hw_draw_start* d);
  * channels written, the targets resized to the draw and an old one next
  * to a grown one copied in */
 void gs_hw_draw_resize(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw finished (GSRendererHWDrawFinish.c): a clear done on the
+ * targets, their dirty areas brought up, the game's hooks, the sprite
+ * fixes for upscaling, the draw sent, what it wrote invalidated */
+void gs_hw_draw_finish(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw, its parts in turn (GSRendererHWDraw.c) */
+void gs_hw_draw(gs_renderer_hw* r);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);

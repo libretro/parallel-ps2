@@ -189,6 +189,7 @@ void gs_hw_draw_resize(gs_renderer_hw* r, gs_hw_draw_start* d)
 	d->draw_can_update_size = d->draw_mem_clear == 0 && !shuffle && !gs->m_channel_shuffle;
 	d->draw_old_rt          = NULL;
 	d->draw_old_ds          = NULL;
+	d->draw_resolution      = resolution;
 
 	hwdr_update_tex0(r, d, rt, ds);
 

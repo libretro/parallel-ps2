@@ -391,6 +391,8 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWDrawTargets.c
 	GS/Renderers/HW/GSRendererHWDrawSource.c
 	GS/Renderers/HW/GSRendererHWDrawResize.c
+	GS/Renderers/HW/GSRendererHWDrawFinish.c
+	GS/Renderers/HW/GSRendererHWDraw.c
 	GS/Renderers/HW/GSTCSourceFind.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c

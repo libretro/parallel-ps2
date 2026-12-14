@@ -296,7 +296,8 @@ static void ref_DrawResize(gs_renderer_hw* r_, gs_hw_draw_start* d)
 	d->draw_old_ds = old_ds;
 	d->draw_preserve_rt_color = preserve_rt_color;
 	d->draw_preserve_depth = preserve_depth;
-	(void)resolution;
+	d->draw_resolution.x = resolution.x;
+	d->draw_resolution.y = resolution.y;
 }
 
 extern "C" void ref_draw_resize(gs_renderer_hw* r, gs_hw_draw_start* d) { ref_DrawResize(r, d); }

@@ -337,7 +337,6 @@ public:
 		gs_hw_invalidate_local_mem(AsC(), &BITBLTBUF, r.v, clut);
 	}
 	void Move() { gs_hw_move(AsC()); }
-	void Draw();
 
 	void PurgeTextureCache(bool sources, bool targets, bool hash_cache)
 	{
