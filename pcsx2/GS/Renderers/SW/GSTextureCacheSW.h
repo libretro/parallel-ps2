@@ -36,6 +36,9 @@ typedef struct gs_sw_texture
 	GIFRegTEXA m_TEXA;
 	void* m_buff;
 	size_t m_buff_size; /* what m_buff was made for */
+	/* the bytes of m_buff reads have written since it was handed out,
+	 * cleared when it is given back (GSTextureCacheSW.c) */
+	size_t m_buff_written_lo, m_buff_written_hi;
 	u32 m_tw;           /* log2 of a row's texels in m_buff */
 	u32 m_age;
 	u8 m_complete;

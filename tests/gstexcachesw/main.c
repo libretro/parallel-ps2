@@ -400,6 +400,73 @@ int main(int argc, char** argv)
 			return 1;
 		}
 	}
+	{
+		/* A buffer is all zero when handed out, outside what its texture's
+		 * reads wrote: the room clears only what reads wrote when one is
+		 * given back, and the allocator's links when one is handed out
+		 * (GSTextureCacheSW.c). Textures of every size come and go in no
+		 * order, so pieces split, merge and come back; every byte outside
+		 * the rows a texture's reads wrote must still be zero, the reads
+		 * leaving each block's number in its first bytes. */
+		enum { ZT_LIVE = 24, ZT_ROUNDS = 3000 };
+		static const u32 zt_psm[3] = { PSMCT32, PSMCT16, PSMT8 };
+		gs_sw_texture_cache* c = c_new();
+		gs_sw_texture* live[ZT_LIVE];
+		unsigned long long rng = 0x9E3779B97F4A7C15ull;
+		int round, k, bad = 0;
+		memset(live, 0, sizeof(live));
+		for (round = 0; round < ZT_ROUNDS && !bad; round++)
+		{
+			GIFRegTEX0 t0;
+			GIFRegTEXA ta;
+			gs_sw_texture* t;
+			size_t i;
+			int tw, th, l, tp;
+			rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+			k = (int)((rng >> 33) % ZT_LIVE);
+			if (live[k])
+			{
+				gs_sw_texture_free(live[k]);
+				live[k] = NULL;
+				continue;
+			}
+			t0.U64 = 0;
+			t0.PSM = zt_psm[(rng >> 40) % 3];
+			t0.TW  = 3 + (u32)((rng >> 42) % 8);
+			t0.TH  = 3 + (u32)((rng >> 46) % 8);
+			t0.TBW = (1u << t0.TW) / 64 ? (1u << t0.TW) / 64 : 1;
+			t0.TBP0 = (u32)((rng >> 50) % 4096) & ~31u;
+			ta.U64 = 0;
+			t = gs_sw_texture_new(0, &t0, &ta);
+			if (!t)
+				continue;
+			tw = 1 << t0.TW;
+			th = 1 << t0.TH;
+			l  = (int)((rng >> 20) % (unsigned)tw);
+			tp = (int)((rng >> 12) % (unsigned)th);
+			if (!gs_sw_texture_update(t, l, tp, l + 1 + (int)((rng >> 5) % (unsigned)(tw - l)),
+					tp + 1 + (int)((rng >> 26) % (unsigned)(th - tp))) || !t->m_buff)
+			{
+				gs_sw_texture_free(t);
+				continue;
+			}
+			for (i = 0; i < t->m_buff_size && !bad; i++)
+				if ((i < t->m_buff_written_lo || i >= t->m_buff_written_hi) && ((const u8*)t->m_buff)[i])
+				{
+					printf("FAIL: round %d: a buffer handed out holds %02x at %lu, outside what its reads wrote (%lu..%lu of %lu)\n",
+						round, ((const u8*)t->m_buff)[i], (unsigned long)i, (unsigned long)t->m_buff_written_lo,
+						(unsigned long)t->m_buff_written_hi, (unsigned long)t->m_buff_size);
+					bad = 1;
+				}
+			live[k] = t;
+		}
+		for (k = 0; k < ZT_LIVE; k++)
+			gs_sw_texture_free(live[k]);
+		c_free(c);
+		if (bad)
+			return 1;
+		printf("gstexcachesw: buffers handed out zero outside their reads, %d rounds\n", ZT_ROUNDS);
+	}
 	gs_p2t_cache_free(&sc_p2t);
 	if (argc > 1 && strtoull(argv[1], NULL, 16) != h)
 	{

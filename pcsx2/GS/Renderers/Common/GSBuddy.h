@@ -50,6 +50,12 @@ typedef struct gs_buddy
 	unsigned orders;       /* piece sizes, smallest to the whole */
 } gs_buddy;
 
+/* What the allocator itself writes into the block: the free list's two
+ * pointers at the start of each free piece, so at a multiple of the
+ * smallest piece. A piece handed out holds whatever its user last left in
+ * it and, at the start of any smallest piece inside it, these bytes. */
+#define GS_BUDDY_LINK_BYTES (2 * sizeof(void*))
+
 /* size_shift: log2 of the whole; min_shift: of the smallest piece (at
  * least 6: a piece starts on a cache line). Zero if it could not be made,
  * and then every alloc is NULL. There is no other memory: past the block

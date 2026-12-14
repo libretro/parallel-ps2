@@ -42,6 +42,9 @@
 #define GS_SW_PIXELS_PIECE_SHIFT 12
 static gs_object_pool_t s_sw_texture_objects;
 static gs_buddy s_sw_pixels;
+/* the pieces of s_sw_pixels ever handed out (gs_sw_pixels_clear_handed) */
+#define GS_SW_PIXELS_PIECES (1u << (GS_SW_PIXELS_SHIFT - GS_SW_PIXELS_PIECE_SHIFT))
+static u32 s_sw_pixels_handed[GS_SW_PIXELS_PIECES / 32];
 static unsigned s_sw_room_users;
 /* (the cache whose textures give up pixels for another's) */
 static gs_sw_texture_cache* s_sw_cache;
@@ -53,7 +56,10 @@ void gs_sw_texture_room_acquire(void)
 		return;
 	gs_object_pool_init(&s_sw_texture_objects, sizeof(gs_sw_texture), GS_SW_TEXTURE_OBJECTS);
 	if (!s_sw_pixels.size)
+	{
 		gs_buddy_init(&s_sw_pixels, GS_SW_PIXELS_SHIFT, GS_SW_PIXELS_PIECE_SHIFT);
+		memset(s_sw_pixels_handed, 0, sizeof(s_sw_pixels_handed));
+	}
 }
 
 int gs_sw_texture_room_holds(const void* p)
@@ -69,20 +75,68 @@ void gs_sw_texture_room_release(void)
 		gs_buddy_deinit(&s_sw_pixels);
 }
 
-/* size bytes for t's pixels: with none, the oldest of the cache's other
- * textures no draw of this frame uses give theirs up */
-static void* gs_sw_pixels_alloc(size_t size, const gs_sw_texture* t)
+/* A texture's pixels start all zero: a draw samples past what it read
+ * (texture bounds somewhere are wrong), and reads zeros there. Clearing a
+ * whole buffer each time one is handed out cost more than anything else
+ * the software renderer does with memory: the buffer is sized from TW and
+ * TH, and a frame of Ridge Racer V made 22 of 1.4 MB on average while its
+ * reads wrote a small part of each. So the room keeps every byte not handed
+ * out zero instead. A texture gives its buffer back with the bytes its
+ * reads wrote cleared (m_buff_written_lo..hi), and a buffer handed out
+ * needs clearing only where the allocator wrote its free-list links (the
+ * start of each smallest piece), and in full in a piece never handed out
+ * before, whose memory came from the system as it was. The sanitizer
+ * build's pieces are each their own allocation: cleared whole. */
+
+static void gs_sw_pixels_clear_handed(u8* p, size_t size)
+{
+#if GS_BUDDY_SANITIZED
+	memset(p, 0, size);
+#else
+	const size_t piece = (size_t)1 << GS_SW_PIXELS_PIECE_SHIFT;
+	size_t i = (size_t)(p - s_sw_pixels.base) >> GS_SW_PIXELS_PIECE_SHIFT;
+	u8* q;
+	for (q = p; q < p + size; q += piece, i++)
+	{
+		if (s_sw_pixels_handed[i >> 5] & (1u << (i & 31)))
+			memset(q, 0, GS_BUDDY_LINK_BYTES);
+		else
+		{
+			s_sw_pixels_handed[i >> 5] |= 1u << (i & 31);
+			memset(q, 0, piece);
+		}
+	}
+#endif
+}
+
+/* size bytes for t's pixels, all zero: with none, the oldest of the
+ * cache's other textures no draw of this frame uses give theirs up */
+static void* gs_sw_pixels_alloc(size_t size, gs_sw_texture* t)
 {
 	void* p;
 	while (!(p = gs_buddy_alloc(&s_sw_pixels, size)) && s_sw_cache
 		&& gs_sw_texture_cache_drop_oldest(s_sw_cache, t, 1))
 		;
+	if (p)
+	{
+		gs_sw_pixels_clear_handed((u8*)p, size);
+		t->m_buff_written_lo = t->m_buff_written_hi = 0;
+	}
 	return p;
 }
 
-static void gs_sw_pixels_free(void* p)
+/* t's pixels back to the room, what its reads wrote cleared */
+static void gs_sw_pixels_give_back(gs_sw_texture* t)
 {
-	gs_buddy_free(&s_sw_pixels, p);
+	if (!t->m_buff)
+		return;
+#if !GS_BUDDY_SANITIZED
+	if (t->m_buff_written_hi > t->m_buff_written_lo)
+		memset((u8*)t->m_buff + t->m_buff_written_lo, 0, t->m_buff_written_hi - t->m_buff_written_lo);
+#endif
+	gs_buddy_free(&s_sw_pixels, t->m_buff);
+	t->m_buff = NULL;
+	t->m_buff_written_lo = t->m_buff_written_hi = 0;
 }
 
 /* Whether TEX0's texture spans more than one page */
@@ -155,8 +209,7 @@ void gs_sw_texture_free(gs_sw_texture* t)
 	if (!t)
 		return;
 	gs_page2tile_map_put(t->m_p2t);
-	if (t->m_buff)
-		gs_sw_pixels_free(t->m_buff);
+	gs_sw_pixels_give_back(t);
 	gs_object_pool_give(&s_sw_texture_objects, t);
 }
 
@@ -167,6 +220,7 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 	size_t buff_size;
 	u8* dst;
 	int shift, tw, th, block_pitch, blk_right, blk_bottom;
+	int blocks_read = 0;
 	u32 pitch;
 
 	if (t->m_complete)
@@ -197,19 +251,16 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 	buff_size = ((size_t)(1 << t->m_tw) << shift) * (size_t)th * 4;
 	if (t->m_buff && t->m_buff_size != buff_size)
 	{
-		gs_sw_pixels_free(t->m_buff);
-		t->m_buff = NULL;
+		gs_sw_pixels_give_back(t);
 		memset(t->m_valid, 0, sizeof(t->m_valid));
 	}
 	if (!t->m_buff)
 	{
+		/* (all zero: gs_sw_pixels_alloc) */
 		t->m_buff = gs_sw_pixels_alloc(buff_size, t);
 		if (!t->m_buff)
 			return 0;
 		t->m_buff_size = buff_size;
-		/* (texture bounds somewhere are wrong, and a draw has sampled
-		 * past what was read) */
-		memset(t->m_buff, 0, buff_size);
 	}
 
 	pitch       = (u32)(1 << t->m_tw) << shift;
@@ -233,7 +284,27 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 			{
 				t->m_valid[row] |= col;
 				gs_sw_texture_read_block(t->m_TEX0.PSM, block, &dst[bn.blk_x << shift], (int)pitch, &t->m_TEXA);
+				blocks_read = 1;
 			}
+		}
+	}
+	/* (the rows from top to bottom hold every block written: cleared when
+	 * the buffer is given back) */
+	if (blocks_read)
+	{
+		const size_t lo = (size_t)pitch * (size_t)top;
+		const size_t hi = (size_t)pitch * (size_t)bottom < t->m_buff_size ? (size_t)pitch * (size_t)bottom : t->m_buff_size;
+		if (t->m_buff_written_hi == t->m_buff_written_lo)
+		{
+			t->m_buff_written_lo = lo;
+			t->m_buff_written_hi = hi;
+		}
+		else
+		{
+			if (lo < t->m_buff_written_lo)
+				t->m_buff_written_lo = lo;
+			if (hi > t->m_buff_written_hi)
+				t->m_buff_written_hi = hi;
 		}
 	}
 	return 1;
