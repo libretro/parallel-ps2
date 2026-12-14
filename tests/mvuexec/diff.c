@@ -399,11 +399,11 @@ static void vudiff_seed(int unit)
 	vudiff_start.VI[REG_R].UL = 0x3f800000u | (vudiff_rnd() & 0x7fffff);
 	vudiff_start.VI[REG_I].UL = vudiff_float();
 	vudiff_start.VI[REG_Q].UL = vudiff_float();
-	/* Z/S/U/O/I/D only ever set with their sticky copies; FSSET
-	 * clearing a sticky bit under a set flag is left out (see
-	 * the note at the end of the file). */
+	/* Any STATUS, a flag set with its sticky copy clear included,
+	 * which FSSET can leave: an op that sets no flags (ABS, MAX,
+	 * MINI, the conversions) copies none to the sticky ones, in the
+	 * interpreter (PCSX2/pcsx2 d015b27) as in the recompiler. */
 	vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
-	vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
 	vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
 	/* on the normal range nothing has overflowed: no O going
 	 * into MADDA/MSUBA's hold, which only the accuracy options
@@ -660,8 +660,8 @@ static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
  * four-cycle read, Q's pipeline, register allocation carried from one
  * op to the next, an upper and a lower op in one pair. Exact ops alone
  * under the defaults (fp 0), every op under the accuracy options (fp 1),
- * where all of them are exact; both held. FSSET stays out, and ILW/ILWR
- * from the float ones (the note at the end). The flags are read once
+ * where all of them are exact; both held. ILW/ILWR stay out of the
+ * float ones (the note at the end). The flags are read once
  * every op's are out, then Q is waited for before the E-bit. */
 int vudiff_seq(int unit, int trials, int verbose, int fp);
 int vudiff_seq(int unit, int trials, int verbose, int fp)
@@ -686,7 +686,7 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 		/* ILW/ILWR in the float sequences: the engines disagree on
 		 * whether an integer op reading the loaded VI stalls (the note
 		 * at the end), which shifts when Q and the flags land */
-		if ((op->fp && !fp) || !strcmp(op->name, "FSSET") || (fp && !strncmp(op->name, "ILW", 3)))
+		if ((op->fp && !fp) || (fp && !strncmp(op->name, "ILW", 3)))
 			continue;
 		/* the EFU is VU1's, and only its exact ops take part: the curve
 		 * fits differ between the engines by design (vudiff_efu_console) */
@@ -1090,11 +1090,6 @@ int vudiff_all(int trials, int verbose)
 
 /* Left out, open until a console test settles them:
  *
- * - A STATUS with a flag set and its sticky copy clear, which only FSSET
- *   can leave. The interpreter ORs the flags into their sticky copies
- *   whenever an FMAC-pipe op retires, ABS and MAX included; the
- *   recompiler leaves STATUS alone for ops that do not set flags. Which
- *   the VU does is not known.
  * - ILW/ILWR with more than one dest field, which load one word: the
  *   engines take different fields, and the VU's choice is not known.
  *
