@@ -788,8 +788,9 @@ all: $(TARGET)
 # object's name, and the depfile from before still makes the object out of
 # the .cpp, which no longer exists: "No rule to make target". The object in
 # the tree is the C++ one, so it goes too. Done here, before the depfiles
-# are read.
-RENAMED_TO_C := $(shell grep -l -E '^[^ :]+\.o: [^ ]+\.cpp' /dev/null $(wildcard $(SOURCES_C:.c=.d)) 2>/dev/null)
+# are read. A C source's depfile names no .cpp anywhere, on the target's
+# line or on the next one, where GCC puts it once the line is too long.
+RENAMED_TO_C := $(shell grep -l -E '\.cpp( |\\|$$)' /dev/null $(wildcard $(SOURCES_C:.c=.d)) 2>/dev/null)
 ifneq ($(strip $(RENAMED_TO_C)),)
    RENAMED_TO_C_STATUS := $(shell rm -f $(RENAMED_TO_C) $(RENAMED_TO_C:.d=.o))
 endif
