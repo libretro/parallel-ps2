@@ -74,6 +74,7 @@ typedef void (*gs_vt_fmm_fn)(struct gs_vertex_trace* vt, const void* vertex, con
 /* m_eq's bits, as the C++ union names them */
 #define GS_VT_EQ_RGBA 0x0000ffffu
 #define GS_VT_EQ_Z    (1u << 18)
+#define GS_VT_EQ_F    (1u << 19)
 
 struct gs_vt_vertex
 {
