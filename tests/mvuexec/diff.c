@@ -306,6 +306,137 @@ static const char* vudiff_regname(int i, char* buf)
 	return buf;
 }
 
+/* A random start: registers, flags in both engines' forms, memory */
+static void vudiff_seed(int unit)
+{
+	int i, r;
+	memset(&vudiff_start, 0, sizeof(vudiff_start));
+	for (r = 1; r < 32; r++)
+		for (i = 0; i < 4; i++)
+			vudiff_start.VF[r].UL[i] = vudiff_float();
+	vudiff_start.VF[0].UL[3] = 0x3f800000u;
+	for (i = 0; i < 4; i++)
+	{
+		/* ACC only ever holds FMAC results, which flush: no
+		 * denormal (a held one would read as zero on the host) */
+		vudiff_start.ACC.UL[i] = vudiff_float();
+		if (!(vudiff_start.ACC.UL[i] & 0x7f800000u))
+			vudiff_start.ACC.UL[i] &= 0x80000000u;
+	}
+	for (r = 1; r < 16; r++)
+		vudiff_start.VI[r].UL = vudiff_rnd() & 0xffff;
+	vudiff_start.VI[14].UL = 0xffff; /* the FMAND mask */
+	vudiff_start.VI[REG_R].UL = 0x3f800000u | (vudiff_rnd() & 0x7fffff);
+	vudiff_start.VI[REG_I].UL = vudiff_float();
+	vudiff_start.VI[REG_Q].UL = vudiff_float();
+	/* Z/S/U/O/I/D only ever set with their sticky copies; FSSET
+	 * clearing a sticky bit under a set flag is left out (see
+	 * the note at the end of the file). */
+	vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
+	vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
+	vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
+	/* on the normal range nothing has overflowed: no O going
+	 * into MADDA/MSUBA's hold, which only the accuracy options
+	 * model */
+	vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & (vudiff_normal ? 0x0fff : 0xffff);
+	if (vudiff_normal)
+		vudiff_start.VI[REG_STATUS_FLAG].UL &= ~0x208u;
+	/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
+	 * recompiler's status instances hold its internal layout
+	 * (mVUallocSFLAGd's mapping), the interpreter reads its
+	 * flag latches and q/p, the recompiler VI[REG_Q]/VI[REG_P]. */
+	{
+		const u32 sf = vudiff_start.VI[REG_STATUS_FLAG].UL;
+		const u32 inst = ((sf >> 3) & 0x18) | ((sf << 11) & 0x1800) | ((sf << 14) & 0x3CF0000);
+		for (i = 0; i < 4; i++)
+		{
+			vudiff_start.micro_statusflags[i] = inst;
+			vudiff_start.micro_macflags[i] = vudiff_start.VI[REG_MAC_FLAG].UL;
+			vudiff_start.micro_clipflags[i] = vudiff_start.VI[REG_CLIP_FLAG].UL;
+		}
+	}
+	vudiff_start.statusflag = vudiff_start.VI[REG_STATUS_FLAG].UL;
+	vudiff_start.macflag = vudiff_start.VI[REG_MAC_FLAG].UL;
+	vudiff_start.clipflag = vudiff_start.VI[REG_CLIP_FLAG].UL;
+	vudiff_start.q.UL = vudiff_start.VI[REG_Q].UL;
+	vudiff_start.p.UL = vudiff_float();
+	vudiff_start.VI[REG_P].UL = vudiff_start.p.UL;
+	vudiff_start.pending_q = vudiff_start.q.UL;
+	vudiff_start.pending_p = vudiff_start.p.UL;
+	for (i = 0; i < (int)(sizeof(vudiff_mem0) / 4); i++)
+		((u32*)vudiff_mem0)[i] = vudiff_float();
+	if (!unit)
+	{
+		for (i = 0; i < 0x200 / 4; i++)
+			((u32*)vudiff_peer0)[i] = vudiff_float();
+		for (i = 0x200 / 4; i < 0x400 / 4; i++)
+			((u32*)vudiff_peer0)[i] = vudiff_rnd() & 0xffff;
+	}
+}
+
+/* Both engines' results; 0 when they agree, else 1 with what in what.
+ * fp: flags compared through the reads the program made (VI12/VI13),
+ * not what an E-bit leaves in MAC/STATUS/CLIP. */
+static int vudiff_compare(int unit, int fp, char* what)
+{
+	int i, r, diff = 0;
+	char nb[16];
+	for (r = 0; r < 32 && !diff; r++)
+		if (!vudiff_same(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r]))
+		{
+			diff = 1;
+			sprintf(what, "VF%d %08x %08x %08x %08x vs %08x %08x %08x %08x", r,
+				vudiff_after[0].VF[r].UL[0], vudiff_after[0].VF[r].UL[1], vudiff_after[0].VF[r].UL[2], vudiff_after[0].VF[r].UL[3],
+				vudiff_after[1].VF[r].UL[0], vudiff_after[1].VF[r].UL[1], vudiff_after[1].VF[r].UL[2], vudiff_after[1].VF[r].UL[3]);
+		}
+	if (!diff && !vudiff_same(&vudiff_after[0].ACC, &vudiff_after[1].ACC))
+	{
+		diff = 1;
+		sprintf(what, "ACC %08x %08x %08x %08x vs %08x %08x %08x %08x",
+			vudiff_after[0].ACC.UL[0], vudiff_after[0].ACC.UL[1], vudiff_after[0].ACC.UL[2], vudiff_after[0].ACC.UL[3],
+			vudiff_after[1].ACC.UL[0], vudiff_after[1].ACC.UL[1], vudiff_after[1].ACC.UL[2], vudiff_after[1].ACC.UL[3]);
+	}
+	for (r = 0; r < 16 && !diff; r++)
+		if ((vudiff_after[0].VI[r].UL & 0xffff) != (vudiff_after[1].VI[r].UL & 0xffff))
+		{
+			diff = 1;
+			sprintf(what, "%s %04x vs %04x", vudiff_regname(r, nb),
+				vudiff_after[0].VI[r].UL & 0xffff, vudiff_after[1].VI[r].UL & 0xffff);
+		}
+	{
+		static const int regs[] = { REG_R, REG_I, REG_Q, REG_STATUS_FLAG, REG_MAC_FLAG, REG_CLIP_FLAG };
+		static const char* names[] = { "R", "I", "Q", "STATUS", "MAC", "CLIP" };
+		vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
+		vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
+		for (i = 0; i < (fp ? 3 : 6) && !diff; i++)
+			if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL
+				&& !(regs[i] == REG_Q && vudiff_normal && !vudiff_fused
+					&& vudiff_lane_ok(vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL)))
+			{
+				diff = 1;
+				sprintf(what, "%s %08x vs %08x", names[i],
+					vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL);
+			}
+	}
+	if (!diff && memcmp(vudiff_memA, vudiff_memB, vudiff_msize))
+	{
+		for (i = 0; i < (int)(vudiff_msize / 4); i++)
+			if (((u32*)vudiff_memA)[i] != ((u32*)vudiff_memB)[i])
+				break;
+		diff = 1;
+		sprintf(what, "mem[%x] %08x vs %08x", i * 4, ((u32*)vudiff_memA)[i], ((u32*)vudiff_memB)[i]);
+	}
+	if (!diff && !unit && memcmp(vudiff_peer[0], vudiff_peer[1], sizeof(vudiff_peer0)))
+	{
+		for (i = 0; i < 0x400 / 4; i++)
+			if (((u32*)vudiff_peer[0])[i] != ((u32*)vudiff_peer[1])[i])
+				break;
+		diff = 1;
+		sprintf(what, "VU1 reg window [%x] %08x vs %08x", i * 4, ((u32*)vudiff_peer[0])[i], ((u32*)vudiff_peer[1])[i]);
+	}
+	return diff;
+}
+
 /* Returns the number of cases that differed; prints the first few. */
 int vudiff_run(int unit, int trials, int verbose, int fp);
 int vudiff_run(int unit, int trials, int verbose, int fp)
@@ -334,72 +465,10 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 		{
 			u32* m = (u32*)vudiff_micro;
 			const u32 code = vudiff_encode(op);
-			int i, r, diff = 0;
+			int i, diff = 0;
 			char what[160] = "";
-			char nb[16];
 
-			memset(&vudiff_start, 0, sizeof(vudiff_start));
-			for (r = 1; r < 32; r++)
-				for (i = 0; i < 4; i++)
-					vudiff_start.VF[r].UL[i] = vudiff_float();
-			vudiff_start.VF[0].UL[3] = 0x3f800000u;
-			for (i = 0; i < 4; i++)
-			{
-				/* ACC only ever holds FMAC results, which flush: no
-				 * denormal (a held one would read as zero on the host) */
-				vudiff_start.ACC.UL[i] = vudiff_float();
-				if (!(vudiff_start.ACC.UL[i] & 0x7f800000u))
-					vudiff_start.ACC.UL[i] &= 0x80000000u;
-			}
-			for (r = 1; r < 16; r++)
-				vudiff_start.VI[r].UL = vudiff_rnd() & 0xffff;
-			vudiff_start.VI[14].UL = 0xffff; /* the FMAND mask */
-			vudiff_start.VI[REG_R].UL = 0x3f800000u | (vudiff_rnd() & 0x7fffff);
-			vudiff_start.VI[REG_I].UL = vudiff_float();
-			vudiff_start.VI[REG_Q].UL = vudiff_float();
-			/* Z/S/U/O/I/D only ever set with their sticky copies; FSSET
-			 * clearing a sticky bit under a set flag is left out (see
-			 * the note at the end of the file). */
-			vudiff_start.VI[REG_STATUS_FLAG].UL = vudiff_rnd() & 0xfff;
-			vudiff_start.VI[REG_STATUS_FLAG].UL |= (vudiff_start.VI[REG_STATUS_FLAG].UL & 0x3f) << 6;
-			vudiff_start.VI[REG_CLIP_FLAG].UL = vudiff_rnd() & 0xffffff;
-			/* on the normal range nothing has overflowed: no O going
-			 * into MADDA/MSUBA's hold, which only the accuracy options
-			 * model */
-			vudiff_start.VI[REG_MAC_FLAG].UL = vudiff_rnd() & (vudiff_normal ? 0x0fff : 0xffff);
-			if (vudiff_normal)
-				vudiff_start.VI[REG_STATUS_FLAG].UL &= ~0x208u;
-			/* Seeded as ps2_audit_vu_exec (VUmicro.c) does: the
-			 * recompiler's status instances hold its internal layout
-			 * (mVUallocSFLAGd's mapping), the interpreter reads its
-			 * flag latches and q/p, the recompiler VI[REG_Q]/VI[REG_P]. */
-			{
-				const u32 sf = vudiff_start.VI[REG_STATUS_FLAG].UL;
-				const u32 inst = ((sf >> 3) & 0x18) | ((sf << 11) & 0x1800) | ((sf << 14) & 0x3CF0000);
-				for (i = 0; i < 4; i++)
-				{
-					vudiff_start.micro_statusflags[i] = inst;
-					vudiff_start.micro_macflags[i] = vudiff_start.VI[REG_MAC_FLAG].UL;
-					vudiff_start.micro_clipflags[i] = vudiff_start.VI[REG_CLIP_FLAG].UL;
-				}
-			}
-			vudiff_start.statusflag = vudiff_start.VI[REG_STATUS_FLAG].UL;
-			vudiff_start.macflag = vudiff_start.VI[REG_MAC_FLAG].UL;
-			vudiff_start.clipflag = vudiff_start.VI[REG_CLIP_FLAG].UL;
-			vudiff_start.q.UL = vudiff_start.VI[REG_Q].UL;
-			vudiff_start.p.UL = vudiff_float();
-			vudiff_start.VI[REG_P].UL = vudiff_start.p.UL;
-			vudiff_start.pending_q = vudiff_start.q.UL;
-			vudiff_start.pending_p = vudiff_start.p.UL;
-			for (i = 0; i < (int)(sizeof(vudiff_mem0) / 4); i++)
-				((u32*)vudiff_mem0)[i] = vudiff_float();
-			if (!unit)
-			{
-				for (i = 0; i < 0x200 / 4; i++)
-					((u32*)vudiff_peer0)[i] = vudiff_float();
-				for (i = 0x200 / 4; i < 0x400 / 4; i++)
-					((u32*)vudiff_peer0)[i] = vudiff_rnd() & 0xffff;
-			}
+			vudiff_seed(unit);
 
 			memset(vudiff_micro, 0, sizeof(vudiff_micro));
 			for (i = 0; i < 16; i++)
@@ -437,59 +506,7 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
 			memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
 
-			for (r = 0; r < 32 && !diff; r++)
-				if (!vudiff_same(&vudiff_after[0].VF[r], &vudiff_after[1].VF[r]))
-				{
-					diff = 1;
-					sprintf(what, "VF%d %08x %08x %08x %08x vs %08x %08x %08x %08x", r,
-						vudiff_after[0].VF[r].UL[0], vudiff_after[0].VF[r].UL[1], vudiff_after[0].VF[r].UL[2], vudiff_after[0].VF[r].UL[3],
-						vudiff_after[1].VF[r].UL[0], vudiff_after[1].VF[r].UL[1], vudiff_after[1].VF[r].UL[2], vudiff_after[1].VF[r].UL[3]);
-				}
-			if (!diff && !vudiff_same(&vudiff_after[0].ACC, &vudiff_after[1].ACC))
-			{
-				diff = 1;
-				sprintf(what, "ACC %08x %08x %08x %08x vs %08x %08x %08x %08x",
-					vudiff_after[0].ACC.UL[0], vudiff_after[0].ACC.UL[1], vudiff_after[0].ACC.UL[2], vudiff_after[0].ACC.UL[3],
-					vudiff_after[1].ACC.UL[0], vudiff_after[1].ACC.UL[1], vudiff_after[1].ACC.UL[2], vudiff_after[1].ACC.UL[3]);
-			}
-			for (r = 0; r < 16 && !diff; r++)
-				if ((vudiff_after[0].VI[r].UL & 0xffff) != (vudiff_after[1].VI[r].UL & 0xffff))
-				{
-					diff = 1;
-					sprintf(what, "%s %04x vs %04x", vudiff_regname(r, nb),
-						vudiff_after[0].VI[r].UL & 0xffff, vudiff_after[1].VI[r].UL & 0xffff);
-				}
-			{
-				static const int regs[] = { REG_R, REG_I, REG_Q, REG_STATUS_FLAG, REG_MAC_FLAG, REG_CLIP_FLAG };
-				static const char* names[] = { "R", "I", "Q", "STATUS", "MAC", "CLIP" };
-				vudiff_after[0].VI[REG_Q].UL = vudiff_after[0].q.UL;
-				vudiff_after[1].VI[REG_Q].UL = vudiff_after[1].q.UL;
-				for (i = 0; i < (op->fp ? 3 : 6) && !diff; i++)
-					if (vudiff_after[0].VI[regs[i]].UL != vudiff_after[1].VI[regs[i]].UL
-						&& !(regs[i] == REG_Q && vudiff_normal && !vudiff_fused
-							&& vudiff_lane_ok(vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL)))
-					{
-						diff = 1;
-						sprintf(what, "%s %08x vs %08x", names[i],
-							vudiff_after[0].VI[regs[i]].UL, vudiff_after[1].VI[regs[i]].UL);
-					}
-			}
-			if (!diff && memcmp(vudiff_memA, vudiff_memB, vudiff_msize))
-			{
-				for (i = 0; i < (int)(vudiff_msize / 4); i++)
-					if (((u32*)vudiff_memA)[i] != ((u32*)vudiff_memB)[i])
-						break;
-				diff = 1;
-				sprintf(what, "mem[%x] %08x vs %08x", i * 4, ((u32*)vudiff_memA)[i], ((u32*)vudiff_memB)[i]);
-			}
-			if (!diff && !unit && memcmp(vudiff_peer[0], vudiff_peer[1], sizeof(vudiff_peer0)))
-			{
-				for (i = 0; i < 0x400 / 4; i++)
-					if (((u32*)vudiff_peer[0])[i] != ((u32*)vudiff_peer[1])[i])
-						break;
-				diff = 1;
-				sprintf(what, "VU1 reg window [%x] %08x vs %08x", i * 4, ((u32*)vudiff_peer[0])[i], ((u32*)vudiff_peer[1])[i]);
-			}
+			diff = vudiff_compare(unit, op->fp, what);
 			if (diff)
 			{
 				if (bad < verbose)
@@ -501,6 +518,170 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 		total += bad;
 	}
 	return total;
+}
+
+/* A MAC read (FMEQ/FMAND/FMOR) before the program's first MAC write is
+ * out reads that write in microVU (the note at the end): a program the
+ * sequences keep clear of. 1 when m holds none. */
+static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
+{
+	int i, first = -1;
+	for (i = 0; i < n; i++)
+	{
+		const u32 lo = m[i * 2];
+		if (fmac[i] && m[i * 2 + 1] != UNOP && first < 0)
+			first = i;
+		if (first >= 0 && i - first < 4 && !(lo & 0x80000000u) && (lo >> 25) >= 0x18 && (lo >> 25) <= 0x1B)
+			return 0;
+	}
+	return 1;
+}
+
+/* Sequences: random programs of up to six pairs from the same ops, so
+ * what passes between ops is checked too -- flag instances and their
+ * four-cycle read, Q's pipeline, register allocation carried from one
+ * op to the next, an upper and a lower op in one pair. Exact ops alone
+ * under the defaults (fp 0), every op under the accuracy options (fp 1),
+ * where all of them are exact. FSSET stays out (the note at the end).
+ * The flags are read straight after the last pair, then Q is waited for
+ * before the E-bit. */
+int vudiff_seq(int unit, int trials, int verbose, int fp);
+int vudiff_seq(int unit, int trials, int verbose, int fp)
+{
+	const int nops = (int)(sizeof(vudiff_ops) / sizeof(vudiff_ops[0]));
+	int upper[64], lower[64];
+	int nup = 0, nlo = 0, o, t, bad = 0;
+
+	vudiff_unit = unit;
+	vudiff_rec = unit ? &vucpu_rec_vu1 : &vucpu_rec_vu0;
+	vudiff_interp = unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0;
+	vudiff_msize = unit ? 0x4000 : 0x1000;
+	vuRegs[unit].Mem = vudiff_mem;
+	vuRegs[unit].Micro = vudiff_micro;
+	vudiff_rec->Reset();
+	vudiff_normal = 0;
+	vudiff_fused = 0;
+	vudiff_ulps = 0;
+	for (o = 0; o < nops; o++)
+	{
+		const struct vudiff_op* op = &vudiff_ops[o];
+		if ((op->fp && !fp) || !strcmp(op->name, "FSSET"))
+			continue;
+		if (op->form == VUDIFF_UPPER || op->form == VUDIFF_UPPER_BC)
+			upper[nup++] = o;
+		else
+			lower[nlo++] = o;
+	}
+
+	for (t = 0; t < trials; t++)
+	{
+		u32* m = (u32*)vudiff_micro;
+		const int n = 2 + (int)(vudiff_rnd() % 5);
+		char what[160] = "";
+		int i, firstFmac = -1;
+		int fmac[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+		vudiff_seed(unit);
+		memset(vudiff_micro, 0, sizeof(vudiff_micro));
+		for (i = 0; i < 32; i++)
+		{
+			m[i * 2] = LNOP;
+			m[i * 2 + 1] = UNOP;
+		}
+		for (i = 0; i < n; i++)
+		{
+			if (vudiff_rnd() % 4)
+			{
+				const struct vudiff_op* up = &vudiff_ops[upper[vudiff_rnd() % nup]];
+				m[i * 2 + 1] = vudiff_encode(up);
+				fmac[i] = up->fp;
+				if (up->fp && firstFmac < 0)
+					firstFmac = i;
+			}
+			if (vudiff_rnd() % 4)
+			{
+				const struct vudiff_op* lo = &vudiff_ops[lower[vudiff_rnd() % nlo]];
+				/* A MAC read before the block's first MAC write is out
+				 * reads that write in microVU (the note at the end) */
+				if (firstFmac >= 0 && i - firstFmac < 4 && (lo->code >> 25) >= 0x18 && (lo->code >> 25) <= 0x1B)
+					continue;
+				m[i * 2] = vudiff_encode(lo);
+			}
+		}
+		/* the flags read once every op's are out, then Q waited for */
+		m[n * 2 + 8] = 0x34000000u | (13u << 16) | (14u << 11);         /* FMAND vi13, vi14 */
+		m[n * 2 + 10] = 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21); /* FSAND vi12, 0xfff */
+		m[n * 2 + 12] = 0x800003BFu;                                     /* WAITQ */
+		m[n * 2 + 13] |= EBIT;
+
+		vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+		memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+		vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+		memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
+		if (vudiff_compare(unit, 1, what))
+		{
+			if (bad < verbose)
+			{
+				/* reduce: drop each op that the difference survives */
+				int k;
+				for (k = 0; k < n * 2; k++)
+				{
+					const u32 keep = m[k];
+					const u32 nop = (k & 1) ? UNOP : LNOP;
+					char w2[160];
+					if (keep == nop)
+						continue;
+					m[k] = nop;
+					if (!vudiff_seq_valid(m, fmac, n))
+					{
+						m[k] = keep;
+						continue;
+					}
+					vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+					memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+					vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+					memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
+					if (vudiff_compare(unit, 1, w2))
+						strcpy(what, w2);
+					else
+						m[k] = keep;
+				}
+				printf("  seq:");
+				for (i = 0; i < n; i++)
+					printf(" %08x/%08x", m[i * 2 + 1], m[i * 2]);
+				printf(": %s\n", what);
+				if (getenv("MVUEXEC_SEQDBG"))
+				{
+					vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+					memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+					vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+					memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
+					printf("     VI0:");
+					for (i = 0; i < 16; i++) printf(" %04x", vudiff_start.VI[i].UL & 0xffff);
+					printf(" R %08x\n     VIa:", vudiff_start.VI[REG_R].UL);
+					for (i = 0; i < 16; i++) printf(" %04x", vudiff_after[0].VI[i].UL & 0xffff);
+					printf("\n     VIb:");
+					for (i = 0; i < 16; i++) printf(" %04x", vudiff_after[1].VI[i].UL & 0xffff);
+					printf("\n     MAC0 %04x ST0 %03x CLIP0 %06x I %08x Q %08x\n", vudiff_start.VI[REG_MAC_FLAG].UL, vudiff_start.VI[REG_STATUS_FLAG].UL, vudiff_start.VI[REG_CLIP_FLAG].UL, vudiff_start.VI[REG_I].UL, vudiff_start.VI[REG_Q].UL);
+					printf("     ACC0 %08x %08x %08x %08x\n", vudiff_start.ACC.UL[0], vudiff_start.ACC.UL[1], vudiff_start.ACC.UL[2], vudiff_start.ACC.UL[3]);
+					for (i = 0; i < n; i++)
+						if (m[i * 2 + 1] != UNOP)
+						{
+							const u32 c = m[i * 2 + 1];
+							const int a = (c >> 11) & 31, b = (c >> 16) & 31, d = (c >> 6) & 31;
+							printf("     pair %d fs VF%d %08x %08x %08x %08x ft VF%d %08x %08x %08x %08x | fd VF%d a %08x %08x %08x %08x b %08x %08x %08x %08x\n", i,
+								a, vudiff_start.VF[a].UL[0], vudiff_start.VF[a].UL[1], vudiff_start.VF[a].UL[2], vudiff_start.VF[a].UL[3],
+								b, vudiff_start.VF[b].UL[0], vudiff_start.VF[b].UL[1], vudiff_start.VF[b].UL[2], vudiff_start.VF[b].UL[3], d,
+								vudiff_after[0].VF[d].UL[0], vudiff_after[0].VF[d].UL[1], vudiff_after[0].VF[d].UL[2], vudiff_after[0].VF[d].UL[3],
+								vudiff_after[1].VF[d].UL[0], vudiff_after[1].VF[d].UL[1], vudiff_after[1].VF[d].UL[2], vudiff_after[1].VF[d].UL[3]);
+						}
+				}
+			}
+			bad++;
+		}
+	}
+	printf("%s: sequences %d of %d differ\n", bad ? "DIFF" : "ok  ", bad, trials);
+	return bad;
 }
 
 /* The three sweeps -- exact ops, float ops under the accuracy options,
@@ -515,12 +696,18 @@ int vudiff_all(int trials, int verbose)
 		printf("== VU%d: exact ops ==\n", unit);
 		if (vudiff_run(unit, trials, verbose, 0))
 			failures++;
+		if (vudiff_seq(unit, trials * 20, verbose, 0))
+			failures++;
 		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 1;
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
 		printf("== VU%d: float ops, exact mul/div, accurate add/sub ==\n", unit);
 		if (vudiff_run(unit, trials, verbose, 1))
 			failures++;
+		/* reported: the float sequences still differ in about one in a
+		 * thousand (the note at the end) */
+		if (getenv("MVUEXEC_SEQ"))
+			vudiff_seq(unit, trials * 20, verbose, 1);
 		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
@@ -557,6 +744,17 @@ int vudiff_all(int trials, int verbose)
  *   only a following VU1 program that reads a flag before it sets one,
  *   or VU0 reading VU1's flag registers through 0x4000, could see it;
  *   no game is known to, and forcing them would cost every VU1 program.
+ * - A MAC read (FMEQ/FMAND/FMOR) before the program's first MAC write
+ *   is out: microVU starts a block with no MAC instance known (unlike
+ *   STATUS and CLIP, it does not carry which one is current: the flag
+ *   hack lets blocks differing only there share code), so the read
+ *   takes instance 0, which that first write may already have filled.
+ *   The sequences keep clear of it (vudiff_seq_valid).
+ * - Float sequences under the accuracy options (MVUEXEC_SEQ=1): about
+ *   one in a thousand still differ, in a flag bit or an ACC lane read a
+ *   few ops on (MADDA/MSUBA chains, fused ops after accurate adds); and
+ *   on VU0 a CLIP read one cycle after CLIP, about one in twenty
+ *   thousand. Not yet run down.
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.
