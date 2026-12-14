@@ -9,6 +9,7 @@
 #ifndef PGS_UTIL_H_
 #define PGS_UTIL_H_
 
+#include <stddef.h>
 #include <stdint.h>
 #include "shaders/data_structures.h"
 
@@ -74,6 +75,26 @@ int pgs_triangle_is_parallelogram_candidate(const VertexPosition *pos, const Ver
 int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttribute *attr,
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
+
+/* The coarse tile size (log2 pixels) a render pass bins its primitives
+ * at: larger as instances x primitives grow, a step smaller when the
+ * pass is super-sampled vertically, and larger again until no
+ * instance's primitive list passes 48 MiB. bb is the first instance's
+ * box (x0, y0, x1, y1), each next one bb_stride bytes on. */
+uint32_t pgs_coarse_tile_size_log2(const ivec4 *bb, size_t bb_stride, uint32_t num_instances,
+	uint32_t num_primitives, uint32_t sampling_rate_y_log2);
+
+/* Whether a frame buffer of psm written through color_write_mask is a
+ * 16-bit channel slice: a 16-bit format, only some of each channel's top
+ * five bits written. */
+int pgs_write_mask_is_16bit_channel_slice(uint32_t psm, uint32_t color_write_mask);
+
+/* A render pass instance's sampling rates (log2, x and y, in and out),
+ * dropped to single samples when textures are not super-sampled with it
+ * (textures_super_sampled 0) and it shuffles channels, reads its own
+ * depth, or writes depth onto its own frame's page (z_onto_frame). */
+void pgs_instance_sampling_rate(int textures_super_sampled, int channel_shuffle, int z_feedback, int z_onto_frame,
+	uint32_t *sampling_rate_x_log2, uint32_t *sampling_rate_y_log2);
 
 /* A palette drawn into the frame as two lines of eight pixels from a
  * 32-bit texture, read from that texture instead: where. row is the

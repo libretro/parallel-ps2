@@ -402,6 +402,92 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- a render pass's binning and sampling ---------------------------- */
+
+uint32_t pgs_coarse_tile_size_log2(const ivec4 *bb, size_t bb_stride, uint32_t num_instances,
+	uint32_t num_primitives, uint32_t sampling_rate_y_log2)
+{
+	const unsigned char *at = (const unsigned char *)bb;
+	uint32_t binning_cost = 0;
+	uint32_t size_log2;
+	uint32_t i;
+
+	for (i = 0; i < num_instances; i++)
+	{
+		const ivec4 *const b = (const ivec4 *)(at + i * bb_stride);
+		const uint32_t tile_width  = (uint32_t)((b->z - b->x) >> PGS_FB_SWIZZLE_WIDTH_LOG2) + 1;
+		const uint32_t tile_height = (uint32_t)((b->w - b->y) >> PGS_FB_SWIZZLE_HEIGHT_LOG2) + 1;
+		binning_cost += tile_width * tile_height * num_primitives;
+	}
+
+	/* somewhat arbitrary: a balance of binning load */
+	if (binning_cost < 10u * 1000u)
+		size_log2 = 3;
+	else if (binning_cost < 10u * 1000u * 1000u)
+		size_log2 = 4;
+	else if (binning_cost < 100u * 1000u * 1000u)
+		size_log2 = 5;
+	else
+		size_log2 = 6;
+	if (sampling_rate_y_log2 != 0 && size_log2 > 3)
+		size_log2 -= 1;
+
+	/* Keep each binning list under Granite's 64 MiB sub-allocation: a
+	 * performance matter only. */
+	for (i = 0; i < num_instances; i++)
+	{
+		const ivec4 *const b = (const ivec4 *)(at + i * bb_stride);
+		const uint32_t coarse_width  = (uint32_t)((b->z - b->x) >> size_log2) + 1;
+		const uint32_t coarse_height = (uint32_t)((b->w - b->y) >> size_log2) + 1;
+		uint64_t list_size = (uint64_t)(coarse_width * coarse_height * num_primitives) * sizeof(uint16_t);
+		while (list_size > 48u * 1024u * 1024u)
+		{
+			size_log2 += 1;
+			list_size /= 4;
+		}
+	}
+	return size_log2;
+}
+
+int pgs_write_mask_is_16bit_channel_slice(uint32_t psm, uint32_t color_write_mask)
+{
+	/* (all or nothing of a channel is not a shuffle a game means) */
+	if (psm != (uint32_t)PSMCT32 && psm != (uint32_t)PSMCT24 && psm != (uint32_t)PSMZ32 && psm != (uint32_t)PSMZ24)
+	{
+		const uint32_t fb_mask = color_write_mask & 0xf8f8f8u;
+		if (fb_mask != 0xf8f8f8u && fb_mask != 0)
+			return 1;
+	}
+	return 0;
+}
+
+void pgs_instance_sampling_rate(int textures_super_sampled, int channel_shuffle, int z_feedback, int z_onto_frame,
+	uint32_t *sampling_rate_x_log2, uint32_t *sampling_rate_y_log2)
+{
+	/* Super-sampled textures (or field-aware rendering) avoid the SSAA
+	 * troubles below; without them: */
+	if (textures_super_sampled)
+		return;
+	if ((*sampling_rate_x_log2 || *sampling_rate_y_log2) && channel_shuffle)
+	{
+		/* a 16-bit shuffle over a 32-bit frame slices a channel: resolving
+		 * that in 16 bits gives nonsense */
+	}
+	else if (z_feedback)
+	{
+		/* super-sampled Z turned to colour and down-sampled bleeds across
+		 * geometry */
+	}
+	else if (z_onto_frame)
+	{
+		/* colour and Z aliased: no normal rendering to super-sample */
+	}
+	else
+		return;
+	*sampling_rate_x_log2 = 0;
+	*sampling_rate_y_log2 = 0;
+}
+
 /* --- palettes drawn as lines, read from their texture ----------------- */
 
 /* A float rounded to float at every step even where the FPU keeps more

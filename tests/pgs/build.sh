@@ -52,6 +52,9 @@
 # pgs_palette_lines_equiv : pgs_forwarded_palette_lines (pgs_util.c)
 #                     against the forwarded-palette line test it replaces:
 #                     two lines drawing a palette from a texture row.
+# pgs_pass_tiling_equiv : pgs_coarse_tile_size_log2 and the per-instance
+#                     sampling decision (pgs_util.c) against the stretch of
+#                     flush_render_pass they replace, thresholds included.
 # pgs_page_tracker_equiv : pgs_page_tracker.c against the C++ page tracker
 #                     it replaces (kept as pgs_page_tracker_reference.*),
 #                     answers, host calls in order and images released;
@@ -214,8 +217,10 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_degenerate_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_palette_lines_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_palette_lines_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_pass_tiling_equiv" "$DIR/pgs_pass_tiling_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_pass_tiling_equiv"
 	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv" \
-	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv"
+	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_pass_tiling_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
 	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
 	$CXX -O2 -std=c++17 $ISA $INC -I"$PGS/Granite/util" -o "$DIR/pgs_page_tracker_equiv" \
@@ -257,8 +262,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_degenerate_equiv"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_lines_equiv" "$DIR/pgs_palette_lines_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_lines_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_pass_tiling_equiv" "$DIR/pgs_pass_tiling_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_pass_tiling_equiv"
 	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv" \
-	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv"
+	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_pass_tiling_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
 	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -I"$PGS/Granite/util" -o "$DIR/a_pgs_page_tracker_equiv" \
