@@ -19,8 +19,10 @@
  * in groups behind texture barriers where no primitive of a group reads
  * what another writes; else from a copy of the target, run by run, the
  * copy refreshed before each run over the texels it reads. Each run takes
- * only its own vertices, its indices rebased onto them. tests/gshwruns2
- * holds these to that C++. */
+ * only its own vertices, its indices rebased onto them; a run reading
+ * nothing an earlier run wrote reads the copy as it is, unrefreshed.
+ * tests/gshwruns holds these to that C++, and every refresh left out to
+ * texels no run before it wrote. */
 
 #include "common/Pcsx2Defs.h"
 #include <string.h>
@@ -78,7 +80,17 @@ static bool hwr_texel(const gs_renderer_hw* r, const union gs_vertex* v, float t
 	return true;
 }
 
-void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax)
+/* Whether two unscaled rects share a texel */
+static bool hwr_overlap(const gs_recti* a, const gs_recti* b)
+{
+	return a->x < b->z && b->x < a->z && a->y < b->w && b->y < a->w;
+}
+
+/* The copy refreshed over the texels vertices [vmin, vmax] read; when
+ * written is given (what the batch's runs drew since the copy was made),
+ * only if they read some of it: elsewhere the copy holds what the target
+ * does already */
+static void hwr_refresh(gs_renderer_hw* r, u32 vmin, u32 vmax, const gs_recti* written)
 {
 	const gs_hw_runs_copy* cp = &r->hw.m_runs_copy;
 	const float tw            = (float)(1 << r->hw.m_cached_ctx.TEX0.TW);
@@ -122,6 +134,8 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax)
 	}
 	if (!(rect.x < rect.z && rect.y < rect.w))
 		return;
+	if (written && !hwr_overlap(&rect, written))
+		return;
 
 	src.x = (float)rect.x / (float)cp->src_size.x;
 	src.y = (float)rect.y / (float)cp->src_size.y;
@@ -134,10 +148,31 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax)
 	dev->m_ops->stretch_rect(dev, HWR_TEX(cp->src), &src, HWR_TEX(cp->dst), &dst, GS_SHADER_CONVERT_COPY, false);
 }
 
-/* Whether two unscaled rects share a texel */
-static bool hwr_overlap(const gs_recti* a, const gs_recti* b)
+void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax)
 {
-	return a->x < b->z && b->x < a->z && a->y < b->w && b->y < a->w;
+	hwr_refresh(r, vmin, vmax, NULL);
+}
+
+/* What vertices [vmin, vmax] draw can write, a pixel out (unscaled) */
+static void hwr_written(const gs_renderer_hw* r, const union gs_vertex* v, u32 vmin, u32 vmax, gs_recti* out)
+{
+	const float ofx = (float)r->gs.m_context->XYOFFSET.OFX;
+	const float ofy = (float)r->gs.m_context->XYOFFSET.OFY;
+	float xmin = 1e30f, ymin = 1e30f, xmax = -1e30f, ymax = -1e30f;
+	u32 i;
+	for (i = vmin; i <= vmax; i++)
+	{
+		const float x = ((float)v[i].f.XYZ.X - ofx) / 16.0f;
+		const float y = ((float)v[i].f.XYZ.Y - ofy) / 16.0f;
+		xmin = pcsx2_min_f(xmin, x);
+		xmax = pcsx2_max_f(xmax, x);
+		ymin = pcsx2_min_f(ymin, y);
+		ymax = pcsx2_max_f(ymax, y);
+	}
+	out->x = (int)gs_floorf(xmin) - 1;
+	out->y = (int)gs_floorf(ymin) - 1;
+	out->z = (int)gs_ceilf(xmax) + 1;
+	out->w = (int)gs_ceilf(ymax) + 1;
 }
 
 /* a's bounds widened over b's */
@@ -301,6 +336,8 @@ void gs_hw_render_runs(gs_renderer_hw* r)
 	const bool shaped = ipp != 0 && prims * ipp == conf->nindices && (!expand || conf->nverts >= prims * vpp);
 	bool each, rebase;
 	u32 seg, p0, p1, k, vmin, vmax;
+	/* what the runs drew so far: the copy is behind the target there only */
+	gs_recti written, run_wr;
 
 	if (r->hw.m_runs_direct)
 	{
@@ -334,6 +371,7 @@ void gs_hw_render_runs(gs_renderer_hw* r)
 	rebase = !expand && r->hw.m_runs_index_cap >= conf->nindices;
 
 	memcpy(saved, conf, sizeof(*saved));
+	memset(&written, 0, sizeof(written));
 	p0  = 0;
 	seg = 0;
 	while (p0 < prims)
@@ -380,7 +418,7 @@ void gs_hw_render_runs(gs_renderer_hw* r)
 			}
 		}
 		if (p0 > 0)
-			gs_hw_refresh_runs_copy(r, vmin, vmax);
+			hwr_refresh(r, vmin, vmax, &written);
 		if (expand || rebase)
 		{
 			conf->verts  = saved->verts + vmin;
@@ -395,6 +433,11 @@ void gs_hw_render_runs(gs_renderer_hw* r)
 		else if (!expand) /* (rebased to 0: the draw's own, lent) */
 			conf->indices = saved->indices + p0 * ipp;
 		dev->m_ops->render_hw(dev, (struct GSHWDrawConfig*)conf);
+		hwr_written(r, saved->verts, vmin, vmax, &run_wr);
+		if (p0 == 0)
+			written = run_wr;
+		else
+			hwr_union(&written, &run_wr);
 		p0 = p1;
 	}
 	memcpy(conf, saved, sizeof(*conf));

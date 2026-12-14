@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <memalign.h>
 #include <libretro.h>
 #include "common/Pcsx2Defs.h"
@@ -70,6 +71,7 @@ typedef struct side
 } side;
 static side s_side[2];
 static int s_cur;
+static u32 s_left_out, s_ref_copies; /* copies the C leaves out, of the reference's */
 
 /* A pointer of either side as a position: which buffer, at what */
 static u32 hwr_where(const void* p)
@@ -134,6 +136,32 @@ static void hwr_hash_bytes(const void* p, size_t n)
 		hwr_hash(((const u8*)p)[i]);
 }
 
+/* What each side asked of the device, in order: draws, copies and the
+ * rest, each with a hash of its arguments; a copy's texels, and a draw's
+ * pixels (the vertices its indices use, a pixel out) */
+#define EVCAP 1024
+typedef struct hwr_event
+{
+	u32 kind; /* 0 draw, 1 copy, 2 other */
+	u32 hash;
+	gs_recti rect;
+} hwr_event;
+static hwr_event s_ev[2][EVCAP];
+static u32 s_nev[2];
+static void hwr_event_add(u32 kind, u32 hash, const gs_recti* rc)
+{
+	hwr_event* e;
+	if (s_nev[s_cur] >= EVCAP)
+		return;
+	e = &s_ev[s_cur][s_nev[s_cur]++];
+	e->kind = kind;
+	e->hash = hash;
+	if (rc)
+		e->rect = *rc;
+	else
+		memset(&e->rect, 0, sizeof(e->rect));
+}
+
 /* The device */
 static u64 s_dev_rng;
 static int s_rt_fail;
@@ -145,8 +173,31 @@ static void hwr_render_hw(gs_device* dev, struct GSHWDrawConfig* config)
 {
 	gs_hw_draw_config* c = (gs_hw_draw_config*)config;
 	gs_hw_draw_config n;
-	u32 i;
+	gs_recti wr;
+	u32 i, saved = s_calls;
 	(void)dev;
+	/* the pixels it can write: its vertices as its indices use them */
+	{
+		const gs_drawing_context* ctx = s_side[s_cur].ctx;
+		const float ofx = (float)ctx->XYOFFSET.OFX, ofy = (float)ctx->XYOFFSET.OFY;
+		const bool expand = c->vs.expand != GS_HW_VS_EXPAND_NONE;
+		const u32 nv = expand ? c->nverts : c->nindices;
+		float xmin = 1e30f, ymin = 1e30f, xmax = -1e30f, ymax = -1e30f;
+		for (i = 0; i < nv; i++)
+		{
+			const union gs_vertex* v = &c->verts[expand ? i : c->indices[i]];
+			const float x = ((float)v->f.XYZ.X - ofx) / 16.0f, y = ((float)v->f.XYZ.Y - ofy) / 16.0f;
+			if (x < xmin) xmin = x;
+			if (x > xmax) xmax = x;
+			if (y < ymin) ymin = y;
+			if (y > ymax) ymax = y;
+		}
+		wr.x = (int)floor(xmin) - 1;
+		wr.y = (int)floor(ymin) - 1;
+		wr.z = (int)ceil(xmax) + 1;
+		wr.w = (int)ceil(ymax) + 1;
+	}
+	s_calls = 0;
 	hwr_hash(101u);
 	hwr_normalise(&n, c);
 	hwr_hash_bytes(&n, sizeof(n));
@@ -170,11 +221,25 @@ static void hwr_render_hw(gs_device* dev, struct GSHWDrawConfig* config)
 		off = (u32)(s_dev_rng >> 24) % (u32)sizeof(c->ps);
 		((u8*)&c->ps)[off] ^= (u8)(s_dev_rng >> 8);
 	}
+	hwr_event_add(0, s_calls, &wr);
+	s_calls = saved;
 }
 static void hwr_stretch_rect(gs_device* dev, gs_texture* sTex, const gs_rectf* sRect, gs_texture* dTex, const gs_rectf* dRect,
 	int shader, bool linear)
 {
+	u32 saved = s_calls;
+	gs_recti rd;
 	(void)dev;
+	/* the texels it copies, back from the rect's fractions of the source */
+	{
+		const gs_point sz = s_side[s_cur].r->hw.m_runs_copy.src_size;
+		rd.x = (int)floor(sRect->x * (float)sz.x + 0.5f);
+		rd.y = (int)floor(sRect->y * (float)sz.y + 0.5f);
+		rd.z = (int)floor(sRect->z * (float)sz.x + 0.5f);
+		rd.w = (int)floor(sRect->w * (float)sz.y + 0.5f);
+	}
+	(void)sTex;
+	s_calls = 0;
 	hwr_hash(103u);
 	hwr_hash(hwr_where(sTex));
 	hwr_hash(hwr_fbits(sRect->x));
@@ -188,6 +253,8 @@ static void hwr_stretch_rect(gs_device* dev, gs_texture* sTex, const gs_rectf* s
 	hwr_hash(hwr_fbits(dRect->w));
 	hwr_hash((u32)shader);
 	hwr_hash(linear ? 107u : 109u);
+	hwr_event_add(1, s_calls, &rd);
+	s_calls = saved;
 }
 gs_texture* gs_device_create_render_target(gs_device* dev, int w, int h, unsigned format, bool clear)
 {
@@ -497,6 +564,7 @@ int main(int argc, char** argv)
 			s_dev_rng = 0x5151ull ^ seed;
 			s_cur     = 0;
 			s_calls   = 0;
+			s_nev[0]  = s_nev[1] = 0;
 			gs_hw_render_runs(s_side[0].r);
 			ca = s_calls;
 			s_dev_rng = 0x5151ull ^ seed;
@@ -516,6 +584,45 @@ int main(int argc, char** argv)
 			bad |= (memcmp(&na, &nb, sizeof(na)) != 0) << 1;
 			bad |= (ca != cb) << 2;
 			{
+				/* The C's events: the reference's but for copies left out,
+				 * each after a draw and of texels no draw before it wrote */
+				u32 i = 0, j = 0, d;
+				gs_recti wu;
+				bool any = false;
+				memset(&wu, 0, sizeof(wu));
+				while (i < s_nev[1])
+				{
+					const hwr_event* e = &s_ev[1][i];
+					if (j < s_nev[0] && s_ev[0][j].kind == e->kind && s_ev[0][j].hash == e->hash)
+						j++;
+					else if (e->kind == 1 && any
+						&& !(e->rect.x < wu.z && wu.x < e->rect.z && e->rect.y < wu.w && wu.y < e->rect.w))
+						s_left_out++;
+					else
+					{
+						bad |= 1 << 6;
+						break;
+					}
+					if (e->kind == 0)
+					{
+						if (!any)
+							wu = e->rect;
+						else
+						{
+							if (e->rect.x < wu.x) wu.x = e->rect.x;
+							if (e->rect.y < wu.y) wu.y = e->rect.y;
+							if (e->rect.z > wu.z) wu.z = e->rect.z;
+							if (e->rect.w > wu.w) wu.w = e->rect.w;
+						}
+						any = true;
+					}
+					i++;
+				}
+				bad |= (j != s_nev[0]) << 6;
+				for (d = 0; d < s_nev[1]; d++)
+					s_ref_copies += s_ev[1][d].kind == 1;
+			}
+			{
 				const gs_hw_runs_copy* x = &s_side[0].r->hw.m_runs_copy;
 				const gs_hw_runs_copy* y = &s_side[1].r->hw.m_runs_copy;
 				bad |= (hwr_where(x->src) != hwr_where(y->src) || hwr_where(x->dst) != hwr_where(y->dst)
@@ -530,7 +637,8 @@ int main(int argc, char** argv)
 	}
 	side_free(&s_side[0]);
 	side_free(&s_side[1]);
-	printf("%s: gshwruns, %u batches (%u in place, %u from a whole copy), %u contexts (%u drawable), %u differ\n",
-		fails ? "FAIL" : "PASS", draws, inplace, copies, n - draws, can, fails);
+	printf("%s: gshwruns, %u batches (%u in place, %u from a whole copy; %u of %u copies left out), %u contexts "
+		"(%u drawable), %u differ\n",
+		fails ? "FAIL" : "PASS", draws, inplace, copies, s_left_out, s_ref_copies, n - draws, can, fails);
 	return fails != 0;
 }
