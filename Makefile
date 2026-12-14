@@ -553,16 +553,6 @@ ifeq ($(IS_ARM64), 1)
    IS_X86 =
 endif
 
-# The C89 macro core is the default emitter; pass C89_EMITTER=0 to build the
-# original C++ reference implementation. Set BEFORE the include: the source
-# exclusion in Makefile.common reads it.
-C89_EMITTER ?= 1
-
-# Opt-in A/B verification scaffolding; the flag becomes a define next to
-# PCSX2_C89_EMITTER below -- appending to COMMON_FLAGS here, before the
-# include, silently did nothing, the same trap the C89_EMITTER placement
-# comment above already warns about from the other direction.
-XE_AB ?= 0
 
 ifeq ($(HAVE_PCAP), 1)
    FLAGS   += -DHAVE_PCAP
@@ -913,25 +903,6 @@ ifneq (,$(fpic))
    # Makefile build in line.
    fpic += -fvisibility=hidden -fvisibility-inlines-hidden
 endif
-
-# Route the x86 emitter's encoding through the C89 macro core in
-# common/emitter/c89emit.h, behind the header-only shim, instead of the
-# out-of-line C++ implementations. Off by default.
-#
-# Toggling this needs a clean build. It changes header content rather than any
-# source file, so make will not rebuild translation units that only include
-# the emitter transitively, and the switched objects define their instruction
-# objects with internal linkage. A stale object then fails to link against
-# x86Emitter::xMOV and friends -- loudly, which is the good outcome, but only
-# after a full compile.
-ifeq ($(C89_EMITTER), 1)
-   CXXFLAGS += -DPCSX2_C89_EMITTER
-endif
-
-# XE_AB=1: compile both the C89 body and the replaced C++ call into every
-# converted site, runtime-selected by PCSX2_XE_CPP=1, for the emission-hash
-# oracle. Roughly +40% text and real compile time in the recompiler TUs;
-# verification workflow only, never release.
 
 LDFLAGS += $(fpic) $(SHARED)
 # Opt-in EE recompiler profiling. Off by default and entirely inside

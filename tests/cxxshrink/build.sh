@@ -43,6 +43,30 @@ cxx_sources() {
 		LC_ALL=C sort | LC_ALL=C comm -23 - "$TMP/reach"
 }
 
+# C++ sources a build file names wherever they are, under any option: a
+# unit compiled from outside pcsx2/, common/ and libretro/, or only when a
+# switch is flipped, is C++ in the core all the same. (The reference
+# emitter sat in tests/emitter behind C89_EMITTER=0, unseen by the scan
+# above.) The Makefiles' paths start at the root; a CMakeLists.txt's are
+# its own directory's.
+build_listed() {
+	(cd "$1" && {
+		for mk in Makefile Makefile.common; do
+			[ -f "$mk" ] && grep -ohE '[A-Za-z0-9_./$(){}-]+\.(cpp|cc|cxx)\b' "$mk" |
+				sed -e 's|^\$(CORE_DIR)/||' -e 's|^\$(LRPS2_DIR)/|pcsx2/|'
+		done
+		find . \( -name 3rdparty -o -name .git -o -name tests \) -prune -o -name CMakeLists.txt -print |
+		while read -r cm; do
+			d=$(dirname "$cm")
+			grep -ohE '[A-Za-z0-9_./${}-]+\.(cpp|cc|cxx)\b' "$cm" |
+				sed -e 's|^\${CMAKE_CURRENT_SOURCE_DIR}/||' -e 's|^\${CMAKE_SOURCE_DIR}/|/|' |
+				while read -r f; do
+					case "$f" in /*) echo "${f#/}" ;; *) echo "$d/$f" ;; esac
+				done
+		done
+	} | xargs -r realpath -m --relative-to=. | grep -vE '^(3rdparty|deps)/' | LC_ALL=C sort -u | existing "$1")
+}
+
 # compare <found> <listed>: reports and fails on any difference
 compare() {
 	NEW=$(LC_ALL=C comm -23 "$1" "$2")
@@ -82,7 +106,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "== C++ in the core only shrinks =="
 c_reach "$ROOT"
-cxx_sources "$ROOT" > "$TMP/found"
+cxx_sources "$ROOT" > "$TMP/scanned"
+build_listed "$ROOT" > "$TMP/built"
+LC_ALL=C sort -u "$TMP/scanned" "$TMP/built" > "$TMP/found"
 compare "$TMP/found" "$LIST"
 echo "  $(wc -l < "$LIST") C++ sources left"
 

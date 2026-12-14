@@ -1,6 +1,6 @@
 /* c89compat.h -- the surviving C++-side pieces after the veneer cut.
  *
- * Under PCSX2_C89_EMITTER, x86emitter.h includes x86types.h, this header,
+ * x86emitter.h includes x86types.h, this header,
  * c89ops.h -- NOT the reference emitter and NOT the
  * shim. This header carries the handful of names converted code still
  * spells the C++ way, each either pure metadata or emitting through the

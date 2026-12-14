@@ -34,9 +34,7 @@
 
 /* Every recompiler emits through c89ops.h; the few C++-spelled survivors
  * (forward-jump typedefs, xInvertCond) live in c89compat.h with C89-backed
- * bodies. The reference emitter -- the instruction veneer, the shim, and
- * the object type system -- lives under tests/emitter/reference/ and is
- * compiled only by the byte suites, which include it explicitly. */
+ * bodies. The encodings are held to GNU as by tests/emitter. */
 #include "c89compat.h"
 #include "c89ops.h"
 

@@ -112,9 +112,7 @@ extern PCSX2_THREAD_LOCAL XMMSSEType g_xmmtypes[iREGCNT_XMM] PCSX2_TLS_INITIAL_E
 	(p) += sizeof(u64); \
 }
 
-/* Emitter core: the cursor, the SIMD-type tag, and the Jcc enum. No
- * namespace -- the reference emitter's object world is what needed one, and
- * that lives under tests/emitter/reference now. */
+/* Emitter core: the cursor, the SIMD-type tag, and the Jcc enum. */
 /* Win32 requires 32 bytes of shadow stack in the caller's frame. */
 #ifdef _WIN32
 #define SHADOW_STACK_SIZE 32

@@ -13,15 +13,7 @@ endif()
 # Project Name
 project(Pcsx2)
 option(PCAP "Build the libpcap ethernet backend for DEV9 (hard-links libpcap on POSIX)" OFF)
-option(C89_EMITTER "Emit through the C89 macro core (header-only); OFF builds the C++ reference emitter instead" ON)
-option(XE_AB "Shadow-compare verification: every converted emission is byte-checked against the C++ twin at the same address (verification builds only)" OFF)
 option(PROFILER "Build the per-subsystem wall-time profiler; prints a breakdown every 60 frames. Off by default: no sources, no symbols, no overhead" OFF)
-if(XE_AB)
-	add_compile_definitions(PCSX2_XE_AB)
-endif()
-if(C89_EMITTER)
-	add_compile_definitions(PCSX2_C89_EMITTER)
-endif()
 
 # Variable to check that people use the good file
 set(TOP_CMAKE_WAS_SOURCED TRUE)

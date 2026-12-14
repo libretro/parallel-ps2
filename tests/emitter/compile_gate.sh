@@ -8,14 +8,14 @@
 # recompiler header appears, add it here.
 D=$(pwd)
 INC="-I$D -I$D/pcsx2 -I$D/pcsx2/x86 -I$D/common -I$D/common/include -I$D/libretro -I$D/libretro/libretro-common/include -I$D/3rdparty -I$D/3rdparty/include"
-DEFS="-DGIT_VERSION=\"\" -D_GNU_SOURCE -DWANT_THREADING -DHAVE_THREADS -D__LIBRETRO__ -D_FILE_OFFSET_BITS=64 -DMULTI_ISA_SHARED_COMPILATION -DNDEBUG -msse -msse2 -msse4.1 -mfxsr -msse3 -std=c++17 -fno-rtti -fno-exceptions -fPIC -fno-semantic-interposition"
+DEFS="-DGIT_VERSION=\"\" -D_GNU_SOURCE -DWANT_THREADING -DHAVE_THREADS -D__LIBRETRO__ -D_FILE_OFFSET_BITS=64 -DMULTI_ISA_SHARED_COMPILATION -DNDEBUG -msse -msse2 -mfxsr -msse3 -std=c++17 -fno-rtti -fno-exceptions -fPIC -fno-semantic-interposition"
 FLAG="$1"
 fail=0; n=0
 CDEFS=$(echo "$DEFS" | sed 's/-std=c++17 -fno-rtti -fno-exceptions //')
 # C translation units (the EE/IOP recompilers) build as C89 with GNU
 # extensions; a late declaration is an error here so MSVC-C89 never sees one.
 CFL="-std=gnu89 -Werror=declaration-after-statement -I$D/pcsx2/x86/ix86-32"
-for f in $(grep -rl "x86emitter.h\|x86types.h\|iR5900.h\|iR3000A.h\|c89ops.h\|microVU" pcsx2 common --include=*.cpp --include=*.c 2>/dev/null | grep -v arm64 | sort) tests/emitter/reference/*.cpp; do
+for f in $(grep -rl "x86emitter.h\|x86types.h\|iR5900.h\|iR3000A.h\|c89ops.h\|microVU" pcsx2 common --include=*.cpp --include=*.c 2>/dev/null | grep -v arm64 | sort); do
   n=$((n+1))
   case "$f" in
     *.c) cmd="gcc -fsyntax-only $FLAG $CFL $CDEFS $INC" ;;
