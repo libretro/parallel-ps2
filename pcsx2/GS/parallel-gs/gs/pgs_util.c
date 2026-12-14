@@ -402,6 +402,67 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- a texture as its upload sees it --------------------------------- */
+
+#define PGS_TEX0_TCC_SHIFT  34
+#define PGS_TEX0_TFX_SHIFT  35
+#define PGS_TEX0_CBP_SHIFT  37
+#define PGS_TEX0_CPSM_SHIFT 51
+#define PGS_TEX0_CSM_SHIFT  55
+#define PGS_TEX0_CSA_SHIFT  56
+#define PGS_TEX0_CLD_SHIFT  61
+#define PGS_TEX0_FIELD(shift, width) ((((uint64_t)1 << (width)) - 1) << (shift))
+#define PGS_TEX0_CPSM(r) PGS_REG(r, PGS_TEX0_CPSM_SHIFT, 4)
+#define PGS_TEX0_CSA(r)  PGS_REG(r, PGS_TEX0_CSA_SHIFT, 5)
+
+uint32_t pgs_texture_upload_tex0(uint64_t tex0, uint64_t *upload_tex0, int *uses_texa)
+{
+	const uint32_t psm = PGS_TEX0_PSM(tex0);
+	uint32_t cpsm      = PGS_TEX0_CPSM(tex0);
+	uint32_t csa_mask  = 0;
+
+	/* a CT24 palette, which the GS does not have, read as CT32 */
+	if (cpsm == (uint32_t)PSMCT24)
+	{
+		cpsm = PSMCT32;
+		tex0 = (tex0 & ~PGS_TEX0_FIELD(PGS_TEX0_CPSM_SHIFT, 4)) | (uint64_t)cpsm << PGS_TEX0_CPSM_SHIFT;
+	}
+
+	*uses_texa = 0;
+	if (is_palette_format(psm))
+	{
+		/* (CT32 and CT16(S) the only palette formats) */
+		if (cpsm != (uint32_t)PSMCT32)
+			*uses_texa = 1;
+		else
+			tex0 &= ~((uint64_t)16 << PGS_TEX0_CSA_SHIFT);
+
+		csa_mask = (psm == (uint32_t)PSMT8 || psm == (uint32_t)PSMT8H) ? 0xffffu : 1u;
+		csa_mask <<= PGS_TEX0_CSA(tex0);
+
+		/* 32-bit colour reads the upper bank as well */
+		if (cpsm == (uint32_t)PSMCT32)
+		{
+			csa_mask &= 0xffffu;
+			csa_mask |= csa_mask << 16;
+		}
+	}
+	else
+	{
+		/* no palette to care about */
+		tex0 &= ~(PGS_TEX0_FIELD(PGS_TEX0_CPSM_SHIFT, 4) | PGS_TEX0_FIELD(PGS_TEX0_CSA_SHIFT, 5));
+		if (psm != (uint32_t)PSMCT32 && psm != (uint32_t)PSMZ32)
+			*uses_texa = 1;
+	}
+
+	/* shading's (TCC, TFX) and the palette load's (CBP, CSM, CLD) */
+	tex0 &= ~(PGS_TEX0_FIELD(PGS_TEX0_TCC_SHIFT, 1) | PGS_TEX0_FIELD(PGS_TEX0_TFX_SHIFT, 2)
+		| PGS_TEX0_FIELD(PGS_TEX0_CBP_SHIFT, 14) | PGS_TEX0_FIELD(PGS_TEX0_CSM_SHIFT, 1)
+		| PGS_TEX0_FIELD(PGS_TEX0_CLD_SHIFT, 3));
+	*upload_tex0 = tex0;
+	return csa_mask;
+}
+
 /* --- a render pass's binning and sampling ---------------------------- */
 
 uint32_t pgs_coarse_tile_size_log2(const ivec4 *bb, size_t bb_stride, uint32_t num_instances,

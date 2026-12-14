@@ -76,6 +76,15 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* A texture's TEX0 as its upload sees it: what only shading (TCC, TFX)
+ * or the palette's own load (CBP, CSM, CLD) reads cleared, a CT24
+ * palette format read as CT32, and for a format with no palette the
+ * palette fields cleared too; a 32-bit palette's CSA to its 16 banks.
+ * *uses_texa: whether TEXA is part of the texture (a 16-bit palette, or
+ * a 24- or 16-bit format with none). Returns the CLUT banks it reads,
+ * a bit each (0 with no palette). */
+uint32_t pgs_texture_upload_tex0(uint64_t tex0, uint64_t *upload_tex0, int *uses_texa);
+
 /* The coarse tile size (log2 pixels) a render pass bins its primitives
  * at: larger as instances x primitives grow, a step smaller when the
  * pass is super-sampled vertically, and larger again until no

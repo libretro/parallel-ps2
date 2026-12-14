@@ -1421,65 +1421,22 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	desc.clamp = ctx.clamp;
 	desc.samples = 1;
 
-	uint32_t psm = uint32_t(desc.tex0.desc.PSM);
-	uint32_t cpsm = uint32_t(desc.tex0.desc.CPSM);
+	// Disregard what does not affect the upload; the CLUT banks read.
+	int uses_texa;
+	uint64_t upload_tex0;
+	uint32_t csa_mask = pgs_texture_upload_tex0(ctx.tex0.bits, &upload_tex0, &uses_texa);
+	desc.tex0.bits = upload_tex0;
+	if (uses_texa)
+		desc.texa = registers.texa;
 
-	// Fixup buggy case with PSMCT24, which is not supported.
-	if (cpsm == PSMCT24)
-	{
-		cpsm = PSMCT32;
-		desc.tex0.desc.CPSM = PSMCT32;
-	}
-
-	uint32_t csa_mask = 0;
-
+	const uint32_t psm = uint32_t(desc.tex0.desc.PSM);
 	if (is_palette_format(psm))
 	{
 		desc.palette_bank = render_pass.clut_instance;
 		desc.latest_palette_bank = render_pass.latest_clut_instance;
-
-		// Only allowed CPSM formats are CT32 and CT16(S).
-		if (cpsm != PSMCT32)
-			desc.texa = registers.texa;
-		else
-			desc.tex0.desc.CSA &= 15;
-
-		if (psm == PSMT8 || psm == PSMT8H)
-			csa_mask = 0xffffu;
-		else
-			csa_mask = 1u;
-
-		csa_mask <<= uint32_t(desc.tex0.desc.CSA);
-
-		// For 32-bit color, read upper CLUT bank as well.
-		if (cpsm == PSMCT32)
-		{
-			csa_mask &= 0xffff;
-			csa_mask |= csa_mask << 16;
-		}
-
 		// Lock the current CLUT upload as sensitive.
 		renderer.mark_clut_read(render_pass.clut_instance);
 	}
-	else
-	{
-		// Don't care about palette.
-		desc.tex0.desc.CPSM = 0;
-		desc.tex0.desc.CSA = 0;
-		// TODO: May be possible to replace TEXA with image view swizzle if 0 or 0xff.
-		// 0x80 is more common alpha value on PS2 though, so probably not worth the hassle.
-		if (psm != PSMCT32 && psm != PSMZ32)
-			desc.texa = registers.texa;
-	}
-
-	// Only affects shading
-	desc.tex0.desc.TCC = 0;
-	desc.tex0.desc.TFX = 0;
-
-	// Only affects palette upload
-	desc.tex0.desc.CBP = 0;
-	desc.tex0.desc.CSM = 0;
-	desc.tex0.desc.CLD = 0;
 
 	// As a general rule we should cache a texture long term which allows us to track COPY hazards properly,
 	// but in feedback scenarios where there is overlap between
