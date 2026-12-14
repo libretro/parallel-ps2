@@ -600,7 +600,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/memory_allocator.c \
 	$(GRANITE_DIR)/vulkan/render_pass.c \
 	$(GRANITE_DIR)/vulkan/buffer_pool.c \
-	$(GRANITE_DIR)/vulkan/descriptor_set.c
+	$(GRANITE_DIR)/vulkan/descriptor_set.c \
+	$(GRANITE_DIR)/vulkan/pipeline_layout.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the

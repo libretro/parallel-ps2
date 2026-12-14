@@ -54,6 +54,8 @@ typedef struct granite_set_bindings
 	uint32_t input_attachment_mask;
 	uint32_t sampler_mask;
 	uint32_t separate_image_mask;
+	/* samplers baked into the layout: no update template entry */
+	uint32_t immutable_sampler_mask;
 	uint8_t array_size[GRANITE_NUM_BINDINGS];
 } granite_set_bindings;
 

@@ -2844,18 +2844,7 @@ DescriptorSetAllocator::DescriptorSetAllocator(Util::Hash hash, Device *device_,
 	: IntrusiveHashMapEnabled<DescriptorSetAllocator>(hash)
 	, device(device_)
 {
-	granite_set_bindings bindings;
-	bindings.sampled_image_mask = layout.sampled_image_mask;
-	bindings.storage_image_mask = layout.storage_image_mask;
-	bindings.uniform_buffer_mask = layout.uniform_buffer_mask;
-	bindings.storage_buffer_mask = layout.storage_buffer_mask;
-	bindings.sampled_texel_buffer_mask = layout.sampled_texel_buffer_mask;
-	bindings.storage_texel_buffer_mask = layout.storage_texel_buffer_mask;
-	bindings.input_attachment_mask = layout.input_attachment_mask;
-	bindings.sampler_mask = layout.sampler_mask;
-	bindings.separate_image_mask = layout.separate_image_mask;
-	for (unsigned i = 0; i < VULKAN_NUM_BINDINGS; i++)
-		bindings.array_size[i] = layout.meta[i].array_size;
+	const granite_set_bindings bindings = granite_bindings_from(layout);
 
 	const auto &features = device->get_device_features();
 	if (!granite_descriptor_allocator_init(

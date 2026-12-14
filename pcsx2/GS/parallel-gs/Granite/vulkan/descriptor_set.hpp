@@ -63,6 +63,25 @@ struct DescriptorSetLayout
 	enum { UNSIZED_ARRAY = 0x7f };
 };
 
+/* A layout's bindings as the C takes them (descriptor_set.h) */
+static inline granite_set_bindings granite_bindings_from(const DescriptorSetLayout &layout)
+{
+	granite_set_bindings bindings;
+	bindings.sampled_image_mask = layout.sampled_image_mask;
+	bindings.storage_image_mask = layout.storage_image_mask;
+	bindings.uniform_buffer_mask = layout.uniform_buffer_mask;
+	bindings.storage_buffer_mask = layout.storage_buffer_mask;
+	bindings.sampled_texel_buffer_mask = layout.sampled_texel_buffer_mask;
+	bindings.storage_texel_buffer_mask = layout.storage_texel_buffer_mask;
+	bindings.input_attachment_mask = layout.input_attachment_mask;
+	bindings.sampler_mask = layout.sampler_mask;
+	bindings.separate_image_mask = layout.separate_image_mask;
+	bindings.immutable_sampler_mask = layout.immutable_sampler_mask;
+	for (unsigned i = 0; i < VULKAN_NUM_BINDINGS; i++)
+		bindings.array_size[i] = layout.meta[i].array_size;
+	return bindings;
+}
+
 static const unsigned VULKAN_NUM_SETS_PER_POOL = GRANITE_SETS_PER_POOL;
 static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
 

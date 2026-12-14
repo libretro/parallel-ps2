@@ -31,248 +31,29 @@ using namespace Util;
 
 namespace Vulkan
 {
-void PipelineLayout::init_legacy()
-{
-	VkDescriptorSetLayout layouts[VULKAN_NUM_DESCRIPTOR_SETS] = {};
-	unsigned num_sets = 0;
-	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
-	{
-		set_allocators[i] = device->request_descriptor_set_allocator(layout.sets[i], layout.stages_for_bindings[i]);
-		layouts[i] = set_allocators[i]->get_layout_for_pool();
-		if (layout.descriptor_set_mask & (1u << i))
-		{
-			num_sets = i + 1;
-
-			// Assume the last set index in layout is the highest frequency update one, make that push descriptor if possible.
-			// Only one descriptor set can be push descriptor.
-			bool has_push_layout = set_allocators[i]->get_layout_for_push() != VK_NULL_HANDLE;
-			if (has_push_layout)
-				push_set_index = i;
-		}
-	}
-
-	if (push_set_index != UINT32_MAX)
-		layouts[push_set_index] = set_allocators[push_set_index]->get_layout_for_push();
-
-	if (num_sets > VULKAN_NUM_DESCRIPTOR_SETS)
-		LOGE("Number of sets %u exceeds limit of %u.\n", num_sets, VULKAN_NUM_DESCRIPTOR_SETS);
-
-	VkPipelineLayoutCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-	if (num_sets)
-	{
-		info.setLayoutCount = num_sets;
-		info.pSetLayouts = layouts;
-	}
-
-	if (layout.push_constant_range.stageFlags != 0)
-	{
-		info.pushConstantRangeCount = 1;
-		info.pPushConstantRanges = &layout.push_constant_range;
-	}
-
-	auto &table = device->get_device_table();
-	if (table.vkCreatePipelineLayout(device->get_device(), &info, nullptr, &pipe_layout) != VK_SUCCESS)
-		LOGE("Failed to create pipeline layout.\n");
-
-	create_update_templates();
-}
-
 PipelineLayout::PipelineLayout(Hash hash, Device *device_, const CombinedResourceLayout &layout_)
 	: IntrusiveHashMapEnabled<PipelineLayout>(hash)
 	, device(device_)
 	, layout(layout_)
 {
-	init_legacy();
-}
-
-void PipelineLayout::create_update_templates()
-{
-	auto &table = device->get_device_table();
-	for (unsigned desc_set = 0; desc_set < VULKAN_NUM_DESCRIPTOR_SETS; desc_set++)
+	VkDescriptorSetLayout pool_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
+	VkDescriptorSetLayout push_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
+	granite_set_bindings sets[VULKAN_NUM_DESCRIPTOR_SETS];
+	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
 	{
-		if ((layout.descriptor_set_mask & (1u << desc_set)) == 0)
-			continue;
-		if ((layout.bindless_descriptor_set_mask & (1u << desc_set)) != 0)
-			continue;
-
-		VkDescriptorUpdateTemplateEntry update_entries[VULKAN_NUM_BINDINGS];
-		uint32_t update_count = 0;
-
-		auto &set_layout = layout.sets[desc_set];
-
-		for_each_bit(set_layout.uniform_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			// Work around a RenderDoc capture bug where descriptorCount > 1 is not handled correctly.
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, buffer) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.storage_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, buffer) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.sampled_texel_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, buffer_view.handle) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.storage_texel_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, buffer_view.handle) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.sampled_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, image) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.separate_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, image) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.sampler_mask & ~set_layout.immutable_sampler_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, image) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.storage_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, image) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		for_each_bit(set_layout.input_attachment_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
-			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
-			for (unsigned i = 0; i < array_size; i++)
-			{
-				auto &entry = update_entries[update_count++];
-				entry.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
-				entry.dstBinding = binding;
-				entry.dstArrayElement = i;
-				entry.descriptorCount = 1;
-				entry.offset = offsetof(ResourceBinding, image) + sizeof(ResourceBinding) * (binding + i);
-				entry.stride = sizeof(ResourceBinding);
-			}
-		});
-
-		VkDescriptorUpdateTemplateCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO };
-		info.pipelineLayout = pipe_layout;
-
-		if (desc_set == push_set_index)
-		{
-			info.descriptorSetLayout = set_allocators[desc_set]->get_layout_for_push();
-			info.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS;
-		}
-		else
-		{
-			info.descriptorSetLayout = set_allocators[desc_set]->get_layout_for_pool();
-			info.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
-		}
-
-		info.set = desc_set;
-		info.descriptorUpdateEntryCount = update_count;
-		info.pDescriptorUpdateEntries = update_entries;
-		info.pipelineBindPoint = (layout.stages_for_sets[desc_set] & VK_SHADER_STAGE_COMPUTE_BIT) ?
-				VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
-
-		if (table.vkCreateDescriptorUpdateTemplate(device->get_device(), &info, nullptr,
-		                                           &update_template[desc_set]) != VK_SUCCESS)
-		{
-			LOGE("Failed to create descriptor update template.\n");
-		}
+		set_allocators[i] = device->request_descriptor_set_allocator(layout.sets[i], layout.stages_for_bindings[i]);
+		pool_layouts[i] = set_allocators[i]->get_layout_for_pool();
+		push_layouts[i] = set_allocators[i]->get_layout_for_push();
+		sets[i] = granite_bindings_from(layout.sets[i]);
 	}
+	granite_pipeline_layout_create(device->get_device(), &device->get_device_table(), layout.descriptor_set_mask,
+	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, sets,
+	                               layout.stages_for_sets, &layout.push_constant_range, &pipeline_layout);
 }
 
 PipelineLayout::~PipelineLayout()
 {
-	auto &table = device->get_device_table();
-	if (pipe_layout != VK_NULL_HANDLE)
-		table.vkDestroyPipelineLayout(device->get_device(), pipe_layout, nullptr);
-
-	for (auto &update : update_template)
-		if (update != VK_NULL_HANDLE)
-			table.vkDestroyDescriptorUpdateTemplate(device->get_device(), update, nullptr);
+	granite_pipeline_layout_destroy(device->get_device(), &device->get_device_table(), &pipeline_layout);
 }
 
 // Implicitly also checks for endian issues.
@@ -308,13 +89,7 @@ Shader::Shader(Hash hash, Device *device_, const uint32_t *data, size_t size,
 	: IntrusiveHashMapEnabled<Shader>(hash)
 	, device(device_)
 {
-	VkShaderModuleCreateInfo info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-	info.codeSize = size;
-	info.pCode = data;
-
-	auto &table = device->get_device_table();
-	if (table.vkCreateShaderModule(device->get_device(), &info, nullptr, &module) != VK_SUCCESS)
-		LOGE("Failed to create shader module.\n");
+	module = granite_shader_module_create(device->get_device(), &device->get_device_table(), data, size);
 
 	if (resource_layout)
 		layout = *resource_layout;
@@ -325,9 +100,7 @@ Shader::Shader(Hash hash, Device *device_, const uint32_t *data, size_t size,
 
 Shader::~Shader()
 {
-	auto &table = device->get_device_table();
-	if (module)
-		table.vkDestroyShaderModule(device->get_device(), module, nullptr);
+	granite_shader_module_destroy(device->get_device(), &device->get_device_table(), module);
 }
 
 void Program::set_shader(ShaderStage stage, Shader *handle)

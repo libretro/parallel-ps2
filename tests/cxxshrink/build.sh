@@ -7,7 +7,8 @@
 # cannot grow back. The C units also keep to C89's comments: MSVC's C
 # front end and the other C89 lanes take // only as an extension
 # (tests/cheaders checks the headers they include). The negative cases
-# check both are caught.
+# check both are caught. Nor may two sources of one directory differ only
+# by extension: both would build one object file.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -120,6 +121,24 @@ if [ -n "$HITS" ]; then
 fi
 echo "  none"
 
+# Sources in one directory that differ only by extension: the Makefile
+# builds each into the same object file (dir/name.o), and one quietly
+# takes the other's place -- the trap a converted unit falls into when its
+# C half is named after the C++ half that stays (shader.c by shader.cpp).
+same_object() {
+	(cd "$1" && find pcsx2 common libretro \( -path libretro/libretro-common -o -name 3rdparty \) -prune \
+		-o \( -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.S' -o -name '*.s' \) -print) |
+		sed 's/\.[A-Za-z]*$//' | LC_ALL=C sort | uniq -d
+}
+
+echo "== no two sources build one object =="
+CLASH=$(same_object "$ROOT")
+if [ -n "$CLASH" ]; then
+	echo "$CLASH" | sed 's/^/  FAIL: two sources build /; s/$/.o/'
+	exit 1
+fi
+echo "  none"
+
 echo "== negative: a new C++ unit and a stale entry are caught, a made-up name is not =="
 { cat "$TMP/found"; echo pcsx2/arm64/recR5900_arm64.cpp; } | LC_ALL=C sort > "$TMP/grown"
 if compare "$TMP/grown" "$LIST" > "$TMP/out"; then echo "  FAIL: a new .cpp passed"; exit 1; fi
@@ -132,4 +151,8 @@ existing "$ROOT" < "$TMP/names" > "$TMP/kept" || { echo "  FAIL: a missing last 
 [ "$(cat "$TMP/kept")" = pcsx2/Config.h ] || { echo "  FAIL: the filter kept $(cat "$TMP/kept")"; exit 1; }
 printf 'int a; /* ok // */\nconst char* s = "http://x";\nint b; // no\n' > "$TMP/t.c"
 line_comments "$TMP/t.c" | grep -q 't.c:3' || { echo "  FAIL: a // comment passed"; exit 1; }
+mkdir -p "$TMP/tree/pcsx2/x" "$TMP/tree/common" "$TMP/tree/libretro"
+: > "$TMP/tree/pcsx2/x/unit.c"
+: > "$TMP/tree/pcsx2/x/unit.cpp"
+[ "$(same_object "$TMP/tree")" = pcsx2/x/unit ] || { echo "  FAIL: a .c and a .cpp of one name passed"; exit 1; }
 echo "  ok"
