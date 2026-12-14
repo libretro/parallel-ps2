@@ -3117,6 +3117,15 @@ static bool EmitCop2Transfer(a64_emit* m, a64r gpr, u32 insn)
 				a64_orr_imm(m, A64_W(1), A64_W(1), 0x3f800000);
 				a64_str(m, A64_W(1), vi);
 			}
+			else if (fs == REG_STATUS_FLAG)
+			{
+				/* only the sticky flags are written (VU0.c CTC2) */
+				a64_ldr(m, A64_W(2), vi);
+				a64_and_imm(m, A64_W(2), A64_W(2), 0x3f);
+				a64_and_imm(m, A64_W(1), a64_asw(src), 0xfc0);
+				a64_orr(m, A64_W(1), A64_W(1), A64_W(2));
+				a64_str(m, A64_W(1), vi);
+			}
 			else
 			{
 				a64_str(m, a64_asw(src), vi);

@@ -180,6 +180,9 @@ void CTC2(void) {
 		case REG_TPC:      /* read-only */
 		case REG_VPU_STAT: /* read-only */
 			break;
+		case REG_STATUS_FLAG: /* only the sticky flags are written (PCSX2/pcsx2 3f682f6) */
+			vuRegs[0].VI[REG_STATUS_FLAG].UL = (vuRegs[0].VI[REG_STATUS_FLAG].UL & 0x3F) | (cpuRegs.GPR.r[_Rt_].UL[0] & 0xFC0);
+			break;
 		case REG_R:
 			vuRegs[0].VI[REG_R].UL = ((cpuRegs.GPR.r[_Rt_].UL[0] & 0x7FFFFF) | 0x3F800000);
 			break;

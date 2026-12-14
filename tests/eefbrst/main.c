@@ -1,11 +1,15 @@
-/* eefbrst: CTC2 to FBRST from the shipping EE recompiler leaves FBRST
- * as the interpreter does.
+/* eefbrst: CTC2 to FBRST and to STATUS from the shipping EE recompiler
+ * leave them as the interpreter does.
  *
  * FBRST keeps the written value's DE and TE bits (0x0C0C), and a reset
  * bit (0x002 VU0, 0x200 VU1) then stops that VU, clearing its half of
  * FBRST: VU0.c writes, then resets. The x86 recompiler reset first and
  * wrote after, so a write that reset a VU left that VU's DE/TE bits set
  * (PCSX2/pcsx2 d20a95c).
+ *
+ * A CTC2 to STATUS writes the sticky flags only (0xFC0) and keeps the
+ * current flags (0x3F). The recompilers did; the interpreter wrote the
+ * whole value (PCSX2/pcsx2 3f682f6).
  *
  * Each program sets Status.CU2 (the synthetic boot leaves COP2
  * unusable), writes FBRST from r8 with CTC2 and reads it back into r9
@@ -146,6 +150,7 @@ static int xp_write_bios(const char* path)
 #define CTC2(rt, rd)  ((0x12u << 26) | (0x06u << 21) | ((unsigned)(rt) << 16) | ((unsigned)(rd) << 11))
 #define CFC2(rt, rd)  ((0x12u << 26) | (0x02u << 21) | ((unsigned)(rt) << 16) | ((unsigned)(rd) << 11))
 #define REG_FBRST     28
+#define REG_STATUS    16
 #define STATUS_CU012  0x70400000u /* CU0, CU1, CU2, BEV */
 #define IO_GPR8       140
 #define IO_GPR9       148
@@ -171,12 +176,12 @@ static unsigned want_fbrst(unsigned v)
 	return r;
 }
 
-static unsigned run(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned value)
+static unsigned run(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned reg, unsigned value)
 {
-	static const unsigned prog[] = {
+	const unsigned prog[] = {
 		MTC0(10, 12), /* Status: COP2 usable */
-		CTC2(8, REG_FBRST),
-		CFC2(9, REG_FBRST),
+		CTC2(8, reg),
+		CFC2(9, reg),
 		0, 0, 0, 0, 0
 	};
 	unsigned char io[IO_SIZE];
@@ -201,7 +206,7 @@ int main(int argc, char** argv)
 	ee_prep_t* ee_prep;
 	ee_exec_t* ee_exec;
 	retro_simple_t* game_started;
-	unsigned i;
+	unsigned i, before;
 
 	if (argc < 3)
 	{
@@ -265,8 +270,8 @@ int main(int argc, char** argv)
 	for (i = 0; i < sizeof(values) / sizeof(values[0]); i++)
 	{
 		const unsigned want = want_fbrst(values[i]);
-		const unsigned by_interp = run(ee_prep, ee_exec, 1, values[i]);
-		const unsigned by_rec = run(ee_prep, ee_exec, 0, values[i]);
+		const unsigned by_interp = run(ee_prep, ee_exec, 1, REG_FBRST, values[i]);
+		const unsigned by_rec = run(ee_prep, ee_exec, 0, REG_FBRST, values[i]);
 		s_cases++;
 		if (by_interp != want)
 		{
@@ -279,6 +284,30 @@ int main(int argc, char** argv)
 			s_failures++;
 		}
 	}
+
+	/* STATUS: the current flags as they were, the sticky ones written.
+	 * First clear the current flags through a write of zero sticky
+	 * flags, so the expected value is known whatever the boot left. */
+	run(ee_prep, ee_exec, 1, REG_STATUS, 0);
+	before = run(ee_prep, ee_exec, 1, REG_STATUS, 0) & 0x3Fu;
+	for (i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+	{
+		const unsigned want = before | (values[i] & 0xFC0u);
+		const unsigned by_interp = run(ee_prep, ee_exec, 1, REG_STATUS, values[i]);
+		const unsigned by_rec = run(ee_prep, ee_exec, 0, REG_STATUS, values[i]);
+		s_cases++;
+		if (by_interp != want)
+		{
+			printf("  FAIL interpreter STATUS %04x after writing %04x, want %04x\n", by_interp, values[i], want);
+			s_failures++;
+		}
+		if (by_rec != want)
+		{
+			printf("  FAIL recompiler STATUS %04x after writing %04x, want %04x\n", by_rec, values[i], want);
+			s_failures++;
+		}
+	}
+
 	unload_game();
 	printf("eefbrst: %d writes, %d failures\n", s_cases, s_failures);
 	fflush(stdout);
