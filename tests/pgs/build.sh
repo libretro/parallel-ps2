@@ -46,6 +46,9 @@
 #                     (pgs_util.c) against the templates they replace: the
 #                     texel box a primitive reads and whether its texels
 #                     land 1:1 on the pixels it draws.
+# pgs_degenerate_equiv : pgs_draw_is_degenerate (pgs_util.c) against the
+#                     draw_is_degenerate it replaces, every field it reads
+#                     over its values and the rest of the bits at random.
 # pgs_page_tracker_equiv : pgs_page_tracker.c against the C++ page tracker
 #                     it replaces (kept as pgs_page_tracker_reference.*),
 #                     answers, host calls in order and images released;
@@ -204,7 +207,10 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_vram_copy_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_uv_bb_equiv" "$DIR/pgs_uv_bb_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_uv_bb_equiv"
-	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_degenerate_equiv" "$DIR/pgs_degenerate_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_degenerate_equiv"
+	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv" \
+	      "$DIR/pgs_degenerate_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
 	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
 	$CXX -O2 -std=c++17 $ISA $INC -I"$PGS/Granite/util" -o "$DIR/pgs_page_tracker_equiv" \
@@ -242,7 +248,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_vram_copy_equiv" 1500
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_uv_bb_equiv" "$DIR/pgs_uv_bb_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_uv_bb_equiv"
-	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_degenerate_equiv" "$DIR/pgs_degenerate_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_degenerate_equiv"
+	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv" \
+	      "$DIR/a_pgs_degenerate_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
 	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -I"$PGS/Granite/util" -o "$DIR/a_pgs_page_tracker_equiv" \

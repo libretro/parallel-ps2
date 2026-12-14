@@ -75,6 +75,14 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* Whether a draw with these registers can change nothing: a scissor
+ * with no area, a depth test that never passes, or colour and depth both
+ * left as they are (write masks, an alpha test that never passes and
+ * what its failure keeps, a blend that gives the destination back, a Z
+ * test left undefined). A GS draw has no other side effect. */
+int pgs_draw_is_degenerate(uint64_t prim, uint64_t scissor, uint64_t test, uint64_t frame, uint64_t zbuf,
+	uint64_t alpha);
+
 /* What a primitive reading the frame buffer it draws to can be given:
  * none (it cannot read back what it draws), one pixel each (its texels
  * land 1:1 on its pixels), slices, or no hazard tracking at all. */

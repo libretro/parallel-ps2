@@ -2423,79 +2423,10 @@ bool GSInterface::draw_is_degenerate()
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_DEGENERATE_BIT))
 		return state_tracker.degenerate_draw;
 
-	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = rendering_context(prim.desc.CTXT);
-
-	// Degenerate scissor.
-	if (ctx.scissor.desc.SCAX0 > ctx.scissor.desc.SCAX1 ||
-	    ctx.scissor.desc.SCAY0 > ctx.scissor.desc.SCAY1)
-	{
-		state_tracker.degenerate_draw = true;
-		return true;
-	}
-
-	// We never pass the depth test.
-	if (ctx.test.desc.ZTE == TESTBits::ZTE_ENABLED && ctx.test.desc.ZTST == TESTBits::ZTST_NEVER)
-	{
-		state_tracker.degenerate_draw = true;
-		return true;
-	}
-
-	// We force alpha test to fail, and fail mode is to keep FB contents -> no side effects.
-	if (ctx.test.desc.ATE && ctx.test.desc.ATST == ATST_NEVER && ctx.test.desc.AFAIL == AFAIL_KEEP)
-	{
-		state_tracker.degenerate_draw = true;
-		return true;
-	}
-
-	// If ATEST_NEVER is used, it functions like a secondary write mask.
-	// Compute the effective static write mask, and figure out if we can discard the primitive.
-	uint32_t fbmsk = ctx.frame.desc.FBMSK;
-	uint32_t zmsk = ctx.zbuf.desc.ZMSK;
-
-	if (ctx.frame.desc.PSM == PSMCT24 || ctx.frame.desc.PSM == PSMZ24)
-		fbmsk |= 0xff << 24;
-
-	if (ctx.test.desc.ATE && ctx.test.desc.ATST == ATST_NEVER)
-	{
-		switch (ctx.test.desc.AFAIL)
-		{
-		case AFAIL_ZB_ONLY:
-			// Only Z is written.
-			fbmsk |= UINT32_MAX;
-			break;
-
-		case AFAIL_KEEP:
-			// Nothing is written. Obvious degenerate draw.
-			fbmsk |= UINT32_MAX;
-			zmsk |= 1;
-			break;
-
-		case AFAIL_FB_ONLY:
-			// RGBA is written.
-			zmsk |= 1;
-			break;
-
-		case AFAIL_RGB_ONLY:
-			// RGB is written. A is masked. For 24-bit, A masking is implied.
-			fbmsk |= 0xff << 24;
-			break;
-
-		default:
-			break;
-		}
-	}
-
-	// Color is effectively masked here, functioning as a noop.
-	if (prim.desc.ABE && ctx.alpha.desc.D == BLEND_RGB_DEST && ctx.alpha.desc.A == ctx.alpha.desc.B)
-		fbmsk |= 0xffffff;
-
-	// Any write is ignored. PS2 rendering does not have side effects.
-	// Undefined ZTE seems to mean ignore depth completely.
-
-	bool read_only_color = fbmsk == UINT32_MAX;
-	bool read_only_depth = zmsk || ctx.test.desc.ZTE == TESTBits::ZTE_UNDEFINED;
-	state_tracker.degenerate_draw = read_only_color && read_only_depth;
+	const Reg64<PRIMBits> &prim = registers.prim;
+	const ContextState &ctx = rendering_context(prim.desc.CTXT);
+	state_tracker.degenerate_draw = pgs_draw_is_degenerate(prim.bits, ctx.scissor.bits, ctx.test.bits,
+	                                                       ctx.frame.bits, ctx.zbuf.bits, ctx.alpha.bits) != 0;
 	return state_tracker.degenerate_draw;
 }
 

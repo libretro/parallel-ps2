@@ -401,6 +401,80 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- draws that change nothing --------------------------------------- */
+
+#define PGS_SCISSOR_SCAX0(r) PGS_REG(r, 0, 11)
+#define PGS_SCISSOR_SCAX1(r) PGS_REG(r, 16, 11)
+#define PGS_SCISSOR_SCAY0(r) PGS_REG(r, 32, 11)
+#define PGS_SCISSOR_SCAY1(r) PGS_REG(r, 48, 11)
+
+#define PGS_TEST_ATE(r)   PGS_REG(r, 0, 1)
+#define PGS_TEST_ATST(r)  PGS_REG(r, 1, 3)
+#define PGS_TEST_AFAIL(r) PGS_REG(r, 12, 2)
+#define PGS_TEST_ZTE(r)   PGS_REG(r, 16, 1)
+#define PGS_TEST_ZTST(r)  PGS_REG(r, 17, 2)
+#define PGS_TEST_ZTE_ENABLED 1u
+#define PGS_TEST_ZTST_NEVER  0u
+
+#define PGS_FRAME_PSM(r)   PGS_REG(r, 24, 6)
+#define PGS_FRAME_FBMSK(r) ((uint32_t)((r) >> 32))
+#define PGS_ZBUF_ZMSK(r)   PGS_REG(r, 32, 1)
+#define PGS_ALPHA_A(r)     PGS_REG(r, 0, 2)
+#define PGS_ALPHA_B(r)     PGS_REG(r, 2, 2)
+#define PGS_ALPHA_D(r)     PGS_REG(r, 6, 2)
+#define PGS_PRIM_ABE(r)    PGS_REG(r, 6, 1)
+
+int pgs_draw_is_degenerate(uint64_t prim, uint64_t scissor, uint64_t test, uint64_t frame, uint64_t zbuf,
+	uint64_t alpha)
+{
+	uint32_t fbmsk = PGS_FRAME_FBMSK(frame);
+	uint32_t zmsk  = PGS_ZBUF_ZMSK(zbuf);
+	const int alpha_never = PGS_TEST_ATE(test) && PGS_TEST_ATST(test) == (uint32_t)ATST_NEVER;
+
+	/* a scissor with no area */
+	if (PGS_SCISSOR_SCAX0(scissor) > PGS_SCISSOR_SCAX1(scissor)
+		|| PGS_SCISSOR_SCAY0(scissor) > PGS_SCISSOR_SCAY1(scissor))
+		return 1;
+	/* a depth test that never passes */
+	if (PGS_TEST_ZTE(test) == PGS_TEST_ZTE_ENABLED && PGS_TEST_ZTST(test) == PGS_TEST_ZTST_NEVER)
+		return 1;
+	/* an alpha test that never passes, its failure keeping everything */
+	if (alpha_never && PGS_TEST_AFAIL(test) == (uint32_t)AFAIL_KEEP)
+		return 1;
+
+	/* What is written. A 24-bit buffer has no alpha; an alpha test that
+	 * never passes is a second write mask, by what its failure writes. */
+	if (PGS_FRAME_PSM(frame) == (uint32_t)PSMCT24 || PGS_FRAME_PSM(frame) == (uint32_t)PSMZ24)
+		fbmsk |= 0xffu << 24;
+	if (alpha_never)
+	{
+		switch (PGS_TEST_AFAIL(test))
+		{
+		case AFAIL_ZB_ONLY:
+			fbmsk = UINT32_MAX;
+			break;
+		case AFAIL_KEEP:
+			fbmsk = UINT32_MAX;
+			zmsk |= 1;
+			break;
+		case AFAIL_FB_ONLY:
+			zmsk |= 1;
+			break;
+		case AFAIL_RGB_ONLY:
+			fbmsk |= 0xffu << 24;
+			break;
+		default:
+			break;
+		}
+	}
+	/* a blend giving back the destination's colour: (A - A) * C + D */
+	if (PGS_PRIM_ABE(prim) && PGS_ALPHA_D(alpha) == (uint32_t)BLEND_RGB_DEST && PGS_ALPHA_A(alpha) == PGS_ALPHA_B(alpha))
+		fbmsk |= 0xffffffu;
+
+	/* (an undefined Z test leaves depth alone) */
+	return fbmsk == UINT32_MAX && (zmsk || PGS_TEST_ZTE(test) != PGS_TEST_ZTE_ENABLED);
+}
+
 /* --- what a primitive reading its own frame buffer reads -------------- */
 
 #define PGS_TEX1_MMAG(r) PGS_REG(r, 5, 1)
