@@ -392,6 +392,22 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- draws that go page by page (GSRendererHWSplitClear.c) --------------- */
+
+/* A one page wide FRAME given the width it really has: from the next
+ * draw, else (not only_next_draw) a target there or the display; false
+ * where none is found */
+bool gs_hw_try_to_resolve_single_page_framebuffer(gs_renderer_hw* r, GIFRegFRAME* FRAME, bool only_next_draw);
+/* A clear split over many draws: under way, begun by this draw, carried
+ * on by it (true: skip it), the next draw going on from rc, and done */
+bool gs_hw_is_split_clear_active(const gs_renderer_hw* r);
+bool gs_hw_is_starting_split_clear(gs_renderer_hw* r);
+bool gs_hw_continue_split_clear(gs_renderer_hw* r);
+bool gs_hw_check_next_draw_for_split_clear(const gs_renderer_hw* r, const int rc[4], u32* pages_covered_by_this_draw);
+void gs_hw_finish_split_clear(gs_renderer_hw* r);
+/* A deswizzle done by hand, a page quadrant a sprite, made one sprite */
+void gs_hw_handle_manual_deswizzle(gs_renderer_hw* r);
+
 /* --- the draw's geometry (GSRendererHWGeometry.c) ------------------------- */
 
 /* Drawn above native size at all */

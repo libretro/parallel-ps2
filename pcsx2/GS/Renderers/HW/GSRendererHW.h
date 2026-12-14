@@ -193,13 +193,15 @@ private:
 		gs_hw_draw_rect_for_pages(bw, psm, num_pages, r.v);
 		return r;
 	}
-	bool TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool only_next_draw);
+	bool TryToResolveSinglePageFramebuffer(GIFRegFRAME& FRAME, bool only_next_draw)
+	{
+		return gs_hw_try_to_resolve_single_page_framebuffer(AsC(), &FRAME, only_next_draw);
+	}
 
-	bool IsSplitClearActive() const;
-	bool CheckNextDrawForSplitClear(const GSVector4i& r, u32* pages_covered_by_this_draw) const;
-	bool IsStartingSplitClear();
-	bool ContinueSplitClear();
-	void FinishSplitClear();
+	bool IsSplitClearActive() const { return gs_hw_is_split_clear_active(AsC()); }
+	bool IsStartingSplitClear() { return gs_hw_is_starting_split_clear(AsC()); }
+	bool ContinueSplitClear() { return gs_hw_continue_split_clear(AsC()); }
+	void FinishSplitClear() { gs_hw_finish_split_clear(AsC()); }
 
 	bool IsRTWritten() { return gs_hw_is_rt_written(AsC()); }
 	bool IsDepthAlwaysPassing() { return gs_hw_is_depth_always_passing(AsC()); }
@@ -314,7 +316,7 @@ public:
 	bool IsTBPFrameOrZ(u32 tbp, bool frame_only = false) { return gs_hw_is_tbp_frame_or_z(AsC(), tbp, frame_only); }
 
 	/// Returns true if the draws appear to be a manual deswizzle.
-	void HandleManualDeswizzle();
+	void HandleManualDeswizzle() { gs_hw_handle_manual_deswizzle(AsC()); }
 
 	/// Puts the scissor back after a draw moved onto another target's page.
 	void RestoreScissor();
