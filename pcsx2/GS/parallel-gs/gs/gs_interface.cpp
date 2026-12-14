@@ -19,6 +19,59 @@
 
 namespace ParallelGS
 {
+/* The GS interface as the page tracker's host (pgs_page_tracker.h): its
+ * private calls, through the C's table. An image crosses as a raw
+ * pointer holding one reference: adopted back into a handle here. */
+struct PageTrackerHostGlue
+{
+	static GSInterface &of(void *ctx) { return *static_cast<GSInterface *>(ctx); }
+	static void flush(void *ctx, uint32_t flags, pgs_flush_reason reason)
+	{
+		of(ctx).flush(flags, static_cast<FlushReason>(reason));
+	}
+	static void sync_host_vram_page(void *ctx, uint32_t page, uint32_t block_mask)
+	{
+		of(ctx).sync_host_vram_page(page, block_mask);
+	}
+	static void sync_vram_host_page(void *ctx, uint32_t page) { of(ctx).sync_vram_host_page(page); }
+	static void sync_shadow_page(void *ctx, uint32_t page) { of(ctx).sync_shadow_page(page); }
+	static void invalidate_texture_hash(void *ctx, uint64_t hash, int clut)
+	{
+		of(ctx).invalidate_texture_hash(hash, clut != 0);
+	}
+	static void forget_in_render_pass_memoization(void *ctx) { of(ctx).forget_in_render_pass_memoization(); }
+	static void recycle_image(void *ctx, void *image)
+	{
+		of(ctx).recycle_image_handle(Vulkan::ImageHandle(static_cast<Vulkan::Image *>(image)));
+	}
+	static void release_image(void *ctx, void *image)
+	{
+		(void)ctx;
+		Vulkan::ImageHandle adopted(static_cast<Vulkan::Image *>(image));
+	}
+	static void forget_short_term_textures(void *ctx) { of(ctx).forget_short_term_textures(); }
+	static uint64_t query_timeline(void *ctx) { return of(ctx).query_timeline(); }
+	static void mark_texture_state_dirty_with_flush(void *ctx) { of(ctx).mark_texture_state_dirty_with_flush(); }
+};
+
+pgs_page_tracker_host gs_interface_page_tracker_host(GSInterface &cb)
+{
+	pgs_page_tracker_host h;
+	h.ctx = &cb;
+	h.flush = PageTrackerHostGlue::flush;
+	h.sync_host_vram_page = PageTrackerHostGlue::sync_host_vram_page;
+	h.sync_vram_host_page = PageTrackerHostGlue::sync_vram_host_page;
+	h.sync_shadow_page = PageTrackerHostGlue::sync_shadow_page;
+	h.invalidate_texture_hash = PageTrackerHostGlue::invalidate_texture_hash;
+	h.forget_in_render_pass_memoization = PageTrackerHostGlue::forget_in_render_pass_memoization;
+	h.recycle_image = PageTrackerHostGlue::recycle_image;
+	h.release_image = PageTrackerHostGlue::release_image;
+	h.forget_short_term_textures = PageTrackerHostGlue::forget_short_term_textures;
+	h.query_timeline = PageTrackerHostGlue::query_timeline;
+	h.mark_texture_state_dirty_with_flush = PageTrackerHostGlue::mark_texture_state_dirty_with_flush;
+	return h;
+}
+
 
 
 GSInterface::GSInterface()
@@ -89,7 +142,8 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 		field_context_cache->view[1] = &field_context_views[1];
 	}
 	uint32_t num_pages = vram_size / PageSize;
-	tracker.set_num_pages(num_pages);
+	if (!tracker.set_num_pages(num_pages, MaxTextures))
+		return false;
 	uint32_t num_pages_u32 = (num_pages + 31) / 32;
 	sync_host_vram_blocks.resize(num_pages * PGS_BLOCKS_PER_PAGE / 32);
 	sync_vram_host_pages.resize(num_pages_u32);

@@ -53,7 +53,6 @@ pcsx2/GS/parallel-gs/gs/gs_registers.hpp
 pcsx2/GS/parallel-gs/gs/gs_renderer.cpp
 pcsx2/GS/parallel-gs/gs/gs_renderer.hpp
 pcsx2/GS/parallel-gs/gs/gs_util.hpp
-pcsx2/GS/parallel-gs/gs/page_tracker.cpp
 pcsx2/GS/parallel-gs/gs/page_tracker.hpp
 pcsx2/GS/parallel-gs/gs/shaders/slangmosh.hpp
 pcsx2/GS/parallel-gs/gs/shaders/slangmosh_iface.hpp

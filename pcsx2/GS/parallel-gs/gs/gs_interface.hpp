@@ -323,7 +323,7 @@ public:
 	void read_transfer_fifo(void *data, uint32_t num_128b_words);
 
 private:
-	friend class PageTracker;
+	friend struct PageTrackerHostGlue;
 	void flush(PageTrackerFlushFlags flags, FlushReason reason);
 	void sync_host_vram_page(uint32_t page_index, uint32_t block_mask);
 	void sync_vram_host_page(uint32_t page_index);

@@ -39,6 +39,10 @@
 # pgs_util_equiv    : pgs_util.c (paraLLEl-GS's page rects, texture extents,
 #                     feedback and parallelogram tests, and the header's
 #                     block mask) against the C++ it replaces.
+# pgs_page_tracker_equiv : pgs_page_tracker.c against the C++ page tracker
+#                     it replaces (kept as pgs_page_tracker_reference.*),
+#                     answers, host calls in order and images released;
+#                     once as shipped and once with a page's room of 3.
 # pgs_kick_bench    : ns/vertex per candidate.
 # pgs_bank_splice   : puts a rebuilt SPIR-V module back into the shader
 #                     bank, or takes one out; checked here by a splice that
@@ -190,6 +194,14 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_util_equiv"
 	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
+	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
+	$CXX -O2 -std=c++17 $ISA $INC -I"$PGS/Granite/util" -o "$DIR/pgs_page_tracker_equiv" \
+	    "$DIR/pgs_page_tracker_equiv.cpp" "$DIR/pgs_page_tracker_reference.cpp" \
+	    "$DIR/pgs_page_tracker.o" "$DIR/pgs_memalign.o"
+	"$DIR/pgs_page_tracker_equiv"
+	LRPS2_TEST_PGS_PAGE_TEXTURES=3 "$DIR/pgs_page_tracker_equiv"
+	rm -f "$DIR/pgs_page_tracker.o" "$DIR/pgs_memalign.o" "$DIR/pgs_page_tracker_equiv"
 	"$DIR/pgs_kick_bench" 2500 25
 	done
 done
@@ -216,6 +228,14 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_util_equiv"
 	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
+	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -I"$PGS/Granite/util" -o "$DIR/a_pgs_page_tracker_equiv" \
+	    "$DIR/pgs_page_tracker_equiv.cpp" "$DIR/pgs_page_tracker_reference.cpp" \
+	    "$DIR/a_pgs_page_tracker.o" "$DIR/a_pgs_memalign.o"
+	qemu-aarch64 "$DIR/a_pgs_page_tracker_equiv"
+	LRPS2_TEST_PGS_PAGE_TEXTURES=3 qemu-aarch64 "$DIR/a_pgs_page_tracker_equiv"
+	rm -f "$DIR/a_pgs_page_tracker.o" "$DIR/a_pgs_memalign.o" "$DIR/a_pgs_page_tracker_equiv"
 else
 	echo
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"

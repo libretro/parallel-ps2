@@ -1,10 +1,14 @@
+/* The C++ that pgs_page_tracker.c replaces, as it was at 9c8facec0 and kept as
+ * it was, its includes aside: the image and the GS interface are the
+ * test's stand-ins (pgs_page_tracker_ref_image.hpp, _ref_host.hpp).
+ * Generated; not edited. */
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
 // SPDX-FileContributor: Hans-Kristian Arntzen
 // SPDX-FileContributor: Runar Heyer
 // SPDX-License-Identifier: LGPL-3.0+
 
-#include "page_tracker.hpp"
-#include "gs_interface.hpp"
+#include "pgs_page_tracker_reference.hpp"
+#include "pgs_page_tracker_ref_host.hpp"
 #include <algorithm>
 #include <stdlib.h>
 #include "logging.hpp"

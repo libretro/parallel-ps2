@@ -9,7 +9,7 @@ add_library(parallel-gs STATIC
         gs_interface.cpp gs_interface.hpp
         gs_util.hpp pgs_util.c pgs_util.h
         shaders/slangmosh_iface.hpp shaders/slangmosh.hpp
-        page_tracker.cpp page_tracker.hpp
+        page_tracker.hpp pgs_page_tracker.c pgs_page_tracker.h
         gs_renderer.cpp gs_renderer.hpp)
 target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_CXX_FLAGS})
 target_link_libraries(parallel-gs PUBLIC granite-vulkan)
