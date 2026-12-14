@@ -65,6 +65,7 @@ uint64_t cpu_features_get(void) { return s_cpu; }
 
 struct gs_state* gs_renderer_hw_create(void) { say("hw_create"); return &s_hw; }
 void gs_renderer_hw_release_device(void) { say("hw_release_device"); }
+struct gs_state* gs_renderer_sw_create_isa_sse2(int t) { sayf("sw_sse2(%lu)", t, 0, 0); return &s_sw; }
 struct gs_state* gs_renderer_sw_create_isa_sse4(int t) { sayf("sw_sse4(%lu)", t, 0, 0); return &s_sw; }
 struct gs_state* gs_renderer_sw_create_isa_avx(int t) { sayf("sw_avx(%lu)", t, 0, 0); return &s_sw; }
 struct gs_state* gs_renderer_sw_create_isa_avx2(int t) { sayf("sw_avx2(%lu)", t, 0, 0); return &s_sw; }
@@ -185,7 +186,7 @@ static void test_open_close(void)
 	r = open_with(GS_RENDERER_SW, &s_full);
 	CHECK(r != NULL && gs_gsdx_is_open(), "opened");
 #ifdef MULTI_ISA_SHARED_COMPILATION
-	LOG_IS("sw_sse4(3) pcrtc_reset op_render_fixes", "the software renderer, SSE4.1 tier");
+	LOG_IS("sw_sse2(3) pcrtc_reset op_render_fixes", "the software renderer, SSE2 tier (no SSE4.1)");
 #else
 	LOG_IS("sw_native(3) pcrtc_reset op_render_fixes", "the software renderer, the one tier");
 #endif
@@ -199,6 +200,10 @@ static void test_open_close(void)
 	LOG_IS("", "closing twice does nothing");
 
 #ifdef MULTI_ISA_SHARED_COMPILATION
+	s_cpu = RETRO_SIMD_SSE4;
+	open_with(GS_RENDERER_SW, &s_bare);
+	LOG_IS("sw_sse4(3) pcrtc_reset", "the SSE4.1 tier");
+	gs_gsdx_close();
 	s_cpu = RETRO_SIMD_AVX;
 	open_with(GS_RENDERER_SW, &s_bare);
 	LOG_IS("sw_avx(3) pcrtc_reset", "the AVX tier, and nothing to fix");
