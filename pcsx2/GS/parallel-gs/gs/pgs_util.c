@@ -6,6 +6,7 @@
 /* paraLLEl-GS's addressing and primitive helpers (was gs_util.cpp).
  * tests/pgs/pgs_util_equiv holds this to that C++. */
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include <compat/intrinsics.h>
@@ -398,6 +399,135 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 		}
 	}
 
+	return 1;
+}
+
+/* --- palettes drawn as lines, read from their texture ----------------- */
+
+/* A float rounded to float at every step even where the FPU keeps more
+ * (x87), so no wider intermediate decides a texel. */
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+#define PGS_STEP_FLOAT volatile float
+#else
+#define PGS_STEP_FLOAT float
+#endif
+
+/* The texel column a horizontal line puts on each of the pixels 0 to 7,
+ * for a line from x = 0 with U u0 to x1 (1/16 pixel) with U u1 (1/16
+ * texel), stepped the way the software rasterizer steps it: the start
+ * truncated to 16.16, plus a step per pixel, U's rate as a float
+ * truncated to 16.16 and to 21 significant bits. Returns 0 for a
+ * coordinate below the texture. */
+static int pgs_line_texels(int32_t x1, uint32_t u0, uint32_t u1, uint32_t *texels)
+{
+	PGS_STEP_FLOAT t0 = (float)(int32_t)(u0 << 12);
+	PGS_STEP_FLOAT t1 = (float)(int32_t)(u1 << 12);
+	PGS_STEP_FLOAT du = t1 - t0;
+	PGS_STEP_FLOAT dx = (float)x1 * (1.0f / (float)PGS_SUBPIXELS);
+	PGS_STEP_FLOAT dt = du / dx;
+	const int32_t base = (int32_t)t0;
+	int32_t sign = 0;
+	int32_t step;
+	float stepf;
+	uint32_t bits;
+	uint32_t k;
+
+	if (!(dt > -134217728.0f && dt < 134217728.0f))
+		return 0;
+	/* the float's three low mantissa bits cleared, as eight steps hold */
+	stepf = (float)(int32_t)dt;
+	memcpy(&bits, &stepf, sizeof(bits));
+	bits &= ~7u;
+	memcpy(&stepf, &bits, sizeof(bits));
+	step = (int32_t)stepf;
+	for (k = 0; k < 8; k++)
+	{
+		const int32_t u = (int32_t)((uint32_t)base + (uint32_t)step * k);
+		sign |= u;
+		texels[k] = (uint32_t)u >> 16;
+	}
+	return sign >= 0;
+}
+
+/* Whether a texel coordinate reads itself under a wrap mode, for a texture
+ * of 1 << size_log2 texels. */
+static int pgs_texel_unwrapped(uint32_t t, uint32_t mode, uint32_t size_log2, uint32_t lo, uint32_t hi)
+{
+	if (size_log2 > 10)
+		return 0;
+	if (mode == PGS_CLAMP_REGION_CLAMP)
+		return t >= lo && t <= hi;
+	if (mode == PGS_CLAMP_REGION_REPEAT)
+		return ((t & lo) | hi) == t && t < (1u << size_log2);
+	return t < (1u << size_log2);
+}
+
+int pgs_forwarded_palette_lines(const VertexPosition *pos, const VertexAttribute *attr, uint64_t source_tex0,
+	uint64_t source_clamp, const int32_t *scissor_lo, const int32_t *scissor_hi, pgs_forwarded_palette *out)
+{
+	/* (as recorded: each line's second vertex first) */
+	const VertexPosition *const pos0 = &pos[1];
+	const VertexPosition *const pos1 = &pos[0];
+	const VertexPosition *const pos2 = &pos[4];
+	const VertexPosition *const pos3 = &pos[3];
+	const VertexAttribute *const attr0 = &attr[1];
+	const VertexAttribute *const attr1 = &attr[0];
+	const VertexAttribute *const attr2 = &attr[4];
+	const VertexAttribute *const attr3 = &attr[3];
+	uint32_t texels[16];
+	uint32_t row, lo, hi, i;
+	PGS_STEP_FLOAT v_float;
+
+	/* rows 0 and 1, each from x = 0 to past the seventh pixel */
+	if (pos0->pos.x != 0 || pos0->pos.y != 0 || pos1->pos.x <= 7 * PGS_SUBPIXELS || pos1->pos.y != 0
+		|| pos2->pos.x != 0 || pos2->pos.y != PGS_SUBPIXELS || pos3->pos.x <= 7 * PGS_SUBPIXELS
+		|| pos3->pos.y != PGS_SUBPIXELS)
+		return 0;
+
+	/* Pixels 0 to 7 of both rows and nothing else written, so the next
+	 * palette drawn there replaces all of this one */
+	if (scissor_lo[0] > 0 || scissor_lo[1] > 0 || scissor_hi[1] < 1 || scissor_hi[0] < 7)
+		return 0;
+	if (scissor_hi[0] > 7
+		&& (((pos1->pos.x + PGS_SUBPIXELS - 1) >> PGS_SUBPIXEL_BITS) != 8
+			|| ((pos3->pos.x + PGS_SUBPIXELS - 1) >> PGS_SUBPIXEL_BITS) != 8))
+		return 0;
+
+	/* every entry from one row of the source */
+	if (attr0->uv.y != attr1->uv.y || attr0->uv.y != attr2->uv.y || attr0->uv.y != attr3->uv.y)
+		return 0;
+	if (PGS_TEX0_PSM(source_tex0) != (uint32_t)PSMCT32)
+		return 0;
+
+	if (!pgs_line_texels(pos1->pos.x, attr0->uv.x, attr1->uv.x, texels)
+		|| !pgs_line_texels(pos3->pos.x, attr2->uv.x, attr3->uv.x, texels + 8))
+		return 0;
+
+	/* the row, stepped the same way: a constant V truncated from its float */
+	v_float = (float)(int32_t)((uint32_t)attr0->uv.y << 12);
+	row     = (uint32_t)(int32_t)v_float >> 16;
+	if (!pgs_texel_unwrapped(row, PGS_CLAMP_WMT(source_clamp), PGS_TEX0_TH(source_tex0), PGS_CLAMP_MINV(source_clamp),
+			PGS_CLAMP_MAXV(source_clamp)))
+		return 0;
+
+	lo = hi = texels[0];
+	for (i = 0; i < 16; i++)
+	{
+		if (!pgs_texel_unwrapped(texels[i], PGS_CLAMP_WMS(source_clamp), PGS_TEX0_TW(source_tex0),
+				PGS_CLAMP_MINU(source_clamp), PGS_CLAMP_MAXU(source_clamp)))
+			return 0;
+		lo = texels[i] < lo ? texels[i] : lo;
+		hi = texels[i] > hi ? texels[i] : hi;
+	}
+	if (hi - lo > 255)
+		return 0;
+
+	out->row   = row;
+	out->bias  = lo;
+	out->width = hi - lo + 1;
+	for (i = 0; i < 4; i++)
+		out->x_offsets[i] = (texels[4 * i] - lo) | ((texels[4 * i + 1] - lo) << 8) | ((texels[4 * i + 2] - lo) << 16)
+			| ((texels[4 * i + 3] - lo) << 24);
 	return 1;
 }
 

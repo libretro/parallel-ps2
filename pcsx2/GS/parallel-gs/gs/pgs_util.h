@@ -75,6 +75,28 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* A palette drawn into the frame as two lines of eight pixels from a
+ * 32-bit texture, read from that texture instead: where. row is the
+ * texture's row, bias its first texel column, width how many columns,
+ * and x_offsets the sixteen entries' columns past bias, a byte each,
+ * four to a word. */
+typedef struct pgs_forwarded_palette
+{
+	uint32_t row;
+	uint32_t bias;
+	uint32_t width;
+	uint32_t x_offsets[4];
+} pgs_forwarded_palette;
+
+/* Whether the last two primitives, lines (pos and attr at the first's
+ * three vertices, as recorded: second vertex first), put a palette's
+ * sixteen entries on pixels 0 to 7 of rows 0 and 1, every entry a texel
+ * of one row of the texture source_tex0/source_clamp describes, unwrapped,
+ * within 256 columns, and nothing else within the scissor (lo, hi as
+ * x, y). The texels are stepped as the software rasterizer steps them. */
+int pgs_forwarded_palette_lines(const VertexPosition *pos, const VertexAttribute *attr, uint64_t source_tex0,
+	uint64_t source_clamp, const int32_t *scissor_lo, const int32_t *scissor_hi, pgs_forwarded_palette *out);
+
 /* Whether a draw with these registers can change nothing: a scissor
  * with no area, a depth test that never passes, or colour and depth both
  * left as they are (write masks, an alpha test that never passes and
