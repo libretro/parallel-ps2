@@ -102,9 +102,9 @@ private:
 
 	enum class CLUTDrawTestResult
 	{
-		NotCLUTDraw,
-		CLUTDrawOnCPU,
-		CLUTDrawOnGPU,
+		NotCLUTDraw   = GS_HW_CLUT_DRAW_NONE,
+		CLUTDrawOnCPU = GS_HW_CLUT_DRAW_CPU,
+		CLUTDrawOnGPU = GS_HW_CLUT_DRAW_GPU,
 	};
 
 	enum ShuffleProcessing
@@ -114,9 +114,12 @@ private:
 		SHUFFLE_READWRITE,
 	};
 
-	bool HasEEUpload(GSVector4i r);
-	CLUTDrawTestResult PossibleCLUTDraw();
-	CLUTDrawTestResult PossibleCLUTDrawAggressive();
+	bool HasEEUpload(GSVector4i r) { return gs_hw_has_ee_upload(AsC(), r.v); }
+	CLUTDrawTestResult PossibleCLUTDraw() { return static_cast<CLUTDrawTestResult>(gs_hw_possible_clut_draw(AsC())); }
+	CLUTDrawTestResult PossibleCLUTDrawAggressive()
+	{
+		return static_cast<CLUTDrawTestResult>(gs_hw_possible_clut_draw_aggressive(AsC()));
+	}
 	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex);
 
 

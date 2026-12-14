@@ -392,6 +392,19 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- draws that make a CLUT (GSRendererHWClut.c) -------------------------- */
+
+/* GSRendererHW::CLUTDrawTestResult */
+#define GS_HW_CLUT_DRAW_NONE 0
+#define GS_HW_CLUT_DRAW_CPU 1
+#define GS_HW_CLUT_DRAW_GPU 2
+
+/* An EE write to the texture since the last draw covers rc */
+bool gs_hw_has_ee_upload(gs_renderer_hw* r, const int rc[4]);
+/* Whether the draw makes a CLUT, and where it is drawn (GS_HW_CLUT_DRAW_*) */
+int gs_hw_possible_clut_draw(gs_renderer_hw* r);
+int gs_hw_possible_clut_draw_aggressive(gs_renderer_hw* r);
+
 /* --- the draw's set up and clean up (GSRendererHWSetup.c) ---------------- */
 
 /* The indices as the primitive class wants them */
