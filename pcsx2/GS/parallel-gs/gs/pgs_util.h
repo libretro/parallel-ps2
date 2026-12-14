@@ -76,6 +76,20 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
 	const pgs_prim_order *last_order, uint64_t prim);
 
+/* A render pass instance's depth use, for pgs_instance_hazard_mask */
+#define PGS_INSTANCE_Z_SENSITIVE 1u
+#define PGS_INSTANCE_Z_WRITE     2u
+
+/* Which of a render pass's instances (at most 8) touch the same pages,
+ * so that they cannot run alongside each other: frame against frame,
+ * frame against a depth-reading instance's depth, and depth against
+ * depth when both read it and one writes it (z_flags,
+ * PGS_INSTANCE_Z_*, one byte each; z_rects read only where depth is
+ * read). mask[i] gets a bit for each instance i collides with. Page
+ * wrap is not taken into account. Returns whether any do. */
+int pgs_instance_hazard_mask(const pgs_page_rect *fb_rects, const pgs_page_rect *z_rects, const uint8_t *z_flags,
+	uint32_t num_instances, uint8_t *mask);
+
 /* A texture's TEX0 as its upload sees it: what only shading (TCC, TFX)
  * or the palette's own load (CBP, CSM, CLD) reads cleared, a CT24
  * palette format read as CT32, and for a format with no palette the

@@ -3731,45 +3731,13 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 	stats.num_render_passes++;
 }
 
-static bool page_rect_overlaps(const PageRect &a, const PageRect &b)
-{
-	// TODO: Ignore page wrapping for now ...
-	uint32_t a_start_page = a.base_page;
-	uint32_t a_end_page = a.base_page + (a.page_height - 1) * a.page_stride + a.page_width - 1;
-
-	uint32_t b_start_page = b.base_page;
-	uint32_t b_end_page = b.base_page + (b.page_height - 1) * b.page_stride + b.page_width - 1;
-
-	uint32_t overlap_lo = std::max<uint32_t>(a_start_page, b_start_page);
-	uint32_t overlap_hi = std::min<uint32_t>(a_end_page, b_end_page);
-
-	return overlap_lo <= overlap_hi;
-}
-
-static bool instance_has_hazard(const RenderPass::Instance &a, const RenderPass::Instance &b,
-                                const PageRect &a_fb_rect, const PageRect &a_z_rect,
-                                const PageRect &b_fb_rect, const PageRect &b_z_rect)
-{
-	if (page_rect_overlaps(a_fb_rect, b_fb_rect))
-		return true;
-	if (b.z_sensitive && page_rect_overlaps(a_fb_rect, b_z_rect))
-		return true;
-	if (a.z_sensitive && page_rect_overlaps(b_fb_rect, a_z_rect))
-		return true;
-	if (a.z_sensitive && b.z_sensitive && (a.z_write || b.z_write) && page_rect_overlaps(a_z_rect, b_z_rect))
-		return true;
-
-	return false;
-}
-
 static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances],
                                          const RenderPass::Instance *instance,
                                          uint32_t num_instances, uint32_t coarse_tile_size_log2, uint32_t vram_size)
 {
 	PageRect fb_rects[MaxRenderPassInstances];
 	PageRect z_rects[MaxRenderPassInstances];
-	memset(mask, 0, sizeof(mask));
-	bool has_hazard = false;
+	uint8_t z_flags[MaxRenderPassInstances];
 
 	for (uint32_t i = 0; i < num_instances; i++)
 	{
@@ -3780,6 +3748,8 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 		                                inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 		                                inst.fb.frame.desc.PSM);
 
+		z_flags[i] = uint8_t((inst.z_sensitive ? PGS_INSTANCE_Z_SENSITIVE : 0u) |
+		                     (inst.z_write ? PGS_INSTANCE_Z_WRITE : 0u));
 		if (inst.z_sensitive)
 		{
 			z_rects[i] = compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
@@ -3789,20 +3759,7 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 		}
 	}
 
-	for (uint32_t i = 0; i < num_instances; i++)
-	{
-		for (uint32_t j = i + 1; j < num_instances; j++)
-		{
-			if (instance_has_hazard(instance[i], instance[j], fb_rects[i], z_rects[i], fb_rects[j], z_rects[j]))
-			{
-				mask[i] |= 1u << j;
-				mask[j] |= 1u << i;
-				has_hazard = true;
-			}
-		}
-	}
-
-	return has_hazard;
+	return pgs_instance_hazard_mask(fb_rects, z_rects, z_flags, num_instances, mask) != 0;
 }
 
 void GSRenderer::reserve_primitive_buffers(uint32_t num_primitives)

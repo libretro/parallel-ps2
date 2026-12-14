@@ -402,6 +402,44 @@ int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttr
 	return 1;
 }
 
+/* --- instances of a render pass that collide -------------------------- */
+
+/* (page wrap not taken into account) */
+static int pgs_page_rects_overlap(const pgs_page_rect *a, const pgs_page_rect *b)
+{
+	const uint32_t a_end = a->base_page + (a->page_height - 1) * a->page_stride + a->page_width - 1;
+	const uint32_t b_end = b->base_page + (b->page_height - 1) * b->page_stride + b->page_width - 1;
+	return pgs_max_u32(a->base_page, b->base_page) <= pgs_min_u32(a_end, b_end);
+}
+
+int pgs_instance_hazard_mask(const pgs_page_rect *fb_rects, const pgs_page_rect *z_rects, const uint8_t *z_flags,
+	uint32_t num_instances, uint8_t *mask)
+{
+	int has_hazard = 0;
+	uint32_t i, j;
+	for (i = 0; i < num_instances; i++)
+		mask[i] = 0;
+	for (i = 0; i < num_instances; i++)
+	{
+		const int a_reads_z = (z_flags[i] & PGS_INSTANCE_Z_SENSITIVE) != 0;
+		for (j = i + 1; j < num_instances; j++)
+		{
+			const int b_reads_z = (z_flags[j] & PGS_INSTANCE_Z_SENSITIVE) != 0;
+			if (pgs_page_rects_overlap(&fb_rects[i], &fb_rects[j])
+				|| (b_reads_z && pgs_page_rects_overlap(&fb_rects[i], &z_rects[j]))
+				|| (a_reads_z && pgs_page_rects_overlap(&fb_rects[j], &z_rects[i]))
+				|| (a_reads_z && b_reads_z && ((z_flags[i] | z_flags[j]) & PGS_INSTANCE_Z_WRITE) != 0
+					&& pgs_page_rects_overlap(&z_rects[i], &z_rects[j])))
+			{
+				mask[i] = (uint8_t)(mask[i] | (1u << j));
+				mask[j] = (uint8_t)(mask[j] | (1u << i));
+				has_hazard = 1;
+			}
+		}
+	}
+	return has_hazard;
+}
+
 /* --- a texture as its upload sees it --------------------------------- */
 
 #define PGS_TEX0_TCC_SHIFT  34
