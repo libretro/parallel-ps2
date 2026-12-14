@@ -312,9 +312,19 @@ static __fi void mVUanalyzeEFU1(mV, int Fs, int Fsf, u8 xCycles)
 	analyzePreg(xCycles);
 }
 
-static __fi void mVUanalyzeEFU2(mV, int Fs, u8 xCycles)
+/* The multi-lane EFU ops read fixed lanes of fs (ESADD/ERSADD/ELENG/
+ * ERLENG xyz, ESUM xyzw, EATANxy xy, EATANxz xz) whatever the dest field
+ * holds, as the interpreter has it: lanes is that mask (x = 8) */
+static __fi void mVUanalyzeEFU2(mV, int Fs, int lanes, u8 xCycles)
 {
-	analyzeReg1(mVU, Fs, mVUlow.VF_read[0]);
+	if (Fs)
+	{
+		if (lanes & 8) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].x); mVUlow.VF_read[0].x = 1; }
+		if (lanes & 4) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].y); mVUlow.VF_read[0].y = 1; }
+		if (lanes & 2) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].z); mVUlow.VF_read[0].z = 1; }
+		if (lanes & 1) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].w); mVUlow.VF_read[0].w = 1; }
+		mVUlow.VF_read[0].reg = Fs;
+	}
 	analyzePreg(xCycles);
 }
 

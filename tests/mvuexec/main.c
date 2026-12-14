@@ -197,6 +197,12 @@ int main(void)
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
 		failures += vudiff_all(trials, env ? 4 : 1);
+		if (getenv("MVUEXEC_EFU_EXPECTED"))
+		{
+			extern int vudiff_efu_console(const char* path);
+			printf("== VU1 EFU against the console (ps2autotests efu.expected) ==\n");
+			vudiff_efu_console(getenv("MVUEXEC_EFU_EXPECTED"));
+		}
 	}
 
 	printf(failures ? "mvuexec: %d failure(s)\n" : "mvuexec: ok\n", failures);

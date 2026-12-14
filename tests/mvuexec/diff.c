@@ -48,7 +48,8 @@ enum vudiff_form
 	VUDIFF_LOWER_IMM11,
 	VUDIFF_LOWER_IMM24,
 	VUDIFF_LOWER_MEM, /* dest it/ft is imm11 */
-	VUDIFF_LOWER_ILW  /* one dest field: ILW reads one word, more is undefined */
+	VUDIFF_LOWER_ILW, /* one dest field: ILW reads one word, more is undefined */
+	VUDIFF_LOWER_EFU  /* fs (fsf / dest), result in P: VU1 only, read back through WAITP + MFP */
 };
 
 struct vudiff_op
@@ -57,6 +58,7 @@ struct vudiff_op
 	u32 code;
 	int form;
 	int fp; /* float arithmetic: exact with the accuracy options */
+	int efuhold; /* EFU: held under the accuracy options (1), on the defaults' normal range (2) */
 };
 
 static const struct vudiff_op vudiff_ops[] = {
@@ -149,6 +151,21 @@ static const struct vudiff_op vudiff_ops[] = {
 	{ "DIV",    0x800003BCu, VUDIFF_LOWER_VF, 1 },
 	{ "SQRT",   0x800003BDu, VUDIFF_LOWER_VF, 1 },
 	{ "RSQRT",  0x800003BEu, VUDIFF_LOWER_VF, 1 },
+	{ "ESADD",  0x8000073Cu, VUDIFF_LOWER_EFU, 1 , 2 },
+	{ "ERSADD", 0x8000073Du, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "ELENG",  0x8000073Eu, VUDIFF_LOWER_EFU, 1 , 2 },
+	{ "ERLENG", 0x8000073Fu, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "EATANxy",0x8000077Cu, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "EATANxz",0x8000077Du, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "ESUM",   0x8000077Eu, VUDIFF_LOWER_EFU, 1 , 2 },
+	{ "ESQRT",  0x800007BCu, VUDIFF_LOWER_EFU, 1 , 3 },
+	{ "ERSQRT", 0x800007BDu, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "ERCPR",  0x800007BEu, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "ESIN",   0x800007FCu, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "EATAN",  0x800007FDu, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "EEXP",   0x800007FEu, VUDIFF_LOWER_EFU, 1 , 2 },
+	{ "MFP",    0x8000067Cu, VUDIFF_LOWER_EFU, 0, 3 },
+	{ "WAITP",  0x800007BFu, VUDIFF_LOWER_EFU, 0, 3 },
 };
 
 static u32 vudiff_rng = 0x9e3779b9u;
@@ -219,6 +236,8 @@ static u32 vudiff_encode(const struct vudiff_op* op)
 			return op->code | ft | (vudiff_rnd() & 0x7ff) | (vudiff_rnd() & 0x00200000u);
 		case VUDIFF_LOWER_IMM24:
 			return op->code | (vudiff_rnd() & 0x00ffffffu);
+		case VUDIFF_LOWER_EFU:
+			return op->code | dest | fs;
 		case VUDIFF_LOWER_ILW:
 			return op->code | ((8u >> (vudiff_rnd() & 3)) << 21) | ft | fs | ((op->code & 0x80000000u) ? 0 : (vudiff_rnd() & 0x7ff));
 		default: /* MEM */
@@ -461,6 +480,8 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 		int bad = 0;
 		if (op->fp != (fp != 0))
 			continue;
+		if (op->form == VUDIFF_LOWER_EFU && !unit)
+			continue; /* VU0 has no EFU */
 		vudiff_ulps = strcmp(op->name, "RSQRT") ? 1 : 2;
 		vudiff_fused = !strncmp(op->name, "MADD", 4) || !strncmp(op->name, "MSUB", 4) || !strcmp(op->name, "OPMSUB");
 		for (t = 0; t < trials; t++)
@@ -492,6 +513,12 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 				m[8] = 0x34000000u | (13u << 16) | (14u << 11);         /* FMAND vi13, vi14 */
 				m[10] = 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21); /* FSAND vi12, 0xfff */
 			}
+			if (op->form == VUDIFF_LOWER_EFU)
+			{
+				/* P lands after WAITP; MFP brings it into vf30 */
+				m[2] = 0x800007BFu;                                     /* WAITP */
+				m[4] = 0x8000067Cu | (0xFu << 21) | (30u << 16);        /* MFP.xyzw vf30, P */
+			}
 			if (op->fp && (code & 0x800007FCu) == 0x800003BCu)
 			{
 				/* DIV/SQRT/RSQRT: D and I land with Q, which WAITQ waits
@@ -512,9 +539,17 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 			if (diff)
 			{
 				if (bad < verbose)
-					printf("  %-7s %08x: interp vs rec: %s  fs=%08x ft=%08x st0=%03x\n", op->name, code, what, vudiff_start.VF[(code>>11)&31].UL[(code>>21)&3], vudiff_start.VF[(code>>16)&31].UL[(code>>23)&3], vudiff_start.VI[REG_STATUS_FLAG].UL);
+					printf("  %-7s %08x: interp vs rec: %s  fs=%08x ft=%08x st0=%03x | VFfs %08x %08x %08x %08x\n", op->name, code, what, vudiff_start.VF[(code>>11)&31].UL[(code>>21)&3], vudiff_start.VF[(code>>16)&31].UL[(code>>23)&3], vudiff_start.VI[REG_STATUS_FLAG].UL,
+						vudiff_start.VF[(code>>11)&31].UL[0], vudiff_start.VF[(code>>11)&31].UL[1], vudiff_start.VF[(code>>11)&31].UL[2], vudiff_start.VF[(code>>11)&31].UL[3]);
 				bad++;
 			}
+		}
+		if (op->form == VUDIFF_LOWER_EFU && !(op->efuhold & (fp == 2 ? 2 : 1)))
+		{
+			/* the EFU's curve fits: both engines approximate the console
+			 * differently (vudiff_efu_console scores them); reported */
+			printf("%s: %-7s %d of %d differ (EFU, reported)\n", bad ? "note" : "ok  ", op->name, bad, trials);
+			continue;
 		}
 		printf("%s: %-7s %d of %d differ\n", bad ? "DIFF" : "ok  ", op->name, bad, trials);
 		total += bad;
@@ -571,6 +606,10 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 		 * whether an integer op reading the loaded VI stalls (the note
 		 * at the end), which shifts when Q and the flags land */
 		if ((op->fp && !fp) || !strcmp(op->name, "FSSET") || (fp && !strncmp(op->name, "ILW", 3)))
+			continue;
+		/* the EFU is VU1's, and only its exact ops take part: the curve
+		 * fits differ between the engines by design (vudiff_efu_console) */
+		if (op->form == VUDIFF_LOWER_EFU && (!unit || !(op->efuhold & 1)))
 			continue;
 		if (op->form == VUDIFF_UPPER || op->form == VUDIFF_UPPER_BC)
 			upper[nup++] = o;
@@ -882,3 +921,81 @@ int vudiff_all(int trials, int verbose)
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.
  */
+
+/* EFU against the console captures (ps2autotests tests/vu/lower/efu.expected):
+ * each op on VF1 = one constant vector (scalar ops read fsf = z), then
+ * WAITP and MFP, as efu.cpp runs it. Scores the interpreter and the
+ * recompiler, reported (EFUV=1 lists the misses); returns how many ops
+ * the recompiler scores below the interpreter on. */
+int vudiff_efu_console(const char* path);
+int vudiff_efu_console(const char* path)
+{
+	static const struct { const char* n; u32 code; int scalar; } ops[] = {
+		{ "EATAN", 0x800007FDu, 1 }, { "EATANxy", 0x8000077Cu | (0xCu << 21), 0 }, { "EATANxz", 0x8000077Du | (0xAu << 21), 0 },
+		{ "EEXP", 0x800007FEu, 1 }, { "ELENG", 0x8000073Eu | (0xEu << 21), 0 }, { "ERCPR", 0x800007BEu, 1 },
+		{ "ERLENG", 0x8000073Fu | (0xEu << 21), 0 }, { "ERSADD", 0x8000073Du | (0xEu << 21), 0 }, { "ERSQRT", 0x800007BDu, 1 },
+		{ "ESADD", 0x8000073Cu | (0xEu << 21), 0 }, { "ESIN", 0x800007FCu, 1 }, { "ESQRT", 0x800007BCu, 1 },
+		{ "ESUM", 0x8000077Eu | (0xFu << 21), 0 },
+	};
+	static const struct { const char* n; u32 v[4]; } cv[] = {
+		{ "CVF_ZERO", {0,0,0,0} }, { "CVF_NEGZERO", {0x80000000u,0x80000000u,0x80000000u,0x80000000u} },
+		{ "CVF_MAX", {0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu} }, { "CVF_MIN", {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu} },
+		{ "CVF_MAX_MANTISSA", {0x3FFFFFFFu,0x3FFFFFFFu,0x3FFFFFFFu,0x3FFFFFFFu} }, { "CVF_MAX_EXP", {0x7F800001u,0x7F800001u,0x7F800001u,0x7F800001u} },
+		{ "CVF_MIN_EXP", {1,1,1,1} }, { "CVF_ONE", {0x3F800000u,0x3F800000u,0x3F800000u,0x3F800000u} },
+		{ "CVF_NEGONE", {0xBF800000u,0xBF800000u,0xBF800000u,0xBF800000u} }, { "CVF_GARBAGE1", {0x1337,0x1337,0x1337,0x1337} },
+		{ "CVF_GARBAGE2", {0xDEADBEEFu,0xDEADBEEFu,0xDEADBEEFu,0xDEADBEEFu} }, { "CVF_INCREASING", {0x3F800000u,0x40000000u,0x40400000u,0x40800000u} },
+		{ "CVF_DECREASING", {0x40800000u,0x40400000u,0x40000000u,0x3F800000u} }, { "CVF_PI_OVER2", {0x3FC90FDBu,0x3FC90FDBu,0x3FC90FDBu,0x3FC90FDBu} },
+		{ "CVF_PI", {0x40490FDBu,0x40490FDBu,0x40490FDBu,0x40490FDBu} }, { "CVF_3PI_OVER2", {0x4096CBE4u,0x4096CBE4u,0x4096CBE4u,0x4096CBE4u} },
+	};
+	FILE* f = fopen(path, "r");
+	char line[256];
+	int score[13][2], total[13], o, below = 0;
+	memset(score, 0, sizeof(score));
+	memset(total, 0, sizeof(total));
+	if (!f)
+		return 0;
+	vudiff_unit = 1; vudiff_rec = &vucpu_rec_vu1; vudiff_interp = &vucpu_interp_vu1; vudiff_msize = 0x4000;
+	vuRegs[1].Mem = vudiff_mem; vuRegs[1].Micro = vudiff_micro; vudiff_rec->Reset();
+	while (fgets(line, sizeof(line), f))
+	{
+		char on[32], cn[32];
+		unsigned exp;
+		int c, i;
+		if (sscanf(line, " %31s %31[^:]: %x", on, cn, &exp) != 3)
+			continue;
+		for (o = 0; o < 13 && strcmp(ops[o].n, on); o++) { }
+		for (c = 0; c < 16 && strcmp(cv[c].n, cn); c++) { }
+		if (o == 13 || c == 16)
+			continue;
+		{
+			u32* m = (u32*)vudiff_micro;
+			memset(&vudiff_start, 0, sizeof(vudiff_start));
+			vudiff_start.VF[0].UL[3] = 0x3f800000u;
+			vudiff_start.VI[REG_R].UL = 0x3f800000u;
+			for (i = 0; i < 4; i++) vudiff_start.VF[1].UL[i] = cv[c].v[i];
+			memset(vudiff_micro, 0, sizeof(vudiff_micro));
+			for (i = 0; i < 16; i++) { m[i * 2] = LNOP; m[i * 2 + 1] = UNOP; }
+			m[0] = ops[o].code | (1u << 11) | (ops[o].scalar ? (2u << 21) : 0);
+			m[2] = 0x800007BFu;
+			m[4] = 0x8000067Cu | (0xFu << 21) | (2u << 16);
+			m[7] |= EBIT;
+			vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+			memcpy(&vudiff_after[0], &vuRegs[1], sizeof(vuRegs[1]));
+			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+			memcpy(&vudiff_after[1], &vuRegs[1], sizeof(vuRegs[1]));
+			total[o]++;
+			score[o][0] += vudiff_after[0].VF[2].UL[0] == exp;
+			score[o][1] += vudiff_after[1].VF[2].UL[0] == exp;
+			if (getenv("EFUV") && vudiff_after[1].VF[2].UL[0] != exp)
+				printf("    %-8s %-17s console %08x interp %08x rec %08x\n", on, cn, exp, vudiff_after[0].VF[2].UL[0], vudiff_after[1].VF[2].UL[0]);
+		}
+	}
+	fclose(f);
+	for (o = 0; o < 13; o++)
+	{
+		printf("  %-8s interp %2d/%d  rec %2d/%d console cases\n", ops[o].n, score[o][0], total[o], score[o][1], total[o]);
+		if (score[o][1] < score[o][0])
+			below++;
+	}
+	return below;
+}

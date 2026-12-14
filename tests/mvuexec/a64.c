@@ -91,6 +91,12 @@ int main(void)
 
 	printf("== arm64 microVU against the interpreter ==\n");
 	failures += vudiff_all(trials, env ? 4 : 1);
+	if (getenv("MVUEXEC_EFU_EXPECTED"))
+	{
+		extern int vudiff_efu_console(const char* path);
+		printf("== VU1 EFU against the console (ps2autotests efu.expected) ==\n");
+		vudiff_efu_console(getenv("MVUEXEC_EFU_EXPECTED"));
+	}
 	printf(failures ? "mvuexec a64: %d failure(s)\n" : "mvuexec a64: ok\n", failures);
 	return failures != 0;
 }

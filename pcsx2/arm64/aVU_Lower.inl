@@ -453,7 +453,7 @@ mVUop(mVU_EATANxy)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 54);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xC, 54);
 	}
 	pass2
 	{
@@ -483,7 +483,7 @@ mVUop(mVU_EATANxz)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 54);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xA, 54);
 	}
 	pass2
 	{
@@ -581,11 +581,11 @@ mVUop(mVU_ELENG)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 18);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 18);
 	}
 	pass2
 	{
-		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
+		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, true);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, mVU_xmmPQ, Fs);
 		mVUscalarSqrtKeep(mVU_xmmPQ, mVU_xmmPQ); /* keep Q lanes (see aVU_IR.h) */
@@ -639,11 +639,11 @@ mVUop(mVU_ERLENG)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 24);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 24);
 	}
 	pass2
 	{
-		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
+		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, true);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, mVU_xmmPQ, Fs);
 		mVUscalarSqrtKeep(mVU_xmmPQ, mVU_xmmPQ); /* keep Q lanes (see aVU_IR.h) */
@@ -665,11 +665,11 @@ mVUop(mVU_ERSADD)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 18);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 18);
 	}
 	pass2
 	{
-		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
+		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, true);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, mVU_xmmPQ, Fs);
 		mvuLdrSS(mVU, Fs, mVU->glob.one);
@@ -727,11 +727,11 @@ mVUop(mVU_ESADD)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 11);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 11);
 	}
 	pass2
 	{
-		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
+		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, true);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, mVU_xmmPQ, Fs);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
@@ -831,16 +831,19 @@ mVUop(mVU_ESUM)
 			mVUlow.isNOP = true;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 12);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xF, 12);
 	}
 	pass2
 	{
-		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, true);
+		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xF, true);
 		const a64r t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
-		mVUshufflePS(t1, Fs, 0x1b);
-		SSE_ADDPS(mVU, Fs, t1, xEmptyReg, xEmptyReg);
-		mVUshufflePS(t1, Fs, 0x01);
+		/* ((x + y) + z) + w, each add chopped (x86 likewise) */
+		a64_dup_elem(armAsm, a64_as(t1, A64K_4S), a64_as(Fs, A64K_4S), 1);
+		SSE_ADDSS(mVU, Fs, t1, xEmptyReg, xEmptyReg);
+		a64_dup_elem(armAsm, a64_as(t1, A64K_4S), a64_as(Fs, A64K_4S), 2);
+		SSE_ADDSS(mVU, Fs, t1, xEmptyReg, xEmptyReg);
+		a64_dup_elem(armAsm, a64_as(t1, A64K_4S), a64_as(Fs, A64K_4S), 3);
 		SSE_ADDSS(mVU, Fs, t1, xEmptyReg, xEmptyReg);
 		a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */

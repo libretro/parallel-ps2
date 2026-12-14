@@ -315,7 +315,7 @@ mVUop(mVU_EATANxy)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 54);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xC, 54);
 	}
 	pass2
 	{
@@ -344,7 +344,7 @@ mVUop(mVU_EATANxz)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 54);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xA, 54);
 	}
 	pass2
 	{
@@ -447,11 +447,11 @@ mVUop(mVU_ELENG)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 18);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 18);
 	}
 	pass2
 	{
-		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
+		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_sqrtss_xx(xmmPQ, xmmPQ);
@@ -517,11 +517,11 @@ mVUop(mVU_ERLENG)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 24);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 24);
 	}
 	pass2
 	{
-		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
+		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_sqrtss_xx(xmmPQ, xmmPQ);
@@ -542,11 +542,11 @@ mVUop(mVU_ERSADD)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 18);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 18);
 	}
 	pass2
 	{
-		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
+		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_movss_xm(Fs, mVUglob.one);
@@ -601,11 +601,11 @@ mVUop(mVU_ESADD)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 11);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xE, 11);
 	}
 	pass2
 	{
-		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
+		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
@@ -699,16 +699,22 @@ mVUop(mVU_ESUM)
 			mVUlow.isNOP = 1;
 			return;
 		}
-		mVUanalyzeEFU2(mVU, _Fs_, 12);
+		mVUanalyzeEFU2(mVU, _Fs_, 0xF, 12);
 	}
 	pass2
 	{
-		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, _X_Y_Z_W, 1);
+		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xF, 1);
 		const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
-		xe_pshufd_xxi(t1, Fs, 0x1b);
-		SSE_ADDPS(mVU, Fs, t1, -1, -1);
-		xe_pshufd_xxi(t1, Fs, 0x01);
+		/* ((x + y) + z) + w, each add chopped, as the interpreter and
+		 * the console do: summed pairwise, the rounding lands elsewhere
+		 * (ESUM of four pi/2 gave the exact 4x where the console is an
+		 * ULP below) */
+		xe_pshufd_xxi(t1, Fs, 0x55);
+		SSE_ADDSS(mVU, Fs, t1, -1, -1);
+		xe_pshufd_xxi(t1, Fs, 0xAA);
+		SSE_ADDSS(mVU, Fs, t1, -1, -1);
+		xe_pshufd_xxi(t1, Fs, 0xFF);
 		SSE_ADDSS(mVU, Fs, t1, -1, -1);
 		xe_movss_xx(xmmPQ, Fs);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */

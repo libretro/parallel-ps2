@@ -6,6 +6,12 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 CC=${CC:-cc}
 SANFLAGS="${SANFLAGS:-}"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
+# With a ps2autotests checkout, the EFU results are also scored against
+# the console captures (reported, not held)
+if [ -n "${PS2AUTOTESTS:-}" ] && [ -f "$PS2AUTOTESTS/tests/vu/lower/efu.expected" ]; then
+	MVUEXEC_EFU_EXPECTED="$PS2AUTOTESTS/tests/vu/lower/efu.expected"
+	export MVUEXEC_EFU_EXPECTED
+fi
 
 # arm64 microVU: diff.c through a64.c, native on an ARM host, otherwise
 # with the cross compiler under qemu-user when both are there.
