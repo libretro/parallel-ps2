@@ -820,10 +820,26 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 /* Fixed programs over random state: pipeline cases the random
  * sequences found, held under the accuracy options (every op exact).
  * Pairs are lower/upper; the flags are read where the program says. */
+/* Lower branch-format encodings (code >> 25: IADDIU 0x08, B 0x20, BAL
+ * 0x21, JR 0x24, JALR 0x25, IBEQ 0x28, IBNE 0x29); imm in pairs from the
+ * one after the branch */
+#define VUDIFF_IADDIU(it, is, imm) (0x10000000u | ((u32)(it) << 16) | ((u32)(is) << 11) | (u32)(imm))
+#define VUDIFF_B(imm)              (0x40000000u | (u32)(imm))
+#define VUDIFF_BAL(it, imm)        (0x42000000u | ((u32)(it) << 16) | (u32)(imm))
+#define VUDIFF_JR(is)              (0x48000000u | ((u32)(is) << 11))
+#define VUDIFF_JALR(it, is)        (0x4A000000u | ((u32)(it) << 16) | ((u32)(is) << 11))
+#define VUDIFF_IBEQ(it, is, imm)   (0x50000000u | ((u32)(it) << 16) | ((u32)(is) << 11) | (u32)(imm))
+#define VUDIFF_IBNE(it, is, imm)   (0x52000000u | ((u32)(it) << 16) | ((u32)(is) << 11) | (u32)(imm))
+
+/* A program's expected VI: unset (0) is not checked */
+#define VUDIFF_VI(v)   ((int)(v) + 1)
+#define VUDIFF_VI_SEED (-1) /* left as seeded: its pair did not run */
+
 struct vudiff_prog
 {
 	const char* name;
 	u32 code[16][2]; /* lower, upper; 0/0 ends it */
+	int vi[16];      /* expected VIs after it, on both engines */
 };
 static const struct vudiff_prog vudiff_progs[] = {
 	/* A divide lands (the earlier SQRT, after the busy-FDIV stall) on
@@ -869,6 +885,65 @@ static const struct vudiff_prog vudiff_progs[] = {
 		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
 		{ 0x800003BFu, UNOP },
 		{ 0, 0 } } },
+	/* Jumps through a VI and branches in a delay slot: what runs, what
+	 * links. Every target is a known pair of the program, ahead of the
+	 * E-bit pair (the random sequences leave all of these out). The
+	 * IADDIUs mark which pairs ran: vi3..vi7 are left as seeded where a
+	 * pair is skipped. */
+	{ "JALR forward through a VI", {
+		{ VUDIFF_IADDIU(1, 0, 6), UNOP },  /* vi1 = pair 6 */
+		{ LNOP, UNOP },
+		{ VUDIFF_JALR(2, 1), UNOP },       /* vi2 = pair 4, the one after the delay slot */
+		{ VUDIFF_IADDIU(3, 0, 0x33), UNOP }, /* delay slot: runs */
+		{ VUDIFF_IADDIU(4, 0, 0x44), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(5, 0, 0x55), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(6, 0, 0x66), UNOP }, /* the target */
+		{ 0, 0 } }, { 0, VUDIFF_VI(6), VUDIFF_VI(4), VUDIFF_VI(0x33), VUDIFF_VI_SEED, VUDIFF_VI_SEED, VUDIFF_VI(0x66) } },
+	/* B in B's delay slot: the first target's one pair runs, then the
+	 * second branch is taken */
+	{ "B in a B's delay slot", {
+		{ VUDIFF_B(3), UNOP },               /* to pair 4 */
+		{ VUDIFF_B(4), UNOP },               /* delay slot: to pair 6 */
+		{ VUDIFF_IADDIU(3, 0, 0x33), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(4, 0, 0x44), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(5, 0, 0x55), UNOP }, /* the first target: runs */
+		{ VUDIFF_IADDIU(6, 0, 0x66), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(7, 0, 0x77), UNOP }, /* the second target */
+		{ 0, 0 } }, { 0, 0, 0, VUDIFF_VI_SEED, VUDIFF_VI_SEED, VUDIFF_VI(0x55), VUDIFF_VI_SEED, VUDIFF_VI(0x77) } },
+	/* JALR in BAL's delay slot (Evil Dead: Fistfull of Boomstick): BAL
+	 * links the pair after its delay slot, JALR the pair after the
+	 * first target's */
+	{ "JALR in a BAL's delay slot", {
+		{ VUDIFF_IADDIU(1, 0, 8), UNOP },    /* vi1 = pair 8 */
+		{ LNOP, UNOP },
+		{ VUDIFF_BAL(15, 2), UNOP },         /* to pair 5, vi15 = pair 4 */
+		{ VUDIFF_JALR(2, 1), UNOP },         /* delay slot: to pair 8, vi2 = pair 6 */
+		{ VUDIFF_IADDIU(3, 0, 0x33), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(4, 0, 0x44), UNOP }, /* the first target: runs */
+		{ VUDIFF_IADDIU(5, 0, 0x55), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(6, 0, 0x66), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(7, 0, 0x77), UNOP }, /* the second target */
+		{ 0, 0 } }, { 0, VUDIFF_VI(8), VUDIFF_VI(6), VUDIFF_VI_SEED, VUDIFF_VI(0x44), VUDIFF_VI_SEED, VUDIFF_VI_SEED, VUDIFF_VI(0x77), 0, 0, 0, 0, 0, 0, 0, VUDIFF_VI(4) } },
+	/* A conditional branch not taken in B's delay slot changes nothing */
+	{ "IBNE not taken in a B's delay slot", {
+		{ VUDIFF_B(3), UNOP },               /* to pair 4 */
+		{ VUDIFF_IBNE(0, 0, 1), UNOP },      /* delay slot: vi0 == vi0, not taken */
+		{ VUDIFF_IADDIU(3, 0, 0x33), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(4, 0, 0x44), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(5, 0, 0x55), UNOP }, /* the target: runs */
+		{ VUDIFF_IADDIU(6, 0, 0x66), UNOP }, /* and on */
+		{ 0, 0 } }, { 0, 0, 0, VUDIFF_VI_SEED, VUDIFF_VI_SEED, VUDIFF_VI(0x55), VUDIFF_VI(0x66) } },
+	/* JR in a taken IBEQ's delay slot */
+	{ "JR in an IBEQ's delay slot", {
+		{ VUDIFF_IADDIU(1, 0, 7), UNOP },    /* vi1 = pair 7 */
+		{ LNOP, UNOP },
+		{ VUDIFF_IBEQ(0, 0, 2), UNOP },      /* taken, to pair 5 */
+		{ VUDIFF_JR(1), UNOP },              /* delay slot: to pair 7 */
+		{ VUDIFF_IADDIU(3, 0, 0x33), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(4, 0, 0x44), UNOP }, /* the first target: runs */
+		{ VUDIFF_IADDIU(5, 0, 0x55), UNOP }, /* skipped */
+		{ VUDIFF_IADDIU(6, 0, 0x66), UNOP }, /* the second target */
+		{ 0, 0 } }, { 0, VUDIFF_VI(7), 0, VUDIFF_VI_SEED, VUDIFF_VI(0x44), VUDIFF_VI_SEED, VUDIFF_VI(0x66) } },
 };
 
 int vudiff_progs_run(int unit, int trials, int verbose);
@@ -910,7 +985,14 @@ int vudiff_progs_run(int unit, int trials, int verbose)
 			memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
 			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
 			memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
-			if (vudiff_compare(unit, 1, what))
+			for (i = 0; i < 16 && !what[0]; i++)
+			{
+				const int e = vudiff_progs[p].vi[i];
+				const u32 want = e == VUDIFF_VI_SEED ? (vudiff_start.VI[i].UL & 0xffff) : (u32)(e - 1);
+				if (e && (vudiff_after[0].VI[i].UL & 0xffff) != want)
+					sprintf(what, "VI%d %04x, expected %04x", i, vudiff_after[0].VI[i].UL & 0xffff, want);
+			}
+			if (what[0] || vudiff_compare(unit, 1, what))
 			{
 				if (bad < verbose)
 					printf("  %s: %s\n", vudiff_progs[p].name, what);
