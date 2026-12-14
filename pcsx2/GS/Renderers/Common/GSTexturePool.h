@@ -90,9 +90,9 @@ void gs_tex_pool_purge(gs_tex_pool* p);
  * of the target budget; how many */
 u32 gs_tex_pool_prewarm(gs_tex_pool* p);
 
-/* GSTextureCache.cpp: what the texture cache holds, for the message when
+/* GSTCHost.c: what the texture cache holds, for the message when
  * a texture cannot be made */
-const char* GSTextureCacheMemoryUsage(void);
+const char* gs_tc_memory_usage(void);
 
 #ifdef __cplusplus
 }

@@ -133,7 +133,7 @@ GSRendererHW::GSRendererHW()
 	m_pixel_feedback_ok = g_gs_device && g_gs_device->Features().texture_barrier &&
 		GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
 
-	g_texture_cache = new GSTextureCache(this);
+	gs_tc_create(AsC());
 
 	// Hope nothing requires too many draw calls.
 
@@ -151,8 +151,7 @@ GSRendererHW::~GSRendererHW()
 	m_runs_index_cap = 0;
 	m_runs_groups_cap = 0;
 	gs_renderer_hw_sw_release(AsC());
-	delete g_texture_cache;
-	g_texture_cache = nullptr;
+	gs_tc_destroy(g_tc);
 	/* Its maps' nodes are all back now: the slabs can go. */
 	gs_node_pools_release();
 }

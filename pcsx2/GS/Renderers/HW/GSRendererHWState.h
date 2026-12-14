@@ -468,6 +468,14 @@ void gs_hw_draw_resize(gs_renderer_hw* r, gs_hw_draw_start* d);
 void gs_hw_draw_finish(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw, its parts in turn (GSRendererHWDraw.c) */
 void gs_hw_draw(gs_renderer_hw* r);
+
+/* --- the renderer's texture cache (GSTCHost.c) --------------------------- */
+
+/* The cache made with r as its host, and made g_tc: NULL if there is no
+ * memory for it */
+struct gs_tc* gs_tc_create(gs_renderer_hw* r);
+/* tc emptied and freed (NULL: nothing) */
+void gs_tc_destroy(struct gs_tc* tc);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);

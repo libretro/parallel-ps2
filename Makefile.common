@@ -163,6 +163,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawResize.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawFinish.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDraw.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSTCHost.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSourceFind.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
@@ -516,7 +517,6 @@ SOURCES_C += \
 
 SOURCES_CXX += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHW.cpp \
-	$(LRPS2_DIR)/GS/Renderers/HW/GSTextureCache.cpp \
 
 # pcsx2/GS/Renderers/SW - the software renderer, on every architecture.
 SOURCES_C += \

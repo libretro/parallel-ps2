@@ -150,7 +150,7 @@ gs_texture* gs_tex_pool_fetch(gs_tex_pool* p, unsigned type, int width, int heig
 				width, height, (unsigned)((u64)width * (u64)height * 4u >> 20),
 				(unsigned long long)(p->mem_usage[0] >> 20), (unsigned long long)(p->mem_usage[1] >> 20),
 				(unsigned long long)(gs_tex_pool_budget(p, 0) >> 20),
-				(unsigned long long)(gs_tex_pool_budget(p, 1) >> 20), GSTextureCacheMemoryUsage());
+				(unsigned long long)(gs_tex_pool_budget(p, 1) >> 20), gs_tc_memory_usage());
 			gs_tex_pool_purge(p);
 			t = p->create(p->device, type, width, height, levels, format);
 			if (!t)

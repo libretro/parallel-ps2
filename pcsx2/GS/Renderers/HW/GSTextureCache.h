@@ -233,23 +233,11 @@ private:
 	FastList<Target*>& Dst(int type) { return FastList<Target*>::Of(&dst[type]); }
 	gs_tc_readback* RB() { return gs_tc_rb_of(this); }
 	typedef gs_tc_read_batch ReadBatch;
-	/* the renderer, for the C */
-	static void* HostGpuClut(void* ctx);
-	static float HostUpscale(void* ctx);
-	static bool HostFrameOrZ(void* ctx, u32 tbp);
-	static u32 HostFrameBlock(void* ctx);
-	static u32 HostZbufBlock(void* ctx);
-	static u32 HostFrameMask(void* ctx);
-	static bool HostFrameShares(void* ctx, u32 tbp);
-	static bool HostChannelShuffle(void* ctx, gs_tc_target* t);
-	static void HostDrawQuery(void* ctx, gs_draw_query* q);
-	static void HostOffsetDraw(void* ctx, s32 fbp_offset, s32 zbp_offset, s32 x, s32 y);
-	static void HostShuffleDraw(void* ctx, gs_tc_target* t, const int bbox[4], bool read_ba, bool write_rg);
 
 public:
-	/* (the renderer making it, which the cache asks its draw's state) */
-	explicit GSTextureCache(GSRendererHW* renderer);
-	~GSTextureCache();
+	/* (made and freed as its C struct: gs_tc_create, gs_tc_destroy) */
+	GSTextureCache() = delete;
+	~GSTextureCache() = delete;
 
 	__fi u64 GetHashCacheMemoryUsage() const { return hash.memory_usage; }
 	__fi u64 GetSourceMemoryUsage() const { return source_memory; }
@@ -572,4 +560,11 @@ public:
 	/// Injects a texture into the hash cache, by using GSTexture::Swap(), transitively applying to all sources. Ownership of tex is transferred.
 };
 
-extern GSTextureCache* g_texture_cache;
+/* (the C's cache, which this class is a view of) */
+#define g_texture_cache (static_cast<GSTextureCache*>(g_tc))
+
+static_assert(sizeof(GSTextureCache) == sizeof(gs_tc), "the cache is its C struct");
+static_assert(sizeof(GSTextureCache::Source) == sizeof(gs_tc_source), "a source is its C struct");
+static_assert(sizeof(GSTextureCache::Target) == sizeof(gs_tc_target), "a target is its C struct");
+static_assert(GS_TC_PALETTE_POOL_SIZE > GSTextureCache::SOURCE_POOL_SIZE + 1,
+	"a palette no source holds is always there to make room");
