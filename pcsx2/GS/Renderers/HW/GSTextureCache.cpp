@@ -183,18 +183,6 @@ GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const 
 	return static_cast<Source*>(gs_tc_lookup_source(gs_tc_sources_env_of(this), &a, is_color));
 }
 
-GSTexture* GSTextureCache::LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size)
-{
-	const int sz[2] = {size.x, size.y};
-	int off[2];
-	gs_tc_target* const t = gs_tc_lookup_palette_target(&dst[RenderTarget], CBP, CPSM, CBW, sz,
-		GSConfig.UserHacks_HalfPixelOffset, off, scale, sample);
-	if (!t)
-		return nullptr;
-	offset = GSVector2i(off[0], off[1]);
-	return t->m_texture;
-}
-
 /* For the device's allocation failure message: who is holding the video
  * memory it could not get. Its own pool it knows; this is the rest. */
 const char* GSTextureCacheMemoryUsage(void)

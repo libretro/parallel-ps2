@@ -392,6 +392,21 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- the renderer's life between draws (GSRendererHWLife.c) -------------- */
+
+/* The texture coordinate offsets the user's setting asks for */
+void gs_hw_set_tc_offset(gs_renderer_hw* r);
+/* The texture cache emptied, in part, or read back to local memory */
+void gs_hw_destroy(gs_renderer_hw* r);
+void gs_hw_purge_texture_cache(gs_renderer_hw* r, bool sources, bool targets, bool hash_cache);
+void gs_hw_readback_texture_cache(gs_renderer_hw* r);
+/* The texture of a palette drawn on the GPU, and where in it to read */
+GS_TC_TEX* gs_hw_lookup_palette_source(gs_renderer_hw* r, u32 CBP, u32 CPSM, u32 CBW, gs_point* offset, float* scale,
+	float* sample, const gs_point* size);
+/* A reset or a state load; the settings changed */
+void gs_hw_reset(gs_renderer_hw* r, bool hardware_reset);
+void gs_hw_update_settings(gs_renderer_hw* r, const EmuGSOptions* old_config);
+
 /* --- what kind of draw this is (GSRendererHWDrawTests.c) ------------------ */
 
 /* The sprite may be drawn on the CPU */

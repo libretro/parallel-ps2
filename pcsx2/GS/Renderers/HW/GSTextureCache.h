@@ -314,7 +314,6 @@ public:
 	{
 		gs_tc_dirty_rect_by_page(sbp, spsm, sbw, t, src_r.v);
 	}
-	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size);
 	static float NativeSample(const Target* t) { return gs_tc_native_sample(t, GSConfig.UserHacks_HalfPixelOffset); }
 	/* Makes sure a palette for this CLUT exists, with its GS texture if
 	 * asked for, and hands back the GS texture or NULL. The palette itself

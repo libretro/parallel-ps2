@@ -142,13 +142,6 @@ GSRendererHW::GSRendererHW()
 	ResetStates();
 }
 
-void GSRendererHW::SetTCOffset()
-{
-	m_userhacks_tcoffset_x = pcsx2_max_i(GSConfig.UserHacks_TCOffsetX, 0) / -1000.0f;
-	m_userhacks_tcoffset_y = pcsx2_max_i(GSConfig.UserHacks_TCOffsetY, 0) / -1000.0f;
-	m_userhacks_tcoffset = m_userhacks_tcoffset_x < 0.0f || m_userhacks_tcoffset_y < 0.0f;
-}
-
 GSRendererHW::~GSRendererHW()
 {
 	free(m_runs_index);
@@ -162,59 +155,6 @@ GSRendererHW::~GSRendererHW()
 	g_texture_cache = nullptr;
 	/* Its maps' nodes are all back now: the slabs can go. */
 	gs_node_pools_release();
-}
-
-void GSRendererHW::Destroy()
-{
-	g_texture_cache->RemoveAll(true, true, true);
-}
-
-void GSRendererHW::PurgeTextureCache(bool sources, bool targets, bool hash_cache)
-{
-	g_texture_cache->RemoveAll(sources, targets, hash_cache);
-}
-
-void GSRendererHW::ReadbackTextureCache()
-{
-	g_texture_cache->ReadbackAll();
-}
-
-GSTexture* GSRendererHW::LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size)
-{
-	return g_texture_cache->LookupPaletteSource(CBP, CPSM, CBW, offset, scale, sample, size);
-}
-
-void GSRendererHW::Reset(bool hardware_reset)
-{
-	m_rr5_native_depth_draw = ~u64(0);
-	// Read back on CSR Reset, conditional downloading on render swap etc handled elsewhere.
-	if (!hardware_reset)
-		g_texture_cache->ReadbackAll();
-
-	/* The hash cache stays: its entries are found by the bytes and
-	 * registers that made them, so a reset or a state load cannot make
-	 * one wrong. The sources dropped here give their references back.
-	 * A load of a state this instance took gets the targets back as they
-	 * were when it was taken; any other reset or load starts without. */
-	m_display_after_load = false;
-	if (!(m_state_loading && GSSnapshotLoad && g_texture_cache->RestoreTargets(GSSnapshotKey)))
-	{
-		if (m_state_loading)
-			g_texture_cache->TargetsRestored();
-		g_texture_cache->RemoveAll(true, true, false);
-		m_display_after_load = m_state_loading;
-	}
-
-	ResetBase(hardware_reset);
-}
-
-void GSRendererHW::UpdateSettings(const EmuGSOptions& old_config)
-{
-	UpdateSettingsBase(old_config);
-	m_mipmap = (GSConfig.HWMipmapMode >= GS_MIPMAP_ENABLED);
-	SetTCOffset();
-	m_pixel_feedback_ok = g_gs_device && g_gs_device->Features().texture_barrier &&
-		GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
 }
 
 void GSRendererHW::Draw()
@@ -3024,137 +2964,6 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
 }
 
 // If the EE uploaded a new CLUT since the last draw, use that.
-// The scissor of a draw moved onto another target's page went with it;
-// the register is what the next draw wants.
-GSHWDrawConfig& GSRendererHW::BeginHLEHardwareDraw(
-	GSTexture* rt, GSTexture* ds, float rt_scale, GSTexture* tex, float tex_scale, const GSVector4i& unscaled_rect)
-{
-	ResetStates();
-
-	// Bit gross, but really no other way to ensure there's nothing of the last draw left over.
-	GSHWDrawConfig& config = m_conf;
-	memset(&config.cb_vs, 0, sizeof(config.cb_vs));
-	memset(&config.cb_ps, 0, sizeof(config.cb_ps));
-	config.cb_ps.TA_MaxDepth_Af.z = 1.0f; /* no clamp (EmulateZbuffer) */
-
-	// Reused between draws, since the draw config is shared, you can't have multiple draws in flight anyway.
-	static GSVertex vertices[4];
-	static constexpr u16 indices[6] = {0, 1, 2, 2, 1, 3};
-
-#define V(i, x, y, u, v) \
-	do \
-	{ \
-		vertices[i].XYZ.X = x; \
-		vertices[i].XYZ.Y = y; \
-		vertices[i].U = u; \
-		vertices[i].V = v; \
-	} while (0)
-
-	const GSVector4i fp_rect = unscaled_rect.sll32<4>();
-	V(0, fp_rect.x, fp_rect.y, fp_rect.x, fp_rect.y); // top-left
-	V(1, fp_rect.z, fp_rect.y, fp_rect.z, fp_rect.y); // top-right
-	V(2, fp_rect.x, fp_rect.w, fp_rect.x, fp_rect.w); // bottom-left
-	V(3, fp_rect.z, fp_rect.w, fp_rect.z, fp_rect.w); // bottom-right
-
-#undef V
-
-	GSTexture* rt_or_ds = rt ? rt : ds;
-	config.rt = rt;
-	config.ds = ds;
-	config.tex = tex;
-	config.pal = nullptr;
-	config.indices = indices;
-	config.verts = vertices;
-	config.nverts = static_cast<u32>(C89_ARRAY_SIZE(vertices));
-	config.nindices = static_cast<u32>(C89_ARRAY_SIZE(indices));
-	config.indices_per_prim = 3;
-	config.drawlist       = nullptr;
-	config.drawlist_count = 0;
-	config.scissor = rt_or_ds->GetRect();
-	config.drawarea = config.scissor;
-	config.topology = GSHWDrawConfig::Topology::Triangle;
-	config.blend = GSHWDrawConfig::BlendState();
-	config.depth = GSHWDrawConfig::DepthStencilSelector::NoDepth();
-	config.colormask = GSHWDrawConfig::ColorMaskSelector();
-	config.colormask.wrgba = 0xf;
-	config.require_one_barrier = false;
-	config.require_full_barrier = false;
-	config.destination_alpha = GSHWDrawConfig::DestinationAlphaMode::Off;
-	config.datm = SetDATM::DATM0;
-	config.line_expand = false;
-	config.alpha_second_pass.enable = false;
-	config.vs.key = 0;
-	config.vs.tme = tex != nullptr;
-	config.vs.iip = true;
-	config.vs.fst = true;
-	config.ps.key_lo = 0;
-	config.ps.key_hi = 0;
-	config.ps.tfx = tex ? TFX_DECAL : TFX_NONE;
-	config.ps.iip = true;
-	config.ps.fst = true;
-
-	if (tex)
-	{
-		const GSVector2i texsize = tex->GetSize();
-		config.cb_ps.WH = GSVector4(static_cast<float>(texsize.x) / tex_scale,
-			static_cast<float>(texsize.y) / tex_scale, static_cast<float>(texsize.x), static_cast<float>(texsize.y));
-		config.cb_ps.STScale = GSVector2(1.0f);
-		config.cb_vs.texture_scale = GSVector2((1.0f / 16.0f) / config.cb_ps.WH.x, (1.0f / 16.0f) / config.cb_ps.WH.y);
-	}
-
-	const GSVector2i rtsize = rt_or_ds->GetSize();
-	config.cb_vs.vertex_scale = GSVector2(2.0f * rt_scale / (rtsize.x << 4), 2.0f * rt_scale / (rtsize.y << 4));
-	config.cb_vs.vertex_offset = GSVector2(-1.0f / rtsize.x + 1.0f, -1.0f / rtsize.y + 1.0f);
-
-	return config;
-}
-
-void GSRendererHW::EndHLEHardwareDraw(bool force_copy_on_hazard /* = false */)
-{
-	GSHWDrawConfig& config = m_conf;
-
-	GSTexture* copy = nullptr;
-	if (config.tex && (config.tex == config.rt || config.tex == config.ds))
-	{
-		const GSDevice::FeatureSupport features = g_gs_device->Features();
-
-		if (!force_copy_on_hazard && config.tex == config.rt && features.texture_barrier)
-		{
-			// Sample RT 1:1.
-			config.require_one_barrier = !features.framebuffer_fetch;
-			config.ps.tex_is_fb = true;
-		}
-		else if (!force_copy_on_hazard && config.tex == config.ds && !config.depth.zwe &&
-				 features.test_and_sample_depth)
-		{
-			// Safe to read depth buffer.
-		}
-		else
-		{
-			// Have to copy texture. Assume the whole thing is read, in all the cases this is used, it is.
-			GSTexture* src = (config.tex == config.rt) ? config.rt : config.ds;
-			copy = g_gs_device->CreateTexture(src->GetWidth(), src->GetHeight(), 1, src->GetFormat(), true);
-			if (!copy)
-				return;
-
-			const GSVector4i copy_rect =  config.drawarea.rintersect(src->GetRect());
-			g_gs_device->CopyRect(src, copy, copy_rect - copy_rect.xyxy(), copy_rect.x, copy_rect.y);
-			config.tex = copy;
-		}
-	}
-
-	// Drop color1 if dual-source is not being used.
-	config.ps.no_color = !config.rt;
-	config.ps.no_color1 = !config.rt || !config.blend.enable ||
-						  (!GSDevice::IsDualSourceBlendFactor(config.blend.src_factor) &&
-							  !GSDevice::IsDualSourceBlendFactor(config.blend.dst_factor));
-
-	g_gs_device->RenderHW(m_conf);
-
-	if (copy)
-		g_gs_device->Recycle(copy);
-}
-
 /* --- the C API the game's fixes call (GSRendererHWState.h) --- */
 
 static GSRendererHW* HWOfC(gs_renderer_hw* r)
@@ -3162,15 +2971,3 @@ static GSRendererHW* HWOfC(gs_renderer_hw* r)
 	return static_cast<GSRendererHW*>(reinterpret_cast<GSState*>(&r->gs));
 }
 
-gs_hw_draw_config* gs_renderer_hw_begin_hle_draw(gs_renderer_hw* r, GSTexture* rt, GSTexture* ds, float rt_scale,
-	GSTexture* tex, float tex_scale, const int unscaled_rect[4])
-{
-	GSHWDrawConfig& config = HWOfC(r)->BeginHLEHardwareDraw(rt, ds, rt_scale, tex, tex_scale,
-		GSVector4i(unscaled_rect[0], unscaled_rect[1], unscaled_rect[2], unscaled_rect[3]));
-	return static_cast<gs_hw_draw_config*>(&config);
-}
-
-void gs_renderer_hw_end_hle_draw(gs_renderer_hw* r, bool force_copy_on_hazard)
-{
-	HWOfC(r)->EndHLEHardwareDraw(force_copy_on_hazard);
-}

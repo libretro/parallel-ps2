@@ -182,7 +182,7 @@ private:
 		ps.atst = static_cast<GSShader::PS_ATST>(atst);
 	}
 
-	void SetTCOffset();
+	void SetTCOffset() { gs_hw_set_tc_offset(AsC()); }
 
 	/* the shuffle tests (GSHWShuffle.c) */
 	bool IsSinglePageDraw() const { return gs_hw_is_single_page_draw(AsC()); }
@@ -252,7 +252,7 @@ public:
 
 	__fi static GSRendererHW* GetInstance() { return static_cast<GSRendererHW*>(g_gs_renderer); }
 	__fi HWCachedCtx* GetCachedCtx() { return &m_cached_ctx; }
-	void Destroy();
+	void Destroy() { gs_hw_destroy(AsC()); }
 
 	void UpdateRenderFixes() { gs_renderer_hw_update_render_fixes(AsC()); }
 	/* the renderer as C sees it */
@@ -306,8 +306,8 @@ public:
 		return GSVector2i(sz[0], sz[1]);
 	}
 
-	void Reset(bool hardware_reset);
-	void UpdateSettings(const EmuGSOptions& old_config);
+	void Reset(bool hardware_reset) { gs_hw_reset(AsC(), hardware_reset); }
+	void UpdateSettings(const EmuGSOptions& old_config) { gs_hw_update_settings(AsC(), &old_config); }
 
 	bool GetVRDepth(GSTexture* color, GSTexture** depth, bool* encoded, float* z_scale)
 	{
@@ -324,9 +324,16 @@ public:
 	void Move() { gs_hw_move(AsC()); }
 	void Draw();
 
-	void PurgeTextureCache(bool sources, bool targets, bool hash_cache);
-	void ReadbackTextureCache();
-	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size);
+	void PurgeTextureCache(bool sources, bool targets, bool hash_cache)
+	{
+		gs_hw_purge_texture_cache(AsC(), sources, targets, hash_cache);
+	}
+	void ReadbackTextureCache() { gs_hw_readback_texture_cache(AsC()); }
+	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size)
+	{
+		return static_cast<GSTexture*>(gs_hw_lookup_palette_source(AsC(), CBP, CPSM, CBW, reinterpret_cast<gs_point*>(&offset), scale,
+			sample, reinterpret_cast<const gs_point*>(&size)));
+	}
 	bool CanDrawRuns() { return gs_hw_can_draw_runs(AsC()); }
 
 	/// Called by the texture cache to know for certain whether there is a channel shuffle.
@@ -365,8 +372,11 @@ public:
 
 	/// Starts a HLE'ed hardware draw, which can be further customized by the caller.
 	GSHWDrawConfig& BeginHLEHardwareDraw(
-		GSTexture* rt, GSTexture* ds, float rt_scale, GSTexture* tex, float tex_scale, const GSVector4i& unscaled_rect);
+		GSTexture* rt, GSTexture* ds, float rt_scale, GSTexture* tex, float tex_scale, const GSVector4i& unscaled_rect)
+	{
+		return *static_cast<GSHWDrawConfig*>(gs_renderer_hw_begin_hle_draw(AsC(), rt, ds, rt_scale, tex, tex_scale, unscaled_rect.v));
+	}
 
 	/// Submits a previously set up HLE hardware draw, copying any textures as needed if there's hazards.
-	void EndHLEHardwareDraw(bool force_copy_on_hazard = false);
+	void EndHLEHardwareDraw(bool force_copy_on_hazard = false) { gs_renderer_hw_end_hle_draw(AsC(), force_copy_on_hazard); }
 };
