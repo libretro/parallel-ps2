@@ -97,7 +97,6 @@ static void _vu0Exec(VURegs* VU)
 		REG_VI _VIc;
 		int vfreg = 0;
 		int vireg = 0;
-		int discard = 0;
 
 		VU->code = ptr[0];
 		lregs.cycles = 0;
@@ -108,59 +107,53 @@ static void _vu0Exec(VURegs* VU)
 		if (VU->VIBackupCycles > 0)
 			VU->VIBackupCycles -= pcsx2_min_i((u8)(vuRegs[0].cycle - cyclesBeforeOp), VU->VIBackupCycles);
 
+		/* Upper and lower writing the same VF (or CLIP): the lower op
+		 * still runs -- its VI increment, R step, store and flag work
+		 * all happen -- and only its write to that register is lost to
+		 * the upper's, as microVU has it (noWriteVF). It reads the
+		 * register as it was before the upper op, like any lower read
+		 * of what the upper writes. */
 		if (uregs.VFwrite)
 		{
-			if (lregs.VFwrite == uregs.VFwrite)
-			{
-				/* log_cb(RETRO_LOG_WARN, "*PCSX2*: Warning, VF write to the same reg in both lower/upper cycle\n"); */
-				discard = 1;
-			}
-			if (lregs.VFread0 == uregs.VFwrite ||
+			if (lregs.VFwrite == uregs.VFwrite ||
+				lregs.VFread0 == uregs.VFwrite ||
 				lregs.VFread1 == uregs.VFwrite)
 			{
 				_VF = VU->VF[uregs.VFwrite];
 				vfreg = uregs.VFwrite;
 			}
 		}
-		if (uregs.VIread & (1 << REG_CLIP_FLAG))
+		if (uregs.VIwrite & (1 << REG_CLIP_FLAG))
 		{
-			if (lregs.VIwrite & (1 << REG_CLIP_FLAG))
+			if (lregs.VIwrite & (1 << REG_CLIP_FLAG) || lregs.VIread & (1 << REG_CLIP_FLAG))
 			{
-				/* log_cb(RETRO_LOG_WARN, "*PCSX2*: Warning, VI write to the same reg in both lower/upper cycle\n"); */
-				discard = 1;
-			}
-			if (lregs.VIread & (1 << REG_CLIP_FLAG))
-			{
-				_VI   = vuRegs[0].VI[REG_CLIP_FLAG];
+				_VI = VU->VI[REG_CLIP_FLAG];
 				vireg = REG_CLIP_FLAG;
 			}
 		}
 
 		_vu0ExecUpper(VU, ptr);
 
-		if (discard == 0)
+		if (vfreg)
 		{
-			if (vfreg)
-			{
-				_VFc = VU->VF[vfreg];
-				VU->VF[vfreg] = _VF;
-			}
-			if (vireg)
-			{
-				_VIc = VU->VI[vireg];
-				VU->VI[vireg] = _VI;
-			}
+			_VFc = VU->VF[vfreg];
+			VU->VF[vfreg] = _VF;
+		}
+		if (vireg)
+		{
+			_VIc = VU->VI[vireg];
+			VU->VI[vireg] = _VI;
+		}
 
-			_vu0ExecLower(VU, ptr);
+		_vu0ExecLower(VU, ptr);
 
-			if (vfreg)
-			{
-				VU->VF[vfreg] = _VFc;
-			}
-			if (vireg)
-			{
-				VU->VI[vireg] = _VIc;
-			}
+		if (vfreg)
+		{
+			VU->VF[vfreg] = _VFc;
+		}
+		if (vireg)
+		{
+			VU->VI[vireg] = _VIc;
 		}
 	}
 
