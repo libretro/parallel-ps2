@@ -138,7 +138,11 @@ private:
 		return gs_hw_emulate_channel_shuffle(AsC(), src, test_only);
 	}
 	void EmulateBlending(int rt_alpha_min, int rt_alpha_max, const bool DATE, bool& DATE_PRIMID, bool& DATE_BARRIER, GSTextureCache::Target* rt,
-		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
+		bool can_scale_rt_alpha, bool& new_rt_alpha_scale)
+	{
+		gs_hw_emulate_blending(AsC(), rt_alpha_min, rt_alpha_max, DATE, &DATE_PRIMID, &DATE_BARRIER, rt, can_scale_rt_alpha,
+			&new_rt_alpha_scale);
+	}
 	void CleanupDraw(bool invalidate_temp_src);
 
 	void EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,

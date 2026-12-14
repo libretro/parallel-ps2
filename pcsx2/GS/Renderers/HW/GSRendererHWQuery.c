@@ -36,7 +36,7 @@ extern gs_lm_psm gs_lm_psm_table[64];
 
 /* The draw's alpha range (GetAlphaMinMax): worked out once, kept in the
  * trace until the next draw */
-static const struct gs_vt_alpha* hwq_alpha_min_max(gs_renderer_hw* r)
+const struct gs_vt_alpha* gs_hw_alpha_min_max(gs_renderer_hw* r)
 {
 	if (!r->gs.m_vt.m_alpha.valid)
 	{
@@ -76,7 +76,7 @@ bool gs_hw_is_rt_written(gs_renderer_hw* r)
 				|| (ALPHA.A != ALPHA.B /* the left side not zero */
 					&& (ALPHA.C == 1 /* times Ad */
 						|| (ALPHA.C == 2 && ALPHA.FIX != 0) /* times FIX */
-						|| (ALPHA.C == 0 && hwq_alpha_min_max(r)->max != 0)))));
+						|| (ALPHA.C == 0 && gs_hw_alpha_min_max(r)->max != 0)))));
 }
 
 bool gs_hw_is_depth_always_passing(const gs_renderer_hw* r)
@@ -95,13 +95,13 @@ bool gs_hw_is_using_cs_in_blend(gs_renderer_hw* r)
 {
 	const GIFRegALPHA ALPHA = r->gs.m_context->ALPHA;
 	const bool blend_zero   = (ALPHA.A == ALPHA.B || (ALPHA.C == 2 && ALPHA.FIX == 0)
-		|| (ALPHA.C == 0 && hwq_alpha_min_max(r)->max == 0));
+		|| (ALPHA.C == 0 && gs_hw_alpha_min_max(r)->max == 0));
 	return r->gs.PRIM->ABE && ((gs_alpha_is_using_cs(&ALPHA) && !blend_zero) || ALPHA.D == 0);
 }
 
 bool gs_hw_is_using_as_in_blend(gs_renderer_hw* r)
 {
-	return r->gs.PRIM->ABE && gs_alpha_is_using_as(&r->gs.m_context->ALPHA) && hwq_alpha_min_max(r)->max != 0;
+	return r->gs.PRIM->ABE && gs_alpha_is_using_as(&r->gs.m_context->ALPHA) && gs_hw_alpha_min_max(r)->max != 0;
 }
 
 bool gs_hw_channels_shared_tex0_frame(gs_renderer_hw* r)

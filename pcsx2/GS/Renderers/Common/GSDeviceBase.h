@@ -356,12 +356,59 @@ typedef struct gs_hw_blend
 	u8 op, src, dst;
 } gs_hw_blend;
 
-/* The factors (GSDevice::BlendFactor) the alpha channel's blend is made
- * with, by value, and how many ops there are */
+/* The hardware blend factors (GSDevice::BlendFactor), by value */
+#define GS_HW_BLEND_SRC_COLOR 0
+#define GS_HW_BLEND_INV_SRC_COLOR 1
+#define GS_HW_BLEND_DST_COLOR 2
+#define GS_HW_BLEND_INV_DST_COLOR 3
+#define GS_HW_BLEND_SRC1_COLOR 4
+#define GS_HW_BLEND_INV_SRC1_COLOR 5
+#define GS_HW_BLEND_SRC_ALPHA 6
+#define GS_HW_BLEND_INV_SRC_ALPHA 7
+#define GS_HW_BLEND_DST_ALPHA 8
+#define GS_HW_BLEND_INV_DST_ALPHA 9
 #define GS_HW_BLEND_SRC1_ALPHA 10
 #define GS_HW_BLEND_INV_SRC1_ALPHA 11
+#define GS_HW_BLEND_CONST_COLOR 12
+#define GS_HW_BLEND_INV_CONST_COLOR 13
 #define GS_HW_BLEND_CONST_ONE 14
 #define GS_HW_BLEND_CONST_ZERO 15
+/* ... and operations (GSDevice::BlendOp) */
+#define GS_HW_BLEND_OP_ADD 0
+#define GS_HW_BLEND_OP_SUBTRACT 1
+#define GS_HW_BLEND_OP_REV_SUBTRACT 2
+/* A factor that is the second colour output's */
+#define GS_HW_BLEND_IS_DUAL_SOURCE(f) ((f) == GS_HW_BLEND_SRC1_ALPHA || (f) == GS_HW_BLEND_INV_SRC1_ALPHA \
+	|| (f) == GS_HW_BLEND_SRC1_COLOR || (f) == GS_HW_BLEND_INV_SRC1_COLOR)
+
+/* What gs_hw_blend_map's flags say of an equation (HWBlendFlags) */
+#define GS_HW_BLEND_FLAG_CD     0x1    /* the output is Cd: the hardware blend does it */
+#define GS_HW_BLEND_FLAG_HW1    0x2    /* the destination colour as the factor, Cs 1 */
+#define GS_HW_BLEND_FLAG_HW2    0x4    /* the destination colour as the factor, Cs (Alpha - 1) */
+#define GS_HW_BLEND_FLAG_HW3    0x8    /* Cs times 255/128: Ad is a /255 value, not /128 */
+#define GS_HW_BLEND_FLAG_HW4    0x10   /* in two passes */
+#define GS_HW_BLEND_FLAG_HW5    0x20
+#define GS_HW_BLEND_FLAG_HW6    0x40
+#define GS_HW_BLEND_FLAG_HW7    0x80
+#define GS_HW_BLEND_FLAG_HW8    0x100
+#define GS_HW_BLEND_FLAG_HW9    0x200
+#define GS_HW_BLEND_FLAG_MIX1   0x400  /* hardware and software: Cs*F or Cs*As in the shader */
+#define GS_HW_BLEND_FLAG_MIX2   0x800  /* Cs*(As + 1) or Cs*(F + 1) in the shader */
+#define GS_HW_BLEND_FLAG_MIX3   0x1000 /* Cs*(1 - As) or Cs*(1 - F) in the shader */
+#define GS_HW_BLEND_FLAG_ACCU   0x2000 /* the shader's product, the hardware's sum */
+#define GS_HW_BLEND_FLAG_NO_REC 0x4000 /* no read of the target */
+#define GS_HW_BLEND_FLAG_A_MAX  0x8000 /* impossible: a factor past 1 */
+
+/* The shader's blend_hw values (ps.blend_hw / blend_multi_pass.blend_hw) */
+#define GS_HW_BLEND_HW_SRC_ONE_DST_FACTOR      1 /* the destination colour as factor, Cs 1 */
+#define GS_HW_BLEND_HW_SRC_ALPHA_DST_FACTOR    2 /* the destination colour as factor, Cs (Alpha - 1) */
+#define GS_HW_BLEND_HW_SRC_DOUBLE              3 /* the source colour doubled */
+#define GS_HW_BLEND_HW_SRC_HALF_ONE_DST_FACTOR 4 /* Cs 0.5, As or Af halved */
+#define GS_HW_BLEND_HW_SRC_INV_DST_BLEND_HALF  5 /* the alpha halved, the result doubled */
+#define GS_HW_BLEND_HW_INV_SRC_DST_BLEND_HALF  6 /* likewise */
+#define GS_HW_BLEND_HW_BMIX1_ALPHA_HIGH_ONE    1 /* the equation replaced for an alpha past 1 */
+#define GS_HW_BLEND_HW_BMIX1_SRC_HALF          2 /* impossible in hardware: Cs halved */
+#define GS_HW_BLEND_HW_BMIX2_OVERFLOW          3 /* Cs might overflow: compensated */
 extern const gs_hw_blend gs_hw_blend_map[81];
 
 /* A new device of each kind, made in its backend's own file; NULL where

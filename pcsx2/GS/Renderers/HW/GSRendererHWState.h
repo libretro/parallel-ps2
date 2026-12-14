@@ -369,7 +369,20 @@ bool gs_hw_write_depth_into_colour_memory(gs_renderer_hw* r, bool no_rt, bool* n
  * (a page-laid 8-bit-a-channel target, widened if need be) */
 bool gs_hw_fill_depth_write_into_target(gs_renderer_hw* r, gs_tc_target* rt, const gs_recti* rc, u32 zval);
 
+/* --- blending (GSRendererHWBlend.c) --------------------------------------- */
+
+/* How the draw is blended, into m_conf: the GS equation as the GPU's blend
+ * unit, the shader, a mix or two passes do it, and the colour clip's mode.
+ * DATE_PRIMID may become DATE_BARRIER; new_rt_alpha_scale whether the
+ * target's alpha starts or keeps being scaled */
+void gs_hw_emulate_blending(gs_renderer_hw* r, int rt_alpha_min, int rt_alpha_max, bool DATE, bool* DATE_PRIMID,
+	bool* DATE_BARRIER, gs_tc_target* rt, bool can_scale_rt_alpha, bool* new_rt_alpha_scale);
+
 /* --- what the draw in hand is (GSRendererHWQuery.c) --------------------- */
+
+/* The draw's source alpha range, worked out into the trace if it was not
+ * yet (GSState::GetAlphaMinMax) */
+const struct gs_vt_alpha* gs_hw_alpha_min_max(gs_renderer_hw* r);
 
 /* Whether the draw writes its frame: a channel not masked, and the alpha
  * test, blend or alpha range letting something through */

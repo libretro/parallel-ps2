@@ -103,16 +103,16 @@ enum class PresentShader
 static inline int SetDATMShader(SetDATM datm) { return gs_set_datm_shader(static_cast<int>(datm)); }
 static inline const char* shaderName(ShaderConvert value) { return gs_shader_convert_name(static_cast<int>(value)); }
 
-/* HW blend_hw shader bit values (m_conf.ps.blend_hw / blend_multi_pass.blend_hw) */
-#define HW_BLEND_SRC_ONE_DST_FACTOR      1 /* Use the dest color as blend factor, Cs is set to 1. */
-#define HW_BLEND_SRC_ALPHA_DST_FACTOR    2 /* Use the dest color as blend factor, Cs is set to (Alpha - 1). */
-#define HW_BLEND_SRC_DOUBLE              3 /* Double source color. */
-#define HW_BLEND_SRC_HALF_ONE_DST_FACTOR 4 /* Cs is set to 0.5, additionally divide As or Af by 2. */
-#define HW_BLEND_SRC_INV_DST_BLEND_HALF  5 /* Halve the alpha then double the final result. */
-#define HW_BLEND_INV_SRC_DST_BLEND_HALF  6 /* Halve the alpha then double the final result. */
-#define HW_BLEND_BMIX1_ALPHA_HIGH_ONE    1 /* Blend formula replaced when alpha is higher than 1. */
-#define HW_BLEND_BMIX1_SRC_HALF          2 /* Impossible blend always wrong on hw, divide Cs by 2. */
-#define HW_BLEND_BMIX2_OVERFLOW          3 /* Blending Cs might overflow, try to compensate. */
+/* HW blend_hw shader bit values (m_conf.ps.blend_hw / blend_multi_pass.blend_hw): GSDeviceBase.h's */
+#define HW_BLEND_SRC_ONE_DST_FACTOR      GS_HW_BLEND_HW_SRC_ONE_DST_FACTOR
+#define HW_BLEND_SRC_ALPHA_DST_FACTOR    GS_HW_BLEND_HW_SRC_ALPHA_DST_FACTOR
+#define HW_BLEND_SRC_DOUBLE              GS_HW_BLEND_HW_SRC_DOUBLE
+#define HW_BLEND_SRC_HALF_ONE_DST_FACTOR GS_HW_BLEND_HW_SRC_HALF_ONE_DST_FACTOR
+#define HW_BLEND_SRC_INV_DST_BLEND_HALF  GS_HW_BLEND_HW_SRC_INV_DST_BLEND_HALF
+#define HW_BLEND_INV_SRC_DST_BLEND_HALF  GS_HW_BLEND_HW_INV_SRC_DST_BLEND_HALF
+#define HW_BLEND_BMIX1_ALPHA_HIGH_ONE    GS_HW_BLEND_HW_BMIX1_ALPHA_HIGH_ONE
+#define HW_BLEND_BMIX1_SRC_HALF          GS_HW_BLEND_HW_BMIX1_SRC_HALF
+#define HW_BLEND_BMIX2_OVERFLOW          GS_HW_BLEND_HW_BMIX2_OVERFLOW
 
 struct alignas(16) DisplayConstantBuffer
 {
@@ -213,25 +213,25 @@ struct GSVRFrame
 	bool depth_encoded;
 };
 
+/* What GSDevice::GetBlend's flags say of an equation: GSDeviceBase.h's */
 enum HWBlendFlags
 {
-	// Flags to determine blending behavior
-	BLEND_CD     = 0x1,    // Output is Cd, hw blend can handle it
-	BLEND_HW1    = 0x2,    // Clear color blending (use directly the destination color as blending factor)
-	BLEND_HW2    = 0x4,    // Clear color blending (use directly the destination color as blending factor)
-	BLEND_HW3    = 0x8,    // Multiply Cs by (255/128) to compensate for wrong Ad/255 value, should be Ad/128
-	BLEND_HW4    = 0x10,   // HW rendering is split in 2 passes
-	BLEND_HW5    = 0x20,   // HW rendering is split in 2 passes
-	BLEND_HW6    = 0x40,   // HW rendering is split in 2 passes
-	BLEND_HW7    = 0x80,   // HW rendering is split in 2 passes
-	BLEND_HW8    = 0x100,  // HW rendering is split in 2 passes
-	BLEND_HW9    = 0x200,  // HW rendering is split in 2 passes
-	BLEND_MIX1   = 0x400,  // Mix of hw and sw, do Cs*F or Cs*As in shader
-	BLEND_MIX2   = 0x800,  // Mix of hw and sw, do Cs*(As + 1) or Cs*(F + 1) in shader
-	BLEND_MIX3   = 0x1000, // Mix of hw and sw, do Cs*(1 - As) or Cs*(1 - F) in shader
-	BLEND_ACCU   = 0x2000, // Allow to use a mix of SW and HW blending to keep the best of the 2 worlds
-	BLEND_NO_REC = 0x4000, // Doesn't require sampling of the RT as a texture
-	BLEND_A_MAX  = 0x8000, // Impossible blending uses coeff bigger than 1
+	BLEND_CD     = GS_HW_BLEND_FLAG_CD,
+	BLEND_HW1    = GS_HW_BLEND_FLAG_HW1,
+	BLEND_HW2    = GS_HW_BLEND_FLAG_HW2,
+	BLEND_HW3    = GS_HW_BLEND_FLAG_HW3,
+	BLEND_HW4    = GS_HW_BLEND_FLAG_HW4,
+	BLEND_HW5    = GS_HW_BLEND_FLAG_HW5,
+	BLEND_HW6    = GS_HW_BLEND_FLAG_HW6,
+	BLEND_HW7    = GS_HW_BLEND_FLAG_HW7,
+	BLEND_HW8    = GS_HW_BLEND_FLAG_HW8,
+	BLEND_HW9    = GS_HW_BLEND_FLAG_HW9,
+	BLEND_MIX1   = GS_HW_BLEND_FLAG_MIX1,
+	BLEND_MIX2   = GS_HW_BLEND_FLAG_MIX2,
+	BLEND_MIX3   = GS_HW_BLEND_FLAG_MIX3,
+	BLEND_ACCU   = GS_HW_BLEND_FLAG_ACCU,
+	BLEND_NO_REC = GS_HW_BLEND_FLAG_NO_REC,
+	BLEND_A_MAX  = GS_HW_BLEND_FLAG_A_MAX,
 };
 
 // Determines the HW blend function for DX11/OGL
@@ -535,6 +535,14 @@ public:
 	__ri static u16 GetBlendFlags(u32 index) { return gs_hw_blend_map[index].flags; }
 };
 
+static_assert(GSDevice::SRC_COLOR == GS_HW_BLEND_SRC_COLOR && GSDevice::DST_COLOR == GS_HW_BLEND_DST_COLOR
+	&& GSDevice::SRC1_COLOR == GS_HW_BLEND_SRC1_COLOR && GSDevice::INV_SRC1_COLOR == GS_HW_BLEND_INV_SRC1_COLOR
+	&& GSDevice::SRC_ALPHA == GS_HW_BLEND_SRC_ALPHA && GSDevice::DST_ALPHA == GS_HW_BLEND_DST_ALPHA
+	&& GSDevice::SRC1_ALPHA == GS_HW_BLEND_SRC1_ALPHA && GSDevice::INV_SRC1_ALPHA == GS_HW_BLEND_INV_SRC1_ALPHA
+	&& GSDevice::CONST_COLOR == GS_HW_BLEND_CONST_COLOR && GSDevice::INV_CONST_COLOR == GS_HW_BLEND_INV_CONST_COLOR
+	&& GSDevice::CONST_ONE == GS_HW_BLEND_CONST_ONE && GSDevice::CONST_ZERO == GS_HW_BLEND_CONST_ZERO
+	&& GSDevice::OP_ADD == GS_HW_BLEND_OP_ADD && GSDevice::OP_SUBTRACT == GS_HW_BLEND_OP_SUBTRACT
+	&& GSDevice::OP_REV_SUBTRACT == GS_HW_BLEND_OP_REV_SUBTRACT, "GSDevice's blend factors and ops are GSDeviceBase.h's");
 static_assert(sizeof(GSVRFrame) == sizeof(gs_vr_frame) && offsetof(GSVRFrame, depth_rect) == offsetof(gs_vr_frame, depth_rect)
 	&& offsetof(GSVRFrame, picture_rect) == offsetof(gs_vr_frame, picture_rect)
 	&& offsetof(GSVRFrame, depth) == offsetof(gs_vr_frame, depth)
