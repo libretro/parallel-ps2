@@ -33,6 +33,7 @@
 #include <vector>
 #include "cookie.hpp"
 #include "memory_allocator.hpp"
+#include "descriptor_set.h"
 
 namespace Vulkan
 {
@@ -62,8 +63,11 @@ struct DescriptorSetLayout
 	enum { UNSIZED_ARRAY = 0x7f };
 };
 
-static const unsigned VULKAN_NUM_SETS_PER_POOL = 64;
+static const unsigned VULKAN_NUM_SETS_PER_POOL = GRANITE_SETS_PER_POOL;
 static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
+
+/* The sets themselves: descriptor_set.c. These classes are their C++
+ * face, their methods that need the device in device.cpp. */
 
 class DescriptorSetAllocator;
 class BindlessDescriptorPool;
@@ -81,7 +85,9 @@ struct BindlessDescriptorSet
 		VkDescriptorSet set;
 		VkDeviceSize offset;
 	} handle = {};
+
 	bool valid = false;
+
 	explicit operator bool() const { return valid; }
 };
 
@@ -95,32 +101,37 @@ public:
 	void operator=(const BindlessDescriptorPool &) = delete;
 	BindlessDescriptorPool(const BindlessDescriptorPool &) = delete;
 
-	void reset();
-	bool allocate_descriptors(unsigned count);
-	BindlessDescriptorSet get_descriptor_set() const;
+	void reset()
+	{
+		granite_bindless_pool_reset(&pool);
+	}
+	bool allocate_descriptors(unsigned count)
+	{
+		return granite_bindless_pool_allocate(&pool, count) != 0;
+	}
+	BindlessDescriptorSet get_descriptor_set() const
+	{
+		BindlessDescriptorSet set;
+		set.handle.set = pool.set;
+		set.valid = pool.set_valid != 0;
+		return set;
+	}
 	// The first descriptor of the range the last allocate_descriptors()
 	// took, as the shader indexes the set: the pool holds one set, every
 	// range at its own place in it.
-	uint32_t get_descriptor_base() const;
-
+	uint32_t get_descriptor_base() const
+	{
+		return pool.descriptor_base;
+	}
 	void push_texture(const ImageView &view);
-	void update();
+	void update()
+	{
+		granite_bindless_pool_update(&pool);
+	}
 
 private:
 	Device *device;
-	DescriptorSetAllocator *allocator;
-
-	VkDescriptorPool desc_pool;
-
-	BindlessDescriptorSet desc_set;
-
-	uint32_t descriptor_base = 0;
-	uint32_t allocated_descriptor_count = 0;
-	uint32_t total_descriptors = 0;
-
-	void push_texture(VkImageView view, VkImageLayout layout);
-	Util::DynamicArray<VkDescriptorImageInfo> infos;
-	uint32_t write_count = 0;
+	granite_bindless_pool pool;
 };
 using BindlessDescriptorPoolHandle = Util::IntrusivePtr<BindlessDescriptorPool>;
 
@@ -139,48 +150,36 @@ public:
 	DescriptorSetAllocator(const DescriptorSetAllocator &) = delete;
 
 	void begin_frame();
-	VkDescriptorSet request_descriptor_set(unsigned thread_index, unsigned frame_context);
+	VkDescriptorSet request_descriptor_set(unsigned thread_index, unsigned frame_context)
+	{
+		VK_ASSERT(!allocator.bindless);
+		return granite_descriptor_allocator_request(&allocator, thread_index, frame_context);
+	}
 
 	VkDescriptorSetLayout get_layout_for_pool() const
 	{
-		return set_layout_pool;
+		return allocator.set_layout_pool;
 	}
 
 	VkDescriptorSetLayout get_layout_for_push() const
 	{
-		return set_layout_push;
+		return allocator.set_layout_push;
 	}
 
-	void clear();
+	void clear()
+	{
+		granite_descriptor_allocator_clear(&allocator);
+	}
 
 	// Legacy descriptors.
-	VkDescriptorPool allocate_bindless_pool(unsigned num_sets, unsigned num_descriptors);
-	BindlessDescriptorSet allocate_bindless_set(VkDescriptorPool pool, unsigned num_descriptors);
-	void reset_bindless_pool(VkDescriptorPool pool);
+	VkDescriptorPool allocate_bindless_pool(unsigned num_sets, unsigned num_descriptors)
+	{
+		return granite_descriptor_allocator_bindless_pool(&allocator, num_sets, num_descriptors);
+	}
 
 private:
+	friend class BindlessDescriptorPool;
 	Device *device;
-	const VulkanDeviceTable &table;
-	VkDescriptorSetLayout set_layout_pool = VK_NULL_HANDLE;
-	VkDescriptorSetLayout set_layout_push = VK_NULL_HANDLE;
-
-	struct Pool
-	{
-		VkDescriptorPool pool;
-		VkDescriptorSet sets[VULKAN_NUM_SETS_PER_POOL];
-	};
-
-	struct PerThreadAndFrame
-	{
-		std::vector<Pool *> pools;
-		Util::ObjectPool<Pool> object_pool;
-		uint32_t offset = 0;
-	};
-
-	std::vector<PerThreadAndFrame> per_thread_and_frame;
-	bool add_pool(PerThreadAndFrame &state);
-	void prime_pools();
-	std::vector<VkDescriptorPoolSize> pool_size;
-	bool bindless = false;
+	granite_descriptor_allocator allocator;
 };
 }

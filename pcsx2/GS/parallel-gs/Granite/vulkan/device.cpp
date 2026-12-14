@@ -2836,4 +2836,72 @@ void BufferBlock::unmap(Device &device_)
 	device_.unmap_host_buffer(*buffer, MEMORY_ACCESS_WRITE_BIT);
 	mapped = nullptr;
 }
+
+/* --- descriptor sets (descriptor_set.c) -------------------------------- */
+
+DescriptorSetAllocator::DescriptorSetAllocator(Util::Hash hash, Device *device_, const DescriptorSetLayout &layout,
+                                               const uint32_t *stages_for_binds)
+	: IntrusiveHashMapEnabled<DescriptorSetAllocator>(hash)
+	, device(device_)
+{
+	granite_set_bindings bindings;
+	bindings.sampled_image_mask = layout.sampled_image_mask;
+	bindings.storage_image_mask = layout.storage_image_mask;
+	bindings.uniform_buffer_mask = layout.uniform_buffer_mask;
+	bindings.storage_buffer_mask = layout.storage_buffer_mask;
+	bindings.sampled_texel_buffer_mask = layout.sampled_texel_buffer_mask;
+	bindings.storage_texel_buffer_mask = layout.storage_texel_buffer_mask;
+	bindings.input_attachment_mask = layout.input_attachment_mask;
+	bindings.sampler_mask = layout.sampler_mask;
+	bindings.separate_image_mask = layout.separate_image_mask;
+	for (unsigned i = 0; i < VULKAN_NUM_BINDINGS; i++)
+		bindings.array_size[i] = layout.meta[i].array_size;
+
+	const auto &features = device->get_device_features();
+	if (!granite_descriptor_allocator_init(
+	        &allocator, device->get_device(), &device->get_device_table(), &bindings, stages_for_binds,
+	        device->num_thread_indices, uint32_t(device->per_frame.size()), features.vk12_features.descriptorIndexing,
+	        features.vk14_features.pushDescriptor,
+	        features.descriptor_pool_overallocation_features.descriptorPoolOverallocation == VK_TRUE))
+		LOGE("No room for the descriptor set states.\n");
+}
+
+DescriptorSetAllocator::~DescriptorSetAllocator()
+{
+	granite_descriptor_allocator_deinit(&allocator);
+}
+
+void DescriptorSetAllocator::begin_frame()
+{
+	if (!granite_descriptor_allocator_begin_frame(&allocator, device->num_thread_indices,
+	                                              uint32_t(device->per_frame.size()), device->frame_context_index))
+		LOGE("No room for the descriptor set states.\n");
+}
+
+BindlessDescriptorPool::BindlessDescriptorPool(Device *device_, DescriptorSetAllocator *allocator_,
+                                               VkDescriptorPool desc_pool, uint32_t num_sets, uint32_t num_desc)
+	: device(device_)
+{
+	(void)num_sets;
+	if (!granite_bindless_pool_init(&pool, &allocator_->allocator, desc_pool, num_desc))
+		LOGE("No room for a bindless pool's writes.\n");
+}
+
+BindlessDescriptorPool::~BindlessDescriptorPool()
+{
+	if (pool.pool)
+		device->destroy_descriptor_pool(pool.pool);
+	granite_bindless_pool_deinit(&pool);
+}
+
+void BindlessDescriptorPool::push_texture(const ImageView &view)
+{
+	VK_ASSERT(pool.write_count < pool.total);
+	granite_bindless_pool_push_texture(&pool, view.get_view().view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+}
+
+void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
+{
+	pool->device->handle_pool.bindless_descriptor_pool.free(pool);
+}
 }

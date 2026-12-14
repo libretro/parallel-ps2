@@ -1,3 +1,6 @@
+/* Granite's descriptor sets as descriptor_set.cpp had them at dcb8f4d3f, kept
+ * as the reference tests/granitedescriptors checks descriptor_set.c
+ * against. */
 /* Copyright (c) 2017-2026 Hans-Kristian Arntzen
  *
  * Permission is hereby granted, free of charge, to any person obtaining

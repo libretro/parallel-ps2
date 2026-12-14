@@ -8,7 +8,7 @@ add_granite_internal_lib(granite-vulkan
         sampler.hpp
         cmd_pool.c cmd_pool.h command_pool.hpp
         sync_pool.c sync_pool.h
-        descriptor_set.cpp descriptor_set.hpp
+        descriptor_set.c descriptor_set.h descriptor_set.hpp
         command_buffer.cpp command_buffer.hpp
         shader.cpp shader.hpp
         render_pass.c render_pass.h render_pass.hpp
