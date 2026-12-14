@@ -228,6 +228,18 @@ int main(void)
 	lower(LOWER | OP_SQRT | (1u << 23) | FT(14));
 	check((vu->statusflag & 0xc30) == 0x410, "SQRT of a negative: I and sticky I");
 
+	/* RSQRT of -0 under a nonzero numerator: the negative root's I and
+	 * the zero divide's D both (PCSX2/pcsx2 1dff55d; was D alone);
+	 * -0 under zero is 0/0, I alone */
+	set_vf(14, 0x80000000, 0, 0, 0);
+	vu->statusflag = 0;
+	lower(LOWER | OP_RSQRT | FT(14) | FS(13));
+	check((vu->statusflag & 0xc30) == 0xc30 && vu->q.UL == 0x7fffffff, "RSQRT of -0: I and D with their sticky copies, Q saturated");
+	set_vf(12, 0, 0, 0, 0);
+	vu->statusflag = 0;
+	lower(LOWER | OP_RSQRT | FT(14) | FS(12));
+	check((vu->statusflag & 0xc30) == 0x410, "RSQRT -0/0: I alone");
+
 	/* COP2 VDIV keeps a sticky D/I an earlier divide left */
 	vu->VI[REG_STATUS_FLAG].UL = 0x800;
 	set_vf(14, 0x3f800000, 0, 0, 0);

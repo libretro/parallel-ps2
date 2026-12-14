@@ -218,7 +218,7 @@ mVUop(mVU_RSQRT)
 				xe_mov32_mi(&mVU->divFlag, divI); /* Set invalid flag (0/0) */
 				 xe_fwd_jcc8(Jcc_Unconditional, cjmp);
 			xe_fwd_set8(bjmp);
-				xe_mov32_mi(&mVU->divFlag, divD); /* Zero divide flag (only when not 0/0) */
+				xe_or32_mi(&mVU->divFlag, divD); /* Zero divide flag (only when not 0/0), beside a negative root's I */
 			xe_fwd_set8(cjmp);
 
 			xe_andps_xm(Fs, mVUglob.signbit);

@@ -190,10 +190,11 @@ static void aVUexactDivC(microVU* m)
 	/* the EFU ops (3..5) leave the D and I flags alone */
 	if (op < 3)
 		m->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
-	/* RSQRT of a negative (nonzero) root is I as well, which the model
-	 * loses by dropping the sign before its sqrt (VUops.c _vuRSQRT) */
-	if (op == 2 && (b & 0x80000000u) && (b & 0x7f800000u))
-		m->divFlag = divI;
+	/* RSQRT of a negative root is I as well, -0 included (beside its D),
+	 * which the model loses by dropping the sign before its sqrt
+	 * (VUops.c _vuRSQRT) */
+	if (op == 2 && (b & 0x80000000u))
+		m->divFlag |= divI;
 }
 
 /* The EFU's vector and arctangent ops under exact divide: the
@@ -383,7 +384,7 @@ mVUop(mVU_RSQRT)
 				mvuStrImm32(mVU, &mVU->divFlag, divI, gprT1); /* Set invalid flag (0/0) */
 				a64_b(armAsm, &cjmp);
 			a64_bind(armAsm, &bjmp);
-				mvuStrImm32(mVU, &mVU->divFlag, divD, gprT1); /* Zero divide flag (only when not 0/0) */
+				mvuMemOrImm32(mVU, &mVU->divFlag, divD, gprT1); /* Zero divide flag (only when not 0/0), beside a negative root's I */
 			a64_bind(armAsm, &cjmp);
 
 			mvuLdrQ(mVU, RQSCRATCH, mVU->glob.signbit);

@@ -211,10 +211,11 @@ static void mVUexactDivC(microVU* mVU)
 	/* the EFU ops (3..5) leave the D and I flags alone */
 	if (op < 3)
 		mVU->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
-	/* RSQRT of a negative (nonzero) root is I as well, which the model
-	 * loses by dropping the sign before its sqrt (VUops.c _vuRSQRT) */
-	if (op == 2 && (b & 0x80000000u) && (b & 0x7f800000u))
-		mVU->divFlag = divI;
+	/* RSQRT of a negative root is I as well, -0 included (beside its D),
+	 * which the model loses by dropping the sign before its sqrt
+	 * (VUops.c _vuRSQRT) */
+	if (op == 2 && (b & 0x80000000u))
+		mVU->divFlag |= divI;
 }
 static void mVUexactDivVU0(void) { mVUexactDivC(&microVU0); }
 static void mVUexactDivVU1(void) { mVUexactDivC(&microVU1); }

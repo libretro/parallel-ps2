@@ -1802,8 +1802,9 @@ static __fi void _vuSQRT(VURegs* VU)
 	VU->q.UL = ps2f_raw(r);
 }
 
-/* RSQRT's flags: D for x/0, I for 0/0 (as DIV: I alone) and for a
- * negative root, the default recompiler's rule; zero is any exponent-0
+/* RSQRT's flags: I for a negative root, its sign bit set, -0 included;
+ * then, for a zero root, D for x/0 and I for 0/0, so -0 under a nonzero
+ * numerator is I and D both (PCSX2/pcsx2 1dff55d). Zero is any exponent-0
  * operand, as the model reads it. Its value is the model's (ps2f_rsqrt),
  * whose sqrt stage drops the denominator's sign. */
 static __fi void _vuRSQRT(VURegs* VU)
@@ -1812,10 +1813,10 @@ static __fi void _vuRSQRT(VURegs* VU)
 	const u32 fs = VU->VF[_Fs_].UL[_Fsf_];
 
 	VU->statusflag &= ~0x30;
+	if (ft & 0x80000000u)
+		VU->statusflag |= 0x410;
 	if (!(ft & 0x7f800000u))
 		VU->statusflag |= (fs & 0x7f800000u) ? 0x820 : 0x410;
-	else if (ft & 0x80000000u)
-		VU->statusflag |= 0x410;
 	VU->q.UL = ps2f_raw(ps2f_rsqrt(fs, ft));
 }
 
