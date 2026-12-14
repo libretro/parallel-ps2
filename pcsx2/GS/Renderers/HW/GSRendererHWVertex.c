@@ -112,10 +112,96 @@ void gs_hw_lines_to_sprites(gs_renderer_hw* r)
 
 /* --- ExpandLineIndices -------------------------------------------------- */
 
-/* Each line's two indices, times four, become the six of its quad */
+/* Each line's two indices, times four, become the six of its quad: the
+ * eight indices a0 b0 a1 b1 a2 b2 a3 b3 of four lines make
+ *   a0 a0+1 b0+2 a0+1 b0+2 b0+3  a1 ...
+ * SSSE3 does it with a byte shuffle (and NEON with tbl). The core outside
+ * its tiers is built for SSE2, where the shuffle would be a loop: there it
+ * is chosen from the CPU at each call, between the SSSE3 shuffle built for
+ * it alone and SSE2's word shuffles. */
 static const u8 hwv_line_mask0[16] = { 0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5 };
 static const u8 hwv_line_mask1[16] = { 6, 7, 4, 5, 6, 7, 6, 7, 8, 9, 8, 9, 10, 11, 8, 9 };
 static const u8 hwv_line_mask2[16] = { 10, 11, 10, 11, 12, 13, 12, 13, 14, 15, 12, 13, 14, 15, 14, 15 };
+
+#if defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41) && !defined(__SSSE3__)
+#if defined(__GNUC__) || defined(__clang__)
+#include <tmmintrin.h>
+#define HWV_SSSE3_FN __attribute__((target("ssse3")))
+#define HWV_HAVE_SSSE3_FN 1
+#elif defined(_MSC_VER)
+/* (MSVC takes SSSE3 intrinsics without /arch) */
+#define HWV_SSSE3_FN
+#define HWV_HAVE_SSSE3_FN 1
+#endif
+#include "common/CpuFeatures.h"
+#define HWV_LINES_SSE2 1
+#endif
+
+#define HWV_LINE_LOWS                                                      \
+	const gs_vec4i low0 = gs_v4i_set16(0, 1, 2, 1, 2, 3, 0, 1);            \
+	const gs_vec4i low1 = gs_v4i_set16(2, 1, 2, 3, 0, 1, 2, 1);            \
+	const gs_vec4i low2 = gs_v4i_set16(2, 3, 0, 1, 2, 1, 2, 3)
+
+#ifdef HWV_LINES_SSE2
+/* in: a0 b0 a1 b1 | a2 b2 a3 b3, each 16 bits */
+static void hwv_expand_lines_sse2(const u16* end, const u16* read, u16* write)
+{
+	HWV_LINE_LOWS;
+
+	while (read > end)
+	{
+		__m128i in, o0, o1, o2;
+		read -= 8;
+		write -= 8 * 3;
+
+		in = _mm_slli_epi16(_mm_load_si128((const __m128i*)read), 2);
+		/* a0 a0 b0 a0 | b0 b0 a1 a1 */
+		o0 = _mm_unpacklo_epi64(_mm_shufflelo_epi16(in, _MM_SHUFFLE(0, 1, 0, 0)),
+		                        _mm_shufflelo_epi16(in, _MM_SHUFFLE(2, 2, 1, 1)));
+		/* b1 a1 b1 b1 | a2 a2 b2 a2 */
+		o1 = _mm_shufflehi_epi16(_mm_shufflelo_epi16(in, _MM_SHUFFLE(3, 3, 2, 3)),
+		                         _MM_SHUFFLE(0, 1, 0, 0));
+		/* b2 b2 a3 a3 | b3 a3 b3 b3 */
+		o2 = _mm_unpackhi_epi64(_mm_shufflehi_epi16(in, _MM_SHUFFLE(2, 2, 1, 1)),
+		                        _mm_shufflehi_epi16(in, _MM_SHUFFLE(3, 3, 2, 3)));
+		gs_v4i_store(write + 0, gs_v4i_or(o0, low0));
+		gs_v4i_store(write + 8, gs_v4i_or(o1, low1));
+		gs_v4i_store(write + 16, gs_v4i_or(o2, low2));
+	}
+}
+#endif
+
+#if !defined(HWV_LINES_SSE2) || defined(HWV_HAVE_SSSE3_FN)
+#ifdef HWV_LINES_SSE2
+/* (named for its instruction set: built for it alone, called when the CPU
+ * has it; tests/sse2baseline holds the rest of the shared build to SSE2) */
+#define hwv_expand_lines_shuffle8 hwv_expand_lines_ssse3
+#define HWV_SHUFFLE8(v, m) _mm_shuffle_epi8((v), (m))
+HWV_SSSE3_FN
+#else
+#define HWV_SHUFFLE8(v, m) gs_v4i_shuffle8((v), (m))
+#endif
+static void hwv_expand_lines_shuffle8(const u16* end, const u16* read, u16* write)
+{
+	const gs_vec4i mask0 = gs_v4i_loadu(hwv_line_mask0);
+	const gs_vec4i mask1 = gs_v4i_loadu(hwv_line_mask1);
+	const gs_vec4i mask2 = gs_v4i_loadu(hwv_line_mask2);
+	HWV_LINE_LOWS;
+
+	while (read > end)
+	{
+		gs_vec4i in;
+		read -= 8;
+		write -= 8 * 3;
+
+		in = GS_V4I_SLL16(gs_v4i_load(read), 2);
+		gs_v4i_store(write + 0, gs_v4i_or(HWV_SHUFFLE8(in, mask0), low0));
+		gs_v4i_store(write + 8, gs_v4i_or(HWV_SHUFFLE8(in, mask1), low1));
+		gs_v4i_store(write + 16, gs_v4i_or(HWV_SHUFFLE8(in, mask2), low2));
+	}
+}
+#undef HWV_SHUFFLE8
+#endif
 
 void gs_hw_expand_line_indices(gs_renderer_hw* r)
 {
@@ -125,26 +211,19 @@ void gs_hw_expand_line_indices(gs_renderer_hw* r)
 	u16* const end               = s->m_index.buff;
 	u16* read                    = s->m_index.buff + process_count;
 	u16* write                   = s->m_index.buff + process_count * expansion_factor;
-	const gs_vec4i mask0         = gs_v4i_loadu(hwv_line_mask0);
-	const gs_vec4i mask1         = gs_v4i_loadu(hwv_line_mask1);
-	const gs_vec4i mask2         = gs_v4i_loadu(hwv_line_mask2);
-	const gs_vec4i low0          = gs_v4i_set16(0, 1, 2, 1, 2, 3, 0, 1);
-	const gs_vec4i low1          = gs_v4i_set16(2, 1, 2, 3, 0, 1, 2, 1);
-	const gs_vec4i low2          = gs_v4i_set16(2, 3, 0, 1, 2, 1, 2, 3);
 
 	s->m_index.tail *= expansion_factor;
 
-	while (read > end)
-	{
-		gs_vec4i in;
-		read -= 8;
-		write -= 8 * expansion_factor;
-
-		in = GS_V4I_SLL16(gs_v4i_load(read), 2);
-		gs_v4i_store(write + 0, gs_v4i_or(gs_v4i_shuffle8(in, mask0), low0));
-		gs_v4i_store(write + 8, gs_v4i_or(gs_v4i_shuffle8(in, mask1), low1));
-		gs_v4i_store(write + 16, gs_v4i_or(gs_v4i_shuffle8(in, mask2), low2));
-	}
+#if defined(HWV_LINES_SSE2) && defined(HWV_HAVE_SSSE3_FN)
+	if (CPU_HAS_SSSE3)
+		hwv_expand_lines_shuffle8(end, read, write);
+	else
+		hwv_expand_lines_sse2(end, read, write);
+#elif defined(HWV_LINES_SSE2)
+	hwv_expand_lines_sse2(end, read, write);
+#else
+	hwv_expand_lines_shuffle8(end, read, write);
+#endif
 }
 
 /* --- RoundSpriteOffset -------------------------------------------------- */

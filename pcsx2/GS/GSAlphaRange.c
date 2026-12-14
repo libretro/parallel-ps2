@@ -41,7 +41,8 @@ static u32 gs_alpha_maxv(gs_vec4i v)
 
 GSAlphaMinMax gs_rgba8_alpha_minmax(const void* data, u32 width, u32 height, u32 stride)
 {
-	/* (alpha is the top byte: the u32 order is the alpha order) */
+	/* (alpha is the top byte, and only it is read back: each byte's least
+	 * and greatest give it, one instruction each on SSE2) */
 	gs_vec4i minc = gs_v4i_ones();
 	gs_vec4i maxc = gs_v4i_zero();
 	const u8* ptr = (const u8*)data;
@@ -62,8 +63,8 @@ GSAlphaMinMax gs_rgba8_alpha_minmax(const void* data, u32 width, u32 height, u32
 		for (c = 0; c < whole; c += 4, rptr += 16)
 		{
 			const gs_vec4i v = gs_v4i_loadu(rptr);
-			minc = gs_v4i_min_u32(minc, v);
-			maxc = gs_v4i_max_u32(maxc, v);
+			minc = gs_v4i_min_u8(minc, v);
+			maxc = gs_v4i_max_u8(maxc, v);
 		}
 		if (rest)
 		{
@@ -71,8 +72,8 @@ GSAlphaMinMax gs_rgba8_alpha_minmax(const void* data, u32 width, u32 height, u32
 			gs_vec4i v;
 			memcpy(t, rptr, rest * sizeof(u32));
 			v    = gs_v4i_loadu(t);
-			minc = gs_v4i_min_u32(minc, gs_v4i_or(v, last_or));
-			maxc = gs_v4i_max_u32(maxc, v);
+			minc = gs_v4i_min_u8(minc, gs_v4i_or(v, last_or));
+			maxc = gs_v4i_max_u8(maxc, v);
 		}
 	}
 
@@ -112,10 +113,11 @@ static int gs_alpha_32(const gs_local_memory* mem, const gs_offset* off, const i
 		return 1;
 	}
 	GS_ALPHA_FOR_ROWS(mem, off, r, v)
-		/* (24 bits: all ones where black) */
+		/* (24 bits: all ones where black, so every byte of a lane alike;
+		 * 32 bits: only the top byte, the alpha, is read back) */
 		const gs_vec4i w = is24 ? gs_v4i_eq32(gs_v4i_and(v, rgb), gs_v4i_zero()) : v;
-		minc = gs_v4i_min_u32(minc, w);
-		maxc = gs_v4i_max_u32(maxc, w);
+		minc = gs_v4i_min_u8(minc, w);
+		maxc = gs_v4i_max_u8(maxc, w);
 	GS_ALPHA_END_ROWS
 	if (is24)
 	{

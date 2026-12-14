@@ -1666,15 +1666,6 @@ static void gss_packed_null(struct gs_state* s, const GIFPackedReg* RESTRICT r)
 	(void)r;
 }
 
-static void gss_packed_rgba(struct gs_state* s, const GIFPackedReg* RESTRICT r)
-{
-	const gs_vec4i mask = gs_v4i_load32(0x0c080400);
-	const gs_vec4i v = gs_v4i_shuffle8(gs_v4i_loadu(r), mask);
-
-	s->m_v.w[2] = (u32)gs_v4i_extract32_0(v);
-	s->m_v.f.RGBAQ.Q = s->m_q;
-}
-
 static void gss_packed_stq(struct gs_state* s, const GIFPackedReg* RESTRICT r)
 {
 	const gs_vec4i st = gs_v4i_loadl(&r->U64[0]);
@@ -2400,7 +2391,7 @@ static void gss_reset_handlers_c(struct gs_state* s)
 		s->m_fpGIFPackedRegHandlers[i] = gss_packed_null;
 
 	s->m_fpGIFPackedRegHandlers[GIF_REG_PRIM]    = gss_packed_as_reg_prim;
-	s->m_fpGIFPackedRegHandlers[GIF_REG_RGBA]    = gss_packed_rgba;
+	/* (GIF_REG_RGBA: gs_state_set_prim_handlers, built per tier) */
 	s->m_fpGIFPackedRegHandlers[GIF_REG_STQ]     = gss_packed_stq;
 	s->m_fpGIFPackedRegHandlers[GIF_REG_UV]      = uv_hack ? gss_packed_uv_hack : gss_packed_uv;
 	s->m_fpGIFPackedRegHandlers[GIF_REG_TEX0_1]  = gss_packed_as_reg_tex0_0;

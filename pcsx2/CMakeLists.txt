@@ -287,15 +287,17 @@ set(pcsx2SPU2Sources
 	SPU2/ReadInput.c
 	SPU2/RegTable.c
 	SPU2/Reverb.c
-	SPU2/ReverbResample.c
 	SPU2/spu2.c
 	SPU2/spu2freeze.c
 	SPU2/spu2sys.c
 )
 
-# No SPU2 source needs the MULTI_ISA per-ISA machinery: the reverb
-# resampler is one 128-bit path, built once like the rest of SPU2.
-set(pcsx2SPU2SourcesUnshared)
+# The reverb resampler, built per tier: every tap is SSSE3's rounding
+# multiply and every fold its horizontal add, which SSE2 spells out in six
+# to ten instructions each.
+set(pcsx2SPU2SourcesUnshared
+	SPU2/ReverbResample.c
+)
 
 # SPU2 headers
 set(pcsx2SPU2Headers

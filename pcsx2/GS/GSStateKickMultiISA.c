@@ -805,8 +805,28 @@ GSS_KICK_RR5_PRIM(7) /* GS_INVALID */
 		(s)->m_fpGIFPackedRegHandlerSTQRGBAXYZ2[AF][P] = gss_packed_stqrgbaxyz2_##P##_##AF##_##SW##_rr5; \
 	} while (0)
 
+/* The packed RGBA register: the low byte of each 32-bit lane. SSSE3's byte
+ * shuffle where the tier has it; the SSE2 tier masks and packs twice (the
+ * lanes then hold 0..255, which both packs keep as they are), since its
+ * byte shuffle is a loop. */
+static void gss_packed_rgba(struct gs_state* s, const GIFPackedReg* RESTRICT r)
+{
+#if defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41) && !defined(__SSSE3__)
+	const gs_vec4i bytes = gs_v4i_and(gs_v4i_loadu(r), gs_v4i_set32(0xff));
+	const gs_vec4i words = gs_v4i_ps32(bytes, bytes);
+	const gs_vec4i v     = gs_v4i_pu16(words, words);
+#else
+	const gs_vec4i mask = gs_v4i_load32(0x0c080400);
+	const gs_vec4i v    = gs_v4i_shuffle8(gs_v4i_loadu(r), mask);
+#endif
+
+	s->m_v.w[2] = (u32)gs_v4i_extract32_0(v);
+	s->m_v.f.RGBAQ.Q = s->m_q;
+}
+
 void MULTI_ISA_NAME(gs_state_set_prim_handlers)(struct gs_state* s, bool index_swap)
 {
+	s->m_fpGIFPackedRegHandlers[GIF_REG_RGBA] = gss_packed_rgba;
 	if (s->m_derived_draw_view)
 	{
 

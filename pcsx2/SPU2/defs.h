@@ -19,6 +19,7 @@
 #include "SndOut.h"
 #include "Global.h"
 #include "../../common/Pcsx2Defs.h"
+#include "../../common/CpuFeatures.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -469,8 +470,11 @@ static __fi u16 V_Core_DmaRead(V_Core *c)
 	return ret;
 }
 
-StereoOut32 ReverbUpsample(V_Core *core);
-s32         ReverbDownsample(V_Core *core, bool right);
+/* The reverb resampler (ReverbResample.c) is built once per instruction
+ * set tier, for the SSSE3 rounding multiply and horizontal add every tap
+ * takes; Reverb.c calls the CPU's through a pointer picked on first use. */
+MULTI_ISA_PROTOS(StereoOut32, ReverbUpsample, (V_Core *core));
+MULTI_ISA_PROTOS(s32, ReverbDownsample, (V_Core *core, bool right));
 
 extern bool has_to_call_irq[2];
 extern bool has_to_call_irq_dma[2];

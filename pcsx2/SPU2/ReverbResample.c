@@ -48,26 +48,48 @@ SPU2_ALIGN(32) static const s16 filter_down_coefs[48] = {
 	-1,
 };
 
-/* The up coefficients are the down coefficients doubled and clamped. This
- * was a constexpr std::array returned by value from make_up_coefs(); it is
- * filled once at startup instead, since a C array cannot be returned. */
-SPU2_ALIGN(32) static s16 filter_up_coefs[48];
-
-static void make_up_coefs(void)
-{
-	static int done = 0;
-	u32 i;
-
-	if (done)
-		return;
-	done = 1;
-
-	for (i = 0; i < NUM_TAPS; i++)
-	{
-		const s32 v = (s32)filter_down_coefs[i] * 2;
-		filter_up_coefs[i] = (s16)pcsx2_clamp_i(v, INT16_MIN, INT16_MAX);
-	}
-}
+/* The up coefficients: the down coefficients doubled and clamped */
+SPU2_ALIGN(32) static const s16 filter_up_coefs[48] = {
+	-2,
+	0,
+	4,
+	0,
+	-20,
+	0,
+	70,
+	0,
+	-206,
+	0,
+	532,
+	0,
+	-1232,
+	0,
+	2664,
+	0,
+	-5920,
+	0,
+	20492,
+	32767,
+	20492,
+	0,
+	-5920,
+	0,
+	2664,
+	0,
+	-1232,
+	0,
+	532,
+	0,
+	-206,
+	0,
+	70,
+	0,
+	-20,
+	0,
+	4,
+	0,
+	-2,
+};
 
 /*
  * Reverb resampling is a 39-tap symmetric FIR (filter_down_coefs /
@@ -123,7 +145,7 @@ static __fi s32 ReverbDownsample_sse(V_Core *core, bool right)
 	return out.i16[0];
 }
 
-s32 ReverbDownsample(V_Core *core, bool right)
+s32 MULTI_ISA_NAME(ReverbDownsample)(V_Core *core, bool right)
 {
 	return ReverbDownsample_sse(core, right);
 }
@@ -174,8 +196,7 @@ static __fi StereoOut32 ReverbUpsample_sse(V_Core *core)
 	return ret;
 }
 
-StereoOut32 ReverbUpsample(V_Core *core)
+StereoOut32 MULTI_ISA_NAME(ReverbUpsample)(V_Core *core)
 {
-	make_up_coefs();
 	return ReverbUpsample_sse(core);
 }

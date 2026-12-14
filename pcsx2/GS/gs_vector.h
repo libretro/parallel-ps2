@@ -81,6 +81,18 @@ typedef int32x4_t gs_vec4i;
 #error gs_vector requires SSE2 or NEON
 #endif
 
+/* GS_VEC_SLOW_ON_SSE2 marks the helpers that SSE2 spells out as a loop or
+ * as six or more instructions where SSSE3 and SSE4.1 take one. The core
+ * outside the multi-ISA tiers is built for SSE2, so they belong in the
+ * tiers. tests/sse2baseline builds the shared sources with GS_VEC_SLOW_CHECK
+ * defined, which makes each a deprecated function there, and fails on any
+ * use. Ordinary builds define it to nothing. */
+#if defined(GS_VEC_SLOW_CHECK) && defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41) && !defined(__SSSE3__)
+#define GS_VEC_SLOW_ON_SSE2 __attribute__((deprecated("slow on SSE2: use it in the multi-ISA tiers")))
+#else
+#define GS_VEC_SLOW_ON_SSE2
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Named view.                                                          */
 /*                                                                      */
@@ -271,7 +283,7 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_pack_lo16(gs_vec4i a, gs_vec4i b)
 
 /* Neighbouring 16-bit lanes added with saturation: a0+a1, a2+a3 ... then
  * the same for b. */
-static GS_VEC_INLINE gs_vec4i gs_v4i_hadds16(gs_vec4i a, gs_vec4i b)
+static GS_VEC_SLOW_ON_SSE2 GS_VEC_INLINE gs_vec4i gs_v4i_hadds16(gs_vec4i a, gs_vec4i b)
 {
 #if defined(GS_VEC_CAN_SSE41)
    return _mm_hadds_epi16(a, b);
@@ -293,7 +305,7 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_hadds16(gs_vec4i a, gs_vec4i b)
 }
 
 /* (a * b + 0x4000) >> 15 per 16-bit lane, keeping the low 16 bits. */
-static GS_VEC_INLINE gs_vec4i gs_v4i_mul16hrs(gs_vec4i a, gs_vec4i b)
+static GS_VEC_SLOW_ON_SSE2 GS_VEC_INLINE gs_vec4i gs_v4i_mul16hrs(gs_vec4i a, gs_vec4i b)
 {
 #if defined(GS_VEC_CAN_SSE41)
    return _mm_mulhrs_epi16(a, b);
@@ -336,6 +348,25 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_andnot(gs_vec4i a, gs_vec4i b)
 /* SSE2 shapes below are why this header can offer a tier the class     */
 /* cannot.                                                              */
 /* ------------------------------------------------------------------ */
+
+/* Each unsigned byte's least and greatest (one instruction on SSE2) */
+static GS_VEC_INLINE gs_vec4i gs_v4i_min_u8(gs_vec4i a, gs_vec4i b)
+{
+#if defined(GS_VEC_X86)
+   return _mm_min_epu8(a, b);
+#else
+   return vreinterpretq_s32_u8(vminq_u8(vreinterpretq_u8_s32(a), vreinterpretq_u8_s32(b)));
+#endif
+}
+
+static GS_VEC_INLINE gs_vec4i gs_v4i_max_u8(gs_vec4i a, gs_vec4i b)
+{
+#if defined(GS_VEC_X86)
+   return _mm_max_epu8(a, b);
+#else
+   return vreinterpretq_s32_u8(vmaxq_u8(vreinterpretq_u8_s32(a), vreinterpretq_u8_s32(b)));
+#endif
+}
 
 static GS_VEC_INLINE gs_vec4i gs_v4i_min_i32(gs_vec4i a, gs_vec4i b)
 {
@@ -518,7 +549,7 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_ps32(gs_vec4i a, gs_vec4i b)
 #endif
 }
 
-static GS_VEC_INLINE gs_vec4i gs_v4i_pu32(gs_vec4i a, gs_vec4i b)
+static GS_VEC_SLOW_ON_SSE2 GS_VEC_INLINE gs_vec4i gs_v4i_pu32(gs_vec4i a, gs_vec4i b)
 {
 #if defined(GS_VEC_CAN_SSE41)
    return _mm_packus_epi32(a, b);
@@ -833,7 +864,7 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_pu16(gs_vec4i a, gs_vec4i b)
 
 /* Each byte of a by the index in that byte of mask; a mask byte with its
  * top bit set gives 0 (pshufb; tbl gives 0 for any index past 15) */
-static GS_VEC_INLINE gs_vec4i gs_v4i_shuffle8(gs_vec4i a, gs_vec4i mask)
+static GS_VEC_SLOW_ON_SSE2 GS_VEC_INLINE gs_vec4i gs_v4i_shuffle8(gs_vec4i a, gs_vec4i mask)
 {
 #if defined(GS_VEC_CAN_SSE41) || defined(__SSSE3__)
    return _mm_shuffle_epi8(a, mask);

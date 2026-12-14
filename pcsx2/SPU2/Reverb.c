@@ -18,6 +18,25 @@
 
 #include "Global.h"
 
+/* The reverb resampler of the CPU's instruction set tier, picked on the
+ * first call (defs.h); a plain call through the pointer after that */
+static s32 spu2_reverb_downsample_first(V_Core *core, bool right);
+static StereoOut32 spu2_reverb_upsample_first(V_Core *core);
+static s32 (*spu2_reverb_downsample)(V_Core *core, bool right) = spu2_reverb_downsample_first;
+static StereoOut32 (*spu2_reverb_upsample)(V_Core *core) = spu2_reverb_upsample_first;
+
+static s32 spu2_reverb_downsample_first(V_Core *core, bool right)
+{
+	spu2_reverb_downsample = MULTI_ISA_PICK(ReverbDownsample);
+	return spu2_reverb_downsample(core, right);
+}
+
+static StereoOut32 spu2_reverb_upsample_first(V_Core *core)
+{
+	spu2_reverb_upsample = MULTI_ISA_PICK(ReverbUpsample);
+	return spu2_reverb_upsample(core);
+}
+
 StereoOut32 V_Core_DoReverb(V_Core *c, StereoOut32 Input)
 {
 	int i;
@@ -124,7 +143,7 @@ StereoOut32 V_Core_DoReverb(V_Core *c, StereoOut32 Input)
  * this does not yet model. */
 #define MUL(x, y) ((s32)((u32)(x) * (u32)(y)) >> 15)
 	{
-	s32 in   = MUL(R ? c->Revb.IN_COEF_R : c->Revb.IN_COEF_L, ReverbDownsample(c, R));
+	s32 in   = MUL(R ? c->Revb.IN_COEF_R : c->Revb.IN_COEF_L, spu2_reverb_downsample(c, R));
 
 	s32 same = MUL(c->Revb.IIR_VOL, in + MUL(c->Revb.WALL_VOL, _spu2mem[same_src]) - _spu2mem[same_prv]) + _spu2mem[same_prv];
 	s32 diff = MUL(c->Revb.IIR_VOL, in + MUL(c->Revb.WALL_VOL, _spu2mem[diff_src]) - _spu2mem[diff_prv]) + _spu2mem[diff_prv];
@@ -157,7 +176,7 @@ StereoOut32 V_Core_DoReverb(V_Core *c, StereoOut32 Input)
 	}
 	}
 
-	return ReverbUpsample(c);
+	return spu2_reverb_upsample(c);
 }
 
 #undef Indexer

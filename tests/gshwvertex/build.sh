@@ -41,6 +41,7 @@ tier() {
 	grep -E "GSRendererHWVertex\.c:[0-9]+:[0-9]+: (warning|error)" "$O/c.log" && exit 1
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSSpriteSnap.c" -o "$O/c_snap.o"
 	"$CC" $CF -w -I"$LC/include" -c "$LC/memmap/memalign.c" -o "$O/c_memalign.o"
+	"$CC" $CF -std=c89 -pedantic -Wall -I"$LC/include" -c "$DIR/cpu.c" -o "$O/c_cpu.o"
 	"$CXX" $CF -std=c++17 -w $INC -c "$DIR/reference.cpp" -o "$O/ref.o"
 	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC -c "$DIR/driver.c" -o "$O/driver.o" 2> "$O/d.log" || { cat "$O/d.log"; exit 1; }
@@ -48,6 +49,12 @@ tier() {
 	"$CXX" $SAN $LDSTATIC "$O/driver.o" "$O/ref.o" "$O"/c_*.o -o "$O/gshwvertex$EXE"
 	echo "[$T]"
 	$RUN "$O/gshwvertex$EXE" ${GSHWVERTEX_N:-}
+	# (the SSE2 build chooses the line expansion from the CPU: run it again
+	# with SSSE3 hidden, for SSE2's word shuffles)
+	if [ "$T" = sse2 ]; then
+		echo "[$T, SSSE3 hidden]"
+		GSHWVERTEX_NO_SSSE3=1 $RUN "$O/gshwvertex$EXE" ${GSHWVERTEX_N:-}
+	fi
 }
 
 if [ -n "$X86" ]; then
