@@ -15,9 +15,9 @@
 
 /* The hardware renderer's clear detection, as it was in C++
  * (GSRendererHW::SetNewFRAME, SetNewZBUF, DetectStripedDoubleClear,
- * DetectRedundantBufferClear): games clearing colour and depth with one
- * draw, the depth written through the frame or the frame through the
- * depth, made one clear of the one buffer that is kept.
+ * DetectDoubleHalfClear, DetectRedundantBufferClear): games clearing
+ * colour and depth with one draw, the depth written through the frame or
+ * the frame through the depth, made one clear of the one buffer kept.
  * tests/gshwclear holds each to that C++ on random draws. */
 
 #include "common/Pcsx2Defs.h"
@@ -27,10 +27,13 @@
 
 #include "GSRendererHWState.h"
 #include "GSTCCache.h"
+#include "GSTCDisplay.h"
 #include "GSTCSurface.h"
 #include "GSTCTargetFind.h"
 #include "../../GSLocalMemory.h"
 #include "../../gs_rect.h"
+#include "../../GSUtil.h"
+#include "../../GSPsm.h"
 
 extern gs_lm_psm gs_lm_psm_table[64];
 #define HWC_PSM(psm) (&gs_lm_psm_table[(psm)].attr)
@@ -167,6 +170,234 @@ bool gs_hw_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* n
 		c->ZBUF.ZMSK = 1;
 		*no_ds       = true;
 		*no_rt       = false;
+	}
+	return true;
+}
+
+/* A target's alpha valid, in either half */
+static INLINE bool hwc_has_valid_alpha(const gs_tc_target* t)
+{
+	return (t->m_valid_alpha_low | t->m_valid_alpha_high) != 0;
+}
+
+/* The target of type at BP, of width BW, exactly; or one that shares bits */
+static gs_tc_target* hwc_exact(int type, u32 bp, u32 bw, u32 end_bp)
+{
+	return gs_tc_get_exact_target(&g_tc->dst[type], bp, bw, end_bp);
+}
+
+bool gs_hw_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds)
+{
+	struct gs_state* s       = &r->gs;
+	gs_hw_cached_ctx* c      = &r->hw.m_cached_ctx;
+	const u32 vm             = GS_STATE_LM(s)->m_vm_bytes;
+	gs_recti* rr             = HWC_R(r);
+	const gs_psm_attr* fpsm  = HWC_PSM(c->FRAME.PSM);
+	const gs_psm_attr* zpsm  = HWC_PSM(c->ZBUF.PSM);
+	const GSDrawingEnvironment* env = &s->m_env;
+	u32 write_color, write_depth, base, half, w_pages, h_pages, written_pages, end_block;
+	bool clear_depth, enough_bits, req_valid_alpha, horizontal, possible_next_clear, next_draw_match;
+	gs_tc_target* half_point;
+	gs_tc_target* tgt;
+	int next_ctx;
+	gs_point one;
+
+	if (vm == 2u * VM_SIZE && gs_zbuf_page_for_memory(&c->ZBUF, vm) >= 512u)
+		return false;
+	if (c->TEST.ZTST != ZTST_ALWAYS || c->ZBUF.ZMSK)
+		return false;
+
+	/* No bits masked, or too many false positives: Siren clears C32+Z24
+	 * with A masked, GTA:LCS C32+Z24 with no FBMSK, half the alpha left */
+	if ((c->FRAME.FBMSK & fpsm->fmsk) != 0 && (c->FRAME.FBMSK & zpsm->fmsk) != 0)
+	{
+		const s32* cmax = (const s32*)&s->m_vt.m_max.c;
+		const float pz  = ((const gs_rectf*)&s->m_vt.m_max.p)->z;
+		/* only alpha masked, black anyway, Z written into it: Tony Hawk Pro
+		 * Skater 4's messy double clear, unless the frame has alpha */
+		if ((c->FRAME.FBMSK & fpsm->fmsk) != (0xFF000000u & fpsm->fmsk))
+			return false;
+		if (fpsm->trbpp == 32 && zpsm->trbpp == 32 && cmax[3] == 0 && pz < 16777216.0f)
+		{
+			const u32 fb = gs_frame_block_for_memory(&c->FRAME, vm);
+			const gs_tc_target* frame = hwc_exact(GS_TC_RENDER_TARGET, fb, c->FRAME.FBW, fb);
+			if (frame && frame->m_alpha_max > 0)
+				return false;
+		}
+		else
+			return false;
+	}
+
+	/* Z and colour constant, the same, both written */
+	if ((s->m_vt.m_eq.value & GS_VT_EQ_RGBA) != 0xFFFFu || !(s->m_vt.m_eq.value & GS_VT_EQ_Z) || (*no_ds != *no_rt))
+		return false;
+	write_color = gs_hw_constant_clear_color(r);
+	write_depth = gs_hw_constant_clear_depth(r);
+	if (write_color != write_depth)
+		return false;
+
+	/* the frame and depth either way round */
+	clear_depth = gs_frame_page_for_memory(&c->FRAME, vm) > gs_zbuf_page_for_memory(&c->ZBUF, vm);
+	base        = clear_depth ? gs_zbuf_page_for_memory(&c->ZBUF, vm) : c->FRAME.FBP;
+	half        = clear_depth ? c->FRAME.FBP : gs_zbuf_page_for_memory(&c->ZBUF, vm);
+	enough_bits = fpsm->trbpp == zpsm->trbpp;
+
+	/* the draw's size, in pages */
+	w_pages       = (u32)((rr->z + (fpsm->pgs.x - 1)) / fpsm->pgs.x);
+	h_pages       = (u32)((rr->w + (fpsm->pgs.y - 1)) / fpsm->pgs.y);
+	written_pages = w_pages * h_pages;
+
+	/* the two side by side: a fast clear to come */
+	if (half > (base + written_pages) || half <= base)
+		return false;
+
+	/* CoD: World at War draws a shadow map, RGB masked, at the depth
+	 * buffer's page, double-half cleared: targets without the bits drawn
+	 * are left out */
+	req_valid_alpha = ((fpsm->fmsk & zpsm->fmsk) & 0xFF000000u) != 0;
+	half_point = hwc_exact(clear_depth ? GS_TC_RENDER_TARGET : GS_TC_DEPTH_STENCIL, half << 5, c->FRAME.FBW, half << 5);
+	half_point = (half_point && half_point->m_valid_rgb && hwc_has_valid_alpha(half_point) == req_valid_alpha) ? half_point : NULL;
+	if (half_point && half_point->m_age <= 1)
+		return false;
+
+	/* Not with FRAME and Z writing different bits (GTA: LCS and others);
+	 * a black clear is cleared as the two it is, and both invalidated,
+	 * rather than make 1024-high targets of a misdetection */
+	if ((!enough_bits && fpsm->fmt != zpsm->fmt && c->FRAME.FBMSK != ((zpsm->fmt == 1) ? 0xFF000000u : 0))
+		|| !gs_util_has_compatible_bits(c->FRAME.PSM & ~0x30u, c->ZBUF.PSM & ~0x30u)) /* 32 and 16 bits */
+	{
+		/* Spiderman: Web of Shadows clears 32-bit FRAME with 24-bit Z: the
+		 * depth buffer goes, and the memory clear writes FRAME and Z with
+		 * their masks; black only, against false positives */
+		if (write_color == 0)
+		{
+			const gs_tc_target* base_tgt = hwc_exact(clear_depth ? GS_TC_DEPTH_STENCIL : GS_TC_RENDER_TARGET,
+				base * GS_BLOCKS_PER_PAGE, c->FRAME.FBW,
+				gs_psm_end_block_for_memory(half * GS_BLOCKS_PER_PAGE, c->FRAME.FBW, c->FRAME.PSM, rr->z, rr->w, vm));
+			if (base_tgt)
+			{
+				const gs_tc_drop_env* e = gs_tc_drop_env_of(g_tc);
+				gs_tc_invalidate_type(e, GS_TC_RENDER_TARGET, base * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
+				gs_tc_invalidate_type(e, GS_TC_RENDER_TARGET, half * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
+				gs_tc_invalidate_type(e, GS_TC_DEPTH_STENCIL, base * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
+				gs_tc_invalidate_type(e, GS_TC_DEPTH_STENCIL, half * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
+			}
+		}
+		return false;
+	}
+
+	/* clearing Z: a CLUT flush is not reading it */
+	if (s->m_state_flush_reason == GS_FLUSH_CLUTCHANGE && clear_depth)
+		return false;
+
+	next_ctx = (s->m_state_flush_reason == GS_FLUSH_CONTEXTCHANGE) ? (int)env->PRIM.CTXT : (int)(1 - env->PRIM.CTXT);
+
+	/* A full screen, likely, when the next draw uses this frame and the
+	 * height fills its scissor */
+	if (env->CTXT[next_ctx].FRAME.FBP == c->FRAME.FBP && env->CTXT[next_ctx].FRAME.FBW == c->FRAME.FBW
+		&& (rr->z - rr->x) == (int)(c->FRAME.FBW * 64)
+		&& (rr->w - rr->y) >= (int)(env->CTXT[next_ctx].SCISSOR.SCAY1 + 1))
+		return false;
+
+	/* A look at the next draw tells a normal clear, the two buffers
+	 * merely side by side, from a double half clear; both contexts, God
+	 * of War 2 sets TRXDIR between them, which flushes */
+	horizontal          = false;
+	possible_next_clear = !env->PRIM.TME && !(env->SCANMSK.MSK & 2) && !env->CTXT[next_ctx].TEST.ATE
+		&& !env->CTXT[next_ctx].TEST.DATE
+		&& (!env->CTXT[next_ctx].TEST.ZTE || env->CTXT[next_ctx].TEST.ZTST == ZTST_ALWAYS);
+	next_draw_match = env->CTXT[next_ctx].FRAME.FBP == c->FRAME.FBP
+		&& gs_zbuf_page_for_memory(&env->CTXT[next_ctx].ZBUF, vm) == gs_zbuf_page_for_memory(&c->ZBUF, vm);
+
+	/* the next draw the same and not a clear: a misdetection */
+	if (next_draw_match && !possible_next_clear)
+		return false;
+
+	/* a target at the start, in Z or FRAME */
+	tgt = gs_tc_target_with_shared_bits(g_tc->lists, base * GS_BLOCKS_PER_PAGE, clear_depth ? c->ZBUF.PSM : c->FRAME.PSM);
+	tgt = (tgt && tgt->m_valid_rgb && hwc_has_valid_alpha(tgt) == req_valid_alpha) ? tgt : NULL;
+	if (!tgt)
+	{
+		tgt = gs_tc_target_with_shared_bits(g_tc->lists, base * GS_BLOCKS_PER_PAGE, clear_depth ? c->FRAME.PSM : c->ZBUF.PSM);
+		tgt = (tgt && tgt->m_valid_rgb && hwc_has_valid_alpha(tgt) == req_valid_alpha) ? tgt : NULL;
+	}
+
+	end_block = ((half + written_pages) * GS_BLOCKS_PER_PAGE) - 1;
+	if (tgt && tgt->m_age <= 1)
+	{
+		/* Half clears write whole pages: half the target rounded up to a
+		 * page edge (Dropship: halves 128 high of a 224 buffer) */
+		const gs_recti* valid = (const gs_recti*)&tgt->m_valid;
+		int tw = tgt->m_unscaled_size.x;
+		int th = tgt->m_unscaled_size.y;
+		float vz, vw;
+		if ((th / 2) & (fpsm->pgs.y - 1))
+		{
+			th = ((th / 2) + (fpsm->pgs.y - 1)) & ~(fpsm->pgs.y - 1);
+			th *= 2;
+		}
+		/* an odd full width done as half (FF7 DoC, 7 to 4) */
+		if ((c->FRAME.FBW * 2) == (tgt->m_TEX0.TBW + 1))
+			end_block = gs_psm_end_block_unwrapped_for_memory(tgt->m_base_block, tgt->m_TEX0.TBW + 1, tgt->m_TEX0.PSM, tw, th, vm);
+		else
+			end_block = gs_psm_end_block_unwrapped_for_memory(tgt->m_base_block,
+				(c->FRAME.FBW == (tgt->m_TEX0.TBW / 2)) ? tgt->m_TEX0.TBW : c->FRAME.FBW, tgt->m_TEX0.PSM, tw, th, vm);
+
+		/* Siren double half clears horizontally, half FBW, not vertically:
+		 * the draw's far edges clamped into the valid rect, over its own
+		 * (GSVector4i::rintersect, lanes z and w) */
+		vz = (float)pcsx2_min_i(pcsx2_max_i(rr->z, valid->x), valid->z) / (float)valid->z;
+		vw = (float)pcsx2_min_i(pcsx2_max_i(rr->w, valid->y), valid->w) / (float)valid->w;
+		horizontal = vz < vw;
+	}
+	else if (((env->CTXT[next_ctx].FRAME.FBW + 1) & ~1u) == c->FRAME.FBW * 2)
+		horizontal = true;
+
+	/* clearing over the middle of this target */
+	if ((((half + written_pages) * GS_BLOCKS_PER_PAGE) - 1) > end_block)
+		return false;
+
+	/* the clear rect doubled */
+	if (horizontal)
+	{
+		const int width = rr->z - rr->x;
+		rr->z = (int)(w_pages * (u32)fpsm->pgs.x);
+		rr->z += rr->x + width;
+		if ((u32)((rr->z + 63) / 64) > c->FRAME.FBW)
+			c->FRAME.FBW *= 2;
+	}
+	else
+	{
+		const int height = rr->w - rr->y;
+		/* (FBW a raw register field, zero legal: read through the clamp) */
+		rr->w = (int)(((half - base) / pcsx2_max_u(c->FRAME.FBW, 1u)) * (u32)fpsm->pgs.y);
+		rr->w += rr->y + height;
+	}
+	one.x = 1;
+	one.y = 1;
+	gs_hw_replace_vertices_with_sprite(r, rr, &one);
+
+	/* the target being blown away not looked up or made */
+	if (fpsm->trbpp >= zpsm->trbpp)
+	{
+		gs_hw_set_new_frame(r, base * GS_BLOCKS_PER_PAGE, c->FRAME.FBW, c->FRAME.PSM);
+		c->ZBUF.ZMSK = 1;
+		*no_rt       = false;
+		*no_ds       = true;
+	}
+	else
+	{
+		gs_hw_set_new_zbuf(r, base * GS_BLOCKS_PER_PAGE, c->ZBUF.PSM);
+		c->FRAME.FBMSK = 0xFFFFFFFFu;
+		*no_rt         = true;
+		*no_ds         = false;
+	}
+
+	/* the targets at the half point overwritten */
+	{
+		const gs_tc_drop_env* e = gs_tc_drop_env_of(g_tc);
+		gs_tc_invalidate_type(e, GS_TC_RENDER_TARGET, half * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
+		gs_tc_invalidate_type(e, GS_TC_DEPTH_STENCIL, half * GS_BLOCKS_PER_PAGE, PSMCT32, 0, false, NULL);
 	}
 	return true;
 }

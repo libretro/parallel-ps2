@@ -44,6 +44,7 @@ tier() {
 		-c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWVertex.c" -o "$O/c_vertex.o" 2> "$O/v.log" || { cat "$O/v.log"; exit 1; }
 	grep -E "GSRendererHWVertex\.c:[0-9]+:[0-9]+: (warning|error)" "$O/v.log" && exit 1
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSSpriteSnap.c" -o "$O/c_snap.o"
+	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWQuery.c" -o "$O/c_query.o"
 	for u in GSDrawQuery GSUtil GSPsm GSTables GSLocalMemoryMaps GSOffset GSPage2Tile Renderers/Common/GSFlatMap Renderers/Common/GSBuddy; do
 		"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/$u.c" -o "$O/c_$(basename "$u").o"
 	done

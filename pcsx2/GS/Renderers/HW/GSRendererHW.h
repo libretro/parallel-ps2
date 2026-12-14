@@ -71,7 +71,7 @@ private:
 	bool TryGSMemClear(bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp, bool no_ds,
 		bool preserve_z, bool invalidate_z, u32 ds_end_bp);
 	void ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color);
-	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds);
+	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_double_half_clear(AsC(), &no_rt, &no_ds); }
 	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_striped_double_clear(AsC(), &no_rt, &no_ds); }
 	bool WriteDepthIntoColourMemory(bool no_rt, bool& no_ds);
 	bool FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GSVector4i& r, u32 zval);

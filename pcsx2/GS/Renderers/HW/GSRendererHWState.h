@@ -339,6 +339,10 @@ void gs_hw_set_new_zbuf(gs_renderer_hw* r, u32 bp, u32 psm);
 /* Colour and Z written as one clear in strips, the Z half a page on: one
  * sprite over both, Z dropped */
 bool gs_hw_detect_striped_double_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
+/* Colour and Z at two halves of one buffer cleared as one draw: the clear
+ * doubled over the whole, one of the two kept, the targets at the half
+ * point invalidated */
+bool gs_hw_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
 /* FRAME and ZBUF at one page writing the same bits: the one kept that
  * writes more of them (or has a target there) */
 bool gs_hw_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds, u32 fm_mask);
