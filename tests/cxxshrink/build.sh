@@ -13,7 +13,8 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 
 # Files the C units reach, by the preprocessor, with every renderer on
-# as the builds have it. -MG lets a unit whose SDK header is missing here
+# as the builds have it. (Its paths are the root's: resolved there, not
+# in whatever directory this runs from.) -MG lets a unit whose SDK header is missing here
 # still report the rest.
 c_reach() {
 	(cd "$1" && find pcsx2 common libretro \( -path libretro/libretro-common -o -name 3rdparty \) -prune \
@@ -24,7 +25,7 @@ c_reach() {
 	(cd "$1" && tr '\n' '\0' < "$TMP/units" |
 		xargs -0 -n 8 -P "${JOBS:-4}" ${CC:-gcc} -std=gnu89 -DNDEBUG -msse4.1 $FEAT $INC -MM -MG 2>/dev/null) |
 		tr ' \\' '\n\n' | grep -E '\.(h|inl)$' | grep -v '^/usr' |
-		xargs -r realpath -m --relative-to="$1" | cat - "$TMP/units" | LC_ALL=C sort -u |
+		(cd "$1" && xargs -r realpath -m --relative-to=.) | cat - "$TMP/units" | LC_ALL=C sort -u |
 		existing "$1" > "$TMP/reach"
 }
 
