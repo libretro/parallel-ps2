@@ -37,12 +37,69 @@ static int early_zero(const unsigned char *ram,uint32_t begin,uint32_t end)
  for(a=begin;a<end;a++)if(ram[a])return 0;
  return 1;
 }
+/* Keep loader layouts atomic: accepting each differing word independently
+ * would admit a mixed BSS/stack/heap tuple. SCPH-10000's signed ADDIU
+ * arguments end the startup heap at 0x8F9F8; the existing layout ends
+ * at 0x97624. Both precede EARLY_ARENA_BEGIN. Game allocation pairs,
+ * hook fingerprints, zero arena and all other owners remain mandatory. */
+typedef struct early_loader_word { uint32_t address,value; } early_loader_word;
+static const early_loader_word early_loader_10000_changes[] = {
+ {0x00082010u,0x24429E00u},
+ {0x00082014u,0x2463D9F8u},
+ {0x00082034u,0x3C040009u},
+ {0x00082048u,0x24841DF0u},
+ {0x0008204Cu,0x24A59E00u},
+ {0x00082054u,0x24E7BE00u},
+ {0x00082074u,0x2484D9F8u},
+ {0x00082084u,0x0C020E40u},
+};
+/* Bind the remainder of this loader's startup, including its main call. */
+static const early_loader_word early_loader_10000_tail[] = {
+ {0x00082088u,0x0000202Du},
+ {0x0008208Cu,0x42000038u},
+ {0x00082090u,0x3C020009u},
+ {0x00082094u,0x2442BE00u},
+ {0x00082098u,0x8C440000u},
+ {0x0008209Cu,0x0C020888u},
+ {0x000820A0u,0x24450004u},
+ {0x000820A4u,0x08020CB0u},
+ {0x000820A8u,0x0040202Du},
+ {0x000820ACu,0x00000000u},
+ {0x000820B0u,0x08020CB0u},
+ {0x000820B4u,0x0000202Du},
+};
+static int early_loader_owner_contract(const early_fps_profile *p,const unsigned char *ram)
+{
+ size_t i,j;
+ unsigned count=0;
+ int original=1,early=1;
+ for(i=0;i<p->owner_count;i++)
+ {
+  const early_fps_word *w=&p->owners[i];
+  uint32_t expected,value;
+  if(w->address<0x82000u || w->address>0x82084u)continue;
+  expected=w->original;
+  for(j=0;j<sizeof(early_loader_10000_changes)/sizeof(early_loader_10000_changes[0]);j++)
+   if(w->address==early_loader_10000_changes[j].address)expected=early_loader_10000_changes[j].value;
+  value=early_word(ram,w->address);
+  if(value!=w->original)original=0;
+  if(value!=expected)early=0;
+  count++;
+ }
+ if(count!=34u)return 0;
+ if(original)return 1;
+ if(!early)return 0;
+ for(j=0;j<sizeof(early_loader_10000_tail)/sizeof(early_loader_10000_tail[0]);j++)
+  if(early_word(ram,early_loader_10000_tail[j].address)!=early_loader_10000_tail[j].value)return 0;
+ return 1;
+}
 static int early_owner_contract(const early_fps_profile *p,const unsigned char *ram)
 {
  size_t i;
  uint32_t stack_hi=early_word(ram,0x416F88u),stack_lo=early_word(ram,0x416F9Cu);
  uint32_t heap_hi=early_word(ram,0x416FC0u),heap_lo=early_word(ram,0x416FC8u);
  uint32_t heap=p->crc==0x40DA9BB8u?0x000748D0u:0x000743D0u;
+ if(!early_loader_owner_contract(p,ram))return 0;
  /* Same complete argument pairs as retail_stack.h/cache_heap.h. Both
   * stock and bounded TOOL allocations remain above this low arena. */
  if(!((stack_hi==0x3C050000u && stack_lo==0x24A5FFFFu) ||
@@ -52,6 +109,7 @@ static int early_owner_contract(const early_fps_profile *p,const unsigned char *
  for(i=0;i<p->owner_count;i++)
  {
   uint32_t a=p->owners[i].address;
+  if(a>=0x82000u && a<=0x82084u)continue;
   if(a==0x416F88u || a==0x416F9Cu || a==0x416FC0u || a==0x416FC8u)continue;
   if(early_word(ram,a)!=p->owners[i].original)return 0;
  }

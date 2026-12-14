@@ -371,3 +371,26 @@ in research journals. Entry points: memory_profiles.h, expansion_ram.h,
 cache_heap.h, retail_stack.h, fast_io*.h, ../patch_manager.c,
 ../../pcsx2/CDVD/CDVD.c, ../../pcsx2/VMManager.c and
 ../../libretro/libretro_core_options.h.
+
+## Early Japanese FPS unlock with SCPH-10000
+
+Japan 1.20 (40DA9BB8) and Japan 2.00 (844B58EE) now recognize the
+audited SCPH-10000 EELOAD startup as a complete alternative loader layout.
+Previously, requesting 120 FPS with that BIOS could fail the boot-owner
+fingerprint and leave the core at 60 FPS. Mixed loader layouts still refuse;
+the exact startup tail, game allocation pairs, hooks and unused arena checks
+remain mandatory. No extra allocation or memory copy is introduced.
+
+A private fresh-boot Japan 2.00 comparison with the same SCPH-10000 BIOS,
+requested 120 FPS, TOOL memory and Vulkan/Lavapipe completed 3000 outputs
+per case. Parent reported AV 60 and no FPS owner, with an explicit boot-owner
+refusal; fixed reported AV 120 and owner 844B58EE/HZ 120. Linux GCC/Clang
+sanitizer tests cover both Japanese executable profiles and both loader
+layouts, including all 256 combinations of the eight differing words,
+startup-tail faults and existing immutable/state/display controls.
+
+This is compatibility for the existing FPS unlock. It does not expose a new
+Real FPS mode or establish simulation/gameplay equivalence at 120 Hz, unique
+120 Hz pictures, the Japan VS-screen residue fix, a full playthrough or every
+BIOS combination. Restart content after changing boot options. No installed
+core, options, BIOS, disc or save files were changed by this qualification.

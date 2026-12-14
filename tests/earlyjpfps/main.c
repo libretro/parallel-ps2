@@ -14,12 +14,34 @@ int main(int argc,char **argv)
  unsigned char *base;
  uint32_t crc,hz,a,v;
  size_t i;
- unsigned before,cases=0,st,hp;uint32_t heap;
- assert(argc==2 || argc==3);crc=(uint32_t)strtoul(argv[1],NULL,16);p=early_profile(crc);assert(p);hz=90;
+ unsigned before,cases=0,st,hp,mask,loader10000;uint32_t heap;
+ assert(argc==2 || argc==3);loader10000=argc==3 && !strcmp(argv[2],"--loader10000");crc=(uint32_t)strtoul(argv[1],NULL,16);p=early_profile(crc);assert(p);hz=90;
  test_ram=(unsigned char*)malloc(EARLY_RAM_MIN);base=(unsigned char*)malloc(EARLY_RAM_MIN);assert(test_ram && base);
- if(argc==3){f=fopen(argv[2],"rb");assert(f && fread(base,1,EARLY_RAM_MIN,f)==EARLY_RAM_MIN);fclose(f);}
+ if(argc==3 && !loader10000){f=fopen(argv[2],"rb");assert(f && fread(base,1,EARLY_RAM_MIN,f)==EARLY_RAM_MIN);fclose(f);}
  else {memset(base,0,EARLY_RAM_MIN);for(i=0;i<p->hook_count;i++)memcpy(base+p->hooks[i].address,&p->hooks[i].original,4);for(i=0;i<p->owner_count;i++)memcpy(base+p->owners[i].address,&p->owners[i].original,4);}
+ if(loader10000){
+  for(i=0;i<sizeof(early_loader_10000_changes)/sizeof(early_loader_10000_changes[0]);i++)memcpy(base+early_loader_10000_changes[i].address,&early_loader_10000_changes[i].value,4);
+  for(i=0;i<sizeof(early_loader_10000_tail)/sizeof(early_loader_10000_tail[0]);i++)memcpy(base+early_loader_10000_tail[i].address,&early_loader_10000_tail[i].value,4);
+ }
  memcpy(test_ram,base,EARLY_RAM_MIN);
+ if(loader10000){
+  early_fps_profile incomplete=*p;incomplete.owners=p->owners+1;incomplete.owner_count=p->owner_count-1;
+  assert(!early_loader_owner_contract(&incomplete,test_ram));
+  /* Independently enumerate the complete two-layout domain, not per-word
+   * acceptance. Every hybrid must refuse before any payload write. */
+  for(mask=0;mask<256u;mask++){
+   for(i=0;i<8u;i++){
+    size_t k;uint32_t normal=0;int found=0;
+    for(k=0;k<p->owner_count;k++)if(p->owners[k].address==early_loader_10000_changes[i].address){normal=p->owners[k].original;found=1;break;}
+    assert(found);put(early_loader_10000_changes[i].address,mask&(1u<<i)?early_loader_10000_changes[i].value:normal);
+   }
+   assert(lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN)==(mask==0u || mask==255u));
+  }
+  for(i=0;i<sizeof(early_loader_10000_tail)/sizeof(early_loader_10000_tail[0]);i++){
+   a=early_loader_10000_tail[i].address;v=early_word(test_ram,a);put(a,v^1u);assert(!lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN));put(a,v);cases++;
+  }
+  assert(!memcmp(test_ram,base,EARLY_RAM_MIN));assert(!writes);
+ }
  assert(lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));
  heap=crc==0x40DA9BB8u?0x748D0u:0x743D0u;
  for(st=0;st<2u;st++)for(hp=0;hp<2u;hp++){
