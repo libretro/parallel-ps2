@@ -3,7 +3,8 @@
 #   table.c - the backpatch table's fixed size, with malloc and realloc
 #             wrapped to count;
 #   rmap.c  - the reverse map's views across a remap, with mprotect
-#             wrapped to record.
+#             wrapped to record;
+#   lazy.c  - views mapped into the host window on their first fault.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
@@ -24,3 +25,7 @@ CFLAGS="-std=gnu89 -O1 -g -w $SANFLAGS $INC -D__LIBRETRO__ -DHAVE_MMAP -msse4.1"
 "$CC" $CFLAGS -Wl,--wrap=mprotect \
 	-o "$DIR/fastmem_rmap$EXE" "$DIR/rmap.c" "$DIR/stubs.c" "$ROOT/pcsx2/vtlb.c"
 "$DIR/fastmem_rmap$EXE"
+
+"$CC" $CFLAGS -Wl,--wrap=mprotect \
+	-o "$DIR/fastmem_lazy$EXE" "$DIR/lazy.c" "$DIR/stubs.c" "$ROOT/pcsx2/vtlb.c"
+"$DIR/fastmem_lazy$EXE"

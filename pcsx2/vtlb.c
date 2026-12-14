@@ -88,6 +88,24 @@ static vtlb_virt_t* s_vmap;
 static u32* s_ppmap;
 static u32* s_fastmem_virtual_mapping; /* maps vaddr page -> mainmem offset; FASTMEM_PAGE_COUNT entries, NULL until fastmem init */
 
+/* A page's view is recorded when the TLB or the memory map makes it, and
+ * put in the host window only when compiled code first touches it: the
+ * access faults, vtlb_FastmemMapOnFault maps the host page, the access
+ * runs again. Boot alone records over a hundred thousand views, most of
+ * which nothing ever reads through, and each was a host mapping call.
+ * Per guest page: FASTMEM_PAGE_WRITE, whether the view may be written
+ * (what the mapping, then SMC protection, last said); on a host page's
+ * first guest page, FASTMEM_PAGE_HOSTMAPPED, whether that host page is
+ * in the window now; on a 64 KB chunk's first guest page,
+ * FASTMEM_PAGE_CHUNK. All zero, nothing recorded, is the empty state. */
+#define FASTMEM_PAGE_WRITE      0x01u
+#define FASTMEM_PAGE_HOSTMAPPED 0x02u
+/* On a chunk's first guest page: the chunk is in the window as one
+ * mapping (vtlb_FastmemMapChunk). */
+#define FASTMEM_PAGE_CHUNK      0x04u
+#define FASTMEM_CHUNK_PAGES     16u /* 64 KB */
+static u8* s_fastmem_page_state; /* FASTMEM_PAGE_COUNT entries, with s_fastmem_virtual_mapping */
+
 /* mainmem offset -> vaddr reverse multimap. Head table indexed by mainmem
  * page (all offsets handed out by vtlb_GetMainMemoryOffset* sit below the
  * bump allocator at 0x10000000), chaining index+1 links through a node
@@ -811,9 +829,145 @@ static bool vtlb_GetMainMemoryOffset(u32 paddr, u32* mainmem_offset, u32* mainme
 	return vtlb_GetMainMemoryOffsetFromPtr(vtlb_phys_ptr(vm), mainmem_offset, mainmem_size, prot);
 }
 
+/* The first guest page of page's host page. */
+static u32 vtlb_HostPageBase(u32 page)
+{
+	if (__pagesize == VTLB_PAGE_SIZE)
+		return page;
+	return page & ~((1u << (__pageshift - VTLB_PAGE_BITS)) - 1u);
+}
+
+/* Guest pages per host page. */
+static u32 vtlb_HostPageCount(void)
+{
+	if (__pagesize == VTLB_PAGE_SIZE)
+		return 1;
+	return 1u << (__pageshift - VTLB_PAGE_BITS);
+}
+
+/* Whether page's host page is in the window, alone or in a chunk. */
+static bool vtlb_FastmemIsHostMapped(u32 page)
+{
+	return ((s_fastmem_page_state[vtlb_HostPageBase(page)] & FASTMEM_PAGE_HOSTMAPPED)
+		|| (s_fastmem_page_state[page & ~(FASTMEM_CHUNK_PAGES - 1)] & FASTMEM_PAGE_CHUNK));
+}
+
+/* Takes page's host page out of the window, if it is there: with the
+ * rest of its chunk if it went in as one, since a mapping comes out
+ * whole. The chunk's other pages fault back in on their next use. */
+static void vtlb_FastmemHostUnmap(u32 page)
+{
+	const u32 group = page & ~(FASTMEM_CHUNK_PAGES - 1);
+	const u32 base  = vtlb_HostPageBase(page);
+	if (s_fastmem_page_state[group] & FASTMEM_PAGE_CHUNK)
+	{
+		s_fastmem_page_state[group] &= (u8)~FASTMEM_PAGE_CHUNK;
+		if (!memshm_area_unmap(s_fastmem_area, (memshm_area_base(s_fastmem_area) + (uptr)group * VTLB_PAGE_SIZE), FASTMEM_CHUNK_PAGES * VTLB_PAGE_SIZE))
+			log_cb(RETRO_LOG_ERROR, "Failed to unmap vaddr %08X\n", group * VTLB_PAGE_SIZE);
+		return;
+	}
+	if (!(s_fastmem_page_state[base] & FASTMEM_PAGE_HOSTMAPPED))
+		return;
+	s_fastmem_page_state[base] &= (u8)~FASTMEM_PAGE_HOSTMAPPED;
+	if (!memshm_area_unmap(s_fastmem_area, (memshm_area_base(s_fastmem_area) + __pagesize * (vtlb_HostPage(page))), __pagesize))
+		log_cb(RETRO_LOG_ERROR, "Failed to unmap vaddr %08X\n", base * VTLB_PAGE_SIZE);
+}
+
+/* Maps the aligned chunk around page as one view, when all of it shows
+ * one stretch of memory and none of it is in the window: one call, one
+ * fault, and one placeholder on Windows, where a window cut into many
+ * scattered pages runs out of them, instead of sixteen. Pages that may
+ * not be written are protected after, on a 4 KB host; on a larger one,
+ * where a protection covers several guest pages, the chunk must agree. */
+static bool vtlb_FastmemMapChunk(u32 page)
+{
+	const u32 group  = page & ~(FASTMEM_CHUNK_PAGES - 1);
+	const u32 offset = s_fastmem_virtual_mapping[group];
+	const u32 hcount = vtlb_HostPageCount();
+	u32 i, writable = 0;
+	PageProtectionMode mode;
+	u8* at;
+
+	if (offset == NO_FASTMEM_MAPPING || (offset & __pagemask))
+		return false;
+	for (i = 0; i < FASTMEM_CHUNK_PAGES; i++)
+	{
+		if (s_fastmem_virtual_mapping[group + i] != offset + i * VTLB_PAGE_SIZE)
+			return false;
+		if ((i % hcount) == 0 && (s_fastmem_page_state[group + i] & FASTMEM_PAGE_HOSTMAPPED))
+			return false;
+		if (s_fastmem_page_state[group + i] & FASTMEM_PAGE_WRITE)
+			writable++;
+	}
+	if (writable && writable != FASTMEM_CHUNK_PAGES && hcount != 1)
+		return false;
+
+	mode.m_read  = true;
+	mode.m_write = writable != 0;
+	mode.m_exec  = false;
+	at = memshm_area_base(s_fastmem_area) + (uptr)group * VTLB_PAGE_SIZE;
+	if (!memshm_area_map(s_fastmem_area, GetVmMemory()->main.file_handle, offset,
+			at, FASTMEM_CHUNK_PAGES * VTLB_PAGE_SIZE, host_prot(mode)))
+		return false;
+	s_fastmem_page_state[group] |= FASTMEM_PAGE_CHUNK;
+	if (writable && writable != FASTMEM_CHUNK_PAGES)
+	{
+		mode.m_write = false;
+		for (i = 0; i < FASTMEM_CHUNK_PAGES; i++)
+			if (!(s_fastmem_page_state[group + i] & FASTMEM_PAGE_WRITE))
+				mprotect(at + i * VTLB_PAGE_SIZE, VTLB_PAGE_SIZE, host_prot(mode));
+	}
+	return true;
+}
+
+/* An access through the window at vaddr faulted. If the page holds a
+ * recorded view not in the window yet, maps it -- its chunk if it can,
+ * otherwise its host page, writable only if every guest page in it may
+ * be written -- and the access can run again. False for anything else:
+ * no view there (the load or store is backpatched to the slow path), or
+ * a mapped page refusing a write. */
+static bool vtlb_FastmemMapOnFault(u32 vaddr)
+{
+	const u32 page  = vaddr / VTLB_PAGE_SIZE;
+	const u32 base  = vtlb_HostPageBase(page);
+	const u32 count = vtlb_HostPageCount();
+	PageProtectionMode mode;
+	u32 i;
+
+	if (!s_fastmem_page_state || vtlb_FastmemIsHostMapped(page))
+		return false;
+	if (s_fastmem_virtual_mapping[page] == NO_FASTMEM_MAPPING || !vtlb_IsHostCoalesced(page))
+		return false;
+	if (vtlb_FastmemMapChunk(page))
+		return true;
+
+	mode.m_read  = true;
+	mode.m_write = true;
+	mode.m_exec  = false;
+	for (i = 0; i < count; i++)
+		if (!(s_fastmem_page_state[base + i] & FASTMEM_PAGE_WRITE))
+			mode.m_write = false;
+
+	if (!memshm_area_map(s_fastmem_area, GetVmMemory()->main.file_handle,
+			vtlb_HostAlignOffset(s_fastmem_virtual_mapping[base]),
+			(memshm_area_base(s_fastmem_area) + __pagesize * (vtlb_HostPage(page))), __pagesize, host_prot(mode)))
+	{
+		log_cb(RETRO_LOG_ERROR, "Failed to map vaddr %08X to mainmem offset %08X\n",
+			base * VTLB_PAGE_SIZE, vtlb_HostAlignOffset(s_fastmem_virtual_mapping[base]));
+		return false;
+	}
+	s_fastmem_page_state[base] |= FASTMEM_PAGE_HOSTMAPPED;
+	return true;
+}
+
 static void vtlb_CreateFastmemMapping(u32 vaddr, u32 mainmem_offset, const PageProtectionMode mode)
 {
 	const u32 page = vaddr / VTLB_PAGE_SIZE;
+
+	/* no tables (their allocation failed): no views, every access
+	 * through the window faults and is sent to the slow path */
+	if (!s_fastmem_virtual_mapping || !s_fastmem_page_state)
+		return;
 
 	/* current mapping is fine */
 	if (s_fastmem_virtual_mapping[page] == mainmem_offset)
@@ -823,30 +977,20 @@ static void vtlb_CreateFastmemMapping(u32 vaddr, u32 mainmem_offset, const PageP
 	{
 		/* current mapping needs to be removed, with its reverse entry,
 		 * which is under the offset it showed, not the new one */
-		const u32  old_offset    = s_fastmem_virtual_mapping[page];
-		const bool was_coalesced = vtlb_IsHostCoalesced(page);
+		const u32 old_offset = s_fastmem_virtual_mapping[page];
 
 		s_fastmem_virtual_mapping[page] = NO_FASTMEM_MAPPING;
-		if (was_coalesced && !memshm_area_unmap(s_fastmem_area, (memshm_area_base(s_fastmem_area) + __pagesize * (vtlb_HostPage(page))), __pagesize))
-			log_cb(RETRO_LOG_ERROR, "Failed to unmap vaddr %08X\n", vaddr);
+		vtlb_FastmemHostUnmap(page);
 
 		fastmem_phys_remove(old_offset, vaddr);
 	}
 
+	/* Recorded only: the host page is mapped on the first access. */
 	s_fastmem_virtual_mapping[page] = mainmem_offset;
-	if (vtlb_IsHostCoalesced(page))
-	{
-		const u32 host_page = vtlb_HostPage(page);
-		const u32 host_offset = vtlb_HostAlignOffset(mainmem_offset);
-
-		if (!memshm_area_map(s_fastmem_area, GetVmMemory()->main.file_handle, host_offset,
-				(memshm_area_base(s_fastmem_area) + __pagesize * (host_page)), __pagesize, host_prot(mode)))
-		{
-			log_cb(RETRO_LOG_ERROR, "Failed to map vaddr %08X to mainmem offset %08X\n", vtlb_HostAlignOffset(vaddr), host_offset);
-			s_fastmem_virtual_mapping[page] = NO_FASTMEM_MAPPING;
-			return;
-		}
-	}
+	if (mode.m_write)
+		s_fastmem_page_state[page] |= FASTMEM_PAGE_WRITE;
+	else
+		s_fastmem_page_state[page] &= (u8)~FASTMEM_PAGE_WRITE;
 
 	fastmem_phys_insert(mainmem_offset, vaddr);
 }
@@ -855,7 +999,6 @@ static void vtlb_RemoveFastmemMapping(u32 vaddr)
 {
 	const u32 page = vaddr / VTLB_PAGE_SIZE;
 	u32 mainmem_offset;
-	bool was_coalesced;
 	/* Fastmem not initialized (allocation failed at init time). The
 	 * VMap/VMapUnmap callers do not all gate on fastmem being on, so
 	 * defend here against indexing an empty table. */
@@ -866,11 +1009,8 @@ static void vtlb_RemoveFastmemMapping(u32 vaddr)
 		return;
 
 	mainmem_offset = s_fastmem_virtual_mapping[page];
-	was_coalesced  = vtlb_IsHostCoalesced(page);
 	s_fastmem_virtual_mapping[page] = NO_FASTMEM_MAPPING;
-
-	if (was_coalesced && !memshm_area_unmap(s_fastmem_area, (memshm_area_base(s_fastmem_area) + __pagesize * (vtlb_HostPage(page))), __pagesize))
-		log_cb(RETRO_LOG_ERROR, "Failed to unmap vaddr %08X\n", vtlb_HostAlignOffset(vaddr));
+	vtlb_FastmemHostUnmap(page);
 
 	/* remove from reverse map */
 	fastmem_phys_remove(mainmem_offset, vaddr);
@@ -896,9 +1036,7 @@ static void vtlb_RemoveAllFastmemMappings(void)
 		if (s_fastmem_virtual_mapping[page] == NO_FASTMEM_MAPPING)
 			continue;
 
-		if (vtlb_IsHostCoalesced(page))
-			memshm_area_unmap(s_fastmem_area, (memshm_area_base(s_fastmem_area) + __pagesize * (vtlb_HostPage(page))), __pagesize);
-
+		vtlb_FastmemHostUnmap(page);
 		s_fastmem_virtual_mapping[page] = NO_FASTMEM_MAPPING;
 	}
 
@@ -933,7 +1071,13 @@ static void vtlb_UpdateFastmemProtection(u32 paddr, u32 size, const PageProtecti
 		while (link)
 		{
 			const fastmem_phys_node_t* node = &s_fastmem_phys_pool[link - 1];
-			if (vtlb_IsHostAligned(node->vaddr))
+			const u32 vpage = node->vaddr / VTLB_PAGE_SIZE;
+			if (prot.m_write)
+				s_fastmem_page_state[vpage] |= FASTMEM_PAGE_WRITE;
+			else
+				s_fastmem_page_state[vpage] &= (u8)~FASTMEM_PAGE_WRITE;
+			/* a view not in the window yet is mapped with this later */
+			if (vtlb_IsHostAligned(node->vaddr) && vtlb_FastmemIsHostMapped(vpage))
 				mprotect((memshm_area_base(s_fastmem_area) + (node->vaddr)), __pagesize, host_prot(prot));
 			link = node->next;
 		}
@@ -1505,6 +1649,8 @@ bool vtlb_Core_Alloc(void)
 			s_fastmem_virtual_mapping = (u32*)malloc(FASTMEM_PAGE_COUNT * sizeof(u32));
 			if (s_fastmem_virtual_mapping) /* NO_FASTMEM_MAPPING is all-ones */
 				memset(s_fastmem_virtual_mapping, 0xFF, FASTMEM_PAGE_COUNT * sizeof(u32));
+			if (!s_fastmem_page_state) /* zero-filled: nothing recorded */
+				s_fastmem_page_state = (u8*)host_mmap(NULL, FASTMEM_PAGE_COUNT, rw);
 			if (!s_fastmem_phys_pool)
 			{
 				s_fastmem_phys_pool = (fastmem_phys_node_t*)host_mmap(NULL, FASTMEM_PAGE_COUNT * sizeof(fastmem_phys_node_t), rw);
@@ -1587,6 +1733,8 @@ void vtlb_Core_Free(void)
 	fastmem_phys_release();
 	free(s_fastmem_virtual_mapping);
 	s_fastmem_virtual_mapping = NULL;
+	host_munmap(s_fastmem_page_state, FASTMEM_PAGE_COUNT);
+	s_fastmem_page_state = NULL;
 	memshm_area_free(s_fastmem_area);
 	s_fastmem_area = NULL;
 	s_vmap = NULL;
@@ -1745,8 +1893,12 @@ static bool vtlb_PageFaultHandler(const retro_fault_info_t* info)
 	u32 vaddr;
 	if ((emu_hot & EMU_HOT_FASTMEM) && vtlb_GetGuestAddress(info->addr, &vaddr))
 	{
-		uptr ptr = (uptr)PSM(vaddr);
-		uptr offset = (ptr - (uptr)eeMem->Main);
+		uptr ptr, offset;
+		/* a recorded view's first touch */
+		if (vtlb_FastmemMapOnFault(vaddr))
+			return true;
+		ptr    = (uptr)PSM(vaddr);
+		offset = (ptr - (uptr)eeMem->Main);
 		/* Only main RAM has protection state; a direct-mapped pointer
 		 * elsewhere (ROM, scratchpad) would index past the table. */
 		if (ptr && offset < ps2_exposed_ram && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)

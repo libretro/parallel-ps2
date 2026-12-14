@@ -22,6 +22,7 @@
 #include "Common.h"
 #include "vtlb.h"
 #include "HotConfig.h"
+#include <faulthandler.h>
 
 #define FAKE_FASTMEM_BASE ((uptr)0x700000000000ull)
 
@@ -35,6 +36,17 @@ int __wrap_mprotect(void* addr, size_t len, int prot)
 	if (a >= FAKE_FASTMEM_BASE && a < FAKE_FASTMEM_BASE + 64 * VTLB_PAGE_SIZE)
 		s_window_protects[(a - FAKE_FASTMEM_BASE) / VTLB_PAGE_SIZE]++;
 	return 0; /* nothing here is really protected */
+}
+
+/* Compiled code's first access through the view: the fault that puts
+ * it in the window. */
+extern retro_fault_handler_t fastmem_test_handler;
+static void touch(u32 vaddr)
+{
+	retro_fault_info_t info;
+	info.pc   = 0;
+	info.addr = FAKE_FASTMEM_BASE + vaddr;
+	fastmem_test_handler(&info);
 }
 
 static int s_fail;
@@ -63,6 +75,7 @@ int main(void)
 
 	vtlb_VMap(vaddr, ram_a, VTLB_PAGE_SIZE);
 	vtlb_VMap(vaddr, ram_b, VTLB_PAGE_SIZE);
+	touch(vaddr);
 
 	memset(s_window_protects, 0, sizeof(s_window_protects));
 	mmap_MarkCountedRamPage(ram_a);
@@ -76,6 +89,7 @@ int main(void)
 	mmap_ResetBlockTracking();
 	for (i = 0; i < 1000; i++)
 		vtlb_VMap(vaddr, (i & 1) ? ram_b : ram_a, VTLB_PAGE_SIZE);
+	touch(vaddr);
 	memset(s_window_protects, 0, sizeof(s_window_protects));
 	mmap_MarkCountedRamPage(ram_a);
 	mmap_MarkCountedRamPage(ram_b);

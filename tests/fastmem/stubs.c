@@ -59,16 +59,21 @@ void writeCache128(u32 mem, const mem128_t* value) { (void)mem; (void)value; unr
 static SysMainMemory s_vm;
 SysMainMemory* GetVmMemory(void) { return &s_vm; }
 u8* vmm_bump_alloc(VirtualMemoryBumpAllocator* b, size_t size) { (void)b; return (u8*)calloc(1, size); }
-bool retro_faulthandler_install(retro_fault_handler_t handler) { (void)handler; return true; }
+/* The handler vtlb installs, for a test to raise a fault through. */
+retro_fault_handler_t fastmem_test_handler;
+bool retro_faulthandler_install(retro_fault_handler_t handler) { fastmem_test_handler = handler; return true; }
 void retro_faulthandler_remove(retro_fault_handler_t handler) { (void)handler; }
 
 #define FAKE_FASTMEM_BASE ((unsigned char*)(uintptr_t)0x700000000000ull)
 memshm_area_t* memshm_area_create(size_t len) { (void)len; return (memshm_area_t*)(uintptr_t)1; }
 void memshm_area_free(memshm_area_t* area) { (void)area; }
 unsigned char* memshm_area_base(const memshm_area_t* area) { (void)area; return FAKE_FASTMEM_BASE; }
+/* Every host mapping vtlb asks for in the window, counted, with the
+ * last one's protection. */
+int fastmem_test_maps, fastmem_test_unmaps, fastmem_test_map_prot;
 unsigned char* memshm_area_map(memshm_area_t* area, void* handle, size_t offset, void* addr, size_t size, int prot)
-{ (void)area; (void)handle; (void)offset; (void)size; (void)prot; return (unsigned char*)addr; }
-bool memshm_area_unmap(memshm_area_t* area, void* addr, size_t size) { (void)area; (void)addr; (void)size; return true; }
+{ (void)area; (void)handle; (void)offset; (void)size; fastmem_test_maps++; fastmem_test_map_prot = prot; return (unsigned char*)addr; }
+bool memshm_area_unmap(memshm_area_t* area, void* addr, size_t size) { (void)area; (void)addr; (void)size; fastmem_test_unmaps++; return true; }
 
 #ifdef _WIN32
 /* host_mmap's Windows path (HostMem.h); memmap.c is not linked, as its
