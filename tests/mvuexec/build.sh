@@ -61,6 +61,14 @@ LPIE="-no-pie"
 case "$("$CC" -dumpmachine 2>/dev/null)" in
   *mingw*) EXE=.exe; PIE=""; LPIE="-static"; [ "$(uname -s 2>/dev/null)" = Linux ] && RUN="${WINE:-wine}" ;;
 esac
+# The arm64 half shares nothing with this one but the sources: it runs
+# alongside, its log held and printed after this half's.
+A64PID=""
+case "$("$CC" -dumpmachine 2>/dev/null)" in
+  *mingw*) ;;
+  *) a64 > "$DIR/.a64.log" 2>&1 & A64PID=$! ;;
+esac
+trap '[ -n "$A64PID" ] && kill "$A64PID" 2>/dev/null; rm -f "$DIR/.a64.log"' EXIT
 INC="-I $ROOT -I $ROOT/pcsx2 -I $ROOT/common -I $ROOT/common/include -I $ROOT/3rdparty/include -I $ROOT/libretro/libretro-common/include"
 OBJ="$DIR/.obj"
 rm -rf "$OBJ" && mkdir -p "$OBJ"
@@ -75,9 +83,13 @@ done
 "$CC" $FLAGS -w $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$OBJ/memalign.o"
 "$CC" $SANFLAGS $LPIE -o "$DIR/mvuexec_test$EXE" "$OBJ"/*.o -lm
 rm -rf "$OBJ"
-$RUN "$DIR/mvuexec_test$EXE" || { rm -f "$DIR/mvuexec_test$EXE"; exit 1; }
+X86RC=0
+$RUN "$DIR/mvuexec_test$EXE" || X86RC=1
 rm -f "$DIR/mvuexec_test$EXE"
-case "$("$CC" -dumpmachine 2>/dev/null)" in
-  *mingw*) ;;
-  *) a64 ;;
-esac
+A64RC=0
+if [ -n "$A64PID" ]; then
+	wait "$A64PID" || A64RC=1
+	A64PID=""
+	cat "$DIR/.a64.log"
+fi
+[ "$X86RC" = 0 ] && [ "$A64RC" = 0 ]
