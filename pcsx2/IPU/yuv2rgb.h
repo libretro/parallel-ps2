@@ -16,12 +16,19 @@
 #pragma once
 
 #include "ipu_macroblock.h"
+#include "../../common/CpuFeatures.h"
+
+/* Built once per multi-ISA tier with IPU_MultiISA.c, which calls its own
+ * tier's copy: SSSE3 and SSE4.1 where the tier has them, with no check at
+ * run time. (Outside a multi-ISA build: one copy.) */
+#define yuv2rgb       MULTI_ISA_NAME(yuv2rgb)
+#define yuv2rgb_csc   MULTI_ISA_NAME(yuv2rgb_csc)
+#define yuv2rgb_csc16 MULTI_ISA_NAME(yuv2rgb_csc16)
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* One build; see the note beside ipu_dither in IPU_MultiISA.h. */
 extern void yuv2rgb(const macroblock_8 *mb8, macroblock_rgb32 *rgb32);
 /* The conversion with the CSC's alpha thresholds (9-bit TH0, TH1) and
  * sign flip applied on the way out, in one pass. */

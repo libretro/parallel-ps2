@@ -645,10 +645,8 @@ set(pcsx2IPUSources
 	IPU/IPU_Fifo.c
 	IPU/IPUdither.c
 	IPU/ipu_csc.c
-	IPU/ipu_idct.c
 	IPU/ipu_tables.c
 	IPU/IPUdma.c
-	IPU/yuv2rgb.c
 )
 
 # The software renderer's x86-64 code generators, in C (shared by the
@@ -661,8 +659,12 @@ if(_M_X86)
 	)
 endif()
 
+# The IDCT and the colour conversion go with the decoder that calls them:
+# each tier's copy takes that tier's SIMD (ipu_idct.h, yuv2rgb.h)
 set(pcsx2IPUSourcesUnshared
 	IPU/IPU_MultiISA.c
+	IPU/ipu_idct.c
+	IPU/yuv2rgb.c
 )
 
 # IPU headers

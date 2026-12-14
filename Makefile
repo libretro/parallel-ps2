@@ -659,7 +659,9 @@ MULTI_ISA_UNSHARED_SRC_C := \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSDrawScanline.c \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSRasterizer.c \
 	$(LRPS2_DIR)/GS/Renderers/SW/GSRendererSW.c \
-	$(LRPS2_DIR)/IPU/IPU_MultiISA.c
+	$(LRPS2_DIR)/IPU/IPU_MultiISA.c \
+	$(LRPS2_DIR)/IPU/ipu_idct.c \
+	$(LRPS2_DIR)/IPU/yuv2rgb.c
 
 ifeq ($(IS_X86),1)
 ifeq ($(ENABLE_MULTI_ISA),1)

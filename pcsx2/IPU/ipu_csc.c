@@ -16,7 +16,6 @@
 #include "../../common/VectorIntrin.h"
 
 #include "ipu_csc.h"
-#include "yuv2rgb.h"
 
 /* The test harness (tests/ipu) builds these kernels with IPU_C_KERNELS to
  * run their plain C branches on x86, the ones a target with neither SSE2
@@ -33,20 +32,6 @@
 #include <arm_neon.h>
 #endif
 #endif
-
-void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
-             const u16 *thresh)
-{
-	/* The thresholds and sign flip ride on the conversion's own byte
-	 * vectors; see yuv2rgb.c. */
-	yuv2rgb_csc(mb8, rgb32, sgn, thresh);
-}
-
-void ipu_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16, int sgn,
-               const u16 *thresh, int dte)
-{
-	yuv2rgb_csc16(mb8, rgb16, sgn, thresh, dte);
-}
 
 #if _M_SSE >= 0x200 || (defined(_M_ARM64) || defined(__aarch64__))
 /* Eight pixels at a time. For each CLUT entry k the key is

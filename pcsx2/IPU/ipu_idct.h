@@ -20,6 +20,14 @@
  * into a destination. Both clear the block on the way out. */
 
 #include "../../common/Pcsx2Types.h"
+#include "../../common/CpuFeatures.h"
+
+/* Built once per multi-ISA tier with IPU_MultiISA.c, which calls its own
+ * tier's copy: the column pass takes SSE4.1 where the tier has it, with
+ * no check at run time. (Outside a multi-ISA build: one copy.) */
+#define ipu_idct_copy   MULTI_ISA_NAME(ipu_idct_copy)
+#define ipu_idct_copy16 MULTI_ISA_NAME(ipu_idct_copy16)
+#define ipu_idct_add    MULTI_ISA_NAME(ipu_idct_add)
 
 #ifdef __cplusplus
 extern "C" {

@@ -19,7 +19,9 @@
  * they work on rather than reaching for the decoder or the register file,
  * so neither needs anything else to be tested. */
 
+#include "../../common/Pcsx2Defs.h"
 #include "ipu_macroblock.h"
+#include "yuv2rgb.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,13 +31,21 @@ extern "C" {
  * flip. thresh is the pair at 0x1F... TH0/TH1: a pixel darker than thresh[0]
  * in all three channels goes fully transparent, one darker than thresh[1]
  * gets alpha 0x40. sgn flips the top bit of each channel. */
-void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
-             const u16 *thresh);
+static PCSX2_INLINE void ipu_csc(const macroblock_8 *mb8, macroblock_rgb32 *rgb32, int sgn,
+             const u16 *thresh)
+{
+	/* the thresholds and sign flip ride on the conversion's own byte
+	 * vectors (yuv2rgb.c), in the caller's tier */
+	yuv2rgb_csc(mb8, rgb32, sgn, thresh);
+}
 
 /* ipu_csc followed by ipu_dither, in one pass and without the RGB32
  * macroblock in between: what the IDEC and CSC commands do for OFM=1. */
-void ipu_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16, int sgn,
-               const u16 *thresh, int dte);
+static PCSX2_INLINE void ipu_csc16(const macroblock_8 *mb8, macroblock_rgb16 *rgb16, int sgn,
+               const u16 *thresh, int dte)
+{
+	yuv2rgb_csc16(mb8, rgb16, sgn, thresh, dte);
+}
 
 /* Vector quantisation against a 16-entry CLUT: each pixel becomes the index
  * of the nearest entry by squared distance, two pixels to a byte, low nibble
