@@ -95,7 +95,13 @@ void doIbit(mV)
 		else
 		{
 			u32 tempI;
-			if (CHECK_VU_OVERFLOW(mVU->index) && ((curI & 0x7fffffff) >= 0x7f800000))
+			/* Clamped for the default path's host float, where an
+			 * exponent-255 I would be an infinity or a NaN. Under exact
+			 * multiply and accurate add/sub every op reading I takes it
+			 * as the console does, so I is stored as loaded there, as
+			 * the interpreter has it and the EE reads it (CFC2 vi21). */
+			if (CHECK_VU_OVERFLOW(mVU->index) && ((curI & 0x7fffffff) >= 0x7f800000)
+				&& !(CHECK_VU_EXACTMUL && CHECK_VU_ACC_ADDSUB))
 				tempI = (0x80000000 & curI) | 0x7f7fffff; /* Clamp I Reg */
 			else
 				tempI = curI;

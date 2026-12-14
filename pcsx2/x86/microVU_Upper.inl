@@ -634,7 +634,17 @@ static void mVU_FMACb(microVU* mVU, int recPass, int opCase, int opType, int cla
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 		mVUra_clearNeededXMM(mVU->regAlloc, Ft);
 	}
-	pass4 { mVUregs.needExactMatch |= 8; }
+	pass4
+	{
+		mVUregs.needExactMatch |= 8;
+		/* The hold reads the newest MAC instance (mVUaccOfHold), which
+		 * makes this a MAC read too: at a block's start it needs the
+		 * previous block's last MAC computed and its instances in
+		 * order, as FMAND/FMEQ/FMOR do. Within a block
+		 * mVUaccOfMarkPrev covers it. */
+		if (mVUaccOfActive())
+			mVUregs.needExactMatch |= 2;
+	}
 }
 
 /* MADD Opcodes */

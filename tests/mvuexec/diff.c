@@ -560,16 +560,37 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
 /* A MAC read (FMEQ/FMAND/FMOR) before the program's first MAC write is
  * out reads that write in microVU (the note at the end): a program the
  * sequences keep clear of. 1 when m holds none. */
+#define VUDIFF_IBIT 0x80000000u
+
+/* B, BAL and the six conditional branches: lower opcodes (code >> 25) */
+static const u32 vudiff_branch_ops[8] = { 0x20, 0x21, 0x28, 0x29, 0x2C, 0x2D, 0x2E, 0x2F };
+
+static int vudiff_is_branch(const u32* m, int i)
+{
+	const u32 lo = m[i * 2];
+	return !(m[i * 2 + 1] & VUDIFF_IBIT) && !(lo & 0x80000000u) && (lo >> 25) >= 0x20 && (lo >> 25) <= 0x2F;
+}
+
 static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
 {
-	int i, j, first = -1;
+	int i, j, first = -1, branched = -1;
 	for (i = 0; i < n; i++)
 	{
 		const u32 lo = m[i * 2];
+		const int macread = !(lo & 0x80000000u) && (lo >> 25) >= 0x18 && (lo >> 25) <= 0x1B;
 		if (fmac[i] && m[i * 2 + 1] != UNOP && first < 0)
 			first = i;
-		if (first >= 0 && i - first < 4 && !(lo & 0x80000000u) && (lo >> 25) >= 0x18 && (lo >> 25) <= 0x1B)
+		if (m[i * 2 + 1] & VUDIFF_IBIT)
+			continue; /* the lower word is I's value, not an op */
+		if (first >= 0 && i - first < 4 && macread)
 			return 0;
+		/* Past a branch's delay slot a new microVU block starts, taken or
+		 * not, and it starts with no MAC instance known: the same read of
+		 * instance 0 as at the program's start, now after any FMAC */
+		if (branched >= 0 && i > branched + 1 && macread)
+			return 0;
+		if (branched < 0 && vudiff_is_branch(m, i))
+			branched = i;
 		/* An ILW (0x04) or ILWR whose VI a lower op names within the
 		 * load's four cycles: whether that op stalls is the open question
 		 * in the note at the end, and the engines answer it differently.
@@ -578,7 +599,7 @@ static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
 		{
 			const u32 vi = (lo >> 16) & 0xf;
 			for (j = i + 1; j < n && j - i < 4; j++)
-				if (((m[j * 2] >> 11) & 0xf) == vi || ((m[j * 2] >> 16) & 0xf) == vi)
+				if (!(m[j * 2 + 1] & VUDIFF_IBIT) && (((m[j * 2] >> 11) & 0xf) == vi || ((m[j * 2] >> 16) & 0xf) == vi))
 					return 0;
 		}
 	}
@@ -663,6 +684,35 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 				m[i * 2] = vudiff_encode(lo);
 			}
 		}
+		/* The I bit on some upper ops: that pair's lower word is then the
+		 * value loaded into I, which ADDi/MULi/MADDi (the float
+		 * sequences) read, the I-bit pair's own upper op included */
+		for (i = 0; i < n; i++)
+			if (m[i * 2 + 1] != UNOP && !(vudiff_rnd() % 6))
+			{
+				m[i * 2 + 1] |= VUDIFF_IBIT;
+				m[i * 2] = vudiff_float();
+				/* the defaults clamp an exponent-255 I (the note at
+				 * the end) */
+				if (!fp && (m[i * 2] & 0x7f800000u) == 0x7f800000u)
+					m[i * 2] &= ~0x00800000u;
+			}
+		/* Forward branches, so every program ends: B, BAL and the
+		 * conditional ones on random VIs, landing anywhere from the pair
+		 * after the delay slot to pair n + 1. That leaves the final FMAND
+		 * four cycles past an FMAC in the last delay slot (a branch
+		 * starts a block, which microVU starts with no MAC instance
+		 * known). None sits in another's delay slot, and none on an
+		 * I-bit pair. */
+		for (i = 0; i < n; i++)
+		{
+			u32 op;
+			if ((m[i * 2 + 1] & VUDIFF_IBIT) || (i && vudiff_is_branch(m, i - 1)) || vudiff_rnd() % 6)
+				continue;
+			op = vudiff_branch_ops[vudiff_rnd() % 8];
+			m[i * 2] = (op << 25) | ((vudiff_rnd() & 15) << 16) | ((vudiff_rnd() & 15) << 11)
+			         | (1 + vudiff_rnd() % (u32)(n - i));
+		}
 		/* an integer op naming a VI an ILW or ILWR is still loading:
 		 * drawn again (the note at the end) */
 		if (!vudiff_seq_valid(m, fmac, n))
@@ -689,14 +739,21 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 				for (k = 0; k < n * 2; k++)
 				{
 					const u32 keep = m[k];
+					const u32 keeplo = (k & 1) ? m[k - 1] : 0;
 					const u32 nop = (k & 1) ? UNOP : LNOP;
 					char w2[160];
 					if (keep == nop)
 						continue;
 					m[k] = nop;
+					/* an I-bit upper goes with its immediate: alone, the
+					 * value would run as a lower op */
+					if ((k & 1) && (keep & VUDIFF_IBIT))
+						m[k - 1] = LNOP;
 					if (!vudiff_seq_valid(m, fmac, n))
 					{
 						m[k] = keep;
+						if (k & 1)
+							m[k - 1] = keeplo;
 						continue;
 					}
 					vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
@@ -706,7 +763,11 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 					if (vudiff_compare(unit, 1, w2))
 						strcpy(what, w2);
 					else
+					{
 						m[k] = keep;
+						if (k & 1)
+							m[k - 1] = keeplo;
+					}
 				}
 				printf("  seq:");
 				for (i = 0; i < n; i++)
@@ -936,6 +997,17 @@ int vudiff_all(int trials, int verbose)
  *   land. Which the VU does a console test should settle; the float
  *   sequences leave ILW/ILWR out, and the exact ones any op naming the
  *   loaded VI within those four cycles (vudiff_seq_valid).
+ * - An I-bit immediate with exponent 255, on the defaults: microVU
+ *   clamps it to the largest finite value as it loads I, for its host
+ *   float; the interpreter, and microVU under exact multiply with
+ *   accurate add/sub, keep it as loaded, as the EE reads it back (CFC2
+ *   vi21). The integer sequences, which run on the defaults, draw I
+ *   without exponent 255.
+ * - A MAC read past a branch's delay slot: a new microVU block starts
+ *   there with no MAC instance known, as at the program's start (the
+ *   note above). The sequences keep MAC reads before any branch, and
+ *   branch no further than pair n + 1, which keeps the final FMAND four
+ *   cycles past the last delay slot.
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.
