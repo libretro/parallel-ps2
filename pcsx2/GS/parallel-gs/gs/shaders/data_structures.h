@@ -1,12 +1,12 @@
-// SPDX-FileCopyrightText: 2024 Arntzen Software AS
-// SPDX-FileContributor: Hans-Kristian Arntzen
-// SPDX-FileContributor: Runar Heyer
-// SPDX-License-Identifier: LGPL-3.0+
+/* SPDX-FileCopyrightText: 2024 Arntzen Software AS */
+/* SPDX-FileContributor: Hans-Kristian Arntzen */
+/* SPDX-FileContributor: Runar Heyer */
+/* SPDX-License-Identifier: LGPL-3.0+ */
 
 #ifndef DATA_STRUCTURES_H_
 #define DATA_STRUCTURES_H_
 
-// Header which is shared between CPU and GPU.
+/* Header which is shared between CPU and GPU. */
 
 #ifdef __cplusplus
 #include <stdint.h>
@@ -36,13 +36,54 @@ struct u16vec2 { uint16_t x, y; };
 struct i16vec4 { int16_t x, y, z, w; };
 #define PGS_U16VEC2 u16vec2
 #define PGS_I16VEC4 i16vec4
+#define PGS_DEVICE_ADDRESS VkDeviceAddress
 
+#elif defined(__STDC__) || defined(_MSC_VER)
+/* The same, for the core's C: the vector types as the C++ half has them,
+ * every struct below named by a typedef, and the constants as unused-safe
+ * statics. (GLSL compilers define neither of the two above; the shader
+ * half below is untouched.) */
+#include <stdint.h>
+#if defined(__GNUC__)
+#define CONSTEXPR static const __attribute__((unused))
+#else
+#define CONSTEXPR static const
+#endif
+typedef uint32_t uint;
+typedef struct ivec2 { int32_t x, y; } ivec2;
+typedef struct ivec3 { int32_t x, y, z; } ivec3;
+typedef struct ivec4 { int32_t x, y, z, w; } ivec4;
+typedef struct uvec2 { uint32_t x, y; } uvec2;
+typedef struct uvec4 { uint32_t x, y, z, w; } uvec4;
+typedef struct vec2 { float x, y; } vec2;
+typedef struct vec4 { float x, y, z, w; } vec4;
+typedef struct u16vec2 { uint16_t x, y; } u16vec2;
+typedef struct i16vec4 { int16_t x, y, z, w; } i16vec4;
+#define PGS_U16VEC2 u16vec2
+#define PGS_I16VEC4 i16vec4
+#define PGS_DEVICE_ADDRESS uint64_t
+typedef struct PrimitiveSetup PrimitiveSetup;
+typedef struct TransformedAttributes TransformedAttributes;
+typedef struct VertexPosition VertexPosition;
+typedef struct VertexAttribute VertexAttribute;
+typedef struct PrimitiveAttribute PrimitiveAttribute;
+typedef struct CLUTDescriptor CLUTDescriptor;
+typedef struct TexInfo TexInfo;
+typedef struct GlobalConstants GlobalConstants;
+typedef struct StateVector StateVector;
+typedef struct LocalDataStructure LocalDataStructure;
+typedef struct TransferDescriptor TransferDescriptor;
+typedef struct LinkedVRAMCopyWrite LinkedVRAMCopyWrite;
+typedef struct SingleSampleHeuristic SingleSampleHeuristic;
+typedef struct ShadingDescriptor ShadingDescriptor;
+typedef struct ShadingVariant ShadingVariant;
 #else
 #define CONSTEXPR const
 #define VkDeviceAddress uvec2
+#define PGS_DEVICE_ADDRESS VkDeviceAddress
 #ifdef PGS_NO_16BIT
-// The same bytes as words; pgs_uv() and pgs_bb16() unpack them to
-// uvec2 and ivec4.
+/* The same bytes as words; pgs_uv() and pgs_bb16() unpack them to */
+/* uvec2 and ivec4. */
 #define PGS_U16VEC2 uint
 #define PGS_I16VEC4 uvec2
 #define PGS_UV uvec2
@@ -60,12 +101,12 @@ struct i16vec4 { int16_t x, y, z, w; };
 CONSTEXPR int PGS_SUBPIXEL_BITS = 4;
 CONSTEXPR int PGS_SUBPIXELS = 1 << PGS_SUBPIXEL_BITS;
 
-// Allows us to interpolate and test rasterization with 1/8th pixel precision.
-// Can allow for 8x upscale.
+/* Allows us to interpolate and test rasterization with 1/8th pixel precision. */
+/* Can allow for 8x upscale. */
 CONSTEXPR int PGS_RASTER_SUBSAMPLE_BITS = 3;
 CONSTEXPR int PGS_RASTER_SUBPIXELS = 1 << PGS_RASTER_SUBSAMPLE_BITS;
 
-// Used for triangle setup. Quantize the equations since we will never evaluate at full 16x grid.
+/* Used for triangle setup. Quantize the equations since we will never evaluate at full 16x grid. */
 CONSTEXPR int PGS_SUBPIXEL_QUANTIZE_BITS = PGS_SUBPIXEL_BITS - PGS_RASTER_SUBSAMPLE_BITS;
 CONSTEXPR int PGS_SUBPIXELS_RASTER_QUANTIZE = 1 << PGS_SUBPIXEL_QUANTIZE_BITS;
 
@@ -74,12 +115,12 @@ struct PrimitiveSetup
 	ivec3 a; float inv_area;
 	ivec3 b; float error_i;
 	ivec3 c; float error_j;
-	ivec4 bb; // Also serves as scissor.
-	uvec4 z; // Pack it here since we need to read it in early-Z. Better for cache.
+	ivec4 bb; /* Also serves as scissor. */
+	uvec4 z; /* Pack it here since we need to read it in early-Z. Better for cache. */
 };
 
-// Each primitive's attribute setup consumes 64 bytes.
-// Quite compact and nice cache line alignment.
+/* Each primitive's attribute setup consumes 64 bytes. */
+/* Quite compact and nice cache line alignment. */
 struct TransformedAttributes
 {
 	vec4 stqf0;
@@ -91,13 +132,13 @@ struct TransformedAttributes
 	uint padding;
 };
 
-// Affects rasterization.
+/* Affects rasterization. */
 struct VertexPosition
 {
 	ivec2 pos; uint z; int padding;
 };
 
-// Varyings, not accessed until we need to actually shade.
+/* Varyings, not accessed until we need to actually shade. */
 struct VertexAttribute
 {
 	vec2 st;
@@ -107,10 +148,10 @@ struct VertexAttribute
 	PGS_U16VEC2 uv;
 };
 
-// Primitive attributes which affect the entire primitive like state index / texture indices / etc.
+/* Primitive attributes which affect the entire primitive like state index / texture indices / etc. */
 struct PrimitiveAttribute
 {
-	PGS_I16VEC4 bb; // Scissor
+	PGS_I16VEC4 bb; /* Scissor */
 	uint state;
 	uint tex;
 	uint tex2;
@@ -133,8 +174,8 @@ struct CLUTDescriptor
 	uint csm1_reference_base;
 	uint csm1_mask;
 	uint padding;
-	// With csm1_mask set, the column of each of the 16 entries, a byte each
-	// counted from csm2_x_bias.
+	/* With csm1_mask set, the column of each of the 16 entries, a byte each */
+	/* counted from csm2_x_bias. */
 	uvec4 csm2_x_offsets;
 };
 
@@ -147,8 +188,8 @@ struct TexInfo
 	int flags;
 };
 
-// Without descriptor indexing, a render pass's textures are this many
-// bindings of a fixed array.
+/* Without descriptor indexing, a render pass's textures are this many */
+/* bindings of a fixed array. */
 #define PGS_FIXED_TEXTURES 12
 
 CONSTEXPR int TEX_INFO_FORCE_SAMPLE_MAPPING = 0x1;
@@ -168,8 +209,8 @@ CONSTEXPR int PGS_BLOCKS_PER_PAGE = PGS_PAGE_ALIGNMENT_WORDS / PGS_BLOCK_ALIGNME
 CONSTEXPR int PGS_CLUT_SIZE = 1024;
 CONSTEXPR int PGS_CLUT_INSTANCES = 1024;
 
-// FBW / TBW, etc. Basically intended to match page width,
-// but edge case for tiny formats like PSMT4, etc.
+/* FBW / TBW, etc. Basically intended to match page width, */
+/* but edge case for tiny formats like PSMT4, etc. */
 CONSTEXPR int PGS_BUFFER_WIDTH_SCALE = 64;
 
 struct GlobalConstants
@@ -220,7 +261,7 @@ struct TransferDescriptor
 	uint height;
 	uint host_offset_qwords;
 	uint dispatch_order;
-	VkDeviceAddress source_bda;
+	PGS_DEVICE_ADDRESS source_bda;
 	uint source_size;
 	uint source_psm;
 };
@@ -251,8 +292,8 @@ struct ShadingDescriptor
 	uint fb_index_depth_offset;
 };
 
-// What the dynamic ubershader reads in place of its specialisation
-// constants 2, 3, 5, 6 and 7, after the ShadingDescriptor.
+/* What the dynamic ubershader reads in place of its specialisation */
+/* constants 2, 3, 5, 6 and 7, after the ShadingDescriptor. */
 struct ShadingVariant
 {
 	uint fb_fmt;
@@ -262,13 +303,13 @@ struct ShadingVariant
 	uint feedback_cpsm;
 };
 
-// PrimitiveAttribute::state
-// If set, performs a greater-than or greater-or-equals test. If false, depth test always passes.
+/* PrimitiveAttribute::state */
+/* If set, performs a greater-than or greater-or-equals test. If false, depth test always passes. */
 CONSTEXPR int STATE_BIT_Z_TEST = 12;
-// If set, writes depth if pixel tests pass. Can be used with Z_TEST = false.
+/* If set, writes depth if pixel tests pass. Can be used with Z_TEST = false. */
 CONSTEXPR int STATE_BIT_Z_WRITE = 13;
-// If opaque, the pixel is considered opaque and early ZS update is considered safe.
-// An opaque pixel cannot blend or perform alpha testing.
+/* If opaque, the pixel is considered opaque and early ZS update is considered safe. */
+/* An opaque pixel cannot blend or perform alpha testing. */
 CONSTEXPR int STATE_BIT_OPAQUE = 14;
 CONSTEXPR int STATE_BIT_PARALLELOGRAM = 15;
 CONSTEXPR int STATE_BIT_MULTISAMPLE = 16;
@@ -292,9 +333,9 @@ CONSTEXPR int ZTST_GREATER = 1;
 
 CONSTEXPR int STATE_INDEX_BIT_OFFSET = 0;
 CONSTEXPR int STATE_INDEX_BIT_COUNT = 12;
-/////
+/* --- */
 
-// PrimitiveAttribute::tex
+/* PrimitiveAttribute::tex */
 CONSTEXPR int TEX_TEXTURE_INDEX_OFFSET = 0;
 CONSTEXPR int TEX_TEXTURE_INDEX_BITS = 16;
 CONSTEXPR int SAMPLER_NEAREST = 0;
@@ -310,9 +351,9 @@ CONSTEXPR int TEX_MAX_MIP_LEVEL_BITS = 3;
 CONSTEXPR int TEX_PER_SAMPLE_BIT = 1 << 24;
 CONSTEXPR int TEX_SAMPLE_MAPPING_BIT = 1 << 25;
 CONSTEXPR int TEX_SAMPLE_RESOLVED_BIT = 1 << 26;
-/////
+/* --- */
 
-// PrimitiveAttribute::tex2
+/* PrimitiveAttribute::tex2 */
 CONSTEXPR int TEX2_FIXED_LOD_OFFSET = 0;
 CONSTEXPR int TEX2_FIXED_LOD_BITS = 1;
 CONSTEXPR int TEX2_L_OFFSET = 1;
@@ -322,16 +363,16 @@ CONSTEXPR int TEX2_K_BITS = 12;
 CONSTEXPR int TEX2_FEEDBACK_AEM_OFFSET = 15;
 CONSTEXPR int TEX2_FEEDBACK_TA0_OFFSET = 16;
 CONSTEXPR int TEX2_FEEDBACK_TA1_OFFSET = 24;
-/////
+/* --- */
 
-// PrimitiveAttribute::alpha
+/* PrimitiveAttribute::alpha */
 CONSTEXPR int ALPHA_AREF_OFFSET = 0;
 CONSTEXPR int ALPHA_AREF_BITS = 8;
 CONSTEXPR int ALPHA_AFIX_OFFSET = 8;
 CONSTEXPR int ALPHA_AFIX_BITS = 8;
-/////
+/* --- */
 
-// StateVector::combiner
+/* StateVector::combiner */
 CONSTEXPR int COMBINER_MODE_OFFSET = 0;
 CONSTEXPR int COMBINER_MODE_BITS = 2;
 CONSTEXPR int COMBINER_MODULATE = 0;
@@ -341,9 +382,9 @@ CONSTEXPR int COMBINER_HIGHLIGHT2 = 3;
 CONSTEXPR int COMBINER_TME_BIT = 1 << 2;
 CONSTEXPR int COMBINER_FOG_BIT = 1 << 3;
 CONSTEXPR int COMBINER_TCC_BIT = 1 << 4;
-/////
+/* --- */
 
-// StateVector::blend_mode
+/* StateVector::blend_mode */
 CONSTEXPR int BLEND_MODE_ATE_BIT = 1 << 1;
 CONSTEXPR int BLEND_MODE_ATE_MODE_OFFSET = 2;
 CONSTEXPR int BLEND_MODE_ATE_MODE_BITS = 3;
@@ -364,9 +405,9 @@ CONSTEXPR int BLEND_MODE_D_MODE_BITS = 2;
 CONSTEXPR int BLEND_MODE_COLCLAMP_BIT = 1 << 19;
 CONSTEXPR int BLEND_MODE_FB_ALPHA_BIT = 1 << 20;
 CONSTEXPR int BLEND_MODE_DTHE_BIT = 1 << 21;
-/////
+/* --- */
 
-// PSM
+/* PSM */
 CONSTEXPR int PSMCT32 = 0x00;
 CONSTEXPR int PSMCT24 = 0x01;
 CONSTEXPR int PSMCT16 = 0x02;
@@ -380,17 +421,17 @@ CONSTEXPR int PSMZ32 = 0x30;
 CONSTEXPR int PSMZ24 = 0x31;
 CONSTEXPR int PSMZ16 = 0x32;
 CONSTEXPR int PSMZ16S = 0x3a;
-CONSTEXPR int PS_GPU24 = 0x12; // Only used by CRTC?
-/////
+CONSTEXPR int PS_GPU24 = 0x12; /* Only used by CRTC? */
+/* --- */
 
-// XDIR
+/* XDIR */
 CONSTEXPR int HOST_TO_LOCAL = 0;
 CONSTEXPR int LOCAL_TO_HOST = 1;
 CONSTEXPR int LOCAL_TO_LOCAL = 2;
 CONSTEXPR int TRX_DEACTIVATED = 3;
-/////
+/* --- */
 
-// BLEND
+/* BLEND */
 CONSTEXPR int BLEND_RGB_SOURCE = 0;
 CONSTEXPR int BLEND_RGB_DEST = 1;
 CONSTEXPR int BLEND_RGB_ZERO = 2;
@@ -400,9 +441,9 @@ CONSTEXPR int BLEND_ALPHA_SOURCE = 0;
 CONSTEXPR int BLEND_ALPHA_DEST = 1;
 CONSTEXPR int BLEND_ALPHA_FIX = 2;
 CONSTEXPR int BLEND_ALPHA_RESERVED = 3;
-/////
+/* --- */
 
-// ATST
+/* ATST */
 CONSTEXPR int ATST_NEVER = 0;
 CONSTEXPR int ATST_ALWAYS = 1;
 CONSTEXPR int ATST_LESS = 2;
@@ -411,14 +452,14 @@ CONSTEXPR int ATST_EQUAL = 4;
 CONSTEXPR int ATST_GEQUAL = 5;
 CONSTEXPR int ATST_GREATER = 6;
 CONSTEXPR int ATST_NOTEQUAL = 7;
-/////
+/* --- */
 
-// AFAIL
+/* AFAIL */
 CONSTEXPR int AFAIL_KEEP = 0;
 CONSTEXPR int AFAIL_FB_ONLY = 1;
 CONSTEXPR int AFAIL_ZB_ONLY = 2;
 CONSTEXPR int AFAIL_RGB_ONLY = 3;
-/////
+/* --- */
 
 #define BINDING_VRAM 0
 #define BINDING_COARSE_TILE_LIST 1

@@ -4,6 +4,9 @@
 # pgs_layout_check  : the shared structs must keep the exact sizes and
 #                     offsets the precompiled shader bank was built against.
 # pgs_c89_check     : the kernel header must compile as strict C89.
+# pgs_layout_check_c : the core's C view of the shared structs (the host-C
+#                     half of data_structures.h) must keep the same sizes
+#                     and offsets, compiled as strict C89.
 # pgs_field_scanout : the high-res scanout factors of field-rendered games
 #                     and the sample layers the circuit shader reads for them.
 # pgs_scanout_exec  : the shipped scanout circuit drawn on a Vulkan device
@@ -64,9 +67,11 @@ for CC in gcc clang; do
 	echo "=== $CC -std=c89 -pedantic ==="
 	$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 $INC \
 	    -c "$DIR/pgs_c89_check.c" -o "$DIR/pgs_c89_check.o"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $INC \
+	    -c "$DIR/pgs_layout_check_c.c" -o "$DIR/pgs_layout_check_c.o"
 	echo "    clean"
 done
-rm -f "$DIR/pgs_c89_check.o"
+rm -f "$DIR/pgs_c89_check.o" "$DIR/pgs_layout_check_c.o"
 
 for CC in gcc clang; do
 	command -v "$CC" >/dev/null 2>&1 || continue
@@ -191,7 +196,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 &&
 		aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 $INC \
 		    -c "$DIR/pgs_c89_check.c" -o "$DIR/pgs_c89_check.o" &&
-		rm -f "$DIR/pgs_c89_check.o"
+		aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC \
+		    -c "$DIR/pgs_layout_check_c.c" -o "$DIR/pgs_layout_check_c.o" &&
+		rm -f "$DIR/pgs_c89_check.o" "$DIR/pgs_layout_check_c.o"
 	for t in pgs_layout_check pgs_vertex_oracle pgs_queue_equiv pgs_prim_record_equiv pgs_parallelogram_equiv; do
 		aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_$t" "$DIR/$t.cpp"
 		qemu-aarch64 "$DIR/a_$t"
