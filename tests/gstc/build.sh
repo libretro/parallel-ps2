@@ -49,5 +49,5 @@ ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 "$DIR/source_trim"
 ${CC:-cc} -std=c89 -pedantic -Wall -Wextra -O2 -g $SANFLAGS \
 	-o "$DIR/shuffle_relayout" "$DIR/shuffle_relayout.c"
-"$DIR/shuffle_relayout" "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHW.cpp" \
+"$DIR/shuffle_relayout" "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWDrawTargets.c" \
 	"$ROOT/pcsx2/GS/Renderers/HW/GSTCLookup.c"

@@ -157,6 +157,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawBegin.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawPrepare.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawTexture.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawTargets.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSourceFind.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \

@@ -34,7 +34,7 @@
  *     same-page and double-width exceptions, and GSRendererHW::Draw hands
  *     the source's target to the render-target and depth lookups.
  *
- * Usage: shuffle_relayout <GSRendererHW.cpp> <GSTCLookup.c> */
+ * Usage: shuffle_relayout <GSRendererHWDrawTargets.c> <GSTCLookup.c> */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,7 +234,7 @@ int main(int argc, char** argv)
 
 	if (argc != 3)
 	{
-		fprintf(stderr, "usage: %s <GSRendererHW.cpp> <GSTCLookup.c>\n", argv[0]);
+		fprintf(stderr, "usage: %s <GSRendererHWDrawTargets.c> <GSTCLookup.c>\n", argv[0]);
 		return 2;
 	}
 
@@ -263,9 +263,9 @@ int main(int argc, char** argv)
 	}
 	printf("real code:\n");
 	lt = body(tc, "static gs_tc_target* find_at_bp(", &lt_end);
-	dr = body(hw, "void GSRendererHW::Draw()", &dr_end);
+	dr = body(hw, "bool gs_hw_draw_targets(gs_renderer_hw* r, gs_hw_draw_start* d)", &dr_end);
 	fail += check("the lookup at the base pointer found", lt != NULL);
-	fail += check("Draw found", dr != NULL);
+	fail += check("Draw's targets part found", dr != NULL);
 	if (lt)
 	{
 		fail += check("both relayout branches skip the in-use target",
@@ -280,8 +280,8 @@ int main(int argc, char** argv)
 	}
 	if (dr)
 		fail += check("Draw hands the source's target to the rt and ds lookups",
-			count_in(dr, dr_end, "src ? src->m_from_target : nullptr, gs_frame_block_for_memory(") == 1 &&
-			count_in(dr, dr_end, "src ? src->m_from_target : nullptr, physical_zbuf_bp)") == 1);
+			count_in(hw, hw + strlen(hw), "src ? src->m_from_target : NULL, fb)") == 1 &&
+			count_in(dr, dr_end, "src ? src->m_from_target : NULL, physical_zbuf_bp)") == 1);
 
 	free(hw);
 	free(tc);

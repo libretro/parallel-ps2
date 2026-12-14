@@ -419,6 +419,13 @@ typedef struct gs_hw_draw_start
 	gs_tc_source* draw_src;   /* its source, NULL for none */
 	gs_tex_minmax draw_tmm;   /* the texels read */
 	bool draw_mipmap_active;
+	/* (from gs_hw_draw_targets) */
+	gs_point draw_t_size;          /* the targets' size, unscaled */
+	GIFRegTEX0 draw_FRAME_TEX0;    /* the colour target's, 0 with none */
+	GIFRegTEX0 draw_ZBUF_TEX0;     /* the depth target's, 0 with none */
+	u32 draw_physical_zbuf_bp;
+	gs_tc_target* draw_rt;
+	gs_tc_target* draw_ds;
 } gs_hw_draw_start;
 /* The start of a draw (GSRendererHWDrawBegin.c): the registers cached,
  * RR5's native depth view, the alpha test simplified, the draws dropped
@@ -435,6 +442,11 @@ bool gs_hw_draw_prepare(gs_renderer_hw* r, gs_hw_draw_start* d);
  * the source, and the alpha test tried again on its alpha. false: the draw
  * is done. */
 bool gs_hw_draw_texture(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw's targets (GSRendererHWDrawTargets.c): a scaled sprite's edges
+ * snapped, the targets' size, the scale drawn at, and the colour and depth
+ * targets looked up or made, a clear with no target done in local memory.
+ * false: the draw is done. */
+bool gs_hw_draw_targets(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);
