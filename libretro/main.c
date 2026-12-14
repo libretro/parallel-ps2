@@ -4298,12 +4298,14 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
 				(unsigned)writes[i].address, (unsigned)(title == LRPS2_PATCH_TITLE_RIDGE_RACER_V ?
      lrps2_patch_manager_rr5_graphics_word(writes[i].address, writes[i].value,
-      graphics && draw_distance, graphics && setting_pgs_disable_mipmaps) : writes[i].value));
+      graphics && draw_distance && lrps2_patch_manager_rr5_draw_distance_supported(index), setting_pgs_disable_mipmaps) : writes[i].value));
 		LoadPatchesFromString(line);
 	}
 	if (graphics && count)
 		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: %s.\n", serial,
 				title == LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT ? "Code Optimizations" : "Graphics Enhancements");
+	if (title == LRPS2_PATCH_TITLE_RIDGE_RACER_V && setting_pgs_disable_mipmaps && count)
+		log_cb(RETRO_LOG_INFO, "[PATCH] [%s]: Car detail (Force Texture LOD0).\n", serial);
 
 	/* AA1 enabling was removed. Restore old patched states to native builders. */
 	writes = lrps2_patch_manager_aa1(index, 0, 0, &count);

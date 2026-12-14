@@ -90,8 +90,9 @@ const lrps2_patch_write_t *lrps2_patch_manager_graphics(int index,
 
 /* RR5 options compose at patch-list construction time. The shared immutable
  * payload contains independent course and car hooks. Force Texture LOD0 is
- * required for the existing car-detail enhancement; distance is opt-in. */
+ * the sole option gate for car detail in Japan, US and PAL; distance is opt-in. */
 int lrps2_patch_manager_rr5_draw_distance_visible(int rr5, int graphics);
+int lrps2_patch_manager_rr5_draw_distance_supported(int index);
 const lrps2_patch_write_t *lrps2_patch_manager_rr5_graphics(int index,
  int graphics, int draw_distance, int force_texture_lod0, size_t *count);
 uint32_t lrps2_patch_manager_rr5_graphics_word(uint32_t address, uint32_t value,

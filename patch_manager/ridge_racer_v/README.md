@@ -167,11 +167,11 @@ Draw Distance Enhancements is shown below Graphics Enhancements while the
 parent is enabled. It defaults to OFF. For verified Japan/US executables,
 ON extends car disappearance distance from 8 to 16 and adds up to sixteen
 course sections. With it OFF, both retain their native disappearance range.
-The existing four-times car-detail thresholds require Graphics Enhancements
-and Force Texture LOD0 together. Native detail thresholds are otherwise used,
+The existing four-times car-detail thresholds require only Force Texture LOD0,
+independently of Graphics Enhancements, in Japan, US and PAL. Native detail thresholds are otherwise used,
 including when only draw distance is enabled. The native-detail fallback for
-limited display-list space is retained. PAL has no verified distance/detail
-payload and receives no speculative port. All these patch choices require a
+limited display-list space is retained. PAL uses its verified native selector
+and seven matching detail rows; its draw distance remains unchanged. All these patch choices require a
 content restart. Composition runs while building the existing patch list;
 there are no extra draw/vertex callbacks, buffers, copies or rendering passes.
 

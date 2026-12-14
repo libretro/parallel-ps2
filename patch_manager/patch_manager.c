@@ -400,9 +400,9 @@ static const patch_manager_game_t games[] = {
  {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, NULL,NULL,NULL,NULL, ttt_jp120_lz_off,ttt_jp120_lz_on,NULL,NULL,NULL,NULL,NULL,0,0x40DA9BB8u, 0,0,0,0,8,8,0,0,0,0,0, NULL, NULL, 0, 0},
  {"SLPS-20015", LRPS2_PATCH_TITLE_TEKKEN_TAG_TOURNAMENT, NULL,NULL,NULL,NULL, ttt_jp200_lz_off,ttt_jp200_lz_on,NULL,NULL,NULL,NULL,NULL,0,0x844B58EEu, 0,0,0,0,8,8,0,0,0,0,0, NULL, NULL, 0, 0},
 	{"SCES-50000", LRPS2_PATCH_TITLE_RIDGE_RACER_V, sces50000_off, sces50000_60, NULL, NULL,
-		NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0x5bbc2f40u,
+		sces50000_gfx_off, sces50000_gfx, NULL, NULL, NULL, NULL, NULL, 0, 0x5bbc2f40u,
 		COUNT(sces50000_off), COUNT(sces50000_60), 0, 0,
-		0, 0, 0, 0, 0, 0, 0,
+		COUNT(sces50000_gfx_off), COUNT(sces50000_gfx), 0, 0, 0, 0, 0,
 		sces50000_aa1_off, sces50000_aa1, COUNT(sces50000_aa1_off), COUNT(sces50000_aa1)}
 };
 
@@ -553,13 +553,21 @@ int lrps2_patch_manager_rr5_draw_distance_visible(int rr5, int graphics)
  return rr5 && graphics;
 }
 
+int lrps2_patch_manager_rr5_draw_distance_supported(int index)
+{
+ if (index < 0 || (size_t)index >= COUNT(games) ||
+  games[index].title != LRPS2_PATCH_TITLE_RIDGE_RACER_V) return 0;
+ return games[index].crc == 0x4f9c7fcfu || games[index].crc == 0x06ad9ca0u;
+}
+
 const lrps2_patch_write_t *lrps2_patch_manager_rr5_graphics(int index,
  int graphics, int draw_distance, int force_texture_lod0, size_t *count)
 {
  *count = 0;
  if (index < 0 || (size_t)index >= COUNT(games) ||
   games[index].title != LRPS2_PATCH_TITLE_RIDGE_RACER_V) return NULL;
- if (graphics && (draw_distance || force_texture_lod0))
+ if (force_texture_lod0 || (graphics && draw_distance &&
+  lrps2_patch_manager_rr5_draw_distance_supported(index)))
  {
   *count = games[index].num_gfx;
   return games[index].gfx;

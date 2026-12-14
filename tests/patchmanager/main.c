@@ -408,7 +408,7 @@ int main(void)
 			if (g0 || g1)
 			{
 				check_list(g0, ng0, 0, 0);
-				check_list(g1, ng1, 1, crc != 0x5bbc2f40u && crc!=0xD73A8856u && crc!=0x40DA9BB8u && crc!=0x844B58EEu);
+				check_list(g1, ng1, 1, crc!=0xD73A8856u && crc!=0x40DA9BB8u && crc!=0x844B58EEu);
 			}
 			if (lrps2_patch_manager_title((int)g) == LRPS2_PATCH_TITLE_RIDGE_RACER_V)
 			{

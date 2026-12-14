@@ -516,7 +516,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_pgs_disable_mipmaps",
       "Video > Force Texture LOD0 (Restart)",
       "Force Texture LOD0 (Restart)",
-      "Requires a content restart after changing this setting. Bypasses mipmapping and samples texture LOD0. In Tekken Tag Tournament, also keeps the highest-detail ground resources. Disable this for traditional hardware mipmapping. Some games have rendering issues with this enabled.",
+      "Requires a content restart after changing this setting. Bypasses mipmapping and samples texture LOD0. In Tekken Tag Tournament, also keeps the highest-detail ground resources. In Ridge Racer V (Japan, US and PAL), independently extends detailed car-model range; Graphics Enhancements is not required. Disable this for traditional hardware mipmapping. Some games have rendering issues with this enabled.",
       NULL,
       "video",
       {
@@ -1455,7 +1455,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_graphics",
       "Patch Manager > Ridge Racer V - Graphics Enhancements",
       "Graphics Enhancements",
-      "Enables verified graphics patches. In Japan and US, detailed car models are retained four times as far only when Force Texture LOD0 is also enabled. Draw Distance Enhancements is controlled separately below. Does not enable AA1. Restart content to take effect.",
+      "Enables verified graphics patches, including the separate Draw Distance Enhancements option below. Car detail is controlled independently by Force Texture LOD0. Restart content to take effect.",
       NULL,
       "patch_manager",
       {
