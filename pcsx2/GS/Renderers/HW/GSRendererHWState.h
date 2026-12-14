@@ -319,6 +319,30 @@ void gs_renderer_hw_update_render_fixes(gs_renderer_hw* r);
  * skipdraw range of a draw reading depth or its own frame */
 bool gs_renderer_hw_is_bad_frame(gs_renderer_hw* r);
 
+/* --- the draw as one sprite (GSRendererHWVertex.c) ------------------------ */
+
+/* The draw as one sprite over rect (unscaled pixels), texture coordinates
+ * uv_rect (texels; over size with STQ), the last vertex's colour, depth
+ * and fog and the scissor given; the trace, the draw's rect, its list and
+ * overlap follow */
+void gs_hw_replace_vertices_with_sprite_uv(gs_renderer_hw* r, const gs_recti* rect, const gs_recti* uv_rect,
+	const gs_point* size, const gs_recti* scissor);
+/* (the same, the texture coordinates and scissor the rect) */
+void gs_hw_replace_vertices_with_sprite(gs_renderer_hw* r, const gs_recti* rect, const gs_point* size);
+
+/* --- clear detection (GSRendererHWClear.c) -------------------------------- */
+
+/* The frame / Z buffer moved to block bp, of width bw (the frame's for Z)
+ * and format psm; the context's offsets follow */
+void gs_hw_set_new_frame(gs_renderer_hw* r, u32 bp, u32 bw, u32 psm);
+void gs_hw_set_new_zbuf(gs_renderer_hw* r, u32 bp, u32 psm);
+/* Colour and Z written as one clear in strips, the Z half a page on: one
+ * sprite over both, Z dropped */
+bool gs_hw_detect_striped_double_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
+/* FRAME and ZBUF at one page writing the same bits: the one kept that
+ * writes more of them (or has a target there) */
+bool gs_hw_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds, u32 fm_mask);
+
 /* --- what the draw in hand is (GSRendererHWQuery.c) --------------------- */
 
 /* Whether the draw writes its frame: a channel not masked, and the alpha

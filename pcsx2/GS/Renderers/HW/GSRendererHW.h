@@ -72,13 +72,13 @@ private:
 		bool preserve_z, bool invalidate_z, u32 ds_end_bp);
 	void ClearGSLocalMemory(const GSOffset& off, const GSVector4i& r, u32 vert_color);
 	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds);
-	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds);
+	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_striped_double_clear(AsC(), &no_rt, &no_ds); }
 	bool WriteDepthIntoColourMemory(bool no_rt, bool& no_ds);
 	bool FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GSVector4i& r, u32 zval);
-	bool DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_mask);
+	bool DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_mask) { return gs_hw_detect_redundant_buffer_clear(AsC(), &no_rt, &no_ds, fm_mask); }
 	bool TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Target* ds, bool preserve_rt_color, bool preserve_depth);
-	void SetNewFRAME(u32 bp, u32 bw, u32 psm);
-	void SetNewZBUF(u32 bp, u32 psm);
+	void SetNewFRAME(u32 bp, u32 bw, u32 psm) { gs_hw_set_new_frame(AsC(), bp, bw, psm); }
+	void SetNewZBUF(u32 bp, u32 psm) { gs_hw_set_new_zbuf(AsC(), bp, psm); }
 
 	void SwSpriteRender() { gs_renderer_hw_sw_sprite_render(AsC()); }
 	bool CanUseSwSpriteRender() { return gs_renderer_hw_can_use_sw_sprite_render(AsC()); }
@@ -291,8 +291,17 @@ public:
 
 	/// Replaces vertices with the specified fullscreen quad.
 	void ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, const GSVector4i& unscaled_uv_rect,
-		const GSVector2i& unscaled_size, const GSVector4i& scissor);
-	void ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, const GSVector2i& unscaled_size);
+		const GSVector2i& unscaled_size, const GSVector4i& scissor)
+	{
+		gs_hw_replace_vertices_with_sprite_uv(AsC(), reinterpret_cast<const gs_recti*>(&unscaled_rect),
+			reinterpret_cast<const gs_recti*>(&unscaled_uv_rect), reinterpret_cast<const gs_point*>(&unscaled_size),
+			reinterpret_cast<const gs_recti*>(&scissor));
+	}
+	void ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, const GSVector2i& unscaled_size)
+	{
+		gs_hw_replace_vertices_with_sprite(AsC(), reinterpret_cast<const gs_recti*>(&unscaled_rect),
+			reinterpret_cast<const gs_point*>(&unscaled_size));
+	}
 
 	/// Starts a HLE'ed hardware draw, which can be further customized by the caller.
 	GSHWDrawConfig& BeginHLEHardwareDraw(

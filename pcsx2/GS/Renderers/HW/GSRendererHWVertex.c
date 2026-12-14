@@ -32,6 +32,7 @@
 #include "../../gs_vector.h"
 #include "../../gs_cvt.h"
 #include "../../gs_rect.h"
+#include "../../GSDrawQuery.h"
 
 /* (a trace vertex's four floats, as the other C views them) */
 #define HWV_V4F(v) ((gs_rectf*)&(v))
@@ -426,4 +427,85 @@ void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear)
 			gs_v4i_eq32(GS_V4I_SHUFFLE32(rr, 0x44), GS_V4I_SHUFFLE32(rr, 0xee)));
 	}
 	r->hw.m_sprite_edges_snapped = true;
+}
+
+/* The draw as one sprite over rect (unscaled pixels), its texture
+ * coordinates uv_rect (texels; over size when the draw uses STQ), the
+ * colour, depth and fog of its last vertex, and the scissor given; the
+ * trace and the draw's rect, list and overlap follow it
+ * (GSRendererHW::ReplaceVerticesWithSprite) */
+void gs_hw_replace_vertices_with_sprite_uv(gs_renderer_hw* r, const gs_recti* rect, const gs_recti* uv_rect,
+	const gs_point* size, const gs_recti* scissor)
+{
+	struct gs_state* s           = &r->gs;
+	union gs_vertex* v           = s->m_vertex.buff;
+	const GIFRegXYOFFSET* xyof   = &s->m_context->XYOFFSET;
+	struct gs_vertex_trace* vt   = &s->m_vt;
+	gs_rectf* mn                 = HWV_V4F(vt->m_min.p);
+	gs_rectf* mx                 = HWV_V4F(vt->m_max.p);
+	gs_rectf* tmn                = HWV_V4F(vt->m_min.t);
+	gs_rectf* tmx                = HWV_V4F(vt->m_max.t);
+	s32* cmn                     = (s32*)&vt->m_min.c;
+	u32 rgba;
+	int i;
+
+	/* (positions in 12.4, as the registers have them) */
+	v[0].f.XYZ.X = (u16)(xyof->OFX + ((u32)rect->x << 4));
+	v[0].f.XYZ.Y = (u16)(xyof->OFY + ((u32)rect->y << 4));
+	v[0].f.XYZ.Z = v[1].f.XYZ.Z;
+	memcpy(&v[0].f.RGBAQ, &v[1].f.RGBAQ, sizeof(v[0].f.RGBAQ));
+	v[0].f.FOG   = v[1].f.FOG;
+
+	v[1].f.XYZ.X = (u16)(xyof->OFX + ((u32)rect->z << 4));
+	v[1].f.XYZ.Y = (u16)(xyof->OFY + ((u32)rect->w << 4));
+
+	if (s->PRIM->FST)
+	{
+		v[0].f.U = (u16)((u32)uv_rect->x << 4);
+		v[0].f.V = (u16)((u32)uv_rect->y << 4);
+		v[1].f.U = (u16)((u32)uv_rect->z << 4);
+		v[1].f.V = (u16)((u32)uv_rect->w << 4);
+	}
+	else
+	{
+		v[0].f.ST.S = (float)uv_rect->x / (float)size->x;
+		v[0].f.ST.T = (float)uv_rect->y / (float)size->y;
+		v[1].f.ST.S = (float)uv_rect->z / (float)size->x;
+		v[1].f.ST.T = (float)uv_rect->w / (float)size->y;
+	}
+
+	/* the trace, of the sprite */
+	mn->x  = (float)rect->x;
+	mn->y  = (float)rect->y;
+	mn->z  = (float)v[0].f.XYZ.Z;
+	mx->x  = (float)rect->z;
+	mx->y  = (float)rect->w;
+	mx->z  = (float)v[0].f.XYZ.Z;
+	tmn->x = (float)uv_rect->x;
+	tmn->y = (float)uv_rect->y;
+	tmx->x = (float)uv_rect->z;
+	tmx->y = (float)uv_rect->w;
+	rgba   = v[0].w[2];
+	for (i = 0; i < 4; i++)
+		cmn[i] = (s32)((rgba >> (i * 8)) & 0xFFu);
+	vt->m_max.c = vt->m_min.c;
+	/* colour, Z and fog constant */
+	vt->m_eq.value |= GS_VT_EQ_RGBA | GS_VT_EQ_Z | (1u << 19);
+
+	s->m_vertex.head = s->m_vertex.tail = s->m_vertex.next = 2;
+	s->m_index.tail  = 2;
+
+	memcpy(&s->m_r, rect, sizeof(*rect));
+	memcpy(&s->m_context->scissor.in, scissor, sizeof(*scissor));
+	vt->m_primclass = GS_SPRITE_CLASS;
+
+	s->m_drawlist.count = 0;
+	s->m_prim_overlap   = GS_OVERLAP_NO;
+}
+
+void gs_hw_replace_vertices_with_sprite(gs_renderer_hw* r, const gs_recti* rect, const gs_point* size)
+{
+	/* (rect may be the draw's own: it is read before the draw's rect is
+	 * written, and that write is of its own value) */
+	gs_hw_replace_vertices_with_sprite_uv(r, rect, rect, size, rect);
 }
