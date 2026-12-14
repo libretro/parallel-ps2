@@ -23,19 +23,34 @@
  * dispatch tables, which don't exist until the Upper/Lower emit task): the flag
  * read-scan _mVUflagPass / mVUflagPass / mVUsetFlagInfo and the shortBranch macro. */
 
-/* Sets FDIV Flags at the proper time */
-static __fi void mVUdivSet(mV)
+/* Sets FDIV Flags at the proper time, from src: mVU->divFlag, or the
+ * copy doSwapOp keeps when the pair's lower op is a new FDIV that ran
+ * first (x86 likewise). */
+static __fi void mVUdivSetFrom(mV, const u32* src)
 {
 	if (mVUinfo.doDivFlag)
 	{
+		a64_ldr(armAsm, gprT1, mvuAbsMem(mVU, src, 4));
+		if (sFLAG.doFlag && !mVUinfo.divFlagDelay)
+		{
+			/* Q landed on this instruction after a stall, which also
+			 * writes FMAC flags seen only four cycles on: every
+			 * instance takes D/I now (x86 likewise) */
+			int i;
+			for (i = 0; i < 4; i++)
+			{
+				a64_and_imm(armAsm, getFlagReg(i), getFlagReg(i), 0xfff3ffff);
+				a64_orr(armAsm, getFlagReg(i), getFlagReg(i), gprT1);
+			}
+			return;
+		}
 		if (!sFLAG.doFlag)
 			a64_mov(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.lastWrite));
 		a64_and_imm(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.write), 0xfff3ffff);
-		/* xOR(getFlagReg(sFLAG.write), ptr32[&mVU->divFlag]); */
-		a64_ldr(armAsm, gprT1, mvuAbsMem(mVU, &mVU->divFlag, 4));
 		a64_orr(armAsm, getFlagReg(sFLAG.write), getFlagReg(sFLAG.write), gprT1);
 	}
 }
+#define mVUdivSet(mV) mVUdivSetFrom(mVU, &mVU->divFlag)
 
 /* Optimizes out unneeded status flag updates
  * This can safely be done when there is an FSSET opcode */

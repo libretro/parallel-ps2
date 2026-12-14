@@ -104,6 +104,7 @@ struct microVU
 	u8* resumePtrXG;  /* Ptr to recompiled code position to resume xgkick */
 	u32 code;         /* Contains the current Instruction */
 	u32 divFlag;      /* 1 instance of I/D flags */
+	u32 divFlagHeld;  /* divFlag kept across a lower FDIV op that runs before its pair's flag transfer */
 	u32 VIbackup;     /* Holds a backup of a VI reg if modified before a branch */
 	u32 VIxgkick;     /* Holds a backup of a VI reg used for xgkick-delays */
 	u32 branch;       /* Holds branch compare result (IBxx) OR Holds address to Jump to (JALR/JR) */

@@ -106,6 +106,18 @@ void doIbit(mV)
 	}
 }
 
+/* A swapped pair runs its lower op first: if that is a new FDIV, it
+ * replaces divFlag before the pair's flag transfer (doDivFlag, for the
+ * FDIV that is landing) reads it. Keep the landing one aside. */
+static __fi void mVUdivHold(mV)
+{
+	if (mVUinfo.doDivFlag)
+	{
+		xe_mov32_rm(gprT1, &mVU->divFlag);
+		xe_mov32_mr(&mVU->divFlagHeld, gprT1);
+	}
+}
+
 void doSwapOp(mV)
 {
 	if (mVUinfo.backupVF && !mVUlow.noWriteVF)
@@ -118,6 +130,7 @@ void doSwapOp(mV)
 		xe_movaps_xx(t2, t1); /* Backup VF reg */
 		mVUra_clearNeededXMM(mVU->regAlloc, t1);
 
+		mVUdivHold(mVU);
 		mVUopL(mVU, 1);
 		mVUtrackVIConst(mVU);
 
@@ -128,7 +141,8 @@ void doSwapOp(mV)
 		mVUra_clearNeededXMM(mVU->regAlloc, t3);
 
 		incPC(1);
-		doUpperOp(mVU);
+		mVUopU(mVU, 1);
+		mVUdivSetFrom(mVU, &mVU->divFlagHeld);
 
 		t4 = mVUra_allocReg(mVU->regAlloc, -1, mVUlow.VF_write.reg, 0xf, 1);
 		xe_movaps_xx(t4, t2);
@@ -137,11 +151,13 @@ void doSwapOp(mV)
 	}
 	else
 	{
+		mVUdivHold(mVU);
 		mVUopL(mVU, 1);
 		mVUtrackVIConst(mVU);
 		incPC(1);
 		flushRegs(mVU);
-		doUpperOp(mVU);
+		mVUopU(mVU, 1);
+		mVUdivSetFrom(mVU, &mVU->divFlagHeld);
 	}
 }
 

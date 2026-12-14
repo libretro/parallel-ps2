@@ -667,6 +667,16 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 					printf("\n     MAC0 %04x ST0 %03x CLIP0 %06x I %08x Q %08x\n", vudiff_start.VI[REG_MAC_FLAG].UL, vudiff_start.VI[REG_STATUS_FLAG].UL, vudiff_start.VI[REG_CLIP_FLAG].UL, vudiff_start.VI[REG_I].UL, vudiff_start.VI[REG_Q].UL);
 					printf("     ACC0 %08x %08x %08x %08x\n", vudiff_start.ACC.UL[0], vudiff_start.ACC.UL[1], vudiff_start.ACC.UL[2], vudiff_start.ACC.UL[3]);
 					for (i = 0; i < n; i++)
+						if (m[i * 2] != LNOP && (m[i * 2] & 0x80000000u))
+						{
+							const u32 c = m[i * 2];
+							const int a = (c >> 11) & 31, b = (c >> 16) & 31;
+							printf("     pair %d lower fs VF%d %08x %08x %08x %08x ft VF%d %08x %08x %08x %08x\n", i,
+								a, vudiff_start.VF[a].UL[0], vudiff_start.VF[a].UL[1], vudiff_start.VF[a].UL[2], vudiff_start.VF[a].UL[3],
+								b, vudiff_start.VF[b].UL[0], vudiff_start.VF[b].UL[1], vudiff_start.VF[b].UL[2], vudiff_start.VF[b].UL[3]);
+						}
+					printf("     Q %08x vs %08x\n", vudiff_after[0].VI[REG_Q].UL, vudiff_after[1].VI[REG_Q].UL);
+					for (i = 0; i < n; i++)
 						if (m[i * 2 + 1] != UNOP)
 						{
 							const u32 c = m[i * 2 + 1];
@@ -684,6 +694,88 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 	}
 	printf("%s: sequences %d of %d differ\n", bad ? "DIFF" : "ok  ", bad, trials);
 	return bad;
+}
+
+/* Fixed programs over random state: pipeline cases the random
+ * sequences found, held under the accuracy options (every op exact).
+ * Pairs are lower/upper; the flags are read where the program says. */
+struct vudiff_prog
+{
+	const char* name;
+	u32 code[8][2]; /* lower, upper; 0/0 ends it */
+};
+static const struct vudiff_prog vudiff_progs[] = {
+	/* A divide lands (the earlier SQRT, after the busy-FDIV stall) on
+	 * a pair whose upper op writes the VF the lower RSQRT reads: the
+	 * pair is swapped, the new RSQRT runs first. The status read just
+	 * after must see the SQRT's D/I, not the RSQRT's. */
+	{ "SQRT, swapped RSQRT", {
+		{ 0x800003BDu | (1u << 16), UNOP },                           /* SQRT Q, vf1x */
+		{ 0x800003BEu | (2u << 16) | (3u << 11) | (3u << 23), 0x01e0013Cu | (2u << 16) | (4u << 11) }, /* RSQRT Q, vf3x, vf2w / ITOF0 vf2, vf4 */
+		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },    /* FSAND vi12, 0xfff */
+		{ 0x800003BFu, UNOP },                                        /* WAITQ */
+		{ 0, 0 } } },
+	/* The same landing on a pair whose upper op sets FMAC flags: that
+	 * instance is seen four cycles on, the D/I at once. */
+	{ "SQRT, RSQRT beside MADDAw", {
+		{ 0x800003BDu | (1u << 16), UNOP },
+		{ LNOP, UNOP },
+		{ 0x800003BEu | (2u << 16) | (3u << 11), 0x01e000FDu | (6u << 16) | (5u << 11) }, /* RSQRT / MADDAw acc, vf5, vf6w */
+		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
+		{ 0x800003BFu, UNOP },
+		{ 0, 0 } } },
+};
+
+int vudiff_progs_run(int unit, int trials, int verbose);
+int vudiff_progs_run(int unit, int trials, int verbose)
+{
+	int p, t, total = 0;
+	vudiff_unit = unit;
+	vudiff_rec = unit ? &vucpu_rec_vu1 : &vucpu_rec_vu0;
+	vudiff_interp = unit ? &vucpu_interp_vu1 : &vucpu_interp_vu0;
+	vudiff_msize = unit ? 0x4000 : 0x1000;
+	vuRegs[unit].Mem = vudiff_mem;
+	vuRegs[unit].Micro = vudiff_micro;
+	vudiff_rec->Reset();
+	vudiff_normal = 0;
+	vudiff_fused = 0;
+	vudiff_ulps = 0;
+	for (p = 0; p < (int)(sizeof(vudiff_progs) / sizeof(vudiff_progs[0])); p++)
+	{
+		int bad = 0;
+		for (t = 0; t < trials; t++)
+		{
+			u32* m = (u32*)vudiff_micro;
+			char what[160] = "";
+			int i;
+			vudiff_seed(unit);
+			memset(vudiff_micro, 0, sizeof(vudiff_micro));
+			for (i = 0; i < 16; i++)
+			{
+				m[i * 2] = LNOP;
+				m[i * 2 + 1] = UNOP;
+			}
+			for (i = 0; i < 8 && (vudiff_progs[p].code[i][0] || vudiff_progs[p].code[i][1]); i++)
+			{
+				m[i * 2] = vudiff_progs[p].code[i][0];
+				m[i * 2 + 1] = vudiff_progs[p].code[i][1];
+			}
+			m[i * 2 + 1] |= EBIT;
+			vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+			memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+			memcpy(&vudiff_after[1], &vuRegs[unit], sizeof(vuRegs[unit]));
+			if (vudiff_compare(unit, 1, what))
+			{
+				if (bad < verbose)
+					printf("  %s: %s\n", vudiff_progs[p].name, what);
+				bad++;
+			}
+		}
+		printf("%s: %s %d of %d differ\n", bad ? "DIFF" : "ok  ", vudiff_progs[p].name, bad, trials);
+		total += bad;
+	}
+	return total;
 }
 
 /* The three sweeps -- exact ops, float ops under the accuracy options,
@@ -705,6 +797,8 @@ int vudiff_all(int trials, int verbose)
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 1;
 		printf("== VU%d: float ops, exact mul/div, accurate add/sub ==\n", unit);
 		if (vudiff_run(unit, trials, verbose, 1))
+			failures++;
+		if (vudiff_progs_run(unit, trials, verbose))
 			failures++;
 		/* reported: the float sequences still differ in about one in a
 		 * thousand (the note at the end) */
@@ -753,10 +847,9 @@ int vudiff_all(int trials, int verbose)
  *   takes instance 0, which that first write may already have filled.
  *   The sequences keep clear of it (vudiff_seq_valid).
  * - Float sequences under the accuracy options (MVUEXEC_SEQ=1): about
- *   one in a thousand still differ, in a flag bit or an ACC lane read a
- *   few ops on (MADDA/MSUBA chains, fused ops after accurate adds); and
- *   on VU0 a CLIP read one cycle after CLIP, about one in twenty
- *   thousand. Not yet run down.
+ *   one in eight thousand still differ, in a status or MAC bit read a
+ *   cycle or two after an op whose flags are not out yet. Not yet run
+ *   down.
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.

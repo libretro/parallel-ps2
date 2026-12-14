@@ -16,17 +16,35 @@
 
 #pragma once
 
-/* Sets FDIV Flags at the proper time */
-static __fi void mVUdivSet(mV)
+/* Sets FDIV Flags at the proper time, from src: mVU->divFlag, or the
+ * copy doSwapOp keeps when the pair's lower op is a new FDIV that ran
+ * first and replaced it. */
+static __fi void mVUdivSetFrom(mV, const u32* src)
 {
 	if (mVUinfo.doDivFlag)
 	{
+		if (sFLAG.doFlag && !mVUinfo.divFlagDelay)
+		{
+			/* A stall (WAITQ, a busy FDIV) landed Q on this very
+			 * instruction, which also writes FMAC flags: that instance
+			 * is only seen four cycles on, but D/I are already out.
+			 * Every instance takes them, so any status read from here
+			 * sees them, and the FMAC ones in flight keep theirs. */
+			int i;
+			for (i = 0; i < 4; i++)
+			{
+				xe_and32_ri(getFlagReg(i), 0xfff3ffff);
+				xe_or32_rm(getFlagReg(i), src);
+			}
+			return;
+		}
 		if (!sFLAG.doFlag)
 			xe_mov32_rr(getFlagReg(sFLAG.write), getFlagReg(sFLAG.lastWrite));
 		xe_and32_ri(getFlagReg(sFLAG.write), 0xfff3ffff);
-		xe_or32_rm(getFlagReg(sFLAG.write), &mVU->divFlag);
+		xe_or32_rm(getFlagReg(sFLAG.write), src);
 	}
 }
+#define mVUdivSet(mV) mVUdivSetFrom(mVU, &mVU->divFlag)
 
 /* Optimizes out unneeded status flag updates
  * This can safely be done when there is an FSSET opcode */

@@ -119,6 +119,18 @@ static void doIbit(mV)
 	}
 }
 
+/* A swapped pair runs its lower op first: if that is a new FDIV, it
+ * replaces divFlag before the pair's flag transfer reads it; keep the
+ * landing one aside (x86 likewise). */
+static __fi void mVUdivHold(mV)
+{
+	if (mVUinfo.doDivFlag)
+	{
+		a64_ldr(armAsm, gprT1, mvuAbsMem(mVU, &mVU->divFlag, 4));
+		a64_str(armAsm, gprT1, mvuAbsMem(mVU, &mVU->divFlagHeld, 4));
+	}
+}
+
 static void doSwapOp(mV)
 {
 	if (mVUinfo.backupVF && !mVUlow.noWriteVF)
@@ -135,6 +147,7 @@ static void doSwapOp(mV)
 		a64_mov(armAsm, a64_as(t2, A64K_16B), a64_as(t1, A64K_16B)); /* Backup VF reg */
 		mVUra_clearNeeded(mVU->regAlloc, t1);
 
+		mVUdivHold(mVU);
 		mVUopL(mVU, 1);
 		mVUtrackVIConst(mVU);
 
@@ -145,7 +158,8 @@ static void doSwapOp(mV)
 		mVUra_clearNeeded(mVU->regAlloc, t3);
 
 		incPC(1);
-		doUpperOp(mVU);
+		mVUopU(mVU, 1);
+		mVUdivSetFrom(mVU, &mVU->divFlagHeld);
 
 		t4 = mVUra_allocReg(mVU->regAlloc, -1, mVUlow.VF_write.reg, 0xf, true);
 		a64_mov(armAsm, a64_as(t4, A64K_16B), a64_as(t2, A64K_16B));
@@ -154,11 +168,13 @@ static void doSwapOp(mV)
 	}
 	else
 	{
+		mVUdivHold(mVU);
 		mVUopL(mVU, 1);
 		mVUtrackVIConst(mVU);
 		incPC(1);
 		flushRegs(mVU);
-		doUpperOp(mVU);
+		mVUopU(mVU, 1);
+		mVUdivSetFrom(mVU, &mVU->divFlagHeld);
 	}
 }
 
