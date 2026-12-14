@@ -80,9 +80,6 @@ private:
 	void SetNewFRAME(u32 bp, u32 bw, u32 psm);
 	void SetNewZBUF(u32 bp, u32 psm);
 
-	u16 Interpolate_UV(float alpha, int t0, int t1);
-	float alpha0(int L, int X0, int X1);
-	float alpha1(int L, int X0, int X1);
 	void SwSpriteRender() { gs_renderer_hw_sw_sprite_render(AsC()); }
 	bool CanUseSwSpriteRender() { return gs_renderer_hw_can_use_sw_sprite_render(AsC()); }
 	int IsScalingDraw(GSTextureCache::Source* src, bool no_gaps);
@@ -115,9 +112,6 @@ private:
 	CLUTDrawTestResult PossibleCLUTDrawAggressive();
 	bool CanUseSwPrimRender(bool no_rt, bool no_ds, bool draw_sprite_tex);
 
-	template <bool linear>
-	void RoundSpriteOffset();
-	void SnapSpriteEdges(bool centre_linear);
 
 	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm);
 
@@ -237,9 +231,7 @@ public:
 
 	bool CanUpscale();
 	float GetUpscaleMultiplier();
-	void Lines2Sprites();
 	bool VerifyIndices();
-	void ExpandLineIndices();
 
 	/* the shuffle redrawn as one quad (GSHWShuffle.c) */
 	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex)

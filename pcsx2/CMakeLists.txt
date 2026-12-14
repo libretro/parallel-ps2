@@ -362,6 +362,7 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSHWShuffle.c
 	GS/Renderers/HW/GSHWEmulate.c
 	GS/Renderers/HW/GSRendererHWCPU.c
+	GS/Renderers/HW/GSRendererHWVertex.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c

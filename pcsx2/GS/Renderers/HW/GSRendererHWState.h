@@ -319,6 +319,20 @@ void gs_renderer_hw_update_render_fixes(gs_renderer_hw* r);
  * skipdraw range of a draw reading depth or its own frame */
 bool gs_renderer_hw_is_bad_frame(gs_renderer_hw* r);
 
+/* --- the per-vertex passes over a draw (GSRendererHWVertex.c) ----------- */
+
+/* Lines or sprites as quads: two triangles a sprite, six indices */
+void gs_hw_lines_to_sprites(gs_renderer_hw* r);
+/* Line indices as the quads the GPU draws lines with */
+void gs_hw_expand_line_indices(gs_renderer_hw* r);
+/* Sprite texture coordinates moved inside the texels the GS samples, for
+ * a linear or a nearest filter */
+void gs_hw_round_sprite_offset_linear(gs_renderer_hw* r);
+void gs_hw_round_sprite_offset_nearest(gs_renderer_hw* r);
+/* Sprite edges moved onto the native pixel boundaries the GS covers from;
+ * the draw's extent (m_r, the trace's min and max) follows */
+void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear);
+
 /* --- what they call (GSRendererHW.cpp, GSTextureCache.cpp) -------------- */
 
 float gs_renderer_hw_texture_scale_factor(gs_renderer_hw* r);
