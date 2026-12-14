@@ -1,17 +1,160 @@
-// SPDX-FileCopyrightText: 2024 Arntzen Software AS
-// SPDX-FileContributor: Hans-Kristian Arntzen
-// SPDX-FileContributor: Runar Heyer
-// SPDX-License-Identifier: LGPL-3.0+
-
-#include "gs_util.hpp"
-#include "gs_renderer.hpp"
-#include "shaders/data_structures.h"
+/* SPDX-License-Identifier: LGPL-3.0+ */
+/* The C++ that pgs_util.c replaces: gs_util.cpp and the block mask of
+ * swizzle_utils.h (a template over a lambda per layout), cut as they were
+ * at 412e6bf3c and kept as they were, in a namespace of their own. Their types
+ * as gs_util.hpp and page_tracker.hpp had them; the shared structs, the
+ * registers and the other swizzle helpers are the tree's. Generated; not
+ * edited. */
+#include <stdint.h>
+#include <string.h>
+#include <cmath>
+#include <algorithm>
+#include "common.h"
 #include "shaders/swizzle_utils.h"
 #include "pgs_vertex_kernels.h"
-#include <cmath>
 
-namespace ParallelGS
+namespace RefPGS
 {
+using namespace ParallelGS;
+namespace Util
+{
+static inline uint32_t leading_zeroes(uint32_t x) { return x == 0 ? 32 : __builtin_clz(x); }
+static inline uint32_t trailing_zeroes(uint32_t x) { return x == 0 ? 32 : __builtin_ctz(x); }
+}
+static constexpr uint32_t PageSize = 8 * 1024;
+struct PageRect
+{
+	uint32_t base_page;
+	uint32_t page_width;
+	uint32_t page_height;
+	uint32_t page_stride;
+	uint32_t block_mask;
+	uint32_t write_mask;
+};
+struct PrimOrder
+{
+	int32_t x, y, z;
+};
+struct Extent1D
+{
+	uint32_t base;
+	uint32_t extent;
+};
+template <typename Func>
+static inline uint64_t swizzle_block_iterate_mask(
+		uint base_block,
+		uint base_block_x, uint base_block_y,
+		uint num_block_x, uint num_block_y,
+		const Func &func)
+{
+	uint64_t block_mask = 0;
+	for (uint y = 0; y < num_block_y; y++)
+	{
+		for (uint x = 0; x < num_block_x; x++)
+		{
+			uint block_x = base_block_x + x;
+			uint block_y = base_block_y + y;
+			uint block_index = func(base_block, block_x, block_y);
+			block_mask |= 1ull << block_index;
+		}
+	}
+	return block_mask;
+}
+
+static inline uint64_t swizzle_block_mask_PS2(uint base_block, uint base_block_x, uint base_block_y,
+                                       uint num_block_x, uint num_block_y,
+                                       uint storage_format)
+{
+	uint64_t block_mask;
+
+	switch (storage_format)
+	{
+	// Just assume default here since this is the "sane" swizzle layout.
+	default:
+	case PSMCT32:
+	case PSMCT24:
+	case PSMT4HH:
+	case PSMT4HL:
+	case PSMT8H:
+	case PSMT8:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					uint block = ((block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
+					             ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2));
+					return block + base;
+				});
+		break;
+
+	case PSMZ32:
+	case PSMZ24:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					// XOR seems to happen after block offset?
+					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
+					uint block = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
+					             ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
+					block += base;
+					block ^= 0x18;
+					return block;
+				});
+		break;
+
+	case PSMCT16:
+	case PSMT4:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
+					             ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
+					return block + base;
+				});
+		break;
+
+	case PSMZ16:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					// XOR seems to happen after block offset?
+					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
+					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
+					             ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
+					block += base;
+					block ^= 0x18;
+					return block;
+				});
+		break;
+
+	case PSMCT16S:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
+					             ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
+					return block + base;
+				});
+		break;
+
+	case PSMZ16S:
+		block_mask = swizzle_block_iterate_mask(
+				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
+				[](uint base, uint block_x, uint block_y) {
+					// XOR seems to happen after block offset?
+					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
+					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
+					             ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
+					block += base;
+					block ^= 0x18;
+					return block;
+				});
+		break;
+	}
+
+	return block_mask;
+}
+
+
 uint32_t psm_word_write_mask(uint32_t psm)
 {
 	switch (psm)

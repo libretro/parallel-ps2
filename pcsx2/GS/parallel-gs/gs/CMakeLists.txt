@@ -7,13 +7,15 @@ add_library(parallel-gs STATIC
         gs_registers.hpp
         gs_register_addr.hpp
         gs_interface.cpp gs_interface.hpp
-        gs_util.cpp gs_util.hpp
+        gs_util.hpp pgs_util.c pgs_util.h
         shaders/slangmosh_iface.hpp shaders/slangmosh.hpp
         page_tracker.cpp page_tracker.hpp
         gs_renderer.cpp gs_renderer.hpp)
 target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_CXX_FLAGS})
 target_link_libraries(parallel-gs PUBLIC granite-vulkan)
 target_include_directories(parallel-gs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# (its C reaches libretro-common: boolean.h, compat/intrinsics.h)
+target_include_directories(parallel-gs PRIVATE ${CMAKE_SOURCE_DIR}/libretro/libretro-common/include)
 
 # The profiler header lives in the emulator tree, not this vendored one. Only
 # reach for it when the profiler is actually being built, so the library keeps

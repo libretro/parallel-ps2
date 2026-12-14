@@ -1,0 +1,402 @@
+/* SPDX-FileCopyrightText: 2024 Arntzen Software AS
+ * SPDX-FileContributor: Hans-Kristian Arntzen
+ * SPDX-FileContributor: Runar Heyer
+ * SPDX-License-Identifier: LGPL-3.0+ */
+
+/* paraLLEl-GS's addressing and primitive helpers (was gs_util.cpp).
+ * tests/pgs/pgs_util_equiv holds this to that C++. */
+
+#include <math.h>
+#include <string.h>
+#include <compat/intrinsics.h>
+
+#include "pgs_util.h"
+#include "shaders/swizzle_utils.h"
+#include "pgs_vertex_kernels.h"
+#include "../../GSDepthAddress.h"
+
+/* --- the registers' fields, from their 64 bits --- */
+#define PGS_REG(bits, shift, width) ((uint32_t)(((bits) >> (shift)) & ((1u << (width)) - 1u)))
+
+#define PGS_TEX0_TBP0(r) PGS_REG(r, 0, 14)
+#define PGS_TEX0_TBW(r)  PGS_REG(r, 14, 6)
+#define PGS_TEX0_PSM(r)  PGS_REG(r, 20, 6)
+#define PGS_TEX0_TW(r)   PGS_REG(r, 26, 4)
+#define PGS_TEX0_TH(r)   PGS_REG(r, 30, 4)
+
+#define PGS_CLAMP_WMS(r)  PGS_REG(r, 0, 2)
+#define PGS_CLAMP_WMT(r)  PGS_REG(r, 2, 2)
+#define PGS_CLAMP_MINU(r) PGS_REG(r, 4, 10)
+#define PGS_CLAMP_MAXU(r) PGS_REG(r, 14, 10)
+#define PGS_CLAMP_MINV(r) PGS_REG(r, 24, 10)
+#define PGS_CLAMP_MAXV(r) PGS_REG(r, 34, 10)
+
+#define PGS_PRIM_PRIM(r) PGS_REG(r, 0, 3)
+#define PGS_PRIM_TME(r)  PGS_REG(r, 4, 1)
+#define PGS_PRIM_FGE(r)  PGS_REG(r, 5, 1)
+#define PGS_PRIM_AA1(r)  PGS_REG(r, 7, 1)
+#define PGS_PRIM_FST(r)  PGS_REG(r, 8, 1)
+
+/* CLAMP's wrap modes */
+#define PGS_CLAMP_REGION_CLAMP  2u
+#define PGS_CLAMP_REGION_REPEAT 3u
+
+/* PRIM's kinds that never antialias */
+#define PGS_PRIM_POINT  0u
+#define PGS_PRIM_SPRITE 6u
+
+/* the bytes of a page */
+#define PGS_PAGE_SIZE (8u * 1024u)
+
+static uint32_t pgs_min_u32(uint32_t a, uint32_t b) { return a < b ? a : b; }
+static uint32_t pgs_max_u32(uint32_t a, uint32_t b) { return a > b ? a : b; }
+
+uint32_t pgs_psm_word_write_mask(uint32_t psm)
+{
+	switch (psm)
+	{
+	case PSMCT24:
+	case PSMZ24:
+		return 0xffffffu;
+	case PSMT8H:
+		return 0xffu << 24;
+	case PSMT4HL:
+		return 0xfu << 24;
+	case PSMT4HH:
+		return 0xfu << 28;
+	default:
+		return UINT32_MAX;
+	}
+}
+
+pgs_extent1d pgs_compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, uint32_t lo, uint32_t hi,
+	uint32_t levels)
+{
+	pgs_extent1d r;
+	uint32_t base = 0;
+
+	/* try to make an optimized region texture */
+	if (wrap_mode == PGS_CLAMP_REGION_CLAMP)
+	{
+		lo     = pgs_min_u32(lo, hi);
+		extent = pgs_max_u32(hi, lo) - lo + 1;
+
+		if (levels > 1)
+		{
+			const uint32_t max_level = levels - 1;
+			const uint32_t mask      = (1u << max_level) - 1u;
+
+			/* extent and lo snapped so that no mip level used has an
+			 * odd size */
+			extent += lo & mask;
+			lo &= ~mask;
+			extent = (extent + mask) & ~mask;
+		}
+
+		base = lo;
+	}
+	else if (wrap_mode == PGS_CLAMP_REGION_REPEAT)
+	{
+		const uint32_t msk = lo;
+		const uint32_t fix = hi;
+
+		if (msk == 0)
+		{
+			extent = 1;
+			base   = fix;
+		}
+		else
+		{
+			const uint32_t msk_msb = compat_highbit_u32(msk);
+			const uint32_t fix_lsb = fix ? (uint32_t)compat_ctz(fix) : 32u;
+
+			/* with LSB > MSB, (x & A) | B is (x & A) + B */
+			if (fix_lsb > msk_msb)
+			{
+				extent = pgs_min_u32(1u << (msk_msb + 1), extent);
+				base   = fix;
+			}
+		}
+	}
+
+	r.base   = base;
+	r.extent = extent;
+	return r;
+}
+
+void pgs_compute_has_potential_feedback(uint64_t tex0, uint64_t clamp, uint64_t frame, uint64_t zbuf,
+	uint32_t pages_in_vram, int *color_feedback, int *depth_feedback, uint32_t physical_texture_base)
+{
+	uint32_t fb_base_page = gs_frame_page_decode((uint32_t)frame, pages_in_vram * PGS_PAGE_ALIGNMENT_BYTES);
+	uint32_t z_base_page  = gs_depth_page_decode((uint32_t)zbuf, pages_in_vram * PGS_PAGE_ALIGNMENT_BYTES);
+	const uint32_t psm           = PGS_TEX0_PSM(tex0);
+	const uint32_t row_length_64 = PGS_TEX0_TBW(tex0);
+	const LocalDataStructure layout = get_data_structure(psm);
+	const uint32_t page_stride   = psm == PSMT4 || psm == PSMT8 ? (row_length_64 >> 1) : row_length_64;
+	uint32_t width               = 1u << PGS_TEX0_TW(tex0);
+	uint32_t height              = 1u << PGS_TEX0_TH(tex0);
+	const pgs_extent1d u_extent  = pgs_compute_effective_texture_extent(
+		width, PGS_CLAMP_WMS(clamp), PGS_CLAMP_MINU(clamp), PGS_CLAMP_MAXU(clamp), 1);
+	const pgs_extent1d v_extent  = pgs_compute_effective_texture_extent(
+		height, PGS_CLAMP_WMT(clamp), PGS_CLAMP_MINV(clamp), PGS_CLAMP_MAXV(clamp), 1);
+	uint32_t base_block, base_page, fb_base_block, z_base_block, last_page_x, last_page_y, last_page;
+
+	/* region clamps may reach past the texture */
+	width  = u_extent.base + u_extent.extent;
+	height = v_extent.base + v_extent.extent;
+
+	/* a stride under the texture's width: the area sampled is likely
+	 * smaller. Only for an obvious dummy width such as 1024; under it,
+	 * a texture that should have been partial feedback would not be,
+	 * with many false hazards. */
+	if (width >= 1024 && row_length_64)
+		width = pgs_min_u32(width, row_length_64 * PGS_BUFFER_WIDTH_SCALE);
+
+	base_block = physical_texture_base == ~0u ? PGS_TEX0_TBP0(tex0) : physical_texture_base;
+	base_page  = base_block / PGS_BLOCKS_PER_PAGE;
+
+	fb_base_block = fb_base_page * PGS_BLOCKS_PER_PAGE;
+	z_base_block  = z_base_page * PGS_BLOCKS_PER_PAGE;
+
+	/* VRAM taken to wrap around (not known for certain the PS2 does) */
+	if (fb_base_block < base_block)
+		fb_base_page += pages_in_vram;
+	if (z_base_block < base_block)
+		z_base_page += pages_in_vram;
+
+	last_page_x = (width - 1) >> layout.page_width_log2;
+	last_page_y = (height - 1) >> layout.page_height_log2;
+	last_page   = base_page + last_page_x + last_page_y * page_stride;
+	/* a misaligned base may straddle one more (accuracy not needed) */
+	if (base_block % PGS_BLOCKS_PER_PAGE)
+		last_page++;
+
+	last_page -= base_page;
+	fb_base_page -= base_page;
+	z_base_page -= base_page;
+
+	*color_feedback = last_page >= fb_base_page;
+	*depth_feedback = last_page >= z_base_page;
+}
+
+pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+	uint32_t row_length_64, uint32_t psm)
+{
+	const uint32_t blocks_per_page = PGS_PAGE_SIZE / 256;
+	pgs_page_rect rect;
+	LocalDataStructure layout;
+	uint32_t page_stride, fixed_page_offset_x, fixed_page_offset_y, block_offset, max_block_x, max_block_y;
+	int single_page_rect;
+
+	memset(&rect, 0, sizeof(rect));
+	if (!width || !height)
+		return rect;
+
+	/* pages are 64x32, 64x64, 128x64 and 128x128 for 32, 16, 8 and 4 bits */
+	page_stride = psm == PSMT4 || psm == PSMT8 ? (row_length_64 >> 1) : row_length_64;
+	layout      = get_data_structure(psm);
+
+	rect.base_page   = base_256 / blocks_per_page;
+	rect.page_stride = page_stride;
+	rect.write_mask  = pgs_psm_word_write_mask(psm);
+
+	fixed_page_offset_x = x >> layout.page_width_log2;
+	fixed_page_offset_y = y >> layout.page_height_log2;
+	rect.base_page += fixed_page_offset_x + page_stride * fixed_page_offset_y;
+	x -= fixed_page_offset_x << layout.page_width_log2;
+	y -= fixed_page_offset_y << layout.page_height_log2;
+
+	/* an offset pages cannot account for is more width and height; with
+	 * no straddle, the lower blocks can be masked out */
+	width += x;
+	height += y;
+
+	rect.page_width  = ((width - 1) >> layout.page_width_log2) + 1;
+	rect.page_height = ((height - 1) >> layout.page_height_log2) + 1;
+
+	/* a base not page aligned may straddle: the overlap considered */
+	block_offset = base_256 % blocks_per_page;
+
+	/* the highest block seen in the spill region */
+	max_block_x = ((width - 1) >> layout.block_width_log2) % blocks_per_page;
+	max_block_y = ((height - 1) >> layout.block_height_log2) % blocks_per_page;
+
+	/* straddle within a page, and fine tracking of a one-page rect */
+	single_page_rect = rect.page_width == 1 && rect.page_height == 1;
+
+	if (block_offset != 0 || single_page_rect)
+	{
+		const uint32_t min_block_x = x >> layout.block_width_log2;
+		const uint32_t min_block_y = y >> layout.block_height_log2;
+		const uint64_t block_mask  = swizzle_block_mask_PS2(block_offset, min_block_x, min_block_y,
+			max_block_x - min_block_x + 1, max_block_y - min_block_y + 1, psm);
+		const uint32_t hi_mask = (uint32_t)(block_mask >> 32);
+		const uint32_t lo_mask = (uint32_t)block_mask;
+
+		if (hi_mask == 0)
+		{
+			/* no straddle */
+			if (single_page_rect)
+				rect.block_mask = lo_mask;
+		}
+		else if (single_page_rect && lo_mask == 0)
+		{
+			/* only the second page read (Z swizzles): the base moved */
+			rect.base_page++;
+			rect.block_mask = hi_mask;
+		}
+		else
+		{
+			/* straddle: each row of pages reaches one more */
+			rect.page_width++;
+		}
+	}
+
+	/* straddling pages: the whole pages taken, blocks no use then */
+	if (!rect.block_mask)
+		rect.block_mask = UINT32_MAX;
+
+	return rect;
+}
+
+int pgs_triangle_is_parallelogram_candidate(const VertexPosition *pos, const VertexAttribute *attr,
+	const int32_t *lo, const int32_t *hi, uint64_t prim, pgs_prim_order *out_order)
+{
+	const uint32_t type = PGS_PRIM_PRIM(prim);
+	pgs_prim_order order;
+	int32_t ab_x, ab_y, ac_x, ac_y, bc_x, bc_y;
+	int64_t area, cos_angle;
+
+	if (PGS_PRIM_AA1(prim) && type != PGS_PRIM_SPRITE && type != PGS_PRIM_POINT)
+		return 0;
+
+	/* flat Q */
+	if (PGS_PRIM_FST(prim) == 0 && PGS_PRIM_TME(prim))
+		if (attr[0].q != attr[1].q || attr[1].q != attr[2].q)
+			return 0;
+
+	/* flat Z */
+	if (pos[0].z != pos[1].z || pos[1].z != pos[2].z)
+		return 0;
+
+	/* flat fog, if enabled */
+	if (PGS_PRIM_FGE(prim))
+		if (attr[0].fog != attr[1].fog || attr[1].fog != attr[2].fog)
+			return 0;
+
+	/* flat RGBA, IIP or not: it is still used, just not interpolated */
+	if (attr[0].rgba != attr[1].rgba || attr[1].rgba != attr[2].rgba)
+		return 0;
+
+	ab_x = pos[1].pos.x - pos[0].pos.x;
+	ab_y = pos[1].pos.y - pos[0].pos.y;
+	ac_x = pos[2].pos.x - pos[0].pos.x;
+	ac_y = pos[2].pos.y - pos[0].pos.y;
+	bc_x = pos[2].pos.x - pos[1].pos.x;
+	bc_y = pos[2].pos.y - pos[1].pos.y;
+	/* products of two sides span more than 32 bits for a large triangle */
+	area = (int64_t)ab_x * ac_y - (int64_t)ab_y * ac_x;
+	if (area < 0)
+		area = -area;
+	/* only a right-angled triangle's area matches its box's */
+	if (area != (int64_t)(hi[0] - lo[0]) * (hi[1] - lo[1]))
+		return 0;
+
+	if (ab_x != 0 && ab_y != 0)
+	{
+		/* AB the diagonal, C provoking: its corner 90 degrees, which the
+		 * area alone does not make sure of */
+		order.x = 2; order.y = 1; order.z = 0;
+		cos_angle = (int64_t)ac_x * bc_x + (int64_t)ac_y * bc_y;
+	}
+	else if (ac_x != 0 && ac_y != 0)
+	{
+		/* AC the diagonal, B provoking */
+		order.x = 1; order.y = 2; order.z = 0;
+		cos_angle = (int64_t)ac_x * ab_x + (int64_t)ac_y * ab_y;
+	}
+	else
+	{
+		/* not on the diagonal: A provoking */
+		order.x = 0; order.y = 1; order.z = 2;
+		cos_angle = (int64_t)ac_x * ab_x + (int64_t)ac_y * ab_y;
+	}
+	if (cos_angle != 0)
+		return 0;
+
+	/* the diagonal's points chosen invariantly, to match them up */
+	if (pos[order.y].pos.x > pos[order.z].pos.x)
+	{
+		const int32_t t = order.y;
+		order.y = order.z;
+		order.z = t;
+	}
+
+	*out_order = order;
+	return 1;
+}
+
+int pgs_triangles_form_parallelogram(const VertexPosition *pos, const VertexAttribute *attr,
+	const pgs_prim_order *order, const VertexPosition *last_pos, const VertexAttribute *last_attr,
+	const pgs_prim_order *last_order, uint64_t prim)
+{
+	const VertexPosition *const pos0 = &pos[order->x];
+	const VertexPosition *const pos1 = &pos[order->y];
+	const VertexPosition *const pos2 = &pos[order->z];
+	const VertexAttribute *const attr0 = &attr[order->x];
+	const VertexAttribute *const attr1 = &attr[order->y];
+	const VertexAttribute *const attr2 = &attr[order->z];
+	const VertexAttribute *const last_attr0 = &last_attr[last_order->x];
+	const VertexAttribute *const last_attr1 = &last_attr[last_order->y];
+	const VertexAttribute *const last_attr2 = &last_attr[last_order->z];
+	ivec2 pos3;
+
+	pos3.x = pos1->pos.x + pos2->pos.x - pos0->pos.x;
+	pos3.y = pos1->pos.y + pos2->pos.y - pos0->pos.y;
+
+	if (!pgs_ivec2_eq(&pos3, &last_pos[last_order->x].pos) || !pgs_ivec2_eq(&pos1->pos, &last_pos[last_order->y].pos)
+		|| !pgs_ivec2_eq(&pos2->pos, &last_pos[last_order->z].pos))
+		return 0;
+
+	if (pos[0].z != last_pos[0].z)
+		return 0;
+	if (!PGS_PRIM_FST(prim) && PGS_PRIM_TME(prim) && attr[0].q != last_attr[0].q)
+		return 0;
+	if (PGS_PRIM_FGE(prim) && attr[0].fog != last_attr[0].fog)
+		return 0;
+	if (attr[0].rgba != last_attr[0].rgba)
+		return 0;
+
+	if (PGS_PRIM_TME(prim))
+	{
+		if (PGS_PRIM_FST(prim))
+		{
+			uint16_t uv3[2];
+			uv3[0] = (uint16_t)(attr1->uv.x + attr2->uv.x - attr0->uv.x);
+			uv3[1] = (uint16_t)(attr1->uv.y + attr2->uv.y - attr0->uv.y);
+			if (!pgs_u16vec2_eq(uv3, &last_attr0->uv) || !pgs_u16vec2_eq(&attr1->uv, &last_attr1->uv)
+				|| !pgs_u16vec2_eq(&attr2->uv, &last_attr2->uv))
+				return 0;
+		}
+		else
+		{
+			/* a very small error accepted: under a subtexel at 1k x 1k.
+			 * Float compares, so a NaN stays unequal to itself. The
+			 * divide by Q needs no guard: nothing becomes an integer,
+			 * a zero Q with a nonzero numerator is an infinity that
+			 * fails, and a zero numerator a NaN that passes, rightly,
+			 * since a zero numerator IS the parallelogram condition. A
+			 * NaN Q never gets here: the flat-Q compares rejected it. */
+			const float st3_error_x =
+				(float)fabs((attr2->st.x + attr1->st.x - attr0->st.x - last_attr0->st.x) / attr0->q);
+			const float st3_error_y =
+				(float)fabs((attr2->st.y + attr1->st.y - attr0->st.y - last_attr0->st.y) / attr0->q);
+
+			if (attr1->st.x != last_attr1->st.x || attr1->st.y != last_attr1->st.y || attr2->st.x != last_attr2->st.x
+				|| attr2->st.y != last_attr2->st.y || st3_error_x > 1e-4f || st3_error_y > 1e-4f)
+				return 0;
+		}
+	}
+
+	return 1;
+}

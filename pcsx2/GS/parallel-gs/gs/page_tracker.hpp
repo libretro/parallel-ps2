@@ -8,6 +8,7 @@
 #include "intrusive_hash_map.hpp"
 #include "hash.hpp"
 #include "image.hpp"
+#include "pgs_util.h"
 
 namespace ParallelGS
 {
@@ -91,15 +92,8 @@ struct PageState
 	bool short_term_listed = false;
 };
 
-struct PageRect
-{
-	uint32_t base_page;
-	uint32_t page_width;
-	uint32_t page_height;
-	uint32_t page_stride;
-	uint32_t block_mask;
-	uint32_t write_mask;
-};
+/* (the C's, pgs_util.h) */
+typedef pgs_page_rect PageRect;
 
 struct PageRectCLUT : PageRect
 {

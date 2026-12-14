@@ -36,6 +36,9 @@
 # pgs_parallelogram_equiv : the scalar rewrite of the two gs_util predicates
 #                     must agree with the muglm form, float path included --
 #                     NaN, +/-0 and infinity all appear in the inputs.
+# pgs_util_equiv    : pgs_util.c (paraLLEl-GS's page rects, texture extents,
+#                     feedback and parallelogram tests, and the header's
+#                     block mask) against the C++ it replaces.
 # pgs_kick_bench    : ns/vertex per candidate.
 # pgs_bank_splice   : puts a rebuilt SPIR-V module back into the shader
 #                     bank, or takes one out; checked here by a splice that
@@ -60,7 +63,7 @@ set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 PGS="$ROOT/pcsx2/GS/parallel-gs"
-INC="-I$DIR -I$PGS/gs"
+INC="-I$DIR -I$PGS/gs -I$ROOT/libretro/libretro-common/include"
 
 for CC in gcc clang; do
 	command -v "$CC" >/dev/null 2>&1 || continue
@@ -182,6 +185,11 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_queue_equiv"
 	"$DIR/pgs_prim_record_equiv"
 	"$DIR/pgs_parallelogram_equiv"
+	case $CXX in clang++) CC=clang ;; *) CC=gcc ;; esac
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_util.c" -o "$DIR/pgs_util.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_util_equiv"
+	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv"
 	"$DIR/pgs_kick_bench" 2500 25
 	done
 done
@@ -204,6 +212,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 		qemu-aarch64 "$DIR/a_$t"
 		rm -f "$DIR/a_$t"
 	done
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_util.c" -o "$DIR/a_pgs_util.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_util_equiv" "$DIR/pgs_util_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_util_equiv"
+	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv"
 else
 	echo
 	echo "skipping aarch64 lane (no cross toolchain or qemu)"

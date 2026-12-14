@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2024 Arntzen Software AS
-// SPDX-FileContributor: Hans-Kristian Arntzen
-// SPDX-FileContributor: Runar Heyer
-// SPDX-License-Identifier: LGPL-3.0+
+/* SPDX-FileCopyrightText: 2024 Arntzen Software AS */
+/* SPDX-FileContributor: Hans-Kristian Arntzen */
+/* SPDX-FileContributor: Runar Heyer */
+/* SPDX-License-Identifier: LGPL-3.0+ */
 
 #ifndef SWIZZLE_UTILS_H_
 #define SWIZZLE_UTILS_H_
@@ -13,7 +13,18 @@
  * as xxh3.h. These helpers want internal linkage in C++. */
 #ifdef __cplusplus
 #define PGS_INLINE static inline
+#define PGS_SWIZZLE_HOST 1
 namespace ParallelGS {
+#elif defined(__STDC__) || defined(_MSC_VER)
+/* (the core's C: internal linkage, unused ones not warned about) */
+#if defined(__GNUC__)
+#define PGS_INLINE static __inline__ __attribute__((unused))
+#elif defined(_MSC_VER)
+#define PGS_INLINE static __inline
+#else
+#define PGS_INLINE static
+#endif
+#define PGS_SWIZZLE_HOST 1
 #else
 #define PGS_INLINE
 #endif
@@ -183,118 +194,71 @@ PGS_INLINE bool is_palette_format(uint format)
 	return is_palette;
 }
 
-#ifdef __cplusplus
-template <typename Func>
-static inline uint64_t swizzle_block_iterate_mask(
-		uint base_block,
-		uint base_block_x, uint base_block_y,
-		uint num_block_x, uint num_block_y,
-		const Func &func)
-{
-	uint64_t block_mask = 0;
-	for (uint y = 0; y < num_block_y; y++)
-	{
-		for (uint x = 0; x < num_block_x; x++)
-		{
-			uint block_x = base_block_x + x;
-			uint block_y = base_block_y + y;
-			uint block_index = func(base_block, block_x, block_y);
-			block_mask |= 1ull << block_index;
-		}
-	}
-	return block_mask;
-}
-
+#ifdef PGS_SWIZZLE_HOST
+/* The blocks a rect of blocks covers in a page, as bits of a mask: block
+ * (x, y)'s index in its page by the format's layout, from base_block on.
+ * The depth formats' XOR comes after the block offset (FF X's glass
+ * shatter: it matters for texture uploads, not for rendering). */
 PGS_INLINE uint64_t swizzle_block_mask_PS2(uint base_block, uint base_block_x, uint base_block_y,
                                        uint num_block_x, uint num_block_y,
                                        uint storage_format)
 {
-	uint64_t block_mask;
+	uint64_t block_mask = 0;
+	uint layout, xor_mask, x, y;
 
 	switch (storage_format)
 	{
-	// Just assume default here since this is the "sane" swizzle layout.
+	/* (the default: the sane layout) */
 	default:
-	case PSMCT32:
-	case PSMCT24:
-	case PSMT4HH:
-	case PSMT4HL:
-	case PSMT8H:
-	case PSMT8:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					uint block = ((block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
-					             ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2));
-					return block + base;
-				});
-		break;
-
-	case PSMZ32:
-	case PSMZ24:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					// XOR seems to happen after block offset?
-					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
-					uint block = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
-					             ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
-					block += base;
-					block ^= 0x18;
-					return block;
-				});
-		break;
-
-	case PSMCT16:
-	case PSMT4:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
-					             ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
-					return block + base;
-				});
-		break;
-
+	case PSMCT32: case PSMCT24: case PSMT4HH: case PSMT4HL: case PSMT8H: case PSMT8:
+		layout = 0; xor_mask = 0; break;
+	case PSMZ32: case PSMZ24:
+		layout = 0; xor_mask = 0x18; break;
+	case PSMCT16: case PSMT4:
+		layout = 1; xor_mask = 0; break;
 	case PSMZ16:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					// XOR seems to happen after block offset?
-					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
-					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
-					             ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
-					block += base;
-					block ^= 0x18;
-					return block;
-				});
-		break;
-
+		layout = 1; xor_mask = 0x18; break;
 	case PSMCT16S:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
-					             ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
-					return block + base;
-				});
-		break;
-
+		layout = 2; xor_mask = 0; break;
 	case PSMZ16S:
-		block_mask = swizzle_block_iterate_mask(
-				base_block, base_block_x, base_block_y, num_block_x, num_block_y,
-				[](uint base, uint block_x, uint block_y) {
-					// XOR seems to happen after block offset?
-					// This doesn't matter for rendering, but does matter for texture uploads (FF X glass shatter).
-					uint block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
-					             ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
-					block += base;
-					block ^= 0x18;
-					return block;
-				});
-		break;
+		layout = 2; xor_mask = 0x18; break;
 	}
 
+	/* Only a block's low three bits of x and y place it, so eight or more
+	 * in a row cover them all: the same mask as eight from 0. (A rect
+	 * wider than its page's spill region gives a count that wrapped past
+	 * zero; walked block by block that was some four billion of them.) */
+	if (num_block_x >= 8)
+	{
+		base_block_x = 0;
+		num_block_x  = 8;
+	}
+	if (num_block_y >= 8)
+	{
+		base_block_y = 0;
+		num_block_y  = 8;
+	}
+
+	for (y = 0; y < num_block_y; y++)
+	{
+		for (x = 0; x < num_block_x; x++)
+		{
+			const uint block_x = base_block_x + x;
+			const uint block_y = base_block_y + y;
+			uint block;
+			if (layout == 0)
+				block = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
+				        ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
+			else if (layout == 1)
+				block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
+				        ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
+			else
+				block = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
+				        ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
+			block = (block + base_block) ^ xor_mask;
+			block_mask |= (uint64_t)1 << block;
+		}
+	}
 	return block_mask;
 }
 
@@ -342,6 +306,7 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 	if (storage_format == PSMT4 || storage_format == PSMT8)
 		page_stride >>= 1;
 
+	{ /* (a scope: C89 declares at the top of one) */
 	uint page_index = page_y * page_stride + page_x;
 
 	uint block_x = (x & (data_structure.page_width - 1)) >> data_structure.block_width_log2;
@@ -367,12 +332,13 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 	{
 		const uint bytes_per_pixel = 4;
 
-		// x2 y1 x1 y0 x0
+		/* x2 y1 x1 y0 x0 */
 		uint block_index = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
 		                   ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
 		block_index += block_offset;
 
-		// x2 x1 y0 x0
+		{
+		/* x2 x1 y0 x0 */
 		uint pixel_index =
 				(pixel_x & 0x1u) | ((pixel_y & 0x1u) << 1) | ((pixel_x & 0x2u) << 1) | ((pixel_x & 0x4u) << 1);
 
@@ -380,6 +346,7 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 2;
 		break;
+		}
 	}
 
 	case PSMZ32:
@@ -387,15 +354,16 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 	{
 		const uint bytes_per_pixel = 4;
 
-		// ~x2 ~y1 x1 y0 x0
+		/* ~x2 ~y1 x1 y0 x0 */
 		uint block_index = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
 		                   ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
 		block_index += block_offset;
 
-		// XOR seems to happen after offsets. (FF X glass shatter).
+		/* XOR seems to happen after offsets. (FF X glass shatter). */
 		block_index ^= 0x18;
 
-		// x2 x1 y0 x0
+		{
+		/* x2 x1 y0 x0 */
 		uint pixel_index =
 				(pixel_x & 0x1u) | ((pixel_y & 0x1u) << 1) | ((pixel_x & 0x2u) << 1) | ((pixel_x & 0x4u) << 1);
 
@@ -403,18 +371,20 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 2;
 		break;
+		}
 	}
 
 	case PSMCT16:
 	{
 		const uint bytes_per_pixel = 2;
 
-		// y2 x1 y1 x0 y0
+		/* y2 x1 y1 x0 y0 */
 		uint block_index = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
 		                   ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
 		block_index += block_offset;
 
-		// x2 x1 y0 x0 x3
+		{
+		/* x2 x1 y0 x0 x3 */
 		uint pixel_index = ((pixel_x & 0x8u) >> 3) | ((pixel_x & 0x1u) << 1) | ((pixel_y & 0x1u) << 2) |
 						   ((pixel_x & 0x2u) << 2) | ((pixel_x & 0x4u) << 2);
 
@@ -422,19 +392,21 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   block_index * block_size + column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 1;
 		break;
+		}
 	}
 
 	case PSMZ16:
 	{
 		const uint bytes_per_pixel = 2;
 
-		// ~y2 ~x1 y1 x0 y0
+		/* ~y2 ~x1 y1 x0 y0 */
 		uint block_index = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
 		                   ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
 		block_index += block_offset;
 		block_index ^= 0x18;
 
-		// x2 x1 y0 x0 x3
+		{
+		/* x2 x1 y0 x0 x3 */
 		uint pixel_index = ((pixel_x & 0x8u) >> 3) | ((pixel_x & 0x1u) << 1) | ((pixel_y & 0x1u) << 2) |
 						   ((pixel_x & 0x2u) << 2) | ((pixel_x & 0x4u) << 2);
 
@@ -442,18 +414,20 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 1;
 		break;
+		}
 	}
 
 	case PSMCT16S:
 	{
 		const uint bytes_per_pixel = 2;
 
-		// x1 y1 y2 x0 y0
+		/* x1 y1 y2 x0 y0 */
 		uint block_index = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
 		                   ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
 		block_index += block_offset;
 
-		// x2 x1 y0 x0 x3
+		{
+		/* x2 x1 y0 x0 x3 */
 		uint pixel_index = ((pixel_x & 0x8u) >> 3) | ((pixel_x & 0x1u) << 1) | ((pixel_y & 0x1u) << 2) |
 						   ((pixel_x & 0x2u) << 2) | ((pixel_x & 0x4u) << 2);
 
@@ -461,19 +435,21 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   block_index * block_size + column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 1;
 		break;
+		}
 	}
 
 	case PSMZ16S:
 	{
 		const uint bytes_per_pixel = 2;
 
-		// ~x1 ~y1 y2 x0 y0
+		/* ~x1 ~y1 y2 x0 y0 */
 		uint block_index = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | (block_y & 0x4u) |
 						   ((block_y & 0x2u) << 2) | ((block_x & 0x2u) << 3);
 		block_index += block_offset;
 		block_index ^= 0x18;
 
-		// x2 x1 y0 x0 x3
+		{
+		/* x2 x1 y0 x0 x3 */
 		uint pixel_index = ((pixel_x & 0x8u) >> 3) | ((pixel_x & 0x1u) << 1) | ((pixel_y & 0x1u) << 2) |
 						   ((pixel_x & 0x2u) << 2) | ((pixel_x & 0x4u) << 2);
 
@@ -481,16 +457,18 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 					   column_index * column_size + pixel_index * bytes_per_pixel;
 		buffer_index = (buffer_index & vram_mask) >> 1;
 		break;
+		}
 	}
 
 	case PSMT8:
 	{
-		// x2 y1 x1 y0 x0 (same as PSMCT32)
+		/* x2 y1 x1 y0 x0 (same as PSMCT32) */
 		uint block_index = (block_x & 0x1u) | ((block_y & 0x1u) << 1) | ((block_x & 0x2u) << 1) |
 		                   ((block_y & 0x2u) << 2) | ((block_x & 0x4u) << 2);
 		block_index += block_offset;
 
-		// (x2^y1)^c0 x1 y0 x0 x4 y1
+		{
+		/* (x2^y1)^c0 x1 y0 x0 x4 y1 */
 		uint pixel_index = ((pixel_y & 0x2u) >> 1) | ((pixel_x & 0x8u) >> 2) | ((pixel_x & 0x1u) << 2) |
 						   ((pixel_y & 0x1u) << 3) | ((pixel_x & 0x2u) << 3) |
 						   ((((pixel_x & 0x4u) << 3) ^ ((pixel_y & 0x2u) << 4)) ^ (column_index & 0x1u) << 5);
@@ -498,30 +476,34 @@ PGS_INLINE uint swizzle_PS2(uint x, uint y, uint base_pointer, uint page_stride,
 		buffer_index =
 				page_index * PGS_PAGE_ALIGNMENT_BYTES + block_index * block_size +
 				column_index * column_size + pixel_index;
-		buffer_index = buffer_index & vram_mask; // Byte address
+		buffer_index = buffer_index & vram_mask; /* Byte address */
 		break;
+		}
 	}
 
 	case PSMT4:
 	{
-		// y2 x1 y1 x0 y0 (same as PSMCT16)
+		/* y2 x1 y1 x0 y0 (same as PSMCT16) */
 		uint block_index = (block_y & 0x1u) | ((block_x & 0x1u) << 1) | ((block_y & 0x2u) << 1) |
 						   ((block_x & 0x2u) << 2) | ((block_y & 0x4u) << 2);
 		block_index += block_offset;
 
-		// (x2^y1)^c0 x1 y0 x0 x4 x3 y1
+		{
+		/* (x2^y1)^c0 x1 y0 x0 x4 x3 y1 */
 		uint pixel_index = ((pixel_y & 0x2u) >> 1) | ((pixel_x & 0x8u) >> 2) | ((pixel_x & 0x10u) >> 2) |
 						   ((pixel_x & 0x1u) << 3) | ((pixel_y & 0x1u) << 4) | ((pixel_x & 0x2u) << 4) |
 						   ((((pixel_x & 0x4u) << 4) ^ ((pixel_y & 0x2u) << 5)) ^ (column_index & 0x1u) << 6);
 
 		buffer_index = ((page_index * PGS_PAGE_ALIGNMENT_BYTES + block_index * block_size +
 						 column_index * column_size) << 1) + pixel_index;
-		buffer_index = buffer_index & ((vram_mask << 1) | 1); // Nibble address
+		buffer_index = buffer_index & ((vram_mask << 1) | 1); /* Nibble address */
 		break;
+		}
 	}
 	}
 
 	return buffer_index;
+	}
 }
 
 #ifdef __cplusplus
