@@ -30,9 +30,9 @@
 #include "../../GSDrawingContext.h"
 #include "../../gs_cvt.h"
 #include "../Common/gs_vertex.h"
-#include "../../gs_vector_sse2.h"
 
 #ifdef GS_CVT_X86
+#include "../../gs_vector_sse2.h"
 typedef __m128 rs_v;
 #define rs_vload(p) _mm_load_ps(p)
 #define rs_vstore(p, v) _mm_store_ps(p, v)

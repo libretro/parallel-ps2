@@ -14,9 +14,15 @@
 #include "GSVertexKick.h"
 #include "gs_cvt.h"
 
-/* The format table (GSLocalMemoryMultiISA.c's) */
+/* The format table (GSLocalMemoryMultiISA.c's). C++ already has it from
+ * GSLocalMemory.h, as GSLocalMemoryPsm, whose base is the attributes: a
+ * second declaration with the C type would conflict there. */
+#ifdef __cplusplus
+#define GSS_PSM(psm) (static_cast<gs_psm_attr*>(&gs_lm_psm_table[(psm)]))
+#else
 extern gs_lm_psm gs_lm_psm_table[64];
 #define GSS_PSM(psm) (&gs_lm_psm_table[(psm)].attr)
+#endif
 
 /* Inlined at every call, so a handler's constant primitive, auto flush
  * and index order fold the way the templates they were did */

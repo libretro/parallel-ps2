@@ -12,6 +12,9 @@
 #ifndef GS_VECTOR_SSE2_H
 #define GS_VECTOR_SSE2_H
 
+/* x86 only: on any other target the header is empty */
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+
 #if defined(_MSC_VER)
 #include <intrin.h>
 #define GS_SSE2_INLINE static __forceinline
@@ -264,5 +267,7 @@ GS_SSE2_INLINE double gs_sse2_rint_sd(double d)
 	return _mm_cvtsd_f64(_mm_or_pd(_mm_andnot_pd(sign, t), _mm_and_pd(x, sign)));
 }
 #endif
+
+#endif /* x86 */
 
 #endif
