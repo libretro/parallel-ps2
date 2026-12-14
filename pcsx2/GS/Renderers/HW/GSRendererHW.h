@@ -79,10 +79,16 @@ private:
 	}
 	bool DetectDoubleHalfClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_double_half_clear(AsC(), &no_rt, &no_ds); }
 	bool DetectStripedDoubleClear(bool& no_rt, bool& no_ds) { return gs_hw_detect_striped_double_clear(AsC(), &no_rt, &no_ds); }
-	bool WriteDepthIntoColourMemory(bool no_rt, bool& no_ds);
-	bool FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GSVector4i& r, u32 zval);
+	bool WriteDepthIntoColourMemory(bool no_rt, bool& no_ds) { return gs_hw_write_depth_into_colour_memory(AsC(), no_rt, &no_ds); }
+	bool FillDepthWriteIntoTarget(GSTextureCache::Target* rt, const GSVector4i& r, u32 zval)
+	{
+		return gs_hw_fill_depth_write_into_target(AsC(), rt, reinterpret_cast<const gs_recti*>(&r), zval);
+	}
 	bool DetectRedundantBufferClear(bool& no_rt, bool& no_ds, u32 fm_mask) { return gs_hw_detect_redundant_buffer_clear(AsC(), &no_rt, &no_ds, fm_mask); }
-	bool TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Target* ds, bool preserve_rt_color, bool preserve_depth);
+	bool TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Target* ds, bool preserve_rt_color, bool preserve_depth)
+	{
+		return gs_hw_try_target_clear(AsC(), rt, ds, preserve_rt_color, preserve_depth);
+	}
 	void SetNewFRAME(u32 bp, u32 bw, u32 psm) { gs_hw_set_new_frame(AsC(), bp, bw, psm); }
 	void SetNewZBUF(u32 bp, u32 psm) { gs_hw_set_new_zbuf(AsC(), bp, psm); }
 

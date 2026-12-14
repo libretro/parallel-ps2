@@ -21,6 +21,9 @@
 #include "GS/Renderers/HW/GSRendererHWState.h"
 #include "GS/Renderers/HW/GSTCCache.h"
 #include "GS/Renderers/HW/GSTCTargetFind.h"
+#include "GS/Renderers/HW/GSTCTargets.h"
+#include "GS/Renderers/HW/GSTCRelayout.h"
+#include "GS/Renderers/Common/GSDeviceBase.h"
 
 /* (reference.cpp's, as C sees them; C++ references are pointers) */
 void ref_replace_vertices_with_sprite_uv(gs_renderer_hw* r, const gs_recti* rect, const gs_recti* uv_rect,
@@ -32,6 +35,8 @@ bool ref_detect_striped_double_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds
 bool ref_detect_redundant_buffer_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds, u32 fm_mask);
 bool ref_detect_double_half_clear(gs_renderer_hw* r, bool* no_rt, bool* no_ds);
 void ref_clear_gs_local_memory(gs_renderer_hw* r, const gs_offset* off, const gs_recti* rc, u32 vert_color);
+bool ref_try_target_clear(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, bool preserve_rt_color, bool preserve_depth);
+bool ref_write_depth_into_colour_memory(gs_renderer_hw* r, bool no_rt, bool* no_ds);
 bool ref_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
 	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp);
 
@@ -61,7 +66,13 @@ static u32 rnd(void);
 static u32 rnd_n(u32 n);
 static u64 rnd64(void);
 static const u32 s_fpsm[4];
-static gs_tc_target* s_script[8];
+static int s_script[8]; /* a target's index, or -1 for none */
+/* Each side its own copy of the case's targets, and each target a
+ * texture of its own (a GSTexture's common part, room for the rest) */
+#define HWC_TEX_BYTES 512
+static gs_tc_target s_tside[2][3];
+static gs_texture* s_tex[2][4];
+static int s_cur; /* the side asking: 0 the C, 1 the C++ */
 static u32 s_asked;
 static u32 s_lookups; /* the hash */
 static void hwc_hash(u32 v)
@@ -74,7 +85,10 @@ static gs_tc_target* hwc_answer(u32 a, u32 b, u32 c, u32 d)
 	hwc_hash(b);
 	hwc_hash(c);
 	hwc_hash(d);
-	return s_script[s_asked++ & 7];
+	{
+		const int k = s_script[s_asked++ & 7];
+		return k < 0 ? NULL : &s_tside[s_cur][k];
+	}
 }
 gs_tc_target* gs_tc_target_with_shared_bits(gs_fast_list* const lists[2], u32 BP, u32 PSM)
 {
@@ -150,6 +164,158 @@ void gs_state_push_draw_transfer(struct gs_state* st, const gs_upload_queue* q)
 	hwc_hash(q->zero_clear ? 71u : 73u);
 }
 
+/* A target or texture of either side, by its index (-1: neither) */
+static u32 hwc_target_id(const gs_tc_target* t)
+{
+	int k, i;
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < 3; i++)
+			if (t == &s_tside[k][i])
+				return 1000u * (u32)k + (u32)i;
+	return 0xffffffffu;
+}
+static u32 hwc_tex_id(const void* t)
+{
+	int k, i;
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < 4; i++)
+			if (t == (const void*)s_tex[k][i])
+				return (u32)i; /* (the same on both sides) */
+	return 0xffffffffu;
+}
+static u32 hwc_fbits(float f)
+{
+	u32 u;
+	memcpy(&u, &f, 4);
+	return u;
+}
+gs_tc_target* gs_tc_find_colour_under_depth_write(gs_fast_list* const lists[2], u32 zbp, u32 bw, u32 zpsm, const int r[4])
+{
+	(void)lists;
+	hwc_hash(79u);
+	hwc_hash((u32)r[0]);
+	hwc_hash((u32)r[1]);
+	hwc_hash((u32)r[2]);
+	hwc_hash((u32)r[3]);
+	return hwc_answer(zbp, bw, zpsm, 83u);
+}
+static u32 s_widen_ok;
+bool gs_tc_widen_target(gs_tc_target* t, int new_width)
+{
+	hwc_hash(89u);
+	hwc_hash(hwc_target_id(t) % 1000u);
+	hwc_hash((u32)new_width);
+	return (s_widen_ok & 1u) != 0;
+}
+void gs_tc_target_update_validity(gs_tc_target* t, const int r[4], bool can_resize)
+{
+	hwc_hash(97u);
+	hwc_hash(hwc_target_id(t) % 1000u);
+	hwc_hash((u32)r[0]);
+	hwc_hash((u32)r[1]);
+	hwc_hash((u32)r[2]);
+	hwc_hash((u32)r[3]);
+	hwc_hash(can_resize ? 101u : 103u);
+}
+/* The device: a render target made (the fill texel), stretched, recycled */
+static gs_device s_dev;
+static struct gs_device_ops s_dev_ops;
+gs_device* g_gs_device_c = &s_dev;
+static int s_rt_fail;
+static u32 s_fills; /* fill texels made: the depth write reaching the GPU */
+gs_texture* gs_device_create_render_target(gs_device* dev, int w, int h, unsigned format, bool clear)
+{
+	s_fills++;
+	hwc_hash(dev == &s_dev ? 107u : 109u);
+	hwc_hash((u32)w);
+	hwc_hash((u32)h);
+	hwc_hash(format);
+	hwc_hash(clear ? 113u : 127u);
+	if (s_rt_fail)
+		return NULL;
+	memset(s_tex[s_cur][3], 0, HWC_TEX_BYTES);
+	return s_tex[s_cur][3];
+}
+void gs_device_recycle(gs_device* dev, gs_texture* t)
+{
+	hwc_hash(dev == &s_dev ? 131u : 137u);
+	hwc_hash(hwc_tex_id(t));
+	/* the texel's clear, as the fill set it */
+	if (t)
+	{
+		hwc_hash(t->m_state);
+		hwc_hash(t->m_clear_value.color);
+	}
+}
+static void hwc_stretch_rect_mask(gs_device* dev, gs_texture* sTex, const gs_rectf* sRect, gs_texture* dTex,
+	const gs_rectf* dRect, bool red, bool green, bool blue, bool alpha, int shader)
+{
+	hwc_hash(dev == &s_dev ? 139u : 149u);
+	hwc_hash(hwc_tex_id(sTex));
+	hwc_hash(hwc_fbits(sRect->x));
+	hwc_hash(hwc_fbits(sRect->y));
+	hwc_hash(hwc_fbits(sRect->z));
+	hwc_hash(hwc_fbits(sRect->w));
+	hwc_hash(hwc_tex_id(dTex));
+	hwc_hash(hwc_fbits(dRect->x));
+	hwc_hash(hwc_fbits(dRect->y));
+	hwc_hash(hwc_fbits(dRect->z));
+	hwc_hash(hwc_fbits(dRect->w));
+	hwc_hash((red ? 1u : 0u) | (green ? 2u : 0u) | (blue ? 4u : 0u) | (alpha ? 8u : 0u));
+	hwc_hash((u32)shader);
+}
+
+/* Both sides' copies of the case's targets, and their textures */
+static void sides_from_targets(void)
+{
+	int k, i;
+	for (k = 0; k < 2; k++)
+	{
+		for (i = 0; i < 4; i++)
+		{
+			memset(s_tex[k][i], 0, HWC_TEX_BYTES);
+			if (i < 3)
+			{
+				s_tex[k][i]->m_format = (u8)((rnd_n(8) == 0) ? GS_TEX_DEPTH_STENCIL : GS_TEX_COLOR);
+				s_tex[k][i]->m_state  = (u8)rnd_n(3);
+			}
+		}
+		/* (the same draws on both sides) */
+		if (k == 1)
+			for (i = 0; i < 3; i++)
+			{
+				s_tex[1][i]->m_format = s_tex[0][i]->m_format;
+				s_tex[1][i]->m_state  = s_tex[0][i]->m_state;
+			}
+		for (i = 0; i < 3; i++)
+		{
+			s_tside[k][i] = s_targets[i];
+			s_tside[k][i].m_texture = (GS_TC_TEX*)s_tex[k][i];
+			s_tside[k][i].m_dirty.items = NULL;
+		}
+	}
+}
+
+/* What the targets were left as, and their textures' clears */
+static int targets_same(void)
+{
+	int i;
+	for (i = 0; i < 3; i++)
+	{
+		const gs_tc_target* a = &s_tside[0][i];
+		const gs_tc_target* b = &s_tside[1][i];
+		const gs_texture* ta  = s_tex[0][i];
+		const gs_texture* tb  = s_tex[1][i];
+		if (a->m_alpha_max != b->m_alpha_max || a->m_alpha_min != b->m_alpha_min || a->m_alpha_range != b->m_alpha_range
+			|| a->m_rt_alpha_scale != b->m_rt_alpha_scale || a->m_dirty.count != b->m_dirty.count
+			|| a->m_valid_rgb != b->m_valid_rgb || a->m_valid_alpha_low != b->m_valid_alpha_low
+			|| a->m_valid_alpha_high != b->m_valid_alpha_high
+			|| ta->m_state != tb->m_state || ta->m_clear_value.color != tb->m_clear_value.color)
+			return 0;
+	}
+	return 1;
+}
+
 /* The case's targets and the order they answer in */
 static void make_targets(void)
 {
@@ -176,7 +342,7 @@ static void make_targets(void)
 		v->w = v->y + 1 + (int)rnd_n(1024);
 	}
 	for (i = 0; i < 8; i++)
-		s_script[i] = (rnd_n(3) == 0) ? NULL : &s_targets[rnd_n(3)];
+		s_script[i] = (rnd_n(3) == 0) ? -1 : (int)rnd_n(3);
 }
 
 #define VCAP 64
@@ -469,6 +635,103 @@ static void steer_mem_clear(side* s)
 	rr->w = rr->y + (int)rnd_n(512 - (u32)rr->y);
 }
 
+/* A draw clearing its targets on the GPU: one colour and depth mostly,
+ * its rect covering the targets' valid rects or not, alpha around 0x80,
+ * dithering on or off, the depth range either way */
+static void steer_target_clear(side* s)
+{
+	struct gs_state* g  = &s->r->gs;
+	gs_hw_cached_ctx* c = &s->r->hw.m_cached_ctx;
+	gs_recti* rr        = (gs_recti*)&g->m_r;
+	u32 i, v;
+	/* colour and depth constant, or the colour only, or neither */
+	g->m_vt.m_eq.value = (rnd_n(4) == 0) ? ((rnd() & 1) ? GS_VT_EQ_RGBA : rnd()) : 0xffffffffu;
+	s_dev.m_features.clip_control = rnd() & 1;
+	GSConfig.Dithering = rnd_n(3);
+	g->m_draw_env      = &g->m_env;
+	g->m_env.DTHE.DTHE = rnd() & 1;
+	g->m_env.DIMX.U64  = (rnd() & 1) ? rnd64() : 0;
+	c->FRAME.PSM = s_fpsm[rnd_n(4)];
+	c->ZBUF.PSM  = s_zpsm[rnd_n(4)];
+	s->prim->ABE = rnd_n(4) == 0;
+	v = rnd();
+	if (rnd() & 1)
+		v = (v & 0x00FFFFFFu) | ((0x7Eu + rnd_n(5)) << 24); /* alpha by 0x80 */
+	for (i = 0; i < VCAP; i++)
+		s->vtx[i].w[2] = v;
+	for (i = 0; i < 3; i++)
+	{
+		gs_tc_target* t = &s_targets[i];
+		const gs_recti* vr = (const gs_recti*)&t->m_valid;
+		t->m_TEX0.PSM       = (i == 2) ? s_zpsm[rnd_n(4)] : s_fpsm[rnd_n(4)];
+		t->m_32_bits_fmt    = (rnd() & 1) != 0;
+		t->m_rt_alpha_scale = (rnd() & 1) != 0;
+		t->m_alpha_range    = (rnd() & 1) != 0;
+		t->m_dirty.count    = rnd_n(4);
+		if (rnd_n(10) == 0)
+			((gs_recti*)&t->m_valid)->z = vr->x; /* none valid, its width */
+		/* the draw over all of it, or short of it */
+		if (i == 0 || (rnd() & 1))
+		{
+			rr->x = vr->x - (int)rnd_n(2);
+			rr->y = vr->y - (int)rnd_n(2);
+			rr->z = vr->z + (int)rnd_n(2) - ((rnd_n(6) == 0) ? 1 : 0);
+			rr->w = vr->w + (int)rnd_n(2);
+			/* ending left of the valid rect, but wide enough past it */
+			if (rnd_n(8) == 0)
+				rr->z = vr->x - 1 - (int)rnd_n(8);
+		}
+	}
+}
+
+/* A sprite of one depth over whole Z pages, always passing, written; the
+ * frame on other pages or the same; targets a fill can take */
+static void steer_depth_write(side* s)
+{
+	struct gs_state* g  = &s->r->gs;
+	gs_hw_cached_ctx* c = &s->r->hw.m_cached_ctx;
+	gs_recti* rr        = (gs_recti*)&g->m_r;
+	const u32 vm        = GS_STATE_LM(g)->m_vm_bytes;
+	u32 i, z;
+	c->ZBUF.PSM  = (rnd_n(8) == 0) ? s_zpsm[rnd_n(4)] : (rnd() & 1) ? PSMZ32 : PSMZ24;
+	c->ZBUF.ZMSK = rnd_n(10) == 0;
+	c->TEST.ZTST = (rnd_n(10) == 0) ? rnd_n(4) : ZTST_ALWAYS;
+	c->TEST.ATE  = rnd_n(10) == 0;
+	g->m_env.SCANMSK.MSK = (rnd_n(10) == 0) ? 2 : 0;
+	g->m_vt.m_primclass  = (rnd_n(10) == 0) ? GS_TRIANGLE_CLASS : GS_SPRITE_CLASS;
+	g->m_vt.m_eq.value   = (rnd_n(10) == 0) ? 0 : 0xffffffffu;
+	g->m_primitive_covers_without_gaps = (rnd_n(10) == 0) ? (int)rnd_n(3) : GS_GAPS_FULL_COVER;
+	c->FRAME.FBP = (rnd() & 1) ? c->ZBUF.ZBP + (u32)rnd_n(3) : rnd_n(512);
+	s->ctx->offset.zb = gs_offset_make(&gs_lm_psm_table[c->ZBUF.PSM].attr.info, gs_zbuf_block_for_memory(&c->ZBUF, vm),
+		c->FRAME.FBW, c->ZBUF.PSM);
+	/* whole 64x32 pages, inside the frame's width mostly */
+	rr->x = 64 * (int)rnd_n(c->FRAME.FBW);
+	rr->y = 32 * (int)rnd_n(4);
+	rr->z = rr->x + 64 * (1 + (int)rnd_n(3));
+	rr->w = rr->y + 32 * (1 + (int)rnd_n(4));
+	if (rnd_n(10) == 0)
+		rr->z -= 8;
+	z = rnd();
+	s->vtx[1].f.XYZ.Z = z;
+	s_widen_ok = rnd();
+	s_rt_fail  = rnd_n(10) == 0;
+	for (i = 0; i < 3; i++)
+	{
+		gs_tc_target* t = &s_targets[i];
+		t->m_TEX0.PSM       = (rnd_n(6) == 0) ? PSMCT16 : (rnd() & 1) ? PSMCT32 : PSMCT24;
+		t->m_TEX0.TBW       = (rnd() & 1) ? c->FRAME.FBW : 1 + rnd_n(12);
+		/* at the Z's first page or before it, on a page or not */
+		t->m_base_block     = ((gs_zbuf_page_for_memory(&c->ZBUF, vm) - rnd_n(3) + ((rnd_n(6) == 0) ? 1 + rnd_n(2) : 0)) << 5)
+			| ((rnd_n(8) == 0) ? 3u : 0u);
+		t->m_rt_alpha_scale = rnd_n(4) == 0;
+		t->m_scale          = (rnd() & 1) ? 1.0f : (rnd() & 1) ? 2.0f : 1.5f;
+		t->m_unscaled_size.x = 64 * (1 + (int)rnd_n(12));
+		t->m_unscaled_size.y = 32 * (1 + (int)rnd_n(16));
+	}
+	for (i = 0; i < 8; i++)
+		s_script[i] = (rnd_n(5) == 0) ? -1 : (int)rnd_n(3);
+}
+
 /* The contexts the same, but for the padding after each offset's last
  * field, which a C++ GSOffset copy zeroes and a C gs_offset copy leaves */
 static int ctx_same(const gs_drawing_context* a, const gs_drawing_context* b)
@@ -505,7 +768,7 @@ static void compare(const side* a, const side* b, u32 seed, const char* what, lo
 }
 
 static long s_checks, s_fails;
-static u32 s_rewrites, s_found[9], s_mem_cases;
+static u32 s_rewrites, s_found[11], s_mem_cases;
 
 int main(int argc, char** argv)
 {
@@ -519,6 +782,13 @@ int main(int argc, char** argv)
 		memcpy(&gs_lm_psm_table[i].attr, &gs_psm[i], sizeof(gs_psm[i]));
 	side_init(&c);
 	side_init(&ref);
+	for (i = 0; i < 4; i++)
+	{
+		s_tex[0][i] = (gs_texture*)memalign_alloc(64, HWC_TEX_BYTES);
+		s_tex[1][i] = (gs_texture*)memalign_alloc(64, HWC_TEX_BYTES);
+	}
+	s_dev.m_ops = &s_dev_ops;
+	s_dev_ops.stretch_rect_mask = hwc_stretch_rect_mask;
 	/* both local memories the same random bytes, kept the same after */
 	s_rng = 0x1234567890abcdefull;
 	for (i = 0; i < HWC_VM_BYTES / 4; i++)
@@ -526,7 +796,9 @@ int main(int argc, char** argv)
 	memcpy(c.vm, ref.vm, HWC_VM_BYTES);
 	for (seed = 1; seed <= n; seed++)
 	{
-		const u32 which = (seed % 100 == 7 || seed % 100 == 8) ? 7 : (seed % 100 == 9 || seed % 100 == 10) ? 8 : seed % 7;
+		const u32 m100 = seed % 100;
+		const u32 which = (m100 == 7 || m100 == 8) ? 7 : (m100 == 9 || m100 == 10) ? 8 : (m100 == 11 || m100 == 12) ? 10
+			: (m100 >= 13 && m100 < 23) ? 9 : seed % 7;
 		u32 ra = 0, rb = 0, la, lb;
 		bool art = false, ads = false, brt = false, bds = false;
 		s_rng = 0x9e3779b97f4a7c15ull ^ ((u64)seed * 0x2545F4914F6CDD1Dull);
@@ -535,9 +807,15 @@ int main(int argc, char** argv)
 		make_targets();
 		if (which == 6)
 			steer_double_half(&ref);
-		if (which >= 7)
+		if (which == 7 || which == 8 || which == 10)
 			steer_mem_clear(&ref);
+		if (which == 9)
+			steer_target_clear(&ref);
+		if (which == 10)
+			steer_depth_write(&ref);
 		side_copy(&c, &ref);
+		sides_from_targets();
+		s_cur     = 0;
 		s_asked   = 0;
 		s_lookups = 0;
 		switch (which)
@@ -586,6 +864,7 @@ int main(int argc, char** argv)
 				la = s_lookups;
 				s_lookups = 0;
 				s_asked   = 0;
+				s_cur     = 1;
 				rb = ref_detect_striped_double_clear(ref.r, &brt, &bds);
 				lb = s_lookups;
 				break;
@@ -611,8 +890,37 @@ int main(int argc, char** argv)
 				la = s_lookups;
 				s_lookups = 0;
 				s_asked   = 0;
+				s_cur     = 1;
 				rb = ref_try_gs_mem_clear(ref.r, nrt, prt, irt, rte, nds, pz, iz, dse);
 				lb = s_lookups;
+				break;
+			}
+			case 9:
+			{
+				/* targets of either side's own, or none */
+				const int ki = (int)rnd_n(4), kd = (int)rnd_n(4);
+				const bool prt = rnd_n(4) == 0, pd = rnd_n(4) == 0;
+				ra = gs_hw_try_target_clear(c.r, ki < 3 ? &s_tside[0][ki] : NULL, kd < 3 ? &s_tside[0][kd] : NULL, prt, pd);
+				rb = ref_try_target_clear(ref.r, ki < 3 ? &s_tside[1][ki] : NULL, kd < 3 ? &s_tside[1][kd] : NULL, prt, pd);
+				la = lb = 0;
+				if (!targets_same() && s_fails++ < 12)
+					printf("FAIL seed %u case 9: the targets differ\n", seed);
+				break;
+			}
+			case 10:
+			{
+				const bool nrt = (rnd() & 1) != 0;
+				art = brt = false;
+				ads = bds = rnd_n(8) == 0;
+				ra = gs_hw_write_depth_into_colour_memory(c.r, nrt, &ads);
+				la = s_lookups;
+				s_lookups = 0;
+				s_asked   = 0;
+				s_cur     = 1;
+				rb = ref_write_depth_into_colour_memory(ref.r, nrt, &bds);
+				lb = s_lookups;
+				if (!targets_same() && s_fails++ < 12)
+					printf("FAIL seed %u case 10: the targets differ\n", seed);
 				break;
 			}
 			case 6:
@@ -623,6 +931,7 @@ int main(int argc, char** argv)
 				la = s_lookups;
 				s_lookups = 0;
 				s_asked   = 0;
+				s_cur     = 1;
 				rb = ref_detect_double_half_clear(ref.r, &brt, &bds);
 				lb = s_lookups;
 				break;
@@ -633,6 +942,7 @@ int main(int argc, char** argv)
 				la = s_lookups;
 				s_lookups = 0;
 				s_asked   = 0;
+				s_cur     = 1;
 				rb = ref_detect_redundant_buffer_clear(ref.r, &brt, &bds, fm);
 				lb = s_lookups;
 				break;
@@ -640,7 +950,7 @@ int main(int argc, char** argv)
 		}
 		if (which < 4 || which == 7)
 			la = lb = 0;
-		if (which >= 7)
+		if (which == 7 || which == 8 || which == 10)
 		{
 			s_mem_cases++;
 			if (memcmp(c.vm, ref.vm, HWC_VM_BYTES) != 0)
@@ -657,13 +967,15 @@ int main(int argc, char** argv)
 			printf("FAIL seed %u case %u: C %u %d %d (%u), C++ %u %d %d (%u)\n", seed, which, ra, art, ads, la,
 				rb, brt, bds, lb);
 		compare(&c, &ref, seed,
-			which == 4 ? "striped" : which == 5 ? "redundant" : which == 6 ? "double half" : which >= 7 ? "mem clear" : "replace/set",
+			which == 4 ? "striped" : which == 5 ? "redundant" : which == 6 ? "double half" : which == 9 ? "target clear"
+			: which == 10 ? "depth write" : which >= 7 ? "mem clear" : "replace/set",
 			&s_fails);
 	}
 	side_free(&c);
 	side_free(&ref);
 	printf("%s: gshwclear, %u draws, %u detected (striped %u, redundant %u, double half %u), %u memory clears (%u whole), "
-		"%ld checks, %ld differ\n",
-		s_fails ? "FAIL" : "PASS", n, s_rewrites, s_found[4], s_found[5], s_found[6], s_mem_cases, s_found[8], s_checks, s_fails);
+		"%u target clears, %u depth writes (%u fills), %ld checks, %ld differ\n",
+		s_fails ? "FAIL" : "PASS", n, s_rewrites, s_found[4], s_found[5], s_found[6], s_mem_cases, s_found[8], s_found[9],
+		s_found[10], s_fills / 2, s_checks, s_fails);
 	return s_fails != 0;
 }

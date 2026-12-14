@@ -5,7 +5,8 @@
  * their members its fields; the texture cache's lookups and invalidate are
  * the ones the C calls (driver.c's stand-ins). Cut from GSRendererHW.cpp
  * at b4f8907d3 (DetectDoubleHalfClear at 7b90eb3a7, TryGSMemClear and
- * ClearGSLocalMemory at e441a4770). */
+ * ClearGSLocalMemory at e441a4770; TryTargetClear, WriteDepthIntoColourMemory
+ * and FillDepthWriteIntoTarget at ae61524ff). */
 #include <stdlib.h>
 #include "common/Pcsx2Defs.h"
 #include "common/MathUtils.h"
@@ -17,6 +18,9 @@
 #include "GS/Renderers/HW/GSTCCache.h"
 #include "GS/Renderers/HW/GSTCDisplay.h"
 #include "GS/Renderers/HW/GSTCInvalidate.h"
+#include "GS/Renderers/HW/GSTCTargets.h"
+#include "GS/Renderers/HW/GSTCRelayout.h"
+#include "GS/Renderers/Common/GSDevice.h"
 
 static const gs_tc_target* ref_shared_bits(u32 bp, u32 psm)
 {
@@ -643,4 +647,260 @@ extern "C" bool ref_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserv
 	}
 
 	return ((invalidate_rt || no_rt) && (invalidate_z || no_ds));
+}
+
+/* --- the GPU target clear, the depth written into colour --- */
+static gs_tc_target* ref_find_colour_under(u32 zbp, u32 bw, u32 zpsm, const GSVector4i& rc)
+{
+	return gs_tc_find_colour_under_depth_write(g_tc->lists, zbp, bw, zpsm, rc.v);
+}
+static void ref_invalidate_video_mem_keep(const GSOffset& off, const GSVector4i& rc, bool target, const gs_tc_target* keep)
+{
+	gs_tc_invalidate_write(gs_tc_invalidate_env_of(g_tc), off.bp(), off.bw(), off.psm(), rc.v, target, keep, 0);
+}
+
+extern "C" bool ref_fill_depth_write_into_target(gs_renderer_hw* r, gs_tc_target* rt, const GSVector4i& rc_, u32 zval)
+{
+	if (m_mem.m_vm_bytes == 2u * VM_SIZE &&
+		gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) >= 512u)
+		return false;
+
+	enum { MAX_FILL_RECTS = 32 };
+	GSVector4i rects[MAX_FILL_RECTS];
+	const bool keep_alpha = (m_cached_ctx.ZBUF.PSM == PSMZ24);
+	const GSVector2i pgs = GSLocalMemory::m_psm[PSMCT32].pgs;
+	const u32 fbw = m_cached_ctx.FRAME.FBW;
+	const u32 tbw = pcsx2_max_u(rt->m_TEX0.TBW, 1u);
+	const u32 tpage = rt->m_base_block >> 5;
+	GSTexture* fill;
+	GSVector4i pr;
+	u32 n = 0;
+	u32 i;
+	u32 zpage;
+	u32 rel;
+	int need_w = 0;
+	int px;
+	int py;
+	int x;
+	int y;
+
+	if ((rt->m_TEX0.PSM != PSMCT32 && rt->m_TEX0.PSM != PSMCT24) || !rt->m_texture ||
+		static_cast<GSTexture*>(rt->m_texture)->GetFormat() != GSTexture::Format::Color || (rt->m_base_block & (GS_BLOCKS_PER_PAGE - 1)) ||
+		(!keep_alpha && rt->m_rt_alpha_scale))
+		return false;
+
+	for (py = rc_.y / pgs.y; py < rc_.w / pgs.y; py++)
+	{
+		for (px = rc_.x / pgs.x; px < rc_.z / pgs.x; px++)
+		{
+			zpage = gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) + (u32)py * fbw + (u32)px;
+			if (zpage < tpage)
+				return false;
+			rel = zpage - tpage;
+			x = (int)(rel % tbw) * pgs.x;
+			y = (int)(rel / tbw) * pgs.y;
+			if (y + pgs.y > rt->m_unscaled_size.y)
+				return false;
+			if (x + pgs.x > need_w)
+				need_w = x + pgs.x;
+			pr = GSVector4i(x, y, x + pgs.x, y + pgs.y);
+			if (n && rects[n - 1].x == pr.x && rects[n - 1].z == pr.z && rects[n - 1].w == pr.y)
+				rects[n - 1].w = pr.w;
+			else if (n && rects[n - 1].y == pr.y && rects[n - 1].w == pr.w && rects[n - 1].z == pr.x)
+				rects[n - 1].z = pr.z;
+			else if (n == MAX_FILL_RECTS)
+				return false;
+			else
+				rects[n++] = pr;
+		}
+	}
+
+	if (n == 0 || (need_w > rt->m_unscaled_size.x && !gs_tc_widen_target(rt, need_w)))
+		return false;
+
+	fill = g_gs_device->CreateRenderTarget(1, 1, GSTexture::Format::Color, false);
+	if (!fill)
+		return false;
+	g_gs_device->ClearRenderTarget(fill, zval);
+	for (i = 0; i < n; i++)
+	{
+		g_gs_device->StretchRect(fill, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), rt->m_texture,
+			GSVector4(rects[i]) * GSVector4(rt->m_scale), true, true, true, !keep_alpha, ShaderConvert::COPY);
+		gs_tc_target_update_validity(rt, rects[i].v, true);
+	}
+	g_gs_device->Recycle(fill);
+
+	rt->m_valid_rgb = true;
+	if (!keep_alpha)
+	{
+		rt->m_valid_alpha_low = true;
+		rt->m_valid_alpha_high = true;
+	}
+	return true;
+}
+
+extern "C" bool ref_write_depth_into_colour_memory(gs_renderer_hw* r, bool no_rt, bool& no_ds)
+{
+	if (m_mem.m_vm_bytes == 2u * VM_SIZE &&
+		gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) >= 512u)
+		return false;
+
+	u32 frame_pages[GS_MAX_PAGES / 32];
+	const u32 zpsm = m_cached_ctx.ZBUF.PSM;
+	const u32 fbw = m_cached_ctx.FRAME.FBW;
+	const GSVector4i rc_ = m_r;
+	GSVector2i zpgs;
+	GSVector2i fpgs;
+	gs_tc_target* rt;
+	GSUploadQueue write = {};
+	u32 zval;
+	u32 zpage;
+	u32 page;
+	int px;
+	int py;
+	int i;
+
+	if (no_ds || m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTST != ZTST_ALWAYS)
+		return false;
+	if (zpsm != PSMZ32 && zpsm != PSMZ24)
+		return false;
+	if (m_vt.m_primclass != GS_SPRITE_CLASS || !m_vt.m_eq.z ||
+		m_primitive_covers_without_gaps != GS_GAPS_FULL_COVER)
+		return false;
+	/* Pixels the alpha test fails or the scan mask drops write no Z. */
+	if (m_cached_ctx.TEST.ATE || (m_env.SCANMSK.MSK & 2))
+		return false;
+
+	zpgs = GSLocalMemory::m_psm[zpsm].pgs;
+	if (fbw == 0 || rc_.z > (int)(fbw * 64) ||
+		(rc_.x & (zpgs.x - 1)) || (rc_.z & (zpgs.x - 1)) ||
+		(rc_.y & (zpgs.y - 1)) || (rc_.w & (zpgs.y - 1)))
+		return false;
+
+	if (!no_rt)
+	{
+		fpgs = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].pgs;
+		for (i = 0; i < (int)(GS_MAX_PAGES / 32); i++)
+			frame_pages[i] = 0;
+		for (py = rc_.y / fpgs.y; py <= (rc_.w - 1) / fpgs.y; py++)
+		{
+			for (px = rc_.x / fpgs.x; px <= (rc_.z - 1) / fpgs.x; px++)
+			{
+				page = (m_cached_ctx.FRAME.FBP + (u32)py * fbw + (u32)px) & (GS_MAX_PAGES - 1);
+				frame_pages[page >> 5] |= 1u << (page & 31);
+			}
+		}
+		for (py = rc_.y / zpgs.y; py < rc_.w / zpgs.y; py++)
+		{
+			for (px = rc_.x / zpgs.x; px < rc_.z / zpgs.x; px++)
+			{
+				zpage = (gs_zbuf_page_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes) + (u32)py * fbw + (u32)px) & (GS_MAX_PAGES - 1);
+				if (frame_pages[zpage >> 5] & (1u << (zpage & 31)))
+					return false;
+			}
+		}
+	}
+
+	rt = ref_find_colour_under(gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes), fbw, zpsm, rc_);
+	if (!rt)
+		return false;
+
+	zval = gs_hw_constant_clear_depth(r);
+	ref_clear_gs_local_memory(r, m_context->offset.zb, rc_, zval);
+	/* The colour target filled with it on the GPU keeps those pages as
+	 * memory now has them; every other target over them reloads them. */
+	ref_invalidate_video_mem_keep(m_context->offset.zb, rc_, true,
+		ref_fill_depth_write_into_target(r, rt, rc_, zval) ? rt : NULL);
+
+	/* A target made over these pages later loads them from memory. */
+	write.draw = gs_state_n;
+	write.rect = rc_;
+	write.blit.U64 = 0;
+	write.blit.DBP = gs_zbuf_block_for_memory(&m_cached_ctx.ZBUF, m_mem.m_vm_bytes);
+	write.blit.DBW = fbw;
+	write.blit.DPSM = zpsm;
+	write.zero_clear = false;
+	gs_state_push_draw_transfer(&r->gs, &write);
+
+	m_cached_ctx.ZBUF.ZMSK = true;
+	no_ds = true;
+	return true;
+}
+
+extern "C" bool ref_try_target_clear(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, bool preserve_rt_color, bool preserve_depth)
+{
+	if (m_vt.m_eq.rgba != 0xFFFF || !m_vt.m_eq.z)
+		return false;
+
+	bool skip = true;
+	if (rt)
+	{
+		if (!preserve_rt_color && !gs_hw_is_really_dithered(r) && m_r.rintersect(rt->m_valid).eq(rt->m_valid))
+		{
+			const u32 c = gs_hw_constant_clear_color(r);
+			u32 clear_c = c;
+			const bool has_alpha = GSLocalMemory::m_psm[rt->m_TEX0.PSM].trbpp != 24;
+			const bool alpha_one_or_less = has_alpha && (c >> 24) <= 0x80;
+
+			if (rt->m_rt_alpha_scale || alpha_one_or_less)
+			{
+				if (alpha_one_or_less)
+				{
+					/* Stored as a draw stores it, A / 128 as a unorm, so
+					 * every reader of a scaled target sees the same A. */
+					const u32 new_alpha = ((c >> 24) * 255U + 64U) / 128U;
+					clear_c = (clear_c & 0xFFFFFF) | (new_alpha << 24);
+					rt->m_rt_alpha_scale = true;
+				}
+				else
+				{
+					rt->m_rt_alpha_scale = false;
+				}
+			}
+
+			g_gs_device->ClearRenderTarget(rt->m_texture, clear_c);
+			rt->m_dirty.count = 0;
+
+			if (has_alpha)
+			{
+				rt->m_alpha_max = c >> 24;
+				rt->m_alpha_min = c >> 24;
+			}
+
+			if (!rt->m_32_bits_fmt)
+			{
+				rt->m_alpha_max &= 128;
+				rt->m_alpha_min &= 128;
+			}
+			rt->m_alpha_range = false;
+		}
+		else
+			skip = false;
+	}
+
+	if (ds)
+	{
+		if (ds && !preserve_depth && m_r.rintersect(ds->m_valid).eq(ds->m_valid))
+		{
+			const u32 max_z = 0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8);
+			const u32 z = pcsx2_min_u(max_z, m_vertex.buff[1].XYZ.Z);
+			const float d = static_cast<float>(z) * (g_gs_device->Features().clip_control ? 0x1p-32f : 0x1p-24f);
+			g_gs_device->ClearDepth(ds->m_texture, d);
+			ds->m_dirty.count = 0;
+			ds->m_alpha_max = z >> 24;
+			ds->m_alpha_min = z >> 24;
+
+			if (GSLocalMemory::m_psm[ds->m_TEX0.PSM].bpp == 16)
+			{
+				ds->m_alpha_max &= 128;
+				ds->m_alpha_min &= 128;
+			}
+		}
+		else
+		{
+			skip = false;
+		}
+	}
+
+	return skip;
 }

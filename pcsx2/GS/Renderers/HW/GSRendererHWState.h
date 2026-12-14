@@ -356,6 +356,18 @@ void gs_hw_clear_gs_local_memory(gs_renderer_hw* r, const gs_offset* off, const 
  * that the draw writes were (no GPU draw left to do) */
 bool gs_hw_try_gs_mem_clear(gs_renderer_hw* r, bool no_rt, bool preserve_rt, bool invalidate_rt, u32 rt_end_bp,
 	bool no_ds, bool preserve_z, bool invalidate_z, u32 ds_end_bp);
+/* The draw a clear of its whole target(s) on the GPU: rt and ds, unless
+ * preserved, set to the draw's colour and depth where it covers their
+ * valid rects. Whether the draw is left with nothing to do */
+bool gs_hw_try_target_clear(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, bool preserve_rt_color,
+	bool preserve_depth);
+/* A full-cover sprite of one depth, always passing, whose memory a colour
+ * target reads next: the depth written to local memory and into that
+ * target, Z dropped from the draw. Whether it was */
+bool gs_hw_write_depth_into_colour_memory(gs_renderer_hw* r, bool no_rt, bool* no_ds);
+/* rc's pages, as zval, filled into rt on the GPU: whether they could be
+ * (a page-laid 8-bit-a-channel target, widened if need be) */
+bool gs_hw_fill_depth_write_into_target(gs_renderer_hw* r, gs_tc_target* rt, const gs_recti* rc, u32 zval);
 
 /* --- what the draw in hand is (GSRendererHWQuery.c) --------------------- */
 
