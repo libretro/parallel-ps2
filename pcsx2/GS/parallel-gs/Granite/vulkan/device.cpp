@@ -23,6 +23,7 @@
 #define NOMINMAX
 #include "thread_prims.hpp"
 #include "device.hpp"
+#include "render_pass.h"
 #include <retro_spsc.h>
 #include "format.hpp"
 #include "quirks.hpp"
@@ -2719,5 +2720,36 @@ void ViewFactory::free_buffer_view(const CachedBufferView &view)
 {
 	if (view.view)
 		device->get_device_table().vkDestroyBufferView(device->get_device(), view.view, nullptr);
+}
+
+/* --- render passes (render_pass.c makes them) ---------------------------- */
+
+RenderPass::RenderPass(Util::Hash hash, Device *device_, const RenderPassInfo &info)
+	: IntrusiveHashMapEnabled<RenderPass>(hash)
+	, device(device_)
+{
+	VK_ASSERT(info.num_color_attachments);
+	VK_ASSERT(!(info.clear_attachments & info.load_attachments));
+
+	memset(&signature, 0, sizeof(signature));
+	signature.num_color = info.num_color_attachments;
+	for (unsigned i = 0; i < info.num_color_attachments; i++)
+	{
+		VK_ASSERT(info.color_attachments[i]);
+		signature.formats[i] = info.color_attachments[i]->get_format();
+		signature.samples[i] = info.color_attachments[i]->get_image().get_create_info().samples;
+	}
+	samples = signature.samples[0];
+
+	render_pass = granite_render_pass_create(device->get_device(), &device->get_device_table(), signature.num_color,
+	                                         signature.formats, signature.samples, info.clear_attachments,
+	                                         info.load_attachments, info.store_attachments);
+	if (render_pass == VK_NULL_HANDLE)
+		LOGE("Failed to create render pass.");
+}
+
+RenderPass::~RenderPass()
+{
+	granite_render_pass_destroy(device->get_device(), &device->get_device_table(), render_pass);
 }
 }

@@ -597,7 +597,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/util/thread_index.c \
 	$(GRANITE_DIR)/vulkan/sync_pool.c \
 	$(GRANITE_DIR)/vulkan/cmd_pool.c \
-	$(GRANITE_DIR)/vulkan/memory_allocator.c
+	$(GRANITE_DIR)/vulkan/memory_allocator.c \
+	$(GRANITE_DIR)/vulkan/render_pass.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the
@@ -619,7 +620,6 @@ SOURCES_CXX += \
 	$(GRANITE_DIR)/vulkan/descriptor_set.cpp \
 	$(GRANITE_DIR)/vulkan/device.cpp \
 	$(GRANITE_DIR)/vulkan/image.cpp \
-	$(GRANITE_DIR)/vulkan/render_pass.cpp \
 	$(GRANITE_DIR)/vulkan/shader.cpp
 endif
 

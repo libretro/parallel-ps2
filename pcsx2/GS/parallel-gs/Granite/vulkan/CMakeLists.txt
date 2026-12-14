@@ -11,7 +11,7 @@ add_granite_internal_lib(granite-vulkan
         descriptor_set.cpp descriptor_set.hpp
         command_buffer.cpp command_buffer.hpp
         shader.cpp shader.hpp
-        render_pass.cpp render_pass.hpp
+        render_pass.c render_pass.h render_pass.hpp
         buffer.cpp buffer.hpp
         semaphore.hpp
         memory_allocator.c memory_allocator.h memory_allocator.hpp
