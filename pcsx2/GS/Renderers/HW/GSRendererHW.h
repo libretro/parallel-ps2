@@ -296,9 +296,15 @@ public:
 	{
 		return gs_hw_get_vr_depth(AsC(), color, reinterpret_cast<gs_texture**>(depth), encoded, z_scale);
 	}
-	void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r);
-	void InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false);
-	void Move();
+	void InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r)
+	{
+		gs_hw_invalidate_video_mem(AsC(), &BITBLTBUF, r.v);
+	}
+	void InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut = false)
+	{
+		gs_hw_invalidate_local_mem(AsC(), &BITBLTBUF, r.v, clut);
+	}
+	void Move() { gs_hw_move(AsC()); }
 	void Draw();
 
 	void PurgeTextureCache(bool sources, bool targets, bool hash_cache);

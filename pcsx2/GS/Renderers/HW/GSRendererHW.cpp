@@ -40,14 +40,14 @@ static void       hw_update_settings(GSState* gs, const EmuGSOptions* old_config
 static void       hw_update_render_fixes(GSState* gs)      { HW(gs)->UpdateRenderFixes(); }
 static void       hw_vsync(GSState* gs, u32 field, bool registers_written, bool idle_frame) { gs_hw_vsync(HW(gs)->AsC(), field, registers_written, idle_frame); }
 static void       hw_draw(GSState* gs)                     { HW(gs)->Draw(); }
-static void       hw_move(GSState* gs)                     { HW(gs)->Move(); }
+static void       hw_move(GSState* gs)                     { gs_hw_move(HW(gs)->AsC()); }
 static void       hw_purge_texture_cache(GSState* gs, bool sources, bool targets, bool hash_cache) { HW(gs)->PurgeTextureCache(sources, targets, hash_cache); }
 static void       hw_readback_texture_cache(GSState* gs)   { HW(gs)->ReadbackTextureCache(); }
 static void       hw_mem_restored(GSState* gs, const u32* changed) { g_texture_cache->MemRestored(changed); }
 static void       hw_snapshot_targets(GSState* gs, u64 key) { (void)gs; g_texture_cache->SnapshotTargets(key); }
 static bool       hw_can_draw_runs(GSState* gs)            { return HW(gs)->CanDrawRuns(); }
-static void       hw_invalidate_video_mem(GSState* gs, const GIFRegBITBLTBUF* b, const GSVector4i* r) { HW(gs)->InvalidateVideoMem(*b, *r); }
-static void       hw_invalidate_local_mem(GSState* gs, const GIFRegBITBLTBUF* b, const GSVector4i* r, bool clut) { HW(gs)->InvalidateLocalMem(*b, *r, clut); }
+static void       hw_invalidate_video_mem(GSState* gs, const GIFRegBITBLTBUF* b, const GSVector4i* r) { gs_hw_invalidate_video_mem(HW(gs)->AsC(), b, r->v); }
+static void       hw_invalidate_local_mem(GSState* gs, const GIFRegBITBLTBUF* b, const GSVector4i* r, bool clut) { gs_hw_invalidate_local_mem(HW(gs)->AsC(), b, r->v, clut); }
 static bool       hw_can_upscale(GSState* gs)              { return HW(gs)->CanUpscale(); }
 static float      hw_get_upscale_multiplier(GSState* gs)   { return HW(gs)->GetUpscaleMultiplier(); }
 static float      hw_get_texture_scale_factor(GSState* gs) { return HW(gs)->GetTextureScaleFactor(); }
@@ -215,109 +215,6 @@ void GSRendererHW::UpdateSettings(const EmuGSOptions& old_config)
 	SetTCOffset();
 	m_pixel_feedback_ok = g_gs_device && g_gs_device->Features().texture_barrier &&
 		GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
-}
-
-void GSRendererHW::InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r)
-{
-	// This is gross, but if the EE write loops, we need to split it on the 2048 border.
-	GSVector4i rect = r;
-	bool loop_h = false;
-	bool loop_w = false;
-	if (r.w > 2048)
-	{
-		rect.w = 2048;
-		loop_h = true;
-	}
-	if (r.z > 2048)
-	{
-		rect.z = 2048;
-		loop_w = true;
-	}
-	if (loop_h || loop_w)
-	{
-		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM), rect);
-		if (loop_h)
-		{
-			rect.y = 0;
-			rect.w = r.w - 2048;
-		}
-		if (loop_w)
-		{
-			rect.x = 0;
-			rect.z = r.z - 2048;
-		}
-		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM), rect);
-	}
-	else
-		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM), r);
-}
-
-void GSRendererHW::InvalidateLocalMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r, bool clut)
-{
-	/* A CLUT loads from local memory too. */
-	g_texture_cache->FlushParkedRect(m_mem.GetOffset(BITBLTBUF.SBP, BITBLTBUF.SBW, BITBLTBUF.SPSM), r);
-
-	/* A palette the GPU palette path takes is read from its target there;
-	 * any other load reads local memory, which takes the target's data
-	 * below like any read. */
-	if (clut)
-		return;
-
-	const GSUploadQueue* const transfers = DrawTransfers();
-	bool skip = false;
-	// If the EE write overlaps the readback and was done since the last draw, there's no need to read it back.
-	// Dog's life does this.
-	for (u32 i = DrawTransferCount(); i-- > 0;)
-	{
-		const GSUploadQueue* const iter = &transfers[i];
-
-		if (!(iter->draw == s_n && BITBLTBUF.SBP == iter->blit.DBP && iter->blit.DPSM == BITBLTBUF.SPSM && r.eq(iter->rect)))
-			continue;
-		
-		g_texture_cache->InvalidateVideoMem(m_mem.GetOffset(BITBLTBUF.SBP, BITBLTBUF.SBW, BITBLTBUF.SPSM), r);
-		skip = true;
-		break;
-	}
-
-	if (!skip)
-	{
-		const bool recursive_copy = (BITBLTBUF.SBP == BITBLTBUF.DBP) && (m_env.TRXDIR.XDIR == 2);
-		g_texture_cache->InvalidateLocalMem(m_mem.GetOffset(BITBLTBUF.SBP, BITBLTBUF.SBW, BITBLTBUF.SPSM), r, recursive_copy);
-	}
-}
-
-void GSRendererHW::Move()
-{
-	if (m_mv && m_mv(AsC()))
-	{
-		// Handled by HW hack.
-		return;
-	}
-
-	if (m_env.TRXDIR.XDIR == 3)
-		return;
-
-	const int sx = m_env.TRXPOS.SSAX;
-	const int sy = m_env.TRXPOS.SSAY;
-	const int dx = m_env.TRXPOS.DSAX;
-	const int dy = m_env.TRXPOS.DSAY;
-
-	const int w = m_env.TRXREG.RRW;
-	const int h = m_env.TRXREG.RRH;
-
-	/* A move between targets happens there: a copy within a format, or
-	 * element by element when it changes format or moves parts of words. */
-	if (g_texture_cache->Move(m_env.BITBLTBUF.SBP, m_env.BITBLTBUF.SBW, m_env.BITBLTBUF.SPSM, sx, sy,
-			m_env.BITBLTBUF.DBP, m_env.BITBLTBUF.DBW, m_env.BITBLTBUF.DPSM, dx, dy, w, h) ||
-		g_texture_cache->MoveInTargets(m_env.BITBLTBUF.SBP, m_env.BITBLTBUF.SBW, m_env.BITBLTBUF.SPSM, sx, sy,
-			m_env.BITBLTBUF.DBP, m_env.BITBLTBUF.DBW, m_env.BITBLTBUF.DPSM, dx, dy, w, h))
-	{
-		m_env.TRXDIR.XDIR = 3;
-		// Handled entirely in TC, no need to update local memory.
-		return;
-	}
-
-	MoveBase();
 }
 
 void GSRendererHW::Draw()

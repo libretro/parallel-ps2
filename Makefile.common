@@ -146,6 +146,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWOutput.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWGeometry.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWSplitClear.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWTransfer.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSTexturePool.c \

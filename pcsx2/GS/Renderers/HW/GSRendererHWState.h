@@ -392,6 +392,16 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- transfers (GSRendererHWTransfer.c) ---------------------------------- */
+
+/* An EE write into rc of BITBLTBUF's destination: the targets there */
+void gs_hw_invalidate_video_mem(gs_renderer_hw* r, const GIFRegBITBLTBUF* BITBLTBUF, const int rc[4]);
+/* A read of rc of BITBLTBUF's source (clut: a CLUT load): local memory
+ * brought up to date from the targets first */
+void gs_hw_invalidate_local_mem(gs_renderer_hw* r, const GIFRegBITBLTBUF* BITBLTBUF, const int rc[4], bool clut);
+/* A local to local move, between targets where it can be */
+void gs_hw_move(gs_renderer_hw* r);
+
 /* --- draws that go page by page (GSRendererHWSplitClear.c) --------------- */
 
 /* A one page wide FRAME given the width it really has: from the next
