@@ -83,14 +83,14 @@ private:
 	void SwSpriteRender() { gs_renderer_hw_sw_sprite_render(AsC()); }
 	bool CanUseSwSpriteRender() { return gs_renderer_hw_can_use_sw_sprite_render(AsC()); }
 	int IsScalingDraw(GSTextureCache::Source* src, bool no_gaps);
-	ClearType IsConstantDirectWriteMemClear();
-	u32 GetConstantDirectWriteMemClearColor() const;
-	u32 GetConstantDirectWriteMemClearDepth() const;
-	bool IsReallyDithered() const;
-	bool AreAnyPixelsDiscarded() const;
-	bool IsDiscardingDstColor();
-	bool IsDiscardingDstRGB();
-	bool IsDiscardingDstAlpha() const;
+	ClearType IsConstantDirectWriteMemClear() { return (ClearType)gs_hw_constant_direct_write_mem_clear(AsC()); }
+	u32 GetConstantDirectWriteMemClearColor() const { return gs_hw_constant_clear_color(AsC()); }
+	u32 GetConstantDirectWriteMemClearDepth() const { return gs_hw_constant_clear_depth(AsC()); }
+	bool IsReallyDithered() const { return gs_hw_is_really_dithered(AsC()); }
+	bool AreAnyPixelsDiscarded() const { return gs_hw_are_any_pixels_discarded(AsC()); }
+	bool IsDiscardingDstColor() { return gs_hw_is_discarding_dst_color(AsC()); }
+	bool IsDiscardingDstRGB() { return gs_hw_is_discarding_dst_rgb(AsC()); }
+	bool IsDiscardingDstAlpha() const { return gs_hw_is_discarding_dst_alpha(AsC()); }
 	bool TextureCoversWithoutGapsNotEqual();
 
 	enum class CLUTDrawTestResult
@@ -190,10 +190,10 @@ private:
 	bool ContinueSplitClear();
 	void FinishSplitClear();
 
-	bool IsRTWritten();
-	bool IsDepthAlwaysPassing();
-	bool IsUsingCsInBlend();
-	bool IsUsingAsInBlend();
+	bool IsRTWritten() { return gs_hw_is_rt_written(AsC()); }
+	bool IsDepthAlwaysPassing() { return gs_hw_is_depth_always_passing(AsC()); }
+	bool IsUsingCsInBlend() { return gs_hw_is_using_cs_in_blend(AsC()); }
+	bool IsUsingAsInBlend() { return gs_hw_is_using_as_in_blend(AsC()); }
 
 	/* the context registers a draw uses, copied to be changed freely */
 	using HWCachedCtx = GSHWCachedCtx;
@@ -276,10 +276,10 @@ public:
 	bool TestChannelShuffle(GSTextureCache::Target* src) { return gs_hw_test_channel_shuffle(AsC(), src); }
 
 	/// Returns true if the Frame and TEX0 are sharing channels
-	bool ChannelsSharedTEX0FRAME();
+	bool ChannelsSharedTEX0FRAME() { return gs_hw_channels_shared_tex0_frame(AsC()); }
 
 	/// Returns true if the specified texture address matches the frame or Z buffer.
-	bool IsTBPFrameOrZ(u32 tbp, bool frame_only = false);
+	bool IsTBPFrameOrZ(u32 tbp, bool frame_only = false) { return gs_hw_is_tbp_frame_or_z(AsC(), tbp, frame_only); }
 
 	/// Returns true if the draws appear to be a manual deswizzle.
 	void HandleManualDeswizzle();

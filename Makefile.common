@@ -138,6 +138,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSHWEmulate.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWCPU.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWVertex.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWQuery.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSStableGroup.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSRetireRing.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSTexturePool.c \

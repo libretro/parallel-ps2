@@ -319,6 +319,42 @@ void gs_renderer_hw_update_render_fixes(gs_renderer_hw* r);
  * skipdraw range of a draw reading depth or its own frame */
 bool gs_renderer_hw_is_bad_frame(gs_renderer_hw* r);
 
+/* --- what the draw in hand is (GSRendererHWQuery.c) --------------------- */
+
+/* Whether the draw writes its frame: a channel not masked, and the alpha
+ * test, blend or alpha range letting something through */
+bool gs_hw_is_rt_written(gs_renderer_hw* r);
+/* Whether depth needs no reading: the test always passes or fails */
+bool gs_hw_is_depth_always_passing(const gs_renderer_hw* r);
+/* Whether the blend reads Cs / As to a result that is not zero */
+bool gs_hw_is_using_cs_in_blend(gs_renderer_hw* r);
+bool gs_hw_is_using_as_in_blend(gs_renderer_hw* r);
+/* Whether the frame written and the texture share channels */
+bool gs_hw_channels_shared_tex0_frame(gs_renderer_hw* r);
+/* Whether a texture at tbp is the frame (or the depth buffer, unless
+ * frame_only) the draw writes */
+bool gs_hw_is_tbp_frame_or_z(gs_renderer_hw* r, u32 tbp, bool frame_only);
+/* Whether some pixels go unwritten: rows skipped, alpha tested, or
+ * destination alpha read */
+bool gs_hw_are_any_pixels_discarded(const gs_renderer_hw* r);
+/* Whether what the frame held is lost: all of it, its RGB, its alpha */
+bool gs_hw_is_discarding_dst_color(gs_renderer_hw* r);
+bool gs_hw_is_discarding_dst_rgb(gs_renderer_hw* r);
+bool gs_hw_is_discarding_dst_alpha(const gs_renderer_hw* r);
+/* A constant direct write: no clear, a clear, or a clear that still has to
+ * draw (blended or masked); its colour and depth */
+enum
+{
+	GS_HW_NOT_CLEAR = 0,
+	GS_HW_NORMAL_CLEAR,
+	GS_HW_CLEAR_WITH_DRAW
+};
+int gs_hw_constant_direct_write_mem_clear(gs_renderer_hw* r);
+u32 gs_hw_constant_clear_color(const gs_renderer_hw* r);
+u32 gs_hw_constant_clear_depth(const gs_renderer_hw* r);
+/* Whether the draw is dithered to any effect */
+bool gs_hw_is_really_dithered(const gs_renderer_hw* r);
+
 /* --- the per-vertex passes over a draw (GSRendererHWVertex.c) ----------- */
 
 /* Lines or sprites as quads: two triangles a sprite, six indices */

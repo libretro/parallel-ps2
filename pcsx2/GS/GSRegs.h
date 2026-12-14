@@ -578,6 +578,20 @@ REG_END2
 #endif
 REG_END2
 
+/* The ALPHA register's predicates for C, the methods above as functions */
+/* opaque: the output is Cs, As or zero */
+static INLINE bool gs_alpha_is_opaque(const GIFRegALPHA* a)
+{
+	return ((a->A == a->B || (a->C == 2 && a->FIX == 0)) && a->D == 0) || (a->A == 0 && a->B == a->D && a->C == 2 && a->FIX == 0x80);
+}
+static INLINE bool gs_alpha_is_cd_in_blend(const GIFRegALPHA* a) { return (a->A == 1 || a->B == 1 || a->D == 1); }
+static INLINE bool gs_alpha_is_using_cs(const GIFRegALPHA* a) { return (a->A == 0 || a->B == 0 || a->D == 0); }
+static INLINE bool gs_alpha_is_using_as(const GIFRegALPHA* a) { return (a->A != a->B && a->C == 0); }
+static INLINE bool gs_alpha_is_black(const GIFRegALPHA* a)
+{
+	return ((a->C == 2 && a->FIX == 0) || (a->A == 2 && a->A == a->B)) && a->D == 2;
+}
+
 REG64_(GIFReg, BITBLTBUF)
 	u32 SBP   : 14;
 	u32 _PAD1 :  2;
