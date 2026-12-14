@@ -781,12 +781,15 @@ DEPS    := $(SOURCES_CXX:.cpp=.d) $(SOURCES_C:.c=.d)
 # header it includes has to rebuild it like any other object.
 DEPS    += $(MULTI_ISA_OBJECTS:.o=.d)
 
-# The software renderer draws the same picture on every instruction set:
-# its objects, and the vertex trace it draws by, get no multiply-adds
-# fused behind the code's back (the avx2 tier's -mfma, aarch64).
+# The renderers draw the same picture on every instruction set: their
+# objects, and the vertex trace they draw by, get no multiply-adds fused
+# behind the code's back (the avx2 tier's -mfma, aarch64). The hardware
+# renderer's tests hold its C to the C++ with none fused either.
+GS_NO_CONTRACT_OBJECTS := $(filter $(LRPS2_DIR)/GS/Renderers/SW/%.o $(LRPS2_DIR)/GS/Renderers/HW/%.o \
+	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o,$(OBJECTS))
 ifeq (,$(findstring msvc,$(platform)))
-   $(filter $(LRPS2_DIR)/GS/Renderers/SW/%.o $(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o,$(OBJECTS)): CXXFLAGS += -ffp-contract=off
-   $(filter $(LRPS2_DIR)/GS/Renderers/SW/%.o $(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o,$(OBJECTS)): CFLAGS += -ffp-contract=off
+   $(GS_NO_CONTRACT_OBJECTS): CXXFLAGS += -ffp-contract=off
+   $(GS_NO_CONTRACT_OBJECTS): CFLAGS += -ffp-contract=off
 endif
 
 all: $(TARGET)

@@ -713,6 +713,18 @@ set(pcsx2IPUHeaders
 	IPU/yuv2rgb.h
 )
 
+# The renderers draw the same picture on every instruction set: their
+# sources, and the vertex trace they draw by, get no multiply-adds fused
+# behind the code's back (the avx2 tier's -mfma, aarch64), as in the static
+# Makefile. (A source's options come after the target's -ffp-contract=fast,
+# and the last one wins.)
+if(NOT MSVC)
+	set(pcsx2GSNoContractSources ${pcsx2GSSources} ${pcsx2GSSourcesUnshared})
+	list(FILTER pcsx2GSNoContractSources INCLUDE REGEX
+		"^GS/Renderers/(SW|HW)/.*\\.(c|cpp)$|^GS/Renderers/Common/GSVertexTrace.*\\.c$")
+	set_source_files_properties(${pcsx2GSNoContractSources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
+
 # The multi-ISA tier build (sse2/sse4/avx/avx2 unshared libs) is x86-only: it bakes
 # x86 SIMD feature flags into per-tier copies. On aarch64 there is a single NEON
 # tier, so fall through to the else() branch and compile the unshared GS/IPU/SPU2
