@@ -915,6 +915,12 @@ endif
 
 FLAGS   += $(fpic) $(INCFLAGS)
 
+# libretro-common's eventcounts spin no host-timed budget before they
+# park: a core takes no wall clock, and spins no busy wait
+# (RETRO_EVENTCOUNT_FIXED_SPIN, the switch for frame-driven cores; 0 is
+# none). CMakeLists.txt has the same.
+FLAGS += -DRETRO_EVENTCOUNT_FIXED_SPIN=0
+
 FLAGS += $(ENDIANNESS_DEFINES) \
          $(WARNINGS) \
          $(CORE_DEFINE) \

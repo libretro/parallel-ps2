@@ -15,6 +15,12 @@ project(Pcsx2)
 option(PCAP "Build the libpcap ethernet backend for DEV9 (hard-links libpcap on POSIX)" OFF)
 option(PROFILER "Build the per-subsystem wall-time profiler; prints a breakdown every 60 frames. Off by default: no sources, no symbols, no overhead" OFF)
 
+# libretro-common's eventcounts spin no host-timed budget before they
+# park: a core takes no wall clock, and spins no busy wait
+# (RETRO_EVENTCOUNT_FIXED_SPIN, the switch for frame-driven cores; 0 is
+# none). The static Makefile has the same.
+add_compile_definitions(RETRO_EVENTCOUNT_FIXED_SPIN=0)
+
 # Variable to check that people use the good file
 set(TOP_CMAKE_WAS_SOURCED TRUE)
 
