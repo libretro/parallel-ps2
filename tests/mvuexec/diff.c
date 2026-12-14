@@ -544,9 +544,9 @@ static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
  * four-cycle read, Q's pipeline, register allocation carried from one
  * op to the next, an upper and a lower op in one pair. Exact ops alone
  * under the defaults (fp 0), every op under the accuracy options (fp 1),
- * where all of them are exact. FSSET stays out (the note at the end).
- * The flags are read straight after the last pair, then Q is waited for
- * before the E-bit. */
+ * where all of them are exact; both held. FSSET stays out, and ILW/ILWR
+ * from the float ones (the note at the end). The flags are read once
+ * every op's are out, then Q is waited for before the E-bit. */
 int vudiff_seq(int unit, int trials, int verbose, int fp);
 int vudiff_seq(int unit, int trials, int verbose, int fp)
 {
@@ -705,7 +705,7 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 struct vudiff_prog
 {
 	const char* name;
-	u32 code[8][2]; /* lower, upper; 0/0 ends it */
+	u32 code[16][2]; /* lower, upper; 0/0 ends it */
 };
 static const struct vudiff_prog vudiff_progs[] = {
 	/* A divide lands (the earlier SQRT, after the busy-FDIV stall) on
@@ -737,6 +737,20 @@ static const struct vudiff_prog vudiff_progs[] = {
 		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
 		{ 0x800003BFu, UNOP },
 		{ 0, 0 } } },
+	/* CLIP reads fs.xyz whatever its dest field holds: a CLIP.w still
+	 * waits on the SUB that writes vf12.yz, and so does the RSQRT's Q
+	 * landing, timed against it, for the status read */
+	{ "RSQRT, CLIP.w after SUBy", {
+		{ 0x800003BEu | (28u << 16) | (8u << 11) | (1u << 21) | (2u << 23), UNOP }, /* RSQRT Q, vf8y, vf28z */
+		{ LNOP, UNOP },
+		{ LNOP, UNOP },
+		{ LNOP, 0x00c00005u | (20u << 16) | (19u << 11) | (12u << 6) },  /* SUBy vf12yz, vf19, vf20y */
+		{ LNOP, UNOP },
+		{ LNOP, 0x002001FFu | (11u << 16) | (12u << 11) },               /* CLIP.w vf12, vf11 */
+		{ LNOP, UNOP }, { LNOP, UNOP }, { LNOP, UNOP }, { LNOP, UNOP }, { LNOP, UNOP },
+		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },
+		{ 0x800003BFu, UNOP },
+		{ 0, 0 } } },
 };
 
 int vudiff_progs_run(int unit, int trials, int verbose);
@@ -763,12 +777,12 @@ int vudiff_progs_run(int unit, int trials, int verbose)
 			int i;
 			vudiff_seed(unit);
 			memset(vudiff_micro, 0, sizeof(vudiff_micro));
-			for (i = 0; i < 16; i++)
+			for (i = 0; i < 32; i++)
 			{
 				m[i * 2] = LNOP;
 				m[i * 2 + 1] = UNOP;
 			}
-			for (i = 0; i < 8 && (vudiff_progs[p].code[i][0] || vudiff_progs[p].code[i][1]); i++)
+			for (i = 0; i < 16 && (vudiff_progs[p].code[i][0] || vudiff_progs[p].code[i][1]); i++)
 			{
 				m[i * 2] = vudiff_progs[p].code[i][0];
 				m[i * 2 + 1] = vudiff_progs[p].code[i][1];
@@ -813,10 +827,8 @@ int vudiff_all(int trials, int verbose)
 			failures++;
 		if (vudiff_progs_run(unit, trials, verbose))
 			failures++;
-		/* reported: the float sequences still differ in about one in a
-		 * thousand (the note at the end) */
-		if (getenv("MVUEXEC_SEQ"))
-			vudiff_seq(unit, trials * 20, verbose, 1);
+		if (vudiff_seq(unit, trials * 20, verbose, 1))
+			failures++;
 		EmuConfig.Cpu.Recompiler.EnableVuExactMul = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
@@ -866,9 +878,6 @@ int vudiff_all(int trials, int verbose)
  *   is the same; the time is not, and with it when Q and the flags
  *   land. Which the VU does a console test should settle; the float
  *   sequences leave ILW/ILWR out.
- * - Float sequences under the accuracy options (MVUEXEC_SEQ=1): about
- *   one in eighty thousand still differs, on VU0: D/I read on the very
- *   cycle a RSQRT's Q lands after an FMAC stall. Not yet run down.
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.

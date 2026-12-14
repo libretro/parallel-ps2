@@ -212,7 +212,19 @@ static __fi void mVUanalyzeFMAC3(mV, int Fd, int Fs, int Ft)
 static __fi void mVUanalyzeFMAC4(mV, int Fs, int Ft)
 {
 	cFLAG.doFlag = 1;
-	analyzeReg1(mVU, Fs, &mVUup.VF_read[0]);
+	/* CLIP compares fs.xyz against ft.w whatever its dest field holds
+	 * (VUops.c _vuRegsCLIP): a CLIP encoded with another dest still
+	 * waits on fs.x, y and z, as the interpreter has it */
+	if (Fs)
+	{
+		mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].x);
+		mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].y);
+		mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[Fs].z);
+		mVUup.VF_read[0].reg = Fs;
+		mVUup.VF_read[0].x = 1;
+		mVUup.VF_read[0].y = 1;
+		mVUup.VF_read[0].z = 1;
+	}
 	analyzeReg4(mVU, Ft, &mVUup.VF_read[1]);
 }
 
