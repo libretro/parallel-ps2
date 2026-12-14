@@ -122,8 +122,8 @@ private:
 
 	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm);
 
-	void ResetStates();
-	void SetupIA(float target_scale, float sx, float sy);
+	void ResetStates() { gs_hw_reset_states(AsC()); }
+	void SetupIA(float target_scale, float sx, float sy) { gs_hw_setup_ia(AsC(), target_scale, sx, sy); }
 	void EmulateTextureShuffleAndFbmask(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
 	{
 		gs_hw_emulate_texture_shuffle_and_fbmask(AsC(), rt, tex);
@@ -138,15 +138,23 @@ private:
 		gs_hw_emulate_blending(AsC(), rt_alpha_min, rt_alpha_max, DATE, &DATE_PRIMID, &DATE_BARRIER, rt, can_scale_rt_alpha,
 			&new_rt_alpha_scale);
 	}
-	void CleanupDraw(bool invalidate_temp_src);
+	void CleanupDraw(bool invalidate_temp_src) { gs_hw_cleanup_draw(AsC(), invalidate_temp_src); }
 
 	void EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
 			GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTexture*& src_copy);
 	void HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
 		const GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSTextureCache::SourceRegion& source_region,
 		bool& target_region, GSVector2i& unscaled_size, float& scale, GSTexture*& src_copy);
-	bool CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextureCache::Source* tex,
-		const TextureMinMaxResult& tmm);
+	bool CanUseTexIsFB(const GSTextureCache::Target* rt, const GSTextureCache::Source* tex, const TextureMinMaxResult& tmm)
+	{
+		gs_tex_minmax m;
+		m.coverage.x = tmm.coverage.x;
+		m.coverage.y = tmm.coverage.y;
+		m.coverage.z = tmm.coverage.z;
+		m.coverage.w = tmm.coverage.w;
+		m.uses_boundary = tmm.uses_boundary;
+		return gs_hw_can_use_tex_is_fb(AsC(), rt, tex, &m);
+	}
 
 	/* An auto-flushed batch drawn at once (GSState's segments): which
 	 * batches can be, and the draw of one as a run per segment, the copy
@@ -244,7 +252,7 @@ public:
 
 	bool CanUpscale() { return gs_hw_can_upscale(); }
 	float GetUpscaleMultiplier() { return GSConfig.UpscaleMultiplier; }
-	bool VerifyIndices();
+	bool VerifyIndices() { return gs_hw_verify_indices(AsC()); }
 
 	/* the shuffle redrawn as one quad (GSHWShuffle.c) */
 	void ConvertSpriteTextureShuffle(GSTextureCache::Target* rt, GSTextureCache::Source* tex)
@@ -325,9 +333,12 @@ public:
 	void HandleManualDeswizzle() { gs_hw_handle_manual_deswizzle(AsC()); }
 
 	/// Puts the scissor back after a draw moved onto another target's page.
-	void RestoreScissor();
+	void RestoreScissor() { gs_hw_restore_scissor(AsC()); }
 	/// Offsets the current draw, used for RT-in-RT. Offsets are relative to the *current* FBP, not the new FBP.
-	void OffsetDraw(s32 fbp_offset, s32 zbp_offset, s32 xoffset, s32 yoffset);
+	void OffsetDraw(s32 fbp_offset, s32 zbp_offset, s32 xoffset, s32 yoffset)
+	{
+		gs_hw_offset_draw(AsC(), fbp_offset, zbp_offset, xoffset, yoffset);
+	}
 
 	/// Replaces vertices with the specified fullscreen quad.
 	void ReplaceVerticesWithSprite(const GSVector4i& unscaled_rect, const GSVector4i& unscaled_uv_rect,

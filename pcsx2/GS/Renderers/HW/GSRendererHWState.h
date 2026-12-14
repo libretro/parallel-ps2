@@ -392,6 +392,22 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- the draw's set up and clean up (GSRendererHWSetup.c) ---------------- */
+
+/* The indices as the primitive class wants them */
+bool gs_hw_verify_indices(const gs_renderer_hw* r);
+/* The primitives made the topology the device draws, at target_scale
+ * (sx, sy: the pixel's size in the target) */
+void gs_hw_setup_ia(gs_renderer_hw* r, float target_scale, float sx, float sy);
+/* The texture may be read from rt, being drawn (tex-is-fb) */
+bool gs_hw_can_use_tex_is_fb(gs_renderer_hw* r, const gs_tc_target* rt, const gs_tc_source* tex, const gs_tex_minmax* tmm);
+/* The draw's state put back: the scissor, the offsets, the RT source */
+void gs_hw_cleanup_draw(gs_renderer_hw* r, bool invalidate_temp_src);
+void gs_hw_reset_states(gs_renderer_hw* r);
+void gs_hw_restore_scissor(gs_renderer_hw* r);
+/* The draw moved by pages and pixels (RT-in-RT), from the current FBP */
+void gs_hw_offset_draw(gs_renderer_hw* r, s32 fbp_offset, s32 zbp_offset, s32 xoffset, s32 yoffset);
+
 /* --- transfers (GSRendererHWTransfer.c) ---------------------------------- */
 
 /* An EE write into rc of BITBLTBUF's destination: the targets there */

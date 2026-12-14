@@ -376,6 +376,7 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWGeometry.c
 	GS/Renderers/HW/GSRendererHWSplitClear.c
 	GS/Renderers/HW/GSRendererHWTransfer.c
+	GS/Renderers/HW/GSRendererHWSetup.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c
