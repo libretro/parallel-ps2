@@ -673,9 +673,60 @@ static void sw_mad_fields(const u8* src, int src_pitch, int src_w, int src_h, u8
 			sw_mad_field_row(src, src_pitch, slot_h, idx, block, 1, yl, rows[6], w);
 			sw_mad_field_row(src, src_pitch, slot_h, idx, block, 3, yl, rows[7], w);
 			for (k = 0; k < 6; k++)
-				for (x = 0; x < w; x++)
+			{
+				x = 0;
+#if GS_DEVICE_SW_SIMD
+				/* sw_luma four pixels at a time, the same operations in
+				 * the same order */
+				{
+					const __m128i ff  = _mm_set1_epi32(0xFF);
+					const __m128  kr  = _mm_set1_ps(0.299f);
+					const __m128  kg  = _mm_set1_ps(0.587f);
+					const __m128  kb  = _mm_set1_ps(0.114f);
+					const __m128  inv = _mm_set1_ps(1.0f / 255.0f);
+					const u8* row     = rows[2 + k];
+					for (; x + 4 <= w; x += 4)
+					{
+						const __m128i px = _mm_loadu_si128((const __m128i*)(row + x * 4));
+						const __m128  r  = _mm_cvtepi32_ps(_mm_and_si128(px, ff));
+						const __m128  g  = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(px, 8), ff));
+						const __m128  b  = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(px, 16), ff));
+						_mm_storeu_ps(&luma[k * w + x], _mm_mul_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(r, kr),
+							_mm_mul_ps(g, kg)), _mm_mul_ps(b, kb)), inv));
+					}
+				}
+#endif
+				for (; x < w; x++)
 					luma[k * w + x] = sw_luma(sw_load(rows[2 + k], x));
-			for (x = 0; x < w; x++)
+			}
+			x = 0;
+#if GS_DEVICE_SW_SIMD
+			/* The motion at native scale, four pixels at a time: the
+			 * same operations in the same order (the lumas are never
+			 * negative, so no -0 for the absolute values to differ on) */
+			if (block == 1)
+			{
+				const __m128 sign  = _mm_set1_ps(-0.0f);
+				const __m128 zero  = _mm_setzero_ps();
+				const __m128 one   = _mm_set1_ps(1.0f);
+				const __m128 two   = _mm_set1_ps(2.0f);
+				const __m128 three = _mm_set1_ps(3.0f);
+				const __m128 lo    = _mm_set1_ps(0.01f);
+				const __m128 span  = _mm_set1_ps(0.02f);
+				for (; x + 4 <= w; x += 4)
+				{
+					__m128 m = _mm_andnot_ps(sign, _mm_sub_ps(_mm_loadu_ps(&luma[0 * w + x]), _mm_loadu_ps(&luma[1 * w + x])));
+					__m128 t = _mm_andnot_ps(sign, _mm_sub_ps(_mm_loadu_ps(&luma[2 * w + x]), _mm_loadu_ps(&luma[3 * w + x])));
+					m = _mm_max_ps(t, m);
+					t = _mm_andnot_ps(sign, _mm_sub_ps(_mm_loadu_ps(&luma[4 * w + x]), _mm_loadu_ps(&luma[5 * w + x])));
+					m = _mm_max_ps(t, m);
+					t = _mm_div_ps(_mm_sub_ps(m, lo), span);
+					t = _mm_min_ps(_mm_max_ps(t, zero), one);
+					_mm_storeu_ps(&moving[x], _mm_mul_ps(_mm_mul_ps(t, t), _mm_sub_ps(three, _mm_mul_ps(two, t))));
+				}
+			}
+#endif
+			for (; x < w; x++)
 			{
 				float lm[6], m, t;
 				if (block == 1)
@@ -708,7 +759,38 @@ static void sw_mad_fields(const u8* src, int src_pitch, int src_w, int src_h, u8
 		}
 
 		sw_mad_field_row(src, src_pitch, slot_h, idx, block, 1, y, rows[1], w);
-		for (x = 0; x < w; x++)
+		x = 0;
+#if GS_DEVICE_SW_SIMD
+		/* Four pixels at a time, a pixel's four channels to a vector: the
+		 * same operations in the same order, then truncated; the result
+		 * lies in 0..255, which the packs keep */
+		{
+			const __m128i zero = _mm_setzero_si128();
+			const __m128  half = _mm_set1_ps(0.5f);
+			for (; x + 4 <= w; x += 4)
+			{
+				const __m128i p   = _mm_loadu_si128((const __m128i*)(rows[1] + x * 4));
+				const __m128i q   = _mm_loadu_si128((const __m128i*)(rows[0] + x * 4));
+				const __m128i p01 = _mm_unpacklo_epi8(p, zero);
+				const __m128i p23 = _mm_unpackhi_epi8(p, zero);
+				const __m128i q01 = _mm_unpacklo_epi8(q, zero);
+				const __m128i q23 = _mm_unpackhi_epi8(q, zero);
+				const __m128  mv  = _mm_loadu_ps(&moving[x]);
+#define SW_MAD_MIX(pw, qw, lane)                                                         \
+	_mm_cvttps_epi32(_mm_add_ps(_mm_add_ps(_mm_cvtepi32_ps(pw),                          \
+		_mm_mul_ps(_mm_sub_ps(_mm_cvtepi32_ps(qw), _mm_cvtepi32_ps(pw)),                 \
+			_mm_shuffle_ps(mv, mv, _MM_SHUFFLE(lane, lane, lane, lane)))), half))
+				const __m128i r0 = SW_MAD_MIX(_mm_unpacklo_epi16(p01, zero), _mm_unpacklo_epi16(q01, zero), 0);
+				const __m128i r1 = SW_MAD_MIX(_mm_unpackhi_epi16(p01, zero), _mm_unpackhi_epi16(q01, zero), 1);
+				const __m128i r2 = SW_MAD_MIX(_mm_unpacklo_epi16(p23, zero), _mm_unpacklo_epi16(q23, zero), 2);
+				const __m128i r3 = SW_MAD_MIX(_mm_unpackhi_epi16(p23, zero), _mm_unpackhi_epi16(q23, zero), 3);
+#undef SW_MAD_MIX
+				_mm_storeu_si128((__m128i*)(d + x * 4),
+					_mm_packus_epi16(_mm_packs_epi32(r0, r1), _mm_packs_epi32(r2, r3)));
+			}
+		}
+#endif
+		for (; x < w; x++)
 		{
 			const u32 cur  = sw_load(rows[0], x);
 			const u32 prev = sw_load(rows[1], x);
