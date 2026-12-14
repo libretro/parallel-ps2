@@ -369,6 +369,23 @@ bool gs_hw_write_depth_into_colour_memory(gs_renderer_hw* r, bool no_rt, bool* n
  * (a page-laid 8-bit-a-channel target, widened if need be) */
 bool gs_hw_fill_depth_write_into_target(gs_renderer_hw* r, gs_tc_target* rt, const gs_recti* rc, u32 zval);
 
+/* --- a batch drawn as runs (GSRendererHWRuns.c) -------------------------- */
+
+/* Whether an auto-flushed batch goes to the device at once: textured
+ * sprites or triangles reading their own 32/24-bit frame whole, no depth
+ * read, no game hook or CPU draw; the batch's primitives noted */
+bool gs_hw_can_draw_runs(gs_renderer_hw* r);
+/* The batch as a run per segment from a copy of its target (or in place) */
+void gs_hw_render_runs(gs_renderer_hw* r);
+/* The batch read in place, in groups behind texture barriers: false,
+ * nothing drawn, where a primitive reads what it writes or the draw takes
+ * a second pass */
+bool gs_hw_render_runs_in_place(gs_renderer_hw* r);
+/* The copy refreshed over the texels the vertices [vmin, vmax] read */
+void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
+/* A copy of the whole target, read in its place */
+bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
+
 /* --- blending (GSRendererHWBlend.c) --------------------------------------- */
 
 /* How the draw is blended, into m_conf: the GS equation as the GPU's blend

@@ -156,10 +156,10 @@ private:
 	/* An auto-flushed batch drawn at once (GSState's segments): which
 	 * batches can be, and the draw of one as a run per segment, the copy
 	 * of the target it reads refreshed for each run's texels in turn. */
-	void RenderRuns();
-	bool RenderRunsInPlace();
-	bool CopyWholeTargetForRuns();
-	void RefreshRunsCopy(u32 vmin, u32 vmax);
+	void RenderRuns() { gs_hw_render_runs(AsC()); }
+	bool RenderRunsInPlace() { return gs_hw_render_runs_in_place(AsC()); }
+	bool CopyWholeTargetForRuns() { return gs_hw_copy_whole_target_for_runs(AsC()); }
+	void RefreshRunsCopy(u32 vmin, u32 vmax) { gs_hw_refresh_runs_copy(AsC(), vmin, vmax); }
 
 	/* the depth and alpha tests (GSHWEmulate.c) */
 	void EmulateZbuffer(const GSTextureCache::Target* ds) { gs_hw_emulate_zbuffer(AsC(), ds); }
@@ -286,7 +286,7 @@ public:
 	void PurgeTextureCache(bool sources, bool targets, bool hash_cache);
 	void ReadbackTextureCache();
 	GSTexture* LookupPaletteSource(u32 CBP, u32 CPSM, u32 CBW, GSVector2i& offset, float* scale, float* sample, const GSVector2i& size);
-	bool CanDrawRuns();
+	bool CanDrawRuns() { return gs_hw_can_draw_runs(AsC()); }
 
 	/// Called by the texture cache to know for certain whether there is a channel shuffle.
 	bool TestChannelShuffle(GSTextureCache::Target* src) { return gs_hw_test_channel_shuffle(AsC(), src); }
