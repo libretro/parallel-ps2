@@ -7,7 +7,7 @@ add_granite_internal_lib(granite-util
         aligned_alloc.hpp
         bitops.hpp
         enum_cast.hpp
-        hash.hpp
+        hash.h hash.hpp
         intrusive.hpp
         intrusive_list.hpp
         object_pool.hpp

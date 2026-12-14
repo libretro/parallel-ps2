@@ -22,6 +22,7 @@
 
 #define NOMINMAX
 #include "command_buffer.hpp"
+#include "pipeline_hash.h"
 #include "device.hpp"
 #include "format.hpp"
 #include "thread_id.hpp"
@@ -712,70 +713,28 @@ bool CommandBuffer::flush_compute_pipeline_miss(bool synchronous)
 	return true;
 }
 
+/* The pipeline keys: pipeline_hash.c. */
 void CommandBuffer::update_hash_compute_pipeline(DeferredPipelineCompile &compile)
 {
-	Hasher h;
-	h.u64(compile.program->get_hash());
-	h.u64(compile.layout->get_hash());
-
-	// Spec constants.
-	auto &layout = compile.layout->get_resource_layout();
-	uint32_t combined_spec_constant = layout.combined_spec_constant_mask;
-	combined_spec_constant &= get_combined_spec_constant_mask(compile);
-	h.u32(combined_spec_constant);
-	for_each_bit(combined_spec_constant, [&](uint32_t bit) {
-		h.u32(compile.potential_static_state.spec_constants[bit]);
-	});
-
-	if (compile.static_state.state.subgroup_control_size)
-	{
-		h.s32(1);
-		h.u32(compile.static_state.state.subgroup_minimum_size_log2);
-		h.u32(compile.static_state.state.subgroup_maximum_size_log2);
-		h.u32(compile.static_state.state.subgroup_full_group);
-		// Required for Fossilize since we don't know exactly how to lower these requirements to a PSO
-		// without knowing some device state.
-		h.u32(compile.subgroup_size_tag);
-	}
-	else
-		h.s32(0);
-
-	compile.hash = h.get();
+	const auto &state = compile.static_state.state;
+	compile.hash = granite_compute_pipeline_hash(
+			compile.program->get_hash(), compile.layout->get_hash(),
+			compile.layout->get_resource_layout().combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
+			compile.potential_static_state.spec_constants, state.subgroup_control_size,
+			state.subgroup_minimum_size_log2, state.subgroup_maximum_size_log2, state.subgroup_full_group,
+			compile.subgroup_size_tag);
 }
 
 void CommandBuffer::update_hash_graphics_pipeline(DeferredPipelineCompile &compile)
 {
-	Hasher h;
-	auto &layout = compile.layout->get_resource_layout();
-
-	h.u64(compile.compatible_render_pass->get_hash());
-	h.u64(compile.program->get_hash());
-	h.u64(compile.layout->get_hash());
-	h.data(compile.static_state.words, sizeof(compile.static_state.words));
-
-	if (compile.static_state.state.blend_enable && !compile.static_state.state.dynamic_blend_constants)
-	{
-		const auto needs_blend_constant = [](VkBlendFactor factor) {
-			return factor == VK_BLEND_FACTOR_CONSTANT_COLOR || factor == VK_BLEND_FACTOR_CONSTANT_ALPHA;
-		};
-		bool b0 = needs_blend_constant(static_cast<VkBlendFactor>(compile.static_state.state.src_color_blend));
-		bool b1 = needs_blend_constant(static_cast<VkBlendFactor>(compile.static_state.state.src_alpha_blend));
-		bool b2 = needs_blend_constant(static_cast<VkBlendFactor>(compile.static_state.state.dst_color_blend));
-		bool b3 = needs_blend_constant(static_cast<VkBlendFactor>(compile.static_state.state.dst_alpha_blend));
-		if (b0 || b1 || b2 || b3)
-			h.data(reinterpret_cast<const uint32_t *>(compile.potential_static_state.blend_constants),
-			       sizeof(compile.potential_static_state.blend_constants));
-	}
-
-	// Spec constants.
-	uint32_t combined_spec_constant = layout.combined_spec_constant_mask;
-	combined_spec_constant &= get_combined_spec_constant_mask(compile);
-	h.u32(combined_spec_constant);
-	for_each_bit(combined_spec_constant, [&](uint32_t bit) {
-		h.u32(compile.potential_static_state.spec_constants[bit]);
-	});
-
-	compile.hash = h.get();
+	const auto &state = compile.static_state.state;
+	compile.hash = granite_graphics_pipeline_hash(
+			compile.compatible_render_pass->get_hash(), compile.program->get_hash(), compile.layout->get_hash(),
+			compile.static_state.words, sizeof(compile.static_state.words), state.blend_enable,
+			state.dynamic_blend_constants, state.src_color_blend, state.src_alpha_blend, state.dst_color_blend,
+			state.dst_alpha_blend, compile.potential_static_state.blend_constants,
+			compile.layout->get_resource_layout().combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
+			compile.potential_static_state.spec_constants);
 }
 
 /* Blend constants: off the draw path. */
