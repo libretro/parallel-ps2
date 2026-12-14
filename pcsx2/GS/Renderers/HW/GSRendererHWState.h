@@ -392,6 +392,23 @@ void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
+/* --- the draw's geometry (GSRendererHWGeometry.c) ------------------------- */
+
+/* Drawn above native size at all */
+bool gs_hw_can_upscale(void);
+/* A point-sampled sprite above native size, drawn through the sample map */
+bool gs_hw_is_sample_map_draw(gs_renderer_hw* r, const gs_tc_source* tex);
+/* The half-pixel offset the user's setting adds to tex's coordinates */
+void gs_hw_realign_target_texture_coordinate(gs_renderer_hw* r, const gs_tc_source* tex, float half_offset[4]);
+/* What the draw covers, a pixel out each way, at rtscale, in rtsize */
+void gs_hw_compute_bounding_box(gs_renderer_hw* r, const int rtsize[2], float rtscale, int box[4]);
+/* Paving sprites of one size made one sprite (UserHacks_MergePPSprite) */
+void gs_hw_merge_sprite(gs_renderer_hw* r, const gs_tc_source* tex);
+/* The size of the draw's frame that it covers, and of the target it
+ * makes (tex: its texture, or NULL) */
+void gs_hw_get_valid_size(gs_renderer_hw* r, const gs_tc_source* tex, int size[2]);
+void gs_hw_get_target_size(gs_renderer_hw* r, const gs_tc_source* tex, bool can_expand, int size[2]);
+
 /* --- the vsync and what is shown (GSRendererHWOutput.c) ------------------ */
 
 /* A vsync: recent draw transfers kept, the cache aged, the frame's skips

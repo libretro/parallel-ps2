@@ -240,8 +240,8 @@ public:
 	gs_renderer_hw* AsC() { return reinterpret_cast<gs_renderer_hw*>(static_cast<gs_state*>(this)); }
 	const gs_renderer_hw* AsC() const { return reinterpret_cast<const gs_renderer_hw*>(static_cast<const gs_state*>(this)); }
 
-	bool CanUpscale();
-	float GetUpscaleMultiplier();
+	bool CanUpscale() { return gs_hw_can_upscale(); }
+	float GetUpscaleMultiplier() { return GSConfig.UpscaleMultiplier; }
 	bool VerifyIndices();
 
 	/* the shuffle redrawn as one quad (GSHWShuffle.c) */
@@ -258,13 +258,34 @@ public:
 	{
 		gs_hw_detect_texture_shuffle_second_pass(AsC(), rt, tex);
 	}
-	bool IsSampleMapDraw(const GSTextureCache::Source* tex);
-	GSVector4 RealignTargetTextureCoordinate(const GSTextureCache::Source* tex);
-	GSVector4i ComputeBoundingBox(const GSVector2i& rtsize, float rtscale);
-	void MergeSprite(GSTextureCache::Source* tex);
-	float GetTextureScaleFactor();
-	GSVector2i GetValidSize(const GSTextureCache::Source* tex = nullptr);
-	GSVector2i GetTargetSize(const GSTextureCache::Source* tex = nullptr, const bool can_expand = true);
+	bool IsSampleMapDraw(const GSTextureCache::Source* tex) { return gs_hw_is_sample_map_draw(AsC(), tex); }
+	GSVector4 RealignTargetTextureCoordinate(const GSTextureCache::Source* tex)
+	{
+		float o[4];
+		gs_hw_realign_target_texture_coordinate(AsC(), tex, o);
+		return GSVector4(o[0], o[1], o[2], o[3]);
+	}
+	GSVector4i ComputeBoundingBox(const GSVector2i& rtsize, float rtscale)
+	{
+		const int sz[2] = {rtsize.x, rtsize.y};
+		int box[4];
+		gs_hw_compute_bounding_box(AsC(), sz, rtscale, box);
+		return GSVector4i(box[0], box[1], box[2], box[3]);
+	}
+	void MergeSprite(GSTextureCache::Source* tex) { gs_hw_merge_sprite(AsC(), tex); }
+	float GetTextureScaleFactor() { return gs_renderer_hw_texture_scale_factor(AsC()); }
+	GSVector2i GetValidSize(const GSTextureCache::Source* tex = nullptr)
+	{
+		int sz[2];
+		gs_hw_get_valid_size(AsC(), tex, sz);
+		return GSVector2i(sz[0], sz[1]);
+	}
+	GSVector2i GetTargetSize(const GSTextureCache::Source* tex = nullptr, const bool can_expand = true)
+	{
+		int sz[2];
+		gs_hw_get_target_size(AsC(), tex, can_expand, sz);
+		return GSVector2i(sz[0], sz[1]);
+	}
 
 	void Reset(bool hardware_reset);
 	void UpdateSettings(const EmuGSOptions& old_config);
