@@ -298,6 +298,12 @@ typedef struct gs_hw_state
 	void (*m_sw_rasterizer_destroy)(struct gs_rasterizer_list* rl);
 	/* (the software textures' room taken: let go with the rest) */
 	bool m_sw_room;
+	/* A load that gets no targets back starts the next display from GS
+	 * memory, which holds the picture: otherwise it shows only once the
+	 * game draws or uploads it again, and a still screen never does. */
+	bool m_display_after_load;
+	/* Ridge Racer V's last native depth draw (~0: none) */
+	u64 m_rr5_native_depth_draw;
 } gs_hw_state;
 
 /* What GSRendererHW is: the state, then the hardware renderer's own */
@@ -385,6 +391,17 @@ bool gs_hw_render_runs_in_place(gs_renderer_hw* r);
 void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax);
 /* A copy of the whole target, read in its place */
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
+
+/* --- the vsync and what is shown (GSRendererHWOutput.c) ------------------ */
+
+/* A vsync: recent draw transfers kept, the cache aged, the frame's skips
+ * forgotten, then the state's own */
+void gs_hw_vsync(gs_renderer_hw* r, u32 field, bool registers_written, bool idle_frame);
+/* The picture of read circuit i (-1: the second's, merged), its scale
+ * and how far down it starts; NULL where none */
+GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offset);
+/* The picture the feedback write reads */
+GS_TC_TEX* gs_hw_get_feedback_output(gs_renderer_hw* r, float* scale);
 
 /* --- the VR eyes' depth (GSRendererHWVR.c) -------------------------------- */
 

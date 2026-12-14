@@ -38,7 +38,7 @@ static void       hw_destroy(GSState* gs)                  { HW(gs)->Destroy(); 
 static void       hw_reset(GSState* gs, bool hard)         { HW(gs)->Reset(hard); }
 static void       hw_update_settings(GSState* gs, const EmuGSOptions* old_config) { HW(gs)->UpdateSettings(*old_config); }
 static void       hw_update_render_fixes(GSState* gs)      { HW(gs)->UpdateRenderFixes(); }
-static void       hw_vsync(GSState* gs, u32 field, bool registers_written, bool idle_frame) { HW(gs)->VSync(field, registers_written, idle_frame); }
+static void       hw_vsync(GSState* gs, u32 field, bool registers_written, bool idle_frame) { gs_hw_vsync(HW(gs)->AsC(), field, registers_written, idle_frame); }
 static void       hw_draw(GSState* gs)                     { HW(gs)->Draw(); }
 static void       hw_move(GSState* gs)                     { HW(gs)->Move(); }
 static void       hw_purge_texture_cache(GSState* gs, bool sources, bool targets, bool hash_cache) { HW(gs)->PurgeTextureCache(sources, targets, hash_cache); }
@@ -52,8 +52,8 @@ static bool       hw_can_upscale(GSState* gs)              { return HW(gs)->CanU
 static float      hw_get_upscale_multiplier(GSState* gs)   { return HW(gs)->GetUpscaleMultiplier(); }
 static float      hw_get_texture_scale_factor(GSState* gs) { return HW(gs)->GetTextureScaleFactor(); }
 static GSTexture* hw_lookup_palette_source(GSState* gs, u32 CBP, u32 CPSM, u32 CBW, GSVector2i* offset, float* scale, float* sample, const GSVector2i* size) { return HW(gs)->LookupPaletteSource(CBP, CPSM, CBW, *offset, scale, sample, *size); }
-static GSTexture* hw_get_output(GSState* gs, int i, float* scale, int* y_offset) { return HW(gs)->GetOutput(i, *scale, *y_offset); }
-static GSTexture* hw_get_feedback_output(GSState* gs, float* scale) { return HW(gs)->GetFeedbackOutput(*scale); }
+static GSTexture* hw_get_output(GSState* gs, int i, float* scale, int* y_offset) { return reinterpret_cast<GSTexture*>(gs_hw_get_output(HW(gs)->AsC(), i, scale, y_offset)); }
+static GSTexture* hw_get_feedback_output(GSState* gs, float* scale) { return reinterpret_cast<GSTexture*>(gs_hw_get_feedback_output(HW(gs)->AsC(), scale)); }
 static bool       hw_get_vr_depth(GSState* gs, GSTexture* color, GSTexture** depth, bool* encoded, float* z_scale) { return HW(gs)->GetVRDepth(color, depth, encoded, z_scale); }
 #undef HW
 
@@ -105,6 +105,7 @@ GSRendererHW::GSRendererHW()
 	m_last_channel_shuffle_pgs = GSVector2i(64, 32);
 	m_runs_n_gs = 3;
 	m_runs_rt_scale = 1.0f;
+	m_rr5_native_depth_draw = ~u64(0);
 	gs_renderer_hw_cpu_init(AsC());
 	/* A batch's runs: room for the most indices and primitives a draw has
 	 * (the state's index buffer), made now rather than during play; a
@@ -224,113 +225,6 @@ void GSRendererHW::UpdateSettings(const EmuGSOptions& old_config)
 	SetTCOffset();
 	m_pixel_feedback_ok = g_gs_device && g_gs_device->Features().texture_barrier &&
 		GSConfig.AccurateBlendingUnit != GS_BLEND_MINIMUM;
-}
-
-void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
-{
-
-	if (!idle_frame)
-	{
-		// If it did draws very recently, we should keep the recent stuff in case it hasn't been preloaded/used yet.
-		// Rocky Legend does this with the main menu FMV's.
-		if (s_last_transfer_draw_n > (s_n - 5))
-		{
-			/* (from the last: the first that is older than fifty draws
-			 * goes, and everything before it) */
-			const GSUploadQueue* const transfers = DrawTransfers();
-			for (u32 i = DrawTransferCount(); i-- > 0;)
-			{
-				if ((s_n - transfers[i].draw) > 50)
-				{
-					gs_array_erase_front(&m_draw_transfers, i + 1);
-					break;
-				}
-			}
-		}
-		else
-			ClearDrawTransfers();
-
-		g_texture_cache->IncAge();
-	}
-
-	if (g_texture_cache->GetHashCacheMemoryUsage() > 1024 * 1024 * 1024)
-	{
-		g_texture_cache->RemoveAll(true, false, true);
-		g_gs_device->PurgePool();
-		GSConfig.TexturePreloading = GS_PRELOAD_PARTIAL;
-	}
-
-	m_skip = 0;
-	m_skip_offset = 0;
-
-	VSyncBase(field, registers_written, idle_frame);
-	m_display_after_load = false;
-}
-
-GSTexture* GSRendererHW::GetOutput(int i, float& scale, int& y_offset)
-{
-	int index = i >= 0 ? i : 1;
-
-	GSPCRTCRegs::PCRTCDisplay& curFramebuffer = PCRTCDisplays.PCRTCDisplays[index];
-	const GSVector2i framebufferSize(PCRTCDisplays.GetFramebufferSize(i));
-
-	// Try to avoid broken/incomplete setups which are probably ignored on console, but can cause us problems.
-	if (GS_V4I(&curFramebuffer.framebufferRect).rempty() || curFramebuffer.FBW == 0 || framebufferSize.x < 0 || framebufferSize.y < 0)
-		return nullptr;
-
-	PCRTCDisplays.RemoveFramebufferOffset(i);
-
-	GSTexture* t = nullptr;
-
-	GIFRegTEX0 TEX0 = {};
-	TEX0.TBP0 = (curFramebuffer.FBP << 5);
-	TEX0.TBW = curFramebuffer.FBW;
-	TEX0.PSM = curFramebuffer.PSM;
-
-	m_vr_output_tex[index] = NULL;
-
-	if (GSTextureCache::Target* rt = g_texture_cache->LookupDisplayTarget(TEX0, framebufferSize, GetTextureScaleFactor(), m_display_after_load))
-	{
-		rt->Update();
-		g_texture_cache->SyncSubTargetsForDisplay(rt);
-		t = rt->m_texture;
-		scale = rt->m_scale;
-
-		m_vr_output_tex[index] = t;
-		m_vr_output_bp[index] = rt->m_base_block;
-		m_vr_output_scale[index] = rt->m_scale;
-
-		const int delta = (GSConfig.RR5DisplayWidth ? rr5_render_texture_base(TEX0.U64, GSConfig.RR5DisplayWidth) : (u32)TEX0.TBP0) - rt->m_base_block;
-		if (delta > 0 && curFramebuffer.FBW != 0)
-		{
-			const int pages = delta >> 5u;
-			int y_pages = pages / curFramebuffer.FBW;
-			y_offset = y_pages * GSLocalMemory::m_psm[curFramebuffer.PSM].pgs.y;
-		}
-	}
-
-	return t;
-}
-
-GSTexture* GSRendererHW::GetFeedbackOutput(float& scale)
-{
-	const int index = m_regs->EXTBUF.FBIN & 1;
-	const GSVector2i fb_size(PCRTCDisplays.GetFramebufferSize(index));
-
-	GIFRegTEX0 TEX0 = {};
-	TEX0.TBP0 = m_regs->EXTBUF.EXBP;
-	TEX0.TBW = m_regs->EXTBUF.EXBW;
-	TEX0.PSM = PCRTCDisplays.PCRTCDisplays[index].PSM;
-
-	GSTextureCache::Target* rt = g_texture_cache->LookupDisplayTarget(TEX0, fb_size, GetTextureScaleFactor(), true);
-	if (!rt)
-		return nullptr;
-
-	rt->Update();
-	GSTexture* t = rt->m_texture;
-	scale = rt->m_scale;
-
-	return t;
 }
 
 // A point-sampled sprite drawn above native size picks each texel as the

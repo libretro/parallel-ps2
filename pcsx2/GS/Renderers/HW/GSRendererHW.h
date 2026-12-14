@@ -43,11 +43,6 @@ public:
 
 private:
 
-	/* A load that gets no targets back starts the next display from GS
-	 * memory, which holds the picture: otherwise it shows only once the
-	 * game draws or uploads it again, and a still screen never does. */
-	bool m_display_after_load = false;
-	u64 m_rr5_native_depth_draw = ~u64(0);
 
 	/* --- VR (GSVR.h) -----------------------------------------------------
 	 * Which depth buffer each frame buffer was last drawn with, so that the
@@ -273,10 +268,7 @@ public:
 
 	void Reset(bool hardware_reset);
 	void UpdateSettings(const EmuGSOptions& old_config);
-	void VSync(u32 field, bool registers_written, bool idle_frame);
 
-	GSTexture* GetOutput(int i, float& scale, int& y_offset);
-	GSTexture* GetFeedbackOutput(float& scale);
 	bool GetVRDepth(GSTexture* color, GSTexture** depth, bool* encoded, float* z_scale)
 	{
 		return gs_hw_get_vr_depth(AsC(), color, reinterpret_cast<gs_texture**>(depth), encoded, z_scale);

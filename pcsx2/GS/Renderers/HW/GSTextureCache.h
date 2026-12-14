@@ -373,24 +373,7 @@ public:
 		return static_cast<Target*>(gs_tc_new_target(gs_tc_create_env_of(this), TEX0, sz, vs, scale, type, used, fbmask, is_frame, preload,
 			preserve_target, draw_rc.v, src));
 	}
-	Target* LookupDisplayTarget(GIFRegTEX0 TEX0, const GSVector2i& size, float scale, bool is_feedback)
-	{
-		const int sz[2] = {size.x, size.y};
-		if (GSConfig.RR5DisplayWidth)
-		{
-			u32 bp = rr5_render_texture_base(TEX0.U64, GSConfig.RR5DisplayWidth);
-			Target* rt;
-			TEX0.TBP0 = bp & 0x3fffu;
-			rt = LookupTarget(TEX0, size, scale, RenderTarget, true, 0, true, true, true, true,
-				GSVector4i::zero(), false, false, false, nullptr, nullptr, bp);
-			if (!rt && is_feedback)
-				rt = CreateTarget(TEX0, size, size, scale, RenderTarget, true, 0, true, true, true, GSVector4i::zero(), nullptr, bp);
-			return rt;
-		}
-		return static_cast<Target*>(gs_tc_lookup_display_target(gs_tc_create_env_of(this), TEX0, sz, scale, is_feedback, GSConfig.PreloadFrameWithGSData));
-	}
 	void SeedSubTargetFromEnclosing(Target* rt) { gs_tc_seed_sub_target(&dst[RenderTarget], rt, UpdateTargetCtx, this); }
-	void SyncSubTargetsForDisplay(Target* rt) { gs_tc_sync_sub_targets(&dst[RenderTarget], rt, UpdateTargetCtx, this); }
 	static void UpdateTargetCtx(void* ctx, gs_tc_target* t)
 	{
 		(void)ctx;
