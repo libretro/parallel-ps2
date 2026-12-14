@@ -18,7 +18,6 @@
 #include "common/MathUtils.h"
 
 #include "GSTextureCache.h"
-#include "../../../../patch_manager/ridge_racer_v/render.h"
 #include "GS/GSAlphaRange.h"
 #include "GSSurfaceSearch.h"
 #include "../Common/GSScratch.h"
@@ -137,50 +136,6 @@ GSTextureCache::GSTextureCache(GSRendererHW* renderer)
 GSTextureCache::~GSTextureCache()
 {
 	gs_tc_free(this);
-}
-
-static void SourceArgs(gs_tc_source_args* a, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
-	const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha)
-{
-	a->TEX0 = TEX0;
-	a->physical_base_plus_one = 0;
-	if (GSConfig.RR5DisplayWidth)
-	{
-		const u32 bp = rr5_render_texture_base(TEX0.U64, GSConfig.RR5DisplayWidth);
-		if (bp != TEX0.TBP0)
-		{
-			a->TEX0.TBP0 = bp & 0x3fffu;
-			a->physical_base_plus_one = bp + 1u;
-		}
-	}
-	a->TEXA = TEXA;
-	a->CLAMP = CLAMP;
-	memcpy(a->r, r.v, sizeof(a->r));
-	a->linear = linear;
-	a->lod = lod ? lod->v : nullptr;
-	a->possible_shuffle = possible_shuffle;
-	a->frame_fbp = frame_fbp;
-	a->req_color = req_color;
-	a->req_alpha = req_alpha;
-}
-
-GSTextureCache::Source* GSTextureCache::LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha, bool palette)
-{
-	gs_tc_source_args a;
-	bool as_colour;
-	SourceArgs(&a, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-	Source* const src = static_cast<Source*>(gs_tc_lookup_depth_source(gs_tc_sources_env_of(this), &a, is_depth, palette, &as_colour));
-	if (!as_colour)
-		return src;
-	/* (it could load junk from local memory, but better than no draw) */
-	return LookupSource(false, TEX0, TEXA, CLAMP, r, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-}
-
-GSTextureCache::Source* GSTextureCache::LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp, bool req_color, bool req_alpha)
-{
-	gs_tc_source_args a;
-	SourceArgs(&a, TEX0, TEXA, CLAMP, r, lod, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
-	return static_cast<Source*>(gs_tc_lookup_source(gs_tc_sources_env_of(this), &a, is_color));
 }
 
 /* For the device's allocation failure message: who is holding the video

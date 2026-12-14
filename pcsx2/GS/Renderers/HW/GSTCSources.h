@@ -159,6 +159,16 @@ void gs_tc_merged_free(void);
  * from local memory. NULL when the texture is too big or none can be made. */
 gs_tc_source* gs_tc_lookup_source(const gs_tc_sources_env* e, const gs_tc_source_args* a, bool is_color);
 
+struct gs_tc;
+/* The cache's own (GSTCSourceFind.c): a draw's texture arguments made, RR5's
+ * texture base at its physical block; the source looked up for them, and
+ * a depth buffer's (palette: its palette attached), looked up as colour
+ * when none is held as depth */
+void gs_tc_source_args_make(gs_tc_source_args* a, GIFRegTEX0 TEX0, GIFRegTEXA TEXA, GIFRegCLAMP CLAMP, const int r[4],
+	const int* lod, bool possible_shuffle, bool linear, u32 frame_fbp, bool req_color, bool req_alpha);
+gs_tc_source* gs_tc_draw_source(struct gs_tc* tc, const gs_tc_source_args* a, bool is_color);
+gs_tc_source* gs_tc_draw_depth_source(struct gs_tc* tc, const gs_tc_source_args* a, bool is_depth, bool palette);
+
 #ifdef __cplusplus
 }
 #endif

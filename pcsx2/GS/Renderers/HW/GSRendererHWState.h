@@ -414,6 +414,11 @@ typedef struct gs_hw_draw_start
 	bool draw_preserve_rt_color;
 	bool draw_force_preload;
 	u32 draw_frame_end_bp;
+	/* (from gs_hw_draw_texture) */
+	GIFRegTEX0 draw_TEX0;     /* the texture at the mip level drawn */
+	gs_tc_source* draw_src;   /* its source, NULL for none */
+	gs_tex_minmax draw_tmm;   /* the texels read */
+	bool draw_mipmap_active;
 } gs_hw_draw_start;
 /* The start of a draw (GSRendererHWDrawBegin.c): the registers cached,
  * RR5's native depth view, the alpha test simplified, the draws dropped
@@ -425,6 +430,11 @@ bool gs_hw_draw_begin(gs_renderer_hw* r, gs_hw_draw_start* d);
  * carried on, the draw moved onto the target owning its page, a split
  * texture shuffle laid out. false: the draw is done. */
 bool gs_hw_draw_prepare(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw's texture (GSRendererHWDrawTexture.c): the mip level, the texels
+ * read, whether a shuffle, which of the texture is read (none: no texture),
+ * the source, and the alpha test tried again on its alpha. false: the draw
+ * is done. */
+bool gs_hw_draw_texture(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);

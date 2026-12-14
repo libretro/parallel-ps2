@@ -323,8 +323,19 @@ public:
 		return static_cast<GSTexture*>(gs_tc_lookup_palette_object(clut, pal, need_gs_texture));
 	}
 
-	Source* LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp = 0xFFFFFFFF, bool req_color = true, bool req_alpha = true);
-	Source* LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp = 0xFFFFFFFF, bool req_color = true, bool req_alpha = true, bool palette = false);
+	/* (GSTCSourceFind.c) */
+	Source* LookupSource(const bool is_color, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const GSVector2i* lod, const bool possible_shuffle, const bool linear, const u32 frame_fbp = 0xFFFFFFFF, bool req_color = true, bool req_alpha = true)
+	{
+		gs_tc_source_args a;
+		gs_tc_source_args_make(&a, TEX0, TEXA, CLAMP, r.v, lod ? lod->v : nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
+		return static_cast<Source*>(gs_tc_draw_source(this, &a, is_color));
+	}
+	Source* LookupDepthSource(const bool is_depth, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP, const GSVector4i& r, const bool possible_shuffle, const bool linear, const u32 frame_fbp = 0xFFFFFFFF, bool req_color = true, bool req_alpha = true, bool palette = false)
+	{
+		gs_tc_source_args a;
+		gs_tc_source_args_make(&a, TEX0, TEXA, CLAMP, r.v, nullptr, possible_shuffle, linear, frame_fbp, req_color, req_alpha);
+		return static_cast<Source*>(gs_tc_draw_depth_source(this, &a, is_depth, palette));
+	}
 
 
 	Target* FindTargetOverlap(Target* target, int type, int psm)
