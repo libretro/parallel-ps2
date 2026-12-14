@@ -83,8 +83,13 @@ done
 "$CC" $FLAGS -w $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$OBJ/memalign.o"
 "$CC" $SANFLAGS $LPIE -o "$DIR/mvuexec_test$EXE" "$OBJ"/*.o -lm
 rm -rf "$OBJ"
+# Once per instruction set level microVU emits for: the SSE2 fallbacks,
+# the SSE4.1 paths, AVX2 and AVX-512 each held to the interpreter (a
+# level the host lacks reports itself skipped)
 X86RC=0
-$RUN "$DIR/mvuexec_test$EXE" || X86RC=1
+for isa in ${MVUEXEC_ISAS:-sse4 sse2 avx2 avx512}; do
+	MVUEXEC_ISA=$isa $RUN "$DIR/mvuexec_test$EXE" || X86RC=1
+done
 rm -f "$DIR/mvuexec_test$EXE"
 A64RC=0
 if [ -n "$A64PID" ]; then

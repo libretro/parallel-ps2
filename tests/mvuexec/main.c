@@ -74,7 +74,43 @@ void emu_fpcr_restore(u64 saved)
 static PCSX2_ALIGN(16) u8 s_vu1mem[0x4000];
 static PCSX2_ALIGN(16) u8 s_vu1micro[0x4000];
 
-uint64_t cpu_features_get(void) { return RETRO_SIMD_SSE | RETRO_SIMD_SSE2 | RETRO_SIMD_SSE3 | RETRO_SIMD_SSSE3 | RETRO_SIMD_SSE4; }
+/* The instruction set microVU emits for: one level per run (MVUEXEC_ISA:
+ * sse2, sse4 -- the default --, avx2, avx512), so each of its paths is
+ * held to the interpreter. A level the host lacks is skipped, as the
+ * emitted code would not run. */
+#define MVUEXEC_ISA_SSE2   (RETRO_SIMD_SSE | RETRO_SIMD_SSE2)
+#define MVUEXEC_ISA_SSE4   (MVUEXEC_ISA_SSE2 | RETRO_SIMD_SSE3 | RETRO_SIMD_SSSE3 | RETRO_SIMD_SSE4)
+#define MVUEXEC_ISA_AVX2   (MVUEXEC_ISA_SSE4 | RETRO_SIMD_SSE42 | RETRO_SIMD_AVX | RETRO_SIMD_AVX2)
+#define MVUEXEC_ISA_AVX512 (MVUEXEC_ISA_AVX2 | RETRO_SIMD_AVX512)
+static uint64_t s_mvuexec_isa = MVUEXEC_ISA_SSE4;
+uint64_t cpu_features_get(void) { return s_mvuexec_isa; }
+
+/* 0: run at this level; 1: the host lacks it; -1: no such level */
+static int mvuexec_isa_pick(const char* name)
+{
+	if (!name || !strcmp(name, "sse4"))
+		s_mvuexec_isa = MVUEXEC_ISA_SSE4;
+	else if (!strcmp(name, "sse2"))
+		s_mvuexec_isa = MVUEXEC_ISA_SSE2;
+	else if (!strcmp(name, "avx2"))
+	{
+		if (!__builtin_cpu_supports("avx2"))
+			return 1;
+		s_mvuexec_isa = MVUEXEC_ISA_AVX2;
+	}
+	else if (!strcmp(name, "avx512"))
+	{
+		/* RETRO_SIMD_AVX512 is the x86-64-v4 set */
+		if (!__builtin_cpu_supports("avx512f") || !__builtin_cpu_supports("avx512bw")
+			|| !__builtin_cpu_supports("avx512vl") || !__builtin_cpu_supports("avx512dq")
+			|| !__builtin_cpu_supports("avx512cd"))
+			return 1;
+		s_mvuexec_isa = MVUEXEC_ISA_AVX512;
+	}
+	else
+		return -1;
+	return 0;
+}
 SysMainMemory* GetVmMemory(void) { return &s_mem; }
 void code_reserve_init(struct CodeReserve* r) { memset(r, 0, sizeof(*r)); }
 void code_reserve_assign(struct CodeReserve* r, const VirtualMemoryManager* a, size_t off, size_t size)
@@ -164,6 +200,20 @@ int main(void)
 	};
 	const u32 r0 = 0x3fad0015;
 	int i;
+	const char* isa = getenv("MVUEXEC_ISA");
+	const int isa_pick = mvuexec_isa_pick(isa);
+
+	if (isa_pick < 0)
+	{
+		printf("mvuexec: no instruction set level \"%s\" (sse2, sse4, avx2, avx512)\n", isa);
+		return 1;
+	}
+	if (isa_pick > 0)
+	{
+		printf("mvuexec %s: skipped, the host lacks it\n", isa);
+		return 0;
+	}
+	printf("== microVU emitting for %s ==\n", isa ? isa : "sse4");
 
 	emu_cpu_defaults(&EmuConfig.Cpu);
 	emu_speedhack_defaults(&EmuConfig.Speedhacks);
@@ -208,6 +258,9 @@ int main(void)
 		}
 	}
 
-	printf(failures ? "mvuexec: %d failure(s)\n" : "mvuexec: ok\n", failures);
+	if (failures)
+		printf("mvuexec %s: %d failure(s)\n", isa ? isa : "sse4", failures);
+	else
+		printf("mvuexec %s: ok\n", isa ? isa : "sse4");
 	return failures != 0;
 }
