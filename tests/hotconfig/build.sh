@@ -6,7 +6,8 @@
 # by emu_config_sync_hot. This keeps that true at the source level:
 #
 #   1. CPU, speedhack and gamefix settings, or EmuConfig as a whole, are
-#      written only inside the functions that resync afterwards
+#      written only where an emu_config_sync_hot() call follows in the
+#      same function, or inside the functions that resync for them
 #      (vm_load_settings and the ApplyGameFixes it calls, and the two
 #      Pcsx2Config.c functions in HotConfig.h), in the C units and the C++;
 #   2. vm_load_settings calls emu_config_sync_hot after ApplyGameFixes.
@@ -21,18 +22,27 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 
 ALLOWED='vm_load_settings|ApplyGameFixes|emu_config_sync_hot|emu_config_disable_fastmem'
 
-# file:line:function for every write to a mirrored setting.
+# file:line:function for every write to a mirrored setting that no
+# emu_config_sync_hot() call follows in the same function. A field name
+# may hold digits (vu0Overflow); the pattern once stopped at them, and
+# the writes to such fields were never seen.
 writes() {
 	awk '
+	function flush() { if (pending != "") printf "%s", pending; pending = "" }
+	FNR == 1 { flush(); fn = "" }
 	/^[A-Za-z_].*[A-Za-z_0-9:]+[ \t]*\([^;]*$/ { cand = $0 }
-	/^\{/ { fn = cand; sub(/\(.*/, "", fn); n = split(fn, w, /[ \t*&]+/); fn = w[n] }
-	/^\}/ { fn = "" }
+	/^\{/ { fn = cand; sub(/\(.*/, "", fn); n = split(fn, w, /[ \t*&]+/); fn = w[n]; pending = "" }
+	/^\}/ { flush(); fn = "" }
 	/^[ \t]*(\/\/|\/\*|\*)/ { next }
-	/EmuConfig(\.(Cpu|Speedhacks|Gamefixes)[A-Za-z_.]*)?[ \t]*(=[^=]|\|=|&=)/ ||
+	/EmuConfig(\.(Cpu|Speedhacks|Gamefixes)[A-Za-z_0-9.]*)?[ \t]*(=[^=]|\|=|&=)/ ||
 	/GameDatabase_ApplyGameFixes\([^,]*,[ \t]*&?EmuConfig/ ||
 	/EmuConfig\.Gamefixes\.(Set|DisableAll)\(/ {
-		print FILENAME ":" FNR ":" (fn == "" ? "<file scope>" : fn)
-	}' "$@"
+		w1 = FILENAME ":" FNR ":" (fn == "" ? "<file scope>" : fn) "\n"
+		if (fn == "") printf "%s", w1; else pending = pending w1
+		next
+	}
+	/emu_config_sync_hot\(\)/ { pending = "" }
+	END { flush() }' "$@"
 }
 
 echo "== writes to the mirrored settings, outside a resync =="
@@ -54,14 +64,19 @@ awk '/^void vm_load_settings\(void\)/ { inb = 1 } inb && /ApplyGameFixes\(\)/ { 
 	{ echo "  FAIL: vm_load_settings must call emu_config_sync_hot() after ApplyGameFixes()"; exit 1; }
 echo "  ok"
 
-echo "== negative: a stray write is caught =="
+echo "== negative: stray writes are caught =="
+# a write with no resync; one to a field with a digit in its name; one
+# after the resync; and, not caught, one the resync follows
 printf 'void SomethingElse()\n{\n\tEmuConfig.Speedhacks.WaitLoop = true;\n}\n' > "$DIR/.stray.c"
-if writes "$DIR/.stray.c" | grep -vqE ":($ALLOWED)\$"; then
+printf 'void Digits()\n{\n\tEmuConfig.Cpu.Recompiler.vu0Overflow = true;\n}\n' >> "$DIR/.stray.c"
+printf 'void Late()\n{\n\temu_config_sync_hot();\n\tEmuConfig.Cpu.Recompiler.fpuOverflow = true;\n}\n' >> "$DIR/.stray.c"
+printf 'void Resynced()\n{\n\tEmuConfig.Cpu.Recompiler.fpuOverflow = true;\n\temu_config_sync_hot();\n}\n' >> "$DIR/.stray.c"
+CAUGHT=$(writes "$DIR/.stray.c" | grep -vE ":($ALLOWED)\$" | sed 's/.*://' | tr '\n' ' ')
+rm -f "$DIR/.stray.c"
+if [ "$CAUGHT" = "SomethingElse Digits Late " ]; then
 	echo "  caught"
 else
-	rm -f "$DIR/.stray.c"
-	echo "  FAIL: the audit missed a write in SomethingElse"
+	echo "  FAIL: expected SomethingElse Digits Late, the audit reported: $CAUGHT"
 	exit 1
 fi
-rm -f "$DIR/.stray.c"
 echo "hotconfig: ok"

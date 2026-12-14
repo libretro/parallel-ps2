@@ -234,6 +234,7 @@ void ps2_audit_ee_clamp(int mode)
 	EmuConfig.Cpu.Recompiler.fpuOverflow      = (mode >= 1);
 	EmuConfig.Cpu.Recompiler.fpuExtraOverflow = (mode >= 2);
 	EmuConfig.Cpu.Recompiler.fpuFullMode      = (mode >= 3);
+	emu_config_sync_hot();
 }
 
 /* The VU clamp mode GameDB's vu0ClampMode/vu1ClampMode set (0 none,
