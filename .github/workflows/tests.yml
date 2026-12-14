@@ -356,6 +356,11 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
 
+      # The SSE2 baseline and the software renderer's exact arithmetic, on
+      # the CMake build's objects (the suites job checks the make build)
+      - name: Check the CMake core's objects
+        run: sh tests/sse2baseline/build.sh build
+
       - name: Run the Vulkan negotiation suite on it
         env:
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
@@ -383,6 +388,11 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
           cmake --build build
+
+      # The SSE2 baseline and the software renderer's exact arithmetic, on
+      # the CMake build's objects (the suites job checks the make build)
+      - name: Check the CMake core's objects
+        run: sh tests/sse2baseline/build.sh build
 
       - name: Run the Vulkan negotiation suite on it
         env:

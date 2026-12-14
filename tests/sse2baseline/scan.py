@@ -6,7 +6,9 @@ wider CPU on purpose, behind a target attribute and a runtime CPU check,
 say so in their name (..._avx2, ..._sse41, ..._vpclmul); the few that
 cannot are listed in ALLOWED.
 
-In a multi-ISA build it also requires the sse4 tier's copy of each
+It fails on a fused multiply-add anywhere in the software renderer's or
+the vertex trace's objects, of any tier. In a multi-ISA build it also
+requires the sse4 tier's copy of each
 function in TIERED, the ones SSE2 measurably slows in play.
 
 usage: python3 scan.py <build dir>   (the repo root for the make build)"""
@@ -36,6 +38,12 @@ ALLOWED = {"rd_adler_blocks32", "rd_adler_blocks64", "crc_msb_tail"}
 # takes signed or rounding 16/32-bit min, max or multiply SSE2 lacks, on
 # every call); a multi-ISA build must carry the sse4 tier's copy of each.
 TIERED = ["ReverbUpsample", "ReverbDownsample", "gs_tc_target_add_dirty"]
+
+# The software renderer and the vertex trace it draws by draw the same on
+# every tier: no fused multiply-add in their objects, any tier (both build
+# systems build them with -ffp-contract=off; MSVC by a pragma).
+EXACT = re.compile(r"(Renderers/SW/|GSVertexTrace)")
+FMA = re.compile(r"^vf(n?m(add|sub)|maddsub|msubadd)")
 
 # Tier objects: the make build's foo.sse4.o, CMake's GS-sse4.dir/...
 TIER_MAKE = re.compile(r"\.(sse4|avx|avx2)\.o$")
@@ -100,6 +108,17 @@ def main():
 	if count == 0:
 		print("skip: no objects under %s (build the core first)" % root)
 		return 0
+	for path in all_objects(root):
+		if not EXACT.search(path.replace(os.sep, "/")):
+			continue
+		out = subprocess.run(["objdump", "-d", "--no-show-raw-insn", path],
+			capture_output=True, text=True).stdout
+		fused = sum(1 for l in out.splitlines()
+			if len(l.split("\t")) > 1 and l.split("\t")[1].split() and FMA.match(l.split("\t")[1].split()[0]))
+		if fused:
+			bad += 1
+			print("FAIL: %s: %d fused multiply-adds (the software renderer must draw alike on every tier)"
+				% (os.path.relpath(path, root), fused))
 	tier_objs = [p for p in all_objects(root) if TIER_MAKE.search(p) or TIER_CMAKE.search(p)]
 	if tier_objs:
 		have = set()
@@ -111,7 +130,7 @@ def main():
 				bad += 1
 				print("FAIL: %s is not built per tier (no %s_isa_sse4)" % (name, name))
 	if bad:
-		print("%d function(s) outside the tiers need more than SSE2, or not tiered" % bad)
+		print("%d problem(s): see above" % bad)
 		return 1
 	print("ok: %d objects outside the tiers stay within SSE2" % count)
 	return 0

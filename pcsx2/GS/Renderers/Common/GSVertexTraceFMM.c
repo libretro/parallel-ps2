@@ -16,6 +16,13 @@
 /* The min/max finders, one per kind of draw, compiled once per
  * instruction set (sse4, avx, avx2 on x86; native elsewhere). */
 
+/* The same picture on every instruction set: no multiply-adds fused
+ * behind the code's back (GCC and Clang get -ffp-contract=off from both
+ * build systems) */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fp_contract(off)
+#endif
+
 #include <float.h>
 #include <stddef.h>
 #include <string.h>

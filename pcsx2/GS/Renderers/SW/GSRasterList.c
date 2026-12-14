@@ -1,5 +1,12 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 
+/* The same picture on every instruction set: no multiply-adds fused
+ * behind the code's back (GCC and Clang get -ffp-contract=off from both
+ * build systems) */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fp_contract(off)
+#endif
+
 #include <stdlib.h>
 #include <string.h>
 

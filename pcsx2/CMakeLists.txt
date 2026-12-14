@@ -772,6 +772,19 @@ else()
 	list(APPEND pcsx2SPU2Sources ${pcsx2SPU2SourcesUnshared})
 endif()
 
+# The software renderer draws the same picture on every instruction set:
+# its sources, and the vertex trace it draws by, get no multiply-adds fused
+# behind the code's back (the avx2 tier's -mfma, aarch64), as the static
+# Makefile has it. The source's option comes after the targets' own
+# -ffp-contract=fast. MSVC takes #pragma fp_contract(off) in the sources.
+set(pcsx2SWExactSources ${pcsx2GSSources} ${pcsx2GSSourcesUnshared})
+list(FILTER pcsx2SWExactSources INCLUDE REGEX "Renderers/SW/[^/]*\\.c$|Renderers/Common/GSVertexTrace[^/]*\\.c$")
+if(USE_CLANG_CL)
+	set_source_files_properties(${pcsx2SWExactSources} PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off")
+elseif(NOT MSVC)
+	set_source_files_properties(${pcsx2SWExactSources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 list(APPEND pcsx2FrontendSources
 	VMManager.c
 )

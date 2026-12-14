@@ -19,6 +19,13 @@
  * whose NEON lanes behave as the generated code's do. C89, compiled once
  * a tier. */
 
+/* The same picture on every instruction set: no multiply-adds fused
+ * behind the code's back (GCC and Clang get -ffp-contract=off from both
+ * build systems) */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma fp_contract(off)
+#endif
+
 #include <stddef.h>
 #include <string.h>
 
