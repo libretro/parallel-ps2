@@ -12,7 +12,7 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 FILES="
 pcsx2/GS/Renderers/HW/GSRendererHWCPU.c:gs_renderer_hw_cpu_init
 pcsx2/GS/Renderers/HW/GSRendererHWMultiISA.c:gs_renderer_hw_sw_rasterizer_make
-pcsx2/GS/Renderers/HW/GSRendererHW.cpp:gs_renderer_hw_create,GSRendererHW::GSRendererHW
+pcsx2/GS/Renderers/HW/GSRendererHWLife.c:gs_renderer_hw_create
 pcsx2/GS/Renderers/HW/GSTCHost.c:gs_tc_create
 pcsx2/GS/Renderers/HW/GSTCCache.c:gs_tc_init
 pcsx2/GS/Renderers/HW/GSHWShuffle.c:

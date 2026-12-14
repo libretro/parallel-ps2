@@ -394,7 +394,6 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWDrawFinish.c
 	GS/Renderers/HW/GSRendererHWDraw.c
 	GS/Renderers/HW/GSTCSourceFind.c
-	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c
 	GS/Renderers/Common/GSFlatMap.c
@@ -534,7 +533,6 @@ set(pcsx2GSHeaders
 	GS/Renderers/HW/GSRendererHWState.h
 	GS/Renderers/HW/GSHWShuffle.h
 	GS/Renderers/HW/GSHWEmulate.h
-	GS/Renderers/HW/GSRendererHW.h
 	GS/Renderers/HW/GSTextureCache.h
 	GS/Renderers/HW/GSVertexHW.h
 	GS/Renderers/SW/GSDeviceSW.h

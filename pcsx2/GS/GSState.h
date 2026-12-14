@@ -112,7 +112,7 @@ typedef struct GSState gs_state_self;
 
 /* What the hardware and the software renderer answer differently, as a
  * table of plain functions; the renderer itself is the first argument.
- * Each renderer fills one (GSRendererHW.cpp, GSRendererSW.c) and sets
+ * Each renderer fills one (GSRendererHWLife.c, GSRendererSW.c) and sets
  * m_ops when it is made. A NULL entry means "what the state does by
  * default", which for most of them is nothing. */
 struct gs_state_ops

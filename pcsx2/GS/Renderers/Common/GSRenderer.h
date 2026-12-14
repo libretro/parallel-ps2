@@ -31,7 +31,7 @@ extern "C" {
 extern struct gs_state* g_gs_renderer_c;
 
 /* GSRendererHW, made and disposed of through its table, and the texture
- * cache's hold on the device let go of (GSRendererHW.cpp) */
+ * cache's hold on the device let go of (GSRendererHWLife.c) */
 struct gs_state* gs_renderer_hw_create(void);
 void gs_renderer_hw_release_device(void);
 

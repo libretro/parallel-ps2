@@ -516,7 +516,6 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWMultiISA.c
 
 SOURCES_CXX += \
-	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHW.cpp \
 
 # pcsx2/GS/Renderers/SW - the software renderer, on every architecture.
 SOURCES_C += \

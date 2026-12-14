@@ -670,7 +670,7 @@ void gs_hw_round_sprite_offset_nearest(gs_renderer_hw* r);
  * the draw's extent (m_r, the trace's min and max) follows */
 void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear, bool target_copy);
 
-/* --- what they call (GSRendererHW.cpp, GSTextureCache.cpp) -------------- */
+/* --- the renderer's own, for the cache and the CPU draws ---------------- */
 
 float gs_renderer_hw_texture_scale_factor(gs_renderer_hw* r);
 /* The size a target the draw makes has (GetTargetSize, no source) */
