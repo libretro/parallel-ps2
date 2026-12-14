@@ -411,6 +411,7 @@ tests/eemuldiv/eemuldiv
 tests/eemuldiv/eemuldiv.exe
 tests/eemuldiv/.obj/
 tests/eemmiword/eemmiword
+tests/eelwr/eelwr
 tests/eemmiword/eemmiword.exe
 tests/eemmiword/.obj/
 tests/eemmihalf/eemmihalf

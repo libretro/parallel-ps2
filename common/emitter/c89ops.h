@@ -370,6 +370,7 @@
 /* shifts by CL, named */
 #define xe_shl32_rcl(reg)      do { XE_OPEN(); E_G2_RCL(xep, 0, 4, (reg)); XE_CLOSE(); } while (0)
 #define xe_shr32_rcl(reg)      do { XE_OPEN(); E_G2_RCL(xep, 0, 5, (reg)); XE_CLOSE(); } while (0)
+#define xe_shl64_rcl(reg)      do { XE_OPEN(); E_G2_RCL(xep, 1, 4, (reg)); XE_CLOSE(); } while (0)
 
 
 #define xe_test32_ri(reg, imm) do { XE_OPEN(); E_TEST_RI_SZ(xep, 4, (reg), (imm)); XE_CLOSE(); } while (0)

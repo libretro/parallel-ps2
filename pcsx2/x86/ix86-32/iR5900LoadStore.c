@@ -318,17 +318,18 @@ void recLWR(void)
 
 	 xe_fwd_jcc8(Jcc_Equal, nomask);
 	xe_shl32_ri(temp, 3);
-	/* mask off bytes loaded */
+	/* mask off bytes loaded: 64-bit, since 32-bit operations would clear
+	 * the upper half of rt, which an unaligned LWR keeps */
 	xe_mov32_ri(XE_CX, 24);
 	xe_sub32_rr(XE_CX, temp);
-	xe_mov32_ri(XE_DX, 0xffffff00);
-	xe_shl32_rcl(XE_DX);
-	xe_and32_rr(treg, XE_DX);
+	xe_mov64_ri(XE_DX, (u64)(s64)-256); /* ~0xff */
+	xe_shl64_rcl(XE_DX);
+	xe_and64_rr(treg, XE_DX);
 
-	/* OR in bytes loaded */
+	/* OR in bytes loaded (the 32-bit shift leaves rax's upper half clear) */
 	xe_mov32_rr(XE_CX, temp);
 	xe_shr32_rcl(XE_AX);
-	xe_or32_rr(treg, XE_AX);
+	xe_or64_rr(treg, XE_AX);
 
 	 xe_fwd_jcc8(Jcc_Unconditional, end);
 	xe_fwd_set8(nomask);
