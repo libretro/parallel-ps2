@@ -80,6 +80,23 @@ static bool hwr_texel(const gs_renderer_hw* r, const union gs_vertex* v, float t
 	return true;
 }
 
+/* The copy given the target's texels in rect (unscaled), as they are */
+static void hwr_copy_rect(const gs_hw_runs_copy* cp, const gs_recti* rect)
+{
+	const gs_recti* offset = (const gs_recti*)&cp->offset;
+	gs_device* const dev   = g_gs_device_c;
+	gs_rectf src, dst;
+	src.x = (float)rect->x / (float)cp->src_size.x;
+	src.y = (float)rect->y / (float)cp->src_size.y;
+	src.z = (float)rect->z / (float)cp->src_size.x;
+	src.w = (float)rect->w / (float)cp->src_size.y;
+	dst.x = ((float)rect->x - (float)offset->x) * cp->scale;
+	dst.y = ((float)rect->y - (float)offset->y) * cp->scale;
+	dst.z = ((float)rect->z - (float)offset->x) * cp->scale;
+	dst.w = ((float)rect->w - (float)offset->y) * cp->scale;
+	dev->m_ops->stretch_rect(dev, HWR_TEX(cp->src), &src, HWR_TEX(cp->dst), &dst, GS_SHADER_CONVERT_COPY, false);
+}
+
 /* Whether two unscaled rects share a texel */
 static bool hwr_overlap(const gs_recti* a, const gs_recti* b)
 {
@@ -96,13 +113,10 @@ static void hwr_refresh(gs_renderer_hw* r, u32 vmin, u32 vmax, const gs_recti* w
 	const float tw            = (float)(1 << r->hw.m_cached_ctx.TEX0.TW);
 	const float th            = (float)(1 << r->hw.m_cached_ctx.TEX0.TH);
 	const gs_recti* range     = (const gs_recti*)&cp->range;
-	const gs_recti* offset    = (const gs_recti*)&cp->offset;
 	float u = 0.0f, t = 0.0f;
 	float umin = 1e30f, vmn = 1e30f, umax = -1e30f, vmx = -1e30f;
 	bool whole = false;
 	gs_recti rect;
-	gs_rectf src, dst;
-	gs_device* const dev = g_gs_device_c;
 	u32 i;
 
 	for (i = vmin; i <= vmax && !whole; i++)
@@ -137,15 +151,7 @@ static void hwr_refresh(gs_renderer_hw* r, u32 vmin, u32 vmax, const gs_recti* w
 	if (written && !hwr_overlap(&rect, written))
 		return;
 
-	src.x = (float)rect.x / (float)cp->src_size.x;
-	src.y = (float)rect.y / (float)cp->src_size.y;
-	src.z = (float)rect.z / (float)cp->src_size.x;
-	src.w = (float)rect.w / (float)cp->src_size.y;
-	dst.x = ((float)rect.x - (float)offset->x) * cp->scale;
-	dst.y = ((float)rect.y - (float)offset->y) * cp->scale;
-	dst.z = ((float)rect.z - (float)offset->x) * cp->scale;
-	dst.w = ((float)rect.w - (float)offset->y) * cp->scale;
-	dev->m_ops->stretch_rect(dev, HWR_TEX(cp->src), &src, HWR_TEX(cp->dst), &dst, GS_SHADER_CONVERT_COPY, false);
+	hwr_copy_rect(cp, &rect);
 }
 
 void gs_hw_refresh_runs_copy(gs_renderer_hw* r, u32 vmin, u32 vmax)
@@ -280,6 +286,42 @@ bool gs_hw_render_runs_in_place(gs_renderer_hw* r)
 	return true;
 }
 
+/* The texels the whole draw reads, a texel out, when they can be bounded:
+ * every vertex's texel in the texture, a plain clamp or repeat (a region
+ * clamp or repeat reads anywhere) and the bounds clear of the texture's
+ * edges (repeat wraps there, filtered); false when they cannot */
+static bool hwr_read_union(gs_renderer_hw* r, gs_recti* out)
+{
+	const gs_hw_draw_config* conf = &r->hw.m_conf;
+	const gs_hw_cached_ctx* c     = &r->hw.m_cached_ctx;
+	const float tw                = (float)(1 << c->TEX0.TW);
+	const float th                = (float)(1 << c->TEX0.TH);
+	const bool expand             = conf->vs.expand != GS_HW_VS_EXPAND_NONE;
+	const u32 n                   = expand ? conf->nverts : conf->nindices;
+	float umin = 1e30f, vmin = 1e30f, umax = -1e30f, vmax = -1e30f;
+	float u = 0.0f, t = 0.0f;
+	u32 i;
+
+	if (c->CLAMP.WMS >= CLAMP_REGION_CLAMP || c->CLAMP.WMT >= CLAMP_REGION_CLAMP || conf->ps.wms >= CLAMP_REGION_CLAMP
+		|| conf->ps.wmt >= CLAMP_REGION_CLAMP || conf->ps.region_rect || n == 0)
+		return false;
+	for (i = 0; i < n; i++)
+	{
+		const union gs_vertex* v = &conf->verts[expand ? i : conf->indices[i]];
+		if (!hwr_texel(r, v, tw, th, &u, &t) || !(u >= 0.0f && t >= 0.0f && u <= tw && t <= th))
+			return false;
+		umin = pcsx2_min_f(umin, u);
+		umax = pcsx2_max_f(umax, u);
+		vmin = pcsx2_min_f(vmin, t);
+		vmax = pcsx2_max_f(vmax, t);
+	}
+	out->x = (int)gs_floorf(umin) - 1;
+	out->y = (int)gs_floorf(vmin) - 1;
+	out->z = (int)gs_ceilf(umax) + 1;
+	out->w = (int)gs_ceilf(vmax) + 1;
+	return out->x >= 0 && out->y >= 0 && (float)out->z <= tw && (float)out->w <= th;
+}
+
 bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r)
 {
 	gs_hw_draw_config* conf = &r->hw.m_conf;
@@ -288,21 +330,13 @@ bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r)
 	gs_device* const dev    = g_gs_device_c;
 	gs_texture* copy;
 	gs_rectf sr, dr;
+	gs_recti rd;
 
 	if (!src)
 		return false;
 	copy = gs_device_create_render_target(dev, src->m_size.x, src->m_size.y, src->m_format, true);
 	if (!copy)
 		return false;
-	sr.x = 0.0f;
-	sr.y = 0.0f;
-	sr.z = 1.0f;
-	sr.w = 1.0f;
-	dr.x = 0.0f;
-	dr.y = 0.0f;
-	dr.z = (float)src->m_size.x;
-	dr.w = (float)src->m_size.y;
-	dev->m_ops->stretch_rect(dev, src, &sr, copy, &dr, GS_SHADER_CONVERT_COPY, false);
 	cp->src = (GS_TC_TEX*)src;
 	cp->dst = (GS_TC_TEX*)copy;
 	{
@@ -317,6 +351,27 @@ bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r)
 	cp->src_size = r->hw.m_runs_rt_size;
 	cp->scale    = r->hw.m_runs_rt_scale;
 	conf->tex    = copy;
+
+	/* Of the target, what the draw reads, where that is bounded: the rest
+	 * of the copy is never sampled. Else all of it. */
+	if (hwr_read_union(r, &rd))
+	{
+		/* (inside the copy) */
+		rd.z = pcsx2_min_i(rd.z, r->hw.m_runs_rt_size.x);
+		rd.w = pcsx2_min_i(rd.w, r->hw.m_runs_rt_size.y);
+		if (rd.x < rd.z && rd.y < rd.w)
+			hwr_copy_rect(cp, &rd);
+		return true;
+	}
+	sr.x = 0.0f;
+	sr.y = 0.0f;
+	sr.z = 1.0f;
+	sr.w = 1.0f;
+	dr.x = 0.0f;
+	dr.y = 0.0f;
+	dr.z = (float)src->m_size.x;
+	dr.w = (float)src->m_size.y;
+	dev->m_ops->stretch_rect(dev, src, &sr, copy, &dr, GS_SHADER_CONVERT_COPY, false);
 	return true;
 }
 

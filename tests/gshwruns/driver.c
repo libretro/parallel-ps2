@@ -71,7 +71,7 @@ typedef struct side
 } side;
 static side s_side[2];
 static int s_cur;
-static u32 s_left_out, s_ref_copies; /* copies the C leaves out, of the reference's */
+static u32 s_left_out, s_ref_copies, s_narrowed; /* copies the C leaves out, of the reference's */
 
 /* A pointer of either side as a position: which buffer, at what */
 static u32 hwr_where(const void* p)
@@ -145,15 +145,19 @@ typedef struct hwr_event
 	u32 kind; /* 0 draw, 1 copy, 2 other */
 	u32 hash;
 	gs_recti rect;
+	gs_recti read; /* a draw's texels read from the whole copy (whole: all) */
+	u32 reads_copy, first_copy; /* a draw reading it; the copy made it */
 } hwr_event;
 static hwr_event s_ev[2][EVCAP];
 static u32 s_nev[2];
+static int s_made[2]; /* the whole copy made, this batch */
 static void hwr_event_add(u32 kind, u32 hash, const gs_recti* rc)
 {
 	hwr_event* e;
 	if (s_nev[s_cur] >= EVCAP)
 		return;
 	e = &s_ev[s_cur][s_nev[s_cur]++];
+	memset(e, 0, sizeof(*e));
 	e->kind = kind;
 	e->hash = hash;
 	if (rc)
@@ -222,6 +226,59 @@ static void hwr_render_hw(gs_device* dev, struct GSHWDrawConfig* config)
 		((u8*)&c->ps)[off] ^= (u8)(s_dev_rng >> 8);
 	}
 	hwr_event_add(0, s_calls, &wr);
+	/* what it reads of a whole copy: its texels as its indices use them,
+	 * a texel out, in the target; all of it if any is outside the texture */
+	if (c->tex == s_side[s_cur].tex[3])
+	{
+		hwr_event* e = &s_ev[s_cur][s_nev[s_cur] - 1];
+		const gs_hw_cached_ctx* cc = &s_side[s_cur].r->hw.m_cached_ctx;
+		const float tw = (float)(1 << cc->TEX0.TW), th = (float)(1 << cc->TEX0.TH);
+		const bool expand = c->vs.expand != GS_HW_VS_EXPAND_NONE;
+		const u32 nv = expand ? c->nverts : c->nindices;
+		float umin = 1e30f, vmin = 1e30f, umax = -1e30f, vmax = -1e30f;
+		bool all = false;
+		for (i = 0; i < nv && !all; i++)
+		{
+			const union gs_vertex* v = &c->verts[expand ? i : c->indices[i]];
+			float u, t;
+			if (s_side[s_cur].prim->FST)
+			{
+				u = (float)v->f.U / 16.0f;
+				t = (float)v->f.V / 16.0f;
+			}
+			else if (v->f.RGBAQ.Q == 0.0f)
+			{
+				all = true;
+				break;
+			}
+			else
+			{
+				u = v->f.ST.S / v->f.RGBAQ.Q * tw;
+				t = v->f.ST.T / v->f.RGBAQ.Q * th;
+			}
+			if (!(u >= 0.0f && t >= 0.0f && u <= tw && t <= th))
+				all = true;
+			if (u < umin) umin = u;
+			if (u > umax) umax = u;
+			if (t < vmin) vmin = t;
+			if (t > vmax) vmax = t;
+		}
+		e->reads_copy = nv != 0; /* (no vertices: nothing read) */
+		if (nv == 0)
+			memset(&e->read, 0, sizeof(e->read));
+		else if (all)
+		{
+			e->read.x = e->read.y = -0x40000000;
+			e->read.z = e->read.w = 0x40000000;
+		}
+		else
+		{
+			e->read.x = (int)floor(umin) - 1;
+			e->read.y = (int)floor(vmin) - 1;
+			e->read.z = (int)ceil(umax) + 1;
+			e->read.w = (int)ceil(vmax) + 1;
+		}
+	}
 	s_calls = saved;
 }
 static void hwr_stretch_rect(gs_device* dev, gs_texture* sTex, const gs_rectf* sRect, gs_texture* dTex, const gs_rectf* dRect,
@@ -232,7 +289,9 @@ static void hwr_stretch_rect(gs_device* dev, gs_texture* sTex, const gs_rectf* s
 	(void)dev;
 	/* the texels it copies, back from the rect's fractions of the source */
 	{
-		const gs_point sz = s_side[s_cur].r->hw.m_runs_copy.src_size;
+		/* (a whole copy's source is the target, of the target's size) */
+		const gs_point sz = (dTex == s_side[s_cur].tex[3]) ? s_side[s_cur].r->hw.m_runs_rt_size
+			: s_side[s_cur].r->hw.m_runs_copy.src_size;
 		rd.x = (int)floor(sRect->x * (float)sz.x + 0.5f);
 		rd.y = (int)floor(sRect->y * (float)sz.y + 0.5f);
 		rd.z = (int)floor(sRect->z * (float)sz.x + 0.5f);
@@ -254,6 +313,10 @@ static void hwr_stretch_rect(gs_device* dev, gs_texture* sTex, const gs_rectf* s
 	hwr_hash((u32)shader);
 	hwr_hash(linear ? 107u : 109u);
 	hwr_event_add(1, s_calls, &rd);
+	/* (the copy made, not the refreshes into it after) */
+	s_ev[s_cur][s_nev[s_cur] - 1].first_copy = dTex == s_side[s_cur].tex[3] && !s_made[s_cur];
+	if (dTex == s_side[s_cur].tex[3])
+		s_made[s_cur] = 1;
 	s_calls = saved;
 }
 gs_texture* gs_device_create_render_target(gs_device* dev, int w, int h, unsigned format, bool clear)
@@ -460,6 +523,38 @@ static void make_batch(void)
 		}
 	}
 
+	/* a draw reading a bounded part of its texture: texels inside it, a
+	 * plain clamp or repeat mostly, Q mostly not 0 */
+	if ((rnd() & 3) == 0)
+	{
+		const u32 tsz = 6 + rnd_n(3);
+		h->m_cached_ctx.TEX0.TW = tsz;
+		h->m_cached_ctx.TEX0.TH = tsz;
+		h->m_cached_ctx.CLAMP.U64 = 0;
+		h->m_cached_ctx.CLAMP.WMS = (rnd_n(8) == 0) ? 2 + rnd_n(2) : rnd_n(2);
+		h->m_cached_ctx.CLAMP.WMT = (rnd_n(8) == 0) ? 2 + rnd_n(2) : rnd_n(2);
+		c->ps.wms = (rnd_n(8) == 0) ? 2 + rnd_n(2) : rnd_n(2);
+		c->ps.wmt = (rnd_n(8) == 0) ? 2 + rnd_n(2) : rnd_n(2);
+		c->ps.region_rect = rnd_n(8) == 0;
+		s->prim->FST = (rnd() & 3) != 0;
+		for (i = 0; i < VCAP; i++)
+		{
+			union gs_vertex* v = &s->vtx[i];
+			const u32 lim = (1u << tsz) - 2;
+			/* within the texture a texel or more from its edges, or at them */
+			v->f.U = (u16)(16 * (1 + rnd_n(lim)) + rnd_n(16));
+			v->f.V = (u16)(16 * (1 + rnd_n(lim)) + rnd_n(16));
+			if (rnd_n(16) == 0)
+				v->f.U = (u16)(rnd_n(2) ? 0 : 16u << tsz);
+			v->f.ST.S = (float)(1 + rnd_n(lim)) / (float)(1u << tsz);
+			v->f.ST.T = (float)(1 + rnd_n(lim)) / (float)(1u << tsz);
+			v->f.RGBAQ.Q = (rnd_n(32) == 0) ? 0.0f : 1.0f;
+		}
+		h->m_runs_rt_size.x = 64 * (2 + (int)rnd_n(8));
+		h->m_runs_rt_size.y = 32 * (4 + (int)rnd_n(12));
+		h->m_runs_direct    = (rnd() & 3) != 0;
+	}
+
 	/* the copy, as the draw's setup made it */
 	{
 		gs_recti* range  = (gs_recti*)&h->m_runs_copy.range;
@@ -565,6 +660,7 @@ int main(int argc, char** argv)
 			s_cur     = 0;
 			s_calls   = 0;
 			s_nev[0]  = s_nev[1] = 0;
+			s_made[0] = s_made[1] = 0;
 			gs_hw_render_runs(s_side[0].r);
 			ca = s_calls;
 			s_dev_rng = 0x5151ull ^ seed;
@@ -585,16 +681,55 @@ int main(int argc, char** argv)
 			bad |= (ca != cb) << 2;
 			{
 				/* The C's events: the reference's but for copies left out,
-				 * each after a draw and of texels no draw before it wrote */
+				 * each after a draw and of texels no draw before it wrote,
+				 * and for the whole copy, which may be less than the
+				 * reference's: inside it, and holding every texel a draw
+				 * reads of it (where a draw reads past the texture, all) */
 				u32 i = 0, j = 0, d;
-				gs_recti wu;
-				bool any = false;
+				gs_recti wu, first;
+				bool any = false, have_first = false;
 				memset(&wu, 0, sizeof(wu));
+				memset(&first, 0, sizeof(first));
+				for (d = 0; d < s_nev[0]; d++)
+					if (s_ev[0][d].kind == 1 && s_ev[0][d].first_copy)
+					{
+						first = s_ev[0][d].rect;
+						have_first = true;
+					}
 				while (i < s_nev[1])
 				{
 					const hwr_event* e = &s_ev[1][i];
+					if (e->kind == 1 && e->first_copy)
+					{
+						/* the C's whole copy, if it made one, of no more */
+						if (j < s_nev[0] && s_ev[0][j].kind == 1 && s_ev[0][j].first_copy)
+						{
+							const gs_recti* c0 = &s_ev[0][j].rect;
+							if (c0->x < e->rect.x || c0->y < e->rect.y || c0->z > e->rect.z || c0->w > e->rect.w)
+								bad |= 1 << 7;
+							j++;
+							s_narrowed += memcmp(c0, &e->rect, sizeof(*c0)) != 0;
+						}
+						i++;
+						continue;
+					}
 					if (j < s_nev[0] && s_ev[0][j].kind == e->kind && s_ev[0][j].hash == e->hash)
+					{
+						/* a draw reading the whole copy reads only what it has */
+						if (e->kind == 0 && s_ev[0][j].reads_copy)
+						{
+							gs_recti rd = s_ev[0][j].read;
+							const gs_point sz = s_side[0].r->hw.m_runs_rt_size;
+							rd.x = rd.x < 0 ? 0 : rd.x;
+							rd.y = rd.y < 0 ? 0 : rd.y;
+							rd.z = rd.z > sz.x ? sz.x : rd.z;
+							rd.w = rd.w > sz.y ? sz.y : rd.w;
+							if (rd.x < rd.z && rd.y < rd.w
+								&& (!have_first || rd.x < first.x || rd.y < first.y || rd.z > first.z || rd.w > first.w))
+								bad |= 1 << 7;
+						}
 						j++;
+					}
 					else if (e->kind == 1 && any
 						&& !(e->rect.x < wu.z && wu.x < e->rect.z && e->rect.y < wu.w && wu.y < e->rect.w))
 						s_left_out++;
@@ -637,8 +772,8 @@ int main(int argc, char** argv)
 	}
 	side_free(&s_side[0]);
 	side_free(&s_side[1]);
-	printf("%s: gshwruns, %u batches (%u in place, %u from a whole copy; %u of %u copies left out), %u contexts "
-		"(%u drawable), %u differ\n",
-		fails ? "FAIL" : "PASS", draws, inplace, copies, s_left_out, s_ref_copies, n - draws, can, fails);
+	printf("%s: gshwruns, %u batches (%u in place, %u from a whole copy, %u of it narrowed; %u of %u copies left out), "
+		"%u contexts (%u drawable), %u differ\n",
+		fails ? "FAIL" : "PASS", draws, inplace, copies, s_narrowed, s_left_out, s_ref_copies, n - draws, can, fails);
 	return fails != 0;
 }
