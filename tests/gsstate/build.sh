@@ -23,6 +23,9 @@ case "$("$CC" -dumpmachine 2>/dev/null)" in
   x86_64*linux*) ARCH=-msse4.1; [ -z "$SAN" ] && SAN="-fsanitize=address,undefined -fno-sanitize-recover=all" ;;
   *) ARCH=-msse4.1 ;;
 esac
+# GSSTATE_ARCH replaces the x86 instruction set, as CI's SSE2 run does
+# (-msse2 -mno-sse3: the GIF path as an SSE2-only CPU runs it)
+[ -n "${GSSTATE_ARCH:-}" ] && ARCH="$GSSTATE_ARCH"
 TMP=${TMPDIR:-/tmp}/gsstate.$$
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
@@ -40,7 +43,10 @@ OBJS=""
 cc1() { "$@" & PIDS="$PIDS $!"; }
 cc1 "$CC" -std=c89 -Wall -Wno-unused-function -Werror=declaration-after-statement \
 	-Werror=implicit-function-declaration $FLAGS $SANO $SAN $INC -c "$ROOT/pcsx2/GS/GSState.c" -o "$TMP/GSState.o"
-OBJS="$TMP/GSState.o"
+# (and its vertex kick handlers, built once per tier in the core)
+cc1 "$CC" -std=c89 -Wall -Wno-unused-function -Werror=declaration-after-statement \
+	-Werror=implicit-function-declaration $FLAGS $SANO $SAN $INC -c "$ROOT/pcsx2/GS/GSStateKickMultiISA.c" -o "$TMP/GSStateKick.o"
+OBJS="$TMP/GSState.o $TMP/GSStateKick.o"
 for u in GSClut GSClutGPU GSDrawingContext GSDrawQuery GSLocalMemory GSLocalMemoryMultiISA GSLocalMemoryMaps \
 	GSTables GSPsm GSTransfer GSStateFile GSPCRTC GSUtil GSOffset GSWrappedMemory GSPage2Tile \
 	Renderers/Common/GSVertexTraceFMM Renderers/Common/GSVertexTrace Renderers/Common/GSBuddy Renderers/Common/GSFlatMap; do

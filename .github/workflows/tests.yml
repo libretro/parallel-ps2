@@ -120,6 +120,11 @@ jobs:
       - name: Run the software renderer suite on every ISA tier
         run: sh tests/isatiers/build.sh
 
+      # The GIF path (GSState.c and its tiered vertex kicks) built for an
+      # SSE2-only CPU, against the same C++ reference
+      - name: Run the GIF path suite built for SSE2
+        run: GSSTATE_ARCH="-msse2 -mno-sse3" sh tests/gsstate/build.sh
+
       # Every swdraw case's picture on paraLLEl-GS, against golden ones:
       # the cases mostly set no video mode, which paraLLEl-GS shows none
       # for, so its pictures were compared in a few cases only.

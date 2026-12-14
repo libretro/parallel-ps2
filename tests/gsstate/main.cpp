@@ -25,6 +25,10 @@ bool GSSnapshotLoad = false;
 int m_disp_fb_sprite_blits = 0;
 static bool s_hw;
 bool GSIsHardwareRenderer(void) { return s_hw; }
+/* The patch manager, off: GSPCRTC.c asks it about PAL movie rows */
+int lrps2_patch_manager_display_pal_movie_rows(void) { return 0; }
+/* (and GSState.c's Ridge Racer V view its backdrop width, never on here) */
+float lrps2_rrv_backdrop_columns(void) { return 6.0f; }
 static gs_device s_dev;
 gs_device* g_gs_device_c = &s_dev;
 void gs_device_clear_current(gs_device* dev) { (void)dev; }

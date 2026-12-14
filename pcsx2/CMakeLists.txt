@@ -323,6 +323,7 @@ set(pcsx2PADHeaders
 # GS sources
 set(pcsx2GSSourcesUnshared
 	GS/GSLocalMemoryMultiISA.c
+	GS/GSStateKickMultiISA.c
 	GS/Renderers/Common/GSVertexTraceFMM.c
 	GS/Renderers/HW/GSRendererHWMultiISA.c
 	GS/Renderers/SW/GSDrawScanline.c
@@ -459,6 +460,7 @@ set(pcsx2GSHeaders
 	GS/GSLocalMemory.h
 	GS/GSRingHeap.h
 	GS/GSState.h
+	GS/GSStateKick.h
 	GS/GSLocalMemoryMaps.h
 	GS/GSOffset.h
 	GS/GSDrawQuery.h

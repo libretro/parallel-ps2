@@ -32,6 +32,15 @@
 	ret fn##_isa_avx params; \
 	ret fn##_isa_avx2 params
 
+/* fn's name in the tier being compiled, for a tier source's definitions */
+#define MULTI_ISA_CAT2_(a, b) a##b
+#define MULTI_ISA_CAT_(a, b) MULTI_ISA_CAT2_(a, b)
+#ifdef MULTI_ISA_UNSHARED_COMPILATION
+#define MULTI_ISA_NAME(fn) MULTI_ISA_CAT_(fn##_, MULTI_ISA_UNSHARED_COMPILATION)
+#else
+#define MULTI_ISA_NAME(fn) fn##_isa_native
+#endif
+
 #if defined(MULTI_ISA_SHARED_COMPILATION) || defined(MULTI_ISA_UNSHARED_COMPILATION)
 #define MULTI_ISA_PICK(fn) \
 	(CPU_HAS_AVX2  ? fn##_isa_avx2 : \
