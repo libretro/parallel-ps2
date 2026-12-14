@@ -553,7 +553,31 @@ static void sw_sample_row(const u8* src, int src_pitch, int lo, int hi, float r,
 		memcpy(out_row, a, (size_t)w * 4);
 		return;
 	}
-	for (x = 0; x < w; x++)
+	x = 0;
+#if defined(_M_SSE)
+	/* Four pixels at a time, a channel to a 16-bit lane: the products are
+	 * at most 255 * 256 and their sum with the rounding at most 65408, so
+	 * the lanes hold them exactly (plain SSE2, every tier) */
+	{
+		const __m128i zero = _mm_setzero_si128();
+		const __m128i wa   = _mm_set1_epi16((short)(256u - wt));
+		const __m128i wb   = _mm_set1_epi16((short)wt);
+		const __m128i half = _mm_set1_epi16(128);
+		for (; x + 4 <= w; x += 4)
+		{
+			const __m128i pa = _mm_loadu_si128((const __m128i*)(a + x * 4));
+			const __m128i pb = _mm_loadu_si128((const __m128i*)(b + x * 4));
+			const __m128i lo = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(
+				_mm_mullo_epi16(_mm_unpacklo_epi8(pa, zero), wa),
+				_mm_mullo_epi16(_mm_unpacklo_epi8(pb, zero), wb)), half), 8);
+			const __m128i hi = _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(
+				_mm_mullo_epi16(_mm_unpackhi_epi8(pa, zero), wa),
+				_mm_mullo_epi16(_mm_unpackhi_epi8(pb, zero), wb)), half), 8);
+			_mm_storeu_si128((__m128i*)(out_row + x * 4), _mm_packus_epi16(lo, hi));
+		}
+	}
+#endif
+	for (; x < w; x++)
 	{
 		const u32 pa = sw_load(a, x);
 		const u32 pb = sw_load(b, x);
