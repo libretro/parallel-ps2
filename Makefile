@@ -901,7 +901,9 @@ ifneq (,$(fpic))
    #
    # The cmake build has had -fvisibility=hidden all along; this brings the
    # Makefile build in line.
-   fpic += -fvisibility=hidden -fvisibility-inlines-hidden
+   fpic += -fvisibility=hidden
+   # (C++ only: given to the C sources too it is a warning on every one)
+   CXX_VISIBILITY := -fvisibility-inlines-hidden
 endif
 
 LDFLAGS += $(fpic) $(SHARED)
@@ -941,7 +943,7 @@ endif
 # superset, so the same flag works.  We disable RTTI/exceptions to match cmake.
 CXXFLAGS += -std=c++17 -fno-rtti -fno-exceptions
 CFLAGS   += -std=gnu99
-CXXFLAGS += $(FLAGS) $(CXX_WARNINGS)
+CXXFLAGS += $(FLAGS) $(CXX_VISIBILITY) $(CXX_WARNINGS)
 CFLAGS   += $(FLAGS)
 
 ifneq ($(SANITIZER),)
