@@ -30,6 +30,7 @@
 #include "../../GSDrawingContext.h"
 #include "../../gs_cvt.h"
 #include "../Common/gs_vertex.h"
+#include "../../gs_vector_sse2.h"
 
 #ifdef GS_CVT_X86
 typedef __m128 rs_v;
@@ -40,14 +41,20 @@ typedef __m128 rs_v;
 #define rs_vsub(a, b) _mm_sub_ps(a, b)
 #define rs_vmul(a, b) _mm_mul_ps(a, b)
 #define rs_vdiv(a, b) _mm_div_ps(a, b)
+#if defined(__SSE4_1__)
 #define RS_ROUND(f, mode) _mm_cvtss_f32(_mm_round_ss(_mm_setzero_ps(), _mm_set_ss(f), (mode) | _MM_FROUND_NO_EXC))
-static INLINE float rs_ceil(float f) { return RS_ROUND(f, _MM_FROUND_TO_POS_INF); }
-static INLINE float rs_trunc(float f) { return RS_ROUND(f, _MM_FROUND_TO_ZERO); }
-static INLINE float rs_rint(float f) { return RS_ROUND(f, _MM_FROUND_TO_NEAREST_INT); }
 static INLINE double rs_rint64(double d)
 {
 	return _mm_cvtsd_f64(_mm_round_sd(_mm_setzero_pd(), _mm_set_sd(d), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
 }
+#else
+/* (roundss / roundsd's SSE2 forms, the same results: gs_vector_sse2.h) */
+#define RS_ROUND(f, mode) _mm_cvtss_f32(gs_sse2_round_ps(_mm_set_ss(f), (mode)))
+static INLINE double rs_rint64(double d) { return gs_sse2_rint_sd(d); }
+#endif
+static INLINE float rs_ceil(float f) { return RS_ROUND(f, _MM_FROUND_TO_POS_INF); }
+static INLINE float rs_trunc(float f) { return RS_ROUND(f, _MM_FROUND_TO_ZERO); }
+static INLINE float rs_rint(float f) { return RS_ROUND(f, _MM_FROUND_TO_NEAREST_INT); }
 /* minps and maxps: the second operand unless the first is less (more) */
 static INLINE float rs_min(float a, float b) { return _mm_cvtss_f32(_mm_min_ss(_mm_set_ss(a), _mm_set_ss(b))); }
 static INLINE float rs_max(float a, float b) { return _mm_cvtss_f32(_mm_max_ss(_mm_set_ss(a), _mm_set_ss(b))); }

@@ -266,7 +266,7 @@ public:
 	template <int mode>
 	__forceinline GSVector4 round() const
 	{
-		return GSVector4(_mm_round_ps(m, mode));
+		return GSVector4(GSV_ROUND_PS(m, mode));
 	}
 
 	__forceinline GSVector4 floor() const
@@ -394,22 +394,22 @@ public:
 
 	__forceinline GSVector4 hadd() const
 	{
-		return GSVector4(_mm_hadd_ps(m, m));
+		return GSVector4(GSV_HADD_PS(m, m));
 	}
 
 	__forceinline GSVector4 hadd(const GSVector4& v) const
 	{
-		return GSVector4(_mm_hadd_ps(m, v.m));
+		return GSVector4(GSV_HADD_PS(m, v.m));
 	}
 
 	__forceinline GSVector4 hsub() const
 	{
-		return GSVector4(_mm_hsub_ps(m, m));
+		return GSVector4(GSV_HSUB_PS(m, m));
 	}
 
 	__forceinline GSVector4 hsub(const GSVector4& v) const
 	{
-		return GSVector4(_mm_hsub_ps(m, v.m));
+		return GSVector4(GSV_HSUB_PS(m, v.m));
 	}
 
 	template <int i>
@@ -451,12 +451,12 @@ public:
 	template <int mask>
 	__forceinline GSVector4 blend32(const GSVector4& a) const
 	{
-		return GSVector4(_mm_blend_ps(m, a, mask));
+		return GSVector4(GSV_BLEND_PS(m, a, mask));
 	}
 
 	__forceinline GSVector4 blend32(const GSVector4& a, const GSVector4& mask) const
 	{
-		return GSVector4(_mm_blendv_ps(m, a, mask));
+		return GSVector4(GSV_BLENDV_PS(m, a, mask));
 	}
 
 	__forceinline GSVector4 upl(const GSVector4& a) const
@@ -514,7 +514,7 @@ public:
 
 		__m128i a = _mm_castps_si128(m);
 
-		return _mm_testz_si128(a, a) != 0;
+		return GSV_TESTZ_SI128(a, a) != 0;
 
 #endif
 	}
@@ -528,14 +528,18 @@ public:
 	__forceinline GSVector4 insert32(const GSVector4& v) const
 	{
 		if constexpr (src == dst)
-			return GSVector4(_mm_blend_ps(m, v.m, 1 << src));
+			return GSVector4(GSV_BLEND_PS(m, v.m, 1 << src));
+		#if _M_SSE >= 0x401
 		return GSVector4(_mm_insert_ps(m, v.m, _MM_MK_INSERTPS_NDX(src, dst, 0)));
+#else
+		return GSVector4(GS_SSE2_INSERT_PS(m, v.m, src, dst));
+#endif
 	}
 
 	template <int i>
 	__forceinline int extract32() const
 	{
-		return _mm_extract_ps(m, i);
+		return GSV_EXTRACT_PS(m, i);
 	}
 
 	__forceinline static GSVector4 zero()
@@ -892,6 +896,6 @@ public:
 
 	__forceinline static GSVector4 broadcast64(const void* d)
 	{
-		return GSVector4(_mm_loaddup_pd(static_cast<const double*>(d)));
+		return GSVector4(GSV_LOADDUP_PD(static_cast<const double*>(d)));
 	}
 };

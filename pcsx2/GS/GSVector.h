@@ -126,6 +126,110 @@ class GSVector8i;
 
 #endif
 
+// The SSSE3 and SSE4.1 instructions the classes use, or below the
+// level that has them gs_vector_sse2.h's SSE2 forms of them (the same
+// results; tests/gsvec/gs_vector_sse2.c). At or above it these are the
+// instructions themselves. (dpps, and the AVX ones, have no SSE2 form:
+// used below their level they stop the build.)
+#include "gs_vector_sse2.h"
+#if _M_SSE >= 0x300
+#define GSV_HADD_PS _mm_hadd_ps
+#define GSV_LOADDUP_PD _mm_loaddup_pd
+#define GSV_HSUB_PS _mm_hsub_ps
+#else
+#define GSV_HADD_PS gs_sse2_hadd_ps
+#define GSV_LOADDUP_PD gs_sse2_loaddup_pd
+#define GSV_HSUB_PS gs_sse2_hsub_ps
+#endif
+#if _M_SSE >= 0x301
+#define GSV_ABS_EPI32 _mm_abs_epi32
+#define GSV_HADDS_EPI16 _mm_hadds_epi16
+#define GSV_SHUFFLE_EPI8 _mm_shuffle_epi8
+#define GSV_ALIGNR_EPI8 _mm_alignr_epi8
+#define GSV_MULHRS_EPI16 _mm_mulhrs_epi16
+#else
+#define GSV_ABS_EPI32 gs_sse2_abs_epi32
+#define GSV_HADDS_EPI16 gs_sse2_hadds_epi16
+#define GSV_SHUFFLE_EPI8 gs_sse2_shuffle_epi8
+#define GSV_ALIGNR_EPI8 GS_SSE2_ALIGNR_EPI8
+#define GSV_MULHRS_EPI16 gs_sse2_mulhrs_epi16
+#endif
+#if _M_SSE >= 0x401
+#define GSV_MIN_EPI8 _mm_min_epi8
+#define GSV_MAX_EPI8 _mm_max_epi8
+#define GSV_MIN_EPI32 _mm_min_epi32
+#define GSV_MAX_EPI32 _mm_max_epi32
+#define GSV_MIN_EPU16 _mm_min_epu16
+#define GSV_MAX_EPU16 _mm_max_epu16
+#define GSV_MIN_EPU32 _mm_min_epu32
+#define GSV_MAX_EPU32 _mm_max_epu32
+#define GSV_BLENDV_EPI8 _mm_blendv_epi8
+#define GSV_BLEND_EPI16 _mm_blend_epi16
+#define GSV_PACKUS_EPI32 _mm_packus_epi32
+#define GSV_CMPEQ_EPI64 _mm_cmpeq_epi64
+#define GSV_TESTZ_SI128 _mm_testz_si128
+#define GSV_EXTRACT_EPI8 _mm_extract_epi8
+#define GSV_INSERT_EPI8 _mm_insert_epi8
+#define GSV_EXTRACT_EPI32 _mm_extract_epi32
+#define GSV_INSERT_EPI32 _mm_insert_epi32
+#define GSV_EXTRACT_EPI64 _mm_extract_epi64
+#define GSV_INSERT_EPI64 _mm_insert_epi64
+#define GSV_STREAM_LOAD_SI128 _mm_stream_load_si128
+#define GSV_BLEND_PS _mm_blend_ps
+#define GSV_BLENDV_PS _mm_blendv_ps
+#define GSV_EXTRACT_PS _mm_extract_ps
+#define GSV_ROUND_PS _mm_round_ps
+#define GSV_CVTEPI8_EPI16 _mm_cvtepi8_epi16
+#define GSV_CVTEPU8_EPI16 _mm_cvtepu8_epi16
+#define GSV_CVTEPI8_EPI32 _mm_cvtepi8_epi32
+#define GSV_CVTEPU8_EPI32 _mm_cvtepu8_epi32
+#define GSV_CVTEPI8_EPI64 _mm_cvtepi8_epi64
+#define GSV_CVTEPU8_EPI64 _mm_cvtepu8_epi64
+#define GSV_CVTEPI16_EPI32 _mm_cvtepi16_epi32
+#define GSV_CVTEPU16_EPI32 _mm_cvtepu16_epi32
+#define GSV_CVTEPI16_EPI64 _mm_cvtepi16_epi64
+#define GSV_CVTEPU16_EPI64 _mm_cvtepu16_epi64
+#define GSV_CVTEPI32_EPI64 _mm_cvtepi32_epi64
+#define GSV_CVTEPU32_EPI64 _mm_cvtepu32_epi64
+#else
+#define GSV_MIN_EPI8 gs_sse2_min_epi8
+#define GSV_MAX_EPI8 gs_sse2_max_epi8
+#define GSV_MIN_EPI32 gs_sse2_min_epi32
+#define GSV_MAX_EPI32 gs_sse2_max_epi32
+#define GSV_MIN_EPU16 gs_sse2_min_epu16
+#define GSV_MAX_EPU16 gs_sse2_max_epu16
+#define GSV_MIN_EPU32 gs_sse2_min_epu32
+#define GSV_MAX_EPU32 gs_sse2_max_epu32
+#define GSV_BLENDV_EPI8 gs_sse2_blendv_epi8
+#define GSV_BLEND_EPI16 GS_SSE2_BLEND_EPI16
+#define GSV_PACKUS_EPI32 gs_sse2_packus_epi32
+#define GSV_CMPEQ_EPI64 gs_sse2_cmpeq_epi64
+#define GSV_TESTZ_SI128 gs_sse2_testz_si128
+#define GSV_EXTRACT_EPI8 GS_SSE2_EXTRACT_EPI8
+#define GSV_INSERT_EPI8 GS_SSE2_INSERT_EPI8
+#define GSV_EXTRACT_EPI32 GS_SSE2_EXTRACT_EPI32
+#define GSV_INSERT_EPI32 GS_SSE2_INSERT_EPI32
+#define GSV_EXTRACT_EPI64 GS_SSE2_EXTRACT_EPI64
+#define GSV_INSERT_EPI64 GS_SSE2_INSERT_EPI64
+#define GSV_STREAM_LOAD_SI128 _mm_load_si128
+#define GSV_BLEND_PS GS_SSE2_BLEND_PS
+#define GSV_BLENDV_PS gs_sse2_blendv_ps
+#define GSV_EXTRACT_PS GS_SSE2_EXTRACT_PS
+#define GSV_ROUND_PS gs_sse2_round_ps
+#define GSV_CVTEPI8_EPI16 gs_sse2_cvtepi8_epi16
+#define GSV_CVTEPU8_EPI16 gs_sse2_cvtepu8_epi16
+#define GSV_CVTEPI8_EPI32 gs_sse2_cvtepi8_epi32
+#define GSV_CVTEPU8_EPI32 gs_sse2_cvtepu8_epi32
+#define GSV_CVTEPI8_EPI64 gs_sse2_cvtepi8_epi64
+#define GSV_CVTEPU8_EPI64 gs_sse2_cvtepu8_epi64
+#define GSV_CVTEPI16_EPI32 gs_sse2_cvtepi16_epi32
+#define GSV_CVTEPU16_EPI32 gs_sse2_cvtepu16_epi32
+#define GSV_CVTEPI16_EPI64 gs_sse2_cvtepi16_epi64
+#define GSV_CVTEPU16_EPI64 gs_sse2_cvtepu16_epi64
+#define GSV_CVTEPI32_EPI64 gs_sse2_cvtepi32_epi64
+#define GSV_CVTEPU32_EPI64 gs_sse2_cvtepu32_epi64
+#endif
+
 // Position and order is important
 #include "GSVector4i.h"
 #include "GSVector4.h"

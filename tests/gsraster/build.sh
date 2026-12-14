@@ -29,6 +29,9 @@ esac
 if [ "$ARCHS" = "-msse4.1" ] && [ -z "$RUN" ] && grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
 	ARCHS="-msse4.1 -mavx2"
 fi
+# and SSE2, where GSRaster.c rounds with gs_vector_sse2.h's forms and the
+# reference's GSVector takes them too
+case "$ARCHS" in -msse4.1*) ARCHS="-msse2 $ARCHS" ;; esac
 TMP=${TMPDIR:-/tmp}/gsraster.$$
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
@@ -39,6 +42,7 @@ for A in $ARCHS; do
 	[ "$A" = - ] && A=""
 	F="$A"
 	[ "$A" = -mavx2 ] && F="-msse4.1 -mavx -mavx2 -mbmi -mbmi2 -mfma"
+	[ "$A" = -msse2 ] && F="-msse2 -mno-sse3"
 	CF="-O1 -g -DNDEBUG -DPCSX2_CORE $F $SAN -ffp-contract=off -ffunction-sections -fdata-sections"
 	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \

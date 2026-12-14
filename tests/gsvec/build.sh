@@ -2,14 +2,13 @@
 # gs_vector harness. Mirrors tests/gsv/build.sh.
 #
 # gs_vector_oracle : every entry point against a written-out scalar model of
-#                    what the operation means, at every tier. This is the
-#                    lane that matters on SSE2, where GSVector4i cannot be
-#                    built at all -- it reaches for pminsd and its relatives
-#                    with no fallback -- so there is no class to compare
-#                    against and the model is the only reference. Built as C,
+#                    what the operation means, at every tier. Built as C,
 #                    so it also holds gs_vector.h to strict C89.
-# gs_vector_equiv  : the same entry points against GSVector4i itself, which
-#                    needs SSE4.1 or better to compile.
+# gs_vector_equiv  : the same entry points against GSVector4i itself, at
+#                    every tier; below SSE4.1 the class takes
+#                    gs_vector_sse2.h's forms of its SSSE3/SSE4.1 instructions.
+# gs_vector_sse2   : those forms against the instructions, bit for bit
+#                    (built for SSE4.1, where both exist).
 # codegen          : instruction counts per operation, C++ beside C89, values
 #                    in and value out so neither side can fold a load the
 #                    other cannot.
@@ -31,7 +30,7 @@ for CC in gcc clang; do
 	command -v "$CC" >/dev/null 2>&1 || { echo "skipping $CC"; continue; }
 	case $CC in gcc) CXX=g++ ;; clang) CXX=clang++ ;; esac
 
-	# SSE2 included deliberately: it is the tier the class cannot reach.
+	# SSE2 included deliberately: the tier below the class's instructions.
 	for ISA in "-msse2" "-msse4.1" "-mavx" "-mavx2"; do
 		echo
 		echo "=== $CC $ISA ==="
@@ -44,15 +43,19 @@ for CC in gcc clang; do
 		    -o "$TMP/vtoracle" "$DIR/vt_vec_oracle.c"
 		"$TMP/vtoracle" "$N"
 
-		# The class needs SSE4.1, so the side-by-side lane starts there.
-		case $ISA in
-			-msse2) echo "SKIP: equiv, GSVector4i needs SSE4.1" ;;
-			*)
-				$CXX -O2 -std=c++17 $ISA $INC \
-				     -o "$TMP/equiv" "$DIR/gs_vector_equiv.cpp"
-				"$TMP/equiv" $((N / 4))
-				;;
-		esac
+		# (at SSE2 the class takes gs_vector_sse2.h's forms, held to the
+		# instructions below)
+		$CXX -O2 -std=c++17 $ISA $INC \
+		     -o "$TMP/equiv" "$DIR/gs_vector_equiv.cpp"
+		"$TMP/equiv" $((N / 4))
+	done
+
+	echo
+	echo "=== $CC gs_vector_sse2.h against the instructions ==="
+	for O in -O0 -O2; do
+		$CC $O -std=c89 -pedantic -Wall -Wextra -Wno-long-long -msse4.1 $CINC \
+		    -o "$TMP/sse2forms" "$DIR/gs_vector_sse2.c"
+		"$TMP/sse2forms" $((N / 2))
 	done
 done
 

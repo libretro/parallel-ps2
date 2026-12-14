@@ -473,14 +473,14 @@ int main(int argc, char **argv)
       chk("replace_nan_f32", gs_v4i_replace_nan_f32(a, b), w);
    }
 
-   /* floor and ceil against libm, bit for bit: -0.0 kept, a NaN quieted
+   /* floor, ceil and round (to nearest even) against libm, bit for bit: -0.0 kept, a NaN quieted
     * with its payload, Inf and every magnitude of 2^23 or more untouched.
     * Random bit patterns reach the NaN, Inf and large cases; the rest are
     * fractions within a few units of zero and either side of 2^23, where
     * the SSE2 path's truncate-and-step is decided. */
    for (k = 0; k < iters; k++)
    {
-      uint32_t ra[4], w[4], v[4];
+      uint32_t ra[4], w[4], v[4], nr[4];
       gs_vec4i a;
       int j;
       for (j = 0; j < 4; j++)
@@ -501,12 +501,27 @@ int main(int argc, char **argv)
       {
          float f;
          memcpy(&f, &ra[j], 4);
-         if (f != f) { w[j] = ra[j] | 0x00400000u; v[j] = w[j]; continue; }
+         if (f != f) { w[j] = ra[j] | 0x00400000u; v[j] = w[j]; nr[j] = w[j]; continue; }
          { float r = (float)floor((double)f); memcpy(&w[j], &r, 4); }
          { float r = (float)ceil((double)f);  memcpy(&v[j], &r, 4); }
+         {
+            /* nearest, ties to even; a zero keeps f's sign */
+            const double fl = floor((double)f), d = (double)f - fl;
+            double r = fl;
+            float rf;
+            if (d > 0.5 || (d == 0.5 && fmod(fl, 2.0) != 0.0))
+               r = fl + 1.0;
+            if (r == 0.0 && f < 0.0f)
+               r = -0.0;
+            rf = (float)r;
+            if (rf == 0.0f && (ra[j] & 0x80000000u))
+               rf = -0.0f;
+            memcpy(&nr[j], &rf, 4);
+         }
       }
       chk("ffloor", gs_v4i_ffloor(a), w);
       chk("fceil", gs_v4i_fceil(a), v);
+      chk("fround", gs_v4i_fround(a), nr);
    }
 
    printf("%s: gs_vector oracle, %ld comparisons, %ld mismatches\n",

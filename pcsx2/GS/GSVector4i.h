@@ -268,7 +268,7 @@ public:
 
 	__forceinline GSVector4i abs32() const
 	{
-		return GSVector4i(_mm_abs_epi32(m));
+		return GSVector4i(GSV_ABS_EPI32(m));
 	}
 
 	__forceinline GSVector4i sat_u8(const GSVector4i& a, const GSVector4i& b) const
@@ -303,12 +303,12 @@ public:
 
 	__forceinline GSVector4i min_i8(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_min_epi8(m, a));
+		return GSVector4i(GSV_MIN_EPI8(m, a));
 	}
 
 	__forceinline GSVector4i max_i8(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_max_epi8(m, a));
+		return GSVector4i(GSV_MAX_EPI8(m, a));
 	}
 
 	__forceinline GSVector4i min_i16(const GSVector4i& a) const
@@ -323,12 +323,12 @@ public:
 
 	__forceinline GSVector4i min_i32(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_min_epi32(m, a));
+		return GSVector4i(GSV_MIN_EPI32(m, a));
 	}
 
 	__forceinline GSVector4i max_i32(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_max_epi32(m, a));
+		return GSVector4i(GSV_MAX_EPI32(m, a));
 	}
 
 	__forceinline GSVector4i min_u8(const GSVector4i& a) const
@@ -343,46 +343,46 @@ public:
 
 	__forceinline GSVector4i min_u16(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_min_epu16(m, a));
+		return GSVector4i(GSV_MIN_EPU16(m, a));
 	}
 
 	__forceinline GSVector4i max_u16(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_max_epu16(m, a));
+		return GSVector4i(GSV_MAX_EPU16(m, a));
 	}
 
 	__forceinline GSVector4i min_u32(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_min_epu32(m, a));
+		return GSVector4i(GSV_MIN_EPU32(m, a));
 	}
 
 	__forceinline GSVector4i max_u32(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_max_epu32(m, a));
+		return GSVector4i(GSV_MAX_EPU32(m, a));
 	}
 
 	__forceinline u32 minv_s32() const
 	{
-		const __m128i vmin = _mm_min_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
-		return pcsx2_min_i(_mm_extract_epi32(vmin, 0), _mm_extract_epi32(vmin, 1));
+		const __m128i vmin = GSV_MIN_EPI32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
+		return pcsx2_min_i(GSV_EXTRACT_EPI32(vmin, 0), GSV_EXTRACT_EPI32(vmin, 1));
 	}
 
 	__forceinline u32 minv_u32() const
 	{
-		const __m128i vmin = _mm_min_epu32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
-		return pcsx2_min_u(_mm_extract_epi32(vmin, 0), _mm_extract_epi32(vmin, 1));
+		const __m128i vmin = GSV_MIN_EPU32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
+		return pcsx2_min_u(GSV_EXTRACT_EPI32(vmin, 0), GSV_EXTRACT_EPI32(vmin, 1));
 	}
 
 	__forceinline u32 maxv_s32() const
 	{
-		const __m128i vmax = _mm_max_epi32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
-		return pcsx2_max_i(_mm_extract_epi32(vmax, 0), _mm_extract_epi32(vmax, 1));
+		const __m128i vmax = GSV_MAX_EPI32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
+		return pcsx2_max_i(GSV_EXTRACT_EPI32(vmax, 0), GSV_EXTRACT_EPI32(vmax, 1));
 	}
 
 	__forceinline u32 maxv_u32() const
 	{
-		const __m128i vmax = _mm_max_epu32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
-		return pcsx2_max_u(_mm_extract_epi32(vmax, 0), _mm_extract_epi32(vmax, 1));
+		const __m128i vmax = GSV_MAX_EPU32(m, _mm_shuffle_epi32(m, _MM_SHUFFLE(3, 2, 3, 2)));
+		return pcsx2_max_u(GSV_EXTRACT_EPI32(vmax, 0), GSV_EXTRACT_EPI32(vmax, 1));
 	}
 
 	__forceinline static int min_i16(int a, int b)
@@ -397,13 +397,13 @@ public:
 
 	__forceinline GSVector4i blend8(const GSVector4i& a, const GSVector4i& mask) const
 	{
-		return GSVector4i(_mm_blendv_epi8(m, a, mask));
+		return GSVector4i(GSV_BLENDV_EPI8(m, a, mask));
 	}
 
 	template <int mask>
 	__forceinline GSVector4i blend16(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_blend_epi16(m, a, mask));
+		return GSVector4i(GSV_BLEND_EPI16(m, a, mask));
 	}
 
 	template <int mask>
@@ -457,7 +457,7 @@ public:
 
 	__forceinline GSVector4i shuffle8(const GSVector4i& mask) const
 	{
-		return GSVector4i(_mm_shuffle_epi8(m, mask));
+		return GSVector4i(GSV_SHUFFLE_EPI8(m, mask));
 	}
 
 	__forceinline GSVector4i ps16(const GSVector4i& a) const
@@ -492,12 +492,12 @@ public:
 
 	__forceinline GSVector4i pu32(const GSVector4i& a) const
 	{
-		return GSVector4i(_mm_packus_epi32(m, a));
+		return GSVector4i(GSV_PACKUS_EPI32(m, a));
 	}
 
 	__forceinline GSVector4i pu32() const
 	{
-		return GSVector4i(_mm_packus_epi32(m, m));
+		return GSVector4i(GSV_PACKUS_EPI32(m, m));
 	}
 
 	__forceinline GSVector4i upl8(const GSVector4i& a) const
@@ -544,7 +544,7 @@ public:
 	{
 #if 0 // _M_SSE >= 0x401 // TODO: compiler bug
 
-		return GSVector4i(_mm_cvtepu8_epi16(m));
+		return GSVector4i(GSV_CVTEPU8_EPI16(m));
 
 #else
 
@@ -562,7 +562,7 @@ public:
 	{
 #if 0 //_M_SSE >= 0x401 // TODO: compiler bug
 
-		return GSVector4i(_mm_cvtepu16_epi32(m));
+		return GSVector4i(GSV_CVTEPU16_EPI32(m));
 
 #else
 
@@ -580,7 +580,7 @@ public:
 	{
 #if 0 //_M_SSE >= 0x401 // TODO: compiler bug
 
-		return GSVector4i(_mm_cvtepu32_epi64(m));
+		return GSVector4i(GSV_CVTEPU32_EPI64(m));
 
 #else
 
@@ -611,62 +611,62 @@ public:
 
 	__forceinline GSVector4i i8to16() const
 	{
-		return GSVector4i(_mm_cvtepi8_epi16(m));
+		return GSVector4i(GSV_CVTEPI8_EPI16(m));
 	}
 
 	__forceinline GSVector4i u8to16() const
 	{
-		return GSVector4i(_mm_cvtepu8_epi16(m));
+		return GSVector4i(GSV_CVTEPU8_EPI16(m));
 	}
 
 	__forceinline GSVector4i i8to32() const
 	{
-		return GSVector4i(_mm_cvtepi8_epi32(m));
+		return GSVector4i(GSV_CVTEPI8_EPI32(m));
 	}
 
 	__forceinline GSVector4i u8to32() const
 	{
-		return GSVector4i(_mm_cvtepu8_epi32(m));
+		return GSVector4i(GSV_CVTEPU8_EPI32(m));
 	}
 
 	__forceinline GSVector4i i8to64() const
 	{
-		return GSVector4i(_mm_cvtepi8_epi64(m));
+		return GSVector4i(GSV_CVTEPI8_EPI64(m));
 	}
 
 	__forceinline GSVector4i u8to64() const
 	{
-		return GSVector4i(_mm_cvtepu16_epi64(m));
+		return GSVector4i(GSV_CVTEPU16_EPI64(m));
 	}
 
 	__forceinline GSVector4i i16to32() const
 	{
-		return GSVector4i(_mm_cvtepi16_epi32(m));
+		return GSVector4i(GSV_CVTEPI16_EPI32(m));
 	}
 
 	__forceinline GSVector4i u16to32() const
 	{
-		return GSVector4i(_mm_cvtepu16_epi32(m));
+		return GSVector4i(GSV_CVTEPU16_EPI32(m));
 	}
 
 	__forceinline GSVector4i i16to64() const
 	{
-		return GSVector4i(_mm_cvtepi16_epi64(m));
+		return GSVector4i(GSV_CVTEPI16_EPI64(m));
 	}
 
 	__forceinline GSVector4i u16to64() const
 	{
-		return GSVector4i(_mm_cvtepu16_epi64(m));
+		return GSVector4i(GSV_CVTEPU16_EPI64(m));
 	}
 
 	__forceinline GSVector4i i32to64() const
 	{
-		return GSVector4i(_mm_cvtepi32_epi64(m));
+		return GSVector4i(GSV_CVTEPI32_EPI64(m));
 	}
 
 	__forceinline GSVector4i u32to64() const
 	{
-		return GSVector4i(_mm_cvtepu32_epi64(m));
+		return GSVector4i(GSV_CVTEPU32_EPI64(m));
 	}
 
 	template <int i>
@@ -678,7 +678,7 @@ public:
 	template <int i>
 	__forceinline GSVector4i srl(const GSVector4i& v)
 	{
-		return GSVector4i(_mm_alignr_epi8(v.m, m, i));
+		return GSVector4i(GSV_ALIGNR_EPI8(v.m, m, i));
 	}
 
 	template <int i>
@@ -798,7 +798,7 @@ public:
 
 	__forceinline GSVector4i hadds16(const GSVector4i& v) const
 	{
-		return GSVector4i(_mm_hadds_epi16(m, v.m));
+		return GSVector4i(GSV_HADDS_EPI16(m, v.m));
 	}
 
 	__forceinline GSVector4i addus8(const GSVector4i& v) const
@@ -873,7 +873,7 @@ public:
 
 	__forceinline GSVector4i mul16hrs(const GSVector4i& v) const
 	{
-		return GSVector4i(_mm_mulhrs_epi16(m, v.m));
+		return GSVector4i(GSV_MULHRS_EPI16(m, v.m));
 	}
 
 	GSVector4i madd(const GSVector4i& v) const
@@ -926,7 +926,7 @@ public:
 
 		GSVector4i t = *this ^ v;
 
-		return _mm_testz_si128(t, t) != 0;
+		return GSV_TESTZ_SI128(t, t) != 0;
 	}
 
 	__forceinline GSVector4i eq8(const GSVector4i& v) const
@@ -946,7 +946,7 @@ public:
 
 	__forceinline GSVector4i eq64(const GSVector4i& v) const
 	{
-		return GSVector4i(_mm_cmpeq_epi64(m, v.m));
+		return GSVector4i(GSV_CMPEQ_EPI64(m, v.m));
 	}
 
 	__forceinline GSVector4i neq8(const GSVector4i& v) const
@@ -1011,19 +1011,19 @@ public:
 
 	__forceinline bool allfalse() const
 	{
-		return _mm_testz_si128(m, m) != 0;
+		return GSV_TESTZ_SI128(m, m) != 0;
 	}
 
 	template <int i>
 	__forceinline GSVector4i insert8(int a) const
 	{
-		return GSVector4i(_mm_insert_epi8(m, a, i));
+		return GSVector4i(GSV_INSERT_EPI8(m, a, i));
 	}
 
 	template <int i>
 	__forceinline int extract8() const
 	{
-		return _mm_extract_epi8(m, i);
+		return GSV_EXTRACT_EPI8(m, i);
 	}
 
 	template <int i>
@@ -1041,7 +1041,7 @@ public:
 	template <int i>
 	__forceinline GSVector4i insert32(int a) const
 	{
-		return GSVector4i(_mm_insert_epi32(m, a, i));
+		return GSVector4i(GSV_INSERT_EPI32(m, a, i));
 	}
 
 	template <int i>
@@ -1050,13 +1050,13 @@ public:
 		if (i == 0)
 			return GSVector4i::store(*this);
 
-		return _mm_extract_epi32(m, i);
+		return GSV_EXTRACT_EPI32(m, i);
 	}
 
 	template <int i>
 	__forceinline GSVector4i insert64(s64 a) const
 	{
-		return GSVector4i(_mm_insert_epi64(m, a, i));
+		return GSVector4i(GSV_INSERT_EPI64(m, a, i));
 	}
 
 	template <int i>
@@ -1065,7 +1065,7 @@ public:
 		if (i == 0)
 			return GSVector4i::storeq(*this);
 
-		return _mm_extract_epi64(m, i);
+		return GSV_EXTRACT_EPI64(m, i);
 	}
 
 	template <int src, class T>
@@ -1475,7 +1475,7 @@ public:
 
 	__forceinline static GSVector4i loadnt(const void* p)
 	{
-		return GSVector4i(_mm_stream_load_si128((__m128i*)p));
+		return GSVector4i(GSV_STREAM_LOAD_SI128((__m128i*)p));
 	}
 
 	__forceinline static GSVector4i loadl(const void* p)

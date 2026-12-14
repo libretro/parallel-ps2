@@ -14,8 +14,11 @@
 
 #if defined(ARCH_ARM64)
 #define GS_ROUND_NEAREST64(v) vget_lane_f64(vrndn_f64(vdup_n_f64(v)), 0)
-#else
+#elif defined(__SSE4_1__)
 #define GS_ROUND_NEAREST64(v) _mm_cvtsd_f64(_mm_round_sd(_mm_setzero_pd(), _mm_set_sd(v), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC))
+#else
+#include "GS/gs_vector_sse2.h"
+#define GS_ROUND_NEAREST64(v) gs_sse2_rint_sd(v)
 #endif
 
 /* The selector bits the rasterizer reads */

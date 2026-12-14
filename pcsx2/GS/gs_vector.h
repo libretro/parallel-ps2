@@ -1231,48 +1231,30 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_cvtn_i32(gs_vec4i v)
 #endif
 }
 
-#if defined(GS_VEC_CAN_SSE41) || !defined(GS_VEC_X86)
+#if defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41)
+/* (roundps's SSE2 form, the same results: gs_vector_sse2.h) */
+#include "gs_vector_sse2.h"
+#endif
+
 /* The floats rounded to the nearest integer, ties to even */
 static GS_VEC_INLINE gs_vec4i gs_v4i_fround(gs_vec4i v)
 {
-#if defined(GS_VEC_X86)
+#if defined(GS_VEC_CAN_SSE41)
    return _mm_castps_si128(_mm_round_ps(_mm_castsi128_ps(v), _MM_FROUND_TO_NEAREST_INT));
+#elif defined(GS_VEC_X86)
+   return _mm_castps_si128(gs_sse2_round_ps(_mm_castsi128_ps(v), 0));
 #else
    return vreinterpretq_s32_f32(vrndnq_f32(vreinterpretq_f32_s32(v)));
 #endif
 }
-#endif
 
-/* The floats rounded down / up (GSVector4::floor, ceil), -0 kept. SSE2 */
-/* has no roundps: truncate (cvttps2dq, which ignores MXCSR's rounding */
-/* mode, as roundps with an explicit mode does), step by one where the */
-/* truncation went the wrong way, and put the input's sign back so -0.0 */
-/* and the zero ceil of a negative stay -0.0. A magnitude of 2^23 or */
-/* more, Inf or NaN has no fraction and passes through (+0 quiets a */
-/* signalling NaN, as roundps does). tests/gsvec holds both to floorf */
-/* and ceilf. */
-#if defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41)
-static GS_VEC_INLINE __m128 gs_v4f_round_sse2(__m128 x, int up)
-{
-   const __m128 sign = _mm_castsi128_ps(_mm_set1_epi32((int)0x80000000u));
-   const __m128 one  = _mm_set1_ps(1.0f);
-   const __m128 big  = _mm_cmpnlt_ps(_mm_andnot_ps(sign, x), _mm_set1_ps(8388608.0f));
-   __m128 t = _mm_cvtepi32_ps(_mm_cvttps_epi32(x));
-   if (up)
-      t = _mm_add_ps(t, _mm_and_ps(_mm_cmplt_ps(t, x), one));
-   else
-      t = _mm_sub_ps(t, _mm_and_ps(_mm_cmpgt_ps(t, x), one));
-   t = _mm_or_ps(t, _mm_and_ps(x, sign));
-   return _mm_or_ps(_mm_and_ps(big, _mm_add_ps(x, _mm_setzero_ps())), _mm_andnot_ps(big, t));
-}
-#endif
-
+/* The floats rounded down / up (GSVector4::floor, ceil), -0 kept */
 static GS_VEC_INLINE gs_vec4i gs_v4i_ffloor(gs_vec4i v)
 {
 #if defined(GS_VEC_CAN_SSE41)
    return _mm_castps_si128(_mm_round_ps(_mm_castsi128_ps(v), _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC));
 #elif defined(GS_VEC_X86)
-   return _mm_castps_si128(gs_v4f_round_sse2(_mm_castsi128_ps(v), 0));
+   return _mm_castps_si128(gs_sse2_round_ps(_mm_castsi128_ps(v), 1));
 #else
    return vreinterpretq_s32_f32(vrndmq_f32(vreinterpretq_f32_s32(v)));
 #endif
@@ -1283,7 +1265,7 @@ static GS_VEC_INLINE gs_vec4i gs_v4i_fceil(gs_vec4i v)
 #if defined(GS_VEC_CAN_SSE41)
    return _mm_castps_si128(_mm_round_ps(_mm_castsi128_ps(v), _MM_FROUND_TO_POS_INF | _MM_FROUND_NO_EXC));
 #elif defined(GS_VEC_X86)
-   return _mm_castps_si128(gs_v4f_round_sse2(_mm_castsi128_ps(v), 1));
+   return _mm_castps_si128(gs_sse2_round_ps(_mm_castsi128_ps(v), 2));
 #else
    return vreinterpretq_s32_f32(vrndpq_f32(vreinterpretq_f32_s32(v)));
 #endif
