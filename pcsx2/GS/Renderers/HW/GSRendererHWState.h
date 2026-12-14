@@ -562,7 +562,7 @@ void gs_hw_round_sprite_offset_linear(gs_renderer_hw* r);
 void gs_hw_round_sprite_offset_nearest(gs_renderer_hw* r);
 /* Sprite edges moved onto the native pixel boundaries the GS covers from;
  * the draw's extent (m_r, the trace's min and max) follows */
-void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear);
+void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear, bool target_copy);
 
 /* --- what they call (GSRendererHW.cpp, GSTextureCache.cpp) -------------- */
 

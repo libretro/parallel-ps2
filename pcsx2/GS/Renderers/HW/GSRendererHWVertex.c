@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include "GSRendererHWState.h"
+#include "../Common/GSSpriteGrid.h"
 #include "GSSpriteSnap.h"
 #include "../../gs_vector.h"
 #include "../../gs_cvt.h"
@@ -267,7 +268,7 @@ void gs_hw_round_sprite_offset_nearest(gs_renderer_hw* r) { hwv_round_sprite_off
  * the coordinates along the sprite's own line (carried as floats, since a
  * sixteenth of a texel would not hold the shifted value), so every
  * fragment samples where the GS does and the draw's extent is the GS's. */
-void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear)
+void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear, bool target_copy)
 {
 	struct gs_state* s  = &r->gs;
 	const u32 count     = s->m_vertex.next & ~1u;
@@ -282,6 +283,12 @@ void gs_hw_snap_sprite_edges(gs_renderer_hw* r, bool centre_linear)
 	gs_vec4i lo         = gs_v4i_set32(INT_MAX);
 	gs_vec4i hi         = gs_v4i_set32(INT_MIN);
 	u32 i;
+
+	/* Independent native-pixel snapping breaks a continuous enlarged copy
+	 * grid's texture phase. Keep the original edges and draw ordering. */
+	if (target_copy && fst && !r->hw.m_field_rows && count == s->m_vertex.next && s->m_vertex.tail == s->m_vertex.next &&
+		s->m_index.tail == s->m_vertex.next && gs_sprite_grid(v, s->m_index.buff, count))
+		return;
 
 	for (i = 0; i < count; i += 2)
 	{

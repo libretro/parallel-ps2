@@ -954,7 +954,8 @@ void GSRendererHW::Draw()
 			(m_vt.m_max.t.y - m_vt.m_min.t.y) > 1.5f * (m_vt.m_max.p.y - m_vt.m_min.p.y);
 		/* Magnifying through the filter, where the shader does not take the
 		 * native taps (an indexed read takes them magnified too). */
-		gs_hw_snap_sprite_edges(AsC(), PRIM->TME && m_vt.IsLinear() && MagnifiesTexture() && !(src && src->m_palette));
+		gs_hw_snap_sprite_edges(AsC(), PRIM->TME && m_vt.IsLinear() && MagnifiesTexture() && !(src && src->m_palette),
+			src && src->m_target && GSLocalMemory::m_psm[src->m_TEX0.PSM].fmt < 2);
 		m_r_no_scissor = m_r;
 		m_r = m_r.rintersect(m_context->scissor.in);
 	}

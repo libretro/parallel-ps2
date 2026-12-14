@@ -183,6 +183,50 @@ static void make_draw(side* s, u32 max_vertices)
 	}
 }
 
+static void check_affine_grid(side* c, side* ref)
+{
+	u32 i, x, y, edge, width, offset, mode;
+	for (width = 640; width <= 720; width += 80)
+	for (offset = 0; offset <= 16; offset += 16)
+	for (mode = 0; mode < 3; mode++)
+	{
+		make_draw(ref, VCAP);
+		memset(ref->vtx, 0, sizeof(union gs_vertex) * VCAP);
+		ref->ctx->XYOFFSET.OFX = ref->ctx->XYOFFSET.OFY = 30000;
+		ref->prim->TME = ref->prim->FST = 1;
+		ref->r->hw.m_field_rows = false;
+		ref->r->gs.m_vertex.tail = ref->r->gs.m_vertex.next = 560;
+		ref->r->gs.m_index.tail = 560;
+		for (y = 0; y < 14; y++) for (x = 0; x < 20; x++)
+		for (edge = 0; edge < 2; edge++)
+		{
+			struct gs_vertex_fields* p;
+			i = (y * 20 + x) * 2 + edge;
+			p = &ref->vtx[i].f;
+			p->XYZ.X = (u16)(30000 + ((x + edge) * 32 * 16 * width + 320) / 640);
+			p->XYZ.Y = (u16)(30000 + ((y + edge) * 16 * 16 * 480 + 112) / 224);
+			p->U = (u16)((x + edge) * 32 * 16 + offset);
+			p->V = (u16)((y + edge) * 16 * 16 + offset);
+			p->RGBAQ.A = 64;
+			p->RGBAQ.Q = 1.0f;
+			ref->idx[i] = (u16)i;
+		}
+		side_copy(c, ref);
+		if (mode == 0)
+		{
+			gs_hw_snap_sprite_edges(c->r, true, true);
+			compare("AffineGridPreserved", width + offset, c, ref);
+		}
+		else
+		{
+			c->r->hw.m_field_rows = ref->r->hw.m_field_rows = mode == 2;
+			gs_hw_snap_sprite_edges(c->r, true, mode == 2);
+			ref_snap_sprite_edges(ref->r, true);
+			compare(mode == 2 ? "FieldRowsGridFallback" : "NonTargetGridFallback", width + offset, c, ref);
+		}
+	}
+}
+
 int main(int argc, char** argv)
 {
 	const u32 n = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 20000;
@@ -192,6 +236,7 @@ int main(int argc, char** argv)
 
 	side_init(&c);
 	side_init(&ref);
+	check_affine_grid(&c, &ref);
 	for (seed = 1; seed <= n; seed++)
 	{
 		const u32 pass = seed % 5;
@@ -231,7 +276,7 @@ int main(int argc, char** argv)
 				centre = (rnd() & 1) != 0;
 				make_draw(&ref, VCAP);
 				side_copy(&c, &ref);
-				gs_hw_snap_sprite_edges(c.r, centre);
+				gs_hw_snap_sprite_edges(c.r, centre, false);
 				ref_snap_sprite_edges(ref.r, centre);
 				compare("SnapSpriteEdges", seed, &c, &ref);
 				break;
