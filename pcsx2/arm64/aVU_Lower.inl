@@ -958,6 +958,9 @@ mVUop(mVU_FMEQ)
 		mVUallocMFLAGa(mVU, gprT1, mFLAG.read);
 		regT = mVUra_allocGPR(mVU->regAlloc, _Is_, _It_, mVUlow.backupVI, false);
 		a64_eor(armAsm, regT, regT, gprT1);
+		/* the low 16 bits only: a VI's register need not be zero-
+		 * extended (x86 likewise) */
+		a64_uxth(armAsm, a64_asw(regT), a64_asw(regT));
 		a64_sub_imm(armAsm, regT, regT, 1);
 		a64_lsr_imm(armAsm, regT, regT, 31);
 		mVUra_clearNeeded(mVU->regAlloc, regT);

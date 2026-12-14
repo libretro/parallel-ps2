@@ -816,6 +816,9 @@ mVUop(mVU_FMEQ)
 		mVUallocMFLAGa(mVU, gprT1, mFLAG.read);
 		regT = mVUra_allocGPR(mVU->regAlloc, _Is_, _It_, mVUlow.backupVI, 0);
 		xe_xor32_rr(regT, gprT1);
+		/* a VI's GPR need not be zero-extended (ISUB, MTIR leave the
+		 * upper half): only the low 16 bits are compared */
+		xe_movzx32_rr16(regT, regT);
 		xe_sub32_ri(regT, 1);
 		xe_shr32_ri(regT, 31);
 		mVUra_clearNeededGPR(mVU->regAlloc, regT);
