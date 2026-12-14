@@ -176,6 +176,8 @@ build*/
 /tests/xmmpressure/xmmpressure
 /tests/eefpuclamp/eefpuclamp
 /tests/eefpuclamp/eefpuclamp.exe
+/tests/eefbrst/eefbrst
+/tests/eefbrst/eefbrst.exe
 /tests/vuclampsrc/vuclampsrc
 /tests/vuclampsrc/vuclampsrc.exe
 /tests/vuexact/vuexact

@@ -566,11 +566,13 @@ static void recCTC2(void)
 				_eeMoveGPRtoR32(flagreg, _Rt_, 1);
 
 				iFlushCall(FLUSH_FREE_VU0);
+				/* the write first, then the resets, which clear their VU's
+				 * half of it (VU0.c's order) */
+				xe_mov32_rr(XE_AX, flagreg);
+				xe_and32_ri(XE_AX, 0x0C0C);
+				xe_mov32_mr(&vu0Regs.VI[REG_FBRST].UL, XE_AX);
 				TEST_FBRST_RESET(flagreg, vu0ResetRegs, 0);
 				TEST_FBRST_RESET(flagreg, vu1ResetRegs, 1);
-
-				xe_and32_ri(flagreg, 0x0C0C);
-				xe_mov32_mr(&vu0Regs.VI[REG_FBRST].UL, flagreg);
 				_freeX86reg(flagreg);
 			}
 			break;
