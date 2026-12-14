@@ -394,3 +394,32 @@ Real FPS mode or establish simulation/gameplay equivalence at 120 Hz, unique
 120 Hz pictures, the Japan VS-screen residue fix, a full playthrough or every
 BIOS combination. Restart content after changing boot options. No installed
 core, options, BIOS, disc or save files were changed by this qualification.
+
+## Japan 2.00 progressive VS-screen bands
+
+The guarded Japan 2.00 (844B58EE) progressive display path clears the unused
+top/bottom VS bands through its original sprite builder before the original
+filter call. This removes the character-select residue outside the 448-row
+VS artwork. The original filter, central artwork and normal display-off path
+are preserved; no full framebuffer copy or allocation is added.
+
+The complete ABI fingerprint now has 360 words. The boot verifier capacity
+is raised from 256 to 512, with the same CRC, exact-word and unambiguous
+file-backed load-mapping checks. Its bounded seen bitmap grows by 32 bytes.
+The test suite checks every actual display profile fits, plus 360/511/512
+acceptance, 513 rejection, upper-word faults and malformed mappings.
+
+A same-input fresh-boot Japan 2.00 Vulkan/Lavapipe comparison completed 2000
+outputs per case at AV60. At outputs 1800 and 1900, only raster rows 463-478
+changed: all 448 artwork rows (15-462, 860160 RGB bytes) were bit-identical,
+and the area outside that artwork was black. Logical GS rectangle coordinates
+and actual sampled pixel rows are distinct; the original instruction model
+does not claim driver rasterization proof. Six lossless images and raw logs
+were retained in execution evidence before RAM-only products were removed.
+
+GCC/Clang sanitizer tests cover actual ELF verification, display ownership,
+packet/ABI and refusal behavior; finite Python instruction corruptions are
+distinct from compiled mutants. Original retail-word and assembled-UI checks
+are retained. This bounded Vulkan case does not qualify every renderer,
+stage, BIOS, playthrough or Real FPS simulation mode. No installed core,
+options, media or save files were changed.

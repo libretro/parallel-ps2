@@ -21,3 +21,5 @@ for SOURCE in guest; do
   build -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
  fi
 done
+
+PYTHONDONTWRITEBYTECODE=1 python3 "$DIR/vs_packets.py"

@@ -217,6 +217,34 @@ context1:
 
 
 code_end:
+/* Japan 2.00 VS artwork occupies the central 448 progressive rows.
+ * Original sprite helper coordinates are field rows: -8..0 and 224..232
+ * become the added 16-row borders after the existing UI conversion.
+ * Preserve the original caller RA and tail-call the original filter setup. */
+.org 0x740
+vs_borders:
+    addiu $sp,$sp,-16
+    .word 0xffbf0000 /* SD ra,0(sp), exact EE64 lane. */
+    daddu $a0,$zero,$zero
+    li $a1,-8
+    li $a2,640
+    li $a3,8
+    ori $t0,$zero,65534
+    jal 0x004995c0
+    li $t1,128
+    daddu $a0,$zero,$zero
+    li $a1,224
+    li $a2,640
+    li $a3,8
+    ori $t0,$zero,65534
+    jal 0x004995c0
+    li $t1,128
+    .word 0xdfbf0000 /* LD ra,0(sp), exact EE64 lane. */
+    addiu $sp,$sp,16
+    li $a0,1
+    j 0x0048ab80
+    li $a1,1
+
 /* Context-1 bridge. */
 .org 0x7c0
     j 0x000f0000

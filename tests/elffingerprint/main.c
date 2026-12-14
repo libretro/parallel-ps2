@@ -4,6 +4,7 @@
 #include <libretro.h>
 #include "Elfheader.h"
 #include "CDVD/IsoFS/iso9660.h"
+#include "patch_manager/ttt/display_fingerprints.h"
 static u8 image[2048], original[2048];
 static unsigned checks, failures, short_word;
 static u32 bytes_read;
@@ -43,8 +44,12 @@ int main(void)
 {
  ELF_HEADER h; u32 p[8]; unsigned i;
  isofs_file_t* f = (isofs_file_t*)calloc(1, sizeof(*f));
- elf_word_fingerprint words[257];
+ static elf_word_fingerprint words[513];
  if (!f) return 2;
+ /* Every real boot profile must fit the actual verifier, not just the
+  * generator's ELF-section reader. One oversized entry rejects the table. */
+ for (i = 0; i < sizeof(ttt_display_boot_profiles) / sizeof(ttt_display_boot_profiles[0]); i++)
+  CHECK(ttt_display_boot_profiles[i].count > 0 && ttt_display_boot_profiles[i].count <= ELF_WORD_FINGERPRINT_MAX);
  memset(&h, 0, sizeof(h)); memcpy(h.e_ident, "\177ELF\1\1\1", 7);
  h.e_type = 2; h.e_machine = 8; h.e_version = 1; h.e_ehsize = sizeof(h);
  h.e_phoff = sizeof(h); h.e_phentsize = 32; h.e_phnum = 2;
@@ -55,11 +60,14 @@ int main(void)
  memcpy(image + h.e_phoff + 32, p, sizeof(p));
  for (i = 0; i < 128; i++)
  { words[i].address = 0x100000 + i * 4; words[i].value = 0x12340000 + i; put(256 + i * 4, words[i].value); }
- for (i = 128; i < 257; i++) words[i] = words[0];
+ for (i = 128; i < 513; i++) words[i] = words[0];
  memcpy(original, image, sizeof(image)); f->length = sizeof(image);
  ElfCRC = 123; ElfEntry = 456; strcpy(LastELF, "unchanged");
  CHECK(verify(f, words, 128)); CHECK(verify(f, words, 1));
- CHECK(verify(f, words, 256));
+ CHECK(verify(f, words, 256)); CHECK(verify(f, words, 360));
+ CHECK(verify(f, words, 511)); CHECK(verify(f, words, 512));
+ words[511].value ^= 1; CHECK(!verify(f, words, 512)); words[511].value ^= 1;
+ words[256].value ^= 1; CHECK(!verify(f, words, 360)); words[256].value ^= 1;
  words[255].value ^= 1; CHECK(!verify(f, words, 256)); words[255].value ^= 1;
  {
   elf_word_profile profiles[3];u32 selected=99;
@@ -77,9 +85,9 @@ int main(void)
   profiles[1].crc=crc();profiles[1].words=NULL;
   CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==99);
   profiles[1].words=words;
-  profiles[1].count=256;
+  profiles[1].count=512;
   CHECK(elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==1);
-  profiles[1].count=257;bytes_read=0;selected=99;
+  profiles[1].count=513;bytes_read=0;selected=99;
   CHECK(!elf_verify_iso_word_profiles(f,profiles,3,&selected));CHECK(selected==99 && !bytes_read);
   profiles[1].count=128;
   CHECK(!elf_verify_iso_word_profiles(f,profiles,0,&selected));
@@ -90,7 +98,7 @@ int main(void)
  }
 
  CHECK(!elf_verify_iso_words(f, crc() ^ 1, words, 128));
- CHECK(!verify(f, words, 257)); CHECK(!verify(f, words, 0));
+ CHECK(!verify(f, words, 513)); CHECK(!verify(f, words, 0));
  CHECK(!elf_verify_iso_words(NULL, crc(), words, 1));
  CHECK(!elf_verify_iso_words(f, crc(), NULL, 1));
  words[0].value ^= 1; CHECK(!verify(f, words, 128)); words[0].value ^= 1;
