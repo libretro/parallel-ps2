@@ -36,6 +36,7 @@ const struct VUmicroCpu* CpuVU1;
 extern const struct VUmicroCpu vucpu_rec_vu1;
 void vucpu_rec_vu1_reserve(void);
 int vudiff_all(int trials, int verbose);
+int vudiff_efu_held(void);
 
 void hwIntcIrq(int n) { (void)n; }
 void CPU_INT(EE_EventType n, s32 ecycle) { (void)n; (void)ecycle; abort(); }
@@ -91,6 +92,8 @@ int main(void)
 
 	printf("== arm64 microVU against the interpreter ==\n");
 	failures += vudiff_all(trials, env ? 4 : 1);
+	printf("== VU1 EFU: held console cases ==\n");
+	failures += vudiff_efu_held();
 	if (getenv("MVUEXEC_EFU_EXPECTED"))
 	{
 		extern int vudiff_efu_console(const char* path);

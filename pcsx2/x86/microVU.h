@@ -59,6 +59,7 @@ struct microVU
 	PCSX2_ALIGN(16) u32 clampScratch[8];      /* mVUclamp2 on SSE2: two 16-byte spills */
 	u8* exactMulStub;                     /* emitted tree stub (in dispCache) */
 	PCSX2_ALIGN(16) u32 exactDivBuf[4];       /* exact div/sqrt/rsqrt I/O: a, b, op-in result-out */
+	PCSX2_ALIGN(16) u32 exactEfuVec[4];       /* exact EFU vector ops' input: Fs's four lanes */
 	u32 exactDivMxcsr;                    /* MXCSR across the stub's C call */
 	/* Recompile-time mask elision. FMACa raises the one-shot flag when
 	 * the current op's operands are provably exponent-equal per lane

@@ -2417,33 +2417,19 @@ static __ri void _vuMFP(VURegs* VU)
 
 /* AVX-512 was surveyed across the EFU and none of it earns a code path.
  *
- * An ESADD/ESUM path using mulss and addss with {rz-sae} was written, shipped
- * and then reverted. It looked worth 14 of 16 console cases against 11, but
- * that 11 came from a standalone harness running under round-to-nearest,
- * which the emulator never uses: VMManager sets the host rounding mode to the
- * EE/VU chop-toward-zero setting at VM start and nothing restores nearest for
- * this path, so the plain float below is already rounding toward zero. Under
- * that mode the two forms agree on every one of 2.9 million random operand
- * triples, and the AVX-512 form measures 22% slower on ESADD and 46% slower
- * on ESUM, best of five over twenty million calls -- _mm_set_ss costs moves
- * the plain expression does not need. Score and benchmark the baseline in the
- * state it actually runs in, not in a harness.
- *
- * The rest, so the survey is not repeated:
+ * ESADD, ERSADD, ELENG, ERLENG and ESUM now run in PS2 arithmetic through
+ * vuops_efu_exact() below, which scores 16 of 16 console cases on each; no
+ * IEEE rounding mode reaches that, because the console's sum saturates where
+ * an IEEE one overflows, treats exponent 255 as finite, and feeds the
+ * divider and square root ps2float.c models. (An ESADD/ESUM path with
+ * {rz-sae} was written, shipped and reverted before that: under the chop
+ * mode VMManager sets it agreed with plain float on 2.9 million triples and
+ * ran 22-46% slower.)
  *
  *   EEXP, ESIN        run on the EFU, an approximation unit rather than the
  *                     FMAC. True round-toward-zero models it worse -- EEXP 8
  *                     of 13 down to 4, ESIN 7 down to 5 -- despite the
  *                     AVX-512 forms being ten times quicker.
- *   ERSADD, ELENG,    {rz-sae} div and sqrt score 5, 11 and 6 of 16 against
- *   ERLENG            8, 11 and 5 now, while ps2float.c scores 11, 13 and 9
- *                     at 333ns, 190ns and 333ns a call against about 2ns.
- *                     The PS2 divider and square root are not IEEE with a
- *                     rounding mode attached, which is why ESQRT, ERSQRT and
- *                     ERCPR go through ps2float.c to be exact. Nor is there a
- *                     fast substitute: ps2f_div and a double division
- *                     truncated to float disagree on 28.8% of two million
- *                     random normal operand pairs, by an ULP.
  *
  * Outside this file: the ps2f_add and ps2f_mul the VU interpreter runs for
  * every FMAC lane cannot take embedded rounding, since {rz-sae} suppresses
@@ -2453,46 +2439,10 @@ static __ri void _vuMFP(VURegs* VU)
  * truncating the smaller operand before the add -- operand preparation, not
  * result rounding. AVX2 has no per-instruction rounding control at all.
  */
-static __ri void _vuESADD(VURegs* VU)
-{
-	VU->p.F = vuDouble(VU->VF[_Fs_].i.x) * vuDouble(VU->VF[_Fs_].i.x)
-	        + vuDouble(VU->VF[_Fs_].i.y) * vuDouble(VU->VF[_Fs_].i.y)
-	        + vuDouble(VU->VF[_Fs_].i.z) * vuDouble(VU->VF[_Fs_].i.z);
-}
-
-
-static __ri void _vuERSADD(VURegs* VU)
-{
-	float p = (vuDouble(VU->VF[_Fs_].i.x) * vuDouble(VU->VF[_Fs_].i.x)) + (vuDouble(VU->VF[_Fs_].i.y) * vuDouble(VU->VF[_Fs_].i.y)) + (vuDouble(VU->VF[_Fs_].i.z) * vuDouble(VU->VF[_Fs_].i.z));
-
-	if (p != 0.0)
-		p = 1.0f / p;
-
-	VU->p.F = p;
-}
-
-static __ri void _vuELENG(VURegs* VU)
-{
-	float p = vuDouble(VU->VF[_Fs_].i.x) * vuDouble(VU->VF[_Fs_].i.x) + vuDouble(VU->VF[_Fs_].i.y) * vuDouble(VU->VF[_Fs_].i.y) + vuDouble(VU->VF[_Fs_].i.z) * vuDouble(VU->VF[_Fs_].i.z);
-
-	if (p >= 0)
-		p = sqrt(p);
-	VU->p.F = p;
-}
-
-static __ri void _vuERLENG(VURegs* VU)
-{
-	float p = vuDouble(VU->VF[_Fs_].i.x) * vuDouble(VU->VF[_Fs_].i.x) + vuDouble(VU->VF[_Fs_].i.y) * vuDouble(VU->VF[_Fs_].i.y) + vuDouble(VU->VF[_Fs_].i.z) * vuDouble(VU->VF[_Fs_].i.z);
-
-	if (p >= 0)
-	{
-		p = sqrt(p);
-		if (p != 0)
-			p = 1.0f / p;
-	}
-	VU->p.F = p;
-}
-
+static __ri void _vuESADD(VURegs* VU)  { VU->p.UL = vuops_efu_exact(VUOPS_EFU_ESADD, VU->VF[_Fs_].UL); }
+static __ri void _vuERSADD(VURegs* VU) { VU->p.UL = vuops_efu_exact(VUOPS_EFU_ERSADD, VU->VF[_Fs_].UL); }
+static __ri void _vuELENG(VURegs* VU)  { VU->p.UL = vuops_efu_exact(VUOPS_EFU_ELENG, VU->VF[_Fs_].UL); }
+static __ri void _vuERLENG(VURegs* VU) { VU->p.UL = vuops_efu_exact(VUOPS_EFU_ERLENG, VU->VF[_Fs_].UL); }
 
 /* ESIN and EEXP below are polynomial approximations evaluated with libm
  * pow(), so every term is computed and accumulated in double before being
@@ -2505,93 +2455,123 @@ static __ri void _vuERLENG(VURegs* VU)
  * console exactly on several inputs with the doubles and misses by an ULP
  * without them.
  *
- * EATAN is a different story and no longer belongs in that list -- see the
- * comment on its helper below. Its problem was never precision.
+ * EATAN is a different story and no longer belongs in that list: it runs in
+ * PS2 arithmetic -- see the comment on its series below.
  *
  * The remaining gap for these two is the approach rather than the
  * intermediates: ESQRT, ERSQRT and ERCPR score 39 of 39 because ps2float.c
  * implements what the hardware does, while these are curve fits.
  */
-static __ri float _vuCalculateEATAN(float t)
+static u32 vuops_efu_eatan_series(u32 t)
 {
 	/* The series is the odd polynomial in t plus pi/4, and it is only valid
 	 * on |t| <= 1. Callers pass the REDUCED argument: EATAN of x uses
 	 * t = (x-1)/(x+1), and EATANxy/EATANxz of y over x use t = (y-x)/(y+x),
-	 * which is the same reduction with the divide folded in. The trailing
-	 * 0.785398185253143 is the pi/4 that reduction leaves behind.
+	 * which is the same reduction with the divide folded in.
 	 *
-	 * Feeding x in unreduced -- which this did until now -- is wrong twice
-	 * over: it returns pi/2 rather than pi/4 for x = 1, and for x much past
-	 * 1 the high-order terms run away, so EATAN of 3 came out around -31558
-	 * where the console gives 1.249. Scored against the captures in
-	 * ps2autotests tests/vu/lower/efu.expected that was 0 of 13 cases; with
-	 * the reduction every finite case lands within 1-2 ULP.
+	 * Feeding x in unreduced -- which this once did -- returned pi/2 rather
+	 * than pi/4 for x = 1, and for x much past 1 the high-order terms ran
+	 * away (EATAN of 3 came out around -31558 where the console gives 1.249).
 	 *
-	 * The powers are built by repeated multiplication rather than pow().
-	 * On the unreduced argument that lost accuracy, which is why the double
-	 * intermediates were worth keeping; with |t| <= 1 the series is well
-	 * conditioned and the two agree bit for bit on every captured case,
-	 * while dropping seven libm calls makes it about fifteen times faster.
-	 */
-	static const float eatanconst[9] = {  0.999999344348907f,
-				-0.333298563957214f,
-				 0.199465364217758f,
-				-0.139085337519646f,
-				 0.096420042216778f,
-				-0.055909886956215f,
-				 0.021861229091883f,
-				-0.004054057877511f,
-				 0.785398185253143f };
-	const float t2 = t * t;
-	float p = t;
-	float result = eatanconst[0] * t;
+	 * Evaluated in PS2 arithmetic, powers accumulated term by term and summed
+	 * lowest first, then pi/4 added last as 0x3f490fda -- the float pi/4
+	 * chopped, an ULP under the 0x3f490fdb a C literal rounds to; every
+	 * console case where t = 0 returns it bare. Scored against the 14 finite
+	 * arctangent captures in ps2autotests tests/vu/lower/efu.expected this
+	 * matches 13. Host float under chop matched 8 with either constant, and
+	 * Horner order no more than 7 in any arithmetic. The one miss is t = -1
+	 * (EATAN of 0): the result is the residue of pi/4 cancelling, 0x34000000
+	 * against the console's 0x33e60000, and no summation order reaches it. */
+	static const u32 eatanconst[8] = { 0x3f7ffff5u, 0xbeaaa61cu, 0x3e4c40a6u,
+		0xbe0e6c63u, 0x3dc577dfu, 0xbd6501c4u, 0x3cb31652u, 0xbb84d7e7u };
+	const u32 t2 = ps2f_raw(ps2f_mul(t, t));
+	u32 p = t;
+	u32 result = ps2f_raw(ps2f_mul(eatanconst[0], t));
 	int i;
 
 	for (i = 1; i < 8; i++)
 	{
-		p *= t2;
-		result += eatanconst[i] * p;
+		p = ps2f_raw(ps2f_mul(p, t2));
+		result = ps2f_raw(ps2f_add(result, ps2f_raw(ps2f_mul(eatanconst[i], p))));
 	}
-	result += eatanconst[8];
-	return vuDouble(*(u32*)&result);
+	return ps2f_raw(ps2f_add(result, 0x3f490fdau));
 }
 
-static __ri void _vuEATAN(VURegs* VU)
+static __ri void _vuEATAN(VURegs* VU)   { VU->p.UL = vuops_efu_exact(VUOPS_EFU_EATAN, &VU->VF[_Fs_].UL[_Fsf_]); }
+static __ri void _vuEATANxy(VURegs* VU) { VU->p.UL = vuops_efu_exact(VUOPS_EFU_EATANXY, VU->VF[_Fs_].UL); }
+static __ri void _vuEATANxz(VURegs* VU) { VU->p.UL = vuops_efu_exact(VUOPS_EFU_EATANXZ, VU->VF[_Fs_].UL); }
+static __ri void _vuESUM(VURegs* VU)    { VU->p.UL = vuops_efu_exact(VUOPS_EFU_ESUM, VU->VF[_Fs_].UL); }
+
+/* The EFU's vector and arctangent ops in PS2 arithmetic, shared by the
+ * interpreter and by both recompilers' exact-divide paths, which call it
+ * with the four lanes of Fs (EATAN: the selected lane in fs[0]).
+ *
+ * Scored against the console captures in ps2autotests
+ * tests/vu/lower/efu.expected, the model is: the sum the vector ops start
+ * from is made in PS2 arithmetic, so a lane of exponent 255 is a large
+ * finite number rather than an infinity or a NaN and an overflowing sum
+ * saturates; ERSADD, ELENG and ERLENG are then ERCPR, ESQRT and ERSQRT of
+ * that sum, through the same divider model those ops use (a zero vector's
+ * reciprocals give 0x7fffffff, the reciprocal of the largest sum flushes
+ * to 0). The arctangents reduce their argument in PS2 arithmetic as well,
+ * t = (x-1)/(x+1) or (y-x)/(y+x), so EATAN of the largest value is pi/2;
+ * and where that divisor is zero the console gives the sign of the
+ * quotient over 0x7fc90fd7, whatever the dividend -- EATAN of -1 and
+ * EATANxy of a zero vector both land there. */
+static u32 vuops_efu_eatan(u32 num, u32 den)
 {
-	const float x = vuDouble(VU->VF[_Fs_].UL[_Fsf_]);
-	VU->p.F = _vuCalculateEATAN((x - 1.0f) / (x + 1.0f));
+	if (!(den & 0x7f800000u))
+		return ((num ^ den) & 0x80000000u) | 0x7fc90fd7u;
+	return vuops_efu_eatan_series(ps2f_raw(ps2f_div(num, den)));
 }
 
-static __ri void _vuEATANxy(VURegs* VU)
+u32 vuops_efu_exact(int op, const u32* fs)
 {
-	float p = 0;
-	if (vuDouble(VU->VF[_Fs_].i.x) != 0)
+	u32 s;
+	float f;
+	int i;
+	switch (op)
 	{
-		const float x = vuDouble(VU->VF[_Fs_].i.x);
-		const float y = vuDouble(VU->VF[_Fs_].i.y);
-		p = _vuCalculateEATAN((y - x) / (y + x));
+		case VUOPS_EFU_EATAN:
+			return vuops_efu_eatan(ps2f_raw(ps2f_sub(fs[0], PS2F_ONE)), ps2f_raw(ps2f_add(fs[0], PS2F_ONE)));
+		case VUOPS_EFU_EATANXY:
+			return vuops_efu_eatan(ps2f_raw(ps2f_sub(fs[1], fs[0])), ps2f_raw(ps2f_add(fs[1], fs[0])));
+		case VUOPS_EFU_EATANXZ:
+			return vuops_efu_eatan(ps2f_raw(ps2f_sub(fs[2], fs[0])), ps2f_raw(ps2f_add(fs[2], fs[0])));
+		case VUOPS_EFU_ESUM:
+			/* Host float, chopped, unless a lane has exponent 255 or the
+			 * sum overflows: there the console's range applies. The
+			 * captures can't choose between this adder and ps2f_add's
+			 * (every ESUM case is same-signed, where the two agree); with
+			 * mixed signs they part -- ps2f_add drops an operand below the
+			 * larger one's last bit, chop takes an ULP off -- and the host
+			 * form is the one the recompilers' default ESUM shares. */
+			for (i = 0; i < 4; i++)
+				if ((fs[i] & 0x7f800000u) == 0x7f800000u)
+					break;
+			if (i == 4)
+			{
+				f = ((vuDouble(fs[0]) + vuDouble(fs[1])) + vuDouble(fs[2])) + vuDouble(fs[3]);
+				memcpy(&s, &f, sizeof(s));
+				if ((s & 0x7f800000u) != 0x7f800000u)
+					return s;
+			}
+			s = ps2f_raw(ps2f_add(fs[0], fs[1]));
+			s = ps2f_raw(ps2f_add(s, fs[2]));
+			return ps2f_raw(ps2f_add(s, fs[3]));
+		default:
+			break;
 	}
-	VU->p.F = p;
-}
-
-static __ri void _vuEATANxz(VURegs* VU)
-{
-	float p = 0;
-	if (vuDouble(VU->VF[_Fs_].i.x) != 0)
+	s = ps2f_raw(ps2f_add(ps2f_raw(ps2f_mul(fs[0], fs[0])), ps2f_raw(ps2f_mul(fs[1], fs[1]))));
+	s = ps2f_raw(ps2f_add(s, ps2f_raw(ps2f_mul(fs[2], fs[2]))));
+	switch (op)
 	{
-		const float x = vuDouble(VU->VF[_Fs_].i.x);
-		const float z = vuDouble(VU->VF[_Fs_].i.z);
-		p = _vuCalculateEATAN((z - x) / (z + x));
+		case VUOPS_EFU_ERSADD: return ps2f_raw(ps2f_ercpr(s));
+		case VUOPS_EFU_ELENG:  return ps2f_raw(ps2f_esqrt(s));
+		case VUOPS_EFU_ERLENG: return ps2f_raw(ps2f_ersqrt(s));
+		default:               return s;
 	}
-	VU->p.F = p;
 }
-
-static __ri void _vuESUM(VURegs* VU)
-{
-	VU->p.F = vuDouble(VU->VF[_Fs_].i.x) + vuDouble(VU->VF[_Fs_].i.y)
-	        + vuDouble(VU->VF[_Fs_].i.z) + vuDouble(VU->VF[_Fs_].i.w);
-}
-
 
 static __ri void _vuERCPR(VURegs* VU)
 {

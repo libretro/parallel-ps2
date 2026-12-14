@@ -186,6 +186,15 @@ void mVUmergeRegs(int dest, int src, int xyzw, int modXYZW)
 /* Micro VU - Misc Functions */
 /* ------------------------------------------------------------------ */
 
+/* The EFU's vector and arctangent ops under exact divide: the
+ * interpreter's PS2-arithmetic model (VUops.c vuops_efu_exact), with the
+ * op in exactDivBuf[2] and Fs's lanes in exactEfuVec; the result comes
+ * back in exactDivBuf[0]. Like ESQRT/ERSQRT/ERCPR they leave D and I alone. */
+static void mVUexactEfuVU1(void)
+{
+	microVU1.exactDivBuf[0] = vuops_efu_exact((int)microVU1.exactDivBuf[2], microVU1.exactEfuVec);
+}
+
 /* Backup Volatile Regs (EAX, ECX, EDX, MM0~7, XMM0~7, are all volatile according to 32bit Win/Linux ABI) */
 static void mVUexactDivC(microVU* mVU)
 {

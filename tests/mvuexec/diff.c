@@ -151,18 +151,18 @@ static const struct vudiff_op vudiff_ops[] = {
 	{ "DIV",    0x800003BCu, VUDIFF_LOWER_VF, 1 },
 	{ "SQRT",   0x800003BDu, VUDIFF_LOWER_VF, 1 },
 	{ "RSQRT",  0x800003BEu, VUDIFF_LOWER_VF, 1 },
-	{ "ESADD",  0x8000073Cu, VUDIFF_LOWER_EFU, 1 , 2 },
-	{ "ERSADD", 0x8000073Du, VUDIFF_LOWER_EFU, 1 , 0 },
-	{ "ELENG",  0x8000073Eu, VUDIFF_LOWER_EFU, 1 , 2 },
-	{ "ERLENG", 0x8000073Fu, VUDIFF_LOWER_EFU, 1 , 0 },
-	{ "EATANxy",0x8000077Cu, VUDIFF_LOWER_EFU, 1 , 0 },
-	{ "EATANxz",0x8000077Du, VUDIFF_LOWER_EFU, 1 , 0 },
-	{ "ESUM",   0x8000077Eu, VUDIFF_LOWER_EFU, 1 , 2 },
+	{ "ESADD",  0x8000073Cu, VUDIFF_LOWER_EFU, 1 , 3 },
+	{ "ERSADD", 0x8000073Du, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "ELENG",  0x8000073Eu, VUDIFF_LOWER_EFU, 1 , 3 },
+	{ "ERLENG", 0x8000073Fu, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "EATANxy",0x8000077Cu, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "EATANxz",0x8000077Du, VUDIFF_LOWER_EFU, 1 , 1 },
+	{ "ESUM",   0x8000077Eu, VUDIFF_LOWER_EFU, 1 , 3 },
 	{ "ESQRT",  0x800007BCu, VUDIFF_LOWER_EFU, 1 , 3 },
 	{ "ERSQRT", 0x800007BDu, VUDIFF_LOWER_EFU, 1 , 1 },
 	{ "ERCPR",  0x800007BEu, VUDIFF_LOWER_EFU, 1 , 1 },
 	{ "ESIN",   0x800007FCu, VUDIFF_LOWER_EFU, 1 , 0 },
-	{ "EATAN",  0x800007FDu, VUDIFF_LOWER_EFU, 1 , 0 },
+	{ "EATAN",  0x800007FDu, VUDIFF_LOWER_EFU, 1 , 1 },
 	{ "EEXP",   0x800007FEu, VUDIFF_LOWER_EFU, 1 , 2 },
 	{ "MFP",    0x8000067Cu, VUDIFF_LOWER_EFU, 0, 3 },
 	{ "WAITP",  0x800007BFu, VUDIFF_LOWER_EFU, 0, 3 },
@@ -927,6 +927,86 @@ int vudiff_all(int trials, int verbose)
  * WAITP and MFP, as efu.cpp runs it. Scores the interpreter and the
  * recompiler, reported (EFUV=1 lists the misses); returns how many ops
  * the recompiler scores below the interpreter on. */
+/* One EFU op on fs = v through both engines, P read back with WAITP and
+ * MFP: out[0] interpreter, out[1] recompiler on the defaults, out[2] the
+ * recompiler under exact divide */
+static void vudiff_efu_case(u32 code, int scalar, const u32* v, u32* out)
+{
+	u32* m = (u32*)vudiff_micro;
+	int i;
+	memset(&vudiff_start, 0, sizeof(vudiff_start));
+	vudiff_start.VF[0].UL[3] = 0x3f800000u;
+	vudiff_start.VI[REG_R].UL = 0x3f800000u;
+	for (i = 0; i < 4; i++) vudiff_start.VF[1].UL[i] = v[i];
+	memset(vudiff_micro, 0, sizeof(vudiff_micro));
+	for (i = 0; i < 16; i++) { m[i * 2] = LNOP; m[i * 2 + 1] = UNOP; }
+	m[0] = code | (1u << 11) | (scalar ? (2u << 21) : 0);
+	m[2] = 0x800007BFu;
+	m[4] = 0x8000067Cu | (0xFu << 21) | (2u << 16);
+	m[7] |= EBIT;
+	vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+	out[0] = vuRegs[1].VF[2].UL[0];
+	vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+	out[1] = vuRegs[1].VF[2].UL[0];
+	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 1;
+	vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+	EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
+	out[2] = vuRegs[1].VF[2].UL[0];
+}
+
+static void vudiff_efu_setup(void)
+{
+	vudiff_unit = 1; vudiff_rec = &vucpu_rec_vu1; vudiff_interp = &vucpu_interp_vu1; vudiff_msize = 0x4000;
+	vuRegs[1].Mem = vudiff_mem; vuRegs[1].Micro = vudiff_micro; vudiff_rec->Reset();
+}
+
+/* Held: console results (ps2autotests tests/vu/lower/efu.expected) that
+ * the interpreter and the recompilers under exact divide must give --
+ * exponent 255 as a finite value, a zero vector's reciprocals, the
+ * arctangents' zero divisor and their chopped pi/4. Every case here
+ * failed before the EFU ran in PS2 arithmetic. */
+int vudiff_efu_held(void);
+int vudiff_efu_held(void)
+{
+	static const struct { const char* n; u32 code; int scalar; u32 v[4]; u32 console; } cs[] = {
+		{ "ESADD of -max",          0x8000073Cu | (0xEu << 21), 0, {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu}, 0x7FFFFFFFu },
+		{ "ESADD of exponent 255",  0x8000073Cu | (0xEu << 21), 0, {0x7F800001u,0x7F800001u,0x7F800001u,0x7F800001u}, 0x7FFFFFFFu },
+		{ "ERSADD of zero",         0x8000073Du | (0xEu << 21), 0, {0,0,0,0}, 0x7FFFFFFFu },
+		{ "ERSADD of max",          0x8000073Du | (0xEu << 21), 0, {0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu}, 0 },
+		{ "ERSADD of one",          0x8000073Du | (0xEu << 21), 0, {0x3F800000u,0x3F800000u,0x3F800000u,0x3F800000u}, 0x3EAAAAABu },
+		{ "ELENG of max",           0x8000073Eu | (0xEu << 21), 0, {0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu}, 0x5FB504F3u },
+		{ "ELENG of pi",            0x8000073Eu | (0xEu << 21), 0, {0x40490FDBu,0x40490FDBu,0x40490FDBu,0x40490FDBu}, 0x40AE1FEFu },
+		{ "ERLENG of -0",           0x8000073Fu | (0xEu << 21), 0, {0x80000000u,0x80000000u,0x80000000u,0x80000000u}, 0x7FFFFFFFu },
+		{ "ERLENG of exponent 255", 0x8000073Fu | (0xEu << 21), 0, {0x7F800001u,0x7F800001u,0x7F800001u,0x7F800001u}, 0x1F3504F3u },
+		{ "ESUM of exponent 255",   0x8000077Eu | (0xFu << 21), 0, {0x7F800001u,0x7F800001u,0x7F800001u,0x7F800001u}, 0x7FFFFFFFu },
+		{ "EATAN of max",           0x800007FDu, 1, {0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu}, 0x3FC90FD9u },
+		{ "EATAN of -max",          0x800007FDu, 1, {0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu}, 0x3FC90FD9u },
+		{ "EATAN of -1",            0x800007FDu, 1, {0xBF800000u,0xBF800000u,0xBF800000u,0xBF800000u}, 0xFFC90FD7u },
+		{ "EATAN of 1",             0x800007FDu, 1, {0x3F800000u,0x3F800000u,0x3F800000u,0x3F800000u}, 0x3F490FDAu },
+		{ "EATAN of pi",            0x800007FDu, 1, {0x40490FDBu,0x40490FDBu,0x40490FDBu,0x40490FDBu}, 0x3FA19DC4u },
+		{ "EATANxy of zero",        0x8000077Cu | (0xCu << 21), 0, {0,0,0,0}, 0x7FC90FD7u },
+		{ "EATANxy of -0",          0x8000077Cu | (0xCu << 21), 0, {0x80000000u,0x80000000u,0x80000000u,0x80000000u}, 0xFFC90FD7u },
+		{ "EATANxy of 4,3",         0x8000077Cu | (0xCu << 21), 0, {0x40800000u,0x40400000u,0x40000000u,0x3F800000u}, 0x3F24BC7Du },
+		{ "EATANxz of 4,2",         0x8000077Du | (0xAu << 21), 0, {0x40800000u,0x40400000u,0x40000000u,0x3F800000u}, 0x3EED6339u },
+		{ "EATANxz of max",         0x8000077Du | (0xAu << 21), 0, {0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu,0x7FFFFFFFu}, 0x3F490FDAu },
+	};
+	int c, bad = 0;
+	vudiff_efu_setup();
+	for (c = 0; c < (int)(sizeof(cs) / sizeof(cs[0])); c++)
+	{
+		u32 out[3];
+		vudiff_efu_case(cs[c].code, cs[c].scalar, cs[c].v, out);
+		if (out[0] != cs[c].console || out[2] != cs[c].console)
+		{
+			printf("FAIL: %-22s console %08x interp %08x rec exactdiv %08x\n", cs[c].n, cs[c].console, out[0], out[2]);
+			bad++;
+		}
+	}
+	printf(bad ? "DIFF: EFU console cases %d of %d\n" : "ok  : EFU console cases, interp and rec exactdiv (%d of %d differ)\n",
+		bad, (int)(sizeof(cs) / sizeof(cs[0])));
+	return bad != 0;
+}
+
 int vudiff_efu_console(const char* path);
 int vudiff_efu_console(const char* path)
 {
@@ -949,13 +1029,12 @@ int vudiff_efu_console(const char* path)
 	};
 	FILE* f = fopen(path, "r");
 	char line[256];
-	int score[13][2], total[13], o, below = 0;
+	int score[13][3], total[13], o, below = 0;
 	memset(score, 0, sizeof(score));
 	memset(total, 0, sizeof(total));
 	if (!f)
 		return 0;
-	vudiff_unit = 1; vudiff_rec = &vucpu_rec_vu1; vudiff_interp = &vucpu_interp_vu1; vudiff_msize = 0x4000;
-	vuRegs[1].Mem = vudiff_mem; vuRegs[1].Micro = vudiff_micro; vudiff_rec->Reset();
+	vudiff_efu_setup();
 	while (fgets(line, sizeof(line), f))
 	{
 		char on[32], cn[32];
@@ -968,32 +1047,20 @@ int vudiff_efu_console(const char* path)
 		if (o == 13 || c == 16)
 			continue;
 		{
-			u32* m = (u32*)vudiff_micro;
-			memset(&vudiff_start, 0, sizeof(vudiff_start));
-			vudiff_start.VF[0].UL[3] = 0x3f800000u;
-			vudiff_start.VI[REG_R].UL = 0x3f800000u;
-			for (i = 0; i < 4; i++) vudiff_start.VF[1].UL[i] = cv[c].v[i];
-			memset(vudiff_micro, 0, sizeof(vudiff_micro));
-			for (i = 0; i < 16; i++) { m[i * 2] = LNOP; m[i * 2 + 1] = UNOP; }
-			m[0] = ops[o].code | (1u << 11) | (ops[o].scalar ? (2u << 21) : 0);
-			m[2] = 0x800007BFu;
-			m[4] = 0x8000067Cu | (0xFu << 21) | (2u << 16);
-			m[7] |= EBIT;
-			vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
-			memcpy(&vudiff_after[0], &vuRegs[1], sizeof(vuRegs[1]));
-			vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
-			memcpy(&vudiff_after[1], &vuRegs[1], sizeof(vuRegs[1]));
+			u32 out[3];
+			vudiff_efu_case(ops[o].code, ops[o].scalar, cv[c].v, out);
 			total[o]++;
-			score[o][0] += vudiff_after[0].VF[2].UL[0] == exp;
-			score[o][1] += vudiff_after[1].VF[2].UL[0] == exp;
-			if (getenv("EFUV") && vudiff_after[1].VF[2].UL[0] != exp)
-				printf("    %-8s %-17s console %08x interp %08x rec %08x\n", on, cn, exp, vudiff_after[0].VF[2].UL[0], vudiff_after[1].VF[2].UL[0]);
+			for (i = 0; i < 3; i++)
+				score[o][i] += out[i] == exp;
+			if (getenv("EFUV") && (out[0] != exp || out[1] != exp || out[2] != exp))
+				printf("    %-8s %-17s console %08x interp %08x rec %08x rec exactdiv %08x\n", on, cn, exp, out[0], out[1], out[2]);
 		}
 	}
 	fclose(f);
 	for (o = 0; o < 13; o++)
 	{
-		printf("  %-8s interp %2d/%d  rec %2d/%d console cases\n", ops[o].n, score[o][0], total[o], score[o][1], total[o]);
+		printf("  %-8s interp %2d/%d  rec %2d/%d  rec exactdiv %2d/%d console cases\n", ops[o].n,
+			score[o][0], total[o], score[o][1], total[o], score[o][2], total[o]);
 		if (score[o][1] < score[o][0])
 			below++;
 	}

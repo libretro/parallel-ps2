@@ -57,6 +57,7 @@ extern const struct VUmicroCpu vucpu_rec_vu0;
 
 static SysMainMemory s_mem;
 int vudiff_all(int trials, int verbose);
+int vudiff_efu_held(void);
 
 u64 emu_fpcr_set_vu(int unit)
 {
@@ -197,6 +198,8 @@ int main(void)
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
 		failures += vudiff_all(trials, env ? 4 : 1);
+		printf("== VU1 EFU: held console cases ==\n");
+		failures += vudiff_efu_held();
 		if (getenv("MVUEXEC_EFU_EXPECTED"))
 		{
 			extern int vudiff_efu_console(const char* path);

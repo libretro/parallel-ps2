@@ -252,6 +252,29 @@ div_write:
 /* EATAN/EEXP/ELENG/ERCPR/ERLENG/ERSADD/ERSQRT/ESADD/ESIN/ESQRT/ESUM */
 /* ------------------------------------------------------------------ */
 
+/* Exact EATAN/EATANxy/EATANxz/ELENG/ERLENG/ERSADD/ESADD/ESUM: the
+ * interpreter's PS2-arithmetic model (VUops.c vuops_efu_exact) through a C
+ * call, with Fs's four lanes -- for EATAN, the selected lane in lane 0 --
+ * and the result written to the P instance through tmp, which is
+ * clobbered. The default path below each is host float and stays as it is:
+ * it differs from the console only at exponent 255, on a zero divisor and
+ * in the last bit. */
+static void mVUexactEfuVec(mV, int Fs, int tmp, int efuop, int lane0only)
+{
+	if (lane0only) xe_movss_mx(&mVU->exactEfuVec[0], Fs);
+	else           xe_movaps_mx(&mVU->exactEfuVec[0], Fs);
+	xe_mov32_mi(&mVU->exactDivBuf[2], efuop);
+	xe_stmxcsr_m(&mVU->exactDivMxcsr);
+	mVUbackupRegs(mVU, 1, 1);
+	xe_fastcall0(mVUexactEfuVU1);
+	mVUrestoreRegs(mVU, 1, 1);
+	xe_ldmxcsr_m(&mVU->exactDivMxcsr);
+	xe_movss_xm(tmp, &mVU->exactDivBuf[0]);
+	xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+	xe_movss_xx(xmmPQ, tmp);
+	xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
+}
+
 #define EATANhelper(addr) \
 	{ \
 		SSE_MULSS(mVU, t2, Fs, -1, -1); \
@@ -294,12 +317,18 @@ mVUop(mVU_EATAN)
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, (1 << (3 - _Fsf_)), 1);
 		const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 		const int t2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_EATAN, 1);
+			goto eatan_done;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_movss_xx(xmmPQ, Fs);
 		xe_subss_xm(Fs, mVUglob.one);
 		xe_addss_xm(xmmPQ, mVUglob.one);
 		SSE_DIVSS(mVU, Fs, xmmPQ, -1, -1);
 		mVU_EATAN_(mVU, xmmPQ, Fs, t1, t2);
+eatan_done:
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 		mVUra_clearNeededXMM(mVU->regAlloc, t1);
 		mVUra_clearNeededXMM(mVU->regAlloc, t2);
@@ -322,6 +351,11 @@ mVUop(mVU_EATANxy)
 		const int t1 = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xf, 1);
 		const int Fs = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 		const int t2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			mVUexactEfuVec(mVU, t1, Fs, VUOPS_EFU_EATANXY, 0);
+			goto eatanxy_done;
+		}
 		xe_pshufd_xxi(Fs, t1, 0x01);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_movss_xx(xmmPQ, Fs);
@@ -329,6 +363,7 @@ mVUop(mVU_EATANxy)
 		SSE_ADDSS (mVU, t1, xmmPQ, -1, -1);
 		SSE_DIVSS (mVU, Fs, t1, -1, -1);
 		mVU_EATAN_(mVU, xmmPQ, Fs, t1, t2);
+eatanxy_done:
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 		mVUra_clearNeededXMM(mVU->regAlloc, t1);
 		mVUra_clearNeededXMM(mVU->regAlloc, t2);
@@ -351,6 +386,11 @@ mVUop(mVU_EATANxz)
 		const int t1 = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xf, 1);
 		const int Fs = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 		const int t2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			mVUexactEfuVec(mVU, t1, Fs, VUOPS_EFU_EATANXZ, 0);
+			goto eatanxz_done;
+		}
 		xe_pshufd_xxi(Fs, t1, 0x02);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_movss_xx(xmmPQ, Fs);
@@ -358,6 +398,7 @@ mVUop(mVU_EATANxz)
 		SSE_ADDSS (mVU, t1, xmmPQ, -1, -1);
 		SSE_DIVSS (mVU, Fs, t1, -1, -1);
 		mVU_EATAN_(mVU, xmmPQ, Fs, t1, t2);
+eatanxz_done:
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 		mVUra_clearNeededXMM(mVU->regAlloc, t1);
 		mVUra_clearNeededXMM(mVU->regAlloc, t2);
@@ -452,6 +493,14 @@ mVUop(mVU_ELENG)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_ELENG, 0);
+			mVUra_clearNeededXMM(mVU->regAlloc, t1);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_sqrtss_xx(xmmPQ, xmmPQ);
@@ -522,6 +571,14 @@ mVUop(mVU_ERLENG)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_ERLENG, 0);
+			mVUra_clearNeededXMM(mVU->regAlloc, t1);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_sqrtss_xx(xmmPQ, xmmPQ);
@@ -547,6 +604,14 @@ mVUop(mVU_ERSADD)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_ERSADD, 0);
+			mVUra_clearNeededXMM(mVU->regAlloc, t1);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_movss_xm(Fs, mVUglob.one);
@@ -606,6 +671,14 @@ mVUop(mVU_ESADD)
 	pass2
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xE, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_ESADD, 0);
+			mVUra_clearNeededXMM(mVU->regAlloc, t1);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mVU_sumXYZ(mVU, xmmPQ, Fs);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
@@ -705,6 +778,13 @@ mVUop(mVU_ESUM)
 	{
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, 0, 0xF, 1);
 		const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+		if (CHECK_VU_EXACTDIV)
+		{
+			mVUexactEfuVec(mVU, Fs, t1, VUOPS_EFU_ESUM, 0);
+			mVUra_clearNeededXMM(mVU->regAlloc, Fs);
+			mVUra_clearNeededXMM(mVU->regAlloc, t1);
+			return;
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		/* ((x + y) + z) + w, each add chopped, as the interpreter and
 		 * the console do: summed pairwise, the rounding lands elsewhere

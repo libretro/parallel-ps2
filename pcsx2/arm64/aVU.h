@@ -385,6 +385,7 @@ typedef struct microVU
 	PCSX2_ALIGN(16) u32 vecCTemp[4]; /* Backup used in mVUclamp2()                  (x86: xmmCTemp) */
 	PCSX2_ALIGN(16) u32 exactMulBuf[16]; /* exact-multiply stub I/O: fs, ft, p01, p23 (x86: same shape) */
 	PCSX2_ALIGN(16) u32 exactDivBuf[4]; /* exact div/sqrt/rsqrt I/O: a, b, op-in result-out */
+	PCSX2_ALIGN(16) u32 exactEfuVec[4]; /* exact EFU vector ops' input: Fs's four lanes */
 	PCSX2_ALIGN(16) u32 exactMulSave[16][4]; /* stub vector spill area */
 	u8* exactMulStub; /* emitted tree stub */
 	PCSX2_ALIGN(16) u32 vecBackup[32][4]; /* Backup for host vector regs across XGKICK   (x86: xmmBackup[16][4]; sized for NEON v0-v31) */

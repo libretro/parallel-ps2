@@ -41,6 +41,7 @@ ps2f_u64 ps2f_rsqrt(ps2f_u32 a, ps2f_u32 b) { (void)a; (void)b; return 0; }
 ps2f_u64 ps2f_esqrt(ps2f_u32 a) { (void)a; return 0; }
 ps2f_u64 ps2f_ersqrt(ps2f_u32 a) { (void)a; return 0; }
 ps2f_u64 ps2f_ercpr(ps2f_u32 a) { (void)a; return 0; }
+u32 vuops_efu_exact(int op, const u32* fs) { (void)op; (void)fs; return 0; }
 VU_Thread vu1Thread;
 void mtvu_get_changes(void) { }
 bool mtvu_is_open(void) { return false; }

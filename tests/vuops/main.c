@@ -50,6 +50,7 @@ u32 gif_unit_transfer(GIF_TRANSFER_TYPE tranType, u8* pMem, u32 size)
 #define OP_ABS   0x1FD
 #define OP_CLIP  0x1FF
 #define OP_ESADD 0x73C
+#define OP_ESIN  0x7FC
 /* lower ops, bit 31 set: 0x3C-0x3F pick a T3 table, bits 6-10 the op */
 #define OP_RNEXT 0x43C
 #define OP_RGET  0x43D
@@ -143,15 +144,25 @@ int main(void)
 	check(vu->VF[6].SL[2] == 1 && vu->VF[6].SL[3] == -2147483647 - 1,
 		"FTOI0: 1.5 truncates to 1, -2^32 saturates");
 
-	/* vuDouble's clamp, from the hot word. */
+	/* vuDouble's clamp, from the hot word, through ESIN (x in lane x). */
 	set_vf(7, 0x7f800001, 0, 0, 0);
 	emu_hot = 0;
-	lower(0x80000000u | OP_ESADD | FS(7));
+	lower(0x80000000u | OP_ESIN | FS(7));
 	check((p_bits() & 0x7f800000) == 0x7f800000 && (p_bits() & 0x007fffff) != 0,
-		"vu0ExtraOverflow off: ESADD of an exponent-255 x is a NaN");
+		"vu0ExtraOverflow off: ESIN of an exponent-255 x is a NaN");
+	emu_hot = EMU_HOT_VU0_EXTRA_OVERFLOW;
+	lower(0x80000000u | OP_ESIN | FS(7));
+	check(p_bits() == 0x7f7fffff, "vu0ExtraOverflow on: x clamps, and so does ESIN's result");
+
+	/* ESADD runs in PS2 arithmetic, the switch or not: an exponent-255
+	 * lane is finite and its square saturates, as on the console
+	 * (ps2autotests efu.expected: ESADD of 0x7f800001 is 0x7fffffff) */
+	emu_hot = 0;
+	lower(0x80000000u | OP_ESADD | FS(7));
+	check(p_bits() == 0x7fffffff, "ESADD of an exponent-255 x saturates, switch off");
 	emu_hot = EMU_HOT_VU0_EXTRA_OVERFLOW;
 	lower(0x80000000u | OP_ESADD | FS(7));
-	check(p_bits() == 0x7f800000, "vu0ExtraOverflow on: x clamps, its square is infinity");
+	check(p_bits() == 0x7fffffff, "ESADD of an exponent-255 x saturates, switch on");
 
 	/* RNEXT steps R whatever it writes, VF0 included (PCSX2/pcsx2#15250):
 	 * 0x3fad0015 steps to 0x3fda002b on hardware. */

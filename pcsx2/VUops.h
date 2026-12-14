@@ -57,6 +57,21 @@ static __fi float vu_itof_chop(s32 v)
 #define int12_to_float(x)	(vu_itof_chop(x) * 0.000244140625f)
 #define int15_to_float(x)	(vu_itof_chop(x) * 0.000030517578125f)
 
+/* The EFU's vector and arctangent ops in PS2 arithmetic (VUops.c): the
+ * interpreter runs them, and the recompilers call them under exact divide. */
+enum vuops_efu_op
+{
+	VUOPS_EFU_ESADD = 0,
+	VUOPS_EFU_ERSADD,
+	VUOPS_EFU_ELENG,
+	VUOPS_EFU_ERLENG,
+	VUOPS_EFU_ESUM,
+	VUOPS_EFU_EATAN,   /* reads fs[0] only */
+	VUOPS_EFU_EATANXY,
+	VUOPS_EFU_EATANXZ
+};
+u32 vuops_efu_exact(int op, const u32* fs);
+
 typedef struct _VURegsNum
 {
 	u8 pipe; /* if 0xff, COP2 */
