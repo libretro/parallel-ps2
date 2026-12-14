@@ -100,7 +100,27 @@ static void contract_single(void)
 }
 
 /* ---- 3, 4, 7: the pair ---------------------------------------------- */
+/* Every slock_lock, where the linker wraps it (build.sh): the symmetric
+ * pair parks and wakes on the plain eventcount's address wait, no mutex,
+ * where that is a futex. */
+#ifdef WS_COUNT_LOCKS
+static retro_atomic_int_t g_slock_calls;
+extern "C" void __real_slock_lock(slock_t* lock);
+extern "C" void __wrap_slock_lock(slock_t* lock)
+{
+	retro_atomic_fetch_add_int(&g_slock_calls, 1);
+	__real_slock_lock(lock);
+}
+#endif
+
 static WorkEventCount g_ws;
+/* the symmetric variant's (the rasterizer job queues'), and which the
+ * pair runs */
+static WorkEventCountSym g_wss;
+static int g_pair_sym;
+static void pair_wait(void) { if (g_pair_sym) work_eventcount_sym_wait(&g_wss); else work_eventcount_wait(&g_ws); }
+static void pair_notify(void) { if (g_pair_sym) work_eventcount_sym_notify(&g_wss); else work_eventcount_notify(&g_ws); }
+static int pair_wait_empty(void) { return g_pair_sym ? work_eventcount_sym_wait_empty(&g_wss) : work_eventcount_wait_empty(&g_ws); }
 static retro_atomic_int_t  g_queue;      /* items the producer has pushed */
 static retro_atomic_int_t  g_taken;      /* items the worker has drained  */
 static retro_atomic_int_t  g_stop;
@@ -110,7 +130,7 @@ static void worker(void*)
 {
 	while (!retro_atomic_load_relaxed_int(&g_stop))
 	{
-		work_eventcount_wait(&g_ws);
+		pair_wait();
 		/* Drain: take everything that has been pushed. */
 		for (;;)
 		{
@@ -134,13 +154,14 @@ static void contract_pair(int symmetric)
 	retro_atomic_store_relaxed_int(&g_taken, 0);
 	retro_atomic_store_relaxed_int(&g_stop, 0);
 	retro_atomic_store_relaxed_int(&g_bad_empty, 0);
+	g_pair_sym = symmetric;
 	if (symmetric)
-	{
-		work_eventcount_init_symmetric(&g_ws);
-		CHECK(!retro_asym_eventcount_is_asymmetric(&g_ws.work), "symmetric init runs the symmetric protocol");
-	}
+		work_eventcount_sym_init(&g_wss);
 	else
 		work_eventcount_init(&g_ws);
+#ifdef WS_COUNT_LOCKS
+	retro_atomic_store_relaxed_int(&g_slock_calls, 0);
+#endif
 	th = sthread_create(worker, NULL);
 
 	for (i = 0; i < 20000; i++)
@@ -150,12 +171,12 @@ static void contract_pair(int symmetric)
 		for (b = 0; b < burst; b++)
 		{
 			retro_atomic_store_release_int(&g_queue, q + b + 1);
-			work_eventcount_notify(&g_ws);
+			pair_notify();
 		}
 		/* Every so often, the thing MTGS does at vsync. */
 		if ((i % 7) == 0)
 		{
-			CHECK(work_eventcount_wait_empty(&g_ws), "WaitForEmpty true while alive");
+			CHECK(pair_wait_empty(), "WaitForEmpty true while alive");
 			empties++;
 			if (retro_atomic_load_acquire_int(&g_taken)
 			  != retro_atomic_load_acquire_int(&g_queue))
@@ -164,16 +185,27 @@ static void contract_pair(int symmetric)
 		/* A short pause so the worker actually parks sometimes. */
 		if ((i % 50) == 0) usleep(200);
 	}
-	CHECK(work_eventcount_wait_empty(&g_ws), "final WaitForEmpty");
+	CHECK(pair_wait_empty(), "final WaitForEmpty");
 	CHECK(retro_atomic_load_acquire_int(&g_taken)
 	   == retro_atomic_load_acquire_int(&g_queue), "final drain complete");
 	CHECK(retro_atomic_load_acquire_int(&g_bad_empty) == 0,
 	      "WaitForEmpty never returned with work outstanding");
+#ifdef WS_COUNT_LOCKS
+	if (symmetric && !strcmp(retro_eventcount_backend_name(), "futex"))
+		CHECK(retro_atomic_load_acquire_int(&g_slock_calls) == 0,
+		      "the symmetric pair parked and woke without taking a mutex");
+#endif
 
 	retro_atomic_store_relaxed_int(&g_stop, 1);
-	work_eventcount_kill(&g_ws);
+	if (symmetric)
+		work_eventcount_sym_kill(&g_wss);
+	else
+		work_eventcount_kill(&g_ws);
 	sthread_join(th);
-	work_eventcount_free(&g_ws);
+	if (symmetric)
+		work_eventcount_sym_free(&g_wss);
+	else
+		work_eventcount_free(&g_ws);
 	if (g_quiet_pair && !fails)
 		return;
 	printf("  pair%s: %d items, %d WaitForEmpty calls, %d returned early\n",

@@ -39,7 +39,7 @@ typedef struct gs_raster_worker
 	retro_spsc_t queue; /* of job pointers */
 	bool queue_ok;
 	retro_atomic_int_t exit;
-	WorkEventCount sema;
+	WorkEventCountSym sema;
 } gs_raster_worker;
 
 typedef struct gs_raster_list

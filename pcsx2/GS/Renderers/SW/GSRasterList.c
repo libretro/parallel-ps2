@@ -31,7 +31,7 @@ static void gs_raster_worker_proc(void* arg)
 		size_t span;
 		const void* ptr;
 
-		work_eventcount_wait(&w->sema);
+		work_eventcount_sym_wait(&w->sema);
 		if (retro_atomic_load_acquire_int(&w->exit))
 			break;
 		/* Span drain, batch commit: a job is let go of before its record
@@ -63,7 +63,7 @@ static bool gs_raster_worker_start(gs_raster_worker* w, const gs_raster_list_ops
 	/* Fed a job a draw and drained faster than they come, a worker parks
 	 * many times a frame: the symmetric pair, where a park is a kernel
 	 * wait and no more. */
-	work_eventcount_init_symmetric(&w->sema);
+	work_eventcount_sym_init(&w->sema);
 	w->queue_ok = retro_spsc_init(&w->queue, (size_t)GS_RASTER_QUEUE_JOBS * sizeof(void*));
 	w->thread   = sthread_create(gs_raster_worker_proc, w);
 	return w->thread != NULL;
@@ -74,7 +74,7 @@ static void gs_raster_worker_stop(gs_raster_worker* w)
 	if (w->thread)
 	{
 		retro_atomic_store_release_int(&w->exit, 1);
-		work_eventcount_notify(&w->sema);
+		work_eventcount_sym_notify(&w->sema);
 		sthread_join(w->thread);
 		w->thread = NULL;
 	}
@@ -98,7 +98,7 @@ static void gs_raster_worker_stop(gs_raster_worker* w)
 		retro_spsc_free(&w->queue);
 		w->queue_ok = false;
 	}
-	work_eventcount_free(&w->sema);
+	work_eventcount_sym_free(&w->sema);
 }
 
 static void gs_raster_worker_push(gs_raster_worker* w, void* job)
@@ -117,7 +117,7 @@ static void gs_raster_worker_push(gs_raster_worker* w, void* job)
 	w->ops->retain(job);
 	memcpy(dst, &job, sizeof(job));
 	retro_spsc_write_end(&w->queue, sizeof(void*));
-	work_eventcount_notify(&w->sema);
+	work_eventcount_sym_notify(&w->sema);
 }
 
 bool gs_raster_list_init(gs_raster_list* l, int threads, int thread_height, void* const* rasterizers,
@@ -218,5 +218,5 @@ void gs_raster_list_sync(gs_raster_list* l)
 	if (gs_raster_list_is_synced(l))
 		return;
 	for (i = 0; i < l->threads; i++)
-		work_eventcount_wait_empty(&l->workers[i].sema);
+		work_eventcount_sym_wait_empty(&l->workers[i].sema);
 }

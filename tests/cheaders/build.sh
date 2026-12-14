@@ -210,8 +210,9 @@ par() {
 UNITS=$(find "$ROOT/pcsx2" -name '*.c' | grep -vE "$SKIP" | sort)
 
 # Tables spliced into the middle of one .c each, under macros that unit
-# defines first. Not headers; they are checked through their unit below.
-FRAGMENTS='pcsx2/SPU2/interpolate_table.h pcsx2/SPU2/reg_write_table.h'
+# defines first (and WorkEventCount.h's body, included once a variant).
+# Not headers; they are checked through their unit below.
+FRAGMENTS='pcsx2/SPU2/interpolate_table.h pcsx2/SPU2/reg_write_table.h pcsx2/WorkEventCountBody.h'
 # microVU is one unit built from microVU.h, microVU_IR.h and the .inl
 # files they pull in; those are pieces of microVU.c, checked through it.
 # The arm64 one is the same: its .inl files are pieces of arm64/aVU.c.

@@ -40,10 +40,14 @@ if [ "$WINDOWS" != "1" ]; then
       ${CC:-gcc} -std=gnu99 -O1 -g -w -D_GNU_SOURCE -DHAVE_THREADS $2 $WS_INC \
         -c "$src" -o "$OBJ_DIR/$(basename "$src" .c).o"
     done
-    ${CXX:-c++} -std=c++17 -O1 -g -w -D_GNU_SOURCE -DHAVE_THREADS $2 $WS_INC \
+    ${CXX:-c++} -std=c++17 -O1 -g -w -D_GNU_SOURCE -DHAVE_THREADS $2 $WS_INC $WS_WRAP \
       -o "$DIR/$1" "$DIR/worksema.cpp" "$OBJ_DIR"/*.o -lpthread
     rm -rf "$OBJ_DIR"
   }
+  # (Linux's ld: every slock_lock counted, so the symmetric pair can be
+  # held to parking and waking without a mutex)
+  WS_WRAP=""
+  [ "$(uname -s)" = Linux ] && WS_WRAP="-DWS_COUNT_LOCKS -Wl,--wrap=slock_lock"
   ws_build spsc_worksema ""
   "$DIR/spsc_worksema"
   ws_build spsc_worksema_tsan "-fsanitize=thread"
