@@ -103,7 +103,8 @@ void V_Core_Init(V_Core *c, int index)
 	c->AttrBit0 = 0;
 	c->DmaMode = 0;
 	c->DMAPtr = NULL;
-	c->KeyOn = 0;
+	c->PendingKeyOn = 0;
+	c->PendingKeyOff = 0;
 	OutPos = 0;
 	DCFilterIn.Left   = 0;
 	DCFilterIn.Right  = 0;
@@ -282,22 +283,22 @@ void TimeUpdate(u64 cClocks)
 
 		for (c = 0; c < 2; c++)
 		{
-			if (Cores[c].KeyOff)
+			if (Cores[c].PendingKeyOff)
 			{
 				for (vc = 0; vc < SPU2_NUM_VOICES; vc++)
 				{
-					if (((Cores[c].KeyOff >> vc) & 1))
+					if (((Cores[c].PendingKeyOff >> vc) & 1))
 						ADSR_Release(&Cores[c].Voices[vc].ADSR);
 				}
-				Cores[c].KeyOff = 0;
+				Cores[c].PendingKeyOff = 0;
 			}
 
-			if (Cores[c].KeyOn)
+			if (Cores[c].PendingKeyOn)
 			{
-				Cores[c].Regs.ENDX &= ~(Cores[c].KeyOn);
+				Cores[c].Regs.ENDX &= ~(Cores[c].PendingKeyOn);
 				for (v = 0; v < SPU2_NUM_VOICES; v++)
 				{
-					if (Cores[c].KeyOn & (1 << v))
+					if (Cores[c].PendingKeyOn & (1 << v))
 					{
 						V_Voice *vc = &Cores[c].Voices[v];
 						if (vc->StartA & 7)
@@ -328,10 +329,10 @@ void TimeUpdate(u64 cClocks)
 						vc->PV2          = 0;
 						vc->PV3          = 0;
 						vc->PV4          = 0;
-						Cores[c].KeyOn &= ~(1 << v);
+						Cores[c].PendingKeyOn &= ~(1 << v);
 					}
 				}
-				Cores[c].KeyOn = 0;
+				Cores[c].PendingKeyOn = 0;
 			}
 		}
 		Mix(&snd_buffer[snd_count], &snd_buffer[snd_count + 1]);
@@ -1130,6 +1131,27 @@ static void RegWrite_Core(u32 arg, u16 value)
 			thiscore->Regs.MMIX = value;
 		}
 		break;
+
+		/* Writes add voices to key at the next sample; the register
+		 * reads back what was last written (PCSX2/pcsx2 cf68d51). A
+		 * second write before that sample used to replace the first's
+		 * voices, and a read after it saw zero. */
+		case REG_S_KON:
+			thiscore->PendingKeyOn |= value;
+			spu2regs[omem >> 1 | core * 0x200] = (s16)value;
+			break;
+		case (REG_S_KON + 2):
+			thiscore->PendingKeyOn |= (u32)(value & 0xff) << 16;
+			spu2regs[omem >> 1 | core * 0x200] = (s16)value;
+			break;
+		case REG_S_KOFF:
+			thiscore->PendingKeyOff |= value;
+			spu2regs[omem >> 1 | core * 0x200] = (s16)value;
+			break;
+		case (REG_S_KOFF + 2):
+			thiscore->PendingKeyOff |= (u32)(value & 0xff) << 16;
+			spu2regs[omem >> 1 | core * 0x200] = (s16)value;
+			break;
 
 		case REG_S_ENDX:
 			thiscore->Regs.ENDX &= 0xff0000;

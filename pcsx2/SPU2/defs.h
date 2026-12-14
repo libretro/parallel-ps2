@@ -428,8 +428,10 @@ typedef struct V_Core
 	u32 ReadSize;
 	bool IsDMARead;
 
-	u32 KeyOn;
-	u32 KeyOff;
+	/* Voices written to KON/KOFF since the last sample, keyed on/off at
+	 * the next: writes add to them, a read sees the register instead */
+	u32 PendingKeyOn;
+	u32 PendingKeyOff;
 
 	/* psxmode caches */
 	u16 psxSoundDataTransferControl;

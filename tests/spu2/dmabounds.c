@@ -12,6 +12,10 @@
  *   address, such as a voice's pointer into the block cache.
  * - Invalidating the whole PCM cache leaves no entry valid, across the
  *   wrap of its generation too.
+ * - KON and KOFF read back the last value written, before and after the
+ *   sample that keys the voices, and two writes before that sample key
+ *   the voices of both (PCSX2/pcsx2 cf68d51): the second write used to
+ *   replace the first's voices, and a read after the sample saw zero.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +40,9 @@ void psxDmaInterrupt(int n) { (void)n; }
 void psxDmaInterrupt2(int n) { (void)n; }
 void spu2Irq(void) {}
 void FWmixSubboardAudio(s32* l, s32* r) { (void)l; (void)r; }
-s16* retro_audio_reserve(int n) { static s16 buf[4096]; (void)n; return buf; }
+/* (room for the most one TimeUpdate mixes: SAMPLECOUNT / TICKINTERVAL
+ * stereo pairs) */
+s16* retro_audio_reserve(int n) { static s16 buf[4800 * 2]; (void)n; return buf; }
 void retro_audio_commit(int n) { (void)n; }
 
 static int failures;
@@ -249,6 +255,49 @@ static void check_cache_generation(void)
 		"nor across the wrap, where every entry is cleared");
 }
 
+/* A sample's worth of IOP cycles, so the next access runs one */
+static void next_sample(void)
+{
+	psxRegs.cycle += 768;
+	TimeUpdate(psxRegs.cycle);
+}
+
+static void check_key_regs(void)
+{
+	int c;
+	for (c = 0; c < 2; c++)
+	{
+		const u32 kon  = 0x1f9001A0u + (u32)c * 0x400u;
+		const u32 koff = kon + 4;
+		char what[96];
+		reset();
+		psxRegs.cycle = 0;
+		TimeUpdate(0);
+
+		SPU2write(kon, 0x0001);
+		SPU2write(kon, 0x0002);
+		SPU2write(kon + 2, 0x0080);
+		sprintf(what, "core %d: KON reads the last write before the sample", c);
+		CHECK(SPU2read(kon) == 0x0002 && SPU2read(kon + 2) == 0x0080, what);
+		next_sample();
+		sprintf(what, "core %d: KON reads the last write after the sample", c);
+		CHECK(SPU2read(kon) == 0x0002 && SPU2read(kon + 2) == 0x0080, what);
+		sprintf(what, "core %d: both KON writes key their voices", c);
+		CHECK(Cores[c].Voices[0].ADSR.Phase == PHASE_ATTACK && Cores[c].Voices[1].ADSR.Phase == PHASE_ATTACK
+			&& Cores[c].Voices[23].ADSR.Phase == PHASE_ATTACK && Cores[c].Voices[2].ADSR.Phase != PHASE_ATTACK, what);
+
+		SPU2write(koff, 0x0001);
+		SPU2write(koff, 0x0002);
+		next_sample();
+		sprintf(what, "core %d: KOFF reads the last write", c);
+		CHECK(SPU2read(koff) == 0x0002, what);
+		/* (released, or with a zero release rate already through it) */
+		sprintf(what, "core %d: both KOFF writes release their voices", c);
+		CHECK(Cores[c].Voices[0].ADSR.Phase != PHASE_ATTACK && Cores[c].Voices[1].ADSR.Phase != PHASE_ATTACK
+			&& Cores[c].Voices[23].ADSR.Phase == PHASE_ATTACK, what);
+	}
+}
+
 int main(void)
 {
 	iopMem = (IopVM_MemoryAllocMess*)malloc(sizeof(*iopMem));
@@ -266,6 +315,7 @@ int main(void)
 	check_freeze();
 	check_freeze_round_trip();
 	check_cache_generation();
+	check_key_regs();
 	free(iopMem);
 	printf(failures ? "spu2 dmabounds: FAILED (%d)\n" : "spu2 dmabounds: ok\n", failures);
 	return failures != 0;

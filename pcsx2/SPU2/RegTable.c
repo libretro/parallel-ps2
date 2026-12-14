@@ -82,10 +82,10 @@ u16 * const regtable[0x401] =
 		PCORE(0, IRQA) + 1,
 		PCORE(0, IRQA),
 
-		PCORE(0, KeyOn),
-		PCORE(0, KeyOn) + 1,
-		PCORE(0, KeyOff),
-		PCORE(0, KeyOff) + 1,
+		/* KON/KOFF read back the last value written; the voices to key
+		 * are kept apart, in PendingKeyOn/PendingKeyOff */
+		PRAW(0x1A0), PRAW(0x1A2),
+		PRAW(0x1A4), PRAW(0x1A6),
 
 		PCORE(0, TSA) + 1,
 		PCORE(0, TSA),
@@ -187,10 +187,10 @@ u16 * const regtable[0x401] =
 		PCORE(1, IRQA) + 1,
 		PCORE(1, IRQA),
 
-		PCORE(1, KeyOn),
-		PCORE(1, KeyOn) + 1,
-		PCORE(1, KeyOff),
-		PCORE(1, KeyOff) + 1,
+		/* KON/KOFF read back the last value written; the voices to key
+		 * are kept apart, in PendingKeyOn/PendingKeyOff */
+		PRAW(0x5A0), PRAW(0x5A2),
+		PRAW(0x5A4), PRAW(0x5A6),
 
 		PCORE(1, TSA) + 1,
 		PCORE(1, TSA),

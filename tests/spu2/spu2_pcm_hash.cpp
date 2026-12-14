@@ -717,7 +717,7 @@ int main(int argc, char **argv)
 		{ "noise+gates", scen_noise_gates, 0x0703290860af6ecfull },
 		{ "clipping",    scen_clipping,    0x425be0726858fb85ull },
 		{ "input",       scen_input,       0xe777b67d31162c20ull },
-		{ "regwrite",    scen_regwrite,    0x86cda105ef4d970dull },
+		{ "regwrite",    scen_regwrite,    0x1dbb0c3a23c6981dull }, /* KON/KOFF kept apart from their pending voices (cf68d51) */
 		{ "freeze",      scen_freeze,      0xa8a0426ca14c9f41ull },
 		{ "dcblock",     scen_dcblock,     0xa91c0091521349d7ull },
 		{ "irq core0",   scen_irq_core0,   0x38f961780490c5b4ull, 0xf0e4300c7c41c785ull, 64 },
