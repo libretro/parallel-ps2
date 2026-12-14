@@ -394,6 +394,9 @@ bool gs_hw_copy_whole_target_for_runs(gs_renderer_hw* r);
 
 /* --- how the draw reads its texture (GSRendererHWSampler.c) -------------- */
 
+/* A draw put together and sent, with its targets and texture
+ * (GSRendererHWDrawPrims.c) */
+void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);
 /* The sampler, the shader's texture options and constants of a draw of tex */
 void gs_hw_emulate_texture_sampler(gs_renderer_hw* r, const gs_tc_target* rt, const gs_tc_target* ds, gs_tc_source* tex,
 	const gs_tex_minmax* tmm, GS_TC_TEX** src_copy);

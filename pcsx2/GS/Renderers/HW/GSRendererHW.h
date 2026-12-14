@@ -129,7 +129,16 @@ private:
 	}
 
 
-	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm);
+	void DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Target* ds, GSTextureCache::Source* tex, const TextureMinMaxResult& tmm)
+	{
+		gs_tex_minmax m;
+		m.coverage.x = tmm.coverage.x;
+		m.coverage.y = tmm.coverage.y;
+		m.coverage.z = tmm.coverage.z;
+		m.coverage.w = tmm.coverage.w;
+		m.uses_boundary = tmm.uses_boundary;
+		gs_hw_draw_prims(AsC(), rt, ds, tex, &m);
+	}
 
 	void ResetStates() { gs_hw_reset_states(AsC()); }
 	void SetupIA(float target_scale, float sx, float sy) { gs_hw_setup_ia(AsC(), target_scale, sx, sy); }
