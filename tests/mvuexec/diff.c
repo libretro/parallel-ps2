@@ -562,7 +562,7 @@ int vudiff_run(int unit, int trials, int verbose, int fp)
  * sequences keep clear of. 1 when m holds none. */
 static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
 {
-	int i, first = -1;
+	int i, j, first = -1;
 	for (i = 0; i < n; i++)
 	{
 		const u32 lo = m[i * 2];
@@ -570,6 +570,17 @@ static int vudiff_seq_valid(const u32* m, const int* fmac, int n)
 			first = i;
 		if (first >= 0 && i - first < 4 && !(lo & 0x80000000u) && (lo >> 25) >= 0x18 && (lo >> 25) <= 0x1B)
 			return 0;
+		/* An ILW (0x04) or ILWR whose VI a lower op names within the
+		 * load's four cycles: whether that op stalls is the open question
+		 * in the note at the end, and the engines answer it differently.
+		 * Is or It named at all counts, read or not, to stay clear. */
+		if (((!(lo & 0x80000000u) && (lo >> 25) == 0x04) || ((lo & 0x800007FFu) == 0x800003FEu)) && ((lo >> 16) & 0xf))
+		{
+			const u32 vi = (lo >> 16) & 0xf;
+			for (j = i + 1; j < n && j - i < 4; j++)
+				if (((m[j * 2] >> 11) & 0xf) == vi || ((m[j * 2] >> 16) & 0xf) == vi)
+					return 0;
+		}
 	}
 	return 1;
 }
@@ -651,6 +662,13 @@ int vudiff_seq(int unit, int trials, int verbose, int fp)
 					continue;
 				m[i * 2] = vudiff_encode(lo);
 			}
+		}
+		/* an integer op naming a VI an ILW or ILWR is still loading:
+		 * drawn again (the note at the end) */
+		if (!vudiff_seq_valid(m, fmac, n))
+		{
+			t--;
+			continue;
 		}
 		/* the flags read once every op's are out, then Q waited for */
 		m[n * 2 + 8] = 0x34000000u | (13u << 16) | (14u << 11);         /* FMAND vi13, vi14 */
@@ -916,7 +934,8 @@ int vudiff_all(int trials, int verbose)
  *   at once and stalls only branches (_vuTestALUStalls). The value read
  *   is the same; the time is not, and with it when Q and the flags
  *   land. Which the VU does a console test should settle; the float
- *   sequences leave ILW/ILWR out.
+ *   sequences leave ILW/ILWR out, and the exact ones any op naming the
+ *   loaded VI within those four cycles (vudiff_seq_valid).
  * - RSQRT's flags for a negative root and for 0/0 (I; I alone) follow
  *   the default recompiler and DIV; the model has no I for a negative
  *   root. A console test should settle both.
