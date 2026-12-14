@@ -383,6 +383,7 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWSampler.c
 	GS/Renderers/HW/GSRendererHWDrawPrims.c
 	GS/Renderers/HW/GSRendererHWDrawBegin.c
+	GS/Renderers/HW/GSRendererHWDrawPrepare.c
 	GS/Renderers/HW/GSRendererHW.cpp
 	GS/Renderers/HW/GSObjectPool.c
 	GS/Renderers/Common/GSFastList.c

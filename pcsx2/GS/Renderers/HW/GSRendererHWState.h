@@ -404,11 +404,27 @@ typedef struct gs_hw_draw_start
 	bool draw_no_ds;  /* no depth written or tested */
 	bool draw_all_depth_tests_pass;
 	bool draw_sprite_tex; /* textured sprites */
+	/* (from gs_hw_draw_prepare) */
+	int draw_mem_clear;           /* the draw's ClearType */
+	bool draw_not_writing_to_all; /* gaps, discards or a depth test that fails */
+	bool draw_preserve_depth;
+	bool draw_tex_is_rt;          /* (a first guess) */
+	bool draw_preserve_rt_rgb;
+	bool draw_preserve_rt_alpha;
+	bool draw_preserve_rt_color;
+	bool draw_force_preload;
+	u32 draw_frame_end_bp;
 } gs_hw_draw_start;
 /* The start of a draw (GSRendererHWDrawBegin.c): the registers cached,
  * RR5's native depth view, the alpha test simplified, the draws dropped
  * early or done on the CPU, and the draw's rect. false: the draw is done. */
 bool gs_hw_draw_begin(gs_renderer_hw* r, gs_hw_draw_start* d);
+/* A draw prepared before its texture (GSRendererHWDrawPrepare.c): the
+ * clears found and the ones done in local memory, what of the targets is
+ * kept, a palette drawn on the CPU, a channel shuffle found, a split clear
+ * carried on, the draw moved onto the target owning its page, a split
+ * texture shuffle laid out. false: the draw is done. */
+bool gs_hw_draw_prepare(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw put together and sent, with its targets and texture
  * (GSRendererHWDrawPrims.c) */
 void gs_hw_draw_prims(gs_renderer_hw* r, gs_tc_target* rt, gs_tc_target* ds, gs_tc_source* tex, const gs_tex_minmax* tmm);
