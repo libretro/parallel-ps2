@@ -23,6 +23,16 @@
 #define NOMINMAX
 #include "command_buffer.hpp"
 #include "pipeline_hash.h"
+#include "pipeline_build.h"
+
+static_assert(GRANITE_DYNAMIC_VIEWPORT_BIT == Vulkan::COMMAND_BUFFER_DIRTY_VIEWPORT_BIT &&
+              GRANITE_DYNAMIC_SCISSOR_BIT == Vulkan::COMMAND_BUFFER_DIRTY_SCISSOR_BIT &&
+              GRANITE_DYNAMIC_BLEND_CONSTANTS_BIT == Vulkan::COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT,
+              "pipeline_build.h's dynamic state bits are the command buffer's");
+static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) &&
+              GRANITE_NUM_COLOR_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
+              GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
+              "pipeline_build.h's limits are Granite's");
 #include "device.hpp"
 #include "format.hpp"
 #include "thread_id.hpp"
@@ -358,63 +368,28 @@ Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPip
 		return {};
 	}
 
-	auto &shader = *compile.program->get_shader(ShaderStage::Compute);
-	VkComputePipelineCreateInfo info = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
-	info.layout = compile.layout->get_layout();
-	info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-	info.stage.module = shader.get_module();
-	info.stage.pName = "main";
-	info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-
-	VkSpecializationInfo spec_info = {};
-	VkSpecializationMapEntry spec_entries[VULKAN_NUM_USER_SPEC_CONSTANTS];
-	auto mask = compile.layout->get_resource_layout().combined_spec_constant_mask &
-	            get_combined_spec_constant_mask(compile);
-
-	uint32_t spec_constants[VULKAN_NUM_USER_SPEC_CONSTANTS];
-
-	if (mask)
+	const auto &state = compile.static_state.state;
+	granite_subgroup_caps caps;
+	device->get_subgroup_caps(&caps);
+	granite_compute_pipeline_desc desc;
+	if (!granite_compute_pipeline_desc_init(&desc, compile.layout->get_layout(),
+	                                        compile.program->get_shader(ShaderStage::Compute)->get_module(),
+	                                        compile.layout->get_resource_layout().combined_spec_constant_mask &
+	                                        get_combined_spec_constant_mask(compile),
+	                                        compile.potential_static_state.spec_constants, &caps,
+	                                        state.subgroup_control_size, state.subgroup_full_group,
+	                                        state.subgroup_minimum_size_log2, state.subgroup_maximum_size_log2,
+	                                        mode == CompileMode::FailOnCompileRequired))
 	{
-		info.stage.pSpecializationInfo = &spec_info;
-		spec_info.pData = spec_constants;
-		spec_info.pMapEntries = spec_entries;
-
-		for_each_bit(mask, [&](uint32_t bit) {
-			auto &entry = spec_entries[spec_info.mapEntryCount];
-			entry.offset = sizeof(uint32_t) * spec_info.mapEntryCount;
-			entry.size = sizeof(uint32_t);
-			entry.constantID = bit;
-
-			spec_constants[spec_info.mapEntryCount] = compile.potential_static_state.spec_constants[bit];
-			spec_info.mapEntryCount++;
-		});
-		spec_info.dataSize = spec_info.mapEntryCount * sizeof(uint32_t);
-	}
-
-	VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup_size_info;
-
-	if (compile.static_state.state.subgroup_control_size)
-	{
-		if (!setup_subgroup_size_control(*device, info.stage, subgroup_size_info,
-		                                 VK_SHADER_STAGE_COMPUTE_BIT,
-		                                 compile.static_state.state.subgroup_full_group,
-		                                 compile.static_state.state.subgroup_minimum_size_log2,
-		                                 compile.static_state.state.subgroup_maximum_size_log2))
-		{
-			LOGE("Subgroup size configuration not supported.\n");
-			return {};
-		}
+		LOGE("Subgroup size configuration not supported.\n");
+		return {};
 	}
 
 	VkPipeline compute_pipeline = VK_NULL_HANDLE;
-
 	auto &table = device->get_device_table();
 
-	if (mode == CompileMode::FailOnCompileRequired)
-		info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-
 	auto start_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	VkResult vr = table.vkCreateComputePipelines(device->get_device(), compile.cache, 1, &info, nullptr,
+	VkResult vr = table.vkCreateComputePipelines(device->get_device(), compile.cache, 1, &desc.info, nullptr,
 	                                             &compute_pipeline);
 	auto end_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
 	log_compile_time("compute", compile.hash, end_ts - start_ts, vr, mode);
@@ -451,50 +426,6 @@ void CommandBuffer::extract_pipeline_state(DeferredPipelineCompile &compile) con
 		update_hash_graphics_pipeline(compile);
 }
 
-bool CommandBuffer::setup_subgroup_size_control(
-		Vulkan::Device &device, VkPipelineShaderStageCreateInfo &stage_info,
-		VkPipelineShaderStageRequiredSubgroupSizeCreateInfo &required_info,
-		VkShaderStageFlagBits stage, bool full_group,
-		unsigned min_size_log2, unsigned max_size_log2)
-{
-	if (!device.supports_subgroup_size_log2(full_group, min_size_log2, max_size_log2, stage))
-		return false;
-
-	auto &features = device.get_device_features();
-
-	/* Without subgroup size control, the device's one size is in range. */
-	if (!features.vk13_features.subgroupSizeControl)
-		return true;
-
-	if (full_group)
-		stage_info.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
-
-	// If subgroup size control is only enabled, we want varying subgroup size, whatever it is.
-	uint32_t min_subgroups = 1u << min_size_log2;
-	uint32_t max_subgroups = 1u << max_size_log2;
-	if ((min_size_log2 == 0 && max_size_log2 == 0) ||
-	    ((min_subgroups <= features.vk13_props.minSubgroupSize &&
-	      max_subgroups >= features.vk13_props.maxSubgroupSize)))
-	{
-		stage_info.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT;
-	}
-	else
-	{
-		required_info = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO };
-
-		// Pick a fixed subgroup size. Prefer smallest subgroup size.
-		if (min_subgroups < features.vk13_props.minSubgroupSize)
-			required_info.requiredSubgroupSize = features.vk13_props.minSubgroupSize;
-		else
-			required_info.requiredSubgroupSize = min_subgroups;
-
-		required_info.pNext = const_cast<void *>(stage_info.pNext);
-		stage_info.pNext = &required_info;
-	}
-
-	return true;
-}
-
 Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                 CompileMode mode)
 {
@@ -507,148 +438,43 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 		return {};
 	}
 
-	// Viewport state
-	VkPipelineViewportStateCreateInfo vp = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-	vp.viewportCount = 1;
-	vp.scissorCount = 1;
-
-	// Dynamic state
-	VkPipelineDynamicStateCreateInfo dyn = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-	dyn.dynamicStateCount = 2;
-	VkDynamicState states[3] = {
-		VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_VIEWPORT,
-	};
-	dyn.pDynamicStates = states;
-
-	uint32_t dynamic_mask = COMMAND_BUFFER_DIRTY_VIEWPORT_BIT | COMMAND_BUFFER_DIRTY_SCISSOR_BIT;
-
-	if (compile.static_state.state.dynamic_blend_constants)
+	const auto &st = compile.static_state.state;
+	const auto &resource_layout = compile.layout->get_resource_layout();
+	granite_graphics_pipeline_state state;
+	state.layout = compile.layout->get_layout();
+	state.render_pass = compile.compatible_render_pass->get_render_pass();
+	state.num_color_attachments = compile.compatible_render_pass->get_num_color_attachments();
+	state.sample_count = compile.compatible_render_pass->get_sample_count();
+	state.render_target_mask = resource_layout.render_target_mask;
+	for (unsigned i = 0; i < GRANITE_NUM_SHADER_STAGES; i++)
 	{
-		states[dyn.dynamicStateCount++] = VK_DYNAMIC_STATE_BLEND_CONSTANTS;
-		dynamic_mask |= COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT;
+		auto *shader = compile.program->get_shader(static_cast<ShaderStage>(i));
+		state.modules[i] = shader ? shader->get_module() : VK_NULL_HANDLE;
+		state.stage_spec_masks[i] = resource_layout.spec_constant_mask[i];
 	}
+	state.spec_mask = get_combined_spec_constant_mask(compile);
+	state.spec_constants = compile.potential_static_state.spec_constants;
+	state.write_mask = st.write_mask;
+	state.blend_enable = st.blend_enable;
+	state.dynamic_blend_constants = st.dynamic_blend_constants;
+	state.src_color_blend = st.src_color_blend;
+	state.dst_color_blend = st.dst_color_blend;
+	state.color_blend_op = st.color_blend_op;
+	state.src_alpha_blend = st.src_alpha_blend;
+	state.dst_alpha_blend = st.dst_alpha_blend;
+	state.alpha_blend_op = st.alpha_blend_op;
+	state.blend_constants = compile.potential_static_state.blend_constants;
+	state.fail_on_compile_required = mode == CompileMode::FailOnCompileRequired;
 
-	// Blend state
-	VkPipelineColorBlendAttachmentState blend_attachments[VULKAN_NUM_ATTACHMENTS];
-	VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-	blend.attachmentCount = compile.compatible_render_pass->get_num_color_attachments();
-	blend.pAttachments = blend_attachments;
-	for (unsigned i = 0; i < blend.attachmentCount; i++)
-	{
-		auto &att = blend_attachments[i];
-		att = {};
-
-		if (compile.layout->get_resource_layout().render_target_mask & (1u << i))
-		{
-			att.colorWriteMask = (compile.static_state.state.write_mask >> (4 * i)) & 0xf;
-			att.blendEnable = compile.static_state.state.blend_enable;
-			if (att.blendEnable)
-			{
-				att.alphaBlendOp = static_cast<VkBlendOp>(compile.static_state.state.alpha_blend_op);
-				att.colorBlendOp = static_cast<VkBlendOp>(compile.static_state.state.color_blend_op);
-				att.dstAlphaBlendFactor = static_cast<VkBlendFactor>(compile.static_state.state.dst_alpha_blend);
-				att.srcAlphaBlendFactor = static_cast<VkBlendFactor>(compile.static_state.state.src_alpha_blend);
-				att.dstColorBlendFactor = static_cast<VkBlendFactor>(compile.static_state.state.dst_color_blend);
-				att.srcColorBlendFactor = static_cast<VkBlendFactor>(compile.static_state.state.src_color_blend);
-			}
-		}
-	}
-	if (!compile.static_state.state.dynamic_blend_constants)
-		memcpy(blend.blendConstants, compile.potential_static_state.blend_constants, sizeof(blend.blendConstants));
-
-	/* No pass has a depth attachment: no depth or stencil test. */
-	VkPipelineDepthStencilStateCreateInfo ds = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-
-	/* No vertex input: each pass makes its vertices from their index. */
-	VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-
-	VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-	ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-
-	VkPipelineMultisampleStateCreateInfo ms = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-	ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(compile.compatible_render_pass->get_sample_count());
-
-	VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-	raster.cullMode = VK_CULL_MODE_NONE;
-	raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-	raster.lineWidth = 1.0f;
-	raster.polygonMode = VK_POLYGON_MODE_FILL;
-
-	// Stages
-	VkPipelineShaderStageCreateInfo stages[Util::ecast(ShaderStage::Count)];
-	unsigned num_stages = 0;
-
-	VkSpecializationInfo spec_info[ecast(ShaderStage::Count)] = {};
-	VkSpecializationMapEntry spec_entries[ecast(ShaderStage::Count)][VULKAN_NUM_USER_SPEC_CONSTANTS];
-	uint32_t spec_constants[Util::ecast(ShaderStage::Count)][VULKAN_NUM_USER_SPEC_CONSTANTS];
-
-	for (int i = 0; i < Util::ecast(ShaderStage::Count); i++)
-	{
-		auto mask = compile.layout->get_resource_layout().spec_constant_mask[i] &
-		            get_combined_spec_constant_mask(compile);
-
-		if (mask)
-		{
-			spec_info[i].pData = spec_constants[i];
-			spec_info[i].pMapEntries = spec_entries[i];
-
-			for_each_bit(mask, [&](uint32_t bit)
-			{
-				auto &entry = spec_entries[i][spec_info[i].mapEntryCount];
-				entry.offset = sizeof(uint32_t) * spec_info[i].mapEntryCount;
-				entry.size = sizeof(uint32_t);
-				entry.constantID = bit;
-				spec_constants[i][spec_info[i].mapEntryCount] = compile.potential_static_state.spec_constants[bit];
-				spec_info[i].mapEntryCount++;
-			});
-			spec_info[i].dataSize = spec_info[i].mapEntryCount * sizeof(uint32_t);
-		}
-	}
-
-	for (int i = 0; i < Util::ecast(ShaderStage::Count); i++)
-	{
-		auto stage = static_cast<ShaderStage>(i);
-		if (compile.program->get_shader(stage))
-		{
-			auto &s = stages[num_stages++];
-			s = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
-			s.module = compile.program->get_shader(stage)->get_module();
-			s.pName = "main";
-			s.stage = static_cast<VkShaderStageFlagBits>(1u << i);
-			if (spec_info[i].mapEntryCount)
-				s.pSpecializationInfo = &spec_info[i];
-
-		}
-	}
-
-	VkGraphicsPipelineCreateInfo pipe = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-	pipe.layout = compile.layout->get_layout();
-	pipe.renderPass = compile.compatible_render_pass->get_render_pass();
-	pipe.subpass = 0;
-
-	pipe.pViewportState = &vp;
-	pipe.pDynamicState = &dyn;
-	pipe.pColorBlendState = &blend;
-	pipe.pDepthStencilState = &ds;
-	if (compile.program->get_shader(ShaderStage::Vertex))
-	{
-		pipe.pVertexInputState = &vi;
-		pipe.pInputAssemblyState = &ia;
-	}
-	pipe.pMultisampleState = &ms;
-	pipe.pRasterizationState = &raster;
-	pipe.pStages = stages;
-	pipe.stageCount = num_stages;
+	granite_graphics_pipeline_desc desc;
+	granite_graphics_pipeline_desc_init(&desc, &state);
+	const uint32_t dynamic_mask = desc.dynamic_mask;
 
 	VkPipeline pipeline = VK_NULL_HANDLE;
-
 	auto &table = device->get_device_table();
 
-	if (mode == CompileMode::FailOnCompileRequired)
-		pipe.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-
 	auto start_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	VkResult res = table.vkCreateGraphicsPipelines(device->get_device(), compile.cache, 1, &pipe, nullptr, &pipeline);
+	VkResult res = table.vkCreateGraphicsPipelines(device->get_device(), compile.cache, 1, &desc.info, nullptr, &pipeline);
 	auto end_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
 	log_compile_time("graphics", compile.hash, end_ts - start_ts, res, mode);
 

@@ -2609,48 +2609,23 @@ const VulkanDeviceTable &Device::get_device_table() const
 	return *table;
 }
 
+void Device::get_subgroup_caps(granite_subgroup_caps *caps) const
+{
+	caps->size_control = ext.vk13_features.subgroupSizeControl;
+	caps->full_subgroups = ext.vk13_features.computeFullSubgroups;
+	caps->subgroup_size = ext.vk11_props.subgroupSize;
+	caps->min_size = ext.vk13_props.minSubgroupSize;
+	caps->max_size = ext.vk13_props.maxSubgroupSize;
+	caps->required_stages = ext.vk13_props.requiredSubgroupSizeStages;
+}
+
 bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgroup_minimum_size_log2,
                                          uint8_t subgroup_maximum_size_log2, VkShaderStageFlagBits stage) const
 {
-	if (stage != VK_SHADER_STAGE_COMPUTE_BIT)
-		return false;
-
-	/* Without subgroup size control a compute shader runs at the one size
-	 * the device reports, in the full subgroups of a workgroup whose size
-	 * is a multiple of it: that size is what the range must hold. */
-	if (!ext.vk13_features.subgroupSizeControl)
-	{
-		uint32_t size = ext.vk11_props.subgroupSize;
-		return (subgroup_minimum_size_log2 == 0 && subgroup_maximum_size_log2 == 0) ||
-		       ((1u << subgroup_minimum_size_log2) <= size && size <= (1u << subgroup_maximum_size_log2));
-	}
-	if (subgroup_full_group && !ext.vk13_features.computeFullSubgroups)
-		return false;
-
-	// VARIABLE_SIZE is always supported.
-	// 0/0 is degenerate case.
-	if (subgroup_minimum_size_log2 == 0 && subgroup_maximum_size_log2 == 0)
-		return true;
-
-	uint32_t min_subgroups = 1u << subgroup_minimum_size_log2;
-	uint32_t max_subgroups = 1u << subgroup_maximum_size_log2;
-
-	bool full_range = min_subgroups <= ext.vk13_props.minSubgroupSize &&
-	                  max_subgroups >= ext.vk13_props.maxSubgroupSize;
-
-	// We can use VARYING size.
-	if (full_range)
-		return true;
-
-	if (min_subgroups > ext.vk13_props.maxSubgroupSize ||
-	    max_subgroups < ext.vk13_props.minSubgroupSize)
-	{
-		// No overlap in requested subgroup size and available subgroup size.
-		return false;
-	}
-
-	// We need requiredSubgroupSizeStages support here.
-	return (ext.vk13_props.requiredSubgroupSizeStages & stage) != 0;
+	granite_subgroup_caps caps;
+	get_subgroup_caps(&caps);
+	return granite_subgroup_size_supported(&caps, subgroup_full_group, subgroup_minimum_size_log2,
+	                                       subgroup_maximum_size_log2, stage) != 0;
 }
 
 /* --- what the device allocator (memory_allocator.c) takes from the device */

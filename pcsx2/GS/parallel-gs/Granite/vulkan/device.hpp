@@ -27,6 +27,7 @@
 #include "command_buffer.hpp"
 #include "command_pool.hpp"
 #include "sync_pool.h"
+#include "pipeline_build.h"
 #include "image.hpp"
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
@@ -342,6 +343,8 @@ public:
 		return debug_marker_sensitive;
 	}
 
+	/* the device's subgroup sizes, as the pipeline builders take them */
+	void get_subgroup_caps(granite_subgroup_caps *caps) const;
 	bool supports_subgroup_size_log2(bool subgroup_full_group,
 	                                 uint8_t subgroup_minimum_size_log2,
 	                                 uint8_t subgroup_maximum_size_log2,

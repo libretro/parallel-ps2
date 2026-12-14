@@ -466,11 +466,6 @@ private:
 
 	void set_program_layout(const PipelineLayout *layout);
 
-	static bool setup_subgroup_size_control(Device &device, VkPipelineShaderStageCreateInfo &stage_info,
-	                                        VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT &required_info,
-	                                        VkShaderStageFlagBits stage,
-	                                        bool full_group, unsigned min_size_log2, unsigned max_size_log2);
-
 	struct
 	{
 		Util::SmallVector<VkMemoryBarrier2> memory_barriers;
