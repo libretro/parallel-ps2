@@ -69,9 +69,9 @@ domain while the cache owns its upper-RAM reservation.
 ## IOP RAM: larger file-read buffers
 
 **Fast I/O = Auto** works with **Fast CD/DVD Access** enabled or disabled.
-On supported disc images, the ordinary Fast I/O path
-raises large file reads from **128 sectors / 256 KiB** to **144 sectors /
-288 KiB**, within the original driver buffer geometry.
+The ordinary large-file limit on supported disc images rises from 128
+sectors (256 KiB) to 144 sectors (288 KiB), except on Japan 1.20, which
+uses 136 sectors (272 KiB). Both fit the original driver buffers.
 
 On recognized later driver layouts, TOOL memory plus an active EE cache can
 also authorize **256-sector / 512 KiB file buffers**. The loader requests a
@@ -82,8 +82,8 @@ upper IOP address is not treated as an allocation.
 
 Selecting TOOL alone does not guarantee the 512 KiB path. BIOS/kernel
 compatibility and allocation success matter. An unsupported expanded layout
-retains the ordinary supported path. Japanese v1.20/v2.00 and Korea use their
-independently verified **288 KiB** paths and original allocations; they do not
+retains the ordinary supported path. Japan 1.20, Japan 2.00 and Korea use their
+original bank allocations; they do not
 inherit the later 512 KiB allocation proof.
 
 These changes concern file reads. Audio-stream buffering and streaming RPC
@@ -576,7 +576,7 @@ require separate comparisons.
 
 ### Fast I/O and Fast CD/DVD Access
 
-Fast I/O Auto enables Tekken Tag's 288-KiB large-file read limit on
+Fast I/O Auto enables the revision-specific large-file read limit on
 supported disc images. Fast CD/DVD Access controls drive timing
 independently. Fast I/O Off retains the 256-KiB limit.
 
@@ -591,8 +591,8 @@ separate in-engine ending transition.
 For larger reads on stock RAM, select Fast I/O Auto. Fast CD/DVD Access
 can stay off. For the EE cache, select TOOL and Expansion RAM Enhancements
 Auto. The larger bank tier also needs Fast I/O Auto and a verified driver.
-For enhanced
-progressive output and GS backing, select Display Enhancements AUTO/MAX/MAX FX
+For enhanced progressive output and GS backing, select Display Enhancements
+AUTO/MAX/MAX FX
 and a progressive Display Output Hint, using Vulkan or paraLLEl-GS.
 **Restart content after changing these boot options.**
 
@@ -838,3 +838,18 @@ first visible picture through control output 1200. All corresponding
 picture hashes and six aligned 24,000-frame stereo windows per pair
 matched. The black transition still lasts 650/700 ms. This test covers
 in-engine endings, not the prerecorded movies or VS presentation.
+
+### Japan 1.20 character selection with Fast I/O
+
+On SCPH-10000, stock RAM, Cable AUTO (MAX FX) and 120 Hz, selecting
+Xiaoyu and Yoshimitsu with 144-sector reads left all 48 sampled frames
+on the same character-select image. The same route with 128 or 136
+sectors reached School. Limit only CRC 40DA9BB8 to 136 sectors under
+Auto. The original 128-sector and previous 144-sector pairs remain
+recognized for state changes. Reject mixed pairs.
+
+At both 60 and 120 Hz with Fast CD/DVD Access on and off, the 136-sector
+build reached School, displayed the pause menu for all 16 paused samples,
+and showed it on none of the 32 surrounding samples. With drive timing
+at normal speed, wait for the intro and READY to finish before sending
+the corresponding inputs. This test does not identify a driver overrun.

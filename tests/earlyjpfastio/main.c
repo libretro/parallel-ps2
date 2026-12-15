@@ -14,12 +14,22 @@ int main(void)
   put(layout.check,0x28430081u);put(layout.limit,0x24020080u);
   profile.hash=ttt_fastio_fingerprint_geometry_words(image,0,&profile,0,layout.check,layout.limit,0x28430081u,0x24020080u);
   assert(ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,1,&check,&limit));
-  assert(check==0x28430091u && limit==0x24020090u && ttt_fastio_word(image+layout.check)==0x28430081u);
+  assert(check==(i?0x28430091u:0x28430089u) && limit==(i?0x24020090u:0x24020088u) && ttt_fastio_word(image+layout.check)==0x28430081u);
   put(layout.check,check);put(layout.limit,limit);
   assert(ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,0,&check,&limit));assert(check==0x28430081u && limit==0x24020080u);
   image[layout.mode]=1;assert(ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,1,&check,&limit));assert(check==0x28430081u);
   image[layout.mode]=0;put(layout.limit,0x24020080u);assert(!ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,1,&check,&limit));
   put(layout.limit,0x24020090u);image[16]^=1;assert(!ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,0,&check,&limit));image[16]^=1;
+  put(layout.check,0x28430091u);put(layout.limit,0x24020090u);
+  assert(ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,1,&check,&limit));
+  assert(limit==(i?0x24020090u:0x24020088u));
+  put(layout.check,0x28430089u);
+  assert(!ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,0,&check,&limit));
+  put(layout.limit,0x24020088u);
+  assert(ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,0,&check,&limit)==(i==0));
+  image[16]^=1;
+  assert(!ttt_early_jp_fastio_plan(image,0,sizeof(image),&layout,0,&check,&limit));
+  image[16]^=1;
   assert(!ttt_early_jp_fastio_plan(image,0,layout.module_size-1,&layout,1,&check,&limit));
   assert(!ttt_early_jp_fastio_plan(NULL,0,sizeof(image),&layout,1,&check,&limit));
  }

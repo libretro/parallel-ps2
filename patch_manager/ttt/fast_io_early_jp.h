@@ -19,12 +19,21 @@ static const TttEarlyJpFastIO* ttt_early_jp_fastio_layout(uint32_t crc)
 static int ttt_early_jp_fastio_plan(const unsigned char* code,uint32_t base,uint32_t available,
  const TttEarlyJpFastIO* layout,int enabled,uint32_t* check,uint32_t* limit)
 {
- uint32_t old_check,old_limit;
+ uint32_t old_check,old_limit,sectors;
  if(!code || !layout || !check || !limit || layout->module_size>available)return 0;
- *check=enabled && code[layout->mode]==0?0x28430091u:0x28430081u;
- *limit=*check==0x28430091u?0x24020090u:0x24020080u;
+ /* Japan 1.20 stalls at character select at 120 Hz with full 144-sector
+  * reads. Keep the existing banks and leave eight sectors of headroom. */
+ sectors = enabled && code[layout->mode]==0 ?
+  (layout->crc==0x40DA9BB8u ? 136u : 144u) : 128u;
+ *check=0x28430000u+sectors+1u;
+ *limit=0x24020000u+sectors;
  old_check=ttt_fastio_word(code+layout->check);old_limit=ttt_fastio_word(code+layout->limit);
  if(old_check==*check && old_limit==*limit)return 1;
+ /* A previous 144-sector pair still uses the shared legacy check below.
+  * Only this revision can restore the intermediate size. */
+ if(layout->crc==0x40DA9BB8u && old_check==0x28430089u && old_limit==0x24020088u)
+  return layout->profile->hash && ttt_fastio_fingerprint_geometry_words(code,base,
+   layout->profile,0,layout->check,layout->limit,0x28430081u,0x24020080u)==layout->profile->hash;
  return ttt_fastio_matches_hash_words(code,base,layout->profile,layout->profile->hash,
   layout->check,layout->limit,0x28430081u,0x24020080u);
 }
