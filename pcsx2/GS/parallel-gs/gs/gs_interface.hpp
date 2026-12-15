@@ -8,6 +8,7 @@
 #include "page_tracker.hpp"
 #include "gs_renderer.hpp"
 #include "gs_registers.hpp"
+#include "pgs_feedback.h"
 #include "device.hpp"
 #include "intrusive_hash_map.hpp"
 #include "dynamic_array.hpp"
@@ -505,15 +506,7 @@ private:
 
 		// For potential feedback, we need crude UV bb analysis to see if we're
 		// actually straddling into framebuffer territory.
-		struct PotentialFeedback
-		{
-			uint32_t base_page = 0;
-			uint32_t page_width_log2 = 0;
-			uint32_t page_height_log2 = 0;
-			uint32_t page_stride = 0;
-			uint32_t width_bias = 0;
-			uint32_t max_safe_page = 0;
-		} potential_feedback;
+		pgs_potential_feedback potential_feedback = {}; /* (pgs_feedback.h) */
 
 		RenderPass::Feedback feedback_mode = RenderPass::Feedback::None;
 		bool has_aa1 = false;

@@ -1224,7 +1224,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	assert(render_pass.is_potential_feedback);
-	RenderPassState::PotentialFeedback &feedback = render_pass.potential_feedback;
+	pgs_potential_feedback &feedback = render_pass.potential_feedback;
 
 	assert(state_tracker.tex.rect.levels == 1);
 	uint32_t tex_base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE;
@@ -2240,162 +2240,35 @@ void GSInterface::update_color_feedback_state()
 		return;
 	}
 
-	Reg64<PRIMBits> &prim = registers.prim;
-	ContextState &ctx = rendering_context(prim.desc.CTXT);
-	RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
+	/* (pgs_feedback.c) */
+	const Reg64<PRIMBits> &prim = registers.prim;
+	const ContextState &ctx = rendering_context(prim.desc.CTXT);
+	const RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
+	pgs_feedback_input in;
+	in.prim = pgs_reg_bits(prim);
+	in.tex0 = pgs_reg_bits(ctx.tex0);
+	in.tex1 = pgs_reg_bits(ctx.tex1);
+	in.clamp = pgs_reg_bits(ctx.clamp);
+	in.frame = pgs_reg_bits(ctx.frame);
+	in.zbuf = pgs_reg_bits(ctx.zbuf);
+	in.texture_base = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width));
+	in.pass_frame = pgs_reg_bits(inst.frame);
+	in.pass_zbuf = pgs_reg_bits(inst.zbuf);
+	in.pass_z_write = inst.z_write;
+	in.pass_z_sensitive = inst.z_sensitive;
+	in.z_sensitive = state_is_z_sensitive();
+	in.disable_mipmaps = hacks.disable_mipmaps;
+	in.vram_size = vram_size;
 
-	render_pass.is_color_feedback = false;
-	render_pass.is_depth_feedback = false;
-	render_pass.is_awkward_color_feedback = false;
-	render_pass.is_potential_feedback = false;
-	render_pass.is_potential_channel_shuffle = false;
-
-	if (!prim.desc.TME)
-		return;
-
-	// Mip-mapping is too weird to deal with.
-	if (ctx.tex1.desc.has_mipmap() && !hacks.disable_mipmaps)
-		return;
-
-	uint32_t tbp0 = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width));
-	uint32_t tex_psm = uint32_t(ctx.tex0.desc.PSM);
-
-	if (ctx.frame.desc.PSM == tex_psm &&
-	    (tex_psm == PSMCT16 || tex_psm == PSMCT16S || tex_psm == PSMZ16 || tex_psm == PSMZ16S))
-	{
-		render_pass.is_potential_channel_shuffle = true;
-	}
-
-	// A game might use REGION_CLAMP to align the effective "base pointer" of the texture to the frame buffer.
-	if (!is_palette_format(tex_psm))
-	{
-		if (ctx.clamp.desc.WMS == CLAMPBits::REGION_CLAMP && ctx.clamp.desc.MINU != 0)
-			tbp0 += PGS_BLOCKS_PER_PAGE * (uint32_t(ctx.clamp.desc.MINU) >> get_data_structure(tex_psm).page_width_log2);
-		if (ctx.clamp.desc.WMT == CLAMPBits::REGION_CLAMP && ctx.clamp.desc.MINV != 0)
-			tbp0 += PGS_BLOCKS_PER_PAGE * uint32_t(ctx.tex0.desc.TBW) * (uint32_t(ctx.clamp.desc.MINV) >> get_data_structure(tex_psm).page_height_log2);
-	}
-
-	const bool equal_address_color = tbp0 == ctx.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE;
-	// Only consider feedbacks if we're actually Z sensitive, i.e. there is a depth buffer to read in the first place.
-	const bool equal_address_depth = tbp0 == ctx.zbuf.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE &&
-	                                 (inst.z_sensitive || state_is_z_sensitive());
-
-	if (equal_address_color)
-	{
-		if (swizzle_compat_key(tex_psm) != swizzle_compat_key(ctx.frame.desc.PSM) ||
-		    uint32_t(ctx.tex0.desc.TBW) != ctx.frame.desc.FBW)
-		{
-			// If we have overlapping address, but the swizzling format is off, this is pure mayhem, and we force-disable caching.
-			// It makes zero sense to try anything reasonable here.
-			render_pass.is_color_feedback = true;
-			render_pass.is_awkward_color_feedback = true;
-			return;
-		}
-	}
-
-	if (equal_address_depth)
-	{
-		if (swizzle_compat_key(tex_psm) != swizzle_compat_key(ctx.zbuf.desc.PSM | ZBUFBits::PSM_MSB) ||
-		    uint32_t(ctx.tex0.desc.TBW) != ctx.frame.desc.FBW)
-		{
-			// Mayhem. We don't really care unless there is content in the wild that relies on this to work well.
-			return;
-		}
-	}
-
-	if (ctx.clamp.desc.WMS == CLAMPBits::REGION_REPEAT || ctx.clamp.desc.WMT == CLAMPBits::REGION_REPEAT)
-	{
-		// Anything repeat region is too messy.
-		return;
-	}
-
-	// Check for potential feedback case.
-	if (!equal_address_color && !equal_address_depth)
-	{
-		// If TBP < FBP we may still have a potential feedback caused by game using randomly large TW/TH
-		// and not using REGION_CLAMP properly. E.g. a 1024x1024 texture with 32-bit will cover the entirety of VRAM.
-		// The end of a texture may straddle into the frame buffer
-		// even if game never intends to actually sample from that region.
-		// In this case, there's no reasonable way it will work, so try to clamp the page rect to avoid false hazards.
-		// This will break if game actually intended to sample like this, but it seems extremely unlikely in practice.
-		// TODO: A more proper solution is to do analysis of UV bb per draw when we're in the "potential feedback" case.
-
-		bool is_potential_color_feedback = false;
-		bool is_potential_depth_feedback = false;
-		compute_has_potential_feedback(ctx.tex0.desc, ctx.clamp.desc,
-		                               ctx.frame.desc, ctx.zbuf.desc,
-		                               vram_size / PGS_PAGE_ALIGNMENT_BYTES,
-		                               is_potential_color_feedback, is_potential_depth_feedback,
-		                               rr5_render_texture_base(ctx.tex0.bits, field_display_width));
-
-		bool existing_z_write = inst.z_write;
-		if (existing_z_write)
-		{
-			// Only accept existing Z writes in the render pass if we keep appending to it,
-			// i.e. there are no FB pointer changes. Otherwise, we may falsely consider it a feedback.
-			existing_z_write = inst.frame.desc.compat_for_memory(ctx.frame.desc, vram_size) &&
-			                   inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
-		}
-
-		// Cannot rely on existing_z_write fully since this is called before we commit Z-state.
-		bool has_z_write = existing_z_write || (state_is_z_sensitive() && ctx.zbuf.desc.ZMSK == 0);
-
-		uint32_t tex_write_mask = psm_word_write_mask(tex_psm);
-		uint32_t fb_write_mask = psm_word_write_mask(inst.frame.desc.PSM);
-		uint32_t z_write_mask = psm_word_write_mask(inst.zbuf.desc.PSM);
-
-		// If aliasing with 8H and 24, that is fine.
-		if ((tex_write_mask & fb_write_mask) == 0)
-			is_potential_color_feedback = false;
-		if ((tex_write_mask & z_write_mask) == 0 || !has_z_write)
-			is_potential_depth_feedback = false;
-
-		render_pass.is_potential_feedback = is_potential_color_feedback || is_potential_depth_feedback;
-
-		if (render_pass.is_potential_feedback)
-		{
-			LocalDataStructure layout = get_data_structure(ctx.tex0.desc.PSM);
-
-			render_pass.potential_feedback.base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE;
-			render_pass.potential_feedback.page_width_log2 = layout.page_width_log2;
-			render_pass.potential_feedback.page_height_log2 = layout.page_height_log2;
-			render_pass.potential_feedback.page_stride = ctx.tex0.desc.TBW;
-			if (ctx.tex0.desc.PSM == PSMT4 || ctx.tex0.desc.PSM == PSMT8)
-				render_pass.potential_feedback.page_stride >>= 1;
-			// Potential straddle.
-			render_pass.potential_feedback.width_bias = (rr5_render_texture_base(ctx.tex0.bits, field_display_width) & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0;
-
-			uint32_t num_safe_pages = UINT32_MAX;
-			if (is_potential_color_feedback)
-			{
-				uint32_t safe_color_pages = ctx.frame.desc.page(vram_size) - render_pass.potential_feedback.base_page;
-				safe_color_pages &= vram_size / PGS_PAGE_ALIGNMENT_BYTES - 1;
-				num_safe_pages = std::min<uint32_t>(num_safe_pages, safe_color_pages);
-			}
-
-			if (is_potential_depth_feedback)
-			{
-				uint32_t safe_depth_pages = ctx.zbuf.desc.page(vram_size) - render_pass.potential_feedback.base_page;
-				safe_depth_pages &= vram_size / PGS_PAGE_ALIGNMENT_BYTES - 1;
-				num_safe_pages = std::min<uint32_t>(num_safe_pages, safe_depth_pages);
-			}
-
-			if (render_pass.potential_feedback.width_bias >= num_safe_pages)
-				render_pass.is_potential_feedback = false;
-			else
-				render_pass.potential_feedback.max_safe_page = num_safe_pages - 1u - render_pass.potential_feedback.width_bias;
-		}
-	}
-	else
-	{
-		// If we're in proper feedback, we have to recheck state every draw, since texture state depends on per-primitive UVs.
-		render_pass.is_color_feedback = equal_address_color &&
-		                                (psm_word_write_mask(tex_psm) & psm_word_write_mask(ctx.frame.desc.PSM)) != 0;
-		render_pass.is_depth_feedback = equal_address_depth &&
-		                                (psm_word_write_mask(tex_psm) & psm_word_write_mask(ctx.zbuf.desc.PSM)) != 0;
-
+	pgs_feedback_result out;
+	pgs_feedback_check(&in, &out, &render_pass.potential_feedback);
+	render_pass.is_color_feedback = out.color != 0;
+	render_pass.is_depth_feedback = out.depth != 0;
+	render_pass.is_awkward_color_feedback = out.awkward != 0;
+	render_pass.is_potential_feedback = out.potential != 0;
+	render_pass.is_potential_channel_shuffle = out.potential_channel_shuffle != 0;
+	if (out.recheck_every_draw)
 		state_tracker.dirty_flags |= STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_TEX_BIT;
-	}
 }
 
 /* (the C side takes the boxes as their four int32s) */
