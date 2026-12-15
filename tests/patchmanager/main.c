@@ -52,7 +52,7 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 	uint32_t cave_begin = LRPS2_PATCH_CAVE_END;
 	uint32_t cave_end = LRPS2_PATCH_CAVE_BEGIN;
 	size_t cave_words = 0;
- size_t tail_words = 0;
+ size_t tail_words = 0, guard_words = 0;
 
 	check(writes != NULL && count > 0, "a rate has no writes", fps, (unsigned)count);
 	if (!writes)
@@ -74,7 +74,8 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 			check(writes[k].address != a, "address written twice", a, fps);
 		if (a >= LRPS2_PATCH_CAVE_BEGIN && a < LRPS2_PATCH_CAVE_END)
 		{
-   if (a >= 0xFFF40u && a < 0xFFF9Cu) { tail_words++; continue; }
+   if ((fps == 90 || fps == 120) && a >= 0xFEC00u && a < 0xFECF0u) { guard_words++; continue; }
+   if (a >= 0xFFF40u && a < 0xFFFB0u) { tail_words++; continue; }
 			cave_words++;
 			if (a + 4 > cave_end)
 				cave_end = a + 4;
@@ -83,8 +84,11 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 		}
 	}
 	/* The main payload is contiguous. The separately owned input-tail
-  * wrapper has ten unique aligned words; the Korean extracted logic has seventeen. */
- check(!tail_words || tail_words == 10u || tail_words == 17u || tail_words == 23u,
+  * wrapper has ten unique aligned words; the Korean input and camera code has 28. */
+ /* Korea also owns five 12-word DMA guards outside the main image. */
+ check(guard_words == (tail_words == 28u ? 60u : 0u),
+       "wrong Korean DMA guard extent", (unsigned)guard_words, fps);
+ check(!tail_words || tail_words == 10u || tail_words == 17u || tail_words == 28u,
        "input-tail wrapper has a hole", (unsigned)tail_words, fps);
 	check(!cave_words || cave_end - cave_begin == cave_words * 4, "the patch's code has a hole", cave_end, (unsigned)cave_words);
 	for (i = 0; i < count; i++)
@@ -94,11 +98,11 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 		if (!target)
 			continue;
 		if (a >= EXE_BEGIN && cave_words)
-			check((a==0x3581CCu && target==0x358310u) || (target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words), "a patched place jumps outside the patch's code", a, target);
+			check((a==0x3581CCu && target==0x358310u) || (target >= cave_begin && target < cave_end) || (guard_words == 60u && target >= 0xFEC00u && target < 0xFECF0u) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words), "a patched place jumps outside the patch's code", a, target);
 		else if (a >= EXE_BEGIN)
 			check(target >= EXE_BEGIN && target < EXE_END, "one of the game's own words jumps out of the game", a, target);
 		else
-			check((target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words) || (target >= EXE_BEGIN && target < EXE_END),
+			check((target >= cave_begin && target < cave_end) || (guard_words == 60u && target >= 0xFEC00u && target < 0xFECF0u) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words) || (target >= EXE_BEGIN && target < EXE_END),
 					"the patch's code jumps nowhere", a, target);
 	}
 }

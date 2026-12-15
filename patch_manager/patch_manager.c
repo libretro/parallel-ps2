@@ -233,7 +233,7 @@ uint32_t lrps2_patch_manager_korea_legacy_fps_word(uint32_t address,uint32_t val
   case 0xF8980u:return 0x3C06FFC7u;
   case 0xF898Cu:return 0xC463CC00u;
   case 0xF8B24u:return 0x15600007u;
-  default:return address>=0xFFF84u && address<0xFFF9Cu ? 0u : value;
+  default:return address>=0xFFF84u && address<0xFFFB0u ? 0u : value;
  }
 }
 
@@ -255,6 +255,18 @@ uint32_t lrps2_patch_manager_korea_unguarded_fps_word(uint32_t address,uint32_t 
  }
 }
 
+/* Older saves may resume inside the six-word selector. Preserve the
+ * entire old code image, including the zero extension, on reload. */
+uint32_t lrps2_patch_manager_korea_prior_selector_word(uint32_t address,uint32_t value)
+{
+ switch(address)
+ {
+  case 0xFFF8Cu:return 0x1060E2EDu;
+  case 0xFFF94u:return 0x0803E2CBu;
+  default:return address>=0xFFF90u && address<0xFFFB0u ? 0u : value;
+ }
+}
+
 static int ttt_korea_fps_word_valid(const unsigned char *ram, size_t size,
  const lrps2_patch_write_t *p, int native,int legacy)
 {
@@ -263,6 +275,7 @@ static int ttt_korea_fps_word_valid(const unsigned char *ram, size_t size,
  memcpy(&v,ram+p->address,4u);
  if (native && p->address==0x357E88u) w=0x0C03E902u;
  if (native && (p->address==0xF84D8u || p->address==0xF8D80u)) w=0x0803E903u;
+ if (legacy&4) w=lrps2_patch_manager_korea_prior_selector_word(p->address,w);
  if (legacy&1) w=lrps2_patch_manager_korea_legacy_fps_word(p->address,w);
  if (legacy&2) w=lrps2_patch_manager_korea_unguarded_fps_word(p->address,w);
  if (p->address==0x3A085Cu && v==0x8E020018u) return 1;
@@ -348,11 +361,17 @@ int lrps2_patch_manager_korea_legacy_fps_state(uint32_t crc,unsigned fps,const v
 
 int lrps2_patch_manager_korea_unguarded_fps_state(uint32_t crc,unsigned fps,const void *ram,size_t size)
 { return (fps==90 || fps==120) && (ttt_fps_preflight(crc,fps,ram,size,0,2) ||
-        ttt_fps_preflight(crc,fps,ram,size,0,3)); }
+        ttt_fps_preflight(crc,fps,ram,size,0,3) ||
+        ttt_fps_preflight(crc,fps,ram,size,0,6)); }
+
+int lrps2_patch_manager_korea_prior_selector_state(uint32_t crc,unsigned fps,const void *ram,size_t size)
+{ return (fps==90 || fps==120) && (ttt_fps_preflight(crc,fps,ram,size,0,4) ||
+        ttt_fps_preflight(crc,fps,ram,size,0,6)); }
 
 int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
 { if(lrps2_ttt_early_fps_supported(crc))return lrps2_ttt_early_fps_state_preflight(crc,lrps2_patch_manager_ttt_fps_boot_verified(crc)?fps:0,ram,size);
  return ttt_fps_preflight(crc,fps,ram,size,0,0) ||
+        lrps2_patch_manager_korea_prior_selector_state(crc,fps,ram,size) ||
         lrps2_patch_manager_korea_legacy_fps_state(crc,fps,ram,size) ||
         lrps2_patch_manager_korea_unguarded_fps_state(crc,fps,ram,size); }
 
@@ -403,7 +422,9 @@ int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc,unsigned fps,const v
  return ttt_fps_preflight(crc,fps,ram,size,1,0) ||
         ttt_fps_preflight(crc,fps,ram,size,1,1) ||
         ttt_fps_preflight(crc,fps,ram,size,1,2) ||
-        ttt_fps_preflight(crc,fps,ram,size,1,3); }
+        ttt_fps_preflight(crc,fps,ram,size,1,3) ||
+        ttt_fps_preflight(crc,fps,ram,size,1,4) ||
+        ttt_fps_preflight(crc,fps,ram,size,1,6); }
 
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,

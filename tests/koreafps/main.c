@@ -138,6 +138,29 @@ int main(void)
     install(rows,counts[rate],0);
     for(k=0;k<counts[rate];k++)
     {
+     uint32_t word=lrps2_patch_manager_korea_prior_selector_word(rows[k].address,rows[k].value);
+     if(legacy)word=lrps2_patch_manager_korea_unguarded_fps_word(rows[k].address,word);
+     put(rows[k].address,word);
+    }
+    CHECK(valid(rates[rate]));
+    CHECK(!valid(rates[1-rate]));
+    CHECK(lrps2_patch_manager_korea_prior_selector_state(CRC,rates[rate],ram,0x2000000u));
+    CHECK(lrps2_patch_manager_korea_unguarded_fps_state(CRC,rates[rate],ram,0x2000000u)==(int)legacy);
+    CHECK(lrps2_patch_manager_ttt_fps_boot_preflight(CRC,0,ram,0x2000000u));
+    CHECK(read_word(0xFFF8Cu)==0x1060E2EDu);
+    CHECK(read_word(0xFFF94u)==0x0803E2CBu);
+    for(k=0xFFF9Cu;k<0xFFFB0u;k+=4u)
+    {
+     CHECK(read_word(k)==0);
+     put(k,1);CHECK(!valid(rates[rate]));put(k,0);
+    }
+    put(0xFFF90u,0x3C03005Fu);CHECK(!valid(rates[rate]));
+   }
+   for(legacy=0;legacy<2;legacy++)
+   {
+    install(rows,counts[rate],0);
+    for(k=0;k<counts[rate];k++)
+    {
      uint32_t word=rows[k].value;
      if(legacy)word=lrps2_patch_manager_korea_legacy_fps_word(rows[k].address,word);
      put(rows[k].address,lrps2_patch_manager_korea_unguarded_fps_word(rows[k].address,word));

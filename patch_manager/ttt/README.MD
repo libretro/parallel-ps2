@@ -878,3 +878,28 @@ All 71 post-frame endpoints matched the old captures at 50 and 120 Hz.
 The pause panel was visible in all 16 paused samples and absent in the
 32 surrounding samples in each run. These checks cover this Practice
 route and the sampled transforms only.
+
+### Korean Practice motion with a stationary camera
+
+The Korean selector treats zero camera translation as a transition.
+This protects character selection but also suppresses fighter interpolation
+when the camera stops during Practice. At 90 and 120 Hz, keep the rotation
+cut test and the nonzero translation thresholds. Only for mode 0x00080004
+at 0x5F2420, let positive zero continue to the usual countdown instead
+of restarting it. Preserve the earlier six-word selector on restore when
+the complete previous image matches. Cold boot to use the new selector.
+
+In School daytime Practice at 120 Hz, the previous selector restarted
+the cut countdown at output 4271 despite identical live and saved camera
+matrices. Both fighters missed their midpoints at 4271 and 4273. The
+largest position error fell from 6 to zero with all 71 post-frame pose
+records unchanged. At 90 Hz the maximum error was below 0.00005. The
+pause panel appeared in all 16 paused samples and none of the 32 adjacent
+samples at each rate. These measurements cover the sampled fighters and
+Practice route, not every camera transition.
+
+At 120 Hz, load a School checkpoint made on fc2b331 into the new core
+and switch back to a checkpoint made by the new core 16 outputs later.
+The old and new selector words survived their respective VSync updates,
+the DMA guards stayed installed and the game tick continued advancing.
+This checks patch selection on restore, not full emulator determinism.

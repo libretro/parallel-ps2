@@ -3501,6 +3501,7 @@ static const char* ttt_fast_io_image_path(void)
 }
 
 static int ttt_korea_legacy_fps_patches;
+static int ttt_korea_prior_selector_patches;
 static int ttt_korea_unguarded_fps_patches;
 #include "../patch_manager/ridge_racer_v/code_optimizations.h"
 static void patch_manager_apply_rr5_code(void)
@@ -3981,6 +3982,8 @@ bool retro_unserialize(const void* data, size_t size)
 		if (ElfCRC == 0xD73A8856u &&
 		    (ttt_korea_legacy_fps_patches != lrps2_patch_manager_korea_legacy_fps_state(
 		        ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram) ||
+		     ttt_korea_prior_selector_patches != lrps2_patch_manager_korea_prior_selector_state(
+		         ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram) ||
 		     ttt_korea_unguarded_fps_patches != lrps2_patch_manager_korea_unguarded_fps_state(
 		         ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram)))
 			vm_reload_patches();
@@ -4303,6 +4306,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
   lrps2_patch_manager_fps_unlock(index,fps,&count):NULL;
  ttt_korea_legacy_fps_patches=writes &&
   lrps2_patch_manager_korea_legacy_fps_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
+ ttt_korea_prior_selector_patches=writes &&
+  lrps2_patch_manager_korea_prior_selector_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
  ttt_korea_unguarded_fps_patches=writes &&
   lrps2_patch_manager_korea_unguarded_fps_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
 	for (i = 0; i < count; i++)
@@ -4311,6 +4316,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		uint32_t word = writes[i].value;
 		if (ttt_korea_legacy_fps_patches)
 			word = lrps2_patch_manager_korea_legacy_fps_word(writes[i].address, word);
+		if (ttt_korea_prior_selector_patches)
+			word = lrps2_patch_manager_korea_prior_selector_word(writes[i].address, word);
 		if (ttt_korea_unguarded_fps_patches)
 			word = lrps2_patch_manager_korea_unguarded_fps_word(writes[i].address, word);
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
