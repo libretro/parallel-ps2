@@ -88,6 +88,8 @@
 #   (pgs_backbuffer.c) against dispatch_shading's FB/Z alias scan and flags
 # pgs_instance_runs_equiv : pgs_instance_next_run and pgs_instance_ranges
 #   (pgs_backbuffer.c) against flush_rendering's split of multi-instance passes
+# pgs_prebuild_equiv : pgs_ubershader_variants (pgs_prebuild.c) against
+#   kick_compilation_tasks's ubershader variant loops, at every rate
 # pgs_scanout_equiv : pgs_scanout.c against vsync's scanout setup, compute_circuit_rect
 #   and render_pass_instance_is_deduced_blur
 # pgs_crtc_equiv : pgs_scanout_anti_blur and pgs_crtc_rects (pgs_scanout.c) against
@@ -333,6 +335,10 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_instance_runs_equiv" "$DIR/pgs_instance_runs_equiv.cpp" "$DIR/pgs_backbuffer.o"
 	"$DIR/pgs_instance_runs_equiv"
 	rm -f "$DIR/pgs_backbuffer.o" "$DIR/pgs_backbuffer_equiv" "$DIR/pgs_shading_scan_equiv" "$DIR/pgs_instance_runs_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_prebuild.c" -o "$DIR/pgs_prebuild.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_prebuild_equiv" "$DIR/pgs_prebuild_equiv.cpp" "$DIR/pgs_prebuild.o"
+	"$DIR/pgs_prebuild_equiv"
+	rm -f "$DIR/pgs_prebuild.o" "$DIR/pgs_prebuild_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $ISA $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/pgs_scanout.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/pgs_scanout.o"
 	"$DIR/pgs_scanout_equiv"
@@ -450,6 +456,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_instance_runs_equiv" "$DIR/pgs_instance_runs_equiv.cpp" "$DIR/a_pgs_backbuffer.o"
 	qemu-aarch64 "$DIR/a_pgs_instance_runs_equiv" 30000
 	rm -f "$DIR/a_pgs_backbuffer.o" "$DIR/a_pgs_backbuffer_equiv" "$DIR/a_pgs_shading_scan_equiv" "$DIR/a_pgs_instance_runs_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_prebuild.c" -o "$DIR/a_pgs_prebuild.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_prebuild_equiv" "$DIR/pgs_prebuild_equiv.cpp" "$DIR/a_pgs_prebuild.o"
+	qemu-aarch64 "$DIR/a_pgs_prebuild_equiv"
+	rm -f "$DIR/a_pgs_prebuild.o" "$DIR/a_pgs_prebuild_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/a_pgs_scanout.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/a_pgs_scanout.o"
 	qemu-aarch64 "$DIR/a_pgs_scanout_equiv" 200000
