@@ -22,7 +22,7 @@ static int isofs_file_open(isofs_file_t *f, void *unused, const char *path)
  f->length=1000*2048;
  return valid;
 }
-#include "../../pcsx2/CDVD/TTTTheaterRead.h"
+#include "../../pcsx2/CDVD/TTTTheaterRead.inc"
 int main(void)
 {
  unsigned i;

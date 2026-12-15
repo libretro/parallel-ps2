@@ -67,7 +67,7 @@ static u32 s_mecha_version = 0;
 
 /* EmuConfig.Speedhacks.fastCDVD, from cdvdApplySettings */
 static bool s_fast_cdvd;
-#include "TTTTheaterRead.h"
+#include "TTTTheaterRead.inc"
 
 static bool s_ttt_cache;
 static bool s_ttt_cache_media;
