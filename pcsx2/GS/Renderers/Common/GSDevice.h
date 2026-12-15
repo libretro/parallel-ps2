@@ -605,10 +605,11 @@ __forceinline_odr void GSDevice::DrawMultiStretchRectsBase(const MultiStretchRec
 {
 	for (u32 i = 0; i < num_rects; i++)
 	{
+		/* each rect's own mask (GSTCTargetUpdate.c tc_draw, 3fb717831) */
 		const MultiStretchRect& sr = rects[i];
-		if (rects[0].wmask.wrgba != 0xf)
-			StretchRect(sr.src, sr.src_rect, dTex, sr.dst_rect, rects[0].wmask.wr, rects[0].wmask.wg,
-				rects[0].wmask.wb, rects[0].wmask.wa);
+		if (sr.wmask.wrgba != 0xf)
+			StretchRect(sr.src, sr.src_rect, dTex, sr.dst_rect, sr.wmask.wr, sr.wmask.wg,
+				sr.wmask.wb, sr.wmask.wa);
 		else
 			StretchRect(sr.src, sr.src_rect, dTex, sr.dst_rect, shader, sr.linear);
 	}
