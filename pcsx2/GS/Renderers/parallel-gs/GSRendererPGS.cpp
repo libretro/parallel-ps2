@@ -19,6 +19,7 @@
 #include <streams/file_stream.h>
 #include <file/file_path.h>
 #include "PGSPipelineList.h"
+#include "PGSHandover.h"
 #include "Config.h"
 #include "../../../../libretro/patch_manager.h"
 #include <stdarg.h>
@@ -691,48 +692,24 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 		memcpy(&raw, &scanout.dispfb2, sizeof(raw));
 		raw = rr5_render_dispfb(raw, GSConfig.RR5DisplayWidth);
 		memcpy(&scanout.dispfb2, &raw, sizeof(raw));
-		/* The game's display-environment builder still writes its native
-		 * rectangle after the flip hook. Scan the full derived raster. */
-		scanout.display1.DX = scanout.display2.DX = GSConfig.RR5DisplayWidth == 720 ? 232 : 280;
-		scanout.display1.DY = scanout.display2.DY = GSConfig.RR5DisplayWidth == 720 ? 35 : 18;
-		scanout.display1.MAGH = scanout.display2.MAGH = 1;
-		scanout.display1.MAGV = scanout.display2.MAGV = 0;
-		scanout.display1.DW = scanout.display2.DW = GSConfig.RR5DisplayWidth * 2 - 1;
-		scanout.display1.DH = scanout.display2.DH = 479;
+		/* The full derived raster (PGSHandover.c). */
+		uint64_t display1, display2;
+		memcpy(&display1, &scanout.display1, sizeof(display1));
+		memcpy(&display2, &scanout.display2, sizeof(display2));
+		pgs_handover_rr5_display(GSConfig.RR5DisplayWidth, &display1, &display2);
+		memcpy(&scanout.display1, &display1, sizeof(display1));
+		memcpy(&scanout.display2, &display2, sizeof(display2));
 	}
 
 	VSyncInfo info = {};
 
-	info.phase = field;
-
-	// Apparently this is needed for game-fixes.
-	if (GSConfig.InterlaceMode != GS_INTERLACE_AUTOMATIC)
-		info.phase ^= (static_cast<int>(GSConfig.InterlaceMode) - 2) & 1;
-
-	/* The Deinterlacing option: Off hands over the field as it is, the
-	 * other methods are the shader's, and Automatic and Adaptive are its
-	 * motion-adaptive FastMAD. */
-	switch (GSConfig.InterlaceMode)
-	{
-		case GS_INTERLACE_OFF:
-			info.skip_deinterlace = true;
-			break;
-		case GS_INTERLACE_WEAVE_TFF:
-		case GS_INTERLACE_WEAVE_BFF:
-			info.deinterlace = DeinterlaceMethod::Weave;
-			break;
-		case GS_INTERLACE_BOB_TFF:
-		case GS_INTERLACE_BOB_BFF:
-			info.deinterlace = DeinterlaceMethod::Bob;
-			break;
-		case GS_INTERLACE_BLEND_TFF:
-		case GS_INTERLACE_BLEND_BFF:
-			info.deinterlace = DeinterlaceMethod::Blend;
-			break;
-		default:
-			info.deinterlace = DeinterlaceMethod::FastMAD;
-			break;
-	}
+	/* The field, deinterlacing and high-resolution scanout the options
+	 * ask for (PGSHandover.c). */
+	pgs_scanout_options options;
+	pgs_handover_scanout_options(field, int(GSConfig.InterlaceMode), GSConfig.PGSHighResScanout, &options);
+	info.phase            = options.phase;
+	info.skip_deinterlace = options.skip_deinterlace != 0;
+	info.deinterlace      = DeinterlaceMethod(options.deinterlace);
 
 	info.anti_blur = GSConfig.PCRTCAntiBlur;
 	info.force_progressive = true;
@@ -746,12 +723,9 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 	info.adapt_to_internal_horizontal_resolution = GSConfig.PCRTCAntiBlur;
 	info.raw_circuit_scanout                     = true;
 	info.recycle                                 = &spare_vsync_images;
-	// Config values: 0 = off, 1 = 2x, 2 = 4x point-sampled,
-	// 3 = 4x with the tent reconstruction filter, 4 = 4x with a
-	// field-rendered game at its full field height, 5 = both.
-	info.high_resolution_scanout                 = GSConfig.PGSHighResScanout >= 3 ? 2 : GSConfig.PGSHighResScanout;
-	info.high_res_scanout_filtered               = GSConfig.PGSHighResScanout == 3 || GSConfig.PGSHighResScanout == 5;
-	info.high_res_scanout_full_field             = GSConfig.PGSHighResScanout >= 4;
+	info.high_resolution_scanout                 = options.high_resolution;
+	info.high_res_scanout_filtered               = options.high_res_filtered != 0;
+	info.high_res_scanout_full_field             = options.high_res_full_field != 0;
 	auto vsync                                   = iface.vsync(info);
 
 	if (hw_render_iface)
@@ -775,17 +749,8 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * returned, so the slots needed are one past the highest set
 			 * bit. Adding one to the mask asked for eight where the usual
 			 * 0b111 needs three. Same as GSDeviceVK (2005b82dc). */
-			uint32_t sync_mask  = hw_render_iface->get_sync_index_mask(hw_render_iface->handle);
-			uint32_t sync_slots = 0;
-			while (sync_mask)
-			{
-				sync_slots++;
-				sync_mask >>= 1;
-			}
-			if (sync_slots < 1)
-				sync_slots = 1;
-			if (sync_index >= sync_slots)
-				sync_index = 0;
+			const uint32_t sync_slots = pgs_handover_sync_slots(
+					hw_render_iface->get_sync_index_mask(hw_render_iface->handle), &sync_index);
 			if (vsync_images.size() < sync_slots)
 				vsync_images.resize(sync_slots);
 			/* The slots the frontend went through since the last image
@@ -828,28 +793,8 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 				geom.base_height = new_base_height;
 			}
 
-			switch (setting_hint_widescreen)
-			{
-				case 1:
-					geom.aspect_ratio = 16.0f / 9.0f;
-					break;
-				case 2:
-					geom.aspect_ratio = 16.0f / 10.0f;
-					break;
-				case 3:
-					geom.aspect_ratio = 21.0f / 9.0f;
-					break;
-				case 4:
-					geom.aspect_ratio = 32.0f / 9.0f;
-					break;
-				case 0:
-				default:
-					geom.aspect_ratio = 4.0f / 3.0f;
-					break;
-			}
-			float horizontal_scanout_ratio = float(vsync.internal_width) / float(vsync.mode_width);
-			float vertical_scanout_ratio = float(vsync.internal_height) / float(vsync.mode_height);
-			geom.aspect_ratio *= horizontal_scanout_ratio / vertical_scanout_ratio;
+			geom.aspect_ratio = pgs_handover_aspect(setting_hint_widescreen, vsync.internal_width, vsync.mode_width,
+			                                        vsync.internal_height, vsync.mode_height);
 			if (last_aspect != geom.aspect_ratio)
 				geom_changed = true;
 			if (geom_changed)
