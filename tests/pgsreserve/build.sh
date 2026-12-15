@@ -29,8 +29,9 @@ build() { # name flags
 	"$CC" -w -O2 -g -DHAVE_THREADS $2 -I"$LC/include" -c "$LC/rthreads/rthreads.c" -o "$TMP/rthreads.o"
 	"$CC" -w -O2 -g $2 -I"$G/util" -I"$LC/include" -c "$G/util/insert_map.c" -o "$TMP/insert_map.o"
 	"$CC" -w -O2 -g $2 -I"$G/util" -I"$LC/include" -c "$G/util/flat_map.c" -o "$TMP/flat_map.o"
+	"$CC" -w -O2 -g $2 -I"$G/util" -I"$LC/include" -c "$G/util/slot_pool.c" -o "$TMP/slot_pool.o"
 	"$CXX" -std=c++17 -Wall -O2 -g -DHAVE_THREADS $2 $STATIC -I"$G/util" -I"$LC/include" \
-		-o "$TMP/$1$EXE" "$DIR/main.cpp" "$TMP/rthreads.o" "$TMP/insert_map.o" "$TMP/flat_map.o" $LIBS
+		-o "$TMP/$1$EXE" "$DIR/main.cpp" "$TMP/rthreads.o" "$TMP/insert_map.o" "$TMP/flat_map.o" "$TMP/slot_pool.o" $LIBS
 	$RUN "$TMP/$1$EXE"
 }
 build pgsreserve "$SAN"

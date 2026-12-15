@@ -1,4 +1,4 @@
-/* paraLLEl-GS's lock-free pools (Granite util/slot_pool.hpp), under
+/* paraLLEl-GS's lock-free pools (Granite util/slot_pool.c, deferred_list.c), under
  * threads that take and give back at once.
  *
  *   - ThreadSafeObjectPool: every thread allocates, swaps its object into
@@ -17,12 +17,17 @@
 
 /* Widen the window a pop leaves between reading the top's next and its
  * CAS, every few pops: on a host with few cores the ABA interleaving
- * would otherwise almost never be hit. */
+ * would otherwise almost never be hit (slot_pool.c, built with
+ * GRANITE_SLOT_POOL_TEST_HOOK). */
 static thread_local unsigned s_pops;
-#define SLOT_POOL_BETWEEN_READ_AND_CAS() \
-	do { if ((++s_pops & 7) == 0) sthread_yield(); } while (0)
+extern "C" void granite_slot_pool_between_read_and_cas(void)
+{
+	if ((++s_pops & 7) == 0)
+		sthread_yield();
+}
 
 #include "object_pool.hpp"
+#include "slot_pool.hpp"
 #include "deferred_list.hpp"
 
 namespace
@@ -136,6 +141,34 @@ int main(int argc, char **argv)
 	retro_atomic_int_init(&s_fails, 0);
 	for (i = 0; i < SHARED; i++)
 		retro_atomic_ptr_init(&s_shared[i], nullptr);
+
+	/* Slots keep their alignment past the size asked for: 12-byte slots
+	 * aligned to 8 and 16, 300 of them (more than the first block). */
+	{
+		static const size_t aligns[] = { 8, 16, 64 };
+		for (size_t k = 0; k < 3; k++)
+		{
+			Util::SlotPool pool;
+			static void *slots[300];
+			int bad = 0;
+			pool.init(12, aligns[k]);
+			for (i = 0; i < 300; i++)
+			{
+				slots[i] = pool.take();
+				if (!slots[i] || (uintptr_t(slots[i]) & (aligns[k] - 1)))
+					bad++;
+			}
+			for (i = 0; i < 300; i++)
+				if (slots[i])
+					pool.give(slots[i]);
+			if (bad)
+			{
+				printf("  FAIL: %d slots of 12 bytes not aligned to %u\n", bad, unsigned(aligns[k]));
+				return 1;
+			}
+		}
+		printf("  ok: slots aligned to 8, 16 and 64\n");
+	}
 
 	/* Growth: LIVE objects at once, all distinct. */
 	{

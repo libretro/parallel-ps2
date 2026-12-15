@@ -24,8 +24,10 @@ trap 'rm -rf "$SCRATCH"' EXIT
 build() {
 	"$CC" -w -DHAVE_THREADS $2 $INC -c "$LC/rthreads/rthreads.c" -o "$SCRATCH/rthreads.o"
 	"$CC" -w $2 $INC -c "$LC/memmap/memalign.c" -o "$SCRATCH/memalign.o"
+	"$CC" -w -DGRANITE_SLOT_POOL_TEST_HOOK $2 $INC -c "$G/util/slot_pool.c" -o "$SCRATCH/slot_pool.o"
+	"$CC" -w $2 $INC -c "$G/util/deferred_list.c" -o "$SCRATCH/deferred_list.o"
 	"$CXX" -std=c++17 -Wall -DHAVE_THREADS $2 $INC -o "$SCRATCH/$1$EXE" "$DIR/main.cpp" \
-		"$SCRATCH/memalign.o" "$SCRATCH/rthreads.o" $LIBS
+		"$SCRATCH/memalign.o" "$SCRATCH/slot_pool.o" "$SCRATCH/deferred_list.o" "$SCRATCH/rthreads.o" $LIBS
 }
 
 build pgspool "-O2 -g"

@@ -22,27 +22,22 @@
 
 #pragma once
 
-#include "slot_pool.hpp"
-#include <retro_atomic.h>
-#include <new>
+#include <type_traits>
+#include "deferred_list.h"
 
 namespace Util
 {
-/* Values any thread may push, taken all at once by one thread, without a
- * lock. A push links a node onto a stack with a CAS; a drain swaps the
- * whole stack out with one exchange and walks it. Nothing is ever popped
- * singly, so there is no ABA case: a pusher whose CAS succeeds against a
- * head that was drained and refilled in between has linked onto that
- * head as it now is. Nodes come from a SlotPool, so a steady state of
- * pushes and drains allocates nothing. Order is not kept. */
+/* What any thread hands back for one thread to deal with later: the C
+ * list (deferred_list.c), its values plain data copied into its nodes. */
 template <typename T>
 class DeferredList
 {
+	static_assert(std::is_trivially_copyable<T>::value, "a deferred value is copied as bytes");
+
 public:
 	DeferredList()
 	{
-		pool.init(sizeof(Node), alignof(Node));
-		retro_atomic_ptr_init(&head, nullptr);
+		granite_deferred_list_init(&list, sizeof(T), alignof(T));
 	}
 
 	DeferredList(const DeferredList &) = delete;
@@ -50,49 +45,31 @@ public:
 
 	~DeferredList()
 	{
-		drain([](const T &) {});
+		granite_deferred_list_free(&list);
 	}
 
 	/* False only when no node could be had. */
 	bool push(const T &value)
 	{
-		void *mem = pool.take();
-		if (!mem)
-			return false;
-		Node *n = new (mem) Node(value);
-		for (;;)
-		{
-			Node *h = static_cast<Node *>(retro_atomic_load_acquire_ptr(&head));
-			n->next = h;
-			if (retro_atomic_cas_ptr(&head, h, n))
-				return true;
-		}
+		return granite_deferred_list_push(&list, &value) != 0;
 	}
 
-	/* Everything pushed so far, to @func, on the one thread that drains. */
+	/* Everything pushed so far, newest first, to @func, on the one
+	 * thread that drains. */
 	template <typename F>
 	void drain(F &&func)
 	{
-		Node *n = static_cast<Node *>(retro_atomic_exchange_ptr(&head, nullptr));
+		granite_deferred_node *n = granite_deferred_list_take(&list);
 		while (n)
 		{
-			Node *next = n->next;
-			func(n->value);
-			n->~Node();
-			pool.give(n);
+			granite_deferred_node *next = n->next;
+			func(*static_cast<const T *>(granite_deferred_list_value(&list, n)));
+			granite_deferred_list_release(&list, n);
 			n = next;
 		}
 	}
 
 private:
-	struct Node
-	{
-		explicit Node(const T &v) : value(v) {}
-		Node *next = nullptr;
-		T value;
-	};
-
-	retro_atomic_ptr_t head;
-	SlotPool pool;
+	granite_deferred_list list;
 };
 }
