@@ -10,6 +10,7 @@ static uint32_t word(const lrps2_patch_write_t* p,size_t n,uint32_t a)
 }
 int main(void)
 {
+ static const uint32_t queue_reads[]={0xf8738u,0xf875cu,0xf87b0u,0xf883cu,0xf8840u,0xf8880u,0xf888cu};
  static const uint32_t table[]={0xfa2b0u,0xfa2b4u,0xfa2bcu,0xfa2d4u,0xfa2d8u,0xfa2e0u,
   0xfa2e8u,0xfa2f8u,0xfa308u,0xfa318u,0xfa328u,0xfa338u,0xfa348u,0xfa358u,0xfa368u,
   0xfa378u,0xfa388u,0xfa398u,0xfa3a8u,0xfa3b8u,0xfa3c8u};
@@ -49,6 +50,11 @@ int main(void)
   for(i=0xfa3e0u;i<0xfa408u;i+=4)
    assert(word(p,n,(uint32_t)i)==word(base,bn,(uint32_t)i));
   assert(word(p,n,0xf8684u)==word(base,bn,0xf8684u));
+  /* These reads use the slots written by the dispatcher. */
+  assert(word(p,n,0xf8a30u)==0xACD10004u);
+  assert(word(p,n,0xf8a34u)==0xACC30000u);
+  for(i=0;i<sizeof(queue_reads)/sizeof(queue_reads[0]);i++)
+   assert(word(p,n,queue_reads[i])==word(base,bn,queue_reads[i]));
   assert(word(p,n,0xf8750u)==0x26730001u);
   assert(word(p,n,0xf87d8u)==0xACE8D210u);
   assert(word(p,n,0xf8824u)==0xAC73D210u);

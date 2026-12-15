@@ -506,6 +506,24 @@ This correction is specific to USA v1.00. The dark title and
 character-select UI remain open, as do whole-game motion and
 savestate parity.
 
+### USA v1.00 unlocked menu DMA
+
+The USA v1.00 FPS relocation also movedseven reads of the patch's
+own DMA bookkeeping slots by -256 bytes. The paired stores at
+`0xF8A30` and `0xF8A34` still use offsets 4 and 0 from the same
+base register. Restore the seven read offsets in both unlocked
+tables and keep the relocations for the game's actual queues.
+This lets the FPS patch use its own recorded descriptors rather
+than replaying packets selected by address or frame number.
+
+With the published floor changes held constant, the seven-word
+candidate restored 2785 Path 3 tags per decoded 120 Hz menu output
+and 2782 per decoded 90 Hz output. All 19 saved title/menu RGB
+hashes matched USA v2.00 at each unlocked rate. At native rate all
+19 hashes matched the unmodified USA v1.00 control. The cold School
+Practice route used Stock output and display enhancements OFF.
+Longer routes and other display options are outside this capture.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged

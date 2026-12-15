@@ -217,21 +217,6 @@
       "target": "0x8ce7d210"
     },
     {
-      "address": "0xf8738",
-      "original": "0x8cd20000",
-      "target": "0x8cd2ff00"
-    },
-    {
-      "address": "0xf875c",
-      "original": "0x8cc70004",
-      "target": "0x8cc7ff04"
-    },
-    {
-      "address": "0xf87b0",
-      "original": "0x8cd10004",
-      "target": "0x8cd1ff04"
-    },
-    {
       "address": "0xf87d8",
       "original": "0xace8d310",
       "target": "0xace8d210"
@@ -250,26 +235,6 @@
       "address": "0xf8824",
       "original": "0xac73d310",
       "target": "0xac73d210"
-    },
-    {
-      "address": "0xf883c",
-      "original": "0x8cc30004",
-      "target": "0x8cc3ff04"
-    },
-    {
-      "address": "0xf8840",
-      "original": "0x8ccf0000",
-      "target": "0x8ccfff00"
-    },
-    {
-      "address": "0xf8880",
-      "original": "0x8cc30000",
-      "target": "0x8cc3ff00"
-    },
-    {
-      "address": "0xf888c",
-      "original": "0x8cc70004",
-      "target": "0x8cc7ff04"
     },
     {
       "address": "0xf88a4",
