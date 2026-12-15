@@ -62,7 +62,9 @@ if compare "$TMP/neg.c" "$TMP/neg.cpp"; then
 fi
 echo "negative: caught"
 
-FRAGMENTS='pcsx2/SPU2/interpolate_table.h pcsx2/SPU2/reg_write_table.h'
+# Headers that are pieces of another one, read only with its macros set
+# (WorkEventCount.h includes its Body twice, once per WEC_FN).
+FRAGMENTS='pcsx2/SPU2/interpolate_table.h pcsx2/SPU2/reg_write_table.h pcsx2/WorkEventCountBody.h'
 # microVU.c's own pieces are not headers anyone else reads.
 UNITY='^pcsx2/(x86/microVU(_IR)?\.h|x86/microVU_[A-Za-z]+\.inl|microVU/[A-Za-z_]+\.inl)$'
 headers_of() {
