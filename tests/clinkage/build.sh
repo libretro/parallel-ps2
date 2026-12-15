@@ -63,7 +63,7 @@ INC="$INC -I$ROOT/tests/switch2shape/sdk"
 # DEV9/net_none.c is the Switch 2 build's net.c, linked in its place
 # (tests/switch2shape links that set).
 SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io|net_none'
-JOBS=${JOBS:-8}
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 8)}
 
 TMP=${TMPDIR:-/tmp}/clinkage.$$
 mkdir -p "$TMP/c" "$TMP/cxx"
@@ -73,11 +73,13 @@ obj() { echo "$1" | sed "s|^$ROOT/||" | tr '/' '_' | sed 's/\.[a-z]*$/.o/'; }
 
 # The front end's units are C too, and own the frontend callbacks and the
 # options the core reads.
-for f in $( (find "$ROOT/pcsx2" -name '*.c' | grep -vE "$SKIP|/pcsx2/arm64/"; find "$ROOT/libretro" -maxdepth 1 -name '*.c') | sort); do
-	gcc -O2 -DNDEBUG -std=gnu89 -msse4.1 -fno-strict-aliasing $INC \
-	    -c "$f" -o "$TMP/c/$(obj "$f")" 2>/dev/null ||
-		{ echo "FAIL: $f does not compile as C"; exit 1; }
-done
+# (side by side, as the C++ below: one by one this was most of the
+# suite's quarter of an hour; a unit that does not compile stops xargs)
+( find "$ROOT/pcsx2" -name '*.c' | grep -vE "$SKIP|/pcsx2/arm64/"; find "$ROOT/libretro" -maxdepth 1 -name '*.c' ) | sort |
+while read -r f; do printf '%s\0%s\0' "$f" "$TMP/c/$(obj "$f")"; done |
+xargs -0 -n2 -P "$JOBS" sh -c 'gcc -O2 -DNDEBUG -std=gnu89 -msse4.1 -fno-strict-aliasing '"$INC"' -c "$1" -o "$2" 2>/dev/null ||
+	{ echo "FAIL: $1 does not compile as C"; exit 255; }' _ ||
+	exit 1
 echo "C objects  : $(ls "$TMP/c" | wc -l)"
 
 # xargs does the throttling: a `&` loop with a jobs-based limit does not

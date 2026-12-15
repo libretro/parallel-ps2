@@ -20,6 +20,8 @@
 # builds everything with UBSan. Do a clean build between sanitizers with
 # different define sets rather than reusing objects.
 #
+# Suites run in parallel, JOBS at a time (default: one per processor).
+#
 # Exits non-zero if any suite does, and says which.
 set -u
 
@@ -34,12 +36,30 @@ SUITES=$(for d in "$DIR"/*/build.sh; do
 	printf '%s ' "${b##*/}"
 done)
 
+# The suites run side by side, one per processor (JOBS overrides it;
+# JOBS=1 runs them one at a time). One after another they took hours:
+# clinkage alone compiles every C unit several times. Each suite's output
+# goes to its own log, printed whole, in suite order, once all are done,
+# so the output reads as before; a line marks each one as it finishes.
+JOBS=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+LOGS=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")
+trap 'rm -rf "$LOGS"' EXIT
+
+printf '%s\n' $SUITES | xargs -P "$JOBS" -I{} sh -c '
+	t0=$(date +%s)
+	sh "$1/$2/build.sh" > "$3/$2.log" 2>&1
+	rc=$?
+	echo $rc > "$3/$2.rc"
+	echo "finished $2: $([ $rc = 0 ] && echo ok || echo FAILED) ($(( $(date +%s) - t0 ))s)"
+' sh "$DIR" {} "$LOGS"
+
 failed=""
 ran=""
 
 for s in $SUITES; do
 	printf '\n======== %s ========\n' "$s"
-	if sh "$DIR/$s/build.sh"; then
+	cat "$LOGS/$s.log" 2>/dev/null
+	if [ "$(cat "$LOGS/$s.rc" 2>/dev/null)" = 0 ]; then
 		ran="$ran $s"
 	else
 		failed="$failed $s"
