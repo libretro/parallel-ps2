@@ -125,6 +125,17 @@ int pgs_instance_hazard_mask(const pgs_page_rect *fb_rects, const pgs_page_rect 
  * a bit each (0 with no palette). */
 uint32_t pgs_texture_upload_tex0(uint64_t tex0, uint64_t *upload_tex0, int *uses_texa);
 
+/* A texture's TEX1 as its upload sees it: only MXL kept (LCM, MMAG, MMIN,
+ * MTBA, L and K only affect shading). */
+uint64_t pgs_texture_upload_tex1(uint64_t tex1);
+
+/* A texture of @levels levels (1..7): the MIPTBP1 and MIPTBP2 words its
+ * upload sees in @upload (the bases and strides of levels 1.. from
+ * @miptbp1 and @miptbp2, those of levels it does not have zero), and
+ * levels 1.. base and stride as pairs in @level (level 0's left alone). */
+void pgs_texture_upload_levels(uint32_t levels, uint64_t miptbp1, uint64_t miptbp2, uint64_t *upload,
+	uint32_t *level);
+
 /* The coarse tile size (log2 pixels) a render pass bins its primitives
  * at: larger as instances x primitives grow, a step smaller when the
  * pass is super-sampled vertically, and larger again until no

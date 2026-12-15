@@ -1197,49 +1197,14 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	state_tracker.tex.levels[0].base = rr5_render_texture_base(desc.tex0.bits, field_display_width);
 	state_tracker.tex.levels[0].stride = desc.tex0.desc.TBW;
 
-	if (desc.rect.levels >= 2)
-	{
-		desc.miptbp1_3.desc.TBP1 = state_tracker.tex.levels[1].base = ctx.miptbl_1_3.desc.TBP1;
-		desc.miptbp1_3.desc.TBW1 = state_tracker.tex.levels[1].stride = ctx.miptbl_1_3.desc.TBW1;
-	}
-
-	if (desc.rect.levels >= 3)
-	{
-		desc.miptbp1_3.desc.TBP2 = state_tracker.tex.levels[2].base = ctx.miptbl_1_3.desc.TBP2;
-		desc.miptbp1_3.desc.TBW2 = state_tracker.tex.levels[2].stride = ctx.miptbl_1_3.desc.TBW2;
-	}
-
-	if (desc.rect.levels >= 4)
-	{
-		desc.miptbp1_3.desc.TBP3 = state_tracker.tex.levels[3].base = ctx.miptbl_1_3.desc.TBP3;
-		desc.miptbp1_3.desc.TBW3 = state_tracker.tex.levels[3].stride = ctx.miptbl_1_3.desc.TBW3;
-	}
-
-	if (desc.rect.levels >= 5)
-	{
-		desc.miptbp4_6.desc.TBP1 = state_tracker.tex.levels[4].base = ctx.miptbl_4_6.desc.TBP1;
-		desc.miptbp4_6.desc.TBW1 = state_tracker.tex.levels[4].stride = ctx.miptbl_4_6.desc.TBW1;
-	}
-
-	if (desc.rect.levels >= 6)
-	{
-		desc.miptbp4_6.desc.TBP2 = state_tracker.tex.levels[5].base = ctx.miptbl_4_6.desc.TBP2;
-		desc.miptbp4_6.desc.TBW2 = state_tracker.tex.levels[5].stride = ctx.miptbl_4_6.desc.TBW2;
-	}
-
-	if (desc.rect.levels >= 7)
-	{
-		desc.miptbp4_6.desc.TBP3 = state_tracker.tex.levels[6].base = ctx.miptbl_4_6.desc.TBP3;
-		desc.miptbp4_6.desc.TBW3 = state_tracker.tex.levels[6].stride = ctx.miptbl_4_6.desc.TBW3;
-	}
-
-	// Only affects shading.
-	desc.tex1.desc.LCM = 0;
-	desc.tex1.desc.MMAG = 0;
-	desc.tex1.desc.MMIN = 0;
-	desc.tex1.desc.MTBA = 0;
-	desc.tex1.desc.L = 0;
-	desc.tex1.desc.K = 0;
+	// The levels' bases and strides, and the TEX1 the upload sees (pgs_util.c).
+	static_assert(sizeof(state_tracker.tex.levels[0]) == 2 * sizeof(uint32_t), "a level is a base and a stride");
+	uint64_t upload_miptbp[2];
+	pgs_texture_upload_levels(desc.rect.levels, ctx.miptbl_1_3.bits, ctx.miptbl_4_6.bits, upload_miptbp,
+	                          &state_tracker.tex.levels[0].base);
+	desc.miptbp1_3.bits = upload_miptbp[0];
+	desc.miptbp4_6.bits = upload_miptbp[1];
+	desc.tex1.bits = pgs_texture_upload_tex1(desc.tex1.bits);
 
 	update_texture_page_rects();
 

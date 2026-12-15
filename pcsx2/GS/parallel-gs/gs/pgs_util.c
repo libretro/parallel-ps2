@@ -1191,3 +1191,29 @@ int pgs_vram_upload(void *vram_data, const void *upload_data, uint32_t psm, uint
 
 #undef PGS_READ_U32
 #undef PGS_VRAM_LOOP
+
+uint64_t pgs_texture_upload_tex1(uint64_t tex1)
+{
+	/* LCM 0, MMAG 5, MMIN 6:3, MTBA 9, L 19:2, K 32:12 */
+	return tex1 & ~((uint64_t)1 | (uint64_t)1 << 5 | (uint64_t)7 << 6 | (uint64_t)1 << 9 | (uint64_t)3 << 19 |
+	                (uint64_t)0xfff << 32);
+}
+
+void pgs_texture_upload_levels(uint32_t levels, uint64_t miptbp1, uint64_t miptbp2, uint64_t *upload,
+	uint32_t *level)
+{
+	/* each register holds three levels of TBP (14 bits) and TBW (6) */
+	uint64_t words[2];
+	uint32_t i;
+	words[0] = miptbp1;
+	words[1] = miptbp2;
+	upload[0] = 0;
+	upload[1] = 0;
+	for (i = 1; i < levels && i < 7; i++)
+	{
+		const uint32_t reg = (i - 1) / 3, shift = ((i - 1) % 3) * 20;
+		upload[reg] |= words[reg] & ((uint64_t)0xfffff << shift);
+		level[2 * i + 0] = (uint32_t)(words[reg] >> shift) & 0x3fffu;
+		level[2 * i + 1] = (uint32_t)(words[reg] >> (shift + 14)) & 0x3fu;
+	}
+}
