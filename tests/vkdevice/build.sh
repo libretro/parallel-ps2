@@ -65,7 +65,13 @@ else
 fi
 [ -n "$VKDEV_EXE" ] && cp "$TMP/vkdevice" "$VKDEV_EXE"
 
-EXPECTED="a72d6f7721ef5409 82779e8b3a0265eb df2eef6ab1ef88df 8d76cb015d59d47b"
+# f4da63a52 (Ridge Racer V fields shown whole under the hardware
+# renderers) changed tfx.glsl, so the shader modules the device makes, and
+# every log with them: since then these are the C device's own hashes,
+# taken at that commit (bisected from 5a06fb547; no other commit moves
+# them). The C++ device's were a72d6f7721ef5409 82779e8b3a0265eb
+# df2eef6ab1ef88df 8d76cb015d59d47b with the shaders before it.
+EXPECTED="4ec1859d9383b1dd 4a9bea852e920504 41d0a4bea62d60eb 00ec240b32a3e38a"
 fail=0
 c=0
 for want in $EXPECTED; do
@@ -81,18 +87,19 @@ for want in $EXPECTED; do
     *) [ -z "$VKDEV_ROOT" ] && { echo "FAIL: context $c left objects undestroyed"; fail=1; } ;;
   esac
   if [ -z "$VKDEV_ROOT" ] && [ "$got" != "$want" ]; then
-    echo "FAIL: context $c logs $got, the C++ device logged $want"
+    echo "FAIL: context $c logs $got, not $want"
     fail=1
   fi
   c=$((c + 1))
 done
 # The C device also builds output parts ahead where the C++ one did not
 # (the comparison runs without them): context 3 with them, its own log.
+# (its log moved with f4da63a52's shaders too)
 if [ -z "$VKDEV_ROOT" ]; then
   line=$($RUN "$TMP/vkdevice" 3)
   echo "$line"
   case "$line" in
-    *" 0 objects left, 0 calls on released ones, log ef36f4bd6031854e") ;;
+    *" 0 objects left, 0 calls on released ones, log 65eaab11f92aa9b7") ;;
     *) echo "FAIL: context 3 with its output parts built ahead"; fail=1 ;;
   esac
 fi
