@@ -7,6 +7,7 @@
 
 #include "pgs_scanout.h"
 #include "../../GSDepthAddress.h"
+#include <math.h>
 
 #define PGS_CMOD_PROGRESSIVE 0u
 #define PGS_CMOD_NTSC 2u
@@ -363,4 +364,63 @@ void pgs_crtc_rects(const int *enabled, const uint64_t *display, const uint32_t 
 		if (!skip_y)
 			rects[i].y -= shift_y;
 	}
+}
+
+float pgs_scanout_sampling_rate(uint32_t divider, int interlaced)
+{
+	float mhz = 54.0f / (float)divider;
+	if (divider == PGS_CLOCK_DIVIDER_COMPOSITE && !interlaced)
+		mhz *= 2.0f;
+	return mhz;
+}
+
+/* roundf, in C89: halves away from zero, exactly (the double
+ * arithmetic on a float is) */
+static float pgs_scanout_round(float x)
+{
+	const double a = fabs((double)x);
+	double t = floor(a);
+	if (a - t >= 0.5)
+		t += 1.0;
+	return (float)(x < 0.0f ? -t : t);
+}
+
+void pgs_scanout_adapt_width(const uint32_t *width, const uint32_t *magh, uint32_t divider, float *sampling_rate_mhz,
+	pgs_crtc_rect *rects, uint32_t *mode_width)
+{
+	uint32_t w0 = width[0], w1 = width[1], m1 = magh[0];
+	float scale;
+	unsigned i;
+
+	/* one circuit: as both */
+	if (w0 == 0)
+	{
+		w0 = w1;
+		m1 = magh[1];
+	}
+	if (w1 == 0)
+		w1 = w0;
+	if (!w0 || w0 != w1)
+		return;
+
+	scale = (float)divider / (float)m1;
+	*sampling_rate_mhz *= scale;
+	for (i = 0; i < 2; i++)
+	{
+		rects[i].x = (int32_t)pgs_scanout_round((float)rects[i].x * scale);
+		rects[i].width = (uint32_t)pgs_scanout_round((float)rects[i].width * scale);
+	}
+	*mode_width = (uint32_t)pgs_scanout_round((float)*mode_width * scale);
+}
+
+int pgs_scanout_raw_circuit(const uint32_t *width, const uint32_t *height, uint32_t mmod, uint32_t alp, uint32_t slbg,
+	uint32_t mode_width, uint32_t mode_height)
+{
+	if (width[0] && !width[1] && mmod == PGS_MMOD_ALPHA_ALP && alp == 0xff && width[0] <= mode_width &&
+	    height[0] <= mode_height)
+		return 1;
+	if (width[1] && !width[0] && slbg == PGS_SLBG_ALPHA_BLEND_CIRCUIT2 && width[1] <= mode_width &&
+	    height[1] <= mode_height)
+		return 2;
+	return 0;
 }

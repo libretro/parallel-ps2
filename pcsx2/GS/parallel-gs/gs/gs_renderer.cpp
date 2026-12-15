@@ -5037,49 +5037,18 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	               reinterpret_cast<pgs_crtc_rect *>(crtc_rects));
 
 	uint32_t real_mode_width = mode_width;
-	float sampling_rate_mhz = 54.0f / float(clock_divider);
-
-	if (clock_divider == SMODE1Bits::CLOCK_DIVIDER_COMPOSITE && !is_interlaced)
-		sampling_rate_mhz *= 2.0f;
+	float sampling_rate_mhz = pgs_scanout_sampling_rate(clock_divider, is_interlaced);
 
 	if (info.adapt_to_internal_horizontal_resolution)
 	{
-		uint32_t horiz_resolution0 = circuit1 ? circuit1->get_width() : 0;
-		uint32_t horiz_resolution1 = circuit2 ? circuit2->get_width() : 0;
-
-		// Need to do all the CRTC offset math in single sampled domain to avoid lots of confusing cases later.
-		if (high_resolution_scanout)
-		{
-			horiz_resolution0 >>= scanout_scale_x_log2;
-			horiz_resolution1 >>= scanout_scale_x_log2;
-		}
-
-		uint32_t magh1 = priv.display1.MAGH + 1;
-		uint32_t magh2 = priv.display2.MAGH + 1;
-
-		if (horiz_resolution0 == 0)
-		{
-			horiz_resolution0 = horiz_resolution1;
-			magh1 = magh2;
-		}
-
-		if (horiz_resolution1 == 0)
-		{
-			horiz_resolution1 = horiz_resolution0;
-			magh2 = magh1;
-		}
-
-		if (horiz_resolution0 && horiz_resolution0 == horiz_resolution1)
-		{
-			float width_scaling = float(clock_divider) / float(magh1);
-			sampling_rate_mhz *= width_scaling;
-
-			crtc_rects[0].offset.x = int32_t(std::round(float(crtc_rects[0].offset.x) * width_scaling));
-			crtc_rects[1].offset.x = int32_t(std::round(float(crtc_rects[1].offset.x) * width_scaling));
-			crtc_rects[0].extent.width = uint32_t(std::round(float(crtc_rects[0].extent.width) * width_scaling));
-			crtc_rects[1].extent.width = uint32_t(std::round(float(crtc_rects[1].extent.width) * width_scaling));
-			mode_width = uint32_t(std::round(float(mode_width) * width_scaling));
-		}
+		// The CRTC offset math in the single sampled domain (pgs_scanout.c).
+		const uint32_t circuit_width[2] = {
+			circuit1 ? circuit1->get_width() >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
+			circuit2 ? circuit2->get_width() >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
+		};
+		const uint32_t magh[2] = { priv.display1.MAGH + 1u, priv.display2.MAGH + 1u };
+		pgs_scanout_adapt_width(circuit_width, magh, clock_divider, &sampling_rate_mhz,
+		                        reinterpret_cast<pgs_crtc_rect *>(crtc_rects), &mode_width);
 	}
 
 	ScanoutResult result = {};
@@ -5102,22 +5071,16 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			effective_mode_height <<= scanout_scale_y_log2;
 		}
 
-		bool is_raw_circuit1 =
-				circuit1 && !circuit2 && MMOD == PMODEBits::MMOD_ALPHA_ALP && ALP == 0xff &&
-				circuit1->get_width() <= effective_mode_width && circuit1->get_height() <= effective_mode_height;
-		bool is_raw_circuit2 =
-				circuit2 && !circuit1 && SLBG == PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2 &&
-				circuit2->get_width() <= effective_mode_width && circuit2->get_height() <= effective_mode_height;
-
-		if (is_raw_circuit1)
+		// One circuit read, opaque and within the mode, goes out as it is (pgs_scanout.c).
+		const uint32_t circuit_width[2] = { circuit1 ? circuit1->get_width() : 0, circuit2 ? circuit2->get_width() : 0 };
+		const uint32_t circuit_height[2] = { circuit1 ? circuit1->get_height() : 0,
+		                                     circuit2 ? circuit2->get_height() : 0 };
+		const int raw = pgs_scanout_raw_circuit(circuit_width, circuit_height, MMOD, ALP, SLBG, effective_mode_width,
+		                                        effective_mode_height);
+		if (raw)
 		{
-			result.image = std::move(circuit1);
-			scanout_circuits[0].reset();
-		}
-		else if (is_raw_circuit2)
-		{
-			result.image = std::move(circuit2);
-			scanout_circuits[1].reset();
+			result.image = std::move(raw == 1 ? circuit1 : circuit2);
+			scanout_circuits[raw - 1].reset();
 		}
 
 		if (result.image)

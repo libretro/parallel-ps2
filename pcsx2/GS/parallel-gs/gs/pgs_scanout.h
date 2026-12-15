@@ -123,6 +123,25 @@ void pgs_crtc_rects(const int *enabled, const uint64_t *display, const uint32_t 
 	int32_t scan_x, int32_t scan_y, uint32_t mode_width, uint32_t mode_height, int interlaced, int align,
 	pgs_crtc_rect *rects);
 
+/* The rate a mode of clock @divider samples at, in MHz (composite
+ * progressive twice its divider's). */
+float pgs_scanout_sampling_rate(uint32_t divider, int interlaced);
+
+/* Scanning out at the circuits' own horizontal resolution: where both
+ * circuits read (or the one that does) are @width wide (single sampled;
+ * 0 for none), magnified @magh (DISPLAY's MAGH + 1 each), the sampling
+ * rate, the circuits' X and widths and the mode's width scale by the
+ * divider over the magnification. */
+void pgs_scanout_adapt_width(const uint32_t *width, const uint32_t *magh, uint32_t divider, float *sampling_rate_mhz,
+	pgs_crtc_rect *rects, uint32_t *mode_width);
+
+/* Which circuit (1 or 2; 0 neither) can be handed out as it is, as the
+ * only one read, opaque, and within the mode (@mode_width x
+ * @mode_height, at the scanout's resolution): @width @height its image's
+ * (0 for none), PMODE's @mmod @alp @slbg as anti-blur left them. */
+int pgs_scanout_raw_circuit(const uint32_t *width, const uint32_t *height, uint32_t mmod, uint32_t alp, uint32_t slbg,
+	uint32_t mode_width, uint32_t mode_height);
+
 /* Whether render pass instance @instance (of @num_prims primitives
  * @prims, @pos and @attr three vertices each) looks like a blur kernel:
  * a crude heuristic, primitives sampling one per-sample texture at more
