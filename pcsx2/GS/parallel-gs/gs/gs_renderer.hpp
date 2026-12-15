@@ -671,6 +671,11 @@ private:
 	 * waits for all of them), and their eventcount. */
 	retro_atomic_size_t small_built;
 	retro_eventcount_t small_built_event;
+	/* The small passes themselves, taken one at a time by whichever
+	 * thread gets there first -- the builders, and the thread waiting
+	 * for them -- with one atomic add on the next one's index. */
+	std::vector<Vulkan::DeferredPipelineCompile> small_compile_tasks;
+	retro_atomic_size_t small_compile_next;
 
 	/* A shading dispatch whose own variant is not built draws with the
 	 * dynamic ubershader (its formats and flags in the push constants,

@@ -388,6 +388,7 @@ void GSRenderer::drain_compilation_tasks()
 	for (std::unique_ptr<CompilationTask> &task : compilation_tasks)
 		task->thread.join();
 	compilation_tasks.clear();
+	small_compile_tasks.clear();
 	/* What they built and nothing took is the programs' to destroy. */
 	if (device)
 		device->close_pipeline_handoff();
@@ -1168,12 +1169,19 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	if (target_threads == 0)
 		target_threads = 1;
 
+	/* The small passes are taken by whichever thread gets to the next one
+	 * first; the rest are dealt in turn. */
+	small_compile_tasks.assign(tasks.begin(), tasks.begin() + num_small);
+	retro_atomic_store_release_size(&small_compile_next, 0);
+	const size_t num_dealt = num_tasks - num_small;
+
 	/* Each thread hands over through a queue of its own, as long as the
-	 * jobs it is dealt; without the queues nothing is built ahead. */
+	 * jobs it may build (any of the small ones, and those it is dealt);
+	 * without the queues nothing is built ahead. */
 	{
 		std::vector<size_t> jobs(target_threads);
 		for (size_t thread_index = 0; thread_index < target_threads; thread_index++)
-			jobs[thread_index] = (num_tasks + target_threads - 1 - thread_index) / target_threads;
+			jobs[thread_index] = num_small + (num_dealt + target_threads - 1 - thread_index) / target_threads;
 		handoff_open = device->open_pipeline_handoff(unsigned(target_threads), jobs.data());
 		if (!handoff_open)
 			return;
@@ -1184,8 +1192,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		/* Dealt in turn, so every thread starts on the recorded ones. */
 		std::vector<Vulkan::DeferredPipelineCompile> deferred;
 		size_t t;
-		deferred.reserve(num_tasks / target_threads + 1);
-		for (t = thread_index; t < num_tasks; t += target_threads)
+		deferred.reserve(num_dealt / target_threads + 1);
+		for (t = num_small + thread_index; t < num_tasks; t += target_threads)
 			deferred.push_back(tasks[t]);
 
 		std::unique_ptr<CompilationTask> async_task = std::unique_ptr<CompilationTask>(new CompilationTask);
@@ -1193,15 +1201,28 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		task_state->done.store(false, PGS::memory_order_relaxed);
 
 		const unsigned builder = unsigned(thread_index);
-		const size_t first_task = thread_index;
-		const size_t stride = target_threads;
-		task_state->thread = PGS::thread([this, task_state, builder, first_task, stride, num_small, moved_tasks = std::move(deferred)]()
+		task_state->thread = PGS::thread([this, task_state, builder, num_small, moved_tasks = std::move(deferred)]()
 		{
-			size_t index = first_task;
+			size_t k;
 			// Compiles pipelines only, never records a command buffer,
 			// so it can share index 0 rather than take a pool of its own.
 			Util::register_thread_index(0);
 			sthread_setname("PGS-Compile");
+			/* The small passes first, the next one not taken each time. */
+			while (compilation_tasks_active &&
+			       (k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < num_small)
+			{
+				const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
+				Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+					? Vulkan::CommandBuffer::build_compute_pipeline(
+							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
+					: Vulkan::CommandBuffer::build_graphics_pipeline(
+							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+				if (built.pipeline != VK_NULL_HANDLE)
+					device->hand_over_pipeline(builder, task.program, task.hash, built);
+				retro_atomic_fetch_add_size(&small_built, 1);
+				retro_eventcount_notify(&small_built_event);
+			}
 			for (const Vulkan::DeferredPipelineCompile &task: moved_tasks)
 			{
 				// If we destroy the device before threads are done spinning.
@@ -1214,12 +1235,6 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
 				if (built.pipeline != VK_NULL_HANDLE)
 					device->hand_over_pipeline(builder, task.program, task.hash, built);
-				if (index < num_small)
-				{
-					retro_atomic_fetch_add_size(&small_built, 1);
-					retro_eventcount_notify(&small_built_event);
-				}
-				index += stride;
 			}
 			// Published last: the non-blocking drain joins on seeing this.
 			task_state->done.store(true, PGS::memory_order_release);
@@ -1228,7 +1243,27 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		compilation_tasks.push_back(std::move(async_task));
 	}
 
-	/* The small passes before any frame dispatches one. */
+	/* The small passes before any frame dispatches one: this thread builds
+	 * them too while it waits, into their programs' staged sets (it is the
+	 * recording thread), then waits only for those others are still
+	 * building. */
+	{
+		size_t k;
+		while ((k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < num_small)
+		{
+			const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
+			Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+				? Vulkan::CommandBuffer::build_compute_pipeline(
+						device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
+				: Vulkan::CommandBuffer::build_graphics_pipeline(
+						device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+			/* (staged as a builder's are, so the first use takes it and
+			 * records it for the next session as before) */
+			if (built.pipeline != VK_NULL_HANDLE)
+				task.program->stage_pipeline(task.hash, built);
+			retro_atomic_fetch_add_size(&small_built, 1);
+		}
+	}
 	while (retro_atomic_load_acquire_size(&small_built) < num_small)
 	{
 		const int key = retro_eventcount_prepare_wait(&small_built_event);
@@ -1250,6 +1285,7 @@ GSRenderer::GSRenderer(PageTracker &tracker_)
 	    || !retro_eventcount_init(&small_built_event))
 		LOGE("Failed to create the timeline waiter's eventcounts.\n");
 	retro_atomic_size_init(&small_built, 0);
+	retro_atomic_size_init(&small_compile_next, 0);
 	timeline_thread = PGS::thread([this]() {
 		sthread_setname("PGS-Waiter");
 		uint64_t last_waited = 0;
