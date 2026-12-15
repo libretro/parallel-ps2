@@ -4471,90 +4471,48 @@ void GSRenderer::flush_transfer()
 	cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
-	TransferDescriptor *ubo = cmd.allocate_typed_constant_data<TransferDescriptor>(0, 3, pending_copies.size());
-	uint32_t copy_index = 0;
-	for (CopyDescriptorPayload &copy : pending_copies)
+	// The descriptors written straight into the constant data, and the copies'
+	// pipeline keys and sources for their dispatch order (pgs_util.c).
+	const uint32_t num_copies = uint32_t(pending_copies.size());
+	TransferDescriptor *ubo = cmd.allocate_typed_constant_data<TransferDescriptor>(0, 3, num_copies);
+	uint32_t copy_keys[MaxPendingCopiesWithoutFlush];
+	uint64_t copy_sources[MaxPendingCopiesWithoutFlush];
+	for (uint32_t i = 0; i < num_copies; i++)
 	{
-		CopyDescriptor &desc = copy.copy;
-		ubo->width = desc.trxreg.desc.RRW;
-		ubo->height = desc.trxreg.desc.RRH;
-		ubo->dest_x = desc.trxpos.desc.DSAX;
-		ubo->dest_y = desc.trxpos.desc.DSAY;
-		ubo->source_x = desc.trxpos.desc.SSAX;
-		ubo->source_y = desc.trxpos.desc.SSAY;
-		ubo->source_addr = desc.bitbltbuf.desc.SBP;
-		ubo->dest_addr = desc.bitbltbuf.desc.DBP;
-		ubo->source_stride = desc.bitbltbuf.desc.SBW;
-		ubo->dest_stride = desc.bitbltbuf.desc.DBW;
-		ubo->host_offset_qwords = desc.host_data_size_offset / sizeof(uint64_t);
-		ubo->dispatch_order = copy_index++;
+		const CopyDescriptorPayload &copy = pending_copies[i];
+		const CopyDescriptor &desc = copy.copy;
+		uint64_t source_bda;
+		uint32_t source_size;
 
 		// Use BDA to get bindless buffers.
 		// We handle robustness anyway, so this is fine.
 		// Without BDA, an offset into the buffer emit_copy_vram binds.
 		if (desc.trxdir.desc.XDIR == HOST_TO_LOCAL)
 		{
-			ubo->source_bda = (use_bda ? copy.alloc.buffer->get_device_address() : 0) +
-			                  copy.alloc.offset - copy.host_base;
-			ubo->source_size = desc.host_data_size;
+			source_bda = (use_bda ? copy.alloc.buffer->get_device_address() : 0) + copy.alloc.offset - copy.host_base;
+			source_size = uint32_t(desc.host_data_size);
 		}
 		else
 		{
-			VkDeviceSize offset = copy.copy.needs_shadow_vram ? buffers.gpu->get_create_info().size / 2 : 0;
-			ubo->source_bda = (use_bda ? buffers.gpu->get_device_address() : 0) + offset;
-			ubo->source_size = UINT32_MAX;
+			VkDeviceSize offset = desc.needs_shadow_vram ? buffers.gpu->get_create_info().size / 2 : 0;
+			source_bda = (use_bda ? buffers.gpu->get_device_address() : 0) + offset;
+			source_size = UINT32_MAX;
 		}
+		pgs_transfer_descriptor(desc.bitbltbuf.bits, desc.trxpos.bits, desc.trxreg.bits,
+		                        uint32_t(desc.host_data_size_offset / sizeof(uint64_t)), i, source_bda, source_size,
+		                        ubo + i);
 
-		ubo->source_psm = desc.bitbltbuf.desc.SPSM;
-		ubo++;
+		copy_keys[i] = copy_pipeline_key(desc);
+		copy_sources[i] = uint64_t(uintptr_t(copy_source_buffer(copy)));
 	}
 
-	// Sort and batch copy work that uses same shader.
+	// Sorted and batched by the shader they use; without buffer device address
+	// a dispatch reads one bound source buffer, so by that too.
 	uint32_t dispatch_order[MaxPendingCopiesWithoutFlush];
-	struct
-	{
-		uint32_t offset;
-		uint32_t range;
-	} dispatches[MaxPendingCopiesWithoutFlush];
-	uint32_t num_dispatches = 1;
-
-	for (size_t i = 0, n = pending_copies.size(); i < n; i++)
-		dispatch_order[i] = i;
-
-	/* Without buffer device address, a dispatch reads one bound source
-	 * buffer, so copies are batched by it too. */
-	std::sort(dispatch_order, dispatch_order + pending_copies.size(), [&](uint32_t a, uint32_t b) {
-		uint32_t key_a = copy_pipeline_key(pending_copies[a].copy);
-		uint32_t key_b = copy_pipeline_key(pending_copies[b].copy);
-		if (key_a != key_b || use_bda)
-			return key_a < key_b;
-		return std::less<const Vulkan::Buffer *>()(copy_source_buffer(pending_copies[a]),
-		                                           copy_source_buffer(pending_copies[b]));
-	});
-
-	uint32_t current_key = copy_pipeline_key(pending_copies[dispatch_order[0]].copy);
-	const Vulkan::Buffer *current_source = use_bda ? nullptr : copy_source_buffer(pending_copies[dispatch_order[0]]);
-	dispatches[0] = { 0, 1 };
-
-	for (size_t i = 1, n = pending_copies.size(); i < n; i++)
-	{
-		uint32_t next_key = copy_pipeline_key(pending_copies[dispatch_order[i]].copy);
-		const Vulkan::Buffer *next_source = use_bda ? nullptr : copy_source_buffer(pending_copies[dispatch_order[i]]);
-		if (next_key == current_key && next_source == current_source)
-		{
-			dispatches[num_dispatches - 1].range++;
-		}
-		else
-		{
-			dispatches[num_dispatches].offset = i;
-			dispatches[num_dispatches].range = 1;
-			num_dispatches++;
-			current_key = next_key;
-			current_source = next_source;
-		}
-	}
-
-	// Sort copies by pipeline key.
+	uint32_t dispatch_scratch[MaxPendingCopiesWithoutFlush];
+	pgs_copy_range dispatches[MaxPendingCopiesWithoutFlush];
+	const uint32_t num_dispatches = pgs_copy_dispatches(copy_keys, use_bda ? nullptr : copy_sources, num_copies,
+	                                                    dispatch_order, dispatch_scratch, dispatches);
 
 	cmd.begin_region("prepare-copy");
 	for (uint32_t i = 0; i < num_dispatches; i++)

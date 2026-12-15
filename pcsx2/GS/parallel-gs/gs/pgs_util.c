@@ -1355,3 +1355,90 @@ uint32_t pgs_copy_work_items(uint64_t trxreg, uint32_t copy_index, uint32_t *cur
 	*cursor = i;
 	return n;
 }
+
+void pgs_transfer_descriptor(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint32_t host_offset_qwords,
+	uint32_t dispatch_order, uint64_t source_bda, uint32_t source_size, TransferDescriptor *out)
+{
+	/* BITBLTBUF: SBP 0:14, SBW 16:6, SPSM 24:6, DBP 32:14, DBW 48:6;
+	 * TRXPOS: SSAX 0:11, SSAY 16:11, DSAX 32:11, DSAY 48:11; TRXREG: RRW
+	 * 0:12, RRH 32:12 */
+	out->source_addr = (uint32_t)bitbltbuf & 0x3fffu;
+	out->source_stride = (uint32_t)(bitbltbuf >> 16) & 63u;
+	out->dest_addr = (uint32_t)(bitbltbuf >> 32) & 0x3fffu;
+	out->dest_stride = (uint32_t)(bitbltbuf >> 48) & 63u;
+	out->source_x = (uint32_t)trxpos & 0x7ffu;
+	out->source_y = (uint32_t)(trxpos >> 16) & 0x7ffu;
+	out->dest_x = (uint32_t)(trxpos >> 32) & 0x7ffu;
+	out->dest_y = (uint32_t)(trxpos >> 48) & 0x7ffu;
+	out->width = (uint32_t)trxreg & 0xfffu;
+	out->height = (uint32_t)(trxreg >> 32) & 0xfffu;
+	out->host_offset_qwords = host_offset_qwords;
+	out->dispatch_order = dispatch_order;
+	out->source_bda = source_bda;
+	out->source_size = source_size;
+	out->source_psm = (uint32_t)(bitbltbuf >> 24) & 63u;
+}
+
+/* Whether copy @a goes before copy @b */
+static int pgs_copy_before(const uint32_t *keys, const uint64_t *sources, uint32_t a, uint32_t b)
+{
+	if (keys[a] != keys[b] || !sources)
+		return keys[a] < keys[b];
+	return sources[a] < sources[b];
+}
+
+static int pgs_copy_same(const uint32_t *keys, const uint64_t *sources, uint32_t a, uint32_t b)
+{
+	return keys[a] == keys[b] && (!sources || sources[a] == sources[b]);
+}
+
+uint32_t pgs_copy_dispatches(const uint32_t *keys, const uint64_t *sources, uint32_t count, uint32_t *order,
+	uint32_t *scratch, pgs_copy_range *ranges)
+{
+	uint32_t width, i, runs;
+	uint32_t *from = order, *to = scratch, *swap;
+
+	if (!count)
+		return 0;
+	for (i = 0; i < count; i++)
+		order[i] = i;
+
+	/* bottom-up merge sort, stable: copies sharing a key keep their order */
+	for (width = 1; width < count; width *= 2)
+	{
+		for (i = 0; i < count; i += 2 * width)
+		{
+			const uint32_t mid = i + width < count ? i + width : count;
+			const uint32_t end = i + 2 * width < count ? i + 2 * width : count;
+			uint32_t l = i, r = mid, o = i;
+			while (l < mid && r < end)
+				to[o++] = pgs_copy_before(keys, sources, from[r], from[l]) ? from[r++] : from[l++];
+			while (l < mid)
+				to[o++] = from[l++];
+			while (r < end)
+				to[o++] = from[r++];
+		}
+		swap = from;
+		from = to;
+		to = swap;
+	}
+	if (from != order)
+		for (i = 0; i < count; i++)
+			order[i] = from[i];
+
+	ranges[0].offset = 0;
+	ranges[0].range = 1;
+	runs = 1;
+	for (i = 1; i < count; i++)
+	{
+		if (pgs_copy_same(keys, sources, order[i], order[i - 1]))
+			ranges[runs - 1].range++;
+		else
+		{
+			ranges[runs].offset = i;
+			ranges[runs].range = 1;
+			runs++;
+		}
+	}
+	return runs;
+}

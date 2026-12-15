@@ -57,6 +57,8 @@
 #   pgs_copy_cache_hazard (pgs_util.c) against init_transfer and flush_pending_transfer
 # pgs_copy_items_equiv : pgs_copy_workgroups and pgs_copy_work_items (pgs_util.c)
 #   against emit_copy_vram's work item loops
+# pgs_copy_order_equiv : pgs_transfer_descriptor and pgs_copy_dispatches (pgs_util.c)
+#   against flush_transfer's copy descriptors and dispatch order
 # pgs_palette_lines_equiv : pgs_forwarded_palette_lines (pgs_util.c)
 #                     against the forwarded-palette line test it replaces:
 #                     two lines drawing a palette from a texture row.
@@ -276,6 +278,8 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_transfer_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_copy_items_equiv" "$DIR/pgs_copy_items_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_copy_items_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_copy_order_equiv" "$DIR/pgs_copy_order_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_copy_order_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_pass_tiling_equiv" "$DIR/pgs_pass_tiling_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_pass_tiling_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_upload_tex0_equiv" "$DIR/pgs_upload_tex0_equiv.cpp" "$DIR/pgs_util.o"
@@ -328,7 +332,7 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_palette_memo_equiv"
 	rm -f "$DIR/pgs_palette_memo.o" "$DIR/pgs_palette_memo_equiv"
 	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv" \
-	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_texture_levels_equiv" "$DIR/pgs_gif_handler_equiv" "$DIR/pgs_transfer_equiv" "$DIR/pgs_copy_items_equiv" "$DIR/pgs_pass_tiling_equiv" \
+	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_texture_levels_equiv" "$DIR/pgs_gif_handler_equiv" "$DIR/pgs_transfer_equiv" "$DIR/pgs_copy_items_equiv" "$DIR/pgs_copy_order_equiv" "$DIR/pgs_pass_tiling_equiv" \
 	      "$DIR/pgs_upload_tex0_equiv" "$DIR/pgs_instance_hazard_equiv" "$DIR/pgs_renderer_helpers_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
 	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
@@ -383,6 +387,8 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_transfer_equiv" 300000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_copy_items_equiv" "$DIR/pgs_copy_items_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_copy_items_equiv" 1000
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_copy_order_equiv" "$DIR/pgs_copy_order_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_copy_order_equiv" 5000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_pass_tiling_equiv" "$DIR/pgs_pass_tiling_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_pass_tiling_equiv"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_upload_tex0_equiv" "$DIR/pgs_upload_tex0_equiv.cpp" "$DIR/a_pgs_util.o"
@@ -435,7 +441,7 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500
 	rm -f "$DIR/a_pgs_palette_memo.o" "$DIR/a_pgs_palette_memo_equiv"
 	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv" \
-	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_texture_levels_equiv" "$DIR/a_pgs_gif_handler_equiv" "$DIR/a_pgs_transfer_equiv" "$DIR/a_pgs_copy_items_equiv" "$DIR/a_pgs_pass_tiling_equiv" \
+	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_texture_levels_equiv" "$DIR/a_pgs_gif_handler_equiv" "$DIR/a_pgs_transfer_equiv" "$DIR/a_pgs_copy_items_equiv" "$DIR/a_pgs_copy_order_equiv" "$DIR/a_pgs_pass_tiling_equiv" \
 	      "$DIR/a_pgs_upload_tex0_equiv" "$DIR/a_pgs_instance_hazard_equiv" "$DIR/a_pgs_renderer_helpers_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
 	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"

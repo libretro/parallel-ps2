@@ -150,6 +150,27 @@ uint32_t pgs_transfer_readback_bytes(uint64_t trxreg, uint64_t bitbltbuf, uint32
  * cached from. Returns PGS_COPY_CACHE_HAZARD_* flags. */
 uint32_t pgs_copy_cache_hazard(int candidate, int same_page, uint32_t *current, uint32_t *max);
 
+/* A VRAM copy's descriptor for the copy shaders, written straight into
+ * @out (the dispatch's constant data), from its BITBLTBUF, TRXPOS and
+ * TRXREG, where its host data starts (in qwords), its place in the
+ * flush (@dispatch_order), and its source (@source_bda, @source_size). */
+void pgs_transfer_descriptor(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, uint32_t host_offset_qwords,
+	uint32_t dispatch_order, uint64_t source_bda, uint32_t source_size, TransferDescriptor *out);
+
+/* A run of copies one dispatch takes: @range of them from @offset. */
+typedef struct pgs_copy_range
+{
+	uint32_t offset, range;
+} pgs_copy_range;
+
+/* The @count copies of pipeline keys @keys (and, where a dispatch binds
+ * one source buffer, sources @sources; NULL where it reads any), in
+ * dispatch order in @order: sorted by key then source, in the order they
+ * came within each (a stable merge sort, @scratch @count long), and the
+ * runs that share both in @ranges. Returns the number of runs. */
+uint32_t pgs_copy_dispatches(const uint32_t *keys, const uint64_t *sources, uint32_t count, uint32_t *order,
+	uint32_t *scratch, pgs_copy_range *ranges);
+
 /* The 8x8-pixel workgroups a VRAM copy of TRXREG @trxreg runs. */
 uint32_t pgs_copy_workgroups(uint64_t trxreg);
 
