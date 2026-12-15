@@ -403,9 +403,11 @@ The native-rate School (Daytime) control reached the stage on all eight
 retail revisions with the FPS unlock disabled. Both European revisions
 reported 50 Hz and all six other revisions reported 59.940055847 Hz
 across the 12 samples per revision. The sampled floor remained visible.
-European captures entered Arcade and the other captures entered
-Practice, so use the visuals as same-stage controls. Full motion and
-pause-menu comparisons still require matching the game mode and phase.
+The first European captures entered Arcade. Follow-up Cold Boot routes
+reached School in Practice on both European revisions at 50 and
+120 Hz. Both revisions retained the visible floor and Practice menu
+in the sampled pairs. These samples cover adjacent frames and leave
+longer motion and pause-menu sequences open.
 
 The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
 `0x000A8A00` for Korea and `0x000A4320` for both Europe revisions.
