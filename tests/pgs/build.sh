@@ -61,6 +61,9 @@
 # pgs_feedback_equiv : pgs_feedback_check (pgs_feedback.c) against the
 #                     update_color_feedback_state it replaces: textures at,
 #                     or straddling into, the frame and depth buffers.
+# pgs_prim_state_equiv : pgs_prim_state.c against drawing_kick_update_state
+#                     and its state vector: what a draw's registers make
+#                     of its primitives' state, texture words and record.
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
 #                     and rewrite_forwarded_clut_upload it replaces: CLUT
 #                     loads, and palettes read from the lines that drew them.
@@ -255,6 +258,10 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_clut_equiv" "$DIR/pgs_clut_equiv.cpp" "$DIR/pgs_clut.o" "$DIR/pgs_util.o"
 	"$DIR/pgs_clut_equiv"
 	rm -f "$DIR/pgs_clut.o" "$DIR/pgs_clut_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_prim_state.c" -o "$DIR/pgs_prim_state.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_prim_state_equiv" "$DIR/pgs_prim_state_equiv.cpp" "$DIR/pgs_prim_state.o"
+	"$DIR/pgs_prim_state_equiv"
+	rm -f "$DIR/pgs_prim_state.o" "$DIR/pgs_prim_state_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
 	"$DIR/pgs_palette_memo_equiv"
@@ -323,6 +330,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_clut_equiv" "$DIR/pgs_clut_equiv.cpp" "$DIR/a_pgs_clut.o" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_clut_equiv" 60000
 	rm -f "$DIR/a_pgs_clut.o" "$DIR/a_pgs_clut_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_prim_state.c" -o "$DIR/a_pgs_prim_state.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_prim_state_equiv" "$DIR/pgs_prim_state_equiv.cpp" "$DIR/a_pgs_prim_state.o"
+	qemu-aarch64 "$DIR/a_pgs_prim_state_equiv" 200000
+	rm -f "$DIR/a_pgs_prim_state.o" "$DIR/a_pgs_prim_state_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500
