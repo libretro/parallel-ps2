@@ -4096,59 +4096,12 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 	else
 		cmd.set_storage_buffer(0, 2, *buffers.gpu);
 
-	struct UploadInfo
-	{
-		uint32_t off_x, off_y;
-		uint32_t width, height;
-		uint32_t addr_block;
-		uint32_t stride_block;
-		uint32_t clut_offset;
-		uint32_t aem;
-		uint32_t ta0;
-		uint32_t ta1;
-		uint32_t instance;
-		uint32_t umsk, ufix, vmsk, vfix;
-	};
-
-	UploadInfo info = {};
-
-	info.off_x = desc.rect.x;
-	info.off_y = desc.rect.y;
-	info.clut_offset = uint32_t(desc.tex0.desc.CSA);
-	info.aem = uint32_t(desc.texa.desc.AEM);
-	info.ta0 = uint32_t(desc.texa.desc.TA0);
-	info.ta1 = uint32_t(desc.texa.desc.TA1);
-	info.instance = desc.palette_bank;
-	info.umsk = UINT32_MAX;
-	info.vmsk = UINT32_MAX;
-
-	bool s_region_repeat = uint32_t(desc.clamp.desc.WMS) == CLAMPBits::REGION_REPEAT;
-	bool t_region_repeat = uint32_t(desc.clamp.desc.WMT) == CLAMPBits::REGION_REPEAT;
-
-	if (s_region_repeat)
-	{
-		info.umsk = uint32_t(desc.clamp.desc.MINU);
-		info.ufix = uint32_t(desc.clamp.desc.MAXU);
-	}
-
-	if (t_region_repeat)
-	{
-		info.vmsk = uint32_t(desc.clamp.desc.MINV);
-		info.vfix = uint32_t(desc.clamp.desc.MAXV);
-	}
-
-	const struct
-	{
-		uint32_t addr, stride;
-	} table[] = {
-		{ uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width)), uint32_t(desc.tex0.desc.TBW) },
-		{ uint32_t(desc.miptbp1_3.desc.TBP1), uint32_t(desc.miptbp1_3.desc.TBW1) },
-		{ uint32_t(desc.miptbp1_3.desc.TBP2), uint32_t(desc.miptbp1_3.desc.TBW2) },
-		{ uint32_t(desc.miptbp1_3.desc.TBP3), uint32_t(desc.miptbp1_3.desc.TBW3) },
-		{ uint32_t(desc.miptbp4_6.desc.TBP1), uint32_t(desc.miptbp4_6.desc.TBW1) },
-		{ uint32_t(desc.miptbp4_6.desc.TBP2), uint32_t(desc.miptbp4_6.desc.TBW2) },
-		{ uint32_t(desc.miptbp4_6.desc.TBP3), uint32_t(desc.miptbp4_6.desc.TBW3) },
-	};
+	// The upload shader's registers (pgs_util.c).
+	static_assert(sizeof(pgs_upload_info) == 15 * sizeof(uint32_t), "the upload shader's registers");
+	pgs_upload_info info;
+	pgs_upload_info_init(desc.rect.x, desc.rect.y, desc.tex0.bits, desc.texa.bits, desc.clamp.bits, desc.palette_bank,
+	                     &info);
+	const uint32_t base0 = uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width));
 
 	cmd.enable_subgroup_size_control(false);
 	cmd.set_specialization_constant_mask(0xf);
@@ -4164,8 +4117,8 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 
 	for (uint32_t level = 0; level < levels; level++)
 	{
-		info.addr_block = table[level].addr;
-		info.stride_block = table[level].stride;
+		pgs_upload_level_source(level, base0, desc.tex0.bits, desc.miptbp1_3.bits, desc.miptbp4_6.bits,
+		                        &info.addr_block, &info.stride_block);
 		info.width = img.get_width(level);
 		info.height = img.get_height(level);
 
@@ -4196,22 +4149,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 			cmd.dispatch((info.width + 7) / 8, (info.height + 7) / 8, img.get_create_info().layers);
 
 		if (levels > 1)
-		{
-			if (s_region_repeat)
-			{
-				info.ufix >>= 1;
-				info.umsk >>= 1;
-			}
-
-			if (t_region_repeat)
-			{
-				info.vfix >>= 1;
-				info.vmsk >>= 1;
-			}
-
-			info.off_x >>= 1;
-			info.off_y >>= 1;
-		}
+			pgs_upload_info_next_level(&info, desc.clamp.bits);
 	}
 
 	cmd.set_specialization_constant_mask(0);

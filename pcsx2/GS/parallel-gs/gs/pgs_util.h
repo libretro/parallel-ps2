@@ -209,6 +209,38 @@ enum
  * loops have one. */
 uint32_t pgs_gif_packed_handler(uint32_t flg, uint32_t nloop, uint32_t nreg, uint64_t regs, uint32_t prim_type);
 
+/* A texture upload's push constants (the upload shader's registers): its
+ * offset, size and source of the level being uploaded, CSA, TEXA's AEM,
+ * TA0 and TA1, the palette bank, and REGION_REPEAT's masks and fixes
+ * (UINT32_MAX and 0 for an axis that does not repeat by region). */
+typedef struct pgs_upload_info
+{
+	uint32_t off_x, off_y;
+	uint32_t width, height;
+	uint32_t addr_block;
+	uint32_t stride_block;
+	uint32_t clut_offset;
+	uint32_t aem;
+	uint32_t ta0;
+	uint32_t ta1;
+	uint32_t instance;
+	uint32_t umsk, ufix, vmsk, vfix;
+} pgs_upload_info;
+
+/* The registers of an upload from (@off_x, @off_y) of TEX0 @tex0, TEXA
+ * @texa and CLAMP @clamp, on palette bank @bank. */
+void pgs_upload_info_init(uint32_t off_x, uint32_t off_y, uint64_t tex0, uint64_t texa, uint64_t clamp, uint32_t bank,
+	pgs_upload_info *info);
+
+/* Mip @level's base block and stride: @base0 and TEX0's TBW for level 0,
+ * MIPTBP1's and MIPTBP2's after. */
+void pgs_upload_level_source(uint32_t level, uint32_t base0, uint64_t tex0, uint64_t miptbp1, uint64_t miptbp2,
+	uint32_t *addr_block, uint32_t *stride_block);
+
+/* The registers moved on to the next mip level: offset and
+ * REGION_REPEAT's masks and fixes halved. */
+void pgs_upload_info_next_level(pgs_upload_info *info, uint64_t clamp);
+
 /* A texture's TEX1 as its upload sees it: only MXL kept (LCM, MMAG, MMIN,
  * MTBA, L and K only affect shading). */
 uint64_t pgs_texture_upload_tex1(uint64_t tex1);

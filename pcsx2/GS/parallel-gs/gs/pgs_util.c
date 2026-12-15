@@ -1442,3 +1442,69 @@ uint32_t pgs_copy_dispatches(const uint32_t *keys, const uint64_t *sources, uint
 	}
 	return runs;
 }
+
+/* CLAMP: WMS 0:2, WMT 2:2, MINU 4:10, MAXU 14:10, MINV 24:10, MAXV 34:10 */
+#define PGS_UPLOAD_REGION_REPEAT 3u
+
+void pgs_upload_info_init(uint32_t off_x, uint32_t off_y, uint64_t tex0, uint64_t texa, uint64_t clamp, uint32_t bank,
+	pgs_upload_info *info)
+{
+	info->off_x = off_x;
+	info->off_y = off_y;
+	info->width = info->height = 0;
+	info->addr_block = info->stride_block = 0;
+	info->clut_offset = (uint32_t)(tex0 >> 56) & 31u;
+	/* TEXA: TA0 0:8, AEM 15, TA1 32:8 */
+	info->aem = (uint32_t)(texa >> 15) & 1u;
+	info->ta0 = (uint32_t)texa & 0xffu;
+	info->ta1 = (uint32_t)(texa >> 32) & 0xffu;
+	info->instance = bank;
+	info->umsk = UINT32_MAX;
+	info->ufix = 0;
+	info->vmsk = UINT32_MAX;
+	info->vfix = 0;
+	if (((uint32_t)clamp & 3u) == PGS_UPLOAD_REGION_REPEAT)
+	{
+		info->umsk = (uint32_t)(clamp >> 4) & 0x3ffu;
+		info->ufix = (uint32_t)(clamp >> 14) & 0x3ffu;
+	}
+	if (((uint32_t)(clamp >> 2) & 3u) == PGS_UPLOAD_REGION_REPEAT)
+	{
+		info->vmsk = (uint32_t)(clamp >> 24) & 0x3ffu;
+		info->vfix = (uint32_t)(clamp >> 34) & 0x3ffu;
+	}
+}
+
+void pgs_upload_level_source(uint32_t level, uint32_t base0, uint64_t tex0, uint64_t miptbp1, uint64_t miptbp2,
+	uint32_t *addr_block, uint32_t *stride_block)
+{
+	if (level == 0)
+	{
+		*addr_block = base0;
+		*stride_block = (uint32_t)(tex0 >> 14) & 63u;
+	}
+	else
+	{
+		/* three levels to a register: TBP 14 bits, TBW 6, at 20-bit steps */
+		const uint64_t reg = level <= 3 ? miptbp1 : miptbp2;
+		const uint32_t shift = ((level - 1) % 3) * 20;
+		*addr_block = (uint32_t)(reg >> shift) & 0x3fffu;
+		*stride_block = (uint32_t)(reg >> (shift + 14)) & 63u;
+	}
+}
+
+void pgs_upload_info_next_level(pgs_upload_info *info, uint64_t clamp)
+{
+	if (((uint32_t)clamp & 3u) == PGS_UPLOAD_REGION_REPEAT)
+	{
+		info->ufix >>= 1;
+		info->umsk >>= 1;
+	}
+	if (((uint32_t)(clamp >> 2) & 3u) == PGS_UPLOAD_REGION_REPEAT)
+	{
+		info->vfix >>= 1;
+		info->vmsk >>= 1;
+	}
+	info->off_x >>= 1;
+	info->off_y >>= 1;
+}
