@@ -21,6 +21,23 @@ int main(void){
    ram[at]^=1;assert(!TRY(1,0,0));ram[at]^=1;
   }
   assert(!writes);
+  assert(!ttt_theater_loading(p->crc,ram,sizeof ram));
+  for(j=0;j<16;j++){
+   unsigned setup=p->original[26]&65535u;
+   store(p->phase,j);
+   assert(ttt_theater_loading(p->crc,ram,sizeof ram)==(j==setup || j==setup+1));
+  }
+  store(p->phase,p->original[26]&65535u);
+  assert(!ttt_theater_loading(0,ram,sizeof ram));
+  assert(!ttt_theater_loading(p->crc,ram,sizeof ram-1));
+  store(p->screen,12);assert(!ttt_theater_loading(p->crc,ram,sizeof ram));
+  store(p->screen,13);
+  for(j=0;j<137;j++){
+   unsigned at=j<116?a-48+j:p->label+j-116;
+   ram[at]^=1;assert(!ttt_theater_loading(p->crc,ram,sizeof ram));ram[at]^=1;
+  }
+  store(p->phase,1);writes=0;
+
   for(j=0;j<20;j++){
    store(p->screen,j);
    if(j!=13)assert(!TRY(1,0,0));

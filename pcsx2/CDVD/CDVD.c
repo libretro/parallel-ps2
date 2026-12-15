@@ -67,6 +67,8 @@ static u32 s_mecha_version = 0;
 
 /* EmuConfig.Speedhacks.fastCDVD, from cdvdApplySettings */
 static bool s_fast_cdvd;
+#include "TTTTheaterRead.h"
+
 static bool s_ttt_cache;
 static bool s_ttt_cache_media;
 static const TttMemoryProfile* s_ttt_cache_profile;
@@ -93,6 +95,7 @@ bool cdvdRestoreTTTCache(u32 crc)
 }
 static void cdvdClearTTTCache(void)
 {
+	cdvdSetTTTTheater(0);
 	if (s_ttt_cache && eeMem)
 		ttt_xram_clear(eeMem->Main);
 	s_ttt_cache_media = false;
@@ -156,7 +159,7 @@ static void CDVDSECTORREADY_INT(u32 eCycle)
 	if (psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady))
 		return;
 
-	if (s_fast_cdvd)
+	if (s_fast_cdvd && !theater_command())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 			eCycle *= 0.05f;
@@ -169,7 +172,7 @@ static void CDVDREAD_INT(u32 eCycle)
 {
 	/* Give it an arbitary FAST value. Good for ~5000kb/s in ULE when copying a file from CDVD to HDD */
 	/* Keep long seeks out though, as games may try to push dmas while seeking. (Tales of the Abyss) */
-	if (s_fast_cdvd)
+	if (s_fast_cdvd && !theater_command())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 			eCycle *= 0.05f;
@@ -957,6 +960,7 @@ void cdvdReset(void)
 
 bool cdvdFreeze(SaveStateBase *s)
 {
+	if (SaveState_IsLoading(s)) cdvdSetTTTTheater(0);
 	if (!(SaveState_FreezeTag(s, "cdvd")))
 		return false;
 
@@ -1249,7 +1253,7 @@ void cdvdSectorReady(void)
 		cdvd.nextSectorsBuffered++;
 
 	if (cdvd.nextSectorsBuffered < 16)
-		CDVDSECTORREADY_INT(cdvd.ReadTime);
+		CDVDSECTORREADY_INT(theater_command() ? 128u : cdvd.ReadTime);
 	else if (!cdvd.Reading)
 		cdvdUpdateStatus(CDVD_STATUS_PAUSE);
 }
@@ -1386,7 +1390,7 @@ void cdvdReadInterrupt(void)
 		}
 
 		cdvd.nextSectorsBuffered--;
-		CDVDSECTORREADY_INT(cdvd.ReadTime);
+		CDVDSECTORREADY_INT(theater_command() ? 128u : cdvd.ReadTime);
 
 		cdvd.CurrentSector++;
 		cdvd.SeekToSector++;
@@ -1396,7 +1400,12 @@ void cdvdReadInterrupt(void)
 			/* The sector data has just landed via DMA.  Let the completion */
 			/* interrupt arrive on its own a moment later, the way the real */
 			/* drive orders things (see the note at the top of this function). */
-			CDVDREAD_INT(1024);
+			if (theater_end && cdvd.SeekToSector == theater_end)
+            {
+                theater_first = theater_end = 0;
+                PSX_INT(IopEvt_CdvdRead, 1024);
+            }
+            else CDVDREAD_INT(1024);
 			/* Timing issues on command end */
 			/* Star Ocean (1.1 Japan) expects the DMA to end and interrupt at least 128 or more cycles before the CDVD command ends. */
 			/* However the time required seems to increase slowly, so delaying the end of the command is not the solution. */
@@ -1416,9 +1425,9 @@ void cdvdReadInterrupt(void)
 			return;
 		}
 		if (cdvd.nextSectorsBuffered)
-			CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
+			CDVDREAD_INT((theater_command() ? 128u : (cdvd.BlockSize / 4) * 12));
 		else
-			CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((cdvd.BlockSize / 4) * 12));
+			CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((theater_command() ? 128u : (cdvd.BlockSize / 4) * 12)));
 		return;
 	}
 
@@ -1426,13 +1435,13 @@ void cdvdReadInterrupt(void)
 	cdvd.Reading = 1;
 	cdvd.ReadErr = cdvdReadTrackCached(cdvd.CurrentSector, cdvd.ReadMode);
 	if (cdvd.nextSectorsBuffered)
-		CDVDREAD_INT((cdvd.BlockSize / 4) * 12);
+		CDVDREAD_INT((theater_command() ? 128u : (cdvd.BlockSize / 4) * 12));
 	else
-		CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((cdvd.BlockSize / 4) * 12));
+		CDVDREAD_INT(psxRemainingCycles(IopEvt_CdvdSectorReady) + ((theater_command() ? 128u : (cdvd.BlockSize / 4) * 12)));
 }
 
 /* Returns the number of IOP cycles until the event completes. */
-static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_to_CLV)
+static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_to_CLV, bool data_read)
 {
 	uint delta;
 	uint seektime = 0;
@@ -1455,6 +1464,15 @@ static uint cdvdStartSeek(uint newsector, CDVD_MODE_TYPE mode, bool transition_t
 	cdvd.RotSpeed = cdvdRotationTime(mode);
 
 	cdvd.ReadTime = cdvdBlockReadTime(mode);
+	if (data_read && theater_read(newsector))
+	{
+		cdvdUpdateStatus(CDVD_STATUS_SEEK);
+		cdvd.Spinning = true;
+		cdvd.nextSectorsBuffered = 0;
+		psxRegs.interrupt &= ~(1 << IopEvt_CdvdSectorReady);
+		CDVDSECTORREADY_INT(128u);
+		return 128u;
+	}
 	if (cdvdTTTSector(newsector))
 	{
 		/* Cached data still goes through the normal DMA and completion IRQ. */
@@ -1873,6 +1891,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 		return;
 	}
 
+	theater_first = theater_end = 0;
 	cdvd.nCommand = rt;
 	cdvd.AbortRequested = false;
 
@@ -1899,7 +1918,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 
 			/* Seek to sector zero.  The cdvdStartSeek function will simulate */
 			/* spinup times if needed. */
-			CDVD_INT(cdvdStartSeek(0, ((CDVD_MODE_TYPE)(cdvdIsDVD())), false));
+			CDVD_INT(cdvdStartSeek(0, ((CDVD_MODE_TYPE)(cdvdIsDVD())), false, false));
 			/* Might not seek, but makes sense since it does move to the inner most track */
 			/* It's only temporary until the interrupt anyway when it sets itself ready */
 			cdvdUpdateStatus(CDVD_STATUS_SEEK);
@@ -1935,7 +1954,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 			 * the read commands do, not through a pointer that the buffer's
 			 * place in the struct need not align. */
 			memcpy(&sector, cdvd.NCMDParamBuff + 0, sizeof(u32));
-			CDVD_INT(cdvdStartSeek(sector, ((CDVD_MODE_TYPE)(cdvdIsDVD())), false));
+			CDVD_INT(cdvdStartSeek(sector, ((CDVD_MODE_TYPE)(cdvdIsDVD())), false, false));
 			cdvdUpdateStatus(CDVD_STATUS_SEEK);
 			break;
 		}
@@ -2027,7 +2046,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 				break;
 			}
 
-			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, ((CDVD_MODE_TYPE)(cdvdIsDVD())), !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl & CDVD_SPINDLE_CAV)));
+			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, ((CDVD_MODE_TYPE)(cdvdIsDVD())), !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl & CDVD_SPINDLE_CAV), true));
 
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */
@@ -2112,7 +2131,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 				break;
 			}
 
-			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_CDROM, !(cdvd.SpindlCtrl& CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV)));
+			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_CDROM, !(cdvd.SpindlCtrl& CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV), true));
 
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */
@@ -2194,7 +2213,7 @@ static void cdvdWrite04(u8 rt) /* NCOMMAND */
 				break;
 			}
 
-			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_DVDROM, !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV)));
+			CDVDREAD_INT(cdvdStartSeek(cdvd.SeekToSector, MODE_DVDROM, !(cdvd.SpindlCtrl & CDVD_SPINDLE_CAV) && (oldSpindleCtrl& CDVD_SPINDLE_CAV), true));
 
 			/* Read-ahead by telling CDVD about the track now. */
 			/* This helps improve performance on actual from-cd emulation */

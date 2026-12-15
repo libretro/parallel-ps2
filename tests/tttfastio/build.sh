@@ -13,3 +13,6 @@ ${CC:-cc} -std=gnu89 -O1 -g -D__LIBRETRO__ -Werror=declaration-after-statement \
 
 ${CC:-cc} -std=c99 -O1 -Wall -Wextra -Werror $FLAGS "$DIR/theater.c" -o "$TMP/theater"
 "$TMP/theater"
+
+${CC:-cc} -std=c99 -O1 -Wall -Wextra -Werror $FLAGS "$DIR/drive.c" -o "$TMP/drive"
+"$TMP/drive"

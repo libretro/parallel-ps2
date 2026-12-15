@@ -773,3 +773,29 @@ and all 32 before/after images per disc were byte-identical to baseline.
 Start a fresh session to install the new shim. States with the complete
 previous shim retain it because a saved return address may still point
 inside it. USA 2.00 uses a different path.
+
+### Fast I/O timing for Theater ending reads
+
+The ending loader now shortens actual drive waits as well as bypassing
+the loading prompt. Enable Fast I/O Auto with a disc image. No expansion
+memory is required by the read scheduler. The eight retail profiles use
+their own screen, phase and instruction checks. Only the setup phase and
+its successor are eligible. The drive checks the current game, data mode,
+request length and the entire sector range against TEKKEN.BIN. It still
+reads each block and completes DMA before issuing the separate completion
+interrupt. The shortened interval is 128 IOP cycles. Fast CD/DVD does
+not scale it or the 1024-cycle command completion delay. Unrelated reads
+keep the ordinary drive policy. A state load drops transient eligibility
+for a pending command and the next eligible command checks the file again.
+
+On the USA 2.00 Jun route above, the first visible frame with Auto was
+output 178 with Fast CD/DVD both disabled and enabled, 0.65 seconds after
+selection. Off reached 566 and 257 respectively. All overlapping scene
+pictures and six aligned stereo audio windows matched each control.
+This is a shorter transition with no loading text, not zero loading time.
+The game still computes three setup histories before playback. Do not
+skip those calculations based on a matching first picture alone.
+Other revisions have profile tests, not equivalent ending captures.
+The runtime comparison used 1c64d19 plus the read changes before the
+separate CRTC refactor. The drive helpers were moved into an included
+header for the same-source host tests.

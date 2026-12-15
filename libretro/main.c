@@ -3514,11 +3514,12 @@ static void patch_manager_apply_rr5_code(void)
 static void patch_manager_apply_ttt(void)
 {
  /* Reconcile after state loads as well as at the normal EE patch boundary. */
- int theater_change = ttt_theater_transition(ElfCRC, eeMem->Main, ps2_exposed_ram,
-  setting_ttt_fast_io_auto && lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC,
-   "Auto", ttt_fast_io_image_path()), cpuRegs.pc,
+ int fast_io = setting_ttt_fast_io_auto &&
+  lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC, "Auto", ttt_fast_io_image_path());
+ ttt_theater_transition(ElfCRC, eeMem->Main, ps2_exposed_ram, fast_io, cpuRegs.pc,
   cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch);
- (void)theater_change;
+ cdvdSetTTTTheater(fast_io && ttt_theater_loading(ElfCRC, eeMem->Main, ps2_exposed_ram)
+  ? ElfCRC : 0);
  lrps2_patch_manager_ttt_texture_detail(ElfCRC, setting_ttt_graphics,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 

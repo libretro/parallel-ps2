@@ -11,6 +11,28 @@ static const TttTheaterProfile ttt_theater_profiles[] = {
 #include "ttt_theater_profiles.inc"
 };
 
+/* Only the ending setup and stream priming phases, never playback.
+ * The immediate loaded just before the retail phase store is the
+ * setup phase for this exact revision. */
+static inline int ttt_theater_loading(uint32_t crc, const unsigned char *ram, size_t size)
+{
+ size_t i;
+ if (!ram || size < 0x02000000u) return 0;
+ for (i=0;i<sizeof(ttt_theater_profiles)/sizeof(ttt_theater_profiles[0]);i++) {
+  const TttTheaterProfile *p=ttt_theater_profiles+i;
+  uint32_t screen;
+  uint16_t phase, setup;
+  if (crc!=p->crc) continue;
+  memcpy(&screen,ram+p->screen,4);
+  memcpy(&phase,ram+p->phase,2);
+  setup=(uint16_t)p->original[26];
+  return screen==13 && (phase==setup || phase==setup+1) &&
+   !memcmp(ram+p->pc-48,p->original,sizeof(p->original)) &&
+   !memcmp(ram+p->label,"%F%S%H%V%cLOADING...",21);
+ }
+ return 0;
+}
+
 /* Called only with EE execution stopped. Never replace a live branch pair. */
 static int ttt_theater_transition(uint32_t crc, const unsigned char *ram, size_t size,
  int enabled, uint32_t pc, uint32_t epc, void (*write_word)(uint32_t,uint32_t))
