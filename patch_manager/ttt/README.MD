@@ -68,7 +68,8 @@ domain while the cache owns its upper-RAM reservation.
 
 ## IOP RAM: larger file-read buffers
 
-**Fast I/O = Auto** follows **Fast CD/DVD Access**. The ordinary supported path
+**Fast I/O = Auto** works with **Fast CD/DVD Access** enabled or disabled.
+On supported disc images, the ordinary Fast I/O path
 raises large file reads from **128 sectors / 256 KiB** to **144 sectors /
 288 KiB**, within the original driver buffer geometry.
 
@@ -582,13 +583,15 @@ independently. Fast I/O Off retains the 256-KiB limit.
 A native-rate cold-boot matrix verified the actual IOP instructions with
 both settings independently toggled on all eight retail revisions.
 The test used retail RAM and Expansion RAM Off. This verifies option
-independence and module limits. Loading-screen removal has yet to be
-verified.
+independence and module limits. See the Theater tests below for the
+separate in-engine ending transition.
 
 ## Configuration and states
 
-For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged
-file-read limits, also select Fast I/O Auto and Fast CD/DVD Access. For enhanced
+For larger reads on stock RAM, select Fast I/O Auto. Fast CD/DVD Access
+can stay off. For the EE cache, select TOOL and Expansion RAM Enhancements
+Auto. The larger bank tier also needs Fast I/O Auto and a verified driver.
+For enhanced
 progressive output and GS backing, select Display Enhancements AUTO/MAX/MAX FX
 and a progressive Display Output Hint, using Vulkan or paraLLEl-GS.
 **Restart content after changing these boot options.**

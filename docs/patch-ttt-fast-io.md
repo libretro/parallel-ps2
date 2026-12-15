@@ -1,7 +1,7 @@
 # Tekken Tag Tournament: Fast I/O
 
-Patch Manager offers `Auto` (default) and `OFF`. `Auto` requires the active
-Fast CD/DVD Access setting. Restart content after changing either setting.
+Patch Manager offers `Auto` (default) and `OFF`. `Auto` works with Fast CD/DVD
+Access enabled or disabled. Restart content after changing these boot options.
 SLUS-20001, executable CRC `67454C1E`, is supported in both System Memory
 configurations, with Expansion RAM Enhancements either Auto or Off. It does
 not require System HLE Emulation.
@@ -36,9 +36,10 @@ matched both the unpatched path and original disc. This demonstrates reduced
 command overhead, not a fixed percentage improvement in total loading time.
 
 The existing Fast CD/DVD Access option already shortens ordinary scheduled
-read/sector delays to five percent, retaining its long-seek exceptions. Fast
-I/O complements that behavior; it does not invent a new drive-speed multiplier
-or change the gameplay vertical-blank wait.
+read/sector delays to five percent, retaining its long-seek exceptions. This
+setting does not control Fast I/O eligibility or block sizes. Fast I/O also
+shortens verified Theater ending reads on its own schedule. Fast CD/DVD
+Access does not scale those reads. See the [Theater tests](../patch_manager/ttt/README.MD#fast-io-timing-for-theater-ending-reads).
 
 ## Implementation and ownership proof
 
@@ -79,8 +80,8 @@ the existing 64MiB EE sector cache either enabled or disabled. On cache hits,
 the cache can eliminate backend reads/seeks while the larger cap reduces
 remaining driver command overhead. Cold misses still follow the drive.
 
-With all four prerequisites active (Fast I/O Auto, Fast CD/DVD Access,
-actual 128MB EE + 8MB IOP memory, and Expansion RAM Enhancements), a separately
+With Fast I/O Auto, actual 128MB EE + 8MB IOP memory and Expansion RAM
+Enhancements active, a separately
 verified tier can use two dedicated 512 KiB file banks and 256-sector chunks.
 It first recognizes the exact SYS1.1 and MODLOAD1.1 implementations/layout
 captured from the supported USA boot. Other kernels retain the base tier.
