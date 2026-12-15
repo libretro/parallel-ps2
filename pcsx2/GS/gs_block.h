@@ -83,6 +83,53 @@ static const gs_block_mask gs_block_w4mask = {{0, 4, 8, 12, 2, 6, 10, 14, 1, 5, 
 static const gs_block_mask gs_block_palvec_mask = {{0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15}};
 static const gs_block_mask gs_block_avx2_r8mask1 = {{0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15}};
 static const gs_block_mask gs_block_avx2_r8mask2 = {{1, 5, 9, 13, 0, 4, 8, 12, 3, 7, 11, 15, 2, 6, 10, 14}};
+
+/* The fixed byte shuffles by their masks. pshufb (SSSE3 on, tbl on NEON)
+ * takes each in one instruction; SSE2 has no byte shuffle, and its
+ * gs_v4i_shuffle8 is a loop through memory, so these are what each mask
+ * is in unpacks and word shuffles there: a few instructions in
+ * registers, no stack. */
+#if defined(GS_VEC_X86) && !defined(GS_VEC_CAN_SSE41) && !defined(__SSSE3__)
+#define GS_BLOCK_SSE2_SHUFFLES 1
+#endif
+
+/* gs_block_r4mask: bytes 0 8 4 12  1 9 5 13  2 10 6 14  3 11 7 15 */
+GS_BLOCK_INLINE gs_vec4i gs_block_shuffle_r4(gs_vec4i v)
+{
+#ifdef GS_BLOCK_SSE2_SHUFFLES
+	v = _mm_unpacklo_epi8(v, _mm_srli_si128(v, 8));  /* 0 8 1 9 2 10 3 11 4 12 5 13 ... */
+	return _mm_unpacklo_epi16(v, _mm_srli_si128(v, 8));
+#else
+	return gs_v4i_shuffle8(v, gs_block_r4mask.v);
+#endif
+}
+
+/* gs_block_r8mask: bytes 0 4 2 6 8 12 10 14  1 5 3 7 9 13 11 15 */
+GS_BLOCK_INLINE gs_vec4i gs_block_shuffle_r8(gs_vec4i v)
+{
+#ifdef GS_BLOCK_SSE2_SHUFFLES
+	/* the even bytes and the odd ones as words, each in word order
+	 * 0 2 1 3 4 6 5 7, packed back (no value is over 255) */
+	gs_vec4i e = _mm_and_si128(v, _mm_set1_epi16(0x00ff));
+	gs_vec4i o = _mm_srli_epi16(v, 8);
+	e = _mm_shufflehi_epi16(_mm_shufflelo_epi16(e, _MM_SHUFFLE(3, 1, 2, 0)), _MM_SHUFFLE(3, 1, 2, 0));
+	o = _mm_shufflehi_epi16(_mm_shufflelo_epi16(o, _MM_SHUFFLE(3, 1, 2, 0)), _MM_SHUFFLE(3, 1, 2, 0));
+	return _mm_packus_epi16(e, o);
+#else
+	return gs_v4i_shuffle8(v, gs_block_r8mask.v);
+#endif
+}
+
+/* gs_block_palvec_mask: the 4x4 byte transpose */
+GS_BLOCK_INLINE gs_vec4i gs_block_shuffle_palvec(gs_vec4i v)
+{
+#ifdef GS_BLOCK_SSE2_SHUFFLES
+	v = _mm_unpacklo_epi8(v, _mm_srli_si128(v, 8));
+	return _mm_unpacklo_epi8(v, _mm_srli_si128(v, 8));
+#else
+	return gs_v4i_shuffle8(v, gs_block_palvec_mask.v);
+#endif
+}
 static const gs_block_mask gs_block_avx2_w8mask1 = {{0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15}};
 static const gs_block_mask gs_block_avx2_w8mask2 = {{4, 0, 12, 8, 5, 1, 13, 9, 6, 2, 14, 10, 7, 3, 15, 11}};
 
@@ -584,12 +631,11 @@ GS_BLOCK_INLINE void gs_block_read_column8(int i, const u8* src, u8* dst, int ds
 	GS_BLOCK_STOREH8(&dst[dstpitch * 3], v1);
 #else
 	const gs_vec4i* s  = (const gs_vec4i*)src;
-	const gs_vec4i msk = gs_block_r8mask.v;
 	const int o        = (i & 1) == 0 ? 0 : 2;
-	gs_vec4i v0        = gs_v4i_shuffle8(s[i * 4 + (0 ^ o)], msk);
-	gs_vec4i v1        = gs_v4i_shuffle8(s[i * 4 + (1 ^ o)], msk);
-	gs_vec4i v2        = gs_v4i_shuffle8(s[i * 4 + (2 ^ o)], msk);
-	gs_vec4i v3        = gs_v4i_shuffle8(s[i * 4 + (3 ^ o)], msk);
+	gs_vec4i v0        = gs_block_shuffle_r8(s[i * 4 + (0 ^ o)]);
+	gs_vec4i v1        = gs_block_shuffle_r8(s[i * 4 + (1 ^ o)]);
+	gs_vec4i v2        = gs_block_shuffle_r8(s[i * 4 + (2 ^ o)]);
+	gs_vec4i v3        = gs_block_shuffle_r8(s[i * 4 + (3 ^ o)]);
 	GS_BLOCK_SW16(v0, v1, v2, v3);
 	GS_BLOCK_SW32(v0, v1, v3, v2);
 	gs_v4i_store(&dst[dstpitch * 0], v0);
@@ -625,7 +671,6 @@ GS_BLOCK_INLINE void gs_block_read_column4(int i, const u8* src, u8* dst, int ds
 	GS_BLOCK_STOREH8(&dst[dstpitch * 3], v1);
 #else
 	const gs_vec4i* s  = (const gs_vec4i*)src;
-	const gs_vec4i msk = gs_block_r4mask.v;
 	gs_vec4i v0        = s[i * 4 + 0];
 	gs_vec4i v1        = s[i * 4 + 1];
 	gs_vec4i v2        = s[i * 4 + 2];
@@ -648,10 +693,10 @@ GS_BLOCK_INLINE void gs_block_read_column4(int i, const u8* src, u8* dst, int ds
 		r2 = GS_V4I_SHUFFLE2(v1, v3, GS_BLOCK_XZXZ);
 		r3 = GS_V4I_SHUFFLE2(v1, v3, GS_BLOCK_YWYW);
 	}
-	gs_v4i_store(&dst[dstpitch * 0], gs_v4i_shuffle8(r0, msk));
-	gs_v4i_store(&dst[dstpitch * 1], gs_v4i_shuffle8(r1, msk));
-	gs_v4i_store(&dst[dstpitch * 2], gs_v4i_shuffle8(r2, msk));
-	gs_v4i_store(&dst[dstpitch * 3], gs_v4i_shuffle8(r3, msk));
+	gs_v4i_store(&dst[dstpitch * 0], gs_block_shuffle_r4(r0));
+	gs_v4i_store(&dst[dstpitch * 1], gs_block_shuffle_r4(r1));
+	gs_v4i_store(&dst[dstpitch * 2], gs_block_shuffle_r4(r2));
+	gs_v4i_store(&dst[dstpitch * 3], gs_block_shuffle_r4(r3));
 #endif
 }
 
@@ -937,10 +982,10 @@ GS_BLOCK_INLINE gs_vec4i gs_block_expand16h(int aem, gs_vec4i c, gs_vec4i ta0, g
  * (byte k of every entry in p[k]), for byte shuffles to look up */
 GS_BLOCK_INLINE void gs_block_pal_vecs(const u32* pal, gs_vec4i* p0, gs_vec4i* p1, gs_vec4i* p2, gs_vec4i* p3)
 {
-	gs_vec4i a = gs_v4i_shuffle8(gs_v4i_load(pal + 0), gs_block_palvec_mask.v);
-	gs_vec4i b = gs_v4i_shuffle8(gs_v4i_load(pal + 4), gs_block_palvec_mask.v);
-	gs_vec4i c = gs_v4i_shuffle8(gs_v4i_load(pal + 8), gs_block_palvec_mask.v);
-	gs_vec4i d = gs_v4i_shuffle8(gs_v4i_load(pal + 12), gs_block_palvec_mask.v);
+	gs_vec4i a = gs_block_shuffle_palvec(gs_v4i_load(pal + 0));
+	gs_vec4i b = gs_block_shuffle_palvec(gs_v4i_load(pal + 4));
+	gs_vec4i c = gs_block_shuffle_palvec(gs_v4i_load(pal + 8));
+	gs_vec4i d = gs_block_shuffle_palvec(gs_v4i_load(pal + 12));
 	GS_BLOCK_SW32(a, b, c, d);
 	GS_BLOCK_SW64(a, b, c, d);
 	*p0 = a;
