@@ -63,6 +63,7 @@ static const QueueIndices queue_flush_order[] = {
 
 Device::Device()
 {
+	granite_device_features_init(&ext);
 	compute_records = static_cast<ComputePipelineRecord *>(
 			calloc(COMPUTE_PIPELINE_RECORDS, sizeof(ComputePipelineRecord)));
 	graphics_records = static_cast<GraphicsPipelineRecord *>(

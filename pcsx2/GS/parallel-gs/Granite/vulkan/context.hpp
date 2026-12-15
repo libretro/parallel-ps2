@@ -23,6 +23,7 @@
 #pragma once
 
 #include "vulkan_headers.hpp"
+#include "device_features.h"
 #include "logging.hpp"
 #include "vulkan_common.hpp"
 #include <memory>
@@ -30,50 +31,8 @@
 
 namespace Vulkan
 {
-struct DeviceFeatures
-{
-	bool exposes_mesh_shader = false;
-	bool supports_memory_budget = false;
-	bool supports_format_feature_flags2 = false;
-	bool supports_tooling_info = false;
-
-	VkPhysicalDeviceFeatures enabled_features = {};
-
-	VkPhysicalDeviceVulkan11Features vk11_features = {};
-	VkPhysicalDeviceVulkan12Features vk12_features = {};
-	VkPhysicalDeviceVulkan13Features vk13_features = {};
-	VkPhysicalDeviceVulkan14Features vk14_features = {};
-	VkPhysicalDeviceVulkan11Properties vk11_props = {};
-	VkPhysicalDeviceVulkan12Properties vk12_props = {};
-	VkPhysicalDeviceVulkan13Properties vk13_props = {};
-
-	// EXT
-	VkPhysicalDeviceMemoryPriorityFeaturesEXT memory_priority_features = {};
-	VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable_device_local_memory_features = {};
-
-	// Vendor
-	VkPhysicalDeviceDescriptorPoolOverallocationFeaturesNV descriptor_pool_overallocation_features = {};
-
-	/* On a Vulkan 1.1 device, the extensions behind what paraLLEl-GS
-	 * needs of 1.2, promoted into vk11_features and vk12_features. */
-	VkPhysicalDevice16BitStorageFeatures storage_16bit_features = {};
-	VkPhysicalDevice8BitStorageFeatures storage_8bit_features = {};
-	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing_features = {};
-	VkPhysicalDeviceTimelineSemaphoreFeatures timeline_semaphore_features = {};
-	VkPhysicalDeviceBufferDeviceAddressFeatures buffer_device_address_features = {};
-	VkPhysicalDeviceScalarBlockLayoutFeatures scalar_block_layout_features = {};
-
-	// Fallback feature structs (Vulkan 1.3)
-	VkPhysicalDeviceSubgroupSizeControlFeatures subgroup_size_control_features = {};
-	VkPhysicalDeviceSynchronization2Features sync2_features = {};
-
-	VkDriverId driver_id = {};
-
-	// References Vulkan::Context.
-
-	uint32_t instance_api_core_version = VK_API_VERSION_1_1;
-	uint32_t device_api_core_version = VK_API_VERSION_1_1;
-};
+/* (device_features.h) */
+typedef granite_device_features DeviceFeatures;
 
 enum VendorID
 {
