@@ -34,6 +34,16 @@ int main(void)
   assert(p && n==4426 && bn==n);
   assert(word(p,n,0x3577b0u)==0x0C03E904u);
   assert(word(p,n,0xf8478u)==(0x24030000u|fps));
+  /* The USA 1.00 floor matrices keep their live owner at each phase. */
+  assert(word(p,n,0xf8710u)==0u);
+  assert(word(p,n,0xf8b94u)==0x12E30066u);
+  assert(word(p,n,0xf9ee0u)==0x1000FFF9u);
+  assert(word(p,n,0xf9ec8u)==0x8C680010u);
+  assert(word(p,n,0xf898cu)==0xC463CD00u);
+  assert(word(base,bn,0xf8710u)==0x51000061u);
+  assert(word(base,bn,0xf8b94u)==0x12E30390u);
+  assert(word(base,bn,0xf9ee0u)==0x10000031u);
+  assert(word(base,bn,0xf898cu)==0xC463CC00u);
   for(i=0;i<sizeof(table)/sizeof(table[0]);i++)
    assert(word(p,n,table[i])==word(base,bn,table[i])-0x100u);
   for(i=0xfa3e0u;i<0xfa408u;i+=4)

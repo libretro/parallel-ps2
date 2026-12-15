@@ -478,6 +478,18 @@ Europe v1.00 image-count difference occurred before School, with equal
 per-output image counts thereafter. These route checks leave complete
 motion and savestate parity open.
 
+### USA v1.00 unlocked floor
+
+Keep the live floor matrices in place by bypassing their snapshot
+producer, replay and restore branches together. Correct the relocated
+camera guard's address at the same time. The School floor stayed
+visible at the affected sampled outputs at 90 and 120 Hz. All 12
+sampled native-rate frames matched the stock core.
+
+This correction is specific to USA v1.00. The dark title and
+character-select UI remain open, as do whole-game motion and
+savestate parity.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged
