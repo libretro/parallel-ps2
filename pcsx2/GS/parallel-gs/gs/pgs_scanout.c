@@ -6,6 +6,7 @@
 /* What a vsync scans out (pgs_scanout.h). */
 
 #include "pgs_scanout.h"
+#include "../../GSDepthAddress.h"
 
 #define PGS_CMOD_PROGRESSIVE 0u
 #define PGS_CMOD_NTSC 2u
@@ -235,4 +236,131 @@ int pgs_instance_is_deduced_blur(const PrimitiveAttribute *prims, const VertexPo
 		last_tex_index = tex_index;
 	}
 	return 0;
+}
+
+/* DISPFB: DBX 32:11, DBY 43:11; DISPLAY: DX 0:12, DY 12:11, MAGH 23:4, MAGV 27:2 */
+#define PGS_DISPFB_PSM(r) ((uint32_t)((r) >> 15) & 31u)
+#define PGS_DISPFB_FBW(r) ((uint32_t)((r) >> 9) & 63u)
+#define PGS_DISPFB_DBX(r) ((uint32_t)((r) >> 32) & 0x7ffu)
+#define PGS_DISPFB_DBY(r) ((uint32_t)((r) >> 43) & 0x7ffu)
+#define PGS_DISPLAY_DX(r) ((uint32_t)(r) & 0xfffu)
+#define PGS_DISPLAY_DY(r) ((uint32_t)((r) >> 12) & 0x7ffu)
+#define PGS_DISPLAY_MAGH(r) ((uint32_t)((r) >> 23) & 15u)
+#define PGS_DISPLAY_MAGV(r) ((uint32_t)((r) >> 27) & 3u)
+#define PGS_DISPLAY_DW(r) ((uint32_t)((r) >> 32) & 0xfffu)
+#define PGS_DISPLAY_DH(r) ((uint32_t)((r) >> 44) & 0x7ffu)
+#define PGS_MMOD_ALPHA_ALP 1u
+#define PGS_SLBG_ALPHA_BLEND_CIRCUIT2 0u
+
+void pgs_scanout_anti_blur(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2, uint64_t display1, uint64_t display2,
+	int anti_blur, int alternative_sampling, uint32_t vram_size, pgs_scanout_circuits *out)
+{
+	out->en1 = (int)(pmode & 1u);
+	out->en2 = (int)((pmode >> 1) & 1u);
+	out->mmod = (uint32_t)(pmode >> 5) & 1u;
+	out->slbg = (uint32_t)(pmode >> 7) & 1u;
+	out->alp = (uint32_t)(pmode >> 8) & 0xffu;
+	out->anti_blur = PGS_ANTI_BLUR_NONE;
+
+	if (!out->en1 || !out->en2 || !anti_blur)
+		return;
+	if (gs_display_page_decode((uint32_t)dispfb1, vram_size) != gs_display_page_decode((uint32_t)dispfb2, vram_size) ||
+	    PGS_DISPFB_PSM(dispfb1) != PGS_DISPFB_PSM(dispfb2) || PGS_DISPFB_FBW(dispfb1) != PGS_DISPFB_FBW(dispfb2) ||
+	    PGS_DISPFB_DBX(dispfb1) != PGS_DISPFB_DBX(dispfb2) ||
+	    PGS_DISPLAY_MAGH(display1) != PGS_DISPLAY_MAGH(display2) ||
+	    PGS_DISPLAY_MAGV(display1) != PGS_DISPLAY_MAGV(display2))
+		return;
+
+	{
+		const uint32_t dy1 = PGS_DISPLAY_DY(display1), dy2 = PGS_DISPLAY_DY(display2);
+		const uint32_t dby1 = PGS_DISPFB_DBY(dispfb1), dby2 = PGS_DISPFB_DBY(dispfb2);
+		const int dx1 = (int)PGS_DISPLAY_DX(display1), dx2 = (int)PGS_DISPLAY_DX(display2);
+		const int dx_apart = dx1 > dx2 ? dx1 - dx2 : dx2 - dx1;
+
+		/* blurring in X, for no good reason */
+		if (out->mmod == PGS_MMOD_ALPHA_ALP && dy1 == dy2 && dby1 == dby2 && dx1 != dx2 &&
+		    dx_apart < (int)(2 * (PGS_DISPLAY_MAGH(display1) + 1)))
+			out->anti_blur = PGS_ANTI_BLUR_LAYER0;
+		/* fields one line apart, in DBY or in DY */
+		else if (alternative_sampling && dy1 == dy2)
+		{
+			if (dby1 + 1 == dby2)
+				out->anti_blur = PGS_ANTI_BLUR_LAYER0;
+			else if (dby1 == dby2 + 1)
+				out->anti_blur = PGS_ANTI_BLUR_LAYER1;
+		}
+		else if (alternative_sampling && dby1 == dby2)
+		{
+			if (dy1 + 1 == dy2)
+				out->anti_blur = PGS_ANTI_BLUR_LAYER0;
+			else if (dy1 == dy2 + 1)
+				out->anti_blur = PGS_ANTI_BLUR_LAYER1;
+		}
+	}
+
+	if (out->anti_blur == PGS_ANTI_BLUR_LAYER0)
+	{
+		out->en2 = 0;
+		out->alp = 0xff;
+		out->mmod = PGS_MMOD_ALPHA_ALP;
+	}
+	else if (out->anti_blur == PGS_ANTI_BLUR_LAYER1)
+	{
+		out->en1 = 0;
+		out->slbg = PGS_SLBG_ALPHA_BLEND_CIRCUIT2;
+	}
+}
+
+void pgs_crtc_rects(const int *enabled, const uint64_t *display, const uint32_t *phase_offset, uint32_t divider,
+	int32_t scan_x, int32_t scan_y, uint32_t mode_width, uint32_t mode_height, int interlaced, int align,
+	pgs_crtc_rect *rects)
+{
+	int32_t shift_x = INT32_MAX, shift_y = INT32_MAX;
+	int skip_x = 0, skip_y = 0;
+	const int field = interlaced ? 1 : 0;
+	unsigned i;
+
+	for (i = 0; i < 2; i++)
+	{
+		const uint64_t d = display[i];
+		int32_t off_x, off_y;
+		uint32_t height;
+		rects[i].x = rects[i].y = 0;
+		rects[i].width = rects[i].height = 0;
+		if (!enabled[i])
+			continue;
+
+		/* (subpixel clocks would be needed for de-flicker filters'
+		 * subpixel shifts) */
+		off_x = (int32_t)(PGS_DISPLAY_DX(d) + divider / 2) / (int32_t)divider - scan_x;
+		off_y = ((int32_t)(PGS_DISPLAY_DY(d) + phase_offset[i]) >> field) - scan_y;
+		height = (PGS_DISPLAY_DH(d) + 1 + (uint32_t)field) >> field;
+		if (!field)
+			height = (height + 1) & ~1u;
+
+		rects[i].x = off_x;
+		rects[i].y = off_y;
+		rects[i].width = (PGS_DISPLAY_DW(d) + 1) / divider;
+		rects[i].height = height;
+
+		/* not 1:1 with the mode: offsets mean something */
+		if (rects[i].width != mode_width)
+			skip_x = 1;
+		if (height != mode_height)
+			skip_y = 1;
+		if (off_x < shift_x)
+			shift_x = off_x;
+		if (off_y < shift_y)
+			shift_y = off_y;
+	}
+
+	if (!align)
+		return;
+	for (i = 0; i < 2; i++)
+	{
+		if (!skip_x)
+			rects[i].x -= shift_x;
+		if (!skip_y)
+			rects[i].y -= shift_y;
+	}
 }

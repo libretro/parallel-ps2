@@ -4968,90 +4968,51 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		phase = info.phase;
 	}
 
-	bool EN1 = priv.pmode.EN1;
-	bool EN2 = priv.pmode.EN2;
-	uint32_t MMOD = priv.pmode.MMOD;
-	uint32_t ALP = priv.pmode.ALP;
-	uint32_t SLBG = priv.pmode.SLBG;
-	VkOffset2D crtc_shift = { INT32_MAX, INT32_MAX };
-	VkRect2D crtc_rects[2] = {};
-	bool skip_shift_x = false;
-	bool skip_shift_y = false;
+	// The circuits read after anti-blur, and where they land (pgs_scanout.c).
+	pgs_scanout_circuits circuits;
+	pgs_scanout_anti_blur(pgs_reg_bits(priv.pmode), pgs_reg_bits(priv.dispfb1), pgs_reg_bits(priv.dispfb2),
+	                      pgs_reg_bits(priv.display1), pgs_reg_bits(priv.display2), anti_blur, alternative_sampling,
+	                      vram_size, &circuits);
+	if (circuits.anti_blur == PGS_ANTI_BLUR_LAYER0)
+		insert_label(cmd, "Anti-blur, force layer 0");
+	else if (circuits.anti_blur == PGS_ANTI_BLUR_LAYER1)
+		insert_label(cmd, "Anti-blur, force layer 1");
+	const bool EN1 = circuits.en1 != 0;
+	const bool EN2 = circuits.en2 != 0;
+	const uint32_t MMOD = circuits.mmod;
+	const uint32_t ALP = circuits.alp;
+	const uint32_t SLBG = circuits.slbg;
 
-	if (EN1 && EN2 && anti_blur)
-	{
-		if (priv.dispfb1.page(vram_size) == priv.dispfb2.page(vram_size) &&
-		    priv.dispfb1.PSM == priv.dispfb2.PSM &&
-		    priv.dispfb1.FBW == priv.dispfb2.FBW &&
-		    priv.dispfb1.DBX == priv.dispfb2.DBX &&
-		    priv.display1.MAGH == priv.display2.MAGH &&
-		    priv.display1.MAGV == priv.display2.MAGV)
-		{
-			// Games tend to either offset DY by 1, or DBY by one. Detect various cases and disable.
-			if (MMOD == PMODEBits::MMOD_ALPHA_ALP &&
-				priv.display1.DY == priv.display2.DY &&
-				priv.dispfb1.DBY == priv.dispfb2.DBY &&
-				priv.dispfb1.DBX == priv.dispfb2.DBX &&
-				priv.display1.DX != priv.display2.DX &&
-				std::abs(int(priv.display1.DX) - int(priv.display2.DX)) < 2 * (priv.display1.MAGH + 1))
-			{
-				// Odd-ball case where game is blurring in X direction for no good reason.
-				EN2 = false;
-				ALP = 0xff;
-				MMOD = PMODEBits::MMOD_ALPHA_ALP;
-				insert_label(cmd, "Anti-blur, force layer 0");
-			}
-			else if (alternative_sampling && priv.display1.DY == priv.display2.DY)
-			{
-				if (priv.dispfb1.DBY + 1 == priv.dispfb2.DBY)
-				{
-					EN2 = false;
-					ALP = 0xff;
-					MMOD = PMODEBits::MMOD_ALPHA_ALP;
-					insert_label(cmd, "Anti-blur, force layer 0");
-				}
-				else if (priv.dispfb1.DBY == priv.dispfb2.DBY + 1)
-				{
-					EN1 = false;
-					SLBG = PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2;
-					insert_label(cmd, "Anti-blur, force layer 1");
-				}
-			}
-			else if (alternative_sampling && priv.dispfb1.DBY == priv.dispfb2.DBY)
-			{
-				if (priv.display1.DY + 1 == priv.display2.DY)
-				{
-					EN2 = false;
-					ALP = 0xff;
-					MMOD = PMODEBits::MMOD_ALPHA_ALP;
-					insert_label(cmd, "Anti-blur, force layer 0");
-				}
-				else if (priv.display1.DY == priv.display2.DY + 1)
-				{
-					EN1 = false;
-					SLBG = PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2;
-					insert_label(cmd, "Anti-blur, force layer 1");
-				}
-			}
-		}
-	}
+	const int enabled[2] = { EN1, EN2 };
+	const DISPFBBits *const dispfb[2] = { &priv.dispfb1, &priv.dispfb2 };
+	const DISPLAYBits *const display[2] = { &priv.display1, &priv.display2 };
+	const Vulkan::Image *const promoted[2] = { promoted1, promoted2 };
+	Vulkan::ImageHandle *const circuit[2] = { &circuit1, &circuit2 };
+	static const char *const circuit_names[2] = { "Circuit1", "Circuit2" };
+	const uint64_t display_bits[2] = { pgs_reg_bits(priv.display1), pgs_reg_bits(priv.display2) };
+	uint32_t phase_offset[2] = {};
 
-	if (EN1)
+	for (unsigned c = 0; c < 2; c++)
 	{
+		if (!enabled[c])
+			continue;
+
 		if (device->consumes_debug_markers())
 		{
 			insert_label(cmd,
-			             "EN1: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
-			             priv.dispfb1.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
-			             psm_to_str(priv.dispfb1.PSM),
-			             priv.dispfb1.FBW * PGS_BUFFER_WIDTH_SCALE,
-			             priv.dispfb1.DBX, priv.dispfb1.DBY,
-			             priv.display1.DX, priv.display1.DY,
-			             priv.display1.DW, priv.display1.DH,
-			             priv.display1.MAGH, priv.display1.MAGV);
+			             "EN%u: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
+			             c + 1,
+			             dispfb[c]->page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
+			             psm_to_str(dispfb[c]->PSM),
+			             dispfb[c]->FBW * PGS_BUFFER_WIDTH_SCALE,
+			             dispfb[c]->DBX, dispfb[c]->DBY,
+			             display[c]->DX, display[c]->DY,
+			             display[c]->DW, display[c]->DH,
+			             display[c]->MAGH, display[c]->MAGV);
 		}
 
-		SamplingRect rect = compute_circuit_rect(priv, phase, priv.display1, force_progressive, promoted1);
+		SamplingRect rect = compute_circuit_rect(priv, phase, *display[c], force_progressive, promoted[c]);
+		phase_offset[c] = rect.phase_offset;
 		image_info.width = rect.image_extent.width;
 		image_info.height = rect.image_extent.height;
 
@@ -5062,110 +5023,18 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 				image_info.width <<= scanout_scale_x_log2;
 				image_info.height <<= scanout_scale_y_log2;
 			}
-			{ PROFILE_SCOPE(ZONE_GS_VS_CIRC); circuit1 = acquire_scanout_image(scanout_circuits[0], image_info, info.recycle); }
-			sample_crtc_circuit(cmd, *circuit1, priv.dispfb1, rect, super_samples,
-			                    scanout_scale_x_log2, scanout_scale_y_log2, scanout_filtered, promoted1);
-			device->set_name(*circuit1, "Circuit1");
-		}
-
-		// TODO: Need subpixel clock shenanigans here I think ...
-		// Seen some cases where de-flicker filters shift horizontal axis by subpixels.
-		int off_x = int(priv.display1.DX + clock_divider / 2) / int(clock_divider) - scan_offset_x;
-
-		int off_y = int(priv.display1.DY + rect.phase_offset) >> int(is_interlaced);
-		off_y -= scan_offset_y;
-
-		uint32_t width = (priv.display1.DW + 1) / clock_divider;
-		uint32_t height = (priv.display1.DH + 1 + int(is_interlaced)) >> int(is_interlaced);
-
-		if (!is_interlaced)
-			height = (height + 1) & ~1;
-
-		crtc_rects[0] = {{ off_x, off_y }, { width, height }};
-
-		// If game is not using 1:1 regions, we'll need to consider CRTC offsets.
-		// We could try to center it ourselves, but it would likely break in some cases.
-		if (width != mode_width)
-			skip_shift_x = true;
-		if (height != mode_height)
-			skip_shift_y = true;
-
-		crtc_shift.x = std::min<int32_t>(off_x, crtc_shift.x);
-		crtc_shift.y = std::min<int32_t>(off_y, crtc_shift.y);
-	}
-
-	if (EN2)
-	{
-		if (device->consumes_debug_markers())
-		{
-			insert_label(cmd,
-			             "EN2: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
-			             priv.dispfb2.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
-			             psm_to_str(priv.dispfb2.PSM),
-			             priv.dispfb2.FBW * PGS_BUFFER_WIDTH_SCALE,
-			             priv.dispfb2.DBX, priv.dispfb2.DBY,
-			             priv.display2.DX, priv.display2.DY,
-			             priv.display2.DW, priv.display2.DH,
-			             priv.display2.MAGH, priv.display2.MAGV);
-		}
-
-		SamplingRect rect = compute_circuit_rect(priv, phase, priv.display2, force_progressive, promoted2);
-
-		image_info.width = rect.image_extent.width;
-		image_info.height = rect.image_extent.height;
-
-		if (image_info.width && image_info.height)
-		{
-			if (high_resolution_scanout)
-			{
-				image_info.width <<= scanout_scale_x_log2;
-				image_info.height <<= scanout_scale_y_log2;
-			}
-			{ PROFILE_SCOPE(ZONE_GS_VS_CIRC); circuit2 = acquire_scanout_image(scanout_circuits[1], image_info, info.recycle); }
-			sample_crtc_circuit(cmd, *circuit2, priv.dispfb2, rect, super_samples,
-			                    scanout_scale_x_log2, scanout_scale_y_log2, scanout_filtered, promoted2);
-			device->set_name(*circuit2, "Circuit2");
-		}
-
-		// Need subpixel clock shenanigans here I think ...
-		int off_x = int(priv.display2.DX + clock_divider / 2) / int(clock_divider) - scan_offset_x;
-
-		int off_y = int(priv.display2.DY + rect.phase_offset) >> int(is_interlaced);
-		off_y -= scan_offset_y;
-
-		uint32_t width = (priv.display2.DW + 1) / clock_divider;
-		uint32_t height = (priv.display2.DH + 1 + int(is_interlaced)) >> int(is_interlaced);
-
-		if (!is_interlaced)
-			height = (height + 1) & ~1;
-
-		crtc_rects[1] = {{ off_x, off_y }, { width, height }};
-
-		// If game is not using 1:1 regions, we'll need to consider CRTC offsets.
-		// We could try to center it ourselves, but it would likely break in some cases.
-		if (width != mode_width)
-			skip_shift_x = true;
-		if (height != mode_height)
-			skip_shift_y = true;
-
-		crtc_shift.x = std::min<int32_t>(off_x, crtc_shift.x);
-		crtc_shift.y = std::min<int32_t>(off_y, crtc_shift.y);
-	}
-
-	if (!info.overscan && !info.crtc_offsets)
-	{
-		if (!skip_shift_x)
-		{
-			crtc_rects[0].offset.x -= crtc_shift.x;
-			crtc_rects[1].offset.x -= crtc_shift.x;
-		}
-
-		if (!skip_shift_y)
-		{
-			crtc_rects[0].offset.y -= crtc_shift.y;
-			crtc_rects[1].offset.y -= crtc_shift.y;
+			{ PROFILE_SCOPE(ZONE_GS_VS_CIRC); *circuit[c] = acquire_scanout_image(scanout_circuits[c], image_info, info.recycle); }
+			sample_crtc_circuit(cmd, **circuit[c], *dispfb[c], rect, super_samples,
+			                    scanout_scale_x_log2, scanout_scale_y_log2, scanout_filtered, promoted[c]);
+			device->set_name(**circuit[c], circuit_names[c]);
 		}
 	}
+
+	static_assert(sizeof(VkRect2D) == sizeof(pgs_crtc_rect), "VkRect2D is pgs_crtc_rect");
+	VkRect2D crtc_rects[2];
+	pgs_crtc_rects(enabled, display_bits, phase_offset, clock_divider, scan_offset_x, scan_offset_y, mode_width,
+	               mode_height, is_interlaced, !info.overscan && !info.crtc_offsets,
+	               reinterpret_cast<pgs_crtc_rect *>(crtc_rects));
 
 	uint32_t real_mode_width = mode_width;
 	float sampling_rate_mhz = 54.0f / float(clock_divider);

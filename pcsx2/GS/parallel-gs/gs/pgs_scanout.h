@@ -81,6 +81,48 @@ typedef struct pgs_sampling_rect
 void pgs_circuit_rect(uint32_t interlaced, uint32_t ffmd, int force_progressive, uint32_t phase, uint64_t display,
 	uint32_t promoted_width, uint32_t promoted_height, pgs_sampling_rect *rect);
 
+/* The CRTC circuits a vsync reads, after anti-blur: with both read from
+ * the same frame buffer at the same magnification, games blur by
+ * blending them one pixel or line apart (DX within a pixel, or in FIELD
+ * mode DY or DBY one apart); that is undone by showing one layer. */
+enum
+{
+	PGS_ANTI_BLUR_NONE = 0,
+	PGS_ANTI_BLUR_LAYER0,         /* circuit 2 off, circuit 1 opaque */
+	PGS_ANTI_BLUR_LAYER1          /* circuit 1 off, circuit 2 on the background */
+};
+
+typedef struct pgs_scanout_circuits
+{
+	int en1, en2;
+	uint32_t alp, mmod, slbg;     /* PMODE's, as changed */
+	int anti_blur;                /* PGS_ANTI_BLUR_* */
+} pgs_scanout_circuits;
+
+/* For PMODE @pmode, DISPFB1/2 @dispfb1 @dispfb2 and DISPLAY1/2 @display1
+ * @display2 in @vram_size bytes of local memory; @anti_blur the option,
+ * @alternative_sampling FIELD mode. */
+void pgs_scanout_anti_blur(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2, uint64_t display1, uint64_t display2,
+	int anti_blur, int alternative_sampling, uint32_t vram_size, pgs_scanout_circuits *out);
+
+/* Where each circuit lands in the mode's raster, laid out as VkRect2D. */
+typedef struct pgs_crtc_rect
+{
+	int32_t x, y;
+	uint32_t width, height;
+} pgs_crtc_rect;
+
+/* The rectangles of the circuits @enabled (DISPLAY @display, their
+ * sampling rectangles' @phase_offset) in a mode of @divider, starting
+ * at @scan_x @scan_y, @mode_width x @mode_height; the circuits not
+ * enabled zero. Where @align (neither overscan nor the CRTC offsets
+ * kept), both move by the circuits' smallest offset on each axis whose
+ * circuits all span the mode (1:1 regions; others are left where they
+ * are rather than centred). */
+void pgs_crtc_rects(const int *enabled, const uint64_t *display, const uint32_t *phase_offset, uint32_t divider,
+	int32_t scan_x, int32_t scan_y, uint32_t mode_width, uint32_t mode_height, int interlaced, int align,
+	pgs_crtc_rect *rects);
+
 /* Whether render pass instance @instance (of @num_prims primitives
  * @prims, @pos and @attr three vertices each) looks like a blur kernel:
  * a crude heuristic, primitives sampling one per-sample texture at more
