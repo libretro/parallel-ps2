@@ -939,12 +939,12 @@ void psxSetBranchReg(u32 reg)
 
 		if (!swap)
 		{
-			const int wbreg = _allocX86reg(X86TYPE_PCWRITEBACK, 0, MODE_WRITE | MODE_CALLEESAVED);
+			const int wbreg = _allocX86reg(X86TYPE_PSX_PCWRITEBACK, 0, MODE_WRITE | MODE_CALLEESAVED);
 			_psxMoveGPRtoR(wbreg, reg);
 
 			psxRecompileNextInstruction(1, 0);
 
-			if (x86regs[wbreg].inuse && x86regs[wbreg].type == X86TYPE_PCWRITEBACK)
+			if (x86regs[wbreg].inuse && x86regs[wbreg].type == X86TYPE_PSX_PCWRITEBACK)
 			{
 				xe_mov32_mr(&psxRegs.pc, wbreg);
 				x86regs[wbreg].inuse = 0;

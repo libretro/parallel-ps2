@@ -1602,7 +1602,7 @@ static void rpsxJALR(void)
 	int wbreg = -1;
 	if (!swap)
 	{
-		wbreg = _allocX86reg(X86TYPE_PCWRITEBACK, 0, MODE_WRITE | MODE_CALLEESAVED);
+		wbreg = _allocX86reg(X86TYPE_PSX_PCWRITEBACK, 0, MODE_WRITE | MODE_CALLEESAVED);
 		_psxMoveGPRtoR(wbreg, _Rs_);
 	}
 
@@ -1617,7 +1617,7 @@ static void rpsxJALR(void)
 	{
 		psxRecompileNextInstruction(1, 0);
 
-		if (x86regs[wbreg].inuse && x86regs[wbreg].type == X86TYPE_PCWRITEBACK)
+		if (x86regs[wbreg].inuse && x86regs[wbreg].type == X86TYPE_PSX_PCWRITEBACK)
 		{
 			xe_mov32_mr(&psxRegs.pc, wbreg);
 			x86regs[wbreg].inuse = 0;
