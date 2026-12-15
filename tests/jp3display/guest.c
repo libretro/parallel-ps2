@@ -107,6 +107,25 @@ int main(void) {
   assert(read_value(0xfde88,4)==(4u|(output?1u:0u)|(mode>=2?2u:0u)));
   assert(lrps2_patch_manager_display_resume(6,(int)mode,ram,sizeof(ram),clear));
   {
+   static const unsigned site[] = {0x365d2c,0x365d44,0x365e04,0x365e0c};
+   static const unsigned original[] = {0x52843,0x24a57900,0x31842,0x24630790};
+   static const unsigned fixed[] = {0,0x24a57200,0,0x24630720};
+   unsigned mask,j;
+   for(j=0;j<4;j++) assert(read_value(site[j],4)==fixed[j]);
+   for(mask=1;mask<16;mask++) {
+    for(j=0;j<4;j++) put(site[j],(mask&(1u<<j))?original[j]:fixed[j],4);
+    if(mask==15) {
+     put(0xfde88,read_value(0xfde88,4)^1,4);
+     assert(!lrps2_patch_manager_display_resume(6,(int)mode,ram,sizeof(ram),clear));
+     for(j=0;j<4;j++) assert(read_value(site[j],4)==original[j]);
+     put(0xfde88,read_value(0xfde88,4)^1,4);
+    }
+    assert(lrps2_patch_manager_display_resume(6,(int)mode,ram,sizeof(ram),clear)==(mask==15));
+    for(j=0;j<4;j++)
+     assert(read_value(site[j],4)==((mask!=15 && (mask&(1u<<j)))?original[j]:fixed[j]));
+   }
+  }
+  {
    static const unsigned types[1]={14};
    uint32_t vtx,packet_bytes;
    unsigned quad,k;

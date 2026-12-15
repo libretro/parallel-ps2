@@ -99,6 +99,10 @@ static const lrps2_patch_write_t ttt_jp3_display_boot_1[] = {
  {0x00508B80u, 0x3A000200u},
  {0x00397440u, 0x24020001u},
  {0x0039746Cu, 0xA202026Eu},
+ {0x00365D2Cu, 0x00000000u},
+ {0x00365D44u, 0x24A57200u},
+ {0x00365E04u, 0x00000000u},
+ {0x00365E0Cu, 0x24630720u},
 };
 static const lrps2_patch_write_t ttt_jp3_display_boot_2[] = {
  {0x003AE37Cu, 0xAF809638u},
@@ -251,6 +255,10 @@ static const lrps2_patch_write_t ttt_jp3_display_boot_2[] = {
  {0x000FDDB0u, 0x00000000u},
  {0x00397440u, 0x24020001u},
  {0x0039746Cu, 0xA202026Eu},
+ {0x00365D2Cu, 0x00000000u},
+ {0x00365D44u, 0x24A57200u},
+ {0x00365E04u, 0x00000000u},
+ {0x00365E0Cu, 0x24630720u},
 };
 static const lrps2_patch_write_t ttt_jp3_display_boot_3[] = {
  {0x003AE37Cu, 0xAF809638u},
@@ -424,6 +432,10 @@ static const lrps2_patch_write_t ttt_jp3_display_boot_3[] = {
  {0x00356BA0u, 0x34E712C0u},
  {0x00397440u, 0x24020001u},
  {0x0039746Cu, 0xA202026Eu},
+ {0x00365D2Cu, 0x00000000u},
+ {0x00365D44u, 0x24A57200u},
+ {0x00365E04u, 0x00000000u},
+ {0x00365E0Cu, 0x24630720u},
 };
 static const lrps2_patch_write_t ttt_jp3_display_periodic[] = {
  {0x000FDDC0u, 0x00008000u},

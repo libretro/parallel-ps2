@@ -1196,18 +1196,23 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   }
   return 1;
  }
- /* Japan has no shipped legacy display installation. Accept only the
-  * exact immutable code for this mode and the complete UI converter. */
+ /* The old JP3 progressive logo retained both field shifts and origins.
+  * Accept the entire original quartet or its complete replacement. */
  if (ttt_display_jp3())
  {
   const lrps2_patch_write_t* jp_words;
+  static const lrps2_patch_write_t retail_logo[] = {
+   {0x00365D2Cu,0x00052843u}, {0x00365D44u,0x24A57900u},
+   {0x00365E04u,0x00031842u}, {0x00365E0Cu,0x24630790u}
+  };
   size_t jp_count;
+  int original_logo = 1, installed_logo = 1;
   const ttt_ui_profile* jp_ui;
   if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX)
    return 1;
   if (!ram || !clear) return 0;
   jp_words = lrps2_patch_manager_display_boot(index, mode, &jp_count);
-  if (!jp_words || !jp_count) return 0;
+  if (!jp_words || jp_count < COUNT(retail_logo)) return 0;
   jp_ui = ttt_ui_find(s_display_crc);
   if (!ttt_ui_bounds(jp_ui, size) ||
       !ttt_ui_matches(jp_ui->words, jp_ui->count, ram, size)) return 0;
@@ -1225,8 +1230,16 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
    expected = ttt_ui_override(jp_ui, p->address,
     lrps2_patch_manager_display_output_word(p->address, p->value));
    memcpy(&current, ram + p->address, 4u);
-   if (current != expected) return 0;
+   if (i >= jp_count - COUNT(retail_logo))
+   {
+    const lrps2_patch_write_t* original = &retail_logo[i - (jp_count - COUNT(retail_logo))];
+    if (p->address != original->address) return 0;
+    if (current != original->value) original_logo = 0;
+    if (current != expected) installed_logo = 0;
+   }
+   else if (current != expected) return 0;
   }
+  if (!original_logo && !installed_logo) return 0;
   if (s_output_active == LRPS2_DISPLAY_OUTPUT_CABLE)
   {
    if (!s_display_cable) return 0;
@@ -1241,6 +1254,13 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
   if (size < 0x000FDE8Cu) return 0;
   memcpy(&current, ram + 0x000FDE88u, 4u);
   if (current != ttt_ui_flags()) return 0;
+  if (!installed_logo)
+   for (i = jp_count - COUNT(retail_logo); i < jp_count; i++)
+   {
+    const lrps2_patch_write_t* p = &jp_words[i];
+    clear(p->address, 4u);
+    memcpy(ram + p->address, &p->value, 4u);
+   }
   ttt_crowd_resume(ram, size, clear);
   ttt_select_body_resume(ram, size, clear);
   return 1;

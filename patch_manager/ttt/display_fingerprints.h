@@ -958,6 +958,10 @@ static const elf_word_fingerprint ttt_display_jp3_words[] = {
  {0x005E5600u, 0x38000100u},
  {0x005E56E8u, 0x38000100u},
  {0x005E67B0u, 0x38000100u},
+ {0x00365D2Cu, 0x00052843u},
+ {0x00365D44u, 0x24A57900u},
+ {0x00365E04u, 0x00031842u},
+ {0x00365E0Cu, 0x24630790u},
 };
 static const elf_word_fingerprint ttt_display_korea_words[] = {
  {0x0039B0E8u,0x24050001u},
@@ -985,7 +989,7 @@ static const elf_word_profile ttt_display_boot_profiles[] = {
  {0x40DA9BB8u,ttt_display_jp120_words,sizeof(ttt_display_jp120_words)/sizeof(ttt_display_jp120_words[0])},
  {0x844B58EEu,ttt_display_jp200_words,sizeof(ttt_display_jp200_words)/sizeof(ttt_display_jp200_words[0])},
  {0xD73A8856u, ttt_display_korea_words, (sizeof(ttt_display_korea_words) / sizeof(ttt_display_korea_words[0]))},
- {0x06979F19u, ttt_display_jp3_words, 109u},
+ {0x06979F19u, ttt_display_jp3_words, sizeof(ttt_display_jp3_words) / sizeof(ttt_display_jp3_words[0])},
  {0xE84C9242u, ttt_display_usa1_words, (sizeof(ttt_display_usa1_words) / sizeof(ttt_display_usa1_words[0]))},
  {TTT_DISPLAY_USA_CRC, ttt_display_usa_words, TTT_DISPLAY_USA_WORD_COUNT},
  {0x0DD8941Cu, ttt_display_pal_words, TTT_DISPLAY_PAL_WORD_COUNT},

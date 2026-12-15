@@ -799,3 +799,39 @@ Other revisions have profile tests, not equivalent ending captures.
 The runtime comparison used 1c64d19 plus the read changes before the
 separate CRTC refactor. The drive helpers were moved into an included
 header for the same-source host tests.
+
+### Japan 3.00 boot logo and regional regression checks
+
+The Japanese 3.00 logo builder halves both sprite Y coordinates itself.
+Its direct packet uses field origins even with progressive scanout. Remove
+the two shifts and recenter both edges for the three enhanced modes. Keep
+the original interlaced path. Verify the whole JP3 fingerprint array
+instead of the old hard-coded 109-word prefix. A saved enhanced installation
+must contain the complete retail or complete corrected logo quartet.
+Upgrade the retail quartet only after all other resume checks succeed.
+
+On 315d18e plus the JP3 change, SCPH-10000 Cable AUTO (MAX FX), Fast I/O
+Auto, stock memory, the 720x480 red logo bounds changed from 234x16 to
+234x31 at native and 120 Hz, matching both US revisions. The 16 School
+frames before pause, 16 paused and 16 resumed were byte-identical to the
+parent at both rates. Keep the startup capture separate from the VS and
+gameplay checks.
+
+On 315d18e, Fast I/O off, all eight School routes at native and 120 Hz
+showed the panel on 16/16 paused images and 0/32 surrounding images each.
+That check does not prove continuous motion. After resume the two PAL
+builds and Korea had missed intermediate positions in the 120 Hz trace.
+Fast I/O Auto also stalled at character selection on Japan 1.20 at 120 Hz
+in this route. Keep those cases open independently of the JP3 logo.
+
+### USA 2.00 Theater regression on 315d18e
+
+Load the USA 2.00 menu state at 120 Hz, enter Theater, wrap left and move
+down for Jun, or move left once more for Julia. Confirm at output 100.
+Fast I/O Auto skipped the text and displayed Jun at output 178 and Julia
+at 184 with either Fast CD/DVD setting. Off reached 566/592 respectively
+with Fast CD/DVD disabled and 257/263 with it enabled. Compare from the
+first visible picture through control output 1200. All corresponding
+picture hashes and six aligned 24,000-frame stereo windows per pair
+matched. The black transition still lasts 650/700 ms. This test covers
+in-engine endings, not the prerecorded movies or VS presentation.
