@@ -559,6 +559,20 @@ code image. A fresh boot uses the guard. An in-match 120 Hz test
 switched to a pre-guard checkpoint and back to the guarded checkpoint
 and checked their instruction words after each VSync.
 
+### School (Daytime) Practice pause verification
+
+Build `2162df6` was tested on all eight retail revisions at their
+native rate and at 120 Hz. Both European revisions used 50 Hz for
+the native comparison. All 16 cases showed the in-game pause panel
+on 16 consecutive paused outputs, with zero detections in each
+16-output window before pausing and after resuming.
+
+The route selected School (Daytime) using L2 and 16 R2 presses.
+Tests used Vulkan at 1x, stock display, EE recompiler, Fast I/O Off,
+Fast CD/DVD enabled, and Expansion RAM Off. This test covers pause
+panel visibility in one stage. Crowd animation and motion cadence
+require separate comparisons.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged
