@@ -7,7 +7,7 @@ add_library(parallel-gs STATIC
         gs_registers.hpp
         gs_register_addr.hpp
         gs_interface.cpp gs_interface.hpp
-        gs_util.hpp pgs_util.c pgs_util.h pgs_feedback.c pgs_feedback.h pgs_palette_memo.c pgs_palette_memo.h pgs_clut.c pgs_clut.h pgs_prim_state.c pgs_prim_state.h pgs_texture_policy.c pgs_texture_policy.h
+        gs_util.hpp pgs_util.c pgs_util.h pgs_feedback.c pgs_feedback.h pgs_palette_memo.c pgs_palette_memo.h pgs_clut.c pgs_clut.h pgs_prim_state.c pgs_prim_state.h pgs_texture_policy.c pgs_texture_policy.h pgs_prim_raster.h
         shaders/slangmosh_iface.hpp shaders/slangmosh.hpp
         page_tracker.hpp pgs_page_tracker.c pgs_page_tracker.h
         pgs_phase_lut.c pgs_phase_lut.h

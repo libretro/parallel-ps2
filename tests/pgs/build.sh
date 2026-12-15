@@ -64,6 +64,8 @@
 # pgs_prim_state_equiv : pgs_prim_state.c against drawing_kick_update_state
 # pgs_texture_policy_equiv : pgs_texture_policy.c against the texture cache policy of
 #   drawing_kick_update_texture
+# pgs_prim_raster_equiv : pgs_prim_raster.h (inline) against the scissor, pixel box,
+#   shape state, frame buffer wrap and box growth of drawing_kick_append
 #                     and its state vector: what a draw's registers make
 #                     of its primitives' state, texture words and record.
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
@@ -268,6 +270,9 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_texture_policy_equiv" "$DIR/pgs_texture_policy_equiv.cpp" "$DIR/pgs_texture_policy.o"
 	"$DIR/pgs_texture_policy_equiv"
 	rm -f "$DIR/pgs_texture_policy.o" "$DIR/pgs_texture_policy_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_prim_raster_equiv" "$DIR/pgs_prim_raster_equiv.cpp"
+	"$DIR/pgs_prim_raster_equiv"
+	rm -f "$DIR/pgs_prim_raster_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
 	"$DIR/pgs_palette_memo_equiv"
@@ -344,6 +349,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_texture_policy_equiv" "$DIR/pgs_texture_policy_equiv.cpp" "$DIR/a_pgs_texture_policy.o"
 	qemu-aarch64 "$DIR/a_pgs_texture_policy_equiv" 200000
 	rm -f "$DIR/a_pgs_texture_policy.o" "$DIR/a_pgs_texture_policy_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_prim_raster_equiv" "$DIR/pgs_prim_raster_equiv.cpp"
+	qemu-aarch64 "$DIR/a_pgs_prim_raster_equiv" 200000
+	rm -f "$DIR/a_pgs_prim_raster_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500

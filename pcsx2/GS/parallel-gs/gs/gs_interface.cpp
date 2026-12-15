@@ -17,6 +17,7 @@
 #include "pgs_clut.h"
 #include "pgs_prim_state.h"
 #include "pgs_texture_policy.h"
+#include "pgs_prim_raster.h"
 
 /* (pgs_palette_memo.c keeps uploads as pgs_palette_upload, copied as
  * bytes) */
@@ -2031,52 +2032,22 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	// Take into account line expansion just to be safe.
 	const bool is_line = !quad && num_vertices == 2 && !field_line;
 
-	ivec2 lo_pos, hi_pos;
-	pgs_pair_min_max3(&pos[0].pos, &pos[1].pos, &pos[2].pos,
-	                  num_vertices == 3 ? 1 : 0, &lo_pos, &hi_pos);
-
-	ivec2 pre_snap_lo = lo_pos;
-	ivec2 pre_snap_hi = hi_pos;
-
-	hi_pos.x -= 1; hi_pos.y -= 1;
-	// Tighten the bounding box according to top-left raster rules.
-	if (!render_pass.field_aware_rendering)
-	{
-		const int32_t snap = (1 << int(PGS_SUBPIXEL_BITS - sampling_rate_y_log2)) - 1;
-		lo_pos.x += snap; lo_pos.y += snap;
-	}
-
-	lo_pos.x >>= int(PGS_SUBPIXEL_BITS); lo_pos.y >>= int(PGS_SUBPIXEL_BITS);
-	hi_pos.x >>= int(PGS_SUBPIXEL_BITS); hi_pos.y >>= int(PGS_SUBPIXEL_BITS);
-
-	// We implement lines as a parallelogram which expand X or Y by +/- 0.5
-	// pixel or 1.0 pixel depending on AA1 mode.
-	// Triangle AA1 is very similar to line AA since it's modelled as line AA on edges,
-	// creating some kind of "feathered" rasterization.
-	if (is_line || registers.prim.desc.enables_aa1())
-	{
-		lo_pos.x -= 1; lo_pos.y -= 1;
-		hi_pos.x += 1; hi_pos.y += 1;
-	}
-
 	if (get_and_clear_dirty_flag(STATE_DIRTY_SCISSOR_BIT))
 	{
-		ivec2 sci_lo = { int32_t(ctx.scissor.desc.SCAX0), int32_t(ctx.scissor.desc.SCAY0) };
-		ivec2 sci_hi = { int32_t(ctx.scissor.desc.SCAX1), int32_t(ctx.scissor.desc.SCAY1) };
-		// This is somewhat dubious, but there's no logical reason to render outside one page's worth of width
-		// when using FBW = 0 for whatever reason. Duplicating page writes would wreak havoc.
-		render_pass.scissor_lo = sci_lo;
-		render_pass.scissor_hi = sci_hi;
-		int fbw_deduced_width = std::max<int>(1, int(ctx.frame.desc.FBW)) * PGS_BUFFER_WIDTH_SCALE;
-		render_pass.scissor_hi_x_fb = std::min<int>(sci_hi.x, fbw_deduced_width - 1);
-		render_pass.can_fb_wraparound = ctx.frame.desc.FBW != 0 && render_pass.scissor_hi_x_fb < render_pass.scissor_hi.x;
+		int can_wrap;
+		pgs_scissor_derive(ctx.scissor.bits, uint32_t(ctx.frame.desc.FBW), &render_pass.scissor_lo.x,
+		                   &render_pass.scissor_hi.x, &render_pass.scissor_hi_x_fb, &can_wrap);
+		render_pass.can_fb_wraparound = can_wrap != 0;
 	}
 
-	pgs_pair_clamp(&render_pass.scissor_lo, &render_pass.scissor_hi, &lo_pos, &hi_pos);
-	ivec4 bb = { lo_pos.x, lo_pos.y, hi_pos.x, hi_pos.y };
-
-	// Check for degenerate BB. Can happen if primitive is clipped away completely by scissor.
-	if (bb.z < bb.x || bb.w < bb.y)
+	// The pixels it covers (pgs_prim_raster.h); lines and AA1 a pixel wider.
+	ivec2 pre_snap_lo, pre_snap_hi;
+	ivec4 bb;
+	const int32_t snap = render_pass.field_aware_rendering ? 0 :
+	                     (1 << int(PGS_SUBPIXEL_BITS - sampling_rate_y_log2)) - 1;
+	if (!pgs_prim_bb(&pos[0].pos, &pos[1].pos, &pos[2].pos, num_vertices == 3 ? 1 : 0, snap,
+	                 is_line || registers.prim.desc.enables_aa1(), &render_pass.scissor_lo.x,
+	                 &render_pass.scissor_hi.x, &pre_snap_lo.x, &pre_snap_hi.x, &bb.x))
 	{
 		rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
 		return;
@@ -2188,33 +2159,8 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	PrimitiveAttribute prim_attr;
 	memcpy(&prim_attr, &state_tracker.prim_attr_base, sizeof(prim_attr));
 
-	if (quad || field_line || field_point)
-	{
-		prim_attr.state |= 1u << STATE_BIT_PARALLELOGRAM;
-		prim_attr.state |= 1u << STATE_BIT_SPRITE;
-		prim_attr.state |= 1u << STATE_BIT_SNAP_RASTER;
-		prim_attr.state |= 1u << STATE_BIT_SNAP_ATTRIBUTE;
-		prim_attr.state &= ~(1u << STATE_BIT_MULTISAMPLE);
-	}
-	else if (is_line)
-	{
-		prim_attr.state |= 1u << STATE_BIT_PARALLELOGRAM;
-		prim_attr.state |= 1u << STATE_BIT_LINE;
-		// Lines always have less than full coverage, if using AA1, never write Z.
-		if ((prim_attr.state & (1u << STATE_BIT_MULTISAMPLE)) != 0)
-			prim_attr.state &= ~(1u << STATE_BIT_Z_WRITE);
-	}
-
-	if (num_vertices == 1)
-	{
-		// Don't interpolate anything.
-		prim_attr.state |= 1u << STATE_BIT_FIX;
-		// Don't think we can reasonably upscale a point. Games can rely on the rounding to generate an exact pixel.
-		prim_attr.state |= 1u << STATE_BIT_SNAP_RASTER;
-		prim_attr.state |= 1u << STATE_BIT_SNAP_ATTRIBUTE;
-	}
-
-	prim_attr.state |= render_pass.current_instance << STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET;
+	prim_attr.state = pgs_prim_shape_state(prim_attr.state, quad || field_line || field_point, is_line,
+	                                       num_vertices == 1, render_pass.current_instance);
 
 	// If our damage region expands, then mark hazards.
 	// This avoids spam where we have to remark pages as dirty every single draw.
@@ -2247,47 +2193,26 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 
 	ivec4 &current_bb = fb_instance.bb;
 
-	if (render_pass.can_fb_wraparound && bb.x > render_pass.scissor_hi_x_fb)
+	if (render_pass.can_fb_wraparound)
 	{
-		// Esoteric edge case where a game is attempting to render beyond the width of the frame buffer.
-		// What would happen in this case is a wraparound effect where it appears
-		// as-if the primitives render on the next page in Y direction instead.
-		// The simplest possible fix is to just fix-up the coordinates here.
-		// This isn't technically correct in scenarios where there is partial wraparound on the framebuffer's edge,
-		// but that would lead to absolute nonsense outcomes and there are no known cases of that happening.
-
-		// Shift the primitive in place, and hope for the best.
-		int x_offset = -int(ctx.frame.desc.FBW << fb_instance.fb_page_width_log2);
-		int y_offset = int(1u << fb_instance.fb_page_height_log2);
-
-		// It's overwhelmingly likely to resolve in one iteration,
-		// so don't bother trying to be cute with integer divisions.
-		while (bb.x > render_pass.scissor_hi_x_fb)
-		{
-			bb.x += x_offset;
-			bb.y += y_offset;
-			bb.z += x_offset;
-			bb.w += y_offset;
-
-			for (uint32_t i = 0; i < num_vertices; i++)
-			{
-				pos[i].pos.x += x_offset * (1 << PGS_SUBPIXEL_BITS);
-				pos[i].pos.y += y_offset * (1 << PGS_SUBPIXEL_BITS);
-			}
-		}
-
-		bb.z = std::min<int>(bb.z, render_pass.scissor_hi_x_fb);
-		bb.x = std::max<int>(bb.x, 0);
-
-		if (bb.z < bb.x)
+		// Past the frame buffer's width a game's primitives show on the next page row:
+		// moved there in place (pgs_prim_raster.h).
+		int32_t shift_x, shift_y;
+		if (!pgs_prim_fb_wrap(&bb.x, render_pass.scissor_hi_x_fb,
+		                      -int(ctx.frame.desc.FBW << fb_instance.fb_page_width_log2),
+		                      int(1u << fb_instance.fb_page_height_log2), &shift_x, &shift_y))
 		{
 			rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
 			return;
 		}
-	}
-	else if (render_pass.can_fb_wraparound)
-	{
-		bb.z = std::min<int>(bb.z, render_pass.scissor_hi_x_fb);
+		if (shift_x | shift_y)
+		{
+			for (uint32_t i = 0; i < num_vertices; i++)
+			{
+				pos[i].pos.x += shift_x * (1 << PGS_SUBPIXEL_BITS);
+				pos[i].pos.y += shift_y * (1 << PGS_SUBPIXEL_BITS);
+			}
+		}
 	}
 
 	assert(bb.z < int(std::max<int>(1, fb_instance.frame.desc.FBW) * PGS_BUFFER_WIDTH_SCALE));
@@ -2297,10 +2222,8 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	// If we expand, damage pages.
 	// Writing fine-grained FB results is too costly on CPU,
 	// but it is an option if we have to in certain scenarios.
-	if (bb.x < current_bb.x) { rp_expands = true; current_bb.x = bb.x; }
-	if (bb.y < current_bb.y) { rp_expands = true; current_bb.y = bb.y; }
-	if (bb.z > current_bb.z) { rp_expands = true; current_bb.z = bb.z; }
-	if (bb.w > current_bb.w) { rp_expands = true; current_bb.w = bb.w; }
+	if (pgs_bb_grow(&current_bb.x, &bb.x))
+		rp_expands = true;
 
 	if (rp_expands)
 	{
