@@ -26,6 +26,8 @@
 
 #include "program_pipelines.h"
 
+void pgs_log(int level, const char *fmt, ...);
+
 /* a table entry: its key first, as the insert map reads it */
 typedef struct granite_program_pipeline_entry
 {
@@ -161,4 +163,45 @@ int granite_program_pipelines_has(const granite_program_pipelines *pipelines, ui
 {
 	return granite_insert_map_find(&pipelines->table, hash) != NULL ||
 	       granite_flat_map_find(&pipelines->staged, hash) != NULL;
+}
+
+int granite_pipeline_can_fail_on_compile(int cache_control, int broken_cache_control)
+{
+	return cache_control && !broken_cache_control;
+}
+
+granite_pipeline granite_pipeline_create(const struct VulkanDeviceTable *table, VkDevice device,
+	VkPipelineCache cache, int graphics, const void *info, uint32_t dynamic_mask,
+	granite_program_pipelines *pipelines, uint64_t hash)
+{
+	granite_pipeline made;
+	VkResult res;
+	made.pipeline = VK_NULL_HANDLE;
+	made.dynamic_mask = dynamic_mask;
+
+	if (graphics)
+		res = table->vkCreateGraphicsPipelines(device, cache, 1, (const VkGraphicsPipelineCreateInfo *)info, NULL,
+			&made.pipeline);
+	else
+		res = table->vkCreateComputePipelines(device, cache, 1, (const VkComputePipelineCreateInfo *)info, NULL,
+			&made.pipeline);
+
+	if (res != VK_SUCCESS || made.pipeline == VK_NULL_HANDLE)
+	{
+		/* (VK_PIPELINE_COMPILE_REQUIRED is a success code) */
+		if (res < 0)
+			pgs_log(3, graphics ? "Failed to create graphics pipeline!\n" : "Failed to create compute pipeline!\n");
+		made.pipeline = VK_NULL_HANDLE;
+		made.dynamic_mask = 0;
+		return made;
+	}
+
+	if (pipelines)
+	{
+		const granite_pipeline kept = granite_program_pipelines_add(pipelines, hash, made);
+		if (kept.pipeline != made.pipeline)
+			table->vkDestroyPipeline(device, made.pipeline, NULL);
+		return kept;
+	}
+	return made;
 }

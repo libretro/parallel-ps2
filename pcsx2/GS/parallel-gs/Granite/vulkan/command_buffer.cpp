@@ -43,7 +43,6 @@ static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) 
 #include "device.hpp"
 #include "image_format.h"
 #include "thread_id.hpp"
-#include <features/features_cpu.h>
 #include <string.h>
 
 using namespace Util;
@@ -219,53 +218,14 @@ void CommandBuffer::end_render_pass()
 	begin_compute();
 }
 
-static void log_compile_time(const char *tag, Hash hash,
-                             int64_t time_ns, VkResult result,
-                             CommandBuffer::CompileMode mode)
-{
-	bool stall = time_ns >= 5 * 1000 * 1000 && mode != CommandBuffer::CompileMode::AsyncThread;
-	// If a compile takes more than 5 ms and it's not happening on an async thread,
-	// we consider it a stall.
-	if (stall)
-	{
-		double time_us = 1e-3 * double(time_ns);
-		const char *mode_str;
-
-		switch (mode)
-		{
-		case CommandBuffer::CompileMode::Sync:
-			mode_str = "sync";
-			break;
-
-		case CommandBuffer::CompileMode::FailOnCompileRequired:
-			mode_str = "fail-on-compile-required";
-			break;
-
-		default:
-			mode_str = "async-thread";
-			break;
-		}
-
-		{
-			LOGW("Stalled compile (%s, %016llx): thread %u - %.3f us (mode: %s, success: %s).\n",
-			     tag, static_cast<unsigned long long>(hash),
-			     get_current_thread_index(),
-			     time_us, mode_str, result == VK_SUCCESS ? "yes" : "no");
-		}
-	}
-}
-
 Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                CompileMode mode)
 {
-	// If we don't have pipeline creation cache control feature,
-	// we must assume compilation can be synchronous.
+	/* (pipeline_build.c) */
 	if (mode == CompileMode::FailOnCompileRequired &&
-	    (device->get_workarounds().broken_pipeline_cache_control ||
-	     !device->get_device_features().vk13_features.pipelineCreationCacheControl))
-	{
+	    !granite_pipeline_can_fail_on_compile(device->get_device_features().vk13_features.pipelineCreationCacheControl,
+	                                          device->get_workarounds().broken_pipeline_cache_control))
 		return {};
-	}
 
 	const auto &state = compile.static_state.state;
 	granite_subgroup_caps caps;
@@ -284,29 +244,10 @@ Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPip
 		return {};
 	}
 
-	VkPipeline compute_pipeline = VK_NULL_HANDLE;
-	auto &table = device->get_device_table();
-
-	auto start_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	VkResult vr = table.vkCreateComputePipelines(device->get_device(), compile.cache, 1, &desc.info, nullptr,
-	                                             &compute_pipeline);
-	auto end_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	log_compile_time("compute", compile.hash, end_ts - start_ts, vr, mode);
-
-	if (vr != VK_SUCCESS || compute_pipeline == VK_NULL_HANDLE)
-	{
-		if (vr < 0)
-			LOGE("Failed to create compute pipeline!\n");
-		return {};
-	}
-
 	/* Built ahead: the caller's to hand over, nothing holds it yet. */
-	if (mode == CompileMode::AsyncThread)
-		return { compute_pipeline, 0 };
-	auto returned_pipeline = compile.program->add_pipeline(compile.hash, { compute_pipeline, 0 });
-	if (returned_pipeline.pipeline != compute_pipeline)
-		table.vkDestroyPipeline(device->get_device(), compute_pipeline, nullptr);
-	return returned_pipeline;
+	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 0, &desc.info, 0,
+	                               mode == CompileMode::AsyncThread ? nullptr : compile.program->get_pipelines(),
+	                               compile.hash);
 }
 
 void CommandBuffer::extract_pipeline_state(DeferredPipelineCompile &compile) const
@@ -328,14 +269,11 @@ void CommandBuffer::extract_pipeline_state(DeferredPipelineCompile &compile) con
 Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                 CompileMode mode)
 {
-	// If we don't have pipeline creation cache control feature,
-	// we must assume compilation can be synchronous.
+	/* (pipeline_build.c) */
 	if (mode == CompileMode::FailOnCompileRequired &&
-	    (device->get_workarounds().broken_pipeline_cache_control ||
-	     !device->get_device_features().vk13_features.pipelineCreationCacheControl))
-	{
+	    !granite_pipeline_can_fail_on_compile(device->get_device_features().vk13_features.pipelineCreationCacheControl,
+	                                          device->get_workarounds().broken_pipeline_cache_control))
 		return {};
-	}
 
 	const auto &st = compile.static_state.state;
 	const auto &resource_layout = compile.layout->get_resource_layout();
@@ -367,30 +305,11 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 
 	granite_graphics_pipeline_desc desc;
 	granite_graphics_pipeline_desc_init(&desc, &state);
-	const uint32_t dynamic_mask = desc.dynamic_mask;
-
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	auto &table = device->get_device_table();
-
-	auto start_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	VkResult res = table.vkCreateGraphicsPipelines(device->get_device(), compile.cache, 1, &desc.info, nullptr, &pipeline);
-	auto end_ts = (int64_t(cpu_features_get_time_usec()) * 1000);
-	log_compile_time("graphics", compile.hash, end_ts - start_ts, res, mode);
-
-	if (res != VK_SUCCESS || pipeline == VK_NULL_HANDLE)
-	{
-		if (res < 0)
-			LOGE("Failed to create graphics pipeline!\n");
-		return {};
-	}
-
 	/* Built ahead: the caller's to hand over, nothing holds it yet. */
-	if (mode == CompileMode::AsyncThread)
-		return { pipeline, dynamic_mask };
-	auto returned_pipeline = compile.program->add_pipeline(compile.hash, { pipeline, dynamic_mask });
-	if (returned_pipeline.pipeline != pipeline)
-		table.vkDestroyPipeline(device->get_device(), pipeline, nullptr);
-	return returned_pipeline;
+	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 1, &desc.info,
+	                               desc.dynamic_mask,
+	                               mode == CompileMode::AsyncThread ? nullptr : compile.program->get_pipelines(),
+	                               compile.hash);
 }
 
 bool CommandBuffer::flush_compute_pipeline(bool synchronous)

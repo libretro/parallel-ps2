@@ -88,6 +88,24 @@ void granite_program_pipelines_stage(granite_program_pipelines *pipelines, uint6
 /* Whether the table or the staged set has one for @hash. */
 int granite_program_pipelines_has(const granite_program_pipelines *pipelines, uint64_t hash);
 
+/* Whether a build may be told to fail rather than compile
+ * (VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT): only where
+ * the device has pipeline creation cache control and it works. Without,
+ * a build asked not to compile is not tried at all. */
+int granite_pipeline_can_fail_on_compile(int cache_control, int broken_cache_control);
+
+/* The pipeline @info describes made (a VkGraphicsPipelineCreateInfo for
+ * @graphics, else a VkComputePipelineCreateInfo), with @dynamic_mask the
+ * dynamic state it leaves to the command buffer. With @pipelines (a
+ * program's table), it goes in under @hash: when another thread put one
+ * there first, that one is returned and this one destroyed. Without (built
+ * ahead, for the device to hand over), it is returned as made. None
+ * (VK_NULL_HANDLE) when the driver made none; an error is logged unless it
+ * only refused to compile. */
+granite_pipeline granite_pipeline_create(const struct VulkanDeviceTable *table, VkDevice device,
+	VkPipelineCache cache, int graphics, const void *info, uint32_t dynamic_mask,
+	granite_program_pipelines *pipelines, uint64_t hash);
+
 #ifdef __cplusplus
 }
 #endif

@@ -178,6 +178,12 @@ public:
 		return granite_program_pipelines_add(&pipelines, hash, pipeline);
 	}
 
+	/* (the table itself, for granite_pipeline_create) */
+	granite_program_pipelines *get_pipelines()
+	{
+		return &pipelines;
+	}
+
 	/* Pipelines built ahead wait here, handed over by the device, until
 	 * the recording thread misses on one and takes it into the table.
 	 * That thread's alone: nothing locks. */

@@ -16,6 +16,9 @@
 #include "program_reference.hpp"
 #include "program_pipelines.h"
 
+/* (program_pipelines.c logs a driver that fails to make a pipeline) */
+extern "C" void pgs_log(int, const char *, ...) {}
+
 /* libretro-common's aligned allocator, counted, exact sizes for ASan */
 static long s_live;
 extern "C" void *memalign_alloc(size_t boundary, size_t size)
