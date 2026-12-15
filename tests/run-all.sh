@@ -42,10 +42,24 @@ done)
 # goes to its own log, printed whole, in suite order, once all are done,
 # so the output reads as before; a line marks each one as it finishes.
 JOBS=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+
+# The longest suites start first, longest first (as measured on a
+# two-processor runner): started where they fall in the list, the last
+# of them ran on its own for most of an hour after the rest were done.
+# A name no longer in the tree is passed over; one not named here starts
+# after these, in list order.
+LONGEST="vknegotiate swisa pgsgolden clinkage pgs pgspipelines cheaders vkpipewarm gspresent gsraster gsblock stackframe mvuexec switch2shape glnegotiate ringheap gsstate"
+ORDER=""
+for s in $LONGEST; do
+	case " $SUITES " in *" $s "*) ORDER="$ORDER $s" ;; esac
+done
+for s in $SUITES; do
+	case " $LONGEST " in *" $s "*) ;; *) ORDER="$ORDER $s" ;; esac
+done
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")
 trap 'rm -rf "$LOGS"' EXIT
 
-printf '%s\n' $SUITES | xargs -P "$JOBS" -I{} sh -c '
+printf '%s\n' $ORDER | xargs -P "$JOBS" -I{} sh -c '
 	t0=$(date +%s)
 	sh "$1/$2/build.sh" > "$3/$2.log" 2>&1
 	rc=$?
