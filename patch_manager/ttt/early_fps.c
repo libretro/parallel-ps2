@@ -1,5 +1,6 @@
 #include "early_fps.h"
 #include "early_pose/generated.h"
+#include "early_pose/menu_shim_image.h"
 #include <string.h>
 
 #define EARLY_ARENA_BEGIN 0x000A1000u
@@ -115,13 +116,59 @@ static int early_owner_contract(const early_fps_profile *p,const unsigned char *
  }
  return 1;
 }
+/* The old image and its state layout remain authoritative. Only the two
+ * application calls can point at the separately verified menu extension. */
+#define MENU_SHIM_START 0xD9A00u
+#define MENU_SHIM_CALL 0x0C036680u
+#define MENU_SCRATCH 0xD4200u
+typedef struct early_menu_profile {
+ uint32_t first,second;
+ const unsigned char *code;
+ size_t size;
+} early_menu_profile;
+
+static const early_menu_profile early_menu_profiles[] = {
+ {0xE3AFCu,0xE3B2Cu,jp120_shim,sizeof(jp120_shim)},
+ {0xE3B00u,0xE3B30u,jp200_shim,sizeof(jp200_shim)}
+};
+
+static const early_menu_profile *early_menu(const early_fps_profile *p)
+{
+ return &early_menu_profiles[p->crc==0x844B58EEu];
+}
+
 static int early_image(const early_fps_profile *p,const unsigned char *ram)
 {
+ const early_menu_profile *m=early_menu(p);
  size_t i;
+ int installed=early_word(ram,m->first)==MENU_SHIM_CALL;
  for(i=0;i<p->image_words;i++)
-  if(early_word(ram,0xE1000u+(uint32_t)i*4u)!=p->image[i])return 0;
- return 1;
+ {
+  uint32_t a=0xE1000u+(uint32_t)i*4u;
+  uint32_t expected=(installed && (a==m->first || a==m->second))?MENU_SHIM_CALL:p->image[i];
+  if(early_word(ram,a)!=expected)return 0;
+ }
+ if(installed)
+  return early_word(ram,EARLY_HZ)==120u && !memcmp(ram+MENU_SHIM_START,m->code,m->size);
+ return early_zero(ram,MENU_SCRATCH,MENU_SHIM_START+(uint32_t)m->size);
 }
+
+static void early_menu_install(const early_fps_profile *p,unsigned fps,const unsigned char *ram,
+ void (*write_word)(uint32_t,uint32_t))
+{
+ const early_menu_profile *m=early_menu(p);
+ size_t i;
+ if(fps!=120u || early_word(ram,m->first)==MENU_SHIM_CALL)return;
+ for(i=0;i<m->size;i+=4u)
+ {
+  uint32_t word;
+  memcpy(&word,m->code+i,4u);
+  write_word(MENU_SHIM_START+(uint32_t)i,word);
+ }
+ write_word(m->first,MENU_SHIM_CALL);
+ write_word(m->second,MENU_SHIM_CALL);
+}
+
 /* The movie FIELD pair has one combined semantic owner. Display's
  * progressive counter is already advanced only by accepted callbacks. */
 static uint32_t early_hook_word(const early_fps_profile *p,const early_fps_word *w,
@@ -250,6 +297,7 @@ int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram
  }
  if(!boot && early_owned(p,ram,fps,1))
  {
+  early_menu_install(p,fps,ram,write_word);
   display=early_word(ram,EARLY_DISPLAY_TAG);
   for(i=0;i<p->hook_count;i++)
    if(p->hooks[i].address==p->movie_field || p->hooks[i].address==p->movie_field+4u)
@@ -260,6 +308,9 @@ int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram
  display=early_word(ram,EARLY_DISPLAY_TAG);
  for(i=0;i<p->image_words;i++)early_write(ram,write_word,0xE1000u+(uint32_t)i*4u,p->image[i]);
  for(a=p->code_end;a<p->state_end;a+=4u)early_write(ram,write_word,a,0);
+ for(a=MENU_SCRATCH;a<MENU_SHIM_START+early_menu(p)->size;a+=4u)
+  early_write(ram,write_word,a,0);
+ early_menu_install(p,fps,ram,write_word);
  for(a=EARLY_CONFIG_BEGIN;a<EARLY_ARENA_END;a+=4u)early_write(ram,write_word,a,0);
  for(a=EARLY_FLAGS_BEGIN;a<EARLY_FLAGS_END;a+=4u)early_write(ram,write_word,a,0);
  early_write(ram,write_word,p->state+12u,1);

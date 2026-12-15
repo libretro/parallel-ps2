@@ -85,6 +85,41 @@ int main(int argc,char **argv)
  memcpy(test_ram,base,EARLY_RAM_MIN);for(i=0;i<p->hook_count;i++){a=p->hooks[i].address;v=early_word(test_ram,a);if(v==p->hooks[i].patched)continue;put(a,p->hooks[i].patched);assert(!lrps2_ttt_early_fps_state_preflight(crc,0,test_ram,EARLY_RAM_MIN));put(a,v);}
  memcpy(test_ram,base,EARLY_RAM_MIN);put(EARLY_ARENA_BEGIN,1);before=writes;assert(!lrps2_ttt_early_fps_boot_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(!lrps2_ttt_early_fps_boot_preflight(crc,0,test_ram,EARLY_RAM_MIN));assert(!lrps2_ttt_early_fps_apply(crc,hz,test_ram,EARLY_RAM_MIN,write_test,1));assert(writes==before);
  assert(lrps2_ttt_early_fps_state_preflight(0,90,NULL,0));assert(!lrps2_ttt_early_fps_state_preflight(crc,90,NULL,0));assert(!lrps2_ttt_early_fps_state_preflight(crc,90,test_ram,EARLY_RAM_MIN-1));
+ /* A legacy 120 Hz image upgrades without relocating a single live
+  * state member. Check full RAM, exact mixed-image rejection and idempotence. */
+ {
+  const early_menu_profile *m=early_menu(p);
+  unsigned char *expected=(unsigned char*)malloc(EARLY_RAM_MIN);
+  assert(expected);
+  memcpy(test_ram,base,EARLY_RAM_MIN);
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,1));
+  assert(early_word(test_ram,m->first)==MENU_SHIM_CALL);
+  assert(early_word(test_ram,m->second)==MENU_SHIM_CALL);
+  assert(!memcmp(test_ram+MENU_SHIM_START,m->code,m->size));
+  memcpy(expected,test_ram,EARLY_RAM_MIN);
+  before=writes;
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(writes==before && !memcmp(test_ram,expected,EARLY_RAM_MIN));
+  for(i=0;i<m->size;i+=4u){
+   a=MENU_SHIM_START+(uint32_t)i;
+   v=early_word(test_ram,a);put(a,v^1u);
+   assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+   assert(!lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0) && writes==before);
+   put(a,v);
+  }
+  put(m->first,p->image[(m->first-0xE1000u)/4u]);
+  assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  put(m->second,p->image[(m->second-0xE1000u)/4u]);
+  assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  memset(test_ram+MENU_SHIM_START,0,m->size);
+  assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  put(MENU_SCRATCH,1);
+  assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  put(MENU_SCRATCH,0);
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(writes==before+m->size/4u+2u && !memcmp(test_ram,expected,EARLY_RAM_MIN));
+  free(expected);
+ }
  printf("early FPS %08X: %u immutable faults, boot/state/display composition passed\n",(unsigned)crc,cases);free(base);free(test_ram);return 0;
 }
 
