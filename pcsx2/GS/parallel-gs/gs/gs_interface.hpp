@@ -695,7 +695,7 @@ private:
 	void handle_clut_upload(uint32_t ctx);
 	void handle_miptbl_gen(uint32_t ctx);
 
-	void rewrite_forwarded_clut_upload(const ContextState &ctx, PaletteUploadDescriptor &upload,
+	void rewrite_forwarded_clut_upload(const ContextState &ctx, pgs_palette_upload &upload,
 	                                   uint32_t &palette_width, uint32_t &palette_height);
 
 	PageRect compute_fb_rect() const;
