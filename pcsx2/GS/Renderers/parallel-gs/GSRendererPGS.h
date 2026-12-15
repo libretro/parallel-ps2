@@ -43,9 +43,10 @@ private:
 	 * has not changed alone. */
 	uint8_t *pipeline_blob       = nullptr;
 	size_t pipeline_blob_size    = 0;
-	Vulkan::Device::ComputePipelineRecord *pipeline_list = nullptr;
+	void *pipeline_list_file      = nullptr; /* the list's records are lent from it */
+	const Vulkan::Device::ComputePipelineRecord *pipeline_list = nullptr;
 	unsigned pipeline_list_count = 0;
-	Vulkan::Device::GraphicsPipelineRecord *pipeline_list_graphics = nullptr;
+	const Vulkan::Device::GraphicsPipelineRecord *pipeline_list_graphics = nullptr;
 	unsigned pipeline_list_graphics_count = 0;
 	bool pipelines_persist       = false;
 	void load_pipelines();
