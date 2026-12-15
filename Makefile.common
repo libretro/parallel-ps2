@@ -595,6 +595,7 @@ SOURCES_C += \
 # defined symbols are referenced anywhere we link in.
 SOURCES_C += \
 	$(GRANITE_DIR)/util/thread_index.c \
+	$(GRANITE_DIR)/util/insert_map.c \
 	$(GRANITE_DIR)/vulkan/sync_pool.c \
 	$(GRANITE_DIR)/vulkan/cmd_pool.c \
 	$(GRANITE_DIR)/vulkan/memory_allocator.c \

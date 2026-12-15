@@ -50,6 +50,12 @@ public:
 		return intrusive_hashmap_key;
 	}
 
+	/* where the hash is, for insert_map.c to read it in place */
+	const Util::Hash *get_hash_address() const
+	{
+		return &intrusive_hashmap_key;
+	}
+
 private:
 	Hash intrusive_hashmap_key = 0;
 };

@@ -27,8 +27,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 build() { # name flags
 	"$CC" -w -O2 -g -DHAVE_THREADS $2 -I"$LC/include" -c "$LC/rthreads/rthreads.c" -o "$TMP/rthreads.o"
+	"$CC" -w -O2 -g $2 -I"$G/util" -I"$LC/include" -c "$G/util/insert_map.c" -o "$TMP/insert_map.o"
 	"$CXX" -std=c++17 -Wall -O2 -g -DHAVE_THREADS $2 $STATIC -I"$G/util" -I"$LC/include" \
-		-o "$TMP/$1$EXE" "$DIR/main.cpp" "$TMP/rthreads.o" $LIBS
+		-o "$TMP/$1$EXE" "$DIR/main.cpp" "$TMP/rthreads.o" "$TMP/insert_map.o" $LIBS
 	$RUN "$TMP/$1$EXE"
 }
 build pgsreserve "$SAN"
