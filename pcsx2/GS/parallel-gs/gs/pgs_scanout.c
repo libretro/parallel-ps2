@@ -1,0 +1,238 @@
+/* SPDX-FileCopyrightText: 2024 Arntzen Software AS
+ * SPDX-FileContributor: Hans-Kristian Arntzen
+ * SPDX-FileContributor: Runar Heyer
+ * SPDX-License-Identifier: LGPL-3.0+ */
+
+/* What a vsync scans out (pgs_scanout.h). */
+
+#include "pgs_scanout.h"
+
+#define PGS_CMOD_PROGRESSIVE 0u
+#define PGS_CMOD_NTSC 2u
+#define PGS_CMOD_PAL 3u
+#define PGS_LC_ANALOG 32u
+#define PGS_LC_HDTV 22u
+#define PGS_LC_VGA 15u
+#define PGS_LC_UNKNOWN_29 29u
+#define PGS_CLOCK_DIVIDER_COMPOSITE 4u
+#define PGS_CLOCK_DIVIDER_COMPONENT 2u
+#define PGS_CLOCK_DIVIDER_HDTV 1u
+
+static void pgs_scanout_mode(pgs_crtc_mode *m, unsigned width, unsigned height, int x, int y, unsigned divider)
+{
+	m->width = width;
+	m->height = height;
+	m->offset_x = x;
+	m->offset_y = y;
+	m->divider = divider;
+}
+
+void pgs_scanout_setup(const pgs_scanout_request *req, pgs_scanout_plan *plan)
+{
+	const uint32_t sx = req->sampling_x_log2, sy = req->sampling_y_log2;
+	const int progressive = req->cmod == PGS_CMOD_PROGRESSIVE;
+	uint32_t high_res = req->high_resolution, x_log2, y_log2;
+	int full_height;
+
+	plan->alternative_sampling = req->interlaced && !req->ffmd;
+	plan->interlaced = req->interlaced && !(plan->alternative_sampling && req->force_progressive);
+	plan->force_deinterlace = !high_res && req->ffmd && req->interlaced && !progressive;
+	plan->double_strike = !req->interlaced && !progressive;
+
+	/* tightly packed fields, or upscaling breaks */
+	if (!req->force_progressive || req->extwrite || !sx || !sy || plan->force_deinterlace)
+		high_res = 0;
+
+	/* never beyond what the sampling grid resolves per axis (2x needs one
+	 * position bit more, 4x two), and Y no taller than X: clamped, so a
+	 * low grid degrades to native */
+	x_log2 = high_res;
+	y_log2 = high_res;
+	if (high_res)
+	{
+		if (x_log2 > sx)
+			x_log2 = sx;
+		if (y_log2 > sy)
+			y_log2 = sy;
+		if (y_log2 > x_log2)
+			y_log2 = x_log2;
+		high_res = x_log2 > y_log2 ? x_log2 : y_log2;
+	}
+
+	/* One field at the frame's height: a field line is two frame lines,
+	 * so Y is a step above X over the field, as many as the grid has
+	 * rows (2x the frame at native height, 4x twice, 8x - the full field
+	 * from the 4x8 grid - four times); the sparse grid's vertical samples
+	 * are not rows and keep 2x. */
+	plan->field_aware = high_res && sy && req->ffmd && req->interlaced && !progressive;
+	if (plan->field_aware)
+	{
+		uint32_t field_y_log2 = x_log2 + 1;
+		const uint32_t cap = req->full_field ? 3u : 2u;
+		if (field_y_log2 > sy)
+			field_y_log2 = sy;
+		if (field_y_log2 > cap)
+			field_y_log2 = cap;
+		if (sy - sx == 2)
+			field_y_log2 = 1;
+		y_log2 = field_y_log2;
+		high_res = x_log2 > y_log2 ? x_log2 : y_log2;
+	}
+
+	/* the tent only where the grid is spent on resolution: symmetric 4x,
+	 * and the 4x8 grid at 4x */
+	plan->filtered = req->filtered && x_log2 == 2 && (y_log2 == 2 || y_log2 == 3);
+	plan->super_samples = high_res ? 1u << (sx + sy) : 1u;
+	plan->promoted_layers = plan->super_samples;
+
+	full_height = !plan->interlaced && !plan->double_strike && !plan->force_deinterlace;
+	plan->kind = PGS_SCANOUT_UNKNOWN;
+	if (pgs_crtc_dtv480_mode(req->cmod, req->lc, req->interlaced, req->vdp, &plan->mode))
+		plan->kind = PGS_SCANOUT_DTV480;
+	else if ((req->cmod == PGS_CMOD_NTSC || (progressive && !req->interlaced)) && req->lc == PGS_LC_ANALOG)
+	{
+		const unsigned divider = progressive ? PGS_CLOCK_DIVIDER_COMPONENT : PGS_CLOCK_DIVIDER_COMPOSITE;
+		if (req->overscan)
+			pgs_scanout_mode(&plan->mode, 712, 240, 123, 17, divider);
+		else
+			pgs_scanout_mode(&plan->mode, 640, 224, 159, 25, divider);
+		plan->kind = progressive ? PGS_SCANOUT_NTSC_PROGRESSIVE : PGS_SCANOUT_NTSC;
+	}
+	else if (req->cmod == PGS_CMOD_PAL && req->lc == PGS_LC_ANALOG)
+	{
+		if (req->overscan)
+			pgs_scanout_mode(&plan->mode, 712, 288, 133, 21, PGS_CLOCK_DIVIDER_COMPOSITE);
+		else
+			pgs_scanout_mode(&plan->mode, 640, 256, 169, 36, PGS_CLOCK_DIVIDER_COMPOSITE);
+		plan->kind = PGS_SCANOUT_PAL;
+	}
+	else if (progressive && req->lc == PGS_LC_HDTV)
+	{
+		/* (offsets fiddled with until it looked about right) */
+		if (req->interlaced)
+		{
+			pgs_scanout_mode(&plan->mode, 1920, 540, 236, 0, PGS_CLOCK_DIVIDER_HDTV);
+			plan->kind = PGS_SCANOUT_HDTV_1080I;
+		}
+		else
+		{
+			pgs_scanout_mode(&plan->mode, 1280, 720, 300, 0, PGS_CLOCK_DIVIDER_HDTV);
+			plan->kind = PGS_SCANOUT_HDTV_720P;
+		}
+		/* scanning these out beyond native is bogus */
+		high_res = 0;
+		x_log2 = 0;
+		y_log2 = 0;
+		plan->field_aware = 0;
+		plan->super_samples = 1;
+	}
+	else if (progressive && req->lc == PGS_LC_VGA)
+	{
+		/* (no overscan: matches the known content using VGA) */
+		if (req->overscan)
+			pgs_scanout_mode(&plan->mode, 714, 520, 101, 14, PGS_CLOCK_DIVIDER_COMPONENT);
+		else
+			pgs_scanout_mode(&plan->mode, 640, 480, 138, 34, PGS_CLOCK_DIVIDER_COMPONENT);
+		plan->kind = PGS_SCANOUT_VGA;
+	}
+	else if (req->lc == PGS_LC_UNKNOWN_29)
+	{
+		/* a dump used it */
+		pgs_scanout_mode(&plan->mode, 640, 480, 318, 50, PGS_CLOCK_DIVIDER_COMPOSITE);
+		plan->kind = PGS_SCANOUT_UNDOCUMENTED_29;
+	}
+
+	if (full_height && (plan->kind == PGS_SCANOUT_NTSC || plan->kind == PGS_SCANOUT_NTSC_PROGRESSIVE ||
+	                    plan->kind == PGS_SCANOUT_PAL || plan->kind == PGS_SCANOUT_HDTV_1080I ||
+	                    plan->kind == PGS_SCANOUT_HDTV_720P))
+	{
+		plan->mode.height *= 2;
+		plan->mode.offset_y *= 2;
+	}
+
+	plan->high_resolution = high_res;
+	plan->scale_x_log2 = x_log2;
+	plan->scale_y_log2 = y_log2;
+}
+
+void pgs_circuit_rect(uint32_t interlaced, uint32_t ffmd, int force_progressive, uint32_t phase, uint64_t display,
+	uint32_t promoted_width, uint32_t promoted_height, pgs_sampling_rect *rect)
+{
+	/* DISPLAY: DY 12:11, MAGH 23:4, MAGV 27:2, DW 32:12, DH 44:11 */
+	const uint32_t dy = (uint32_t)(display >> 12) & 0x7ffu;
+	const uint32_t magh = ((uint32_t)(display >> 23) & 15u) + 1;
+	const uint32_t magv = ((uint32_t)(display >> 27) & 3u) + 1;
+	uint32_t dw = ((uint32_t)(display >> 32) & 0xfffu) + 1;
+	uint32_t dh = ((uint32_t)(display >> 44) & 0x7ffu) + 1;
+	const int alternative_sampling = interlaced && !ffmd;
+	const int is_interlaced = interlaced && !(alternative_sampling && force_progressive);
+
+	if (promoted_width)
+	{
+		dw = promoted_width * magh;
+		dh = promoted_height * magv;
+	}
+	rect->image_width = dw / magh;
+	rect->image_height = dh / magv;
+	rect->valid_width = rect->image_width;
+
+	if (is_interlaced)
+	{
+		/* FIELD mode reads every other line, starting where DY meets the
+		 * field (as DY 0 and 1 in EN1 and EN2 do); FRAME mode the field
+		 * as is. Half height either way, and no further than the game
+		 * expects. */
+		rect->phase_offset = alternative_sampling ? ((dy ^ phase) & 1u) : 0;
+		rect->phase_stride = alternative_sampling ? 2 : 1;
+		rect->valid_height = (rect->image_height - rect->phase_offset + 1) >> 1;
+		rect->image_height = (rect->image_height + 1) >> 1;
+	}
+	else
+	{
+		rect->phase_offset = 0;
+		rect->phase_stride = 1;
+		rect->valid_height = rect->image_height;
+		/* even: some games have an odd number of valid lines */
+		rect->image_height = (rect->image_height + 1) & ~1u;
+	}
+}
+
+int pgs_instance_is_deduced_blur(const PrimitiveAttribute *prims, const VertexPosition *pos,
+	const VertexAttribute *attr, uint32_t num_prims, uint32_t instance)
+{
+	uint32_t last_tex_index = UINT32_MAX, i;
+	int32_t offset[2] = { 0, 0 };
+
+	if (num_prims > 64)
+		return 0;
+
+	for (i = 0; i < num_prims; i++)
+	{
+		const uint32_t state = prims[i].state;
+		uint32_t tex_index;
+		int32_t phase[2];
+		if (((state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) & ((1u << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1)) !=
+		        instance ||
+		    (prims[i].tex & TEX_PER_SAMPLE_BIT) == 0)
+			continue;
+		if ((state & (1u << STATE_BIT_PERSPECTIVE)) != 0)
+			return 0;
+
+		tex_index = (prims[i].tex >> TEX_TEXTURE_INDEX_OFFSET) & ((1u << TEX_TEXTURE_INDEX_BITS) - 1);
+		phase[0] = (int32_t)attr[3 * i].uv.x - pos[3 * i].pos.x;
+		phase[1] = (int32_t)attr[3 * i].uv.y - pos[3 * i].pos.y;
+		if (last_tex_index == tex_index)
+		{
+			if (offset[0] != phase[0] || offset[1] != phase[1])
+				return 1;
+		}
+		else
+		{
+			offset[0] = phase[0];
+			offset[1] = phase[1];
+		}
+		/* a blur samples one texture */
+		last_tex_index = tex_index;
+	}
+	return 0;
+}

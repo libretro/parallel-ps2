@@ -76,6 +76,8 @@
 #   Ridge Racer V's widened backdrop (no multiply-adds fused, as in the core)
 # pgs_backbuffer_equiv : pgs_backbuffer.c against promote_render_pass_to_backbuffer
 #   (its texture clamp as before f10835f689)
+# pgs_scanout_equiv : pgs_scanout.c against vsync's scanout setup, compute_circuit_rect
+#   and render_pass_instance_is_deduced_blur
 #                     and its state vector: what a draw's registers make
 #                     of its primitives' state, texture words and record.
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
@@ -297,6 +299,10 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 -ffp-contract=off $ISA $INC -o "$DIR/pgs_backbuffer_equiv" "$DIR/pgs_backbuffer_equiv.cpp" "$DIR/pgs_backbuffer.o"
 	"$DIR/pgs_backbuffer_equiv"
 	rm -f "$DIR/pgs_backbuffer.o" "$DIR/pgs_backbuffer_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/pgs_scanout.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/pgs_scanout.o"
+	"$DIR/pgs_scanout_equiv"
+	rm -f "$DIR/pgs_scanout.o" "$DIR/pgs_scanout_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
 	"$DIR/pgs_palette_memo_equiv"
@@ -390,6 +396,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -ffp-contract=off -static $INC -o "$DIR/a_pgs_backbuffer_equiv" "$DIR/pgs_backbuffer_equiv.cpp" "$DIR/a_pgs_backbuffer.o"
 	qemu-aarch64 "$DIR/a_pgs_backbuffer_equiv" 50000
 	rm -f "$DIR/a_pgs_backbuffer.o" "$DIR/a_pgs_backbuffer_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/a_pgs_scanout.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/a_pgs_scanout.o"
+	qemu-aarch64 "$DIR/a_pgs_scanout_equiv" 200000
+	rm -f "$DIR/a_pgs_scanout.o" "$DIR/a_pgs_scanout_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500
