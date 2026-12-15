@@ -123,7 +123,7 @@ Program::Program(Device *device_, Shader *vertex, Shader *fragment)
 	set_shader(ShaderStage::Fragment, fragment);
 	device->bake_program(*this);
 	/* A pipeline built ahead is staged here during play. */
-	staged.reserve();
+	staged.reserve(0);
 }
 
 Program::Program(Device *device_, Shader *compute_shader)
@@ -132,7 +132,7 @@ Program::Program(Device *device_, Shader *compute_shader)
 	set_shader(ShaderStage::Compute, compute_shader);
 	device->bake_program(*this);
 	/* A pipeline built ahead is staged here during play. */
-	staged.reserve();
+	staged.reserve(0);
 }
 
 Pipeline Program::get_pipeline(Hash hash) const
@@ -148,12 +148,12 @@ Pipeline Program::add_pipeline(Hash hash, const Pipeline &pipeline)
 
 Pipeline Program::take_staged_pipeline(Hash hash)
 {
-	auto *ret = staged.find(hash);
+	StagedPipeline *ret = staged.find(hash);
 	Pipeline pipeline = {};
 	if (ret)
 	{
-		pipeline = ret->get();
-		staged.erase(ret);
+		pipeline = ret->pipeline;
+		staged.erase(hash);
 	}
 	return pipeline;
 }
@@ -166,7 +166,7 @@ void Program::stage_pipeline(Hash hash, const Pipeline &pipeline)
 	if (pipelines.find(hash) || staged.find(hash))
 		destroy_pipeline(pipeline);
 	else
-		staged.emplace_yield(hash, pipeline);
+		staged.insert(hash)->pipeline = pipeline;
 }
 
 void Program::reserve_pipelines(size_t n)
@@ -188,8 +188,9 @@ void Program::destroy_pipeline(const Pipeline &pipeline)
 Program::~Program()
 {
 	/* (one taken left the set: what is here was never used) */
-	for (auto &pipe : staged)
-		destroy_pipeline(pipe.get());
+	staged.for_each([this](StagedPipeline &pipe) {
+		destroy_pipeline(pipe.pipeline);
+	});
 	pipelines.for_each([this](Util::IntrusivePODWrapper<Pipeline> &pipe) {
 		destroy_pipeline(pipe.get());
 	});

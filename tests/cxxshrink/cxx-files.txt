@@ -8,13 +8,11 @@ pcsx2/GS/parallel-gs/Granite/util/hash.hpp
 pcsx2/GS/parallel-gs/Granite/util/insert_only_hash_map.hpp
 pcsx2/GS/parallel-gs/Granite/util/intrusive.hpp
 pcsx2/GS/parallel-gs/Granite/util/intrusive_hash_map.hpp
-pcsx2/GS/parallel-gs/Granite/util/intrusive_list.hpp
 pcsx2/GS/parallel-gs/Granite/util/logging.hpp
 pcsx2/GS/parallel-gs/Granite/util/object_pool.hpp
 pcsx2/GS/parallel-gs/Granite/util/owned.hpp
 pcsx2/GS/parallel-gs/Granite/util/slot_pool.hpp
 pcsx2/GS/parallel-gs/Granite/util/small_vector.hpp
-pcsx2/GS/parallel-gs/Granite/util/temporary_hashmap.hpp
 pcsx2/GS/parallel-gs/Granite/util/thread_id.hpp
 pcsx2/GS/parallel-gs/Granite/util/thread_prims.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/buffer.cpp

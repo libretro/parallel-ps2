@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <cstdio>
 #include <cfloat>
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
@@ -1100,16 +1101,16 @@ uint32_t GSInterface::find_or_place_unique_state_vector(const StateVector &state
 	hasher.u32(state.dimx.x);
 	hasher.u32(state.dimx.y);
 
-	Util::IntrusivePODWrapper<unsigned int> *cached_state_index = render_pass.state_vector_map.find(hasher.get());
+	RenderPassState::StateVectorToIndex *cached_state_index = render_pass.state_vector_map.find(hasher.get());
 	if (cached_state_index)
 	{
-		state_index = cached_state_index->get();
+		state_index = cached_state_index->index;
 	}
 	else
 	{
 		state_index = uint32_t(render_pass.state_vectors.size());
 		render_pass.state_vectors.push_back(state);
-		render_pass.state_vector_map.emplace_replace(hasher.get(), state_index);
+		render_pass.state_vector_map.insert(hasher.get())->index = state_index;
 	}
 
 	last_state = state;
@@ -1320,9 +1321,10 @@ void GSInterface::forget_in_render_pass_memoization()
  * use (a page's list of them was full when one was written to). */
 void GSInterface::forget_short_term_textures()
 {
-	for (RenderPassState::TextureStateToLocalIndex &tex : render_pass.texture_map)
+	render_pass.texture_map.for_each([](RenderPassState::TextureStateToLocalIndex &tex) {
 		if (!tex.long_term)
 			tex.valid = false;
+	});
 	mark_texture_state_dirty();
 }
 
@@ -1860,8 +1862,11 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		}
 		else
 		{
-			render_pass.texture_map.emplace_replace(hasher.get(), texture_index,
-				state_tracker.texflush_counter, long_term_cache_texture);
+			RenderPassState::TextureStateToLocalIndex *tex = render_pass.texture_map.insert(hasher.get());
+			tex->valid_at_texflush = state_tracker.texflush_counter;
+			tex->index = texture_index;
+			tex->long_term = long_term_cache_texture;
+			tex->valid = true;
 		}
 
 		TextureInfo info = {};

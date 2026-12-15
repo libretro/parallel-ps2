@@ -23,15 +23,17 @@
 #pragma once
 
 #include "hash.hpp"
-#include "intrusive_list.hpp"
-#include "object_pool.hpp"
-#include <assert.h>
-#include <vector>
+#include "flat_map.h"
+#include <stddef.h>
+#include <type_traits>
+#include <utility>
 
 namespace Util
 {
+/* An object the device's caches (InsertOnlyHashMap) find by its hash,
+ * which it holds. */
 template <typename T>
-class IntrusiveHashMapEnabled : public IntrusiveListEnabled<T>
+class IntrusiveHashMapEnabled
 {
 public:
 	IntrusiveHashMapEnabled() = default;
@@ -84,373 +86,72 @@ struct IntrusivePODWrapper : public IntrusiveHashMapEnabled<IntrusivePODWrapper<
 	T value = {};
 };
 
-// This HashMap is non-owning. It just arranges a list of pointers.
-// It's kind of special purpose container used by the Vulkan backend.
-// Dealing with memory ownership is done through composition by a different class.
-// T must inherit from IntrusiveHashMapEnabled<T>.
-// Each instance of T can only be part of one hashmap.
-
+/* A one-thread map from a hash to an entry held in the table itself
+ * (flat_map.c): T is a trivially copyable struct whose first member is
+ * its uint64_t key. Clearing is O(1); reserve makes the room up front.
+ * An entry's address holds until the next insert or erase. */
 template <typename T>
-class IntrusiveHashMapHolder
+class FlatMap
 {
 public:
-	enum { InitialSize = 16, InitialLoadCount = 3 };
-
-	/* The first table, made now rather than at the first insert; with
-	 * @n, big enough that @n entries fill no more than a quarter. */
-	void reserve(size_t n = 0)
+	FlatMap()
 	{
-		if (values.empty())
-			grow();
-		while (values.size() < 4 * n)
-			grow();
+		static_assert(std::is_trivially_copyable<T>::value, "flat map entries are copied as bytes");
+		static_assert(sizeof(T) % 8 == 0, "flat map entries are a multiple of 8 bytes");
+		granite_flat_map_init(&map, sizeof(T));
+	}
+
+	~FlatMap()
+	{
+		granite_flat_map_free(&map);
+	}
+
+	FlatMap(const FlatMap &) = delete;
+	void operator=(const FlatMap &) = delete;
+
+	void reserve(size_t n)
+	{
+		granite_flat_map_reserve(&map, n);
 	}
 
 	T *find(Hash hash) const
 	{
-		if (values.empty())
-			return nullptr;
-
-		Hash hash_mask = values.size() - 1;
-		auto masked = hash & hash_mask;
-		for (unsigned i = 0; i < load_count; i++)
-		{
-			if (values[masked] && get_hash(values[masked]) == hash)
-				return values[masked];
-			masked = (masked + 1) & hash_mask;
-		}
-
-		return nullptr;
+		return static_cast<T *>(granite_flat_map_find(&map, hash));
 	}
 
-	template <typename P>
-	bool find_and_consume_pod(Hash hash, P &p) const
+	/* The entry for @hash: the one there, or a new one with only its key
+	 * set (all else zero). */
+	T *insert(Hash hash)
 	{
-		T *t = find(hash);
-		if (t)
-		{
-			p = t->get();
-			return true;
-		}
-		else
-			return false;
+		int created;
+		return static_cast<T *>(granite_flat_map_insert(&map, hash, &created));
 	}
 
-	// Inserts, if value already exists, insertion does not happen.
-	// Return value is the data which is not part of the hashmap.
-	// It should be deleted or similar.
-	// Returns nullptr if nothing was in the hashmap for this key.
-	T *insert_yield(T *&value)
+	bool erase(Hash hash)
 	{
-		if (values.empty())
-			grow();
-
-		Hash hash_mask = values.size() - 1;
-		auto hash = get_hash(value);
-		auto masked = hash & hash_mask;
-
-		for (unsigned i = 0; i < load_count; i++)
-		{
-			if (values[masked] && get_hash(values[masked]) == hash)
-			{
-				T *ret = value;
-				value = values[masked];
-				return ret;
-			}
-			else if (!values[masked])
-			{
-				values[masked] = value;
-				list.insert_front(value);
-				return nullptr;
-			}
-			masked = (masked + 1) & hash_mask;
-		}
-
-		grow();
-		return insert_yield(value);
-	}
-
-	T *insert_replace(T *value)
-	{
-		if (values.empty())
-			grow();
-
-		Hash hash_mask = values.size() - 1;
-		auto hash = get_hash(value);
-		auto masked = hash & hash_mask;
-
-		for (unsigned i = 0; i < load_count; i++)
-		{
-			if (values[masked] && get_hash(values[masked]) == hash)
-			{
-				std::swap(values[masked], value);
-				list.erase(value);
-				list.insert_front(values[masked]);
-				return value;
-			}
-			else if (!values[masked])
-			{
-				assert(!values[masked]);
-				values[masked] = value;
-				list.insert_front(value);
-				return nullptr;
-			}
-			masked = (masked + 1) & hash_mask;
-		}
-
-		grow();
-		return insert_replace(value);
-	}
-
-	T *erase(Hash hash)
-	{
-		Hash hash_mask = values.size() - 1;
-		auto masked = hash & hash_mask;
-
-		for (unsigned i = 0; i < load_count; i++)
-		{
-			if (values[masked] && get_hash(values[masked]) == hash)
-			{
-				auto *value = values[masked];
-				list.erase(value);
-				values[masked] = nullptr;
-				return value;
-			}
-			masked = (masked + 1) & hash_mask;
-		}
-		return nullptr;
-	}
-
-	void erase(T *value)
-	{
-		erase(get_hash(value));
+		return granite_flat_map_erase(&map, hash) != 0;
 	}
 
 	void clear()
 	{
-		list.clear();
-		values.clear();
-		load_count = 0;
+		granite_flat_map_clear(&map);
 	}
 
-	typename IntrusiveList<T>::Iterator begin() const
+	size_t size() const
 	{
-		return list.begin();
+		return granite_flat_map_count(&map);
 	}
 
-	typename IntrusiveList<T>::Iterator end() const
+	template <typename F>
+	void for_each(F &&func)
 	{
-		return list.end();
-	}
-
-	IntrusiveList<T> &inner_list()
-	{
-		return list;
-	}
-
-	const IntrusiveList<T> &inner_list() const
-	{
-		return list;
+		size_t cursor = 0;
+		void *entry;
+		while ((entry = granite_flat_map_next(&map, &cursor)) != nullptr)
+			func(*static_cast<T *>(entry));
 	}
 
 private:
-
-	inline bool compare_key(Hash masked, Hash hash) const
-	{
-		return get_key_for_index(masked) == hash;
-	}
-
-	inline Hash get_hash(const T *value) const
-	{
-		return static_cast<const IntrusiveHashMapEnabled<T> *>(value)->get_hash();
-	}
-
-	inline Hash get_key_for_index(Hash masked) const
-	{
-		return get_hash(values[masked]);
-	}
-
-	bool insert_inner(T *value)
-	{
-		Hash hash_mask = values.size() - 1;
-		auto hash = get_hash(value);
-		auto masked = hash & hash_mask;
-
-		for (unsigned i = 0; i < load_count; i++)
-		{
-			if (!values[masked])
-			{
-				values[masked] = value;
-				return true;
-			}
-			masked = (masked + 1) & hash_mask;
-		}
-		return false;
-	}
-
-	void grow()
-	{
-		bool success;
-		do
-		{
-			for (auto &v : values)
-				v = nullptr;
-
-			if (values.empty())
-			{
-				values.resize(InitialSize);
-				load_count = InitialLoadCount;
-				//LOGI("Growing hashmap to %u elements.\n", InitialSize);
-			}
-			else
-			{
-				values.resize(values.size() * 2);
-				//LOGI("Growing hashmap to %u elements.\n", unsigned(values.size()));
-				load_count++;
-			}
-
-			// Re-insert.
-			success = true;
-			for (auto &t : list)
-			{
-				if (!insert_inner(&t))
-				{
-					success = false;
-					break;
-				}
-			}
-		} while (!success);
-	}
-
-	std::vector<T *> values;
-	IntrusiveList<T> list;
-	unsigned load_count = 0;
+	granite_flat_map map;
 };
-
-template <typename T>
-class IntrusiveHashMap
-{
-public:
-	~IntrusiveHashMap()
-	{
-		clear();
-	}
-
-	IntrusiveHashMap() = default;
-	IntrusiveHashMap(const IntrusiveHashMap &) = delete;
-	void operator=(const IntrusiveHashMap &) = delete;
-
-	/* The first table and the first block of its pool, so an owner made
-	 * at load time inserts its first entries during play without
-	 * allocating. */
-	void reserve(size_t n = 0)
-	{
-		hashmap.reserve(n);
-		pool.reserve(n);
-	}
-
-	void clear()
-	{
-		auto &list = hashmap.inner_list();
-		auto itr = list.begin();
-		while (itr != list.end())
-		{
-			auto *to_free = itr.get();
-			itr = list.erase(itr);
-			pool.free(to_free);
-		}
-
-		hashmap.clear();
-	}
-
-	T *find(Hash hash) const
-	{
-		return hashmap.find(hash);
-	}
-
-	T &operator[](Hash hash)
-	{
-		auto *t = find(hash);
-		if (!t)
-			t = emplace_yield(hash);
-		return *t;
-	}
-
-	template <typename P>
-	bool find_and_consume_pod(Hash hash, P &p) const
-	{
-		return hashmap.find_and_consume_pod(hash, p);
-	}
-
-	void erase(T *value)
-	{
-		hashmap.erase(value);
-		pool.free(value);
-	}
-
-	void erase(Hash hash)
-	{
-		auto *value = hashmap.erase(hash);
-		if (value)
-			pool.free(value);
-	}
-
-	template <typename... P>
-	T *emplace_replace(Hash hash, P&&... p)
-	{
-		T *t = allocate(std::forward<P>(p)...);
-		return insert_replace(hash, t);
-	}
-
-	template <typename... P>
-	T *emplace_yield(Hash hash, P&&... p)
-	{
-		T *t = allocate(std::forward<P>(p)...);
-		return insert_yield(hash, t);
-	}
-
-	template <typename... P>
-	T *allocate(P&&... p)
-	{
-		return pool.allocate(std::forward<P>(p)...);
-	}
-
-	void free(T *value)
-	{
-		pool.free(value);
-	}
-
-	T *insert_replace(Hash hash, T *value)
-	{
-		static_cast<IntrusiveHashMapEnabled<T> *>(value)->set_hash(hash);
-		T *to_delete = hashmap.insert_replace(value);
-		if (to_delete)
-			pool.free(to_delete);
-		return value;
-	}
-
-	T *insert_yield(Hash hash, T *value)
-	{
-		static_cast<IntrusiveHashMapEnabled<T> *>(value)->set_hash(hash);
-		T *to_delete = hashmap.insert_yield(value);
-		if (to_delete)
-			pool.free(to_delete);
-		return value;
-	}
-
-	typename IntrusiveList<T>::Iterator begin() const
-	{
-		return hashmap.begin();
-	}
-
-	typename IntrusiveList<T>::Iterator end() const
-	{
-		return hashmap.end();
-	}
-
-private:
-	IntrusiveHashMapHolder<T> hashmap;
-	ObjectPool<T> pool;
-};
-
 }

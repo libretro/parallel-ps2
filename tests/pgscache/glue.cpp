@@ -1,6 +1,7 @@
 /* The device caches' map, Util::InsertOnlyHashMap, behind a C interface
  * for main.c: nodes that count themselves, so a duplicate an insert made
  * and threw away shows in the count. */
+#include <retro_atomic.h>
 #include "insert_only_hash_map.hpp"
 #include "intrusive_hash_map.hpp"
 #include <stdint.h>

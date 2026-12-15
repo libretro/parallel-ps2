@@ -439,18 +439,25 @@ private:
 		uint32_t clut_instance = 0;
 		uint32_t latest_clut_instance = 0;
 
-		struct TextureStateToLocalIndex : Util::IntrusiveHashMapEnabled<TextureStateToLocalIndex>
+		/* (flat map entries: the key first) */
+		struct StateVectorToIndex
 		{
-			TextureStateToLocalIndex(uint32_t index_, uint64_t valid_at_texflush_, bool long_term_)
-				: valid_at_texflush(valid_at_texflush_), index(index_), long_term(long_term_) {}
-			uint64_t valid_at_texflush = 0;
+			uint64_t key;
 			uint32_t index;
-			bool long_term;
-			bool valid = true;
+			uint32_t state_vector_pad;
 		};
 
-		Util::IntrusiveHashMap<Util::IntrusivePODWrapper<uint32_t>> state_vector_map;
-		Util::IntrusiveHashMap<TextureStateToLocalIndex> texture_map;
+		struct TextureStateToLocalIndex
+		{
+			uint64_t key;
+			uint64_t valid_at_texflush;
+			uint32_t index;
+			bool long_term;
+			bool valid;
+		};
+
+		Util::FlatMap<StateVectorToIndex> state_vector_map;
+		Util::FlatMap<TextureStateToLocalIndex> texture_map;
 
 		uint32_t pending_palette_updates = 0;
 		// The first of the two lines of the last palette forwarded from the

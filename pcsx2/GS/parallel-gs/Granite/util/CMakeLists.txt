@@ -9,16 +9,15 @@ add_granite_internal_lib(granite-util
         enum_cast.hpp
         hash.h hash.hpp
         intrusive.hpp
-        intrusive_list.hpp
         object_pool.hpp
         slot_pool.hpp
         deferred_list.hpp
         owned.hpp
-        temporary_hashmap.hpp
         intrusive_hash_map.hpp
         small_vector.hpp
         thread_index.c thread_id.h thread_id.hpp
         insert_map.c insert_map.h
+        flat_map.c flat_map.h
         dynamic_array.hpp
         thread_prims.hpp
        )

@@ -10,6 +10,7 @@
 #pragma once
 #include <vector>
 #include "intrusive_hash_map.hpp"
+#include "old_intrusive_hash_map.hpp"
 #include "hash.hpp"
 #include "pgs_page_tracker_ref_image.hpp"
 #include "pgs_util.h"
@@ -22,7 +23,7 @@ struct CachedTextureDeleter
 	void operator()(CachedTexture *);
 };
 
-struct CachedTexture : Util::IntrusiveHashMapEnabled<CachedTexture>,
+struct CachedTexture : OldUtil::IntrusiveHashMapEnabled<CachedTexture>,
                        Util::IntrusivePtrEnabled<CachedTexture, CachedTextureDeleter>
 {
 	explicit CachedTexture(Util::ObjectPool<CachedTexture> &pool_) : pool(pool_) {}
@@ -219,7 +220,7 @@ public:
 private:
 	GSInterface &cb;
 	Util::ObjectPool<CachedTexture> cached_texture_pool;
-	Util::IntrusiveHashMapHolder<CachedTexture> cached_textures;
+	OldUtil::IntrusiveHashMapHolder<CachedTexture> cached_textures;
 	std::vector<PageState> page_state;
 	unsigned page_state_mask = 0;
 	uint64_t timeline = 0;

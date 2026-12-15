@@ -145,23 +145,25 @@ int main()
 		m.reserve(10); /* (once only: a second does nothing) */
 	}
 
-	/* the intrusive map: n in, out and in again */
+	/* the flat map: n in, out and in again, cleared, in again */
 	{
-		Util::IntrusiveHashMap<Node> m;
+		struct Entry { uint64_t key; uint64_t v; };
+		Util::FlatMap<Entry> m;
 		m.reserve(1000);
 		before = allocs();
 		for (k = 0; k < 1000; k++)
-			m.emplace_yield(mix(k), k);
+			m.insert(mix(k))->v = k;
 		for (k = 0; k < 1000; k += 2)
-			m.erase(mix(k));
+			CHECK(m.erase(mix(k)));
 		for (k = 0; k < 1000; k += 2)
-			m.emplace_yield(mix(k), k);
+			m.insert(mix(k))->v = k;
 		CHECK(allocs() == before);
 		for (k = 0; k < 1000; k++)
 			CHECK(m.find(mix(k)) && m.find(mix(k))->v == k);
 		m.clear();
+		CHECK(!m.find(mix(1)) && m.size() == 0);
 		for (k = 0; k < 1000; k++)
-			m.emplace_yield(mix(k + 5000), k);
+			m.insert(mix(k + 5000))->v = k;
 		CHECK(allocs() == before);
 	}
 

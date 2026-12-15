@@ -198,7 +198,13 @@ private:
 	Shader *shaders[Util::ecast(ShaderStage::Count)] = {};
 	const PipelineLayout *layout = nullptr;
 	VulkanCache<Util::IntrusivePODWrapper<Pipeline>> pipelines;
-	Util::IntrusiveHashMap<Util::IntrusivePODWrapper<Pipeline>> staged;
+	/* (flat map entries: the key first) */
+	struct StagedPipeline
+	{
+		uint64_t key;
+		Pipeline pipeline;
+	};
+	Util::FlatMap<StagedPipeline> staged;
 	void destroy_pipeline(const Pipeline &pipeline);
 };
 }

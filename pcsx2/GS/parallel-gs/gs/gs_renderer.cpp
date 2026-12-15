@@ -1,3 +1,4 @@
+#include <assert.h>
 #include "../../../../patch_manager/patch_manager.h"
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
 // SPDX-FileContributor: Hans-Kristian Arntzen
