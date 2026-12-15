@@ -91,6 +91,8 @@
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
 #                     and rewrite_forwarded_clut_upload it replaces: CLUT
 #                     loads, and palettes read from the lines that drew them.
+# pgs_clut_batch_equiv : pgs_clut_descriptors and the CLUT batches (pgs_clut.c)
+#   against flush_palette_upload
 # pgs_palette_memo_equiv : pgs_palette_memo.c against the palette
 #                     memoization in handle_clut_upload it replaces:
 #                     repeated uploads, punch-throughs, replacing uploads.
@@ -289,7 +291,9 @@ for CXX in g++ clang++; do
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_clut.c" -o "$DIR/pgs_clut.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_clut_equiv" "$DIR/pgs_clut_equiv.cpp" "$DIR/pgs_clut.o" "$DIR/pgs_util.o"
 	"$DIR/pgs_clut_equiv"
-	rm -f "$DIR/pgs_clut.o" "$DIR/pgs_clut_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_clut_batch_equiv" "$DIR/pgs_clut_batch_equiv.cpp" "$DIR/pgs_clut.o" "$DIR/pgs_util.o"
+	"$DIR/pgs_clut_batch_equiv"
+	rm -f "$DIR/pgs_clut.o" "$DIR/pgs_clut_equiv" "$DIR/pgs_clut_batch_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_prim_state.c" -o "$DIR/pgs_prim_state.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_prim_state_equiv" "$DIR/pgs_prim_state_equiv.cpp" "$DIR/pgs_prim_state.o"
 	"$DIR/pgs_prim_state_equiv"
@@ -394,7 +398,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_clut.c" -o "$DIR/a_pgs_clut.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_clut_equiv" "$DIR/pgs_clut_equiv.cpp" "$DIR/a_pgs_clut.o" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_clut_equiv" 60000
-	rm -f "$DIR/a_pgs_clut.o" "$DIR/a_pgs_clut_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_clut_batch_equiv" "$DIR/pgs_clut_batch_equiv.cpp" "$DIR/a_pgs_clut.o" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_clut_batch_equiv" 50000
+	rm -f "$DIR/a_pgs_clut.o" "$DIR/a_pgs_clut_equiv" "$DIR/a_pgs_clut_batch_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_prim_state.c" -o "$DIR/a_pgs_prim_state.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_prim_state_equiv" "$DIR/pgs_prim_state_equiv.cpp" "$DIR/a_pgs_prim_state.o"
 	qemu-aarch64 "$DIR/a_pgs_prim_state_equiv" 200000

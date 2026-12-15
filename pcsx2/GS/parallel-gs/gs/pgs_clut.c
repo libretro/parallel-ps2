@@ -192,3 +192,95 @@ int pgs_clut_forward(const pgs_clut_forward_state *state, pgs_palette_upload *up
 	*forwarded_lines = a_index;
 	return 1;
 }
+
+void pgs_clut_descriptors(const pgs_palette_upload *uploads, uint32_t count, uint32_t first_instance,
+	uint32_t instances, CLUTDescriptor *desc)
+{
+	uint32_t i, instance = first_instance % instances;
+	for (i = 0; i < count; i++, desc++)
+	{
+		const pgs_palette_upload *u = &uploads[i];
+		const uint64_t tex0 = u->tex0;
+		const uint32_t texclut = (uint32_t)u->texclut;
+		desc->tex_format = PGS_CLUT_PSM(tex0);
+		desc->format = PGS_CLUT_CPSM(tex0);
+		desc->base_pointer = PGS_CLUT_CBP(tex0);
+		desc->instance = instance;
+		desc->csm = PGS_CLUT_CSM(tex0);
+		/* TEXCLUT: CBW 0:6, COU 6:6, COV 12:10; CSM1 reads neither */
+		desc->co_uv = desc->csm ? ((texclut >> 6) & 63u) | (((texclut >> 12) & 0x3ffu) << 16) : 0;
+		desc->cbw = desc->csm ? texclut & 63u : 0;
+		desc->csa = PGS_CLUT_CSA(tex0);
+		desc->csm2_x_bias = u->csm2_x_bias;
+		desc->csm1_reference_base = u->csm1_reference_base;
+		desc->csm1_mask = u->csm1_mask;
+		desc->padding = 0;
+		desc->csm2_x_offsets.x = u->csm2_x_offsets[0];
+		desc->csm2_x_offsets.y = u->csm2_x_offsets[1];
+		desc->csm2_x_offsets.z = u->csm2_x_offsets[2];
+		desc->csm2_x_offsets.w = u->csm2_x_offsets[3];
+		instance = (instance + 1) % instances;
+	}
+}
+
+/* Upload @i: whether it replaces the whole CLUT (an 8-bit palette's
+ * 32-bit colours from bank 0), and whether it reads an instance other
+ * than the one before its own. */
+static int pgs_clut_full(const pgs_palette_upload *u)
+{
+	return PGS_CLUT_CSA(u->tex0) == 0 && PGS_CLUT_CPSM(u->tex0) == PSMCT32 &&
+	       get_bits_per_pixel(PGS_CLUT_PSM(u->tex0)) == 8;
+}
+
+static int pgs_clut_out_of_order(const pgs_palette_upload *u, uint32_t i, uint32_t first_instance, uint32_t instances)
+{
+	return (u->incoming_clut_instance + 1) % instances != (first_instance + i) % instances;
+}
+
+/* What a batch starting at @i reads first */
+static void pgs_clut_batch_start(pgs_clut_batch_cursor *cursor, const pgs_palette_upload *uploads, uint32_t i,
+	uint32_t first_instance, uint32_t instances)
+{
+	cursor->begin = i;
+	cursor->hazard = 0;
+	if (pgs_clut_full(&uploads[i]))
+		cursor->read_index = UINT32_MAX;
+	else if (pgs_clut_out_of_order(&uploads[i], i, first_instance, instances))
+	{
+		cursor->read_index = uploads[i].incoming_clut_instance;
+		cursor->hazard = 1;
+	}
+}
+
+void pgs_clut_batches_begin(pgs_clut_batch_cursor *cursor, const pgs_palette_upload *uploads, uint32_t first_instance,
+	uint32_t instances)
+{
+	cursor->read_index = uploads[0].incoming_clut_instance;
+	pgs_clut_batch_start(cursor, uploads, 0, first_instance, instances);
+}
+
+int pgs_clut_next_batch(pgs_clut_batch_cursor *cursor, const pgs_palette_upload *uploads, uint32_t count,
+	uint32_t first_instance, uint32_t instances, pgs_clut_batch *batch)
+{
+	uint32_t j;
+	int out_of_order = 0;
+	if (cursor->begin >= count)
+		return 0;
+	for (j = cursor->begin + 1; j < count; j++)
+	{
+		out_of_order = pgs_clut_out_of_order(&uploads[j], j, first_instance, instances);
+		if (out_of_order || pgs_clut_full(&uploads[j]))
+			break;
+	}
+	batch->count = j - cursor->begin;
+	batch->read_index = cursor->read_index;
+	batch->wg_offset = cursor->begin;
+	batch->hazard = cursor->hazard;
+	/* the last waits for nothing after it here, but its readers do */
+	batch->barrier_after = j == count ? 1 : out_of_order;
+	if (j < count)
+		pgs_clut_batch_start(cursor, uploads, j, first_instance, instances);
+	else
+		cursor->begin = count;
+	return 1;
+}
