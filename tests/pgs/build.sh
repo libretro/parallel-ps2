@@ -84,6 +84,8 @@
 #   (its texture clamp as before f10835f689)
 # pgs_shading_scan_equiv : pgs_shading_alias_scan and pgs_shading_variant_flags
 #   (pgs_backbuffer.c) against dispatch_shading's FB/Z alias scan and flags
+# pgs_instance_runs_equiv : pgs_instance_next_run and pgs_instance_ranges
+#   (pgs_backbuffer.c) against flush_rendering's split of multi-instance passes
 # pgs_scanout_equiv : pgs_scanout.c against vsync's scanout setup, compute_circuit_rect
 #   and render_pass_instance_is_deduced_blur
 # pgs_crtc_equiv : pgs_scanout_anti_blur and pgs_crtc_rects (pgs_scanout.c) against
@@ -324,7 +326,9 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_backbuffer_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_shading_scan_equiv" "$DIR/pgs_shading_scan_equiv.cpp" "$DIR/pgs_backbuffer.o"
 	"$DIR/pgs_shading_scan_equiv"
-	rm -f "$DIR/pgs_backbuffer.o" "$DIR/pgs_backbuffer_equiv" "$DIR/pgs_shading_scan_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_instance_runs_equiv" "$DIR/pgs_instance_runs_equiv.cpp" "$DIR/pgs_backbuffer.o"
+	"$DIR/pgs_instance_runs_equiv"
+	rm -f "$DIR/pgs_backbuffer.o" "$DIR/pgs_backbuffer_equiv" "$DIR/pgs_shading_scan_equiv" "$DIR/pgs_instance_runs_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $ISA $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/pgs_scanout.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/pgs_scanout.o"
 	"$DIR/pgs_scanout_equiv"
@@ -437,7 +441,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_backbuffer_equiv" 50000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_shading_scan_equiv" "$DIR/pgs_shading_scan_equiv.cpp" "$DIR/a_pgs_backbuffer.o"
 	qemu-aarch64 "$DIR/a_pgs_shading_scan_equiv" 50000
-	rm -f "$DIR/a_pgs_backbuffer.o" "$DIR/a_pgs_backbuffer_equiv" "$DIR/a_pgs_shading_scan_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_instance_runs_equiv" "$DIR/pgs_instance_runs_equiv.cpp" "$DIR/a_pgs_backbuffer.o"
+	qemu-aarch64 "$DIR/a_pgs_instance_runs_equiv" 30000
+	rm -f "$DIR/a_pgs_backbuffer.o" "$DIR/a_pgs_backbuffer_equiv" "$DIR/a_pgs_shading_scan_equiv" "$DIR/a_pgs_instance_runs_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $INC -c "$PGS/gs/pgs_scanout.c" -o "$DIR/a_pgs_scanout.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_scanout_equiv" "$DIR/pgs_scanout_equiv.cpp" "$DIR/a_pgs_scanout.o"
 	qemu-aarch64 "$DIR/a_pgs_scanout_equiv" 200000

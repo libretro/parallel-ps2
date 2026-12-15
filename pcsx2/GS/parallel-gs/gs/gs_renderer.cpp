@@ -3777,66 +3777,33 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 
 			if (has_hazards)
 			{
-				uint32_t active_instances = 0;
-				uint32_t active_hazards = 0;
-				uint32_t base_primitive = 0;
-
-				for (uint32_t prim = 0; prim < rp.num_primitives; prim++)
+				// Instances run together until one collides with one running; the
+				// next run waits on the last (pgs_backbuffer.c).
+				uint32_t cursor = 0, base_primitive, count, active_instances;
+				bool first_run = true;
+				while (pgs_instance_next_run(buffers.prim, rp.num_primitives, hazard_mask, &cursor,
+				                             &base_primitive, &count, &active_instances))
 				{
-					uint32_t instance = (buffers.prim[prim].state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) &
-					                    ((1u << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1u);
-
-					if (active_hazards & (1u << instance))
+					if (!first_run)
 					{
-						// We have a hazard. Need to flush now. These can run in parallel.
-						Util::for_each_bit(active_instances, [&](uint32_t bit)
-						{
-							flush_rendering(rp, bit, base_primitive, prim - base_primitive);
-						});
-
 						cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 						            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 						            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
-						base_primitive = prim;
-						active_instances = 0;
-						active_hazards = 0;
 					}
-
-					active_instances |= 1u << instance;
-					active_hazards |= hazard_mask[instance];
+					first_run = false;
+					Util::for_each_bit(active_instances, [&](uint32_t bit)
+					{
+						flush_rendering(rp, bit, base_primitive, count);
+					});
 				}
-
-				// Flush the rest now.
-				Util::for_each_bit(active_instances, [&](uint32_t bit)
-				{
-					flush_rendering(rp, bit, base_primitive, rp.num_primitives - base_primitive);
-				});
 			}
 			else
 			{
 				// This really matters if we need to deal with workarounds of any kind like Color/Z aliasing.
 				// Compute effective stepping range.
-
 				uint32_t prim_lo[MaxRenderPassInstances];
 				uint32_t prim_hi[MaxRenderPassInstances];
-
-				for (uint32_t i = 0; i < rp.num_instances; i++)
-				{
-					prim_lo[i] = UINT32_MAX;
-					prim_hi[i] = 0;
-				}
-
-				for (uint32_t prim = 0; prim < rp.num_primitives; prim++)
-				{
-					uint32_t instance = (buffers.prim[prim].state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) &
-					                    ((1u << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1u);
-
-					if (prim_lo[instance] == UINT32_MAX)
-						prim_lo[instance] = prim;
-					prim_hi[instance] = prim;
-				}
-
+				pgs_instance_ranges(buffers.prim, rp.num_primitives, rp.num_instances, prim_lo, prim_hi);
 				for (uint32_t i = 0; i < rp.num_instances; i++)
 					if (prim_lo[i] != UINT32_MAX)
 						flush_rendering(rp, i, prim_lo[i], prim_hi[i] - prim_lo[i] + 1);

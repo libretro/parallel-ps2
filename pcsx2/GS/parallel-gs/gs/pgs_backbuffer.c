@@ -155,3 +155,42 @@ uint32_t pgs_shading_variant_flags(int has_aa1, int has_scanmsk, int has_primiti
 		flags |= VARIANT_FLAG_HAS_TEXTURE_ARRAY_BIT;
 	return flags;
 }
+
+int pgs_instance_next_run(const PrimitiveAttribute *prims, uint32_t num_prims, const uint8_t *hazard_mask,
+	uint32_t *cursor, uint32_t *base, uint32_t *count, uint32_t *active)
+{
+	uint32_t prim = *cursor, instances = 0, hazards = 0;
+	if (prim >= num_prims)
+		return 0;
+	for (; prim < num_prims; prim++)
+	{
+		const uint32_t instance = pgs_bb_instance(prims[prim].state);
+		if (hazards & (1u << instance))
+			break;
+		instances |= 1u << instance;
+		hazards |= hazard_mask[instance];
+	}
+	*base = *cursor;
+	*count = prim - *cursor;
+	*active = instances;
+	*cursor = prim;
+	return 1;
+}
+
+void pgs_instance_ranges(const PrimitiveAttribute *prims, uint32_t num_prims, uint32_t num_instances, uint32_t *lo,
+	uint32_t *hi)
+{
+	uint32_t i;
+	for (i = 0; i < num_instances; i++)
+	{
+		lo[i] = UINT32_MAX;
+		hi[i] = 0;
+	}
+	for (i = 0; i < num_prims; i++)
+	{
+		const uint32_t instance = pgs_bb_instance(prims[i].state);
+		if (lo[instance] == UINT32_MAX)
+			lo[instance] = i;
+		hi[instance] = i;
+	}
+}

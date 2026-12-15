@@ -60,6 +60,20 @@ void pgs_shading_alias_scan(const PrimitiveAttribute *prims, uint32_t num_prims,
 uint32_t pgs_shading_variant_flags(int has_aa1, int has_scanmsk, int has_primitive_range, int feedback,
 	int super_sample_reference, int texture_array);
 
+/* A render pass's instances run together until a primitive's instance
+ * collides with one already running (@hazard_mask[i]: a bit for each
+ * instance i collides with): the run from primitive *@cursor of the
+ * @num_prims @prims, @count long, of the instances set in @active.
+ * Returns 0 when there are no more; between two runs, the second waits
+ * for the first. */
+int pgs_instance_next_run(const PrimitiveAttribute *prims, uint32_t num_prims, const uint8_t *hazard_mask,
+	uint32_t *cursor, uint32_t *base, uint32_t *count, uint32_t *active);
+
+/* Each of @num_instances instances' first and last primitive of the
+ * @num_prims @prims (@lo UINT32_MAX for one with none). */
+void pgs_instance_ranges(const PrimitiveAttribute *prims, uint32_t num_prims, uint32_t num_instances, uint32_t *lo,
+	uint32_t *hi);
+
 #ifdef __cplusplus
 }
 }
