@@ -614,7 +614,9 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/instance_setup.c \
 	$(GRANITE_DIR)/vulkan/pipeline_records.c \
 	$(GRANITE_DIR)/vulkan/pipeline_cache.c \
-	$(GRANITE_DIR)/vulkan/resource_layout.c
+	$(GRANITE_DIR)/vulkan/resource_layout.c \
+	$(GRANITE_DIR)/vulkan/memory_select.c \
+	$(GRANITE_DIR)/vulkan/image_format.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the

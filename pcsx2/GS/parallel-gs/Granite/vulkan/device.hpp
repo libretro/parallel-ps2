@@ -496,9 +496,6 @@ private:
 
 	unsigned frame_context_index = 0;
 
-	uint32_t find_memory_type(BufferDomain domain, uint32_t mask) const;
-	uint32_t find_memory_type(uint32_t required, uint32_t mask) const;
-	bool memory_type_is_host_visible(uint32_t type) const;
 
 	/* made with the device, kept until it goes */
 	VkSampler stock_samplers[static_cast<unsigned>(StockSampler::Count)] = {};

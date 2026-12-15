@@ -25,6 +25,7 @@
 #include "cookie.hpp"
 #include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
+#include "memory_select.h"
 
 namespace Vulkan
 {
@@ -32,12 +33,13 @@ class Device;
 
 enum class BufferDomain
 {
-	Device, // Device local. Probably not visible from CPU.
-	LinkedDeviceHost, // On desktop, directly mapped VRAM over PCI.
-	LinkedDeviceHostPreferDevice, // Prefer device local of host visible.
-	Host, // Host-only, needs to be synced to GPU. Might be device local as well on iGPUs.
-	CachedHost,
-	UMACachedCoherentPreferDevice, // Aim for DEVICE | CACHED | COHERENT, but fallback to plain DEVICE if not supported.
+	/* (memory_select.h) */
+	Device = GRANITE_BUFFER_DOMAIN_DEVICE, // Device local. Probably not visible from CPU.
+	LinkedDeviceHost = GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST, // On desktop, directly mapped VRAM over PCI.
+	LinkedDeviceHostPreferDevice = GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST_PREFER_DEVICE, // Prefer device local of host visible.
+	Host = GRANITE_BUFFER_DOMAIN_HOST, // Host-only, needs to be synced to GPU. Might be device local as well on iGPUs.
+	CachedHost = GRANITE_BUFFER_DOMAIN_CACHED_HOST,
+	UMACachedCoherentPreferDevice = GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE, // Aim for DEVICE | CACHED | COHERENT, but fallback to plain DEVICE if not supported.
 };
 
 enum BufferMiscFlagBits

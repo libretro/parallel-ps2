@@ -41,7 +41,7 @@ static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) 
               GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
               "pipeline_build.h's limits are Granite's");
 #include "device.hpp"
-#include "format.hpp"
+#include "image_format.h"
 #include "thread_id.hpp"
 #include <features/features_cpu.h>
 #include <string.h>

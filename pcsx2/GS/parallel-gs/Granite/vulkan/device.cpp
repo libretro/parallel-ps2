@@ -34,7 +34,8 @@ static_assert(int(Vulkan::ShaderStage::Count) == GRANITE_NUM_SHADER_STAGES_ALL,
 static_assert(sizeof(Util::Hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER,
               "the pipeline cache's header on disk is the UUID and a hash");
 #include <retro_spsc.h>
-#include "format.hpp"
+#include "image_format.h"
+#include "memory_select.h"
 #include "quirks.hpp"
 #include <algorithm>
 #include <limits>
@@ -1523,100 +1524,6 @@ Device::PerFrame::~PerFrame()
 	begin();
 }
 
-uint32_t Device::find_memory_type(uint32_t required, uint32_t mask) const
-{
-	uint32_t valid_device_local_mask = 0;
-	uint32_t valid_mask = 0;
-
-	for (uint32_t i = 0; i < mem_props.memoryTypeCount; i++)
-	{
-		if (((1u << i) & mask) != 0)
-		{
-			uint32_t flags = mem_props.memoryTypes[i].propertyFlags;
-			if ((flags & required) == required)
-			{
-				valid_mask |= 1u << i;
-				if ((flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0)
-					valid_device_local_mask |= 1u << i;
-			}
-		}
-	}
-
-	// If we don't request device local, try to avoid it.
-	// Avoids a quirk of NVK where we end up allocating device memory instead since DEVICE | COHERENT
-	// appears before COHERENT | CACHED.
-	if ((required & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0 && valid_mask != valid_device_local_mask)
-		valid_mask &= ~valid_device_local_mask;
-
-	if (valid_mask != 0)
-		return Util::trailing_zeroes(valid_mask);
-	else
-		return UINT32_MAX;
-}
-
-uint32_t Device::find_memory_type(BufferDomain domain, uint32_t mask) const
-{
-	uint32_t prio[3] = {};
-
-	switch (domain)
-	{
-	case BufferDomain::Device:
-		prio[0] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-		break;
-
-	case BufferDomain::LinkedDeviceHost:
-		prio[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		prio[1] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		prio[2] = prio[1];
-		break;
-
-	case BufferDomain::LinkedDeviceHostPreferDevice:
-		prio[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		prio[1] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-		prio[2] = prio[1];
-		break;
-
-	case BufferDomain::Host:
-		prio[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		prio[1] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-		prio[2] = prio[1];
-		break;
-
-	case BufferDomain::CachedHost:
-		prio[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-		prio[1] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-		prio[2] = prio[1];
-		break;
-
-	case BufferDomain::UMACachedCoherentPreferDevice:
-		prio[0] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-		          VK_MEMORY_PROPERTY_HOST_CACHED_BIT |
-		          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		prio[1] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-		          VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-
-		// On iGPU, we expect to find a UMA type, but RADV tends to report split heaps on iGPU for app compat reasons.
-		// If the device type is integrated we just assume that host visible memory isn't meaningfully slower than
-		// "device local" memory.
-		if (gpu_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-			prio[2] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-		else
-			prio[2] = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-
-		break;
-
-	}
-
-	for (auto &p : prio)
-	{
-		uint32_t index = find_memory_type(p, mask);
-		if (index != UINT32_MAX)
-			return index;
-	}
-
-	return UINT32_MAX;
-}
-
 /* Images are 2D, so the view is 2D or a 2D array. */
 static inline VkImageViewType get_image_view_type(const ImageCreateInfo &create_info)
 {
@@ -1760,7 +1667,7 @@ InitialImageBuffer Device::create_image_staging_buffer(const ImageCreateInfo &in
 	/* Initial data is for 2D images of one layer and uncompressed texels,
 	 * each of the levels asked for tightly packed: all the renderer makes. */
 	InitialImageBuffer result = {};
-	const uint32_t texel = format_texel_size(info.format);
+	const uint32_t texel = granite_format_texel_size(info.format);
 	VkDeviceSize size = 0;
 
 	if (!texel || info.type != VK_IMAGE_TYPE_2D || info.layers != 1 || info.levels == 0)
@@ -1823,17 +1730,14 @@ bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, 
 	VkMemoryRequirements reqs;
 	table->vkGetImageMemoryRequirements(device, image, &reqs);
 
-	uint32_t memory_type = find_memory_type(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, reqs.memoryTypeBits);
-	if (memory_type == UINT32_MAX)
-		memory_type = find_memory_type(0, reqs.memoryTypeBits);
+	const uint32_t memory_type = granite_image_memory_type(&mem_props, reqs.memoryTypeBits);
 	if (memory_type == UINT32_MAX)
 	{
 		LOGE("Failed to find memory type.\n");
 		return false;
 	}
 
-	AllocationMode mode = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT)) != 0 ?
-	                      AllocationMode::OptimalRenderTarget : AllocationMode::OptimalResource;
+	const AllocationMode mode = AllocationMode(granite_image_allocation_mode(usage));
 
 	{
 		LOCK_MEMORY();
@@ -2096,7 +2000,9 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	// For BDA purposes
 	reqs.memoryRequirements.alignment = std::max<uint32_t>(reqs.memoryRequirements.alignment, 16u);
 
-	uint32_t memory_type = find_memory_type(create_info.domain, reqs.memoryRequirements.memoryTypeBits);
+	const int domain = int(create_info.domain);
+	uint32_t memory_type = granite_find_memory_type_for_domain(&mem_props, gpu_props.deviceType, domain,
+	                                                           reqs.memoryRequirements.memoryTypeBits);
 	if (memory_type == UINT32_MAX)
 	{
 		LOGE("Failed to find memory type.\n");
@@ -2104,15 +2010,7 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 		return BufferHandle(nullptr);
 	}
 
-	AllocationMode mode;
-	if (create_info.domain == BufferDomain::Device &&
-	    (create_info.usage & (VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) != 0)
-		mode = AllocationMode::LinearDeviceHighPriority;
-	else if (create_info.domain == BufferDomain::Device ||
-	         create_info.domain == BufferDomain::LinkedDeviceHostPreferDevice)
-		mode = AllocationMode::LinearDevice;
-	else
-		mode = AllocationMode::LinearHostMappable;
+	const AllocationMode mode = AllocationMode(granite_buffer_allocation_mode(domain, create_info.usage));
 
 	{
 		LOCK_MEMORY();
@@ -2120,23 +2018,17 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 		                                            mode, memory_type, &allocation))
 		{
 
-			auto fallback_domain = create_info.domain;
+			/* the linked domains are scarce: on to host or device memory */
+			const int fallback_domain = granite_buffer_fallback_domain(domain);
+			if (fallback_domain != domain)
+				LOGW("Exhausted %s memory, falling back to %s.\n",
+				     domain == GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST ? "LinkedDeviceHost" : "LinkedDeviceHostPreferDevice",
+				     fallback_domain == GRANITE_BUFFER_DOMAIN_HOST ? "host" : "device");
 
-			// This memory type is rather scarce, so fallback to Host type if we've exhausted this memory.
-			if (create_info.domain == BufferDomain::LinkedDeviceHost)
-			{
-				LOGW("Exhausted LinkedDeviceHost memory, falling back to host.\n");
-				fallback_domain = BufferDomain::Host;
-			}
-			else if (create_info.domain == BufferDomain::LinkedDeviceHostPreferDevice)
-			{
-				LOGW("Exhausted LinkedDeviceHostPreferDevice memory, falling back to device.\n");
-				fallback_domain = BufferDomain::Device;
-			}
+			memory_type = granite_find_memory_type_for_domain(&mem_props, gpu_props.deviceType, fallback_domain,
+			                                                  reqs.memoryRequirements.memoryTypeBits);
 
-			memory_type = find_memory_type(fallback_domain, reqs.memoryRequirements.memoryTypeBits);
-
-			if (memory_type == UINT32_MAX || fallback_domain == create_info.domain ||
+			if (memory_type == UINT32_MAX || fallback_domain == domain ||
 			    !managers.memory.allocate_generic_memory(reqs.memoryRequirements.size, reqs.memoryRequirements.alignment,
 			                                            mode, memory_type, &allocation))
 			{
@@ -2173,7 +2065,7 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 
 	bool need_init = initial || zero_initialize;
 	void *ptr = nullptr;
-	if (need_init && memory_type_is_host_visible(memory_type))
+	if (need_init && granite_memory_type_host_visible(&mem_props, memory_type))
 		ptr = managers.memory.map_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
 
 	if (need_init && !ptr)
@@ -2210,52 +2102,13 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	return handle;
 }
 
-bool Device::memory_type_is_host_visible(uint32_t type) const
-{
-	return (mem_props.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
-}
-
-static VkFormatFeatureFlags2 promote_storage_usage(const DeviceFeatures &features, VkFormat format,
-                                                   VkFormatFeatureFlags2 supported)
-{
-	if ((supported & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) != 0 &&
-	    format_supports_storage_image_read_write_without_format(format))
-	{
-		if (features.enabled_features.shaderStorageImageReadWithoutFormat)
-			supported |= VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT;
-		if (features.enabled_features.shaderStorageImageWriteWithoutFormat)
-			supported |= VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
-	}
-
-	return supported;
-}
-
+/* (image_format.c) */
 void Device::get_format_properties(VkFormat format, VkFormatProperties3 *properties3) const
 {
-	VkFormatProperties2 properties2 = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2 };
 	VK_ASSERT(properties3->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3);
-
-	if (ext.supports_format_feature_flags2)
-	{
-		properties2.pNext = properties3;
-		vkGetPhysicalDeviceFormatProperties2(gpu, format, &properties2);
-	}
-	else
-	{
-		// Skip properties3 and synthesize the results instead.
-		properties2.pNext = properties3->pNext;
-		vkGetPhysicalDeviceFormatProperties2(gpu, format, &properties2);
-
-		properties3->optimalTilingFeatures = properties2.formatProperties.optimalTilingFeatures;
-		properties3->linearTilingFeatures = properties2.formatProperties.linearTilingFeatures;
-		properties3->bufferFeatures = properties2.formatProperties.bufferFeatures;
-
-		// Automatically promote for supported formats.
-		properties3->optimalTilingFeatures =
-				promote_storage_usage(ext, format, properties3->optimalTilingFeatures);
-		properties3->linearTilingFeatures =
-				promote_storage_usage(ext, format, properties3->linearTilingFeatures);
-	}
+	granite_format_properties(vkGetPhysicalDeviceFormatProperties2, gpu, ext.supports_format_feature_flags2,
+	                          ext.enabled_features.shaderStorageImageReadWithoutFormat,
+	                          ext.enabled_features.shaderStorageImageWriteWithoutFormat, format, properties3);
 }
 
 bool Device::image_format_is_supported(VkFormat format, VkFormatFeatureFlags2 required, VkImageTiling tiling) const
