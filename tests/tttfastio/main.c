@@ -33,12 +33,16 @@ static void regional_policy_checks(void)
    assert(identity->image_hash != other->image_hash);
   }
   assert(lrps2_patch_manager_ttt_fast_io_supported(builds[i].serial,builds[i].crc));
-  assert(lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto",1));
-  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto",0));
-  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"OFF",1));
-  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,NULL,1));
-  assert(!lrps2_patch_manager_ttt_fast_io("WRONG",builds[i].crc,"Auto",1));
-  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc^1u,"Auto",1));
+  assert(lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto","test.iso"));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto",NULL));
+  assert(lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto","test.cue"));
+  assert(lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto","test.chd"));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto",""));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"Auto","cdrom://drive"));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,"OFF","test.iso"));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc,NULL,"test.iso"));
+  assert(!lrps2_patch_manager_ttt_fast_io("WRONG",builds[i].crc,"Auto","test.iso"));
+  assert(!lrps2_patch_manager_ttt_fast_io(builds[i].serial,builds[i].crc^1u,"Auto","test.iso"));
  }
 }
 
@@ -309,19 +313,19 @@ int main(void)
    assert(!def->values[2].value);
   }
  assert(found == 1);
- assert(lrps2_patch_manager_fast_io(index, "Auto", 1));
- assert(!lrps2_patch_manager_fast_io(index, "Auto", 0));
- assert(!lrps2_patch_manager_fast_io(index, "OFF", 1));
- assert(!lrps2_patch_manager_fast_io(index, NULL, 1));
- assert(!lrps2_patch_manager_fast_io(index, "enabled", 1));
- assert(!lrps2_patch_manager_fast_io(-1, "Auto", 1));
- assert(!lrps2_patch_manager_fast_io(9999, "Auto", 1));
- assert(!lrps2_patch_manager_fast_io(lrps2_patch_manager_find("SLUS-20001", 0x67454c1fu), "Auto", 1));
+ assert(lrps2_patch_manager_fast_io(index, "Auto","test.iso"));
+ assert(!lrps2_patch_manager_fast_io(index, "Auto",NULL));
+ assert(!lrps2_patch_manager_fast_io(index, "OFF","test.iso"));
+ assert(!lrps2_patch_manager_fast_io(index, NULL,"test.iso"));
+ assert(!lrps2_patch_manager_fast_io(index, "enabled","test.iso"));
+ assert(!lrps2_patch_manager_fast_io(-1, "Auto","test.iso"));
+ assert(!lrps2_patch_manager_fast_io(9999, "Auto","test.iso"));
+ assert(!lrps2_patch_manager_fast_io(lrps2_patch_manager_find("SLUS-20001", 0x67454c1fu), "Auto","test.iso"));
  for (g = 0; g < lrps2_patch_manager_games(); g++)
  {
   uint32_t crc;
   const char* serial=lrps2_patch_manager_game(g,&crc);
-  assert(lrps2_patch_manager_fast_io((int)g,"Auto",1)==lrps2_patch_manager_ttt_fast_io_supported(serial,crc));
+  assert(lrps2_patch_manager_fast_io((int)g,"Auto","test.iso")==lrps2_patch_manager_ttt_fast_io_supported(serial,crc));
  }
  regional_policy_checks();
  korean_offset_checks();

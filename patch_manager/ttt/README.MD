@@ -573,6 +573,18 @@ Fast CD/DVD enabled, and Expansion RAM Off. This test covers pause
 panel visibility in one stage. Crowd animation and motion cadence
 require separate comparisons.
 
+### Fast I/O and Fast CD/DVD Access
+
+Fast I/O Auto enables Tekken Tag's 288-KiB large-file read limit on
+supported disc images. Fast CD/DVD Access controls drive timing
+independently. Fast I/O Off retains the 256-KiB limit.
+
+A native-rate cold-boot matrix verified the actual IOP instructions with
+both settings independently toggled on all eight retail revisions.
+The test used retail RAM and Expansion RAM Off. This verifies option
+independence and module limits. Loading-screen removal has yet to be
+verified.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged

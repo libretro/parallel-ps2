@@ -3495,6 +3495,11 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
+static const char* ttt_fast_io_image_path(void)
+{
+ return CDVDsys_GetSourceType() == CDVD_SOURCE_ISO ? CDVDsys_GetFile(CDVD_SOURCE_ISO) : NULL;
+}
+
 static int ttt_korea_legacy_fps_patches;
 static int ttt_korea_unguarded_fps_patches;
 #include "../patch_manager/ridge_racer_v/code_optimizations.h"
@@ -3522,7 +3527,7 @@ static void patch_manager_apply_ttt(void)
   lrps2_patch_manager_ttt_heap_configure(NULL, 0, 0);
   irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(DiscSerial, ElfCRC),
    lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC,
-    setting_ttt_fast_io_auto ? "Auto" : "OFF", EmuConfig.Speedhacks.fastCDVD), false, ElfCRC);
+    setting_ttt_fast_io_auto ? "Auto" : "OFF", ttt_fast_io_image_path()), false, ElfCRC);
   log_cb(RETRO_LOG_WARN, "[PATCH] Cache disabled: unexpected heap startup code.\n");
  }
 
@@ -4263,7 +4268,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 
 	irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc),
 		lrps2_patch_manager_ttt_fast_io(serial, game_crc, setting_ttt_fast_io_auto ? "Auto" : "OFF",
-			EmuConfig.Speedhacks.fastCDVD), cdvdTTTCacheEnabled() &&
+			ttt_fast_io_image_path()), cdvdTTTCacheEnabled() &&
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
  lrps2_ttt_cache_loader_configure(game_crc,cdvdTTTCacheEnabled());
  {uint32_t address,value;

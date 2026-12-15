@@ -796,16 +796,16 @@ int lrps2_patch_manager_ttt_fast_io_supported(const char* serial, uint32_t crc)
   ttt_fastio_identity(crc) != NULL;
 }
 int lrps2_patch_manager_ttt_fast_io(const char* serial, uint32_t crc,
- const char* value, int fast_cdvd)
+ const char* value, const char* image_path)
 {
- return lrps2_patch_manager_ttt_fast_io_supported(serial, crc) && fast_cdvd &&
-  value && !strcmp(value, "Auto");
+ return lrps2_patch_manager_ttt_fast_io_supported(serial, crc) &&
+  image_path && *image_path && strncmp(image_path, "cdrom://", 8u) && value && !strcmp(value, "Auto");
 }
-int lrps2_patch_manager_fast_io(int index, const char* value, int fast_cdvd)
+int lrps2_patch_manager_fast_io(int index, const char* value, const char* image_path)
 {
  if (index < 0 || (size_t)index >= COUNT(games)) return 0;
  return lrps2_patch_manager_ttt_fast_io(games[index].serial, games[index].crc,
-  value, fast_cdvd);
+  value, image_path);
 }
 
 
