@@ -69,6 +69,23 @@ public:
 		}
 	}
 
+	/* The whole list, newest first (nullptr for nothing), kept as it is:
+	 * value() reads a node, release() gives one back once it is done. */
+	granite_deferred_node *take()
+	{
+		return granite_deferred_list_take(&list);
+	}
+
+	T &value(granite_deferred_node *node) const
+	{
+		return *static_cast<T *>(granite_deferred_list_value(&list, node));
+	}
+
+	void release(granite_deferred_node *node)
+	{
+		granite_deferred_list_release(&list, node);
+	}
+
 private:
 	granite_deferred_list list;
 };

@@ -170,6 +170,47 @@ int main(int argc, char **argv)
 		printf("  ok: slots aligned to 8, 16 and 64\n");
 	}
 
+	/* A deferred list taken whole and kept as its nodes, as a frame
+	 * keeps them (Device::take_deferred): two takes linked one after the
+	 * other, each newest first, then retired in that order and given
+	 * back. The nodes go back to the pool, so a third round reuses them. */
+	{
+		Util::DeferredList<uint32_t> list;
+		for (int round = 0; round < 3; round++)
+		{
+			granite_deferred_node *head = nullptr, **tail = &head;
+			uint32_t want[200], got = 0;
+			int bad = 0, w = 0;
+			for (int take = 0; take < 2; take++)
+			{
+				for (i = 0; i < 100; i++)
+					list.push(uint32_t(take * 100 + i));
+				for (i = 99; i >= 0; i--)
+					want[w++] = uint32_t(take * 100 + i);
+				granite_deferred_node *n = list.take();
+				*tail = n;
+				while (n->next)
+					n = n->next;
+				tail = &n->next;
+			}
+			for (granite_deferred_node *n = head; n;)
+			{
+				granite_deferred_node *next = n->next;
+				if (got >= 200 || list.value(n) != want[got])
+					bad++;
+				got++;
+				list.release(n);
+				n = next;
+			}
+			if (bad || got != 200 || list.take())
+			{
+				printf("  FAIL: deferred list kept as nodes: %d out of order, %u of 200\n", bad, got);
+				return 1;
+			}
+		}
+		printf("  ok: deferred list kept as its nodes, in order, three rounds\n");
+	}
+
 	/* Growth: LIVE objects at once, all distinct. */
 	{
 		static Obj *live[LIVE];

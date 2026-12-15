@@ -420,16 +420,27 @@ private:
 
 		std::vector<VkFence> wait_and_recycle_fences;
 
-		std::vector<DeviceAllocation> allocations;
-		std::vector<VkFramebuffer> destroyed_framebuffers;
-		std::vector<CachedImageView> destroyed_image_views;
-		std::vector<CachedBufferView> destroyed_buffer_views;
-		std::vector<VkImage> destroyed_images;
-		std::vector<VkBuffer> destroyed_buffers;
-		std::vector<VkDescriptorPool> destroyed_descriptor_pools;
+		/* What was handed back through Device::deferred, kept as the
+		 * lists' own nodes (taken whole, in order): nothing is copied out
+		 * of them until the frame retires it. */
+		struct Retired
+		{
+			granite_deferred_node *head = nullptr;
+			granite_deferred_node **tail = &head;
+		};
+
+		Retired allocations;
+		Retired destroyed_framebuffers;
+		Retired destroyed_image_views;
+		Retired destroyed_buffer_views;
+		Retired destroyed_images;
+		Retired destroyed_buffers;
+		Retired destroyed_descriptor_pools;
 		Util::SmallVector<CommandBufferHandle> submissions[QUEUE_INDEX_COUNT];
+		/* (the waits' own, pushed here on the submitting thread) */
 		std::vector<VkSemaphore> recycled_semaphores;
-		std::vector<VkSemaphore> destroyed_semaphores;
+		Retired handed_back_semaphores;
+		Retired destroyed_semaphores;
 
 		bool in_destructor = false;
 	};
@@ -440,7 +451,6 @@ private:
 	 * per_frame, so it outlives the frames that drain it as they go. */
 	struct Deferred
 	{
-		Util::DeferredList<VkFence> wait_and_recycle_fences;
 		Util::DeferredList<DeviceAllocation> allocations;
 		Util::DeferredList<VkFramebuffer> destroyed_framebuffers;
 		Util::DeferredList<CachedImageView> destroyed_image_views;
@@ -454,6 +464,10 @@ private:
 	/* Files everything handed back so far into @f. Called where the
 	 * frame advances, in wait_idle, and by a frame as it is destroyed. */
 	void drain_deferred(PerFrame &f);
+	template <typename T>
+	static void take_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired);
+	template <typename T, typename F>
+	static void retire_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired, F &&func);
 
 	// The per frame structure must be destroyed after
 	// the hashmap data structures below, so it must be declared before.
