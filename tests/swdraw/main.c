@@ -103,8 +103,28 @@ static void sl_log(enum retro_log_level level, const char* fmt, ...)
 	fflush(stdout);
 }
 
-/* FNV-1a of the last frame drawn, row by row. */
+/* FNV-1a of the last frame drawn, row by row (sl_hash). A byte at a
+ * time it is the slow part of a run, under qemu most of all, and most
+ * frames' hashes are never read: the frame is kept and hashed when one
+ * is. */
 static unsigned long s_hash;
+static unsigned char* s_frame;
+static size_t s_frame_room, s_frame_bytes;
+static int s_hash_stale;
+
+static unsigned long sl_hash(void)
+{
+	if (s_hash_stale)
+	{
+		unsigned long hv = 2166136261UL;
+		size_t i;
+		for (i = 0; i < s_frame_bytes; i++)
+			hv = ((hv ^ s_frame[i]) * 16777619UL) & 0xffffffffUL;
+		s_hash       = hv;
+		s_hash_stale = 0;
+	}
+	return s_hash;
+}
 
 static void sl_video(const void* d, unsigned w, unsigned h, size_t p)
 {
@@ -112,12 +132,24 @@ static void sl_video(const void* d, unsigned w, unsigned h, size_t p)
 	if (d)
 	{
 		const unsigned char* row = (const unsigned char*)d;
-		unsigned y, x;
+		const size_t line = (size_t)w * 4; /* XRGB8888, which the core asks for */
+		unsigned y;
 		s_drawn++;
-		s_hash = 2166136261UL;
+		if (line * h > s_frame_room)
+		{
+			free(s_frame);
+			s_frame_room = line * h;
+			s_frame      = (unsigned char*)malloc(s_frame_room);
+			if (!s_frame)
+			{
+				fprintf(stderr, "swdraw: no memory for a frame\n");
+				exit(9);
+			}
+		}
 		for (y = 0; y < h; y++, row += p)
-			for (x = 0; x < w * 4; x++) /* XRGB8888, which the core asks for */
-				s_hash = ((s_hash ^ row[x]) * 16777619UL) & 0xffffffffUL;
+			memcpy(s_frame + (size_t)y * line, row, line);
+		s_frame_bytes = line * h;
+		s_hash_stale  = 1;
 	}
 }
 static void sl_audio(int16_t l, int16_t r) { (void)l; (void)r; }
@@ -4663,7 +4695,7 @@ static int sl_rewind(retro_simple_t* run, retro_serialize_size_t* serialize_size
 	for (i = 0; i < SL_REWIND_FRAMES; i++)
 	{
 		run();
-		first[i] = s_hash;
+		first[i] = sl_hash();
 	}
 	if (!unserialize(state, size))
 	{
@@ -4674,11 +4706,11 @@ static int sl_rewind(retro_simple_t* run, retro_serialize_size_t* serialize_size
 	for (i = 0; i < SL_REWIND_FRAMES; i++)
 	{
 		run();
-		if (s_hash != first[i])
+		if (sl_hash() != first[i])
 		{
 			if (!bad)
 				fprintf(stderr, "swdraw: frame %d after the load is %08lx, was %08lx\n",
-					i, s_hash, first[i]);
+					i, sl_hash(), first[i]);
 			bad++;
 		}
 	}
@@ -4718,7 +4750,7 @@ static int sl_runahead(retro_simple_t* run, retro_serialize_size_t* serialize_si
 	for (i = 0; i < SL_RUNAHEAD_FRAMES; i++)
 	{
 		run();
-		straight[i] = s_hash;
+		straight[i] = sl_hash();
 	}
 	for (t = 0; t + ahead <= SL_RUNAHEAD_FRAMES; t++)
 	{
@@ -4740,11 +4772,11 @@ static int sl_runahead(retro_simple_t* run, retro_serialize_size_t* serialize_si
 		if (t < SL_RUNAHEAD_SETTLE)
 			continue;
 		compared++;
-		if (s_hash != straight[t + ahead - 1])
+		if (sl_hash() != straight[t + ahead - 1])
 		{
 			if (!bad)
 				fprintf(stderr, "swdraw: frame %d run %d ahead is %08lx, straight %08lx\n",
-					t + ahead - 1, ahead, s_hash, straight[t + ahead - 1]);
+					t + ahead - 1, ahead, sl_hash(), straight[t + ahead - 1]);
 			bad++;
 		}
 	}
@@ -4899,7 +4931,7 @@ int main(int argc, char** argv)
 	if (s_reset_check)
 	{
 		retro_simple_t* reset = (retro_simple_t*)sl_sym(h, "retro_reset");
-		const unsigned long before = s_hash;
+		const unsigned long before = sl_hash();
 		if (!reset)
 		{
 			fprintf(stderr, "swdraw: core is missing retro_reset\n");
@@ -4908,10 +4940,10 @@ int main(int argc, char** argv)
 		reset();
 		for (frame = 0; frame < s_run_frames; frame++)
 			run();
-		if (s_hash != before)
+		if (sl_hash() != before)
 		{
 			fprintf(stderr, "swdraw: %s: the picture after the reset is %08lx, was %08lx\n",
-				s_cases[c].name, s_hash, before);
+				s_cases[c].name, sl_hash(), before);
 			return 7;
 		}
 	}
@@ -4931,6 +4963,6 @@ int main(int argc, char** argv)
 		fprintf(stderr, "swdraw: %s: no frame was drawn\n", s_cases[c].name);
 		return 4;
 	}
-	printf("swdraw: %s ok, %u frames, last %08lx\n", s_cases[c].name, s_frames, s_hash);
+	printf("swdraw: %s ok, %u frames, last %08lx\n", s_cases[c].name, s_frames, sl_hash());
 	return 0;
 }
