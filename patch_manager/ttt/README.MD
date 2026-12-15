@@ -538,6 +538,27 @@ words must match. A full-source 120 Hz run switched from the current
 image to an old checkpoint and back in the same instance, retaining
 the correct words after each VSync.
 
+### Korean unlock and the boot logo
+
+Five snapshot restore stores belong to gameplay. During the Namco
+scene (retail mode zero), their addresses can instead hold freshly
+loaded texture packets. At 120 Hz with Fast I/O Off, those stores
+overwrote a GIF IMAGE tag and texture data. The GIF parser then
+queued an unintended SIGNAL and the original game waited for DMA
+completion indefinitely.
+
+The Korean 90/120 Hz tables skip those stores in mode zero and keep
+their original branch and delay-slot behavior. A fresh build
+reached School (Daytime) Practice at both rates with Fast I/O Off
+and Auto. The test used the EE recompiler, stock display, Expansion
+RAM Off, and Fast CD/DVD enabled.
+
+Complete older Korean instruction images remain loadable at their
+original requested rate. An existing checkpoint keeps its validated
+code image. A fresh boot uses the guard. An in-match 120 Hz test
+switched to a pre-guard checkpoint and back to the guarded checkpoint
+and checked their instruction words after each VSync.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged

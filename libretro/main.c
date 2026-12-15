@@ -3496,6 +3496,7 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
 static int ttt_korea_legacy_fps_patches;
+static int ttt_korea_unguarded_fps_patches;
 #include "../patch_manager/ridge_racer_v/code_optimizations.h"
 static void patch_manager_apply_rr5_code(void)
 {
@@ -3965,8 +3966,10 @@ bool retro_unserialize(const void* data, size_t size)
 		/* Same-game restores may leave the continuous patch list untouched.
 		 * Select the validated legacy image before the next EE VSync. */
 		if (ElfCRC == 0xD73A8856u &&
-		    ttt_korea_legacy_fps_patches != lrps2_patch_manager_korea_legacy_fps_state(
-		        ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram))
+		    (ttt_korea_legacy_fps_patches != lrps2_patch_manager_korea_legacy_fps_state(
+		        ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram) ||
+		     ttt_korea_unguarded_fps_patches != lrps2_patch_manager_korea_unguarded_fps_state(
+		         ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram)))
 			vm_reload_patches();
 		irxRestoreTTTFastIO();
   {
@@ -4287,12 +4290,16 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
   lrps2_patch_manager_fps_unlock(index,fps,&count):NULL;
  ttt_korea_legacy_fps_patches=writes &&
   lrps2_patch_manager_korea_legacy_fps_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
+ ttt_korea_unguarded_fps_patches=writes &&
+  lrps2_patch_manager_korea_unguarded_fps_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
 		uint32_t word = writes[i].value;
 		if (ttt_korea_legacy_fps_patches)
 			word = lrps2_patch_manager_korea_legacy_fps_word(writes[i].address, word);
+		if (ttt_korea_unguarded_fps_patches)
+			word = lrps2_patch_manager_korea_unguarded_fps_word(writes[i].address, word);
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
 				(unsigned)writes[i].address, (unsigned)lrps2_patch_manager_display_fps_word(display, writes[i].address,
 					lrps2_ttt_pose_patch_word(writes[i].address, word)));

@@ -120,6 +120,41 @@ int main(void)
   put(ttt_korea_off[i].address,ttt_korea_off[i].value);
  CHECK(!valid(0)); CHECK(valid(120)); /* No unproved owned-state rate migration. */
  put(0xFFF40u,read_word(0xFFF40u)^1u); CHECK(!valid(0));
+
+ lrps2_patch_manager_display_latch(0);
+ {
+  const lrps2_patch_write_t *versions[2]={ttt_korea_90,ttt_korea_120};
+  const size_t counts[2]={COUNT(ttt_korea_90),COUNT(ttt_korea_120)};
+  const unsigned rates[2]={90,120};
+  size_t rate,legacy,k;
+  for(rate=0;rate<2;rate++)
+  {
+   const lrps2_patch_write_t *rows=versions[rate];
+   install(rows,counts[rate],0);
+   CHECK(valid(rates[rate]));
+   CHECK(!lrps2_patch_manager_korea_unguarded_fps_state(CRC,rates[rate],ram,0x2000000u));
+   for(legacy=0;legacy<2;legacy++)
+   {
+    install(rows,counts[rate],0);
+    for(k=0;k<counts[rate];k++)
+    {
+     uint32_t word=rows[k].value;
+     if(legacy)word=lrps2_patch_manager_korea_legacy_fps_word(rows[k].address,word);
+     put(rows[k].address,lrps2_patch_manager_korea_unguarded_fps_word(rows[k].address,word));
+    }
+    CHECK(valid(rates[rate]));
+    CHECK(!valid(rates[1-rate]));
+    CHECK(lrps2_patch_manager_korea_unguarded_fps_state(CRC,rates[rate],ram,0x2000000u));
+    CHECK(lrps2_patch_manager_korea_legacy_fps_state(CRC,rates[rate],ram,0x2000000u)==(int)legacy);
+    CHECK(lrps2_patch_manager_ttt_fps_boot_preflight(CRC,0,ram,0x2000000u));
+    /* A partial guard or a third instruction image must fail closed. */
+    put(0xFEC00u,0x27BDFFF0u); CHECK(!valid(rates[rate])); put(0xFEC00u,0);
+    old=read_word(0xF81BCu);
+    put(0xF81BCu,0x0803FB00u); CHECK(!valid(rates[rate])); put(0xF81BCu,old);
+    put(0xF825Cu,0); CHECK(!valid(rates[rate]));
+   }
+  }
+ }
  free(ram);
  printf("koreafps: %u checks, %u failures\n",checks,failures);
  return failures?1:0;
