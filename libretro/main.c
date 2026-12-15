@@ -3861,6 +3861,7 @@ bool retro_unserialize(const void* data, size_t size)
 	u8* backup = NULL;
 	bool have_backup = false, ok;
 	bool same_instance;
+	unsigned state_fps=0;
 	if (!state_ext_rr5_display_compatible(data, size))
 	{
 		log_cb(RETRO_LOG_ERROR, "State uses a different Display Enhancements layout; restart with matching options.\n");
@@ -3899,7 +3900,6 @@ bool retro_unserialize(const void* data, size_t size)
  if (ok)
  {
   struct retro_variable requested;
-  unsigned state_fps=0;
   /* A pre-entry autoload still has BIOS timing. Validate against the
    * requested game option, before identity refresh can rebuild patches. */
   requested.key=PATCH_TTT_FPS_UNLOCK_KEY;
@@ -3966,7 +3966,7 @@ bool retro_unserialize(const void* data, size_t size)
 		 * Select the validated legacy image before the next EE VSync. */
 		if (ElfCRC == 0xD73A8856u &&
 		    ttt_korea_legacy_fps_patches != lrps2_patch_manager_korea_legacy_fps_state(
-		        ElfCRC, 90, eeMem->Main, ps2_exposed_ram))
+		        ElfCRC, state_fps, eeMem->Main, ps2_exposed_ram))
 			vm_reload_patches();
 		irxRestoreTTTFastIO();
   {

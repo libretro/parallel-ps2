@@ -524,6 +524,20 @@ hashes matched USA v2.00 at each unlocked rate. At native rate all
 Practice route used Stock output and display enhancements OFF.
 Longer routes and other display options are outside this capture.
 
+### Korea 120 Hz interpolation
+
+The Korea 120 Hz table now reads camera history from the same
+snapshot and uses the same stationary-camera selector as 90 Hz.
+The School Practice DMA trace recovered all 33 sampled fighter
+position midpoints and the sampled joint rotations without changing
+the recorded logic ticks or post-frame fighter matrices.
+
+Pre-fix states at either unlocked rate retain their complete
+original instruction image. The requested rate and all immutable
+words must match. A full-source 120 Hz run switched from the current
+image to an old checkpoint and back in the same instance, retaining
+the correct words after each VSync.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged

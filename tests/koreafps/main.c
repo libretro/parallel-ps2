@@ -74,11 +74,26 @@ int main(void)
  corrupt_every_word(ttt_korea_90,COUNT(ttt_korea_90),90);
  put(0xF898Cu,0xC4634200u);CHECK(!valid(90));put(0xF898Cu,0xC463CC00u);
  put(0xFFF84u,0x1560E2EFu);CHECK(!valid(90));put(0xFFF84u,0);
+ /* 120 Hz legacy restores must use the exact old camera and branch words. */
+ install(ttt_korea_120,COUNT(ttt_korea_120),0);
+ for(i=0;i<COUNT(ttt_korea_120);i++)
+  put(ttt_korea_120[i].address,lrps2_patch_manager_korea_legacy_fps_word(
+      ttt_korea_120[i].address,ttt_korea_120[i].value));
+ CHECK(valid(120));CHECK(!valid(90));CHECK(!valid(0));
+ CHECK(lrps2_patch_manager_korea_legacy_fps_state(CRC,120,ram,0x2000000u));
+ CHECK(!lrps2_patch_manager_korea_legacy_fps_state(CRC,90,ram,0x2000000u));
+ CHECK(lrps2_patch_manager_ttt_fps_boot_preflight(CRC,0,ram,0x2000000u));
+ corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120),120);
+ put(0xF898Cu,0xC4634200u);CHECK(!valid(120));put(0xF898Cu,0xC463CC00u);
+ put(0xF8B24u,0x0803FFE1u);CHECK(!valid(120));put(0xF8B24u,0x15600007u);
+ put(0xFFF84u,0x1560E2EFu);CHECK(!valid(120));put(0xFFF84u,0);
+ CHECK(valid(120));
  install(ttt_korea_120,COUNT(ttt_korea_120),1);
  CHECK(!valid(0)); CHECK(!valid(90)); CHECK(valid(120));
+ CHECK(!lrps2_patch_manager_korea_legacy_fps_state(CRC,120,ram,0x2000000u));
  for(i=0;i<COUNT(ttt_korea_120);i++)
   for(j=0;j<i;j++)CHECK(ttt_korea_120[i].address!=ttt_korea_120[j].address);
- put(0xFFF84u,1u);CHECK(!valid(120));put(0xFFF84u,0);
+ old=read_word(0xFFF84u);put(0xFFF84u,1u);CHECK(!valid(120));put(0xFFF84u,old);
  corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120),120);
  CHECK(!lrps2_patch_manager_ttt_fps_state_preflight(CRC,120,ram,0x1FFFFFFu));
  lrps2_patch_manager_ttt_fps_boot_profile(0);
