@@ -36,6 +36,72 @@ static int secondary_matches(uint32_t a, uint32_t b, unsigned words)
  return 1;
 }
 
+/* Enhanced Practice menus upload the same font twice, with a second
+ * command span between uploads. The previous bank remains live until
+ * the next active tick. Check every range before reading either bank. */
+#define MENU_MORE (SECONDARY_INFO+20u)
+#define MENU_HASH (SECONDARY_INFO+24u)
+#define MENU_LIMIT 0x8000u
+
+static uint32_t menu_signature(uint32_t src, uint32_t bytes)
+{
+ uint32_t h=0x811c9dc5u;
+ while(bytes){
+  h=(h^U32(src))*16777619u;
+  src+=4u;bytes-=4u;
+ }
+ return h;
+}
+
+static int menu_font(unsigned ofs)
+{
+ return U32(SECONDARY_TABLE+ofs)==SECONDARY_TEXTURE &&
+  U32(SECONDARY_TABLE+ofs+4u)==0x2d6u &&
+  U32(SECONDARY_TABLE+ofs+8u)==SECONDARY_PALETTE &&
+  U32(SECONDARY_TABLE+ofs+12u)==0xeu;
+}
+
+static void menu_capture_six(uint32_t base,uint32_t tail,uint32_t end,uint32_t bank)
+{
+ uint32_t mid=U32(SECONDARY_TABLE+24u);
+ if(mid<=base || tail<=mid || end<=tail || end-base>MENU_LIMIT ||
+    ((mid|tail|end)&15u) || U32(SECONDARY_TABLE)!=base ||
+    U32(SECONDARY_TABLE+4u)!=(mid-base)/16u || !menu_font(8u) ||
+    U32(SECONDARY_TABLE+28u)!=(tail-mid)/16u || !menu_font(32u) ||
+    U32(SECONDARY_TABLE+48u)!=tail)return;
+ copy_words(SECONDARY_UPLOAD0,SECONDARY_TEXTURE,0x2d60u/4u);
+ copy_words(SECONDARY_UPLOAD1,SECONDARY_PALETTE,0xe0u/4u);
+ U32(MENU_MORE)=mid-base;
+ U32(MENU_HASH)=menu_signature(base,end-base);
+ U32(SECONDARY_INFO+4u)=tail-base;U32(SECONDARY_INFO+8u)=bank;
+ U32(SECONDARY_INFO+12u)=U16(EARLY_TICK);
+ U32(SECONDARY_INFO+16u)=U32(0xfde88u);
+ U32(SECONDARY_INFO)=end-base;
+}
+
+static void menu_replay_six(uint32_t base,uint32_t size,uint32_t split,uint32_t bank)
+{
+ uint32_t mid=U32(MENU_MORE),prev=SECONDARY_BUFFER+(1u-bank)*0x30000u;
+ if(!mid || mid>=split || split>=size || size>MENU_LIMIT || ((mid|split|size)&15u) ||
+    U32(SECONDARY_INFO+8u)!=1u-bank || U32(SECONDARY_INFO+12u)!=U16(EARLY_TICK) ||
+    U32(SECONDARY_INFO+16u)!=U32(0xfde88u) || U32(SECONDARY_COUNT) ||
+    U32(SECONDARY_TAIL)!=base || U32(SECONDARY_CURSOR)!=base ||
+    U32(SECONDARY_TABLE)!=base || U32(SECONDARY_TABLE+4u) ||
+    !secondary_matches(SECONDARY_UPLOAD0,SECONDARY_TEXTURE,0x2d60u/4u) ||
+    !secondary_matches(SECONDARY_UPLOAD1,SECONDARY_PALETTE,0xe0u/4u) ||
+    menu_signature(prev,size)!=U32(MENU_HASH))return;
+ copy_words(base,prev,size/4u);
+ U32(SECONDARY_TABLE+4u)=mid/16u;
+ U32(SECONDARY_TABLE+8u)=SECONDARY_TEXTURE;U32(SECONDARY_TABLE+12u)=0x2d6u;
+ U32(SECONDARY_TABLE+16u)=SECONDARY_PALETTE;U32(SECONDARY_TABLE+20u)=0xeu;
+ U32(SECONDARY_TABLE+24u)=base+mid;U32(SECONDARY_TABLE+28u)=(split-mid)/16u;
+ U32(SECONDARY_TABLE+32u)=SECONDARY_TEXTURE;U32(SECONDARY_TABLE+36u)=0x2d6u;
+ U32(SECONDARY_TABLE+40u)=SECONDARY_PALETTE;U32(SECONDARY_TABLE+44u)=0xeu;
+ U32(SECONDARY_TABLE+48u)=base+split;
+ U32(SECONDARY_TAIL)=base+split;U32(SECONDARY_CURSOR)=base+size;
+ U32(SECONDARY_COUNT)=6u;
+}
+
 static void early_secondary_menu(void)
 {
  uint32_t bank,base,tail,end,count,split,size;
@@ -48,6 +114,8 @@ static void early_secondary_menu(void)
  base=SECONDARY_BUFFER+bank*0x30000u;
  if(!SECONDARY_HISTORY||SECONDARY_LAST_ACTIVE){
   U32(SECONDARY_INFO)=0;
+  U32(MENU_MORE)=0;
+  if(count==6u){menu_capture_six(base,tail,end,bank);return;}
   if(count!=3u || tail<=base || end<=tail || end-base>SECONDARY_CAPACITY ||
      ((tail|end)&15u) || U32(SECONDARY_TABLE)!=base ||
      U32(SECONDARY_TABLE+4u)!=(tail-base)/16u ||
@@ -65,6 +133,7 @@ static void early_secondary_menu(void)
  }
  size=U32(SECONDARY_INFO);split=U32(SECONDARY_INFO+4u);
  U32(SECONDARY_INFO)=0;
+ if(U32(MENU_MORE)){menu_replay_six(base,size,split,bank);return;}
  if(!split || split>=size || size>SECONDARY_CAPACITY || ((split|size)&15u) ||
     bank+U32(SECONDARY_INFO+8u)!=1u || U32(SECONDARY_INFO+12u)!=U16(EARLY_TICK) ||
     U32(SECONDARY_INFO+16u)!=U32(0xfde88u) ||

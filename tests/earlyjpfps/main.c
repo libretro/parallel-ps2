@@ -151,6 +151,19 @@ int main(int argc,char **argv)
   before=writes;
   assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
   assert(writes==before && !memcmp(test_ram,expected,EARLY_RAM_MIN));
+  assert(m->prior_size<m->size);
+  memset(test_ram+MENU_SHIM_START,0,m->size);
+  memcpy(test_ram+MENU_SHIM_START,m->prior,m->prior_size);
+  assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(writes==before && !memcmp(test_ram+MENU_SHIM_START,m->prior,m->prior_size));
+  for(i=0;i<m->size;i+=4u){
+   a=MENU_SHIM_START+(uint32_t)i;
+   v=early_word(test_ram,a);put(a,v^1u);
+   assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+   put(a,v);
+  }
+  memcpy(test_ram,expected,EARLY_RAM_MIN);
   for(i=0;i<m->size;i+=4u){
    a=MENU_SHIM_START+(uint32_t)i;
    v=early_word(test_ram,a);put(a,v^1u);

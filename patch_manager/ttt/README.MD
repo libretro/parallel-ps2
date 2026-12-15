@@ -751,3 +751,25 @@ the disappearance of the text as instantaneous I/O. The eight-profile
 host checks exercise the guarded instructions, restoration and refusals.
 Only USA 2.00 has this runtime ending comparison. The runtime build
 used 4259a7e plus this change, before the separate scanout refactor.
+
+### Early Japan pause regression with Progressive (Cable) and MAX FX
+
+Always repeat School (Daytime) with both Stock and Progressive (Cable).
+On 4259a7e, the Cable AUTO (MAX FX) comparison from cold boot had a
+continuous Practice menu in all eight native-rate cases and six of eight
+120 Hz cases. Japan 1.20 and 2.00 at 120 Hz each showed the menu in
+only 8 of 16 adjacent paused outputs. The original Stock check missed it.
+Use the same fighter inputs and hold L2 with 16 separate R2 presses at
+Practice. Check the stage visually. Korea returned 640x448, early Japan
+640x480 and the other five revisions 720x480 in this configuration.
+
+These enhanced lists contain two font uploads with an intervening packet
+span. The old three-entry replay rejected the six-entry layout. Preserve
+the prior bank through the reused tick and validate its fingerprint,
+both uploads, offsets, tick, bank and empty destination before replay.
+Both affected discs on the instrumented build with the new shim retained
+the panel on 16/16 outputs. The eight previously visible paused images
+and all 32 before/after images per disc were byte-identical to baseline.
+Start a fresh session to install the new shim. States with the complete
+previous shim retain it because a saved return address may still point
+inside it. USA 2.00 uses a different path.

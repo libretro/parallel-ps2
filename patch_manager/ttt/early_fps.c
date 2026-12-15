@@ -1,6 +1,7 @@
 #include "early_fps.h"
 #include "early_pose/generated.h"
 #include "early_pose/menu_shim_image.h"
+#include "early_pose/menu_shim_legacy.h"
 #include <string.h>
 
 #define EARLY_ARENA_BEGIN 0x000A1000u
@@ -125,11 +126,13 @@ typedef struct early_menu_profile {
  uint32_t first,second;
  const unsigned char *code;
  size_t size;
+ const unsigned char *prior;
+ size_t prior_size;
 } early_menu_profile;
 
 static const early_menu_profile early_menu_profiles[] = {
- {0xE3AFCu,0xE3B2Cu,jp120_shim,sizeof(jp120_shim)},
- {0xE3B00u,0xE3B30u,jp200_shim,sizeof(jp200_shim)}
+ {0xE3AFCu,0xE3B2Cu,jp120_shim,sizeof(jp120_shim),jp120_prior,sizeof(jp120_prior)},
+ {0xE3B00u,0xE3B30u,jp200_shim,sizeof(jp200_shim),jp200_prior,sizeof(jp200_prior)}
 };
 
 static const early_menu_profile *early_menu(const early_fps_profile *p)
@@ -204,7 +207,10 @@ static int early_image(const early_fps_profile *p,const unsigned char *ram)
   if(early_word(ram,a)!=expected)return 0;
  }
  if(installed)
-  return early_word(ram,EARLY_HZ)==120u && !memcmp(ram+MENU_SHIM_START,m->code,m->size);
+  return early_word(ram,EARLY_HZ)==120u &&
+   (!memcmp(ram+MENU_SHIM_START,m->code,m->size) ||
+    (!memcmp(ram+MENU_SHIM_START,m->prior,m->prior_size) &&
+     early_zero(ram,MENU_SHIM_START+(uint32_t)m->prior_size,MENU_SHIM_START+(uint32_t)m->size)));
  return early_zero(ram,MENU_SCRATCH,MENU_SHIM_START+(uint32_t)m->size);
 }
 
