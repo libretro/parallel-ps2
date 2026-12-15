@@ -432,6 +432,20 @@ used the menu's Cancel command and resumed movement on the same
 stage. All 48 sampled images matched, including 16 after the menu
 closed.
 
+A clean full-core build on upstream `5afb8ad6af67` also verified the
+Japan v2.00 logo in paraLLEl-GS, after the Vulkan batching changes.
+Across seven sampled startup frames, the red logo kept its 234-pixel
+width and grew from 16 to 31–32 pixels tall. All seven USA v2.00
+startup images matched exactly. A full-tree replay of the supplied
+Japan v2.00 v4 state on Vulkan completed in both builds. The menu
+was visible on 8 of 16 sampled paused outputs in the control and
+all 16 with the fixes. Four of eight unpaused images matched. The
+paraLLEl-GS comparison stopped when its control exceeded the
+65-second watchdog, before a candidate run. The full-tree USA v2.00
+slot 111 replay on Vulkan completed 860 runs with each build and
+matched all 32 sampled RGB images, including 16 paused outputs and
+eight after the menu closed.
+
 The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
 `0x000A8A00` for Korea and `0x000A4320` for both Europe revisions.
 These are decoded source addresses. Test the actual snapshot producer and
