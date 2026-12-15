@@ -62,16 +62,16 @@ def build(args):
             header += '};\n'
         fingerprints += 'static const elf_word_fingerprint ttt_display_jp' + suffix + '_words[] = {\n'
         fingerprints += ''.join(' {0x%08Xu,0x%08Xu},\n' % row for row in guards) + '};\n'
-        profiles.append((spec['crc'], suffix, int(spec['crt_mode'], 16)))
+        profiles.append((spec['crc'], suffix, int(spec['crt_mode'], 16), spec['logo_count']))
     header += ('typedef struct ttt_early_display_profile {\n'
                ' uint32_t crc,crt_mode;\n'
                ' const lrps2_patch_write_t *on,*off;\n'
-               ' size_t count;\n'
+               ' size_t count,logo_count;\n'
                '} ttt_early_display_profile;\n'
                'static const ttt_early_display_profile ttt_early_display_profiles[] = {\n')
-    for crc, suffix, crt in profiles:
+    for crc, suffix, crt, logo_count in profiles:
         header += (' {0x%su,0x%08Xu,ttt_early_display_%s_on,ttt_early_display_%s_off,'
-                   'sizeof(ttt_early_display_%s_on)/sizeof(ttt_early_display_%s_on[0])},\n') % (crc, crt, suffix, suffix, suffix, suffix)
+                   'sizeof(ttt_early_display_%s_on)/sizeof(ttt_early_display_%s_on[0]),%u},\n') % (crc, crt, suffix, suffix, suffix, suffix, logo_count)
     header += '};\n#endif\n'
     fingerprints += '#endif\n'
     return {'early_japan_display_patches.h': header, 'early_japan_display_fingerprints.h': fingerprints}

@@ -87,7 +87,8 @@ static unsigned packet(uint32_t a,const unsigned* types,unsigned nr,unsigned loo
  return (16+nr*loops*bytes+15)&~15u;
 }
 
-static void clear(uint32_t a,uint32_t n) {(void)a;(void)n;}
+static unsigned clears;
+static void clear(uint32_t a,uint32_t n) {(void)a;assert(n==4u);clears++;}
 static void install(uint32_t a,uint32_t v) {put(a,v,4);}
 
 static unsigned installs;
@@ -116,7 +117,23 @@ int main(void)
    installs=0;assert(lrps2_patch_manager_display_apply_boot(p->crc,ram,SIZE,checked_install));assert(installs==p->count);
    assert(read_value(0xfde88u,4)==4u);
    assert(read_value(p->crt_mode,4)==(output?0x24060050u:0x2406001au));
-   assert(lrps2_patch_manager_display_resume(index,LRPS2_PATCH_DISPLAY_AUTO,ram,SIZE,clear));
+    clears=0;
+    assert(lrps2_patch_manager_display_resume(index,LRPS2_PATCH_DISPLAY_AUTO,ram,SIZE,clear));
+    assert(!clears && p->logo_count==4u);
+    for(i=0;i<p->logo_count;i++)put(p->off[i].address,p->off[i].value,4);
+    put(p->on[0].address,p->on[0].value,4);
+    assert(!lrps2_patch_manager_display_resume(index,LRPS2_PATCH_DISPLAY_AUTO,ram,SIZE,clear));
+    assert(!clears);
+    for(i=1;i<p->logo_count;i++)assert(read_value(p->off[i].address,4)==p->off[i].value);
+    put(p->off[0].address,p->off[0].value,4);
+    put(0xfde88u,0,4);
+    assert(!lrps2_patch_manager_display_resume(index,LRPS2_PATCH_DISPLAY_AUTO,ram,SIZE,clear));
+    assert(!clears);
+    for(i=0;i<p->logo_count;i++)assert(read_value(p->off[i].address,4)==p->off[i].value);
+    put(0xfde88u,4,4);
+    assert(lrps2_patch_manager_display_resume(index,LRPS2_PATCH_DISPLAY_AUTO,ram,SIZE,clear));
+    assert(clears==p->logo_count);
+    for(i=0;i<p->logo_count;i++)assert(read_value(p->on[i].address,4)==p->on[i].value);
    installs=0;assert(lrps2_patch_manager_display_apply_boot(p->crc,ram,SIZE,checked_install));assert(!installs);
    for(i=0;i<sizeof(corrupt)/sizeof(corrupt[0]);i++)
    {

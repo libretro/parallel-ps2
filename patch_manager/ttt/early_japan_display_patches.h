@@ -3,6 +3,10 @@
 #define TTT_EARLY_JAPAN_DISPLAY_PATCHES_H
 #include "../patch_manager.h"
 static const lrps2_patch_write_t ttt_early_display_120_off[] = {
+ {0x00425364u,0x001338C0u},
+ {0x0042536Cu,0x24E77900u},
+ {0x00425478u,0x24630F20u},
+ {0x0042548Cu,0x000318C0u},
  {0x000F0000u,0x00000000u},
  {0x000F0004u,0x00000000u},
  {0x000F0008u,0x00000000u},
@@ -651,6 +655,10 @@ static const lrps2_patch_write_t ttt_early_display_120_off[] = {
  {0x005BAE14u,0x00008700u},
 };
 static const lrps2_patch_write_t ttt_early_display_120_on[] = {
+ {0x00425364u,0x00133900u},
+ {0x0042536Cu,0x24E77200u},
+ {0x00425478u,0x24630720u},
+ {0x0042548Cu,0x00031900u},
  {0x000F0000u,0x0004402Bu},
  {0x000F0004u,0x000840C0u},
  {0x000F0008u,0x3C09008Au},
@@ -1299,6 +1307,10 @@ static const lrps2_patch_write_t ttt_early_display_120_on[] = {
  {0x005BAE14u,0x00008F00u},
 };
 static const lrps2_patch_write_t ttt_early_display_200_off[] = {
+ {0x00425394u,0x001338C0u},
+ {0x0042539Cu,0x24E77900u},
+ {0x004254A8u,0x24630F20u},
+ {0x004254BCu,0x000318C0u},
  {0x000F0000u,0x00000000u},
  {0x000F0004u,0x00000000u},
  {0x000F0008u,0x00000000u},
@@ -1948,6 +1960,10 @@ static const lrps2_patch_write_t ttt_early_display_200_off[] = {
  {0x0048159Cu,0x0C122AE0u},
 };
 static const lrps2_patch_write_t ttt_early_display_200_on[] = {
+ {0x00425394u,0x00133900u},
+ {0x0042539Cu,0x24E77200u},
+ {0x004254A8u,0x24630720u},
+ {0x004254BCu,0x00031900u},
  {0x000F0000u,0x0004402Bu},
  {0x000F0004u,0x000840C0u},
  {0x000F0008u,0x3C09008Au},
@@ -2599,10 +2615,10 @@ static const lrps2_patch_write_t ttt_early_display_200_on[] = {
 typedef struct ttt_early_display_profile {
  uint32_t crc,crt_mode;
  const lrps2_patch_write_t *on,*off;
- size_t count;
+ size_t count,logo_count;
 } ttt_early_display_profile;
 static const ttt_early_display_profile ttt_early_display_profiles[] = {
- {0x40DA9BB8u,0x00456104u,ttt_early_display_120_on,ttt_early_display_120_off,sizeof(ttt_early_display_120_on)/sizeof(ttt_early_display_120_on[0])},
- {0x844B58EEu,0x004564C4u,ttt_early_display_200_on,ttt_early_display_200_off,sizeof(ttt_early_display_200_on)/sizeof(ttt_early_display_200_on[0])},
+ {0x40DA9BB8u,0x00456104u,ttt_early_display_120_on,ttt_early_display_120_off,sizeof(ttt_early_display_120_on)/sizeof(ttt_early_display_120_on[0]),4},
+ {0x844B58EEu,0x004564C4u,ttt_early_display_200_on,ttt_early_display_200_off,sizeof(ttt_early_display_200_on)/sizeof(ttt_early_display_200_on[0]),4},
 };
 #endif

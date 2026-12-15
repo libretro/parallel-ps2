@@ -1099,20 +1099,36 @@ int lrps2_patch_manager_display_resume(int index, int mode, unsigned char* ram,
  unsigned ui_flags;
  const ttt_display_resume_word* words = ttt_display_pal() ? ttt_pal_display_resume_words : ttt_display_usa1() ? ttt_usa1_display_resume_words : ttt_display_resume_words;
  const size_t count = ttt_display_pal() ? COUNT(ttt_pal_display_resume_words) : ttt_display_usa1() ? COUNT(ttt_usa1_display_resume_words) : COUNT(ttt_display_resume_words);
- /* Early Japanese states have one exact immutable native baseline.
-  * No experimental helper, mixed table or opposite output mode is accepted. */
+ /* Upgrade only the complete original logo quartet in an otherwise
+  * exact early Japanese native installation. Mixed code stays invalid. */
  if (ttt_display_early_japan())
  {
   const ttt_early_display_profile* early=ttt_display_early_profile();
+  int original_logo=1, installed_logo=1;
   if (mode < LRPS2_PATCH_DISPLAY_AUTO || mode > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX) return 1;
   if (!ram || !clear) return 0;
   for (i=0;i<early->count;i++)
   {
    const lrps2_patch_write_t* p=&early->on[i];
+   uint32_t expected;
    if (p->address>size || size-p->address<4u) return 0;
    memcpy(&current,ram+p->address,4u);
-   if (current!=lrps2_patch_manager_display_output_word(p->address,p->value)) return 0;
+   expected=lrps2_patch_manager_display_output_word(p->address,p->value);
+   if (i<early->logo_count)
+   {
+    if (current!=early->off[i].value) original_logo=0;
+    if (current!=expected) installed_logo=0;
+   }
+   else if (current!=expected) return 0;
   }
+  if (!original_logo && !installed_logo) return 0;
+  if (!installed_logo)
+   for (i=0;i<early->logo_count;i++)
+   {
+    const lrps2_patch_write_t* p=&early->on[i];
+    clear(p->address,4u);
+    memcpy(ram+p->address,&p->value,4u);
+   }
   return 1;
  }
  /* Korea has no legacy helper or data migration. Its entire immutable
