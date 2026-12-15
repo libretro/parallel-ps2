@@ -607,7 +607,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/pipeline_hash.c \
 	$(GRANITE_DIR)/vulkan/pipeline_build.c \
 	$(GRANITE_DIR)/vulkan/descriptor_binder.c \
-	$(GRANITE_DIR)/vulkan/command_record.c
+	$(GRANITE_DIR)/vulkan/command_record.c \
+	$(GRANITE_DIR)/vulkan/program_pipelines.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the

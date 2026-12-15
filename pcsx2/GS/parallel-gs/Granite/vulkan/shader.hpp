@@ -24,6 +24,7 @@
 
 #include "pipeline_layout.h"
 #include "descriptor_binder.h"
+#include "program_pipelines.h"
 
 #include "cookie.hpp"
 #include "descriptor_set.hpp"
@@ -148,11 +149,8 @@ private:
 	ResourceLayout layout;
 };
 
-struct Pipeline
-{
-	VkPipeline pipeline;
-	uint32_t dynamic_mask;
-};
+/* (program_pipelines.h) */
+typedef granite_pipeline Pipeline;
 
 class Program : public HashedObject<Program>
 {
@@ -197,14 +195,7 @@ private:
 	Device *device;
 	Shader *shaders[Util::ecast(ShaderStage::Count)] = {};
 	const PipelineLayout *layout = nullptr;
-	VulkanCache<Util::IntrusivePODWrapper<Pipeline>> pipelines;
-	/* (flat map entries: the key first) */
-	struct StagedPipeline
-	{
-		uint64_t key;
-		Pipeline pipeline;
-	};
-	Util::FlatMap<StagedPipeline> staged;
-	void destroy_pipeline(const Pipeline &pipeline);
+	/* the table and the staged set (program_pipelines.c) */
+	granite_program_pipelines pipelines;
 };
 }

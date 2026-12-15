@@ -11,7 +11,7 @@ add_granite_internal_lib(granite-vulkan
         descriptor_set.c descriptor_set.h descriptor_set.hpp
         command_buffer.cpp command_buffer.hpp
         pipeline_layout.c pipeline_layout.h shader.cpp shader.hpp
-        pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h
+        pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h program_pipelines.c program_pipelines.h
         render_pass.c render_pass.h render_pass.hpp
         buffer.cpp buffer.hpp
         semaphore.hpp

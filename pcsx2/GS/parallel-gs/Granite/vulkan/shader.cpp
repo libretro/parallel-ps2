@@ -121,41 +121,31 @@ Program::Program(Device *device_, Shader *vertex, Shader *fragment)
 {
 	set_shader(ShaderStage::Vertex, vertex);
 	set_shader(ShaderStage::Fragment, fragment);
+	granite_program_pipelines_init(&pipelines);
 	device->bake_program(*this);
-	/* A pipeline built ahead is staged here during play. */
-	staged.reserve(0);
 }
 
 Program::Program(Device *device_, Shader *compute_shader)
     : device(device_)
 {
 	set_shader(ShaderStage::Compute, compute_shader);
+	granite_program_pipelines_init(&pipelines);
 	device->bake_program(*this);
-	/* A pipeline built ahead is staged here during play. */
-	staged.reserve(0);
 }
 
 Pipeline Program::get_pipeline(Hash hash) const
 {
-	auto *ret = pipelines.find(hash);
-	return ret ? ret->get() : Pipeline{};
+	return granite_program_pipelines_get(&pipelines, hash);
 }
 
 Pipeline Program::add_pipeline(Hash hash, const Pipeline &pipeline)
 {
-	return pipelines.emplace_yield(hash, pipeline)->get();
+	return granite_program_pipelines_add(&pipelines, hash, pipeline);
 }
 
 Pipeline Program::take_staged_pipeline(Hash hash)
 {
-	StagedPipeline *ret = staged.find(hash);
-	Pipeline pipeline = {};
-	if (ret)
-	{
-		pipeline = ret->pipeline;
-		staged.erase(hash);
-	}
-	return pipeline;
+	return granite_program_pipelines_take_staged(&pipelines, hash);
 }
 
 void Program::stage_pipeline(Hash hash, const Pipeline &pipeline)
@@ -163,36 +153,21 @@ void Program::stage_pipeline(Hash hash, const Pipeline &pipeline)
 #ifdef ENABLE_PCSX2_PROFILER
 	pcsx2_profile_pipeline_handover();
 #endif
-	if (pipelines.find(hash) || staged.find(hash))
-		destroy_pipeline(pipeline);
-	else
-		staged.insert(hash)->pipeline = pipeline;
+	granite_program_pipelines_stage(&pipelines, hash, pipeline, device->get_device(), &device->get_device_table());
 }
 
 void Program::reserve_pipelines(size_t n)
 {
-	pipelines.reserve(n);
-	staged.reserve(n);
+	granite_program_pipelines_reserve(&pipelines, n);
 }
 
 bool Program::has_pipeline(Hash hash) const
 {
-	return pipelines.find(hash) || staged.find(hash);
-}
-
-void Program::destroy_pipeline(const Pipeline &pipeline)
-{
-	device->get_device_table().vkDestroyPipeline(device->get_device(), pipeline.pipeline, nullptr);
+	return granite_program_pipelines_has(&pipelines, hash) != 0;
 }
 
 Program::~Program()
 {
-	/* (one taken left the set: what is here was never used) */
-	staged.for_each([this](StagedPipeline &pipe) {
-		destroy_pipeline(pipe.pipeline);
-	});
-	pipelines.for_each([this](Util::IntrusivePODWrapper<Pipeline> &pipe) {
-		destroy_pipeline(pipe.get());
-	});
+	granite_program_pipelines_destroy(&pipelines, device->get_device(), &device->get_device_table());
 }
 }

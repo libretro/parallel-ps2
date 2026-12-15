@@ -62,30 +62,6 @@ private:
 	Hash intrusive_hashmap_key = 0;
 };
 
-template <typename T>
-struct IntrusivePODWrapper : public IntrusiveHashMapEnabled<IntrusivePODWrapper<T>>
-{
-	template <typename U>
-	explicit IntrusivePODWrapper(U&& value_)
-		: value(std::forward<U>(value_))
-	{
-	}
-
-	IntrusivePODWrapper() = default;
-
-	T& get()
-	{
-		return value;
-	}
-
-	const T& get() const
-	{
-		return value;
-	}
-
-	T value = {};
-};
-
 /* A one-thread map from a hash to an entry held in the table itself
  * (flat_map.c): T is a trivially copyable struct whose first member is
  * its uint64_t key. Clearing is O(1); reserve makes the room up front.
