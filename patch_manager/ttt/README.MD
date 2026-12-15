@@ -465,6 +465,19 @@ the School transition. A same-core Vulkan savestate comparison showed
 brief visual divergence after load in both stock and corrected builds.
 Exact continuation and whole-game motion parity remain open.
 
+### European v1.00 and v2.00 unlocked geometry
+
+Both revisions had the same floor-row snapshot mismatch. Skip the
+row in the producer as replay already does, and keep the relocated
+camera guard pointed at the fixed history. The sampled character-select
+and School fighter corruption was reduced at 90 and 120 Hz.
+
+Both variants also completed the 60 Hz Arcade route. All 12 sampled
+frames at native 50 Hz matched the respective stock core. The 120 Hz
+Europe v1.00 image-count difference occurred before School, with equal
+per-output image counts thereafter. These route checks leave complete
+motion and savestate parity open.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged

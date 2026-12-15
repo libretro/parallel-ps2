@@ -25,6 +25,14 @@ int main(void)
    /* Render-derived floor matrices must keep their live owner. */
    assert(word(p,n,0xf8710u)==0u);
    assert(word(p,n,0xf8b94u)==0x12e30066u);
+   /* Both snapshot paths bypass the same floor row. */
+   assert(word(p,n,0xf9ee0u)==0x1000fff9u);
+   assert(word(p,n,0xf9ee4u)==0x24020048u);
+   assert(word(p,n,0xf9ec8u)==0x8c680010u);
+   /* The relocated camera guard still reads the fixed 0xA0000 history. */
+   assert(word(p,n,0xf8974u)==0x24427720u);
+   assert(word(p,n,0xf8980u)==0x3c06ffc7u);
+   assert(word(p,n,0xf898cu)==0xc46388e0u);
    assert(word(p,n,0xf9d7cu)==0x24440032u);
    assert(word(p,n,0xf9f38u)==0x24440032u);
    assert(word(p,n,0xfa254u)==0x25ad0032u);
