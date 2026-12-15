@@ -3,7 +3,9 @@
 # rings and eventcounts, never a mutex, a condition variable or a
 # critical section. This fails on any of them in the core's own sources.
 # libretro-common is synced from RetroArch and its primitives are
-# allowed to use what they like underneath. The negative case checks a
+# allowed to use what they like underneath, and a test may wrap one with
+# the linker (__wrap_/__real_) to count that the core never takes it.
+# The negative case checks a
 # stray lock is caught.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,7 +16,8 @@ PATTERN='\bPGS::(mutex|lock_guard|unique_lock|condition_variable)\b|\bRWSpinLock
 scan() {
 	grep -rnE "$PATTERN" "$@" --include='*.c' --include='*.cpp' --include='*.h' --include='*.hpp' --include='*.inl' \
 		| grep -v '/libretro-common/' \
-		| grep -v "^$DIR/" || true
+		| grep -v "^$DIR/" \
+		| grep -vE '\b__(real|wrap)_slock_lock\b' || true
 }
 
 echo "== locks in the core =="

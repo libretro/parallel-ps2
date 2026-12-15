@@ -103,7 +103,8 @@ static void contract_single(void)
 }
 
 /* ---- 3, 4, 7: the pair ---------------------------------------------- */
-/* Every slock_lock, where the linker wraps it (build.sh): the symmetric
+/* Every call that takes a libretro-common lock, where the linker wraps
+ * it (build.sh), is counted: the symmetric
  * pair parks and wakes on the plain eventcount's address wait, no mutex,
  * where that is a futex. */
 #ifdef WS_COUNT_LOCKS
