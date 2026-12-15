@@ -69,6 +69,13 @@ typedef struct granite_descriptor_binder
 extern "C" {
 #endif
 
+/* A pipeline layout's binder layout: its hash, its push constant
+ * layout's, the layout itself, each set's allocator, and which sets are
+ * used and which of those are bindless. */
+void granite_binder_layout_init(granite_binder_layout *layout, uint64_t hash, uint64_t push_constant_layout_hash,
+	const granite_pipeline_layout *pipeline_layout, granite_descriptor_allocator *const *allocators,
+	uint32_t descriptor_set_mask, uint32_t bindless_set_mask);
+
 void granite_binder_init(granite_descriptor_binder *binder);
 
 /* A new recording: every set written afresh, nothing known bound. */

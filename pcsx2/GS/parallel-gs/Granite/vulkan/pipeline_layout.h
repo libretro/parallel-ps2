@@ -88,6 +88,14 @@ VkShaderModule granite_shader_module_create(VkDevice device, const struct Vulkan
 	const uint32_t *code, size_t size);
 void granite_shader_module_destroy(VkDevice device, const struct VulkanDeviceTable *table, VkShaderModule module);
 
+/* A shader's reflection (its resource layout, @layout_size bytes) read
+ * from @data: the magic 'G', 'R', 'A', @version as four 16-bit words, then
+ * the layout's bytes as they are in memory (which also catches the other
+ * endianness). 0, and @layout untouched, when the size or magic is
+ * wrong. */
+int granite_resource_layout_read(void *layout, size_t layout_size, const uint8_t *data, size_t size,
+	unsigned version);
+
 #ifdef __cplusplus
 }
 #endif

@@ -56,7 +56,10 @@ struct ResourceLayout
 	uint32_t bindless_set_mask = 0;
 	enum { Version = 7 };
 
-	bool unserialize(const uint8_t *data, size_t size);
+	bool unserialize(const uint8_t *data, size_t size)
+	{
+		return granite_resource_layout_read(this, sizeof(*this), data, size, Version) != 0;
+	}
 };
 static_assert(sizeof(DescriptorSetLayout) % 8 == 0, "Size of DescriptorSetLayout does not align to 64 bits.");
 
@@ -141,7 +144,10 @@ public:
 		return module;
 	}
 
-	static Util::Hash hash(const uint32_t *data, size_t size);
+	static Util::Hash hash(const uint32_t *data, size_t size)
+	{
+		return granite_hash_words(GRANITE_HASH_INIT, data, size);
+	}
 
 private:
 	Device *device;
@@ -174,24 +180,42 @@ public:
 		return layout;
 	}
 
-	Pipeline get_pipeline(Util::Hash hash) const;
-	Pipeline add_pipeline(Util::Hash hash, const Pipeline &pipeline);
+	Pipeline get_pipeline(Util::Hash hash) const
+	{
+		return granite_program_pipelines_get(&pipelines, hash);
+	}
+
+	Pipeline add_pipeline(Util::Hash hash, const Pipeline &pipeline)
+	{
+		return granite_program_pipelines_add(&pipelines, hash, pipeline);
+	}
+
 	/* Pipelines built ahead wait here, handed over by the device, until
 	 * the recording thread misses on one and takes it into the table.
 	 * That thread's alone: nothing locks. */
-	Pipeline take_staged_pipeline(Util::Hash hash);
+	Pipeline take_staged_pipeline(Util::Hash hash)
+	{
+		return granite_program_pipelines_take_staged(&pipelines, hash);
+	}
+
 	/* Keeps @pipeline for a later miss, or destroys it when the table
 	 * or the staged set already has one for @hash. */
 	void stage_pipeline(Util::Hash hash, const Pipeline &pipeline);
 	/* Room for @n pipelines in the table and the staged set, made now, so
 	 * the ones built ahead go in during play without allocating. Before
 	 * any is built. */
-	void reserve_pipelines(size_t n);
+	void reserve_pipelines(size_t n)
+	{
+		granite_program_pipelines_reserve(&pipelines, n);
+	}
+
 	/* Whether the table or the staged set has one for @hash. */
-	bool has_pipeline(Util::Hash hash) const;
+	bool has_pipeline(Util::Hash hash) const
+	{
+		return granite_program_pipelines_has(&pipelines, hash) != 0;
+	}
 
 private:
-	void set_shader(ShaderStage stage, Shader *handle);
 	Device *device;
 	Shader *shaders[Util::ecast(ShaderStage::Count)] = {};
 	const PipelineLayout *layout = nullptr;

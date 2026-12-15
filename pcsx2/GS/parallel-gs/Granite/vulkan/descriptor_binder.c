@@ -26,6 +26,20 @@
 
 #include "descriptor_binder.h"
 
+void granite_binder_layout_init(granite_binder_layout *layout, uint64_t hash, uint64_t push_constant_layout_hash,
+	const granite_pipeline_layout *pipeline_layout, granite_descriptor_allocator *const *allocators,
+	uint32_t descriptor_set_mask, uint32_t bindless_set_mask)
+{
+	unsigned set;
+	layout->hash = hash;
+	layout->push_constant_layout_hash = push_constant_layout_hash;
+	layout->pipeline_layout = pipeline_layout;
+	for (set = 0; set < GRANITE_NUM_DESCRIPTOR_SETS; set++)
+		layout->allocators[set] = allocators[set];
+	layout->descriptor_set_mask = descriptor_set_mask;
+	layout->bindless_set_mask = bindless_set_mask;
+}
+
 void granite_binder_init(granite_descriptor_binder *binder)
 {
 	memset(binder, 0, sizeof(*binder));

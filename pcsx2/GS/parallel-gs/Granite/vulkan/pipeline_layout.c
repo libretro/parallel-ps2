@@ -195,3 +195,25 @@ void granite_shader_module_destroy(VkDevice device, const struct VulkanDeviceTab
 	if (module != VK_NULL_HANDLE)
 		table->vkDestroyShaderModule(device, module, NULL);
 }
+
+int granite_resource_layout_read(void *layout, size_t layout_size, const uint8_t *data, size_t size,
+	unsigned version)
+{
+	uint16_t magic[4];
+	magic[0] = 'G';
+	magic[1] = 'R';
+	magic[2] = 'A';
+	magic[3] = (uint16_t)version;
+	if (size != layout_size + sizeof(magic))
+	{
+		pgs_log(3, "Reflection size mismatch.\n");
+		return 0;
+	}
+	if (memcmp(data, magic, sizeof(magic)) != 0)
+	{
+		pgs_log(3, "Magic mismatch.\n");
+		return 0;
+	}
+	memcpy(layout, data + sizeof(magic), layout_size);
+	return 1;
+}

@@ -38,6 +38,9 @@
 #endif
 
 #include "thread_id.hpp"
+#ifdef ENABLE_PCSX2_PROFILER
+extern "C" void pcsx2_profile_pipeline_handover(void);
+#endif
 static unsigned get_thread_index()
 {
 	return Util::get_current_thread_index();
@@ -2867,5 +2870,86 @@ void BindlessDescriptorPool::push_texture(const ImageView &view)
 void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
 {
 	pool->device->handle_pool.bindless_descriptor_pool.free(pool);
+}
+
+/* The cached objects' constructors, which need the device (what was
+ * shader.cpp; the rest of it is C, in pipeline_layout.c,
+ * descriptor_binder.c and program_pipelines.c, or inline in shader.hpp). */
+PipelineLayout::PipelineLayout(Util::Hash hash, Device *device_, const CombinedResourceLayout &layout_)
+	: Util::IntrusiveHashMapEnabled<PipelineLayout>(hash)
+	, device(device_)
+	, layout(layout_)
+{
+	VkDescriptorSetLayout pool_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
+	VkDescriptorSetLayout push_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
+	granite_set_bindings sets[VULKAN_NUM_DESCRIPTOR_SETS];
+	granite_descriptor_allocator *allocators[VULKAN_NUM_DESCRIPTOR_SETS];
+	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
+	{
+		set_allocators[i] = device->request_descriptor_set_allocator(layout.sets[i], layout.stages_for_bindings[i]);
+		pool_layouts[i] = set_allocators[i]->get_layout_for_pool();
+		push_layouts[i] = set_allocators[i]->get_layout_for_push();
+		sets[i] = granite_bindings_from(layout.sets[i]);
+		allocators[i] = set_allocators[i]->get_set_allocator();
+	}
+	granite_pipeline_layout_create(device->get_device(), &device->get_device_table(), layout.descriptor_set_mask,
+	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, sets,
+	                               layout.stages_for_sets, &layout.push_constant_range, &pipeline_layout);
+	granite_binder_layout_init(&binder_layout, hash, layout.push_constant_layout_hash, &pipeline_layout, allocators,
+	                           layout.descriptor_set_mask, layout.bindless_descriptor_set_mask);
+}
+
+PipelineLayout::~PipelineLayout()
+{
+	granite_pipeline_layout_destroy(device->get_device(), &device->get_device_table(), &pipeline_layout);
+}
+
+Shader::Shader(Util::Hash hash, Device *device_, const uint32_t *data, size_t size,
+               const ResourceLayout *resource_layout)
+	: Util::IntrusiveHashMapEnabled<Shader>(hash)
+	, device(device_)
+{
+	module = granite_shader_module_create(device->get_device(), &device->get_device_table(), data, size);
+
+	if (resource_layout)
+		layout = *resource_layout;
+
+	if (layout.bindless_set_mask != 0 && !device->get_device_features().vk12_features.descriptorIndexing)
+		LOGE("Sufficient features for descriptor indexing is not supported on this device.\n");
+}
+
+Shader::~Shader()
+{
+	granite_shader_module_destroy(device->get_device(), &device->get_device_table(), module);
+}
+
+Program::Program(Device *device_, Shader *vertex, Shader *fragment)
+    : device(device_)
+{
+	shaders[Util::ecast(ShaderStage::Vertex)] = vertex;
+	shaders[Util::ecast(ShaderStage::Fragment)] = fragment;
+	granite_program_pipelines_init(&pipelines);
+	device->bake_program(*this);
+}
+
+Program::Program(Device *device_, Shader *compute_shader)
+    : device(device_)
+{
+	shaders[Util::ecast(ShaderStage::Compute)] = compute_shader;
+	granite_program_pipelines_init(&pipelines);
+	device->bake_program(*this);
+}
+
+void Program::stage_pipeline(Util::Hash hash, const Pipeline &pipeline)
+{
+#ifdef ENABLE_PCSX2_PROFILER
+	pcsx2_profile_pipeline_handover();
+#endif
+	granite_program_pipelines_stage(&pipelines, hash, pipeline, device->get_device(), &device->get_device_table());
+}
+
+Program::~Program()
+{
+	granite_program_pipelines_destroy(&pipelines, device->get_device(), &device->get_device_table());
 }
 }
