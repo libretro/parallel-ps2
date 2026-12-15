@@ -3310,10 +3310,7 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 
 	uint32_t max_wgs = 0;
 	for (uint32_t i = 0; i < num_dispatches; i++)
-	{
-		CopyDescriptor &desc = pending_copies[dispatch_order[i]].copy;
-		max_wgs += ((desc.trxreg.desc.RRW + 7) / 8) * ((desc.trxreg.desc.RRH + 7) / 8);
-	}
+		max_wgs += pgs_copy_workgroups(pending_copies[dispatch_order[i]].copy.trxreg.bits);
 
 	constexpr uint32_t MaxWorkgroups = 4096;
 
@@ -3363,21 +3360,22 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 			}
 		}
 
-		uint32_t wgs_x = (desc.trxreg.desc.RRW + 7) / 8;
-		uint32_t wgs_y = (desc.trxreg.desc.RRH + 7) / 8;
-		for (uint32_t y = 0; y < wgs_y; y++)
+		// Its workgroups' items written straight into the dispatch's constant
+		// data, a dispatch each time it fills (pgs_util.c).
+		static_assert(sizeof(uvec4) == 4 * sizeof(uint32_t), "a work item is four words");
+		const uint32_t total = pgs_copy_workgroups(desc.trxreg.bits);
+		uint32_t cursor = 0;
+		while (cursor < total)
 		{
-			for (uint32_t x = 0; x < wgs_x; x++)
+			if (num_wgs == MaxWorkgroups)
 			{
-				if (num_wgs == MaxWorkgroups)
-				{
-					cmd.dispatch(num_wgs, 1, 1);
-					max_wgs -= num_wgs;
-					work_items = cmd.allocate_typed_constant_data<uvec4>(1, 0, std::min<uint32_t>(MaxWorkgroups, max_wgs));
-					num_wgs = 0;
-				}
-				work_items[num_wgs++] = uvec4{ x, y, dispatch_order[i], 0u };
+				cmd.dispatch(num_wgs, 1, 1);
+				max_wgs -= num_wgs;
+				work_items = cmd.allocate_typed_constant_data<uvec4>(1, 0, std::min<uint32_t>(MaxWorkgroups, max_wgs));
+				num_wgs = 0;
 			}
+			num_wgs += pgs_copy_work_items(desc.trxreg.bits, dispatch_order[i], &cursor,
+			                               &work_items[num_wgs].x, MaxWorkgroups - num_wgs);
 		}
 	}
 

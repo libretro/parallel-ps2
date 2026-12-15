@@ -150,6 +150,17 @@ uint32_t pgs_transfer_readback_bytes(uint64_t trxreg, uint64_t bitbltbuf, uint32
  * cached from. Returns PGS_COPY_CACHE_HAZARD_* flags. */
 uint32_t pgs_copy_cache_hazard(int candidate, int same_page, uint32_t *current, uint32_t *max);
 
+/* The 8x8-pixel workgroups a VRAM copy of TRXREG @trxreg runs. */
+uint32_t pgs_copy_workgroups(uint64_t trxreg);
+
+/* A VRAM copy's work items, { x, y, @copy_index, 0 } for each of its
+ * workgroups in rows (TRXREG @trxreg), from workgroup *@cursor on,
+ * written straight into @items (the dispatch's constant data) until
+ * @capacity are there. Returns how many were written; *@cursor moves on
+ * past them (the copy is done when it reaches pgs_copy_workgroups). */
+uint32_t pgs_copy_work_items(uint64_t trxreg, uint32_t copy_index, uint32_t *cursor, uint32_t *items,
+	uint32_t capacity);
+
 /* The packed GIF loop a tag can run on a specialised handler, an index
  * into a table of them (pgs_gif_packed_handler): none, the common
  * vertex layouts (ST or UV, RGBAQ, then XYZ2 or XYZF2) for each PRIM type,

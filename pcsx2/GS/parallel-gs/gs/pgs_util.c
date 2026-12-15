@@ -1323,3 +1323,35 @@ uint32_t pgs_copy_cache_hazard(int candidate, int same_page, uint32_t *current, 
 		flags |= PGS_COPY_CACHE_HAZARD_FORCE_WAIT;
 	return flags;
 }
+
+uint32_t pgs_copy_workgroups(uint64_t trxreg)
+{
+	/* RRW 0:12, RRH 32:12 */
+	return (((uint32_t)trxreg & 0xfffu) + 7) / 8 * ((((uint32_t)(trxreg >> 32) & 0xfffu) + 7) / 8);
+}
+
+uint32_t pgs_copy_work_items(uint64_t trxreg, uint32_t copy_index, uint32_t *cursor, uint32_t *items,
+	uint32_t capacity)
+{
+	const uint32_t wgs_x = (((uint32_t)trxreg & 0xfffu) + 7) / 8;
+	const uint32_t total = pgs_copy_workgroups(trxreg);
+	uint32_t n = 0, i = *cursor, x, y;
+	if (!wgs_x)
+		return 0;
+	x = i % wgs_x;
+	y = i / wgs_x;
+	for (; i < total && n < capacity; i++, n++)
+	{
+		items[4 * n + 0] = x;
+		items[4 * n + 1] = y;
+		items[4 * n + 2] = copy_index;
+		items[4 * n + 3] = 0;
+		if (++x == wgs_x)
+		{
+			x = 0;
+			y++;
+		}
+	}
+	*cursor = i;
+	return n;
+}
