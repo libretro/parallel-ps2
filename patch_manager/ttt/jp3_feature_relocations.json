@@ -918,6 +918,16 @@
       "target": "0x12e30066"
     },
     {
+      "address": "0xf898c",
+      "original": "0xc463cc00",
+      "target": "0xc463dfb0"
+    },
+    {
+      "address": "0xf9ee0",
+      "original": "0x10000031",
+      "target": "0x1000fff9"
+    },
+    {
       "address": "0x3578e8",
       "original": "0x80d70dc",
       "target": "0x80d7098"

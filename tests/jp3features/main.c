@@ -34,6 +34,14 @@ int main(void)
   /* Retain live floor transforms: pre-logic floor snapshots can be zero. */
   assert(word(p,n,0xf8710u)==0u);
   assert(word(p,n,0xf8b94u)==0x12E30066u);
+  /* The producer and consumer must both advance past the floor row. */
+  assert(word(p,n,0xf9ee0u)==0x1000FFF9u);
+  assert(word(p,n,0xf9ee4u)==0x24020048u);
+  assert(word(p,n,0xf9ec8u)==0x8C680010u);
+  /* The camera guard's relocated live base still reads history at 0xA0000. */
+  assert(word(p,n,0xf8974u)==0x24422050u);
+  assert(word(p,n,0xf8980u)==0x3C06FFC7u);
+  assert(word(p,n,0xf898cu)==0xC463DFB0u);
   assert(word(p,n,0xfa3a4u)==0x80000000u); /* No unverified stage-object snapshot group. */
   for(i=0xfa3e0u;i<0xfa408u;i+=4)
    assert(word(p,n,(uint32_t)i)==word(base,bn,(uint32_t)i));

@@ -451,6 +451,20 @@ The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
 These are decoded source addresses. Test the actual snapshot producer and
 visual result on each revision before extending the USA v1.00 correction.
 
+### Japan v3.00 unlocked geometry
+
+The snapshot producer retained a floor row which replay already skipped.
+The resulting 0x9000-byte mismatch sent the fighter replay through the
+wrong history. Keep both paths aligned and point the camera guard at
+the fixed snapshot. The School comparisons at 90 and 120 Hz removed
+the sampled geometry spikes while retaining fighter replay. With FPS
+unlock disabled, all 12 sampled frames matched the stock core.
+
+The restore log can still decline interpolation near capacity during
+the School transition. A same-core Vulkan savestate comparison showed
+brief visual divergence after load in both stock and corrected builds.
+Exact continuation and whole-game motion parity remain open.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged
