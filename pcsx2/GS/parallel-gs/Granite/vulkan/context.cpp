@@ -25,6 +25,7 @@
 #include "context.hpp"
 #include "queue_plan.h"
 #include "device_features.h"
+#include "instance_setup.h"
 
 static_assert(GRANITE_QUEUE_COUNT == Vulkan::QUEUE_INDEX_COUNT &&
               GRANITE_QUEUE_GRAPHICS == Vulkan::QUEUE_INDEX_GRAPHICS &&
@@ -36,14 +37,8 @@ static_assert(GRANITE_QUEUE_COUNT == Vulkan::QUEUE_INDEX_COUNT &&
 #include <algorithm>
 #include <string.h>
 
-#ifndef _WIN32
-#include <dlfcn.h>
-#elif defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#endif
 
-#define NV_DRIVER_VERSION_MAJOR(v) (uint32_t(v) >> 22)
+static_assert(Vulkan::VULKAN_MAX_UBO_SIZE == 64 * 1024, "instance_setup.c asks for 64 KiB uniform buffers");
 
 namespace Vulkan
 {
@@ -156,48 +151,10 @@ bool Context::init_loader(PFN_vkGetInstanceProcAddr addr, bool force_reload)
 	if (loader_init_once && !force_reload && !addr)
 		return true;
 
+	/* The frontend's, always: libretro's context negotiation hands it
+	 * over with the instance it asks for. */
 	if (!addr)
-	{
-#ifndef _WIN32
-		static void *module;
-		if (!module)
-		{
-#ifdef __APPLE__
-			if (!module)
-				module = dlopen("libvulkan.1.dylib", RTLD_LOCAL | RTLD_LAZY);
-			if (!module)
-				module = dlopen("libMoltenVK.dylib", RTLD_LOCAL | RTLD_LAZY);
-#else
-			if (!module)
-				module = dlopen("libvulkan.so.1", RTLD_LOCAL | RTLD_LAZY);
-			if (!module)
-				module = dlopen("libvulkan.so", RTLD_LOCAL | RTLD_LAZY);
-#endif
-			if (!module)
-				return false;
-		}
-
-		addr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(module, "vkGetInstanceProcAddr"));
-		if (!addr)
-			return false;
-#else
-		static HMODULE module;
-		if (!module)
-		{
-			module = LoadLibraryA("vulkan-1.dll");
-			if (!module)
-				return false;
-		}
-
-		// Ugly pointer warning workaround.
-		auto ptr = GetProcAddress(module, "vkGetInstanceProcAddr");
-		static_assert(sizeof(ptr) == sizeof(addr), "Mismatch pointer type.");
-		memcpy(&addr, &ptr, sizeof(ptr));
-
-		if (!addr)
-			return false;
-#endif
-	}
+		return false;
 
 	instance_proc_addr = addr;
 	gs_vk_init(addr);
@@ -251,14 +208,7 @@ VkApplicationInfo Context::get_promoted_application_info() const
 	auto app_info = get_application_info();
 	uint32_t supported_instance_version = gs_vk_instance_version();
 
-	/* Vulkan 1.1 at least: what paraLLEl-GS needs of 1.2 (descriptor
-	 * indexing, timeline semaphores, buffer device address, scalar
-	 * layouts) a 1.1 device has from extensions. */
-	app_info.apiVersion = std::max(VK_API_VERSION_1_1, app_info.apiVersion);
-
-	// Target Vulkan 1.4 if available,
-	// but the tooling ecosystem isn't quite ready for this yet, so stick to 1.3 for the time being.
-	app_info.apiVersion = std::max(app_info.apiVersion, std::min(VK_API_VERSION_1_4, supported_instance_version));
+	app_info.apiVersion = granite_instance_api_version(app_info.apiVersion, supported_instance_version);
 
 	return app_info;
 }
@@ -277,7 +227,6 @@ bool Context::create_instance()
 
 	info.pApplicationInfo = &app_info;
 
-	std::vector<const char *> instance_exts;
 	std::vector<const char *> instance_layers;
 
 	uint32_t ext_count = 0;
@@ -296,32 +245,11 @@ bool Context::create_instance()
 	for (auto &layer: queried_layers)
 		LOGI("Found layer: %s.\n", layer.layerName);
 
-	const auto has_extension = [&](const char *name) -> bool {
-		auto itr = find_if(begin(queried_extensions), end(queried_extensions), [name](const VkExtensionProperties &e) -> bool {
-			return strcmp(e.extensionName, name) == 0;
-		});
-		return itr != end(queried_extensions);
-	};
-
-	if (has_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
-	{
-		instance_exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-	}
-
-
-	if (has_extension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
-	{
-		// Permit MoltenVK (and other portability drivers) when enumerating drivers via the Vulkan loader.
-		info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
-		instance_exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
-
-		// To use drivers which support VK_KHR_portability_subset, we have to enable the portability_subset
-		// extension as well, but since that's a provisional extension, it's not safe to ship that.
-		// Just ignore this requirement, since only VVL is likely to complain here.
-	}
-
-	info.enabledExtensionCount = instance_exts.size();
-	info.ppEnabledExtensionNames = instance_exts.empty() ? nullptr : instance_exts.data();
+	/* (instance_setup.c) */
+	const char *instance_ext_names[GRANITE_MAX_INSTANCE_EXTENSIONS];
+	info.enabledExtensionCount = granite_instance_extensions(queried_extensions.data(), ext_count, instance_ext_names,
+	                                                         &info.flags);
+	info.ppEnabledExtensionNames = info.enabledExtensionCount ? instance_ext_names : nullptr;
 	info.enabledLayerCount = instance_layers.size();
 	info.ppEnabledLayerNames = instance_layers.empty() ? nullptr : instance_layers.data();
 
@@ -351,27 +279,6 @@ bool Context::create_instance()
 	return true;
 }
 
-static unsigned device_score(VkPhysicalDevice &gpu)
-{
-	VkPhysicalDeviceProperties props = {};
-	vkGetPhysicalDeviceProperties(gpu, &props);
-
-	if (props.apiVersion < VK_API_VERSION_1_1)
-		return 0;
-
-	switch (props.deviceType)
-	{
-	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
-		return 3;
-	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
-		return 2;
-	case VK_PHYSICAL_DEVICE_TYPE_CPU:
-		return 1;
-	default:
-		return 0;
-	}
-}
-
 QueueInfo::QueueInfo()
 {
 	for (auto &index : family_indices)
@@ -380,41 +287,26 @@ QueueInfo::QueueInfo()
 
 bool Context::physical_device_supports_surface_and_profile(VkPhysicalDevice candidate_gpu, VkSurfaceKHR surface) const
 {
-
 	if (surface == VK_NULL_HANDLE)
 		return true;
 
+	/* (instance_setup.c, from the device's properties and which of its
+	 * graphics families can present) */
 	VkPhysicalDeviceProperties dev_props;
 	vkGetPhysicalDeviceProperties(candidate_gpu, &dev_props);
-	if (dev_props.limits.maxUniformBufferRange < VULKAN_MAX_UBO_SIZE)
-	{
-		LOGW("Device does not support 64 KiB UBOs. Must be *ancient* mobile driver.\n");
-		return false;
-	}
-
-	if (dev_props.apiVersion < VK_API_VERSION_1_1)
-	{
-		LOGW("Device does not support Vulkan 1.1. Skipping.\n");
-		return false;
-	}
-
 	uint32_t family_count = 0;
 	vkGetPhysicalDeviceQueueFamilyProperties(candidate_gpu, &family_count, nullptr);
 	Util::SmallVector<VkQueueFamilyProperties> props(family_count);
 	vkGetPhysicalDeviceQueueFamilyProperties(candidate_gpu, &family_count, props.data());
-
+	Util::SmallVector<VkBool32> present(family_count);
 	for (uint32_t i = 0; i < family_count; i++)
 	{
-		// A graphics queue candidate must support present for us to select it.
-		if ((props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
-		{
-			VkBool32 supported = VK_FALSE;
-			if (vkGetPhysicalDeviceSurfaceSupportKHR(candidate_gpu, i, surface, &supported) == VK_SUCCESS && supported)
-				return true;
-		}
+		present[i] = VK_FALSE;
+		if ((props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 &&
+		    vkGetPhysicalDeviceSurfaceSupportKHR(candidate_gpu, i, surface, &present[i]) != VK_SUCCESS)
+			present[i] = VK_FALSE;
 	}
-
-	return false;
+	return granite_gpu_suitable(&dev_props, props.data(), family_count, present.data()) != 0;
 }
 
 bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface)
@@ -448,29 +340,20 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface)
 			     VK_VERSION_PATCH(props.driverVersion));
 		}
 
-		if (gpu != VK_NULL_HANDLE)
+		/* The suitable one with the best score, the earliest of equals
+		 * (instance_setup.c). */
+		Util::SmallVector<unsigned> scores(gpu_count);
+		Util::SmallVector<int> suitable(gpu_count);
+		for (uint32_t i = 0; i < gpu_count; i++)
 		{
-			if (!physical_device_supports_surface_and_profile(gpu, surface))
-			{
-				LOGE("Selected physical device which does not support surface.\n");
-				gpu = VK_NULL_HANDLE;
-			}
+			VkPhysicalDeviceProperties props = {};
+			vkGetPhysicalDeviceProperties(gpus[i], &props);
+			scores[i] = granite_gpu_score(&props);
+			suitable[i] = physical_device_supports_surface_and_profile(gpus[i], surface);
 		}
-
-		if (gpu == VK_NULL_HANDLE)
-		{
-			unsigned max_score = 0;
-			// Prefer earlier entries in list.
-			for (size_t i = gpus.size(); i; i--)
-			{
-				unsigned score = device_score(gpus[i - 1]);
-				if (score >= max_score && physical_device_supports_surface_and_profile(gpus[i - 1], surface))
-				{
-					max_score = score;
-					gpu = gpus[i - 1];
-				}
-			}
-		}
+		const int pick = granite_gpu_pick(scores.data(), suitable.data(), gpu_count);
+		if (pick >= 0)
+			gpu = gpus[pick];
 
 		if (gpu == VK_NULL_HANDLE)
 		{
