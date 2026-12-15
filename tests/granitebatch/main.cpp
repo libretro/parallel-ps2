@@ -1,9 +1,10 @@
 // A submission's batches in C (Granite/vulkan/batch_composer.c) against the
 // device code it replaced (reference.hpp, from git): random queue waits
 // (binary and timeline, the same semaphore and stages waited on again),
-// command buffers and signals with batches begun between them, baked into
-// submit infos and compared entry by entry. One C batch serves every run,
-// reset each time, as the device keeps one.
+// kept as the device keeps them now (granite_queue_waits) and flushed in,
+// then command buffers and signals with batches begun between them, baked
+// into submit infos and compared entry by entry. One C batch and one wait
+// list serve every run, as the device keeps them.
 #include <stdio.h>
 #include <string.h>
 #include "batch_composer.h"
@@ -26,32 +27,26 @@ static uint32_t rnd_n(uint32_t n) { return n ? rnd() % n : 0; }
 
 static VkSemaphore handle(uint64_t v) { return reinterpret_cast<VkSemaphore>(uintptr_t(v)); }
 
-/* Device::collect_wait_semaphores as device.cpp has it now */
-static void collect_new(granite_batch &batch, Old::QueueData &data, std::vector<VkSemaphore> &recycled)
+/* the queue's waits as the device keeps them (add_queue_wait), flushed
+ * into the batch */
+static void recycle(void *ctx, VkSemaphore semaphore)
 {
-	const size_t n = data.wait_semaphores.size();
-	for (size_t i = 0; i < n; i++)
-	{
-		const Old::Semaphore &semaphore = data.wait_semaphores[i];
-		if (semaphore.timeline)
-			continue;
-		if (semaphore.owned)
-			recycled.push_back(semaphore.semaphore);
-		if (!granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], 0, 0))
-			abort();
-	}
-	for (size_t i = 0; i < n; i++)
-	{
-		const Old::Semaphore &semaphore = data.wait_semaphores[i];
-		if (semaphore.timeline &&
-		    !granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], semaphore.value, 1))
-			abort();
-	}
-	data.wait_stages.clear();
-	data.wait_semaphores.clear();
+	static_cast<std::vector<VkSemaphore> *>(ctx)->push_back(semaphore);
 }
 
-/* (field by field: the padding is no one's) */
+static void collect_new(granite_batch &batch, granite_queue_waits &waits, const Old::QueueData &data,
+                        std::vector<VkSemaphore> &recycled)
+{
+	for (size_t i = 0; i < data.wait_semaphores.size(); i++)
+	{
+		const Old::Semaphore &s = data.wait_semaphores[i];
+		if (!granite_queue_waits_push(&waits, s.semaphore, s.value, data.wait_stages[i], s.timeline, s.owned))
+			abort();
+	}
+	if (!granite_queue_waits_flush(&waits, &batch, recycle, &recycled) || waits.count)
+		abort();
+}
+
 static bool same_sem(const VkSemaphoreSubmitInfo *a, const VkSemaphoreSubmitInfo *b, uint32_t n)
 {
 	for (uint32_t i = 0; i < n; i++)
@@ -72,15 +67,17 @@ static bool same_cmd(const VkCommandBufferSubmitInfo *a, const VkCommandBufferSu
 int main()
 {
 	granite_batch batch;
-	if (!granite_batch_init(&batch))
+	granite_queue_waits waits;
+	if (!granite_batch_init(&batch) || !granite_queue_waits_init(&waits))
 		return 1;
+	unsigned most_waits = 0;
 	const VkPipelineStageFlags2 stage_set[] = { VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
 	                                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT };
 	unsigned runs = 200000, differ = 0, submits_total = 0, entries = 0;
 
 	for (unsigned run = 0; run < runs; run++)
 	{
-		Old::QueueData old_q, new_q;
+		Old::QueueData old_q;
 		/* 1..15 binary semaphores, 16..31 timeline ones */
 		const unsigned nwaits = rnd_n(4) ? rnd_n(6) : rnd_n(rnd_n(8) ? 40 : 400);
 		for (unsigned k = 0; k < nwaits; k++)
@@ -93,8 +90,8 @@ int main()
 			old_q.wait_semaphores.push_back(s);
 			old_q.wait_stages.push_back(stage_set[rnd_n(3)]);
 		}
-		new_q = old_q;
 
+		const Old::QueueData old_q_copy = old_q;
 		Old::Helper::BatchComposer composer;
 		Old::Helper::WaitSemaphores sem;
 		std::vector<VkSemaphore> old_rec, new_rec;
@@ -102,7 +99,9 @@ int main()
 		composer.add_wait_submissions(sem);
 
 		granite_batch_reset(&batch);
-		collect_new(batch, new_q, new_rec);
+		collect_new(batch, waits, old_q_copy, new_rec);
+		if (old_q_copy.wait_semaphores.size() > most_waits)
+			most_waits = unsigned(old_q_copy.wait_semaphores.size());
 
 		/* what the device does next, and some of what it could:
 		 * command buffers, signals, batches begun, in any order, never
@@ -153,8 +152,7 @@ int main()
 		const VkSubmitInfo2 *new_submits = nullptr;
 		const uint32_t n = granite_batch_bake(&batch, &new_submits);
 		submits_total += n;
-		bool bad = n != old_submits.size() || old_rec != new_rec ||
-		           !new_q.wait_semaphores.empty() || !new_q.wait_stages.empty();
+		bool bad = n != old_submits.size() || old_rec != new_rec;
 		for (uint32_t i = 0; !bad && i < n; i++)
 		{
 			const VkSubmitInfo2 &a = old_submits[i], &b = new_submits[i];
@@ -203,7 +201,11 @@ int main()
 	if (granite_batch_bake(&batch, &subs) != 0)
 		differ++;
 
+	/* the waits grew only to the most a submission had */
+	if (waits.capacity < most_waits || waits.capacity >= 2 * most_waits + 16)
+		differ++;
 	granite_batch_free(&batch);
+	granite_queue_waits_free(&waits);
 	printf("%s: granite submission batches, %u submissions (%u batches, %u entries), %u differ\n",
 	       differ ? "FAIL" : "PASS", runs, submits_total, entries, differ);
 	return differ ? 1 : 0;

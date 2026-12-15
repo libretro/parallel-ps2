@@ -202,3 +202,66 @@ uint32_t granite_batch_bake(granite_batch *batch, const VkSubmitInfo2 **submits)
 	*submits = batch->submits;
 	return count;
 }
+
+int granite_queue_waits_init(granite_queue_waits *waits)
+{
+	waits->count = 0;
+	waits->capacity = 16;
+	waits->items = (granite_queue_wait *)malloc(waits->capacity * sizeof(*waits->items));
+	if (!waits->items)
+		waits->capacity = 0;
+	return waits->items != NULL;
+}
+
+void granite_queue_waits_free(granite_queue_waits *waits)
+{
+	free(waits->items);
+	waits->items = NULL;
+	waits->count = waits->capacity = 0;
+}
+
+int granite_queue_waits_push(granite_queue_waits *waits, VkSemaphore semaphore, uint64_t value,
+	VkPipelineStageFlags2 stages, int timeline, int owned)
+{
+	granite_queue_wait *w;
+	if (waits->count == waits->capacity)
+	{
+		const unsigned capacity = waits->capacity ? waits->capacity * 2 : 16;
+		granite_queue_wait *items;
+		if (capacity > UINT32_MAX / 2 / sizeof(*items))
+			return 0;
+		items = (granite_queue_wait *)realloc(waits->items, capacity * sizeof(*items));
+		if (!items)
+			return 0;
+		waits->items = items;
+		waits->capacity = capacity;
+	}
+	w = &waits->items[waits->count++];
+	w->semaphore = semaphore;
+	w->value = value;
+	w->stages = stages;
+	w->timeline = timeline;
+	w->owned = owned;
+	return 1;
+}
+
+int granite_queue_waits_flush(granite_queue_waits *waits, granite_batch *batch,
+	void (*recycle)(void *ctx, VkSemaphore semaphore), void *ctx)
+{
+	const granite_queue_wait *w = waits->items;
+	int ok = 1;
+	unsigned i;
+	for (i = 0; i < waits->count; i++)
+	{
+		if (w[i].timeline)
+			continue;
+		if (w[i].owned)
+			recycle(ctx, w[i].semaphore);
+		ok &= granite_batch_add_wait(batch, w[i].semaphore, w[i].stages, 0, 0);
+	}
+	for (i = 0; i < waits->count; i++)
+		if (w[i].timeline)
+			ok &= granite_batch_add_wait(batch, w[i].semaphore, w[i].stages, w[i].value, 1);
+	waits->count = 0;
+	return ok;
+}

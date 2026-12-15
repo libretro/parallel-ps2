@@ -55,6 +55,24 @@ typedef struct granite_batch
 	granite_batch_list cmds;    /* VkCommandBufferSubmitInfo */
 } granite_batch;
 
+/* A queue's waits for its next submission, in the order they came: one
+ * array of them, not a semaphore list and a stage list. owned: a binary
+ * semaphore handed back once waited on. */
+typedef struct granite_queue_wait
+{
+	VkSemaphore semaphore;
+	uint64_t value;
+	VkPipelineStageFlags2 stages;
+	int timeline;
+	int owned;
+} granite_queue_wait;
+
+typedef struct granite_queue_waits
+{
+	granite_queue_wait *items;
+	unsigned count, capacity;
+} granite_queue_waits;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -80,6 +98,19 @@ int granite_batch_add_command_buffer(granite_batch *batch, VkCommandBuffer cmd);
 
 int granite_batch_add_signal(granite_batch *batch, VkSemaphore semaphore,
 	VkPipelineStageFlags2 stages, uint64_t value);
+
+/* (made at init; grown only past the most a queue has waited on yet) */
+int granite_queue_waits_init(granite_queue_waits *waits);
+void granite_queue_waits_free(granite_queue_waits *waits);
+int granite_queue_waits_push(granite_queue_waits *waits, VkSemaphore semaphore, uint64_t value,
+	VkPipelineStageFlags2 stages, int timeline, int owned);
+
+/* The queue's waits into the batch: the binary ones first, an owned one
+ * handed to @recycle, then the timeline ones (one per semaphore and
+ * stages, the highest value). The waits are then empty. 0 when out of
+ * memory. */
+int granite_queue_waits_flush(granite_queue_waits *waits, granite_batch *batch,
+	void (*recycle)(void *ctx, VkSemaphore semaphore), void *ctx);
 
 /* The batches with anything in them, as submit infos pointing into
  * the batch; valid until the next add or reset. */

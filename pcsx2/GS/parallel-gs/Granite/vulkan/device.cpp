@@ -78,6 +78,9 @@ Device::Device()
 	records = granite_pipeline_records_create();
 	if (!granite_batch_init(&batch))
 		LOGE("Failed to allocate the submission batches.\n");
+	for (auto &data : queue_data)
+		if (!granite_queue_waits_init(&data.waits))
+			LOGE("Failed to allocate a queue's waits.\n");
 	cookie.store(0);
 	retro_atomic_int_init(&lock.counter, 0);
 	lock.drained_ok = retro_eventcount_init(&lock.drained);
@@ -168,14 +171,18 @@ void Device::add_wait_semaphore_nolock(QueueIndices physical_type, Semaphore sem
 	if (flush)
 		flush_frame_nolock(physical_type);
 	auto &data = queue_data[physical_type];
-
-
-	data.wait_semaphores.push_back(semaphore);
-	data.wait_stages.push_back(stages);
+	add_queue_wait(data, semaphore, stages);
 	data.need_fence = true;
 
 	// Sanity check.
-	VK_ASSERT(data.wait_semaphores.size() < 16 * 1024);
+	VK_ASSERT(data.waits.count < 16 * 1024);
+}
+
+void Device::add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipelineStageFlags2 stages)
+{
+	if (!granite_queue_waits_push(&data.waits, semaphore.semaphore, semaphore.value, stages,
+	                              semaphore.timeline, semaphore.owned))
+		LOGE("Out of memory for a queue's waits.\n");
 }
 
 void *Device::map_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
@@ -725,7 +732,8 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 
 	// Add external wait semaphores.
 	granite_batch_reset(&batch);
-	collect_wait_semaphores(data);
+	if (!granite_queue_waits_flush(&data.waits, &batch, recycle_waited_semaphore, &frame()))
+		LOGE("Out of memory for a submission's waits.\n");
 
 	emit_queue_signals(external_semaphore,
 	                   timeline_semaphore, timeline_value,
@@ -747,32 +755,10 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 		data.need_fence = true;
 }
 
-/* The queue's waits, straight into the batch (batch_composer.c): the
- * binary ones first, the semaphores owned handed back to the frame, then
- * the timeline ones, one per semaphore and stages. */
-void Device::collect_wait_semaphores(QueueData &data)
+/* (a binary semaphore waited on goes back to the frame's pool) */
+void Device::recycle_waited_semaphore(void *frame, VkSemaphore semaphore)
 {
-	const size_t n = data.wait_semaphores.size();
-	for (size_t i = 0; i < n; i++)
-	{
-		const Semaphore &semaphore = data.wait_semaphores[i];
-		if (semaphore.timeline)
-			continue;
-		if (semaphore.owned)
-			frame().recycled_semaphores.push_back(semaphore.semaphore);
-		if (!granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], 0, 0))
-			LOGE("Out of memory for a submission's waits.\n");
-	}
-	for (size_t i = 0; i < n; i++)
-	{
-		const Semaphore &semaphore = data.wait_semaphores[i];
-		if (semaphore.timeline &&
-		    !granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], semaphore.value, 1))
-			LOGE("Out of memory for a submission's waits.\n");
-	}
-
-	data.wait_stages.clear();
-	data.wait_semaphores.clear();
+	static_cast<PerFrame *>(frame)->recycled_semaphores.push_back(semaphore);
 }
 
 void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
@@ -795,8 +781,7 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 
 			// Ensure that all pending command buffers observe the wait since we have deferred adding the signal.
 			auto &dependee = queue_data[queue_index];
-			dependee.wait_semaphores.push_back(std::move(sem));
-			dependee.wait_stages.push_back(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			add_queue_wait(dependee, sem, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 			dependee.has_incoming_queue_dependencies &= ~(1u << physical_type);
 		});
 	}
@@ -810,8 +795,7 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 			auto queue_index = QueueIndices(bit);
 
 			// Ensure that all pending command buffers observe the wait since we have deferred adding the signal.
-			queue_data[queue_index].wait_semaphores.push_back(std::move(sem));
-			queue_data[queue_index].wait_stages.push_back(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			add_queue_wait(queue_data[queue_index], sem, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 			queue_data[queue_index].has_incoming_queue_dependencies &= ~(1u << physical_type);
 		});
 	}
@@ -913,7 +897,7 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 
 	if (submissions.empty())
 	{
-		if (fence || semaphore_count || external_semaphore || data.implicit_sync_to_queues || !data.wait_semaphores.empty())
+		if (fence || semaphore_count || external_semaphore || data.implicit_sync_to_queues || data.waits.count)
 			submit_empty_inner(physical_type, fence, external_semaphore, semaphore_count, semaphores);
 		return;
 	}
@@ -925,7 +909,8 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 	frame().timeline_fences[physical_type] = data.current_timeline;
 
 	granite_batch_reset(&batch);
-	collect_wait_semaphores(data);
+	if (!granite_queue_waits_flush(&data.waits, &batch, recycle_waited_semaphore, &frame()))
+		LOGE("Out of memory for a submission's waits.\n");
 
 	for (size_t i = 0, submissions_size = submissions.size(); i < submissions_size; i++)
 		if (!granite_batch_add_command_buffer(&batch, submissions[i]->get_command_buffer()))
@@ -978,7 +963,7 @@ void Device::end_frame_nolock()
 				frame().wait_and_recycle_fences.push_back(fence.fence);
 			queue_data[i].need_fence = false;
 
-			VK_ASSERT(queue_data[i].wait_semaphores.empty());
+			VK_ASSERT(queue_data[i].waits.count == 0);
 		}
 	}
 }
@@ -1044,6 +1029,8 @@ Device::~Device()
 	granite_pipeline_records_free(records);
 	records = nullptr;
 	granite_batch_free(&batch);
+	for (auto &data : queue_data)
+		granite_queue_waits_free(&data.waits);
 
 
 	deinit_timeline_semaphores();

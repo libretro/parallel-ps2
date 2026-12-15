@@ -442,8 +442,7 @@ private:
 
 	struct QueueData
 	{
-		Util::SmallVector<Semaphore> wait_semaphores;
-		Util::SmallVector<VkPipelineStageFlags2> wait_stages;
+		granite_queue_waits waits = {}; /* (batch_composer.h) */
 		bool need_fence = false;
 
 		VkSemaphore timeline_semaphore = VK_NULL_HANDLE;
@@ -502,7 +501,8 @@ private:
 	/* One submission's batches at a time, under the device's lock
 	 * (batch_composer.h). */
 	granite_batch batch;
-	void collect_wait_semaphores(QueueData &data);
+	void add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipelineStageFlags2 stages);
+	static void recycle_waited_semaphore(void *frame, VkSemaphore semaphore);
 	void emit_queue_signals(Semaphore *external_semaphore,
 	                        VkSemaphore sem, uint64_t timeline, InternalFence *fence,
 	                        unsigned semaphore_count, Semaphore *semaphores);
