@@ -1455,7 +1455,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_fast_io",
       "Patch Manager > Ridge Racer V - Fast I/O",
       "Fast I/O",
-      "Auto loads ordinary archive entries directly from mapped disc images into EE RAM. Streaming and physical discs use the original drive path. Use matching Fast I/O settings for save states, replay, netplay and run-ahead. Restart content to apply changes.",
+      "Auto loads ordinary archive entries directly from mapped disc images into EE or IOP RAM. Streaming and physical discs use the original drive path. Use matching Fast I/O settings for save states, replay, netplay and run-ahead. Restart content to apply changes.",
       NULL,
       "patch_manager",
       {

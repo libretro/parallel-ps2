@@ -25,33 +25,52 @@ static const rr5_archive_loader* rr5_loader_for_crc(u32 crc)
 static int rr5_read_archive(void)
 {
 	const rr5_archive_loader* loader = rr5_loader;
-	u32 sector, count, dst;
-	if (!loader || cpuRegs.pc != loader->call + 4)
+	/* All three builds dispatch sceCdReadIOPMem 64 bytes before sceCdRead.
+	 * Both paths have already checked readiness and selected an R5.ALL entry. */
+	const int iop = loader && cpuRegs.pc == loader->call - 64 + 4;
+	u32 sector, count, dst, call, jal, limit;
+	if (!loader || (!iop && cpuRegs.pc != loader->call + 4))
 		return 0;
 
-	/* Reproduce the JAL link and its delay slot (addu a0,a0,t0).
-	 * The preceding guest code has checked readiness and resolved the
-	 * archive entry. The separate IOP transfer call never passes here. */
-	sector = cpuRegs.GPR.r[4].UL[0] + cpuRegs.GPR.r[8].UL[0];
-	count = cpuRegs.GPR.r[5].UL[0];
+	call = loader->call - (iop ? 64 : 0);
+	jal = loader->jal + (iop ? 0x74 : 0);
+	sector = cpuRegs.GPR.r[4].UL[0];
+	if (iop)
+	{
+		/* Delay slot is lw a1,4(v0), from the archive directory. */
+		const u32 entry = cpuRegs.GPR.r[2].UL[0];
+		if ((entry & 3) || entry > ps2_exposed_ram - 8)
+			return 0;
+		memcpy(&count, eeMem->Main + entry + 4, sizeof(count));
+		cpuRegs.GPR.r[5].UD[0] = (s64)(s32)count;
+	}
+	else
+	{
+		sector += cpuRegs.GPR.r[8].UL[0];
+		cpuRegs.GPR.r[4].UD[0] = (s64)(s32)sector;
+		count = cpuRegs.GPR.r[5].UL[0];
+	}
 	dst = cpuRegs.GPR.r[6].UL[0];
-	cpuRegs.GPR.r[4].UD[0] = (s64)(s32)sector;
-	cpuRegs.GPR.r[31].UD[0] = loader->call + 8;
-	cpuRegs.pc = (loader->jal & 0x03ffffffu) << 2;
+	limit = iop ? ps2_exposed_iop_ram : ps2_exposed_ram;
+	cpuRegs.GPR.r[31].UD[0] = call + 8;
+	cpuRegs.pc = (jal & 0x03ffffffu) << 2;
 	if (rr5_media != cdvdImageGeneration() || cdvd.Tray.trayState != CDVD_DISC_ENGAGED ||
 		CDVDsys_GetSourceType() != CDVD_SOURCE_ISO || loader->crc != ElfCRC ||
-		cpuRegs.GPR.r[8].UL[0] != rr5_first_sector || sector < rr5_first_sector ||
+		(!iop && cpuRegs.GPR.r[8].UL[0] != rr5_first_sector) || sector < rr5_first_sector ||
 		!count || count > loader->archive_bytes / 2048u ||
 		sector - rr5_first_sector > loader->archive_bytes / 2048u - count ||
-		dst < 0x100000u || dst >= ps2_exposed_ram || (dst & 63u) ||
-		count > (ps2_exposed_ram - dst) / 2048u)
+		dst < (iop ? 0x10000u : 0x100000u) || dst >= limit || (dst & 63u) ||
+		count > (limit - dst) / 2048u)
 		return 1;
 
-	state_clear_ee_ram(dst, count * 2048u);
-	if (!cdvdReadImageData(eeMem->Main + dst, sector, count))
+	if (iop)
+		psxCpu->Clear(dst, count * 512u);
+	else
+		state_clear_ee_ram(dst, count * 2048u);
+	if (!cdvdReadImageData((iop ? iopMem->Main : eeMem->Main) + dst, sector, count))
 		return 1;
 	cpuRegs.GPR.r[2].UD[0] = 1;
-	cpuRegs.pc = loader->call + 8;
+	cpuRegs.pc = call + 8;
 	return 1;
 }
 
@@ -78,4 +97,15 @@ static void rr5_install_fast_io(void)
 	}
 	if (words[2] != replacement)
 		state_write_ee_patch(loader->call, replacement);
+
+	/* Check the IOP call independently, including its load delay slot. */
+	memcpy(words, eeMem->Main + loader->call - 72, sizeof(words));
+	if (words[0] == 0x00872021u && (words[1] >> 16) == 0x2787u &&
+		(words[2] == loader->jal + 0x74 || words[2] == RR5_ARCHIVE_BREAK) && words[3] == 0x8c450004u)
+	{
+		if (replacement != RR5_ARCHIVE_BREAK)
+			replacement = loader->jal + 0x74;
+		if (words[2] != replacement)
+			state_write_ee_patch(loader->call - 64, replacement);
+	}
 }
