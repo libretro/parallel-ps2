@@ -29,6 +29,7 @@
 #include "GSVideoMode.h"
 #include "CDVD/CDVD.h"
 #include "ps2/BiosTools.h"
+#include "../patch_manager/ridge_racer_v/fast_io_hook.h"
 #include "../patch_manager/ttt/native_pose.h"
 #include "../patch_manager/ttt/pose/generated.h"
 
@@ -984,7 +985,11 @@ void (*lrps2_ttt_pose_write_range)(uint32_t, uint32_t);
 uint32_t (*lrps2_ttt_pose_break_hook)(uint32_t, uint32_t, unsigned char *, size_t);
 
 void (*lrps2_ttt_cache_loader_hook)(uint32_t,uint32_t,uint32_t,uint32_t,unsigned char*,size_t);
+int (*lrps2_rr5_read_hook)(void);
 void intBREAK(void) {
+ if (!cpuRegs.branch && cpuRegs.code == RR5_ARCHIVE_BREAK &&
+     lrps2_rr5_read_hook && lrps2_rr5_read_hook())
+  return;
  if(!cpuRegs.branch && cpuRegs.code==TTT_CACHE_LOADER_BREAK &&
   (cpuRegs.pc==0x004556ACu || cpuRegs.pc==0x00455A6Cu)){
   if(lrps2_ttt_cache_loader_hook)lrps2_ttt_cache_loader_hook(cpuRegs.pc,

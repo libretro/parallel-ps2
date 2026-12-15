@@ -164,6 +164,8 @@ extern void CDVDsys_ClearFiles(void);
 
 extern bool DoCDVDopen(void);
 extern void DoCDVDclose(void);
+extern u32 cdvdImageGeneration(void);
+extern bool cdvdReadImageData(u8* dst, u32 sector, u32 count);
 extern s32 DoCDVDreadSector(u8* buffer, u32 lsn, int mode);
 extern s32 DoCDVDreadTrack(u32 lsn, int mode);
 extern s32 DoCDVDgetBuffer(u8* buffer);

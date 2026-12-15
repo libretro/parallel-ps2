@@ -239,6 +239,9 @@ static bool setting_ttt_fast_io_auto = true;
 #define PATCH_DRAW_DISTANCE_KEY "pcsx2_patch_rr5_draw_distance"
 static bool setting_rr5_graphics;
 static int patch_rr5_graphics_shown = -1;
+#include "../patch_manager/ridge_racer_v/fast_io_hook.h"
+#define PATCH_RR5_FAST_IO_KEY "pcsx2_patch_rr5_fast_io"
+static bool setting_rr5_fast_io;
 #define PATCH_RR5_CODE_KEY   "pcsx2_patch_rr5_code_optimizations"
 static bool setting_rr5_code_optimizations;
 #define PATCH_DISPLAY_KEY   "pcsx2_patch_rr5_display"
@@ -380,6 +383,8 @@ static void update_patch_visibility(void)
 			show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1, setting_rr5_graphics);
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.visible = show == LRPS2_PATCH_TITLE_RIDGE_RACER_V + 1;
+		option_display.key = PATCH_RR5_FAST_IO_KEY;
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key = PATCH_RR5_CODE_KEY;
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = PATCH_DISPLAY_KEY;
@@ -720,6 +725,10 @@ static void check_variables(bool first_run)
 		setting_ttt_graphics = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
 		 var.value && !strcmp(var.value,"enabled");
 		if (first_run) {
+			var.key = PATCH_RR5_FAST_IO_KEY;
+			var.value = NULL;
+			setting_rr5_fast_io = !environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) ||
+				!var.value || !strcmp(var.value, "Auto");
 			var.key = PATCH_RR5_CODE_KEY;
 			var.value = NULL;
 			setting_rr5_code_optimizations = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
@@ -2837,6 +2846,7 @@ bool retro_load_game(const struct retro_game_info* game)
 	const char* system_base = NULL;
 	int format;
 
+	lrps2_rr5_read_hook = NULL;
 	/* No game yet: its patches' options are hidden until it is named. */
 	retro_atomic_store_release_int(&patch_game_found, 0);
 	retro_atomic_store_release_int(&patch_ttt_features, 0);
@@ -3495,7 +3505,7 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
-static const char* ttt_fast_io_image_path(void)
+static const char* patch_image_path(void)
 {
  return CDVDsys_GetSourceType() == CDVD_SOURCE_ISO ? CDVDsys_GetFile(CDVD_SOURCE_ISO) : NULL;
 }
@@ -3504,8 +3514,10 @@ static int ttt_korea_legacy_fps_patches;
 static int ttt_korea_prior_selector_patches;
 static int ttt_korea_unguarded_fps_patches;
 #include "../patch_manager/ridge_racer_v/code_optimizations.h"
+#include "../patch_manager/ridge_racer_v/fast_io.h"
 static void patch_manager_apply_rr5_code(void)
 {
+ rr5_install_fast_io();
  if (rr5_code_apply(ElfCRC, setting_rr5_code_optimizations,
   eeMem->Main, ps2_exposed_ram, cpuRegs.pc,
   cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch) != 2)
@@ -3516,7 +3528,7 @@ static void patch_manager_apply_ttt(void)
 {
  /* Reconcile after state loads as well as at the normal EE patch boundary. */
  int fast_io = setting_ttt_fast_io_auto &&
-  lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC, "Auto", ttt_fast_io_image_path());
+  lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC, "Auto", patch_image_path());
  ttt_theater_transition(ElfCRC, eeMem->Main, ps2_exposed_ram, fast_io, cpuRegs.pc,
   cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch);
  cdvdSetTTTTheater(fast_io && ttt_theater_loading(ElfCRC, eeMem->Main, ps2_exposed_ram)
@@ -3536,7 +3548,7 @@ static void patch_manager_apply_ttt(void)
   lrps2_patch_manager_ttt_heap_configure(NULL, 0, 0);
   irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(DiscSerial, ElfCRC),
    lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC,
-    setting_ttt_fast_io_auto ? "Auto" : "OFF", ttt_fast_io_image_path()), false, ElfCRC);
+    setting_ttt_fast_io_auto ? "Auto" : "OFF", patch_image_path()), false, ElfCRC);
   log_cb(RETRO_LOG_WARN, "[PATCH] Cache disabled: unexpected heap startup code.\n");
  }
 
@@ -4226,6 +4238,8 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 		fps = 0;
 		if (!lrps2_patch_manager_ttt_graphics_supported(serial,game_crc))graphics = 0;
 	}
+ lrps2_rr5_read_hook = NULL;
+ rr5_loader = title == LRPS2_PATCH_TITLE_RIDGE_RACER_V ? rr5_loader_for_crc(game_crc) : NULL;
  ttt_early_fps_requested=fps;
  ttt_early_fps_boot_ready=0;
 	lrps2_patch_manager_ttt_retail_stack_configure(serial, game_crc, ps2_exposed_ram == PS2MEM_TOTAL_RAM);
@@ -4279,7 +4293,7 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 
 	irxSetTTTFastIO(lrps2_patch_manager_ttt_fast_io_supported(serial, game_crc),
 		lrps2_patch_manager_ttt_fast_io(serial, game_crc, setting_ttt_fast_io_auto ? "Auto" : "OFF",
-			ttt_fast_io_image_path()), cdvdTTTCacheEnabled() &&
+			patch_image_path()), cdvdTTTCacheEnabled() &&
 		ps2_exposed_ram == PS2MEM_TOTAL_RAM && ps2_exposed_iop_ram == PS2MEM_TOTAL_IOP_RAM, game_crc);
  lrps2_ttt_cache_loader_configure(game_crc,cdvdTTTCacheEnabled());
  {uint32_t address,value;

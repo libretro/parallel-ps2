@@ -249,3 +249,15 @@ path. `tests/gslowbanksprites` checks the lower-bank boundary and rejected
 rendering features. The existing software rasterizer performs the writes and
 texture-cache invalidation; guest vertices and savestate layouts are unchanged.
 The fast path uses the x86 software vertex conversion; ARM64 retains its GPU path.
+
+## Fast I/O
+
+Auto completes ordinary R5.ALL reads into aligned EE RAM in the archive
+loader call. It uses the mounted image and the game's own sector index.
+The default is Auto. OFF restores the original call. Fast CD/DVD Access
+is independent. Restart content after changing Fast I/O and match this
+setting for save states, replay, netplay and run-ahead.
+
+The direct path requires a mapped image. Physical discs, chunked readers,
+streaming and IOP transfers use the original path. Changing media invalidates
+the mapping until the loader is configured again. No expansion RAM is needed.

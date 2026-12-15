@@ -42,8 +42,41 @@ static int pmode, cdtype;
 static s32 layer1start = -1;
 static bool layer1searched = false;
 
+static u32 image_generation;
+
+u32 cdvdImageGeneration(void)
+{
+	return image_generation;
+}
+
+/* Only mapped images guarantee the entire span before the first write.
+ * Borrow both ends up front. The data in a raw CD track has a header
+ * and trailer around each 2048-byte payload. */
+bool cdvdReadImageData(u8* dst, u32 sector, u32 count)
+{
+	const u8* data;
+	u32 stride, i;
+	if (CDVD != &CDVDapi_Iso || !iso.reader || !iso.reader->direct ||
+		!count || sector >= iso.blocks || count > iso.blocks - sector ||
+		iso.blockofs < 0 || iso.blockofs > 24 ||
+		(u32)(24 - iso.blockofs) + 2048u > iso.blocksize)
+		return false;
+	stride = iso.reader->internal_block_size ? iso.reader->internal_block_size : iso.reader->blocksize;
+	data = cdvd_reader_lend(iso.reader, sector);
+	if (!data || !cdvd_reader_lend(iso.reader, sector + count - 1))
+		return false;
+	data += 24 - iso.blockofs;
+	if (stride == 2048)
+		memcpy(dst, data, (size_t)count * 2048);
+	else
+		for (i = 0; i < count; ++i)
+			memcpy(dst + (size_t)i * 2048, data + (size_t)i * stride, 2048);
+	return true;
+}
+
 static void CALLBACK ISOclose(void)
 {
+	++image_generation;
 	cdvd_iso_close(&iso);
 }
 
