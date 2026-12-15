@@ -1217,3 +1217,69 @@ void pgs_texture_upload_levels(uint32_t levels, uint64_t miptbp1, uint64_t miptb
 		level[2 * i + 1] = (uint32_t)(words[reg] >> (shift + 14)) & 0x3fu;
 	}
 }
+
+/* GIF register addresses, four bits each in REGS */
+#define PGS_GIF_RGBAQ 0x1u
+#define PGS_GIF_ST    0x2u
+#define PGS_GIF_UV    0x3u
+#define PGS_GIF_XYZF2 0x4u
+#define PGS_GIF_XYZ2  0x5u
+#define PGS_GIF_A_D   0xeu
+#define PGS_GIF_REGS3(a, b, c) ((a) | (b) << 4 | (c) << 8)
+
+uint32_t pgs_gif_packed_handler(uint32_t flg, uint32_t nloop, uint32_t nreg, uint64_t regs, uint32_t prim_type)
+{
+	const uint32_t regs3 = (uint32_t)(regs & 0xfffu);
+	const uint64_t stq_xyz2 = PGS_GIF_REGS3(PGS_GIF_ST, PGS_GIF_RGBAQ, PGS_GIF_XYZ2);
+	const uint64_t stq_xyzf2 = PGS_GIF_REGS3(PGS_GIF_ST, PGS_GIF_RGBAQ, PGS_GIF_XYZF2);
+	uint64_t reg_mask, ad_only;
+
+	/* only PACKED */
+	if (flg != 0 || nloop == 0)
+		return PGS_GIF_HANDLER_NONE;
+
+	if (nreg == 3)
+	{
+		/* STQ before RGBAQ, as Q has to be updated; XYZ last, the kick */
+		if (regs3 == stq_xyz2)
+			return PGS_GIF_HANDLER_STQ_XYZ2 + prim_type;
+		if (regs3 == stq_xyzf2)
+			return PGS_GIF_HANDLER_STQ_XYZF2 + prim_type;
+		if (regs3 == PGS_GIF_REGS3(PGS_GIF_UV, PGS_GIF_RGBAQ, PGS_GIF_XYZ2))
+			return PGS_GIF_HANDLER_UV_XYZ2 + prim_type;
+		if (regs3 == PGS_GIF_REGS3(PGS_GIF_UV, PGS_GIF_RGBAQ, PGS_GIF_XYZF2))
+			return PGS_GIF_HANDLER_UV_XYZF2 + prim_type;
+	}
+	else if (nreg == 5 && prim_type == 6)
+	{
+		/* sprites, RGBAQ given once (Legaia 2) */
+		const uint32_t regs5 = (uint32_t)(regs & 0xfffffu);
+		if (regs5 == (PGS_GIF_ST | PGS_GIF_XYZF2 << 4 | PGS_GIF_REGS3(PGS_GIF_ST, PGS_GIF_RGBAQ, PGS_GIF_XYZF2) << 8))
+			return PGS_GIF_HANDLER_SPRITE_XYZF2;
+		if (regs5 == (PGS_GIF_ST | PGS_GIF_XYZ2 << 4 | PGS_GIF_REGS3(PGS_GIF_ST, PGS_GIF_RGBAQ, PGS_GIF_XYZ2) << 8))
+			return PGS_GIF_HANDLER_SPRITE_XYZ2;
+	}
+	else if (nreg == 6 && prim_type == 1)
+	{
+		const uint64_t regs6 = regs & 0xffffffu;
+		if (regs6 == (stq_xyz2 | stq_xyz2 << 12))
+			return PGS_GIF_HANDLER_LINES_XYZ2;
+		if (regs6 == (stq_xyzf2 | stq_xyzf2 << 12))
+			return PGS_GIF_HANDLER_LINES_XYZF2;
+	}
+	else if (nreg == 9 && prim_type == 3)
+	{
+		const uint64_t regs9 = regs & (((uint64_t)1 << 36) - 1);
+		if (regs9 == (stq_xyz2 | stq_xyz2 << 12 | stq_xyz2 << 24))
+			return PGS_GIF_HANDLER_TRIS_XYZ2;
+		if (regs9 == (stq_xyzf2 | stq_xyzf2 << 12 | stq_xyzf2 << 24))
+			return PGS_GIF_HANDLER_TRIS_XYZF2;
+	}
+
+	/* A+D only (NREG 0: all 16) */
+	reg_mask = nreg == 0 ? ~(uint64_t)0 : (((uint64_t)1 << (nreg * 4)) - 1);
+	ad_only = (uint64_t)PGS_GIF_A_D * ((~(uint64_t)0) / 15u);
+	if ((regs & reg_mask) == (ad_only & reg_mask))
+		return PGS_GIF_HANDLER_AD_ONLY + nreg;
+	return PGS_GIF_HANDLER_NONE;
+}

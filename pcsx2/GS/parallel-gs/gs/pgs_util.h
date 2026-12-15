@@ -125,6 +125,33 @@ int pgs_instance_hazard_mask(const pgs_page_rect *fb_rects, const pgs_page_rect 
  * a bit each (0 with no palette). */
 uint32_t pgs_texture_upload_tex0(uint64_t tex0, uint64_t *upload_tex0, int *uses_texa);
 
+/* The packed GIF loop a tag can run on a specialised handler, an index
+ * into a table of them (pgs_gif_packed_handler): none, the common
+ * vertex layouts (ST or UV, RGBAQ, then XYZ2 or XYZF2) for each PRIM type,
+ * sprites as ST XYZ ST RGBAQ XYZ, line and triangle lists with their
+ * vertices unrolled, and A+D only loops of each register count. */
+enum
+{
+	PGS_GIF_HANDLER_NONE = 0,
+	PGS_GIF_HANDLER_STQ_XYZ2 = 1,     /* + PRIM type */
+	PGS_GIF_HANDLER_STQ_XYZF2 = 9,    /* + PRIM type */
+	PGS_GIF_HANDLER_UV_XYZ2 = 17,     /* + PRIM type */
+	PGS_GIF_HANDLER_UV_XYZF2 = 25,    /* + PRIM type */
+	PGS_GIF_HANDLER_SPRITE_XYZF2 = 33,
+	PGS_GIF_HANDLER_SPRITE_XYZ2 = 34,
+	PGS_GIF_HANDLER_LINES_XYZ2 = 35,
+	PGS_GIF_HANDLER_LINES_XYZF2 = 36,
+	PGS_GIF_HANDLER_TRIS_XYZ2 = 37,
+	PGS_GIF_HANDLER_TRIS_XYZF2 = 38,
+	PGS_GIF_HANDLER_AD_ONLY = 39,     /* + NREG (0: 16 registers) */
+	PGS_GIF_HANDLER_COUNT = 55
+};
+
+/* The handler (PGS_GIF_HANDLER_*) for a GIF tag's FLG @flg, NLOOP @nloop,
+ * NREG @nreg and REGS @regs, drawing PRIM type @prim_type. Only PACKED
+ * loops have one. */
+uint32_t pgs_gif_packed_handler(uint32_t flg, uint32_t nloop, uint32_t nreg, uint64_t regs, uint32_t prim_type);
+
 /* A texture's TEX1 as its upload sees it: only MXL kept (LCM, MMAG, MMIN,
  * MTBA, L and K only affect shading). */
 uint64_t pgs_texture_upload_tex1(uint64_t tex1);
