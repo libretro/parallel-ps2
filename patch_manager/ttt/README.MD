@@ -406,8 +406,31 @@ across the 12 samples per revision. The sampled floor remained visible.
 The first European captures entered Arcade. Follow-up Cold Boot routes
 reached School in Practice on both European revisions at 50 and
 120 Hz. Both revisions retained the visible floor and Practice menu
-in the sampled pairs. These samples cover adjacent frames and leave
-longer motion and pause-menu sequences open.
+in the sampled pairs. A later pause capture found the Practice menu in
+80 consecutive output images per revision and rate, with unpaused
+negative controls. This covers one stable paused interval per run.
+Menu transitions and longer unpaused motion sequences remain open.
+
+The combined early Japan pause, crowd, and progressive Namco logo
+series loaded the supplied Japan v2.00 v4 state in a private Linux
+build at 120 Hz. Both control and candidate passed FPS, display, and
+heap restore checks and completed 925 frontend runs. The candidate
+retained the menu on adjacent sampled paused outputs where the
+control dropped it. The unpaused frame hashes differ with the crowd
+fix enabled, so this run does not establish unpaused visual parity.
+The resume test exercised the display guard. A separate cold-boot
+comparison in Progressive (Cable) mode measured the red Namco logo
+at 232×16 pixels before the fix and 232×31 pixels after it on both
+early Japanese revisions. The USA v2.00 control matched all 16
+sampled startup images byte for byte with the three fixes applied.
+A separate USA v2.00 School Practice route completed 6,220 outputs
+per run. All 48 sampled images matched through the VS screen,
+stage entrance, and opening gameplay. A longer route completed
+6,580 outputs per run and matched all 64 sampled images, including
+16 consecutive outputs with the Practice menu visible. A follow-up
+used the menu's Cancel command and resumed movement on the same
+stage. All 48 sampled images matched, including 16 after the menu
+closed.
 
 The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
 `0x000A8A00` for Korea and `0x000A4320` for both Europe revisions.
