@@ -28,7 +28,7 @@
     "HUD_BASE": "0x89a744",
     "HUD_BUFFER0": "0x6b9a80",
     "HUD_BUFFER1": "0x6c1a80",
-    "DRAW_FLAGS": "0x698b08",
+    "DRAW_FLAGS": "0x698af8",
     "MAGIC": "0x454a503b"
   },
   "source_token_counts": {

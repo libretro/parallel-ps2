@@ -137,15 +137,24 @@ static const early_menu_profile *early_menu(const early_fps_profile *p)
  return &early_menu_profiles[p->crc==0x844B58EEu];
 }
 
+/* The previous JP 2.00 image used the address of the adjacent "EXIT"
+ * string. Accept the old pair only as a complete, otherwise verified image. */
+#define CROWD_FIRST  0xE3B0Cu
+#define CROWD_SECOND 0xE3B3Cu
+#define CROWD_OLD    0x34428B08u
+#define CROWD_NEW    0x34428AF8u
+
 static int early_image(const early_fps_profile *p,const unsigned char *ram)
 {
  const early_menu_profile *m=early_menu(p);
  size_t i;
  int installed=early_word(ram,m->first)==MENU_SHIM_CALL;
+ int old_crowd=p->crc==0x844B58EEu && early_word(ram,CROWD_FIRST)==CROWD_OLD;
  for(i=0;i<p->image_words;i++)
  {
   uint32_t a=0xE1000u+(uint32_t)i*4u;
   uint32_t expected=(installed && (a==m->first || a==m->second))?MENU_SHIM_CALL:p->image[i];
+  if(old_crowd && (a==CROWD_FIRST || a==CROWD_SECOND))expected=CROWD_OLD;
   if(early_word(ram,a)!=expected)return 0;
  }
  if(installed)
@@ -297,6 +306,11 @@ int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram
  }
  if(!boot && early_owned(p,ram,fps,1))
  {
+  if(p->crc==0x844B58EEu && early_word(ram,CROWD_FIRST)==CROWD_OLD)
+  {
+   early_write(ram,write_word,CROWD_FIRST,CROWD_NEW);
+   early_write(ram,write_word,CROWD_SECOND,CROWD_NEW);
+  }
   early_menu_install(p,fps,ram,write_word);
   display=early_word(ram,EARLY_DISPLAY_TAG);
   for(i=0;i<p->hook_count;i++)

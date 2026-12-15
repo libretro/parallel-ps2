@@ -120,6 +120,30 @@ int main(int argc,char **argv)
   assert(writes==before+m->size/4u+2u && !memcmp(test_ram,expected,EARLY_RAM_MIN));
   free(expected);
  }
+ /* Mixed crowd operands must fail before any write. The complete old
+  * pair upgrades in place alongside either rate's owned guest image. */
+ if(crc==0x844B58EEu)
+ {
+  static const unsigned rates[]={90u,120u};
+  unsigned n;
+  for(n=0;n<sizeof(rates)/sizeof(rates[0]);n++)
+  {
+   unsigned rate=rates[n];
+   memcpy(test_ram,base,EARLY_RAM_MIN);
+   assert(lrps2_ttt_early_fps_apply(crc,rate,test_ram,EARLY_RAM_MIN,write_test,1));
+   assert(early_word(test_ram,CROWD_FIRST)==CROWD_NEW);
+   assert(early_word(test_ram,CROWD_SECOND)==CROWD_NEW);
+   put(CROWD_FIRST,CROWD_OLD);
+   before=writes;
+   assert(!lrps2_ttt_early_fps_state_preflight(crc,rate,test_ram,EARLY_RAM_MIN));
+   assert(!lrps2_ttt_early_fps_apply(crc,rate,test_ram,EARLY_RAM_MIN,write_test,0) && writes==before);
+   put(CROWD_SECOND,CROWD_OLD);
+   assert(lrps2_ttt_early_fps_state_preflight(crc,rate,test_ram,EARLY_RAM_MIN));
+   assert(lrps2_ttt_early_fps_apply(crc,rate,test_ram,EARLY_RAM_MIN,write_test,0) && writes==before+2u);
+   assert(early_word(test_ram,CROWD_FIRST)==CROWD_NEW);
+   assert(early_word(test_ram,CROWD_SECOND)==CROWD_NEW);
+  }
+ }
  printf("early FPS %08X: %u immutable faults, boot/state/display composition passed\n",(unsigned)crc,cases);free(base);free(test_ram);return 0;
 }
 
