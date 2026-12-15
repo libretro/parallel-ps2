@@ -97,6 +97,30 @@ static void sw_clear(u8* dst, int dst_pitch, int dst_w, int dst_h, u32 color)
 	}
 }
 
+/* All of the destination but the rect [x0, x1) x [y0, y1) (inside it,
+ * or empty), which something else writes whole */
+static void sw_clear_around(u8* dst, int dst_pitch, int dst_w, int dst_h, u32 color, int x0, int y0, int x1, int y1)
+{
+	int x, y;
+	if (x0 >= x1 || y0 >= y1)
+	{
+		sw_clear(dst, dst_pitch, dst_w, dst_h, color);
+		return;
+	}
+	sw_clear(dst, dst_pitch, dst_w, y0, color);
+	sw_clear(dst + (size_t)y1 * dst_pitch, dst_pitch, dst_w, dst_h - y1, color);
+	if (x0 == 0 && x1 == dst_w)
+		return;
+	for (y = y0; y < y1; y++)
+	{
+		u8* row = dst + (size_t)y * dst_pitch;
+		for (x = 0; x < x0; x++)
+			sw_store(row, x, color);
+		for (x = x1; x < dst_w; x++)
+			sw_store(row, x, color);
+	}
+}
+
 /* (a sampled row or column: the texel centre's, clamped into the source) */
 static INLINE int sw_sample(float base, float scale, int i, int n)
 {
@@ -214,7 +238,7 @@ static void sw_blend_over(
 	u8* dst, int dst_pitch,
 	int dx0, int dy0, int dx1, int dy1,
 	int dst_clip_w, int dst_clip_h,
-	bool constant_alpha, u8 alpha8)
+	bool constant_alpha, u8 alpha8, bool over_bg, u32 bg)
 {
 	const int out_w = dx1 - dx0;
 	const int out_h = dy1 - dy0;
@@ -250,11 +274,12 @@ static void sw_blend_over(
 		if (identity)
 		{
 			const __m128i zero = _mm_setzero_si128();
+			const __m128i bgv  = _mm_set1_epi32((int)bg);
 
 			for (x = 0; x + 4 <= out_w; x += 4)
 			{
 				const __m128i s = _mm_loadu_si128((const __m128i*)(src_row + (dx0 + x) * 4));
-				const __m128i d = _mm_loadu_si128((const __m128i*)(dst_row + (dx0 + x) * 4));
+				const __m128i d = over_bg ? bgv : _mm_loadu_si128((const __m128i*)(dst_row + (dx0 + x) * 4));
 				__m128i a_lo, a_hi, ia_lo, ia_hi;
 				if (constant_alpha)
 				{
@@ -280,7 +305,8 @@ static void sw_blend_over(
 			for (; x < out_w; x++)
 			{
 				const u32 s = sw_load(src_row, dx0 + x);
-				sw_store(dst_row, dx0 + x, sw_blend_px(s, sw_load(dst_row, dx0 + x), constant_alpha ? const_a2 : sw_alpha(s)));
+				sw_store(dst_row, dx0 + x, sw_blend_px(s, over_bg ? bg : sw_load(dst_row, dx0 + x),
+					constant_alpha ? const_a2 : sw_alpha(s)));
 			}
 			continue;
 		}
@@ -293,7 +319,7 @@ static void sw_blend_over(
 			if (dx < 0 || dx >= dst_clip_w)
 				continue;
 			s = sw_load(src_row, sw_sample(src_x_base, src_x_scale, x, src_w));
-			sw_store(dst_row, dx, sw_blend_px(s, sw_load(dst_row, dx), constant_alpha ? const_a2 : sw_alpha(s)));
+			sw_store(dst_row, dx, sw_blend_px(s, over_bg ? bg : sw_load(dst_row, dx), constant_alpha ? const_a2 : sw_alpha(s)));
 		}
 	}
 }
@@ -927,6 +953,8 @@ static void sw_dev_do_merge(gs_device* d, gs_texture* sTex[3], gs_rectf* sRect, 
 	const GSRegPMODE* PMODE, const GSRegEXTBUF* EXTBUF, u32 c, bool linear)
 {
 	gs_texture_sw* dst;
+	u32 bg;
+	int circuit1, first, fx0, fy0, fx1, fy1;
 	(void)d;
 	(void)linear;
 	/* (the feedback write, EXTBUF's loopback, is the HW renderers'; the
@@ -939,25 +967,39 @@ static void sw_dev_do_merge(gs_device* d, gs_texture* sTex[3], gs_rectf* sRect, 
 	if (!dst->data)
 		return;
 
-	/* The background, BGCOLOR (0x00BBGGRR), opaque */
-	sw_clear(dst->data, dst->pitch, TEX_W(dst), TEX_H(dst), (c & 0x00FFFFFFu) | 0xFF000000u);
+	/* The background, BGCOLOR (0x00BBGGRR), opaque; circuit 1 copied over
+	 * it; circuit 0 blended over what is there. A copy or blend writes
+	 * every pixel of its rect clipped to the target, so the background
+	 * goes only around the rect that is written first: under circuit 1's
+	 * copy it is never seen, and with circuit 0 alone it is blended under
+	 * as the constant it is, not written and read back. */
+	bg       = (c & 0x00FFFFFFu) | 0xFF000000u;
+	circuit1 = sTex[1] && PMODE->SLBG == 0;
+	first    = circuit1 ? 1 : 0;
+	fx0      = sw_px(dRect[first].x);
+	fy0      = sw_px(dRect[first].y);
+	fx1      = sw_px(dRect[first].z);
+	fy1      = sw_px(dRect[first].w);
 
-	/* Circuit 1 copied over it */
-	if (sTex[1] && PMODE->SLBG == 0)
+	if (circuit1 || sTex[0])
+		sw_clear_around(dst->data, dst->pitch, TEX_W(dst), TEX_H(dst), bg,
+			pcsx2_max_i(fx0, 0), pcsx2_max_i(fy0, 0), pcsx2_min_i(fx1, TEX_W(dst)), pcsx2_min_i(fy1, TEX_H(dst)));
+	else
+		sw_clear(dst->data, dst->pitch, TEX_W(dst), TEX_H(dst), bg);
+
+	if (circuit1)
 	{
 		const gs_texture_sw* src = sw_tex(sTex[1]);
 		sw_nearest_copy(src->data, src->pitch, TEX_W(src), TEX_H(src), sRect[1].x, sRect[1].y, sRect[1].z, sRect[1].w,
-			dst->data, dst->pitch, sw_px(dRect[1].x), sw_px(dRect[1].y), sw_px(dRect[1].z), sw_px(dRect[1].w),
-			TEX_W(dst), TEX_H(dst), 0);
+			dst->data, dst->pitch, fx0, fy0, fx1, fy1, TEX_W(dst), TEX_H(dst), 0);
 	}
 
-	/* Circuit 0 blended over what is there */
 	if (sTex[0])
 	{
 		const gs_texture_sw* src = sw_tex(sTex[0]);
 		sw_blend_over(src->data, src->pitch, TEX_W(src), TEX_H(src), sRect[0].x, sRect[0].y, sRect[0].z, sRect[0].w,
 			dst->data, dst->pitch, sw_px(dRect[0].x), sw_px(dRect[0].y), sw_px(dRect[0].z), sw_px(dRect[0].w),
-			TEX_W(dst), TEX_H(dst), PMODE->MMOD == 1, (u8)((c >> 24) & 0xFFu));
+			TEX_W(dst), TEX_H(dst), PMODE->MMOD == 1, (u8)((c >> 24) & 0xFFu), !circuit1, bg);
 	}
 }
 
