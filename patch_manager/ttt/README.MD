@@ -903,3 +903,39 @@ and switch back to a checkpoint made by the new core 16 outputs later.
 The old and new selector words survived their respective VSync updates,
 the DMA guards stayed installed and the game tick continued advancing.
 This checks patch selection on restore, not full emulator determinism.
+
+### Combined regional regression check on 96dd52a
+
+Cold boot USA 1.00 and 2.00, Japan 1.20, 2.00 and 3.00, Europe 1.00
+and 2.00, and Korea at native rate (50 Hz in Europe, 60 elsewhere)
+and 120 Hz. Use Vulkan at 1x, Progressive (Cable), AUTO (MAX FX),
+Expansion RAM Off and Fast I/O Off. For School daytime, highlight
+Practice, hold L2 and press R2 sixteen times. Check the stage and
+fighters visually before comparing frames. Use the same Xiaoyu and
+Yoshimitsu selection in each run.
+
+* All 16 runs showed the pause panel in 16 consecutive paused outputs
+  and none of the 16 before or 16 after. Inspect the floor and HUD in
+  each window. At 120 Hz no pixel in the sampled crowd, spectator,
+  floor, damage or Practice label regions exceeded the alternating
+  threshold. Compare the absolute mean signed alternating frame
+  difference with mean absolute two-frame motion, using the largest
+  RGB channel for each and a threshold of 40 levels above that motion.
+  Native windows had at most one flagged pixel per region.
+* Record 71 consecutive outputs around movement. Compare each fighter's
+  root and one joint at the first SPR1 submission against the phase
+  between adjacent logic poses. Check for matching GIF and VIF1 samples.
+  Root error stayed below 0.00013 game units and angular error below
+  0.035 degree. USA 2.00 matched all 96 sampled frame hashes and all
+  measured movement samples from 315d18e across both rates.
+* Check the boot logo separately. Start sampling by output 80 at native
+  rate. For Europe, advance the language menu before looking for the
+  logo. All 16 runs included a red wordmark 231 to 234 pixels wide and
+  31 high at 1x. Do not compare only fixed frame numbers across regions.
+* The Japan 2.00 paused arcade checkpoint (SHA-256 prefix e17a3adc)
+  was replayed at 120 Hz. The panel was present at outputs 824–831,
+  absent at 864–871 and present again at 901–908 after the second
+  Start press. All 24 RGB hashes matched the earlier corrected replay.
+
+These are sampled checks on the specified routes. They do not measure
+real-time delivery on the host display or cover every stage and renderer.
