@@ -14,6 +14,15 @@
 #define PROFILE_SCOPE(z) do {} while (0)
 #endif
 #include "gs_interface.hpp"
+
+/* (pgs_palette_memo.c keeps uploads as pgs_palette_upload, copied as
+ * bytes) */
+static_assert(sizeof(ParallelGS::PaletteUploadDescriptor) == sizeof(pgs_palette_upload) &&
+              offsetof(ParallelGS::PaletteUploadDescriptor, texclut) == offsetof(pgs_palette_upload, texclut) &&
+              offsetof(ParallelGS::PaletteUploadDescriptor, csm2_x_offsets) == offsetof(pgs_palette_upload, csm2_x_offsets) &&
+              offsetof(ParallelGS::PaletteUploadDescriptor, csm1_mask) == offsetof(pgs_palette_upload, csm1_mask) &&
+              offsetof(ParallelGS::PaletteUploadDescriptor, incoming_clut_instance) ==
+              offsetof(pgs_palette_upload, incoming_clut_instance), "a palette upload is the C's");
 #include "gs_util.hpp"
 #include "shaders/swizzle_utils.h"
 #include "pgs_vertex_kernels.h"
@@ -78,6 +87,7 @@ pgs_page_tracker_host gs_interface_page_tracker_host(GSInterface &cb)
 GSInterface::GSInterface()
 	: tracker(*this), renderer(tracker)
 {
+	pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	setup_handlers();
 	reset_context_state_registers();
 
@@ -411,7 +421,7 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 	{
 		renderer.flush_cache_upload();
 		// VRAM may have changed, so need to reset memoization state.
-		render_pass.num_memoized_palettes = 0;
+		pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	}
 
 	if ((flags & PAGE_TRACKER_FLUSH_FB_BIT) != 0)
@@ -703,65 +713,16 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 
 	// Try to find a memoized palette. In case game constantly uploads CLUT redundantly.
 	// This is very common, and this optimization is extremely important.
-	uint32_t punchthrough_candidate = UINT32_MAX;
 	palette_desc.incoming_clut_instance = render_pass.clut_instance;
-
-	for (uint32_t i = render_pass.num_memoized_palettes; i; i--)
+	pgs_palette_upload upload;
+	memcpy(&upload, &palette_desc, sizeof(upload));
+	const uint32_t memoized = pgs_palette_memo_find(&render_pass.memoized_palettes, &upload, page.csa_mask);
+	if (memoized != UINT32_MAX)
 	{
-		RenderPassState::MemoizedPaletteState &memoized = render_pass.memoized_palettes[i - 1];
-
-		// Try to optimize for a certain pattern where a game is doing
-		// 256 color, 16 color, 256 color, 16 color, etc.
-
-		// If a later update wrote something that this update did not write, we have diverging history.
-		// Normally, games don't seem to use CSA offsets much, so this should be okay?
-		if ((memoized.csa_mask & ~page.csa_mask) != 0)
-		{
-			// More than one candidate, ignore.
-			// Also, if the 256 color entry doesn't clobber the full CSA bank, we cannot know for sure there
-			// aren't any secondary CLUT updates that need to be preserved somehow.
-			if (punchthrough_candidate != UINT32_MAX || memoized.csa_mask != UINT32_MAX)
-				break;
-
-			punchthrough_candidate = memoized.clut_instance;
-			continue;
-		}
-
-		if (memoized.csa_mask == page.csa_mask &&
-		    memoized.upload.texclut.bits == palette_desc.texclut.bits &&
-		    memoized.upload.tex0.bits == palette_desc.tex0.bits &&
-		    memoized.upload.csm2_x_bias == palette_desc.csm2_x_bias &&
-		    memoized.upload.csm2_x_offsets[0] == palette_desc.csm2_x_offsets[0] &&
-		    memoized.upload.csm2_x_offsets[1] == palette_desc.csm2_x_offsets[1] &&
-		    memoized.upload.csm2_x_offsets[2] == palette_desc.csm2_x_offsets[2] &&
-		    memoized.upload.csm2_x_offsets[3] == palette_desc.csm2_x_offsets[3] &&
-		    memoized.upload.csm1_mask == palette_desc.csm1_mask &&
-		    memoized.upload.csm1_reference_base == palette_desc.csm1_reference_base)
-		{
-			// We found the candidate, but we must be appending our 16 color write on top of the same CLUT
-			// state we used to have at the time of CLUT commit.
-			if (punchthrough_candidate != UINT32_MAX && punchthrough_candidate != memoized.upload.incoming_clut_instance)
-				break;
-
-			if (memoized.clut_instance != render_pass.clut_instance)
-				mark_texture_state_dirty();
-			render_pass.clut_instance = memoized.clut_instance;
-
-			// Move to end.
-			if (i < render_pass.num_memoized_palettes)
-			{
-				memmove(render_pass.memoized_palettes + i - 1,
-				        render_pass.memoized_palettes + i,
-				        (render_pass.num_memoized_palettes - i) * sizeof(render_pass.memoized_palettes[0]));
-
-				RenderPassState::MemoizedPaletteState &last_memoized = render_pass.memoized_palettes[render_pass.num_memoized_palettes - 1];
-				last_memoized.csa_mask = page.csa_mask;
-				last_memoized.upload = palette_desc;
-				last_memoized.clut_instance = render_pass.clut_instance;
-			}
-
-			return;
-		}
+		if (memoized != render_pass.clut_instance)
+			mark_texture_state_dirty();
+		render_pass.clut_instance = memoized;
+		return;
 	}
 
 	render_pass.clut_instance = renderer.update_palette_cache(palette_desc);
@@ -769,44 +730,8 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	render_pass.latest_clut_instance = render_pass.clut_instance;
 	mark_texture_state_dirty();
 
-	if (replacing_clut)
-	{
-		// If we replaced an existing memoization entry which went unused, it's no longer part of the cache.
-		for (uint32_t i = 0; i < render_pass.num_memoized_palettes; i++)
-		{
-			if (render_pass.memoized_palettes[i].clut_instance == render_pass.clut_instance)
-			{
-				render_pass.num_memoized_palettes--;
-
-				// Avoid case where incoming CLUT == new CLUT instance, which can happen if we have a replacing update.
-				// The memoization cache will know about the true incoming CLUT instance.
-				palette_desc.incoming_clut_instance = render_pass.memoized_palettes[i].upload.incoming_clut_instance;
-
-				if (i < render_pass.num_memoized_palettes)
-				{
-					memmove(render_pass.memoized_palettes + i,
-					        render_pass.memoized_palettes + i + 1,
-					        (render_pass.num_memoized_palettes - i) * sizeof(render_pass.memoized_palettes[0]));
-				}
-
-				break;
-			}
-		}
-	}
-
-	// Maintain a sliding window.
-	if (render_pass.num_memoized_palettes == NumMemoizedPalettes)
-	{
-		memmove(render_pass.memoized_palettes, render_pass.memoized_palettes + 1,
-		        sizeof(render_pass.memoized_palettes) - sizeof(render_pass.memoized_palettes[0]));
-		render_pass.num_memoized_palettes--;
-	}
-
-	RenderPassState::MemoizedPaletteState &memoized = render_pass.memoized_palettes[render_pass.num_memoized_palettes++];
-	memoized.clut_instance = render_pass.clut_instance;
-	memoized.csa_mask = page.csa_mask;
-	memoized.upload = palette_desc;
-
+	pgs_palette_memo_add(&render_pass.memoized_palettes, &upload, page.csa_mask, render_pass.clut_instance,
+	                     replacing_clut);
 
 	if (!replacing_clut)
 	{
@@ -1313,7 +1238,7 @@ void GSInterface::invalidate_texture_hash(Util::Hash hash, bool clut)
 void GSInterface::forget_in_render_pass_memoization()
 {
 	// Forget any palette memoization.
-	render_pass.num_memoized_palettes = 0;
+	pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	mark_texture_state_dirty();
 }
 

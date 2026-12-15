@@ -61,6 +61,9 @@
 # pgs_feedback_equiv : pgs_feedback_check (pgs_feedback.c) against the
 #                     update_color_feedback_state it replaces: textures at,
 #                     or straddling into, the frame and depth buffers.
+# pgs_palette_memo_equiv : pgs_palette_memo.c against the palette
+#                     memoization in handle_clut_upload it replaces:
+#                     repeated uploads, punch-throughs, replacing uploads.
 # pgs_phase_lut_equiv : pgs_phase_lut.c against the init_phase_lut it
 #                     replaces, every super-sampling setting, both levels.
 #                     Built against libstdc++, whose std::sort it follows.
@@ -245,6 +248,10 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_feedback_equiv" "$DIR/pgs_feedback_equiv.cpp" "$DIR/pgs_feedback.o" "$DIR/pgs_util.o"
 	"$DIR/pgs_feedback_equiv"
 	rm -f "$DIR/pgs_feedback.o" "$DIR/pgs_feedback_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
+	"$DIR/pgs_palette_memo_equiv"
+	rm -f "$DIR/pgs_palette_memo.o" "$DIR/pgs_palette_memo_equiv"
 	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv" \
 	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_pass_tiling_equiv" \
 	      "$DIR/pgs_upload_tex0_equiv" "$DIR/pgs_instance_hazard_equiv" "$DIR/pgs_renderer_helpers_equiv"
@@ -305,6 +312,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_feedback_equiv" "$DIR/pgs_feedback_equiv.cpp" "$DIR/a_pgs_feedback.o" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_feedback_equiv" 100000
 	rm -f "$DIR/a_pgs_feedback.o" "$DIR/a_pgs_feedback_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
+	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500
+	rm -f "$DIR/a_pgs_palette_memo.o" "$DIR/a_pgs_palette_memo_equiv"
 	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv" \
 	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_pass_tiling_equiv" \
 	      "$DIR/a_pgs_upload_tex0_equiv" "$DIR/a_pgs_instance_hazard_equiv" "$DIR/a_pgs_renderer_helpers_equiv"

@@ -9,6 +9,7 @@
 #include "gs_renderer.hpp"
 #include "gs_registers.hpp"
 #include "pgs_feedback.h"
+#include "pgs_palette_memo.h"
 #include "device.hpp"
 #include "intrusive_hash_map.hpp"
 #include "dynamic_array.hpp"
@@ -422,7 +423,7 @@ private:
 	/* A pass can cycle through more than sixteen read-only palettes.
 	 * Keep 64 entries: the bounded CLUT history and invalidation rules
 	 * still apply; only capacity evictions are reduced. */
-	enum { NumMemoizedPalettes = 64 };
+	enum { NumMemoizedPalettes = PGS_PALETTE_MEMO_SIZE };
 	struct RenderPassState
 	{
 		VertexPosition *positions = nullptr;
@@ -465,14 +466,8 @@ private:
 		// lines that drew it, or UINT32_MAX.
 		uint32_t forwarded_palette_lines = UINT32_MAX;
 
-		struct MemoizedPaletteState
-		{
-			uint32_t clut_instance;
-			uint32_t csa_mask;
-			PaletteUploadDescriptor upload;
-		};
-		MemoizedPaletteState memoized_palettes[NumMemoizedPalettes];
-		uint32_t num_memoized_palettes = 0;
+		/* the palettes uploaded, newest last (pgs_palette_memo.c) */
+		pgs_palette_memo memoized_palettes;
 
 		// Modifying FRAME register can still be batched as long as we can express it
 		// in terms of simple coordinate offsets.
