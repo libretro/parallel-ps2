@@ -687,58 +687,19 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
 		cmd->set_program(vram_copy_program);
 
-		struct CopyFormat { uint32_t wg_size, psm; };
-		static const CopyFormat formats[] = {
-			{ 64, PSMCT32 },
-			{ 64, PSMCT24 },
-			{ 64, PSMCT16 },
-			{ 64, PSMCT16S },
-			{ 64, PSMZ32 },
-			{ 64, PSMZ24 },
-			{ 64, PSMZ16 },
-			{ 64, PSMZ16S },
-			{ 64, PSMT8 },
-			{ 64, PSMT8H },
-			{ 64, PSMT4HH },
-			{ 64, PSMT4HL },
-			{ 32, PSMT4 },
-			{ 64, PSMT4 },
-		};
-
-		/* (each with the state the dispatch sets in full; waited for, as
-		 * the first frames upload and copy. A host transfer and a copy's
-		 * first pass are keyed on the destination's format alone, a copy
-		 * between two formats draws with the source format the
-		 * descriptor's while its own is built; a readback is no copy.) */
-		static const uint32_t directions[] = { HOST_TO_LOCAL, LOCAL_TO_LOCAL };
+		// Every format's host transfer and local copy, first pass and copy (pgs_prebuild.c);
+		// waited for, as the first frames upload and copy.
+		pgs_pipeline_variant variants[PGS_COPY_VARIANTS_MAX];
+		const uint32_t num_variants = pgs_copy_variants(vram_size - 1, can_potentially_super_sample(),
+		                                                VRAM_COPY_SOURCE_DYNAMIC, variants);
 		cmd->enable_subgroup_size_control(false);
 		cmd->set_specialization_constant_mask(0x7f);
-		cmd->set_specialization_constant(3, vram_size - 1);
-		cmd->set_specialization_constant(5, uint32_t(can_potentially_super_sample()));
-
-		for (const uint32_t &direction : directions)
+		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			cmd->set_specialization_constant(4, direction);
-			for (const CopyFormat &format : formats)
-			{
-				cmd->set_specialization_constant(0, format.wg_size);
-				cmd->set_specialization_constant(1, format.psm);
-				cmd->set_specialization_constant(2, format.psm);
-
-				for (unsigned prepare_only = 0; prepare_only < 2; prepare_only++)
-				{
-					cmd->set_specialization_constant(6, prepare_only);
-					cmd->extract_pipeline_state(deferred);
-					small_tasks.push_back(deferred);
-				}
-				if (direction == LOCAL_TO_LOCAL)
-				{
-					cmd->set_specialization_constant(1, VRAM_COPY_SOURCE_DYNAMIC);
-					cmd->set_specialization_constant(6, 0);
-					cmd->extract_pipeline_state(deferred);
-					small_tasks.push_back(deferred);
-				}
-			}
+			for (uint32_t c = 0; c < 7; c++)
+				cmd->set_specialization_constant(c, variants[v].spec[c]);
+			cmd->extract_pipeline_state(deferred);
+			small_tasks.push_back(deferred);
 		}
 
 		device->submit_discard(cmd);
@@ -750,50 +711,17 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		cmd->enable_subgroup_size_control(false);
 		cmd->set_specialization_constant_mask(0xf);
 
-		struct UploadFormat { uint32_t psm; uint32_t cpsm; };
-		static const UploadFormat formats[] = {
-			{ PSMCT32, 0 },
-			{ PSMCT24, 0 },
-			{ PSMCT16, 0 },
-			{ PSMCT16S, 0 },
-			{ PSMZ32, 0 },
-			{ PSMZ24, 0 },
-			{ PSMZ16, 0 },
-			{ PSMZ16S, 0 },
-			{ PSMT8, PSMCT32 },
-			{ PSMT8, PSMCT16 },
-			{ PSMT8H, PSMCT32 },
-			{ PSMT8H, PSMCT16 },
-			{ PSMT4, PSMCT32 },
-			{ PSMT4, PSMCT16 },
-			{ PSMT4HH, PSMCT32 },
-			{ PSMT4HH, PSMCT16 },
-			{ PSMT4HL, PSMCT32 },
-			{ PSMT4HL, PSMCT16 },
-		};
-
-		const uint32_t vram_masks[] = { PageSize - 1, vram_size - 1 };
-
-		for (const UploadFormat &format : formats)
+		// Every format with its palette's, reading a page or all memory, on both builds,
+		// with indirection or without (pgs_prebuild.c).
+		pgs_pipeline_variant variants[PGS_UPLOAD_VARIANTS_MAX];
+		const uint32_t num_variants = pgs_upload_variants(PageSize - 1, vram_size - 1, variants);
+		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			cmd->set_specialization_constant(0, format.psm);
-			cmd->set_specialization_constant(2, format.cpsm);
-
-			for (uint32_t mask : vram_masks)
-			{
-				cmd->set_specialization_constant(1, mask);
-				for (Vulkan::Program *prog : upload_programs)
-				{
-					unsigned indirection;
-					cmd->set_program(prog);
-					for (indirection = 0; indirection < 2; indirection++)
-					{
-						cmd->set_specialization_constant(3, uint32_t(indirection));
-						cmd->extract_pipeline_state(deferred);
-						small_tasks.push_back(deferred);
-					}
-				}
-			}
+			cmd->set_program(upload_programs[variants[v].program]);
+			for (uint32_t c = 0; c < 4; c++)
+				cmd->set_specialization_constant(c, variants[v].spec[c]);
+			cmd->extract_pipeline_state(deferred);
+			small_tasks.push_back(deferred);
 		}
 
 		device->submit_discard(cmd);
@@ -806,28 +734,17 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		cmd->set_specialization_constant_mask(0x1f);
 		cmd->enable_subgroup_size_control(true);
 
-		for (uint32_t hier_binning_size = 1; hier_binning_size <= 4; hier_binning_size *= 2)
+		// Flat and hierarchical, native and super-sampled, every shared size, feedback or
+		// not (pgs_prebuild.c).
+		pgs_pipeline_variant variants[PGS_BINNING_VARIANTS_MAX];
+		const uint32_t num_variants = pgs_binning_variants(variants);
+		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			for (uint32_t sampling_rate_non_zero = 0; sampling_rate_non_zero < 2; sampling_rate_non_zero++)
-			{
-				for (uint32_t prim_size = 1; prim_size <= 64; prim_size *= 2)
-				{
-					if (prim_size != 1 && hier_binning_size == 1)
-						continue;
-
-					set_hierarchical_binning_subgroup_config(*cmd, hier_binning_size);
-					cmd->set_specialization_constant(2, sampling_rate_non_zero);
-					cmd->set_specialization_constant(3, hier_binning_size);
-					cmd->set_specialization_constant(4, prim_size);
-
-					for (uint32_t feedback = 0; feedback < 2; feedback++)
-					{
-						cmd->set_specialization_constant(1, feedback);
-						cmd->extract_pipeline_state(deferred);
-						small_tasks.push_back(deferred);
-					}
-				}
-			}
+			set_hierarchical_binning_subgroup_config(*cmd, variants[v].program);
+			for (uint32_t c = 1; c < 5; c++)
+				cmd->set_specialization_constant(c, variants[v].spec[c]);
+			cmd->extract_pipeline_state(deferred);
+			small_tasks.push_back(deferred);
 		}
 
 		device->submit_discard(cmd);
