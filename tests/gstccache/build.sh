@@ -37,7 +37,8 @@ grep -E "GSTCCache\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
 grep -E "driver\.c:[0-9]+:[0-9]+: (warning|error)" "$TMP/d.log" && exit 1
 # (the rest of the cache, real)
 for f in "$ROOT"/pcsx2/GS/Renderers/HW/GSTC*.c; do
-	case "$f" in */GSTCCache.c) continue ;; esac
+	# GSTCHost.c binds the cache to the HW renderer; the driver is its host
+	case "$f" in */GSTCCache.c|*/GSTCHost.c) continue ;; esac
 	"$CC" $CF -std=gnu99 -w $INC -c "$f" -o "$TMP/c_$(basename "$f" .c).o" &
 done
 for u in GS/Renderers/HW/GSTargetBudget GS/Renderers/HW/GSObjectPool GS/GSLocalMemory GS/GSAlphaRange GS/GSWrappedMemory GS/Renderers/Common/GSScratch GS/GSPsm GS/GSTables GS/GSUtil GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSFastList GS/Renderers/Common/GSStableGroup GS/Renderers/Common/GSStableMap GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do

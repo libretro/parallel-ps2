@@ -29,6 +29,8 @@ retro_atomic_int_t s_GSRegistersWritten;
 Gif_Unit gifUnit;
 PCSX2_ALIGN(64) Gif_Path_ReadAmount gifPathReadAmount[3];
 PCSX2_ALIGN(16) vifStruct vif0, vif1;
+/* The wedge check in a wait reads the EE's cycle count. */
+PCSX2_ALIGN(16) cpuRegisters cpuRegs;
 static retro_asym_eventcount_t ec_xgkick, ec_p1;
 
 static void log_stub(enum retro_log_level level, const char* fmt, ...) { (void)level; (void)fmt; }
