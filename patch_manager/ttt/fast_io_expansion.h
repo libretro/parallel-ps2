@@ -9,7 +9,7 @@
 #define TTT_FASTIO_WIDE_CHECK 0x2a020101u
 #define TTT_FASTIO_WIDE_LIMIT 0x24100100u
 
-static uint64_t ttt_fastio_hash_words(const unsigned char* bytes, uint32_t size)
+TTT_FASTIO_FN uint64_t ttt_fastio_hash_words(const unsigned char* bytes, uint32_t size)
 {
  uint32_t off;
  uint64_t hash = 14695981039346656037ULL;
@@ -21,7 +21,7 @@ static uint64_t ttt_fastio_hash_words(const unsigned char* bytes, uint32_t size)
 /* This first supported kernel profile is deliberately fixed-address.
  * Unknown versions/layouts keep the ordinary 144-sector path. Only links,
  * loader flags and resolved import J targets vary; ABI/ordinals stay hashed. */
-static uint64_t ttt_fastio_loader_hash(const unsigned char* code)
+TTT_FASTIO_FN uint64_t ttt_fastio_loader_hash(const unsigned char* code)
 {
  uint32_t off, word, header = 0xffffffffu, stub = 0xffffffffu;
  uint64_t hash = 14695981039346656037ULL;
@@ -50,7 +50,7 @@ static uint64_t ttt_fastio_loader_hash(const unsigned char* code)
  return hash;
 }
 
-static int ttt_fastio_kernel_profile(const unsigned char* ram, uint32_t size)
+TTT_FASTIO_FN int ttt_fastio_kernel_profile(const unsigned char* ram, uint32_t size)
 {
  static const char name[] = "System_Memory_Manager";
  return size == 0x800000u &&
@@ -70,7 +70,7 @@ static int ttt_fastio_kernel_profile(const unsigned char* ram, uint32_t size)
  * write. Nonempty extents must cover the heap in order; unused descriptors
  * are zero. The returned block is allocated by native SYSMEM, never inferred
  * from a gap or a supposedly unused upper RAM address. */
-static int ttt_fastio_heap_layout(const unsigned char* ram, uint32_t size,
+TTT_FASTIO_FN int ttt_fastio_heap_layout(const unsigned char* ram, uint32_t size,
  uint32_t owned_start, uint32_t owned_size, uint32_t* max_free)
 {
  uint32_t node = 0x1504u, end = 0, visited = 0, largest = 0;
@@ -98,14 +98,14 @@ static int ttt_fastio_heap_layout(const unsigned char* ram, uint32_t size,
  return owned_size ? found : 1;
 }
 
-static int ttt_fastio_heap(const unsigned char* ram, uint32_t size,
+TTT_FASTIO_FN int ttt_fastio_heap(const unsigned char* ram, uint32_t size,
  uint32_t owned_start, uint32_t owned_size, uint32_t* max_free)
 {
  return ttt_fastio_kernel_profile(ram, size) &&
   ttt_fastio_heap_layout(ram, size, owned_start, owned_size, max_free);
 }
 
-static uint32_t ttt_fastio_bank_word(unsigned index, uint32_t bank)
+TTT_FASTIO_FN uint32_t ttt_fastio_bank_word(unsigned index, uint32_t bank)
 {
  unsigned part = index % 5u;
  if (part == 0u)
@@ -115,7 +115,7 @@ static uint32_t ttt_fastio_bank_word(unsigned index, uint32_t bank)
  return 0x24420000u | (bank & 0xffffu);
 }
 
-static int ttt_fastio_bank_geometry(const unsigned char* code, uint32_t bank)
+TTT_FASTIO_FN int ttt_fastio_bank_geometry(const unsigned char* code, uint32_t bank)
 {
  unsigned i;
  for (i = 0; i < 15u; i++)
@@ -124,7 +124,7 @@ static int ttt_fastio_bank_geometry(const unsigned char* code, uint32_t bank)
  return 1;
 }
 
-static int ttt_fastio_expanded_geometry(const unsigned char* ram,
+TTT_FASTIO_FN int ttt_fastio_expanded_geometry(const unsigned char* ram,
  uint32_t size, uint32_t base)
 {
  uint32_t bank;
@@ -137,7 +137,7 @@ static int ttt_fastio_expanded_geometry(const unsigned char* ram,
 /* Only the verified game caller's relocatable module allocation is eligible.
  * FileInfo and the borrowed, native-owned input image remain unchanged so a
  * failed native allocation can take the game's ordinary retry/base path. */
-static int ttt_fastio_allocation_context_hash(const unsigned char* ram, uint32_t size,
+TTT_FASTIO_FN int ttt_fastio_allocation_context_hash(const unsigned char* ram, uint32_t size,
  uint32_t image, uint32_t stack, uint64_t expected)
 {
  static const uint32_t info[9] = {
@@ -186,7 +186,7 @@ static int ttt_fastio_allocation_context_hash(const unsigned char* ram, uint32_t
  return expected && hash == expected;
 }
 /* Preserve the USA reference entry for synthetic ownership tests. */
-static int ttt_fastio_allocation_context(const unsigned char* ram, uint32_t size,
+TTT_FASTIO_FN int ttt_fastio_allocation_context(const unsigned char* ram, uint32_t size,
  uint32_t image, uint32_t stack)
 {
  return ttt_fastio_allocation_context_hash(ram, size, image, stack,

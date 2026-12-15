@@ -22,6 +22,15 @@ typedef struct TttFastIOProfile
  size_t nstubs;
 } TttFastIOProfile;
 
+/* The helpers below are defined in this header, and a unit that includes
+ * it uses only some of them: marked so that is not a warning (GCC/clang
+ * -Wunused-function; MSVC does not warn at its default level). */
+#if defined(__GNUC__) || defined(__clang__)
+#define TTT_FASTIO_FN static __attribute__((unused))
+#else
+#define TTT_FASTIO_FN static
+#endif
+
 #define TTT_FASTIO_CHECK 0x2104u
 #define TTT_FASTIO_LIMIT 0x2110u
 #define TTT_FASTIO_MODULE_SIZE 0x11cc74u
@@ -30,7 +39,7 @@ typedef struct TttFastIOProfile
 #define TTT_FASTIO_OLD_LIMIT 0x24100080u
 #define TTT_FASTIO_NEW_LIMIT 0x24100090u
 
-static uint32_t ttt_fastio_word(const unsigned char* p)
+TTT_FASTIO_FN uint32_t ttt_fastio_word(const unsigned char* p)
 {
  uint32_t value;
  memcpy(&value, p, sizeof(value));
@@ -51,7 +60,7 @@ static const uint32_t ttt_fastio_old_bank_words[15] = {
 /* The caller bounds the complete profile before borrowing guest RAM.
  * Inverse IRX relocation, without keeping any copy of guest instructions.
  * HI16 must use its paired signed LO16, including carry across bit15. */
-static uint64_t ttt_fastio_fingerprint_geometry_words(const unsigned char* code,
+TTT_FASTIO_FN uint64_t ttt_fastio_fingerprint_geometry_words(const unsigned char* code,
  uint32_t base, const TttFastIOProfile* profile, int expanded, uint32_t check_off, uint32_t limit_off, uint32_t canonical_check, uint32_t canonical_limit)
 {
  uint32_t off, word, low, address;
@@ -118,13 +127,13 @@ static uint64_t ttt_fastio_fingerprint_geometry_words(const unsigned char* code,
  return hash;
 }
 
-static uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
+TTT_FASTIO_FN uint64_t ttt_fastio_fingerprint_geometry_at(const unsigned char* code,
  uint32_t base,const TttFastIOProfile* profile,int expanded,uint32_t check_off,uint32_t limit_off)
 {
  return ttt_fastio_fingerprint_geometry_words(code,base,profile,expanded,check_off,limit_off,TTT_FASTIO_OLD_CHECK,TTT_FASTIO_OLD_LIMIT);
 }
 
-static int ttt_fastio_matches_hash_words(const unsigned char* code,uint32_t base,
+TTT_FASTIO_FN int ttt_fastio_matches_hash_words(const unsigned char* code,uint32_t base,
  const TttFastIOProfile* profile,uint64_t expected,uint32_t check_off,uint32_t limit_off,
  uint32_t canonical_check,uint32_t canonical_limit)
 {
@@ -134,19 +143,19 @@ static int ttt_fastio_matches_hash_words(const unsigned char* code,uint32_t base
  return expected && ttt_fastio_fingerprint_geometry_words(code,base,profile,0,check_off,limit_off,canonical_check,canonical_limit)==expected;
 }
 
-static uint64_t ttt_fastio_fingerprint_geometry(const unsigned char* code,
+TTT_FASTIO_FN uint64_t ttt_fastio_fingerprint_geometry(const unsigned char* code,
  uint32_t base, const TttFastIOProfile* profile, int expanded)
 {
  return ttt_fastio_fingerprint_geometry_at(code,base,profile,expanded,TTT_FASTIO_CHECK,TTT_FASTIO_LIMIT);
 }
 
-static uint64_t ttt_fastio_fingerprint(const unsigned char* code,
+TTT_FASTIO_FN uint64_t ttt_fastio_fingerprint(const unsigned char* code,
  uint32_t base, const TttFastIOProfile* profile)
 {
  return ttt_fastio_fingerprint_geometry(code, base, profile, 0);
 }
 
-static int ttt_fastio_matches_hash_at(const unsigned char* code, uint32_t base,
+TTT_FASTIO_FN int ttt_fastio_matches_hash_at(const unsigned char* code, uint32_t base,
  const TttFastIOProfile* profile, uint64_t expected, uint32_t check_off, uint32_t limit_off)
 {
  uint32_t check = ttt_fastio_word(code + check_off);
@@ -157,13 +166,13 @@ static int ttt_fastio_matches_hash_at(const unsigned char* code, uint32_t base,
  return expected && ttt_fastio_fingerprint_geometry_at(code,base,profile,0,check_off,limit_off) == expected;
 }
 
-static int ttt_fastio_matches_hash(const unsigned char* code, uint32_t base,
+TTT_FASTIO_FN int ttt_fastio_matches_hash(const unsigned char* code, uint32_t base,
  const TttFastIOProfile* profile, uint64_t expected)
 {
  return ttt_fastio_matches_hash_at(code,base,profile,expected,TTT_FASTIO_CHECK,TTT_FASTIO_LIMIT);
 }
 
-static int ttt_fastio_matches(const unsigned char* code, uint32_t base,
+TTT_FASTIO_FN int ttt_fastio_matches(const unsigned char* code, uint32_t base,
  const TttFastIOProfile* profile)
 {
  return ttt_fastio_matches_hash(code, base, profile, profile->hash);
@@ -173,7 +182,7 @@ static int ttt_fastio_matches(const unsigned char* code, uint32_t base,
 /* Only a recognized kernel ModuleInfo chain authorizes buffer ownership.
  * Collect first, mutate later: malformed/cyclic/oversized lists authorize
  * no writes, and unlinked copies in free RAM are never considered. */
-static unsigned ttt_fastio_owned_modules_layout(const unsigned char* ram, uint32_t size,
+TTT_FASTIO_FN unsigned ttt_fastio_owned_modules_layout(const unsigned char* ram, uint32_t size,
  uint32_t bases[TTT_FASTIO_MAX_MODULES],uint32_t expected_text,uint32_t expected_data,uint32_t expected_bss)
 {
  static const char head_name[] = "System_Memory_Manager";
@@ -214,7 +223,7 @@ static unsigned ttt_fastio_owned_modules_layout(const unsigned char* ram, uint32
  }
  return count;
 }
-static unsigned ttt_fastio_owned_modules(const unsigned char* ram,uint32_t size,
+TTT_FASTIO_FN unsigned ttt_fastio_owned_modules(const unsigned char* ram,uint32_t size,
  uint32_t bases[TTT_FASTIO_MAX_MODULES])
 {
  return ttt_fastio_owned_modules_layout(ram,size,bases,0x9af0u,0xd00u,0x112484u);
