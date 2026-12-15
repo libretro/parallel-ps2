@@ -3510,8 +3510,15 @@ static void patch_manager_apply_rr5_code(void)
   cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch) != 2)
   SetPatchManagerApply(NULL);
 }
+#include "../patch_manager/ttt/ttt_theater_transition.h"
 static void patch_manager_apply_ttt(void)
 {
+ /* Reconcile after state loads as well as at the normal EE patch boundary. */
+ int theater_change = ttt_theater_transition(ElfCRC, eeMem->Main, ps2_exposed_ram,
+  setting_ttt_fast_io_auto && lrps2_patch_manager_ttt_fast_io(DiscSerial, ElfCRC,
+   "Auto", ttt_fast_io_image_path()), cpuRegs.pc,
+  cpuRegs.CP0.n.Status.b.EXL ? cpuRegs.CP0.n.EPC : 0, state_write_ee_patch);
+ (void)theater_change;
  lrps2_patch_manager_ttt_texture_detail(ElfCRC, setting_ttt_graphics,
   eeMem->Main, ps2_exposed_ram, state_write_ee_patch);
 

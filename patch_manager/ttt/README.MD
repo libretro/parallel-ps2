@@ -728,3 +728,26 @@ States containing the previous complete redraw keep that code until a
 fresh boot because they can have live return addresses in the old image.
 Start a new session to use the new label redraw. Partial images fail
 validation. USA 2.00 uses a separate path.
+
+### Fast I/O and in-engine Theater endings
+
+With Fast I/O Auto, skip the LOADING... formatter and its presentation
+countdown on the character-ending route. This uses the regular EE patch
+boundary and the same reconciliation after a state load. The guard checks
+the disc profile, screen 13, phase 1, all 29 instruction words and the
+complete format string. The branch delay slot clears the countdown before
+the original decrement. The retail callback still runs. Restore the original
+pair outside that phase or with Fast I/O Off. Leave VS introductions and
+the prerecorded movie player alone.
+
+Regression route on USA 2.00 at 120 Hz, Progressive (Cable), AUTO (MAX FX),
+TOOL memory and Fast CD/DVD disabled: load the Theater-highlighted main
+menu checkpoint, enter Theater, move left then down and select Jun at
+output 100. Compare every output from selection to the first visible
+scene and compare the following 635 pictures and six stereo audio windows.
+The prompt-only change moves the first scene from output 566 to 562.
+The remaining black interval is real loading and setup time. Do not count
+the disappearance of the text as instantaneous I/O. The eight-profile
+host checks exercise the guarded instructions, restoration and refusals.
+Only USA 2.00 has this runtime ending comparison. The runtime build
+used 4259a7e plus this change, before the separate scanout refactor.
