@@ -3495,6 +3495,7 @@ static void state_write_ee_patch(uint32_t address, uint32_t value)
 }
 static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
+static int ttt_korea_legacy_fps_patches;
 #include "../patch_manager/ridge_racer_v/code_optimizations.h"
 static void patch_manager_apply_rr5_code(void)
 {
@@ -3961,6 +3962,12 @@ bool retro_unserialize(const void* data, size_t size)
 		 * identity change runs ApplySettings, whose config diff can reset
 		 * the EE recompiler and execution caches. */
 		vm_refresh_running_game_after_state_load();
+		/* Same-game restores may leave the continuous patch list untouched.
+		 * Select the validated legacy image before the next EE VSync. */
+		if (ElfCRC == 0xD73A8856u &&
+		    ttt_korea_legacy_fps_patches != lrps2_patch_manager_korea_legacy_fps_state(
+		        ElfCRC, 90, eeMem->Main, ps2_exposed_ram))
+			vm_reload_patches();
 		irxRestoreTTTFastIO();
   {
    const unsigned char* movie = lrps2_patch_manager_display_movie_resume(
@@ -4278,12 +4285,17 @@ static void patch_manager_game_changed(const char *serial, u32 game_crc)
 	count=0;
  writes=lrps2_patch_manager_ttt_fps_boot_verified(game_crc)?
   lrps2_patch_manager_fps_unlock(index,fps,&count):NULL;
+ ttt_korea_legacy_fps_patches=writes &&
+  lrps2_patch_manager_korea_legacy_fps_state(game_crc,fps,eeMem->Main,ps2_exposed_ram);
 	for (i = 0; i < count; i++)
 	{
 		char line[48];
+		uint32_t word = writes[i].value;
+		if (ttt_korea_legacy_fps_patches)
+			word = lrps2_patch_manager_korea_legacy_fps_word(writes[i].address, word);
 		snprintf(line, sizeof(line), "patch=1,EE,%08X,word,%08X",
 				(unsigned)writes[i].address, (unsigned)lrps2_patch_manager_display_fps_word(display, writes[i].address,
-					lrps2_ttt_pose_patch_word(writes[i].address, writes[i].value)));
+					lrps2_ttt_pose_patch_word(writes[i].address, word)));
 		LoadPatchesFromString(line);
 	}
 	if (fps)

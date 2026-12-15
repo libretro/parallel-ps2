@@ -74,7 +74,7 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 			check(writes[k].address != a, "address written twice", a, fps);
 		if (a >= LRPS2_PATCH_CAVE_BEGIN && a < LRPS2_PATCH_CAVE_END)
 		{
-   if (a >= 0xFFF40u && a < 0xFFF84u) { tail_words++; continue; }
+   if (a >= 0xFFF40u && a < 0xFFF9Cu) { tail_words++; continue; }
 			cave_words++;
 			if (a + 4 > cave_end)
 				cave_end = a + 4;
@@ -84,7 +84,8 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 	}
 	/* The main payload is contiguous. The separately owned input-tail
   * wrapper has ten unique aligned words; the Korean extracted logic has seventeen. */
- check(!tail_words || tail_words == 10u || tail_words == 17u, "input-tail wrapper has a hole", (unsigned)tail_words, fps);
+ check(!tail_words || tail_words == 10u || tail_words == 17u || tail_words == 23u,
+       "input-tail wrapper has a hole", (unsigned)tail_words, fps);
 	check(!cave_words || cave_end - cave_begin == cave_words * 4, "the patch's code has a hole", cave_end, (unsigned)cave_words);
 	for (i = 0; i < count; i++)
 	{
@@ -93,11 +94,11 @@ static void check_list(const lrps2_patch_write_t *writes, size_t count, unsigned
 		if (!target)
 			continue;
 		if (a >= EXE_BEGIN && cave_words)
-			check((a==0x3581CCu && target==0x358310u) || (target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < (tail_words==17u?0xFFF84u:0xFFF68u)), "a patched place jumps outside the patch's code", a, target);
+			check((a==0x3581CCu && target==0x358310u) || (target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words), "a patched place jumps outside the patch's code", a, target);
 		else if (a >= EXE_BEGIN)
 			check(target >= EXE_BEGIN && target < EXE_END, "one of the game's own words jumps out of the game", a, target);
 		else
-			check((target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < (tail_words==17u?0xFFF84u:0xFFF68u)) || (target >= EXE_BEGIN && target < EXE_END),
+			check((target >= cave_begin && target < cave_end) || (tail_words && target >= 0xFFF40u && target < 0xFFF40u + 4u*tail_words) || (target >= EXE_BEGIN && target < EXE_END),
 					"the patch's code jumps nowhere", a, target);
 	}
 }

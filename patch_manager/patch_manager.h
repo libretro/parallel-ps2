@@ -13,6 +13,8 @@ void lrps2_patch_manager_ttt_fps_boot_profile(uint32_t crc);
 int lrps2_patch_manager_ttt_fps_boot_verified(uint32_t crc);
 /* Guards Korean immutable FPS code; other profiles currently pass through. */
 int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc, unsigned fps, const void *ram, size_t size);
+int lrps2_patch_manager_korea_legacy_fps_state(uint32_t crc, unsigned fps, const void *ram, size_t size);
+uint32_t lrps2_patch_manager_korea_legacy_fps_word(uint32_t address, uint32_t value);
 int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc, unsigned fps, const void *ram, size_t size);
 
 /* The Patch Manager: enhancement patches built into the core for the

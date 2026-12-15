@@ -226,20 +226,32 @@ int lrps2_patch_manager_ttt_fps_boot_verified(uint32_t crc)
 { return (crc!=0xD73A8856u && !lrps2_ttt_early_fps_supported(crc)) || s_fps_boot_crc==crc; }
 /* Read-only preflight: immutable instructions only; pose caches and snapshots
  * are game progress and are never treated as executable identity. */
+uint32_t lrps2_patch_manager_korea_legacy_fps_word(uint32_t address,uint32_t value)
+{
+ switch(address)
+ {
+  case 0xF8980u:return 0x3C06FFC7u;
+  case 0xF898Cu:return 0xC463CC00u;
+  case 0xF8B24u:return 0x15600007u;
+  default:return address>=0xFFF84u && address<0xFFF9Cu ? 0u : value;
+ }
+}
+
 static int ttt_korea_fps_word_valid(const unsigned char *ram, size_t size,
- const lrps2_patch_write_t *p, int native)
+ const lrps2_patch_write_t *p, int native,int legacy)
 {
  uint32_t v,w=p->value;
  if (p->address > size || size-p->address < 4u) return 0;
  memcpy(&v,ram+p->address,4u);
  if (native && p->address==0x357E88u) w=0x0C03E902u;
  if (native && (p->address==0xF84D8u || p->address==0xF8D80u)) w=0x0803E903u;
+ if (legacy) w=lrps2_patch_manager_korea_legacy_fps_word(p->address,w);
  if (p->address==0x3A085Cu && v==0x8E020018u) return 1;
  if (p->address==0x3A0860u && v==0) return 1;
  return v==w;
 }
 static int ttt_fps_preflight(uint32_t crc, unsigned fps,
- const void *memory, size_t size,int boot)
+ const void *memory, size_t size,int boot,int legacy)
 {
  const unsigned char *ram=(const unsigned char*)memory;
  const lrps2_patch_write_t *rows;
@@ -247,7 +259,7 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
  uint32_t entry,pair_a,pair_b,phase,real;
  int original=1,native,rate,zero=1;
  uint32_t v;
- if (crc!=0xD73A8856u) return 1;
+ if (crc!=0xD73A8856u) return !legacy;
  if (!ram || size<0x2000000u) return 0;
  memcpy(&pair_a,ram+0x3A085Cu,4u);
  memcpy(&pair_b,ram+0x3A0860u,4u);
@@ -259,7 +271,7 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
  else if(!((pair_a==0xDC620000u && pair_b==0x0002137Au) ||
            (pair_a==0x3C020010u && pair_b==0x8C42FF38u))) return 0;
  for (i=0;i<COUNT(ttt_korea_off);i++)
-  if (!ttt_korea_fps_word_valid(ram,size,ttt_korea_off+i,0)) original=0;
+  if (!ttt_korea_fps_word_valid(ram,size,ttt_korea_off+i,0,0)) original=0;
  /* An unverified boot cannot safely retain active FPS hooks at stock cadence. */
  if (!original && !lrps2_patch_manager_ttt_fps_boot_verified(crc)) return 0;
  if (original)
@@ -272,6 +284,7 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
    }
   if(zero)
   {
+   if(legacy)return 0;
    for(i=0xFFF00u;i<0xFFF40u;i+=4u)
    {memcpy(&v,ram+i,4u);if(v)return 0;}
    for(i=0xFC4D0u;i<0xFDD00u;i+=4u)
@@ -286,13 +299,13 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
   memcpy(&entry,ram+0x357E88u,4u);
   native=entry==0x0C03E902u;
  }
- for (rate=0;rate<2;rate++)
+ for (rate=0;rate<(legacy?1:2);rate++)
  {
   rows=rate?ttt_korea_120:ttt_korea_90;
   n=rate?COUNT(ttt_korea_120):COUNT(ttt_korea_90);
   for (i=0;i<n;i++)
    if ((!original || rows[i].address<0x100000u) &&
-       !ttt_korea_fps_word_valid(ram,size,rows+i,native)) break;
+       !ttt_korea_fps_word_valid(ram,size,rows+i,native,legacy)) break;
   if (i==n)
   {
    memcpy(&phase,ram+0xFFF00u,4u);memcpy(&real,ram+0xFFF04u,4u);
@@ -305,9 +318,18 @@ static int ttt_fps_preflight(uint32_t crc, unsigned fps,
  return 0;
 }
 
+int lrps2_patch_manager_korea_legacy_fps_state(uint32_t crc,unsigned fps,const void *ram,size_t size)
+{
+ uint32_t branch;
+ if(crc!=0xD73A8856u || fps!=90 || !ram || size<0x2000000u)return 0;
+ memcpy(&branch,(const unsigned char*)ram+0xF8B24u,4u);
+ return branch==0x15600007u && ttt_fps_preflight(crc,fps,ram,size,0,1);
+}
+
 int lrps2_patch_manager_ttt_fps_state_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
 { if(lrps2_ttt_early_fps_supported(crc))return lrps2_ttt_early_fps_state_preflight(crc,lrps2_patch_manager_ttt_fps_boot_verified(crc)?fps:0,ram,size);
- return ttt_fps_preflight(crc,fps,ram,size,0); }
+ return ttt_fps_preflight(crc,fps,ram,size,0,0) ||
+        lrps2_patch_manager_korea_legacy_fps_state(crc,fps,ram,size); }
 
 #include "ttt/early_jp_codeopt.h"
 #include "ttt/display_patches.h"
@@ -353,7 +375,8 @@ typedef struct patch_manager_game
 
 int lrps2_patch_manager_ttt_fps_boot_preflight(uint32_t crc,unsigned fps,const void *ram,size_t size)
 { if(lrps2_ttt_early_fps_supported(crc))return lrps2_ttt_early_fps_boot_preflight(crc,fps,ram,size);
- return ttt_fps_preflight(crc,fps,ram,size,1); }
+ return ttt_fps_preflight(crc,fps,ram,size,1,0) ||
+        lrps2_patch_manager_korea_legacy_fps_state(crc,90,ram,size); }
 
 static const patch_manager_game_t games[] = {
 	{"SLPS-20001", LRPS2_PATCH_TITLE_RIDGE_RACER_V, slps20001_off, slps20001_60, slps20001_90, slps20001_120,

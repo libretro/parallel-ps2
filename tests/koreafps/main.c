@@ -27,7 +27,7 @@ static void install(const lrps2_patch_write_t *p,size_t n,int native)
   put(0xF8D80u,0x0803E903u);
  }
 }
-static void corrupt_every_word(const lrps2_patch_write_t *p,size_t n)
+static void corrupt_every_word(const lrps2_patch_write_t *p,size_t n,unsigned fps)
 {
  size_t i;
  uint32_t old;
@@ -35,7 +35,7 @@ static void corrupt_every_word(const lrps2_patch_write_t *p,size_t n)
  {
   old=read_word(p[i].address);
   put(p[i].address,old^0x80000000u);
-  CHECK(!valid(120));
+  CHECK(!valid(fps));
   put(p[i].address,old);
  }
 }
@@ -59,15 +59,27 @@ int main(void)
  CHECK(valid(120));
  put(0xFFF00u,60u);CHECK(!valid(120));put(0xFFF00u,0);
  put(0xFC4E0u,1u);CHECK(!valid(120));put(0xFC4E0u,0);
- corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120));
+ put(0xFFF84u,1u);CHECK(!valid(120));put(0xFFF84u,0);
+ corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120),120);
  install(ttt_korea_90,COUNT(ttt_korea_90),0);
  CHECK(!valid(0)); CHECK(valid(90)); CHECK(!valid(120));
+ corrupt_every_word(ttt_korea_90,COUNT(ttt_korea_90),90);
  CHECK(lrps2_patch_manager_ttt_fps_boot_preflight(CRC,0,ram,0x2000000u));
+ /* Legacy checkpoints must match every immutable word of that image. */
+ for(i=0;i<COUNT(ttt_korea_90);i++)
+  put(ttt_korea_90[i].address,lrps2_patch_manager_korea_legacy_fps_word(
+      ttt_korea_90[i].address,ttt_korea_90[i].value));
+ CHECK(valid(90));CHECK(!valid(120));CHECK(!valid(0));
+ CHECK(lrps2_patch_manager_korea_legacy_fps_state(CRC,90,ram,0x2000000u));
+ corrupt_every_word(ttt_korea_90,COUNT(ttt_korea_90),90);
+ put(0xF898Cu,0xC4634200u);CHECK(!valid(90));put(0xF898Cu,0xC463CC00u);
+ put(0xFFF84u,0x1560E2EFu);CHECK(!valid(90));put(0xFFF84u,0);
  install(ttt_korea_120,COUNT(ttt_korea_120),1);
  CHECK(!valid(0)); CHECK(!valid(90)); CHECK(valid(120));
  for(i=0;i<COUNT(ttt_korea_120);i++)
   for(j=0;j<i;j++)CHECK(ttt_korea_120[i].address!=ttt_korea_120[j].address);
- corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120));
+ put(0xFFF84u,1u);CHECK(!valid(120));put(0xFFF84u,0);
+ corrupt_every_word(ttt_korea_120,COUNT(ttt_korea_120),120);
  CHECK(!lrps2_patch_manager_ttt_fps_state_preflight(CRC,120,ram,0x1FFFFFFu));
  lrps2_patch_manager_ttt_fps_boot_profile(0);
  CHECK(!valid(120)); /* Active hooks cannot run at an unverified stock cadence. */

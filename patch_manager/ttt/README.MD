@@ -331,6 +331,22 @@ identities. Serial and executable CRC must agree.
 | Japan v3.00 | SLPS-20015 | 06979F19 |
 | Korea | SCPS-56002 | D73A8856 |
 
+### Korean 90 Hz camera replay
+
+The Korean 90 Hz path reads the camera snapshot from the same
+scratch address used by its producer. A zero camera delta keeps
+the fallback needed during the transition into Practice. School
+and Law Practice cold boots reached gameplay and matched the
+control's sampled mode and cadence.
+
+Save-state preflight recognizes complete legacy and current 90 Hz
+images. A legacy save retains its original continuous patch
+words after load. The Linux tests switched from a current save
+to legacy and back in the same instance and verified the active
+patch words after each of 16 outputs per switch. Both upstream
+and the candidate retain the four-output Vulkan restore transient
+observed at the School checkpoint.
+
 Support for one feature does not imply every enhancement or tier. Unknown code,
 archive tables, modules or ownership decline the corresponding enhanced path.
 
