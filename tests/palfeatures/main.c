@@ -22,6 +22,13 @@ int main(void)
    assert(lrps2_patch_manager_game_pal_hz(index,fps)==fps);
    assert(word(p,n,0xf8478u)==(0x24030000u|fps));
    assert(word(p,n,0xf8728u)==0x24420032u);
+   /* Preserve the previous endpoint on intermediate render-only passes.
+    * Both outcomes continue at F8D08. Only a taken BNEL runs the store. */
+   assert(word(p,n,0xf8490u)==0xac620000u);
+   assert(word(p,n,0xf8b58u)==0x3c020010u);
+   assert(word(p,n,0xf8b60u)==0x8c41ff30u);
+   assert(word(p,n,0xf8d00u)==0x54200001u);
+   assert(word(p,n,0xf8d04u)==0xadac0000u);
    /* Render-derived floor matrices must keep their live owner. */
    assert(word(p,n,0xf8710u)==0u);
    assert(word(p,n,0xf8b94u)==0x12e30066u);

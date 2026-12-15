@@ -853,3 +853,28 @@ build reached School, displayed the pause menu for all 16 paused samples,
 and showed it on none of the 32 surrounding samples. With drive timing
 at normal speed, wait for the intro and READY to finish before sending
 the corresponding inputs. This test does not identify a driver overrun.
+
+### Europe 1.00 and 2.00 motion history
+
+At 120 Hz, several displayed frames can share one 50 Hz game tick.
+The packed pose loop copied the current endpoint into previous history
+on the first hold. Later outputs then interpolated between identical
+positions. Skipping every history write also fails because history goes
+stale. Read the scheduler decision at 0xFFF30 once before the loop and
+run the history store only when simulation will advance. Both paths
+continue at 0xF8D08. This change is confined to the six unlocked PAL
+tables. Native 50 Hz and all NTSC tables retain their original code.
+
+Test in School daytime Practice with Cable AUTO (MAX FX). Compare both
+fighters at the first SPR1 submission against the previous and current
+tick endpoints at the recorded phase. Check GIF and VIF1 submissions
+as well. A moving background can make every output hash unique even
+when a fighter snaps to the next tick too soon.
+
+Across 71 outputs per revision and rate (50, 60, 90 and 120 Hz), the
+largest measured root error was below 0.00013 game units, down from
+23.5 at 120 Hz. The sampled joint angle error stayed below 0.001 degree.
+All 71 post-frame endpoints matched the old captures at 50 and 120 Hz.
+The pause panel was visible in all 16 paused samples and absent in the
+32 surrounding samples in each run. These checks cover this Practice
+route and the sampled transforms only.
