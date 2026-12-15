@@ -424,3 +424,63 @@ int pgs_scanout_raw_circuit(const uint32_t *width, const uint32_t *height, uint3
 		return 2;
 	return 0;
 }
+
+int pgs_scanout_viewport(const pgs_crtc_rect *rect, int high_resolution, uint32_t scale_x_log2, uint32_t scale_y_log2,
+	int field_aware_phase0, float *viewport)
+{
+	if (!rect->width || !rect->height)
+		return 0;
+	viewport[0] = (float)rect->x;
+	viewport[1] = (float)rect->y;
+	viewport[2] = (float)rect->width;
+	viewport[3] = (float)rect->height;
+	if (high_resolution)
+	{
+		const float sx = (float)(1u << scale_x_log2), sy = (float)(1u << scale_y_log2);
+		viewport[0] *= sx;
+		viewport[1] *= sy;
+		viewport[2] *= sx;
+		viewport[3] *= sy;
+		/* the offset between the two fields */
+		if (field_aware_phase0)
+			viewport[1] -= (float)(1u << (scale_y_log2 - 1));
+	}
+	return 1;
+}
+
+void pgs_extwrite_setup(uint64_t extbuf, uint64_t extdata, uint32_t scanout_width, uint32_t scanout_height,
+	uint32_t divider, pgs_extwrite_push *push)
+{
+	/* EXTBUF: EXBP 0:14, EXBW 14:6, WFFMD 22, EMODA 23:2, EMODC 25:2,
+	 * WDX 32:11, WDY 43:11; EXTDATA: SMPH 23:4, SMPV 27:2, WW 32:12,
+	 * WH 44:11 */
+	const uint32_t smph = (uint32_t)(extdata >> 23) & 15u, smpv = (uint32_t)(extdata >> 27) & 3u;
+	const uint32_t max_width = (scanout_width * divider + smph) / (smph + 1);
+	const uint32_t max_height = (scanout_height + smpv) / (smpv + 1);
+
+	/* (not by the clock divider, it seems) */
+	push->resolution[0] = ((uint32_t)(extdata >> 32) & 0xfffu) + 1;
+	push->resolution[1] = ((uint32_t)(extdata >> 44) & 0x7ffu) + 1;
+	push->wdx = (uint32_t)(extbuf >> 32) & 0x7ffu;
+	push->wdy = (uint32_t)(extbuf >> 43) & 0x7ffu;
+	push->exbp = (uint32_t)extbuf & 0x3fffu;
+	push->exbw = (uint32_t)(extbuf >> 14) & 63u;
+	push->wffmd = (uint32_t)(extbuf >> 22) & 1u;
+	push->emoda = (uint32_t)(extbuf >> 23) & 3u;
+	push->emodc = (uint32_t)(extbuf >> 25) & 3u;
+
+	/* WFFMD 0: WH lines written interlaced; doubling fills the blanks */
+	if (!push->wffmd)
+		push->resolution[1] *= 2;
+
+	if (push->resolution[0] > max_width)
+		push->resolution[0] = max_width;
+	if (push->resolution[1] > max_height)
+		push->resolution[1] = max_height;
+
+	/* (SX and SY not taken into account) */
+	push->uv_base[0] = 0.5f / (float)push->resolution[0];
+	push->uv_base[1] = 0.5f / (float)push->resolution[1];
+	push->uv_scale[0] = (float)(smph + 1) / (float)(scanout_width * divider);
+	push->uv_scale[1] = (float)(smpv + 1) / (float)scanout_height;
+}

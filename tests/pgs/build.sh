@@ -82,6 +82,8 @@
 #   vsync's CRTC circuit code
 # pgs_scanout_width_equiv : pgs_scanout_sampling_rate, pgs_scanout_adapt_width and
 #   pgs_scanout_raw_circuit (pgs_scanout.c) against vsync's code for them
+# pgs_scanout_merge_equiv : pgs_scanout_viewport and pgs_extwrite_setup (pgs_scanout.c)
+#   against vsync's circuit viewports and EXTWRITE push constants
 #                     and its state vector: what a draw's registers make
 #                     of its primitives' state, texture words and record.
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
@@ -310,7 +312,9 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_crtc_equiv"
 	$CXX -O2 -std=c++17 -ffp-contract=off $ISA $INC -o "$DIR/pgs_scanout_width_equiv" "$DIR/pgs_scanout_width_equiv.cpp" "$DIR/pgs_scanout.o" -lm
 	"$DIR/pgs_scanout_width_equiv"
-	rm -f "$DIR/pgs_scanout.o" "$DIR/pgs_scanout_equiv" "$DIR/pgs_crtc_equiv" "$DIR/pgs_scanout_width_equiv"
+	$CXX -O2 -std=c++17 -ffp-contract=off $ISA $INC -o "$DIR/pgs_scanout_merge_equiv" "$DIR/pgs_scanout_merge_equiv.cpp" "$DIR/pgs_scanout.o" -lm
+	"$DIR/pgs_scanout_merge_equiv"
+	rm -f "$DIR/pgs_scanout.o" "$DIR/pgs_scanout_equiv" "$DIR/pgs_crtc_equiv" "$DIR/pgs_scanout_width_equiv" "$DIR/pgs_scanout_merge_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
 	"$DIR/pgs_palette_memo_equiv"
@@ -411,7 +415,9 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_crtc_equiv" 200000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -ffp-contract=off -static $INC -o "$DIR/a_pgs_scanout_width_equiv" "$DIR/pgs_scanout_width_equiv.cpp" "$DIR/a_pgs_scanout.o" -lm
 	qemu-aarch64 "$DIR/a_pgs_scanout_width_equiv" 200000
-	rm -f "$DIR/a_pgs_scanout.o" "$DIR/a_pgs_scanout_equiv" "$DIR/a_pgs_crtc_equiv" "$DIR/a_pgs_scanout_width_equiv"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -ffp-contract=off -static $INC -o "$DIR/a_pgs_scanout_merge_equiv" "$DIR/pgs_scanout_merge_equiv.cpp" "$DIR/a_pgs_scanout.o" -lm
+	qemu-aarch64 "$DIR/a_pgs_scanout_merge_equiv" 200000
+	rm -f "$DIR/a_pgs_scanout.o" "$DIR/a_pgs_scanout_equiv" "$DIR/a_pgs_crtc_equiv" "$DIR/a_pgs_scanout_width_equiv" "$DIR/a_pgs_scanout_merge_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500

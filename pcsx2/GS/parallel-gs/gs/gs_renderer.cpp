@@ -5180,29 +5180,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		cmd.set_program(blit_quad);
 		cmd.set_texture(0, 0, circuit2->get_view(), Vulkan::StockSampler::LinearClamp);
 
-		if (crtc_rects[1].extent.width && crtc_rects[1].extent.height)
+		VkViewport vp = {};
+		vp.maxDepth = 1.0f;
+		if (pgs_scanout_viewport(reinterpret_cast<const pgs_crtc_rect *>(&crtc_rects[1]), high_resolution_scanout,
+		                         scanout_scale_x_log2, scanout_scale_y_log2, field_aware_rendering && !info.phase,
+		                         &vp.x))
 		{
-			VkViewport vp = {};
-			vp.x = float(crtc_rects[1].offset.x);
-			vp.y = float(crtc_rects[1].offset.y);
-			vp.width = float(crtc_rects[1].extent.width);
-			vp.height = float(crtc_rects[1].extent.height);
-			vp.minDepth = 0.0f;
-			vp.maxDepth = 1.0f;
-
-			if (high_resolution_scanout)
-			{
-				const float hrs_scale_x = float(1u << scanout_scale_x_log2);
-				const float hrs_scale_y = float(1u << scanout_scale_y_log2);
-				vp.x *= hrs_scale_x;
-				vp.y *= hrs_scale_y;
-				vp.width *= hrs_scale_x;
-				vp.height *= hrs_scale_y;
-
-				if (field_aware_rendering && !info.phase)
-					vp.y -= float(1u << (scanout_scale_y_log2 - 1));
-			}
-
 			cmd.set_viewport(vp);
 
 			cmd.draw(3);
@@ -5214,29 +5197,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		cmd.set_program(blit_quad);
 		cmd.set_texture(0, 0, circuit1->get_view(), Vulkan::StockSampler::LinearClamp);
 
-		if (crtc_rects[0].extent.width && crtc_rects[0].extent.height)
+		VkViewport vp = {};
+		vp.maxDepth = 1.0f;
+		if (pgs_scanout_viewport(reinterpret_cast<const pgs_crtc_rect *>(&crtc_rects[0]), high_resolution_scanout,
+		                         scanout_scale_x_log2, scanout_scale_y_log2, field_aware_rendering && !info.phase,
+		                         &vp.x))
 		{
-			VkViewport vp = {};
-			vp.x = float(crtc_rects[0].offset.x);
-			vp.y = float(crtc_rects[0].offset.y);
-			vp.width = float(crtc_rects[0].extent.width);
-			vp.height = float(crtc_rects[0].extent.height);
-			vp.minDepth = 0.0f;
-			vp.maxDepth = 1.0f;
-
-			if (high_resolution_scanout)
-			{
-				const float hrs_scale_x = float(1u << scanout_scale_x_log2);
-				const float hrs_scale_y = float(1u << scanout_scale_y_log2);
-				vp.x *= hrs_scale_x;
-				vp.y *= hrs_scale_y;
-				vp.width *= hrs_scale_x;
-				vp.height *= hrs_scale_y;
-
-				if (field_aware_rendering && !info.phase)
-					vp.y -= float(1u << (scanout_scale_y_log2 - 1));
-			}
-
 			cmd.set_viewport(vp);
 
 			if (MMOD == PMODEBits::MMOD_ALPHA_ALP)
@@ -5290,78 +5256,38 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		cmd.set_specialization_constant(0, vram_size - 1);
 		cmd.set_specialization_constant(1, uint32_t(can_potentially_super_sample()));
 
-		struct Registers
-		{
-			uvec2 resolution;
-			uint wdx;
-			uint wdy;
-			vec2 uv_base;
-			vec2 uv_scale;
-			uint exbp;
-			uint exbw;
-			uint wffmd;
-			uint emoda;
-			uint emodc;
-		} push = {};
-
-		// It seems like we should not use clock divider here ... ?
-		push.resolution.x = priv.extdata.WW + 1;
-		push.resolution.y = priv.extdata.WH + 1;
-		push.wdx = priv.extbuf.WDX;
-		push.wdy = priv.extbuf.WDY;
-		push.exbp = priv.extbuf.EXBP;
-		push.exbw = priv.extbuf.EXBW;
-		push.wffmd = priv.extbuf.WFFMD;
-		push.emoda = priv.extbuf.EMODA;
-		push.emodc = priv.extbuf.EMODC;
-
-		// When WFFMD is 0, it seems like we should treat it as number of lines to write
-		// in an interlaced fashion. Just doubling the output resolution to fill in the blanks should work?
-		if (!priv.extbuf.WFFMD)
-			push.resolution.y *= 2;
-
 		cmd.set_storage_buffer(0, 0, *buffers.gpu);
 		const Vulkan::ImageView *view = nullptr;
 
 		uint32_t scanout_width = real_mode_width;
 		uint32_t scanout_height = merged->get_height();
 
+		// The circuit read back: the merged image, or circuit 2 or 1 if read.
 		if (priv.extbuf.FBIN == 0)
 			view = &merged->get_view();
 		else if (circuit2)
 			view = &circuit2->get_view();
-		else
+		else if (circuit1)
 			view = &circuit1->get_view();
 
 		// Not sure what should happen if we haven't enabled the output circuit.
 		if (view)
 		{
-			// I've seen cases of WW/WH assuming that we need a clock divider, and other cases where games don't ...
-			// Most likely the missing clock-divider is just a game bug and the hardware stops doing feedback writes
-			// when the scanout is done. So the correct solution, might simply be to clamp the resolution.
-			uint32_t max_feedback_width =
-					(scanout_width * clock_divider + priv.extdata.SMPH) / (priv.extdata.SMPH + 1);
-			uint32_t max_feedback_height =
-					(scanout_height + priv.extdata.SMPV) / (priv.extdata.SMPV + 1);
-
-			push.resolution.x = std::min<uint32_t>(push.resolution.x, max_feedback_width);
-			push.resolution.y = std::min<uint32_t>(push.resolution.y, max_feedback_height);
+			// The window, clamped to what the scanout feeds (pgs_scanout.c).
+			static_assert(sizeof(pgs_extwrite_push) == 13 * sizeof(uint32_t), "the extwrite shader's registers");
+			pgs_extwrite_push push;
+			pgs_extwrite_setup(pgs_reg_bits(priv.extbuf), pgs_reg_bits(priv.extdata), scanout_width, scanout_height,
+			                   clock_divider, &push);
 
 			PageRect write_rect = compute_page_rect(priv.extbuf.EXBP, priv.extbuf.WDX, priv.extbuf.WDY,
-			                                    push.resolution.x, push.resolution.y,
+			                                    push.resolution[0], push.resolution[1],
 			                                    priv.extbuf.EXBW, PSMCT32);
 			tracker.mark_external_write(write_rect);
-
-			// TODO: Consider SX, SY.
-			push.uv_base = vec2{ 0.5f / float(push.resolution.x),
-			                     0.5f / float(push.resolution.y) };
-			push.uv_scale.x = float(priv.extdata.SMPH + 1) / float(scanout_width * clock_divider);
-			push.uv_scale.y = float(priv.extdata.SMPV + 1) / float(scanout_height);
 			cmd.push_constants(&push, 0, sizeof(push));
 
 			// Is the write-back filtered at all? Probably not, but whatever.
 			cmd.set_texture(0, 1, *view, Vulkan::StockSampler::NearestClamp);
-			cmd.dispatch((push.resolution.x + 7) / 8, (push.resolution.y + 7) / 8, 1);
+			cmd.dispatch((push.resolution[0] + 7) / 8, (push.resolution[1] + 7) / 8, 1);
 			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 			            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
 			            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);

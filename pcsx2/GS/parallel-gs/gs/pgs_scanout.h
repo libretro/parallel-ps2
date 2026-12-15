@@ -142,6 +142,32 @@ void pgs_scanout_adapt_width(const uint32_t *width, const uint32_t *magh, uint32
 int pgs_scanout_raw_circuit(const uint32_t *width, const uint32_t *height, uint32_t mmod, uint32_t alp, uint32_t slbg,
 	uint32_t mode_width, uint32_t mode_height);
 
+/* Where circuit rectangle @rect is drawn in the merged image, as
+ * VkViewport's x, y, width and height in @viewport: at the scanout's
+ * scale (2^@scale_x_log2 by 2^@scale_y_log2) beyond native, half a field
+ * line up for the first field of field-aware rendering
+ * (@field_aware_phase0). Returns zero for an empty rectangle. */
+int pgs_scanout_viewport(const pgs_crtc_rect *rect, int high_resolution, uint32_t scale_x_log2, uint32_t scale_y_log2,
+	int field_aware_phase0, float *viewport);
+
+/* The EXTWRITE pass's push constants (laid out as the extwrite shader's
+ * registers): EXTBUF @extbuf's and EXTDATA @extdata's write-back window
+ * of a @scanout_width x @scanout_height scanout of clock @divider, its
+ * size clamped to what the scanout's sampling can feed (games give WW
+ * and WH with and without the divider: the hardware most likely stops
+ * writing back when the scanout ends). */
+typedef struct pgs_extwrite_push
+{
+	uint32_t resolution[2];
+	uint32_t wdx, wdy;
+	float uv_base[2];
+	float uv_scale[2];
+	uint32_t exbp, exbw, wffmd, emoda, emodc;
+} pgs_extwrite_push;
+
+void pgs_extwrite_setup(uint64_t extbuf, uint64_t extdata, uint32_t scanout_width, uint32_t scanout_height,
+	uint32_t divider, pgs_extwrite_push *push);
+
 /* Whether render pass instance @instance (of @num_prims primitives
  * @prims, @pos and @attr three vertices each) looks like a blur kernel:
  * a crude heuristic, primitives sampling one per-sample texture at more
