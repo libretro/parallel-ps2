@@ -24,6 +24,7 @@
 #include "thread_prims.hpp"
 #include "device.hpp"
 #include "render_pass.h"
+#include "pipeline_records.h"
 #include <retro_spsc.h>
 #include "format.hpp"
 #include "quirks.hpp"
@@ -64,10 +65,7 @@ static const QueueIndices queue_flush_order[] = {
 Device::Device()
 {
 	granite_device_features_init(&ext);
-	compute_records = static_cast<ComputePipelineRecord *>(
-			calloc(COMPUTE_PIPELINE_RECORDS, sizeof(ComputePipelineRecord)));
-	graphics_records = static_cast<GraphicsPipelineRecord *>(
-			calloc(GRAPHICS_PIPELINE_RECORDS, sizeof(GraphicsPipelineRecord)));
+	records = granite_pipeline_records_create();
 	cookie.store(0);
 	retro_atomic_int_init(&lock.counter, 0);
 	lock.drained_ok = retro_eventcount_init(&lock.drained);
@@ -436,31 +434,22 @@ bool Device::init_pipeline_cache(const uint8_t *data, size_t size)
 
 void Device::record_compute_pipeline(const DeferredPipelineCompile &compile)
 {
-	ComputePipelineRecord *r;
+	ComputePipelineRecord r;
 	unsigned i;
-	const uint32_t slot = compute_records_claimed.fetch_add(1);
-
-	if (!compute_records || slot >= COMPUTE_PIPELINE_RECORDS)
-		return;
-	r = &compute_records[slot];
-	r->program_hash      = compile.program->get_hash();
-	r->pipeline_hash     = compile.hash;
+	r.program_hash      = compile.program->get_hash();
+	r.pipeline_hash     = compile.hash;
 	for (i = 0; i < 3; i++)
-		r->static_words[i] = compile.static_state.words[i];
+		r.static_words[i] = compile.static_state.words[i];
 	for (i = 0; i < VULKAN_NUM_USER_SPEC_CONSTANTS; i++)
-		r->spec_constants[i] = compile.potential_static_state.spec_constants[i];
-	r->spec_masks        = compile.potential_static_state.spec_constant_mask;
-	r->subgroup_size_tag = compile.subgroup_size_tag;
-	compute_records_written.fetch_add(1);
+		r.spec_constants[i] = compile.potential_static_state.spec_constants[i];
+	r.spec_masks        = compile.potential_static_state.spec_constant_mask;
+	r.subgroup_size_tag = compile.subgroup_size_tag;
+	granite_pipeline_records_add_compute(records, &r);
 }
 
-unsigned Device::get_compute_pipeline_records(const ComputePipelineRecord **records) const
+unsigned Device::get_compute_pipeline_records(const ComputePipelineRecord **out) const
 {
-	uint32_t n = compute_records_written.load();
-	*records = compute_records;
-	if (!compute_records)
-		return 0;
-	return n < COMPUTE_PIPELINE_RECORDS ? n : COMPUTE_PIPELINE_RECORDS;
+	return granite_pipeline_records_compute(records, out);
 }
 
 bool Device::resolve_compute_pipeline_record(const ComputePipelineRecord &record,
@@ -487,35 +476,25 @@ bool Device::resolve_compute_pipeline_record(const ComputePipelineRecord &record
 
 void Device::record_graphics_pipeline(const DeferredPipelineCompile &compile)
 {
-	GraphicsPipelineRecord *r;
+	GraphicsPipelineRecord r;
 	unsigned i;
-	uint32_t slot;
-
-	slot = graphics_records_claimed.fetch_add(1);
-	if (!graphics_records || slot >= GRAPHICS_PIPELINE_RECORDS)
-		return;
-	r = &graphics_records[slot];
-	r->program_hash     = compile.program->get_hash();
-	r->pipeline_hash    = compile.hash;
-	r->render_pass_hash = compile.compatible_render_pass->get_hash();
+	r.program_hash     = compile.program->get_hash();
+	r.pipeline_hash    = compile.hash;
+	r.render_pass_hash = compile.compatible_render_pass->get_hash();
 	for (i = 0; i < 3; i++)
-		r->static_words[i] = compile.static_state.words[i];
+		r.static_words[i] = compile.static_state.words[i];
 	for (i = 0; i < VULKAN_NUM_USER_SPEC_CONSTANTS; i++)
-		r->spec_constants[i] = compile.potential_static_state.spec_constants[i];
-	r->spec_masks        = compile.potential_static_state.spec_constant_mask;
-	r->subgroup_size_tag = compile.subgroup_size_tag;
-	memcpy(r->blend_constants, compile.potential_static_state.blend_constants, sizeof(r->blend_constants));
-	r->pass = compile.compatible_render_pass->get_signature();
-	graphics_records_written.fetch_add(1);
+		r.spec_constants[i] = compile.potential_static_state.spec_constants[i];
+	r.spec_masks        = compile.potential_static_state.spec_constant_mask;
+	r.subgroup_size_tag = compile.subgroup_size_tag;
+	memcpy(r.blend_constants, compile.potential_static_state.blend_constants, sizeof(r.blend_constants));
+	r.pass = compile.compatible_render_pass->get_signature();
+	granite_pipeline_records_add_graphics(records, &r);
 }
 
-unsigned Device::get_graphics_pipeline_records(const GraphicsPipelineRecord **records) const
+unsigned Device::get_graphics_pipeline_records(const GraphicsPipelineRecord **out) const
 {
-	uint32_t n = graphics_records_written.load();
-	*records = graphics_records;
-	if (!graphics_records)
-		return 0;
-	return n < GRAPHICS_PIPELINE_RECORDS ? n : GRAPHICS_PIPELINE_RECORDS;
+	return granite_pipeline_records_graphics(records, out);
 }
 
 /* A 1x1 attachment of @format: what a listed pass is made from again. */
@@ -586,84 +565,31 @@ bool Device::resolve_graphics_pipeline_record(const GraphicsPipelineRecord &reco
 	return compile.hash == record.pipeline_hash;
 }
 
-/* What goes through a handoff queue, whole: written in one release,
- * read once all of it is there. */
-struct BuiltPipeline
+/* The handoff (pipeline_records.c): what it collects goes to its
+ * program's staged set. */
+static void stage_built_pipeline(void *program, uint64_t hash, granite_pipeline pipeline, void *)
 {
-	Program *program;
-	Util::Hash hash;
-	Pipeline pipeline;
-};
+	static_cast<Program *>(program)->stage_pipeline(hash, pipeline);
+}
 
 bool Device::open_pipeline_handoff(unsigned num_builders, const size_t *jobs)
 {
-	unsigned i;
-
-	close_pipeline_handoff();
-	if (!num_builders)
-		return true;
-	handoff = static_cast<retro_spsc_t *>(calloc(num_builders, sizeof(retro_spsc_t)));
-	if (!handoff)
-		return false;
-	for (i = 0; i < num_builders; i++)
-	{
-		if (!retro_spsc_init(&handoff[i], (jobs[i] ? jobs[i] : 1) * sizeof(BuiltPipeline)))
-		{
-			while (i--)
-				retro_spsc_free(&handoff[i]);
-			free(handoff);
-			handoff = nullptr;
-			return false;
-		}
-	}
-	num_handoff = num_builders;
-	return true;
+	return granite_pipeline_handoff_open(&handoff, num_builders, jobs, stage_built_pipeline, nullptr) != 0;
 }
 
 void Device::hand_over_pipeline(unsigned builder, Program *program, Util::Hash hash, const Pipeline &pipeline)
 {
-	BuiltPipeline built;
-
-	/* (sized for every job the builder has: only a builder handing over
-	 * more than it was dealt finds it full, and then the miss builds) */
-	if (builder >= num_handoff || retro_spsc_write_avail(&handoff[builder]) < sizeof(built))
-	{
-		table->vkDestroyPipeline(device, pipeline.pipeline, nullptr);
-		return;
-	}
-	built.program  = program;
-	built.hash     = hash;
-	built.pipeline = pipeline;
-	retro_spsc_write(&handoff[builder], &built, sizeof(built));
+	granite_pipeline_handoff_give(&handoff, builder, program, hash, pipeline, device, table);
 }
 
 void Device::collect_built_pipelines()
 {
-	unsigned i;
-
-	for (i = 0; i < num_handoff; i++)
-	{
-		BuiltPipeline built;
-		while (retro_spsc_read_avail(&handoff[i]) >= sizeof(built))
-		{
-			retro_spsc_read(&handoff[i], &built, sizeof(built));
-			built.program->stage_pipeline(built.hash, built.pipeline);
-		}
-	}
+	granite_pipeline_handoff_collect(&handoff, stage_built_pipeline, nullptr);
 }
 
 void Device::close_pipeline_handoff()
 {
-	unsigned i;
-
-	if (!handoff)
-		return;
-	collect_built_pipelines();
-	for (i = 0; i < num_handoff; i++)
-		retro_spsc_free(&handoff[i]);
-	free(handoff);
-	handoff     = nullptr;
-	num_handoff = 0;
+	granite_pipeline_handoff_close(&handoff, stage_built_pipeline, nullptr);
 }
 
 size_t Device::get_pipeline_cache_size()
@@ -1404,10 +1330,8 @@ Device::~Device()
 
 	if (table)
 		table->vkDestroyPipelineCache(device, legacy_pipeline_cache, nullptr);
-	free(compute_records);
-	compute_records = nullptr;
-	free(graphics_records);
-	graphics_records = nullptr;
+	granite_pipeline_records_free(records);
+	records = nullptr;
 
 
 	deinit_timeline_semaphores();

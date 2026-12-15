@@ -153,16 +153,10 @@ public:
 	 * by its hash, the state words, the specialisation constants and the
 	 * subgroup tag. What a thread recording commands took on a miss is
 	 * kept here for the next device to build ahead. */
-	struct ComputePipelineRecord
-	{
-		uint64_t program_hash;
-		uint64_t pipeline_hash;
-		uint32_t static_words[3];
-		uint32_t spec_constants[VULKAN_NUM_USER_SPEC_CONSTANTS];
-		uint32_t spec_masks;       /* the specialisation constant mask */
-		uint32_t subgroup_size_tag;
-	};
-	enum { COMPUTE_PIPELINE_RECORDS = 4096 };
+	/* (pipeline_records.h: what the pipeline list on disk holds) */
+	typedef granite_compute_pipeline_record ComputePipelineRecord;
+
+	enum { COMPUTE_PIPELINE_RECORDS = GRANITE_COMPUTE_PIPELINE_RECORDS };
 	void record_compute_pipeline(const DeferredPipelineCompile &compile);
 	/* The records made so far; only while no thread records any. */
 	unsigned get_compute_pipeline_records(const ComputePipelineRecord **records) const;
@@ -175,19 +169,9 @@ public:
 	 * render pass by its key and by what it is made from,
 	 * the state words, blend and specialisation constants and the
 	 * vertex layout. */
-	struct GraphicsPipelineRecord
-	{
-		uint64_t program_hash;
-		uint64_t pipeline_hash;
-		uint64_t render_pass_hash;
-		uint32_t static_words[3];
-		uint32_t spec_constants[VULKAN_NUM_USER_SPEC_CONSTANTS];
-		uint32_t spec_masks;       /* the specialisation constant mask */
-		uint32_t subgroup_size_tag;
-		uint32_t blend_constants[4]; /* the floats' bits */
-		RenderPassSignature pass;
-	};
-	enum { GRAPHICS_PIPELINE_RECORDS = 1024 };
+	typedef granite_graphics_pipeline_record GraphicsPipelineRecord;
+
+	enum { GRAPHICS_PIPELINE_RECORDS = GRANITE_GRAPHICS_PIPELINE_RECORDS };
 
 	/* Pipelines built ahead go from each thread that builds them to the
 	 * one thread recording commands through a queue of that thread's
@@ -528,14 +512,9 @@ private:
 
 	VkPipelineCache legacy_pipeline_cache = VK_NULL_HANDLE;
 
-	ComputePipelineRecord *compute_records = nullptr;
-	PGS::atomic_uint32_t compute_records_claimed;
-	PGS::atomic_uint32_t compute_records_written;
-	::retro_spsc *handoff = nullptr;
-	unsigned num_handoff = 0;
-	GraphicsPipelineRecord *graphics_records = nullptr;
-	PGS::atomic_uint32_t graphics_records_claimed;
-	PGS::atomic_uint32_t graphics_records_written;
+	/* (pipeline_records.c) */
+	granite_pipeline_records *records = nullptr;
+	granite_pipeline_handoff handoff = {};
 
 	std::function<void ()> queue_lock_callback;
 	std::function<void ()> queue_unlock_callback;

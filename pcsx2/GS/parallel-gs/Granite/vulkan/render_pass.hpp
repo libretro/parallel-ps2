@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "pipeline_records.h"
 #include "thread_prims.hpp"
 #include "cookie.hpp"
 #include "hash.hpp"
@@ -47,12 +48,8 @@ struct RenderPassInfo
 /* What a compatible render pass is made from, without its images: the
  * attachment formats and sample counts. Compatibility goes by these
  * alone, so 1x1 stand-ins for the attachments make the same pass again. */
-struct RenderPassSignature
-{
-	uint32_t formats[VULKAN_NUM_ATTACHMENTS];
-	uint32_t samples[VULKAN_NUM_ATTACHMENTS];
-	uint32_t num_color;
-};
+/* (pipeline_records.h: the pipeline list on disk holds it) */
+typedef granite_render_pass_signature RenderPassSignature;
 
 class RenderPass : public HashedObject<RenderPass>, public NoCopyNoMove
 {
