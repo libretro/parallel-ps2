@@ -41,7 +41,9 @@
  * VN_COUNT_PIPELINES counts the pipelines the core builds by the thread
  * that builds them - its compile threads are named PGS-Compile - and the
  * longest frame after the first (Linux: thread names), and the graphics
- * ones apart. VN_OPTIONS sets core options, "key=value;key=value", and
+ * ones apart. One built by another thread outside the frames - the
+ * loading thread, which builds with the compile threads while it waits
+ * for the first passes - is counted apart from those the frames build. VN_OPTIONS sets core options, "key=value;key=value", and
  * VN_OPTIONS_AT "run:key=value;..." changes them at a retro_run.
  * VN_HEAP_FLAT=n has the heap checked over n retro_runs once the core's
  * pipeline builders are done (see vn_heap_frame; Linux, glibc).
@@ -180,7 +182,7 @@ static PFN_vkGetDeviceProcAddr       vn_real_gdpa;
 
 static PFN_vkCreateComputePipelines  vn_real_ccp;
 static PFN_vkCreateGraphicsPipelines vn_real_cgp;
-static long vn_pipes_frame, vn_pipes_compile;
+static long vn_pipes_frame, vn_pipes_compile, vn_pipes_load;
 static long vn_gfx_frame, vn_gfx_compile;
 static PFN_vkCmdSetBlendConstants vn_real_sbc;
 static long vn_blend_sets;
@@ -202,6 +204,8 @@ static void vn_count_pipes(uint32_t n, int graphics)
 		if (graphics)
 			__sync_fetch_and_add(&vn_gfx_compile, (long)n);
 	}
+	else if (!vn_in_frames)
+		__sync_fetch_and_add(&vn_pipes_load, (long)n);
 	else
 	{
 		__sync_fetch_and_add(&vn_pipes_frame, (long)n);
@@ -2261,6 +2265,8 @@ int main(int argc, char** argv)
 		}
 		if (getenv("VN_TIMING"))
 			printf("  first frame: %.2f ms, longest frame after the first: %.2f ms\n", first, longest);
+		if (getenv("VN_COUNT_PIPELINES"))
+			printf("  pipelines: %ld built on the loading thread before the frames\n", vn_pipes_read(&vn_pipes_load));
 		if (getenv("VN_COUNT_PIPELINES"))
 			printf("  pipelines: %ld built on the frame's threads, %ld on compile threads; longest frame after the first %.2f ms\n",
 				vn_pipes_read(&vn_pipes_frame), vn_pipes_read(&vn_pipes_compile), longest);

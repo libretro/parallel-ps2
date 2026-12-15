@@ -7,9 +7,10 @@
 #
 # A first run starts with an empty cache directory, builds none on the
 # frame's threads either - every pass a frame dispatches, and the plain
-# shading variants at each rate, are built on the compile threads before
-# the device is handed over - and writes the list of the pipelines the
-# frames took. The driver's cache file is then
+# shading variants at each rate, are built before the device is handed
+# over, on the compile threads and on the loading thread while it waits
+# for them (built while loading, those are not the frames') - and writes
+# the list of the pipelines the frames took. The driver's cache file is then
 # deleted, as a driver update makes it useless, and the next run must
 # build none on the frame's threads, compute or graphics: the list and the
 # compile threads give it every one, the GS memory the case leaves is the
