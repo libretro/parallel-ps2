@@ -144,17 +144,52 @@ static const early_menu_profile *early_menu(const early_fps_profile *p)
 #define CROWD_OLD    0x34428B08u
 #define CROWD_NEW    0x34428AF8u
 
+#include "early_pose/damage_generated.h"
+#define DAMAGE_CALL_SITE 0xE1554u
+#define DAMAGE_BEGIN 0xE6000u
+#define DAMAGE_SCRATCH 0xE68C0u
+#define DAMAGE_END 0xE68CCu
+
+static const uint32_t *damage_words(const early_fps_profile *p,size_t *count)
+{
+ if(p->crc==0x40DA9BB8u)
+ {
+  *count=sizeof(damage_120)/sizeof(damage_120[0]);
+  return damage_120;
+ }
+ *count=sizeof(damage_200)/sizeof(damage_200[0]);
+ return damage_200;
+}
+static uint32_t damage_call(const early_fps_profile *p)
+{
+ return p->crc==0x40DA9BB8u?DAMAGE_CALL_120:DAMAGE_CALL_200;
+}
+static int damage_present(const early_fps_profile *p,const unsigned char *ram)
+{
+ return early_word(ram,DAMAGE_CALL_SITE)==damage_call(p);
+}
+static int damage_valid(const early_fps_profile *p,const unsigned char *ram)
+{
+ size_t i,n;
+ const uint32_t *words=damage_words(p,&n);
+ if(!damage_present(p,ram))return early_zero(ram,DAMAGE_BEGIN,DAMAGE_END);
+ for(i=0;i<n;i++)
+  if(early_word(ram,DAMAGE_BEGIN+(uint32_t)i*4u)!=words[i])return 0;
+ return early_zero(ram,DAMAGE_BEGIN+(uint32_t)n*4u,DAMAGE_SCRATCH);
+}
 static int early_image(const early_fps_profile *p,const unsigned char *ram)
 {
  const early_menu_profile *m=early_menu(p);
  size_t i;
  int installed=early_word(ram,m->first)==MENU_SHIM_CALL;
  int old_crowd=p->crc==0x844B58EEu && early_word(ram,CROWD_FIRST)==CROWD_OLD;
+ if(!damage_valid(p,ram))return 0;
  for(i=0;i<p->image_words;i++)
  {
   uint32_t a=0xE1000u+(uint32_t)i*4u;
   uint32_t expected=(installed && (a==m->first || a==m->second))?MENU_SHIM_CALL:p->image[i];
   if(old_crowd && (a==CROWD_FIRST || a==CROWD_SECOND))expected=CROWD_OLD;
+  if(a==DAMAGE_CALL_SITE && damage_present(p,ram))expected=damage_call(p);
   if(early_word(ram,a)!=expected)return 0;
  }
  if(installed)
@@ -199,6 +234,11 @@ static int early_hooks(const early_fps_profile *p,const unsigned char *ram,int i
  for(i=0;i<p->hook_count;i++)
  {
   const early_fps_word *w=&p->hooks[i];
+  if(installed && i+1u==p->hook_count && !damage_present(p,ram))
+  {
+   if(early_word(ram,w->address)!=w->original)return 0;
+   continue;
+  }
   if(original_pair && (w->address==p->movie_field || w->address==p->movie_field+4u))continue;
   if(early_word(ram,w->address)!=early_hook_word(p,w,installed,display))return 0;
  }
@@ -230,6 +270,7 @@ static int early_state_fields(const early_fps_profile *p,const unsigned char *ra
 }
 static int early_owned(const early_fps_profile *p,const unsigned char *ram,unsigned fps,int after_display)
 {
+ if(fps!=120u && damage_present(p,ram))return 0;
  return early_owner_contract(p,ram) && early_image(p,ram) &&
   early_hooks(p,ram,1,after_display) && early_state_fields(p,ram,fps);
 }
@@ -282,6 +323,23 @@ static void early_write(const unsigned char *ram,void (*write_word)(uint32_t,uin
 {
  if(early_word(ram,a)!=v)write_word(a,v);
 }
+/* Install only after full legacy or retail preflight. Existing extended
+ * states keep their live capture words and saved return addresses. */
+static void damage_install(const early_fps_profile *p,const unsigned char *ram,
+ void (*write_word)(uint32_t,uint32_t),unsigned fps)
+{
+ size_t i,n;
+ const uint32_t *words=damage_words(p,&n);
+ const early_fps_word *hook=&p->hooks[p->hook_count-1u];
+ for(i=0;i<n;i++)
+  early_write(ram,write_word,DAMAGE_BEGIN+(uint32_t)i*4u,fps==120u?words[i]:0);
+ for(i=0;i<3u;i++)early_write(ram,write_word,DAMAGE_SCRATCH+(uint32_t)i*4u,0);
+ if(fps==120u)
+ {
+  early_write(ram,write_word,DAMAGE_CALL_SITE,damage_call(p));
+  early_write(ram,write_word,hook->address,hook->patched);
+ }
+}
 int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram,size_t size,
  void (*write_word)(uint32_t address,uint32_t value),int boot)
 {
@@ -312,6 +370,7 @@ int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram
    early_write(ram,write_word,CROWD_SECOND,CROWD_NEW);
   }
   early_menu_install(p,fps,ram,write_word);
+  if(fps==120u && !damage_present(p,ram))damage_install(p,ram,write_word,fps);
   display=early_word(ram,EARLY_DISPLAY_TAG);
   for(i=0;i<p->hook_count;i++)
    if(p->hooks[i].address==p->movie_field || p->hooks[i].address==p->movie_field+4u)
@@ -334,7 +393,8 @@ int lrps2_ttt_early_fps_apply(uint32_t crc,unsigned fps,const unsigned char *ram
  early_write(ram,write_word,EARLY_PRESENT_READY,early_word(ram,p->crc==0x40DA9BB8u?0x698D58u:0x699258u)==1u);
  early_write(ram,write_word,EARLY_RENDER_ACCEPTED,1);
  early_write(ram,write_word,0xE716Cu,(early_word(ram,p->crc==0x40DA9BB8u?0x89A294u:0x89A794u)&1u)|((early_word(ram,p->crc==0x40DA9BB8u?0x89A288u:0x89A788u)&1u)<<1));
- for(i=0;i<p->hook_count;i++)
+ for(i=0;i+1u<p->hook_count;i++)
   early_write(ram,write_word,p->hooks[i].address,early_hook_word(p,&p->hooks[i],1,display));
+ damage_install(p,ram,write_word,fps);
  return 1;
 }

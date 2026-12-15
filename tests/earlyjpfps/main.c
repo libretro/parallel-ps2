@@ -78,6 +78,39 @@ int main(int argc,char **argv)
  /* Complete known image + freshly reloaded retail text is boot-only. */
  for(i=0;i<p->hook_count;i++)put(p->hooks[i].address,p->hooks[i].original);
  assert(!lrps2_ttt_early_fps_state_preflight(crc,hz,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_boot_preflight(crc,120,test_ram,EARLY_RAM_MIN));assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,1));assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+ {
+  const early_fps_word *hook=&p->hooks[p->hook_count-1u];
+  unsigned char *current=(unsigned char*)malloc(EARLY_RAM_MIN);
+  assert(current && damage_present(p,test_ram));
+  memcpy(current,test_ram,EARLY_RAM_MIN);
+  before=writes;
+  for(a=DAMAGE_BEGIN;a<DAMAGE_SCRATCH;a+=4u)
+  {
+   v=early_word(test_ram,a);
+   put(a,v^1u);
+   assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+   assert(!lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+   assert(writes==before);
+   put(a,v);
+  }
+  put(hook->address,hook->original);
+  assert(!lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  put(DAMAGE_CALL_SITE,p->image[(DAMAGE_CALL_SITE-0xE1000u)/4u]);
+  assert(!lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  memset(test_ram+DAMAGE_BEGIN,0,DAMAGE_END-DAMAGE_BEGIN);
+  put(hook->address,hook->patched);
+  assert(!lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(writes==before);
+  put(hook->address,hook->original);
+  assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(!memcmp(current,test_ram,EARLY_RAM_MIN));
+  put(DAMAGE_SCRATCH+4u,1234u);
+  before=writes;
+  assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+  assert(writes==before && early_word(test_ram,DAMAGE_SCRATCH+4u)==1234u);
+  free(current);
+ }
  put(p->state,p->magic);put(p->state+4u,120);put(p->state+8u,30);put(p->state+12u,0);put(EARLY_ACTIVE,0);assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));put(p->state+8u,0);put(p->state+12u,1);put(EARLY_ACTIVE,1);
  before=writes;assert(!lrps2_ttt_early_fps_apply(crc,0,test_ram,EARLY_RAM_MIN,write_test,0));assert(writes==before);
  for(i=0;i<p->hook_count;i++)put(p->hooks[i].address,p->hooks[i].original);

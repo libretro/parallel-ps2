@@ -549,6 +549,7 @@ static const early_fps_word early_120_hooks[] = {
  {0x0045B750u,0x0002137Au,0x8C427148u},
  {0x00455E58u,0xDC620000u,0xDC620000u},
  {0x00455E60u,0x0002137Au,0x0002137Au},
+ {0x0043A490u,0x0C120F2Eu,0x0C03980Du},
 };
 static const early_fps_word early_120_owners[] = {
  {0x00082000u,0x00000000u,0x00000000u},
@@ -1150,6 +1151,7 @@ static const early_fps_word early_200_hooks[] = {
  {0x0045BB10u,0x0002137Au,0x8C427148u},
  {0x00456218u,0xDC620000u,0xDC620000u},
  {0x00456220u,0x0002137Au,0x0002137Au},
+ {0x00439C78u,0x0C121056u,0x0C03980Du},
 };
 static const early_fps_word early_200_owners[] = {
  {0x00082000u,0x00000000u,0x00000000u},

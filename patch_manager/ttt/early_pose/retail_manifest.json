@@ -164,6 +164,12 @@
         "address": 4546144,
         "old": 136058,
         "new": 136058
+      },
+      {
+        "address": 4433040,
+        "old": 202510126,
+        "symbol": "ttt_early_damage_capture",
+        "opcode": 201326592
       }
     ],
     "owners": [
@@ -604,6 +610,12 @@
         "address": 4547104,
         "old": 136058,
         "new": 136058
+      },
+      {
+        "address": 4430968,
+        "old": 202510422,
+        "symbol": "ttt_early_damage_capture",
+        "opcode": 201326592
       }
     ],
     "owners": [

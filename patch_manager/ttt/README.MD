@@ -674,3 +674,35 @@ distinct from compiled mutants. Original retail-word and assembled-UI checks
 are retained. This bounded Vulkan case does not qualify every renderer,
 stage, BIOS, playthrough or Real FPS simulation mode. No installed core,
 options, media or save files were changed.
+
+### Practice damage and combo text on Japan 1.20 and 2.00
+
+At 120 Hz the early Japanese games submit the Practice damage text on
+logic ticks. The next output can have an empty text bank, so the readout
+looks dim or flickers even when the main HUD stays visible. Check the
+text itself on consecutive outputs. A stable pause panel, changing
+frame hashes and a 120 Hz AV rate cannot establish text cadence.
+
+The extension observes the original formatter call and draws the two
+totals, last hit and active combo readout only in Practice mode 0x80004
+with a matching context two ticks old, the expected phase, and an empty
+selected bank. The original handler still owns the counters. Japan 1.20
+decrements a GP-relative countdown in that handler. Calling it again
+would shorten the combo display. Japan 2.00 reads the counter from the
+Practice record instead. The extra draws leave both counters alone.
+
+The original payload and state layout stay in place. The code at
+0xE6000 is linked separately. Rebuild both images with early_pose/build.py.
+On restore, validate the original image, menu and crowd variants, all
+hooks, and the extension before changing guest memory. A complete older
+120 Hz image with unused extension space can acquire the redraw. A
+partial installation must fail. Restoring a current image must preserve
+the live formatter capture. Native and 90 Hz do not install the redraw.
+
+Regression route on the mural stage (hold L2 and press R2 15 times at
+Practice) used a two-hit, eight-damage combo, pause and resume. Compare
+the 64-byte Practice record and combo timer for 901 outputs per revision
+and check consecutive readout images before and after pause. Also replay
+the older Japan 2.00 120 Hz save with progressive cable display and
+compare all 24 sampled frames around pause. This test covers the damage
+and combo readouts, not every conditional indicator or every stage.

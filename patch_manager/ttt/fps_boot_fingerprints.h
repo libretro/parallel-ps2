@@ -48,6 +48,7 @@ static const elf_word_fingerprint ttt_early120_fps_boot_words[]={
  {0x0045B750u,0x0002137Au},
  {0x00455E58u,0xDC620000u},
  {0x00455E60u,0x0002137Au},
+ {0x0043A490u,0x0C120F2Eu},
 };
 static const elf_word_fingerprint ttt_early200_fps_boot_words[]={
  {0x00456820u,0x0C115C50u},
@@ -79,6 +80,7 @@ static const elf_word_fingerprint ttt_early200_fps_boot_words[]={
  {0x0045BB10u,0x0002137Au},
  {0x00456218u,0xDC620000u},
  {0x00456220u,0x0002137Au},
+ {0x00439C78u,0x0C121056u},
 };
 static const elf_word_profile ttt_fps_boot_profiles[]={
  {0x40DA9BB8u,ttt_early120_fps_boot_words,sizeof(ttt_early120_fps_boot_words)/sizeof(ttt_early120_fps_boot_words[0])},

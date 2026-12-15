@@ -577,3 +577,36 @@ unsigned early_restore(void){
  if(early.active)U32(0xe70e8u)++;
  return early.active;
 }
+
+/* Keep display timer updates on the original logic tick. */
+#ifdef TTT_EARLY_REV200
+#define TTT_DAMAGE_CONTEXT 0x004ec2d8u
+#define TTT_DAMAGE_CURSOR 0x0089a748u
+#define TTT_DAMAGE_BANK 0x006c9a80u
+#else
+#define TTT_DAMAGE_CONTEXT 0x004ebe58u
+#define TTT_DAMAGE_CURSOR 0x0089a248u
+#define TTT_DAMAGE_BANK 0x006c9580u
+#endif
+
+/* Kept above the original BSS, inside the existing owned arena. */
+#define ttt_damage_seen_context U32(0xe68c0u)
+#define ttt_damage_seen_frame U32(0xe68c4u)
+#define ttt_damage_seen_mode U32(0xe68c8u)
+
+__attribute__((section(".damage_guard"))) uint32_t early_damage_context(void)
+{
+    const uint32_t now = U32(0xe70e0u);
+    const uint32_t selected = U32(TTT_DAMAGE_CURSOR + 16);
+    const uint32_t cursor = U32(TTT_DAMAGE_CURSOR);
+    const uint32_t bank = TTT_DAMAGE_BANK + selected * 0x30000u;
+    const volatile uint8_t *context = (const volatile uint8_t *)TTT_DAMAGE_CONTEXT;
+    if (early.last_active || U32(0xe7158u) != 120u ||
+        ttt_damage_seen_context != TTT_DAMAGE_CONTEXT ||
+        ttt_damage_seen_frame + 2u != now || ttt_damage_seen_mode != 0x80004u ||
+        ttt_damage_seen_mode != U32(EARLY_MODE) ||
+        context[0] > 1 || context[1] > 1 || selected > 1 || U32(TTT_DAMAGE_CURSOR + 60) != 1 ||
+        cursor != bank)
+        return 0;
+    return TTT_DAMAGE_CONTEXT;
+}

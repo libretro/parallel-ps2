@@ -116,6 +116,8 @@ early_begin:
  nop
  lui $v0,0xe
  lw $a0,0x716c($v0)
+ .globl damage_call
+damage_call:
  jal EARLY_CLEAR_TARGET
  nop
 early_no_clear:
@@ -239,3 +241,145 @@ ttt_pose_sqrt:
  jr $ra
  nop
 .end ttt_pose_sqrt
+
+.section .damage,"ax"
+damage_clear:
+ addiu $sp,$sp,-32
+ .word 0xffbf0010
+ jal EARLY_CLEAR_TARGET
+ nop
+ jal early_damage_context
+ nop
+ beq $v0,$zero,damage_return
+ move $a0,$v0
+ jal ttt_early_damage_emit_context
+ nop
+damage_return:
+ .word 0xdfbf0010
+ jr $ra
+ addiu $sp,$sp,32
+
+/* Render only after validating the active Practice bank. */
+.set noreorder
+.set noat
+.section .damage,"ax"
+
+#ifdef TTT_EARLY_REV200
+#define TTT_EARLY_FORMATTER 0x484158
+#define TTT_TOTAL_LO 0x4be8
+#define TTT_DAMAGE_LO 0x4c00
+#define TTT_MODE_HIGH 0x69
+#define TTT_MODE_LOW 0x7fa4
+#else
+#define TTT_EARLY_FORMATTER 0x483cb8
+#define TTT_TOTAL_LO 0x4798
+#define TTT_DAMAGE_LO 0x47b0
+#define TTT_MODE_HIGH 0x69
+#define TTT_MODE_LOW 0x7aa4
+#endif
+
+.globl ttt_early_damage_capture
+ttt_early_damage_capture:
+ addiu $sp,$sp,-32
+ .word 0xffba0000 /* sd k0,0(sp) */
+ .word 0xffbb0010 /* sd k1,16(sp) */
+ lui $k0,0xe
+ sw $s2,0x68c0($k0)
+ lw $k1,0x70e0($k0)
+ sw $k1,0x68c4($k0)
+ lui $k0,TTT_MODE_HIGH
+ lw $k1,TTT_MODE_LOW($k0)
+ lui $k0,0xe
+ sw $k1,0x68c8($k0)
+ .word 0xdfba0000 /* ld k0,0(sp) */
+ .word 0xdfbb0010 /* ld k1,16(sp) */
+ j TTT_EARLY_FORMATTER
+ addiu $sp,$sp,32
+.macro early_total side, xpos
+ lbu $10,\side($s0)
+ lui $4,0x5b
+ sll $10,$10,2
+ addiu $4,$4,TTT_TOTAL_LO
+ addu $10,$10,$s0
+ addiu $5,$zero,\xpos
+ addiu $6,$zero,42
+ addiu $7,$zero,10
+ addiu $8,$zero,4
+ addiu $9,$zero,17
+ jal TTT_EARLY_FORMATTER
+ lw $10,16($10)
+.endm
+
+.macro early_combo offset,xpos,ypos,size,color
+ lui $4,0x5b
+ addiu $4,$4,\offset
+ addiu $5,$zero,\xpos
+ addiu $6,$zero,\ypos
+ addiu $7,$zero,10
+ addiu $8,$zero,\size
+ jal TTT_EARLY_FORMATTER
+ addiu $9,$zero,\color
+.endm
+
+.globl ttt_early_damage_emit_context
+ttt_early_damage_emit_context:
+ addiu $sp,$sp,-64
+ .word 0xffb00020
+ .word 0xffbf0030
+ move $s0,$a0
+ early_total 1,30
+ early_total 0,350
+ lhu $10,24($s0)
+ lhu $v1,26($s0)
+ beq $v1,$zero,1f
+ move $11,$zero
+ addiu $v0,$zero,100
+ mult $v0,$10,$v0
+ div $zero,$v0,$v1
+ mflo $11
+1:
+ lui $4,0x5b
+ sltiu $v0,$11,101
+ addiu $9,$zero,7
+ addiu $v1,$zero,19
+ movn $9,$v1,$v0
+ addiu $4,$4,TTT_DAMAGE_LO
+ addiu $5,$zero,30
+ addiu $6,$zero,62
+ addiu $7,$zero,10
+ jal TTT_EARLY_FORMATTER
+ addiu $8,$zero,4
+ /* Only read the retail counters. Japan 1.20 updates its timer in the
+    original renderer, while 2.00 keeps it in the Practice context. */
+#ifdef TTT_EARLY_REV200
+ lh $v0,36($s0)
+ beq $v0,$zero,damage_done
+ lh $10,32($s0)
+ slti $v0,$10,2
+ bne $v0,$zero,damage_done
+ nop
+ early_combo 0x4c48,10,144,7,19
+ early_combo 0x4c58,80,148,6,11
+ lhu $10,34($s0)
+ early_combo 0x4c68,22,181,6,19
+ early_combo 0x4c78,112,188,4,9
+#else
+ lui $v1,0x69
+ lh $v0,0x7e8e($v1)
+ blez $v0,damage_done
+ lb $10,0x7e8a($v1)
+ slti $v0,$10,2
+ bne $v0,$zero,damage_done
+ nop
+ early_combo 0x47f8,10,144,7,19
+ early_combo 0x4808,80,148,6,11
+ lui $v1,0x69
+ lhu $10,0x7e8c($v1)
+ early_combo 0x4818,22,181,6,19
+ early_combo 0x4828,112,188,4,9
+#endif
+damage_done:
+ .word 0xdfb00020
+ .word 0xdfbf0030
+ jr $ra
+ addiu $sp,$sp,64

@@ -51,3 +51,24 @@ for rev,x in manifest.items():
  text,n=re.subn(r'static const elf_word_fingerprint ttt_early'+rev+r'_fps_boot_words\[\]=\{.*?\};',lambda m:block,text,flags=re.S)
  assert n==1
 f.write_text(text)
+
+# Preserve the legacy code and BSS addresses. The extension is separately owned.
+extra_lines = ["/* Generated Practice redraw code, linked above the original BSS. */"]
+for rev,target,site in [("120",0x456d80,0x43a490),("200",0x457140,0x439c78)]:
+    d = w / ("early-jp-production-guest-"+rev)
+    z = json.loads((d/"symbols.json").read_text())
+    hooks = json.loads((d/"hooks.json").read_text())
+    assert z["__end"] == 0xe5880 and z["damage_call"] == 0xe1554
+    assert hooks[-1]["address"] == site
+    assert struct.unpack_from("<I",(d/"guest.bin").read_bytes(),0x554)[0] == 0x0c000000 | (target >> 2)
+    run(["mipsel-linux-gnu-objcopy","-O","binary","--only-section=.damage",str(d/"guest.elf"),str(d/"extra.bin")])
+    raw = (d/"extra.bin").read_bytes()
+    assert len(raw)%4 == 0 and 0 < len(raw) <= 0x8c0
+    for symbol in ("damage_clear","ttt_early_damage_capture","early_damage_context"):
+        assert 0xe6000 <= z[symbol] < 0xe6000+len(raw)
+    extra_lines.append("static const uint32_t damage_%s[] = {" % rev)
+    for i in range(0,len(raw),24):
+        extra_lines.append(" "+"".join("0x%08Xu,"%x for x, in struct.iter_unpack("<I",raw[i:i+24])))
+    extra_lines.append("};")
+    extra_lines.append("#define DAMAGE_CALL_%s 0x%08Xu"%(rev,0x0c000000|(z["damage_clear"]>>2)))
+(p/"damage_generated.h").write_text("\n".join(extra_lines)+"\n")
