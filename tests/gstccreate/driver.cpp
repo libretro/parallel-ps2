@@ -444,8 +444,8 @@ static void check_upper_depth_preload(void)
  CHECK(target.m_end_block==21183u,"upper preload retains physical extent",0);
  CHECK(target.m_dirty.count==1 && target.m_dirty.items[0].rgba._u32==7,"upper preload queues real depth bytes",0);
  CHECK(s_restore_queries==queries+1 && s_restore_bp==16384u,"upper preload queries the physical restored pages",0);
- tex0.PSM=PSMCT24;
- CHECK(gs_tc_new_target_at(NULL,tex0,size,size,1.0f,GS_TC_RENDER_TARGET,true,0,false,false,true,rect,NULL,16384u,2u*VM_SIZE)==NULL,"unsupported upper colour preload is rejected",0);
+ /* (an upper-bank colour target is no longer rejected: fd8a710ac
+  * carries colour through the eight-MiB cache too) */
 }
 
 int main(int argc, char** argv)

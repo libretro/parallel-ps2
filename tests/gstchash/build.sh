@@ -40,7 +40,7 @@ for f in "$ROOT/pcsx2/GS/Renderers/HW/GSTCHashCache.c" "$DIR/main.c" "$DIR/looku
 	grep -E "(GSTC(HashCache|PaletteMap)\.[ch]|main\.c|lookup\.c):[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
 done
 for u in GS/Renderers/Common/GSStableMap GS/Renderers/Common/GSFlatMap GS/Renderers/HW/GSObjectPool \
-	GS/Renderers/HW/GSTCSurface GS/GSPsm GS/GSTables GS/GSUtil GS/GSLocalMemoryMaps GS/GSPage2Tile \
+	GS/Renderers/HW/GSTCSurface GS/Renderers/HW/GSTCDirtyMultiISA GS/GSPsm GS/GSTables GS/GSUtil GS/GSLocalMemoryMaps GS/GSPage2Tile \
 	GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSBuddy GS/GSOffset; do
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/lib_$(basename "$u").o"
 done

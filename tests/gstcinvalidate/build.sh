@@ -34,7 +34,7 @@ C89W=""
 	-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC \
 	-c "$ROOT/pcsx2/GS/Renderers/HW/GSTCInvalidate.c" -o "$TMP/c_inval.o" 2> "$TMP/c.log" || { cat "$TMP/c.log"; exit 1; }
 grep -E "GSTCInvalidate\.[ch]:[0-9]+:[0-9]+: (warning|error)" "$TMP/c.log" && exit 1
-for u in GS/Renderers/HW/GSTCSourceMap GS/Renderers/HW/GSTCDrop GS/Renderers/HW/GSTargetBudget GS/Renderers/HW/GSTCTargetFind GS/Renderers/HW/GSTCTranslate GS/GSLocalMemory GS/GSAlphaRange GS/GSWrappedMemory GS/Renderers/HW/GSTCTargets GS/Renderers/Common/GSScratch GS/GSPsm GS/GSTables GS/GSUtil GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSFastList GS/Renderers/HW/GSTCSurface GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do
+for u in GS/Renderers/HW/GSTCSourceMap GS/Renderers/HW/GSTCDrop GS/Renderers/HW/GSTargetBudget GS/Renderers/HW/GSTCTargetFind GS/Renderers/HW/GSTCTranslate GS/GSLocalMemory GS/GSAlphaRange GS/GSWrappedMemory GS/Renderers/HW/GSTCTargets GS/Renderers/Common/GSScratch GS/GSPsm GS/GSTables GS/GSUtil GS/Renderers/Common/GSDirtyRect GS/Renderers/Common/GSFastList GS/Renderers/HW/GSTCSurface GS/Renderers/HW/GSTCDirtyMultiISA GS/GSLocalMemoryMaps GS/GSPage2Tile GS/Renderers/Common/GSFlatMap GS/Renderers/Common/GSBuddy GS/GSOffset; do
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/$u.c" -o "$TMP/c_$(basename "$u").o"
 done
 for u in encodings/encoding_xxh3 features/features_cpu time/rtime compat/compat_strl memmap/memalign; do
