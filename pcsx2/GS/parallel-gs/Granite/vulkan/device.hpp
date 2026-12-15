@@ -28,6 +28,7 @@
 #include "command_pool.hpp"
 #include "sync_pool.h"
 #include "pipeline_build.h"
+#include "batch_composer.h"
 #include "image.hpp"
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
@@ -68,37 +69,6 @@ struct HandlePool
 	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
 };
 
-namespace Helper
-{
-struct WaitSemaphores
-{
-	Util::SmallVector<VkSemaphoreSubmitInfo> binary_waits;
-	Util::SmallVector<VkSemaphoreSubmitInfo> timeline_waits;
-};
-
-class BatchComposer
-{
-public:
-	enum { MaxSubmissions = 8 };
-
-	BatchComposer();
-	void add_wait_submissions(WaitSemaphores &sem);
-	void add_signal_semaphore(VkSemaphore sem, VkPipelineStageFlags2 stage, uint64_t count);
-	void add_command_buffer(VkCommandBuffer cmd);
-
-	void begin_batch();
-	Util::SmallVector<VkSubmitInfo2, MaxSubmissions> &bake();
-
-private:
-	Util::SmallVector<VkSubmitInfo2, MaxSubmissions> submits;
-
-	Util::SmallVector<VkSemaphoreSubmitInfo> waits[MaxSubmissions];
-	Util::SmallVector<VkSemaphoreSubmitInfo> signals[MaxSubmissions];
-	Util::SmallVector<VkCommandBufferSubmitInfo> cmds[MaxSubmissions];
-
-	unsigned submit_index = 0;
-};
-}
 
 class Device
 	: public Util::IntrusivePtrEnabled<Device, std::default_delete<Device>, HandleCounter>
@@ -520,13 +490,15 @@ private:
 	                        unsigned semaphore_count,
 	                        Semaphore *semaphore);
 
-	void collect_wait_semaphores(QueueData &data, Helper::WaitSemaphores &semaphores);
-	void emit_queue_signals(Helper::BatchComposer &composer,
-	                        Semaphore *external_semaphore,
+	/* One submission's batches at a time, under the device's lock
+	 * (batch_composer.h). */
+	granite_batch batch;
+	void collect_wait_semaphores(QueueData &data);
+	void emit_queue_signals(Semaphore *external_semaphore,
 	                        VkSemaphore sem, uint64_t timeline, InternalFence *fence,
 	                        unsigned semaphore_count, Semaphore *semaphores);
 	void emit_implicit_sync_to_queues(QueueIndices physical_type);
-	VkResult submit_batches(Helper::BatchComposer &composer, VkQueue queue, VkFence fence);
+	VkResult submit_batches(VkQueue queue, VkFence fence);
 	VkResult queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence);
 
 	void destroy_buffer(VkBuffer buffer);

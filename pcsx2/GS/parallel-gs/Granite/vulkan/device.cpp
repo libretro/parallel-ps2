@@ -36,6 +36,7 @@ static_assert(sizeof(Util::Hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER
 #include <retro_spsc.h>
 #include "image_format.h"
 #include "memory_select.h"
+#include "batch_composer.h"
 #include "quirks.hpp"
 #include <algorithm>
 #include <limits>
@@ -75,6 +76,8 @@ Device::Device()
 {
 	granite_device_features_init(&ext);
 	records = granite_pipeline_records_create();
+	if (!granite_batch_init(&batch))
+		LOGE("Failed to allocate the submission batches.\n");
 	cookie.store(0);
 	retro_atomic_int_init(&lock.counter, 0);
 	lock.drained_ok = retro_eventcount_init(&lock.drained);
@@ -721,12 +724,10 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 	frame().timeline_fences[physical_type] = data.current_timeline;
 
 	// Add external wait semaphores.
-	Helper::WaitSemaphores wait_semaphores;
-	Helper::BatchComposer composer;
-	collect_wait_semaphores(data, wait_semaphores);
-	composer.add_wait_submissions(wait_semaphores);
+	granite_batch_reset(&batch);
+	collect_wait_semaphores(data);
 
-	emit_queue_signals(composer, external_semaphore,
+	emit_queue_signals(external_semaphore,
 	                   timeline_semaphore, timeline_value,
 	                   fence, semaphore_count, semaphores);
 
@@ -735,7 +736,7 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 	if (fence)
 		fence->fence = cleared_fence;
 
-	auto result = submit_batches(composer, queue, cleared_fence);
+	auto result = submit_batches(queue, cleared_fence);
 
 	emit_implicit_sync_to_queues(physical_type);
 
@@ -746,128 +747,32 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 		data.need_fence = true;
 }
 
-void Device::collect_wait_semaphores(QueueData &data, Helper::WaitSemaphores &sem)
+/* The queue's waits, straight into the batch (batch_composer.c): the
+ * binary ones first, the semaphores owned handed back to the frame, then
+ * the timeline ones, one per semaphore and stages. */
+void Device::collect_wait_semaphores(QueueData &data)
 {
-	VkSemaphoreSubmitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-
-	for (size_t i = 0, n = data.wait_semaphores.size(); i < n; i++)
+	const size_t n = data.wait_semaphores.size();
+	for (size_t i = 0; i < n; i++)
 	{
-		auto &semaphore = data.wait_semaphores[i];
-		bool is_owned = semaphore.owned;
-		auto vk_semaphore = semaphore.semaphore;
+		const Semaphore &semaphore = data.wait_semaphores[i];
 		if (semaphore.timeline)
-		{
-			info.semaphore = vk_semaphore;
-			info.stageMask = data.wait_stages[i];
-			info.value = semaphore.value;
-
-			auto itr = std::find_if(
-			    sem.timeline_waits.begin(), sem.timeline_waits.end(), [&](const VkSemaphoreSubmitInfo &old_info)
-			    { return old_info.semaphore == info.semaphore && old_info.stageMask == info.stageMask; });
-
-			if (itr != sem.timeline_waits.end())
-			{
-				auto &old_info = *itr;
-				old_info.value = std::max<uint64_t>(old_info.value, info.value);
-			}
-			else
-			{
-				sem.timeline_waits.push_back(info);
-			}
-		}
-		else
-		{
-			if (is_owned)
-			{
-				frame().recycled_semaphores.push_back(vk_semaphore);
-			}
-
-			info.semaphore = vk_semaphore;
-			info.stageMask = data.wait_stages[i];
-			info.value = 0;
-			sem.binary_waits.push_back(info);
-		}
+			continue;
+		if (semaphore.owned)
+			frame().recycled_semaphores.push_back(semaphore.semaphore);
+		if (!granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], 0, 0))
+			LOGE("Out of memory for a submission's waits.\n");
+	}
+	for (size_t i = 0; i < n; i++)
+	{
+		const Semaphore &semaphore = data.wait_semaphores[i];
+		if (semaphore.timeline &&
+		    !granite_batch_add_wait(&batch, semaphore.semaphore, data.wait_stages[i], semaphore.value, 1))
+			LOGE("Out of memory for a submission's waits.\n");
 	}
 
 	data.wait_stages.clear();
 	data.wait_semaphores.clear();
-}
-
-Helper::BatchComposer::BatchComposer()
-{
-	submits.emplace_back();
-}
-
-void Helper::BatchComposer::begin_batch()
-{
-	if (!waits[submit_index].empty() || !cmds[submit_index].empty() || !signals[submit_index].empty())
-	{
-		submit_index = submits.size();
-		submits.emplace_back();
-		VK_ASSERT(submits.size() <= MaxSubmissions);
-	}
-}
-
-void Helper::BatchComposer::add_wait_submissions(WaitSemaphores &sem)
-{
-	auto &w = waits[submit_index];
-
-	if (!sem.binary_waits.empty())
-		w.insert(w.end(), sem.binary_waits.begin(), sem.binary_waits.end());
-
-	if (!sem.timeline_waits.empty())
-		w.insert(w.end(), sem.timeline_waits.begin(), sem.timeline_waits.end());
-}
-
-SmallVector<VkSubmitInfo2, Helper::BatchComposer::MaxSubmissions> &
-Helper::BatchComposer::bake()
-{
-	for (size_t i = 0, n = submits.size(); i < n; i++)
-	{
-		auto &submit = submits[i];
-
-		submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
-		submit.commandBufferInfoCount = uint32_t(cmds[i].size());
-		submit.pCommandBufferInfos = cmds[i].data();
-		submit.signalSemaphoreInfoCount = uint32_t(signals[i].size());
-		submit.pSignalSemaphoreInfos = signals[i].data();
-		submit.waitSemaphoreInfoCount = uint32_t(waits[i].size());
-		submit.pWaitSemaphoreInfos = waits[i].data();
-	}
-
-	// Compact the submission array to avoid empty submissions.
-	size_t submit_count = 0;
-	for (size_t i = 0, n = submits.size(); i < n; i++)
-	{
-		if (submits[i].waitSemaphoreInfoCount || submits[i].signalSemaphoreInfoCount || submits[i].commandBufferInfoCount)
-		{
-			if (i != submit_count)
-				submits[submit_count] = submits[i];
-			submit_count++;
-		}
-	}
-
-	submits.resize(submit_count);
-	return submits;
-}
-
-void Helper::BatchComposer::add_command_buffer(VkCommandBuffer cmd)
-{
-	if (!signals[submit_index].empty())
-		begin_batch();
-
-	VkCommandBufferSubmitInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO };
-	info.commandBuffer = cmd;
-	cmds[submit_index].push_back(info);
-}
-
-void Helper::BatchComposer::add_signal_semaphore(VkSemaphore sem, VkPipelineStageFlags2 stages, uint64_t timeline)
-{
-	VkSemaphoreSubmitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-	info.semaphore = sem;
-	info.stageMask = stages;
-	info.value = timeline;
-	signals[submit_index].push_back(info);
 }
 
 void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
@@ -912,8 +817,7 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 	}
 }
 
-void Device::emit_queue_signals(Helper::BatchComposer &composer,
-                                Semaphore *external_semaphore,
+void Device::emit_queue_signals(Semaphore *external_semaphore,
                                 VkSemaphore sem, uint64_t timeline, InternalFence *fence,
                                 unsigned semaphore_count, Semaphore *semaphores)
 {
@@ -922,19 +826,19 @@ void Device::emit_queue_signals(Helper::BatchComposer &composer,
 		VK_ASSERT(!external_semaphore->signalled);
 		VK_ASSERT(external_semaphore->semaphore);
 		external_semaphore->signalled = true;
-		composer.add_signal_semaphore(external_semaphore->semaphore,
-		                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-		                              external_semaphore->timeline ? external_semaphore->value : 0);
+		granite_batch_add_signal(&batch, external_semaphore->semaphore,
+		                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		                         external_semaphore->timeline ? external_semaphore->value : 0);
 
 		// Make sure we observe that the external semaphore is signalled before fences are signalled.
-		composer.begin_batch();
+		granite_batch_begin(&batch);
 	}
 
 	// Add external signal semaphores.
 	if (ext.vk12_features.timelineSemaphore)
 	{
 		// Signal once and distribute the timeline value to all.
-		composer.add_signal_semaphore(sem, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, timeline);
+		granite_batch_add_signal(&batch, sem, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, timeline);
 
 		if (fence)
 		{
@@ -964,7 +868,7 @@ void Device::emit_queue_signals(Helper::BatchComposer &composer,
 		for (unsigned i = 0; i < semaphore_count; i++)
 		{
 			VkSemaphore cleared_semaphore = granite_sync_pool_semaphore(&managers.sync);
-			composer.add_signal_semaphore(cleared_semaphore, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
+			granite_batch_add_signal(&batch, cleared_semaphore, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0);
 			VK_ASSERT(!semaphores[i]);
 			semaphores[i] = Semaphore();
 			semaphores[i].semaphore = cleared_semaphore;
@@ -979,13 +883,14 @@ VkResult Device::queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo2
 	return table->vkQueueSubmit2(queue, count, submits, fence);
 }
 
-VkResult Device::submit_batches(Helper::BatchComposer &composer, VkQueue queue, VkFence fence)
+VkResult Device::submit_batches(VkQueue queue, VkFence fence)
 {
-	auto &submits = composer.bake();
+	const VkSubmitInfo2 *submits = nullptr;
+	const uint32_t count = granite_batch_bake(&batch, &submits);
 	if (queue_lock_callback)
 		queue_lock_callback();
 
-	VkResult result = queue_submit(queue, uint32_t(submits.size()), submits.data(), fence);
+	VkResult result = queue_submit(queue, count, submits, fence);
 
 	if (queue_unlock_callback)
 		queue_unlock_callback();
@@ -1019,14 +924,12 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 	VkQueue queue = queue_info.queues[physical_type];
 	frame().timeline_fences[physical_type] = data.current_timeline;
 
-	Helper::BatchComposer composer;
-	Helper::WaitSemaphores wait_semaphores;
-	collect_wait_semaphores(data, wait_semaphores);
-
-	composer.add_wait_submissions(wait_semaphores);
+	granite_batch_reset(&batch);
+	collect_wait_semaphores(data);
 
 	for (size_t i = 0, submissions_size = submissions.size(); i < submissions_size; i++)
-		composer.add_command_buffer(submissions[i]->get_command_buffer());
+		if (!granite_batch_add_command_buffer(&batch, submissions[i]->get_command_buffer()))
+			LOGE("Out of memory for a submission's command buffers.\n");
 
 	VkFence cleared_fence = !fence || ext.vk12_features.timelineSemaphore ? VK_NULL_HANDLE :
 	                        fence->fence ? fence->fence : granite_sync_pool_fence(&managers.sync);
@@ -1034,10 +937,10 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 	if (fence)
 		fence->fence = cleared_fence;
 
-	emit_queue_signals(composer, external_semaphore, timeline_semaphore, timeline_value,
+	emit_queue_signals(external_semaphore, timeline_semaphore, timeline_value,
 	                   fence, semaphore_count, semaphores);
 
-	auto result = submit_batches(composer, queue, cleared_fence);
+	auto result = submit_batches(queue, cleared_fence);
 
 	if (result != VK_SUCCESS)
 		LOGE("vkQueueSubmit2 failed (code: %d).\n", int(result));
@@ -1140,6 +1043,7 @@ Device::~Device()
 		table->vkDestroyPipelineCache(device, legacy_pipeline_cache, nullptr);
 	granite_pipeline_records_free(records);
 	records = nullptr;
+	granite_batch_free(&batch);
 
 
 	deinit_timeline_semaphores();
