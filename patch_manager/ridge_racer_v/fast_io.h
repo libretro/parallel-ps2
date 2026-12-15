@@ -2,6 +2,7 @@
 typedef struct rr5_archive_loader
 {
 	u32 crc, call, jal, archive_bytes;
+	u32 loading_draw, draw_jal, loop_branch;
 } rr5_archive_loader;
 
 static const rr5_archive_loader* rr5_loader;
@@ -11,9 +12,9 @@ static u32 rr5_media;
 static const rr5_archive_loader* rr5_loader_for_crc(u32 crc)
 {
 	static const rr5_archive_loader builds[] = {
-		{0x4f9c7fcfu, 0x2926d4u, 0x0c0b1a4cu, 489742336u},
-		{0x06ad9ca0u, 0x292fb4u, 0x0c0b1de0u, 481452032u},
-		{0x5bbc2f40u, 0x29481cu, 0x0c0b25e2u, 481452032u}
+		{0x4f9c7fcfu, 0x2926d4u, 0x0c0b1a4cu, 489742336u, 0x245c5c, 0x0c0916b2, 0x21e018},
+		{0x06ad9ca0u, 0x292fb4u, 0x0c0b1de0u, 481452032u, 0x245a9c, 0x0c091642, 0x21dfd0},
+		{0x5bbc2f40u, 0x29481cu, 0x0c0b25e2u, 481452032u, 0x2465e4, 0x0c091914, 0x21e010}
 	};
 	unsigned i;
 	for (i = 0; i < sizeof(builds) / sizeof(builds[0]); ++i)
@@ -74,6 +75,61 @@ static int rr5_read_archive(void)
 	return 1;
 }
 
+/* The shared Now Loading draw is reached once per loader iteration.
+ * Replace just the lettering with a one-shot flag. Keep the clear, packet
+ * submission and all the game's loader, audio and completion checks.
+ * The loop back edge consumes the flag. Only marked iterations can bypass
+ * the next wait, and the original wait (including FPS Unlock) still runs
+ * periodically for work which needs a real VBlank. Both words of state
+ * live in guest RAM, following the FPS code ending at 0xfe574. */
+static void rr5_loading_transition(const rr5_archive_loader* loader, int enable)
+{
+	const u32 loop = loader->loop_branch;
+	const u32 draw = loader->loading_draw;
+	const u32 wait = loop - 0xb0;
+	const u32 stub = 0xfe600;
+	const u32 draw_patch = 0x0c000000 | (stub >> 2);
+	const u32 loop_patch = 0x08000000 | ((stub + 16) >> 2);
+	const u32 code[] = {
+		0x3c080010, 0x03e00008, 0xad1fe680, 0, /* jr ra; sw ra,flag */
+		0x3c080010, 0x8d09e680, 0x11200009, 0xad00e680, /* consume flag */
+		0x8d0ae684, 0x254a0001, 0x2d4b0040, 0x11600004, /* at most 64 passes */
+		0xad0ae684, 0x08000000 | ((wait + 8) >> 2), 0x8e62000c, 0, /* reuse field */
+		0x08000000 | (wait >> 2), 0xad00e684 /* wait and reset counter */
+	};
+	u32 entry[3], tail[3], field[4], i;
+	static const u32 empty[sizeof(code) / sizeof(code[0])] = {0};
+	memcpy(entry, eeMem->Main + draw - 4, sizeof(entry));
+	memcpy(tail, eeMem->Main + loop - 8, sizeof(tail));
+	memcpy(field, eeMem->Main + wait + 8, sizeof(field));
+	if (entry[0] != 0x0080802d || entry[2] != 0x0200202d ||
+		tail[0] != 0x0050001b || tail[1] != 0x00001012 ||
+		field[0] != 0x30420001 || field[1] != 0xae200000 || field[3] != 0xae62000c)
+		return;
+	if (entry[1] == draw_patch && tail[2] == loop_patch)
+	{
+		if (!enable)
+		{
+			state_write_ee_patch(draw, loader->draw_jal);
+			state_write_ee_patch(loop, 0x1000ffd3);
+		}
+		return;
+	}
+	if (!enable || entry[1] != loader->draw_jal || tail[2] != 0x1000ffd3)
+		return;
+	/* Leave an occupied code area alone. A prior OFF restore can leave
+	 * our own stub here, including when the restored PC is inside it. */
+	if (memcmp(eeMem->Main + stub, empty, sizeof(code)) &&
+		memcmp(eeMem->Main + stub, code, sizeof(code)))
+		return;
+	for (i = 0; i < sizeof(code) / sizeof(code[0]); ++i)
+		state_write_ee_patch(stub + 4 * i, code[i]);
+	state_write_ee_patch(0xfe680, 0);
+	state_write_ee_patch(0xfe684, 0);
+	state_write_ee_patch(draw, draw_patch);
+	state_write_ee_patch(loop, loop_patch);
+}
+
 static void rr5_install_fast_io(void)
 {
 	const rr5_archive_loader* loader = rr5_loader;
@@ -97,6 +153,7 @@ static void rr5_install_fast_io(void)
 	}
 	if (words[2] != replacement)
 		state_write_ee_patch(loader->call, replacement);
+	rr5_loading_transition(loader, replacement == RR5_ARCHIVE_BREAK);
 
 	/* Check the IOP call independently, including its load delay slot. */
 	memcpy(words, eeMem->Main + loader->call - 72, sizeof(words));

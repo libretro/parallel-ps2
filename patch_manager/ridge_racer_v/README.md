@@ -258,6 +258,11 @@ The default is Auto. OFF restores both original calls. Fast CD/DVD Access
 is independent. Restart content after changing Fast I/O and match this
 setting for save states, replay, netplay and run-ahead.
 
+Auto also removes the shared Now Loading animation and runs up to 64
+loading steps between display waits. The game still checks for completion
+and submits its screen clears, so a short black transition can remain.
+The normal frame wait resumes as soon as the loading draw stops.
+
 The direct path requires a mapped image. Physical discs, chunked readers,
 and streaming use the original path. Changing media invalidates
 the mapping until the loader is configured again. No expansion RAM is needed.
