@@ -584,7 +584,8 @@ SOURCES_C += \
 	$(PGS_DIR)/gs/pgs_feedback.c \
 	$(PGS_DIR)/gs/pgs_palette_memo.c \
 	$(PGS_DIR)/gs/pgs_clut.c \
-	$(PGS_DIR)/gs/pgs_prim_state.c
+	$(PGS_DIR)/gs/pgs_prim_state.c \
+	$(PGS_DIR)/gs/pgs_texture_policy.c
 
 # Granite math is gone entirely: nothing in paraLLEl-GS or the Granite subset
 # this core links uses it. The vector types the GS code needs are plain
