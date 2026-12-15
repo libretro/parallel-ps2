@@ -114,7 +114,14 @@ public:
 		return view;
 	}
 
-	const CachedImageView &get_mip_view(unsigned level) const;
+	const CachedImageView &get_mip_view(unsigned level) const
+	{
+		VK_ASSERT(level < get_create_info().levels);
+		if (!mip_view_count)
+			return view;
+		VK_ASSERT(level < mip_view_count);
+		return mip_views[level];
+	}
 
 	VkFormat get_format() const
 	{
@@ -131,8 +138,8 @@ public:
 		return info;
 	}
 
-	unsigned get_view_width() const;
-	unsigned get_view_height() const;
+	inline unsigned get_view_width() const;
+	inline unsigned get_view_height() const;
 
 	/* The view of a colour attachment image of one level and layer is
 	 * also a framebuffer, made with the view, for its compatible pass. */
@@ -279,4 +286,14 @@ private:
 };
 
 using ImageHandle = Util::IntrusivePtr<Image>;
+
+inline unsigned ImageView::get_view_width() const
+{
+	return info.image->get_width();
+}
+
+inline unsigned ImageView::get_view_height() const
+{
+	return info.image->get_height();
+}
 }

@@ -26,6 +26,8 @@
 
 #include "render_pass.h"
 
+void pgs_log(int level, const char *fmt, ...);
+
 /* (Vulkan::VULKAN_NUM_ATTACHMENTS) */
 #define GRANITE_RENDER_PASS_MAX_ATTACHMENTS 8
 
@@ -93,4 +95,25 @@ void granite_render_pass_destroy(VkDevice device, const struct VulkanDeviceTable
 {
 	if (render_pass != VK_NULL_HANDLE)
 		table->vkDestroyRenderPass(device, render_pass, NULL);
+}
+
+VkFramebuffer granite_framebuffer_create(VkDevice device, const struct VulkanDeviceTable *table,
+	VkRenderPass render_pass, VkImageView view, uint32_t width, uint32_t height)
+{
+	VkFramebufferCreateInfo info;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	memset(&info, 0, sizeof(info));
+	info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+	info.renderPass = render_pass;
+	info.attachmentCount = 1;
+	info.pAttachments = &view;
+	info.width = width;
+	info.height = height;
+	info.layers = 1;
+	if (table->vkCreateFramebuffer(device, &info, NULL, &framebuffer) != VK_SUCCESS)
+	{
+		pgs_log(3, "Failed to create framebuffer.\n");
+		return VK_NULL_HANDLE;
+	}
+	return framebuffer;
 }

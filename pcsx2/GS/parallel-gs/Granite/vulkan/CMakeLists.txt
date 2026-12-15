@@ -3,7 +3,7 @@ add_granite_internal_lib(granite-vulkan
         vulkan_headers.hpp
         device.cpp device.hpp
         buffer_pool.c buffer_pool.h buffer_pool.hpp
-        image.cpp image.hpp
+        image.hpp
         cookie.hpp
         sampler.hpp
         cmd_pool.c cmd_pool.h command_pool.hpp
@@ -13,7 +13,7 @@ add_granite_internal_lib(granite-vulkan
         pipeline_layout.c pipeline_layout.h shader.hpp
         pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h program_pipelines.c program_pipelines.h
         render_pass.c render_pass.h render_pass.hpp
-        buffer.cpp buffer.hpp
+        buffer.hpp
         semaphore.hpp
         memory_allocator.c memory_allocator.h memory_allocator.hpp
         format.hpp

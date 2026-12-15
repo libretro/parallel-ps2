@@ -95,4 +95,37 @@ static VkRenderPass make_render_pass(const VulkanDeviceTable &table_, VkDevice d
 	return render_pass;
 }
 
+
+/* (image.cpp's ImageView constructor before it was retired: its
+ * framebuffer, over stand-ins for the pass, the view and the image) */
+struct FbPass { VkRenderPass rp; VkRenderPass get_render_pass() const { return rp; } };
+struct FbView { VkImageView view; };
+struct FbImageInfo { uint32_t width, height; };
+#undef LOGE
+#define LOGE(...) ((void)0)
+static VkFramebuffer make_framebuffer(const VulkanDeviceTable &table, VkDevice dev, const FbPass *compatible_render_pass,
+                                      FbView view, const FbImageInfo &image_info)
+{
+	struct { VkDevice get_device() const { return d; } const VulkanDeviceTable &get_device_table() const { return *t; }
+	         VkDevice d; const VulkanDeviceTable *t; } dev_s = { dev, &table }, *device = &dev_s;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	{
+		VkFramebufferCreateInfo fb_info = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+
+		fb_info.renderPass = compatible_render_pass->get_render_pass();
+		fb_info.attachmentCount = 1;
+		fb_info.pAttachments = &view.view;
+		fb_info.width = image_info.width;
+		fb_info.height = image_info.height;
+		fb_info.layers = 1;
+		if (device->get_device_table().vkCreateFramebuffer(device->get_device(), &fb_info, nullptr,
+		                                                   &framebuffer) != VK_SUCCESS)
+		{
+			LOGE("Failed to create framebuffer.\n");
+			framebuffer = VK_NULL_HANDLE;
+		}
+	}
+	return framebuffer;
+}
+#undef LOGE
 }

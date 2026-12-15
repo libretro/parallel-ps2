@@ -48,6 +48,12 @@ VkRenderPass granite_render_pass_create(VkDevice device, const struct VulkanDevi
 /* Nothing for VK_NULL_HANDLE. */
 void granite_render_pass_destroy(VkDevice device, const struct VulkanDeviceTable *table, VkRenderPass render_pass);
 
+/* The framebuffer of one colour attachment, @view, @width x @height, for
+ * passes compatible with @render_pass. VK_NULL_HANDLE when the driver
+ * makes none. */
+VkFramebuffer granite_framebuffer_create(VkDevice device, const struct VulkanDeviceTable *table,
+	VkRenderPass render_pass, VkImageView view, uint32_t width, uint32_t height);
+
 #ifdef __cplusplus
 }
 #endif

@@ -623,11 +623,9 @@ SOURCES_C += \
 # request_pipeline_event occurrence in the subtree was a definition, never a
 # call, so the whole mechanism and its two source files were removed.
 SOURCES_CXX += \
-	$(GRANITE_DIR)/vulkan/buffer.cpp \
 	$(GRANITE_DIR)/vulkan/command_buffer.cpp \
 	$(GRANITE_DIR)/vulkan/context.cpp \
-	$(GRANITE_DIR)/vulkan/device.cpp \
-	$(GRANITE_DIR)/vulkan/image.cpp
+	$(GRANITE_DIR)/vulkan/device.cpp
 endif
 
 # ============================================================================

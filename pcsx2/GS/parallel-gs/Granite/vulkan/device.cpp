@@ -2952,4 +2952,122 @@ Program::~Program()
 {
 	granite_program_pipelines_destroy(&pipelines, device->get_device(), &device->get_device_table());
 }
+
+/* The image and buffer handles' constructors and deleters, which need the
+ * device (what was image.cpp and buffer.cpp; an image view's framebuffer
+ * is made in render_pass.c, and its accessors are inline in image.hpp). */
+ImageView::ImageView(Device *device_, const CachedImageView &view_, const ImageViewCreateInfo &info_)
+	: Cookie(device_)
+	, device(device_)
+	, view(view_)
+	, info(info_)
+{
+	const ImageCreateInfo &image_info = info.image->get_create_info();
+	if ((image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && info.levels == 1 && info.layers == 1)
+	{
+		RenderPassInfo rp;
+		rp.num_color_attachments = 1;
+		rp.color_attachments[0] = this;
+		compatible_render_pass = &device->request_render_pass(rp, true);
+		framebuffer = granite_framebuffer_create(device->get_device(), &device->get_device_table(),
+		                                         compatible_render_pass->get_render_pass(), view.view,
+		                                         image_info.width, image_info.height);
+	}
+}
+
+void ImageView::free_cached_view(CachedImageView &cached)
+{
+	device->destroy_image_view(cached);
+}
+
+ImageView::~ImageView()
+{
+	if (framebuffer != VK_NULL_HANDLE)
+		device->destroy_framebuffer(framebuffer);
+	free_cached_view(view);
+	for (unsigned i = 0; i < mip_view_count; i++)
+		free_cached_view(mip_views[i]);
+}
+
+Image::Image(Device *device_, VkImage image_, const CachedImageView &default_view, const DeviceAllocation &alloc_,
+             const ImageCreateInfo &create_info_, VkImageViewType view_type)
+    : Cookie(device_)
+    , device(device_)
+    , image(image_)
+    , alloc(alloc_)
+    , create_info(create_info_)
+{
+	if (view_type != VK_IMAGE_VIEW_TYPE_MAX_ENUM)
+	{
+		ImageViewCreateInfo info;
+		info.image = this;
+		info.view_type = view_type;
+		info.format = create_info.format;
+		info.levels = create_info.levels;
+		info.layers = create_info.layers;
+		view = ImageViewHandle(device->handle_pool.image_views.allocate(device, default_view, info));
+	}
+}
+
+Image::~Image()
+{
+	device->destroy_image(image);
+	if (alloc.get_memory())
+		device->free_memory(alloc);
+}
+
+void ImageViewDeleter::operator()(ImageView *view)
+{
+	view->device->handle_pool.image_views.free(view);
+}
+
+void ImageDeleter::operator()(Image *image)
+{
+	image->device->handle_pool.images.free(image);
+}
+
+Buffer::Buffer(Device *device_, VkBuffer buffer_, const DeviceAllocation &alloc_, const BufferCreateInfo &info_,
+               VkDeviceAddress bda_)
+    : Cookie(device_)
+    , device(device_)
+    , buffer(buffer_)
+    , alloc(alloc_)
+    , info(info_)
+    , bda(bda_)
+{
+}
+
+Buffer::~Buffer()
+{
+	if (owns_buffer)
+	{
+		device->destroy_buffer(buffer);
+		device->free_memory(alloc);
+	}
+}
+
+void BufferDeleter::operator()(Buffer *buffer)
+{
+	buffer->device->handle_pool.buffers.free(buffer);
+}
+
+BufferView::BufferView(Device *device_,
+                       const CachedBufferView &view_,
+                       const BufferViewCreateInfo &create_info_)
+	: Cookie(device_)
+	, device(device_)
+	, view(view_)
+	, info(create_info_)
+{
+}
+
+BufferView::~BufferView()
+{
+	device->destroy_buffer_view(view);
+}
+
+void BufferViewDeleter::operator()(BufferView *view)
+{
+	view->device->handle_pool.buffer_views.free(view);
+}
 }

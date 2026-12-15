@@ -9,7 +9,9 @@
  * the first three (and random ones past them), clear and load never
  * both set, as Granite asserts. The two descriptions must be the same,
  * and a pass the driver refuses must come back as VK_NULL_HANDLE from
- * both. */
+ * both. So must an image view's framebuffer (granite_framebuffer_create,
+ * against image.cpp's, cut from git): the same description, refused the
+ * same way. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +87,30 @@ static void VKAPI_CALL fake_destroy_render_pass(VkDevice, VkRenderPass rp, const
 	s_destroyed.push_back(rp);
 }
 
+extern "C" void pgs_log(int, const char *, ...) {}
+
+static std::vector<uint64_t> s_fb;
+static VKAPI_ATTR VkResult VKAPI_CALL fake_create_framebuffer(VkDevice device, const VkFramebufferCreateInfo *info,
+                                                              const VkAllocationCallbacks *alloc, VkFramebuffer *fb)
+{
+	s_fb.clear();
+	s_fb.push_back((uintptr_t)device); s_fb.push_back(info->sType); s_fb.push_back(info->pNext != NULL);
+	s_fb.push_back(info->flags); s_fb.push_back((uint64_t)(uintptr_t)info->renderPass);
+	s_fb.push_back(info->attachmentCount);
+	for (uint32_t i = 0; i < info->attachmentCount; i++)
+		s_fb.push_back((uint64_t)(uintptr_t)info->pAttachments[i]);
+	s_fb.push_back(info->width); s_fb.push_back(info->height); s_fb.push_back(info->layers);
+	s_fb.push_back(alloc != NULL);
+	if (s_refuse)
+	{
+		/* (whatever a refusing driver leaves there is not a framebuffer) */
+		*fb = (VkFramebuffer)(uintptr_t)0xbad;
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
+	*fb = (VkFramebuffer)(uintptr_t)0xfb0;
+	return VK_SUCCESS;
+}
+
 int main(void)
 {
 	static const VkFormat formats[] = { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_UINT, VK_FORMAT_R16G16_UINT,
@@ -142,6 +168,21 @@ int main(void)
 			    fails++ < 10)
 				printf("FAIL %u attachments, ops %u: destroyed wrongly\n", n, ops);
 		}
+
+	table.vkCreateFramebuffer = fake_create_framebuffer;
+	for (n = 0; n < 4096; n++)
+	{
+		render_pass_reference::FbPass pass = { (VkRenderPass)(uintptr_t)(0x100 + rnd() % 8) };
+		render_pass_reference::FbView view = { (VkImageView)(uintptr_t)(0x200 + rnd() % 8) };
+		render_pass_reference::FbImageInfo image = { 1 + rnd() % 4096, 1 + rnd() % 4096 };
+		s_refuse = (rnd() % 8) == 0;
+		VkFramebuffer f_old = render_pass_reference::make_framebuffer(table, device, &pass, view, image);
+		std::vector<uint64_t> d_old = s_fb;
+		VkFramebuffer f_new = granite_framebuffer_create(device, &table, pass.rp, view.view, image.width, image.height);
+		passes++;
+		if ((d_old != s_fb || f_old != f_new) && fails++ < 10)
+			printf("FAIL framebuffer %u: differs\n", n);
+	}
 
 	printf("%s: granite render passes, %u descriptions, %u differ\n", fails ? "FAIL" : "PASS", passes, fails);
 	return fails != 0;
