@@ -66,6 +66,8 @@
 #   drawing_kick_update_texture
 # pgs_prim_raster_equiv : pgs_prim_raster.h (inline) against the scissor, pixel box,
 #   shape state, frame buffer wrap and box growth of drawing_kick_append
+# pgs_rr5_backdrop_equiv : pgs_rr5_backdrop.c against drawing_kick_append's split of
+#   Ridge Racer V's widened backdrop (no multiply-adds fused, as in the core)
 #                     and its state vector: what a draw's registers make
 #                     of its primitives' state, texture words and record.
 # pgs_clut_equiv    : pgs_clut.c against the front of handle_clut_upload
@@ -273,6 +275,10 @@ for CXX in g++ clang++; do
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_prim_raster_equiv" "$DIR/pgs_prim_raster_equiv.cpp"
 	"$DIR/pgs_prim_raster_equiv"
 	rm -f "$DIR/pgs_prim_raster_equiv"
+	$CC -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $ISA $INC -c "$PGS/gs/pgs_rr5_backdrop.c" -o "$DIR/pgs_rr5_backdrop.o"
+	$CXX -O2 -std=c++17 -ffp-contract=off $ISA $INC -o "$DIR/pgs_rr5_backdrop_equiv" "$DIR/pgs_rr5_backdrop_equiv.cpp" "$DIR/pgs_rr5_backdrop.o"
+	"$DIR/pgs_rr5_backdrop_equiv"
+	rm -f "$DIR/pgs_rr5_backdrop.o" "$DIR/pgs_rr5_backdrop_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/pgs_palette_memo.o"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/pgs_palette_memo.o"
 	"$DIR/pgs_palette_memo_equiv"
@@ -352,6 +358,10 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_prim_raster_equiv" "$DIR/pgs_prim_raster_equiv.cpp"
 	qemu-aarch64 "$DIR/a_pgs_prim_raster_equiv" 200000
 	rm -f "$DIR/a_pgs_prim_raster_equiv"
+	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 -ffp-contract=off $INC -c "$PGS/gs/pgs_rr5_backdrop.c" -o "$DIR/a_pgs_rr5_backdrop.o"
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -ffp-contract=off -static $INC -o "$DIR/a_pgs_rr5_backdrop_equiv" "$DIR/pgs_rr5_backdrop_equiv.cpp" "$DIR/a_pgs_rr5_backdrop.o"
+	qemu-aarch64 "$DIR/a_pgs_rr5_backdrop_equiv" 100000
+	rm -f "$DIR/a_pgs_rr5_backdrop.o" "$DIR/a_pgs_rr5_backdrop_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_palette_memo.c" -o "$DIR/a_pgs_palette_memo.o"
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_palette_memo_equiv" "$DIR/pgs_palette_memo_equiv.cpp" "$DIR/a_pgs_palette_memo.o"
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500

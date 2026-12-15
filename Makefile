@@ -774,9 +774,11 @@ DEPS    += $(MULTI_ISA_OBJECTS:.o=.d)
 # The renderers draw the same picture on every instruction set: their
 # objects, and the vertex trace they draw by, get no multiply-adds fused
 # behind the code's back (the avx2 tier's -mfma, aarch64). The hardware
-# renderer's tests hold its C to the C++ with none fused either.
+# renderer's tests hold its C to the C++ with none fused either. So do
+# paraLLEl-GS's gs/ objects: their C (gnu99, where GCC fuses by default)
+# rounds as the ISO C++ it replaced did.
 GS_NO_CONTRACT_OBJECTS := $(filter $(LRPS2_DIR)/GS/Renderers/SW/%.o $(LRPS2_DIR)/GS/Renderers/HW/%.o \
-	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o,$(OBJECTS))
+	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o $(PGS_DIR)/gs/%.o,$(OBJECTS))
 ifeq (,$(findstring msvc,$(platform)))
    $(GS_NO_CONTRACT_OBJECTS): CXXFLAGS += -ffp-contract=off
    $(GS_NO_CONTRACT_OBJECTS): CFLAGS += -ffp-contract=off

@@ -7,12 +7,18 @@ add_library(parallel-gs STATIC
         gs_registers.hpp
         gs_register_addr.hpp
         gs_interface.cpp gs_interface.hpp
-        gs_util.hpp pgs_util.c pgs_util.h pgs_feedback.c pgs_feedback.h pgs_palette_memo.c pgs_palette_memo.h pgs_clut.c pgs_clut.h pgs_prim_state.c pgs_prim_state.h pgs_texture_policy.c pgs_texture_policy.h pgs_prim_raster.h
+        gs_util.hpp pgs_util.c pgs_util.h pgs_feedback.c pgs_feedback.h pgs_palette_memo.c pgs_palette_memo.h pgs_clut.c pgs_clut.h pgs_prim_state.c pgs_prim_state.h pgs_texture_policy.c pgs_texture_policy.h pgs_prim_raster.h pgs_rr5_backdrop.c pgs_rr5_backdrop.h
         shaders/slangmosh_iface.hpp shaders/slangmosh.hpp
         page_tracker.hpp pgs_page_tracker.c pgs_page_tracker.h
         pgs_phase_lut.c pgs_phase_lut.h
         gs_renderer.cpp gs_renderer.hpp)
 target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_CXX_FLAGS})
+# No multiply-adds fused behind the code's back: the C here (where GCC and
+# clang fuse by default) rounds as the ISO C++ it replaced did, as in the
+# static Makefile.
+if(NOT MSVC)
+	target_compile_options(parallel-gs PRIVATE -ffp-contract=off)
+endif()
 target_link_libraries(parallel-gs PUBLIC granite-vulkan)
 target_include_directories(parallel-gs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # (its C reaches libretro-common: boolean.h, compat/intrinsics.h)
