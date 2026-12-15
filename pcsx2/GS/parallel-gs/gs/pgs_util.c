@@ -471,6 +471,49 @@ uint32_t pgs_align_coarse_tiles(uint32_t num_tiles, uint32_t hier_binning)
 	return (num_tiles + hier_binning - 1) & ~(hier_binning - 1);
 }
 
+uint32_t pgs_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height,
+	uint32_t subgroup_size, uint32_t max_invocations)
+{
+	uint32_t target, invocations;
+	/* blits and small passes: the flat binner; small screens cannot go wide */
+	if (num_primitives < 256 || coarse_tiles_width <= 4 || coarse_tiles_height <= 4)
+		return 1;
+	target = num_primitives < 4096 ? 2 : 4;
+	invocations = subgroup_size * target * target;
+	while (invocations > max_invocations)
+	{
+		invocations /= 4;
+		target /= 2;
+	}
+	return target;
+}
+
+uint32_t pgs_binning_shared_1024(uint32_t hier_binning, uint32_t num_primitives)
+{
+	uint32_t v = num_primitives;
+	if (hier_binning <= 1)
+		return 1;
+	/* next power of two */
+	v--;
+	v |= v >> 16;
+	v |= v >> 8;
+	v |= v >> 4;
+	v |= v >> 2;
+	v |= v >> 1;
+	return (v + 1 + 1023u) / 1024u;
+}
+
+uint32_t pgs_binning_blend_demote(int allow, const StateVector *states, uint32_t num_states)
+{
+	uint32_t i;
+	if (!allow)
+		return 0;
+	for (i = 0; i < num_states; i++)
+		if ((states[i].blend_mode & BLEND_MODE_ABE_BIT) == 0)
+			return 0;
+	return 32;
+}
+
 int pgs_instance_might_field_render(uint32_t base_y, uint32_t coarse_tiles_height, uint32_t coarse_tile_size_log2)
 {
 	/* (a shaky heuristic: it cannot catch every case) */

@@ -97,6 +97,22 @@ uint32_t pgs_clut_upload_format(uint32_t psm, uint32_t cpsm);
 /* num_tiles rounded up to a multiple of hier_binning (a power of two) */
 uint32_t pgs_align_coarse_tiles(uint32_t num_tiles, uint32_t hier_binning);
 
+/* How many coarse tiles a side one binning workgroup takes (1: the flat
+ * binner): 2 or 4 for passes of many primitives over a screen wide
+ * enough, halved while @subgroup_size invocations per tile would pass
+ * the device's @max_invocations a workgroup. */
+uint32_t pgs_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height,
+	uint32_t subgroup_size, uint32_t max_invocations);
+
+/* The hierarchical binner's shared memory, in 1024-primitive units, for
+ * @num_primitives (a power of two of them, so few variants; 1 for the
+ * flat binner). */
+uint32_t pgs_binning_shared_1024(uint32_t hier_binning, uint32_t num_primitives);
+
+/* How many blends the binner may demote (32, or none): only where the
+ * pass allows it and every one of its @num_states @states blends. */
+uint32_t pgs_binning_blend_demote(int allow, const StateVector *states, uint32_t num_states);
+
 /* Whether a render pass instance may be a field drawn at half height:
  * it ends within the first 256 rows (a game drawing at full height, to
  * halve it after, goes past). */

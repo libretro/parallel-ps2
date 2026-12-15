@@ -2578,28 +2578,10 @@ uint32_t GSRenderer::get_target_hierarchical_binning(
 	return 1;
 #endif
 
-	// Only bother for large number of primitives.
-	// Simpler full-screen blit passes and similar should just use the simplified flat binner.
-	if (num_primitives < 256)
-		return 1;
-
-	// Small resolution, we won't really be able to go wide anyway.
-	if (coarse_tiles_width <= 4 || coarse_tiles_height <= 4)
-		return 1;
-
-	uint32_t target_binning = num_primitives < 4096 ? 2 : 4;
-	uint32_t maximum_invocations = device->get_device_features().vk11_props.subgroupSize * target_binning * target_binning;
-
-	// Make sure that we can support the worst case size of the workgroup.
-	while (maximum_invocations > device->get_gpu_properties().limits.maxComputeWorkGroupInvocations)
-	{
-		maximum_invocations /= 4;
-		target_binning /= 2;
-	}
-
-	assert(target_binning > 0);
-
-	return target_binning;
+	// (pgs_util.c)
+	return pgs_hierarchical_binning(num_primitives, coarse_tiles_width, coarse_tiles_height,
+	                                device->get_device_features().vk11_props.subgroupSize,
+	                                device->get_gpu_properties().limits.maxComputeWorkGroupInvocations);
 }
 
 void GSRenderer::allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
@@ -2836,30 +2818,9 @@ void GSRenderer::dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &
 	cmd.set_specialization_constant(2, uint32_t(inst.sampling_rate_y_log2 != 0));
 	cmd.set_specialization_constant(3, hier_binning);
 
-	bool allow_blend_demote = false;
-	constexpr uint32_t BlendDemoteBudget = 32;
-
-	if (rp.allow_blend_demote)
-	{
-		allow_blend_demote = true;
-		for (uint32_t i = 0; i < rp.num_states && allow_blend_demote; i++)
-			if ((rp.states[i].blend_mode & BLEND_MODE_ABE_BIT) == 0)
-				allow_blend_demote = false;
-	}
-
-	if (hier_binning > 1)
-	{
-		// Hierarchical binning is a bit more special.
-		// Use POT sized shared memory to not have too many shader variants.
-		// We mostly just want to avoid swarming the GPU with large LDS buffers for mid-sized render passes.
-		uint32_t clamped_num_primitives = Util::next_pow2(num_primitives);
-		uint32_t clamped_num_primitives_1024 = (clamped_num_primitives + 1023u) / 1024u;
-		cmd.set_specialization_constant(4, clamped_num_primitives_1024);
-	}
-	else
-	{
-		cmd.set_specialization_constant(4, 1u);
-	}
+	// The shared memory in 1024-primitive units, and the blends it may demote (pgs_util.c).
+	cmd.set_specialization_constant(4, pgs_binning_shared_1024(hier_binning, num_primitives));
+	const uint32_t blend_demote = pgs_binning_blend_demote(rp.allow_blend_demote, rp.states, rp.num_states);
 
 	set_hierarchical_binning_subgroup_config(cmd, hier_binning);
 
@@ -2878,7 +2839,7 @@ void GSRenderer::dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &
 		1u << (inst.sampling_rate_x_log2 + inst.sampling_rate_y_log2),
 		// Technically we can decay to 2x SSAA here and splat, but that too complicated to support.
 		uint32_t(field_aware_super_sampling && instance_might_field_render(rp, instance)),
-		allow_blend_demote ? BlendDemoteBudget : 0,
+		blend_demote,
 	};
 
 	cmd.push_constants(&push, 0, sizeof(push));
