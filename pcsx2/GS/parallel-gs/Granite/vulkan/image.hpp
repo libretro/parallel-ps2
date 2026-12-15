@@ -34,33 +34,6 @@ namespace Vulkan
 {
 class Device;
 
-static inline uint32_t image_num_miplevels(const VkExtent3D &extent)
-{
-	uint32_t size = std::max<uint32_t>(std::max<uint32_t>(extent.width, extent.height), extent.depth);
-	return Util::floor_log2(size) + 1;
-}
-
-static inline VkFormatFeatureFlags image_usage_to_features(VkImageUsageFlags usage)
-{
-	VkFormatFeatureFlags flags = 0;
-	if (usage & VK_IMAGE_USAGE_SAMPLED_BIT)
-		flags |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-	if (usage & VK_IMAGE_USAGE_STORAGE_BIT)
-		flags |= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
-	if (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-		flags |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
-	if (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-		flags |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
-
-	return flags;
-}
-
-/* A level's texels, tightly packed. */
-struct ImageInitialData
-{
-	const void *data;
-};
-
 enum ImageMiscFlagBits
 {
 	IMAGE_MISC_FORCE_ARRAY_BIT = 1 << 1,

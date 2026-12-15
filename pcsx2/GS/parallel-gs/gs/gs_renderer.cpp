@@ -178,27 +178,30 @@ static bool range_merger_flush(RangeMerger *m, VkDeviceSize *out_offset, VkDevic
 
 void GSRenderer::init_phase_lut(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2)
 {
-	// (the two levels, built in C: pgs_phase_lut.c)
-	uint32_t samples[PGS_PHASE_LUT_GRID][PGS_PHASE_LUT_GRID][2];
-	uint32_t samples_nearest[PGS_PHASE_LUT_GRID / 2][PGS_PHASE_LUT_GRID / 2][2];
-	const Vulkan::ImageInitialData level_data[2] = {{samples}, {samples_nearest}};
+	// The two levels, built in C (pgs_phase_lut.c) straight into the
+	// upload's buffer: no copy of them on the stack.
 	Vulkan::ImageCreateInfo info = Vulkan::ImageCreateInfo::immutable_2d_image(
 		PGS_PHASE_LUT_GRID, PGS_PHASE_LUT_GRID, VK_FORMAT_R32G32_UINT);
+	Vulkan::InitialImageBuffer upload;
 	info.levels = 2;
 
 	if (!sampling_rate_x_log2 && !sampling_rate_y_log2)
 	{
 		// Just need to bind something to be spec compliant.
-		memset(samples, 0, sizeof(samples));
 		info.width = 1;
 		info.height = 1;
 		info.levels = 1;
-		buffers.phase_lut = device->create_image(info, level_data);
+		if (uint8_t *texel = device->begin_image_upload(info, upload))
+			memset(texel, 0, sizeof(uint32_t) * 2);
+		buffers.phase_lut = device->create_image(info, &upload);
 		return;
 	}
 
-	pgs_phase_lut_build(sampling_rate_x_log2, sampling_rate_y_log2, samples, samples_nearest);
-	buffers.phase_lut = device->create_image(info, level_data);
+	if (uint8_t *mapped = device->begin_image_upload(info, upload))
+		pgs_phase_lut_build(sampling_rate_x_log2, sampling_rate_y_log2,
+		                    reinterpret_cast<uint32_t (*)[PGS_PHASE_LUT_GRID][2]>(mapped + upload.blits[0].bufferOffset),
+		                    reinterpret_cast<uint32_t (*)[PGS_PHASE_LUT_GRID / 2][2]>(mapped + upload.blits[1].bufferOffset));
+	buffers.phase_lut = device->create_image(info, &upload);
 }
 
 static VkDeviceSize vram_buffer_size(uint32_t vram_size, SuperSampling super_sampling)
@@ -1480,11 +1483,12 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	init_vram(options);
 	if (!has_indexing)
 	{
-		static const uint32_t blank = 0;
-		Vulkan::ImageInitialData initial = {};
-		initial.data = &blank;
-		blank_texture = device->create_image(
-				Vulkan::ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM), &initial);
+		const Vulkan::ImageCreateInfo blank_info =
+				Vulkan::ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM);
+		Vulkan::InitialImageBuffer upload;
+		if (uint8_t *texel = device->begin_image_upload(blank_info, upload))
+			memset(texel, 0, sizeof(uint32_t));
+		blank_texture = device->create_image(blank_info, &upload);
 	}
 	prebuilt_sampling_rate = UINT32_MAX;
 	/* Without timeline semaphores, both are left empty: values are fences. */

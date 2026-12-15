@@ -11,7 +11,7 @@ add_granite_internal_lib(granite-vulkan
         descriptor_set.c descriptor_set.h descriptor_set.hpp
         command_buffer.cpp command_buffer.hpp
         pipeline_layout.c pipeline_layout.h shader.hpp
-        pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h program_pipelines.c program_pipelines.h queue_plan.c queue_plan.h device_features.c device_features.h instance_setup.c instance_setup.h pipeline_records.c pipeline_records.h pipeline_cache.c pipeline_cache.h resource_layout.c resource_layout.h memory_select.c memory_select.h image_format.c image_format.h batch_composer.c batch_composer.h
+        pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h program_pipelines.c program_pipelines.h queue_plan.c queue_plan.h device_features.c device_features.h instance_setup.c instance_setup.h pipeline_records.c pipeline_records.h pipeline_cache.c pipeline_cache.h resource_layout.c resource_layout.h memory_select.c memory_select.h image_format.c image_format.h batch_composer.c batch_composer.h image_create.c image_create.h
         render_pass.c render_pass.h render_pass.hpp
         buffer.hpp
         semaphore.hpp

@@ -23,6 +23,8 @@ extern "C" {
  *            IDs and their texel offsets, .y their weights in unorm8x4
  *            summing to 255;
  *   nearest  (half that square): .x the one nearest sample's ID.
+ * Every texel of both is stored once and never read back, so they can be
+ * an upload buffer's write-combined memory.
  * For sampling rates (log2) x and y, a resolve's at least two samples.
  * Every texel is written. */
 void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2,

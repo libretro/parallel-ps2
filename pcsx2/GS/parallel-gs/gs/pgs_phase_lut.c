@@ -313,8 +313,6 @@ void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y
 	int falloff_dist = INT_MAX;
 	int x, y, i;
 
-	memset(lut, 0, sizeof(uint32_t) * PGS_PHASE_LUT_GRID * PGS_PHASE_LUT_GRID * 2);
-	memset(nearest, 0, sizeof(uint32_t) * (PGS_PHASE_LUT_GRID / 2) * (PGS_PHASE_LUT_GRID / 2) * 2);
 	pgs_phase_lut_sample_points(points_nearest, sampling_rate_x_log2, sampling_rate_y_log2, 1);
 
 	/* How wide the filter kernel can be: narrow enough that only the
@@ -331,7 +329,9 @@ void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y
 		for (x = 0; x < PGS_PHASE_LUT_GRID; x++)
 		{
 			const int num_results = pgs_phase_lut_samples(x, y, points, num_points, 1, results);
-			uint32_t *const texel = lut[y][x];
+			/* (each texel stored once, never read: the tables can be a
+			 * write-combined upload buffer) */
+			uint32_t texel0 = 0, texel1 = 0;
 			float weights[4];
 			float weight_sum = 0.0f;
 			uint32_t unorm_sum = 0;
@@ -366,12 +366,12 @@ void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y
 				const float wy = 1.0f - dy > 0.0f ? 1.0f - dy : 0.0f;
 				if (wide_ids)
 				{
-					texel[0] |= id << (5 * i);
+					texel0 |= id << (5 * i);
 					if (i > 0)
-						texel[0] |= ox << (4 * (i - 1) + 20) | oy << (4 * (i - 1) + 22);
+						texel0 |= ox << (4 * (i - 1) + 20) | oy << (4 * (i - 1) + 22);
 				}
 				else
-					texel[0] |= id << (4 * i) | ox << (4 * i + 16) | oy << (4 * i + 18);
+					texel0 |= id << (4 * i) | ox << (4 * i + 16) | oy << (4 * i + 18);
 				weights[i] = wx * wy;
 				weight_sum += weights[i];
 			}
@@ -390,9 +390,11 @@ void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y
 				if (weight > 255 - unorm_sum)
 					weight = 255 - unorm_sum;
 				unorm_sum += weight;
-				texel[1] |= weight << (8 * i);
+				texel1 |= weight << (8 * i);
 			}
-			texel[1] |= (255 - unorm_sum) << 24;
+			texel1 |= (255 - unorm_sum) << 24;
+			lut[y][x][0] = texel0;
+			lut[y][x][1] = texel1;
 		}
 
 	for (y = 0; y < PGS_PHASE_LUT_GRID / 2; y++)
@@ -400,5 +402,6 @@ void pgs_phase_lut_build(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y
 		{
 			pgs_phase_lut_samples(2 * x, 2 * y, points_nearest, num_points, 0, results);
 			nearest[y][x][0] = (uint32_t)results[0].sample_id;
+			nearest[y][x][1] = 0;
 		}
 }

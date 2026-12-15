@@ -29,6 +29,7 @@
 #include "sync_pool.h"
 #include "pipeline_build.h"
 #include "batch_composer.h"
+#include "image_create.h"
 #include "image.hpp"
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
@@ -53,10 +54,15 @@ struct retro_spsc; /* libretro-common's retro_spsc.h */
 
 namespace Vulkan
 {
+/* An image's upload: its levels tightly packed in a host buffer, mapped
+ * for the caller to write them in place (begin_image_upload), then
+ * copied into the image by create_image. */
 struct InitialImageBuffer
 {
 	BufferHandle buffer;
-	Util::SmallVector<VkBufferImageCopy, 32> blits;
+	uint8_t *mapped = nullptr;
+	uint32_t blit_count = 0;
+	VkBufferImageCopy blits[GRANITE_IMAGE_MAX_LEVELS];
 };
 
 struct HandlePool
@@ -218,12 +224,15 @@ public:
 
 	// Create buffers and images.
 	BufferHandle create_buffer(const BufferCreateInfo &info, const void *initial = nullptr);
-	ImageHandle create_image(const ImageCreateInfo &info, const ImageInitialData *initial = nullptr);
-	ImageHandle create_image_from_staging_buffer(const ImageCreateInfo &info, const InitialImageBuffer *buffer);
+	/* With an upload (begin_image_upload, its levels written), the image
+	 * starts with them; an upload that could not be had makes no image. */
+	ImageHandle create_image(const ImageCreateInfo &info, InitialImageBuffer *upload = nullptr);
 
-	// This is deprecated and considered slow path.
-	// If number of subresources is 1, the fast path can be taken.
-	InitialImageBuffer create_image_staging_buffer(const ImageCreateInfo &info, const ImageInitialData *initial);
+	/* A host buffer for an image's levels (2D, one layer, an uncompressed
+	 * format, info.levels of them), mapped: where the caller writes them,
+	 * level by level at blits[level].bufferOffset, with no copy of its own.
+	 * nullptr when it cannot be had. */
+	uint8_t *begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload);
 
 	BufferViewHandle create_buffer_view(const BufferViewCreateInfo &view_info);
 
@@ -532,7 +541,6 @@ private:
 	ImplementationWorkarounds workarounds;
 	void init_workarounds();
 
-	void fill_buffer_sharing_indices(VkBufferCreateInfo &create_info, uint32_t *sharing_indices);
 
 	bool allocate_image_memory(DeviceAllocation *allocation, VkImage image, VkImageUsageFlags usage);
 

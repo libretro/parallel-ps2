@@ -1428,15 +1428,6 @@ Device::PerFrame::~PerFrame()
 	begin();
 }
 
-/* Images are 2D, so the view is 2D or a 2D array. */
-static inline VkImageViewType get_image_view_type(const ImageCreateInfo &create_info)
-{
-	VK_ASSERT(create_info.type == VK_IMAGE_TYPE_2D && create_info.depth == 1);
-	if (create_info.layers > 1 || (create_info.misc & IMAGE_MISC_FORCE_ARRAY_BIT))
-		return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-	return VK_IMAGE_VIEW_TYPE_2D;
-}
-
 BufferViewHandle Device::create_buffer_view(const BufferViewCreateInfo &view_info)
 {
 	CachedBufferView view;
@@ -1476,41 +1467,35 @@ public:
 		return default_view_type;
 	}
 
-	bool setup_view_usage_info(VkImageViewCreateInfo &create_info, VkImageUsageFlags usage,
-	                           VkImageUsageFlags &view_usage) const
+	/* (image_create.c; the format asked about only for a storage image) */
+	VkImageUsageFlags view_usage_for(VkFormat format, VkImageUsageFlags usage) const
 	{
-		view_usage = usage;
-		view_usage &= VK_IMAGE_USAGE_SAMPLED_BIT |
-				VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT |
-				VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-				VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-
-		if (view_usage & VK_IMAGE_USAGE_STORAGE_BIT)
+		int storage = 1;
+		if (usage & VK_IMAGE_USAGE_STORAGE_BIT)
 		{
 			VkFormatProperties3 props3 = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
-			device->get_format_properties(create_info.format, &props3);
-			if ((props3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) == 0)
-				view_usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
+			device->get_format_properties(format, &props3);
+			storage = (props3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) != 0;
 		}
-
-		return true;
+		return granite_image_view_usage(usage, storage);
 	}
 
 	bool create_default_views(const ImageCreateInfo &create_info, bool create_mip_level_views)
 	{
 		VkImageViewCreateInfo view_info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-		VkImageUsageFlags view_usage = 0;
 
+		/* images are 2D */
+		VK_ASSERT(create_info.type == VK_IMAGE_TYPE_2D && create_info.depth == 1);
 		view_info.image = image;
 		view_info.format = create_info.format;
 		view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		view_info.viewType = get_image_view_type(create_info);
+		view_info.viewType = granite_image_view_type(create_info.layers,
+		                                             (create_info.misc & IMAGE_MISC_FORCE_ARRAY_BIT) != 0);
 		view_info.subresourceRange.levelCount = create_info.levels;
 		view_info.subresourceRange.layerCount = create_info.layers;
 		default_view_type = view_info.viewType;
 
-		if (!setup_view_usage_info(view_info, create_info.usage, view_usage))
-			return false;
+		const VkImageUsageFlags view_usage = view_usage_for(create_info.format, create_info.usage);
 
 		if (!create_default_view(view_info, view_usage))
 			return false;
@@ -1566,50 +1551,36 @@ public:
 	}
 };
 
-InitialImageBuffer Device::create_image_staging_buffer(const ImageCreateInfo &info, const ImageInitialData *initial)
+uint8_t *Device::begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload)
 {
-	/* Initial data is for 2D images of one layer and uncompressed texels,
-	 * each of the levels asked for tightly packed: all the renderer makes. */
-	InitialImageBuffer result = {};
-	const uint32_t texel = granite_format_texel_size(info.format);
-	VkDeviceSize size = 0;
-
-	if (!texel || info.type != VK_IMAGE_TYPE_2D || info.layers != 1 || info.levels == 0)
+	const VkDeviceSize size = granite_image_upload_layout(info.format, info.type, info.width, info.height,
+	                                                      info.layers, info.levels, upload.blits);
+	upload.buffer.reset();
+	upload.mapped = nullptr;
+	upload.blit_count = 0;
+	if (!size)
 	{
 		LOGE("Initial data is only taken for 2D images of one layer and known levels.\n");
-		return result;
+		return nullptr;
 	}
-
-	for (unsigned level = 0; level < info.levels; level++)
-		size += VkDeviceSize(texel) * std::max(info.width >> level, 1u) * std::max(info.height >> level, 1u);
 
 	BufferCreateInfo buffer_info = {};
 	buffer_info.domain = BufferDomain::Host;
 	buffer_info.size = size;
 	buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-	result.buffer = create_buffer(buffer_info, nullptr);
-	if (!result.buffer)
-		return result;
-	set_name(*result.buffer, "image-upload-staging-buffer");
+	upload.buffer = create_buffer(buffer_info, nullptr);
+	if (!upload.buffer)
+		return nullptr;
+	set_name(*upload.buffer, "image-upload-staging-buffer");
 
-	auto *mapped = static_cast<uint8_t *>(map_host_buffer(*result.buffer, MEMORY_ACCESS_WRITE_BIT));
-	VkDeviceSize offset = 0;
-	for (unsigned level = 0; level < info.levels; level++)
+	upload.mapped = static_cast<uint8_t *>(map_host_buffer(*upload.buffer, MEMORY_ACCESS_WRITE_BIT));
+	if (!upload.mapped)
 	{
-		const uint32_t width = std::max(info.width >> level, 1u);
-		const uint32_t height = std::max(info.height >> level, 1u);
-		VkBufferImageCopy blit = {};
-		memcpy(mapped + offset, initial[level].data, size_t(texel) * width * height);
-		blit.bufferOffset = offset;
-		blit.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		blit.imageSubresource.mipLevel = level;
-		blit.imageSubresource.layerCount = 1;
-		blit.imageExtent = { width, height, 1 };
-		result.blits.push_back(blit);
-		offset += VkDeviceSize(texel) * width * height;
+		upload.buffer.reset();
+		return nullptr;
 	}
-	unmap_host_buffer(*result.buffer, MEMORY_ACCESS_WRITE_BIT);
-	return result;
+	upload.blit_count = info.levels;
+	return upload.mapped;
 }
 
 void Device::get_memory_budget(HeapBudget *budget)
@@ -1618,16 +1589,6 @@ void Device::get_memory_budget(HeapBudget *budget)
 	managers.memory.get_memory_budget(budget);
 }
 
-ImageHandle Device::create_image(const ImageCreateInfo &create_info, const ImageInitialData *initial)
-{
-	if (initial)
-	{
-		auto staging_buffer = create_image_staging_buffer(create_info, initial);
-		return create_image_from_staging_buffer(create_info, &staging_buffer);
-	}
-	else
-		return create_image_from_staging_buffer(create_info, nullptr);
-}
 
 bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, VkImageUsageFlags usage)
 {
@@ -1663,20 +1624,17 @@ bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, 
 	return true;
 }
 
-static void add_unique_family(uint32_t *sharing_indices, uint32_t &count, uint32_t family)
+ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImageBuffer *staging_buffer)
 {
-	if (family == VK_QUEUE_FAMILY_IGNORED)
-		return;
+	if (staging_buffer)
+	{
+		if (!staging_buffer->buffer || !staging_buffer->mapped)
+			return ImageHandle(nullptr);
+		/* the caller's writes made visible */
+		unmap_host_buffer(*staging_buffer->buffer, MEMORY_ACCESS_WRITE_BIT);
+		staging_buffer->mapped = nullptr;
+	}
 
-	for (uint32_t i = 0; i < count; i++)
-		if (sharing_indices[i] == family)
-			return;
-	sharing_indices[count++] = family;
-}
-
-ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &create_info,
-                                                     const InitialImageBuffer *staging_buffer)
-{
 	ImageResourceHolder holder(this);
 
 	VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -1695,16 +1653,16 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 	info.flags = create_info.flags;
 
 	if (info.mipLevels == 0)
-		info.mipLevels = image_num_miplevels(info.extent);
+		info.mipLevels = granite_image_num_levels(info.extent.width, info.extent.height, info.extent.depth);
 
 	/* An upload goes through the transfer queue, so the image is shared
 	 * by every queue that may use it. */
 	uint32_t sharing_indices[QUEUE_INDEX_COUNT];
 	if (staging_buffer)
 	{
-		static const QueueIndices queues[] = { QUEUE_INDEX_GRAPHICS, QUEUE_INDEX_TRANSFER };
-		for (auto q : queues)
-			add_unique_family(sharing_indices, info.queueFamilyIndexCount, queue_info.family_indices[q]);
+		const uint32_t families[] = { queue_info.family_indices[QUEUE_INDEX_GRAPHICS],
+		                              queue_info.family_indices[QUEUE_INDEX_TRANSFER] };
+		info.queueFamilyIndexCount = granite_queue_sharing(families, 2, sharing_indices);
 		if (info.queueFamilyIndexCount > 1)
 		{
 			info.sharingMode = VK_SHARING_MODE_CONCURRENT;
@@ -1716,7 +1674,7 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 	}
 
 	if ((create_info.flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) == 0 &&
-	    !image_format_is_supported(create_info.format, image_usage_to_features(info.usage), info.tiling))
+	    !image_format_is_supported(create_info.format, granite_image_usage_features(info.usage), info.tiling))
 	{
 		LOGE("Format %u is not supported for usage flags!\n", unsigned(create_info.format));
 		return ImageHandle(nullptr);
@@ -1772,8 +1730,6 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 	if (staging_buffer)
 	{
 		auto *buffer = staging_buffer->buffer.get();
-		if (!buffer)
-			return ImageHandle(nullptr);
 
 		VK_ASSERT(create_info.initial_layout != VK_IMAGE_LAYOUT_UNDEFINED);
 
@@ -1785,7 +1741,7 @@ ImageHandle Device::create_image_from_staging_buffer(const ImageCreateInfo &crea
 
 		transfer_cmd->begin_region("copy-image-to-gpu");
 		transfer_cmd->copy_buffer_to_image(*handle, *buffer,
-		                                   staging_buffer->blits.size(), staging_buffer->blits.data());
+		                                   staging_buffer->blit_count, staging_buffer->blits);
 		transfer_cmd->end_region();
 
 		transfer_cmd->image_barrier(
@@ -1852,24 +1808,6 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 	return BindlessDescriptorPoolHandle{handle};
 }
 
-void Device::fill_buffer_sharing_indices(VkBufferCreateInfo &info, uint32_t *sharing_indices)
-{
-	for (auto &i : queue_info.family_indices)
-		add_unique_family(sharing_indices, info.queueFamilyIndexCount, i);
-
-	if (info.queueFamilyIndexCount > 1)
-	{
-		info.sharingMode = VK_SHARING_MODE_CONCURRENT;
-		info.pQueueFamilyIndices = sharing_indices;
-	}
-	else
-	{
-		info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-		info.queueFamilyIndexCount = 0;
-		info.pQueueFamilyIndices = nullptr;
-	}
-}
-
 BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const void *initial)
 {
 	DeviceAllocation allocation;
@@ -1889,8 +1827,16 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 		info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
+	/* shared by every queue family there is */
 	uint32_t sharing_indices[QUEUE_INDEX_COUNT];
-	fill_buffer_sharing_indices(info, sharing_indices);
+	info.queueFamilyIndexCount = granite_queue_sharing(queue_info.family_indices, QUEUE_INDEX_COUNT, sharing_indices);
+	if (info.queueFamilyIndexCount > 1)
+	{
+		info.sharingMode = VK_SHARING_MODE_CONCURRENT;
+		info.pQueueFamilyIndices = sharing_indices;
+	}
+	else
+		info.queueFamilyIndexCount = 0;
 
 	if (table->vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS)
 		return BufferHandle(nullptr);
