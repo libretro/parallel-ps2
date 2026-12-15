@@ -27,7 +27,6 @@
 #include "vulkan_headers.hpp"
 #include "image.hpp"
 #include "render_pass.hpp"
-#include "small_vector.hpp"
 #include "sampler.hpp"
 #include "shader.hpp"
 #include "vulkan_common.hpp"
@@ -447,19 +446,10 @@ private:
 	void set_texture(unsigned set, unsigned binding,
 	                 VkImageView view, VkImageLayout layout, uint64_t cookie);
 
-	void init_viewport_scissor(uint32_t width, uint32_t height);
-
 	void bind_pipeline(VkPipelineBindPoint bind_point, VkPipeline pipeline, uint32_t active_dynamic_state);
 
 	void set_program_layout(const PipelineLayout *layout);
 
-	struct
-	{
-		Util::SmallVector<VkMemoryBarrier2> memory_barriers;
-		Util::SmallVector<VkBufferMemoryBarrier2> buffer_barriers;
-		Util::SmallVector<VkImageMemoryBarrier2> image_barriers;
-		bool active = false;
-	} barrier_batch;
 };
 
 using CommandBufferHandle = Util::IntrusivePtr<CommandBuffer>;

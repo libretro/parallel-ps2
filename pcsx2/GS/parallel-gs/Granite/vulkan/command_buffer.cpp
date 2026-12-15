@@ -25,6 +25,7 @@
 #include "pipeline_hash.h"
 #include "pipeline_build.h"
 #include "descriptor_binder.h"
+#include "command_record.h"
 
 static_assert(GRANITE_NUM_BINDINGS == Vulkan::VULKAN_NUM_BINDINGS &&
               GRANITE_PUSH_CONSTANT_SIZE == Vulkan::VULKAN_PUSH_CONSTANT_SIZE &&
@@ -112,10 +113,7 @@ void CommandBuffer::fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize 
 void CommandBuffer::copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
                                 VkDeviceSize size)
 {
-	const VkBufferCopy region = {
-		src_offset, dst_offset, size,
-	};
-	table.vkCmdCopyBuffer(cmd, src.get_buffer(), dst.get_buffer(), 1, &region);
+	granite_cmd_copy_buffer(&table, cmd, dst.get_buffer(), dst_offset, src.get_buffer(), src_offset, size);
 }
 
 void CommandBuffer::copy_buffer(const Buffer &dst, const Buffer &src)
@@ -129,16 +127,8 @@ void CommandBuffer::copy_image(const Vulkan::Image &dst, const Vulkan::Image &sr
                                const VkImageSubresourceLayers &dst_subresource,
                                const VkImageSubresourceLayers &src_subresource)
 {
-	VkImageCopy region = {};
-	region.dstOffset = dst_offset;
-	region.srcOffset = src_offset;
-	region.extent = extent;
-	region.srcSubresource = src_subresource;
-	region.dstSubresource = dst_subresource;
-
-	table.vkCmdCopyImage(cmd, src.get_image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-	               dst.get_image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-	               1, &region);
+	granite_cmd_copy_image(&table, cmd, dst.get_image(), src.get_image(), &dst_offset, &src_offset, &extent,
+	                       &dst_subresource, &src_subresource);
 }
 
 void CommandBuffer::copy_buffer_to_image(const Image &image, const Buffer &buffer, unsigned num_blits,
@@ -151,52 +141,15 @@ void CommandBuffer::copy_buffer_to_image(const Image &image, const Buffer &buffe
 void CommandBuffer::barrier(VkPipelineStageFlags2 src_stages, VkAccessFlags2 src_access,
                             VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access)
 {
-	VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-	VkMemoryBarrier2 b = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
-	dep.memoryBarrierCount = 1;
-	dep.pMemoryBarriers = &b;
-	b.srcStageMask = src_stages;
-	b.dstStageMask = dst_stages;
-	b.srcAccessMask = src_access;
-	b.dstAccessMask = dst_access;
-	barrier(dep);
+	VK_ASSERT(!actual_render_pass);
+	VK_ASSERT(!framebuffer);
+	granite_cmd_memory_barrier(&table, cmd, src_stages, src_access, dst_stages, dst_access);
 }
 
 void CommandBuffer::barrier(const VkDependencyInfo &dep)
 {
 	VK_ASSERT(!actual_render_pass);
 	VK_ASSERT(!framebuffer);
-
-	if (barrier_batch.active)
-	{
-		if (dep.memoryBarrierCount)
-		{
-			barrier_batch.memory_barriers.insert(
-					barrier_batch.memory_barriers.end(),
-					dep.pMemoryBarriers,
-					dep.pMemoryBarriers + dep.memoryBarrierCount);
-		}
-
-		if (dep.bufferMemoryBarrierCount)
-		{
-			barrier_batch.buffer_barriers.insert(
-					barrier_batch.buffer_barriers.end(),
-					dep.pBufferMemoryBarriers,
-					dep.pBufferMemoryBarriers + dep.bufferMemoryBarrierCount);
-		}
-
-		if (dep.imageMemoryBarrierCount)
-		{
-			barrier_batch.image_barriers.insert(
-					barrier_batch.image_barriers.end(),
-					dep.pImageMemoryBarriers,
-					dep.pImageMemoryBarriers + dep.imageMemoryBarrierCount);
-		}
-
-		return;
-	}
-
-
 	table.vkCmdPipelineBarrier2(cmd, &dep);
 }
 
@@ -207,30 +160,16 @@ void CommandBuffer::image_barrier(const Image &image,
 {
 	VK_ASSERT(!actual_render_pass);
 	VK_ASSERT(!framebuffer);
-
-	VkImageMemoryBarrier2 b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-	b.srcAccessMask = src_access;
-	b.dstAccessMask = dst_access;
-	b.oldLayout = old_layout;
-	b.newLayout = new_layout;
-	b.image = image.get_image();
-	b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	b.subresourceRange.levelCount = image.get_create_info().levels;
-	b.subresourceRange.layerCount = image.get_create_info().layers;
-	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.srcStageMask = src_stages;
-	b.dstStageMask = dst_stages;
-
-	image_barriers(1, &b);
+	granite_cmd_image_barrier(&table, cmd, image.get_image(), image.get_create_info().levels,
+	                          image.get_create_info().layers, old_layout, new_layout, src_stages, src_access,
+	                          dst_stages, dst_access);
 }
 
 void CommandBuffer::image_barriers(uint32_t image_barriers, const VkImageMemoryBarrier2 *images)
 {
-	VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-	dep.imageMemoryBarrierCount = image_barriers;
-	dep.pImageMemoryBarriers = images;
-	barrier(dep);
+	VK_ASSERT(!actual_render_pass);
+	VK_ASSERT(!framebuffer);
+	granite_cmd_image_barriers(&table, cmd, image_barriers, images);
 }
 
 void CommandBuffer::begin_context()
@@ -242,8 +181,6 @@ void CommandBuffer::begin_context()
 	pipeline_state.layout = nullptr;
 	pipeline_state.program = nullptr;
 	pipeline_state.potential_static_state.spec_constant_mask = 0;
-
-	VK_ASSERT(!barrier_batch.active);
 }
 
 void CommandBuffer::begin_compute()
@@ -258,18 +195,6 @@ void CommandBuffer::begin_graphics()
 	begin_context();
 }
 
-void CommandBuffer::init_viewport_scissor(uint32_t width, uint32_t height)
-{
-	VkRect2D rect = { { 0, 0 }, { width, height } };
-
-	viewport = {
-		float(rect.offset.x), float(rect.offset.y),
-		float(rect.extent.width), float(rect.extent.height),
-		0.0f, 1.0f
-	};
-	scissor = rect;
-}
-
 void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassContents contents)
 {
 	VK_ASSERT(!framebuffer);
@@ -282,29 +207,10 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassConte
 	pipeline_state.compatible_render_pass = info.color_attachments[0]->get_compatible_render_pass();
 	actual_render_pass = &device->request_render_pass(info, false);
 
-	init_viewport_scissor(info.color_attachments[0]->get_view_width(), info.color_attachments[0]->get_view_height());
-
-	VkClearValue clear_values[VULKAN_NUM_ATTACHMENTS];
-	unsigned num_clear_values = 0;
-
-	for (unsigned i = 0; i < info.num_color_attachments; i++)
-	{
-		VK_ASSERT(info.color_attachments[i]);
-		if (info.clear_attachments & (1u << i))
-		{
-			clear_values[i].color = info.clear_color[i];
-			num_clear_values = i + 1;
-		}
-	}
-
-	VkRenderPassBeginInfo begin_info = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-	begin_info.renderPass = actual_render_pass->get_render_pass();
-	begin_info.framebuffer = framebuffer;
-	begin_info.renderArea = scissor;
-	begin_info.clearValueCount = num_clear_values;
-	begin_info.pClearValues = clear_values;
-
-	table.vkCmdBeginRenderPass(cmd, &begin_info, contents);
+	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->get_render_pass(), framebuffer,
+	                              info.color_attachments[0]->get_view_width(),
+	                              info.color_attachments[0]->get_view_height(), info.num_color_attachments,
+	                              info.clear_attachments, info.clear_color, contents, &viewport, &scissor);
 
 	current_contents = contents;
 	begin_graphics();
@@ -631,7 +537,6 @@ void CommandBuffer::bind_pipeline(VkPipelineBindPoint bind_point, VkPipeline pip
 
 VkPipeline CommandBuffer::flush_compute_state(bool synchronous)
 {
-	VK_ASSERT(!barrier_batch.active);
 	if (!pipeline_state.program)
 		return VK_NULL_HANDLE;
 	VK_ASSERT(pipeline_state.layout);
@@ -672,7 +577,6 @@ VkPipeline CommandBuffer::flush_compute_state(bool synchronous)
 
 VkPipeline CommandBuffer::flush_render_state(bool synchronous)
 {
-	VK_ASSERT(!barrier_batch.active);
 	if (!pipeline_state.program)
 		return VK_NULL_HANDLE;
 	VK_ASSERT(pipeline_state.layout);
@@ -973,8 +877,6 @@ void CommandBuffer::end_threaded_recording()
 
 void CommandBuffer::end()
 {
-	VK_ASSERT(!barrier_batch.active);
-
 	// When called, we're holding a device submission lock.
 	end_threaded_recording();
 
@@ -989,44 +891,14 @@ void CommandBuffer::end()
  * call on the draw path that nothing ever sees. */
 void CommandBuffer::insert_label(const char *name, const float *color)
 {
-	if (!device->consumes_debug_markers() || !vkCmdInsertDebugUtilsLabelEXT)
-		return;
-
-	VkDebugUtilsLabelEXT info = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
-	if (color)
-	{
-		for (unsigned i = 0; i < 4; i++)
-			info.color[i] = color[i];
-	}
-	else
-	{
-		for (unsigned i = 0; i < 4; i++)
-			info.color[i] = 1.0f;
-	}
-
-	info.pLabelName = name;
-	vkCmdInsertDebugUtilsLabelEXT(cmd, &info);
+	if (device->consumes_debug_markers() && vkCmdInsertDebugUtilsLabelEXT)
+		granite_cmd_label(vkCmdInsertDebugUtilsLabelEXT, cmd, name, color);
 }
 
 void CommandBuffer::begin_region(const char *name, const float *color)
 {
-	if (!device->consumes_debug_markers() || !vkCmdBeginDebugUtilsLabelEXT)
-		return;
-
-	VkDebugUtilsLabelEXT info = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
-	if (color)
-	{
-		for (unsigned i = 0; i < 4; i++)
-			info.color[i] = color[i];
-	}
-	else
-	{
-		for (unsigned i = 0; i < 4; i++)
-			info.color[i] = 1.0f;
-	}
-
-	info.pLabelName = name;
-	vkCmdBeginDebugUtilsLabelEXT(cmd, &info);
+	if (device->consumes_debug_markers() && vkCmdBeginDebugUtilsLabelEXT)
+		granite_cmd_label(vkCmdBeginDebugUtilsLabelEXT, cmd, name, color);
 }
 
 void CommandBuffer::end_region()
