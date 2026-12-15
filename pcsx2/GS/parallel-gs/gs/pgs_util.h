@@ -125,6 +125,31 @@ int pgs_instance_hazard_mask(const pgs_page_rect *fb_rects, const pgs_page_rect 
  * a bit each (0 with no palette). */
 uint32_t pgs_texture_upload_tex0(uint64_t tex0, uint64_t *upload_tex0, int *uses_texa);
 
+/* A HOST_TO_LOCAL transfer's size in whole 64-bit words, the last one
+ * holding the end of its last pixel (TRXREG @trxreg, BITBLTBUF
+ * @bitbltbuf's DPSM): it is not complete, and not read, before that. */
+uint32_t pgs_transfer_upload_qwords(uint64_t trxreg, uint64_t bitbltbuf);
+
+/* A LOCAL_TO_HOST transfer's size in bytes (SPSM's pixels), or 0 if it
+ * asks for more than the @vram_size bytes a transfer can address (RRW,
+ * RRH and the pixel size come from the guest: a stale or malformed
+ * descriptor is read as an empty readback). */
+uint32_t pgs_transfer_readback_bytes(uint64_t trxreg, uint64_t bitbltbuf, uint32_t vram_size);
+
+/* Copies into a page a texture is then cached from, over and over (more
+ * than this many in a row): the game is doing something questionable,
+ * and stalling for CPU uploads keeps its performance fixed. */
+#define PGS_COPY_CACHE_HAZARD_LIMIT 400u
+#define PGS_COPY_CACHE_HAZARD_SEEN       1u  /* the limit was reached for the first time */
+#define PGS_COPY_CACHE_HAZARD_FORCE_WAIT 2u  /* stall for this upload on the CPU */
+
+/* One host upload's step of that count (@current back to back,
+ * @max the most seen): @candidate if it is one whole page (only the
+ * simple cases, known to fix hazards, are taken to the CPU), and
+ * @same_page if it is into the page the last CPU-compatible texture was
+ * cached from. Returns PGS_COPY_CACHE_HAZARD_* flags. */
+uint32_t pgs_copy_cache_hazard(int candidate, int same_page, uint32_t *current, uint32_t *max);
+
 /* The packed GIF loop a tag can run on a specialised handler, an index
  * into a table of them (pgs_gif_packed_handler): none, the common
  * vertex layouts (ST or UV, RGBAQ, then XYZ2 or XYZF2) for each PRIM type,

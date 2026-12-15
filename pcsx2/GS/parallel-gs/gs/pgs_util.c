@@ -1283,3 +1283,43 @@ uint32_t pgs_gif_packed_handler(uint32_t flg, uint32_t nloop, uint32_t nreg, uin
 		return PGS_GIF_HANDLER_AD_ONLY + nreg;
 	return PGS_GIF_HANDLER_NONE;
 }
+
+uint32_t pgs_transfer_upload_qwords(uint64_t trxreg, uint64_t bitbltbuf)
+{
+	const uint32_t rrw = (uint32_t)trxreg & 0xfffu, rrh = (uint32_t)(trxreg >> 32) & 0xfffu;
+	return (rrw * rrh * get_bits_per_pixel((uint32_t)(bitbltbuf >> 56) & 63u) + 63) / 64;
+}
+
+uint32_t pgs_transfer_readback_bytes(uint64_t trxreg, uint64_t bitbltbuf, uint32_t vram_size)
+{
+	const uint64_t bytes = (uint64_t)((uint32_t)trxreg & 0xfffu) * (uint64_t)((uint32_t)(trxreg >> 32) & 0xfffu) *
+	                       (uint64_t)get_bits_per_pixel((uint32_t)(bitbltbuf >> 24) & 63u) / 8;
+	return bytes > (uint64_t)vram_size ? 0 : (uint32_t)bytes;
+}
+
+uint32_t pgs_copy_cache_hazard(int candidate, int same_page, uint32_t *current, uint32_t *max)
+{
+	uint32_t flags = 0;
+	if (!candidate)
+	{
+		*current = 0;
+		return 0;
+	}
+
+	if (same_page)
+	{
+		(*current)++;
+		if (*max < PGS_COPY_CACHE_HAZARD_LIMIT && *current == PGS_COPY_CACHE_HAZARD_LIMIT)
+			flags |= PGS_COPY_CACHE_HAZARD_SEEN;
+		if (*current > *max)
+			*max = *current;
+	}
+	else
+		*current = 0;
+
+	/* at least one run of the limit seen, and this one more than a few
+	 * long (the barriers are not that bad on a first frame) */
+	if (*max >= PGS_COPY_CACHE_HAZARD_LIMIT && *current > 4)
+		flags |= PGS_COPY_CACHE_HAZARD_FORCE_WAIT;
+	return flags;
+}

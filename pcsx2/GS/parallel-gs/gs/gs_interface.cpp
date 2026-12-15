@@ -2335,46 +2335,25 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		transfer_state.copy.host_data_size_offset = transfer_state.last_flushed_qwords * sizeof(uint64_t);
 		transfer_state.copy.host_data_size_required = transfer_state.required_qwords * sizeof(uint64_t);
 
-		// This is an arbitrarily chosen value to deal with known problematic games.
-		constexpr uint32_t CopyCacheHazardLimit = 400;
+		// Can we resolve this on CPU timeline? Only the simple cases, known to fix
+		// hazards: one whole page. Repeated copy -> cache -> copy -> cache into one
+		// page makes us stall for CPU uploads instead (pgs_util.c).
+		const bool cpu_candidate = dst_rect.page_width == 1 && dst_rect.page_height == 1 &&
+		                           transfer_state.copy.host_data_size_offset == 0 &&
+		                           transfer_state.copy.host_data_size == transfer_state.copy.host_data_size_required;
+		const uint32_t hazard = pgs_copy_cache_hazard(
+				cpu_candidate,
+				transfer_state.copy.bitbltbuf.desc.DBP == state_tracker.last_cpu_compatible_cache_TBP0,
+				&state_tracker.current_copy_cache_hazard_counter, &state_tracker.max_copy_cache_hazard_counter);
+		if (hazard & PGS_COPY_CACHE_HAZARD_SEEN)
+			LOGI("Detected bad copy -> cache -> copy -> cache pattern. Injecting CPU wait workaround.\n");
 
-		// Can we resolve this on CPU timeline?
-		// Only bother with cases which are known to fix hazards.
-		// Also, only bother with simple cases. No partial copies, etc ...
-		if (dst_rect.page_width == 1 && dst_rect.page_height == 1 &&
-		    transfer_state.copy.host_data_size_offset == 0 &&
-		    transfer_state.copy.host_data_size == transfer_state.copy.host_data_size_required)
+		if (cpu_candidate)
 		{
-			if (transfer_state.copy.bitbltbuf.desc.DBP == state_tracker.last_cpu_compatible_cache_TBP0)
-			{
-				state_tracker.current_copy_cache_hazard_counter++;
-
-				if (state_tracker.max_copy_cache_hazard_counter < CopyCacheHazardLimit &&
-				    state_tracker.current_copy_cache_hazard_counter == CopyCacheHazardLimit)
-				{
-					LOGI("Detected bad copy -> cache -> copy -> cache pattern. Injecting CPU wait workaround.\n");
-				}
-
-				if (state_tracker.current_copy_cache_hazard_counter > state_tracker.max_copy_cache_hazard_counter)
-				{
-					state_tracker.max_copy_cache_hazard_counter = state_tracker.current_copy_cache_hazard_counter;
-				}
-			}
-			else
-				state_tracker.current_copy_cache_hazard_counter = 0;
-
 			// Attempt a non-blocking write.
 			copy_cpu = tracker.acquire_host_write(dst_rect, renderer.query_timeline());
 
-			// Be conservative, we only want to do this for games that really need it.
-			// We must have seen at least a case of N back-to-back copies which all triggered a hazard.
-			// This is a hint that the game is doing something deeply questionable.
-			// This number of barriers isn't all that bad on first frame (we want to avoid 1000+ barriers).
-			// Once we've observed this case, we will start to stall in order to ensure fixed performance.
-			bool heuristic_force_cpu_wait = state_tracker.max_copy_cache_hazard_counter >= CopyCacheHazardLimit &&
-			                                state_tracker.current_copy_cache_hazard_counter > 4;
-
-			if (!copy_cpu && heuristic_force_cpu_wait)
+			if (!copy_cpu && (hazard & PGS_COPY_CACHE_HAZARD_FORCE_WAIT) != 0)
 			{
 				if (!tracker.page_is_copy_cached_sensitive(dst_rect))
 				{
@@ -2406,10 +2385,6 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 
 				assert(copy_cpu);
 			}
-		}
-		else
-		{
-			state_tracker.current_copy_cache_hazard_counter = 0;
 		}
 
 		if (copy_cpu)
@@ -2571,10 +2546,8 @@ void GSInterface::init_transfer()
 	{
 		// Whole 64-bit words, the last one holding the end of the last
 		// pixel: a transfer is not complete, and is not read, before it.
-		transfer_state.required_qwords =
-				(transfer_state.copy.trxreg.desc.RRW *
-				transfer_state.copy.trxreg.desc.RRH *
-				get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.DPSM) + 63) / 64;
+		transfer_state.required_qwords = pgs_transfer_upload_qwords(transfer_state.copy.trxreg.bits,
+		                                                            transfer_state.copy.bitbltbuf.bits);
 
 		transfer_state.host_to_local_active = transfer_state.required_qwords != 0;
 		transfer_state.copy.needs_shadow_vram = false;
@@ -2582,20 +2555,10 @@ void GSInterface::init_transfer()
 	}
 	else if (XDIR == LOCAL_TO_HOST)
 	{
-		// RRW, RRH and the pixel size all come from the guest, so the product
-		// is only as sane as the transfer descriptor. A stale or malformed
-		// LOCAL_TO_HOST descriptor can ask for far more than the GS can hold;
-		// the reserve then fails, and every later read sources from a buffer
-		// that was never allocated. Bound it by what a transfer can actually
-		// address -- the whole of local memory -- and treat anything past that
-		// as an empty readback, which the zero-fill path below already covers.
-		const uint32_t max_readback_bytes = vram_size;
-
-		uint64_t wide_bytes = (uint64_t)transfer_state.copy.trxreg.desc.RRW *
-		                      (uint64_t)transfer_state.copy.trxreg.desc.RRH *
-		                      (uint64_t)get_bits_per_pixel(transfer_state.copy.bitbltbuf.desc.SPSM) / 8;
-
-		uint32_t required_bytes = wide_bytes > (uint64_t)max_readback_bytes ? 0 : (uint32_t)wide_bytes;
+		// RRW, RRH and the pixel size come from the guest: anything past local memory
+		// reads as an empty readback, which the zero-fill path below covers (pgs_util.c).
+		const uint32_t required_bytes = pgs_transfer_readback_bytes(transfer_state.copy.trxreg.bits,
+		                                                            transfer_state.copy.bitbltbuf.bits, vram_size);
 
 		transfer_state.fifo_readback_128b_offset = 0;
 		transfer_state.fifo_readback_128b_size = required_bytes / 16;
