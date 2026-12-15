@@ -136,6 +136,8 @@ extern "C" {
 vifStruct* mtvu_vif(void) { return &s_mtvu_vif; }
 void mtvu_write_row(void) { handed(&vif1, false); }
 void mtvu_write_col(void) { handed(&vif1, true); }
+/* (nothing gathered in a ring here, for a save to spill) */
+void mtvu_vif_partial_spill(void) {}
 }
 #define MTVU_VIF (s_mtvu_vif)
 #endif

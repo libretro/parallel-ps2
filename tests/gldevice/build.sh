@@ -53,7 +53,13 @@ build()
   rm -f "$TMP"/*.o
 }
 
-EXPECTED="c5e2c8aeb3e220f5 fa5d1df6af19ee22 cc31155cde481d62 2de91d929bfd5aed"
+# The C++ device's hashes were c5e2c8aeb3e220f5 fa5d1df6af19ee22
+# cc31155cde481d62 2de91d929bfd5aed. Three later changes to the device
+# meant to change what it does each moved them, and nothing else between:
+# bf187fa57 (one video_cb for a frame with nothing to show), f4da63a52
+# (Ridge Racer V fields shown whole) and fd8a710ac (its depth convert
+# shader). These are the device's since.
+EXPECTED="95b5803ad0cec207 6a8a4b497ffd3101 311f9fa260aefaa4 3be22c2755b1298f"
 
 run()
 {

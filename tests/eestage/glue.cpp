@@ -26,6 +26,8 @@ bool g_SkipBiosHack;
 extern "C" { bool g_GameStarted; bool g_GameLoading; s32 EEsCycle; u64 EEoCycle; }
 u32 g_eeloadMain, g_eeloadExec;
 u32 ElfEntry = 0xFFFFFFFF;
+/* vtlb.c's: the interpreter marks its own memory accesses there */
+vtlb_rec_exception vtlb_rec_exc;
 bool NoOSD;
 extern "C" { bool AllowParams1; bool AllowParams2; u32 BiosChecksum; }
 BiosDebugInformation CurrentBiosInformation;

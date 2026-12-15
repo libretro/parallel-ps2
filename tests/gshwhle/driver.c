@@ -27,6 +27,8 @@
 #include "GS/Renderers/HW/GSTCTargetLife.h"
 #include "GS/Renderers/Common/GSDeviceBase.h"
 #include "GS/Renderers/Common/GSTextureBase.h"
+#include "GS/GSState.h"
+#include "GS/Renderers/HW/GSObjectPool.h"
 
 void ref_destroy(gs_renderer_hw* r);
 void ref_purge_texture_cache(gs_renderer_hw* r, bool sources, bool targets, bool hash_cache);
@@ -237,6 +239,40 @@ static void* hwh_alloc(size_t n)
 	memset(p, 0, n);
 	return p;
 }
+
+/* GSRendererHWLife.c also builds the renderer and fills its call table
+ * (since 794a4eb8e): what those reach is not under test, and aborts if
+ * a call ever gets there. */
+static void hle_unreached(const char* who)
+{
+	fprintf(stderr, "gshwhle: %s reached\n", who);
+	abort();
+}
+bool gs_hw_can_draw_runs(gs_renderer_hw* r) { (void)r; hle_unreached("gs_hw_can_draw_runs"); return false; }
+bool gs_hw_can_upscale(void) { hle_unreached("gs_hw_can_upscale"); return false; }
+void gs_hw_draw(gs_renderer_hw* r) { (void)r; hle_unreached("gs_hw_draw"); }
+GS_TC_TEX* gs_hw_get_feedback_output(gs_renderer_hw* r, float* scale) { (void)r; (void)scale; hle_unreached("gs_hw_get_feedback_output"); return NULL; }
+GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offset) { (void)r; (void)i; (void)scale; (void)y_offset; hle_unreached("gs_hw_get_output"); return NULL; }
+bool gs_hw_get_vr_depth(gs_renderer_hw* r, gs_texture* color, gs_texture** depth, bool* encoded, float* z_scale)
+{ (void)r; (void)color; (void)depth; (void)encoded; (void)z_scale; hle_unreached("gs_hw_get_vr_depth"); return false; }
+void gs_hw_invalidate_local_mem(gs_renderer_hw* r, const GIFRegBITBLTBUF* b, const int rc[4], bool clut) { (void)r; (void)b; (void)rc; (void)clut; hle_unreached("gs_hw_invalidate_local_mem"); }
+void gs_hw_invalidate_video_mem(gs_renderer_hw* r, const GIFRegBITBLTBUF* b, const int rc[4]) { (void)r; (void)b; (void)rc; hle_unreached("gs_hw_invalidate_video_mem"); }
+void gs_hw_move(gs_renderer_hw* r) { (void)r; hle_unreached("gs_hw_move"); }
+void gs_hw_vsync(gs_renderer_hw* r, u32 field, bool registers_written, bool idle_frame) { (void)r; (void)field; (void)registers_written; (void)idle_frame; hle_unreached("gs_hw_vsync"); }
+void gs_node_pools_release(void) { hle_unreached("gs_node_pools_release"); }
+void gs_renderer_hw_cpu_init(gs_renderer_hw* r) { (void)r; hle_unreached("gs_renderer_hw_cpu_init"); }
+void gs_renderer_hw_sw_release(gs_renderer_hw* r) { (void)r; hle_unreached("gs_renderer_hw_sw_release"); }
+float gs_renderer_hw_texture_scale_factor(gs_renderer_hw* r) { (void)r; hle_unreached("gs_renderer_hw_texture_scale_factor"); return 1.0f; }
+void gs_renderer_hw_update_render_fixes(gs_renderer_hw* r) { (void)r; hle_unreached("gs_renderer_hw_update_render_fixes"); }
+void gs_state_deinit(struct gs_state* st) { (void)st; hle_unreached("gs_state_deinit"); }
+void gs_state_init(struct gs_state* st) { (void)st; hle_unreached("gs_state_init"); }
+void gs_state_mem_deinit(struct gs_state* st) { (void)st; hle_unreached("gs_state_mem_deinit"); }
+void gs_state_mem_init(struct gs_state* st) { (void)st; hle_unreached("gs_state_mem_init"); }
+struct gs_tc* gs_tc_create(gs_renderer_hw* r) { (void)r; hle_unreached("gs_tc_create"); return NULL; }
+void gs_tc_destroy(struct gs_tc* tc) { (void)tc; hle_unreached("gs_tc_destroy"); }
+void gs_tc_pages_restored(gs_tc_readback* rb, const u32* changed) { (void)rb; (void)changed; hle_unreached("gs_tc_pages_restored"); }
+void gs_tc_release_device(gs_tc* tc) { (void)tc; hle_unreached("gs_tc_release_device"); }
+void gs_tc_snapshot_take(const gs_tc_life_env* e, u64 key) { (void)e; (void)key; hle_unreached("gs_tc_snapshot_take"); }
 
 int main(int argc, char** argv)
 {
