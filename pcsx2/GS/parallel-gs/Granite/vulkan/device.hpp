@@ -351,7 +351,6 @@ private:
 
 	uint64_t allocate_cookie();
 	void bake_program(Program &program);
-	void merge_combined_resource_layout(CombinedResourceLayout &layout, const Program &program);
 
 	void request_uniform_block(BufferBlock &block, VkDeviceSize size);
 	void request_staging_block(BufferBlock &block, VkDeviceSize size);

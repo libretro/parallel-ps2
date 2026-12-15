@@ -119,7 +119,7 @@ void RefPipelineLayout::create_update_templates()
 		auto &set_layout = layout.sets[desc_set];
 
 		for_each_bit(set_layout.uniform_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			// Work around a RenderDoc capture bug where descriptorCount > 1 is not handled correctly.
 			for (unsigned i = 0; i < array_size; i++)
@@ -135,7 +135,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.storage_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -150,7 +150,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.sampled_texel_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -165,7 +165,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.storage_texel_buffer_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -180,7 +180,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.sampled_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -195,7 +195,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.separate_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -210,7 +210,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.sampler_mask & ~set_layout.immutable_sampler_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -225,7 +225,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.storage_image_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{
@@ -240,7 +240,7 @@ void RefPipelineLayout::create_update_templates()
 		});
 
 		for_each_bit(set_layout.input_attachment_mask, [&](uint32_t binding) {
-			unsigned array_size = set_layout.meta[binding].array_size;
+			unsigned array_size = GRANITE_META_ARRAY_SIZE(set_layout.meta[binding]);
 			VK_ASSERT(update_count < VULKAN_NUM_BINDINGS);
 			for (unsigned i = 0; i < array_size; i++)
 			{

@@ -164,7 +164,7 @@ int main(int argc, char **argv)
 					break;
 				room -= size;
 				*masks[rnd_n(9)] |= 1u << b;
-				set.meta[b].array_size = size;
+				set.meta[b] = uint8_t(size);
 			}
 			if (rnd_n(4) == 0)
 				set.immutable_sampler_mask = set.sampler_mask & rnd();

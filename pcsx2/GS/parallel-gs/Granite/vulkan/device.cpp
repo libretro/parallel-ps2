@@ -26,6 +26,10 @@
 #include "render_pass.h"
 #include "pipeline_records.h"
 #include "pipeline_cache.h"
+#include "resource_layout.h"
+
+static_assert(int(Vulkan::ShaderStage::Count) == GRANITE_NUM_SHADER_STAGES_ALL,
+              "resource_layout.c merges a layout per shader stage");
 
 static_assert(sizeof(Util::Hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER,
               "the pipeline cache's header on disk is the UUID and a hash");
@@ -201,11 +205,7 @@ Program *Device::request_program(Vulkan::Shader *compute_shader)
 	if (!compute_shader)
 		return nullptr;
 
-	Util::Hasher hasher;
-	hasher.u64(compute_shader->get_hash());
-	hasher.u32(0);
-
-	auto hash = hasher.get();
+	const Util::Hash hash = granite_program_hash(compute_shader->get_hash(), 0, 0);
 	auto *ret = programs.find(hash);
 	if (!ret)
 		ret = programs.emplace_yield(hash, this, compute_shader);
@@ -226,12 +226,7 @@ Program *Device::request_program(Shader *vertex, Shader *fragment)
 	if (!vertex || !fragment)
 		return nullptr;
 
-	Util::Hasher hasher;
-	hasher.u64(vertex->get_hash());
-	hasher.u64(fragment->get_hash());
-	hasher.u32(0);
-
-	auto hash = hasher.get();
+	const Util::Hash hash = granite_program_hash(vertex->get_hash(), fragment->get_hash(), 1);
 	auto *ret = programs.find(hash);
 
 	if (!ret)
@@ -241,15 +236,7 @@ Program *Device::request_program(Shader *vertex, Shader *fragment)
 
 const PipelineLayout *Device::request_pipeline_layout(const CombinedResourceLayout &layout)
 {
-	Hasher h;
-	h.data(reinterpret_cast<const uint32_t *>(layout.sets), sizeof(layout.sets));
-	h.data(&layout.stages_for_bindings[0][0], sizeof(layout.stages_for_bindings));
-	h.u32(layout.push_constant_range.stageFlags);
-	h.u32(layout.push_constant_range.size);
-	h.data(layout.spec_constant_mask, sizeof(layout.spec_constant_mask));
-	h.u32(layout.render_target_mask);
-
-	auto hash = h.get();
+	const Util::Hash hash = granite_combined_layout_hash(&layout);
 	auto *ret = pipeline_layouts.find(hash);
 	if (!ret)
 		ret = pipeline_layouts.emplace_yield(hash, hash, this, layout);
@@ -258,10 +245,7 @@ const PipelineLayout *Device::request_pipeline_layout(const CombinedResourceLayo
 
 DescriptorSetAllocator *Device::request_descriptor_set_allocator(const DescriptorSetLayout &layout, const uint32_t *stages_for_bindings)
 {
-	Hasher h;
-	h.data(reinterpret_cast<const uint32_t *>(&layout), sizeof(layout));
-	h.data(stages_for_bindings, sizeof(uint32_t) * VULKAN_NUM_BINDINGS);
-	auto hash = h.get();
+	const Util::Hash hash = granite_set_allocator_hash(&layout, stages_for_bindings);
 
 	auto *ret = descriptor_set_allocators.find(hash);
 	if (!ret)
@@ -269,127 +253,17 @@ DescriptorSetAllocator *Device::request_descriptor_set_allocator(const Descripto
 	return ret;
 }
 
-void Device::merge_combined_resource_layout(CombinedResourceLayout &layout, const Program &program)
-{
-	if (program.get_shader(ShaderStage::Fragment))
-		layout.render_target_mask |= program.get_shader(ShaderStage::Fragment)->get_layout().output_mask;
-
-	for (unsigned i = 0; i < static_cast<unsigned>(ShaderStage::Count); i++)
-	{
-		auto *shader = program.get_shader(static_cast<ShaderStage>(i));
-		if (!shader)
-			continue;
-
-		uint32_t stage_mask = 1u << i;
-
-		auto &shader_layout = shader->get_layout();
-
-		for (unsigned set = 0; set < VULKAN_NUM_DESCRIPTOR_SETS; set++)
-		{
-			layout.sets[set].sampled_image_mask |= shader_layout.sets[set].sampled_image_mask;
-			layout.sets[set].storage_image_mask |= shader_layout.sets[set].storage_image_mask;
-			layout.sets[set].uniform_buffer_mask |= shader_layout.sets[set].uniform_buffer_mask;
-			layout.sets[set].storage_buffer_mask |= shader_layout.sets[set].storage_buffer_mask;
-			layout.sets[set].rtas_mask |= shader_layout.sets[set].rtas_mask;
-			layout.sets[set].sampled_texel_buffer_mask |= shader_layout.sets[set].sampled_texel_buffer_mask;
-			layout.sets[set].storage_texel_buffer_mask |= shader_layout.sets[set].storage_texel_buffer_mask;
-			layout.sets[set].input_attachment_mask |= shader_layout.sets[set].input_attachment_mask;
-			layout.sets[set].sampler_mask |= shader_layout.sets[set].sampler_mask;
-			layout.sets[set].separate_image_mask |= shader_layout.sets[set].separate_image_mask;
-
-			uint32_t active_binds =
-					shader_layout.sets[set].sampled_image_mask |
-					shader_layout.sets[set].storage_image_mask |
-					shader_layout.sets[set].uniform_buffer_mask|
-					shader_layout.sets[set].storage_buffer_mask |
-					shader_layout.sets[set].rtas_mask |
-					shader_layout.sets[set].sampled_texel_buffer_mask |
-					shader_layout.sets[set].storage_texel_buffer_mask |
-					shader_layout.sets[set].input_attachment_mask |
-					shader_layout.sets[set].sampler_mask |
-					shader_layout.sets[set].separate_image_mask;
-
-			if (active_binds)
-				layout.stages_for_sets[set] |= stage_mask;
-
-			for_each_bit(active_binds, [&](uint32_t bit) {
-				layout.stages_for_bindings[set][bit] |= stage_mask;
-
-				auto &combined_meta = layout.sets[set].meta[bit];
-				auto &shader_meta = shader_layout.sets[set].meta[bit];
-				if (combined_meta.array_size && combined_meta.array_size != shader_meta.array_size)
-					LOGE("Mismatch between array sizes in different shaders.\n");
-				else
-					combined_meta.array_size = shader_meta.array_size;
-
-				combined_meta.requires_descriptor_size |= shader_meta.requires_descriptor_size;
-			});
-		}
-
-		// Merge push constant ranges into one range.
-		// Do not try to split into multiple ranges as it just complicates things for no obvious gain.
-		if (shader_layout.push_constant_size != 0)
-		{
-			layout.push_constant_range.stageFlags |= 1u << i;
-			layout.push_constant_range.size =
-					std::max(layout.push_constant_range.size, shader_layout.push_constant_size);
-		}
-
-		layout.spec_constant_mask[i] = shader_layout.spec_constant_mask;
-		layout.combined_spec_constant_mask |= shader_layout.spec_constant_mask;
-		layout.bindless_descriptor_set_mask |= shader_layout.bindless_set_mask;
-	}
-
-	for (unsigned set = 0; set < VULKAN_NUM_DESCRIPTOR_SETS; set++)
-	{
-		if (layout.stages_for_sets[set] == 0)
-			continue;
-
-		layout.descriptor_set_mask |= 1u << set;
-
-		for (unsigned binding = 0; binding < VULKAN_NUM_BINDINGS; binding++)
-		{
-			auto &meta = layout.sets[set].meta[binding];
-			if (meta.array_size == DescriptorSetLayout::UNSIZED_ARRAY)
-			{
-				for (unsigned i = 1; i < VULKAN_NUM_BINDINGS; i++)
-				{
-					if (layout.stages_for_bindings[set][i] != 0)
-						LOGE("Using bindless for set = %u, but binding = %u has a descriptor attached to it.\n", set, i);
-				}
-
-				// Allows us to have one unified descriptor set layout for bindless.
-				layout.stages_for_bindings[set][binding] = VK_SHADER_STAGE_ALL;
-			}
-			else if (meta.array_size == 0)
-			{
-				meta.array_size = 1;
-			}
-			else
-			{
-				for (unsigned i = 1; i < meta.array_size; i++)
-				{
-					if (layout.stages_for_bindings[set][binding + i] != 0)
-					{
-						LOGE("Detected binding aliasing for (%u, %u). Binding array with %u elements starting at (%u, %u) overlaps.\n",
-							 set, binding + i, meta.array_size, set, binding);
-					}
-				}
-			}
-		}
-	}
-
-	Hasher h;
-	h.u32(layout.push_constant_range.stageFlags);
-	h.u32(layout.push_constant_range.size);
-	layout.push_constant_layout_hash = h.get();
-}
-
+/* A program's combined layout from its shaders' (resource_layout.c). */
 void Device::bake_program(Program &program)
 {
+	const granite_resource_layout *stages[GRANITE_NUM_SHADER_STAGES_ALL];
+	for (unsigned i = 0; i < GRANITE_NUM_SHADER_STAGES_ALL; i++)
+	{
+		const Shader *shader = program.get_shader(static_cast<ShaderStage>(i));
+		stages[i] = shader ? &shader->get_layout() : nullptr;
+	}
 	CombinedResourceLayout layout;
-
-	merge_combined_resource_layout(layout, program);
+	granite_combined_layout_merge(&layout, stages);
 
 	program.set_pipeline_layout(request_pipeline_layout(layout));
 }
@@ -2136,11 +2010,11 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 	if (!ext.vk12_features.descriptorIndexing)
 		return BindlessDescriptorPoolHandle{nullptr};
 
-	DescriptorSetLayout layout;
+	DescriptorSetLayout layout = {};
 	const uint32_t stages_for_sets[VULKAN_NUM_BINDINGS] = { VK_SHADER_STAGE_ALL };
-	layout.meta[0].array_size = DescriptorSetLayout::UNSIZED_ARRAY;
+	layout.meta[0] = GRANITE_UNSIZED_ARRAY;
 	for (unsigned i = 1; i < VULKAN_NUM_BINDINGS; i++)
-		layout.meta[i].array_size = 1;
+		layout.meta[i] = 1;
 
 	switch (type)
 	{

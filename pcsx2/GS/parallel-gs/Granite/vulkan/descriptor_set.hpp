@@ -33,34 +33,16 @@
 #include "cookie.hpp"
 #include "memory_allocator.hpp"
 #include "descriptor_set.h"
+#include "resource_layout.h"
 
 namespace Vulkan
 {
 class Device;
-struct ArraySizeAccessMeta
-{
-	uint8_t array_size : 7;
-	uint8_t requires_descriptor_size : 1;
-};
-static_assert(sizeof(ArraySizeAccessMeta) == sizeof(uint8_t), "Unexpected bitfield padding.");
 
-struct DescriptorSetLayout
-{
-	uint32_t sampled_image_mask = 0;
-	uint32_t storage_image_mask = 0;
-	uint32_t uniform_buffer_mask = 0;
-	uint32_t storage_buffer_mask = 0;
-	uint32_t rtas_mask = 0;
-	uint32_t sampled_texel_buffer_mask = 0;
-	uint32_t storage_texel_buffer_mask = 0;
-	uint32_t input_attachment_mask = 0;
-	uint32_t sampler_mask = 0;
-	uint32_t separate_image_mask = 0;
-	uint32_t fp_mask = 0;
-	uint32_t immutable_sampler_mask = 0;
-	ArraySizeAccessMeta meta[VULKAN_NUM_BINDINGS] = {};
-	enum { UNSIZED_ARRAY = 0x7f };
-};
+/* (resource_layout.h: what a shader binds in one set, read straight
+ * from the shader bank; a binding's metadata is a byte, its array size in
+ * the low 7 bits) */
+typedef granite_set_layout DescriptorSetLayout;
 
 /* A layout's bindings as the C takes them (descriptor_set.h) */
 static inline granite_set_bindings granite_bindings_from(const DescriptorSetLayout &layout)
@@ -77,7 +59,7 @@ static inline granite_set_bindings granite_bindings_from(const DescriptorSetLayo
 	bindings.separate_image_mask = layout.separate_image_mask;
 	bindings.immutable_sampler_mask = layout.immutable_sampler_mask;
 	for (unsigned i = 0; i < VULKAN_NUM_BINDINGS; i++)
-		bindings.array_size[i] = layout.meta[i].array_size;
+		bindings.array_size[i] = uint8_t(GRANITE_META_ARRAY_SIZE(layout.meta[i]));
 	return bindings;
 }
 

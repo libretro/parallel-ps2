@@ -46,36 +46,24 @@ enum class ShaderStage
 	Count
 };
 
-struct ResourceLayout
+/* What a shader binds (resource_layout.h), zero until its reflection is
+ * read in. */
+struct ResourceLayout : granite_resource_layout
 {
-	DescriptorSetLayout sets[VULKAN_NUM_DESCRIPTOR_SETS];
-	uint32_t input_mask = 0; /* serialized; unused */
-	uint32_t output_mask = 0;
-	uint32_t push_constant_size = 0;
-	uint32_t spec_constant_mask = 0;
-	uint32_t bindless_set_mask = 0;
-	enum { Version = 7 };
+	ResourceLayout() : granite_resource_layout() {}
+	enum { Version = GRANITE_RESOURCE_LAYOUT_VERSION };
 
 	bool unserialize(const uint8_t *data, size_t size)
 	{
-		return granite_resource_layout_read(this, sizeof(*this), data, size, Version) != 0;
+		return granite_resource_layout_read(static_cast<granite_resource_layout *>(this),
+		                                    sizeof(granite_resource_layout), data, size, Version) != 0;
 	}
 };
+static_assert(sizeof(ResourceLayout) == sizeof(granite_resource_layout), "ResourceLayout adds nothing to the C");
 static_assert(sizeof(DescriptorSetLayout) % 8 == 0, "Size of DescriptorSetLayout does not align to 64 bits.");
 
-struct CombinedResourceLayout
-{
-	uint32_t render_target_mask = 0;
-	DescriptorSetLayout sets[VULKAN_NUM_DESCRIPTOR_SETS] = {};
-	uint32_t stages_for_bindings[VULKAN_NUM_DESCRIPTOR_SETS][VULKAN_NUM_BINDINGS] = {};
-	uint32_t stages_for_sets[VULKAN_NUM_DESCRIPTOR_SETS] = {};
-	VkPushConstantRange push_constant_range = {};
-	uint32_t descriptor_set_mask = 0;
-	uint32_t bindless_descriptor_set_mask = 0;
-	uint32_t spec_constant_mask[Util::ecast(ShaderStage::Count)] = {};
-	uint32_t combined_spec_constant_mask = 0;
-	Util::Hash push_constant_layout_hash = 0;
-};
+/* What a program's shaders bind together (resource_layout.h). */
+typedef granite_combined_layout CombinedResourceLayout;
 
 /* (pipeline_layout.h: every member at offset 0, as update templates read it) */
 typedef granite_resource_binding ResourceBinding;

@@ -1455,7 +1455,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	{
 		Vulkan::ResourceLayout mirror_layout = {};
 		mirror_layout.sets[0].storage_buffer_mask = 1;
-		mirror_layout.sets[0].meta[0].array_size = 1;
+		mirror_layout.sets[0].meta[0] = 1;
 		mirror_layout.push_constant_size = 20;
 		rr5_mirror_program = device->request_program(rr5_mirror_spirv, sizeof(rr5_mirror_spirv), &mirror_layout);
 		if (!rr5_mirror_program)
