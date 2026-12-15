@@ -23,6 +23,11 @@
 #define NOMINMAX
 #include "thread_prims.hpp"
 #include "context.hpp"
+#include "queue_plan.h"
+
+static_assert(GRANITE_QUEUE_COUNT == Vulkan::QUEUE_INDEX_COUNT &&
+              GRANITE_QUEUE_GRAPHICS == Vulkan::QUEUE_INDEX_GRAPHICS &&
+              GRANITE_QUEUE_TRANSFER == Vulkan::QUEUE_INDEX_TRANSFER, "queue_plan.h's queues are Granite's");
 #include "limits.hpp"
 #include "small_vector.hpp"
 #include "bitops.hpp"
@@ -515,82 +520,35 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface)
 	for (uint32_t i = 0; i < queue_family_count; i++)
 		queue_props[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2;
 
-	Util::SmallVector<uint32_t> queue_offsets(queue_family_count);
-	Util::SmallVector<Util::SmallVector<float, QUEUE_INDEX_COUNT>> queue_priorities(queue_family_count);
 	vkGetPhysicalDeviceQueueFamilyProperties2(gpu, &queue_family_count, queue_props.data());
 
+	/* The queues: queue_plan.c, from which families can present. */
+	Util::SmallVector<VkBool32> present(surface != VK_NULL_HANDLE ? queue_family_count : 0);
+	for (uint32_t i = 0; i < present.size(); i++)
+		if (vkGetPhysicalDeviceSurfaceSupportKHR(gpu, i, surface, &present[i]) != VK_SUCCESS)
+			present[i] = VK_FALSE;
+	Util::SmallVector<uint32_t> queue_offsets(queue_family_count);
+	Util::SmallVector<float> queue_priorities(queue_family_count * GRANITE_QUEUE_COUNT);
+	Util::SmallVector<VkDeviceQueueCreateInfo> queue_infos(queue_family_count);
+	granite_queue_plan queue_plan;
 	queue_info = {};
-	uint32_t queue_indices[QUEUE_INDEX_COUNT] = {};
-
-	const auto find_vacant_queue = [&](uint32_t &family, uint32_t &index,
-	                                   VkQueueFlags required, VkQueueFlags ignore_flags,
-	                                   float priority) -> bool {
-		for (unsigned family_index = 0; family_index < queue_family_count; family_index++)
-		{
-			if ((queue_props[family_index].queueFamilyProperties.queueFlags & ignore_flags) != 0)
-				continue;
-
-			// A graphics queue candidate must support present for us to select it.
-			if ((required & VK_QUEUE_GRAPHICS_BIT) != 0 && surface != VK_NULL_HANDLE)
-			{
-				VkBool32 supported = VK_FALSE;
-				if (vkGetPhysicalDeviceSurfaceSupportKHR(gpu, family_index, surface, &supported) != VK_SUCCESS || !supported)
-					continue;
-			}
-
-			if (queue_props[family_index].queueFamilyProperties.queueCount &&
-			    (queue_props[family_index].queueFamilyProperties.queueFlags & required) == required)
-			{
-				family = family_index;
-				queue_props[family_index].queueFamilyProperties.queueCount--;
-				index = queue_offsets[family_index]++;
-				queue_priorities[family_index].push_back(priority);
-				return true;
-			}
-		}
-
-		return false;
-	};
-
-	if (!find_vacant_queue(queue_info.family_indices[QUEUE_INDEX_GRAPHICS],
-	                       queue_indices[QUEUE_INDEX_GRAPHICS],
-	                       VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, 0, 0.5f))
+	if (!granite_queue_plan_make(&queue_plan, queue_props.data(), queue_family_count,
+	                             surface != VK_NULL_HANDLE ? present.data() : nullptr, queue_offsets.data(),
+	                             queue_priorities.data(), queue_infos.data()))
 	{
 		LOGE("Could not find suitable graphics queue.\n");
 		return false;
 	}
-
-	/* Every pass runs on the graphics queue; uploads go to a second one:
-	 * a transfer-only (DMA) family, else a compute family without
-	 * graphics, else another graphics queue, else the graphics queue. */
-	if (!find_vacant_queue(queue_info.family_indices[QUEUE_INDEX_TRANSFER], queue_indices[QUEUE_INDEX_TRANSFER],
-	                       VK_QUEUE_TRANSFER_BIT, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, 0.5f) &&
-	    !find_vacant_queue(queue_info.family_indices[QUEUE_INDEX_TRANSFER], queue_indices[QUEUE_INDEX_TRANSFER],
-	                       VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT, 0.5f) &&
-	    !find_vacant_queue(queue_info.family_indices[QUEUE_INDEX_TRANSFER], queue_indices[QUEUE_INDEX_TRANSFER],
-	                       VK_QUEUE_TRANSFER_BIT, 0, 0.5f))
+	uint32_t queue_indices[QUEUE_INDEX_COUNT];
+	for (unsigned q = 0; q < QUEUE_INDEX_COUNT; q++)
 	{
-		queue_info.family_indices[QUEUE_INDEX_TRANSFER] = queue_info.family_indices[QUEUE_INDEX_GRAPHICS];
-		queue_indices[QUEUE_INDEX_TRANSFER] = queue_indices[QUEUE_INDEX_GRAPHICS];
+		queue_info.family_indices[q] = queue_plan.family[q];
+		queue_indices[q] = queue_plan.index[q];
 	}
 
 	VkDeviceCreateInfo device_info = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
-
-	Util::SmallVector<VkDeviceQueueCreateInfo> queue_infos;
-	for (uint32_t family_index = 0; family_index < queue_family_count; family_index++)
-	{
-		if (queue_offsets[family_index] == 0)
-			continue;
-
-		VkDeviceQueueCreateInfo info = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
-		info.queueFamilyIndex = family_index;
-		info.queueCount = queue_offsets[family_index];
-		info.pQueuePriorities = queue_priorities[family_index].data();
-		queue_infos.push_back(info);
-	}
-
 	device_info.pQueueCreateInfos = queue_infos.data();
-	device_info.queueCreateInfoCount = uint32_t(queue_infos.size());
+	device_info.queueCreateInfoCount = queue_plan.num_infos;
 
 	std::vector<const char *> enabled_extensions;
 
