@@ -138,10 +138,18 @@ typedef struct gs_rr5_view
 	union gs_vertex vertices[GS_STATE_VERTEX_CAPACITY];
 } gs_rr5_view;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* GSState.c's, for the handlers: out of line, off the common path */
 void gss_check_flushes(struct gs_state* s);
 void gss_compact_skipped_vertices(struct gs_state* s);
 void gss_auto_flush_overlap(struct gs_state* s, bool pixel);
+
+#ifdef __cplusplus
+}
+#endif
 
 /* The handler set (GSStateKickMultiISA.c), per tier: points the state's
  * XYZ/XYZF2 handler tables at that tier's kicks. Chosen at reset. */

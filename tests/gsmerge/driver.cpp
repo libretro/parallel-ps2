@@ -218,6 +218,8 @@ void FakeDev::set_vr(bool on) { m_vr_ops = on ? &s_fake_vr_ops : NULL; }
 static void quiet(enum retro_log_level, const char* fmt, ...) { mixu(0x106); mix(fmt, strlen(fmt)); }
 extern "C" {
 retro_log_printf_t log_cb = quiet;
+/* GSTCHost.c's, for the pool's allocation failure message */
+extern "C" const char* gs_tc_memory_usage(void) { return "no texture cache"; }
 extern retro_environment_t environ_cb;
 extern retro_video_refresh_t video_cb;
 }

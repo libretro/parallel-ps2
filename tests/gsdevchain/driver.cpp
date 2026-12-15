@@ -20,6 +20,8 @@ EmuGSOptions GSConfig;
 static void quiet(enum retro_log_level, const char*, ...) {}
 extern "C" retro_log_printf_t log_cb;
 retro_log_printf_t log_cb = quiet;
+/* GSTCHost.c's, for the pool's allocation failure message */
+extern "C" const char* gs_tc_memory_usage(void) { return "no texture cache"; }
 extern "C" bool GSIsHardwareRenderer(void) { return true; }
 extern "C" WindowInfo host_acquire_render_window(void)
 {

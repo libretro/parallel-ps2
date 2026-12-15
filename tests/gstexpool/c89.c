@@ -15,6 +15,8 @@ static void quiet_log(enum retro_log_level level, const char* fmt, ...)
 	(void)fmt;
 }
 retro_log_printf_t log_cb = quiet_log;
+/* GSTCHost.c's, for the pool's allocation failure message */
+const char* gs_tc_memory_usage(void) { return "no texture cache"; }
 const char* GSTextureCacheMemoryUsage(void)
 {
 	return "-";

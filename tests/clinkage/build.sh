@@ -240,9 +240,34 @@ while IFS= read -r line; do
 	echo "        include the header that declares it extern \"C\""
 	rdbad=1
 done < "$TMP/cxx_externs"
-grep -rnE '^[[:space:]]*(PCSX2_ALIGN\([^)]*\)[[:space:]]*|alignas\([^)]*\)[[:space:]]*)?extern[[:space:]]+[^"(;]*;' \
+# (A declaration C++ never sees -- in the C side of an #ifdef __cplusplus,
+# or under #ifndef __cplusplus -- is left out: C++ has its own, of its own
+# type, and a probe redeclaring it would fail for that alone.)
+grep -rlE '^[[:space:]]*(PCSX2_ALIGN\([^)]*\)[[:space:]]*|alignas\([^)]*\)[[:space:]]*)?extern[[:space:]]+[^"(;]*;' \
 	--include=*.h "$ROOT/pcsx2" "$ROOT/common" "$ROOT/libretro" 2>/dev/null |
-	grep -vE '/libretro-common/|/3rdparty/|/parallel-gs/|/pcsx2/arm64/' > "$TMP/h_externs" || true
+	grep -vE '/libretro-common/|/3rdparty/|/parallel-gs/|/pcsx2/arm64/' |
+	while read -r h; do
+		awk -v f="$h" '
+		# depth of #if nesting; conly[d] set where the level is C-only
+		/^[[:space:]]*#[[:space:]]*if/ {
+			d++
+			conly[d] = conly[d - 1] || ($0 ~ /^[[:space:]]*#[[:space:]]*ifndef[[:space:]]+__cplusplus/) ||
+				($0 ~ /^[[:space:]]*#[[:space:]]*if[[:space:]]+!defined\(?[[:space:]]*__cplusplus/)
+			cxx[d] = ($0 ~ /^[[:space:]]*#[[:space:]]*ifdef[[:space:]]+__cplusplus/) ||
+				($0 ~ /^[[:space:]]*#[[:space:]]*if[[:space:]]+defined\(?[[:space:]]*__cplusplus/)
+			next
+		}
+		/^[[:space:]]*#[[:space:]]*else/ {
+			if (cxx[d]) conly[d] = 1
+			else if (conly[d] && !conly[d - 1]) conly[d] = 0
+			next
+		}
+		/^[[:space:]]*#[[:space:]]*endif/ { conly[d] = 0; cxx[d] = 0; if (d > 0) d--; next }
+		conly[d] { next }
+		/^[[:space:]]*(PCSX2_ALIGN\([^)]*\)[[:space:]]*|alignas\([^)]*\)[[:space:]]*)?extern[[:space:]]+[^"(;]*;/ {
+			print f ":" FNR ":" $0
+		}' "$h"
+	done > "$TMP/h_externs" || true
 # One probe per header with all its declarations; one per declaration
 # only where that fails, to name the culprit.
 : > "$TMP/h_vars"

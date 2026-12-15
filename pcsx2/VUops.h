@@ -70,7 +70,6 @@ enum vuops_efu_op
 	VUOPS_EFU_EATANXY,
 	VUOPS_EFU_EATANXZ
 };
-u32 vuops_efu_exact(int op, const u32* fs);
 
 typedef struct _VURegsNum
 {
@@ -89,6 +88,8 @@ typedef struct _VURegsNum
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+u32 vuops_efu_exact(int op, const u32* fs);
 
 typedef void (*FnPtr_VuVoid)(void);
 typedef void (*FnPtr_VuRegsN)(_VURegsNum *VUregsn);
