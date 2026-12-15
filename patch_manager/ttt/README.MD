@@ -334,6 +334,65 @@ identities. Serial and executable CRC must agree.
 Support for one feature does not imply every enhancement or tier. Unknown code,
 archive tables, modules or ownership decline the corresponding enhanced path.
 
+## Regression history and regional checks
+
+Keep this section current when a rendering or timing regression is reproduced,
+fixed or ruled out. Record the executable CRC, core revision, BIOS, renderer,
+display mode, requested and observed rates, stage, reproduction steps and
+evidence. Record the smallest verified result and any checks still open.
+Keep cold boot and savestate resume results separate.
+
+Use USA v2.00 (67454C1E) as the current high-FPS gameplay reference. Compare
+adjacent output frames, especially the repeated simulation tick between two
+new ticks. Check the floor, shadows, background characters, HUD and pause menu.
+Compare movement over the same elapsed game time. A core-reported 120 Hz
+confirms the output setting. Smooth animation also requires checking what
+changes on those outputs.
+
+For cross-region comparisons, start with the same Practice stage, fighters and
+inputs. On the main menu, highlight Practice, hold L2 and tap R2 sixteen times
+to select School (Daytime), then enter Practice. Verify the scene visually or
+by stage ID. Allow for different boot and menu timings by revision. This route
+reached the same stage on all eight revisions at 120 Hz. Retain the native-rate
+run for the affected revision and the USA v2.00 reference at the requested rate.
+
+### Earlier USA display work
+
+The USA display work encountered missing floor coverage when progressive
+output expanded the viewport from 448 to 480 rows. The retail floor culling
+limits still used 448 rows. The correction and its captured control are
+documented in [floor, VS borders and replay load ordering](DISPLAY_RESEARCH.md#follow-up-floor-vs-borders-and-replay-load-ordering).
+Check that history when floor coverage regresses. The current USA v1.00
+report reproduces in Stock display at 90 and 120 Hz and is still under
+investigation.
+
+### 15 December 2026 investigation
+
+The installed Windows reference core reported revision `8eb8dd5f1f`.
+Private diagnostic builds and patches below are identified separately.
+
+| Revision | Symptom and current evidence |
+| --- | --- |
+| USA v2.00 | The School-stage 120 Hz reference retained the floor on adjacent sampled frames. A separate 120 Hz state-resume test completed 860 runs with the pause menu visible throughout the sampled paused frames. Keep both controls when changing regional FPS code. |
+| USA v1.00 | The floor disappears on alternate sampled 120 Hz frames and also drops at 90 Hz. Native-rate samples on the same stage retain the floor. Missing graphics reproduced from a matched fight state on Vulkan and paraLLEl-GS, and the School-stage loss persisted with Stock display and separate graphics and code-optimization controls. At 120 Hz the measured simulation tick and phase sequence matched USA v2.00 over 281 outputs. |
+| Japan v1.20 and v2.00 | The pause menu can disappear on reused ticks. A private fix retained the menu on both sampled School-stage routes. The Japan v2.00 user-state test restored 440 missing-menu phases across 925 numbered outputs. All 45 outputs in its unpaused window matched with the menu fix alone. |
+| Japan v2.00 | Background characters blinked in consecutive School-stage captures. Both retail draw callbacks read flags at EE address `0x00698AF8`. The shipped FPS helper read `0x00698B08`, which contains the adjacent `EXIT` string. Correcting the two operands kept the crowd visible in the sampled private A/B. The combined private build loaded the user savestate and retained the pause fix. |
+| Japan v2.00 | The cold-boot Namco logo appeared vertically compressed at 120 Hz. The separate private logo correction restored its intended vertical extent in the sampled startup. Keep a fresh BIOS boot in the visual checks. |
+| Japan v3.00, Korea and Europe v1.00/v2.00 | All reached School (Daytime) at 120 Hz. These are matched-scene observations. Whole-game animation and savestate parity remain open. |
+
+The USA v1.00 camera comparison reads `0x0009FF00` after relocating its
+live camera, while the verified USA v2.00 comparison reads the saved camera
+at `0x000A0000`. Changing the private USA v1.00 operand at `0x000F898C`
+to read the saved camera restored a nonempty replay log on 275 of 281 sampled
+outputs. USA v2.00 had the same count. The floor still dropped in sampled
+frames with that correction, including with the guest pose path selected.
+Keep the camera replay result and the unresolved floor fault separate.
+
+The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
+`0x000A8A00` for Korea and `0x000A4320` for both Europe revisions.
+These are decoded source addresses. Test the actual snapshot producer and
+visual result on each revision before extending the USA v1.00 correction.
+
 ## Configuration and states
 
 For the EE cache, select TOOL and Expansion RAM Enhancements Auto. For enlarged
