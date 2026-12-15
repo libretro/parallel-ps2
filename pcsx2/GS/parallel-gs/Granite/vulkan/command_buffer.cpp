@@ -50,23 +50,6 @@ using namespace Util;
 
 namespace Vulkan
 {
-static inline void rect2d_clip(VkRect2D &rect)
-{
-	if (rect.offset.x < 0)
-	{
-		rect.extent.width += rect.offset.x;
-		rect.offset.x = 0;
-	}
-
-	if (rect.offset.y < 0)
-	{
-		rect.extent.height += rect.offset.y;
-		rect.offset.y = 0;
-	}
-
-	rect.extent.width = std::min<uint32_t>(rect.extent.width, 0x7fffffffu - rect.offset.x);
-	rect.extent.height = std::min<uint32_t>(rect.extent.height, 0x7fffffffu - rect.offset.y);
-}
 
 static inline uint32_t get_combined_spec_constant_mask(const DeferredPipelineCompile &compile)
 {
@@ -81,6 +64,12 @@ CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCa
 	, is_secondary(secondary)
 {
 	pipeline_state.cache = cache;
+	draw_state.table = &table;
+	draw_state.cmd = cmd;
+	draw_state.device = device->get_device();
+	draw_state.binder = &binder;
+	draw_state.resolve = resolve_pipeline;
+	draw_state.resolve_ctx = this;
 	begin_compute();
 	memset(&pipeline_state.static_state, 0, sizeof(pipeline_state.static_state));
 	granite_binder_init(&binder);
@@ -174,10 +163,10 @@ void CommandBuffer::image_barriers(uint32_t image_barriers, const VkImageMemoryB
 
 void CommandBuffer::begin_context()
 {
-	dirty = ~0u;
+	draw_state.dirty = ~0u;
 	granite_binder_begin(&binder);
-	current_pipeline = {};
-	current_pipeline_layout = VK_NULL_HANDLE;
+	draw_state.pipeline = {};
+	draw_state.layout = VK_NULL_HANDLE;
 	pipeline_state.layout = nullptr;
 	pipeline_state.program = nullptr;
 	pipeline_state.potential_static_state.spec_constant_mask = 0;
@@ -210,7 +199,7 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassConte
 	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->get_render_pass(), framebuffer,
 	                              info.color_attachments[0]->get_view_width(),
 	                              info.color_attachments[0]->get_view_height(), info.num_color_attachments,
-	                              info.clear_attachments, info.clear_color, contents, &viewport, &scissor);
+	                              info.clear_attachments, info.clear_color, contents, &draw_state.viewport, &draw_state.scissor);
 
 	current_contents = contents;
 	begin_graphics();
@@ -407,8 +396,8 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 bool CommandBuffer::flush_compute_pipeline(bool synchronous)
 {
 	update_hash_compute_pipeline(pipeline_state);
-	current_pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
+	draw_state.pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
+	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return flush_compute_pipeline_miss(synchronous);
 	return true;
 }
@@ -438,12 +427,12 @@ bool CommandBuffer::flush_compute_pipeline_miss(bool synchronous)
 	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
 
 	if (staged.pipeline != VK_NULL_HANDLE)
-		current_pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
+		draw_state.pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
 	else
-		current_pipeline = build_compute_pipeline(
+		draw_state.pipeline = build_compute_pipeline(
 			device, pipeline_state,
 			synchronous ? CompileMode::Sync : CompileMode::FailOnCompileRequired);
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
+	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return false;
 	device->record_compute_pipeline(pipeline_state);
 	return true;
@@ -473,23 +462,11 @@ void CommandBuffer::update_hash_graphics_pipeline(DeferredPipelineCompile &compi
 			compile.potential_static_state.spec_constants);
 }
 
-/* Blend constants: off the draw path. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#elif defined(_MSC_VER)
-__declspec(noinline)
-#endif
-void CommandBuffer::flush_dynamic_render_state()
-{
-	if (get_and_clear(current_pipeline.dynamic_mask & COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT))
-		table.vkCmdSetBlendConstants(cmd, dynamic_state.blend_constants);
-}
-
 bool CommandBuffer::flush_graphics_pipeline(bool synchronous)
 {
 	update_hash_graphics_pipeline(pipeline_state);
-	current_pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
+	draw_state.pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
+	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return flush_graphics_pipeline_miss(synchronous);
 	return true;
 }
@@ -505,12 +482,12 @@ bool CommandBuffer::flush_graphics_pipeline_miss(bool synchronous)
 	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
 
 	if (staged.pipeline != VK_NULL_HANDLE)
-		current_pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
+		draw_state.pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
 	else
-		current_pipeline = build_graphics_pipeline(
+		draw_state.pipeline = build_graphics_pipeline(
 			device, pipeline_state,
 			synchronous ? CompileMode::Sync : CompileMode::FailOnCompileRequired);
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
+	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return false;
 	device->record_graphics_pipeline(pipeline_state);
 	return true;
@@ -525,54 +502,20 @@ void CommandBuffer::extract_graphics_pipeline_state(DeferredPipelineCompile &com
 		update_hash_graphics_pipeline(compile);
 }
 
-void CommandBuffer::bind_pipeline(VkPipelineBindPoint bind_point, VkPipeline pipeline, uint32_t active_dynamic_state)
+/* (granite_draw_flush's: the pipeline for the state set) */
+int CommandBuffer::resolve_pipeline(void *self, int synchronous)
 {
-	table.vkCmdBindPipeline(cmd, bind_point, pipeline);
-
-	// If some dynamic state is static in the pipeline it clobbers the dynamic state.
-	// As a performance optimization don't clobber everything.
-	uint32_t static_state_clobber = ~active_dynamic_state & COMMAND_BUFFER_DYNAMIC_BITS;
-	set_dirty(static_state_clobber);
+	CommandBuffer *cmd = static_cast<CommandBuffer *>(self);
+	return cmd->is_compute ? cmd->flush_compute_pipeline(synchronous != 0) : cmd->flush_graphics_pipeline(synchronous != 0);
 }
 
+/* (draw_state.c) */
 VkPipeline CommandBuffer::flush_compute_state(bool synchronous)
 {
 	if (!pipeline_state.program)
 		return VK_NULL_HANDLE;
 	VK_ASSERT(pipeline_state.layout);
-
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
-		set_dirty(COMMAND_BUFFER_DIRTY_PIPELINE_BIT);
-
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT | COMMAND_BUFFER_DIRTY_PIPELINE_BIT))
-	{
-		VkPipeline old_pipe = current_pipeline.pipeline;
-		if (!flush_compute_pipeline(synchronous))
-			return VK_NULL_HANDLE;
-
-		if (old_pipe != current_pipeline.pipeline)
-			bind_pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, current_pipeline.pipeline, current_pipeline.dynamic_mask);
-	}
-
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
-		return VK_NULL_HANDLE;
-
-	flush_descriptor_sets();
-
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT))
-	{
-		auto &range = pipeline_state.layout->get_resource_layout().push_constant_range;
-
-		if (range.stageFlags != 0)
-		{
-			VK_ASSERT(range.offset == 0);
-			table.vkCmdPushConstants(cmd, current_pipeline_layout, range.stageFlags,
-									 0, range.size,
-									 binder.push_constant_data);
-		}
-	}
-
-	return current_pipeline.pipeline;
+	return granite_draw_flush(&draw_state, VK_PIPELINE_BIND_POINT_COMPUTE, synchronous, device->frame_context_index);
 }
 
 VkPipeline CommandBuffer::flush_render_state(bool synchronous)
@@ -580,63 +523,13 @@ VkPipeline CommandBuffer::flush_render_state(bool synchronous)
 	if (!pipeline_state.program)
 		return VK_NULL_HANDLE;
 	VK_ASSERT(pipeline_state.layout);
-
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
-		set_dirty(COMMAND_BUFFER_DIRTY_PIPELINE_BIT);
-
-	// We've invalidated pipeline state, update the VkPipeline.
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT | COMMAND_BUFFER_DIRTY_PIPELINE_BIT))
-	{
-		VkPipeline old_pipe = current_pipeline.pipeline;
-		if (!flush_graphics_pipeline(synchronous))
-			return VK_NULL_HANDLE;
-
-		if (old_pipe != current_pipeline.pipeline)
-			bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, current_pipeline.pipeline, current_pipeline.dynamic_mask);
-	}
-
-	if (current_pipeline.pipeline == VK_NULL_HANDLE)
-		return VK_NULL_HANDLE;
-
-	flush_descriptor_sets();
-
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT))
-	{
-		auto &range = pipeline_state.layout->get_resource_layout().push_constant_range;
-
-		if (range.stageFlags != 0)
-		{
-			VK_ASSERT(range.offset == 0);
-			table.vkCmdPushConstants(cmd, current_pipeline_layout, range.stageFlags,
-									 0, range.size,
-									 binder.push_constant_data);
-		}
-	}
-
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_VIEWPORT_BIT))
-	{
-		table.vkCmdSetViewport(cmd, 0, 1, &viewport);
-	}
-
-	if (get_and_clear(COMMAND_BUFFER_DIRTY_SCISSOR_BIT))
-	{
-		auto tmp_scissor = scissor;
-		rect2d_clip(tmp_scissor);
-		table.vkCmdSetScissor(cmd, 0, 1, &tmp_scissor);
-	}
-
-	/* The bound pipeline's dynamic mask has the bit only when its state
-	 * takes the constants. */
-	if (dirty & current_pipeline.dynamic_mask & COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT)
-		flush_dynamic_render_state();
-
-	return current_pipeline.pipeline;
+	return granite_draw_flush(&draw_state, VK_PIPELINE_BIND_POINT_GRAPHICS, synchronous, device->frame_context_index);
 }
 
 void CommandBuffer::set_viewport(const VkViewport &viewport_)
 {
 	VK_ASSERT(framebuffer);
-	viewport = viewport_;
+	draw_state.viewport = viewport_;
 	set_dirty(COMMAND_BUFFER_DIRTY_VIEWPORT_BIT);
 }
 
@@ -645,7 +538,7 @@ void CommandBuffer::set_scissor(const VkRect2D &rect)
 	VK_ASSERT(framebuffer);
 	VK_ASSERT(rect.offset.x >= 0);
 	VK_ASSERT(rect.offset.y >= 0);
-	scissor = rect;
+	draw_state.scissor = rect;
 	set_dirty(COMMAND_BUFFER_DIRTY_SCISSOR_BIT);
 }
 
@@ -662,7 +555,7 @@ void CommandBuffer::set_program(Program *program)
 		return;
 
 	pipeline_state.program = program;
-	current_pipeline = {};
+	draw_state.pipeline = {};
 
 	set_dirty(COMMAND_BUFFER_DIRTY_PIPELINE_BIT);
 	if (!program)
@@ -680,7 +573,10 @@ void CommandBuffer::set_program_layout(const PipelineLayout *layout)
 		set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
 
 	pipeline_state.layout = layout;
-	current_pipeline_layout = pipeline_state.layout->get_layout();
+	draw_state.layout = layout->get_layout();
+	draw_state.binder_layout = &layout->get_binder_layout();
+	draw_state.push_range = layout->get_resource_layout().push_constant_range;
+	VK_ASSERT(draw_state.push_range.offset == 0);
 }
 
 void *CommandBuffer::allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
@@ -806,12 +702,6 @@ void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
 	            view.get_cookie() | COOKIE_BIT_PER_MIP | level);
 }
 
-void CommandBuffer::flush_descriptor_sets()
-{
-	granite_binder_flush(&binder, &pipeline_state.layout->get_binder_layout(), &table, device->get_device(), cmd,
-	                     actual_render_pass ? VK_PIPELINE_BIND_POINT_GRAPHICS : VK_PIPELINE_BIND_POINT_COMPUTE,
-	                     thread_index, device->frame_context_index);
-}
 
 void CommandBuffer::draw(uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance)
 {
@@ -869,7 +759,7 @@ void CommandBuffer::end_threaded_recording()
 	is_ended = true;
 
 	// We must end a command buffer on the same thread index we started it on.
-	VK_ASSERT(get_current_thread_index() == thread_index);
+	VK_ASSERT(get_current_thread_index() == draw_state.thread_index);
 
 	if (table.vkEndCommandBuffer(cmd) != VK_SUCCESS)
 		LOGE("Failed to end command buffer.\n");

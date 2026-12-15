@@ -621,7 +621,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/image_format.c \
 	$(GRANITE_DIR)/vulkan/batch_composer.c \
 	$(GRANITE_DIR)/vulkan/image_create.c \
-	$(GRANITE_DIR)/vulkan/context.c
+	$(GRANITE_DIR)/vulkan/context.c \
+	$(GRANITE_DIR)/vulkan/draw_state.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the

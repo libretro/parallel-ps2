@@ -30,19 +30,21 @@
 #include "sampler.hpp"
 #include "shader.hpp"
 #include "vulkan_common.hpp"
+#include "draw_state.h"
 #include <string.h>
 
 namespace Vulkan
 {
 enum CommandBufferDirtyBits
 {
-	COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT = 1 << 0,
-	COMMAND_BUFFER_DIRTY_PIPELINE_BIT = 1 << 1,
+	/* (draw_state.h) */
+	COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT = GRANITE_DIRTY_STATIC_STATE_BIT,
+	COMMAND_BUFFER_DIRTY_PIPELINE_BIT = GRANITE_DIRTY_PIPELINE_BIT,
 
-	COMMAND_BUFFER_DIRTY_VIEWPORT_BIT = 1 << 2,
-	COMMAND_BUFFER_DIRTY_SCISSOR_BIT = 1 << 3,
-	COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT = 1 << 4,
-	COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT = 1 << 5,
+	COMMAND_BUFFER_DIRTY_VIEWPORT_BIT = GRANITE_DIRTY_VIEWPORT_BIT,
+	COMMAND_BUFFER_DIRTY_SCISSOR_BIT = GRANITE_DIRTY_SCISSOR_BIT,
+	COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT = GRANITE_DIRTY_PUSH_CONSTANTS_BIT,
+	COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT = GRANITE_DIRTY_BLEND_CONSTANTS_BIT,
 
 	COMMAND_BUFFER_DYNAMIC_BITS = COMMAND_BUFFER_DIRTY_VIEWPORT_BIT | COMMAND_BUFFER_DIRTY_SCISSOR_BIT |
 	                              COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT
@@ -87,11 +89,6 @@ struct PotentialState
 	float blend_constants[4];
 	uint32_t spec_constants[VULKAN_NUM_USER_SPEC_CONSTANTS];
 	uint8_t spec_constant_mask;
-};
-
-struct DynamicState
-{
-	float blend_constants[4] = {};
 };
 
 static_assert(VULKAN_NUM_DESCRIPTOR_SETS == 4, "Number of descriptor sets != 4.");
@@ -145,7 +142,7 @@ public:
 
 	void set_thread_index(unsigned index_)
 	{
-		thread_index = index_;
+		draw_state.thread_index = index_;
 	}
 
 	void fill_buffer(const Buffer &dst, uint32_t value);
@@ -324,9 +321,9 @@ public:
 #define SET_DYNAMIC_STATE(state, flags)   \
 	do                                    \
 	{                                     \
-		if (dynamic_state.state != state) \
+		if (draw_state.state != state)          \
 		{                                 \
-			dynamic_state.state = state;  \
+			draw_state.state = state;           \
 			set_dirty(flags);             \
 		}                                 \
 	} while (0)
@@ -393,33 +390,21 @@ private:
 	/* what is bound, and which sets need writing or binding again */
 	granite_descriptor_binder binder;
 
-	Pipeline current_pipeline = {};
-	VkPipelineLayout current_pipeline_layout = VK_NULL_HANDLE;
+	/* the pipeline, what is dirty, the dynamic state, and what the flush
+	 * before a draw or dispatch needs (draw_state.c) */
+	granite_draw_state draw_state = {};
 	VkSubpassContents current_contents = VK_SUBPASS_CONTENTS_INLINE;
-	unsigned thread_index = 0;
 
-	VkViewport viewport = {};
-	VkRect2D scissor = {};
-
-	CommandBufferDirtyFlags dirty = ~0u;
 	bool is_compute = true;
 	bool is_secondary = false;
 	bool is_ended = false;
 
 	void set_dirty(CommandBufferDirtyFlags flags)
 	{
-		dirty |= flags;
-	}
-
-	CommandBufferDirtyFlags get_and_clear(CommandBufferDirtyFlags flags)
-	{
-		auto mask = dirty & flags;
-		dirty &= ~flags;
-		return mask;
+		draw_state.dirty |= flags;
 	}
 
 	DeferredPipelineCompile pipeline_state = {};
-	DynamicState dynamic_state = {};
 #ifndef _MSC_VER
 	static_assert(sizeof(pipeline_state.static_state.words) >= sizeof(pipeline_state.static_state.state),
 	              "Hashable pipeline state is not large enough!");
@@ -433,8 +418,7 @@ private:
 	bool flush_compute_pipeline(bool synchronous);
 	bool flush_compute_pipeline_miss(bool synchronous);
 	bool flush_graphics_pipeline_miss(bool synchronous);
-	void flush_dynamic_render_state();
-	void flush_descriptor_sets();
+	static int resolve_pipeline(void *self, int synchronous);
 	void begin_graphics();
 
 	void begin_compute();
@@ -446,7 +430,6 @@ private:
 	void set_texture(unsigned set, unsigned binding,
 	                 VkImageView view, VkImageLayout layout, uint64_t cookie);
 
-	void bind_pipeline(VkPipelineBindPoint bind_point, VkPipeline pipeline, uint32_t active_dynamic_state);
 
 	void set_program_layout(const PipelineLayout *layout);
 
