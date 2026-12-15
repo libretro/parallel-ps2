@@ -141,7 +141,7 @@ extern "C" void ref_vsync(gs_renderer_hw* r, u32 field, bool registers_written, 
 				}
 			}
 		}
-		else
+		else if (DrawTransferCount() > 2) // Two potential frames being uploaded (PCSX2/pcsx2 183fdbb).
 			ClearDrawTransfers();
 
 		g_texture_cache->IncAge();

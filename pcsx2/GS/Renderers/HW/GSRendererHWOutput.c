@@ -111,7 +111,9 @@ void gs_hw_vsync(gs_renderer_hw* r, u32 field, bool registers_written, bool idle
 				}
 			}
 		}
-		else
+		/* Otherwise all go, unless two or fewer: two frames may still be
+		 * uploading (PCSX2/pcsx2 183fdbb) */
+		else if (gs->m_draw_transfers.count > 2)
 			gs->m_draw_transfers.count = 0;
 
 		gs_tc_inc_age(g_tc);

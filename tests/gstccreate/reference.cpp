@@ -2,6 +2,7 @@
 /* Targets made and preloaded, and the display's, as the texture cache had
  * them in C++, kept as they were but for the names the test gives its
  * types (a source's target seen as the test's) and what they reach. */
+#include <algorithm>
 #include "reference.h"
 
 RefTarget* RefTC::CreateTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVector2i& valid_size, float scale, int type,
@@ -315,9 +316,12 @@ bool RefTC::PreloadTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVecto
 							}
 
 							const int dst_offset_height = ((((t->m_TEX0.TBP0 - dst->m_TEX0.TBP0) >> 5) / buffer_width) * gs_psm[t->m_TEX0.PSM].pgs.y);
-							const int texture_height = (dst->m_TEX0.TBW == t->m_TEX0.TBW) ? (dst_offset_height + t->m_valid.w) : (dst_offset_height + overlapping_pages_height);
+							// Need this later for the copy (PCSX2/pcsx2 ea17ec7)
+							const int old_texture_height = (dst->m_TEX0.TBW == t->m_TEX0.TBW) ? (dst_offset_height + t->m_valid.w) : (dst_offset_height + overlapping_pages_height);
+							const int texture_height = std::max(dst->m_valid.w, old_texture_height);
+							const int texture_width = std::max(dst->m_valid.z, (dst->m_TEX0.TBW == t->m_TEX0.TBW) ? std::max(dst->m_unscaled_size.x, t->m_unscaled_size.x) : dst->m_unscaled_size.x);
 
-							if (texture_height > dst->m_unscaled_size.y && !dst->ResizeTexture(dst->m_unscaled_size.x, texture_height, true))
+							if ((texture_height > dst->m_unscaled_size.y || texture_width > dst->m_unscaled_size.x) && !dst->ResizeTexture(texture_width, texture_height, true))
 							{
 								// Resize failed, probably ran out of VRAM, better luck next time. Fall back to CPU.
 								log_cb(RETRO_LOG_WARN, "Failed to resize target on preload? Draw %d\n", gs_state_n);
@@ -333,7 +337,7 @@ bool RefTC::PreloadTarget(GIFRegTEX0 TEX0, const GSVector2i& size, const GSVecto
 							if (((hw_clear == HW_CLEAR_UNKNOWN && (preserve_target || preload)) || dst_rect_scale.rintersect(draw_rect).rempty()) && dst->GetScale() == t->GetScale())
 							{
 								int copy_width = ((t->m_texture->GetWidth()) > (dst->m_texture->GetWidth()) ? (dst->m_texture->GetWidth()) : t->m_texture->GetWidth()) - dst_offset_scaled_width;
-								int copy_height = (texture_height - dst_offset_height) * t->m_scale;
+								int copy_height = (old_texture_height - dst_offset_height) * t->m_scale;
 
 								// Clear the dirty first
 								t->Update();

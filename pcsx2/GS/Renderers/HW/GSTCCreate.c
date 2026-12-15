@@ -62,6 +62,11 @@ static int imin(int a, int b)
 	return a < b ? a : b;
 }
 
+static int imax(int a, int b)
+{
+	return a > b ? a : b;
+}
+
 static gs_texture* tex_of(const gs_tc_target* t)
 {
 	return (gs_texture*)t->m_texture;
@@ -202,7 +207,7 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 	const u32 t_end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)t);
 	const u32 dst_end = gs_tc_surface_unwrapped_end((const gs_tc_surface*)dst);
 	const gs_int2 pg = gs_psm[t->m_TEX0.PSM].pgs;
-	int rt_pages, overlapping_pages, overlapping_pages_height, dst_offset_height, texture_height;
+	int rt_pages, overlapping_pages, overlapping_pages_height, dst_offset_height, texture_height, old_texture_height;
 	int dst_offset_width, dst_offset_scaled_width, dst_offset_scaled_height, scaled[4], isect[4];
 
 	/* Misaligned: a relocation, the old target dirty (local memory is
@@ -242,11 +247,19 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 
 	dst_offset_height = (int)(((u32)(diff >> 5) / bw) * (u32)pg.y);
 	{
-		int tv[4];
+		int tv[4], dv[4], texture_width;
 		gs_v4i_storeu(tv, t->m_valid);
-		texture_height = dst->m_TEX0.TBW == t->m_TEX0.TBW ? dst_offset_height + tv[3] : dst_offset_height + overlapping_pages_height;
+		gs_v4i_storeu(dv, dst->m_valid);
+		/* the old target's rows, for the copy; the texture grown to them
+		 * and to dst's own valid area, which may reach further, in both
+		 * directions (PCSX2/pcsx2 ea17ec7: it grew to the old rows only,
+		 * and never wider) */
+		old_texture_height = dst->m_TEX0.TBW == t->m_TEX0.TBW ? dst_offset_height + tv[3] : dst_offset_height + overlapping_pages_height;
+		texture_height = imax(dv[3], old_texture_height);
+		texture_width = imax(dv[2], dst->m_TEX0.TBW == t->m_TEX0.TBW ? imax(dst->m_unscaled_size.x, t->m_unscaled_size.x) : dst->m_unscaled_size.x);
 
-		if (texture_height > dst->m_unscaled_size.y && !gs_tc_target_resize_texture_ex(dst, dst->m_unscaled_size.x, texture_height, true))
+		if ((texture_height > dst->m_unscaled_size.y || texture_width > dst->m_unscaled_size.x)
+			&& !gs_tc_target_resize_texture_ex(dst, texture_width, texture_height, true))
 		{
 			/* Out of VRAM, likely: the CPU does it, a later preload grows it. */
 			log_cb(RETRO_LOG_WARN, "Failed to resize target on preload? Draw %d\n", gs_state_n);
@@ -265,7 +278,7 @@ static overlap_result take_overlap(const gs_tc_create_env* e, gs_tc_target* t, g
 		const gs_texture* const tt = tex_of(t);
 		const gs_texture* const dt = tex_of(dst);
 		int copy_width = (tt->m_size.x > dt->m_size.x ? dt->m_size.x : tt->m_size.x) - dst_offset_scaled_width;
-		int copy_height = (int)((float)(texture_height - dst_offset_height) * t->m_scale);
+		int copy_height = (int)((float)(old_texture_height - dst_offset_height) * t->m_scale);
 
 		/* the dirty rects in first */
 		e->update(e->ctx, t);
