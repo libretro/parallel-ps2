@@ -620,7 +620,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/memory_select.c \
 	$(GRANITE_DIR)/vulkan/image_format.c \
 	$(GRANITE_DIR)/vulkan/batch_composer.c \
-	$(GRANITE_DIR)/vulkan/image_create.c
+	$(GRANITE_DIR)/vulkan/image_create.c \
+	$(GRANITE_DIR)/vulkan/context.c
 
 # Granite vulkan
 # wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the
@@ -636,7 +637,6 @@ SOURCES_C += \
 # call, so the whole mechanism and its two source files were removed.
 SOURCES_CXX += \
 	$(GRANITE_DIR)/vulkan/command_buffer.cpp \
-	$(GRANITE_DIR)/vulkan/context.cpp \
 	$(GRANITE_DIR)/vulkan/device.cpp
 endif
 

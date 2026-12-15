@@ -75,6 +75,7 @@ static const QueueIndices queue_flush_order[] = {
 Device::Device()
 {
 	granite_device_features_init(&ext);
+	granite_queue_info_init(&queue_info);
 	records = granite_pipeline_records_create();
 	if (!granite_batch_init(&batch))
 		LOGE("Failed to allocate the submission batches.\n");

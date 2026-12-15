@@ -139,7 +139,7 @@ VkInstance pgs_create_instance(PFN_vkGetInstanceProcAddr get_instance_proc_addr,
 
 	/* Reloaded every time: each instance may come with its own
 	 * vkGetInstanceProcAddr. */
-	if (!Context::init_loader(get_instance_proc_addr, true))
+	if (!Context::init_loader(get_instance_proc_addr))
 		return VK_NULL_HANDLE;
 
 	vulkan_ctx = new Context();
@@ -153,22 +153,8 @@ VkInstance pgs_create_instance(PFN_vkGetInstanceProcAddr get_instance_proc_addr,
 	Util::set_thread_index_count(PGS_THREAD_INDEX_COUNT);
 	vulkan_ctx->set_application_info(app);
 
-	struct Factory final : Vulkan::InstanceFactory
-	{
-		VkInstance create_instance(const VkInstanceCreateInfo *info) override
-		{
-			return wrapper(opaque, info);
-		}
-
-		retro_vulkan_create_instance_wrapper_t wrapper = nullptr;
-		void *opaque = nullptr;
-	} factory;
-
-	factory.wrapper = create_instance_wrapper;
-	factory.opaque = opaque;
-	vulkan_ctx->set_instance_factory(&factory);
-
-	if (!vulkan_ctx->init_instance())
+	// (the frontend's wrapper is the context's callback as it is)
+	if (!vulkan_ctx->init_instance(create_instance_wrapper, opaque))
 	{
 		vulkan_ctx_free();
 		return VK_NULL_HANDLE;
@@ -197,22 +183,7 @@ bool pgs_create_device2(
 	if (Vulkan::Context::get_instance_proc_addr() != get_instance_proc_addr)
 		return false;
 
-	struct Factory final : Vulkan::DeviceFactory
-	{
-		VkDevice create_device(VkPhysicalDevice gpu, const VkDeviceCreateInfo *info) override
-		{
-			return wrapper(gpu, opaque, info);
-		}
-
-		retro_vulkan_create_device_wrapper_t wrapper = nullptr;
-		void *opaque = nullptr;
-	} factory;
-
-	factory.wrapper = create_device_wrapper;
-	factory.opaque = opaque;
-	vulkan_ctx->set_device_factory(&factory);
-
-	if (!vulkan_ctx->init_device(gpu, surface))
+	if (!vulkan_ctx->init_device(gpu, surface, create_device_wrapper, opaque))
 		return false;
 
 	vulkan_ctx->release_device();

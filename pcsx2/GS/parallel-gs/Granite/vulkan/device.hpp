@@ -342,7 +342,7 @@ private:
 	VkDevice device = VK_NULL_HANDLE;
 	const VulkanDeviceTable *table = nullptr;
 	const Context *ctx = nullptr;
-	QueueInfo queue_info;
+	QueueInfo queue_info; /* (no queues until set_context) */
 	unsigned num_thread_indices = 1;
 
 	PGS::atomic_uint64_t cookie;

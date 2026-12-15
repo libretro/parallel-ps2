@@ -20,7 +20,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/buffer_pool.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_buffer.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/command_pool.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/context.cpp
 pcsx2/GS/parallel-gs/Granite/vulkan/context.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/cookie.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/descriptor_set.hpp
