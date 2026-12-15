@@ -109,3 +109,49 @@ int pgs_backbuffer_blit_snap(int32_t *lo, int32_t *hi, int32_t width, int32_t he
 	/* bottom-right rules round down: a pixel short beats one of garbage */
 	return hi[0] - lo[0] > 0 && hi[1] - lo[1] > 0;
 }
+
+void pgs_shading_alias_scan(const PrimitiveAttribute *prims, uint32_t num_prims, uint32_t instance,
+	pgs_alias_scan *scan)
+{
+	uint32_t i;
+	scan->first_z_sensitive = UINT32_MAX;
+	scan->last_z_sensitive = 0;
+	scan->last_single_step = 0;
+	scan->single_step = 0;
+	for (i = 0; i < num_prims; i++)
+	{
+		const uint32_t state = prims[i].state;
+		if (pgs_bb_instance(state) != instance)
+			continue;
+		if ((state & (1u << STATE_BIT_Z_WRITE)) != 0)
+		{
+			scan->single_step = 1;
+			scan->last_single_step = i;
+		}
+		if ((state & ((1u << STATE_BIT_Z_TEST) | (1u << STATE_BIT_Z_WRITE))) != 0)
+		{
+			if (scan->first_z_sensitive == UINT32_MAX)
+				scan->first_z_sensitive = i;
+			scan->last_z_sensitive = i;
+		}
+	}
+}
+
+uint32_t pgs_shading_variant_flags(int has_aa1, int has_scanmsk, int has_primitive_range, int feedback,
+	int super_sample_reference, int texture_array)
+{
+	uint32_t flags = 0;
+	if (has_aa1)
+		flags |= VARIANT_FLAG_HAS_AA1_BIT;
+	if (has_scanmsk)
+		flags |= VARIANT_FLAG_HAS_SCANMSK_BIT;
+	if (has_primitive_range)
+		flags |= VARIANT_FLAG_HAS_PRIMITIVE_RANGE_BIT;
+	if (feedback)
+		flags |= VARIANT_FLAG_FEEDBACK_BIT | (feedback == 2 ? VARIANT_FLAG_FEEDBACK_DEPTH_BIT : 0);
+	if (super_sample_reference)
+		flags |= VARIANT_FLAG_HAS_SUPER_SAMPLE_REFERENCE_BIT;
+	if (texture_array)
+		flags |= VARIANT_FLAG_HAS_TEXTURE_ARRAY_BIT;
+	return flags;
+}

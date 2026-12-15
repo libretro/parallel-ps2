@@ -7,7 +7,7 @@
  * GSInterface::promote_render_pass_to_backbuffer): whether a render pass
  * instance that wrote a frame buffer scanned out is a blit of one
  * texture, and the region of the texture it blits, to show in its
- * place. */
+ * place; and the ubershader's per-pass choices, beside it in GSRenderer. */
 
 #ifndef PGS_BACKBUFFER_H_
 #define PGS_BACKBUFFER_H_
@@ -39,6 +39,26 @@ int pgs_backbuffer_blit_region(const PrimitiveAttribute *prims, const VertexAttr
  * height), each corner clamped into the texture's @width @height.
  * Returns whether anything is left. */
 int pgs_backbuffer_blit_snap(int32_t *lo, int32_t *hi, int32_t width, int32_t height);
+
+/* Where a render pass instance whose depth buffer aliases its frame
+ * buffer's pages needs care (of @num_prims primitives @prims, those of
+ * instance @instance): the first and last primitives that test or write
+ * depth (UINT32_MAX and 0 for none), and the last that writes it
+ * (@single_step: any does, so depth and colour fight and primitives are
+ * shaded one at a time up to it). Indices count from @prims. */
+typedef struct pgs_alias_scan
+{
+	uint32_t first_z_sensitive, last_z_sensitive, last_single_step;
+	int single_step;
+} pgs_alias_scan;
+
+void pgs_shading_alias_scan(const PrimitiveAttribute *prims, uint32_t num_prims, uint32_t instance,
+	pgs_alias_scan *scan);
+
+/* The ubershader variant flags (VARIANT_FLAG_*) of a pass: @feedback 0
+ * for none, 1 for colour, 2 for depth. */
+uint32_t pgs_shading_variant_flags(int has_aa1, int has_scanmsk, int has_primitive_range, int feedback,
+	int super_sample_reference, int texture_array);
 
 #ifdef __cplusplus
 }

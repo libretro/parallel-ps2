@@ -15,6 +15,7 @@
 #include "pgs_crtc_mode.h"
 #include "pgs_scanout.h"
 #include "pgs_clut.h"
+#include "pgs_backbuffer.h"
 #include <cstdlib>
 /* The profiler lives in the emulator tree, which this vendored library does
  * not otherwise include. Only reach for it when profiling is being built;
@@ -3107,58 +3108,20 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 	cmd.set_specialization_constant(3, inst.z_sensitive ? depth_psm : UINT32_MAX);
 	cmd.set_specialization_constant(4, vram_size - 1);
 
-	uint32_t variant_flags = 0;
-
+	// With depth on the frame buffer's pages, where depth and colour fight (pgs_backbuffer.c).
 	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.page(vram_size) == inst.fb.z.desc.page(vram_size);
-	uint32_t first_primitive_index_z_sensitive = UINT32_MAX;
-	uint32_t last_primitive_index_single_step = 0;
-	uint32_t last_primitive_index_z_sensitive = 0;
-	bool single_primitive_step = false;
-
+	pgs_alias_scan scan = { UINT32_MAX, 0, 0, 0 };
 	if (fb_z_alias)
-	{
-		for (uint32_t i = 0; i < num_primitives; i++)
-		{
-			uint32_t &state = buffers.prim[base_primitive + i].state;
-
-			uint32_t prim_instance = (state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) &
-			                         ((1u << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1u);
-
-			if (prim_instance != instance)
-				continue;
-
-			// If we have duelling color and Z write we're in deep trouble, so have to fall back
-			// to single primitive stepping.
-			if ((state & (1u << STATE_BIT_Z_WRITE)) != 0)
-			{
-				single_primitive_step = true;
-				last_primitive_index_single_step = i;
-			}
-
-			if ((state & ((1u << STATE_BIT_Z_TEST) | (1u << STATE_BIT_Z_WRITE))) != 0)
-			{
-				if (first_primitive_index_z_sensitive == UINT32_MAX)
-					first_primitive_index_z_sensitive = i;
-				last_primitive_index_z_sensitive = i;
-			}
-		}
-	}
-
-	if (rp.has_aa1)
-		variant_flags |= VARIANT_FLAG_HAS_AA1_BIT;
-	if (rp.has_scanmsk)
-		variant_flags |= VARIANT_FLAG_HAS_SCANMSK_BIT;
-
-	if (first_primitive_index_z_sensitive != UINT32_MAX)
-		variant_flags |= VARIANT_FLAG_HAS_PRIMITIVE_RANGE_BIT;
+		pgs_shading_alias_scan(buffers.prim + base_primitive, num_primitives, instance, &scan);
+	const uint32_t first_primitive_index_z_sensitive = scan.first_z_sensitive;
+	const uint32_t last_primitive_index_single_step = scan.last_single_step;
+	const uint32_t last_primitive_index_z_sensitive = scan.last_z_sensitive;
+	const bool single_primitive_step = scan.single_step != 0;
 
 	if (rp.feedback_mode != RenderPass::Feedback::None)
 	{
 		cmd.set_specialization_constant(6, rp.feedback_texture_psm);
 		cmd.set_specialization_constant(7, rp.feedback_texture_cpsm);
-		variant_flags |= VARIANT_FLAG_FEEDBACK_BIT;
-		if (rp.feedback_mode == RenderPass::Feedback::Depth)
-			variant_flags |= VARIANT_FLAG_FEEDBACK_DEPTH_BIT;
 	}
 	else
 	{
@@ -3166,12 +3129,11 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 		cmd.set_specialization_constant(7, 0);
 	}
 
-	if (can_potentially_super_sample())
-		variant_flags |= VARIANT_FLAG_HAS_SUPER_SAMPLE_REFERENCE_BIT;
-
-	if (bound_texture_has_array)
-		variant_flags |= VARIANT_FLAG_HAS_TEXTURE_ARRAY_BIT;
-
+	const uint32_t variant_flags = pgs_shading_variant_flags(
+			rp.has_aa1, rp.has_scanmsk, first_primitive_index_z_sensitive != UINT32_MAX,
+			rp.feedback_mode == RenderPass::Feedback::None ? 0 :
+			rp.feedback_mode == RenderPass::Feedback::Depth ? 2 : 1,
+			can_potentially_super_sample(), bound_texture_has_array);
 	cmd.set_specialization_constant(5, variant_flags);
 
 	assert(inst.sampling_rate_x_log2 <= 2);
