@@ -388,6 +388,17 @@ outputs. USA v2.00 had the same count. The floor still dropped in sampled
 frames with that correction, including with the guest pose path selected.
 Keep the camera replay result and the unresolved floor fault separate.
 
+On School (Daytime) at 120 Hz, USA v1.00 Path 3 captures retain the
+stage texture draws across outputs 3379–3381 and 3431–3433, including
+the dark-floor outputs 3380 and 3432. Both dark outputs add a 64×64
+PSMT4 upload to GS block `0x3B40` and an 8×2 palette upload to
+`0x3B48`. USA v2.00 also issues both uploads on output 3431 while
+its floor stays visible. That output has the same 1,619 recorded
+PSMT8 stage vertices using `0x3B40` as USA v1.00 output 3432.
+Compare texture and palette upload order, payloads, and draw state
+before changing these uploads. The packet counts alone leave their
+effect on the floor unresolved.
+
 The equivalent 120 Hz camera operands compute `0x0009EC50` for Japan v3.00,
 `0x000A8A00` for Korea and `0x000A4320` for both Europe revisions.
 These are decoded source addresses. Test the actual snapshot producer and
