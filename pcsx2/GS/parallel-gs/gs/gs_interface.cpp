@@ -19,6 +19,7 @@
 #include "pgs_texture_policy.h"
 #include "pgs_prim_raster.h"
 #include "pgs_rr5_backdrop.h"
+#include "pgs_backbuffer.h"
 
 /* (pgs_palette_memo.c keeps uploads as pgs_palette_upload, copied as
  * bytes) */
@@ -3708,144 +3709,26 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 
 		promoted->img.reset();
 
-		ivec2 lo = { INT32_MAX, INT32_MAX };
-		ivec2 hi = { INT32_MIN, INT32_MIN };
-		bool is_valid_blit = true;
-		uint32_t promoted_tex_index = UINT32_MAX;
-
-		for (uint32_t prim = 0; prim < rp.num_primitives; prim++)
-		{
-			uint32_t state = render_pass.prim[prim].state;
-			uint32_t state_index = (state >> STATE_INDEX_BIT_OFFSET) & ((1 << STATE_INDEX_BIT_COUNT) - 1);
-			uint32_t prim_instance = (state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) &
-			                         ((1 << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1);
-
-			if (prim_instance != instance)
-				continue;
-
-			if ((state & (1u << STATE_BIT_SPRITE)) == 0)
-			{
-				is_valid_blit = false;
-				break;
-			}
-
-			StateVector &s = render_pass.state_vectors[state_index];
-			if ((s.combiner & COMBINER_TME_BIT) == 0)
-			{
-				is_valid_blit = false;
-				break;
-			}
-
-			uint32_t tex_index = (render_pass.prim[prim].tex >> TEX_TEXTURE_INDEX_OFFSET) &
-			                     ((1 << TEX_TEXTURE_INDEX_BITS) - 1);
-
-			// Ignore texture feedback.
-			if (tex_index >= rp.num_textures)
-			{
-				is_valid_blit = false;
-				break;
-			}
-
-			if (promoted_tex_index != UINT32_MAX && tex_index != promoted_tex_index)
-			{
-				is_valid_blit = false;
-				break;
-			}
-
-			promoted_tex_index = tex_index;
-
-			// Ignore if mipmapped.
-			if (rp.textures[tex_index].view->get_image().get_create_info().levels > 1)
-			{
-				is_valid_blit = false;
-				break;
-			}
-
-			ivec2 uv0;
-			ivec2 uv1;
-
-			// Crude heuristic, just look at the bounding box being sampled.
-			// Promote that region to be the new backbuffer.
-			if ((state & (1 << STATE_BIT_PERSPECTIVE)) != 0)
-			{
-				VertexAttribute &attr0 = render_pass.attributes[3 * prim + 0];
-				VertexAttribute &attr1 = render_pass.attributes[3 * prim + 1];
-
-				// The region to promote is read off these coordinates,
-				// so a Q they cannot be computed from means there is no
-				// region to promote, not a region at whatever the host
-				// happens to make of an infinity.
-				if (!pgs_q_is_usable(attr0.q) || !pgs_q_is_usable(attr1.q))
-				{
-					is_valid_blit = false;
-					break;
-				}
-
-				constexpr float rounding_epsilon = 1.0f / 1024.0f;
-				const vec4 &tsz = rp.textures[tex_index].info.sizes;
-				uv0 = ivec2{ pgs_f32_to_i32_sat((attr0.st.x / attr0.q) * tsz.x + rounding_epsilon),
-				             pgs_f32_to_i32_sat((attr0.st.y / attr0.q) * tsz.y + rounding_epsilon) };
-				uv1 = ivec2{ pgs_f32_to_i32_sat((attr1.st.x / attr1.q) * tsz.x + rounding_epsilon),
-				             pgs_f32_to_i32_sat((attr1.st.y / attr1.q) * tsz.y + rounding_epsilon) };
-			}
-			else
-			{
-				uv0 = ivec2{ int32_t(render_pass.attributes[3 * prim + 0].uv.x) >> PGS_SUBPIXEL_BITS,
-				             int32_t(render_pass.attributes[3 * prim + 0].uv.y) >> PGS_SUBPIXEL_BITS };
-				uv1 = ivec2{ int32_t(render_pass.attributes[3 * prim + 1].uv.x) >> PGS_SUBPIXEL_BITS,
-				             int32_t(render_pass.attributes[3 * prim + 1].uv.y) >> PGS_SUBPIXEL_BITS };
-			}
-
-			pgs_pair_min2(&lo, &uv0, &lo);
-			pgs_pair_min2(&lo, &uv1, &lo);
-			pgs_pair_max2(&hi, &uv0, &hi);
-			pgs_pair_max2(&hi, &uv1, &hi);
-		}
-
-		if (!is_valid_blit)
+		// A blit of one texture, not mipmapped: the region of it sampled (pgs_backbuffer.c).
+		const uint32_t tex_index = pgs_backbuffer_blit_texture(render_pass.prim, rp.num_primitives,
+		                                                       render_pass.state_vectors.data(), instance,
+		                                                       rp.num_textures);
+		if (tex_index == UINT32_MAX || rp.textures[tex_index].view->get_image().get_create_info().levels > 1)
 			continue;
 
-		const Vulkan::Image &img = render_pass.tex_infos[promoted_tex_index].view->get_image();
+		ivec2 lo, hi;
+		if (!pgs_backbuffer_blit_region(render_pass.prim, render_pass.attributes, rp.num_primitives, instance,
+		                                &rp.textures[tex_index].info.sizes.x, &lo.x, &hi.x))
+			continue;
 
-		// For purposes of promoting frame to field rendering more gracefully, assume
-		// that any field based blit should round the blit rect to something reasonable.
-		// Assume that if the height is close enough to these standard progressive heights, we should snap to that.
-		// Crude heuristic, but it's very hard to deduce frame to field blending without making some assumptions.
-		if (lo.y <= 2)
-			lo.y = 0;
-
-		static const int snapped_heights[] = { 224 * 2, 240 * 2, 256 * 2, 288 * 2 };
-
-		if (lo.y == 0)
-		{
-			for (int snapped_height : snapped_heights)
-			{
-				if (std::abs(hi.y - snapped_height) <= 2)
-				{
-					hi.y = snapped_height;
-					break;
-				}
-			}
-		}
-
-		{
-			const ivec2 img_lo = { 0, 0 };
-			const ivec2 img_hi = { int32_t(img.get_width()), int32_t(img.get_height()) };
-			pgs_pair_clamp(&img_lo, &img_hi, &lo, &lo);
-			pgs_pair_clamp(&img_lo, &img_hi, &hi, &hi);
-		}
-
-		// Assume bottom-right rules leading to rounding down here.
-		// Missing a pixel is better than including too many pixels since it may contain garbage.
-
-		ivec2 extent = { hi.x - lo.x, hi.y - lo.y };
-		if (extent.x > 0 && extent.y > 0)
+		const Vulkan::Image &img = render_pass.tex_infos[tex_index].view->get_image();
+		if (pgs_backbuffer_blit_snap(&lo.x, &hi.x, int32_t(img.get_width()), int32_t(img.get_height())))
 		{
 			// The cached texture has been recycled, so need to make a copy of it for later scanout.
 			// We don't know yet if we need to resolve the multisamples, so just copy all samples as-is.
 			// This should happen at most once per frame, so it's not a big deal.
 			promoted->img = renderer.copy_cached_texture(
-					img, VkRect2D{{lo.x, lo.y}, {uint32_t(extent.x), uint32_t(extent.y)}});
+					img, VkRect2D{{lo.x, lo.y}, {uint32_t(hi.x - lo.x), uint32_t(hi.y - lo.y)}});
 		}
 	}
 }
