@@ -72,6 +72,33 @@ uint32_t granite_queue_sharing(const uint32_t *families, unsigned count, uint32_
 	return n;
 }
 
+void granite_buffer_create_info(VkBufferCreateInfo *info, VkDeviceSize size, VkBufferUsageFlags usage,
+	int device_address, const uint32_t *families, unsigned count, uint32_t *sharing)
+{
+	memset(info, 0, sizeof(*info));
+	info->sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	info->size = size;
+	info->usage = usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	if (device_address)
+		info->usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+	info->sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	info->queueFamilyIndexCount = granite_queue_sharing(families, count, sharing);
+	if (info->queueFamilyIndexCount > 1)
+	{
+		info->sharingMode = VK_SHARING_MODE_CONCURRENT;
+		info->pQueueFamilyIndices = sharing;
+	}
+	else
+		info->queueFamilyIndexCount = 0;
+}
+
+VkDeviceSize granite_buffer_alignment(VkDeviceSize required, VkDeviceSize non_coherent_atom)
+{
+	if (required < non_coherent_atom)
+		required = non_coherent_atom;
+	return required < 16 ? 16 : required;
+}
+
 uint32_t granite_image_num_levels(uint32_t width, uint32_t height, uint32_t depth)
 {
 	uint32_t size = width > height ? width : height, levels = 0;

@@ -77,6 +77,12 @@ public:
 		return alloc.size;
 	}
 
+	/* (the memory type index) */
+	inline uint32_t get_memory_type() const
+	{
+		return alloc.type;
+	}
+
 	inline void free_immediate(DeviceAllocator &allocator);
 
 private:

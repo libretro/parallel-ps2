@@ -1,7 +1,8 @@
-// What making an image works out, in C (Granite/vulkan/image_create.c),
-// against the device code it replaced (reference.hpp, from git): mip
-// chains, usage features, view types and usage, queue family sharing for
-// buffers and uploaded images, and the upload buffer's layout, on random
+// What making an image or a buffer works out, in C
+// (Granite/vulkan/image_create.c), against the device code it replaced
+// (reference.hpp, from git): mip chains, usage features, view types and
+// usage, queue family sharing for buffers and uploaded images, buffers'
+// create info and alignment, and the upload buffer's layout, on random
 // and edge inputs.
 #include <stdio.h>
 #include <string.h>
@@ -91,6 +92,30 @@ int main()
 				differ++;
 		}
 
+		/* buffers' create info and alignment (below 4 GiB: the old code
+		 * cut the alignment to 32 bits) */
+		{
+			VkBufferCreateInfo a, b;
+			uint32_t sa[3] = {}, sb[3] = {};
+			const VkDeviceSize size = (VkDeviceSize(rnd()) << rnd_n(20)) + 1;
+			const VkBufferUsageFlags bu = rnd() & 0x1ffff;
+			const bool bda = rnd_n(2);
+			memset(&b, 0xcd, sizeof(b));
+			Old::buffer_create_info(a, size, bu, bda, fam, sa);
+			granite_buffer_create_info(&b, size, bu, bda, fam, 3, sb);
+			if (a.sType != b.sType || a.pNext != b.pNext || a.flags != b.flags || a.size != b.size ||
+			    a.usage != b.usage || a.sharingMode != b.sharingMode ||
+			    a.queueFamilyIndexCount != b.queueFamilyIndexCount ||
+			    (a.pQueueFamilyIndices == nullptr) != (b.pQueueFamilyIndices == nullptr) ||
+			    (b.pQueueFamilyIndices && b.pQueueFamilyIndices != sb) ||
+			    memcmp(sa, sb, sizeof(uint32_t) * a.queueFamilyIndexCount))
+				differ++;
+			const VkDeviceSize req = VkDeviceSize(1) << rnd_n(rnd_n(2) ? 12 : 31);
+			const VkDeviceSize atom = rnd_n(4) ? VkDeviceSize(1) << rnd_n(9) : rnd_n(300);
+			if (Old::buffer_alignment(req, atom) != granite_buffer_alignment(req, atom))
+				differ++;
+		}
+
 		/* upload layouts */
 		Old::ImageCreateInfo up = {};
 		static const VkFormat known[] = { VK_FORMAT_R8_UNORM, VK_FORMAT_R16_UINT, VK_FORMAT_R8G8B8A8_UNORM,
@@ -121,6 +146,9 @@ int main()
 	VkBufferImageCopy blits[GRANITE_IMAGE_MAX_LEVELS];
 	if (granite_image_upload_layout(VK_FORMAT_R8_UNORM, VK_IMAGE_TYPE_2D, 1, 1, 1, 33, blits) != 0 ||
 	    granite_image_upload_layout(VK_FORMAT_R8_UNORM, VK_IMAGE_TYPE_2D, 1, 1, 1, 32, blits) != 32)
+		differ++;
+	/* past 4 GiB the alignment is kept whole */
+	if (granite_buffer_alignment(VkDeviceSize(1) << 33, 64) != VkDeviceSize(1) << 33)
 		differ++;
 	if (granite_image_num_levels(0, 0, 0) != 1)
 		differ++;

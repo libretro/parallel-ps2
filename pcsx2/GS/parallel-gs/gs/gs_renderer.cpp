@@ -4289,10 +4289,6 @@ void GSRenderer::init_luts()
 		0x04, 0x03, 0x03, 0x02, 0x02, 0x01, 0x01, 0x01
 	};
 
-	float lut[256];
-	for (int i = 0; i < 256; i++)
-		lut[i] = 1.0f / (1.0f + (float(i) + 0.5f) / 256.0f);
-
 	Vulkan::BufferCreateInfo buf_info = {};
 	buf_info.size = sizeof(rcp_tab);
 	buf_info.domain = Vulkan::BufferDomain::Device;
@@ -4306,8 +4302,17 @@ void GSRenderer::init_luts()
 	view_info.buffer = buffers.fixed_rcp_lut.get();
 	buffers.fixed_rcp_lut_view = device->create_buffer_view(view_info);
 
-	buf_info.size = sizeof(lut);
-	buffers.float_rcp_lut = device->create_buffer(buf_info, lut);
+	// The float table written in place (the buffer's memory or its
+	// staging buffer), no copy of it first.
+	Vulkan::BufferUpload upload;
+	buf_info.size = 256 * sizeof(float);
+	if (uint8_t *mapped = device->begin_buffer_upload(buf_info, upload))
+	{
+		float *lut = reinterpret_cast<float *>(mapped);
+		for (int i = 0; i < 256; i++)
+			lut[i] = 1.0f / (1.0f + (float(i) + 0.5f) / 256.0f);
+	}
+	buffers.float_rcp_lut = device->finish_buffer_upload(upload);
 	view_info.format = VK_FORMAT_R32_SFLOAT;
 	view_info.buffer = buffers.float_rcp_lut.get();
 	buffers.float_rcp_lut_view = device->create_buffer_view(view_info);

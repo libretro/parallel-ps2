@@ -1807,23 +1807,12 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 		return BufferHandle{};
 	}
 
-	VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-	info.size = create_info.size;
-	info.usage = create_info.usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-	if (get_device_features().vk12_features.bufferDeviceAddress)
-		info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-	/* shared by every queue family there is */
+	/* shared by every queue family there is (image_create.c) */
+	VkBufferCreateInfo info;
 	uint32_t sharing_indices[QUEUE_INDEX_COUNT];
-	info.queueFamilyIndexCount = granite_queue_sharing(queue_info.family_indices, QUEUE_INDEX_COUNT, sharing_indices);
-	if (info.queueFamilyIndexCount > 1)
-	{
-		info.sharingMode = VK_SHARING_MODE_CONCURRENT;
-		info.pQueueFamilyIndices = sharing_indices;
-	}
-	else
-		info.queueFamilyIndexCount = 0;
+	granite_buffer_create_info(&info, create_info.size, create_info.usage,
+	                           get_device_features().vk12_features.bufferDeviceAddress,
+	                           queue_info.family_indices, QUEUE_INDEX_COUNT, sharing_indices);
 
 	if (table->vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS)
 		return BufferHandle(nullptr);
@@ -1833,9 +1822,8 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	req_info.buffer = buffer;
 	table->vkGetBufferMemoryRequirements2(device, &req_info, &reqs);
 
-	reqs.memoryRequirements.alignment = std::max<uint32_t>(reqs.memoryRequirements.alignment, gpu_props.limits.nonCoherentAtomSize);
-	// For BDA purposes
-	reqs.memoryRequirements.alignment = std::max<uint32_t>(reqs.memoryRequirements.alignment, 16u);
+	reqs.memoryRequirements.alignment = granite_buffer_alignment(reqs.memoryRequirements.alignment,
+	                                                            gpu_props.limits.nonCoherentAtomSize);
 
 	const int domain = int(create_info.domain);
 	uint32_t memory_type = granite_find_memory_type_for_domain(&mem_props, gpu_props.deviceType, domain,
@@ -1900,43 +1888,111 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 
 	BufferHandle handle(handle_pool.buffers.allocate(this, buffer, allocation, tmpinfo, bda));
 
-	bool need_init = initial || zero_initialize;
-	void *ptr = nullptr;
-	if (need_init && granite_memory_type_host_visible(&mem_props, memory_type))
-		ptr = managers.memory.map_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
-
-	if (need_init && !ptr)
+	if (initial)
 	{
-		auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-		if (initial)
-		{
-			auto staging_info = create_info;
-			staging_info.domain = BufferDomain::Host;
-			auto staging_buffer = create_buffer(staging_info, initial);
-			set_name(*staging_buffer, "buffer-upload-staging-buffer");
+		/* (through the upload path: written in place where the CPU can
+		 * see the memory, else into a staging buffer) */
+		BufferUpload upload;
+		upload.buffer = std::move(handle);
+		if (!begin_buffer_upload_into(create_info, upload, memory_type))
+			return BufferHandle(nullptr);
+		memcpy(upload.mapped, initial, create_info.size);
+		return finish_buffer_upload(upload);
+	}
 
-			cmd->begin_region("copy-buffer-staging");
-			cmd->copy_buffer(*handle, *staging_buffer);
-			cmd->end_region();
+	if (zero_initialize)
+	{
+		void *ptr = nullptr;
+		if (granite_memory_type_host_visible(&mem_props, memory_type))
+			ptr = managers.memory.map_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
+		if (ptr)
+		{
+			memset(ptr, 0, create_info.size);
+			managers.memory.unmap_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
 		}
 		else
 		{
+			auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
 			cmd->begin_region("fill-buffer-staging");
 			cmd->fill_buffer(*handle, 0);
 			cmd->end_region();
+			submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
 		}
-
-		submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
-	}
-	else if (need_init)
-	{
-		if (initial)
-			memcpy(ptr, initial, create_info.size);
-		else
-			memset(ptr, 0, create_info.size);
-		managers.memory.unmap_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
 	}
 	return handle;
+}
+
+/* Where an upload's bytes go: the buffer's own memory, mapped, when the
+ * CPU can see it, else a host staging buffer. */
+bool Device::begin_buffer_upload_into(const BufferCreateInfo &create_info, BufferUpload &upload, uint32_t memory_type)
+{
+	upload.staging.reset();
+	upload.mapped = nullptr;
+	if (!upload.buffer)
+		return false;
+	if (granite_memory_type_host_visible(&mem_props, memory_type))
+	{
+		upload.mapped = static_cast<uint8_t *>(map_host_buffer(*upload.buffer, MEMORY_ACCESS_WRITE_BIT));
+		if (upload.mapped)
+			return true;
+	}
+
+	BufferCreateInfo staging_info = create_info;
+	staging_info.domain = BufferDomain::Host;
+	staging_info.misc = 0;
+	upload.staging = create_buffer(staging_info, nullptr);
+	if (!upload.staging)
+	{
+		upload.buffer.reset();
+		return false;
+	}
+	set_name(*upload.staging, "buffer-upload-staging-buffer");
+	upload.mapped = static_cast<uint8_t *>(map_host_buffer(*upload.staging, MEMORY_ACCESS_WRITE_BIT));
+	if (!upload.mapped)
+	{
+		upload.staging.reset();
+		upload.buffer.reset();
+		return false;
+	}
+	return true;
+}
+
+uint8_t *Device::begin_buffer_upload(const BufferCreateInfo &info, BufferUpload &upload)
+{
+	BufferCreateInfo buffer_info = info;
+	buffer_info.misc &= ~BUFFER_MISC_ZERO_INITIALIZE_BIT;
+	upload.buffer = create_buffer(buffer_info, nullptr);
+	if (!upload.buffer)
+		return nullptr;
+	if (!begin_buffer_upload_into(info, upload, upload.buffer->get_allocation().get_memory_type()))
+		return nullptr;
+	return upload.mapped;
+}
+
+BufferHandle Device::finish_buffer_upload(BufferUpload &upload)
+{
+	if (!upload.buffer || !upload.mapped)
+	{
+		upload.buffer.reset();
+		upload.staging.reset();
+		return BufferHandle(nullptr);
+	}
+	upload.mapped = nullptr;
+
+	if (!upload.staging)
+	{
+		unmap_host_buffer(*upload.buffer, MEMORY_ACCESS_WRITE_BIT);
+		return std::move(upload.buffer);
+	}
+
+	unmap_host_buffer(*upload.staging, MEMORY_ACCESS_WRITE_BIT);
+	auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
+	cmd->begin_region("copy-buffer-staging");
+	cmd->copy_buffer(*upload.buffer, *upload.staging);
+	cmd->end_region();
+	submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
+	upload.staging.reset();
+	return std::move(upload.buffer);
 }
 
 /* (image_format.c) */

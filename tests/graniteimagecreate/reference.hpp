@@ -3,7 +3,7 @@
 // image_usage_to_features, and from vulkan/device.cpp get_image_view_type,
 // the view usage (ImageResourceHolder::setup_view_usage_info), the queue
 // family sharing (add_unique_family, fill_buffer_sharing_indices and the
-// image's), and create_image_staging_buffer's layout, in their own
+// image's), create_buffer's create info and alignment, and create_image_staging_buffer's layout, in their own
 // namespace with the device's state as arguments: the reference
 // tests/graniteimagecreate checks the C against.
 #pragma once
@@ -90,6 +90,27 @@ static void fill_buffer_sharing_indices(const uint32_t (&family_indices)[3], VkB
 		info.queueFamilyIndexCount = 0;
 		info.pQueueFamilyIndices = nullptr;
 	}
+}
+
+/* create_buffer's create info (bufferDeviceAddress and the families as
+ * arguments) and memory alignment */
+static void buffer_create_info(VkBufferCreateInfo &info, VkDeviceSize size, VkBufferUsageFlags usage, bool bda,
+                               const uint32_t (&family_indices)[3], uint32_t *sharing_indices)
+{
+	info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+	info.size = size;
+	info.usage = usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	if (bda)
+		info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	fill_buffer_sharing_indices(family_indices, info, sharing_indices);
+}
+static VkDeviceSize buffer_alignment(VkDeviceSize alignment, VkDeviceSize nonCoherentAtomSize)
+{
+	alignment = std::max<uint32_t>(alignment, nonCoherentAtomSize);
+	// For BDA purposes
+	alignment = std::max<uint32_t>(alignment, 16u);
+	return alignment;
 }
 
 /* create_image_staging_buffer's layout: its size (0 refused) and copies */

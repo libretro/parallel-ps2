@@ -52,6 +52,17 @@ VkDeviceSize granite_image_upload_layout(VkFormat format, VkImageType type,
  * out) into @sharing, in order: how many. */
 uint32_t granite_queue_sharing(const uint32_t *families, unsigned count, uint32_t *sharing);
 
+/* A buffer's create info: transfers both ways added, and device addresses
+ * (@device_address); shared by the distinct families of @families,
+ * concurrently when more than one (@sharing holds them, QUEUE_INDEX_COUNT
+ * of room). */
+void granite_buffer_create_info(VkBufferCreateInfo *info, VkDeviceSize size, VkBufferUsageFlags usage,
+	int device_address, const uint32_t *families, unsigned count, uint32_t *sharing);
+
+/* A buffer's memory alignment: at least the non-coherent atom (a mapped
+ * range is flushed in whole atoms) and 16 (device addresses). */
+VkDeviceSize granite_buffer_alignment(VkDeviceSize required, VkDeviceSize non_coherent_atom);
+
 /* A full mip chain's levels. */
 uint32_t granite_image_num_levels(uint32_t width, uint32_t height, uint32_t depth);
 

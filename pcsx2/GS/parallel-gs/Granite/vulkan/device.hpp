@@ -54,6 +54,15 @@ struct retro_spsc; /* libretro-common's retro_spsc.h */
 
 namespace Vulkan
 {
+/* A buffer's upload (begin_buffer_upload): the buffer, and the staging
+ * buffer written in its place when the CPU cannot see its memory. */
+struct BufferUpload
+{
+	BufferHandle buffer;
+	BufferHandle staging;
+	uint8_t *mapped = nullptr;
+};
+
 /* An image's upload: its levels tightly packed in a host buffer, mapped
  * for the caller to write them in place (begin_image_upload), then
  * copied into the image by create_image. */
@@ -223,7 +232,17 @@ public:
 	void unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access, VkDeviceSize offset, VkDeviceSize length);
 
 	// Create buffers and images.
+	/* @initial: info.size bytes the buffer starts with. */
 	BufferHandle create_buffer(const BufferCreateInfo &info, const void *initial = nullptr);
+
+	/* A buffer whose contents the caller writes in place: begin_buffer_upload
+	 * makes it and hands back where to write them (the buffer's own memory
+	 * when the CPU can see it, else a staging buffer copied in on the
+	 * transfer queue), finish_buffer_upload hands it over. nullptr when it
+	 * cannot be had (finish then gives none). */
+	uint8_t *begin_buffer_upload(const BufferCreateInfo &info, BufferUpload &upload);
+	BufferHandle finish_buffer_upload(BufferUpload &upload);
+	bool begin_buffer_upload_into(const BufferCreateInfo &info, BufferUpload &upload, uint32_t memory_type);
 	/* With an upload (begin_image_upload, its levels written), the image
 	 * starts with them; an upload that could not be had makes no image. */
 	ImageHandle create_image(const ImageCreateInfo &info, InitialImageBuffer *upload = nullptr);

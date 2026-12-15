@@ -1,5 +1,5 @@
 #!/bin/sh
-# What making an image works out, in C (Granite/vulkan/image_create.c),
+# What making an image or a buffer works out, in C (Granite/vulkan/image_create.c),
 # against the device code it replaced (reference.hpp, from git).
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
