@@ -80,13 +80,27 @@ static __thread int vn_alloc_inside;
  * filled with 0xA5 first, so memory the core reads before it writes is
  * garbage on every run rather than whatever the heap held. */
 static int vn_alloc_poison;
-/* (not inlined: frame 0 is this, 1 the wrapper below, 2 its caller) */
-static __attribute__((noinline)) void vn_alloc_note(void)
+/* (not inlined: frame 0 is this, 1 the wrapper below, 2 its caller,
+ * which the wrapper passes in as @caller) */
+static __attribute__((noinline)) void vn_alloc_note(uintptr_t caller)
 {
 	void* bt[24];
-	int n, i;
+	int n, i, s;
 	if ((!vn_alloc_on && !vn_alloc_life) || vn_alloc_inside)
 		return;
+	/* The walk below stops at the first frame past the allocator; a
+	 * caller that is neither the allocator nor the core is that frame,
+	 * and not the core's: most allocations, the driver's and its
+	 * compiler's among them, are done with here, without the unwind
+	 * (which made the counted runs several times slower). */
+	if (caller < vn_core_lo || caller >= vn_core_hi)
+	{
+		for (s = 0; s < vn_skip_n; s++)
+			if (caller >= vn_skip_lo[s] && caller < vn_skip_hi[s])
+				break;
+		if (s == vn_skip_n)
+			return;
+	}
 	/* Before play, only the build-ahead threads' count: the rest go by */
 	if (!vn_alloc_on)
 	{
@@ -104,7 +118,7 @@ static __attribute__((noinline)) void vn_alloc_note(void)
 		const uintptr_t up1 = (i + 2 < n) ? (uintptr_t)bt[i + 2] : 0;
 		const uintptr_t key = a ^ (up0 * 31u) ^ (up1 * 131u);
 		unsigned k, h;
-		int s, skip = 0;
+		int skip = 0;
 		/* past the allocator (operator new and the C library's own);
 		 * the first frame after it is the core's, or the allocation is
 		 * another library's - the driver's while the core records */
@@ -151,15 +165,16 @@ static void* vn_poisoned(void* p, size_t n)
 		memset(p, 0xA5, n);
 	return p;
 }
-void* malloc(size_t n) { vn_alloc_note(); return vn_poisoned(__libc_malloc(n), n); }
-void* calloc(size_t n, size_t m) { vn_alloc_note(); return __libc_calloc(n, m); }
-void* realloc(void* p, size_t n) { vn_alloc_note(); return __libc_realloc(p, n); }
+#define VN_CALLER ((uintptr_t)__builtin_return_address(0))
+void* malloc(size_t n) { vn_alloc_note(VN_CALLER); return vn_poisoned(__libc_malloc(n), n); }
+void* calloc(size_t n, size_t m) { vn_alloc_note(VN_CALLER); return __libc_calloc(n, m); }
+void* realloc(void* p, size_t n) { vn_alloc_note(VN_CALLER); return __libc_realloc(p, n); }
 void free(void* p) { __libc_free(p); }
-void* memalign(size_t a, size_t n) { vn_alloc_note(); return vn_poisoned(__libc_memalign(a, n), n); }
-void* aligned_alloc(size_t a, size_t n) { vn_alloc_note(); return vn_poisoned(__libc_memalign(a, n), n); }
+void* memalign(size_t a, size_t n) { vn_alloc_note(VN_CALLER); return vn_poisoned(__libc_memalign(a, n), n); }
+void* aligned_alloc(size_t a, size_t n) { vn_alloc_note(VN_CALLER); return vn_poisoned(__libc_memalign(a, n), n); }
 int posix_memalign(void** out, size_t a, size_t n)
 {
-	vn_alloc_note();
+	vn_alloc_note(VN_CALLER);
 	*out = vn_poisoned(__libc_memalign(a, n), n);
 	return *out ? 0 : 12; /* ENOMEM */
 }
