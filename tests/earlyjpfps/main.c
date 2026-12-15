@@ -83,6 +83,24 @@ int main(int argc,char **argv)
   unsigned char *current=(unsigned char*)malloc(EARLY_RAM_MIN);
   assert(current && damage_present(p,test_ram));
   memcpy(current,test_ram,EARLY_RAM_MIN);
+  {
+   const uint32_t *old=crc==0x40DA9BB8u?legacy_damage_120:legacy_damage_200;
+   size_t n=(crc==0x40DA9BB8u?sizeof(legacy_damage_120):sizeof(legacy_damage_200))/4u;
+   memset(test_ram+DAMAGE_BEGIN,0,DAMAGE_SCRATCH-DAMAGE_BEGIN);
+   for(a=0;a<n;a++)put(DAMAGE_BEGIN+a*4u,old[a]);
+   before=writes;
+   assert(lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+   assert(lrps2_ttt_early_fps_apply(crc,120,test_ram,EARLY_RAM_MIN,write_test,0));
+   assert(writes==before);
+   for(a=DAMAGE_BEGIN;a<DAMAGE_SCRATCH;a+=4u)
+   {
+    v=early_word(test_ram,a);
+    put(a,v^1u);
+    assert(!lrps2_ttt_early_fps_state_preflight(crc,120,test_ram,EARLY_RAM_MIN));
+    put(a,v);
+   }
+   memcpy(test_ram,current,EARLY_RAM_MIN);
+  }
   before=writes;
   for(a=DAMAGE_BEGIN;a<DAMAGE_SCRATCH;a+=4u)
   {

@@ -706,3 +706,25 @@ and check consecutive readout images before and after pause. Also replay
 the older Japan 2.00 120 Hz save with progressive cable display and
 compare all 24 sampled frames around pause. This test covers the damage
 and combo readouts, not every conditional indicator or every stage.
+
+### Practice Freestyle label on Japan 1.20 and 2.00
+
+Check the bottom-left FREESTYLE label separately from the top damage
+readout. The label could disappear on alternating 120 Hz outputs even
+when the damage text and pause panel were stable. The retail option-zero
+getter reads Practice context byte 141 on 1.20 and 149 on 2.00. Only a
+zero value selects this string. The redraw uses the original formatter
+and its original arguments, without running the Practice handler twice.
+
+For the matched test hold L2 on Practice, press R2 15 times, perform the
+same two-hit combo and pause and resume. Across both revisions the label
+was visible on all 64 sampled active outputs. All 32 paused thumbnails
+were unchanged. Differences in the 220 by 110 thumbnails stayed within
+x 4–59 and y 99–105. The 901 sampled Practice records and combo timers
+per revision matched the earlier damage-only build. This test covers
+Freestyle, not the other Practice modes.
+
+States containing the previous complete redraw keep that code until a
+fresh boot because they can have live return addresses in the old image.
+Start a new session to use the new label redraw. Partial images fail
+validation. USA 2.00 uses a separate path.

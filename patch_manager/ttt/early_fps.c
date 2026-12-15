@@ -168,13 +168,24 @@ static int damage_present(const early_fps_profile *p,const unsigned char *ram)
 {
  return early_word(ram,DAMAGE_CALL_SITE)==damage_call(p);
 }
+#include "early_pose/damage_legacy.h"
+/* A state can resume inside the previous extension. Keep its exact code
+ * and active return addresses until the next fresh installation. */
+static int damage_legacy_valid(const early_fps_profile *p,const unsigned char *ram)
+{
+ const uint32_t *words=p->crc==0x40DA9BB8u?legacy_damage_120:legacy_damage_200;
+ size_t i,n=(p->crc==0x40DA9BB8u?sizeof(legacy_damage_120):sizeof(legacy_damage_200))/4u;
+ for(i=0;i<n;i++)
+  if(early_word(ram,DAMAGE_BEGIN+(uint32_t)i*4u)!=words[i])return 0;
+ return early_zero(ram,DAMAGE_BEGIN+(uint32_t)n*4u,DAMAGE_SCRATCH);
+}
 static int damage_valid(const early_fps_profile *p,const unsigned char *ram)
 {
  size_t i,n;
  const uint32_t *words=damage_words(p,&n);
  if(!damage_present(p,ram))return early_zero(ram,DAMAGE_BEGIN,DAMAGE_END);
  for(i=0;i<n;i++)
-  if(early_word(ram,DAMAGE_BEGIN+(uint32_t)i*4u)!=words[i])return 0;
+  if(early_word(ram,DAMAGE_BEGIN+(uint32_t)i*4u)!=words[i])return damage_legacy_valid(p,ram);
  return early_zero(ram,DAMAGE_BEGIN+(uint32_t)n*4u,DAMAGE_SCRATCH);
 }
 static int early_image(const early_fps_profile *p,const unsigned char *ram)

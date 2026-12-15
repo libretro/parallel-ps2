@@ -379,6 +379,26 @@ ttt_early_damage_emit_context:
  early_combo 0x4828,112,188,4,9
 #endif
 damage_done:
+ /* Read only option zero, as returned by the retail Practice getter. */
+#ifdef TTT_EARLY_REV200
+ lbu $v0,149($s0)
+#else
+ lbu $v0,141($s0)
+#endif
+ bne $v0,$zero,freestyle_end
+ lui $4,0x5b
+#ifdef TTT_EARLY_REV200
+ addiu $4,$4,0x4a70
+#else
+ addiu $4,$4,0x45f0
+#endif
+ addiu $5,$zero,10
+ addiu $6,$zero,4
+ addiu $7,$zero,5
+ addiu $8,$zero,16
+ jal TTT_EARLY_FORMATTER
+ addiu $9,$zero,430
+freestyle_end:
  .word 0xdfb00020
  .word 0xdfbf0030
  jr $ra
