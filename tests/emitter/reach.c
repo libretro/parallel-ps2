@@ -1,3 +1,55 @@
+#ifdef TEST_EE_BD_MASK
+/* Evaluate the two actual EE delay compiler mask expressions under UBSan.
+ * This is a C source regression, not a JIT execution or exception test. */
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#ifndef BD_MASK_HEADER
+#define BD_MASK_HEADER "source.h"
+#endif
+#include BD_MASK_HEADER
+
+int main(void)
+{
+   static uint32_t (*const masks[2])(void) = {bd_mask_0, bd_mask_1};
+   static const uint32_t patterns[8] = {
+      0, 1, 0x7fffffffu, 0x80000000u,
+      0xffffffffu, 0x87654321u, 0x13579bdfu, 0xdeadbeefu
+   };
+   unsigned site, bit, i;
+   uint32_t mask, cause, result, want;
+   if (sizeof(unsigned int) * CHAR_BIT != 32)
+   {
+      fprintf(stderr, "bdmask: requires the core's 32-bit unsigned int target\n");
+      return 1;
+   }
+   for (site = 0; site < 2; site++)
+   {
+      mask = masks[site]();
+      if (mask != 0x7fffffffu)
+         return 1;
+      for (bit = 0; bit < 32; bit++)
+      {
+         cause = (uint32_t)1u << bit;
+         want = bit == 31 ? 0 : cause;
+         if ((cause & mask) != want)
+            return 1;
+      }
+      for (i = 0; i < 8; i++)
+      {
+         cause = patterns[i];
+         result = cause & mask;
+         if ((result >> 31) != 0)
+            return 1;
+         for (bit = 0; bit < 31; bit++)
+            if (((result >> bit) & 1u) != ((cause >> bit) & 1u))
+               return 1;
+      }
+   }
+   puts("bdmask: 2 source sites, 64 basis checks and 16 patterns passed");
+   return 0;
+}
+#else
 /* Branches, calls and the fastcall fallback at distances rel8 and rel32
  * cannot express. A displacement that does not fit must not be emitted
  * as its low bits - that is a jump somewhere else - so the near forms
@@ -110,3 +162,5 @@ int main(void)
    printf(fails ? "reach: FAILED (%d)\n" : "reach: ok\n", fails);
    return fails != 0;
 }
+
+#endif /* TEST_EE_BD_MASK */

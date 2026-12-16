@@ -1573,7 +1573,7 @@ void recompileNextInstruction(int delayslot, int swapped_delay_slot)
 			g_cpuFlushedPC = 0;
 			g_cpuFlushedCode = 0;
 			if (g_maySignalException)
-				xe_and32_mi(&cpuRegs.CP0.n.Cause, ~(1 << 31)); /* BD */
+				xe_and32_mi(&cpuRegs.CP0.n.Cause, ~(1u << 31)); /* BD */
 
 			g_recompilingDelaySlot = 0;
 			return;
@@ -1604,7 +1604,7 @@ void recompileNextInstruction(int delayslot, int swapped_delay_slot)
 		g_cpuFlushedPC = 0;
 		g_cpuFlushedCode = 0;
 		if (g_maySignalException)
-			xe_and32_mi(&cpuRegs.CP0.n.Cause, ~(1 << 31)); /* BD */
+			xe_and32_mi(&cpuRegs.CP0.n.Cause, ~(1u << 31)); /* BD */
 		g_recompilingDelaySlot = 0;
 	}
 
