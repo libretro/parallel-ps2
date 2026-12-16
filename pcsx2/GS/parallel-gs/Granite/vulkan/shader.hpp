@@ -32,7 +32,6 @@
 #include "intrusive.hpp"
 #include "limits.hpp"
 #include "vulkan_headers.hpp"
-#include "enum_cast.hpp"
 
 namespace Vulkan
 {
@@ -155,7 +154,7 @@ public:
 
 	inline Shader *get_shader(ShaderStage stage) const
 	{
-		return shaders[Util::ecast(stage)];
+		return shaders[unsigned(stage)];
 	}
 
 	void set_pipeline_layout(const PipelineLayout *new_layout)
@@ -211,7 +210,7 @@ public:
 
 private:
 	Device *device;
-	Shader *shaders[Util::ecast(ShaderStage::Count)] = {};
+	Shader *shaders[unsigned(ShaderStage::Count)] = {};
 	const PipelineLayout *layout = nullptr;
 	/* the table and the staged set (program_pipelines.c) */
 	granite_program_pipelines pipelines;

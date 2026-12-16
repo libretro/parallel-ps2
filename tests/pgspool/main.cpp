@@ -28,7 +28,7 @@ extern "C" void granite_slot_pool_between_read_and_cas(void)
 
 #include "object_pool.hpp"
 #include "slot_pool.hpp"
-#include "deferred_list.hpp"
+#include "deferred_list.h"
 
 namespace
 {
@@ -86,10 +86,24 @@ void worker(void *arg)
 }
 }
 
-/* DeferredList (the device's deletion inbox): pushers on every thread,
+/* The deferred list (the device's deletion inbox): pushers on every thread,
  * one thread draining as they go; every value comes out exactly once. */
 enum { PUSHERS = 3, PER_PUSHER = 100000 };
-Util::DeferredList<uint32_t> s_deferred;
+static granite_deferred_list s_deferred;
+
+/* Everything pushed so far, newest first, to @func, each node given back */
+template <typename F>
+static void drain(granite_deferred_list &list, F &&func)
+{
+	granite_deferred_node *n = granite_deferred_list_take(&list);
+	while (n)
+	{
+		granite_deferred_node *next = n->next;
+		func(*static_cast<const uint32_t *>(granite_deferred_list_value(&list, n)));
+		granite_deferred_list_release(&list, n);
+		n = next;
+	}
+}
 retro_atomic_int_t s_pushers_done;
 static unsigned char s_seen[PUSHERS * PER_PUSHER];
 
@@ -97,8 +111,11 @@ static void pusher(void *arg)
 {
 	const uint32_t base = uint32_t(uintptr_t(arg)) * PER_PUSHER;
 	for (uint32_t i = 0; i < PER_PUSHER; i++)
-		if (!s_deferred.push(base + i))
+	{
+		const uint32_t value = base + i;
+		if (!granite_deferred_list_push(&s_deferred, &value))
 			retro_atomic_inc_int(&s_fails);
+	}
 	retro_atomic_inc_int(&s_pushers_done);
 }
 
@@ -111,13 +128,15 @@ static int deferred_check(void)
 			twice++;
 	};
 	retro_atomic_int_init(&s_pushers_done, 0);
+	granite_deferred_list_init(&s_deferred, sizeof(uint32_t), alignof(uint32_t));
 	for (i = 0; i < PUSHERS; i++)
 		t[i] = sthread_create(pusher, (void *)uintptr_t(i));
 	while (retro_atomic_load_acquire_int(&s_pushers_done) < PUSHERS)
-		s_deferred.drain(take);
+		drain(s_deferred, take);
 	for (i = 0; i < PUSHERS; i++)
 		sthread_join(t[i]);
-	s_deferred.drain(take);
+	drain(s_deferred, take);
+	granite_deferred_list_free(&s_deferred);
 	for (i = 0; i < PUSHERS * PER_PUSHER; i++)
 		if (!s_seen[i])
 			missing++;
@@ -175,7 +194,8 @@ int main(int argc, char **argv)
 	 * other, each newest first, then retired in that order and given
 	 * back. The nodes go back to the pool, so a third round reuses them. */
 	{
-		Util::DeferredList<uint32_t> list;
+		granite_deferred_list list;
+		granite_deferred_list_init(&list, sizeof(uint32_t), alignof(uint32_t));
 		for (int round = 0; round < 3; round++)
 		{
 			granite_deferred_node *head = nullptr, **tail = &head;
@@ -184,10 +204,13 @@ int main(int argc, char **argv)
 			for (int take = 0; take < 2; take++)
 			{
 				for (i = 0; i < 100; i++)
-					list.push(uint32_t(take * 100 + i));
+				{
+					const uint32_t value = uint32_t(take * 100 + i);
+					granite_deferred_list_push(&list, &value);
+				}
 				for (i = 99; i >= 0; i--)
 					want[w++] = uint32_t(take * 100 + i);
-				granite_deferred_node *n = list.take();
+				granite_deferred_node *n = granite_deferred_list_take(&list);
 				*tail = n;
 				while (n->next)
 					n = n->next;
@@ -196,18 +219,19 @@ int main(int argc, char **argv)
 			for (granite_deferred_node *n = head; n;)
 			{
 				granite_deferred_node *next = n->next;
-				if (got >= 200 || list.value(n) != want[got])
+				if (got >= 200 || *static_cast<const uint32_t *>(granite_deferred_list_value(&list, n)) != want[got])
 					bad++;
 				got++;
-				list.release(n);
+				granite_deferred_list_release(&list, n);
 				n = next;
 			}
-			if (bad || got != 200 || list.take())
+			if (bad || got != 200 || granite_deferred_list_take(&list))
 			{
 				printf("  FAIL: deferred list kept as nodes: %d out of order, %u of 200\n", bad, got);
 				return 1;
 			}
 		}
+		granite_deferred_list_free(&list);
 		printf("  ok: deferred list kept as its nodes, in order, three rounds\n");
 	}
 

@@ -1115,15 +1115,40 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 
 void Device::free_memory(const DeviceAllocation &alloc)
 {
-	deferred.allocations.push(alloc);
+	granite_deferred_list_push(&deferred.allocations, &alloc);
+}
+
+Device::Deferred::Deferred()
+{
+	granite_deferred_list_init(&allocations, sizeof(DeviceAllocation), alignof(DeviceAllocation));
+	granite_deferred_list_init(&destroyed_framebuffers, sizeof(VkFramebuffer), alignof(VkFramebuffer));
+	granite_deferred_list_init(&destroyed_image_views, sizeof(CachedImageView), alignof(CachedImageView));
+	granite_deferred_list_init(&destroyed_buffer_views, sizeof(CachedBufferView), alignof(CachedBufferView));
+	granite_deferred_list_init(&destroyed_images, sizeof(VkImage), alignof(VkImage));
+	granite_deferred_list_init(&destroyed_buffers, sizeof(VkBuffer), alignof(VkBuffer));
+	granite_deferred_list_init(&destroyed_descriptor_pools, sizeof(VkDescriptorPool), alignof(VkDescriptorPool));
+	granite_deferred_list_init(&recycled_semaphores, sizeof(VkSemaphore), alignof(VkSemaphore));
+	granite_deferred_list_init(&destroyed_semaphores, sizeof(VkSemaphore), alignof(VkSemaphore));
+}
+
+Device::Deferred::~Deferred()
+{
+	granite_deferred_list_free(&allocations);
+	granite_deferred_list_free(&destroyed_framebuffers);
+	granite_deferred_list_free(&destroyed_image_views);
+	granite_deferred_list_free(&destroyed_buffer_views);
+	granite_deferred_list_free(&destroyed_images);
+	granite_deferred_list_free(&destroyed_buffers);
+	granite_deferred_list_free(&destroyed_descriptor_pools);
+	granite_deferred_list_free(&recycled_semaphores);
+	granite_deferred_list_free(&destroyed_semaphores);
 }
 
 /* A deferred list taken whole and linked after what the frame has
  * already: its nodes, not copies of their values. */
-template <typename T>
-void Device::take_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired)
+void Device::take_deferred(granite_deferred_list &list, PerFrame::Retired &retired)
 {
-	granite_deferred_node *n = list.take();
+	granite_deferred_node *n = granite_deferred_list_take(&list);
 	if (!n)
 		return;
 	*retired.tail = n;
@@ -1134,14 +1159,14 @@ void Device::take_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retir
 
 /* Each value to @func, in the order taken, its node given back. */
 template <typename T, typename F>
-void Device::retire_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired, F &&func)
+void Device::retire_deferred(granite_deferred_list &list, PerFrame::Retired &retired, F &&func)
 {
 	granite_deferred_node *n = retired.head;
 	while (n)
 	{
 		granite_deferred_node *next = n->next;
-		func(list.value(n));
-		list.release(n);
+		func(*static_cast<T *>(granite_deferred_list_value(&list, n)));
+		granite_deferred_list_release(&list, n);
 		n = next;
 	}
 	retired.head = nullptr;
@@ -1165,42 +1190,42 @@ void Device::drain_deferred(PerFrame &f)
 /* Handed back without a lock (Device::deferred), from any thread. */
 void Device::destroy_image_view(const CachedImageView &view)
 {
-	deferred.destroyed_image_views.push(view);
+	granite_deferred_list_push(&deferred.destroyed_image_views, &view);
 }
 
 void Device::destroy_buffer_view(const CachedBufferView &view)
 {
-	deferred.destroyed_buffer_views.push(view);
+	granite_deferred_list_push(&deferred.destroyed_buffer_views, &view);
 }
 
 void Device::destroy_semaphore(VkSemaphore semaphore)
 {
-	deferred.destroyed_semaphores.push(semaphore);
+	granite_deferred_list_push(&deferred.destroyed_semaphores, &semaphore);
 }
 
 void Device::recycle_semaphore(VkSemaphore semaphore)
 {
-	deferred.recycled_semaphores.push(semaphore);
+	granite_deferred_list_push(&deferred.recycled_semaphores, &semaphore);
 }
 
 void Device::destroy_image(VkImage image)
 {
-	deferred.destroyed_images.push(image);
+	granite_deferred_list_push(&deferred.destroyed_images, &image);
 }
 
 void Device::destroy_buffer(VkBuffer buffer)
 {
-	deferred.destroyed_buffers.push(buffer);
+	granite_deferred_list_push(&deferred.destroyed_buffers, &buffer);
 }
 
 void Device::destroy_descriptor_pool(VkDescriptorPool desc_pool)
 {
-	deferred.destroyed_descriptor_pools.push(desc_pool);
+	granite_deferred_list_push(&deferred.destroyed_descriptor_pools, &desc_pool);
 }
 
 void Device::destroy_framebuffer(VkFramebuffer framebuffer)
 {
-	deferred.destroyed_framebuffers.push(framebuffer);
+	granite_deferred_list_push(&deferred.destroyed_framebuffers, &framebuffer);
 }
 
 void Device::wait_idle()
@@ -1397,26 +1422,26 @@ void Device::PerFrame::begin()
 	staging_blocks.clear();
 
 	Deferred &d = device.deferred;
-	retire_deferred(d.destroyed_framebuffers, destroyed_framebuffers,
+	retire_deferred<VkFramebuffer>(d.destroyed_framebuffers, destroyed_framebuffers,
 	                [&](VkFramebuffer framebuffer) { table.vkDestroyFramebuffer(vkdevice, framebuffer, nullptr); });
-	retire_deferred(d.destroyed_image_views, destroyed_image_views,
+	retire_deferred<CachedImageView>(d.destroyed_image_views, destroyed_image_views,
 	                [&](const CachedImageView &view) { managers.views.free_image_view(view); });
-	retire_deferred(d.destroyed_buffer_views, destroyed_buffer_views,
+	retire_deferred<CachedBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
 	                [&](const CachedBufferView &view) { managers.views.free_buffer_view(view); });
-	retire_deferred(d.destroyed_images, destroyed_images,
+	retire_deferred<VkImage>(d.destroyed_images, destroyed_images,
 	                [&](VkImage image) { table.vkDestroyImage(vkdevice, image, nullptr); });
-	retire_deferred(d.destroyed_buffers, destroyed_buffers,
+	retire_deferred<VkBuffer>(d.destroyed_buffers, destroyed_buffers,
 	                [&](VkBuffer buffer) { table.vkDestroyBuffer(vkdevice, buffer, nullptr); });
-	retire_deferred(d.destroyed_semaphores, destroyed_semaphores,
+	retire_deferred<VkSemaphore>(d.destroyed_semaphores, destroyed_semaphores,
 	                [&](VkSemaphore semaphore) { table.vkDestroySemaphore(vkdevice, semaphore, nullptr); });
-	retire_deferred(d.destroyed_descriptor_pools, destroyed_descriptor_pools,
+	retire_deferred<VkDescriptorPool>(d.destroyed_descriptor_pools, destroyed_descriptor_pools,
 	                [&](VkDescriptorPool pool) { table.vkDestroyDescriptorPool(vkdevice, pool, nullptr); });
 	for (auto &semaphore : recycled_semaphores)
 		granite_sync_pool_recycle_semaphore(&managers.sync, semaphore);
 	recycled_semaphores.clear();
-	retire_deferred(d.recycled_semaphores, handed_back_semaphores,
+	retire_deferred<VkSemaphore>(d.recycled_semaphores, handed_back_semaphores,
 	                [&](VkSemaphore semaphore) { granite_sync_pool_recycle_semaphore(&managers.sync, semaphore); });
-	retire_deferred(d.allocations, allocations,
+	retire_deferred<DeviceAllocation>(d.allocations, allocations,
 	                [&](DeviceAllocation &alloc) { alloc.free_immediate(managers.memory); });
 }
 
@@ -2418,8 +2443,8 @@ Shader::~Shader()
 Program::Program(Device *device_, Shader *vertex, Shader *fragment)
     : device(device_)
 {
-	shaders[Util::ecast(ShaderStage::Vertex)] = vertex;
-	shaders[Util::ecast(ShaderStage::Fragment)] = fragment;
+	shaders[unsigned(ShaderStage::Vertex)] = vertex;
+	shaders[unsigned(ShaderStage::Fragment)] = fragment;
 	granite_program_pipelines_init(&pipelines);
 	device->bake_program(*this);
 }
@@ -2427,7 +2452,7 @@ Program::Program(Device *device_, Shader *vertex, Shader *fragment)
 Program::Program(Device *device_, Shader *compute_shader)
     : device(device_)
 {
-	shaders[Util::ecast(ShaderStage::Compute)] = compute_shader;
+	shaders[unsigned(ShaderStage::Compute)] = compute_shader;
 	granite_program_pipelines_init(&pipelines);
 	device->bake_program(*this);
 }

@@ -6,12 +6,10 @@ add_granite_internal_lib(granite-util
         logging.hpp
         aligned_alloc.hpp
         bitops.hpp
-        enum_cast.hpp
         hash.h hash.hpp
         intrusive.hpp
         object_pool.hpp
         slot_pool.hpp
-        deferred_list.hpp
         owned.hpp
         intrusive_hash_map.hpp
         thread_index.c thread_id.h thread_id.hpp

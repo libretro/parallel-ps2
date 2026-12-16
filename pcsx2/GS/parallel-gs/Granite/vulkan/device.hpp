@@ -45,7 +45,7 @@
 #include <stdio.h>
 
 #include "quirks.hpp"
-#include "deferred_list.hpp"
+#include "deferred_list.h"
 #include "owned.hpp"
 #include <rthreads/retro_eventcount.h>
 
@@ -450,23 +450,27 @@ private:
 	 * per_frame, so it outlives the frames that drain it as they go. */
 	struct Deferred
 	{
-		Util::DeferredList<DeviceAllocation> allocations;
-		Util::DeferredList<VkFramebuffer> destroyed_framebuffers;
-		Util::DeferredList<CachedImageView> destroyed_image_views;
-		Util::DeferredList<CachedBufferView> destroyed_buffer_views;
-		Util::DeferredList<VkImage> destroyed_images;
-		Util::DeferredList<VkBuffer> destroyed_buffers;
-		Util::DeferredList<VkDescriptorPool> destroyed_descriptor_pools;
-		Util::DeferredList<VkSemaphore> recycled_semaphores;
-		Util::DeferredList<VkSemaphore> destroyed_semaphores;
+		/* (deferred_list.c: each holding values of one type, copied in) */
+		granite_deferred_list allocations;
+		granite_deferred_list destroyed_framebuffers;
+		granite_deferred_list destroyed_image_views;
+		granite_deferred_list destroyed_buffer_views;
+		granite_deferred_list destroyed_images;
+		granite_deferred_list destroyed_buffers;
+		granite_deferred_list destroyed_descriptor_pools;
+		granite_deferred_list recycled_semaphores;
+		granite_deferred_list destroyed_semaphores;
+		Deferred();
+		~Deferred();
+		Deferred(const Deferred &) = delete;
+		void operator=(const Deferred &) = delete;
 	} deferred;
 	/* Files everything handed back so far into @f. Called where the
 	 * frame advances, in wait_idle, and by a frame as it is destroyed. */
 	void drain_deferred(PerFrame &f);
-	template <typename T>
-	static void take_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired);
+	static void take_deferred(granite_deferred_list &list, PerFrame::Retired &retired);
 	template <typename T, typename F>
-	static void retire_deferred(Util::DeferredList<T> &list, PerFrame::Retired &retired, F &&func);
+	static void retire_deferred(granite_deferred_list &list, PerFrame::Retired &retired, F &&func);
 
 	// The per frame structure must be destroyed after
 	// the hashmap data structures below, so it must be declared before.
