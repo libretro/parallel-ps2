@@ -3653,8 +3653,8 @@ PromotedBackbuffer *GSInterface::find_promoted_backbuffer(uint32_t fbp)
 void GSInterface::invalidate_promoted_backbuffer(uint32_t fbp)
 {
 	for (uint32_t i = 0; i < num_promoted_backbuffers; i++)
-		if (promoted_backbuffers[i].FBP == fbp)
-			promoted_backbuffers[i].img.reset();
+		if (promoted_backbuffers[i].FBP == fbp && promoted_backbuffers[i].img)
+			promoted_backbuffers[i].kept = std::move(promoted_backbuffers[i].img);
 }
 
 void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
@@ -3670,7 +3670,10 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 		if (!promoted)
 			continue;
 
-		promoted->img.reset();
+		/* The last copy out of use, kept to be made into again by the next
+		 * that fits, whether this pass makes one or not */
+		if (promoted->img)
+			promoted->kept = std::move(promoted->img);
 
 		// A blit of one texture, not mipmapped: the region of it sampled (pgs_backbuffer.c).
 		const uint32_t tex_index = pgs_backbuffer_blit_texture(render_pass.prim, rp.num_primitives,
@@ -3689,9 +3692,9 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 		{
 			// The cached texture has been recycled, so need to make a copy of it for later scanout.
 			// We don't know yet if we need to resolve the multisamples, so just copy all samples as-is.
-			// This should happen at most once per frame, so it's not a big deal.
+			// At most once a frame, into the last frame's copy when it is the same kind of image.
 			promoted->img = renderer.copy_cached_texture(
-					img, VkRect2D{{lo.x, lo.y}, {uint32_t(hi.x - lo.x), uint32_t(hi.y - lo.y)}});
+					img, VkRect2D{{lo.x, lo.y}, {uint32_t(hi.x - lo.x), uint32_t(hi.y - lo.y)}}, std::move(promoted->kept));
 		}
 	}
 }

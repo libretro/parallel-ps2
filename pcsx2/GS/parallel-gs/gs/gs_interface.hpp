@@ -144,6 +144,9 @@ struct PromotedBackbuffer
 {
 	uint32_t FBP;
 	Vulkan::ImageHandle img;
+	/* The last copy out of use (a transfer into the frame buffer, or a
+	 * pass about to make the next), made into again by the next that fits */
+	Vulkan::ImageHandle kept;
 };
 
 // How an interlaced scanout's fields become a frame (weave.frag's method).

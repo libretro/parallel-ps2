@@ -256,7 +256,11 @@ public:
 	void promote_cached_texture_upload_cpu(const PageRect &rect);
 	void commit_cached_texture(uint32_t tex_info_index, bool sampler_feedback);
 
-	Vulkan::ImageHandle copy_cached_texture(const Vulkan::Image &img, const VkRect2D &rect);
+	/* A copy of @rect of @img, made into @previous (the last frame's) when
+	 * it is the same kind of image, so a promoted backbuffer copied every
+	 * frame is not a new image every frame */
+	Vulkan::ImageHandle copy_cached_texture(const Vulkan::Image &img, const VkRect2D &rect,
+	                                        Vulkan::ImageHandle previous);
 
 	// Creating 1k+ VkImages per frame can be a noticeable CPU burden on drivers.
 	// Computing swizzling layouts and stuff is quite complicated and slow.

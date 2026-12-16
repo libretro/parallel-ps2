@@ -1864,7 +1864,8 @@ void GSRenderer::recycle_image_handle(Vulkan::ImageHandle image)
 		recycled_image_handles.push_back(std::move(image));
 }
 
-Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, const VkRect2D &rect)
+Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, const VkRect2D &rect,
+                                                    Vulkan::ImageHandle previous)
 {
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
@@ -1876,7 +1877,20 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	info.misc |= Vulkan::IMAGE_MISC_FORCE_ARRAY_BIT;
 
-	Vulkan::ImageHandle copy_img = device->create_image(info);
+	/* The last frame's copy taken again when it is the same kind of image;
+	 * what it held is not read (UNDEFINED below), but the scanout sampling
+	 * it then is waited for. */
+	bool reused = false;
+	if (previous)
+	{
+		const Vulkan::ImageCreateInfo &p = previous->get_create_info();
+		reused = p.width == info.width && p.height == info.height && p.depth == info.depth &&
+		         p.levels == info.levels && p.format == info.format && p.type == info.type &&
+		         p.layers == info.layers && p.usage == info.usage && p.samples == info.samples &&
+		         p.flags == info.flags && p.misc == info.misc;
+	}
+	Vulkan::ImageHandle copy_img = reused ? std::move(previous) : device->create_image(info);
+	previous.reset();
 	device->set_name(*copy_img, "Sharp Backbuffer");
 
 	cmd.begin_region("Sharp Backbuffer Copy");
@@ -1884,7 +1898,7 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_READ_BIT);
 	cmd.image_barrier(*copy_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-					  0, 0,
+	                  reused ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0, 0,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 
 	cmd.copy_image(*copy_img, img, {}, { rect.offset.x, rect.offset.y, 0 }, { rect.extent.width, rect.extent.height, 1 },
