@@ -170,9 +170,8 @@ public:
 	                   VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
 	                   VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
 
-	void image_barriers(uint32_t image_barriers, const VkImageMemoryBarrier2 *images);
 
-	void begin_render_pass(const RenderPassInfo &info, VkSubpassContents contents = VK_SUBPASS_CONTENTS_INLINE);
+	void begin_render_pass(const RenderPassInfo &info);
 	void end_render_pass();
 
 	void set_program(Program *program);
@@ -381,7 +380,7 @@ public:
 private:
 	friend class Util::ObjectPool<CommandBuffer>;
 	friend class Util::ThreadSafeObjectPool<CommandBuffer>;
-	CommandBuffer(Device *device, VkCommandBuffer cmd, VkPipelineCache cache, Type type, bool secondary);
+	CommandBuffer(Device *device, VkCommandBuffer cmd, VkPipelineCache cache, Type type);
 
 	Device *device;
 	const VulkanDeviceTable &table;
@@ -397,10 +396,8 @@ private:
 	/* the pipeline, what is dirty, the dynamic state, and what the flush
 	 * before a draw or dispatch needs (draw_state.c) */
 	granite_draw_state draw_state = {};
-	VkSubpassContents current_contents = VK_SUBPASS_CONTENTS_INLINE;
 
 	bool is_compute = true;
-	bool is_secondary = false;
 	bool is_ended = false;
 
 	void set_dirty(CommandBufferDirtyFlags flags)

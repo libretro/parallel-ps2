@@ -55,12 +55,11 @@ static inline uint32_t get_combined_spec_constant_mask(const DeferredPipelineCom
 	return compile.potential_static_state.spec_constant_mask;
 }
 
-CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCache cache, Type type_, bool secondary)
+CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCache cache, Type type_)
     : device(device_)
     , table(device_->get_device_table())
     , cmd(cmd_)
     , type(type_)
-	, is_secondary(secondary)
 {
 	pipeline_state.cache = cache;
 	draw_state.table = &table;
@@ -153,13 +152,6 @@ void CommandBuffer::image_barrier(const Image &image,
 	                          dst_stages, dst_access);
 }
 
-void CommandBuffer::image_barriers(uint32_t image_barriers, const VkImageMemoryBarrier2 *images)
-{
-	VK_ASSERT(!actual_render_pass);
-	VK_ASSERT(!framebuffer);
-	granite_cmd_image_barriers(&table, cmd, image_barriers, images);
-}
-
 void CommandBuffer::begin_context()
 {
 	draw_state.dirty = ~0u;
@@ -183,7 +175,7 @@ void CommandBuffer::begin_graphics()
 	begin_context();
 }
 
-void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassContents contents)
+void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
 {
 	VK_ASSERT(!framebuffer);
 	VK_ASSERT(!pipeline_state.compatible_render_pass);
@@ -198,9 +190,8 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info, VkSubpassConte
 	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->get_render_pass(), framebuffer,
 	                              info.color_attachments[0]->get_view_width(),
 	                              info.color_attachments[0]->get_view_height(), info.num_color_attachments,
-	                              info.clear_attachments, info.clear_color, contents, &draw_state.viewport, &draw_state.scissor);
+	                              info.clear_attachments, info.clear_color, &draw_state.viewport, &draw_state.scissor);
 
-	current_contents = contents;
 	begin_graphics();
 }
 

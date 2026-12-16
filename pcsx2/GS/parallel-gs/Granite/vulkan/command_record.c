@@ -105,7 +105,7 @@ void granite_cmd_copy_image(const struct VulkanDeviceTable *table, VkCommandBuff
 
 void granite_cmd_begin_render_pass(const struct VulkanDeviceTable *table, VkCommandBuffer cmd,
 	VkRenderPass render_pass, VkFramebuffer framebuffer, uint32_t width, uint32_t height, uint32_t num_attachments,
-	uint32_t clear_mask, const VkClearColorValue *clear_colors, VkSubpassContents contents, VkViewport *viewport,
+	uint32_t clear_mask, const VkClearColorValue *clear_colors, VkViewport *viewport,
 	VkRect2D *scissor)
 {
 	VkClearValue clear_values[8];
@@ -140,7 +140,7 @@ void granite_cmd_begin_render_pass(const struct VulkanDeviceTable *table, VkComm
 	info.renderArea = *scissor;
 	info.clearValueCount = num_clear_values;
 	info.pClearValues = clear_values;
-	table->vkCmdBeginRenderPass(cmd, &info, contents);
+	table->vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
 }
 
 void granite_cmd_label(PFN_vkCmdInsertDebugUtilsLabelEXT insert, VkCommandBuffer cmd, const char *name,

@@ -194,11 +194,10 @@ int main(int argc, char **argv)
 				for (unsigned j = 0; j < 4; j++)
 					info.clear_color[k].uint32[j] = (uint32_t)rnd64();
 			s_cleared = info.clear_attachments;
-			const VkSubpassContents c = (VkSubpassContents)rnd_n(2);
-			s_side = 0; oc.begin_render_pass(info, c);
+			s_side = 0; oc.begin_render_pass(info, VK_SUBPASS_CONTENTS_INLINE);
 			s_side = 1; granite_cmd_begin_render_pass(&table, cmd, dev.pass.rp, att.fb, att.w, att.h,
 			                                          info.num_color_attachments, info.clear_attachments,
-			                                          info.clear_color, c, &viewport, &scissor);
+			                                          info.clear_color, &viewport, &scissor);
 			if ((memcmp(&viewport, &oc.viewport, sizeof(viewport)) || memcmp(&scissor, &oc.scissor, sizeof(scissor))) &&
 			    fails++ < 10)
 				printf("FAIL %u: viewport or scissor differ\n", i);

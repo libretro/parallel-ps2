@@ -59,11 +59,12 @@ void granite_cmd_copy_image(const struct VulkanDeviceTable *table, VkCommandBuff
 
 /* A render pass over all of a @width x @height framebuffer, clearing the
  * colour attachments in @clear_mask (of @num_attachments) to their
- * @clear_colors. The whole framebuffer is the viewport and scissor;
+ * @clear_colors, recorded inline (there are no secondary command buffers).
+ * The whole framebuffer is the viewport and scissor;
  * they are returned for the draws to start from. */
 void granite_cmd_begin_render_pass(const struct VulkanDeviceTable *table, VkCommandBuffer cmd,
 	VkRenderPass render_pass, VkFramebuffer framebuffer, uint32_t width, uint32_t height, uint32_t num_attachments,
-	uint32_t clear_mask, const VkClearColorValue *clear_colors, VkSubpassContents contents, VkViewport *viewport,
+	uint32_t clear_mask, const VkClearColorValue *clear_colors, VkViewport *viewport,
 	VkRect2D *scissor);
 
 /* A debug label, white without @color, through @insert (insert or begin:
