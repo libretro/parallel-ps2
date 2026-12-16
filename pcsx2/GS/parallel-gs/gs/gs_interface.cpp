@@ -1505,34 +1505,10 @@ PageRect GSInterface::compute_fb_rect() const
 	// We know this BB is not degenerate already.
 	assert(inst.bb.x <= inst.bb.z);
 	assert(inst.bb.y <= inst.bb.w);
-	ivec4 bb_page = { inst.bb.x >> int32_t(inst.fb_page_width_log2),
-	                  inst.bb.y >> int32_t(inst.fb_page_height_log2),
-	                  inst.bb.z >> int32_t(inst.fb_page_width_log2),
-	                  inst.bb.w >> int32_t(inst.fb_page_height_log2) };
-
-	PageRect page = {};
-
-	page.base_page = inst.frame.desc.page(vram_size);
-	page.page_width = bb_page.z - bb_page.x + 1;
-	page.page_height = bb_page.w - bb_page.y + 1;
-
-	// We may benefit from sub-page FB write tracking.
-	// Don't enter this path by default, since it's more expensive to setup.
-	// It assumes we'll need sub-block tracking.
-	if (page.page_width == 1 && page.page_height == 1)
-	{
-		return compute_page_rect(inst.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
-		                         inst.bb.x, inst.bb.y, inst.bb.z - inst.bb.x + 1,
-		                         inst.bb.w - inst.bb.y + 1, inst.frame.desc.FBW,
-		                         inst.frame.desc.PSM);
-	}
-
-	page.page_stride = inst.frame.desc.FBW;
-	page.base_page += bb_page.x + bb_page.y * page.page_stride;
-	page.block_mask = UINT32_MAX;
-	page.write_mask = psm_word_write_mask(inst.frame.desc.PSM);
-
-	return page;
+	/* (pgs_util.c) */
+	return pgs_compute_buffer_page_rect(inst.frame.desc.page(vram_size), &inst.bb, inst.fb_page_width_log2,
+	                                    inst.fb_page_height_log2, inst.frame.desc.FBW, inst.frame.desc.PSM,
+	                                    inst.frame.desc.PSM);
 }
 
 PageRect GSInterface::compute_z_rect() const
@@ -1541,34 +1517,10 @@ PageRect GSInterface::compute_z_rect() const
 	// We know this BB is not degenerate already.
 	assert(inst.bb.x <= inst.bb.z);
 	assert(inst.bb.y <= inst.bb.w);
-	ivec4 bb_page = { inst.bb.x >> int32_t(inst.z_page_width_log2),
-	                  inst.bb.y >> int32_t(inst.z_page_height_log2),
-	                  inst.bb.z >> int32_t(inst.z_page_width_log2),
-	                  inst.bb.w >> int32_t(inst.z_page_height_log2) };
-
-	PageRect page = {};
-
-	page.base_page = inst.zbuf.desc.page(vram_size);
-	page.page_width = bb_page.z - bb_page.x + 1;
-	page.page_height = bb_page.w - bb_page.y + 1;
-
-	// We may benefit from sub-page FB write tracking.
-	// Don't enter this path by default, since it's more expensive to setup.
-	// It assumes we'll need sub-block tracking.
-	if (page.page_width == 1 && page.page_height == 1)
-	{
-		return compute_page_rect(inst.zbuf.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
-		                         inst.bb.x, inst.bb.y, inst.bb.z - inst.bb.x + 1,
-		                         inst.bb.w - inst.bb.y + 1, inst.frame.desc.FBW,
-		                         inst.zbuf.desc.PSM | ZBUFBits::PSM_MSB);
-	}
-
-	page.page_stride = inst.frame.desc.FBW;
-	page.base_page += bb_page.x + bb_page.y * page.page_stride;
-	page.block_mask = UINT32_MAX;
-	page.write_mask = psm_word_write_mask(inst.zbuf.desc.PSM);
-
-	return page;
+	/* (pgs_util.c; the frame's FBW, as the depth buffer shares it) */
+	return pgs_compute_buffer_page_rect(inst.zbuf.desc.page(vram_size), &inst.bb, inst.z_page_width_log2,
+	                                    inst.z_page_height_log2, inst.frame.desc.FBW,
+	                                    inst.zbuf.desc.PSM | ZBUFBits::PSM_MSB, inst.zbuf.desc.PSM);
 }
 
 bool GSInterface::draw_is_degenerate()

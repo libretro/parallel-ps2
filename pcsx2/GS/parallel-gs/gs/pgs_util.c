@@ -206,6 +206,27 @@ void pgs_compute_has_potential_feedback(uint64_t tex0, uint64_t clamp, uint64_t 
 	*depth_feedback = last_page >= z_base_page;
 }
 
+pgs_page_rect pgs_compute_buffer_page_rect(uint32_t base_page, const ivec4 *bb, uint32_t page_width_log2,
+	uint32_t page_height_log2, uint32_t fbw, uint32_t block_psm, uint32_t write_psm)
+{
+	const int32_t x0 = bb->x >> (int32_t)page_width_log2, y0 = bb->y >> (int32_t)page_height_log2;
+	const int32_t x1 = bb->z >> (int32_t)page_width_log2, y1 = bb->w >> (int32_t)page_height_log2;
+	pgs_page_rect rect;
+
+	/* (sub-page tracking only within a page: it costs more to set up) */
+	if (x0 == x1 && y0 == y1)
+		return pgs_compute_page_rect(base_page * (PGS_PAGE_SIZE / 256), (uint32_t)bb->x, (uint32_t)bb->y,
+			(uint32_t)(bb->z - bb->x + 1), (uint32_t)(bb->w - bb->y + 1), fbw, block_psm);
+
+	rect.page_width  = (uint32_t)(x1 - x0 + 1);
+	rect.page_height = (uint32_t)(y1 - y0 + 1);
+	rect.page_stride = fbw;
+	rect.base_page   = base_page + (uint32_t)x0 + (uint32_t)y0 * fbw;
+	rect.block_mask  = ~0u;
+	rect.write_mask  = pgs_psm_word_write_mask(write_psm);
+	return rect;
+}
+
 pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 	uint32_t row_length_64, uint32_t psm)
 {

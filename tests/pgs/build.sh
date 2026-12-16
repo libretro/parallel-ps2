@@ -53,6 +53,8 @@
 #   (pgs_util.c) against drawing_kick_update_texture's mip levels and TEX1
 # pgs_texture_rect_equiv : pgs_compute_effective_texture_rect (pgs_util.c)
 #   against GSRenderer::compute_effective_texture_rect
+# pgs_buffer_rect_equiv : pgs_compute_buffer_page_rect (pgs_util.c) against
+#   GSInterface::compute_fb_rect and compute_z_rect
 # pgs_gif_handler_equiv : pgs_gif_packed_handler (pgs_util.c) and its table
 #   against update_optimized_gif_handler's chain of tag tests
 # pgs_transfer_equiv : pgs_transfer_upload_qwords, pgs_transfer_readback_bytes and
@@ -288,6 +290,8 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_texture_levels_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_texture_rect_equiv" "$DIR/pgs_texture_rect_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_texture_rect_equiv"
+	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_buffer_rect_equiv" "$DIR/pgs_buffer_rect_equiv.cpp" "$DIR/pgs_util.o"
+	"$DIR/pgs_buffer_rect_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_gif_handler_equiv" "$DIR/pgs_gif_handler_equiv.cpp" "$DIR/pgs_util.o"
 	"$DIR/pgs_gif_handler_equiv"
 	$CXX -O2 -std=c++17 $ISA $INC -o "$DIR/pgs_transfer_equiv" "$DIR/pgs_transfer_equiv.cpp" "$DIR/pgs_util.o"
@@ -362,7 +366,7 @@ for CXX in g++ clang++; do
 	"$DIR/pgs_palette_memo_equiv"
 	rm -f "$DIR/pgs_palette_memo.o" "$DIR/pgs_palette_memo_equiv"
 	rm -f "$DIR/pgs_util.o" "$DIR/pgs_util_equiv" "$DIR/pgs_vram_copy_equiv" "$DIR/pgs_uv_bb_equiv" \
-	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_texture_levels_equiv" "$DIR/pgs_texture_rect_equiv" "$DIR/pgs_gif_handler_equiv" "$DIR/pgs_transfer_equiv" "$DIR/pgs_copy_items_equiv" "$DIR/pgs_copy_order_equiv" "$DIR/pgs_upload_info_equiv" "$DIR/pgs_binning_equiv" "$DIR/pgs_pass_tiling_equiv" \
+	      "$DIR/pgs_degenerate_equiv" "$DIR/pgs_palette_lines_equiv" "$DIR/pgs_texture_levels_equiv" "$DIR/pgs_texture_rect_equiv" "$DIR/pgs_buffer_rect_equiv" "$DIR/pgs_gif_handler_equiv" "$DIR/pgs_transfer_equiv" "$DIR/pgs_copy_items_equiv" "$DIR/pgs_copy_order_equiv" "$DIR/pgs_upload_info_equiv" "$DIR/pgs_binning_equiv" "$DIR/pgs_pass_tiling_equiv" \
 	      "$DIR/pgs_upload_tex0_equiv" "$DIR/pgs_instance_hazard_equiv" "$DIR/pgs_renderer_helpers_equiv"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $ISA $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/pgs_page_tracker.o"
 	$CC -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/pgs_memalign.o"
@@ -413,6 +417,8 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_texture_levels_equiv" 200000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_texture_rect_equiv" "$DIR/pgs_texture_rect_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_texture_rect_equiv" 200000
+	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_buffer_rect_equiv" "$DIR/pgs_buffer_rect_equiv.cpp" "$DIR/a_pgs_util.o"
+	qemu-aarch64 "$DIR/a_pgs_buffer_rect_equiv" 200000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_gif_handler_equiv" "$DIR/pgs_gif_handler_equiv.cpp" "$DIR/a_pgs_util.o"
 	qemu-aarch64 "$DIR/a_pgs_gif_handler_equiv" 300000
 	aarch64-linux-gnu-g++ -O2 -std=c++17 -static $INC -o "$DIR/a_pgs_transfer_equiv" "$DIR/pgs_transfer_equiv.cpp" "$DIR/a_pgs_util.o"
@@ -487,7 +493,7 @@ if command -v aarch64-linux-gnu-g++ >/dev/null 2>&1 &&
 	qemu-aarch64 "$DIR/a_pgs_palette_memo_equiv" 500
 	rm -f "$DIR/a_pgs_palette_memo.o" "$DIR/a_pgs_palette_memo_equiv"
 	rm -f "$DIR/a_pgs_util.o" "$DIR/a_pgs_util_equiv" "$DIR/a_pgs_vram_copy_equiv" "$DIR/a_pgs_uv_bb_equiv" \
-	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_texture_levels_equiv" "$DIR/a_pgs_texture_rect_equiv" "$DIR/a_pgs_gif_handler_equiv" "$DIR/a_pgs_transfer_equiv" "$DIR/a_pgs_copy_items_equiv" "$DIR/a_pgs_copy_order_equiv" "$DIR/a_pgs_upload_info_equiv" "$DIR/a_pgs_binning_equiv" "$DIR/a_pgs_pass_tiling_equiv" \
+	      "$DIR/a_pgs_degenerate_equiv" "$DIR/a_pgs_palette_lines_equiv" "$DIR/a_pgs_texture_levels_equiv" "$DIR/a_pgs_texture_rect_equiv" "$DIR/a_pgs_buffer_rect_equiv" "$DIR/a_pgs_gif_handler_equiv" "$DIR/a_pgs_transfer_equiv" "$DIR/a_pgs_copy_items_equiv" "$DIR/a_pgs_copy_order_equiv" "$DIR/a_pgs_upload_info_equiv" "$DIR/a_pgs_binning_equiv" "$DIR/a_pgs_pass_tiling_equiv" \
 	      "$DIR/a_pgs_upload_tex0_equiv" "$DIR/a_pgs_instance_hazard_equiv" "$DIR/a_pgs_renderer_helpers_equiv"
 	aarch64-linux-gnu-gcc -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$PGS/gs/pgs_page_tracker.c" -o "$DIR/a_pgs_page_tracker.o"
 	aarch64-linux-gnu-gcc -O2 $INC -c "$ROOT/libretro/libretro-common/memmap/memalign.c" -o "$DIR/a_pgs_memalign.o"

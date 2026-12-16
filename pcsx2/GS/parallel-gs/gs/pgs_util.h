@@ -53,6 +53,15 @@ uint32_t pgs_psm_word_write_mask(uint32_t psm);
 pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 	uint32_t row_length_64, uint32_t psm);
 
+/* The pages a render pass instance's colour or depth buffer writes: its
+ * bounding box @bb (x0, y0, x1, y1, inclusive, not degenerate) over a
+ * buffer at @base_page of @fbw pages a row, @page_width_log2 x
+ * @page_height_log2 pixel pages. Within one page, its blocks
+ * (pgs_compute_page_rect, as @block_psm lays them out); otherwise the
+ * whole pages, written as @write_psm's words. */
+pgs_page_rect pgs_compute_buffer_page_rect(uint32_t base_page, const ivec4 *bb, uint32_t page_width_log2,
+	uint32_t page_height_log2, uint32_t fbw, uint32_t block_psm, uint32_t write_psm);
+
 /* An axis of extent texels as wrap_mode (CLAMP's WMS or WMT) with lo, hi
  * (its MIN, MAX) samples it, over levels mip levels */
 pgs_extent1d pgs_compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, uint32_t lo, uint32_t hi,
