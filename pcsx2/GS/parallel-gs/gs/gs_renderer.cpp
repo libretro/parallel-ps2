@@ -369,8 +369,7 @@ void GSRenderer::init_vram(const GSOptions &options)
 		upload_ring.buffer = device->create_buffer(ring);
 		upload_ring.host = upload_ring.buffer ? static_cast<uint8_t *>(
 				device->map_host_buffer(*upload_ring.buffer, Vulkan::MEMORY_ACCESS_WRITE_BIT)) : nullptr;
-		upload_ring.size = upload_ring.host ? ring.size : 0;
-		upload_ring.first = upload_ring.count = 0;
+		pgs_upload_ring_init(&upload_ring.rooms, upload_ring.host ? ring.size : 0);
 		if (upload_ring.buffer)
 			device->set_name(*upload_ring.buffer, "upload-ring");
 	}
@@ -1584,10 +1583,10 @@ GSRenderer::~GSRenderer()
 	LOGI("Pipeline handovers: %llu results returned to their owning programs.\n",
 	     static_cast<unsigned long long>(pcsx2_profile_pipeline_handover_count()));
 #endif
-	if (upload_ring.gathered || upload_ring.without_room)
+	if (upload_ring.rooms.gathered || upload_ring.rooms.without_room)
 		LOGI("Uploads: %llu gathered in the upload ring, %llu without room there.\n",
-		     static_cast<unsigned long long>(upload_ring.gathered),
-		     static_cast<unsigned long long>(upload_ring.without_room));
+		     static_cast<unsigned long long>(upload_ring.rooms.gathered),
+		     static_cast<unsigned long long>(upload_ring.rooms.without_room));
 	if (dynamic_dispatches || dynamic_copies || variants_asked)
 		LOGI("Shading: %llu dispatches drawn with the dynamic ubershader, %llu copies with the dynamic source format, %llu variants asked of the builder.\n",
 		     static_cast<unsigned long long>(dynamic_dispatches), static_cast<unsigned long long>(dynamic_copies),
@@ -1805,12 +1804,7 @@ void GSRenderer::flush_submit(uint64_t value)
 			for (i = 0; i < retired_scratch.size(); i++)
 				if (retired_scratch[i].release_value == UINT64_MAX)
 					retired_scratch[i].release_value = value;
-			for (i = 0; i < upload_ring.count; i++)
-			{
-				UploadRingRoom &room = upload_ring.rooms[(upload_ring.first + i) % UPLOAD_RING_ROOMS];
-				if (room.open || room.release_value == UINT64_MAX)
-					room.release_value = value;
-			}
+			pgs_upload_ring_release(&upload_ring.rooms, value);
 		}
 		// Only a pool exhausted since the last signal waits on this
 		// value; otherwise the signal, an empty queue submission of its
@@ -3117,75 +3111,19 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 bool GSRenderer::upload_ring_holds(const void *p) const
 {
 	const uint8_t *q = static_cast<const uint8_t *>(p);
-	return upload_ring.host && q >= upload_ring.host && q < upload_ring.host + upload_ring.size;
+	return upload_ring.host && q >= upload_ring.host && q < upload_ring.host + upload_ring.rooms.size;
 }
 
 uint8_t *GSRenderer::upload_ring_begin(size_t bytes)
 {
-	const uint64_t done = query_timeline();
-	const VkDeviceSize want = (VkDeviceSize(bytes) + 255) & ~VkDeviceSize(255);
-	VkDeviceSize head, tail, start;
-	UploadRingRoom *room;
-
-	/* (the rooms the GPU is done with back first) */
-	while (upload_ring.count && !upload_ring.rooms[upload_ring.first].open &&
-	       upload_ring.rooms[upload_ring.first].release_value <= done)
-	{
-		upload_ring.first = (upload_ring.first + 1) % UPLOAD_RING_ROOMS;
-		upload_ring.count--;
-	}
-	if (!upload_ring.host || !bytes || upload_ring.count == UPLOAD_RING_ROOMS ||
-	    (upload_ring.count && upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS].open))
-	{
-		upload_ring.without_room++;
-		return nullptr;
-	}
-
-	if (!upload_ring.count)
-		start = want <= upload_ring.size ? 0 : VkDeviceSize(-1);
-	else
-	{
-		tail = upload_ring.rooms[upload_ring.first].start;
-		head = upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS].end;
-		start = VkDeviceSize(-1);
-		if (head > tail)
-		{
-			/* after the newest, else from the start up to the oldest */
-			if (upload_ring.size - head >= want)
-				start = head;
-			else if (tail >= want)
-				start = 0;
-		}
-		else if (tail - head >= want)
-			start = head;
-	}
-	if (start == VkDeviceSize(-1))
-	{
-		upload_ring.without_room++;
-		return nullptr;
-	}
-
-	room = &upload_ring.rooms[(upload_ring.first + upload_ring.count) % UPLOAD_RING_ROOMS];
-	room->start = start;
-	room->end = start + want;
-	room->release_value = UINT64_MAX;
-	room->open = true;
-	upload_ring.count++;
-	upload_ring.gathered++;
-	return upload_ring.host + start;
+	/* (pgs_upload_ring.c; without the buffer, its size is 0) */
+	const uint64_t start = pgs_upload_ring_begin(&upload_ring.rooms, bytes, query_timeline());
+	return start == PGS_UPLOAD_RING_NONE ? nullptr : upload_ring.host + start;
 }
 
 void GSRenderer::upload_ring_end()
 {
-	UploadRingRoom *room;
-	if (!upload_ring.count)
-		return;
-	room = &upload_ring.rooms[(upload_ring.first + upload_ring.count - 1) % UPLOAD_RING_ROOMS];
-	if (!room->open)
-		return;
-	/* (its last part is copied by the next submission with a value) */
-	room->open = false;
-	room->release_value = UINT64_MAX;
+	pgs_upload_ring_end(&upload_ring.rooms);
 }
 
 /* Materialize only the native byte-layout view consumed by the game's

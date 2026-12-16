@@ -13,6 +13,7 @@
 #include "image.hpp"
 #include "page_tracker.hpp"
 #include "pgs_scanout_images.h"
+#include "pgs_upload_ring.h"
 #include "shaders/data_structures.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
@@ -412,21 +413,12 @@ private:
 	 * first, each with the value whose submission is the last to read it
 	 * (UINT64_MAX until one carries a value; open, while its transfer
 	 * still takes packets). */
-	enum { UPLOAD_RING_ROOMS = 64 };
-	struct UploadRingRoom
-	{
-		VkDeviceSize start, end;
-		uint64_t release_value;
-		bool open;
-	};
 	struct
 	{
 		Vulkan::BufferHandle buffer;
 		uint8_t *host = nullptr;
-		VkDeviceSize size = 0;
-		UploadRingRoom rooms[UPLOAD_RING_ROOMS];
-		unsigned first = 0, count = 0;
-		uint64_t gathered = 0, without_room = 0;
+		/* (its rooms: pgs_upload_ring.c) */
+		pgs_upload_ring rooms = {};
 	} upload_ring;
 	bool upload_ring_holds(const void *p) const;
 	std::vector<RetiredScratch> retired_scratch;
