@@ -2981,6 +2981,13 @@ static void cdvdWrite16(u8 rt) /* SCOMMAND */
 			cdvd.sDataIn       &= ~0x40;
 			cdvd.mg_size = 0;
 			cdvd.mg_datatype = 1; /* header data */
+			cdvd.mg_maxsize = 0;
+			if (cdvd.SCMDParamCnt != 5)
+			{
+				cdvd.SCMDResultBuff[0] = 0x80;
+				break;
+			}
+			cdvd.mg_maxsize = cdvd.SCMDParamBuff[1] | (((int)cdvd.SCMDParamBuff[2]) << 8);
 
 			cdvd.SCMDResultBuff[0] = 0; /* 0 complete ; 1 busy ; 0x80 error */
 			break;

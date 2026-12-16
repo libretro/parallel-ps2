@@ -286,6 +286,113 @@ static void test_dvd_config(void)
 	fast_boot = effective_boot = NoOSD = false;
 }
 
+static void test_mg_header_upload(void)
+{
+	u8 params[16] = {0, 0x21, 0x01, 0, 0};
+	u8 block[16];
+	u8 header[96];
+	unsigned offset, i, count, size;
+	int ok;
+
+	memset(cdvd.mg_buffer, 0xa5, sizeof(cdvd.mg_buffer));
+	cdvd.mg_size = 12;
+	cdvd.mg_maxsize = 12;
+	cdvd.mg_datatype = 0;
+	scmd(0x90, params, 5);
+	expect(cdvd.SCMDResultCnt == 1 && !cdvd.SCMDResultBuff[0] &&
+		cdvd.mg_size == 0 && cdvd.mg_maxsize == 0x121 && cdvd.mg_datatype == 1,
+		"MG header start replaces stale upload state with its little-endian length");
+	for (i = 0; i < sizeof(block); i++) block[i] = (u8)(i * 29 + 17);
+	scmd(0x8d, block, 16);
+	expect(!cdvd.SCMDResultBuff[0] && cdvd.mg_size == 16 &&
+		!memcmp(cdvd.mg_buffer, block, 16), "MG first 16-byte header fragment is accepted");
+	ok = cdvd.mg_size == 16;
+	for (offset = 16; ok && offset < 0x121; offset += count)
+	{
+		count = 1 + offset % 16;
+		if (count > 0x121 - offset) count = 0x121 - offset;
+		for (i = 0; i < count; i++) block[i] = (u8)((offset + i) * 29 + 17);
+		scmd(0x8d, block, (int)count);
+		ok = !cdvd.SCMDResultBuff[0] && cdvd.mg_size == (int)(offset + count);
+	}
+	for (i = 0; ok && i < 0x121; i++)
+		ok = cdvd.mg_buffer[i] == (u8)(i * 29 + 17);
+	expect(ok && cdvd.mg_buffer[0x121] == 0xa5,
+		"MG mixed fragment sizes assemble the exact declared header without overrun");
+	scmd(0x8d, block, 1);
+	expect(cdvd.SCMDResultBuff[0] == 0x80 && cdvd.mg_size == 0x121 &&
+		cdvd.mg_buffer[0x121] == 0xa5, "MG upload refuses data beyond declared capacity");
+	scmd(0x8f, NULL, 0);
+	expect(cdvd.SCMDResultBuff[0] == 0x80,
+		"accepting header bytes does not accept a structurally invalid header");
+
+	/* Original synthetic structural fixture, with no console key material.
+	 * Zero optional-entry count gives BIT offset 0x48 and total size 0x60. */
+	memset(header, 0, sizeof(header));
+	header[0x14] = sizeof(header);
+	for (i = 0; i < 32; i++) header[0x28 + i] = (u8)(i + 1);
+	params[1] = sizeof(header);
+	params[2] = 0;
+	scmd(0x90, params, 5);
+	for (offset = 0; offset < sizeof(header); offset += 16)
+		scmd(0x8d, header + offset, 16);
+	scmd(0x8f, NULL, 0);
+	expect(!cdvd.SCMDResultBuff[0] && cdvd.mg_size == (int)sizeof(header) &&
+		!memcmp(cdvd.mg_kbit, header + 0x28, 16) &&
+		!memcmp(cdvd.mg_kcon, header + 0x38, 16),
+		"MG complete synthetic header retains existing fallback structural handling");
+	scmd(0x91, NULL, 0);
+	expect(cdvd.SCMDResultCnt == 3 && !cdvd.SCMDResultBuff[0] &&
+		cdvd.SCMDResultBuff[1] == 8 && !cdvd.SCMDResultBuff[2] && !cdvd.mg_maxsize,
+		"MG BIT length closes header writes after structural validation");
+	scmd(0x8d, block, 1);
+	expect(cdvd.SCMDResultBuff[0] == 0x80 && cdvd.mg_size == 8,
+		"MG header writes remain closed after BIT extraction");
+	scmd(0x8e, NULL, 0);
+	expect(cdvd.SCMDResultCnt == 8 && !cdvd.mg_size,
+		"MG BIT data can be read after a completed header upload");
+
+	/* The 16-bit maximum leaves the last byte of the 64 KiB buffer untouched. */
+	params[1] = params[2] = 0xff;
+	scmd(0x90, params, 5);
+	ok = !cdvd.SCMDResultBuff[0] && cdvd.mg_maxsize == 65535;
+	for (offset = 0; ok && offset < 65535; offset += count)
+	{
+		count = 65535 - offset;
+		if (count > sizeof(block)) count = sizeof(block);
+		for (i = 0; i < count; i++) block[i] = (u8)((offset + i) * 7);
+		scmd(0x8d, block, (int)count);
+		ok = !cdvd.SCMDResultBuff[0] && cdvd.mg_size == (int)(offset + count);
+	}
+	for (i = 0; ok && i < 65535; i++) ok = cdvd.mg_buffer[i] == (u8)(i * 7);
+	scmd(0x8d, block, 1);
+	expect(ok && cdvd.SCMDResultBuff[0] == 0x80 && cdvd.mg_size == 65535 &&
+		cdvd.mg_buffer[65535] == 0xa5, "MG maximum header remains inside its buffer");
+
+	params[1] = params[2] = 0;
+	scmd(0x90, params, 5);
+	scmd(0x8d, block, 1);
+	expect(cdvd.SCMDResultBuff[0] == 0x80 && !cdvd.mg_size,
+		"MG zero-capacity header refuses nonempty fragments");
+	params[1] = 32;
+	scmd(0x90, params, 5);
+	scmd(0x8d, block, 16);
+	scmd(0x8f, NULL, 0);
+	expect(cdvd.SCMDResultBuff[0] == 0x80, "MG incomplete header remains invalid");
+	for (size = 0; size <= sizeof(params); size++)
+	{
+		if (size == 5) continue;
+		cdvd.mg_size = 16;
+		cdvd.mg_maxsize = 65535;
+		scmd(0x90, params, (int)size);
+		expect(cdvd.SCMDResultBuff[0] == 0x80 && !cdvd.mg_maxsize && !cdvd.mg_size,
+			"MG malformed header-start parameter count clears stale capacity");
+		scmd(0x8d, block, 1);
+		expect(cdvd.SCMDResultBuff[0] == 0x80 && !cdvd.mg_size,
+			"MG fragment after malformed start remains refused");
+	}
+}
+
 int main(int argc, char** argv)
 {
 	static const u8 id[8] = {0x08, 0x00, 0x46, 0x01, 0x23, 0x45, 0x67, 0x89};
@@ -326,6 +433,7 @@ int main(int argc, char** argv)
 	test_nvram_files(argc > 1 ? argv[1] : ".");
 	test_dvd_region();
 	test_dvd_config();
+	test_mg_header_upload();
 
 	if (failures)
 	{
