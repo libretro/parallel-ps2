@@ -8,6 +8,7 @@
 #include "common/Pcsx2Defs.h"
 #include "audio_queue.h"
 #include "state_ext.h"
+#include "dvd_fallback.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -684,7 +685,11 @@ static void check_variables(bool first_run)
 		var.key = "pcsx2_bios";
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 		{
-			strlcpy(setting_bios, var.value, sizeof(setting_bios));
+#ifdef HAVE_NATIVE_DVD
+			if (!bios_info_count && !strcmp(var.value, "none")) setting_bios[0] = 0;
+			else
+#endif
+				strlcpy(setting_bios, var.value, sizeof(setting_bios));
 			/* BaseFilenames.Bios, which BiosTools joins under
 			 * EmuFolders.Bios. This is a Pcsx2Config field and always
 			 * was: the settings map reached it through EntryBuf, which
@@ -1933,6 +1938,7 @@ static bool RETRO_CALLCONV set_eject_state(bool ejected)
 {
 	bool vm_live;
 	int image_index;
+	if (lrps2_dvd_active()) return false;
 	if (get_eject_state() == ejected)
 		return false;
 
@@ -2036,6 +2042,7 @@ void pcsx2_jithash_dump(void);
 
 void retro_deinit(void)
 {
+	lrps2_dvd_unload();
 	pcsx2_jithash_dump();
 	free(fd_data);
 	fd_data     = NULL;
@@ -2056,7 +2063,11 @@ void retro_get_system_info(struct retro_system_info* info)
 	/* the version is checked by retroachievements, it should be semver */
 	info->library_version  = "v2.0.0-" GIT_VERSION;
 	info->library_name     = "ParaLLEl PS2";
-	info->valid_extensions = "elf|iso|ciso|cue|gz|chd|cso|zso|m3u|py1|py2";
+	info->valid_extensions = "elf|iso|ciso|cue|gz|chd|cso|zso|m3u|py1|py2"
+#ifdef HAVE_NATIVE_DVD
+		"|ifo"
+#endif
+		;
 	info->need_fullpath    = true;
 	info->block_extract    = true;
 }
@@ -2074,6 +2085,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 {
 	unsigned pgs_scanout_log2  = setting_pgs_high_res_scanout >= 3 ? 2 : setting_pgs_high_res_scanout;
 	unsigned upscale_mul       = (renderer_is("paraLLEl-GS") && pgs_scanout_log2) ? (1u << pgs_scanout_log2) : setting_upscale_multiplier;
+	if (lrps2_dvd_active()) { lrps2_dvd_av_info(info); return; }
 
 	switch (gsVideoMode)
 	{
@@ -2149,6 +2161,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 
 void retro_reset(void)
 {
+	if (lrps2_dvd_active()) { lrps2_dvd_reset(environ_cb); return; }
 	cpu_thread_pause();
 	vm_reset();
 	/* The frame and the audio the EE had ready are the old machine's.
@@ -2634,6 +2647,24 @@ void retro_init(void)
 		FileSystem_FreeFindResults(&results);
 	}
 
+#ifdef HAVE_NATIVE_DVD
+	/* An empty BIOS option invalidates the entire option set in frontends.
+	 * Native DVDs need their player option even with no firmware installed. */
+	if (!bios_info_count)
+	{
+		unsigned i;
+		for (i = 0; option_defs_us[i].key; i++)
+			if (!strcmp(option_defs_us[i].key, "pcsx2_bios"))
+			{
+				option_defs_us[i].values[0].value = "none";
+				option_defs_us[i].values[0].label = "Not installed (native DVD available)";
+				option_defs_us[i].values[1].value = NULL;
+				option_defs_us[i].values[1].label = NULL;
+				option_defs_us[i].default_value = "none";
+				break;
+			}
+	}
+#endif
    	libretro_set_core_options(environ_cb, &option_categories);
 
 
@@ -2899,6 +2930,16 @@ bool retro_load_game(const struct retro_game_info* game)
 
 	emu_folders_load_config(s_option_memcards);
 	emu_folders_ensure_exist();
+#ifdef HAVE_NATIVE_DVD
+	{
+		struct retro_variable bios = {"pcsx2_bios", NULL};
+		int native_dvd;
+		environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &bios);
+		native_dvd = lrps2_dvd_try_load(game ? game->path : NULL, EmuFolders.Bios,
+			bios.value ? bios.value : setting_bios, environ_cb);
+		if (native_dvd) return native_dvd > 0;
+	}
+#endif
 	s_cpu_thread_initialized = true;
 	if (!vm_cpu_thread_initialize())
 	{
@@ -3178,6 +3219,7 @@ static void state_backup_reserve(void)
 
 void retro_unload_game(void)
 {
+	if (lrps2_dvd_active()) { lrps2_dvd_unload(); return; }
 	free(s_unserialize_backup);
 	s_unserialize_backup      = NULL;
 	s_unserialize_backup_size = 0;
@@ -3301,6 +3343,11 @@ static void update_av_info(void)
 void retro_run(void)
 {
 	bool updated = false;
+	if (lrps2_dvd_active())
+	{
+		lrps2_dvd_run(environ_cb, video_cb, batch_cb, PADGetInputPollCallback(), PADGetRawInputStateCallback());
+		return;
+	}
 
 	/* Before anything that can wait on the GS: check_variables and
 	 * update_av_info below both do. */
@@ -3392,6 +3439,7 @@ size_t retro_serialize_size(void)
 	 * Most of it goes to the GIF paths' buffered data (gifPathFreeze),
 	 * whose size depends on the moment the state is taken. */
 	size_t size   = _8mb;
+	if (lrps2_dvd_active()) return 0;
 	size         += ps2_exposed_ram;
 	size         += ps2_exposed_iop_ram;
 	size         += PS2MEM_HARDWARE;
@@ -3845,6 +3893,7 @@ bool retro_serialize(void* data, size_t size)
 	bool ok;
 
 	/* A GS that stopped (GSHasStopped) has no state to give. */
+	if (lrps2_dvd_active()) return false;
 	if (GSHasStopped())
 		return false;
 	state_quiesce();
@@ -3890,6 +3939,7 @@ bool retro_unserialize(const void* data, size_t size)
 	bool have_backup = false, ok;
 	bool same_instance;
 	unsigned state_fps=0;
+	if (lrps2_dvd_active()) return false;
 	if (!state_ext_rr5_display_compatible(data, size))
 	{
 		log_cb(RETRO_LOG_ERROR, "State uses a different Display Enhancements layout; restart with matching options.\n");
@@ -4020,6 +4070,7 @@ bool retro_unserialize(const void* data, size_t size)
 
 size_t retro_get_memory_size(unsigned id)
 {
+	if (lrps2_dvd_active()) return 0;
 	/* Expose only contiguous active RAM; Scratch follows the 128MB backing. */
 	if (RETRO_MEMORY_SYSTEM_RAM == id)
 		return ps2_exposed_ram;
@@ -4028,6 +4079,7 @@ size_t retro_get_memory_size(unsigned id)
 
 void* retro_get_memory_data(unsigned id)
 {
+	if (lrps2_dvd_active()) return NULL;
 	if (RETRO_MEMORY_SYSTEM_RAM == id)
 		return eeMem->Main;
 	return 0;

@@ -187,6 +187,23 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "enabled"
    },
+#ifdef HAVE_NATIVE_DVD
+   {
+      "pcsx2_dvd_player",
+      "System > DVD Movie Player (Restart)",
+      "DVD Movie Player (Restart)",
+      "Auto uses Sony's player when key files and companion firmware are available; otherwise it uses native libretro-common playback. Native needs no PS2 firmware or MagicGate keys and uses its own controls. Select Native explicitly if supplied firmware or keys fail authentication. Restart content to apply changes.",
+      NULL,
+      "system",
+      {
+         { "auto", "Auto" },
+         { "sony", "Sony PS2 DVD Player" },
+         { "native", "Native DVD Player" },
+         { NULL, NULL },
+      },
+      "auto"
+   },
+#endif
    {
       "pcsx2_fastcdvd",
       "System > Fast CD/DVD Access (Restart)",

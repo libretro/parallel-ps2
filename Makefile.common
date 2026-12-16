@@ -238,6 +238,26 @@ SOURCES_C += \
 	$(LIBRETRO_COMM_DIR)/streams/memory_stream.c \
 	$(LIBRETRO_COMM_DIR)/lists/string_list.c
 
+# Optional native DVD navigation/playback; no external movie libraries.
+ifneq ($(filter unix win osx,$(platform)),)
+HAVE_NATIVE_DVD ?= 1
+endif
+ifeq ($(HAVE_NATIVE_DVD)$(NEED_THREADING),11)
+FLAGS += -DHAVE_NATIVE_DVD
+SOURCES_C += $(LIBRETRO_DIR)/dvd_fallback.c \
+	$(LIBRETRO_COMM_DIR)/media/dvd_media.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_decoder.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_vm.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_nav.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_overlay.c \
+	$(LIBRETRO_COMM_DIR)/streams/rdvd_disc.c \
+	$(LIBRETRO_COMM_DIR)/formats/ac3/rac3_frame.c \
+	$(LIBRETRO_COMM_DIR)/formats/ac3/rac3_decode.c \
+	$(LIBRETRO_COMM_DIR)/formats/lpcm/rlpcm.c \
+	$(LIBRETRO_COMM_DIR)/formats/image/image_yuv_blit.c
+endif
+
 ifeq ($(HAVE_CDROM),1)
    FLAGS += -DHAVE_CDROM
    SOURCES_C += $(LIBRETRO_COMM_DIR)/cdrom/cdrom.c \

@@ -94,6 +94,9 @@ extern PadSettings pad_settings[2];
 void pad_input_init(void);
 void pad_input_update(void);
 void pad_input_shutdown(void);
+/* Native DVD playback owns its input poll; USB retains the latched callback. */
+retro_input_poll_t PADGetInputPollCallback(void);
+retro_input_state_t PADGetRawInputStateCallback(void);
 
 /* Nonzero when a state's block is refused, which leaves the pads as they
  * were. */

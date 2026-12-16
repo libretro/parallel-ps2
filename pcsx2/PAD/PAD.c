@@ -589,6 +589,16 @@ retro_input_state_t PADGetInputStateCallback(void)
 	return pad_latched_input;
 }
 
+retro_input_poll_t PADGetInputPollCallback(void)
+{
+	return poll_cb;
+}
+
+retro_input_state_t PADGetRawInputStateCallback(void)
+{
+	return input_cb;
+}
+
 /* The per-port controller type, as the frontend set it through
  * retro_set_controller_port_device, indexed by frontend port; port 0
  * defaults to a DualShock2 and the others to nothing, as the Pad

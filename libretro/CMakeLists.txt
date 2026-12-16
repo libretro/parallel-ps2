@@ -79,6 +79,25 @@ if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID))
       ${CMAKE_SOURCE_DIR}/libretro/libretro-common/lists/dir_list.c)
 endif()
 
+option(NATIVE_DVD "Build native libretro-common DVD movie fallback" ON)
+if(NATIVE_DVD)
+   target_compile_definitions(pcsx2_libretro PRIVATE HAVE_NATIVE_DVD)
+   target_sources(pcsx2_libretro PRIVATE
+      ${CMAKE_SOURCE_DIR}/libretro/dvd_fallback.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/media/dvd_media.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_decoder.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_vm.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_nav.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_overlay.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/rdvd_disc.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/ac3/rac3_frame.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/ac3/rac3_decode.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/lpcm/rlpcm.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/image/image_yuv_blit.c
+)
+endif()
+
 # libounce delivers no fault signals: faulthandler.h with nothing behind it.
 if(NINTENDO_SWITCH2)
    target_sources(pcsx2_libretro PRIVATE ${CMAKE_SOURCE_DIR}/libretro/faulthandler_none.c)

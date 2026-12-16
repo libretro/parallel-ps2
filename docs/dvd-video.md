@@ -86,6 +86,54 @@ Regression checks load 88 catalog BIOS images and four existing BIOS
 images on Linux and Windows with unchanged version/region metadata. This
 checks BIOS compatibility, not successful DVD Player authentication.
 
+## Native playback fallback
+
+Desktop builds with native DVD support expose **DVD Movie Player (Restart)**:
+
+* **Auto** keeps Sony playback when structurally valid MagicGate files and
+  a nonempty matching ROM1 companion are present. Otherwise it starts the
+  shared libretro-common DVD player before PS2 CPU memory or a hardware
+  renderer is initialized. A PS2 BIOS is not required for native playback.
+* **Sony PS2 DVD Player** keeps the emulated console path and its firmware
+  and key requirements.
+* **Native DVD Player** explicitly uses libretro-common for recognized DVD
+  content, independently of the available Sony firmware and keys.
+
+Auto preflight cannot establish that supplied secrets are correct or that
+firmware is compatible. If those files pass preflight but Sony playback
+fails authentication, select Native and reload content. This selection is
+at startup; it does not switch an executing Sony player to a host decoder.
+
+Physical DVD URIs, ISO-9660 DVD images and `VIDEO_TS.IFO` are recognized.
+IFO content uses native playback in Auto. Game content containing
+`SYSTEM.CNF` retains the PS2 game path, including hybrid images with DVD
+files. Compressed image formats retain their emulated reader paths.
+
+Native playback includes the movie's DVD menus, subtitles and AC-3/LPCM
+audio. Its controls are independent of Sony's playback panel: B activates
+a menu button, the D-pad selects buttons, Start pauses, Select opens the
+title menu, Y opens the root menu, X resumes, A skips a still, L/R change
+chapters, L2/R2 change titles, L3 cycles audio and R3 toggles subtitles.
+Disc user-operation restrictions still apply. PS2 patches, Fast CD/DVD,
+Fast I/O, PS2 memory exposure and save states do not apply to this path.
+
+Reset restarts native playback. Stop content before ejecting/changing the
+disc, then reload it; the PS2 tray callback is unavailable during native
+playback. Shutdown cancels and joins its worker before the frontend can
+unload the core module. Decoding/I/O remain on that worker; `retro_run`
+borrows bounded video/audio output slots without a second payload copy.
+
+The native path uses the same source, navigation, decoding, CSS handling
+and callback adapter as RetroArch's built-in DVD player. It does not link
+FFmpeg or an external DVD engine. ISO-9660 bridges are required; UDF-only
+filesystems, ILVU angles and MPEG/DTS-only audio selections remain
+unsupported. CSS handling is separate from MagicGate; no persistent drive
+region changes are made.
+
+The Make build enables this on threaded desktop targets and accepts
+`HAVE_NATIVE_DVD=0` to omit it. CMake has `NATIVE_DVD=OFF` for the same
+purpose. Disabled builds retain the original core options and paths.
+
 ## Physical discs
 
 Physical CD/DVD content ignores Fast CD/DVD Access and the supported

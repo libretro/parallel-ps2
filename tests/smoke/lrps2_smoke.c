@@ -110,6 +110,7 @@ static int16_t smoke_input_state(unsigned port, unsigned device,
  * false, the contract for an absent frontend feature.  The system and
  * save directories point at the harness working directory, so the BIOS
  * scan walks a real (empty) tree through the core's own path code. */
+static const struct retro_core_option_v2_definition* smoke_options;
 static bool smoke_environment(unsigned cmd, void *data)
 {
    switch (cmd)
@@ -130,8 +131,25 @@ static bool smoke_environment(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
       case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
          return true;
+      case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+         smoke_options = ((const struct retro_core_options_v2_intl*)data)->us->definitions;
+         return true;
+      case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+         smoke_options = ((const struct retro_core_options_v2*)data)->definitions;
+         return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE:
-         /* No value store: the core takes every option default. */
+         if (smoke_options)
+         {
+            unsigned i;
+            struct retro_variable* variable = (struct retro_variable*)data;
+            for (i = 0; smoke_options[i].key; i++)
+               if (!strcmp(variable->key, smoke_options[i].key))
+               {
+                  variable->value = smoke_options[i].default_value
+                        ? smoke_options[i].default_value : smoke_options[i].values[0].value;
+                  return variable->value != NULL;
+               }
+         }
          ((struct retro_variable*)data)->value = NULL;
          return false;
       case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
@@ -155,11 +173,14 @@ int main(int argc, char **argv)
    retro_simple_t *init_fn;
    retro_simple_t *deinit_fn;
    retro_simple_t *unload_game;
+   retro_simple_t *run_fn;
    retro_get_system_info_t *get_system_info;
    retro_load_game_t *load_game;
    struct retro_system_info sysinfo;
    unsigned version;
    bool loaded;
+   struct retro_game_info game;
+   unsigned frame;
 
    if (argc < 2)
    {
@@ -196,13 +217,14 @@ int main(int argc, char **argv)
    init_fn                = (retro_simple_t*)smoke_sym(h, "retro_init");
    deinit_fn              = (retro_simple_t*)smoke_sym(h, "retro_deinit");
    unload_game            = (retro_simple_t*)smoke_sym(h, "retro_unload_game");
+   run_fn                 = (retro_simple_t*)smoke_sym(h, "retro_run");
    get_system_info        = (retro_get_system_info_t*)smoke_sym(h, "retro_get_system_info");
    load_game              = (retro_load_game_t*)smoke_sym(h, "retro_load_game");
 
    if (!api_version || !set_environment || !set_video_refresh ||
          !set_audio_sample || !set_audio_sample_batch || !set_input_poll ||
          !set_input_state || !init_fn || !deinit_fn || !unload_game ||
-         !get_system_info || !load_game)
+         !get_system_info || !load_game || !run_fn)
    {
       fprintf(stderr, "lrps2_smoke: core is missing a libretro export\n");
       return 2;
@@ -236,14 +258,37 @@ int main(int argc, char **argv)
 
    smoke_phase("retro_init");
    init_fn();
+   if (argc > 2)
+   {
+      unsigned i;
+      bool bios_option = false, dvd_option = false;
+      for (i = 0; smoke_options && smoke_options[i].key; i++)
+      {
+         if (!strcmp(smoke_options[i].key, "pcsx2_bios"))
+            bios_option = smoke_options[i].values[0].value != NULL;
+         if (!strcmp(smoke_options[i].key, "pcsx2_dvd_player")) dvd_option = true;
+      }
+      if (!bios_option || !dvd_option)
+      {
+         fprintf(stderr, "Native DVD options must remain valid without BIOS files.\n");
+         deinit_fn(); smoke_dlclose(h); return 5;
+      }
+   }
 
    smoke_phase("retro_load_game (no content, no BIOS)");
-   loaded = load_game(NULL);
+   memset(&game, 0, sizeof(game));
+   if (argc > 2) game.path = argv[2];
+   loaded = load_game(argc > 2 ? &game : NULL);
    printf("  retro_load_game: %s\n", loaded ? "true" : "false (expected)");
    fflush(stdout);
 
    if (loaded)
    {
+      if (argc > 2)
+      {
+         smoke_phase("native DVD frames without BIOS");
+         for (frame = 0; frame < 64; frame++) run_fn();
+      }
       smoke_phase("retro_unload_game");
       unload_game();
    }
@@ -255,5 +300,5 @@ int main(int argc, char **argv)
    smoke_dlclose(h);
 
    smoke_phase("clean exit");
-   return 0;
+   return argc > 2 && !loaded ? 4 : 0;
 }
