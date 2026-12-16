@@ -14,6 +14,7 @@
 #include "page_tracker.hpp"
 #include "pgs_scanout_images.h"
 #include "pgs_upload_ring.h"
+#include "pgs_scratch_pool.h"
 #include "shaders/data_structures.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
@@ -397,17 +398,6 @@ private:
 		VkDeviceSize size = 0;
 	};
 
-	/* A scratch buffer filled up and set aside, with the timeline value
-	 * whose signal says the GPU is done with it: the next scratch of its
-	 * kind takes it rather than a new buffer. */
-	struct RetiredScratch
-	{
-		Vulkan::BufferHandle buffer;
-		VkDeviceSize size;
-		Vulkan::BufferDomain domain;
-		uint64_t release_value; /* UINT64_MAX until a submission carries a value */
-	};
-	enum { RETIRED_SCRATCH_MAX = 4 };
 
 	/* The upload ring: a host-cached buffer, its rooms in use oldest
 	 * first, each with the value whose submission is the last to read it
@@ -421,7 +411,8 @@ private:
 		pgs_upload_ring rooms = {};
 	} upload_ring;
 	bool upload_ring_holds(const void *p) const;
-	std::vector<RetiredScratch> retired_scratch;
+	/* Scratch buffers filled up and set aside (pgs_scratch_pool.c) */
+	pgs_scratch_pool retired_scratch = {};
 	void retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain);
 	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain);
 

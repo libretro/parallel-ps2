@@ -61,6 +61,12 @@ namespace ParallelGS
 
 namespace ParallelGS
 {
+/* A Granite buffer reference let go (pgs_scratch_pool.c's buffers) */
+static void granite_buffer_release(void *buffer)
+{
+	static_cast<Vulkan::Buffer *>(buffer)->release_reference();
+}
+
 // If we've seen a normal render pass, just flush right away.
 // Normal 3D games seem to be between 4k and 40k primitives per frame.
 static constexpr uint32_t MinimumPrimitivesForFlush = 4096;
@@ -1270,7 +1276,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	}
 
 	buffers = {};
-	retired_scratch.clear();
+	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
 	device = device_;
 	vram_size = options.vram_size;
 	field_display_width = options.field_display_width;
@@ -1360,7 +1366,6 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	palette_uploads.reserve(CLUTInstances);
 	pending_copies.reserve(MaxPendingCopiesWithoutFlush + 1);
 	recycled_image_handles.reserve(MaxTextures);
-	retired_scratch.reserve(RETIRED_SCRATCH_MAX);
 	for (auto &bucket : recycled_image_pool)
 		bucket.resize(RECYCLED_IMAGE_BUCKET_ROOM);
 	image_slab_index.reset(new pgs_image_slab_index);
@@ -1481,43 +1486,16 @@ void GSRenderer::commit_attribute_scratch(VkDeviceSize size, AttributeScratch &s
  * with; the oldest set aside goes when there are too many. */
 void GSRenderer::retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain)
 {
-	RetiredScratch retired;
-	size_t i;
-	if (!scratch.buffer)
-		return;
-	if (retired_scratch.size() >= RETIRED_SCRATCH_MAX)
-	{
-		for (i = 1; i < retired_scratch.size(); i++)
-			retired_scratch[i - 1] = std::move(retired_scratch[i]);
-		retired_scratch.pop_back();
-	}
-	retired.buffer = std::move(scratch.buffer);
-	retired.size = scratch.size;
-	retired.domain = domain;
-	retired.release_value = UINT64_MAX;
-	retired_scratch.push_back(std::move(retired));
-	scratch.buffer = {};
+	/* (pgs_scratch_pool.c: its reference the pool's now) */
+	pgs_scratch_pool_retire(&retired_scratch, scratch.buffer.release(), scratch.size, uint32_t(domain),
+	                        granite_buffer_release);
 }
 
-/* A buffer set aside that the GPU has finished with, large enough and
- * of the domain, or none. */
 Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain)
 {
-	const uint64_t done = timeline_value.load(PGS::memory_order_acquire);
-	size_t i;
-	for (i = 0; i < retired_scratch.size(); i++)
-	{
-		RetiredScratch &r = retired_scratch[i];
-		Vulkan::BufferHandle buffer;
-		if (r.release_value > done || r.size < size || r.domain != domain)
-			continue;
-		buffer = std::move(r.buffer);
-		if (i + 1 != retired_scratch.size())
-			retired_scratch[i] = std::move(retired_scratch.back());
-		retired_scratch.pop_back();
-		return buffer;
-	}
-	return {};
+	void *buffer = pgs_scratch_pool_take(&retired_scratch, size, uint32_t(domain),
+	                                     timeline_value.load(PGS::memory_order_acquire));
+	return Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(buffer));
 }
 
 VkDeviceSize GSRenderer::allocate_device_scratch(VkDeviceSize size, Scratch &scratch, const void *data)
@@ -1610,6 +1588,7 @@ GSRenderer::~GSRenderer()
 	retro_eventcount_free(&signalled_event);
 	retro_eventcount_free(&small_built_event);
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
+	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
 
 	check_bug_feedback();
 }
@@ -1799,13 +1778,8 @@ void GSRenderer::flush_submit(uint64_t value)
 		/* Every scratch set aside so far is done with when this value
 		 * signals: the command buffers using it went in above. So is
 		 * every upload ring room closed since, and the open one so far. */
-		{
-			size_t i;
-			for (i = 0; i < retired_scratch.size(); i++)
-				if (retired_scratch[i].release_value == UINT64_MAX)
-					retired_scratch[i].release_value = value;
-			pgs_upload_ring_release(&upload_ring.rooms, value);
-		}
+		pgs_scratch_pool_release(&retired_scratch, value);
+		pgs_upload_ring_release(&upload_ring.rooms, value);
 		// Only a pool exhausted since the last signal waits on this
 		// value; otherwise the signal, an empty queue submission of its
 		// own, says nothing anyone reads. The value stays until it does.
