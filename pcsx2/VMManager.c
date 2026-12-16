@@ -785,6 +785,10 @@ bool vm_initialize(const VMBootParameters* boot_params)
 		return false;
 	}
 
+	/* The BIOS selects and authenticates the DVD Player firmware. */
+	if (!s_elf_override[0] && DoCDVDdetectDiskType() == CDVD_TYPE_DVDV)
+		EmuConfig.UseBOOT2Injection = false;
+
 	host_prepare_boot_display(s_elf_override);
 	SPU2_Open();
 

@@ -304,12 +304,30 @@ static void cdvdCreateNewNVM(void)
 
 /* BIOS path with the extension swapped, into a caller buffer; for the
  * NVRAM, the configured file when there is one. */
-static void cdvdBiosSiblingPath(char* out, size_t out_size, const char* ext)
+static void cdvdBiosSiblingPath(char* out, size_t out_size, const char* ext, bool existing)
 {
+	const char* dot;
+	size_t prefix;
+	unsigned attempt, i;
+	char upper[4];
 	if (!strcmp(ext, "nvm") && s_nvram_file[0])
 	{
 		strlcpy(out, s_nvram_file, out_size);
 		return;
+	}
+	if (existing)
+	{
+		dot = strrchr(path_basename(BiosPath), '.');
+		prefix = dot ? (size_t)(dot - BiosPath) : strlen(BiosPath);
+		for (i = 0; i < 3; i++) upper[i] = ext[i] - 'a' + 'A';
+		upper[3] = '\0';
+		for (attempt = 0; attempt < 4; attempt++)
+		{
+			size_t length = (attempt & 1) ? strlen(BiosPath) : prefix;
+			const char* suffix = attempt < 2 ? ext : upper;
+			if ((size_t)snprintf(out, out_size, "%.*s.%s", (int)length, BiosPath, suffix) >= out_size) continue;
+			if (path_is_valid(out)) return;
+		}
 	}
 	strlcpy(out, BiosPath, out_size);
 	path_remove_extension(out);
@@ -324,7 +342,7 @@ void cdvdLoadNVRAM(void)
 	const char* nvmfile = path;
 	const char* mecfile = path;
 	RFILE *fp;
-	cdvdBiosSiblingPath(path, sizeof(path), "nvm");
+	cdvdBiosSiblingPath(path, sizeof(path), "nvm", true);
 	fp = filestream_open(nvmfile, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
 	if (!fp || filestream_read(fp, s_nvram, sizeof(s_nvram)) != (int64_t)sizeof(s_nvram))
 	{
@@ -345,20 +363,20 @@ void cdvdLoadNVRAM(void)
 
 		log_cb(RETRO_LOG_INFO, "Reading NVRAM file: %s\n", nvmfile);
 
-		if (memcmp(&s_nvram[nvmLayout->config1 + 0x10], zero, 16) == 0 ||
-			(((BiosVersion >> 8) == 2) && ((BiosVersion & 0xff) != 10) &&
-				(memcmp(&s_nvram[nvmLayout->regparams], zero, 12) == 0)))
-		{
-			log_cb(RETRO_LOG_WARN, "Language or Region Parameters missing, filling in defaults\n");
-			cdvdCreateNewNVM();
-		}
+		/* Repair only blank defaults; keep the console and i.Link identity
+		 * used by DVD Player authentication. */
+		if (memcmp(&s_nvram[nvmLayout->config1 + 0x10], zero, 16) == 0)
+			memcpy(&s_nvram[nvmLayout->config1 + 0x10], biosLangDefaults[BiosRegion], 16);
+		if ((BiosVersion >> 8) == 2 && (BiosVersion & 0xff) != 10 &&
+			memcmp(&s_nvram[nvmLayout->regparams], zero, 12) == 0)
+			memcpy(&s_nvram[nvmLayout->regparams], PStwoRegionDefaults[BiosRegion], 12);
 	}
 
 	/* The NVRAM handle is done with here, before fp is reused. */
 	if (fp)
 		filestream_close(fp);
 
-	cdvdBiosSiblingPath(path, sizeof(path), "mec");
+	cdvdBiosSiblingPath(path, sizeof(path), "mec", true);
 	fp = filestream_open(mecfile, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
 	if (!fp || filestream_read(fp, &s_mecha_version, sizeof(s_mecha_version)) != (int64_t)sizeof(s_mecha_version))
 	{
@@ -379,7 +397,7 @@ void cdvdLoadNVRAM(void)
 void cdvdSaveNVRAM(void)
 {
 	char nvmfile[PCSX2_PATH_MAX];
-	cdvdBiosSiblingPath(nvmfile, sizeof(nvmfile), "nvm");
+	cdvdBiosSiblingPath(nvmfile, sizeof(nvmfile), "nvm", false);
 	switch (cdvd_nvram_store(nvmfile, s_nvram, NVRAM_SIZE))
 	{
 		case 0:
@@ -461,7 +479,7 @@ static s32 cdvdReadConfig(u8* config)
 		default:
 			{
 				cdvdReadNVM(config, nvmLayout->config1 + (cdvd.CBlockIndex * 16), 16);
-				if (cdvd.CBlockIndex == 1 && (NoOSD || host_option_fast_boot()))
+				if (cdvd.CBlockIndex == 1 && (NoOSD || emu_config_boot2_injection()))
 				{
 					/* HACK: Set the "initialized" flag when fast booting, otherwise some games crash (e.g. Jak 1). */
 					config[2] |= 0x80;
@@ -2715,30 +2733,28 @@ static void cdvdWrite16(u8 rt) /* SCOMMAND */
 			/* 		case 0x33: //sceCdXDVRPReset (1:1) */
 			/* 			break; */
 
-		case 0x36: /* cdvdman_call189 [__sceCdReadRegionParams - made up name] (0:15) i think it is 16, not 15 */
-			cdvd.SCMDResultCnt  = 15;
-			cdvd.SCMDResultPos  = 0;
-			cdvd.sDataIn       &= ~0x40;
-			memset(&cdvd.SCMDResultBuff[0], 0, 15);
-
-			memcpy(&cdvd.SCMDResultBuff[1], &s_mecha_version, sizeof(u32));
-			cdvdReadNVM(&cdvd.SCMDResultBuff[3], getNvmLayout()->regparams, 8);
-			cdvd.SCMDResultBuff[1] = 1 << cdvd.SCMDResultBuff[1]; /* encryption zone; see offset 0x1C in encrypted headers */
-								      /* //////////////////////////////////////// */
-			cdvd.SCMDResultBuff[2] = 0; /* ?? */
-						/* 			cdvd.Result[3] == ROMVER[4] == *0xBFC7FF04 */
-						/* 			cdvd.Result[4] == OSDVER[4] == CAP			Jjpn, Aeng, Eeng, Heng, Reng, Csch, Kkor? */
-						/* 			cdvd.Result[5] == OSDVER[5] == small */
-						/* 			cdvd.Result[6] == OSDVER[6] == small */
-						/* 			cdvd.Result[7] == OSDVER[7] == small */
-						/* 			cdvd.Result[8] == VERSTR[0x22] == *0xBFC7FF52 */
-						/* 			cdvd.Result[9] == DVDID						J U O E A R C M */
-						/* 			cdvd.Result[10]== 0;					//?? */
-			cdvd.SCMDResultBuff[11] = 0; /* ?? */
-			cdvd.SCMDResultBuff[12] = 0; /* ?? */
-						 /* //////////////////////////////////////// */
-			cdvd.SCMDResultBuff[13] = 0; /* 0xFF - 77001 */
-			cdvd.SCMDResultBuff[14] = 0; /* ?? */
+		case 0x36: /* sceCdReadRegionParams */
+		{
+			const u8* version = (const u8*)&s_mecha_version;
+			bool partial = version[0] == 7 && version[1] == 5 &&
+				(version[2] & 0xfe) == 6;
+			cdvd.SCMDResultCnt = version[1] < 6 ? (partial ? 3 : 1) : 15;
+			cdvd.SCMDResultPos = 0;
+			cdvd.sDataIn &= ~0x40;
+			memset(cdvd.SCMDResultBuff, 0, cdvd.SCMDResultCnt);
+			if (cdvd.SCMDResultCnt == 1)
+				cdvd.SCMDResultBuff[0] = 0x80;
+			else
+			{
+				cdvd.SCMDResultBuff[1] = version[0] < 8 ? (u8)(1u << version[0]) : 0;
+				if (cdvd.SCMDResultCnt == 15)
+				{
+					cdvdReadNVM(cdvd.SCMDResultBuff + 3, getNvmLayout()->regparams, 12);
+					cdvd.SCMDResultBuff[13] = 0xff;
+					cdvd.SCMDResultBuff[14] = 0;
+				}
+			}
+		}
 			break;
 
 		case 0x37: /* called from EECONF [sceCdReadMAC - made up name] (0:9) */

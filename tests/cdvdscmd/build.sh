@@ -6,8 +6,12 @@ set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 CC=${CC:-cc}
+TARGET="$DIR/cdvdscmd_test"
 SANFLAGS="${SANFLAGS:-}"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
+case "$("$CC" -dumpmachine)" in
+ *mingw*) SANFLAGS="$SANFLAGS -flto"; TARGET="$TARGET.exe" ;;
+esac
 LC="$ROOT/libretro/libretro-common"
 OBJ="$DIR/.obj_cdvdscmd"
 rm -rf "$OBJ" && mkdir -p "$OBJ"
@@ -21,9 +25,9 @@ done
 	-ffunction-sections -fdata-sections -Wl,--gc-sections \
 	-I "$ROOT" -I "$ROOT/pcsx2" -I "$ROOT/common" \
 	-I "$LC/include" \
-	-o "$DIR/cdvdscmd_test" "$DIR/cdvdscmd.c" "$ROOT/pcsx2/CDVD/CDVDnvram.c" "$OBJ"/*.o
+	-o "$TARGET" "$DIR/cdvdscmd.c" "$ROOT/pcsx2/CDVD/CDVDnvram.c" "$OBJ"/*.o
 rm -rf "$OBJ"
 SCRATCH="$DIR/.scratch"
 rm -rf "$SCRATCH" && mkdir -p "$SCRATCH"
-"$DIR/cdvdscmd_test" "$SCRATCH"
+"$TARGET" "$SCRATCH"
 rm -rf "$SCRATCH"

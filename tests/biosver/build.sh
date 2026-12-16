@@ -42,7 +42,7 @@ done
 	-I "$ROOT" -I "$ROOT/pcsx2" -I "$ROOT/common" -I "$LC/include" \
 	$LDSTATIC -o "$DIR/biosver_test$EXE" "$DIR/main.c" "$OBJ"/*.o
 rm -rf "$OBJ"
-SCRATCH="$DIR/.scratch"
+SCRATCH="$DIR/scratch_biosver"
 rm -rf "$SCRATCH" && mkdir -p "$SCRATCH"
 $RUN "$DIR/biosver_test$EXE" "$SCRATCH"
 rm -rf "$SCRATCH"

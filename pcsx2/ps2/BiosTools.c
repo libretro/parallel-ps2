@@ -112,6 +112,10 @@ static bool LoadBiosVersion(RFILE *fp, u32 *version, char *description, size_t d
 
 	memset(romver, 0, sizeof(romver));
 	memset(extinfo, 0, sizeof(extinfo));
+	*version = 0;
+	*region = 0;
+	if (description_size) description[0] = '\0';
+	if (zone_size) zone[0] = '\0';
 	/* The serial comes from EXTINFO, which not every BIOS has (FPS2BIOS
 	 * has none): without it the serial is empty, not what the buffer
 	 * held - IsBIOS's is uninitialised, and BiosSerial would keep the
@@ -158,6 +162,9 @@ static bool LoadBiosVersion(RFILE *fp, u32 *version, char *description, size_t d
 
 	if (!foundRomVer)
 		return false;
+	if (romver[0] < '0' || romver[0] > '9' || romver[1] < '0' || romver[1] > '9' ||
+		romver[2] < '0' || romver[2] > '9' || romver[3] < '0' || romver[3] > '9')
+		return false;
 
 	switch (romver[4])
 	{
@@ -198,8 +205,8 @@ static bool LoadBiosVersion(RFILE *fp, u32 *version, char *description, size_t d
 		(romver[5] == 'C') ? "Console" : (romver[5] == 'D') ? "Devel" : "",
 		serial);
 
-	(*version) = strtol(vermaj, (char**)NULL, 0) << 8;
-	(*version) |= strtol(vermin, (char**)NULL, 0);
+	(*version) = strtol(vermaj, (char**)NULL, 10) << 8;
+	(*version) |= strtol(vermin, (char**)NULL, 10);
 
 	log_cb(RETRO_LOG_INFO, "Bios Found: %s\n", description);
 
@@ -234,26 +241,25 @@ static void LoadExtraRom(const char* ext, u8 *dest, size_t size, char* name, siz
 	RFILE *fp;
 	s64 filesize;
 	size_t want;
+	const char* dot = strrchr(path_basename(BiosPath), '.');
+	size_t prefix = dot ? (size_t)(dot - BiosPath) : strlen(BiosPath);
+	char upper[5];
+	unsigned attempt, i;
 
-	/* A name that does not fit names no file. */
-	filesize = (size_t)snprintf(name, name_size, "%s.%s", BiosPath, ext) < name_size
-		? path_get_size(name) : 0;
+	for (i = 0; i < 4; i++) upper[i] = ext[i] >= 'a' && ext[i] <= 'z' ? ext[i] - 'a' + 'A' : ext[i];
+	upper[4] = '\0';
+	filesize = 0;
+	for (attempt = 0; attempt < 4; attempt++)
+	{
+		const char* suffix = attempt < 2 ? ext : upper;
+		size_t length = (attempt & 1) ? prefix : strlen(BiosPath);
+		if ((size_t)snprintf(name, name_size, "%.*s.%s", (int)length, BiosPath, suffix) >= name_size) continue;
+		if ((filesize = path_get_size(name)) > 0) break;
+	}
 	if (filesize <= 0)
 	{
-		if (strrchr(BiosPath, '.'))
-		{
-			/* The name's own extension, if it has one, gives way to ext. */
-			const char* dot = strrchr(path_basename(BiosPath), '.');
-			const size_t len = dot ? (size_t)(dot - BiosPath) : strlen(BiosPath);
-			snprintf(name, name_size, "%.*s.%s", (int)len, BiosPath, ext);
-		}
-		else
-			strlcpy(name, BiosPath, name_size);
-		if ((filesize = path_get_size(name)) <= 0)
-		{
-			log_cb(RETRO_LOG_INFO, "BIOS %s module not found, skipping...\n", ext);
-			return;
-		}
+		log_cb(RETRO_LOG_INFO, "BIOS %s module not found, skipping...\n", ext);
+		return;
 	}
 
 	fp   = filestream_open(name, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
@@ -370,6 +376,9 @@ bool LoadBIOS(void)
 	char zone[BIOS_ZONE_MAX];
 	RFILE *fp;
 	s64 filesize, romsize;
+	BiosVersion = BiosChecksum = BiosRegion = 0;
+	BiosIsArcade = NoOSD = false;
+	BiosPath[0] = BiosDescription[0] = BiosSerial[0] = '\0';
 
 	emu_config_bios_path(path, sizeof(path));
 	if (path[0] == '\0' || !path_is_valid(path))
@@ -393,8 +402,14 @@ bool LoadBIOS(void)
 	}
 
 	zone[0] = '\0';
-	LoadBiosVersion(fp, &BiosVersion, BiosDescription, sizeof(BiosDescription),
-			&BiosRegion, zone, sizeof(zone), BiosSerial, sizeof(BiosSerial));
+	BiosIsArcade = false;
+	BiosPath[0] = '\0';
+	if (!LoadBiosVersion(fp, &BiosVersion, BiosDescription, sizeof(BiosDescription),
+			&BiosRegion, zone, sizeof(zone), BiosSerial, sizeof(BiosSerial)))
+	{
+		filestream_close(fp);
+		return false;
+	}
 	BiosIsArcade = strcmp(zone, "COH-H") == 0;
 	if (BiosIsArcade)
 		log_cb(RETRO_LOG_INFO, "BIOS is an arcade (COH-H) BIOS\n");
@@ -443,10 +458,12 @@ bool IsBIOS(const char *filename, u32 *version, char *description, size_t descri
 bool IsBIOSAvailable(const char* full_path)
 {
 	char found[PCSX2_PATH_MAX];
+	char description[BIOS_DESCRIPTION_MAX], zone[BIOS_ZONE_MAX];
+	u32 version, region;
 
 	/* EmuConfig may not be loaded yet, so the caller passes the path. */
 	if (full_path && full_path[0] && path_is_valid(full_path))
-		return true;
+		return IsBIOS(full_path, &version, description, sizeof(description), &region, zone, sizeof(zone));
 
 	/* No BIOS configured, or the configured one is missing: look for
 	 * one in the BIOS folder. */

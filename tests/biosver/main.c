@@ -133,6 +133,17 @@ int main(int argc, char** argv)
 	bool found;
 
 	log_cb = quiet_log;
+	if (argc > 2 && !strcmp(argv[1], "--inspect"))
+	{
+		bool loaded;
+		snprintf(cfg_path, sizeof(cfg_path), "%s", argv[2]);
+		eeMem = (EEVM_MemoryAllocMess*)calloc(1, sizeof(*eeMem));
+		if (!eeMem) return 2;
+		loaded = LoadBIOS();
+		printf("%u\t%u\t%u\t%s\n", loaded ? 1u : 0u, BiosVersion, BiosRegion, BiosDescription);
+		free(eeMem);
+		return loaded ? 0 : 1;
+	}
 	snprintf(path, sizeof(path), "%s/bios.bin", dir);
 	if (!write_image(path, "0220EC20040604"))
 	{
@@ -158,6 +169,14 @@ int main(int argc, char** argv)
 	write_image(path, "0220TD20040604");
 	is_bios(path, &version, description, sizeof(description), &region, zone, sizeof(zone));
 	check(!strcmp(zone, "T10K") && region == 8, "ROMVER zone T, model D: T10K");
+	write_image(path, "0108JC20000117");
+	check(is_bios(path, &version, description, sizeof(description), &region, zone, sizeof(zone))
+		&& version == ((1u << 8) | 8u), "ROMVER 1.08 parses decimal rather than octal");
+	write_image(path, "0109JC20000117");
+	check(is_bios(path, &version, description, sizeof(description), &region, zone, sizeof(zone))
+		&& version == ((1u << 8) | 9u), "ROMVER 1.09 parses decimal rather than octal");
+	write_image(path, "01x9JC20000117");
+	check(!is_bios(path, &version, description, sizeof(description), &region, zone, sizeof(zone)), "invalid version digits rejected");
 
 	/* The table wherever it sits: the last entry of the first chunk, the
 	 * first of the second, and 0x2700 in, where retail BIOSes have it. */
@@ -264,10 +283,30 @@ int main(int argc, char** argv)
 		check(LoadBIOS() && eeMem->ROM[0x3C0000] == 0x33 && eeMem->ROM[0x3C007f] == 0x33
 			&& eeMem->ROM[0x3C0080] == 0, "an IRX goes in at 0x3C0000");
 		remove(cfg_irx);
+		cfg_irx[0] = '\0';
+		/* Uppercase and appended companion conventions, including Linux. */
+		snprintf(path, sizeof(path), "%s/scph.rom1", dir); remove(path);
+		snprintf(path, sizeof(path), "%s/scph.bin.rom2", dir); remove(path);
+		snprintf(path, sizeof(path), "%s/scph.ROM1", dir); write_bytes(path, 0x44, 0x1000);
+		snprintf(path, sizeof(path), "%s/scph.bin.ROM2", dir); write_bytes(path, 0x55, 0x1000);
+		check(LoadBIOS() && eeMem->ROM1[0] == 0x44 && eeMem->ROM2[0] == 0x55, "uppercase replacement/appended companions load");
+		remove(path);
+		snprintf(path, sizeof(path), "%s/scph.ROM1", dir); remove(path);
+		snprintf(cfg_path, sizeof(cfg_path), "%s/extensionless", dir);
+		write_image_at(cfg_path, "0220AC20040604", 0x2700, 4 << 20);
+		memset(eeMem->ROM1, 0x5a, sizeof(eeMem->ROM1));
+		memset(eeMem->ROM2, 0x6a, sizeof(eeMem->ROM2));
+		check(LoadBIOS() && eeMem->ROM1[0] == 0x5a && eeMem->ROM2[0] == 0x6a,
+			"extensionless BIOS without companions is never loaded as ROM1/ROM2");
+		write_bytes(cfg_path, 0x12, 4096);
+		check(!IsBIOSAvailable(cfg_path) && !LoadBIOS(), "existing invalid selected file rejected");
+		check(!BiosVersion && !BiosPath[0] && !BiosDescription[0] && !BiosSerial[0], "failed load clears stale BIOS metadata");
+		remove(cfg_path);
 
 		/* Configured but missing, and no other in the folder: no BIOS. */
 		snprintf(cfg_path, sizeof(cfg_path), "%s/missing.bin", dir);
 		cfg_irx[0] = '\0';
+		snprintf(path, sizeof(path), "%s/scph.bin", dir);
 		remove(path);
 		snprintf(path, sizeof(path), "%s/scph.rom1", dir);
 		remove(path);

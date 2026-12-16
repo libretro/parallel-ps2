@@ -28,7 +28,10 @@ CDVD_SourceType CDVDsys_GetSourceType(void) { return CDVD_SOURCE_NODISC; }
 bool CDVDsys_IsPhysical(void) { return false; }
 s32 DoCDVDdetectDiskType(void) { return 0; }
 void DoCDVDresetDiskTypeCache(void) {}
-bool host_option_fast_boot(void) { return false; }
+static bool fast_boot;
+static bool effective_boot;
+bool host_option_fast_boot(void) { return fast_boot; }
+bool emu_config_boot2_injection(void) { return effective_boot; }
 void iopIntcIrq(uint irqType) { (void)irqType; }
 void psxSetNextBranchDelta(s32 delta) { (void)delta; }
 void vm_request_stop(void) {}
@@ -105,6 +108,25 @@ static void test_nvram(const char* dir)
 		printf("  FAIL a console BIOS: blank language and region not filled in\n");
 		failures++;
 	}
+	memcpy(board + l->config1 + 0x10, biosLangDefaults[BiosRegion], 16);
+	memcpy(board + l->regparams, PStwoRegionDefaults[BiosRegion], 12);
+	if (memcmp(s_nvram, board, sizeof(board)))
+	{
+		printf("  FAIL repairing defaults changed console identity data\n");
+		failures++;
+	}
+	remove(path);
+	snprintf(path, sizeof(path), "%s/bios.bin.NVM", dir);
+	f = fopen(path, "wb");
+	if (f) { fwrite(board, 1, sizeof(board), f); fclose(f); }
+	memset(s_nvram, 0xee, sizeof(s_nvram));
+	cdvdLoadNVRAM();
+	if (memcmp(s_nvram, board, sizeof(board)))
+	{
+		printf("  FAIL uppercase appended NVRAM companion not loaded\n");
+		failures++;
+	}
+	remove(path);
 }
 
 static void put(const char* path, const void* data, size_t n)
@@ -135,6 +157,43 @@ static void expect(int ok, const char* what)
 	{
 		printf("  FAIL %s\n", what);
 		failures++;
+	}
+}
+
+static void test_dvd_region(void)
+{
+	static const u8 versions[][4] = {
+		{3, 5, 4, 0}, {7, 5, 6, 0}, {7, 5, 7, 0},
+		{7, 5, 8, 0}, {3, 6, 0, 0}, {0, 6, 6, 0}, {32, 6, 0, 0}
+	};
+	u8 params[12];
+	unsigned i, j;
+	for (i = 0; i < sizeof(params); i++)
+		params[i] = (u8)(0x40 + i);
+	memcpy(s_nvram + getNvmLayout()->regparams, params, sizeof(params));
+	for (i = 0; i < sizeof(versions) / sizeof(versions[0]); i++)
+	{
+		memcpy(&s_mecha_version, versions[i], sizeof(s_mecha_version));
+		scmd(0x36, NULL, 0);
+		if (i == 0 || i == 3)
+			expect(cdvd.SCMDResultCnt == 1 && cdvd.SCMDResultBuff[0] == 0x80,
+				"old mechacons reject the DVD region command");
+		else
+		{
+			unsigned bytes = i < 3 ? 3 : 15;
+			u8 zone = versions[i][0] < 8 ? (u8)(1u << versions[i][0]) : 0;
+			expect(cdvd.SCMDResultCnt == bytes && !cdvd.SCMDResultBuff[0] &&
+				cdvd.SCMDResultBuff[1] == zone && !cdvd.SCMDResultBuff[2],
+				"DVD region response matches the mechacon version and zone");
+			if (bytes == 15)
+			{
+				for (j = 0; j < 10; j++)
+					expect(cdvd.SCMDResultBuff[3 + j] == params[j],
+						"DVD region response preserves all ten NVRAM identity bytes");
+				expect(cdvd.SCMDResultBuff[13] == 0xff && !cdvd.SCMDResultBuff[14],
+					"DVD region response has the player setup flags");
+			}
+		}
 	}
 }
 
@@ -199,6 +258,34 @@ static void test_nvram_files(const char* dir)
 	remove(none);
 }
 
+static void test_dvd_config(void)
+{
+	const NVMLayout* layout = getNvmLayout();
+	u8 config[16];
+	unsigned mode;
+	u8 saved = s_nvram[layout->config1 + 16 + 2];
+	s_nvram[layout->config1 + 16 + 2] = 0;
+	for (mode = 0; mode < 4; mode++)
+	{
+		fast_boot = mode == 1 || mode == 2;
+		effective_boot = mode == 2;
+		NoOSD = mode == 3;
+		cdvd.COffset = 1;
+		cdvd.CBlockIndex = 1;
+		cdvd.CReadWrite = 0;
+		cdvd.CNumBlocks = 2;
+		cdvd.DiscType = CDVD_TYPE_DVDV;
+		cdvdReadConfig(config);
+		expect(!!(config[2] & 0x80) == (mode >= 2), "DVD BIOS boot uses effective fast boot, preserving NoOSD");
+		cdvd.CBlockIndex = 1;
+		cdvd.DiscType = CDVD_TYPE_PS2DVD;
+		cdvdReadConfig(config);
+		expect(!!(config[2] & 0x80) == (mode >= 2), "game/ELF fast boot retains initialization workaround");
+	}
+	s_nvram[layout->config1 + 16 + 2] = saved;
+	fast_boot = effective_boot = NoOSD = false;
+}
+
 int main(int argc, char** argv)
 {
 	static const u8 id[8] = {0x08, 0x00, 0x46, 0x01, 0x23, 0x45, 0x67, 0x89};
@@ -237,6 +324,8 @@ int main(int argc, char** argv)
 
 	test_nvram(argc > 1 ? argv[1] : ".");
 	test_nvram_files(argc > 1 ? argv[1] : ".");
+	test_dvd_region();
+	test_dvd_config();
 
 	if (failures)
 	{
