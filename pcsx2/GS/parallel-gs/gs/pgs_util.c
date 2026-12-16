@@ -206,6 +206,40 @@ void pgs_compute_has_potential_feedback(uint64_t tex0, uint64_t clamp, uint64_t 
 	*depth_feedback = last_page >= z_base_page;
 }
 
+int pgs_texture_uv_page_rect(uint32_t base_block, uint64_t tex0, const ivec4 *uv_bb, pgs_page_rect *rect)
+{
+	const uint32_t psm    = PGS_TEX0_PSM(tex0);
+	const LocalDataStructure layout = get_data_structure(psm);
+	const uint32_t stride = PGS_TEX0_TBW(tex0) >> (psm == PSMT4 || psm == PSMT8 ? 1 : 0);
+	uint32_t min_x, min_y;
+
+	if (stride == 0 || uv_bb->x < 0 || uv_bb->y < 0)
+		return 0;
+	min_x = (uint32_t)uv_bb->x >> layout.page_width_log2;
+	min_y = (uint32_t)uv_bb->y >> layout.page_height_log2;
+	rect->base_page   = base_block / PGS_BLOCKS_PER_PAGE + min_y * stride + min_x;
+	rect->page_width  = ((uint32_t)uv_bb->z >> layout.page_width_log2) - min_x + 1 +
+		((base_block & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0);
+	rect->page_height = ((uint32_t)uv_bb->w >> layout.page_height_log2) - min_y + 1;
+	rect->page_stride = stride;
+	rect->block_mask  = ~0u;
+	rect->write_mask  = ~0u;
+	return 1;
+}
+
+int pgs_state_is_z_sensitive(uint64_t test, uint64_t zbuf)
+{
+	/* TEST: ATE 0, ATST 1:3, AFAIL 12:2, ZTE 16, ZTST 17:2; ZBUF: ZMSK 32 */
+	const uint32_t ate = PGS_REG(test, 0, 1), atst = PGS_REG(test, 1, 3), afail = PGS_REG(test, 12, 2);
+	if (!PGS_REG(test, 16, 1))
+		return 0;
+	/* (depth read) */
+	if (PGS_REG(test, 17, 2) > 1u)
+		return 1;
+	/* (depth written; ZTST NEVER is a degenerate draw, not here) */
+	return !(ate && atst == ATST_NEVER && afail != AFAIL_ZB_ONLY) && !PGS_REG(zbuf, 32, 1);
+}
+
 pgs_page_rect pgs_compute_buffer_page_rect(uint32_t base_page, const ivec4 *bb, uint32_t page_width_log2,
 	uint32_t page_height_log2, uint32_t fbw, uint32_t block_psm, uint32_t write_psm)
 {

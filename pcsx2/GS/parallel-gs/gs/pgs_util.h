@@ -53,6 +53,17 @@ uint32_t pgs_psm_word_write_mask(uint32_t psm);
 pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 	uint32_t row_length_64, uint32_t psm);
 
+/* The pages a texture (TEX0) at block @base_block reads for texels in
+ * @uv_bb (x0, y0, x1, y1, inclusive) into @rect; a base that is not page
+ * aligned straddles one more page. 0 when that cannot be said (no
+ * stride, or a box starting before the texture): all of it is read. */
+int pgs_texture_uv_page_rect(uint32_t base_block, uint64_t tex0, const ivec4 *uv_bb, pgs_page_rect *rect);
+
+/* Whether a draw with TEST and ZBUF reads or writes depth: a depth test
+ * past ALWAYS, or depth written (ZMSK clear) where the alpha test does
+ * not imply a mask (NEVER, failing to anything but ZB_ONLY) */
+int pgs_state_is_z_sensitive(uint64_t test, uint64_t zbuf);
+
 /* The pages a render pass instance's colour or depth buffer writes: its
  * bounding box @bb (x0, y0, x1, y1, inclusive, not degenerate) over a
  * buffer at @base_page of @fbw pages a row, @page_width_log2 x

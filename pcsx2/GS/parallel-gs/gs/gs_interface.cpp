@@ -993,32 +993,15 @@ void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
-	const uint32_t psm = uint32_t(ctx.tex0.desc.PSM);
-	LocalDataStructure layout = get_data_structure(psm);
+	PageRect rect;
 
-	uint32_t stride = uint32_t(ctx.tex0.desc.TBW);
-	if (psm == PSMT4 || psm == PSMT8)
-		stride >>= 1;
-	if (stride == 0 || uv_bb.x < 0 || uv_bb.y < 0)
+	/* (pgs_util.c) */
+	if (!pgs_texture_uv_page_rect(rr5_render_texture_base(ctx.tex0.bits, field_display_width), ctx.tex0.bits, &uv_bb,
+	                              &rect))
 	{
 		texture_page_rects_read_full();
 		return;
 	}
-
-	uint32_t min_x = uint32_t(uv_bb.x) >> layout.page_width_log2;
-	uint32_t min_y = uint32_t(uv_bb.y) >> layout.page_height_log2;
-	uint32_t max_x = uint32_t(uv_bb.z) >> layout.page_width_log2;
-	uint32_t max_y = uint32_t(uv_bb.w) >> layout.page_height_log2;
-
-	PageRect rect = {};
-	rect.base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE + min_y * stride + min_x;
-	// A base that is not page aligned straddles one more page.
-	rect.page_width = max_x - min_x + 1 + ((rr5_render_texture_base(ctx.tex0.bits, field_display_width) & (PGS_BLOCKS_PER_PAGE - 1)) != 0 ? 1 : 0);
-	rect.page_height = max_y - min_y + 1;
-	rect.page_stride = stride;
-	rect.block_mask = UINT32_MAX;
-	rect.write_mask = UINT32_MAX;
-
 	tracker.mark_texture_read(rect);
 }
 
@@ -1539,24 +1522,8 @@ bool GSInterface::state_is_z_sensitive() const
 {
 	const Reg64<PRIMBits> &prim = registers.prim;
 	const ContextState &ctx = rendering_context(prim.desc.CTXT);
-
-	if (ctx.test.desc.ZTE == TESTBits::ZTE_ENABLED)
-	{
-		// We need to read depth.
-		if (ctx.test.desc.has_z_test())
-			return true;
-
-		bool implied_z_mask = ctx.test.desc.ATE != 0 &&
-		                      ctx.test.desc.ATST == ATST_NEVER &&
-		                      ctx.test.desc.AFAIL != AFAIL_ZB_ONLY;
-
-		// We need to write depth.
-		// ZTST_NEVER will trigger degenerate draw and won't hit this path.
-		if (!implied_z_mask && ctx.zbuf.desc.ZMSK == 0)
-			return true;
-	}
-
-	return false;
+	/* (pgs_util.c) */
+	return pgs_state_is_z_sensitive(ctx.test.bits, ctx.zbuf.bits) != 0;
 }
 
 void GSInterface::update_color_feedback_state()
