@@ -920,21 +920,11 @@ void GSInterface::update_texture_page_rects()
 {
 	Reg64<PRIMBits> &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
-	uint32_t psm = uint32_t(ctx.tex0.desc.PSM);
 	StateTracker::StateTrackerTexture &tex = state_tracker.tex;
+	const uint32_t rect[4] = { tex.rect.x, tex.rect.y, tex.rect.width, tex.rect.height };
 
-	// Mark that we're starting a read. This will check for any hazards and flush render pass if need be.
-	for (uint32_t level = 0; level < tex.rect.levels; level++)
-	{
-		tex.page_rects[level] = compute_page_rect(
-				tex.levels[level].base,
-				tex.rect.x >> level,
-				tex.rect.y >> level,
-				tex.rect.width >> level,
-				tex.rect.height >> level,
-				tex.levels[level].stride,
-				psm);
-	}
+	/* (pgs_util.c) */
+	pgs_texture_level_page_rects(rect, tex.rect.levels, tex.levels, uint32_t(ctx.tex0.desc.PSM), tex.page_rects);
 }
 
 void GSInterface::texture_page_rects_read_safe_region()
@@ -954,37 +944,17 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
+	PageRect rect;
 
 	assert(render_pass.is_potential_feedback);
-	pgs_potential_feedback &feedback = render_pass.potential_feedback;
-
 	assert(state_tracker.tex.rect.levels == 1);
-	uint32_t tex_base_page = uint32_t(rr5_render_texture_base(ctx.tex0.bits, field_display_width)) / PGS_BLOCKS_PER_PAGE;
-
 	assert(uv_bb.z >= 0);
 	assert(uv_bb.w >= 0);
-	uint32_t max_page_x = uint32_t(uv_bb.z) >> feedback.page_width_log2;
-	uint32_t max_page_y = uint32_t(uv_bb.w) >> feedback.page_height_log2;
-
-	if (!get_and_clear_dirty_flag(STATE_DIRTY_POTENTIAL_FEEDBACK_REGION_BIT))
-	{
-		// Don't have to loop over all pages if we know we won't collide.
-		// It's only safe to skip the page traversal if we have checked once already
-		// and frame buffer pointer isn't stale.
-		if (max_page_x + max_page_y * feedback.page_stride <= feedback.max_safe_page)
-			return;
-	}
-
-	// Clamp the hazard region so we don't falsely invalidate the texture.
-	PageRect rect = {};
-	rect.base_page = tex_base_page;
-	rect.page_width = max_page_x + 1 + feedback.width_bias;
-	rect.page_height = max_page_y + 1;
-	rect.page_stride = feedback.page_stride;
-	rect.block_mask = UINT32_MAX;
-	rect.write_mask = UINT32_MAX;
-
-	tracker.mark_texture_read(rect);
+	/* (pgs_util.c; the dirty flag cleared either way) */
+	const bool checked = !get_and_clear_dirty_flag(STATE_DIRTY_POTENTIAL_FEEDBACK_REGION_BIT);
+	if (pgs_texture_region_page_rect(rr5_render_texture_base(ctx.tex0.bits, field_display_width), &uv_bb,
+	                                 &render_pass.potential_feedback, checked, &rect))
+		tracker.mark_texture_read(rect);
 }
 
 // The pages a draw samples, uv_bb, against the frame buffer writes of this

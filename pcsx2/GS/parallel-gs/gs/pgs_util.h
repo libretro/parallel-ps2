@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "shaders/data_structures.h"
+#include "pgs_feedback.h"
 
 #ifdef __cplusplus
 namespace ParallelGS {
@@ -58,6 +59,27 @@ pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, u
  * aligned straddles one more page. 0 when that cannot be said (no
  * stride, or a box starting before the texture): all of it is read. */
 int pgs_texture_uv_page_rect(uint32_t base_block, uint64_t tex0, const ivec4 *uv_bb, pgs_page_rect *rect);
+
+/* The pages, from a texture's base block @base_block, that a draw which
+ * may read the buffer it writes (@feedback, pgs_feedback.c) reads up to
+ * the bottom right of its UV box @uv_bb, written to @rect; 0 when
+ * @checked (the feedback region was gone through once, the buffer the
+ * same) and those pages are all safe to read, nothing to mark. */
+int pgs_texture_region_page_rect(uint32_t base_block, const ivec4 *uv_bb, const pgs_potential_feedback *feedback,
+	int checked, pgs_page_rect *rect);
+
+/* Where a texture level is: its block and its buffer width */
+typedef struct pgs_texture_level
+{
+	uint32_t base;
+	uint32_t stride;
+} pgs_texture_level;
+
+/* A texture's levels' page rects, @levels of them: level l covers @rect
+ * (x, y, width, height) shifted right by l, where @level[l] is, in
+ * @psm's layout */
+void pgs_texture_level_page_rects(const uint32_t rect[4], uint32_t levels, const pgs_texture_level *level,
+	uint32_t psm, pgs_page_rect *out);
 
 /* Whether a draw with TEST and ZBUF reads or writes depth: a depth test
  * past ALWAYS, or depth written (ZMSK clear) where the alpha test does

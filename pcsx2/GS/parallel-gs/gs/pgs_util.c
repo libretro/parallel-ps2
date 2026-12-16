@@ -227,6 +227,36 @@ int pgs_texture_uv_page_rect(uint32_t base_block, uint64_t tex0, const ivec4 *uv
 	return 1;
 }
 
+int pgs_texture_region_page_rect(uint32_t base_block, const ivec4 *uv_bb, const pgs_potential_feedback *feedback,
+	int checked, pgs_page_rect *rect)
+{
+	const uint32_t max_page_x = (uint32_t)uv_bb->z >> feedback->page_width_log2;
+	const uint32_t max_page_y = (uint32_t)uv_bb->w >> feedback->page_height_log2;
+
+	/* (no need to go over the pages when none can collide: safe only once
+	 * they were gone through and the buffer did not move since) */
+	if (checked && max_page_x + max_page_y * feedback->page_stride <= feedback->max_safe_page)
+		return 0;
+
+	/* (clamped, so the texture is not invalidated falsely) */
+	rect->base_page   = base_block / PGS_BLOCKS_PER_PAGE;
+	rect->page_width  = max_page_x + 1 + feedback->width_bias;
+	rect->page_height = max_page_y + 1;
+	rect->page_stride = feedback->page_stride;
+	rect->block_mask  = ~0u;
+	rect->write_mask  = ~0u;
+	return 1;
+}
+
+void pgs_texture_level_page_rects(const uint32_t rect[4], uint32_t levels, const pgs_texture_level *level,
+	uint32_t psm, pgs_page_rect *out)
+{
+	uint32_t l;
+	for (l = 0; l < levels; l++)
+		out[l] = pgs_compute_page_rect(level[l].base, rect[0] >> l, rect[1] >> l, rect[2] >> l, rect[3] >> l,
+			level[l].stride, psm);
+}
+
 int pgs_state_is_z_sensitive(uint64_t test, uint64_t zbuf)
 {
 	/* TEST: ATE 0, ATST 1:3, AFAIL 12:2, ZTE 16, ZTST 17:2; ZBUF: ZMSK 32 */

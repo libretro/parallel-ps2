@@ -628,11 +628,7 @@ private:
 		{
 			PageRect page_rects[7];
 			TexRect rect;
-			struct
-			{
-				uint32_t base;
-				uint32_t stride;
-			} levels[7];
+			pgs_texture_level levels[7];
 		} tex = {};
 
 		uint32_t last_transfer_DBP = UINT32_MAX;
