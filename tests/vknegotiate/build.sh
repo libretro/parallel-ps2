@@ -1430,7 +1430,10 @@ else
 			many_textures_loop) expect=00080808,00404040,00686868,00808080 frames=1030
 			                    variants="notimeline all all16" ;;
 		esac
-		[ -f "$VAL/$c.bin" ] || "$VAL/swdraw" --bios "$VAL/$c.bin" $c
+		# (as many frames as the case asks for, not the harness's 120: the
+		# validation layer's cost is the frames' as much as the boot's)
+		need=$("$VAL/swdraw" --bios "$VAL/$c.bin" $c | sed -n 's/^frames //p')
+		frames=${frames:-$need}
 		for v in $variants; do
 			echo "$c $v $expect ${frames:--}" >> "$VAL/v11.jobs"
 		done
@@ -1470,7 +1473,7 @@ printf "%s\n" "$status" > "$VAL/$c.$v.status"
 rm -rf "$VAL/d.$c.$v"
 echo "$hide" > "$VAL/$c.$v.hide"
 JOB
-	{ grep ' [0-9][0-9]*$' "$VAL/v11.jobs" || true; grep ' -$' "$VAL/v11.jobs" || true; } \
+	sort -k4,4nr "$VAL/v11.jobs" \
 		| VAL="$VAL" DIR="$DIR" CORE="$CORE" xargs -P "${VN_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}" -L 1 sh "$VAL/v11.sh"
 	while read c v expect frames; do
 			hide=$(cat "$VAL/$c.$v.hide")
