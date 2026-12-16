@@ -45,7 +45,6 @@
 #include <stdio.h>
 
 #include "quirks.hpp"
-#include "small_vector.hpp"
 #include "deferred_list.hpp"
 #include "owned.hpp"
 #include <rthreads/retro_eventcount.h>
@@ -436,7 +435,7 @@ private:
 		Retired destroyed_images;
 		Retired destroyed_buffers;
 		Retired destroyed_descriptor_pools;
-		Util::SmallVector<CommandBufferHandle> submissions[QUEUE_INDEX_COUNT];
+		std::vector<CommandBufferHandle> submissions[QUEUE_INDEX_COUNT];
 		/* (the waits' own, pushed here on the submitting thread) */
 		std::vector<VkSemaphore> recycled_semaphores;
 		Retired handed_back_semaphores;

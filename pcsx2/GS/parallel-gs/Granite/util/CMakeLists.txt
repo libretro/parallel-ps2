@@ -14,7 +14,6 @@ add_granite_internal_lib(granite-util
         deferred_list.hpp
         owned.hpp
         intrusive_hash_map.hpp
-        small_vector.hpp
         thread_index.c thread_id.h thread_id.hpp
         insert_map.c insert_map.h
         flat_map.c flat_map.h

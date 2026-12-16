@@ -485,7 +485,7 @@ void Device::init_workarounds()
 	{
 		uint32_t count = 0;
 		vkGetPhysicalDeviceToolPropertiesEXT(gpu, &count, nullptr);
-		Util::SmallVector<VkPhysicalDeviceToolPropertiesEXT> tool_props(count);
+		std::vector<VkPhysicalDeviceToolPropertiesEXT> tool_props(count);
 		for (auto &t : tool_props)
 			t = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES_EXT };
 		vkGetPhysicalDeviceToolPropertiesEXT(gpu, &count, tool_props.data());
@@ -1107,6 +1107,8 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 	 * frame's worth: draining into these during play never grows them */
 	ubo_blocks.reserve(64);
 	staging_blocks.reserve(64);
+	for (auto &queue_submissions : submissions)
+		queue_submissions.reserve(64);
 	wait_and_recycle_fences.reserve(64);
 	recycled_semaphores.reserve(64);
 }
