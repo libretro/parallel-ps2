@@ -12,7 +12,6 @@
 #include "pgs_palette_memo.h"
 #include "device.hpp"
 #include "intrusive_hash_map.hpp"
-#include "dynamic_array.hpp"
 #include "gs_util.hpp"
 #include <stddef.h>
 #include <vector>
@@ -394,7 +393,9 @@ private:
 		uint32_t required_qwords = 0;
 		uint32_t last_flushed_qwords = 0;
 		CopyDescriptor copy = {};
-		Util::DynamicArray<uint8_t> fifo_readback;
+		/* (room for local memory's whole size, the most a readback reads:
+		 * pgs_transfer_readback_bytes; allocated at init) */
+		uint8_t *fifo_readback = nullptr;
 		uint32_t fifo_readback_128b_offset = 0;
 		uint32_t fifo_readback_128b_size = 0;
 		/* The bytes of a local-to-host transfer, read from local memory

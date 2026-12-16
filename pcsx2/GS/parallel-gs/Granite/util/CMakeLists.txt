@@ -18,7 +18,6 @@ add_granite_internal_lib(granite-util
         insert_map.c insert_map.h
         flat_map.c flat_map.h
         slot_pool.c slot_pool.h deferred_list.c deferred_list.h
-        dynamic_array.hpp
         thread_prims.hpp
        )
 target_include_directories(granite-util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

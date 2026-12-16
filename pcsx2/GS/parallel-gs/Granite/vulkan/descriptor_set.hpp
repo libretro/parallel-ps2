@@ -27,7 +27,6 @@
 #include "vulkan_headers.hpp"
 #include "sampler.hpp"
 #include "limits.hpp"
-#include "dynamic_array.hpp"
 #include <utility>
 #include <vector>
 #include "cookie.hpp"

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <cstdio>
 #include <cfloat>
+#include <memalign.h>
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
 // SPDX-FileContributor: Hans-Kristian Arntzen
 // SPDX-FileContributor: Runar Heyer
@@ -126,6 +127,7 @@ void GSInterface::stop_compilation_tasks()
 GSInterface::~GSInterface()
 {
 	rr5_render_cache_destroy(field_context_cache);
+	memalign_free(transfer_state.fifo_readback);
 }
 
 ContextState &GSInterface::rendering_context_derived(uint32_t index)
@@ -180,7 +182,9 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	transfer_state.host_to_local_payload.reserve(vram_size / sizeof(uint64_t));
 	/* (a readback read in parts, held until it is read: at most
 	 * the selected VRAM size) */
-	if (!transfer_state.fifo_readback.reserve(vram_size))
+	memalign_free(transfer_state.fifo_readback);
+	transfer_state.fifo_readback = static_cast<uint8_t *>(memalign_alloc(64, vram_size));
+	if (!transfer_state.fifo_readback)
 		return false;
 
 	if (!renderer.init(device, options))
@@ -2325,7 +2329,7 @@ void GSInterface::read_transfer_fifo(void *data, uint32_t num_128b_words)
 
 	if (to_copy)
 	{
-		const uint8_t *src = transfer_state.fifo_readback.data();
+		const uint8_t *src = transfer_state.fifo_readback;
 		uintptr_t src_bits = (uintptr_t)src;
 
 		// Two crash dumps from Final Fantasy X-2 fault in the memcpy below
@@ -2477,12 +2481,8 @@ void GSInterface::fifo_readback_materialize()
 	if (!transfer_state.fifo_readback_pending)
 		return;
 	transfer_state.fifo_readback_pending = false;
-	if (!transfer_state.fifo_readback.reserve(transfer_state.fifo_readback_bytes))
-	{
-		transfer_state.fifo_readback_128b_size = 0;
-		return;
-	}
-	fifo_readback_into(transfer_state.fifo_readback.data(), transfer_state.fifo_readback_bytes);
+	/* (no more than local memory's size: the room init made) */
+	fifo_readback_into(transfer_state.fifo_readback, transfer_state.fifo_readback_bytes);
 }
 
 void GSInterface::update_draw_handler()

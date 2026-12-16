@@ -2,7 +2,6 @@ pcsx2/GS/Renderers/parallel-gs/GSRendererPGS.cpp
 pcsx2/GS/parallel-gs/Granite/util/aligned_alloc.hpp
 pcsx2/GS/parallel-gs/Granite/util/bitops.hpp
 pcsx2/GS/parallel-gs/Granite/util/deferred_list.hpp
-pcsx2/GS/parallel-gs/Granite/util/dynamic_array.hpp
 pcsx2/GS/parallel-gs/Granite/util/enum_cast.hpp
 pcsx2/GS/parallel-gs/Granite/util/hash.hpp
 pcsx2/GS/parallel-gs/Granite/util/insert_only_hash_map.hpp
