@@ -38,6 +38,12 @@ arcade BIOSes select the arcade set. Arcade application-type `0x07` KELFs
 additionally use `mg_kelf07_kbit.bin` and `mg_kelf07_kc.bin`, each exactly
 16 bytes; these two files are not retail DVD Player prerequisites.
 
+Users who already have decoded retail key material can build the standalone
+[keystore converter](../tools/mg-key-convert/README.md) to create the three
+loader files locally. The converter includes no console keys or firmware.
+Its explicit partial DVD-only mode must use a separate DVD configuration;
+it does not produce a complete hardware dump or universal console key set.
+
 Regression checks load 88 catalog BIOS images and four existing BIOS
 images on Linux and Windows with unchanged version/region metadata. This
 checks BIOS compatibility, not successful DVD Player authentication.
