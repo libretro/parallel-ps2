@@ -42,6 +42,7 @@
 #include "CDVD/CDVD_host.h"
 #include "HotConfig.h"
 #include "CDVD/cdvd_iso.h"
+#include "CDVD/cdvd_dvd_video.h"
 #include "DEV9/DEV9mmio.h"
 #include "Elfheader.h"
 #include "FW.h"
@@ -77,10 +78,23 @@
 #endif
 
 /* Opens the CDVD source, with the gzip index settings of the moment. */
+static bool CancelDvdPreflight(void* opaque)
+{
+	(void)opaque;
+	return vm_get_state() == VM_STATE_STOPPING;
+}
+
 static bool OpenCDVD(void)
 {
 	cdvd_iso_set_gz_index(EmuConfig.GzipIsoIndexTemplate, EmuFolders.DataRoot);
-	return DoCDVDopen();
+	if (!DoCDVDopen())
+		return false;
+	if (!cdvdPreparePhysicalDvdVideo(CancelDvdPreflight, NULL))
+	{
+		DoCDVDclose();
+		return false;
+	}
+	return true;
 }
 
 static void SysGetBiosDiscID(char* out, size_t out_size)

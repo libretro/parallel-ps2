@@ -1098,6 +1098,26 @@ static u32 cdvdModeBytes(int mode)
 	}
 }
 
+static u32 cdvdDvdEdc(const u8* data, u32 bytes)
+{
+	/* DVD EDC: x^32 + x^31 + x^4 + 1, initial zero, no final xor.
+	 * A 16-entry nibble table avoids eight bit steps per byte. */
+	static const u32 table[16] = {
+		0x00000000u, 0x80000011u, 0x80000033u, 0x00000022u,
+		0x80000077u, 0x00000066u, 0x00000044u, 0x80000055u,
+		0x800000ffu, 0x000000eeu, 0x000000ccu, 0x800000ddu,
+		0x00000088u, 0x80000099u, 0x800000bbu, 0x000000aau
+	};
+	u32 crc = 0;
+	while (bytes--)
+	{
+		crc ^= (u32)*data++ << 24;
+		crc = (crc << 4) ^ table[crc >> 28];
+		crc = (crc << 4) ^ table[crc >> 28];
+	}
+	return crc;
+}
+
 /* The block of the sector in src goes to IOP memory through DMA3; src is
  * NULL when the sector's data is there already (cdvdReadSectorFetch). */
 static int cdvdReadSector(const u8* src)
@@ -1125,6 +1145,7 @@ static int cdvdReadSector(const u8* src)
 		u32 layer1Start = 0;
 		s32 dualType    = 0;
 		u32 lsn         = cdvd.CurrentSector;
+		u32 edc;
 
 		CDVD->getDualInfo(&dualType, &layer1Start);
 
@@ -1169,11 +1190,13 @@ static int cdvdReadSector(const u8* src)
 		if (src)
 			memcpy(&mdest[12], src, 2048);
 
-		/* 4 bytes of edc (not calculated at present) */
-		mdest[2060] = 0;
-		mdest[2061] = 0;
-		mdest[2062] = 0;
-		mdest[2063] = 0;
+		/* EDC covers the complete ID/IED/CPR_MAI and user-data prefix,
+		 * including data written directly into guest DMA memory. */
+		edc = cdvdDvdEdc(mdest, 2060);
+		mdest[2060] = (u8)edc;
+		mdest[2061] = (u8)(edc >> 8);
+		mdest[2062] = (u8)(edc >> 16);
+		mdest[2063] = (u8)(edc >> 24);
 	}
 	else if (cdvd.BlockSize == 2368)
 	{

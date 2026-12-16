@@ -49,6 +49,21 @@ u32 cdvdImageGeneration(void)
 	return image_generation;
 }
 
+bool cdvdImageSetTransform(cdvd_flat_transform_t transform, void* opaque,
+		cdvd_flat_dispose_t dispose)
+{
+	if (CDVD != &CDVDapi_Iso || !iso.reader || iso.blocksize != 2048
+			|| strncmp(iso.reader->filename, "cdrom://", 8))
+		return false;
+	if (!cdvd_flat_set_transform(iso.reader, transform, opaque, dispose))
+		return false;
+	/* A detection read may have borrowed ciphertext from the old cache. */
+	iso.read_ptr = NULL;
+	iso.read_inprogress = false;
+	++image_generation;
+	return true;
+}
+
 /* Only mapped images guarantee the entire span before the first write.
  * Borrow both ends up front. The data in a raw CD track has a header
  * and trailer around each 2048-byte payload. */

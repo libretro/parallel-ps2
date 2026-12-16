@@ -255,6 +255,7 @@ set(pcsx2CDVDSources
 	CDVD/CDVDisoReader.c
 	CDVD/cdvd_reader.c
 	CDVD/cdvd_flat.c
+	CDVD/cdvd_dvd_video.c
 	CDVD/cdvd_cso.c
 	CDVD/cdvd_chd.c
 	CDVD/cdvd_gz.c

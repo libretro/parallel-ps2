@@ -147,6 +147,16 @@ void cdvd_reader_drop_cache(cdvd_reader_t* r);
 
 /* The formats. Each returns a reader that is not yet open. */
 cdvd_reader_t* cdvd_flat_new(void);
+/* Setup-only opt-in for a mutable cooked-DVD chunk transform. Success
+ * transfers opaque's ownership to the reader; dispose runs once on close.
+ * Failed transforms publish no cache entry. Normal flat images retain
+ * their original read_chunk operation and mapped-data fast path. */
+typedef bool (*cdvd_flat_transform_t)(void* opaque, u64 offset,
+		void* data, size_t bytes);
+typedef void (*cdvd_flat_dispose_t)(void* opaque);
+bool cdvd_flat_set_transform(cdvd_reader_t* reader,
+		cdvd_flat_transform_t transform, void* opaque,
+		cdvd_flat_dispose_t dispose);
 cdvd_reader_t* cdvd_cso_new(void);
 cdvd_reader_t* cdvd_chd_new(void);
 cdvd_reader_t* cdvd_gz_new(const char* index_template, const char* data_root);

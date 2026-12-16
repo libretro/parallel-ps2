@@ -32,7 +32,12 @@ typedef struct cdvd_flat
 	cdvd_reader_t base;
 	RFILE*        file;
 	u64           file_size;
+	cdvd_flat_transform_t transform;
+	cdvd_flat_dispose_t dispose;
+	void* transform_opaque;
 } cdvd_flat_t;
+
+static const cdvd_reader_ops_t flat_ops;
 
 static cdvd_chunk_t flat_chunk_for_offset(cdvd_reader_t* r, u64 offset)
 {
@@ -64,9 +69,24 @@ static int flat_read_chunk(cdvd_reader_t* r, void* dst, s64 id)
 	return filestream_read(f->file, dst, len) == (int64_t)len ? (int)len : 0;
 }
 
+static int flat_filtered_read_chunk(cdvd_reader_t* r, void* dst, s64 id)
+{
+	cdvd_flat_t* f = (cdvd_flat_t*)r;
+	const int bytes = flat_read_chunk(r, dst, id);
+	if (bytes <= 0 || !f->transform(f->transform_opaque,
+			(u64)id * FLAT_CHUNK_SIZE, dst, (size_t)bytes))
+		return -1;
+	return bytes;
+}
+
 static void flat_close(cdvd_reader_t* r)
 {
 	cdvd_flat_t* f = (cdvd_flat_t*)r;
+	if (f->dispose)
+		f->dispose(f->transform_opaque);
+	f->dispose = NULL;
+	f->transform = NULL;
+	f->transform_opaque = NULL;
 	if (f->file)
 		filestream_close(f->file);
 	f->file             = NULL;
@@ -74,6 +94,7 @@ static void flat_close(cdvd_reader_t* r)
 	r->direct           = NULL;
 	r->direct_size      = 0;
 	r->direct_file      = NULL;
+	r->ops = &flat_ops;
 }
 
 static bool flat_open(cdvd_reader_t* r, const char* filename)
@@ -124,6 +145,50 @@ static const cdvd_reader_ops_t flat_ops =
 	flat_close,
 	flat_block_count
 };
+
+static const cdvd_reader_ops_t flat_filtered_ops =
+{
+	flat_chunk_for_offset,
+	flat_filtered_read_chunk,
+	NULL,
+	flat_open,
+	flat_close,
+	flat_block_count
+};
+
+bool cdvd_flat_set_transform(cdvd_reader_t* r,
+		cdvd_flat_transform_t transform, void* opaque,
+		cdvd_flat_dispose_t dispose)
+{
+	cdvd_flat_t* f = (cdvd_flat_t*)r;
+	u32 capacity;
+	unsigned i;
+	if (!r || r->ops != &flat_ops || !transform || r->blocksize != 2048
+			|| !f->file || !f->file_size || f->file_size % 2048)
+		return false;
+	capacity = (u32)(f->file_size < FLAT_CHUNK_SIZE ? f->file_size : FLAT_CHUNK_SIZE);
+	/* A formerly mapped file needs owned writable cache storage. Reserve
+	 * it before emulation, and retire any preflight reads of raw sectors. */
+	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+		r->cache[i].size = 0;
+	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+		if (r->cache[i].cap < capacity)
+		{
+			u8* buffer = (u8*)realloc(r->cache[i].buf, capacity);
+			if (!buffer)
+				return false;
+			r->cache[i].buf = buffer;
+			r->cache[i].cap = capacity;
+		}
+	f->transform = transform;
+	f->dispose = dispose;
+	f->transform_opaque = opaque;
+	r->direct = NULL;
+	r->direct_size = 0;
+	r->direct_file = NULL;
+	r->ops = &flat_filtered_ops;
+	return true;
+}
 
 cdvd_reader_t* cdvd_flat_new(void)
 {

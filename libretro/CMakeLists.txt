@@ -60,7 +60,24 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_deflate.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_pipe.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_css.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_keycheck.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/mpeg1/rmpeg1_ps.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/mpeg1/rmpeg1_video.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/rdvd_css_disc.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/cdfs/cdfs.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/cdfs_file.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/interface_stream.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/memory_stream.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/lists/string_list.c
 )
+if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID))
+   target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_CDROM)
+   target_sources(pcsx2_libretro PRIVATE
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/cdrom/cdrom.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/vfs/vfs_implementation_cdrom.c
+      ${CMAKE_SOURCE_DIR}/libretro/libretro-common/lists/dir_list.c)
+endif()
 
 # libounce delivers no fault signals: faulthandler.h with nothing behind it.
 if(NINTENDO_SWITCH2)

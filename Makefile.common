@@ -178,6 +178,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/CDVD/CDVDisoReader.c \
 	$(LRPS2_DIR)/CDVD/cdvd_reader.c \
 	$(LRPS2_DIR)/CDVD/cdvd_flat.c \
+	$(LRPS2_DIR)/CDVD/cdvd_dvd_video.c \
 	$(LRPS2_DIR)/CDVD/cdvd_cso.c \
 	$(LRPS2_DIR)/CDVD/cdvd_chd.c \
 	$(LRPS2_DIR)/CDVD/cdvd_gz.c \
@@ -221,6 +222,28 @@ SOURCES_C += \
 	$(LIBRETRO_COMM_DIR)/rthreads/retro_asym_eventcount.c \
 	$(LIBRETRO_COMM_DIR)/queues/retro_spsc.c \
 	$(LIBRETRO_COMM_DIR)/vfs/vfs_implementation.c
+
+# Physical DVD movies prepare immutable CSS sector keys before guest code
+# starts. Program-stream/MPEG validation verifies candidate keys only at
+# setup; playback continues through the guest PS2 hardware emulation.
+SOURCES_C += \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_css.c \
+	$(LIBRETRO_COMM_DIR)/formats/dvd/rdvd_keycheck.c \
+	$(LIBRETRO_COMM_DIR)/formats/mpeg1/rmpeg1_ps.c \
+	$(LIBRETRO_COMM_DIR)/formats/mpeg1/rmpeg1_video.c \
+	$(LIBRETRO_COMM_DIR)/streams/rdvd_css_disc.c \
+	$(LIBRETRO_COMM_DIR)/formats/cdfs/cdfs.c \
+	$(LIBRETRO_COMM_DIR)/streams/cdfs_file.c \
+	$(LIBRETRO_COMM_DIR)/streams/interface_stream.c \
+	$(LIBRETRO_COMM_DIR)/streams/memory_stream.c \
+	$(LIBRETRO_COMM_DIR)/lists/string_list.c
+
+ifeq ($(HAVE_CDROM),1)
+   FLAGS += -DHAVE_CDROM
+   SOURCES_C += $(LIBRETRO_COMM_DIR)/cdrom/cdrom.c \
+      $(LIBRETRO_COMM_DIR)/vfs/vfs_implementation_cdrom.c \
+      $(LIBRETRO_COMM_DIR)/lists/dir_list.c
+endif
 
 # bionic only declares getifaddrs()/freeifaddrs() from API 24 on, so DEV9
 # uses libretro-common's netlink reimplementation there instead. WANT_IFADDRS

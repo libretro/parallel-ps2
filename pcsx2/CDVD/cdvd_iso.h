@@ -79,6 +79,10 @@ int cdvd_iso_finish_read(cdvd_iso_t* iso, u8* dst, u32 mode);
 /* CDVDapi_Iso's image: where a gzip image's quick-access index goes,
  * as for cdvd_reader_open; set before it is opened. */
 void cdvd_iso_set_gz_index(const char* index_template, const char* data_root);
+/* Loading/paused owner only. Installs an owned cooked-sector transform
+ * on the current physical image; failure retains caller ownership. */
+bool cdvdImageSetTransform(cdvd_flat_transform_t transform, void* opaque,
+		cdvd_flat_dispose_t dispose);
 
 #ifdef __cplusplus
 }
