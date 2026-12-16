@@ -15,6 +15,7 @@ void* probe_malloc(size_t n) { void* p; if (fail_alloc) return NULL; p = malloc(
 void probe_free(void* p) { if (p) live--; free(p); }
 static void RETRO_CALLCONV logger(enum retro_log_level level, const char* fmt, ...) { (void)level; (void)fmt; logs++; }
 retro_log_printf_t log_cb = logger;
+CDVD_API CDVDapi_Iso;
 bool isofs_file_open(isofs_file_t* f, const isofs_dir_t* d, const char* path)
 {
  (void)d; CHECK(!strcmp(path, "SYSTEM.CNF;1"));
@@ -44,6 +45,15 @@ static void query(const char* cnf, int expected, int region, const char* path)
 int main(void)
 {
  char name[128]; int region;
+ CDVDsys_SetFile((CDVD_SourceType)CDVD_SOURCE_ISO, "cdrom://G:/drive.iso");
+ CDVDsys_ChangeSource((CDVD_SourceType)CDVD_SOURCE_ISO);
+ CHECK(CDVDsys_IsPhysical());
+ CDVDsys_SetFile((CDVD_SourceType)CDVD_SOURCE_ISO, "cdrom://drive0-track01.bin");
+ CHECK(CDVDsys_IsPhysical());
+ CDVDsys_SetFile((CDVD_SourceType)CDVD_SOURCE_ISO, "test.iso");
+ CHECK(!CDVDsys_IsPhysical());
+ CDVDsys_ChangeSource((CDVD_SourceType)CDVD_SOURCE_NODISC);
+ CHECK(!CDVDsys_IsPhysical());
  text = "BOOT2 = cdrom0:\\PAL_TEST.01;1\nVMODE = PAL\nVER = 1.0\n";
  CHECK(GetPS2ElfName(name, sizeof(name)) == 2);
  CHECK(cdvdGetDiscRegion() == 1 && logs > 0);

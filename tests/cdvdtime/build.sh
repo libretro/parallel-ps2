@@ -7,10 +7,14 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 CC=${CC:-cc}
 SANFLAGS="${SANFLAGS:-}"
+TARGET="$DIR/cdvdtime_test"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
+case "$("$CC" -dumpmachine)" in
+ *mingw*) SANFLAGS="$SANFLAGS -flto"; TARGET="$TARGET.exe" ;;
+esac
 "$CC" -std=gnu89 -O1 -g -w $SANFLAGS -D__LIBRETRO__ \
 	-ffunction-sections -fdata-sections -Wl,--gc-sections \
 	-I "$ROOT" -I "$ROOT/pcsx2" -I "$ROOT/common" \
 	-I "$ROOT/libretro/libretro-common/include" \
-	-o "$DIR/cdvdtime_test" "$DIR/cdvdtime.c"
-"$DIR/cdvdtime_test"
+	-o "$TARGET" "$DIR/cdvdtime.c"
+"$TARGET"

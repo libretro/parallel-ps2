@@ -49,6 +49,7 @@ static void quiet_log(enum retro_log_level level, const char *fmt, ...)
 	(void)fmt;
 }
 retro_log_printf_t log_cb = quiet_log;
+CDVD_API* CDVD = &CDVDapi_Iso;
 
 static int s_ok = 1;
 
@@ -92,9 +93,12 @@ static int drive_ok(cdvd_iso_t *in, const u8 *image, unsigned lsn)
  * each of the interface's own type (a call through a pointer of another
  * type is undefined, so the impls are wrapped rather than cast) */
 typedef libretro_vfs_implementation_file vfs_file;
+static const char* physical_image;
 static const char *RETRO_CALLCONV vfs_get_path(struct retro_vfs_file_handle *f) { return retro_vfs_file_get_path_impl((vfs_file *)f); }
 static struct retro_vfs_file_handle *RETRO_CALLCONV vfs_open(const char *path, unsigned mode, unsigned hints)
 {
+	if (physical_image && !strncmp(path, "cdrom://", 8))
+		path = physical_image;
 	return (struct retro_vfs_file_handle *)retro_vfs_file_open_impl(path, mode, hints);
 }
 static int RETRO_CALLCONV vfs_close(struct retro_vfs_file_handle *f) { return retro_vfs_file_close_impl((vfs_file *)f); }
@@ -497,6 +501,8 @@ int main(int argc, char **argv)
 		pvd[129] = (u8)((SECTOR >> 8) & 0xFF);
 		pvd[130] = (u8)((SECTOR >> 8) & 0xFF);
 		pvd[131] = (u8)(SECTOR & 0xFF);
+		/* A root-record field that the image heuristic treats as CD. */
+		pvd[167] = 8;
 	}
 	f = fopen(iso, "wb");
 	if (!f || fwrite(image, SECTOR, SECTORS, f) != SECTORS)
@@ -504,6 +510,31 @@ int main(int argc, char **argv)
 		printf("  FAIL: could not write %s\n", iso);
 		return 1;
 	}
+	fclose(f);
+
+	/* Frontends expose a DVD as cooked blocks, even when its PVD's
+	 * geometry resembles a CD. Transport metadata wins over guessing. */
+	{
+		cdvd_iso_t in;
+		physical_image = iso;
+		set_unmapped_vfs(1);
+		if (open_iso(&in, "cdrom://G:/drive.iso"))
+		{
+			report(in.type == ISOTYPE_DVD && in.blocksize == 2048 &&
+				in.blockofs == 24 && in.blocks == SECTORS,
+				"physical DVD", "cooked format and capacity");
+			check_pass(&in, image, "physical DVD through frontend VFS");
+			cdvd_iso_close(&in);
+		}
+		else
+			report(0, "physical DVD", "open");
+		set_unmapped_vfs(0);
+		physical_image = NULL;
+	}
+	image[16 * SECTOR + 167] = 0;
+	f = fopen(iso, "r+b");
+	if (!f || fseek(f, 16 * SECTOR + 167, SEEK_SET) || fputc(0, f) == EOF)
+		return 1;
 	fclose(f);
 
 	/* Flat: served from the mapping. */

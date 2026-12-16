@@ -3507,7 +3507,8 @@ static unsigned ttt_early_fps_requested;
 static int ttt_early_fps_boot_ready;
 static const char* patch_image_path(void)
 {
- return CDVDsys_GetSourceType() == CDVD_SOURCE_ISO ? CDVDsys_GetFile(CDVD_SOURCE_ISO) : NULL;
+ return CDVDsys_GetSourceType() == CDVD_SOURCE_ISO && !CDVDsys_IsPhysical()
+  ? CDVDsys_GetFile(CDVD_SOURCE_ISO) : NULL;
 }
 
 static int ttt_korea_legacy_fps_patches;
@@ -4433,7 +4434,7 @@ void host_on_game_changed(const char* disc_path, const char* elf_override,
 		bool fastcdvd;
 		var.key   = "pcsx2_fastcdvd";
 		var.value = NULL;
-		fastcdvd  = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var)
+		fastcdvd  = !CDVDsys_IsPhysical() && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var)
 			&& var.value && !strcmp(var.value, "enabled");
 		ret = lrps2_ingame_patches(game_serial,
 				game_crc,

@@ -25,6 +25,7 @@ static CDVD_API s_api;
 CDVD_API* CDVD = &s_api;
 
 CDVD_SourceType CDVDsys_GetSourceType(void) { return CDVD_SOURCE_NODISC; }
+bool CDVDsys_IsPhysical(void) { return false; }
 s32 DoCDVDdetectDiskType(void) { return 0; }
 void DoCDVDresetDiskTypeCache(void) {}
 bool host_option_fast_boot(void) { return false; }

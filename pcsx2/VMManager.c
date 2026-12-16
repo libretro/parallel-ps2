@@ -600,7 +600,7 @@ static bool AutoDetectSource(const char* filename)
 {
 	if (filename[0])
 	{
-		if (!path_is_valid(filename))
+		if (strncmp(filename, "cdrom://", 8) && !path_is_valid(filename))
 		{
 			log_cb(RETRO_LOG_ERROR, "Requested filename '{%s}' does not exist.\n", filename);
 			return false;
@@ -637,7 +637,8 @@ static bool ApplyBootParameters(const VMBootParameters* params)
 	if (params->source_type >= 0)
 	{
 		const CDVD_SourceType type = (CDVD_SourceType)params->source_type;
-		if (params->source_type == CDVD_SOURCE_ISO && !path_is_valid(filename))
+		if (params->source_type == CDVD_SOURCE_ISO &&
+			strncmp(filename, "cdrom://", 8) && !path_is_valid(filename))
 		{
 			log_cb(RETRO_LOG_ERROR, "Requested filename '{%s}' does not exist.\n", filename);
 			return false;

@@ -8,6 +8,10 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 LC="$ROOT/libretro/libretro-common"
 OBJ="$DIR/.obj"
 CC=${CC:-cc}
+TARGET="$DIR/cdvd_read"
+case "$("$CC" -dumpmachine)" in
+ *mingw*) TARGET="$TARGET.exe" ;;
+esac
 SANFLAGS="${SANFLAGS:-}"
 [ -n "$SANITIZER" ] && SANFLAGS="-fsanitize=$SANITIZER"
 INC="-I $ROOT -I $ROOT/pcsx2 -I $ROOT/common -I $LC/include"
@@ -40,6 +44,6 @@ case "$(uname -s 2>/dev/null)" in
 		[ -z "$SANFLAGS" ] && COUNT="-DCDVD_COUNT_ALLOCS -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
 esac
 "$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC $COUNT \
-	-o "$DIR/cdvd_read" "$DIR/main.c" "$OBJ"/*.o -lpthread
+	-o "$TARGET" "$DIR/main.c" "$OBJ"/*.o -lpthread
 rm -rf "$OBJ"
-"$DIR/cdvd_read" "$DIR"
+"$TARGET" "$DIR"

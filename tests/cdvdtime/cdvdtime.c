@@ -30,6 +30,16 @@
 
 static u32 s_layer1;
 static s32 s_dual;
+static bool physical;
+bool CDVDsys_IsPhysical(void) { return physical; }
+CDVD_SourceType CDVDsys_GetSourceType(void) { return CDVD_SOURCE_NODISC; }
+u32 ElfCRC;
+bool isofs_file_open(isofs_file_t* f, const isofs_dir_t* d, const char* path)
+{
+	(void)f; (void)d; (void)path;
+	return false;
+}
+static s32 event_cycles;
 
 static s32 CALLBACK stub_getDualInfo(s32* dualType, u32* layer1Start)
 {
@@ -44,7 +54,7 @@ CDVD_API* CDVD = &s_api;
 /* What cdvdStartSeek reaches of the IOP: no events are run. */
 psxRegisters psxRegs;
 EEVM_MemoryAllocMess* eeMem;
-void PSX_INT(IopEventId n, s32 ecycle) { psxRegs.interrupt |= 1u << n; (void)ecycle; }
+void PSX_INT(IopEventId n, s32 ecycle) { psxRegs.interrupt |= 1u << n; event_cycles = ecycle; }
 int psxRemainingCycles(IopEventId n) { (void)n; return 0; }
 
 static int failures;
@@ -112,11 +122,11 @@ static void reading_at_1000(void)
 static void read_ahead(void)
 {
 	reading_at_1000();
-	cdvdStartSeek(1002, MODE_DVDROM, false);
+	cdvdStartSeek(1002, MODE_DVDROM, false, true);
 	check(cdvd.nextSectorsBuffered == 6, "a seek 2 sectors forward keeps the rest of the read ahead");
 
 	reading_at_1000();
-	cdvdStartSeek(998, MODE_DVDROM, false);
+	cdvdStartSeek(998, MODE_DVDROM, false, true);
 	check(cdvd.nextSectorsBuffered == 0, "a seek 2 sectors back cancels the read ahead");
 }
 
@@ -136,7 +146,7 @@ static void clv_ramp(void)
 	cdvd.SpindlCtrl = 0;
 	cdvd.RotSpeed   = cav_rot;
 	/* a full seek: the seek, then the ramp, nothing else */
-	got = cdvdStartSeek(1000000, MODE_DVDROM, true);
+	got = cdvdStartSeek(1000000, MODE_DVDROM, true, true);
 	d_rpm = (u64)PSXCLK * 60 / clv_rot - (u64)PSXCLK * 60 / cav_rot;
 	if ((s64)d_rpm < 0)
 		d_rpm = (u64)(-(s64)d_rpm);
@@ -148,7 +158,24 @@ static void clv_ramp(void)
 
 int main(void)
 {
+	int drive, fast, ready;
 	s_api.getDualInfo = stub_getDualInfo;
+	for (drive = 0; drive < 2; drive++)
+		for (fast = 0; fast < 2; fast++)
+			for (ready = 0; ready < 2; ready++)
+			{
+				physical = drive != 0;
+				cdvdApplySettings(fast != 0);
+				psxRegs.interrupt = 0;
+				if (ready)
+					CDVDSECTORREADY_INT(10000);
+				else
+					CDVDREAD_INT(10000);
+				check(event_cycles == (fast && !drive ? 500 : 10000),
+					"physical media ignores Fast CDVD for read and sector-ready events");
+			}
+	physical = false;
+	cdvdApplySettings(false);
 
 	s_dual   = 0;
 	s_layer1 = 0xFFFFFFFFu;

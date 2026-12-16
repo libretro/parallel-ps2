@@ -198,6 +198,7 @@ extern void CDVDsys_ChangeSource(CDVD_SourceType type);
 extern void CDVDsys_SetFile(CDVD_SourceType srctype, const char* newfile);
 extern const char* CDVDsys_GetFile(CDVD_SourceType srctype);
 extern CDVD_SourceType CDVDsys_GetSourceType(void);
+extern bool CDVDsys_IsPhysical(void);
 
 #ifdef __cplusplus
 }

@@ -228,6 +228,21 @@ bool cdvd_iso_open(cdvd_iso_t* iso, const char* path,
 	cdvd_iso_close(iso);
 	if (!(iso->reader = cdvd_reader_open(path, gz_index_template, data_root)))
 		return false;
+	/* Physical media already supplies its sector format; a DVD's PVD
+	 * must not be used to guess whether the drive holds a CD. */
+	if (!strncmp(path, "cdrom://", 8))
+	{
+		const char* ext = strrchr(path, '.');
+		iso->type = ext && !strcmp(ext, ".iso") ? ISOTYPE_DVD : ISOTYPE_CD;
+		iso->blocksize = iso->type == ISOTYPE_DVD ? 2048 : 2352;
+		iso->blockofs = iso->type == ISOTYPE_DVD ? 24 : 0;
+		iso->reader->blocksize = iso->blocksize;
+		iso->blocks = cdvd_reader_block_count(iso->reader);
+		if (iso->blocks >= 17)
+			return true;
+		cdvd_iso_close(iso);
+		return false;
+	}
 	if (!detect(iso))
 	{
 		cdvd_iso_close(iso);

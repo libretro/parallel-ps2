@@ -159,7 +159,7 @@ static void CDVDSECTORREADY_INT(u32 eCycle)
 	if (psxRegs.interrupt & (1 << IopEvt_CdvdSectorReady))
 		return;
 
-	if (s_fast_cdvd && !theater_command())
+	if (s_fast_cdvd && !CDVDsys_IsPhysical() && !theater_command())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 			eCycle *= 0.05f;
@@ -172,7 +172,7 @@ static void CDVDREAD_INT(u32 eCycle)
 {
 	/* Give it an arbitary FAST value. Good for ~5000kb/s in ULE when copying a file from CDVD to HDD */
 	/* Keep long seeks out though, as games may try to push dmas while seeking. (Tales of the Abyss) */
-	if (s_fast_cdvd && !theater_command())
+	if (s_fast_cdvd && !CDVDsys_IsPhysical() && !theater_command())
 	{
 		if (eCycle < Cdvd_FullSeek_Cycles && eCycle > 1)
 			eCycle *= 0.05f;

@@ -257,6 +257,9 @@ static void DetectDiskType(void)
 
 	if (CDVD->getDiskType() == CDVD_TYPE_NODISC)
 		diskTypeCached = CDVD_TYPE_NODISC;
+	else if (CDVDsys_IsPhysical())
+		diskTypeCached = FindDiskType(CDVD->getDiskType() == CDVD_TYPE_PS2DVD
+			? CDVD_TYPE_DETCTDVDS : CDVD_TYPE_DETCTCD);
 	else
 		diskTypeCached = FindDiskType(-1);
 }
@@ -287,6 +290,13 @@ const char* CDVDsys_GetFile(CDVD_SourceType srctype)
 CDVD_SourceType CDVDsys_GetSourceType(void)
 {
 	return m_CurrentSourceType;
+}
+
+bool CDVDsys_IsPhysical(void)
+{
+	return m_CurrentSourceType == CDVD_SOURCE_DISC ||
+		(m_CurrentSourceType == CDVD_SOURCE_ISO &&
+		 !strncmp(m_SourceFilename[CDVD_SOURCE_ISO], "cdrom://", 8));
 }
 
 void CDVDsys_ClearFiles(void)
