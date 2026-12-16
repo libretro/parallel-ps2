@@ -1,6 +1,7 @@
-// Cut from git (GSRendererPGS.cpp and GSRenderer::acquire_scanout_image
-// before pgs_scanout_images.c): the frontend's sync-slot ring, its give
-// back, and the scanout taking a spare, over a counted stand-in image.
+// Cut from git (GSRendererPGS.cpp, and GSRenderer::acquire_scanout_image and
+// the field ring before pgs_scanout_images.c): the frontend's sync-slot ring,
+// its give back, the scanout taking a spare and the deinterlacer's field ring,
+// over a counted stand-in image.
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -29,10 +30,14 @@ struct ImageHandle
 	void reset() { if (p) p->refs--; p = nullptr; }
 	explicit operator bool() const { return p != nullptr; }
 	bool operator==(const ImageHandle &o) const { return p == o.p; }
+	bool operator!=(const ImageHandle &o) const { return p != o.p; }
 	Image *operator->() const { return p; }
 };
 namespace Util { template <typename T> using IntrusivePtr = ImageHandle; }
 namespace Vulkan { struct ImageCreateInfo { uint32_t width, height; }; using Image = ref::Image; }
+/* The device: a new counted image of the size asked */
+struct Device { Image *(*create)(uint32_t w, uint32_t h); ImageHandle create_image(const Vulkan::ImageCreateInfo &info) { return ImageHandle(create(info.width, info.height)); } };
+static Device *device;
 
 static std::vector<ImageHandle> vsync_images;
 static std::vector<ImageHandle> spare_vsync_images;
@@ -119,5 +124,79 @@ static inline ImageHandle take(const Vulkan::ImageCreateInfo &info)
 	}
 
 	return slot;
+}
+
+/* GSRenderer's field ring (gs_renderer.cpp) */
+static ImageHandle vsync_last_fields[4];
+static ImageHandle scanout_field_spare;
+
+static inline ImageHandle acquire_scanout_image(ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
+                                                      std::vector<ImageHandle> *recycle)
+{
+	// The kept one first, then one the caller gave back, then a new one.
+	// Every user of these images starts from VK_IMAGE_LAYOUT_UNDEFINED, so
+	// whatever a reused image held is discarded, never read.
+	if (slot && slot->get_width() == info.width && slot->get_height() == info.height)
+		return slot;
+
+	slot.reset();
+
+	if (recycle)
+	{
+		for (size_t i = 0, n = recycle->size(); i < n; i++)
+		{
+			Util::IntrusivePtr<Vulkan::Image> &img = (*recycle)[i];
+			if (img->get_width() == info.width && img->get_height() == info.height)
+			{
+				slot = std::move(img);
+				if (i + 1 != n)
+					img = std::move(recycle->back());
+				recycle->pop_back();
+				return slot;
+			}
+		}
+	}
+
+	slot = device->create_image(info);
+	return slot;
+}
+
+
+static inline ImageHandle field_take(const Vulkan::ImageCreateInfo &image_info)
+{
+	return acquire_scanout_image(scanout_field_spare, image_info, nullptr);
+}
+
+static inline void field_push(ImageHandle merged)
+{
+		scanout_field_spare.reset();
+		if (vsync_last_fields[3] &&
+		    vsync_last_fields[3] != vsync_last_fields[2] &&
+		    vsync_last_fields[3] != vsync_last_fields[1] &&
+		    vsync_last_fields[3] != vsync_last_fields[0])
+		{
+			scanout_field_spare = std::move(vsync_last_fields[3]);
+		}
+		for (int i = 3; i >= 1; i--)
+			vsync_last_fields[i] = std::move(vsync_last_fields[i - 1]);
+		vsync_last_fields[0] = std::move(merged);
+
+		// Fill in holes for the first frames.
+		if (!vsync_last_fields[1])
+			vsync_last_fields[1] = vsync_last_fields[0];
+		if (!vsync_last_fields[2])
+			vsync_last_fields[2] = vsync_last_fields[0];
+		if (!vsync_last_fields[3])
+			vsync_last_fields[3] = vsync_last_fields[1];
+
+}
+
+static inline void field_clear()
+{
+	{
+		for (ImageHandle &field : vsync_last_fields)
+			field.reset();
+		scanout_field_spare.reset();
+	}
 }
 }

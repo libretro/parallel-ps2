@@ -84,3 +84,59 @@ void pgs_sync_ring_hand_over(pgs_sync_ring *ring, uint32_t slots, uint32_t index
 	pgs_sync_ring_give_back(ring, slots, done, ops);
 	ring->last = index;
 }
+
+void *pgs_field_ring_take_spare(pgs_field_ring *ring, uint32_t width, uint32_t height, const pgs_image_ops *ops)
+{
+	void *image = ring->spare.image;
+	ring->spare.image = NULL;
+	if (image && (ring->spare.width != width || ring->spare.height != height))
+	{
+		ops->release(image);
+		image = NULL;
+	}
+	return image;
+}
+
+/* A hole takes another field's image, its own reference */
+static void pgs_field_ring_fill(pgs_image_ref *hole, const pgs_image_ref *from, const pgs_image_ops *ops)
+{
+	if (hole->image)
+		return;
+	*hole = *from;
+	if (hole->image)
+		ops->retain(hole->image);
+}
+
+void pgs_field_ring_push(pgs_field_ring *ring, pgs_image_ref merged, const pgs_image_ops *ops)
+{
+	pgs_image_ref *f = ring->field;
+	if (ring->spare.image)
+		ops->release(ring->spare.image);
+	ring->spare.image = NULL;
+	if (f[3].image && f[3].image != f[2].image && f[3].image != f[1].image && f[3].image != f[0].image)
+		ring->spare = f[3];
+	else if (f[3].image)
+		ops->release(f[3].image);
+	f[3] = f[2];
+	f[2] = f[1];
+	f[1] = f[0];
+	f[0] = merged;
+
+	pgs_field_ring_fill(&f[1], &f[0], ops);
+	pgs_field_ring_fill(&f[2], &f[0], ops);
+	pgs_field_ring_fill(&f[3], &f[1], ops);
+}
+
+void pgs_field_ring_release(pgs_field_ring *ring, const pgs_image_ops *ops)
+{
+	int i;
+	for (i = 0; i < 4; i++)
+	{
+		if (ring->field[i].image)
+			ops->release(ring->field[i].image);
+		ring->field[i].image = NULL;
+	}
+	if (ring->spare.image)
+		ops->release(ring->spare.image);
+	ring->spare.image = NULL;
+}

@@ -62,20 +62,9 @@ static pgs_sync_ring vsync_ring = { {}, UINT32_MAX, {} };
  * per bit of the sync index mask, never moved. */
 static retro_vulkan_image vsync_descs[PGS_SYNC_SLOTS_MAX];
 
-/* The ring's images are Granite's, each pointer a reference */
-static void pgs_image_retain(void *image)
-{
-	static_cast<Vulkan::Image *>(image)->add_reference();
-}
-static void pgs_image_release(void *image)
-{
-	static_cast<Vulkan::Image *>(image)->release_reference();
-}
-static const pgs_image_ops pgs_image_refs = { pgs_image_retain, pgs_image_release };
-
 static void pgs_release_vsync_images()
 {
-	pgs_sync_ring_release(&vsync_ring, &pgs_image_refs);
+	pgs_sync_ring_release(&vsync_ring, &granite_image_ops);
 	memset(vsync_descs, 0, sizeof(vsync_descs));
 }
 
@@ -671,7 +660,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * was handed over showed that image again - a frame it
 			 * repeated on its own, or a dupe - and hold it until they come
 			 * round, as its own slot does. */
-			pgs_sync_ring_repeat(&vsync_ring, sync_slots, sync_index, &pgs_image_refs);
+			pgs_sync_ring_repeat(&vsync_ring, sync_slots, sync_index, &granite_image_ops);
 			hw_render_iface->wait_sync_index(hw_render_iface->handle);
 
 			dev.flush_frame();
@@ -712,7 +701,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * handed over stays until this slot comes round again. */
 			{
 				pgs_image_ref handed = { vsync.image.release(), new_base_width, new_base_height };
-				pgs_sync_ring_hand_over(&vsync_ring, sync_slots, sync_index, handed, &pgs_image_refs);
+				pgs_sync_ring_hand_over(&vsync_ring, sync_slots, sync_index, handed, &granite_image_ops);
 			}
 			last_base_width  = new_base_width;
 			last_base_height = new_base_height;

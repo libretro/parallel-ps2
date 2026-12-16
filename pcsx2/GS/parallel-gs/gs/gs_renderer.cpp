@@ -1610,6 +1610,7 @@ GSRenderer::~GSRenderer()
 	retro_eventcount_free(&submitted_event);
 	retro_eventcount_free(&signalled_event);
 	retro_eventcount_free(&small_built_event);
+	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 
 	check_bug_feedback();
 }
@@ -4278,6 +4279,18 @@ bool GSRenderer::scanout_is_interlaced(const PrivRegisterState &priv, const VSyn
 	return is_interlaced;
 }
 
+static void granite_image_retain(void *image)
+{
+	static_cast<Vulkan::Image *>(image)->add_reference();
+}
+
+static void granite_image_release(void *image)
+{
+	static_cast<Vulkan::Image *>(image)->release_reference();
+}
+
+const pgs_image_ops granite_image_ops = { granite_image_retain, granite_image_release };
+
 Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
                                                       pgs_image_spares *recycle)
 {
@@ -4652,7 +4665,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	{
 		PROFILE_SCOPE(ZONE_GS_VS_IMG);
 		if (will_deinterlace)
-			merged = acquire_scanout_image(scanout_field_spare, image_info, nullptr);
+		{
+			// The field that left the ring, when its size is still the one
+			void *spare = pgs_field_ring_take_spare(&vsync_fields, image_info.width, image_info.height,
+			                                        &granite_image_ops);
+			merged = spare ? Vulkan::ImageHandle(static_cast<Vulkan::Image *>(spare)) : device->create_image(image_info);
+		}
 		else
 			acquire_scanout_image(merged, image_info, info.recycle);
 	}
@@ -4831,36 +4849,18 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (will_deinterlace)
 	{
 		// The field leaving the ring is next frame's merged image, unless
-		// the ring still holds it under another index (the hole filling
-		// below aliases the first frames).
-		scanout_field_spare.reset();
-		if (vsync_last_fields[3] &&
-		    vsync_last_fields[3] != vsync_last_fields[2] &&
-		    vsync_last_fields[3] != vsync_last_fields[1] &&
-		    vsync_last_fields[3] != vsync_last_fields[0])
-		{
-			scanout_field_spare = std::move(vsync_last_fields[3]);
-		}
-		for (int i = 3; i >= 1; i--)
-			vsync_last_fields[i] = std::move(vsync_last_fields[i - 1]);
-		vsync_last_fields[0] = std::move(merged);
-
-		// Fill in holes for the first frames.
-		if (!vsync_last_fields[1])
-			vsync_last_fields[1] = vsync_last_fields[0];
-		if (!vsync_last_fields[2])
-			vsync_last_fields[2] = vsync_last_fields[0];
-		if (!vsync_last_fields[3])
-			vsync_last_fields[3] = vsync_last_fields[1];
+		// the ring still holds it under another index (the holes of the
+		// first frames alias); pgs_scanout_images.c.
+		const uint32_t field_width = merged->get_width(), field_height = merged->get_height();
+		const pgs_image_ref field = { merged.release(), field_width, field_height };
+		pgs_field_ring_push(&vsync_fields, field, &granite_image_ops);
 
 		// Crude de-interlace. Get something working for now.
 		merged = fastmad_deinterlace(cmd, info);
 	}
 	else
 	{
-		for (Vulkan::ImageHandle &field : vsync_last_fields)
-			field.reset();
-		scanout_field_spare.reset();
+		pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	}
 
 	cmd.end_region();
@@ -4877,7 +4877,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, const VSyncInfo &vsync)
 {
 	Vulkan::ImageCreateInfo image_info = Vulkan::ImageCreateInfo::immutable_2d_image(
-			vsync_last_fields[0]->get_width(), vsync_last_fields[0]->get_height() * 2, VK_FORMAT_R8G8B8A8_UNORM);
+			vsync_fields.field[0].width, vsync_fields.field[0].height * 2, VK_FORMAT_R8G8B8A8_UNORM);
 	image_info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
@@ -4908,7 +4908,7 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 	cmd.push_constants(&push, 0, sizeof(push));
 
 	for (int i = 0; i < 4; i++)
-		cmd.set_texture(0, i, vsync_last_fields[i]->get_view());
+		cmd.set_texture(0, i, static_cast<Vulkan::Image *>(vsync_fields.field[i].image)->get_view());
 
 	cmd.draw(3);
 	cmd.end_render_pass();

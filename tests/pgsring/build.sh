@@ -1,8 +1,9 @@
 #!/bin/sh
 # pgs_scanout_images.c (paraLLEl-GS's scanout images between it and the
-# frontend: the sync-slot ring and the spares) against the code it
-# replaces (reference.hpp, cut from git): random runs of frames, every
-# slot, spare and reference count compared after each step.
+# frontend: the sync-slot ring and the spares, and the deinterlacer's
+# field ring) against the code it replaces (reference.hpp, cut from git):
+# random runs of frames and fields, every slot, field, spare and reference
+# count compared after each step.
 # Honours CC and CXX: a MinGW build runs under WINE, an AArch64 one under
 # qemu. On the host it runs under ASan/UBSan too.
 set -e

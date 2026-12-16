@@ -68,6 +68,24 @@ void pgs_sync_ring_repeat(pgs_sync_ring *ring, uint32_t slots, uint32_t index, c
 void pgs_sync_ring_hand_over(pgs_sync_ring *ring, uint32_t slots, uint32_t index, pgs_image_ref image,
 	const pgs_image_ops *ops);
 
+/* The last four merged fields the deinterlacer reads, newest first, and
+ * the one that left the ring, which the next field is merged into */
+typedef struct pgs_field_ring
+{
+	pgs_image_ref field[4];
+	pgs_image_ref spare;
+} pgs_field_ring;
+
+/* The spare, its reference the caller's, when it is @width x @height;
+ * otherwise it is released and NULL comes back */
+void *pgs_field_ring_take_spare(pgs_field_ring *ring, uint32_t width, uint32_t height, const pgs_image_ops *ops);
+/* @merged (its reference the ring's now) the newest field. The oldest
+ * leaves for the spare unless the ring still holds it under another
+ * index; for the first fields the holes are filled from the ones there. */
+void pgs_field_ring_push(pgs_field_ring *ring, pgs_image_ref merged, const pgs_image_ops *ops);
+/* Every field and the spare released */
+void pgs_field_ring_release(pgs_field_ring *ring, const pgs_image_ops *ops);
+
 #ifdef __cplusplus
 }
 }

@@ -2,7 +2,9 @@
 // from git): random runs of frames - the frontend's slot count and index
 // changing, dupes, scanouts of a few sizes taking spares or new images,
 // releases - with every slot, every spare in order and every image's
-// reference count compared after each step.
+// reference count compared after each step; and the deinterlacer's field
+// ring over runs of fields of a few sizes, with progressive stretches
+// between.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,7 @@ static void b_retain(void *p) { static_cast<BImage *>(p)->refs++; }
 static void b_release(void *p) { static_cast<BImage *>(p)->refs--; }
 static const pgs_image_ops b_ops = { b_retain, b_release };
 static pgs_sync_ring ring;
+static pgs_field_ring fields;
 
 static uint64_t rng = 0x9e3779b97f4a7c15ull;
 static uint32_t rnd(uint32_t n)
@@ -58,6 +61,75 @@ static void compare(const char *what, int step)
 	for (int i = 0; i < n_img; i++)
 		CHECK(a_img[i].refs == b_img[i].refs && a_img[i].refs >= 0, "%s %d: image %d refs %d vs %d", what, step, i,
 		      a_img[i].refs, b_img[i].refs);
+}
+
+static ref::Image *ref_create(uint32_t w, uint32_t h)
+{
+	a_img[n_img] = { 1, w, h };
+	b_img[n_img] = { 1, w, h };
+	return &a_img[n_img++];
+}
+static ref::Device ref_device = { ref_create };
+
+static void compare_fields(const char *what, int step)
+{
+	for (int i = 0; i < 4; i++)
+	{
+		const int b = id_b(fields.field[i].image);
+		CHECK(id_a(ref::vsync_last_fields[i].p) == b, "%s %d: field %d %d vs %d", what, step, i,
+		      id_a(ref::vsync_last_fields[i].p), b);
+		if (b >= 0)
+			CHECK(fields.field[i].width == b_img[b].w && fields.field[i].height == b_img[b].h, "%s %d: field %d size",
+			      what, step, i);
+	}
+	const int b = id_b(fields.spare.image);
+	CHECK(id_a(ref::scanout_field_spare.p) == b, "%s %d: field spare %d vs %d", what, step,
+	      id_a(ref::scanout_field_spare.p), b);
+	if (b >= 0)
+		CHECK(fields.spare.width == b_img[b].w && fields.spare.height == b_img[b].h, "%s %d: field spare size", what, step);
+	for (int i = 0; i < n_img; i++)
+		CHECK(a_img[i].refs == b_img[i].refs && a_img[i].refs >= 0, "%s %d: image %d refs %d vs %d", what, step, i,
+		      a_img[i].refs, b_img[i].refs);
+}
+
+static void field_runs(int runs)
+{
+	static const uint32_t sizes[][2] = { { 640, 224 }, { 640, 256 }, { 512, 224 } };
+	ref::device = &ref_device;
+	for (int run = 0; run < runs; run++)
+	{
+		n_img = 0;
+		const uint32_t nsizes = 1 + rnd(3);
+		for (int step = 0; step < 200 && n_img < MAX_IMAGES - 2; step++)
+		{
+			if (rnd(12) == 0)
+			{
+				/* a progressive stretch: the ring let go */
+				ref::field_clear();
+				pgs_field_ring_release(&fields, &b_ops);
+				compare_fields("clear", step);
+				continue;
+			}
+			const uint32_t *sz = sizes[rnd(nsizes)];
+			const int before = n_img;
+			ref::ImageHandle a = ref::field_take(ref::Vulkan::ImageCreateInfo{ sz[0], sz[1] });
+			void *b = pgs_field_ring_take_spare(&fields, sz[0], sz[1], &b_ops);
+			if (!b && n_img == before + 1)
+				b = &b_img[before];
+			CHECK(id_a(a.p) == id_b(b), "field take %d: %d vs %d", step, id_a(a.p), id_b(b));
+			if (!b)
+				break;
+			const pgs_image_ref merged = { b, static_cast<BImage *>(b)->w, static_cast<BImage *>(b)->h };
+			ref::field_push(std::move(a));
+			pgs_field_ring_push(&fields, merged, &b_ops);
+			compare_fields("push", step);
+		}
+		ref::field_clear();
+		pgs_field_ring_release(&fields, &b_ops);
+		compare_fields("end", run);
+		for (int i = 0; i < n_img; i++)
+			CHECK(b_img[i].refs == 0, "field image %d leaked: %d", i, b_img[i].refs);
+	}
 }
 
 int main(int argc, char **argv)
@@ -132,6 +204,7 @@ int main(int argc, char **argv)
 	compare("end", 0);
 	for (int i = 0; i < n_img; i++)
 		CHECK(b_img[i].refs == 0, "image %d leaked: %d", i, b_img[i].refs);
+	field_runs(runs);
 	printf("pgsring: %s (%d)\n", fails ? "FAIL" : "ok", fails);
 	return fails != 0;
 }

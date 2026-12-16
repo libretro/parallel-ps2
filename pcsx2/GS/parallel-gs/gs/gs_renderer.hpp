@@ -20,6 +20,10 @@
 
 namespace ParallelGS
 {
+/* Granite's images to pgs_scanout_images.c: each pointer one reference,
+ * counted by add_reference and release_reference */
+extern const pgs_image_ops granite_image_ops;
+
 struct ScanoutResult
 {
 	Vulkan::ImageHandle image;
@@ -549,8 +553,6 @@ private:
 	// recreated only when their size changes. One that is handed out as
 	// the raw scanout is dropped from here, since the caller then holds it.
 	Vulkan::ImageHandle scanout_circuits[2];
-	// The field that fell out of the deinterlace ring, written next.
-	Vulkan::ImageHandle scanout_field_spare;
 	Vulkan::ImageHandle acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
 	                                          pgs_image_spares *recycle);
 
@@ -638,7 +640,9 @@ private:
 	FlushStats stats = {};
 	void check_flush_stats();
 
-	Vulkan::ImageHandle vsync_last_fields[4];
+	// The last fields the deinterlacer reads, and the one that fell out of
+	// the ring, written next (pgs_scanout_images.c).
+	pgs_field_ring vsync_fields = {};
 	Vulkan::ImageHandle fastmad_deinterlace(Vulkan::CommandBuffer &cmd, const VSyncInfo &vsync);
 
 	// Slangmosh
