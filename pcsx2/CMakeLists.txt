@@ -611,8 +611,8 @@ if(USE_VULKAN)
 	add_subdirectory(GS/parallel-gs EXCLUDE_FROM_ALL)
 	target_link_libraries(PCSX2_FLAGS INTERFACE parallel-gs)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE HAVE_PARALLEL_GS)
-	list(APPEND pcsx2GSSources GS/Renderers/parallel-gs/GSRendererPGS.cpp GS/Renderers/parallel-gs/PGSLog.c GS/Renderers/parallel-gs/PGSPipelineList.c GS/Renderers/parallel-gs/PGSHandover.c)
-	list(APPEND pcsx2GSHeaders GS/Renderers/parallel-gs/GSRendererPGS.h GS/Renderers/parallel-gs/PGSStateVRAM.h GS/Renderers/parallel-gs/PGSPipelineList.h GS/Renderers/parallel-gs/PGSHandover.h)
+	list(APPEND pcsx2GSSources GS/Renderers/parallel-gs/GSRendererPGS.cpp GS/Renderers/parallel-gs/PGSLog.c GS/Renderers/parallel-gs/PGSPipelineList.c GS/Renderers/parallel-gs/PGSHandover.c GS/Renderers/parallel-gs/PGSState.c)
+	list(APPEND pcsx2GSHeaders GS/Renderers/parallel-gs/GSRendererPGS.h GS/Renderers/parallel-gs/PGSStateVRAM.h GS/Renderers/parallel-gs/PGSPipelineList.h GS/Renderers/parallel-gs/PGSHandover.h GS/Renderers/parallel-gs/PGSState.h)
 
 	target_link_libraries(common INTERFACE
 		Vulkan-Headers

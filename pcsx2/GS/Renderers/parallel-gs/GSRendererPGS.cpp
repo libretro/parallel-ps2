@@ -20,6 +20,7 @@
 #include <file/file_path.h>
 #include "PGSPipelineList.h"
 #include "PGSHandover.h"
+#include "PGSState.h"
 #include "Config.h"
 #include "../../../../libretro/patch_manager.h"
 #include <stdarg.h>
@@ -490,6 +491,29 @@ static void read_reg(const u8*& src, T &t)
 	read_data(src, &t, sizeof(t));
 }
 
+/* PGSState.c's view of RegisterState and GIFPath */
+static_assert(sizeof(ContextState) == 96 && offsetof(RegisterState, ctx) == PGS_STATE_CTX0 &&
+              offsetof(RegisterState, prim) == PGS_STATE_PRIM && offsetof(RegisterState, rgbaq) == PGS_STATE_RGBAQ &&
+              offsetof(RegisterState, st) == PGS_STATE_ST && offsetof(RegisterState, uv) == PGS_STATE_UV &&
+              offsetof(RegisterState, fog) == PGS_STATE_FOG &&
+              offsetof(RegisterState, prmodecont) == PGS_STATE_PRMODECONT &&
+              offsetof(RegisterState, texclut) == PGS_STATE_TEXCLUT && offsetof(RegisterState, texa) == PGS_STATE_TEXA &&
+              offsetof(RegisterState, fogcol) == PGS_STATE_FOGCOL && offsetof(RegisterState, dimx) == PGS_STATE_DIMX &&
+              offsetof(RegisterState, dthe) == PGS_STATE_DTHE && offsetof(RegisterState, colclamp) == PGS_STATE_COLCLAMP &&
+              offsetof(RegisterState, pabe) == PGS_STATE_PABE &&
+              offsetof(RegisterState, bitbltbuf) == PGS_STATE_BITBLTBUF &&
+              offsetof(RegisterState, trxpos) == PGS_STATE_TRXPOS && offsetof(RegisterState, trxreg) == PGS_STATE_TRXREG &&
+              offsetof(RegisterState, trxdir) == PGS_STATE_TRXDIR &&
+              offsetof(RegisterState, scanmsk) == PGS_STATE_SCANMSK,
+              "PGSState.h's RegisterState offsets");
+static_assert(offsetof(ContextState, tex1) == 8 && offsetof(ContextState, miptbl_1_3) == 32 &&
+              offsetof(ContextState, miptbl_4_6) == 40 && offsetof(ContextState, scissor) == 48 &&
+              offsetof(ContextState, alpha) == 56 && offsetof(ContextState, test) == 64 &&
+              offsetof(ContextState, fba) == 72 && offsetof(ContextState, frame) == 80 &&
+              offsetof(ContextState, zbuf) == 88, "PGSState.c's ContextState offsets");
+static_assert(sizeof(GIFTagBits) == 16 && offsetof(ParallelGS::GIFPath, reg) == 16 && offsetof(ParallelGS::GIFPath, loop) == 20 &&
+              sizeof(ParallelGS::GIFPath) == 24, "PGSState.c's GIFPath");
+
 int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 {
 	const u32 bytes = iface.get_vram_size();
@@ -514,61 +538,16 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 	write_reg(ptr, gs_state_wire_version_for_memory(bytes));
 	if (gs_state_header_size_for_memory(bytes) == 2 * sizeof(u32))
 		write_reg(ptr, bytes);
-	write_reg(ptr, regs.prim);
-	write_reg(ptr, regs.prmodecont);
-	write_reg(ptr, regs.texclut);
-	write_reg(ptr, regs.scanmsk);
-	write_reg(ptr, regs.texa);
-	write_reg(ptr, regs.fogcol);
-	write_reg(ptr, regs.dimx);
-	write_reg(ptr, regs.dthe);
-	write_reg(ptr, regs.colclamp);
-	write_reg(ptr, regs.pabe);
-	write_reg(ptr, regs.bitbltbuf);
-	write_reg(ptr, regs.trxdir);
-	write_reg(ptr, regs.trxpos);
-	write_reg(ptr, regs.trxreg);
-	write_reg(ptr, regs.trxreg); // Dummy value
-
-	for (const auto &ctx : regs.ctx)
-	{
-		write_reg(ptr, ctx.xyoffset);
-		write_reg(ptr, ctx.tex0);
-		write_reg(ptr, ctx.tex1);
-		write_reg(ptr, ctx.clamp);
-		write_reg(ptr, ctx.miptbl_1_3);
-		write_reg(ptr, ctx.miptbl_4_6);
-		write_reg(ptr, ctx.scissor);
-		write_reg(ptr, ctx.alpha);
-		write_reg(ptr, ctx.test);
-		write_reg(ptr, ctx.fba);
-		write_reg(ptr, ctx.frame);
-		write_reg(ptr, ctx.zbuf);
-	}
-
-	write_reg(ptr, regs.rgbaq);
-	write_reg(ptr, regs.st);
-	write_reg(ptr, regs.uv.words[0]);
-	write_reg(ptr, regs.fog.words[0]);
-	// XYZ register, fill with dummy.
-	write_reg(ptr, Reg64<XYZBits>{0});
-
-	write_reg(ptr, UINT32_MAX); // Dummy GIFReg
-	write_reg(ptr, UINT32_MAX);
-
-	// Dummy transfer X/Y
-	write_reg(ptr, uint32_t(0));
-	write_reg(ptr, uint32_t(0));
+	/* The registers, local memory and the GIF paths (PGSState.c) */
+	pgs_state_write_regs(ptr, &regs);
+	ptr += PGS_STATE_REGS_BYTES;
 
 	write_data(ptr, vram, bytes);
 
-	// 4 GIF paths
 	for (int i = 0; i < 4; i++)
 	{
-		auto gif_path = iface.get_gif_path(i);
-		gif_path.tag.NLOOP -= gif_path.loop;
-		write_data(ptr, &gif_path.tag, sizeof(gif_path.tag));
-		write_reg(ptr, gif_path.reg);
+		pgs_state_write_gif(ptr, &iface.get_gif_path(i));
+		ptr += PGS_STATE_GIF_BYTES;
 	}
 
 	// internal_Q
@@ -585,6 +564,12 @@ int GSRendererPGS::Defrost(freezeData* data)
 	if (!gs_state_validate_for_memory(data->data, static_cast<size_t>(data->size), bytes))
 		return -1;
 
+	/* Local memory as it is, to write only the pages the state changes;
+	 * without it nothing of the state is taken. */
+	const u8* cur = static_cast<const u8*>(iface.map_vram_read(0, bytes));
+	if (!cur)
+		return -1;
+
 	const u8* ptr = data->data;
 	auto &regs = iface.get_register_state();
 
@@ -598,61 +583,17 @@ int GSRendererPGS::Defrost(freezeData* data)
 	}
 	ptr += gs_state_header_size_for_memory(bytes) - sizeof(u32);
 
-	read_reg(ptr, regs.prim);
-	read_reg(ptr, regs.prmodecont);
-	read_reg(ptr, regs.texclut);
-	read_reg(ptr, regs.scanmsk);
-	read_reg(ptr, regs.texa);
-	read_reg(ptr, regs.fogcol);
-	read_reg(ptr, regs.dimx);
-	read_reg(ptr, regs.dthe);
-	read_reg(ptr, regs.colclamp);
-	read_reg(ptr, regs.pabe);
-	read_reg(ptr, regs.bitbltbuf);
-	read_reg(ptr, regs.trxdir);
-	read_reg(ptr, regs.trxpos);
-	read_reg(ptr, regs.trxreg);
-	// Dummy value
-	ptr += sizeof(uint64_t);
-
-	for (auto &ctx : regs.ctx)
-	{
-		read_reg(ptr, ctx.xyoffset);
-		read_reg(ptr, ctx.tex0);
-		read_reg(ptr, ctx.tex1);
-		read_reg(ptr, ctx.clamp);
-		read_reg(ptr, ctx.miptbl_1_3);
-		read_reg(ptr, ctx.miptbl_4_6);
-		read_reg(ptr, ctx.scissor);
-		read_reg(ptr, ctx.alpha);
-		read_reg(ptr, ctx.test);
-		read_reg(ptr, ctx.fba);
-		read_reg(ptr, ctx.frame);
-		read_reg(ptr, ctx.zbuf);
-	}
-
-	read_reg(ptr, regs.rgbaq);
-	read_reg(ptr, regs.st);
-	read_reg(ptr, regs.uv.words[0]);
-	read_reg(ptr, regs.fog.words[0]);
-	// XYZ register, fill with dummy.
-	ptr += sizeof(uint64_t);
-
-	// Dummy GIFReg
-	ptr += 2 * sizeof(uint32_t);
-
-	// Dummy transfer X/Y
-	ptr += 2 * sizeof(uint32_t);
+	/* The registers, local memory and the GIF paths (PGSState.c) */
+	pgs_state_read_regs(ptr, &regs);
+	ptr += PGS_STATE_REGS_BYTES;
 
 	/* Only the pages the state changes are written: an unchanged page
 	 * keeps its texture cache and super samples, and is not uploaded. */
 	{
 		const u8* next = ptr;
-		const u8* cur = static_cast<const u8*>(iface.map_vram_read(0, bytes));
 		size_t offset = 0, size;
 
-		while (cur && (offset = pgs_next_changed_run(cur, next, bytes, PageSize,
-				offset, &size)) < bytes)
+		while ((offset = pgs_next_changed_run(cur, next, bytes, PageSize, offset, &size)) < bytes)
 		{
 			memcpy(iface.map_vram_write(offset, size), next + offset, size);
 			iface.end_vram_write(offset, size);
@@ -661,14 +602,10 @@ int GSRendererPGS::Defrost(freezeData* data)
 		ptr += bytes;
 	}
 
-	// 4 GIF paths: the tag as Freeze wrote it, NLOOP counting what was
-	// left of the packet, so the path resumes with none of it done.
 	for (int i = 0; i < 4; i++)
 	{
-		auto &gif_path = iface.get_gif_path(i);
-		read_data(ptr, &gif_path.tag, sizeof(gif_path.tag));
-		gif_path.loop = 0;
-		read_reg(ptr, gif_path.reg);
+		pgs_state_read_gif(ptr, &iface.get_gif_path(i));
+		ptr += PGS_STATE_GIF_BYTES;
 	}
 
 	// internal_Q

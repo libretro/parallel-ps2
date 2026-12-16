@@ -553,7 +553,8 @@ SOURCES_CXX += \
 SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSLog.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSPipelineList.c \
-	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSHandover.c
+	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSHandover.c \
+	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSState.c
 endif
 
 # pcsx2/GS/Renderers/DX11/DX12 (Windows only)
