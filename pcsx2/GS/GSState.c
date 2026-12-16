@@ -28,6 +28,7 @@
 #include "GSStateKick.h"
 #include "../../patch_manager/ridge_racer_v/gsdx_view.h"
 #include "gs_cvt.h"
+#include "GSMipTable.h"
 #include "Renderers/Common/GSDeviceBase.h"
 #include "../GS.h" /* GSSnapshotSave, GSSnapshotKey */
 
@@ -1933,9 +1934,6 @@ static void gss_apply_tex0(struct gs_state* s, int i, GIFRegTEX0 TEX0)
 GSS_INLINE void gss_reg_tex0(struct gs_state* s, const GIFReg* RESTRICT r, int i)
 {
 	GIFRegTEX0 TEX0 = r->TEX0;
-	/* Max allowed MTBA size for 32bit swizzled textures (including 8H 4HL
-	 * etc) is 512, 16bit and normal 8/4bit formats can be 1024 */
-	const u32 maxTex = (GSS_PSM(TEX0.PSM)->bpp < 32) ? 10 : 9;
 	u32 a, b;
 
 	/* Spec max is 10, but bitfield allows for up to 15. However STQ
@@ -1955,51 +1953,13 @@ GSS_INLINE void gss_reg_tex0(struct gs_state* s, const GIFReg* RESTRICT r, int i
 	TEX0.TW = (15 < a) ? 15 : a;
 	TEX0.TH = (15 < b) ? 15 : b;
 
-	/* MTBA loads are triggered by writes to TEX0 (but not TEX2!). Textures
-	 * MUST be a minimum width of 32 pixels. Format must be a color, Z
-	 * formats do not trigger MTBA (but are valid for Mipmapping) */
-	if (GSS_CTX(s, i)->TEX1.MTBA && TEX0.TW >= 5 && TEX0.TW <= maxTex && (TEX0.PSM & 0x30) != 0x30)
+	/* MTBA loads are triggered by writes to TEX0 (but not TEX2!), of a
+	 * texture at least 32 wide in a colour format (GSMipTable.h) */
+	if (GSS_CTX(s, i)->TEX1.MTBA)
 	{
 		GIFRegMIPTBP1* mip_tbp1 = &GSS_CTX(s, i)->MIPTBP1;
-		/* NOTE 1: TEX1.MXL must not be automatically set to 3 here and it
-		 * has no effect on MTBA.
-		 * NOTE 2: Mipmap levels are packed with a minimum distance between
-		 * them of 1 block, even down at 4bit textures under 16x16.
-		 * NOTE 3: Everything is derrived from the width of the texture, TBW
-		 * and TH are completely ignored (useful for handling non-rectangular
-		 * ones).
-		 * NOTE 4: Cartoon Network Racing's menu is VERY sensitive to this
-		 * as it uses 4bit sized textures for the sky. */
-		u32 bp = TEX0.TBP0;
-		u32 bw = pcsx2_max_u(1u, (1u << TEX0.TW) >> 6);
-
-		/* Address is calculated as a 4bit address space, then converted
-		 * (/8) to 32bit address space: ((w * w * bpp) / 8) / 64. No the 'w'
-		 * is not a typo ;) */
-		const u32 bpp = GSS_PSM(TEX0.PSM)->bpp >> 2;
-		u32 tex_size = ((1u << TEX0.TW) * (1u << TEX0.TW) * bpp) >> 9;
-
-		bp += tex_size;
-		bw = pcsx2_max_u(bw >> 1, 1);
-		tex_size = pcsx2_max_u(tex_size >> 2, 1);
-
-		mip_tbp1->TBP1 = bp;
-		mip_tbp1->TBW1 = bw;
-
-		bp += tex_size;
-		bw = pcsx2_max_u(bw >> 1, 1);
-		tex_size = pcsx2_max_u(tex_size >> 2, 1);
-
-		mip_tbp1->TBP2 = bp;
-		mip_tbp1->TBW2 = bw;
-
-		bp += tex_size;
-		bw = pcsx2_max_u(bw >> 1, 1);
-
-		mip_tbp1->TBP3 = bp;
-		mip_tbp1->TBW3 = bw;
-
-		GSS_DIRTY_IF(s, i, GSS_PREV_CTX(s, i)->MIPTBP1.U64 ^ mip_tbp1->U64, GS_DIRTY_REG_MIPTBP1);
+		if (gs_mip_table_from_tex0(TEX0.U64, GSS_PSM(TEX0.PSM)->bpp, &mip_tbp1->U64))
+			GSS_DIRTY_IF(s, i, GSS_PREV_CTX(s, i)->MIPTBP1.U64 ^ mip_tbp1->U64, GS_DIRTY_REG_MIPTBP1);
 	}
 
 	gss_apply_tex0(s, i, TEX0);

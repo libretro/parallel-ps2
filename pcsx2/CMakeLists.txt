@@ -496,6 +496,7 @@ set(pcsx2GSHeaders
 	GS/GSDrawQuery.h
 	GS/GSPCRTC.h
 	GS/GSStateFile.h
+	GS/GSMipTable.h
 	GS/GSTransfer.h
 	GS/gs_cvt.h
 	GS/GSPsm.h
