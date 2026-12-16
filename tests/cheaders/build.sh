@@ -75,7 +75,9 @@ A64XX=aarch64-linux-gnu-g++
 A64_CLANG="clang --target=aarch64-linux-gnu"
 A64_CLANGXX="clang++ --target=aarch64-linux-gnu"
 MINGW=x86_64-w64-mingw32-gcc
-FEAT="-DENABLE_VULKAN -DHAVE_PARALLEL_GS -DENABLE_OPENGL -DHAVE_OPENGL -DHAVE_HW -I$ROOT/3rdparty/vulkan-headers/include -I$ROOT/libretro"
+# (HAVE_NATIVE_DVD as the unix, win and osx builds have it: libretro/dvd_fallback.c
+# is built only with it, and its header turns the functions into macros without)
+FEAT="-DENABLE_VULKAN -DHAVE_PARALLEL_GS -DENABLE_OPENGL -DHAVE_OPENGL -DHAVE_HW -DHAVE_NATIVE_DVD -I$ROOT/3rdparty/vulkan-headers/include -I$ROOT/libretro"
 
 check() { # $1 label, then the command; a failure marks the item
 	label=$1; shift
