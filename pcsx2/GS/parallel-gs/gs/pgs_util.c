@@ -25,6 +25,12 @@
 #define PGS_TEX0_TW(r)   PGS_REG(r, 26, 4)
 #define PGS_TEX0_TH(r)   PGS_REG(r, 30, 4)
 
+#define PGS_TEX1_MXL(r)  PGS_REG(r, 2, 3)
+
+/* a texture's largest size (log2) and most levels */
+#define PGS_TEX_MAX_SIZE_LOG2 10u
+#define PGS_TEX_MAX_LEVELS    7u
+
 #define PGS_CLAMP_WMS(r)  PGS_REG(r, 0, 2)
 #define PGS_CLAMP_WMT(r)  PGS_REG(r, 2, 2)
 #define PGS_CLAMP_MINU(r) PGS_REG(r, 4, 10)
@@ -123,6 +129,26 @@ pgs_extent1d pgs_compute_effective_texture_extent(uint32_t extent, uint32_t wrap
 	r.base   = base;
 	r.extent = extent;
 	return r;
+}
+
+pgs_texture_rect pgs_compute_effective_texture_rect(uint64_t tex0, uint64_t tex1, uint64_t clamp)
+{
+	const uint32_t width_log2  = pgs_min_u32(PGS_TEX0_TW(tex0), PGS_TEX_MAX_SIZE_LOG2);
+	const uint32_t height_log2 = pgs_min_u32(PGS_TEX0_TH(tex0), PGS_TEX_MAX_SIZE_LOG2);
+	const uint32_t max_levels  = pgs_min_u32(PGS_TEX_MAX_LEVELS, pgs_min_u32(width_log2, height_log2) + 1u);
+	pgs_texture_rect rect;
+	pgs_extent1d u, v;
+
+	rect.levels = pgs_min_u32(PGS_TEX1_MXL(tex1) + 1u, max_levels);
+	u = pgs_compute_effective_texture_extent(1u << width_log2, PGS_CLAMP_WMS(clamp), PGS_CLAMP_MINU(clamp),
+		PGS_CLAMP_MAXU(clamp), rect.levels);
+	v = pgs_compute_effective_texture_extent(1u << height_log2, PGS_CLAMP_WMT(clamp), PGS_CLAMP_MINV(clamp),
+		PGS_CLAMP_MAXV(clamp), rect.levels);
+	rect.x      = u.base;
+	rect.y      = v.base;
+	rect.width  = u.extent;
+	rect.height = v.extent;
+	return rect;
 }
 
 void pgs_compute_has_potential_feedback(uint64_t tex0, uint64_t clamp, uint64_t frame, uint64_t zbuf,

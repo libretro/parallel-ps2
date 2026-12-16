@@ -58,6 +58,18 @@ pgs_page_rect pgs_compute_page_rect(uint32_t base_256, uint32_t x, uint32_t y, u
 pgs_extent1d pgs_compute_effective_texture_extent(uint32_t extent, uint32_t wrap_mode, uint32_t lo, uint32_t hi,
 	uint32_t levels);
 
+/* The texels a texture (TEX0, TEX1, CLAMP) samples: its rectangle, the
+ * region clamp's or the whole of it, and its levels (TEX1's MXL + 1, no
+ * more than the texture's size or the GS's seven allow). TW and TH past
+ * 10 are taken as 10. */
+typedef struct pgs_texture_rect
+{
+	uint32_t x, y, width, height;
+	uint32_t levels;
+} pgs_texture_rect;
+
+pgs_texture_rect pgs_compute_effective_texture_rect(uint64_t tex0, uint64_t tex1, uint64_t clamp);
+
 /* Whether the texture (TEX0, CLAMP) may read the colour (FRAME) or depth
  * (ZBUF) buffer the draw writes. physical_texture_base: the block the
  * texture is at, ~0u for TEX0's TBP0. */

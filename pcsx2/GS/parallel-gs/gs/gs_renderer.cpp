@@ -1849,34 +1849,9 @@ void GSRenderer::check_bug_feedback()
 
 TexRect GSRenderer::compute_effective_texture_rect(const TextureDescriptor &desc)
 {
-	uint32_t width_log2 = std::min<uint32_t>(desc.tex0.desc.TW, TEX0Bits::MAX_SIZE_LOG2);
-	uint32_t height_log2 = std::min<uint32_t>(desc.tex0.desc.TH, TEX0Bits::MAX_SIZE_LOG2);
-	uint32_t width = 1u << width_log2;
-	uint32_t height = 1u << height_log2;
-
-	uint32_t max_levels = std::min<uint32_t>(TEX0Bits::MAX_LEVELS, std::min<uint32_t>(width_log2, height_log2) + 1);
-	uint32_t levels = std::min<uint32_t>(uint32_t(desc.tex1.desc.MXL) + 1, max_levels);
-
-	TexRect rect = { 0, 0, width, height, levels };
-
-	Extent1D effective_u = compute_effective_texture_extent(
-			width,
-			uint32_t(desc.clamp.desc.WMS),
-			uint32_t(desc.clamp.desc.MINU),
-			uint32_t(desc.clamp.desc.MAXU), levels);
-
-	Extent1D effective_v = compute_effective_texture_extent(
-			height,
-			uint32_t(desc.clamp.desc.WMT),
-			uint32_t(desc.clamp.desc.MINV),
-			uint32_t(desc.clamp.desc.MAXV), levels);
-
-	rect.x = effective_u.base;
-	rect.y = effective_v.base;
-	rect.width = effective_u.extent;
-	rect.height = effective_v.extent;
-
-	return rect;
+	/* (pgs_util.c) */
+	const pgs_texture_rect r = pgs_compute_effective_texture_rect(desc.tex0.bits, desc.tex1.bits, desc.clamp.bits);
+	return { r.x, r.y, r.width, r.height, r.levels };
 }
 
 void GSRenderer::recycle_image_handle(Vulkan::ImageHandle image)
