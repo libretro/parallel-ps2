@@ -201,6 +201,20 @@ for c in feedback_chain:101e1e1e feedback_runs:02030303 feedback_own_pixel:101e1
 done
 echo "  feedback chains: each sprite reads the block the one before it wrote"
 
+# A TEX0 write with MTBA set, of a texture wider than it is tall: MIPTBP1
+# from the width alone (GSMipTable.h), level 1 where the GS puts it. The
+# Vulkan renderer samples level 0 in this case, so it is not asked.
+fr=$("$SCRATCH/swdraw" --bios "$SCRATCH/mtba_nonsquare.bin" mtba_nonsquare | sed -n 's/^frames //p')
+for renderer in paraLLEl-GS "Software (HW)"; do
+	if ! VN_FRAMES=${fr:-40} VN_EXPECT_RUN=40202830 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/mtba_nonsquare.bin" \
+			VN_RENDERER="$renderer" timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH" v2; then
+		rm -rf "$SCRATCH"
+		echo "  FAIL: mtba_nonsquare, $renderer: level 1 not where MTBA put it"
+		exit 1
+	fi
+done
+echo "  MTBA: level 1 of a texture wider than tall where the GS puts it"
+
 # A local to host transfer read in two parts with a packet between: the
 # first part holds the top rows, the second the bottom ones, on both
 # renderers. readback_t4hh above reads each transfer whole.

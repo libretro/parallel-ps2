@@ -478,6 +478,39 @@ static void mip_draw(unsigned tw)
 
 static void case_mip_tw11(void) { mip_draw(11); }
 
+/* TEX0 written with TEX1's MTBA set, for a texture 64x16 (TW 6, TH 4) at
+ * block 256: the GS loads MIPTBP1 from the width alone, level 1 at block
+ * 256 + 64 (page 10), where a size from the width and the height would
+ * put it at block 272 (in page 8). Page 8 is filled with 0x80102030,
+ * page 10 with 0x80405060, and a 32x8 sprite at LOD 1 (fixed) modulated
+ * by half samples level 1 into page 12: 64 words of 0x40202830 from the
+ * right level, 0x40081018 from the wrong one. */
+static void case_mtba_nonsquare(void)
+{
+	ad_common();
+	ad(GS_PRIM, 0, 6);                                     /* sprite */
+	ad(GS_FRAME_1, 0, 8ul | (1ul << 16));                  /* FBP 8, FBW 1 */
+	ad(GS_RGBAQ, 0x3f800000ul, 0x80102030ul);
+	ad(GS_XYZ2, 0, XY(0, 0));
+	ad(GS_XYZ2, 0, XY(64, 32));
+	ad(GS_FRAME_1, 0, 10ul | (1ul << 16));                 /* FBP 10 */
+	ad(GS_RGBAQ, 0x3f800000ul, 0x80405060ul);
+	ad(GS_XYZ2, 0, XY(0, 0));
+	ad(GS_XYZ2, 0, XY(64, 32));
+	ad(GS_TEX1_1, 16ul,                                    /* K = 1.0 */
+		1ul | (1ul << 2) | (2ul << 6) | (1ul << 9));       /* LCM, MXL 1, MMIN nearest mipmap, MTBA */
+	ad(GS_TEX0_1, 1ul | (1ul << 2),                        /* TH 4 (its bit 2), TCC, TFX modulate */
+		256ul | (1ul << 14) | (6ul << 26));                /* TBP0 256, TBW 1, PSMCT32, TW 6 */
+	ad(GS_FRAME_1, 0, 12ul | (1ul << 16));                 /* FBP 12 */
+	ad(GS_PRIM, 0, 6 | 0x10);                              /* sprite, TME, STQ */
+	ad(GS_RGBAQ, 0x3f800000ul, 0x40404040ul);
+	ad(GS_ST, 0, 0);
+	ad(GS_XYZ2, 0, XY(0, 0));
+	ad(GS_ST, 0x3f800000ul, 0x3f800000ul);
+	ad(GS_XYZ2, 0, XY(32, 8));
+	s_expect_run[0] = 0x40202830ul;
+}
+
 /* The same draw with a texture the GS can hold: its picture is the same
  * with or without the sizing that keeps the TW 11 one in bounds. */
 static void case_mip_tw8(void) { mip_draw(8); }
@@ -4214,6 +4247,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "dual_blend",      case_dual_blend,   "1" },
 	{ "aa1_line_2x",     case_aa1_line,     "2" },
 	{ "mip_tw8",         case_mip_tw8,      "1" },
+	{ "mtba_nonsquare",  case_mtba_nonsquare, "1" },
 	{ "mip_tw11",        case_mip_tw11,     "1" },
 	{ "mip_tw11_2x",     case_mip_tw11,     "2" },
 	{ "display_large",   case_display_large, "1" },

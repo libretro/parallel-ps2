@@ -76,17 +76,20 @@ CASES="aa1_band_edges aa1_small aa1_triangle aa1_triangle_2x aa1_line aa1_line_2
 # Runahead: each case holds the frames it shows to the ones it ran straight,
 # and fails on a difference; its picture is a fade the goldens hold already
 RA="interlace_field_runahead interlace_field_runahead2 interlace_weave_runahead interlace_blend_runahead"
+# Cases held only to the words they leave in GS memory (the case's own
+# check), with no golden picture on either architecture
+WORDS="mtba_nonsquare"
 MT="aa1_band_edges aa1_triangle mip_tw8 mip_shaded frame_ct32_2x display_large wrap_gradient"
 # Each case in a directory of its own, as many at a time as there are
 # processors (SWDRAW_JOBS); "case:3" runs it on three extra rasterizers,
 # which split the rows between them.
 export SCRATCH
 {
-	for c in $CASES $RA; do echo "$c"; done
+	for c in $CASES $RA $WORDS; do echo "$c"; done
 	for c in $MT; do echo "$c:3"; done
 } | xargs -P "$JOBS" -I{} sh "$DIR/build.sh" --one {}
 
-for c in $CASES $RA; do
+for c in $CASES $RA $WORDS; do
 	if [ -f "$SCRATCH/$c.out.fail" ]; then
 		cat "$SCRATCH/$c.out"
 		echo "  FAIL: $c"
