@@ -16,8 +16,9 @@ namespace ParallelGS {
 extern "C" {
 #endif
 
-/* The most kept; past it the oldest goes */
-#define PGS_SCRATCH_POOL_MAX 4
+/* The most a pool can keep; each keeps up to its own most, past which
+ * the oldest goes */
+#define PGS_SCRATCH_POOL_ROOM 8
 
 typedef struct pgs_retired_scratch
 {
@@ -31,9 +32,12 @@ typedef struct pgs_retired_scratch
 
 typedef struct pgs_scratch_pool
 {
-	pgs_retired_scratch retired[PGS_SCRATCH_POOL_MAX];
-	unsigned count;
+	pgs_retired_scratch retired[PGS_SCRATCH_POOL_ROOM];
+	unsigned count, max;
 } pgs_scratch_pool;
+
+/* An empty pool keeping up to @max (1 to PGS_SCRATCH_POOL_ROOM) */
+void pgs_scratch_pool_init(pgs_scratch_pool *pool, unsigned max);
 
 /* @buffer (@size bytes, of @kind; its reference the pool's now) set
  * aside, the oldest released first when the pool is full */

@@ -53,7 +53,8 @@ int main(int argc, char **argv)
 	for (int run = 0; run < runs; run++)
 	{
 		ref::Pool a;
-		pgs_scratch_pool b = {};
+		pgs_scratch_pool b;
+		pgs_scratch_pool_init(&b, 4);
 		n_buf = 0;
 		uint64_t submitted = 0, done = 0;
 		for (int step = 0; step < 400 && n_buf < MAX_BUFFERS - 2; step++)

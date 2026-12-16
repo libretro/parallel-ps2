@@ -782,6 +782,34 @@ if ! VN_OPTIONS_AT="30:pcsx2_pgs_ssaa=4x SSAA (ordered, can high-res)" VN_FRAMES
 fi
 echo "  pipelines built ahead: the heap stays flat after, and a rate set meanwhile has its own"
 
+# The attribute scratches gone through every frame (64 KiB buffers): the
+# full ones set aside and taken back once the GPU is done with them, and
+# the state at the end the 32 MiB run's but for the
+# sections any two runs differ in ("Gif" to "GIFdma", "cdvd" to "deci2").
+for sz in 0 65536; do
+	mkdir -p "$SCRATCH/attr.$sz"
+	if ! env $( [ $sz = 0 ] || echo LRPS2_TEST_PGS_ATTRIBUTE_SCRATCH=$sz ) VN_FRAMES=240 \
+			VN_DUMP_STATE="$SCRATCH/attr.$sz.state" VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/stream_ct32.bin" \
+			VN_RENDERER=paraLLEl-GS timeout 300 "$DIR/vknegotiate" "$CORE" "$SCRATCH/attr.$sz" v2 > "$SCRATCH/attr.$sz.log" 2>&1; then
+		tail -n 20 "$SCRATCH/attr.$sz.log"
+		rm -rf "$SCRATCH"
+		echo "  FAIL: attribute scratches of $sz bytes, paraLLEl-GS"
+		exit 1
+	fi
+done
+f="$SCRATCH/attr.0.state"
+attr_tag() { grep -abo "$2" "$1" | head -n 1 | cut -d: -f1; }
+g0=$(attr_tag "$f" Gif); g1=$(attr_tag "$f" GIFdma); c0=$(attr_tag "$f" cdvd); c1=$(attr_tag "$f" deci2)
+n=$(cmp -l "$f" "$SCRATCH/attr.65536.state" 2>/dev/null | awk -v g0="$g0" -v g1="$g1" -v c0="$c0" -v c1="$c1" \
+	'{ o = $1 - 1; if (!((o >= g0 && o < g1) || (o >= c0 && o < c1))) n++ } END { print n + 0 }')
+if [ -z "$g0" ] || [ -z "$c0" ] || [ "$(wc -c < "$f")" != "$(wc -c < "$SCRATCH/attr.65536.state")" ] || [ "$n" != 0 ]; then
+	rm -rf "$SCRATCH"
+	echo "  FAIL: attribute scratches gone through every frame end in another state (${n:-?} bytes)"
+	exit 1
+fi
+rm -rf "$SCRATCH/attr.0" "$SCRATCH/attr.65536" "$SCRATCH"/attr.*.state
+echo "  attribute scratches gone through every frame: buffers taken back, the same state"
+
 # The core's own allocations while it plays (Linux, glibc): every one is
 # a bug (AGENTS.md, "No allocation mid-game"), and none may be added. Each
 # case is played from its first retro_run on each renderer, and what the

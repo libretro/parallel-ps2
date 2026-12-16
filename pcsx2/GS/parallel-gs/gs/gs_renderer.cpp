@@ -365,6 +365,13 @@ void GSRenderer::init_vram(const GSOptions &options)
 	buffers.vram_copy_payloads = device->create_buffer(info);
 	device->set_name(*buffers.vram_copy_payloads, "vram-copy-payloads");
 
+	/* The attribute scratches' buffers: 32 MiB (LRPS2_TEST_PGS_ATTRIBUTE_SCRATCH:
+	 * bytes, for a test to go through them quickly) */
+	{
+		const char *test = getenv("LRPS2_TEST_PGS_ATTRIBUTE_SCRATCH");
+		attribute_scratch_size = test && atoi(test) > 0 ? VkDeviceSize(atoi(test)) : VkDeviceSize(32 * 1024 * 1024);
+	}
+
 	/* Twice the largest transfer (LRPS2_TEST_PGS_UPLOAD_RING: bytes) */
 	{
 		Vulkan::BufferCreateInfo ring = {};
@@ -1277,6 +1284,9 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 
 	buffers = {};
 	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
+	pgs_scratch_pool_init(&retired_scratch, 4);
+	pgs_scratch_pool_init(&retired_attribute_scratch, 6);
 	device = device_;
 	vram_size = options.vram_size;
 	field_display_width = options.field_display_width;
@@ -1450,17 +1460,35 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 
 	if (!scratch.buffer || scratch.offset + size > scratch.size)
 	{
+		const uint32_t gpu_kind = uint32_t(Vulkan::BufferDomain::UMACachedCoherentPreferDevice);
+		const uint32_t host_kind = uint32_t(Vulkan::BufferDomain::CachedHost);
+		const VkDeviceSize want = std::max<VkDeviceSize>(size, attribute_scratch_size);
+		const uint64_t done = timeline_value.load(PGS::memory_order_acquire);
+
 		flush_attribute_scratch(scratch);
 
+		/* The full one set aside, and its host copy if it has one, until
+		 * the submissions reading them are done; one set aside before
+		 * and done with taken back instead of a new buffer mid-game
+		 * (pgs_scratch_pool.c). */
+		if (scratch.buffer && scratch.buffer != scratch.gpu_buffer)
+			pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.buffer.release(), scratch.size, host_kind,
+			                        granite_buffer_release);
+		scratch.buffer.reset();
+		pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.gpu_buffer.release(), scratch.size, gpu_kind,
+		                        granite_buffer_release);
+
 		Vulkan::BufferCreateInfo info = {};
-		constexpr VkDeviceSize DefaultScratchBufferSize = 32 * 1024 * 1024;
-		info.size = std::max<VkDeviceSize>(size, DefaultScratchBufferSize);
+		info.size = want;
 		info.domain = Vulkan::BufferDomain::UMACachedCoherentPreferDevice;
 		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
-		scratch.gpu_buffer = device->create_buffer(info);
+		scratch.gpu_buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
+				pgs_scratch_pool_take(&retired_attribute_scratch, want, gpu_kind, done)));
+		if (!scratch.gpu_buffer)
+			scratch.gpu_buffer = device->create_buffer(info);
 		scratch.offset = 0;
-		scratch.size = info.size;
+		scratch.size = scratch.gpu_buffer->get_create_info().size;
 		scratch.flushed_to = 0;
 
 		if (device->map_host_buffer(*scratch.gpu_buffer, 0))
@@ -1471,7 +1499,11 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		{
 			info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 			info.domain = Vulkan::BufferDomain::CachedHost;
-			scratch.buffer = device->create_buffer(info);
+			info.size = scratch.size;
+			scratch.buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
+					pgs_scratch_pool_take(&retired_attribute_scratch, scratch.size, host_kind, done)));
+			if (!scratch.buffer)
+				scratch.buffer = device->create_buffer(info);
 		}
 	}
 }
@@ -1589,6 +1621,7 @@ GSRenderer::~GSRenderer()
 	retro_eventcount_free(&small_built_event);
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
 
 	check_bug_feedback();
 }
@@ -1779,6 +1812,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		 * signals: the command buffers using it went in above. So is
 		 * every upload ring room closed since, and the open one so far. */
 		pgs_scratch_pool_release(&retired_scratch, value);
+		pgs_scratch_pool_release(&retired_attribute_scratch, value);
 		pgs_upload_ring_release(&upload_ring.rooms, value);
 		// Only a pool exhausted since the last signal waits on this
 		// value; otherwise the signal, an empty queue submission of its

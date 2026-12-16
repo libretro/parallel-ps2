@@ -6,13 +6,19 @@
 
 #include "pgs_scratch_pool.h"
 
+void pgs_scratch_pool_init(pgs_scratch_pool *pool, unsigned max)
+{
+	memset(pool, 0, sizeof(*pool));
+	pool->max = max < 1 ? 1 : max > PGS_SCRATCH_POOL_ROOM ? PGS_SCRATCH_POOL_ROOM : max;
+}
+
 void pgs_scratch_pool_retire(pgs_scratch_pool *pool, void *buffer, uint64_t size, uint32_t kind,
 	void (*release)(void *buffer))
 {
 	pgs_retired_scratch *r;
 	if (!buffer)
 		return;
-	if (pool->count >= PGS_SCRATCH_POOL_MAX)
+	if (pool->count >= pool->max)
 	{
 		release(pool->retired[0].buffer);
 		memmove(&pool->retired[0], &pool->retired[1], (pool->count - 1) * sizeof(pool->retired[0]));

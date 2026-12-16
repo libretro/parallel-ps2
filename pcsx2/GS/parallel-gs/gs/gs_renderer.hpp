@@ -411,8 +411,12 @@ private:
 		pgs_upload_ring rooms = {};
 	} upload_ring;
 	bool upload_ring_holds(const void *p) const;
-	/* Scratch buffers filled up and set aside (pgs_scratch_pool.c) */
+	/* Scratch buffers filled up and set aside (pgs_scratch_pool.c): the
+	 * device scratches' (four, as many as there are scratches), and the
+	 * attribute scratches' (six: each of the three and its host copy) */
 	pgs_scratch_pool retired_scratch = {};
+	pgs_scratch_pool retired_attribute_scratch = {};
+	VkDeviceSize attribute_scratch_size = 0;
 	void retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain);
 	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain);
 
