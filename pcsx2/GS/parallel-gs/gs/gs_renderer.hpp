@@ -12,6 +12,7 @@
 #include "device.hpp"
 #include "image.hpp"
 #include "page_tracker.hpp"
+#include "pgs_scanout_images.h"
 #include "shaders/data_structures.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
@@ -551,7 +552,7 @@ private:
 	// The field that fell out of the deinterlace ring, written next.
 	Vulkan::ImageHandle scanout_field_spare;
 	Vulkan::ImageHandle acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
-	                                          std::vector<Vulkan::ImageHandle> *recycle);
+	                                          pgs_image_spares *recycle);
 
 	void ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan::CommandBuffer::Type type);
 	void init_luts();

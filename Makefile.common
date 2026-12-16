@@ -592,7 +592,8 @@ SOURCES_C += \
 	$(PGS_DIR)/gs/pgs_rr5_backdrop.c \
 	$(PGS_DIR)/gs/pgs_backbuffer.c \
 	$(PGS_DIR)/gs/pgs_scanout.c \
-	$(PGS_DIR)/gs/pgs_prebuild.c
+	$(PGS_DIR)/gs/pgs_prebuild.c \
+	$(PGS_DIR)/gs/pgs_scanout_images.c
 
 # Granite math is gone entirely: nothing in paraLLEl-GS or the Granite subset
 # this core links uses it. The vector types the GS code needs are plain

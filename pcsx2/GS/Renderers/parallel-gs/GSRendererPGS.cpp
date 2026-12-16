@@ -55,45 +55,28 @@ static void vulkan_ctx_free(void)
  * of its slots this frame goes into, wait_sync_index() returns once
  * it has finished reading whatever that slot held before, and only
  * then is that image let go. Nothing is copied. */
-static std::vector<ImageHandle> vsync_images;
+static pgs_sync_ring vsync_ring = { {}, UINT32_MAX, {} };
 /* The retro_vulkan_image the frontend was pointed at, per slot: the
  * frontend keeps the pointer (a cached-frame replay dereferences it
  * again), so it must stay valid as long as the slot's image does. One
  * per bit of the sync index mask, never moved. */
-static retro_vulkan_image vsync_descs[32];
-/* Images the frontend has finished with, offered back to the renderer
- * for the next frame's scanout instead of a fresh one each frame. */
-static std::vector<ImageHandle> spare_vsync_images;
+static retro_vulkan_image vsync_descs[PGS_SYNC_SLOTS_MAX];
 
-/* The slot the last image was handed over on; UINT32_MAX for none. */
-static uint32_t last_handed_slot = UINT32_MAX;
+/* The ring's images are Granite's, each pointer a reference */
+static void pgs_image_retain(void *image)
+{
+	static_cast<Vulkan::Image *>(image)->add_reference();
+}
+static void pgs_image_release(void *image)
+{
+	static_cast<Vulkan::Image *>(image)->release_reference();
+}
+static const pgs_image_ops pgs_image_refs = { pgs_image_retain, pgs_image_release };
 
 static void pgs_release_vsync_images()
 {
-	vsync_images.clear();
+	pgs_sync_ring_release(&vsync_ring, &pgs_image_refs);
 	memset(vsync_descs, 0, sizeof(vsync_descs));
-	spare_vsync_images.clear();
-	last_handed_slot = UINT32_MAX;
-}
-
-/* An image a slot gives up goes back for the next scanout only when no
- * other slot still holds it. */
-static void pgs_give_back(ImageHandle& image, uint32_t sync_slots)
-{
-	uint32_t i;
-	if (!image)
-		return;
-	for (i = 0; i < sync_slots; i++)
-		if (vsync_images[i] == image)
-		{
-			image.reset();
-			return;
-		}
-	/* One per slot is enough; past that the list is only holding sizes
-	 * the mode has moved away from. */
-	if (spare_vsync_images.size() > sync_slots)
-		spare_vsync_images.erase(spare_vsync_images.begin());
-	spare_vsync_images.push_back(std::move(image));
 }
 
 void pgs_set_hwrender_interface(retro_hw_render_interface_vulkan *iface)
@@ -377,10 +360,6 @@ bool GSRendererPGS::Init()
 	dev.set_context(*vulkan_ctx);
 	// We'll cycle through a lot of these.
 	dev.init_frame_contexts(12);
-	/* A slot per bit of the sync index mask, and a spare for each and one
-	 * more: room made here, so a VSync never grows them */
-	vsync_images.reserve(32);
-	spare_vsync_images.reserve(33);
 	load_pipelines();
 	dev.set_queue_lock([]() {
 	                     if (hw_render_iface)
@@ -659,7 +638,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 	// The scaling blur is technically a blur ...
 	info.adapt_to_internal_horizontal_resolution = GSConfig.PCRTCAntiBlur;
 	info.raw_circuit_scanout                     = true;
-	info.recycle                                 = &spare_vsync_images;
+	info.recycle                                 = &vsync_ring.spares;
 	info.high_resolution_scanout                 = options.high_resolution;
 	info.high_res_scanout_filtered               = options.high_res_filtered != 0;
 	info.high_res_scanout_full_field             = options.high_res_full_field != 0;
@@ -679,8 +658,8 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			PROFILE_SCOPE(ZONE_GS_HANDOVER);
 			/* The frontend's slot for this frame, and the wait that
 			 * says it is done with what the slot held before. Its
-			 * mask is a contiguous run of bits: the ring is sized to
-			 * it once and again if it grows. */
+			 * mask is a contiguous run of bits; the ring has room for
+			 * every one (pgs_scanout_images.c). */
 			uint32_t sync_index = hw_render_iface->get_sync_index(hw_render_iface->handle);
 			/* A mask, not a count: bit i set means index i can be
 			 * returned, so the slots needed are one past the highest set
@@ -688,22 +667,11 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * 0b111 needs three. Same as GSDeviceVK (2005b82dc). */
 			const uint32_t sync_slots = pgs_handover_sync_slots(
 					hw_render_iface->get_sync_index_mask(hw_render_iface->handle), &sync_index);
-			if (vsync_images.size() < sync_slots)
-				vsync_images.resize(sync_slots);
 			/* The slots the frontend went through since the last image
 			 * was handed over showed that image again - a frame it
 			 * repeated on its own, or a dupe - and hold it until they come
 			 * round, as its own slot does. */
-			if (last_handed_slot < sync_slots && vsync_images[last_handed_slot])
-			{
-				uint32_t i = (last_handed_slot + 1) % sync_slots;
-				for (; i != sync_index && i != last_handed_slot; i = (i + 1) % sync_slots)
-				{
-					ImageHandle shown = std::move(vsync_images[i]);
-					vsync_images[i] = vsync_images[last_handed_slot];
-					pgs_give_back(shown, sync_slots);
-				}
-			}
+			pgs_sync_ring_repeat(&vsync_ring, sync_slots, sync_index, &pgs_image_refs);
 			hw_render_iface->wait_sync_index(hw_render_iface->handle);
 
 			dev.flush_frame();
@@ -743,11 +711,9 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * wait above said the frontend is done with it; the one just
 			 * handed over stays until this slot comes round again. */
 			{
-				ImageHandle done = std::move(vsync_images[sync_index]);
-				vsync_images[sync_index] = vsync.image;
-				pgs_give_back(done, sync_slots);
+				pgs_image_ref handed = { vsync.image.release(), new_base_width, new_base_height };
+				pgs_sync_ring_hand_over(&vsync_ring, sync_slots, sync_index, handed, &pgs_image_refs);
 			}
-			last_handed_slot = sync_index;
 			last_base_width  = new_base_width;
 			last_base_height = new_base_height;
 			last_aspect      = geom.aspect_ratio;

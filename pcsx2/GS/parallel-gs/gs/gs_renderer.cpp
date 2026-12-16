@@ -4279,7 +4279,7 @@ bool GSRenderer::scanout_is_interlaced(const PrivRegisterState &priv, const VSyn
 }
 
 Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
-                                                      std::vector<Vulkan::ImageHandle> *recycle)
+                                                      pgs_image_spares *recycle)
 {
 	// The kept one first, then one the caller gave back, then a new one.
 	// Every user of these images starts from VK_IMAGE_LAYOUT_UNDEFINED, so
@@ -4291,17 +4291,12 @@ Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot,
 
 	if (recycle)
 	{
-		for (size_t i = 0, n = recycle->size(); i < n; i++)
+		// (its reference is the slot's now)
+		void *image = pgs_image_spares_take(recycle, info.width, info.height);
+		if (image)
 		{
-			Util::IntrusivePtr<Vulkan::Image> &img = (*recycle)[i];
-			if (img->get_width() == info.width && img->get_height() == info.height)
-			{
-				slot = std::move(img);
-				if (i + 1 != n)
-					img = std::move(recycle->back());
-				recycle->pop_back();
-				return slot;
-			}
+			slot = Vulkan::ImageHandle(static_cast<Vulkan::Image *>(image));
+			return slot;
 		}
 	}
 

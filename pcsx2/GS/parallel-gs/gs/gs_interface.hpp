@@ -197,8 +197,9 @@ struct VSyncInfo
 
 	// Images the caller has finished with, offered back: the scanout result
 	// is rendered into one of these when its size matches, instead of a fresh
-	// image every frame. Taken ones are removed from the list.
-	std::vector<Vulkan::ImageHandle> *recycle = nullptr;
+	// image every frame. Taken ones are removed from the list
+	// (pgs_scanout_images.c).
+	pgs_image_spares *recycle = nullptr;
 
 	// When using SSAA, attempt to scan out a higher resolution image based on the super samples.
 	// This only works well if the game is rendering 3D geometry directly to the frame buffer which is used to scanout.
