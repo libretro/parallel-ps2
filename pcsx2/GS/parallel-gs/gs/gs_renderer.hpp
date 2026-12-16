@@ -563,13 +563,13 @@ private:
 	Vulkan::BufferHandle create_vram_buffer(VkDeviceSize size, bool &host_visible);
 
 	void upload_texture(const TextureUpload &upload);
-	void bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
+	Vulkan::BufferBlockAllocation bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
 
 	bool bound_texture_has_array = false;
 	// Where this pass's textures start in the bound bindless set.
 	uint32_t bindless_base = 0;
 
-	void bind_frame_resources(const RenderPass &rp);
+	Vulkan::BufferBlockAllocation bind_frame_resources(const RenderPass &rp);
 	void bind_frame_resources_instanced(const RenderPass &rp, uint32_t instance, uint32_t num_primitives);
 	void allocate_scratch_buffers(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
 	void allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
@@ -578,7 +578,9 @@ private:
 	void dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 	void dispatch_single_sample_heuristic(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
-	void dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
+	void dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+	                               const Vulkan::BufferBlockAllocation &states,
+	                               const Vulkan::BufferBlockAllocation &tex_infos);
 	void dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 

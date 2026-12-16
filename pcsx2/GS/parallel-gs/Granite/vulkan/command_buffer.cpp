@@ -498,7 +498,7 @@ void CommandBuffer::set_program_layout(const PipelineLayout *layout)
 	VK_ASSERT(draw_state.push_range.offset == 0);
 }
 
-void *CommandBuffer::allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
+BufferBlockAllocation CommandBuffer::allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size)
 {
 	VK_ASSERT(size <= VULKAN_MAX_UBO_SIZE);
 	auto data = ubo_block.allocate(size);
@@ -508,7 +508,12 @@ void *CommandBuffer::allocate_constant_data(unsigned set, unsigned binding, VkDe
 		data = ubo_block.allocate(size);
 	}
 	set_uniform_buffer(set, binding, *data.buffer, data.offset, data.padded_size);
-	return data.host;
+	return data;
+}
+
+void *CommandBuffer::allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
+{
+	return allocate_constant_range(set, binding, size).host;
 }
 
 BufferBlockAllocation CommandBuffer::request_scratch_buffer_memory(VkDeviceSize size)

@@ -2192,11 +2192,18 @@ Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
 	}
 }
 
-void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
+Vulkan::BufferBlockAllocation GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 {
 	VK_ASSERT(rp.num_textures <= MaxTextures);
-	TexInfo *tex_infos = cmd.allocate_typed_constant_data<TexInfo>(
-			0, BINDING_TEXTURE_INFO, std::max<uint32_t>(1, rp.num_textures));
+	/* The pass's texture descriptions written once, into the binning's
+	 * constants (submitted before the shading, and where the texture
+	 * analysis reads them), and the shading bound to the same range */
+	const Vulkan::BufferBlockAllocation range = binning_cmd->allocate_constant_range(
+			0, BINDING_TEXTURE_INFO, std::max<uint32_t>(1, rp.num_textures) * sizeof(TexInfo));
+	TexInfo *tex_infos = reinterpret_cast<TexInfo *>(range.host);
+	for (uint32_t i = 0; i < rp.num_textures; i++)
+		tex_infos[i] = rp.textures[i].info;
+	cmd.set_uniform_buffer(0, BINDING_TEXTURE_INFO, *range.buffer, range.offset, range.padded_size);
 
 	bound_texture_has_array = false;
 
@@ -2210,7 +2217,6 @@ void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 			if (i < rp.num_textures)
 			{
 				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *rp.textures[i].view);
-				tex_infos[i] = rp.textures[i].info;
 				if (rp.textures[i].info.arrayed)
 					bound_texture_has_array = true;
 			}
@@ -2218,7 +2224,7 @@ void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, blank_texture->get_view());
 		}
 		bindless_base = 0;
-		return;
+		return range;
 	}
 
 	if (!bindless_allocator)
@@ -2227,7 +2233,7 @@ void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 	if (!bindless_allocator)
 	{
 		LOGE("Failed to allocate bindless set.\n");
-		return;
+		return range;
 	}
 
 	if (rp.num_textures == 0 && bindless_allocator->get_descriptor_set())
@@ -2235,7 +2241,7 @@ void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 		// Just bind dummy set and forget.
 		bindless_base = bindless_allocator->get_descriptor_base();
 		cmd.set_bindless(DESCRIPTOR_SET_IMAGES, bindless_allocator->get_descriptor_set());
-		return;
+		return range;
 	}
 
 	uint32_t to_allocate = std::max<uint32_t>(1, rp.num_textures);
@@ -2251,32 +2257,33 @@ void GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 		if (!bindless_allocator || !bindless_allocator->allocate_descriptors(to_allocate))
 		{
 			LOGE("Failed to allocate descriptors from a fresh set.\n");
-			return;
+			return range;
 		}
 	}
 
 	for (uint32_t i = 0; i < rp.num_textures; i++)
 	{
 		bindless_allocator->push_texture(*rp.textures[i].view);
-		tex_infos[i] = rp.textures[i].info;
 		if (rp.textures[i].info.arrayed)
 			bound_texture_has_array = true;
 	}
 	bindless_allocator->update();
 	bindless_base = bindless_allocator->get_descriptor_base();
 	cmd.set_bindless(DESCRIPTOR_SET_IMAGES, bindless_allocator->get_descriptor_set());
+	return range;
 }
 
-void GSRenderer::bind_frame_resources(const RenderPass &rp)
+Vulkan::BufferBlockAllocation GSRenderer::bind_frame_resources(const RenderPass &rp)
 {
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	memcpy(cmd.allocate_typed_constant_data<StateVector>(
-		       0, BINDING_STATE_VECTORS, std::max<uint32_t>(1, rp.num_states)),
-	       rp.states, rp.num_states * sizeof(StateVector));
-	memcpy(triangle_setup_cmd->allocate_typed_constant_data<StateVector>(
-		       0, BINDING_STATE_VECTORS, std::max<uint32_t>(1, rp.num_states)),
-	       rp.states, rp.num_states * sizeof(StateVector));
+	/* The state vectors written once, into triangle setup's constants
+	 * (submitted before the texture analysis and the shading), and those
+	 * bound to the same range */
+	const Vulkan::BufferBlockAllocation states = triangle_setup_cmd->allocate_constant_range(
+			0, BINDING_STATE_VECTORS, std::max<uint32_t>(1, rp.num_states) * sizeof(StateVector));
+	memcpy(states.host, rp.states, rp.num_states * sizeof(StateVector));
+	cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
 
 	cmd.set_storage_buffer(0, BINDING_CLUT, *buffers.clut);
 	cmd.set_sampler(0, BINDING_SAMPLER_NEAREST, Vulkan::StockSampler::NearestWrap);
@@ -2316,19 +2323,24 @@ void GSRenderer::bind_frame_resources(const RenderPass &rp)
 	commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexPosition), buffers.pos_scratch);
 	commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexAttribute), buffers.attr_scratch);
 	commit_attribute_scratch(rp.num_primitives * sizeof(PrimitiveAttribute), buffers.prim_scratch);
+	return states;
 }
 
 void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t instance, uint32_t num_primitives)
 {
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	GlobalConstants constants = {};
-
 	const RenderPass::Instance &inst = rp.instances[instance];
 
 	uint32_t hier_binning = get_target_hierarchical_binning(
 			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
 
+	/* Written in place, once, into the binning's constants (submitted
+	 * before the shading), and the shading bound to the same range */
+	const Vulkan::BufferBlockAllocation range =
+			binning_cmd->allocate_constant_range(0, BINDING_CONSTANTS, sizeof(GlobalConstants));
+	GlobalConstants &constants = *reinterpret_cast<GlobalConstants *>(range.host);
+	constants = {};
 	constants.base_pixel.x = int(inst.base_x);
 	constants.base_pixel.y = int(inst.base_y);
 	constants.coarse_tile_size_log2 = int(rp.coarse_tile_size_log2);
@@ -2339,8 +2351,7 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 	constants.fb_page_stride = int(inst.fb.frame.desc.FBW);
 	constants.bindless_base = int(bindless_base);
 
-	*cmd.allocate_typed_constant_data<GlobalConstants>(0, BINDING_CONSTANTS, 1) = constants;
-	*binning_cmd->allocate_typed_constant_data<GlobalConstants>(0, BINDING_CONSTANTS, 1) = constants;
+	cmd.set_uniform_buffer(0, BINDING_CONSTANTS, *range.buffer, range.offset, range.padded_size);
 }
 
 void GSRenderer::allocate_scratch_buffers(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
@@ -3512,8 +3523,8 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	bind_textures(cmd, rp);
-	bind_frame_resources(rp);
+	const Vulkan::BufferBlockAllocation tex_infos = bind_textures(cmd, rp);
+	const Vulkan::BufferBlockAllocation states = bind_frame_resources(rp);
 	allocate_scratch_buffers(cmd, rp);
 
 	if (device->consumes_debug_markers())
@@ -3536,7 +3547,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	{
 		if (device->consumes_debug_markers())
 			begin_region(*binning_cmd, "Texture analysis %u", rp.label_key);
-		dispatch_texture_analysis(*binning_cmd, rp);
+		dispatch_texture_analysis(*binning_cmd, rp, states, tex_infos);
 		if (device->consumes_debug_markers())
 			binning_cmd->end_region();
 		texture_analysis.clear();
@@ -3738,7 +3749,9 @@ uint32_t GSRenderer::update_palette_cache(const PaletteUploadDescriptor &desc)
 	return next_clut_instance;
 }
 
-void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
+void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+                                           const Vulkan::BufferBlockAllocation &states,
+                                           const Vulkan::BufferBlockAllocation &tex_infos)
 {
 	cmd.enable_subgroup_size_control(false);
 	cmd.set_specialization_constant_mask(0);
@@ -3747,15 +3760,10 @@ void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const Ren
 	       texture_analysis.data(),
 	       texture_analysis.size() * sizeof(TextureAnalysis));
 
-	memcpy(cmd.allocate_typed_constant_data<StateVector>(
-			       0, BINDING_STATE_VECTORS, std::max<uint32_t>(1, rp.num_states)),
-	       rp.states, rp.num_states * sizeof(StateVector));
-
-	VK_ASSERT(rp.num_textures <= MaxTextures);
-	TexInfo *tex_infos = cmd.allocate_typed_constant_data<TexInfo>(
-			0, BINDING_TEXTURE_INFO, std::max<uint32_t>(1, rp.num_textures));
-	for (uint32_t i = 0; i < rp.num_textures; i++)
-		tex_infos[i] = rp.textures[i].info;
+	/* The pass's state vectors and texture descriptions as triangle setup
+	 * and the shading have them, not copied again */
+	cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
+	cmd.set_uniform_buffer(0, BINDING_TEXTURE_INFO, *tex_infos.buffer, tex_infos.offset, tex_infos.padded_size);
 
 	uint32_t ssaa_sample_offset = 0;
 	for (uint32_t i = 0; i < rp.num_instances; i++)

@@ -193,6 +193,10 @@ public:
 	void push_constants(const void *data, VkDeviceSize offset, VkDeviceSize range);
 
 	void *allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size);
+	// The same, with where it went: another command buffer of this frame,
+	// submitted after this one, can bind the range as it is instead of
+	// copying the data into its own (this one's end flushes it).
+	BufferBlockAllocation allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size);
 
 	template <typename T>
 	T *allocate_typed_constant_data(unsigned set, unsigned binding, unsigned count)
