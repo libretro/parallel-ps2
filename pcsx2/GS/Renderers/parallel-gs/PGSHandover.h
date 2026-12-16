@@ -50,6 +50,15 @@ uint32_t pgs_handover_sync_slots(uint32_t mask, uint32_t *index);
 float pgs_handover_aspect(int widescreen, uint32_t internal_width, uint32_t mode_width, uint32_t internal_height,
 	uint32_t mode_height);
 
+/* The super-sampling the option @setting (0..7, past 7 taken as 7) asks
+ * for: its samples a pixel (1 to 32), in *@ordered whether on the
+ * ordered grid. 0 to 2 are 1x to 4x, 3 the ordered 4x, 4 and 5 8x and
+ * 16x; 6 is the ordered 16x grid, the one layout that resolves two
+ * position bits an axis, which the 4x high-res scanout needs, and 7 the
+ * ordered 4x8, with a third row bit for the full-field-height scanout of
+ * field-rendered games. */
+uint32_t pgs_handover_super_sampling(uint32_t setting, int *ordered);
+
 #ifdef __cplusplus
 }
 #endif

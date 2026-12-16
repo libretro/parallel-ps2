@@ -308,37 +308,29 @@ void GSRendererPGS::save_pipelines()
 	free(out);
 }
 
-struct ParsedSuperSampling
+/* The super-sampling the option asks for (PGSHandover.c) */
+static ParallelGS::SuperSampling pgs_super_sampling_option(bool *ordered)
 {
-	SuperSampling super_sampling;
-	bool ordered;
-};
+	int grid;
+	const uint32_t samples = pgs_handover_super_sampling(GSConfig.PGSSuperSampling, &grid);
+	*ordered = grid != 0;
+	return ParallelGS::SuperSampling(samples);
+}
 
-static ParsedSuperSampling parse_super_sampling_options(u8 super_sampling)
+/* The options' hacks, at init and when they change */
+static ParallelGS::Hacks pgs_hacks_option()
 {
-	ParsedSuperSampling parsed = {};
-
-	if (super_sampling > 7)
-		super_sampling = 7;
-
-	// Setting 6 is the ordered 16x grid: the only layout that resolves
-	// two position bits per axis, which the 4x high-res scanout needs.
-	// Setting 7 is the ordered 4x8 grid, with a third row bit for the
-	// full-field-height scanout of field-rendered games.
-	if (super_sampling >= 6)
-	{
-		parsed.ordered = true;
-		parsed.super_sampling = super_sampling == 7 ? SuperSampling::X32 : SuperSampling::X16;
-		return parsed;
-	}
-
-	parsed.ordered = super_sampling == 3;
-
-	if (super_sampling >= 3)
-		super_sampling--;
-	parsed.super_sampling = SuperSampling(1u << super_sampling);
-
-	return parsed;
+	ParallelGS::Hacks hacks;
+	hacks.disable_mipmaps = GSConfig.PGSDisableMipmaps != 0;
+	hacks.backbuffer_promotion = GSConfig.PGSSharpBackbuffer != 0;
+	/* Honor the unsynchronized-readback download mode for parallel-GS,
+	 * mirroring how the other renderers treat HWDownloadMode. Without
+	 * this, every GS->host transfer (e.g. memory-card save images)
+	 * forces a full GPU flush + wait_timeline stall in init_transfer,
+	 * which serialises the GS and EE threads via WaitGS and tanks the
+	 * frame rate on readback-heavy screens. */
+	hacks.unsynced_readbacks = GSConfig.HWDownloadMode >= GS_DOWNLOAD_UNSYNCHRONIZED;
+	return hacks;
 }
 
 bool GSRendererPGS::Init()
@@ -372,9 +364,7 @@ bool GSRendererPGS::Init()
 	opts.vram_size = LRPS2_TEST_PGS_VRAM_BYTES;
 #endif
 
-	auto parsed                 = parse_super_sampling_options(GSConfig.PGSSuperSampling);
-	opts.super_sampling         = parsed.super_sampling;
-	opts.ordered_super_sampling = parsed.ordered;
+	opts.super_sampling         = pgs_super_sampling_option(&opts.ordered_super_sampling);
 	opts.dynamic_super_sampling = true;
 	opts.super_sampled_textures = GSConfig.PGSSuperSampleTextures != 0;
 	opts.prebuild               = pipeline_list;
@@ -385,21 +375,13 @@ bool GSRendererPGS::Init()
 		return false;
 	pipelines_persist = true;
 
+	/* (all three as set, so UpdateConfig sets the rate again only when
+	 * one of them changes) */
 	current_super_sampling         = opts.super_sampling;
 	current_ordered_super_sampling = opts.ordered_super_sampling;
+	current_super_sample_textures  = opts.super_sampled_textures;
 
-	Hacks hacks;
-	hacks.disable_mipmaps = GSConfig.PGSDisableMipmaps;
-	hacks.backbuffer_promotion = GSConfig.PGSSharpBackbuffer != 0;
-	/* Honor the unsynchronized-readback download mode for parallel-GS,
-	 * mirroring how the other renderers treat HWDownloadMode. Without
-	 * this, every GS->host transfer (e.g. memory-card save images)
-	 * forces a full GPU flush + wait_timeline stall in init_transfer,
-	 * which serialises the GS and EE threads via WaitGS and tanks the
-	 * frame rate on readback-heavy screens. */
-	hacks.unsynced_readbacks =
-		(GSConfig.HWDownloadMode >= GS_DOWNLOAD_UNSYNCHRONIZED);
-	iface.set_hacks(hacks);
+	iface.set_hacks(pgs_hacks_option());
 
 	return true;
 }
@@ -411,23 +393,20 @@ void GSRendererPGS::Reset(bool /*hardware_reset*/)
 
 void GSRendererPGS::UpdateConfig()
 {
-	auto parsed = parse_super_sampling_options(GSConfig.PGSSuperSampling);
+	bool ordered;
+	const ParallelGS::SuperSampling super_sampling = pgs_super_sampling_option(&ordered);
+	const bool textures = GSConfig.PGSSuperSampleTextures != 0;
 
-	if (parsed.super_sampling != current_super_sampling || parsed.ordered != current_ordered_super_sampling ||
-	    current_super_sample_textures != bool(GSConfig.PGSSuperSampleTextures))
+	if (super_sampling != current_super_sampling || ordered != current_ordered_super_sampling ||
+	    textures != current_super_sample_textures)
 	{
-		iface.set_super_sampling_rate(parsed.super_sampling, parsed.ordered, GSConfig.PGSSuperSampleTextures != 0);
-		current_super_sampling = parsed.super_sampling;
-		current_ordered_super_sampling = parsed.ordered;
-		current_super_sample_textures = bool(GSConfig.PGSSuperSampleTextures);
+		iface.set_super_sampling_rate(super_sampling, ordered, textures);
+		current_super_sampling = super_sampling;
+		current_ordered_super_sampling = ordered;
+		current_super_sample_textures = textures;
 	}
 
-	Hacks hacks;
-	hacks.disable_mipmaps = GSConfig.PGSDisableMipmaps != 0;
-	hacks.backbuffer_promotion = GSConfig.PGSSharpBackbuffer != 0;
-	hacks.unsynced_readbacks =
-		(GSConfig.HWDownloadMode >= GS_DOWNLOAD_UNSYNCHRONIZED);
-	iface.set_hacks(hacks);
+	iface.set_hacks(pgs_hacks_option());
 }
 
 int GSRendererPGS::GetSaveStateSize() const

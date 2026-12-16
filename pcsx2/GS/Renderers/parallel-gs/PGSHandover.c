@@ -44,6 +44,17 @@ void pgs_handover_scanout_options(uint32_t field, int interlace_mode, uint32_t h
 	out->high_res_full_field = high_res >= 4;
 }
 
+uint32_t pgs_handover_super_sampling(uint32_t setting, int *ordered)
+{
+	if (setting >= 6)
+	{
+		*ordered = 1;
+		return setting == 6 ? 16u : 32u;
+	}
+	*ordered = setting == 3;
+	return 1u << (setting >= 3 ? setting - 1 : setting);
+}
+
 void pgs_handover_rr5_display(uint32_t width, uint64_t *display1, uint64_t *display2)
 {
 	/* DISPLAY: DX 0:12, DY 12:11, MAGH 23:4, MAGV 27:2, DW 32:12, DH 44:11 */

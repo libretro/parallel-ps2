@@ -2,7 +2,8 @@
 // (reference.hpp): the scanout options for every Deinterlacing and
 // High-Res Scanout value, Ridge Racer V's widened display over random
 // register contents, the sync slots for every mask shape and the
-// aspect ratio, bit for bit.
+// aspect ratio, bit for bit; and the super-sampling option's samples and
+// grid for every setting.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,15 @@ int main(int argc, char **argv)
 				          (o.high_res_full_field == 0 || o.high_res_full_field == 1),
 				      "options field %u mode %d hr %u", field, mode, hr);
 			}
+
+	for (unsigned setting = 0; setting < 256; setting++)
+	{
+		const ref::ParsedSuperSampling want = ref::parse_super_sampling_options(ref::u8(setting));
+		int ordered = -1;
+		const uint32_t got = pgs_handover_super_sampling(setting, &ordered);
+		CHECK(uint32_t(want.super_sampling) == got && want.ordered == (ordered != 0) && (ordered == 0 || ordered == 1),
+		      "super sampling %u", setting);
+	}
 
 	static const unsigned widths[] = { 720, 800, 854, 960, 1280, 2047, 2048, 4095 };
 	for (int i = 0; i < iters; i++)

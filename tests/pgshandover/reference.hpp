@@ -104,4 +104,40 @@ static inline float aspect(int setting_hint_widescreen, const VSync &vsync)
 			geom.aspect_ratio *= horizontal_scanout_ratio / vertical_scanout_ratio;
 	return geom.aspect_ratio;
 }
+
+/* (parse_super_sampling_options, cut from git too) */
+enum class SuperSampling { X1 = 1, X2 = 2, X4 = 4, X8 = 8, X16 = 16, X32 = 32 };
+typedef uint8_t u8;
+struct ParsedSuperSampling
+{
+	SuperSampling super_sampling;
+	bool ordered;
+};
+
+static ParsedSuperSampling parse_super_sampling_options(u8 super_sampling)
+{
+	ParsedSuperSampling parsed = {};
+
+	if (super_sampling > 7)
+		super_sampling = 7;
+
+	// Setting 6 is the ordered 16x grid: the only layout that resolves
+	// two position bits per axis, which the 4x high-res scanout needs.
+	// Setting 7 is the ordered 4x8 grid, with a third row bit for the
+	// full-field-height scanout of field-rendered games.
+	if (super_sampling >= 6)
+	{
+		parsed.ordered = true;
+		parsed.super_sampling = super_sampling == 7 ? SuperSampling::X32 : SuperSampling::X16;
+		return parsed;
+	}
+
+	parsed.ordered = super_sampling == 3;
+
+	if (super_sampling >= 3)
+		super_sampling--;
+	parsed.super_sampling = SuperSampling(1u << super_sampling);
+
+	return parsed;
+}
 }
