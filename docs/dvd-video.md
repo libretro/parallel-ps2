@@ -61,7 +61,13 @@ movie data. Ordinary game-disc readers keep their original operations.
 Loading content does not write or change the drive's persistent region
 settings.
 
-Physical-disc key preparation and core sector transformation have been
-tested on hardware. Actual guest Sony DVD Player movie playback remains
-unverified without matching player
-firmware and MagicGate keys.
+Physical-disc preparation, sector transformation and Sony DVD Player
+playback have been tested on Windows with an SCPH-70004 BIOS and DVD Player
+3.10 ROM. With external retail MagicGate material configured, the inserted
+commercial DVD reached its interactive menu and main feature. Chapter
+advance and Sony pause/resume worked; per-process Windows audio metering
+confirmed nonzero movie output, silence during pause, then output on resume.
+
+This validates that configuration, not every BIOS or DVD. Matching player
+firmware and appropriate MagicGate material remain necessary. Keep partial
+or DVD-only key configurations separate from ordinary game and arcade setups.
