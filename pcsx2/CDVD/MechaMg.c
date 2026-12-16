@@ -27,6 +27,7 @@
 #include "../SaveState.h"
 #include "MgDes.h"
 #include "MechaMg.h"
+#include "MechaMgProfile.h"
 
 enum
 {
@@ -141,6 +142,8 @@ typedef struct MechaMg
 } MechaMg;
 
 static MechaMg s_mg;
+/* Profile capability is configuration, like keys: never serialized. */
+static bool s_dvd_only;
 
 /* Card IDs from the user's files, per SIO slot; kept apart from s_mg,
  * which a reset clears, as they belong to the card images. */
@@ -265,20 +268,55 @@ void mecha_mg_set_keys(const MechaMgKeyStore* ks, const MechaMgIds* ids)
 
 static bool read_key_file(const char* dir, const char* name, u8* out, int size)
 {
-	char path[PATH_MAX_LENGTH];
-	void* buf = NULL;
-	int64_t len = 0;
+	char path[PCSX2_PATH_MAX];
+	RFILE* stream;
+	int64_t len;
 	bool ok;
 
 	fill_pathname_join(path, dir, name, sizeof(path));
-	if (!path_is_valid(path) || !filestream_read_file(path, &buf, &len))
+	stream = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+	if (!stream)
 		return false;
+	len = filestream_get_size(stream);
 	ok = (len == size);
 	if (ok)
-		memcpy(out, buf, (size_t)size);
+		ok = filestream_read(stream, out, size) == size && !filestream_error(stream);
 	else
 		log_cb(RETRO_LOG_WARN, "[MG] %s is %d bytes, not %d; MagicGate keys not loaded\n", path, (int)len, size);
-	free(buf);
+	if (filestream_close(stream)) ok = false;
+	return ok;
+}
+
+static bool key_file_exists(const char* dir, const char* name)
+{
+	char path[PCSX2_PATH_MAX];
+	fill_pathname_join(path, dir, name, sizeof(path));
+	return path_is_valid(path);
+}
+
+static int profile_byte(void* context)
+{
+	return filestream_getc((RFILE*)context);
+}
+
+static bool read_decoded_profile(const char* dir, const char* name, MechaMgKeyStore* ks, bool dvd_only)
+{
+	char path[PCSX2_PATH_MAX];
+	RFILE* stream;
+	unsigned long line;
+	const char* missing;
+	bool ok;
+	fill_pathname_join(path, dir, name, sizeof(path));
+	stream = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
+	if (!stream) { log_cb(RETRO_LOG_ERROR, "[MG] Cannot open %s\n", name); return false; }
+	ok = mg_profile_parse(stream, profile_byte, ks, dvd_only, &line, &missing) != 0;
+	if (filestream_error(stream)) ok = false;
+	if (filestream_close(stream)) ok = false;
+	if (!ok)
+	{
+		if (missing) log_cb(RETRO_LOG_ERROR, "[MG] %s: missing field %s\n", name, missing);
+		else log_cb(RETRO_LOG_ERROR, "[MG] %s: invalid input/read error near line %lu\n", name, line);
+	}
 	return ok;
 }
 
@@ -300,23 +338,61 @@ void mecha_mg_set_arcade(bool arcade, const u8* kelf07_kbit, const u8* kelf07_kc
 
 bool mecha_mg_load_keys(const char* dir, int mode, const MechaMgIds* ids)
 {
+	return mecha_mg_load_keys_for_disc(dir, mode, ids, false);
+}
+
+bool mecha_mg_load_keys_for_disc(const char* dir, int mode, const MechaMgIds* ids, bool dvd_video)
+{
 	u8 enc_store[MECHA_MG_ENC_KEYSTORE_SIZE];
 	u8 card_store[MECHA_MG_CARD_KEYSTORE_SIZE];
 	u8 store_key[MECHA_MG_KEYSTORE_KEY_SIZE];
 	u8 kbit[MECHA_MG_KELF07_KEY_SIZE], kc[MECHA_MG_KELF07_KEY_SIZE];
 	bool have07 = false;
+	bool legacy, dvd_only = false;
+	const char* profile = NULL;
 	MechaMgKeyStore ks;
 
-	if (!read_key_file(dir, MECHA_MG_ENC_KEYSTORE_FILE, enc_store, sizeof(enc_store)) ||
-		!read_key_file(dir, MECHA_MG_CARD_KEYSTORE_FILE, card_store, sizeof(card_store)) ||
-		!read_key_file(dir, MECHA_MG_KEYSTORE_KEY_FILE, store_key, sizeof(store_key)))
+	mecha_mg_set_keys(NULL, ids);
+	if (strlen(dir) + 64 > PCSX2_PATH_MAX)
 	{
-		mecha_mg_set_keys(NULL, ids);
+		log_cb(RETRO_LOG_ERROR, "[MG] BIOS directory path too long for key filenames\n");
 		return false;
 	}
-
-	mecha_mg_decode_keystore(&ks, enc_store, card_store, store_key, mode);
+	legacy = key_file_exists(dir, MECHA_MG_ENC_KEYSTORE_FILE) ||
+		key_file_exists(dir, MECHA_MG_CARD_KEYSTORE_FILE) || key_file_exists(dir, MECHA_MG_KEYSTORE_KEY_FILE);
+	if (legacy)
+	{
+		if (!read_key_file(dir, MECHA_MG_ENC_KEYSTORE_FILE, enc_store, sizeof(enc_store)) ||
+			!read_key_file(dir, MECHA_MG_CARD_KEYSTORE_FILE, card_store, sizeof(card_store)) ||
+			!read_key_file(dir, MECHA_MG_KEYSTORE_KEY_FILE, store_key, sizeof(store_key)))
+		{
+			log_cb(RETRO_LOG_ERROR, "[MG] Incomplete, unreadable or invalid legacy keystore; decoded profiles not substituted\n");
+			goto fail;
+		}
+		mecha_mg_decode_keystore(&ks, enc_store, card_store, store_key, mode);
+	}
+	else
+	{
+		if (mode == MECHA_MG_MODE_RETAIL) profile = MECHA_MG_RETAIL_PROFILE_FILE;
+		else if (mode == MECHA_MG_MODE_ARCADE) profile = MECHA_MG_ARCADE_PROFILE_FILE;
+		if (profile && key_file_exists(dir, profile))
+		{
+			if (!read_decoded_profile(dir, profile, &ks, false)) goto fail;
+		}
+		else if (mode == MECHA_MG_MODE_RETAIL && dvd_video && key_file_exists(dir, MECHA_MG_DVD_PROFILE_FILE))
+		{
+			profile = MECHA_MG_DVD_PROFILE_FILE;
+			dvd_only = true;
+			if (!read_decoded_profile(dir, profile, &ks, true)) goto fail;
+		}
+		else
+		{
+			if (dvd_video) log_cb(RETRO_LOG_WARN, "[MG] Sony DVD Player needs compatible firmware and user-supplied MagicGate material; no matching profile found\n");
+			goto fail;
+		}
+	}
 	mecha_mg_set_keys(&ks, ids);
+	s_dvd_only = dvd_only;
 	if (mode == MECHA_MG_MODE_ARCADE)
 	{
 		/* Missing is fine (none then); a file there of the wrong size
@@ -329,10 +405,20 @@ bool mecha_mg_load_keys(const char* dir, int mode, const MechaMgIds* ids)
 	}
 	memset(&ks, 0, sizeof(ks));
 	memset(store_key, 0, sizeof(store_key));
+	memset(enc_store, 0, sizeof(enc_store));
+	memset(card_store, 0, sizeof(card_store));
+	if (profile) log_cb(RETRO_LOG_INFO, "[MG] Decoded profile %s loaded%s (syntax checked; authenticity not established)\n",
+		profile, dvd_only ? "; DVD-only, console-bound/card KELFs disabled" : "");
 	log_cb(RETRO_LOG_INFO, "[MG] MagicGate keys loaded from %s (%s%s)\n", dir,
 		mode == MECHA_MG_MODE_ARCADE ? "arcade" : "retail",
 		have07 ? ", with application type 0x07 keys" : "");
 	return true;
+fail:
+	memset(&ks, 0, sizeof(ks));
+	memset(store_key, 0, sizeof(store_key));
+	memset(enc_store, 0, sizeof(enc_store));
+	memset(card_store, 0, sizeof(card_store));
+	return false;
 }
 
 bool mecha_mg_keyed(void)
@@ -432,6 +518,8 @@ static u16 decrypt_kelf_header(const MechaMgIds* ids)
 		return kelf_fail(0x81);
 
 	flags = rd16(d + 24);
+	if (s_dvd_only && (s_mg.mode != 0 || (flags & 2)))
+		return kelf_fail(0x81);
 	ban_count = rd16(d + 26);
 	header_size = MG_KELF_HEADER_SIZE + MG_KELF_BAN_SIZE * ban_count;
 	if (header_size > size)
@@ -965,7 +1053,7 @@ int mecha_mg_scmd(u8 cmd, const u8* param, int param_cnt, u8* result, const Mech
 				s_mg.mode3_key_index = param[4];
 				s_mg.data_in_off = 0;
 				/* The card key slot indexes a 16-entry table in modes 1-3. */
-				if (s_mg.mode <= 3 && s_mg.data_size <= MG_DATA_MAX &&
+				if ((!s_dvd_only || s_mg.mode == 0) && s_mg.mode <= 3 && s_mg.data_size <= MG_DATA_MAX &&
 					(s_mg.mode == 0 || (s_mg.card_key_slot < MG_CARD_KEY_SLOTS &&
 						(s_mg.mode != 3 || s_mg.mode3_key_index < MG_CARD_KEY_SLOTS))))
 				{
@@ -1156,6 +1244,7 @@ bool mecha_mg_card_put(int slot, u8 mode, const u8 in[8])
 void mecha_mg_reset(void)
 {
 	memset(&s_mg, 0, sizeof(s_mg));
+	s_dvd_only = false;
 }
 
 bool mecha_mg_freeze(SaveStateBase* s)
@@ -1209,6 +1298,11 @@ bool mecha_mg_freeze(SaveStateBase* s)
 
 	if (SaveState_IsLoading(s))
 	{
+		if (s_dvd_only && (s_mg.mode != 0 || (rd16(s_mg.kelf_header + 24) & 2)))
+		{
+			s_mg.state = MG_STATE_READY;
+			return false;
+		}
 		/* Every offset into data[] is bounded at run time by the commands
 		 * that set it; a state is held to the same bounds. */
 		if (s_mg.data_size > MG_DATA_MAX || s_mg.data_in_off > MG_DATA_MAX ||

@@ -30,7 +30,7 @@ BIOS file, not from a separate key search directory:
 | `mg_card_keystore.bin` | 96 bytes |
 | `mg_keystore_key.bin` | 16 bytes |
 
-All three are needed to enable the keyed path. They must contain suitable
+All three are needed when using this legacy container format. They must contain suitable
 console key material; filenames and correct sizes alone do not establish
 compatibility. Missing or incorrectly sized files leave the existing fixed
 MagicGate replies in use. Retail BIOSes select the retail key set; COH-H
@@ -43,6 +43,44 @@ Users who already have decoded retail key material can build the standalone
 loader files locally. The converter includes no console keys or firmware.
 Its explicit partial DVD-only mode must use a separate DVD configuration;
 it does not produce a complete hardware dump or universal console key set.
+
+## Direct decoded profiles
+
+The core can read the converter's named hexadecimal input directly, without
+generating or writing any binary keystore files. Put one of these files
+beside the selected BIOS:
+
+| Filename | Selected for | Required fields |
+| --- | --- | --- |
+| `mg_retail_keys.txt` | Retail BIOS | All fields |
+| `mg_arcade_keys.txt` | Arcade BIOS | All fields; arcade values |
+| `mg_dvd_keys.txt` | Retail BIOS with DVD-Video content | All except the four `icvps2...` fields |
+
+Use the [converter's input format](../tools/mg-key-convert/README.md#supply-the-input)
+and blank template. The core and converter share the same bounded streaming
+parser. Blank optional entries must be removed, not left empty. This checks
+format and completeness; it cannot establish that the values are authentic
+or compatible. No secrets or firmware are built in or downloaded.
+
+Existing binary keystores take priority. If **any** of the three legacy
+files exists, the complete valid set is required; incomplete or malformed
+legacy input is never silently replaced by a decoded profile. A matching
+complete decoded profile takes priority over the DVD-only profile, and an
+invalid complete profile blocks that fallback. Errors name files/fields in
+the RetroArch log without printing key values. Arcade profiles retain the
+separate application-type `0x07` requirements described above.
+
+The DVD-only profile is ignored for games and arcade BIOSes. It permits
+unbound mode-0 player KELFs only; card-bound modes and console-binding flags
+are explicitly refused, including incompatible loaded MagicGate states.
+Its capability restriction remains in effect even if all optional fields
+are supplied. Use a complete profile for broader emulation. Existing legacy
+containers have no partial-profile marker and retain their prior behavior;
+keep converter-generated partial containers in a separate DVD configuration.
+
+Keep text profiles private: they contain decoded key material. Import occurs
+at console reset before guest execution and does not create converted files
+or perform host file I/O during individual MagicGate commands.
 
 Regression checks load 88 catalog BIOS images and four existing BIOS
 images on Linux and Windows with unchanged version/region metadata. This

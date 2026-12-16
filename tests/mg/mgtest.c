@@ -15,6 +15,7 @@
 
 #include "MgDes.h"
 #include "MechaMg.h"
+#include "MechaMgProfile.h"
 #include "SaveState.h"
 #include "common/Pcsx2Defs.h"
 
@@ -994,6 +995,153 @@ static void test_files(const char* dir)
 	test_files_arcade(dir);
 }
 
+static int test_profile_byte(void* context)
+{
+	return fgetc((FILE*)context);
+}
+
+static void put_profile(const char* dir, const char* name, bool partial)
+{
+	char path[1024];
+	FILE* f;
+	size_t i, j;
+	unsigned long line;
+	const char* missing;
+	MechaMgKeyStore parsed;
+	const u8* raw = (const u8*)&s_ks;
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	f = fopen(path, "wb");
+	CHECK(f != NULL, "create synthetic decoded profile");
+	if (!f) return;
+	for (i = 0; i < MG_PROFILE_FIELD_COUNT; i++)
+	{
+		if (partial && mg_profile_fields[i].optional) continue;
+		fprintf(f, "%s=", mg_profile_fields[i].name);
+		for (j = 0; j < mg_profile_fields[i].size; j++)
+			fprintf(f, "%02x", raw[mg_profile_fields[i].offset + j]);
+		fprintf(f, "\n");
+	}
+	CHECK(fclose(f) == 0, "finish synthetic decoded profile");
+	f = fopen(path, "rb");
+	CHECK(f != NULL, "reopen synthetic decoded profile");
+	if (!f) return;
+	CHECK(mg_profile_parse(f, test_profile_byte, &parsed, partial, &line, &missing),
+		"shared parser accepts the synthetic profile");
+	for (i = 0; i < MG_PROFILE_FIELD_COUNT; i++)
+	{
+		if (partial && mg_profile_fields[i].optional) continue;
+		CHECK(memcmp((const u8*)&parsed + mg_profile_fields[i].offset,
+			raw + mg_profile_fields[i].offset, mg_profile_fields[i].size) == 0,
+			"shared parser preserves supplied field bytes");
+	}
+	fclose(f);
+}
+
+static void test_decoded_profiles(const char* dir)
+{
+	static const u32 sizes[NBLK] = {24, 16, 40};
+	static const u32 bflags[NBLK] = {3, 2, 1};
+	u8 plain[NBLK][64], content[NBLK][64], kelf[0x800], enc[1024], cards[96], key[16];
+	u8 res[16], params[5] = {1, 0, 0, 0, 0};
+	u8 pair[32];
+	SaveStateBase state;
+	u8* saved;
+	size_t saved_size;
+	int i, size;
+
+	drop_file(dir, MECHA_MG_ENC_KEYSTORE_FILE);
+	drop_file(dir, MECHA_MG_CARD_KEYSTORE_FILE);
+	drop_file(dir, MECHA_MG_KEYSTORE_KEY_FILE);
+	fill((u8*)&s_ks, sizeof(s_ks));
+	for (i = 0; i < NBLK; i++) fill(plain[i], sizeof(plain[i]));
+	size = build_kelf(kelf, plain, sizes, bflags, content, 0, NULL, NULL, NULL);
+	put_profile(dir, MECHA_MG_RETAIL_PROFILE_FILE, false);
+	CHECK(mecha_mg_load_keys(dir, MECHA_MG_MODE_RETAIL, &s_ids) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"decoded complete retail profile decrypts authenticated content");
+	CHECK(!mecha_mg_load_keys(dir, MECHA_MG_MODE_ARCADE, &s_ids),
+		"retail decoded profile is not substituted for arcade keys");
+	put_profile(dir, MECHA_MG_ARCADE_PROFILE_FILE, false);
+	CHECK(mecha_mg_load_keys(dir, MECHA_MG_MODE_ARCADE, &s_ids) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"decoded complete arcade profile decrypts ordinary KELF");
+	fill(pair, sizeof(pair));
+	s_kelf_app_type = MECHA_MG_KELF07_APP_TYPE;
+	s_kelf_keys = pair;
+	size = build_kelf(kelf, plain, sizes, bflags, content, 0, NULL, NULL, NULL);
+	s_kelf_keys = NULL;
+	s_kelf_app_type = 0;
+	put_file(dir, MECHA_MG_KELF07_KBIT_FILE, pair, 16);
+	put_file(dir, MECHA_MG_KELF07_KC_FILE, pair + 16, 16);
+	CHECK(mecha_mg_load_keys(dir, MECHA_MG_MODE_ARCADE, &s_ids) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"decoded arcade profile retains application-type 0x07 key support");
+	drop_file(dir, MECHA_MG_KELF07_KBIT_FILE);
+	drop_file(dir, MECHA_MG_KELF07_KC_FILE);
+	drop_file(dir, MECHA_MG_ARCADE_PROFILE_FILE);
+	size = build_kelf(kelf, plain, sizes, bflags, content, 0, NULL, NULL, NULL);
+	CHECK(mecha_mg_load_keys(dir, MECHA_MG_MODE_RETAIL, &s_ids), "restore complete retail profile");
+	scmd(0x80, (const u8*)"\0", 1, res);
+	params[0] = 3;
+	scmd(0x90, params, 5, res);
+	CHECK(res[0] == 0, "complete profile accepts mode 3 parameters");
+	saved = (u8*)malloc(1 << 16);
+	CHECK(saved != NULL, "allocate profile-state fixture");
+	if (!saved) return;
+	SaveState_Init(&state, saved, 0, 1 << 16, true);
+	CHECK(mecha_mg_freeze(&state), "save complete-profile mode 3 state");
+	saved_size = state.idx;
+	put_profile(dir, MECHA_MG_DVD_PROFILE_FILE, true);
+	drop_file(dir, MECHA_MG_RETAIL_PROFILE_FILE);
+	CHECK(!mecha_mg_load_keys(dir, MECHA_MG_MODE_RETAIL, &s_ids),
+		"DVD-only profile ignored without DVD-Video opt-in");
+	CHECK(!mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_ARCADE, &s_ids, true),
+		"DVD-only profile never used for arcade");
+	CHECK(mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"DVD-only decoded profile authenticates unbound player content");
+	SaveState_Init(&state, saved, saved_size, 1 << 16, false);
+	CHECK(!mecha_mg_freeze(&state), "DVD-only profile refuses restored mode 3 state");
+	free(saved);
+	params[0] = 1;
+	scmd(0x90, params, 5, res);
+	CHECK(res[0] != 0, "DVD-only profile refuses card-bound mode");
+	params[0] = 3;
+	scmd(0x90, params, 5, res);
+	CHECK(res[0] != 0, "DVD-only profile refuses mode 3");
+	CHECK(mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"DVD-only profile still works after a refused state");
+	size = build_kelf(kelf, plain, sizes, bflags, content, 2, NULL, NULL, NULL);
+	CHECK(run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0x81,
+		"DVD-only profile refuses console-binding flag");
+	/* An invalid full profile must not be hidden by valid DVD-only input. */
+	put_file(dir, MECHA_MG_RETAIL_PROFILE_FILE, (const u8*)"Unknown=00\n", 11);
+	CHECK(!mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true) && !mecha_mg_keyed(),
+		"malformed full decoded profile blocks partial fallback");
+	put_profile(dir, MECHA_MG_RETAIL_PROFILE_FILE, true);
+	CHECK(!mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true),
+		"full profile requires console-binding fields");
+	drop_file(dir, MECHA_MG_RETAIL_PROFILE_FILE);
+	put_file(dir, MECHA_MG_ENC_KEYSTORE_FILE, enc, 0);
+	CHECK(!mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true),
+		"incomplete legacy set blocks decoded fallback");
+	fill(key, sizeof(key));
+	encode_store((u8*)&s_ks, enc, cards, key, MECHA_MG_MODE_RETAIL);
+	put_file(dir, MECHA_MG_ENC_KEYSTORE_FILE, enc, sizeof(enc));
+	put_file(dir, MECHA_MG_CARD_KEYSTORE_FILE, cards, sizeof(cards));
+	put_file(dir, MECHA_MG_KEYSTORE_KEY_FILE, key, sizeof(key));
+	put_file(dir, MECHA_MG_RETAIL_PROFILE_FILE, (const u8*)"Unknown=00\n", 11);
+	CHECK(mecha_mg_load_keys_for_disc(dir, MECHA_MG_MODE_RETAIL, &s_ids, true) &&
+		run_kelf(kelf, size, plain[0], sizes[0], content[0]) == 0,
+		"valid legacy keys take priority and clear DVD-only capability restriction");
+	drop_file(dir, MECHA_MG_RETAIL_PROFILE_FILE);
+	drop_file(dir, MECHA_MG_DVD_PROFILE_FILE);
+	drop_file(dir, MECHA_MG_ENC_KEYSTORE_FILE);
+	drop_file(dir, MECHA_MG_CARD_KEYSTORE_FILE);
+	drop_file(dir, MECHA_MG_KEYSTORE_KEY_FILE);
+}
+
 int main(int argc, char** argv)
 {
 	log_cb = quiet_log;
@@ -1011,6 +1159,7 @@ int main(int argc, char** argv)
 	test_kelf_large();
 	test_fuzz();
 	test_files(argc > 1 ? argv[1] : ".");
+	test_decoded_profiles(argc > 1 ? argv[1] : ".");
 
 	if (failures)
 	{

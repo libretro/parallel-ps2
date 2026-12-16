@@ -6,6 +6,13 @@ no console keys or firmware, downloads nothing, and does not extract keys
 from a BIOS. Compiling it yourself does not confer legal permission to use
 or distribute key material.
 
+Current parallel-ps2 can also read the same input directly as
+`mg_retail_keys.txt`, `mg_arcade_keys.txt`, or the restricted
+`mg_dvd_keys.txt` beside the BIOS. See
+[direct decoded profiles](../../docs/dvd-video.md#direct-decoded-profiles)
+for selection rules. The standalone converter remains useful for existing
+three-file loader setups; it generates retail containers only.
+
 ## Build
 
 From the repository root, with GCC or Clang on Linux/macOS:

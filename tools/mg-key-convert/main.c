@@ -29,26 +29,8 @@
 #include "pcsx2/CDVD/MechaMg.h"
 #include "pcsx2/CDVD/MgDes.h"
 
-typedef struct Field
-{
-	const char* name;
-	size_t offset, size;
-	int optional;
-} Field;
-#define FIELD(n, opt) { #n, offsetof(MechaMgKeyStore, n), sizeof(((MechaMgKeyStore*)0)->n), opt }
-static const Field fields[] = {
-	FIELD(CardKeyLow, 0), FIELD(CardKeyHi, 0),
-	FIELD(CardKey2Low, 0), FIELD(CardKey2Hi, 0),
-	FIELD(CardIV, 0), FIELD(CardIV2, 0),
-	FIELD(KbitMasterKey, 0), FIELD(KcMasterKey, 0),
-	FIELD(KbitIv, 0), FIELD(KcIv, 0),
-	FIELD(icvps2LowKey, 1), FIELD(icvps2HiKey, 1),
-	FIELD(icvps2LowIV, 1), FIELD(icvps2HiIV, 1),
-	FIELD(SignatureMasterKey, 0), FIELD(SignatureHashKey, 0),
-	FIELD(RootSigHashKey, 0), FIELD(RootSigMasterKey, 0),
-	FIELD(ContentIV, 0), FIELD(ContentTableIV, 0), FIELD(ChallengeIV, 0)
-};
-#define FIELD_COUNT (sizeof(fields) / sizeof(fields[0]))
+#include "pcsx2/CDVD/MechaMgProfile.h"
+
 /* Fixed, bounded CLI storage; no file is slurped or parsed into a second tree. */
 static MechaMgKeyStore keys;
 static unsigned char store[1024], cards[96], wrapper[16];
@@ -58,91 +40,28 @@ static const char* names[] = {
 	MECHA_MG_KEYSTORE_KEY_FILE
 };
 
-static int space_char(int c)
+static int input_byte(void* context)
 {
-	return c == ' ' || c == '\t' || c == '\r';
-}
-
-static int nibble(int c)
-{
-	if (c >= '0' && c <= '9') return c - '0';
-	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-	return -1;
+	return fgetc((FILE*)context);
 }
 
 static int read_keys(const char* path, int dvd_only)
 {
 	FILE* f;
-	char line[256], *p, *end, *eq;
-	unsigned char seen[FIELD_COUNT];
-	size_t n, i, count;
-	unsigned long number;
-	int c, hi, lo, ok;
-	memset(seen, 0, sizeof(seen));
+	int ok;
+	unsigned long line;
+	const char* missing;
 	f = fopen(path, "rb");
 	if (!f) { fprintf(stderr, "Cannot open input file.\n"); return 0; }
-	ok = 1;
-	number = 0;
-	for (;;)
-	{
-		n = 0;
-		while ((c = fgetc(f)) != EOF && c != '\n')
-		{
-			if (n == sizeof(line) - 1 || c == 0 || c > 127) { ok = 0; break; }
-			line[n++] = (char)c;
-		}
-		if (!ok || (c == EOF && n == 0)) break;
-		number++;
-		line[n] = 0;
-		p = strchr(line, '#');
-		if (p) *p = 0;
-		p = line;
-		while (space_char(*p)) p++;
-		if (!*p) continue;
-		eq = strchr(p, '=');
-		if (!eq) { ok = 0; break; }
-		end = eq;
-		while (end > p && space_char(end[-1])) end--;
-		*end = 0;
-		for (i = 0; i < FIELD_COUNT; i++)
-			if (!strcmp(p, fields[i].name)) break;
-		if (i == FIELD_COUNT || seen[i]) { ok = 0; break; }
-		p = eq + 1;
-		count = 0;
-		hi = -1;
-		for (; *p; p++)
-		{
-			if (space_char(*p)) continue;
-			lo = nibble(*p);
-			if (lo < 0) { ok = 0; break; }
-			if (hi < 0) hi = lo;
-			else
-			{
-				if (count >= fields[i].size) { ok = 0; break; }
-				((unsigned char*)&keys)[fields[i].offset + count++] = (unsigned char)(hi * 16 + lo);
-				hi = -1;
-			}
-		}
-		if (!ok || hi >= 0 || count != fields[i].size) { ok = 0; break; }
-		seen[i] = 1;
-	}
+	ok = mg_profile_parse(f, input_byte, &keys, dvd_only, &line, &missing);
 	if (ferror(f)) ok = 0;
 	if (fclose(f)) ok = 0;
 	if (!ok)
 	{
-		fprintf(stderr, "Invalid input near line %lu (unknown/duplicate field, length, or hex).\n", number + (n == sizeof(line) - 1));
-		return 0;
+		if (missing) fprintf(stderr, "Missing required field: %s\n", missing);
+		else fprintf(stderr, "Invalid input or read error near line %lu.\n", line);
 	}
-	for (i = 0; i < FIELD_COUNT; i++)
-	{
-		if (!seen[i] && !(dvd_only && fields[i].optional))
-		{
-			fprintf(stderr, "Missing required field: %s\n", fields[i].name);
-			return 0;
-		}
-	}
-	return 1;
+	return ok;
 }
 
 static int random_wrapper(void)
@@ -235,9 +154,9 @@ int main(int argc, char** argv)
 	if (argc == 2 && !strcmp(argv[1], "--template"))
 	{
 		puts("# Fill every field with hexadecimal bytes. Array slots are 0, 1, 2 in order.");
-		for (i = 0; i < FIELD_COUNT; i++)
-			printf("# %lu bytes%s\n%s=\n", (unsigned long)fields[i].size,
-				fields[i].optional ? "; may be omitted with --dvd-only" : "", fields[i].name);
+		for (i = 0; i < MG_PROFILE_FIELD_COUNT; i++)
+			printf("# %lu bytes%s\n%s=\n", (unsigned long)mg_profile_fields[i].size,
+				mg_profile_fields[i].optional ? "; may be omitted with --dvd-only" : "", mg_profile_fields[i].name);
 		return 0;
 	}
 	dvd_only = argc > 1 && !strcmp(argv[1], "--dvd-only");

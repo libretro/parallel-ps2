@@ -35,6 +35,12 @@ struct SaveStateBase;
 #define MECHA_MG_CARD_KEYSTORE_FILE "mg_card_keystore.bin" /* 96 bytes */
 #define MECHA_MG_KEYSTORE_KEY_FILE  "mg_keystore_key.bin" /* 16 bytes */
 
+/* Decoded text alternatives, considered only when none of the three
+ * legacy container files exists. DVD-only input is opt-in per disc. */
+#define MECHA_MG_RETAIL_PROFILE_FILE "mg_retail_keys.txt"
+#define MECHA_MG_ARCADE_PROFILE_FILE "mg_arcade_keys.txt"
+#define MECHA_MG_DVD_PROFILE_FILE    "mg_dvd_keys.txt"
+
 /* COH (arcade) mechacons only: a KELF of application type 0x07 takes
  * its Kbit and Kc from these, not from its header. Optional; without
  * them such a KELF is refused, as the mechacon would. */
@@ -100,11 +106,14 @@ void mecha_mg_set_keys(const MechaMgKeyStore* ks, const MechaMgIds* ids);
  * and its application-type 0x07 Kbit and Kc (both NULL: none). */
 void mecha_mg_set_arcade(bool arcade, const u8* kelf07_kbit, const u8* kelf07_kc);
 
-/* Load the key files from dir and arm the keyed path; false (and the
+/* Load the key files or a complete matching decoded profile from dir and arm the keyed path; false (and the
  * keyed path off) when any is missing or the wrong size. In
  * MECHA_MG_MODE_ARCADE the application-type 0x07 key files are read
  * too, when present. */
 bool mecha_mg_load_keys(const char* dir, int mode, const MechaMgIds* ids);
+/* DVD-Video opt-in additionally permits the explicitly restricted DVD profile.
+ * Existing legacy files always take priority, including incomplete sets. */
+bool mecha_mg_load_keys_for_disc(const char* dir, int mode, const MechaMgIds* ids, bool dvd_video);
 
 bool mecha_mg_keyed(void);
 

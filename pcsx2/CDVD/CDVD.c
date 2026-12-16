@@ -972,7 +972,8 @@ void cdvdReset(void)
 		fill_pathname_basedir(dir, BiosPath, sizeof(dir));
 		/* A COH-H BIOS sits on an arcade board, whose mechacon answers
 		 * with the key store's arcade set. */
-		mecha_mg_load_keys(dir, BiosIsArcade ? MECHA_MG_MODE_ARCADE : MECHA_MG_MODE_RETAIL, &ids);
+		mecha_mg_load_keys_for_disc(dir, BiosIsArcade ? MECHA_MG_MODE_ARCADE : MECHA_MG_MODE_RETAIL,
+			&ids, DoCDVDdetectDiskType() == CDVD_TYPE_DVDV);
 	}
 }
 
