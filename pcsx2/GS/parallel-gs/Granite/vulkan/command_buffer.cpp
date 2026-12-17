@@ -37,7 +37,7 @@ static_assert(GRANITE_DYNAMIC_VIEWPORT_BIT == Vulkan::COMMAND_BUFFER_DIRTY_VIEWP
               GRANITE_DYNAMIC_BLEND_CONSTANTS_BIT == Vulkan::COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT,
               "pipeline_build.h's dynamic state bits are the command buffer's");
 static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) &&
-              GRANITE_NUM_COLOR_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
+              GRANITE_NUM_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
               GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
               "pipeline_build.h's limits are Granite's");
 #include "device.hpp"

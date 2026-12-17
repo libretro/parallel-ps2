@@ -44,7 +44,6 @@
 #include <unordered_map>
 #include <stdio.h>
 
-#include "quirks.hpp"
 #include "deferred_list.h"
 #include "owned.hpp"
 #include <rthreads/retro_eventcount.h>
@@ -53,6 +52,12 @@ struct retro_spsc; /* libretro-common's retro_spsc.h */
 
 namespace Vulkan
 {
+/* Driver bugs Device::init_workarounds steers around. */
+struct ImplementationWorkarounds
+{
+	bool broken_pipeline_cache_control = false;
+};
+
 /* A buffer's upload (begin_buffer_upload): the buffer, and the staging
  * buffer written in its place when the CPU cannot see its memory. */
 struct BufferUpload

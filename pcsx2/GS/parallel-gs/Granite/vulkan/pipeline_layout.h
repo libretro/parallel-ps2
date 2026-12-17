@@ -23,6 +23,8 @@
 #ifndef GRANITE_PIPELINE_LAYOUT_H
 #define GRANITE_PIPELINE_LAYOUT_H
 
+#include "granite_limits.h"
+
 #ifdef __cplusplus
 #include "vulkan_headers.hpp"
 #else
@@ -35,7 +37,6 @@
  * made the push descriptor set, and an update template a set that writes
  * a set's descriptors from an array of granite_resource_binding. */
 
-#define GRANITE_NUM_DESCRIPTOR_SETS 4
 
 /* One binding's resource as an update template reads it: every member at
  * offset 0, so a binding's place is its index times the union's size. */

@@ -23,6 +23,8 @@
 #ifndef GRANITE_PIPELINE_HASH_H
 #define GRANITE_PIPELINE_HASH_H
 
+#include "granite_limits.h"
+
 #include <stddef.h>
 #include <stdint.h>
 #include "hash.h"
@@ -30,8 +32,6 @@
 /* The keys a command buffer finds its pipelines by (pipeline_hash.c):
  * what a compute or graphics pipeline is built from, hashed. */
 
-/* the user specialisation constants a pipeline takes */
-#define GRANITE_NUM_USER_SPEC_CONSTANTS 8
 
 #ifdef __cplusplus
 extern "C" {

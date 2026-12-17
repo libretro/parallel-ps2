@@ -23,6 +23,8 @@
 #ifndef GRANITE_DESCRIPTOR_BINDER_H
 #define GRANITE_DESCRIPTOR_BINDER_H
 
+#include "granite_limits.h"
+
 #ifdef __cplusplus
 #include "vulkan_headers.hpp"
 #else
@@ -36,8 +38,6 @@
  * only bound again before the next draw or dispatch. A resource is known
  * by its cookie, so binding the one already bound changes nothing. */
 
-#define GRANITE_NUM_BINDINGS 32
-#define GRANITE_PUSH_CONSTANT_SIZE 128
 
 /* What a pipeline layout means to the binder, made with the layout. */
 typedef struct granite_binder_layout

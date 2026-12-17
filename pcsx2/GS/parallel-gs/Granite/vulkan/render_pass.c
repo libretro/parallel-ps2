@@ -28,14 +28,13 @@
 
 #include "../util/logging.h"
 
-/* (Vulkan::VULKAN_NUM_ATTACHMENTS) */
-#define GRANITE_RENDER_PASS_MAX_ATTACHMENTS 8
+#include "granite_limits.h"
 
 VkRenderPass granite_render_pass_create(VkDevice device, const struct VulkanDeviceTable *table, uint32_t num_color,
 	const uint32_t *formats, const uint32_t *samples, uint32_t clear_mask, uint32_t load_mask, uint32_t store_mask)
 {
-	VkAttachmentDescription2 attachments[GRANITE_RENDER_PASS_MAX_ATTACHMENTS];
-	VkAttachmentReference2 colors[GRANITE_RENDER_PASS_MAX_ATTACHMENTS];
+	VkAttachmentDescription2 attachments[GRANITE_NUM_ATTACHMENTS];
+	VkAttachmentReference2 colors[GRANITE_NUM_ATTACHMENTS];
 	VkAttachmentReference2 depth;
 	VkSubpassDescription2 subpass;
 	VkRenderPassCreateInfo2 rp_info;

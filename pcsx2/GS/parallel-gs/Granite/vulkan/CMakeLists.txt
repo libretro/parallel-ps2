@@ -16,8 +16,7 @@ add_granite_internal_lib(granite-vulkan
         buffer.hpp
         semaphore.hpp
         memory_allocator.c memory_allocator.h memory_allocator.hpp
-        limits.hpp
-        quirks.hpp
+        granite_limits.h
         vulkan_common.hpp)
 
 target_include_directories(granite-vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

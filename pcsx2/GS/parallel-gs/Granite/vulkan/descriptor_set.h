@@ -23,6 +23,8 @@
 #ifndef GRANITE_DESCRIPTOR_SET_H
 #define GRANITE_DESCRIPTOR_SET_H
 
+#include "granite_limits.h"
+
 #include <stddef.h>
 #ifdef __cplusplus
 #include "vulkan_headers.hpp"
@@ -35,8 +37,6 @@
  * pools of GRANITE_SETS_PER_POOL made ahead, and bindless pools -- one
  * set of every descriptor, handed out a range at a time. */
 
-#define GRANITE_NUM_BINDINGS 32
-#define GRANITE_NUM_BINDINGS_BINDLESS_VARYING (16 * 1024)
 #define GRANITE_SETS_PER_POOL 64
 /* an array size that marks a binding bindless (unsized) */
 #define GRANITE_UNSIZED_ARRAY 0x7f

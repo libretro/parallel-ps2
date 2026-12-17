@@ -23,6 +23,8 @@
 #ifndef GRANITE_PIPELINE_BUILD_H
 #define GRANITE_PIPELINE_BUILD_H
 
+#include "granite_limits.h"
+
 #ifdef __cplusplus
 #include "vulkan_headers.hpp"
 #else
@@ -39,7 +41,6 @@
 /* shader stages a program has: vertex 0, fragment 4 (tessellation and
  * geometry skipped to keep Vulkan's order), compute 5 */
 #define GRANITE_NUM_SHADER_STAGES 6
-#define GRANITE_NUM_COLOR_ATTACHMENTS 8
 
 /* the command buffer's dynamic state bits a graphics pipeline leaves
  * dynamic (COMMAND_BUFFER_DIRTY_*_BIT) */
@@ -99,7 +100,7 @@ typedef struct granite_graphics_pipeline_desc
 	VkPipelineDynamicStateCreateInfo dynamic;
 	VkDynamicState dynamic_states[3];
 	VkPipelineColorBlendStateCreateInfo blend;
-	VkPipelineColorBlendAttachmentState blend_attachments[GRANITE_NUM_COLOR_ATTACHMENTS];
+	VkPipelineColorBlendAttachmentState blend_attachments[GRANITE_NUM_ATTACHMENTS];
 	VkPipelineDepthStencilStateCreateInfo depth_stencil;
 	VkPipelineVertexInputStateCreateInfo vertex_input;
 	VkPipelineInputAssemblyStateCreateInfo input_assembly;

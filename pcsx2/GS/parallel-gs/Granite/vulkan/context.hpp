@@ -24,7 +24,7 @@
 
 #include "vulkan_headers.hpp"
 #include "context.h"
-#include "limits.hpp"
+#include "granite_limits.h"
 #include "vulkan_common.hpp"
 
 static_assert(GRANITE_QUEUE_COUNT == Vulkan::QUEUE_INDEX_COUNT &&

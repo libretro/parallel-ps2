@@ -26,7 +26,7 @@
 #include "cookie.hpp"
 #include "hash.h"
 #include "image.hpp"
-#include "limits.hpp"
+#include "granite_limits.h"
 #include "vulkan_headers.hpp"
 
 namespace Vulkan

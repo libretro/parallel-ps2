@@ -26,7 +26,7 @@
 #include "object_pool.hpp"
 #include "vulkan_headers.hpp"
 #include "sampler.hpp"
-#include "limits.hpp"
+#include "granite_limits.h"
 #include <utility>
 #include <vector>
 #include "cookie.hpp"

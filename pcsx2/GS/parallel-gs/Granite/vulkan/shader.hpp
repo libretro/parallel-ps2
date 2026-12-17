@@ -30,7 +30,7 @@
 #include "descriptor_set.hpp"
 #include "hash.h"
 #include "intrusive.hpp"
-#include "limits.hpp"
+#include "granite_limits.h"
 #include "vulkan_headers.hpp"
 
 namespace Vulkan

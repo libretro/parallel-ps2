@@ -38,7 +38,6 @@ static_assert(sizeof(granite_hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEAD
 #include "image_format.h"
 #include "memory_select.h"
 #include "batch_composer.h"
-#include "quirks.hpp"
 #include <algorithm>
 #include <limits>
 #include <string.h>
