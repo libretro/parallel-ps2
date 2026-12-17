@@ -3209,7 +3209,7 @@ void GSInterface::setup_handlers()
 	draw_handler = &GSInterface::drawing_kick_invalid;
 
 #define DECL_REG(reg, addr) ad_handlers[addr] = &GSInterface::a_d_##reg;
-#include "gs_register_addr.hpp"
+#include "gs_register_addr.h"
 #undef DECL_REG
 
 	reglist_handlers[int(GIFAddr::PRIM)] = &GSInterface::a_d_PRIM;

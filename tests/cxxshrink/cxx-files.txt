@@ -21,7 +21,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/vulkan_common.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/vulkan_headers.hpp
 pcsx2/GS/parallel-gs/gs/gs_interface.cpp
 pcsx2/GS/parallel-gs/gs/gs_interface.hpp
-pcsx2/GS/parallel-gs/gs/gs_register_addr.hpp
 pcsx2/GS/parallel-gs/gs/gs_registers.hpp
 pcsx2/GS/parallel-gs/gs/gs_renderer.cpp
 pcsx2/GS/parallel-gs/gs/gs_renderer.hpp

@@ -551,7 +551,7 @@ private:
 	void packed_FOG(const void *words);
 
 #define DECL_REG(reg, addr) void a_d_##reg(uint64_t payload);
-#include "gs_register_addr.hpp"
+#include "gs_register_addr.h"
 #undef DECL_REG
 	template <int CTX> void a_d_TEX2(uint64_t payload);
 

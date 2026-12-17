@@ -1,9 +1,11 @@
-// SPDX-FileCopyrightText: 2024 Arntzen Software AS
-// SPDX-FileContributor: Hans-Kristian Arntzen
-// SPDX-FileContributor: Runar Heyer
-// SPDX-License-Identifier: LGPL-3.0+
+/* SPDX-FileCopyrightText: 2024 Arntzen Software AS
+ * SPDX-FileContributor: Hans-Kristian Arntzen
+ * SPDX-FileContributor: Runar Heyer
+ * SPDX-License-Identifier: LGPL-3.0+ */
 
-// Can be included multiple times. Refine DECL_REG as needed to do the desired thing.
+/* The GS registers A+D writes reach, as DECL_REG(name, address): no
+ * include guard, each includer defines DECL_REG for what it builds from
+ * the list and undefines it after. */
 
 DECL_REG(PRIM, 0x00)
 DECL_REG(RGBAQ, 0x01)

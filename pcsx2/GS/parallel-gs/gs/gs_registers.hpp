@@ -588,7 +588,7 @@ enum class GIFAddr : uint32_t
 enum class RegisterAddr : uint32_t
 {
 #define DECL_REG(reg, addr) reg = addr,
-#include "gs_register_addr.hpp"
+#include "gs_register_addr.h"
 #undef DECL_REG
 };
 
