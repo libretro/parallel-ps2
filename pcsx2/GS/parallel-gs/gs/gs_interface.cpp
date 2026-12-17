@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cfloat>
 #include <memalign.h>
+#include <compat/intrinsics.h>
 // SPDX-FileCopyrightText: 2024 Arntzen Software AS
 // SPDX-FileContributor: Hans-Kristian Arntzen
 // SPDX-FileContributor: Runar Heyer
@@ -405,9 +406,8 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 		block_buffer.clear();
 		for (size_t i = 0, n = sync_host_vram_blocks.size(); i < n; i++)
 		{
-			Util::for_each_bit(sync_host_vram_blocks[i], [i, this](uint32_t bit) {
-				block_buffer.push_back(i * 32 + bit);
-			});
+			for (uint32_t bits = sync_host_vram_blocks[i]; bits; bits &= bits - 1)
+				block_buffer.push_back(i * 32 + compat_ctz(bits));
 			sync_host_vram_blocks[i] = 0;
 		}
 
@@ -443,9 +443,8 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 		block_buffer.clear();
 		for (size_t i = 0, n = sync_vram_host_pages.size(); i < n; i++)
 		{
-			Util::for_each_bit(sync_vram_host_pages[i], [i, this](uint32_t bit) {
-				block_buffer.push_back(i * 32 + bit);
-			});
+			for (uint32_t bits = sync_vram_host_pages[i]; bits; bits &= bits - 1)
+				block_buffer.push_back(i * 32 + compat_ctz(bits));
 			sync_vram_host_pages[i] = 0;
 		}
 

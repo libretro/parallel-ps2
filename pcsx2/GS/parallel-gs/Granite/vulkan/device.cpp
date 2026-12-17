@@ -21,6 +21,7 @@
  */
 
 #define NOMINMAX
+#include <compat/intrinsics.h>
 #include "thread_prims.hpp"
 #include "device.hpp"
 #include "render_pass.h"
@@ -645,18 +646,16 @@ void Device::submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_t
 
 	// Resolve obvious cycles.
 	uint32_t cycle_queues = queue_data[physical_type].has_incoming_queue_dependencies & sync_to_queues;
-	Util::for_each_bit(cycle_queues, [&](unsigned bit) {
-		flush_frame_nolock(QueueIndices(bit));
-	});
+	for (; cycle_queues; cycle_queues &= cycle_queues - 1)
+		flush_frame_nolock(QueueIndices(compat_ctz(cycle_queues)));
 
 	submit_nolock(std::move(cmd), 0, nullptr);
 
 	// Avoid self-sync which causes a loop.
 	sync_to_queues &= ~(1u << physical_type);
 	data.implicit_sync_to_queues |= sync_to_queues;
-	Util::for_each_bit(sync_to_queues, [&](unsigned bit) {
-		queue_data[QueueIndices(bit)].has_incoming_queue_dependencies |= 1u << physical_type;
-	});
+	for (uint32_t bits = sync_to_queues; bits; bits &= bits - 1)
+		queue_data[compat_ctz(bits)].has_incoming_queue_dependencies |= 1u << physical_type;
 
 	// This is only used internally, and we should never introduce cycles on our own.
 	// Verify that there is a flush path for the dependees which does not cause cycles.
@@ -771,9 +770,9 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 
 	if (ext.vk12_features.timelineSemaphore)
 	{
-		Util::for_each_bit(sync_to_queues, [&](unsigned bit)
+		for (uint32_t bits = sync_to_queues; bits; bits &= bits - 1)
 		{
-			auto queue_index = QueueIndices(bit);
+			auto queue_index = QueueIndices(compat_ctz(bits));
 			Semaphore sem;
 			sem.semaphore = data.timeline_semaphore;
 			sem.value = data.current_timeline;
@@ -784,21 +783,21 @@ void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
 			auto &dependee = queue_data[queue_index];
 			add_queue_wait(dependee, sem, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 			dependee.has_incoming_queue_dependencies &= ~(1u << physical_type);
-		});
+		}
 	}
 	else
 	{
-		Util::for_each_bit(sync_to_queues, [&](unsigned bit)
+		for (uint32_t bits = sync_to_queues; bits; bits &= bits - 1)
 		{
 			auto sem = request_legacy_semaphore();
 			submit_empty_inner(physical_type, nullptr, &sem, 0, nullptr);
 
-			auto queue_index = QueueIndices(bit);
+			auto queue_index = QueueIndices(compat_ctz(bits));
 
 			// Ensure that all pending command buffers observe the wait since we have deferred adding the signal.
 			add_queue_wait(queue_data[queue_index], sem, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 			queue_data[queue_index].has_incoming_queue_dependencies &= ~(1u << physical_type);
-		});
+		}
 	}
 }
 
@@ -888,10 +887,12 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
                           unsigned semaphore_count, Semaphore *semaphores)
 {
 	auto &data = queue_data[physical_type];
-	Util::for_each_bit(data.has_incoming_queue_dependencies, [&](unsigned bits) {
-		VK_ASSERT(physical_type != bits);
-		submit_queue(QueueIndices(bits), nullptr);
-	});
+	/* (the dependencies as they stand now; submitting them clears them) */
+	for (uint32_t bits = data.has_incoming_queue_dependencies; bits; bits &= bits - 1)
+	{
+		VK_ASSERT(physical_type != unsigned(compat_ctz(bits)));
+		submit_queue(QueueIndices(compat_ctz(bits)), nullptr);
+	}
 	VK_ASSERT(data.has_incoming_queue_dependencies == 0);
 
 	auto &submissions = frame().submissions[physical_type];

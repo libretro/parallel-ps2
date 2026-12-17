@@ -28,7 +28,7 @@
 #endif
 #include "logging.hpp"
 #include "gs_interface.hpp"
-#include "bitops.hpp"
+#include <compat/intrinsics.h>
 #include "shaders/slangmosh.hpp"
 #include <retro_spsc.h>
 #include "shaders/swizzle_utils.h"
@@ -2053,10 +2053,7 @@ void GSRenderer::promote_cached_texture_upload_cpu(const PageRect &rect)
 	// Only copy what we need.
 	uint32_t scratch_size;
 
-	if (rect.block_mask == UINT32_MAX)
-		scratch_size = 32;
-	else
-		scratch_size = 32 - Util::leading_zeroes(rect.block_mask);
+	scratch_size = 32 - compat_clz_u32(rect.block_mask);
 
 	scratch_size *= PGS_BLOCK_ALIGNMENT_BYTES;
 
@@ -3517,10 +3514,8 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 						            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 					}
 					first_run = false;
-					Util::for_each_bit(active_instances, [&](uint32_t bit)
-					{
-						flush_rendering(rp, bit, base_primitive, count);
-					});
+					for (uint32_t bits = active_instances; bits; bits &= bits - 1)
+						flush_rendering(rp, compat_ctz(bits), base_primitive, count);
 				}
 			}
 			else
@@ -4021,7 +4016,7 @@ void GSRenderer::flush_transfer()
 		{
 			for (bits = vram_copy_write_pages[i]; bits; bits &= bits - 1)
 			{
-				bit = Util::trailing_zeroes(bits);
+				bit = compat_ctz(bits);
 				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, PageSize, &offset, &range))
 					cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
 			}
@@ -4046,7 +4041,7 @@ void GSRenderer::flush_transfer()
 		{
 			for (bits = sync_vram_shadow_pages[i]; bits; bits &= bits - 1)
 			{
-				bit = Util::trailing_zeroes(bits);
+				bit = compat_ctz(bits);
 				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, PageSize, &offset, &range))
 					cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
 			}
