@@ -17,7 +17,8 @@
  * included.
  *
  * Operands mix ordinary values with zeros, denormals, exponent 255 and
- * the mantissa ends; the conversions from integer get integers of every
+ * the mantissa ends, and in two pairs of three one operand's low mantissa
+ * half is clear; the conversions from integer get integers of every
  * width.
  *
  * Usage: vu0sweep <path-to-core> <scratch-dir> */
@@ -418,6 +419,16 @@ int main(int argc, char** argv)
 			s_rng = 0x2545F491u + k;
 			for (i = 0; i < 12 * n; i++)
 				q[i] = xp_operand();
+			/* a third of the pairs with one operand's low mantissa half
+			 * clear, as quantized game data (1.0, powers of two) has:
+			 * the multiplier's correction depends on it */
+			for (i = 0; i < n; i++)
+				if (i % 3)
+				{
+					unsigned j, *v = &q[12 * i + (i % 3 == 1 ? 0 : 4)];
+					for (j = 0; j < 4; j++)
+						v[j] &= ~0xFFFFu;
+				}
 			if (ops[k].ints)
 				for (i = 0; i < n; i++)
 				{
