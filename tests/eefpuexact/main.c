@@ -22,7 +22,8 @@
  * the accurate option on must match the interpreter bit for bit (a DIV.S
  * by zero aside, whose result the recompiler keeps a host float).
  *
- * Usage: eefpuexact <path-to-core> <scratch-dir> */
+ * Usage: eefpuexact <path-to-core> <scratch-dir>
+ * EEFPUEXACT_FUZZ=n sets the random ops per op (6000). */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,21 +157,11 @@ static int xp_write_bios(const char* path)
 }
 
 #define MTC0(rt, rd)  ((0x10u << 26) | (0x04u << 21) | ((unsigned)(rt) << 16) | ((unsigned)(rd) << 11))
-#define COP1S(funct, ft, fs, fd) ((0x11u << 26) | (0x10u << 21) | ((unsigned)(ft) << 16) | \
-	((unsigned)(fs) << 11) | ((unsigned)(fd) << 6) | (funct))
-#define CFC1(rt, fs)  ((0x11u << 26) | (0x02u << 21) | ((unsigned)(rt) << 16) | ((unsigned)(fs) << 11))
-#define RSQRTS(fd, fs, ft) COP1S(0x16u, ft, fs, fd)
-#define SQRTS(fd, ft)      COP1S(0x04u, ft, 0, fd)
 #define STATUS_CU01   0x30400000u /* CU0, CU1, BEV */
-#define IO_FPR(i)     ((i) * 4)
-#define IO_FCR31      132
 #define IO_GPR8       140
 #define IO_GPR9       148
 #define IO_GPR10      156
 #define IO_SIZE       172
-#define FLAGS         0x30060u /* I, D, SI, SD */
-#define FI            0x20040u /* I, SI */
-#define FD            0x10020u /* D, SD */
 
 static unsigned xp_get32(const unsigned char* p)
 {
@@ -178,8 +169,6 @@ static unsigned xp_get32(const unsigned char* p)
 }
 
 
-#define CTC1(rt, fs)  ((0x11u << 26) | (0x06u << 21) | ((unsigned)(rt) << 16) | ((unsigned)(fs) << 11))
-#define FLAGMASK      0x0083F078u /* C, I, D, O, U, SI, SD, SO, SU */
 
 struct xp_row
 {
@@ -245,29 +234,149 @@ static const struct xp_row s_rows[] = {
 
 static int s_failures;
 
-/* One op: FCR31 set from gpr8, the op, FCR31 into gpr9 */
-static void xp_run(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned word,
-	unsigned fs_val, unsigned ft_val, unsigned fcr, unsigned* result, unsigned* fcr_out)
+/* EE encodings the programs below are made of */
+#define R_(op, rs, rt, rd, sa, fn) (((unsigned)(op) << 26) | ((unsigned)(rs) << 21) | ((unsigned)(rt) << 16) | \
+	((unsigned)(rd) << 11) | ((unsigned)(sa) << 6) | (unsigned)(fn))
+#define I_(op, rs, rt, imm) (((unsigned)(op) << 26) | ((unsigned)(rs) << 21) | ((unsigned)(rt) << 16) | ((unsigned)(imm) & 0xffffu))
+#define LW(rt, off, base)   I_(0x23, base, rt, off)
+#define LWC1(ft, off, base) I_(0x31, base, ft, off)
+#define LUI(rt, imm)        I_(0x0F, 0, rt, imm)
+#define ORI(rt, rs, imm)    I_(0x0D, rs, rt, imm)
+#define ADDIU(rt, rs, imm)  I_(0x09, rs, rt, imm)
+#define BNE(rs, rt, off)    I_(0x05, rs, rt, off)
+#define BEQ(rs, rt, off)    I_(0x04, rs, rt, off)
+#define MFC1(rt, fs)        R_(0x11, 0x00, rt, fs, 0, 0)
+#define CFC1(rt, fs)        R_(0x11, 0x02, rt, fs, 0, 0)
+#define CTC1(rt, fs)        R_(0x11, 0x06, rt, fs, 0, 0)
+#define SLL(rd, rt, sa)     R_(0, 0, rt, rd, sa, 0x00)
+#define MOVN(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x0B)
+#define ADDU(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x21)
+#define SUBU(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x23)
+#define AND(rd, rs, rt)     R_(0, rs, rt, rd, 0, 0x24)
+#define OR(rd, rs, rt)      R_(0, rs, rt, rd, 0, 0x25)
+#define XOR(rd, rs, rt)     R_(0, rs, rt, rd, 0, 0x26)
+#define SLTU(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x2B)
+#define FLAGMASK      0x0083F078u /* C, I, D, O, U, SI, SD, SO, SU */
+
+/* Each run is one EE program, so the recompiler is reset once per run
+ * (which is what makes an emulated arm64 run bearable): r8 points at
+ * the data after the code (the scratch page, kseg0), r9 to r11 come
+ * back as results. */
+static unsigned s_prog[16384];
+static unsigned s_np;
+static void xp_emit(unsigned w) { s_prog[s_np++] = w; }
+/* A program ends spinning on itself: the interpreter steps a fixed count
+ * and the recompiler runs to a cycle budget, both generous, so neither
+ * may run off into the data after the code. */
+static void xp_end(void)
 {
-	const unsigned ft = (word >> 16) & 31, fs = (word >> 11) & 31, fd = (word >> 6) & 31;
-	unsigned prog[9];
+	xp_emit(0);
+	xp_emit(BEQ(0, 0, -1));
+	xp_emit(0);
+	xp_emit(0);
+}
+
+static void xp_exec(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned words, unsigned budget,
+	unsigned r9_in, unsigned* r9, unsigned* r10, unsigned* r11)
+{
+	static const unsigned cu1[] = { MTC0(10, 12), 0, 0, 0, 0 };
 	unsigned char io[IO_SIZE];
+	/* Status.CU1 first, on its own: a Status write brings the next event
+	 * test forward, which would end a looping program's run early */
 	memset(io, 0, sizeof(io));
-	prog[0] = MTC0(10, 12);
-	prog[1] = CTC1(8, 31);
-	prog[2] = word;
-	prog[3] = CFC1(9, 31);
-	prog[4] = prog[5] = prog[6] = prog[7] = prog[8] = 0;
-	xp_put32(io + IO_FPR(fs), fs_val);
-	xp_put32(io + IO_FPR(ft), ft_val);
-	if (fd != fs && fd != ft)
-		xp_put32(io + IO_FPR(fd), 0x12345678u);
 	xp_put32(io + IO_GPR10, STATUS_CU01);
-	xp_put32(io + IO_GPR8, fcr);
-	ee_prep(prog, 9);
-	ee_exec(interp, io, 4);
-	*result  = xp_get32(io + IO_FPR(fd));
-	*fcr_out = xp_get32(io + IO_GPR9);
+	ee_prep(cu1, 5);
+	ee_exec(interp, io, 5);
+	memset(io, 0, sizeof(io));
+	xp_put32(io + IO_GPR8, 0x81000000u + s_np * 4);
+	xp_put32(io + IO_GPR8 + 4, 0xFFFFFFFFu);
+	xp_put32(io + IO_GPR9, r9_in);
+	ee_prep(s_prog, words);
+	ee_exec(interp, io, budget);
+	*r9  = xp_get32(io + IO_GPR9);
+	*r10 = xp_get32(io + IO_GPR10);
+	*r11 = xp_get32(io + IO_GPR10 + 8);
+}
+
+/* The console rows, straight-line: each sets FCR31, loads its operands,
+ * runs its own instruction word, then counts a miss into r10 (result or
+ * FCR31 flags) and leaves its index in r9. Returns the misses. */
+static unsigned xp_rows(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned* last_bad)
+{
+	const unsigned n = sizeof(s_rows) / sizeof(s_rows[0]);
+	unsigned i, r9, r10, r11, base;
+	s_np = 0;
+	xp_emit(OR(10, 0, 0));
+	xp_emit(LUI(13, FLAGMASK >> 16));
+	xp_emit(ORI(13, 13, FLAGMASK & 0xffffu));
+	for (i = 0; i < n; i++)
+	{
+		const struct xp_row* r = &s_rows[i];
+		const unsigned ft = (r->word >> 16) & 31, fs = (r->word >> 11) & 31, fd = (r->word >> 6) & 31;
+		const unsigned o = i * 20;
+		xp_emit(LW(3, o + 12, 8));
+		xp_emit(CTC1(3, 31));
+		xp_emit(LWC1(fs, o + 0, 8));
+		xp_emit(LWC1(ft, o + 4, 8));
+		xp_emit(r->word);
+		xp_emit(MFC1(4, fd));
+		xp_emit(CFC1(5, 31));
+		xp_emit(LW(1, o + 8, 8));
+		xp_emit(LW(2, o + 16, 8));
+		xp_emit(XOR(6, 4, 1));
+		xp_emit(XOR(7, 5, 2));
+		xp_emit(AND(7, 7, 13));
+		xp_emit(OR(6, 6, 7));
+		xp_emit(SLTU(6, 0, 6));
+		xp_emit(ADDU(10, 10, 6));
+		xp_emit(ADDIU(12, 0, i));
+		xp_emit(MOVN(9, 12, 6));
+	}
+	xp_end();
+	base = s_np;
+	for (i = 0; i < n; i++)
+	{
+		s_prog[base + i * 5 + 0] = s_rows[i].fs;
+		s_prog[base + i * 5 + 1] = s_rows[i].ft;
+		s_prog[base + i * 5 + 2] = s_rows[i].result;
+		s_prog[base + i * 5 + 3] = s_rows[i].before;
+		s_prog[base + i * 5 + 4] = s_rows[i].after;
+	}
+	xp_exec(ee_prep, ee_exec, interp, base + n * 5, s_np * 8 + 64, 0xFFFFFFFFu, &r9, &r10, &r11);
+	*last_bad = r9;
+	return r10;
+}
+
+/* n operand pairs through one op (fd = f1, fs = f1, ft = f2), FCR31
+ * cleared before each: a checksum of every result and FCR31 in r11 */
+static unsigned xp_sweep(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned word,
+	const unsigned* pairs, unsigned n)
+{
+	unsigned i, loop, r9, r10, r11, base;
+	s_np = 0;
+	xp_emit(OR(11, 0, 0));
+	loop = s_np;
+	xp_emit(LWC1(1, 0, 8));
+	xp_emit(LWC1(2, 4, 8));
+	xp_emit(CTC1(0, 31));
+	xp_emit(word);
+	xp_emit(MFC1(4, 1));
+	xp_emit(CFC1(5, 31));
+	xp_emit(SLL(12, 11, 5));
+	xp_emit(SUBU(12, 12, 11));
+	xp_emit(ADDU(11, 12, 4));
+	xp_emit(SLL(12, 11, 5));
+	xp_emit(SUBU(12, 12, 11));
+	xp_emit(ADDU(11, 12, 5));
+	xp_emit(ADDIU(9, 9, -1));
+	xp_emit(BNE(9, 0, loop - (s_np + 1)));
+	xp_emit(ADDIU(8, 8, 8)); /* delay slot */
+	xp_end();
+	base = s_np;
+	for (i = 0; i < 2 * n; i++)
+		s_prog[base + i] = pairs[i];
+	xp_exec(ee_prep, ee_exec, interp, base + 2 * n, n * 160 + 64, n, &r9, &r10, &r11);
+	return r11;
 }
 
 static unsigned s_rng = 0x2545F491u;
@@ -305,7 +414,7 @@ int main(int argc, char** argv)
 		{ "DIV.S",  0x46020843u }, /* DIV.S f1, f1, f2 */
 		{ "SQRT.S", 0x46020844u }, /* SQRT.S f1, f2 */
 	};
-	const int fuzz = 6000;
+	int fuzz = 6000;
 	char path[1100];
 	XP_HANDLE h;
 	retro_set_environment_t* set_environment;
@@ -322,6 +431,9 @@ int main(int argc, char** argv)
 		fprintf(stderr, "usage: eefpuexact <path-to-core> <scratch-dir>\n");
 		return 1;
 	}
+	/* EEFPUEXACT_FUZZ: fewer random ops per op (an emulated arm64 run) */
+	if (getenv("EEFPUEXACT_FUZZ"))
+		fuzz = atoi(getenv("EEFPUEXACT_FUZZ"));
 #ifdef _WIN32
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #endif
@@ -369,6 +481,7 @@ int main(int argc, char** argv)
 	/* pass 0: accurate option on; 1: soft float on */
 	for (pass = 0; pass < 2; pass++)
 	{
+		int interp;
 		s_ee_accurate = "enabled";
 		s_soft        = pass ? "enabled" : "disabled";
 		if (!load_game(NULL))
@@ -379,33 +492,32 @@ int main(int argc, char** argv)
 		if (game_started)
 			game_started();
 
-		for (i = 0; i < sizeof(s_rows) / sizeof(s_rows[0]); i++)
+		for (interp = 0; interp < 2; interp++)
 		{
-			const struct xp_row* r = &s_rows[i];
-			int interp;
-			for (interp = 0; interp < 2; interp++)
+			unsigned last_bad, misses;
+			if (pass && interp)
+				continue; /* the interpreter ran in pass 0 */
+			misses = xp_rows(ee_prep, ee_exec, interp, &last_bad);
+			n_rows++;
+			if (misses)
 			{
-				unsigned got, fcr;
-				if (pass && interp)
-					continue; /* the interpreter ran in pass 0 */
-				xp_run(ee_prep, ee_exec, interp, r->word, r->fs, r->ft, r->before, &got, &fcr);
-				n_rows++;
-				if (got != r->result || (fcr & FLAGMASK) != (r->after & FLAGMASK))
-				{
-					printf("  FAIL %s, %s%s: %08x, %08x -> %08x FCR31 %08x; console %08x FCR31 %08x\n",
-						r->id, interp ? "interpreter" : "recompiler", pass ? " (soft float)" : "",
-						r->fs, r->ft, got, fcr, r->result, r->after);
-					s_failures++;
-				}
+				printf("  FAIL %s%s: %u of the console rows differ, the last %s\n",
+					interp ? "interpreter" : "recompiler", pass ? " (soft float)" : "", misses,
+					last_bad < sizeof(s_rows) / sizeof(s_rows[0]) ? s_rows[last_bad].id : "?");
+				s_failures++;
 			}
 		}
 
 		if (!pass)
 			for (k = 0; k < sizeof(ops) / sizeof(ops[0]); k++)
-				for (i = 0; i < (unsigned)fuzz; i++)
+			{
+				static unsigned pairs[2 * 8000];
+				unsigned rec, itp, n = (unsigned)fuzz;
+				if (n > 8000)
+					n = 8000;
+				for (i = 0; i < n; i++)
 				{
 					unsigned a = xp_operand(), b = xp_operand();
-					unsigned rr, rf, ir, iff;
 					/* half the multiplies: operands whose product the
 					 * tree corrects, often (low 16 bits of mantissas) */
 					if (k == 0 && (i & 1))
@@ -413,26 +525,28 @@ int main(int argc, char** argv)
 						a = (a & ~0xFFFFu) | (xp_rand() & 0xFF00u);
 						b = (b & ~0xFFFFu) | (xp_rand() & 0x00FFu);
 					}
-					xp_run(ee_prep, ee_exec, 0, ops[k].word, a, b, 0, &rr, &rf);
-					xp_run(ee_prep, ee_exec, 1, ops[k].word, a, b, 0, &ir, &iff);
-					n_fuzz++;
-					/* A zero or denormal divisor: the interpreter gives the
-					 * console's 0x7fffffff, the recompiler the largest host
-					 * float, which it keeps on purpose (FPU.c checkDivide-
-					 * ByZero); only the flags are held there. */
+					/* A zero or denormal divisor: the interpreter gives
+					 * the console's 0x7fffffff, the recompiler the
+					 * largest host float, which it keeps on purpose (FPU.c
+					 * checkDivideByZero). Not held here. */
 					if (k == 1 && !(b & 0x7F800000u))
-						rr = ir;
-					if (rr != ir || (rf & FLAGMASK) != (iff & FLAGMASK))
-					{
-						if (s_failures < 40)
-							printf("  FAIL %s %08x, %08x: recompiler %08x FCR31 %08x, interpreter %08x FCR31 %08x\n",
-								ops[k].name, a, b, rr, rf, ir, iff);
-						s_failures++;
-					}
+						b |= 0x3F800000u;
+					pairs[2 * i] = a;
+					pairs[2 * i + 1] = b;
 				}
+				rec = xp_sweep(ee_prep, ee_exec, 0, ops[k].word, pairs, n);
+				itp = xp_sweep(ee_prep, ee_exec, 1, ops[k].word, pairs, n);
+				n_fuzz += (int)n;
+				if (rec != itp)
+				{
+					printf("  FAIL %s: %u random operand pairs, recompiler checksum %08x, interpreter %08x\n",
+						ops[k].name, n, rec, itp);
+					s_failures++;
+				}
+			}
 		unload_game();
 	}
-	printf("eefpuexact: %d console row runs, %d random ops, %d failures\n", n_rows, n_fuzz, s_failures);
+	printf("eefpuexact: %d runs of the %u console rows, %d random ops, %d failures\n", n_rows, (unsigned)(sizeof(s_rows) / sizeof(s_rows[0])), n_fuzz, s_failures);
 	fflush(stdout);
 	deinit_fn();
 	return s_failures ? 1 : 0;
