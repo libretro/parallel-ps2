@@ -38,7 +38,6 @@
 #include "buffer_pool.hpp"
 #include <memory>
 #include <vector>
-#include <functional>
 #include <unordered_map>
 #include <stdio.h>
 
@@ -331,8 +330,9 @@ public:
 
 	// For some platforms, the device and queue might be shared, possibly across threads, so need some mechanism to
 	// lock the global device and queue.
-	void set_queue_lock(std::function<void ()> lock_callback,
-	                    std::function<void ()> unlock_callback);
+	/* The frontend's hold on the queue around each submit and wait idle:
+	 * @lock and @unlock called with @user (either may be NULL) */
+	void set_queue_lock(void (*lock)(void *user), void (*unlock)(void *user), void *user);
 
 	const ImplementationWorkarounds &get_workarounds() const
 	{
@@ -551,8 +551,9 @@ private:
 	granite_pipeline_records *records = nullptr;
 	granite_pipeline_handoff handoff = {};
 
-	std::function<void ()> queue_lock_callback;
-	std::function<void ()> queue_unlock_callback;
+	void (*queue_lock_callback)(void *user) = nullptr;
+	void (*queue_unlock_callback)(void *user) = nullptr;
+	void *queue_lock_user = nullptr;
 	void flush_frame_nolock(QueueIndices physical_type);
 	void submit_empty_inner(QueueIndices type, InternalFence *fence,
 	                        Semaphore *external_semaphore,

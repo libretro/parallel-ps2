@@ -866,12 +866,12 @@ VkResult Device::submit_batches(VkQueue queue, VkFence fence)
 	const VkSubmitInfo2 *submits = nullptr;
 	const uint32_t count = granite_batch_bake(&batch, &submits);
 	if (queue_lock_callback)
-		queue_lock_callback();
+		queue_lock_callback(queue_lock_user);
 
 	VkResult result = queue_submit(queue, count, submits, fence);
 
 	if (queue_unlock_callback)
-		queue_unlock_callback();
+		queue_unlock_callback(queue_lock_user);
 
 	return result;
 }
@@ -1235,12 +1235,12 @@ void Device::wait_idle_nolock()
 	if (device != VK_NULL_HANDLE)
 	{
 		if (queue_lock_callback)
-			queue_lock_callback();
+			queue_lock_callback(queue_lock_user);
 		auto result = table->vkDeviceWaitIdle(device);
 		if (result != VK_SUCCESS)
 			LOGE("vkDeviceWaitIdle failed with code: %d\n", result);
 		if (queue_unlock_callback)
-			queue_unlock_callback();
+			queue_unlock_callback(queue_lock_user);
 	}
 
 	// Free memory for buffer pools.
@@ -2091,10 +2091,11 @@ const RenderPass &Device::request_render_pass(const RenderPassInfo &info, bool c
 }
 
 
-void Device::set_queue_lock(std::function<void()> lock_callback, std::function<void()> unlock_callback)
+void Device::set_queue_lock(void (*lock)(void *user), void (*unlock)(void *user), void *user)
 {
-	queue_lock_callback = std::move(lock_callback);
-	queue_unlock_callback = std::move(unlock_callback);
+	queue_lock_callback = lock;
+	queue_unlock_callback = unlock;
+	queue_lock_user = user;
 }
 
 void Device::set_name(uint64_t object, VkObjectType type, const char *name)

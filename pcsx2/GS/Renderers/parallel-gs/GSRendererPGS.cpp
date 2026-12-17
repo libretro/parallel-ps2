@@ -364,6 +364,19 @@ static ParallelGS::Hacks pgs_hacks_option()
 	return hacks;
 }
 
+/* The frontend's queue held around Granite's submits (Device::set_queue_lock) */
+static void pgs_lock_frontend_queue(void *)
+{
+	if (hw_render_iface)
+		hw_render_iface->lock_queue(hw_render_iface->handle);
+}
+
+static void pgs_unlock_frontend_queue(void *)
+{
+	if (hw_render_iface)
+		hw_render_iface->unlock_queue(hw_render_iface->handle);
+}
+
 bool GSRendererPGS::Init()
 {
 	if (!vulkan_ctx)
@@ -373,14 +386,7 @@ bool GSRendererPGS::Init()
 	// We'll cycle through a lot of these.
 	dev.init_frame_contexts(12);
 	load_pipelines();
-	dev.set_queue_lock([]() {
-	                     if (hw_render_iface)
-		                     hw_render_iface->lock_queue(hw_render_iface->handle);
-	                   },
-	                   []() {
-	                     if (hw_render_iface)
-		                     hw_render_iface->unlock_queue(hw_render_iface->handle);
-	                   });
+	dev.set_queue_lock(pgs_lock_frontend_queue, pgs_unlock_frontend_queue, nullptr);
 
 	GSOptions opts = {};
 	opts.vram_size = gs_local_memory_boot_size();
