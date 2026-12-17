@@ -181,6 +181,8 @@ build*/
 /tests/eefpusqrt/eefpusqrt
 /tests/eefpuexact/eefpuexact
 /tests/eefpuexact/eefpuexact.exe
+/tests/vu0sweep/vu0sweep
+/tests/vu0sweep/vu0sweep.exe
 /tests/vu0acc/vu0acc
 /tests/vu0acc/vu0acc.exe
 /tests/eefpusqrt/eefpusqrt.exe
