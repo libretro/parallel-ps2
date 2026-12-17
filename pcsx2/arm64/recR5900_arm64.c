@@ -3252,6 +3252,14 @@ static bool EmitCop2Transfer(a64_emit* m, a64r gpr, u32 insn)
 				a64_orr(m, A64_W(1), A64_W(1), A64_W(2));
 				a64_str(m, A64_W(1), vi);
 			}
+			else if (fs == REG_CLIP_FLAG)
+			{
+				/* VCLIP runs on the interpreter here, and its shift
+				 * register is VU0.clipflag, not VI: set both, as VU0.c's
+				 * CTC2 does, or the next VCLIP shifts the old flags in */
+				a64_str(m, a64_asw(src), vi);
+				a64_str(m, a64_asw(src), AbsMem(m, A64_X(10), &vuRegs[0].clipflag, 4));
+			}
 			else
 			{
 				a64_str(m, a64_asw(src), vi);
