@@ -991,8 +991,7 @@ CommandBufferHandle Device::request_command_buffer_for_thread(unsigned thread_in
 CommandBufferHandle Device::request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type)
 {
 	auto physical_type = get_physical_queue_type(type);
-	auto &pool = frame().cmd_pools[physical_type][thread_index];
-	auto cmd = pool.request_command_buffer();
+	auto cmd = granite_command_pool_request(&frame().cmd_pools[physical_type][thread_index]);
 
 	VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1075,28 +1074,28 @@ void Device::init_frame_contexts(unsigned count)
 	}
 }
 
-CommandPool::CommandPool(Device *device_, uint32_t queue_family_index)
-    : granite_command_pool()
-{
-	const VulkanDeviceTable &t = device_->get_device_table();
-	granite_command_pool_init(this, device_->get_device(), queue_family_index, t.vkCreateCommandPool,
-	                          t.vkDestroyCommandPool, t.vkAllocateCommandBuffers, t.vkFreeCommandBuffers,
-	                          t.vkResetCommandPool, t.vkTrimCommandPool);
-}
-
 Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
     : device(*device_)
     , frame_index(frame_index_)
     , table(device_->get_device_table())
     , managers(device_->managers)
 {
-	unsigned count = device_->num_thread_indices;
+	const unsigned count = device_->num_thread_indices;
+	num_cmd_pools = count;
 	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
 	{
 		timeline_semaphores[i] = device.queue_data[i].timeline_semaphore;
-		cmd_pools[i].reserve(count);
+		cmd_pools[i] = static_cast<granite_command_pool *>(calloc(count, sizeof(granite_command_pool)));
+		if (!cmd_pools[i])
+		{
+			LOGE("Failed to allocate the frame's command pools.\n");
+			continue;
+		}
 		for (unsigned j = 0; j < count; j++)
-			cmd_pools[i].emplace_back(device_, device_->queue_info.family_indices[i]);
+			granite_command_pool_init(&cmd_pools[i][j], device_->get_device(), device_->queue_info.family_indices[i],
+			                          table.vkCreateCommandPool, table.vkDestroyCommandPool,
+			                          table.vkAllocateCommandBuffers, table.vkFreeCommandBuffers,
+			                          table.vkResetCommandPool, table.vkTrimCommandPool);
 	}
 
 	/* What a frame hands back when it retires, with room for a busy
@@ -1341,9 +1340,10 @@ void Device::wait_drained()
 
 void Device::PerFrame::trim_command_pools()
 {
-	for (auto &cmd_pool : cmd_pools)
-		for (auto &pool : cmd_pool)
-			pool.trim();
+	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
+		if (cmd_pools[i])
+			for (unsigned j = 0; j < num_cmd_pools; j++)
+				granite_command_pool_trim(&cmd_pools[i][j]);
 }
 
 bool Device::PerFrame::wait(uint64_t timeout)
@@ -1406,9 +1406,10 @@ void Device::PerFrame::begin()
 
 	wait(UINT64_MAX);
 
-	for (auto &cmd_pool : cmd_pools)
-		for (auto &pool : cmd_pool)
-			pool.begin();
+	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
+		if (cmd_pools[i])
+			for (unsigned j = 0; j < num_cmd_pools; j++)
+				granite_command_pool_begin(&cmd_pools[i][j]);
 
 	for (auto &block : ubo_blocks)
 		managers.ubo.recycle_block(block);
@@ -1448,6 +1449,14 @@ Device::PerFrame::~PerFrame()
 	 * down after the device's own destructor, is deleted here. */
 	device.drain_deferred(*this);
 	begin();
+	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
+	{
+		if (!cmd_pools[i])
+			continue;
+		for (unsigned j = 0; j < num_cmd_pools; j++)
+			granite_command_pool_deinit(&cmd_pools[i][j]);
+		free(cmd_pools[i]);
+	}
 }
 
 BufferViewHandle Device::create_buffer_view(const BufferViewCreateInfo &view_info)

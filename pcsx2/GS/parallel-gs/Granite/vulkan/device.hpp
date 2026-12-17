@@ -25,7 +25,7 @@
 #include <retro_atomic.h>
 #include "buffer.hpp"
 #include "command_buffer.hpp"
-#include "command_pool.hpp"
+#include "cmd_pool.h"
 #include "sync_pool.h"
 #include "pipeline_build.h"
 #include "batch_composer.h"
@@ -415,7 +415,11 @@ private:
 		const VulkanDeviceTable &table;
 		Managers &managers;
 
-		std::vector<CommandPool> cmd_pools[QUEUE_INDEX_COUNT];
+		/* A command pool a thread index, a queue: num_cmd_pools of each,
+		 * made with the frame (zeroed, so one not made deinits as
+		 * nothing). */
+		granite_command_pool *cmd_pools[QUEUE_INDEX_COUNT] = {};
+		unsigned num_cmd_pools = 0;
 		VkSemaphore timeline_semaphores[QUEUE_INDEX_COUNT] = {};
 		uint64_t timeline_fences[QUEUE_INDEX_COUNT] = {};
 
