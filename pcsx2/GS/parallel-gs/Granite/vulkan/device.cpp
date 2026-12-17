@@ -500,22 +500,21 @@ void Device::init_workarounds()
 	}
 }
 
-void Device::set_context(const Context &context)
+void Device::set_context(const granite_context &context)
 {
-	ctx = &context;
-	table = &context.get_device_table();
+	table = &context.device_table;
 
 	granite_thread_index_register(0);
-	instance = context.get_instance();
-	gpu = context.get_gpu();
-	device = context.get_device();
-	num_thread_indices = context.get_num_thread_indices();
+	instance = context.instance;
+	gpu = context.gpu;
+	device = context.device;
+	num_thread_indices = context.num_thread_indices;
 
-	queue_info = context.get_queue_info();
+	queue_info = context.queue_info;
 
-	mem_props = context.get_mem_props();
-	gpu_props = context.get_gpu_props();
-	ext = context.get_enabled_device_features();
+	mem_props = context.mem_props;
+	gpu_props = context.gpu_props;
+	ext = context.ext;
 
 	init_workarounds();
 	init_timeline_semaphores();

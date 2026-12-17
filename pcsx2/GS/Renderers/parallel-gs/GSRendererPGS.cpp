@@ -30,12 +30,15 @@ using namespace Vulkan;
 using namespace ParallelGS;
 
 static retro_hw_render_interface_vulkan *hw_render_iface;
-/* Owned here: made by pgs_create_instance, freed by vulkan_ctx_free. */
-static Vulkan::Context *vulkan_ctx = NULL;
+/* The instance and the device (context.c), held here: made by
+ * pgs_create_instance, freed by vulkan_ctx_free; NULL when there is none. */
+static granite_context vulkan_ctx_storage;
+static granite_context *vulkan_ctx = NULL;
 
 static void vulkan_ctx_free(void)
 {
-	delete vulkan_ctx;
+	if (vulkan_ctx)
+		granite_context_free(vulkan_ctx);
 	vulkan_ctx = NULL;
 }
 
@@ -113,29 +116,31 @@ VkInstance pgs_create_instance(PFN_vkGetInstanceProcAddr get_instance_proc_addr,
 
 	/* Reloaded every time: each instance may come with its own
 	 * vkGetInstanceProcAddr. */
-	if (!Context::init_loader(get_instance_proc_addr))
+	if (!granite_vulkan_loader_init(get_instance_proc_addr))
 		return VK_NULL_HANDLE;
 
-	vulkan_ctx = new Context();
+	vulkan_ctx = &vulkan_ctx_storage;
+	granite_context_init(vulkan_ctx);
 	/* One command pool per recording thread per frame: the GS thread
 	 * (index 0, registered by Device::set_context) and whichever other
 	 * thread records - the EE/VM thread on a readback, say. The pools
 	 * are small, and a thread past this count would share pool 0 with
 	 * the GS thread, which Vulkan forbids. Compile threads register 0
 	 * themselves and never record. */
-	vulkan_ctx->set_num_thread_indices(PGS_THREAD_INDEX_COUNT);
+	vulkan_ctx->num_thread_indices = PGS_THREAD_INDEX_COUNT;
 	granite_thread_index_count(PGS_THREAD_INDEX_COUNT);
-	vulkan_ctx->set_application_info(app);
+	granite_context_set_application_info(vulkan_ctx, app);
 
 	// (the frontend's wrapper is the context's callback as it is)
-	if (!vulkan_ctx->init_instance(create_instance_wrapper, opaque))
+	if (!granite_context_init_instance(vulkan_ctx, create_instance_wrapper, opaque))
 	{
 		vulkan_ctx_free();
 		return VK_NULL_HANDLE;
 	}
 
-	vulkan_ctx->release_instance();
-	return vulkan_ctx->get_instance();
+	/* (the frontend's to destroy) */
+	vulkan_ctx->owned_instance = 0;
+	return vulkan_ctx->instance;
 }
 
 bool pgs_create_device2(
@@ -152,21 +157,22 @@ bool pgs_create_device2(
 		return false;
 
 	// Sanity check inputs.
-	if (vulkan_ctx->get_instance() != instance)
+	if (vulkan_ctx->instance != instance)
 		return false;
-	if (Vulkan::Context::get_instance_proc_addr() != get_instance_proc_addr)
-		return false;
-
-	if (!vulkan_ctx->init_device(gpu, surface, create_device_wrapper, opaque))
+	if (granite_vulkan_instance_proc_addr() != get_instance_proc_addr)
 		return false;
 
-	vulkan_ctx->release_device();
-	context->gpu = vulkan_ctx->get_gpu();
-	context->device = vulkan_ctx->get_device();
-	context->presentation_queue = vulkan_ctx->get_queue_info().queues[Vulkan::QUEUE_INDEX_GRAPHICS];
-	context->presentation_queue_family_index = vulkan_ctx->get_queue_info().family_indices[Vulkan::QUEUE_INDEX_GRAPHICS];
-	context->queue = vulkan_ctx->get_queue_info().queues[Vulkan::QUEUE_INDEX_GRAPHICS];
-	context->queue_family_index = vulkan_ctx->get_queue_info().family_indices[Vulkan::QUEUE_INDEX_GRAPHICS];
+	if (!granite_context_init_device(vulkan_ctx, gpu, surface, create_device_wrapper, opaque))
+		return false;
+
+	/* (the frontend's to destroy) */
+	vulkan_ctx->owned_device = 0;
+	context->gpu = vulkan_ctx->gpu;
+	context->device = vulkan_ctx->device;
+	context->presentation_queue = vulkan_ctx->queue_info.queues[GRANITE_QUEUE_GRAPHICS];
+	context->presentation_queue_family_index = vulkan_ctx->queue_info.family_indices[GRANITE_QUEUE_GRAPHICS];
+	context->queue = vulkan_ctx->queue_info.queues[GRANITE_QUEUE_GRAPHICS];
+	context->queue_family_index = vulkan_ctx->queue_info.family_indices[GRANITE_QUEUE_GRAPHICS];
 	return true;
 }
 

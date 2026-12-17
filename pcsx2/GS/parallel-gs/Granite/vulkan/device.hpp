@@ -34,7 +34,7 @@
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
 #include "shader.hpp"
-#include "context.hpp"
+#include "context.h"
 #include "buffer_pool.hpp"
 #include <memory>
 #include <vector>
@@ -47,8 +47,17 @@
 
 struct retro_spsc; /* libretro-common's retro_spsc.h */
 
+static_assert(GRANITE_QUEUE_COUNT == Vulkan::QUEUE_INDEX_COUNT &&
+              GRANITE_QUEUE_GRAPHICS == Vulkan::QUEUE_INDEX_GRAPHICS &&
+              GRANITE_QUEUE_TRANSFER == Vulkan::QUEUE_INDEX_TRANSFER, "queue_plan.h's queues are Granite's");
+static_assert(Vulkan::VULKAN_MAX_UBO_SIZE == 64 * 1024, "instance_setup.c asks for 64 KiB uniform buffers");
+
 namespace Vulkan
 {
+/* (device_features.h, context.h) */
+typedef granite_device_features DeviceFeatures;
+typedef granite_queue_info QueueInfo;
+
 /* A semaphore by value. A timeline one is the timeline itself (as
  * Device::request_semaphore gives it) or one value of it, to signal or
  * wait for; a binary one comes from the device's pool. owned: the
@@ -141,7 +150,9 @@ public:
 	Device(Device &&) = delete;
 
 	// Only called by main thread, during setup phase.
-	void set_context(const Context &context);
+	/* The instance and device of @context (context.c), which outlives the
+	 * device */
+	void set_context(const granite_context &context);
 
 	void init_frame_contexts(unsigned count);
 	/* Room for n images and their views, made before play. */
@@ -361,7 +372,6 @@ private:
 	VkPhysicalDevice gpu = VK_NULL_HANDLE;
 	VkDevice device = VK_NULL_HANDLE;
 	const VulkanDeviceTable *table = nullptr;
-	const Context *ctx = nullptr;
 	QueueInfo queue_info; /* (no queues until set_context) */
 	unsigned num_thread_indices = 1;
 

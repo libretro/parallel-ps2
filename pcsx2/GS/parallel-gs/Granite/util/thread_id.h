@@ -27,7 +27,7 @@
  * because a VkCommandPool may only be used by one thread at a time.
  * A thread's index is handed out on its first request, from a counter
  * bounded by the count the device was created with
- * (Context::set_num_thread_indices). A thread that only ever compiles
+ * (granite_context num_thread_indices). A thread that only ever compiles
  * pipelines and never records a command buffer may register index 0
  * explicitly and share it. */
 

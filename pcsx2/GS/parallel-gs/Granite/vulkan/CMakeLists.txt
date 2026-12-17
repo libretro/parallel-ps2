@@ -1,5 +1,5 @@
 add_granite_internal_lib(granite-vulkan
-        context.c context.h context.hpp
+        context.c context.h
         vulkan_headers.hpp
         device.cpp device.hpp
         buffer_pool.c buffer_pool.h buffer_pool.hpp

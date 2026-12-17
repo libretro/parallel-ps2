@@ -8,7 +8,6 @@
 #include "Config.h"
 #include "gs_interface.hpp"
 #include "device.hpp"
-#include "context.hpp"
 
 #include <libretro_vulkan.h>
 
