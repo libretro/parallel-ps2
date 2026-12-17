@@ -1,6 +1,7 @@
-/* eefpuexact: EE FPU MUL.S, DIV.S, SQRT.S and the MULA/MADD/MSUB family
- * from the shipping recompiler, held to the console and to the
- * interpreter.
+/* eefpuexact: the EE FPU's arithmetic from the shipping recompiler, held
+ * to the console and to the interpreter: MUL.S, DIV.S, SQRT.S, RSQRT.S,
+ * the MULA/MADD/MSUB family, ADD/SUB(A).S, MAX/MIN.S, the compares and
+ * the conversions.
  *
  * The console rows are imblackouthd-cloud's captures on a retail
  * SCPH-90001 Slim (libretro/parallel-ps2 issue #197, the EEFRONT,
@@ -21,8 +22,8 @@
  * Then random operands, biased to the rare products the multiplier
  * corrects, the zeros, denormals and exponent 255: the recompiler with
  * the accurate option on must match the interpreter bit for bit, result
- * and FCR31 (a DIV.S by zero aside, whose result the recompiler keeps a
- * host float). The MADD family gets a random ACC too, loaded with ADDA.S
+ * and FCR31 (a DIV.S or RSQRT.S by zero aside, whose result the
+ * recompiler keeps a host float). The MADD family gets a random ACC too, loaded with ADDA.S
  * before the op and, for MULA/MADDA/MSUBA, read back with MADD.S; the
  * first differing operand set is printed.
  *
@@ -234,6 +235,13 @@ static const struct xp_row s_rows[] = {
 	{ "EESQRT R10", 0x46150584u, 0x41C80000u, 0x40800000u, 0x40000000u, 0x01000001u, 0x01000001u },
 	{ "EESQRT R11", 0x46000004u, 0x3FC00000u, 0x3FC00000u, 0x3F9CC471u, 0x01000001u, 0x01000001u },
 	{ "EESQRT R12", 0x46000004u, 0x40000000u, 0x40000000u, 0x3FB504F3u, 0x01000001u, 0x01000001u },
+	/* ps2autotests tests/cpu/ee_fpu/convert.expected (console output, not
+	 * #197): CVT.S.W f1, f1 truncates; all but ceffffff come out
+	 * higher rounded to nearest. Ft is not read; FCR31 untouched. */
+	{ "CONVERT 7fffffff", 0x46800860u, 0x7FFFFFFFu, 0x7FFFFFFFu, 0x4EFFFFFFu, 0x01000001u, 0x01000001u },
+	{ "CONVERT 4effffff", 0x46800860u, 0x4EFFFFFFu, 0x4EFFFFFFu, 0x4E9DFFFFu, 0x01000001u, 0x01000001u },
+	{ "CONVERT ceffffff", 0x46800860u, 0xCEFFFFFFu, 0xCEFFFFFFu, 0xCE440000u, 0x01000001u, 0x01000001u },
+	{ "CONVERT 3fc147ae", 0x46800860u, 0x3FC147AEu, 0x3FC147AEu, 0x4E7F051Eu, 0x01000001u, 0x01000001u },
 };
 
 static int s_failures;
@@ -466,6 +474,18 @@ int main(int argc, char** argv)
 		{ "MSUB.S",  0x4602085Du, 1, 0 }, /* MSUB.S f1, f1, f2 */
 		{ "MADDA.S", 0x4602081Eu, 1, 1 }, /* MADDA.S f1, f2 */
 		{ "MSUBA.S", 0x4602081Fu, 1, 1 }, /* MSUBA.S f1, f2 */
+		{ "ADD.S",   0x46020840u, 0, 0 }, /* ADD.S f1, f1, f2 */
+		{ "SUB.S",   0x46020841u, 0, 0 }, /* SUB.S f1, f1, f2 */
+		{ "ADDA.S",  0x46020818u, 0, 1 }, /* ADDA.S f1, f2 */
+		{ "SUBA.S",  0x46020819u, 0, 1 }, /* SUBA.S f1, f2 */
+		{ "RSQRT.S", 0x46020856u, 0, 0 }, /* RSQRT.S f1, f1, f2 */
+		{ "MAX.S",   0x46020868u, 0, 0 }, /* MAX.S f1, f1, f2 */
+		{ "MIN.S",   0x46020869u, 0, 0 }, /* MIN.S f1, f1, f2 */
+		{ "C.EQ.S",  0x46020832u, 0, 0 }, /* C.EQ.S f1, f2 */
+		{ "C.LT.S",  0x46020834u, 0, 0 }, /* C.LT.S f1, f2 */
+		{ "C.LE.S",  0x46020836u, 0, 0 }, /* C.LE.S f1, f2 */
+		{ "CVT.W.S", 0x46000864u, 0, 0 }, /* CVT.W.S f1, f1 */
+		{ "CVT.S.W", 0x46800860u, 0, 0 }, /* CVT.S.W f1, f1 */
 	};
 	int fuzz = 6000;
 	char path[1100];
@@ -566,6 +586,8 @@ int main(int argc, char** argv)
 			{
 				static unsigned triples[3 * 8000];
 				unsigned rec, itp, n = (unsigned)fuzz;
+				const unsigned fn = ops[k].word & 0x3Fu;
+				const int divides = fn == 0x03u || fn == 0x16u; /* DIV.S, RSQRT.S */
 				if (n > 8000)
 					n = 8000;
 				for (i = 0; i < n; i++)
@@ -573,16 +595,16 @@ int main(int argc, char** argv)
 					unsigned a = xp_operand(), b = xp_operand();
 					/* half the multiplies: operands whose product the
 					 * tree corrects, often (low 16 bits of mantissas) */
-					if (k != 1 && k != 2 && (i & 1))
+					if (!divides && fn != 0x04u && (i & 1))
 					{
 						a = (a & ~0xFFFFu) | (xp_rand() & 0xFF00u);
 						b = (b & ~0xFFFFu) | (xp_rand() & 0x00FFu);
 					}
-					/* A zero or denormal divisor: the interpreter gives
+					/* A zero or denormal divisor (DIV.S, RSQRT.S): the interpreter gives
 					 * the console's 0x7fffffff, the recompiler the
 					 * largest host float, which it keeps on purpose (FPU.c
 					 * checkDivideByZero). Not held here. */
-					if (k == 1 && !(b & 0x7F800000u))
+					if (divides && !(b & 0x7F800000u))
 						b |= 0x3F800000u;
 					triples[3 * i] = a;
 					triples[3 * i + 1] = b;
