@@ -33,8 +33,6 @@
 #include "image.hpp"
 #include "memory_allocator.hpp"
 #include "render_pass.hpp"
-#include "sampler.hpp"
-#include "semaphore.hpp"
 #include "shader.hpp"
 #include "context.hpp"
 #include "buffer_pool.hpp"
@@ -52,6 +50,25 @@ struct retro_spsc; /* libretro-common's retro_spsc.h */
 
 namespace Vulkan
 {
+/* A semaphore by value. A timeline one is the timeline itself (as
+ * Device::request_semaphore gives it) or one value of it, to signal or
+ * wait for; a binary one comes from the device's pool. owned: the
+ * VkSemaphore goes back with it, given to a wait (which recycles a
+ * binary one) or to Device::release_semaphore. */
+struct Semaphore
+{
+	VkSemaphore semaphore = VK_NULL_HANDLE;
+	uint64_t value = 0;
+	bool timeline = false;
+	bool signalled = false;
+	bool owned = false;
+
+	explicit operator bool() const
+	{
+		return semaphore != VK_NULL_HANDLE;
+	}
+};
+
 /* Driver bugs Device::init_workarounds steers around. */
 struct ImplementationWorkarounds
 {
@@ -307,7 +324,6 @@ public:
 
 	void get_memory_budget(HeapBudget *budget);
 
-	VkSampler get_stock_sampler(StockSampler sampler) const;
 	const VkSampler *get_stock_samplers() const
 	{
 		return stock_samplers;
@@ -521,7 +537,7 @@ private:
 
 
 	/* made with the device, kept until it goes */
-	VkSampler stock_samplers[static_cast<unsigned>(StockSampler::Count)] = {};
+	VkSampler stock_samplers[GRANITE_STOCK_SAMPLER_COUNT] = {};
 
 	VulkanCache<PipelineLayout> pipeline_layouts;
 	VulkanCache<DescriptorSetAllocator> descriptor_set_allocators;

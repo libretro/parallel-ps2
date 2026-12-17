@@ -27,7 +27,7 @@
 #include "vulkan_headers.hpp"
 #include "image.hpp"
 #include "render_pass.hpp"
-#include "sampler.hpp"
+#include "descriptor_binder.h"
 #include "shader.hpp"
 #include "vulkan_common.hpp"
 #include "draw_state.h"
@@ -178,9 +178,9 @@ public:
 
 	void set_buffer_view(unsigned set, unsigned binding, const BufferView &view);
 	void set_texture(unsigned set, unsigned binding, const ImageView &view);
-	void set_texture(unsigned set, unsigned binding, const ImageView &view, StockSampler sampler);
+	void set_texture(unsigned set, unsigned binding, const ImageView &view, granite_stock_sampler sampler);
 	void set_storage_texture_level(unsigned set, unsigned binding, const ImageView &view, unsigned level);
-	void set_sampler(unsigned set, unsigned binding, StockSampler sampler);
+	void set_sampler(unsigned set, unsigned binding, granite_stock_sampler sampler);
 	void set_uniform_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
 	                        VkDeviceSize range);
 	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer);

@@ -5,7 +5,6 @@ add_granite_internal_lib(granite-vulkan
         buffer_pool.c buffer_pool.h buffer_pool.hpp
         image.hpp
         cookie.hpp
-        sampler.hpp
         cmd_pool.c cmd_pool.h
         sync_pool.c sync_pool.h
         descriptor_set.c descriptor_set.h descriptor_set.hpp
@@ -14,7 +13,6 @@ add_granite_internal_lib(granite-vulkan
         pipeline_hash.c pipeline_hash.h pipeline_build.c pipeline_build.h descriptor_binder.c descriptor_binder.h command_record.c command_record.h program_pipelines.c program_pipelines.h queue_plan.c queue_plan.h device_features.c device_features.h instance_setup.c instance_setup.h pipeline_records.c pipeline_records.h pipeline_cache.c pipeline_cache.h resource_layout.c resource_layout.h memory_select.c memory_select.h image_format.c image_format.h batch_composer.c batch_composer.h image_create.c image_create.h draw_state.c draw_state.h
         render_pass.c render_pass.h render_pass.hpp
         buffer.hpp
-        semaphore.hpp
         memory_allocator.c memory_allocator.h memory_allocator.hpp
         granite_limits.h
         vulkan_common.hpp)

@@ -87,7 +87,19 @@ void granite_binder_set_buffer_view(granite_descriptor_binder *binder, unsigned 
 	VkBufferView view, uint64_t cookie);
 void granite_binder_set_image(granite_descriptor_binder *binder, unsigned set, unsigned binding, VkImageView view,
 	VkImageLayout layout, uint64_t cookie);
-/* stock sampler @stock of the device's @stock_samplers */
+/* The samplers the device makes itself (Device::init_stock_samplers),
+ * an index into its stock_samplers. */
+enum granite_stock_sampler
+{
+	GRANITE_STOCK_SAMPLER_NEAREST_CLAMP,
+	GRANITE_STOCK_SAMPLER_LINEAR_CLAMP,
+	GRANITE_STOCK_SAMPLER_NEAREST_WRAP,
+	GRANITE_STOCK_SAMPLER_LINEAR_WRAP,
+	GRANITE_STOCK_SAMPLER_COUNT
+};
+
+/* stock sampler @stock (a granite_stock_sampler) of the device's
+ * @stock_samplers */
 void granite_binder_set_sampler(granite_descriptor_binder *binder, unsigned set, unsigned binding,
 	const VkSampler *stock_samplers, unsigned stock);
 void granite_binder_set_bindless(granite_descriptor_binder *binder, unsigned set, VkDescriptorSet descriptor_set);

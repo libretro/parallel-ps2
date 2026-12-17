@@ -2310,14 +2310,14 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_frame_resources(const RenderPass 
 	cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
 
 	cmd.set_storage_buffer(0, BINDING_CLUT, *buffers.clut);
-	cmd.set_sampler(0, BINDING_SAMPLER_NEAREST, Vulkan::StockSampler::NearestWrap);
-	cmd.set_sampler(0, BINDING_SAMPLER_LINEAR, Vulkan::StockSampler::LinearWrap);
+	cmd.set_sampler(0, BINDING_SAMPLER_NEAREST, GRANITE_STOCK_SAMPLER_NEAREST_WRAP);
+	cmd.set_sampler(0, BINDING_SAMPLER_LINEAR, GRANITE_STOCK_SAMPLER_LINEAR_WRAP);
 
 	cmd.set_storage_buffer(0, BINDING_VRAM, *buffers.gpu);
 
 	triangle_setup_cmd->set_buffer_view(0, BINDING_FIXED_RCP_LUT, *buffers.fixed_rcp_lut_view);
 	triangle_setup_cmd->set_buffer_view(0, BINDING_FLOAT_RCP_LUT, *buffers.float_rcp_lut_view);
-	cmd.set_texture(0, BINDING_PHASE_LUT, buffers.phase_lut->get_view(), Vulkan::StockSampler::NearestClamp);
+	cmd.set_texture(0, BINDING_PHASE_LUT, buffers.phase_lut->get_view(), GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
 
 	triangle_setup_cmd->set_storage_buffer(0, BINDING_VERTEX_POSITION, *buffers.pos_scratch.gpu_buffer,
 	                                       buffers.pos_scratch.offset, rp.num_primitives * 3 * sizeof(VertexPosition));
@@ -4694,7 +4694,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (SLBG == PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2 && circuit2)
 	{
 		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, circuit2->get_view(), Vulkan::StockSampler::LinearClamp);
+		cmd.set_texture(0, 0, circuit2->get_view(), GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -4711,7 +4711,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (circuit1)
 	{
 		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, circuit1->get_view(), Vulkan::StockSampler::LinearClamp);
+		cmd.set_texture(0, 0, circuit1->get_view(), GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -4802,7 +4802,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			cmd.push_constants(&push, 0, sizeof(push));
 
 			// Is the write-back filtered at all? Probably not, but whatever.
-			cmd.set_texture(0, 1, *view, Vulkan::StockSampler::NearestClamp);
+			cmd.set_texture(0, 1, *view, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
 			cmd.dispatch((push.resolution[0] + 7) / 8, (push.resolution[1] + 7) / 8, 1);
 			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 			            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,

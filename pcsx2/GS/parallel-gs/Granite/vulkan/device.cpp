@@ -560,11 +560,10 @@ void Device::init_timeline_semaphores()
 
 void Device::init_stock_samplers()
 {
-	for (unsigned i = 0; i < static_cast<unsigned>(StockSampler::Count); i++)
+	for (unsigned i = 0; i < GRANITE_STOCK_SAMPLER_COUNT; i++)
 	{
-		auto mode = static_cast<StockSampler>(i);
-		bool linear = mode == StockSampler::LinearClamp || mode == StockSampler::LinearWrap;
-		bool wrap = mode == StockSampler::NearestWrap || mode == StockSampler::LinearWrap;
+		bool linear = i == GRANITE_STOCK_SAMPLER_LINEAR_CLAMP || i == GRANITE_STOCK_SAMPLER_LINEAR_WRAP;
+		bool wrap = i == GRANITE_STOCK_SAMPLER_NEAREST_WRAP || i == GRANITE_STOCK_SAMPLER_LINEAR_WRAP;
 		VkSamplerAddressMode address = wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 		VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 
@@ -1003,10 +1002,6 @@ CommandBufferHandle Device::request_command_buffer_nolock(unsigned thread_index,
 	return handle;
 }
 
-VkSampler Device::get_stock_sampler(StockSampler sampler) const
-{
-	return stock_samplers[static_cast<unsigned>(sampler)];
-}
 
 Device::~Device()
 {

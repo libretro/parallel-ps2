@@ -25,7 +25,6 @@
 #include "hash.h"
 #include "object_pool.hpp"
 #include "vulkan_headers.hpp"
-#include "sampler.hpp"
 #include "granite_limits.h"
 #include <utility>
 #include <vector>

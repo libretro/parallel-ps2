@@ -16,8 +16,6 @@ pcsx2/GS/parallel-gs/Granite/vulkan/device.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/image.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/memory_allocator.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/render_pass.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/sampler.hpp
-pcsx2/GS/parallel-gs/Granite/vulkan/semaphore.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/shader.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/vulkan_common.hpp
 pcsx2/GS/parallel-gs/Granite/vulkan/vulkan_headers.hpp

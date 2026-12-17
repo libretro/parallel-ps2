@@ -591,7 +591,7 @@ enum CookieBits
 	COOKIE_BIT_PER_MIP = 1 << 4
 };
 
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view, StockSampler stock)
+void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view, granite_stock_sampler stock)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
@@ -600,11 +600,11 @@ void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView 
 	set_texture(set, binding, view);
 }
 
-void CommandBuffer::set_sampler(unsigned set, unsigned binding, StockSampler stock)
+void CommandBuffer::set_sampler(unsigned set, unsigned binding, granite_stock_sampler stock)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	granite_binder_set_sampler(&binder, set, binding, device->get_stock_samplers(), unsigned(stock));
+	granite_binder_set_sampler(&binder, set, binding, device->get_stock_samplers(), stock);
 }
 
 void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
