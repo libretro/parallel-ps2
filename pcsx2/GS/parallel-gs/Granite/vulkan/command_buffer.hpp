@@ -378,7 +378,6 @@ public:
 	                                     const RenderPass &pass) const;
 
 private:
-	friend class Util::ObjectPool<CommandBuffer>;
 	friend class Util::ThreadSafeObjectPool<CommandBuffer>;
 	CommandBuffer(Device *device, VkCommandBuffer cmd, VkPipelineCache cache, Type type);
 

@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <vector>
 #include "hash.hpp"
-#include "object_pool.hpp"
+#include "old_object_pool.hpp"
 
 namespace OldUtil
 {

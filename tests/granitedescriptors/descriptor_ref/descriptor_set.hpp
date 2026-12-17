@@ -26,7 +26,7 @@
 #pragma once
 
 #include "hash.hpp"
-#include "object_pool.hpp"
+#include "../../pgs/old_object_pool.hpp"
 #include "vulkan_headers.hpp"
 #include "sampler.hpp"
 #include "limits.hpp"

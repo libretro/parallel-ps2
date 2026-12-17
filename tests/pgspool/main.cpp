@@ -27,7 +27,6 @@ extern "C" void granite_slot_pool_between_read_and_cas(void)
 }
 
 #include "object_pool.hpp"
-#include "slot_pool.hpp"
 #include "deferred_list.h"
 
 namespace
@@ -167,19 +166,20 @@ int main(int argc, char **argv)
 		static const size_t aligns[] = { 8, 16, 64 };
 		for (size_t k = 0; k < 3; k++)
 		{
-			Util::SlotPool pool;
+			granite_slot_pool pool;
 			static void *slots[300];
 			int bad = 0;
-			pool.init(12, aligns[k]);
+			granite_slot_pool_init(&pool, 12, aligns[k]);
 			for (i = 0; i < 300; i++)
 			{
-				slots[i] = pool.take();
+				slots[i] = granite_slot_pool_take(&pool);
 				if (!slots[i] || (uintptr_t(slots[i]) & (aligns[k] - 1)))
 					bad++;
 			}
 			for (i = 0; i < 300; i++)
 				if (slots[i])
-					pool.give(slots[i]);
+					granite_slot_pool_give(&pool, slots[i]);
+			granite_slot_pool_clear(&pool);
 			if (bad)
 			{
 				printf("  FAIL: %d slots of 12 bytes not aligned to %u\n", bad, unsigned(aligns[k]));

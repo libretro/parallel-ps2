@@ -3,7 +3,7 @@
  * Regenerate rather than edit. */
 #pragma once
 #include "hash.hpp"
-#include "aligned_alloc.hpp"
+#include "../pgs/old_object_pool.hpp"
 #include <retro_atomic.h>
 #include <stdint.h>
 #include <stdlib.h>
