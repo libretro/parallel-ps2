@@ -4000,7 +4000,8 @@ void GSRenderer::flush_transfer()
 	{
 		RangeMerger merger;
 		VkDeviceSize offset, range;
-		uint32_t bits, bit;
+		uint32_t bits;
+		unsigned bit = 0, run = 0;
 		range_merger_init(&merger);
 
 		cmd.begin_region("reset-vram-copy-state");
@@ -4010,12 +4011,15 @@ void GSRenderer::flush_transfer()
 		cmd.fill_buffer(*buffers.vram_copy_atomics, 0, PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET + vram_size, vram_size / 32);
 
 
+		/* (run by run of pages: a word all set, as a copy that wraps
+		 * leaves them, is one push) */
 		for (size_t i = 0, n = vram_copy_write_pages.size(); i < n; i++)
 		{
-			for (bits = vram_copy_write_pages[i]; bits; bits &= bits - 1)
+			for (bits = vram_copy_write_pages[i]; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
 			{
-				bit = compat_ctz(bits);
-				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, PageSize, &offset, &range))
+				run = pgs_bits_lowest_run(bits, &bit);
+				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
+				                      &offset, &range))
 					cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
 			}
 			vram_copy_write_pages[i] = 0;
@@ -4031,16 +4035,18 @@ void GSRenderer::flush_transfer()
 		VkDeviceSize read_only_offset = buffers.gpu->get_create_info().size / 2;
 		RangeMerger merger;
 		VkDeviceSize offset, range;
-		uint32_t bits, bit;
+		uint32_t bits;
+		unsigned bit = 0, run = 0;
 
 		range_merger_init(&merger);
 		cmd.begin_region("shadow-vram-cache");
 		for (size_t i = 0, n = sync_vram_shadow_pages.size(); i < n; i++)
 		{
-			for (bits = sync_vram_shadow_pages[i]; bits; bits &= bits - 1)
+			for (bits = sync_vram_shadow_pages[i]; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
 			{
-				bit = compat_ctz(bits);
-				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, PageSize, &offset, &range))
+				run = pgs_bits_lowest_run(bits, &bit);
+				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
+				                      &offset, &range))
 					cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
 			}
 			sync_vram_shadow_pages[i] = 0;

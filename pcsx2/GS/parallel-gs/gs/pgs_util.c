@@ -1662,3 +1662,13 @@ void pgs_upload_info_next_level(pgs_upload_info *info, uint64_t clamp)
 	info->off_x >>= 1;
 	info->off_y >>= 1;
 }
+
+unsigned pgs_bits_lowest_run(uint32_t bits, unsigned *first)
+{
+	const unsigned bit = (unsigned)compat_ctz(bits);
+	const uint32_t run = ~(bits >> bit);
+	*first = bit;
+	/* (the shift brings zeros in from the top, so the run ends below bit
+	 * 32 unless the word is all ones, the one way @run is 0) */
+	return run ? (unsigned)compat_ctz(run) : 32u;
+}

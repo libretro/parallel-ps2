@@ -402,6 +402,11 @@ int pgs_deduce_color_feedback_mode(const VertexPosition *pos, const VertexAttrib
 	uint64_t tex1, uint64_t clamp, uint64_t prim, int quad, uint32_t num_vertices, int32_t *uv_bb,
 	const int32_t *bb);
 
+/* The lowest run of set bits of @bits (not 0): its first bit in
+ * *@first, its length (1 to 32) returned. A page mask walked run by run
+ * instead of bit by bit. */
+unsigned pgs_bits_lowest_run(uint32_t bits, unsigned *first);
+
 /* A local transfer's pixels (width by height at x, y of a buffer at
  * base_256 with page_stride, in format psm) copied out of the GS memory
  * into packed rows (readback) or from packed rows into it (upload):
