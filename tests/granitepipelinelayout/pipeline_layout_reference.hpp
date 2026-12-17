@@ -6,8 +6,19 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "vulkan_headers.hpp"
-#include "bitops.hpp"
 #include "descriptor_set.hpp"
+
+/* (Granite's util/bitops.hpp for_each_bit, gone from Granite) */
+template <typename T>
+static inline void for_each_bit(uint32_t value, const T &func)
+{
+	while (value)
+	{
+		uint32_t bit = uint32_t(__builtin_ctz(value));
+		func(bit);
+		value &= ~(1u << bit);
+	}
+}
 
 namespace Vulkan
 {
