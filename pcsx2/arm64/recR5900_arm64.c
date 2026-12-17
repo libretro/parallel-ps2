@@ -815,7 +815,7 @@ static INLINE void FinishDst(a64_emit* m, a64r gpr, u32 idx, a64r d)
  * natively: the pure bit moves (MFC1/MTC1/MOV.S/NEG.S/ABS.S) plus, as of
  * C.23/C.24, the S-format arithmetic (native AArch64 FP ops with the EE's
  * fpuDouble()-clamp / checkOverflow/checkUnderflow / checkDivideByZero
- * semantics -- see EmitFpuBinaryS/EmitDivS/EmitSqrtS/EmitRsqrtS/
+ * semantics -- see EmitFpuMulExact/EmitDivS/EmitSqrtS/EmitRsqrtS/
  * EmitMaxMinS). CVT, C.cond, MADD/MSUB/xA_S, BC1 and CFC1/CTC1 stay with
  * the interpreter (a later increment).
  * rs=0x00 MFC1, rs=0x04 MTC1,
@@ -955,31 +955,96 @@ static INLINE void EmitFpuOverflowUnderflow(a64_emit* m, a64r wd, a64r xfbase)
 /* The ACC accumulator lives right after fpr[32] (128 B) + fprc[32] (128 B). */
 #define kFpuAcc (256)
 
-/* op: 0 add, 1 sub, 2 mul (the low bits of both the ADD/SUB/MUL.S funct
- * 0x00/0x01/0x02 and the ADDA/SUBA/MULA.S funct 0x18/0x19/0x1a). x1 must
- * hold &fpuRegs (caller already loaded it -- see EmitCop1Reg). Result ->
- * fpuRegs byte offset dst_off (fd*4, or kFpuAcc for the A forms; the
- * interpreter's ADDA/SUBA/MULA are line-identical to ADD/SUB/MUL apart
- * from the destination, and none of them touch ACCflag -- that field is
- * x86-recompiler-internal). */
-static void EmitFpuBinaryS(a64_emit* m, a64r xfbase, u32 op, u32 dst_off, u32 fs, u32 ft)
+/* Runs an FPU interpreter op from inside a block, for the cases the
+ * emitted code hands to the model. The FPU ops read and write fpuRegs
+ * only, and the cached guest GPRs live in callee-saved registers, so
+ * unlike EmitInterpOpCall nothing is flushed. Clobbers x0-x18. */
+static void EmitFpuInterpCall(a64_emit* m, u32 insn, void (*fn)(void))
 {
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(0), A64_W(0));
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, ft * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(1), A64_W(0));
-	switch (op)
-	{
-		case 0:  a64_fadd(m, A64_S(0), A64_S(0), A64_S(1)); break;
-		case 1:  a64_fsub(m, A64_S(0), A64_S(0), A64_S(1)); break;
-		default: a64_fmul(m, A64_S(0), A64_S(0), A64_S(1)); break; /* 2 */
-	}
-	a64_fmov(m, A64_W(0), A64_S(0));
-	EmitFpuOverflowUnderflow(m, A64_W(0), xfbase);
-	a64_str(m, A64_W(0), a64_mem_off(xfbase, dst_off));
+	a64_mov_imm(m, A64_W(0), insn);
+	a64_str(m, A64_W(0), RegsField(&cpuRegs.code));
+	a64_mov_imm(m, A64_X(16), ((uint64_t)(fn)));
+	a64_blr(m, A64_X(16));
 }
+
+/* MUL.S / MULA.S, exact (ps2float ps2f_mul, flags as intMUL_S): the
+ * 24x24-bit mantissa product in a GPR, truncated, with the model's
+ * exponent ranges (above 255 clamps to the true MAX 0x7fffffff with O|SO;
+ * below 1 flushes to signed zero with U|SU; else O clears). The PS2's
+ * tree corrects the product by 0x8000 at times (ps2f_mul_correct), which
+ * moves the truncated result only when the bits under it are below
+ * 0x8000: so a product with bits 15..22 all clear (about 1 in 256) goes
+ * to the interpreter, which is the model, and every other is exact here.
+ * A zero or denormal operand gives a signed zero. x1 = &fpuRegs.
+ * Scratch: w0, w2-w7 (+ x aliases); the slow path clobbers x0-x18. */
+static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 ft, u32 insn, void (*model)(void))
+{
+	a64_label zero = A64_LABEL_INIT, slow = A64_LABEL_INIT, of = A64_LABEL_INIT, uf = A64_LABEL_INIT;
+	a64_label store_clear_o = A64_LABEL_INIT, done = A64_LABEL_INIT;
+
+	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
+	a64_ldr(m, A64_W(2), a64_mem_off(xfbase, ft * 4));
+	a64_eor(m, A64_W(3), A64_W(0), A64_W(2));
+	a64_and_imm(m, A64_W(3), A64_W(3), 0x80000000); /* sign */
+	a64_ubfx(m, A64_W(4), A64_W(0), 23, 8);
+	a64_ubfx(m, A64_W(5), A64_W(2), 23, 8);
+	a64_cbz(m, A64_W(4), &zero);
+	a64_cbz(m, A64_W(5), &zero);
+	a64_and_imm(m, A64_W(6), A64_W(0), 0x7fffff);
+	a64_orr_imm(m, A64_W(6), A64_W(6), 0x800000);
+	a64_and_imm(m, A64_W(7), A64_W(2), 0x7fffff);
+	a64_orr_imm(m, A64_W(7), A64_W(7), 0x800000);
+	a64_umull(m, A64_X(6), A64_W(6), A64_W(7)); /* the 47- or 48-bit product */
+	a64_tst_imm(m, A64_X(6), 0x7f8000);
+	a64_b_cond(m, &slow, A64_EQ);
+	a64_lsr_imm(m, A64_X(7), A64_X(6), 47);     /* carry out of the top */
+	a64_add(m, A64_W(4), A64_W(4), A64_W(5));
+	a64_sub_imm(m, A64_W(4), A64_W(4), 127);
+	a64_add(m, A64_W(4), A64_W(4), A64_W(7));   /* exponent */
+	a64_add_imm(m, A64_W(7), A64_W(7), 23);
+	a64_lsr(m, A64_X(6), A64_X(6), A64_X(7));
+	a64_and_imm(m, A64_W(6), A64_W(6), 0x7fffff); /* mantissa */
+	a64_cmp_imm(m, A64_W(4), 255);
+	a64_b_cond(m, &of, A64_GT);
+	a64_cmp_imm(m, A64_W(4), 1);
+	a64_b_cond(m, &uf, A64_LT);
+	a64_lsl_imm(m, A64_W(4), A64_W(4), 23);
+	a64_orr(m, A64_W(6), A64_W(6), A64_W(4));
+	a64_orr(m, A64_W(3), A64_W(6), A64_W(3));
+	a64_b(m, &store_clear_o);
+
+	a64_bind(m, &of);
+	a64_orr_imm(m, A64_W(3), A64_W(3), 0x7fffffff);
+	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x8000); /* O */
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x10);   /* SO */
+	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off));
+	a64_b(m, &done);
+
+	a64_bind(m, &uf);
+	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_bic_imm(m, A64_W(5), A64_W(5), 0x8000);
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x4000); /* U */
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x8);    /* SU */
+	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off)); /* signed zero */
+	a64_b(m, &done);
+
+	a64_bind(m, &slow);
+	EmitFpuInterpCall(m, insn, model);
+	a64_b(m, &done);
+
+	a64_bind(m, &zero); /* w3 is the signed zero */
+	a64_bind(m, &store_clear_o);
+	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_bic_imm(m, A64_W(5), A64_W(5), 0x8000);
+	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off));
+
+	a64_bind(m, &done);
+}
+
 
 
 /* Exact ADD.S/SUB.S (and the A forms): the proven double pipeline from
@@ -1571,7 +1636,7 @@ static void EmitCop1Reg(a64_emit* m, a64r gpr, u32 insn)
 		if (funct <= 1)
 			EmitFpuAddSubExact(m, A64_X(1), funct == 1, fd * 4, fs, ft);
 		else
-			EmitFpuBinaryS(m, A64_X(1), funct, fd * 4, fs, ft);
+			EmitFpuMulExact(m, A64_X(1), fd * 4, fs, ft, insn, intMUL_S);
 		return;
 	}
 	if (funct == 0x18 || funct == 0x19 || funct == 0x1a) /* ADDA.S/SUBA.S/MULA.S */
@@ -1579,7 +1644,15 @@ static void EmitCop1Reg(a64_emit* m, a64r gpr, u32 insn)
 		if ((funct & 3) <= 1)
 			EmitFpuAddSubExact(m, A64_X(1), (funct & 3) == 1, kFpuAcc, fs, ft);
 		else
-			EmitFpuBinaryS(m, A64_X(1), funct & 3, kFpuAcc, fs, ft);
+			EmitFpuMulExact(m, A64_X(1), kFpuAcc, fs, ft, insn, intMULA_S);
+		return;
+	}
+	/* DIV.S and SQRT.S under the accurate FPU option: the model's result
+	 * and flags (issue #197's console captures differ from the host's by
+	 * an ulp at times); rare ops, so the interpreter's. */
+	if ((funct == 0x03 || funct == 0x04) && CHECK_FPU_ACC_ARITH)
+	{
+		EmitFpuInterpCall(m, insn, funct == 0x03 ? intDIV_S : intSQRT_S);
 		return;
 	}
 	if (funct == 0x03) { EmitDivS(m, A64_X(1), fd, fs, ft); return; } /* DIV.S */
