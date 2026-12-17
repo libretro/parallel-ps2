@@ -188,7 +188,6 @@ GSRendererPGS::~GSRendererPGS()
 		iface.stop_compilation_tasks();
 		save_pipelines();
 	}
-	free(pipeline_blob);
 	free(pipeline_list_file);
 	pgs_release_vsync_images();
 }
@@ -220,78 +219,96 @@ static bool pgs_pipeline_path(char *out, size_t size, const char *name)
 	return true;
 }
 
+/* The list as the session before left it, the old two files' worth
+ * (PGS_LIST_VERSION_NO_CACHE and its cache file) when there is none. */
 void GSRendererPGS::load_pipelines()
 {
 	char path[PCSX2_PATH_MAX];
 	void *data  = nullptr;
 	int64_t len = 0;
+	const uint8_t *compute = nullptr, *graphics = nullptr, *cache = nullptr;
+	size_t cache_size = 0;
+	void *old_cache = nullptr;
 
-	if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_cache.bin")
-	    && filestream_read_file(path, &data, &len) && len > 0)
+	if (pgs_pipeline_path(path, sizeof(path), "pgs_pipelines.bin") && filestream_read_file(path, &data, &len))
 	{
-		pipeline_blob      = static_cast<uint8_t *>(data);
-		pipeline_blob_size = (size_t)len;
+		if (!pgs_pipeline_list_parse(static_cast<const uint8_t *>(data), len, PGS_REC_COMPUTE, PGS_REC_GRAPHICS,
+		                             PGS_LIST_MAX, PGS_LIST_MAX_GFX, &compute, &pipeline_list_count, &graphics,
+		                             &pipeline_list_graphics_count, &cache, &cache_size))
+		{
+			LOGW("Ignoring a damaged pipeline list (%s).\n", path);
+			free(data);
+			data = nullptr;
+		}
+	}
+	else if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
+	{
+		int64_t old_len = 0;
+		free(data);
+		data = nullptr;
+		pipeline_files_migrate = true;
+		if (filestream_read_file(path, &data, &len) &&
+		    !pgs_pipeline_list_parse(static_cast<const uint8_t *>(data), len, PGS_REC_COMPUTE, PGS_REC_GRAPHICS,
+		                             PGS_LIST_MAX, PGS_LIST_MAX_GFX, &compute, &pipeline_list_count, &graphics,
+		                             &pipeline_list_graphics_count, &cache, &cache_size))
+		{
+			free(data);
+			data = nullptr;
+		}
+		if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_cache.bin") &&
+		    filestream_read_file(path, &old_cache, &old_len) && old_len > 0)
+		{
+			cache      = static_cast<const uint8_t *>(old_cache);
+			cache_size = (size_t)old_len;
+		}
 	}
 	else
+	{
 		free(data);
-	/* A cache another driver made, or a damaged one, starts empty. */
-	dev.init_pipeline_cache(pipeline_blob, pipeline_blob_size);
+		data = nullptr;
+	}
 
-	data = nullptr;
-	len  = 0;
-	if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin")
-	    && filestream_read_file(path, &data, &len) && len > 0)
+	if (data)
 	{
 		/* The records lent from the file's buffer, kept while they are used
 		 * (PGSPipelineList.c). */
-		const uint8_t *compute, *graphics;
-		if (pgs_pipeline_list_parse(static_cast<const uint8_t *>(data), len, PGS_REC_COMPUTE, PGS_REC_GRAPHICS,
-		                            PGS_LIST_MAX, PGS_LIST_MAX_GFX, &compute, &pipeline_list_count,
-		                            &graphics, &pipeline_list_graphics_count))
-		{
-			pipeline_list_file     = data;
-			data                   = nullptr;
-			pipeline_list          = reinterpret_cast<const Vulkan::Device::ComputePipelineRecord *>(compute);
-			pipeline_list_graphics = reinterpret_cast<const Vulkan::Device::GraphicsPipelineRecord *>(graphics);
-		}
-		else
-			LOGW("Ignoring a damaged pipeline list (%s).\n", path);
+		pipeline_list_file      = data;
+		pipeline_list_file_size = (size_t)len;
+		pipeline_list           = reinterpret_cast<const Vulkan::Device::ComputePipelineRecord *>(compute);
+		pipeline_list_graphics  = reinterpret_cast<const Vulkan::Device::GraphicsPipelineRecord *>(graphics);
 	}
-	free(data);
+	/* A cache another driver made, or a damaged one, starts empty. */
+	dev.init_pipeline_cache(cache, cache_size);
+	free(old_cache);
 }
 
 /* Ascending by pipeline hash, then by position: the first of equal
- * hashes is the one kept. */
+ * hashes is the one kept. The device's cache is written straight into
+ * the file's buffer, after the records; a file the same as the one read
+ * is not written again. */
 void GSRendererPGS::save_pipelines()
 {
 	const Vulkan::Device::ComputePipelineRecord *session = nullptr;
 	const Vulkan::Device::GraphicsPipelineRecord *session_graphics = nullptr;
 	char path[PCSX2_PATH_MAX];
-	size_t size;
+	size_t cache_size, records, size;
 	unsigned num_session, num_session_graphics, nc, ng;
 	uint8_t *out;
 
-	/* The cache, when the driver hands back something new. */
-	size = dev.get_pipeline_cache_size();
-	if (size && pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_cache.bin"))
-	{
-		uint8_t *blob = static_cast<uint8_t *>(malloc(size));
-		if (blob && dev.get_pipeline_cache_data(blob, size)
-		    && (size != pipeline_blob_size || memcmp(blob, pipeline_blob, size) != 0))
-			filestream_write_file_atomic(path, blob, (int64_t)size);
-		free(blob);
-	}
-
-	/* The list: this session's first, then the ones before it that this
-	 * session did not use, each pipeline once. */
+	if (!pgs_pipeline_path(path, sizeof(path), "pgs_pipelines.bin"))
+		return;
+	cache_size           = dev.get_pipeline_cache_size();
+	if (cache_size > UINT32_MAX)
+		cache_size = 0;
 	num_session          = dev.get_compute_pipeline_records(&session);
 	num_session_graphics = dev.get_graphics_pipeline_records(&session_graphics);
-	if ((!num_session && !num_session_graphics)
-	    || !pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
+	if (!num_session && !num_session_graphics && !cache_size)
 		return;
+	/* The list: this session's first, then the ones before it that this
+	 * session did not use, each pipeline once. */
 	out = static_cast<uint8_t *>(malloc(PGS_LIST_HEADER
 	        + (size_t)(num_session + pipeline_list_count) * PGS_REC_COMPUTE
-	        + (size_t)(num_session_graphics + pipeline_list_graphics_count) * PGS_REC_GRAPHICS));
+	        + (size_t)(num_session_graphics + pipeline_list_graphics_count) * PGS_REC_GRAPHICS + cache_size));
 	if (!out)
 		return;
 	nc = pgs_pipeline_list_merge(out + PGS_LIST_HEADER,
@@ -302,9 +319,23 @@ void GSRendererPGS::save_pipelines()
 	                       reinterpret_cast<const uint8_t *>(session_graphics), num_session_graphics,
 	                       reinterpret_cast<const uint8_t *>(pipeline_list_graphics), pipeline_list_graphics_count,
 	                       PGS_REC_GRAPHICS, PGS_LIST_MAX_GFX);
-	if (nc || ng)
-		filestream_write_file_atomic(path, out,
-		                             (int64_t)pgs_pipeline_list_finish(out, PGS_REC_COMPUTE, nc, PGS_REC_GRAPHICS, ng));
+	records = PGS_LIST_HEADER + (size_t)nc * PGS_REC_COMPUTE + (size_t)ng * PGS_REC_GRAPHICS;
+	if (cache_size && !dev.get_pipeline_cache_data(out + records, cache_size))
+		cache_size = 0;
+	if (nc || ng || cache_size)
+	{
+		size = pgs_pipeline_list_finish(out, PGS_REC_COMPUTE, nc, PGS_REC_GRAPHICS, ng, (uint32_t)cache_size);
+		if (size != pipeline_list_file_size || memcmp(out, pipeline_list_file, size) != 0)
+			filestream_write_file_atomic(path, out, (int64_t)size);
+		/* The two files this one replaces, once it is there */
+		if (pipeline_files_migrate)
+		{
+			if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
+				filestream_delete(path);
+			if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_cache.bin"))
+				filestream_delete(path);
+		}
+	}
 	free(out);
 }
 

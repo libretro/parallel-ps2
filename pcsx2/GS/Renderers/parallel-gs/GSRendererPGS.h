@@ -38,12 +38,12 @@ private:
 	Vulkan::Device dev;
 	ParallelGS::GSInterface iface;
 
-	/* The device's pipeline cache and the list of pipelines in use, as
-	 * read at Init: kept to merge into, and to leave a cache file that
-	 * has not changed alone. */
-	uint8_t *pipeline_blob       = nullptr;
-	size_t pipeline_blob_size    = 0;
+	/* The list of pipelines in use and the device's pipeline cache, as
+	 * read at Init (PGSPipelineList.h): kept to merge into, and to leave
+	 * a file that has not changed alone. */
 	void *pipeline_list_file      = nullptr; /* the list's records are lent from it */
+	size_t pipeline_list_file_size = 0;
+	bool pipeline_files_migrate  = false; /* read from the two files before it */
 	const Vulkan::Device::ComputePipelineRecord *pipeline_list = nullptr;
 	unsigned pipeline_list_count = 0;
 	const Vulkan::Device::GraphicsPipelineRecord *pipeline_list_graphics = nullptr;

@@ -72,9 +72,13 @@ def main():
         if cache:
             dest = out / 'pcsx2/cache'
             dest.mkdir(parents=True)
-            for name in ('pgs_pipeline_list.bin', 'pgs_pipeline_cache.bin'):
-                if control != 'list-only' or name.endswith('list.bin'):
-                    shutil.copy2(cache / 'pcsx2/cache' / name, dest / name)
+            data = (cache / 'pcsx2/cache' / 'pgs_pipelines.bin').read_bytes()
+            if control == 'list-only':
+                # the driver's cache cut off: its size, the header's last word, 0
+                nb = struct.unpack_from('<I', data, 28)[0]
+                data = data[:len(data) - nb]
+                data = data[:28] + b'\0\0\0\0' + data[32:]
+            (dest / 'pgs_pipelines.bin').write_bytes(data)
         env = os.environ.copy()
         env.update(VN_RENDERER='paraLLEl-GS', VN_FRAMES='120', VN_HASH_IMAGE='1', VN_HASH_RGB='1',
                    VN_EXPECT_RUN='78563412', VN_COUNT_PIPELINES='1', VN_COUNT_ALLOCS='1', VN_VERBOSE='1',

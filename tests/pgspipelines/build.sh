@@ -10,12 +10,15 @@
 # shading variants at each rate, are built before the device is handed
 # over, on the compile threads and on the loading thread while it waits
 # for them (built while loading, those are not the frames') - and writes
-# the list of the pipelines the frames took. The driver's cache file is then
-# deleted, as a driver update makes it useless, and the next run must
+# the list of the pipelines the frames took, the driver's cache in the same
+# file after it. The cache is then cut from the file, as a driver update
+# makes it useless, and the next run must
 # build none on the frame's threads, compute or graphics: the list and the
 # compile threads give it every one, the GS memory the case leaves is the
 # same, and so is the last image it hands over. A cache another driver
 # made (its UUID changed) is dropped and the list still gives them all.
+# The two files an older core wrote (the list alone and the cache) are
+# read once, and replaced by the one file.
 #
 # Then the list is damaged five ways (cut short, a byte changed, another
 # version, the version before this one, not a list at all): each is
@@ -87,11 +90,26 @@ fi
 
 DATA="$SCRATCH/data"
 CACHE="$DATA/pcsx2/cache"
-LIST="$CACHE/pgs_pipeline_list.bin"
-BLOB="$CACHE/pgs_pipeline_cache.bin"
+LIST="$CACHE/pgs_pipelines.bin"
+OLD_LIST="$CACHE/pgs_pipeline_list.bin"
+OLD_BLOB="$CACHE/pgs_pipeline_cache.bin"
 CASE=scan_field
 OPTS=
 fail=0
+
+# The size of the driver's cache at the end of $1 (the header's last word)
+cache_size() { od -An -tu4 -j28 -N4 "$1" | tr -d ' '; }
+# $LIST without the driver's cache: the list as it stands, the cache cut
+# off and its size in the header 0, as a driver update leaves it useless
+drop_cache()
+{
+	[ -s "$LIST" ] || return 0
+	nb=$(cache_size "$LIST")
+	size=$(wc -c < "$LIST")
+	head -c $((size - nb)) "$LIST" > "$LIST.cut"
+	dd if=/dev/zero of="$LIST.cut" bs=1 seek=28 count=4 conv=notrunc 2> /dev/null
+	mv "$LIST.cut" "$LIST"
+}
 
 # $1 name: one run of $CASE with the core options $OPTS; its log is
 # $SCRATCH/$1.log
@@ -164,7 +182,7 @@ fi
 cp "$LIST" "$SCRATCH/list.good"
 echo "  cold: ${COLD:-?} built on the frame's threads ($(gfx cold) graphics), list written, $(image cold)"
 
-rm -f "$BLOB"
+drop_cache
 run warm
 expect warm 0
 same_image warm cold
@@ -175,9 +193,10 @@ expect warm_blob 0
 same_image warm_blob cold
 echo "  driver cache kept: $(built warm_blob) on the frame's threads"
 
-# another driver's cache: its UUID is the file's first bytes
-if [ -s "$BLOB" ]; then
-	printf 'XXXXXXXXXXXXXXXX' | dd of="$BLOB" bs=1 seek=0 count=16 conv=notrunc 2> /dev/null
+# another driver's cache: its UUID is the cache's first bytes
+nb=$(cache_size "$LIST")
+if [ "$nb" -gt 16 ]; then
+	printf 'XXXXXXXXXXXXXXXX' | dd of="$LIST" bs=1 seek=$(($(wc -c < "$LIST") - nb)) count=16 conv=notrunc 2> /dev/null
 	run foreign
 	grep -q "Pipeline cache UUID changed" "$SCRATCH/foreign.log" \
 		|| { echo "pgspipelines: FAIL: a cache of another driver was taken"; fail=1; }
@@ -191,23 +210,41 @@ for damage in short byte version old junk; do
 	size=$(wc -c < "$LIST")
 	case $damage in
 		short)   head -c $((size - 5)) "$SCRATCH/list.good" > "$LIST" ;;
-		byte)    printf '\377' | dd of="$LIST" bs=1 seek=$((size - 3)) count=1 conv=notrunc 2> /dev/null ;;
+		byte)    printf '\377' | dd of="$LIST" bs=1 seek=37 count=1 conv=notrunc 2> /dev/null ;;
 		version) printf '\011' | dd of="$LIST" bs=1 seek=4 count=1 conv=notrunc 2> /dev/null ;;
 		old)     printf '\006' | dd of="$LIST" bs=1 seek=4 count=1 conv=notrunc 2> /dev/null ;;
 		junk)    head -c "$size" /dev/urandom > "$LIST" ;;
 	esac
-	rm -f "$BLOB"
 	run "damaged_$damage"
 	grep -q "Ignoring a damaged pipeline list" "$SCRATCH/damaged_$damage.log" \
 		|| { echo "pgspipelines: FAIL: a list $damage was taken"; fail=1; }
 	expect "damaged_$damage" "atmost ${COLD:-0}"
 	same_image "damaged_$damage" cold
-	rm -f "$BLOB"
+	drop_cache
 	run "after_$damage"
 	expect "after_$damage" 0
 	same_image "after_$damage" cold
 	echo "  list damaged ($damage): ignored, replaced, used"
 done
+
+# The two files of an older core: the list alone (version 7, the
+# header's last word 0) and the driver's cache beside it. Read once, they
+# leave the one file and are gone.
+nb=$(cache_size "$SCRATCH/list.good")
+size=$(wc -c < "$SCRATCH/list.good")
+rm -f "$LIST"
+head -c $((size - nb)) "$SCRATCH/list.good" > "$OLD_LIST"
+printf '\007' | dd of="$OLD_LIST" bs=1 seek=4 count=1 conv=notrunc 2> /dev/null
+dd if=/dev/zero of="$OLD_LIST" bs=1 seek=28 count=4 conv=notrunc 2> /dev/null
+tail -c "$nb" "$SCRATCH/list.good" > "$OLD_BLOB"
+run migrate
+expect migrate 0
+same_image migrate cold
+grep -q "Ignoring a damaged pipeline list" "$SCRATCH/migrate.log" \
+	&& { echo "pgspipelines: FAIL: the older core's list was not read"; fail=1; }
+[ -s "$LIST" ] && [ ! -e "$OLD_LIST" ] && [ ! -e "$OLD_BLOB" ] \
+	|| { echo "pgspipelines: FAIL: the older core's two files were not replaced by the one"; fail=1; }
+echo "  an older core's two files: read, $(built migrate) on the frame's threads, replaced"
 
 # $1 lane, $2 case, $3 core options: cold, then with the driver's cache
 # deleted, from an empty cache directory
@@ -222,7 +259,7 @@ lane()
 		echo "pgspipelines: FAIL: $1: no scanout pipeline was built"
 		fail=1
 	fi
-	rm -f "$BLOB"
+	drop_cache
 	run "$1_warm"
 	expect "$1_warm" 0
 	same_image "$1_warm" "$1_cold"

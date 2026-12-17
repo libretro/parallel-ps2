@@ -2,11 +2,14 @@
  * (reference.hpp, from git). Random session and old lists of records
  * (hashes often repeated, within and across them, past the limits) are
  * merged both ways: the records kept must be the same, in order. The
- * merged list is written by each, then read back by each: the new file
- * gives the same records, lent from its buffer at their alignment; the
- * old one (version 6) and every damaged file (cut short, a byte changed,
+ * merged list is written by each, with a driver's cache after the new
+ * one's records, then read back by each: the new file gives the same
+ * records and cache, lent from its buffer at their alignment; version 7's
+ * file (the list alone) is read as one with no cache; the old one
+ * (version 6) and every damaged file (cut short, a record's byte changed,
  * the magic, version or a record size changed, the other record size
- * asked for, too many, empty, a list of nothing) is refused. */
+ * asked for, too many, empty, a list of nothing) is refused. A cache
+ * alone is taken. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +52,7 @@ int main(int argc, char **argv)
 
 		/* merged: old against new */
 		static uint8_t a[PGS_LIST_HEADER + 160 * sizeof(CR) + 48 * sizeof(GR)];
-		static uint8_t b[PGS_LIST_HEADER + 160 * sizeof(CR) + 48 * sizeof(GR)];
+		static uint8_t b[PGS_LIST_HEADER + 160 * sizeof(CR) + 48 * sizeof(GR) + 200];
 		const unsigned rnc = RefPipelineList::pgs_merge_records(a + 28, (const uint8_t *)sc, nsc, (const uint8_t *)oc, noc,
 		                                                       PGS_REC_COMPUTE, PGS_LIST_MAX);
 		const unsigned rng = RefPipelineList::pgs_merge_records(a + 28 + rnc * sizeof(CR), (const uint8_t *)sg, nsg,
@@ -64,13 +67,21 @@ int main(int argc, char **argv)
 		if (!bad && (nc || ng))
 		{
 			/* written, then read: the new file by the new code, lent */
-			const size_t size = pgs_pipeline_list_finish(b, PGS_REC_COMPUTE, nc, PGS_REC_GRAPHICS, ng);
+			/* with a driver's cache after the records, of 0 to 200 bytes */
+			const uint32_t nb = rnd_n(3) ? rnd_n(201) : 0;
+			const size_t records = PGS_LIST_HEADER + nc * sizeof(CR) + ng * sizeof(GR);
+			for (uint32_t k = 0; k < nb; k++)
+				b[records + k] = (uint8_t)rnd_n(256);
+			const size_t size = pgs_pipeline_list_finish(b, PGS_REC_COMPUTE, nc, PGS_REC_GRAPHICS, ng, nb);
 			uint8_t *file = (uint8_t *)malloc(size);
 			memcpy(file, b, size);
-			const uint8_t *c, *g;
+			const uint8_t *c, *g, *bl;
 			unsigned pc, pg;
-			if (!pgs_pipeline_list_parse(file, (int64_t)size, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
-			                             PGS_LIST_MAX_GFX, &c, &pc, &g, &pg) ||
+			size_t pb;
+			if (size != records + nb ||
+			    !pgs_pipeline_list_parse(file, (int64_t)size, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
+			                             PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb) ||
+			    pb != nb || (nb ? (bl != file + records || memcmp(bl, b + records, nb)) : bl != NULL) ||
 			    pc != nc || pg != ng || (nc && (c != file + PGS_LIST_HEADER || ((uintptr_t)c & 7))) ||
 			    (ng && (g != file + PGS_LIST_HEADER + nc * sizeof(CR) || ((uintptr_t)g & 7))) ||
 			    (nc && memcmp(c, b + PGS_LIST_HEADER, nc * sizeof(CR))) ||
@@ -90,8 +101,33 @@ int main(int argc, char **argv)
 				free(og2);
 			}
 			if (pgs_pipeline_list_parse(a, (int64_t)old_size, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
-			                            PGS_LIST_MAX_GFX, &c, &pc, &g, &pg))
+			                            PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb))
 				bad = true;
+
+			/* the list alone, as version 7 wrote it (the header's last word
+			 * 0): read as one with no cache; with a cache size there, not */
+			{
+				uint8_t *v7 = (uint8_t *)malloc(records);
+				const uint32_t seven = PGS_LIST_VERSION_NO_CACHE, zero = 0;
+				memcpy(v7, file, records);
+				memcpy(v7 + 4, &seven, 4);
+				memcpy(v7 + 28, &zero, 4);
+				if (!pgs_pipeline_list_parse(v7, (int64_t)records, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
+				                             PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb) ||
+				    pc != nc || pg != ng || bl != NULL || pb != 0)
+					bad = true;
+				if (nb)
+				{
+					uint8_t *v7c = (uint8_t *)malloc(size);
+					memcpy(v7c, file, size);
+					memcpy(v7c + 4, &seven, 4);
+					if (pgs_pipeline_list_parse(v7c, (int64_t)size, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
+					                            PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb))
+						bad = true;
+					free(v7c);
+				}
+				free(v7);
+			}
 
 			/* damaged */
 			for (int d = 0; d < 9; d++)
@@ -103,7 +139,7 @@ int main(int argc, char **argv)
 				switch (d)
 				{
 				case 0: dsize -= 1 + rnd_n(5); break;
-				case 1: dm[PGS_LIST_HEADER + rnd_n((uint32_t)(size - PGS_LIST_HEADER))] ^= 1 + rnd_n(255); break;
+				case 1: dm[PGS_LIST_HEADER + rnd_n((uint32_t)(records - PGS_LIST_HEADER))] ^= 1 + rnd_n(255); break;
 				case 2: rc += 8; break;
 				case 3: cap = nc ? nc - 1 : 0; if (!nc) dm[20] ^= 0x80; break;
 				case 4: dsize = rnd_n(PGS_LIST_HEADER); break;
@@ -112,7 +148,7 @@ int main(int argc, char **argv)
 				case 7: rg += 8; break;                                  /* the other record size */
 				default: dm[8 + 8 * rnd_n(2)] ^= 8; break;               /* a record size in the file */
 				}
-				if (pgs_pipeline_list_parse(dm, dsize, rc, rg, cap, PGS_LIST_MAX_GFX, &c, &pc, &g, &pg))
+				if (pgs_pipeline_list_parse(dm, dsize, rc, rg, cap, PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb))
 					bad = true;
 				else
 					refused++;
@@ -121,13 +157,21 @@ int main(int argc, char **argv)
 			free(file);
 		}
 		{
-			/* a list of nothing, whole and consistent: refused all the same */
-			uint8_t empty[PGS_LIST_HEADER];
-			const uint8_t *c, *g;
+			/* a list of nothing, whole and consistent: refused all the same;
+			 * a cache alone is taken */
+			uint8_t empty[PGS_LIST_HEADER + 8];
+			const uint8_t *c, *g, *bl;
 			unsigned pc, pg;
-			pgs_pipeline_list_finish(empty, PGS_REC_COMPUTE, 0, PGS_REC_GRAPHICS, 0);
+			size_t pb;
+			pgs_pipeline_list_finish(empty, PGS_REC_COMPUTE, 0, PGS_REC_GRAPHICS, 0, 0);
 			if (pgs_pipeline_list_parse(empty, PGS_LIST_HEADER, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
-			                            PGS_LIST_MAX_GFX, &c, &pc, &g, &pg))
+			                            PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb))
+				bad = true;
+			memset(empty + PGS_LIST_HEADER, 0x5a, 8);
+			if (pgs_pipeline_list_finish(empty, PGS_REC_COMPUTE, 0, PGS_REC_GRAPHICS, 0, 8) != sizeof(empty) ||
+			    !pgs_pipeline_list_parse(empty, sizeof(empty), PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
+			                             PGS_LIST_MAX_GFX, &c, &pc, &g, &pg, &bl, &pb) ||
+			    pc || pg || c || g || bl != empty + PGS_LIST_HEADER || pb != 8)
 				bad = true;
 		}
 		if (bad && fails++ < 5)
