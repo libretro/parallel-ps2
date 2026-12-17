@@ -487,7 +487,6 @@ private:
 		Vulkan::BufferViewHandle float_rcp_lut_view;
 		Vulkan::ImageHandle phase_lut;
 
-		Vulkan::BufferHandle bug_feedback;
 
 		// Attribute buffers, for zero-copy on UMA and single copy on dGPU.
 		AttributeScratch pos_scratch, attr_scratch, prim_scratch;
@@ -764,7 +763,6 @@ private:
 
 	bool can_potentially_super_sample() const;
 
-	void check_bug_feedback();
 
 	bool scanout_is_interlaced(const PrivRegisterState &priv, const VSyncInfo &info) const;
 	uint32_t get_target_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height) const;

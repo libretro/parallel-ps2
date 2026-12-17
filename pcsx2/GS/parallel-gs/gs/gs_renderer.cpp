@@ -389,14 +389,6 @@ void GSRenderer::init_vram(const GSOptions &options)
 	uint32_t num_pages_u32 = (num_pages + 31) / 32;
 	sync_vram_shadow_pages.resize(num_pages_u32);
 	vram_copy_write_pages.resize(num_pages_u32);
-
-#if 0
-	info.size = sizeof(uint32_t);
-	info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-	info.domain = Vulkan::BufferDomain::CachedHost;
-	info.misc = Vulkan::BUFFER_MISC_ZERO_INITIALIZE_BIT;
-	buffers.bug_feedback = device->create_buffer(info);
-#endif
 }
 
 void GSRenderer::drain_compilation_tasks()
@@ -1657,8 +1649,6 @@ GSRenderer::~GSRenderer()
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
 	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
-
-	check_bug_feedback();
 }
 
 void GSRenderer::wait_timeline(uint64_t value)
@@ -1864,24 +1854,6 @@ void GSRenderer::flush_submit(uint64_t value)
 	// This is a delayed sync-point between CPU and GPU, and garbage collection can happen here.
 	drain_compilation_tasks_nonblock();
 	device->next_frame_context();
-
-	check_bug_feedback();
-}
-
-void GSRenderer::check_bug_feedback()
-{
-#if 0
-	if (!buffers.bug_feedback)
-		return;
-
-	uint32_t bug_value = *static_cast<const uint32_t *>(
-			device->map_host_buffer(*buffers.bug_feedback, Vulkan::MEMORY_ACCESS_READ_BIT));
-	if (bug_value != 0)
-	{
-		LOGE("Fatal bug detected in shaders.\n");
-		abort();
-	}
-#endif
 }
 
 TexRect GSRenderer::compute_effective_texture_rect(const TextureDescriptor &desc)
@@ -3081,9 +3053,6 @@ void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 	cmd.set_storage_buffer(0, 2, *buffers.vram_copy_payloads);
 	if (!use_bda)
 		cmd.set_storage_buffer(0, 5, *copy_source_buffer(pending_copies[dispatch_order[0]]));
-#if 0
-	cmd.set_storage_buffer(0, 4, *buffers.bug_feedback);
-#endif
 
 	uint32_t max_wgs = 0;
 	for (uint32_t i = 0; i < num_dispatches; i++)
@@ -4040,12 +4009,6 @@ void GSRenderer::flush_transfer()
 		// Reset hazard exist bitfield.
 		cmd.fill_buffer(*buffers.vram_copy_atomics, 0, PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET + vram_size, vram_size / 32);
 
-#if 0
-		// For safety reasons, make absolutely sure it's safe to traverse the linked list.
-		assert(PGS_VALID_PAGE_COPY_WRITE_OFFSET + vram_copy_write_pages.size() * sizeof(uint32_t) <= PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET);
-		cmd.update_buffer_inline(*buffers.vram_copy_atomics, PGS_VALID_PAGE_COPY_WRITE_OFFSET,
-		                         vram_copy_write_pages.size() * sizeof(uint32_t), vram_copy_write_pages.data());
-#endif
 
 		for (size_t i = 0, n = vram_copy_write_pages.size(); i < n; i++)
 		{
@@ -4405,42 +4368,6 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		             priv.pmode.MMOD,
 		             priv.pmode.CRTMD,
 		             priv.pmode.AMOD);
-
-		insert_label(cmd, "SMODE1:");
-
-		// This is mostly just noise. Never seen this matter.
-#if 0
-		insert_label(cmd,
-		             "  CLKSEL %u, RC %u, LC %u",
-		             priv.smode1.CLKSEL, priv.smode1.RC, priv.smode1.LC);
-
-		insert_label(cmd,
-		             "  T1248 %u, SLCK %u, CMOD %u",
-		             priv.smode1.T1248, priv.smode1.SLCK, priv.smode1.CMOD);
-
-		insert_label(cmd,
-		             "  EX %u, PRST %u, SINT %u, XPCK %u",
-		             priv.smode1.EX, priv.smode1.PRST, priv.smode1.SINT, priv.smode1.XPCK);
-
-		insert_label(cmd,
-		             "  PCK2 %u, SPML %u, GCONT %u, PHS %u, PVS %u",
-		             priv.smode1.PCK2, priv.smode1.SPML, priv.smode1.GCONT, priv.smode1.PHS, priv.smode1.PVS);
-
-		insert_label(cmd,
-		             "  PEHS %u, PEVS %u, CLKSEL %u, NVCK %u, SLCK2 %u, VCKSEL %u, VHP %u",
-		             priv.smode1.PEHS, priv.smode1.PEVS,
-		             priv.smode1.CLKSEL, priv.smode1.NVCK, priv.smode1.SLCK2,
-		             priv.smode1.VCKSEL, priv.smode1.VHP);
-
-		insert_label(cmd,
-			 "SYNCV: VBP %u, VBPE %u, VDP %u, VFP %u, VFPE %u, VS %u",
-			 priv.syncv.VBP,
-			 priv.syncv.VBPE,
-			 priv.syncv.VDP,
-			 priv.syncv.VFP,
-			 priv.syncv.VFPE,
-			 priv.syncv.VS);
-#endif
 
 		insert_label(cmd,
 		             "SMODE2: DPMS %u, FFMD %u, INT %u",
