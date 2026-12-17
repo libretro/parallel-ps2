@@ -445,30 +445,6 @@ int GSRendererPGS::GetSaveStateSize() const
 	return static_cast<int>(gs_state_size_for_memory(iface.get_vram_size()));
 }
 
-static void write_data(u8*& dst, const void* src, size_t size)
-{
-	memcpy(dst, src, size);
-	dst += size;
-}
-
-template <typename T>
-static void write_reg(u8*& data, T t)
-{
-	write_data(data, &t, sizeof(t));
-}
-
-static void read_data(const u8*& src, void* dst, size_t size)
-{
-	memcpy(dst, src, size);
-	src += size;
-}
-
-template <typename T>
-static void read_reg(const u8*& src, T &t)
-{
-	read_data(src, &t, sizeof(t));
-}
-
 /* PGSState.c's view of RegisterState and GIFPath */
 static_assert(sizeof(ContextState) == 96 && offsetof(RegisterState, ctx) == PGS_STATE_CTX0 &&
               offsetof(RegisterState, prim) == PGS_STATE_PRIM && offsetof(RegisterState, rgbaq) == PGS_STATE_RGBAQ &&
@@ -509,27 +485,12 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 	const void *vram = iface.map_vram_read(0, bytes);
 	if (!vram)
 		return -1;
-	auto &regs = iface.get_register_state();
+	const auto &regs = iface.get_register_state();
 
-	u8 *ptr = data->data;
-
-	write_reg(ptr, gs_state_wire_version_for_memory(bytes));
-	if (gs_state_header_size_for_memory(bytes) == 2 * sizeof(u32))
-		write_reg(ptr, bytes);
-	/* The registers, local memory and the GIF paths (PGSState.c) */
-	pgs_state_write_regs(ptr, &regs);
-	ptr += PGS_STATE_REGS_BYTES;
-
-	write_data(ptr, vram, bytes);
-
-	for (int i = 0; i < 4; i++)
-	{
-		pgs_state_write_gif(ptr, &iface.get_gif_path(i));
-		ptr += PGS_STATE_GIF_BYTES;
-	}
-
-	// internal_Q
-	write_reg(ptr, regs.internal_q);
+	/* The header, registers, local memory, GIF paths and internal Q
+	 * (PGSState.c) */
+	pgs_state_write(data->data, gs_state_wire_version_for_memory(bytes), gs_state_header_size_for_memory(bytes),
+	                bytes, &regs, vram, &iface.get_gif_path(0), regs.internal_q);
 	return 0;
 }
 
@@ -552,14 +513,14 @@ int GSRendererPGS::Defrost(freezeData* data)
 	auto &regs = iface.get_register_state();
 
 	u32 version;
-	read_reg(ptr, version);
+	memcpy(&version, ptr, sizeof(version));
 
 	if (version != gs_state_wire_version_for_memory(bytes))
 	{
 		log_cb(RETRO_LOG_ERROR, "GS: Savestate version is incompatible.  Load aborted.\n");
 		return -1;
 	}
-	ptr += gs_state_header_size_for_memory(bytes) - sizeof(u32);
+	ptr += gs_state_header_size_for_memory(bytes);
 
 	/* The registers, local memory and the GIF paths (PGSState.c) */
 	pgs_state_read_regs(ptr, &regs);
@@ -580,14 +541,8 @@ int GSRendererPGS::Defrost(freezeData* data)
 		ptr += bytes;
 	}
 
-	for (int i = 0; i < 4; i++)
-	{
-		pgs_state_read_gif(ptr, &iface.get_gif_path(i));
-		ptr += PGS_STATE_GIF_BYTES;
-	}
-
-	// internal_Q
-	read_reg(ptr, iface.get_register_state().internal_q);
+	/* The GIF paths and internal Q (PGSState.c) */
+	pgs_state_read_tail(ptr, &iface.get_gif_path(0), &regs.internal_q);
 
 	iface.clobber_register_state();
 	return 0;

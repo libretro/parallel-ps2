@@ -92,3 +92,38 @@ void pgs_state_read_gif(const uint8_t *src, void *path)
 	memcpy(p, src, 20);
 	memset(p + 20, 0, 4);
 }
+
+/* (a GIFPath, 24 bytes: GSRendererPGS.cpp checks it) */
+#define PGS_STATE_GIF_PATH_SIZE 24
+
+size_t pgs_state_write(uint8_t *dst, uint32_t version, uint32_t header_bytes, uint32_t vram_bytes,
+	const void *regs, const void *vram, const void *paths, float internal_q)
+{
+	uint8_t *ptr = dst;
+	unsigned i;
+
+	memcpy(ptr, &version, 4);
+	if (header_bytes >= 8)
+		memcpy(ptr + 4, &vram_bytes, 4);
+	ptr += header_bytes;
+	pgs_state_write_regs(ptr, regs);
+	ptr += PGS_STATE_REGS_BYTES;
+	memcpy(ptr, vram, vram_bytes);
+	ptr += vram_bytes;
+	for (i = 0; i < 4; i++)
+	{
+		pgs_state_write_gif(ptr, (const uint8_t *)paths + i * PGS_STATE_GIF_PATH_SIZE);
+		ptr += PGS_STATE_GIF_BYTES;
+	}
+	memcpy(ptr, &internal_q, 4);
+	ptr += 4;
+	return (size_t)(ptr - dst);
+}
+
+void pgs_state_read_tail(const uint8_t *src, void *paths, float *internal_q)
+{
+	unsigned i;
+	for (i = 0; i < 4; i++)
+		pgs_state_read_gif(src + i * PGS_STATE_GIF_BYTES, (uint8_t *)paths + i * PGS_STATE_GIF_PATH_SIZE);
+	memcpy(internal_q, src + 4 * PGS_STATE_GIF_BYTES, 4);
+}

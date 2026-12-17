@@ -1,7 +1,9 @@
 // PGSState.c against the Freeze/Defrost code it replaces (reference.hpp):
 // random registers and GIF paths written to the same bytes, random state
 // bytes read back into the same registers and paths, whatever the
-// registers held before.
+// registers held before; the whole state (header, registers, memory,
+// paths, internal Q) as Freeze laid it out from those pieces, and its
+// tail read back as Defrost did.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +66,44 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 4; i++)
 			pgs_state_read_gif(a + PGS_STATE_REGS_BYTES + i * PGS_STATE_GIF_BYTES, &p2[i]);
 		CHECK(!memcmp(&r1, &r2, sizeof(r1)) && !memcmp(p1, p2, sizeof(p1)), "read %d", it);
+
+		/* the whole state, as Freeze laid it out from the pieces: header
+		 * (version, and the memory size in the two-word one), registers,
+		 * memory, paths, internal Q; the tail read back as Defrost did */
+		{
+			static uint8_t vram[256], w1[1024], w2[1024];
+			const uint32_t header = (it & 2) ? 8 : 4, version = (uint32_t)next8() << 8 | next8(), vb = 64 + (next8() & 127);
+			float q;
+			size_t off = 0, n;
+			fill(vram, vb);
+			fill(&q, sizeof(q));
+			memset(w1, 0xa5, sizeof(w1));
+			memset(w2, 0xa5, sizeof(w2));
+			memcpy(w1, &version, 4);
+			if (header == 8)
+				memcpy(w1 + 4, &vb, 4);
+			off = header;
+			pgs_state_write_regs(w1 + off, &regs);
+			off += PGS_STATE_REGS_BYTES;
+			memcpy(w1 + off, vram, vb);
+			off += vb;
+			for (int i = 0; i < 4; i++, off += PGS_STATE_GIF_BYTES)
+				pgs_state_write_gif(w1 + off, &paths[i]);
+			memcpy(w1 + off, &q, 4);
+			off += 4;
+			n = pgs_state_write(w2, version, header, vb, &regs, vram, paths, q);
+			CHECK(n == off && !memcmp(w1, w2, sizeof(w1)), "whole state %d", it);
+
+			ref::GIFPath t1[4], t2[4];
+			float q1, q2;
+			fill(t1, sizeof(t1));
+			memcpy(t2, t1, sizeof(t1));
+			for (int i = 0; i < 4; i++)
+				pgs_state_read_gif(w1 + header + PGS_STATE_REGS_BYTES + vb + i * PGS_STATE_GIF_BYTES, &t1[i]);
+			memcpy(&q1, w1 + off - 4, 4);
+			pgs_state_read_tail(w1 + header + PGS_STATE_REGS_BYTES + vb, t2, &q2);
+			CHECK(!memcmp(t1, t2, sizeof(t1)) && !memcmp(&q1, &q2, 4), "tail %d", it);
+		}
 	}
 	printf("pgsstate: %s (%d)\n", fails ? "FAIL" : "ok", fails);
 	return fails != 0;

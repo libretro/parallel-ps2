@@ -61,6 +61,17 @@ void pgs_state_write_gif(uint8_t *dst, const void *path);
  * the packet done (loop 0) */
 void pgs_state_read_gif(const uint8_t *src, void *path);
 
+/* A whole state into @dst, the bytes @header_bytes + PGS_STATE_REGS_BYTES
+ * + @vram_bytes + 4 * PGS_STATE_GIF_BYTES + 4: the header (@version, then
+ * @vram_bytes when @header_bytes has room for it), the registers of @regs,
+ * local memory from @vram, the four GIF paths of @paths (GIFPaths, one
+ * after another) and internal Q. Returns the bytes written. */
+size_t pgs_state_write(uint8_t *dst, uint32_t version, uint32_t header_bytes, uint32_t vram_bytes,
+	const void *regs, const void *vram, const void *paths, float internal_q);
+/* What follows local memory in a state, at @src: the four GIF paths into
+ * @paths (as pgs_state_read_gif) and internal Q */
+void pgs_state_read_tail(const uint8_t *src, void *paths, float *internal_q);
+
 #ifdef __cplusplus
 }
 #endif
