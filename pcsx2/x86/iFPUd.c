@@ -215,7 +215,10 @@ static void ToPS2FPU_Full(int reg, int flags, int absreg, int acc, int addsub)
 
 	xe_fwd_set8(to_underflow);
 	end4 = NULL;
-	if (flags) /* set underflow flags if not zero */
+	/* flags == 2 is the MADD/MSUB product: only its overflow counts,
+	 * the accumulate sets U itself, and SU stays as the interpreter
+	 * (the reference model) leaves it. */
+	if (flags == 1) /* set underflow flags if not zero */
 	{
 		uint8_t* is_zero;
 		xe_xorpd_xx(absreg, absreg);
@@ -246,7 +249,7 @@ static void ToPS2FPU_Full(int reg, int flags, int absreg, int acc, int addsub)
 	xe_fwd_set32(end2);
 
 	xe_fwd_set8(end3);
-	if (flags && addsub)
+	if (flags == 1 && addsub)
 		xe_fwd_set8(end4);
 }
 
@@ -392,7 +395,7 @@ static void FPU_ADD_SUB(int tempd, int tempt) /* tempd and tempt are overwritten
 	_freeXMMreg(xmmtemp);
 }
 
-static void FPU_MUL(int info, int regd, int sreg, int treg, int acc)
+static void FPU_MUL(int info, int regd, int sreg, int treg, int acc, int flags)
 {
 	uint8_t* endMul = NULL;
 
@@ -445,7 +448,7 @@ static void FPU_MUL(int info, int regd, int sreg, int treg, int acc)
 		xe_fwd_set8(bits_set);
 		xe_fwd_set8(zero);
 	}
-	ToPS2FPU_Full(sreg, 1, treg, acc, 0);
+	ToPS2FPU_Full(sreg, flags, treg, acc, 0);
 	if (regd != sreg)
 		xe_movss_xx(regd, sreg);
 
@@ -663,7 +666,7 @@ static void recMaddsub(int info, int regd, int op, int acc)
 	ALLOC_S(sreg);
 	ALLOC_T(treg);
 
-	FPU_MUL(info, sreg, sreg, treg, 0);
+	FPU_MUL(info, sreg, sreg, treg, 0, 2);
 	_freeXMMreg(treg);
 
 	/* the sum is built in regd: S and T were copied out above */
@@ -803,7 +806,7 @@ void DOUBLE_recMUL_S_xmm(int info)
 	ALLOC_T(treg);
 	GET_S(EEREC_D);
 
-	FPU_MUL(info, EEREC_D, EEREC_D, treg, 0);
+	FPU_MUL(info, EEREC_D, EEREC_D, treg, 0, 1);
 	_freeXMMreg(treg);
 }
 
@@ -813,7 +816,7 @@ void DOUBLE_recMULA_S_xmm(int info)
 	ALLOC_T(treg);
 	GET_S(EEREC_ACC);
 
-	FPU_MUL(info, EEREC_ACC, EEREC_ACC, treg, 1);
+	FPU_MUL(info, EEREC_ACC, EEREC_ACC, treg, 1, 1);
 	_freeXMMreg(treg);
 }
 
