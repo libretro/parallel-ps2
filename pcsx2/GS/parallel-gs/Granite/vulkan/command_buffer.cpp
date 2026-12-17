@@ -42,7 +42,7 @@ static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) 
               "pipeline_build.h's limits are Granite's");
 #include "device.hpp"
 #include "image_format.h"
-#include "thread_id.hpp"
+#include "thread_id.h"
 #include <string.h>
 
 using namespace Util;
@@ -674,7 +674,7 @@ void CommandBuffer::end_threaded_recording()
 	is_ended = true;
 
 	// We must end a command buffer on the same thread index we started it on.
-	VK_ASSERT(get_current_thread_index() == draw_state.thread_index);
+	VK_ASSERT(granite_thread_index() == draw_state.thread_index);
 
 	if (table.vkEndCommandBuffer(cmd) != VK_SUCCESS)
 		LOGE("Failed to end command buffer.\n");

@@ -32,7 +32,7 @@
 #include "shaders/slangmosh.hpp"
 #include <retro_spsc.h>
 #include "shaders/swizzle_utils.h"
-#include "thread_id.hpp"
+#include "thread_id.h"
 #include "gs_util.hpp"
 #include <rthreads/rthreads.h>
 #include <utility>
@@ -435,7 +435,7 @@ void GSRenderer::start_variant_builder()
 	variant_in_flight = 0;
 	variant_thread = PGS::thread([this]() {
 		// As the compile threads: pipelines only, no command buffer.
-		Util::register_thread_index(0);
+		granite_thread_index_register(0);
 		sthread_setname("PGS-Variant");
 		for (;;)
 		{
@@ -1042,7 +1042,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			size_t k;
 			// Compiles pipelines only, never records a command buffer,
 			// so it can share index 0 rather than take a pool of its own.
-			Util::register_thread_index(0);
+			granite_thread_index_register(0);
 			sthread_setname("PGS-Compile");
 			/* The small passes first, the next one not taken each time. */
 			while (compilation_tasks_active &&

@@ -49,14 +49,10 @@ static_assert(sizeof(Util::Hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER
 #include <windows.h>
 #endif
 
-#include "thread_id.hpp"
+#include "thread_id.h"
 #ifdef ENABLE_PCSX2_PROFILER
 extern "C" void pcsx2_profile_pipeline_handover(void);
 #endif
-static unsigned get_thread_index()
-{
-	return Util::get_current_thread_index();
-}
 /* The device's state has one owner at a time and no lock (owned.hpp). */
 #define LOCK() OWNED()
 #define LOCK_MEMORY() OWNED()
@@ -510,7 +506,7 @@ void Device::set_context(const Context &context)
 	ctx = &context;
 	table = &context.get_device_table();
 
-	register_thread_index(0);
+	granite_thread_index_register(0);
 	instance = context.get_instance();
 	gpu = context.get_gpu();
 	device = context.get_device();
@@ -984,7 +980,7 @@ void Device::flush_frame_nolock()
 
 CommandBufferHandle Device::request_command_buffer(CommandBuffer::Type type)
 {
-	return request_command_buffer_for_thread(get_thread_index(), type);
+	return request_command_buffer_for_thread(granite_thread_index(), type);
 }
 
 CommandBufferHandle Device::request_command_buffer_for_thread(unsigned thread_index, CommandBuffer::Type type)

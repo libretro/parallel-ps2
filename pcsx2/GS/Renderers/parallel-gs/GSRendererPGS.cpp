@@ -5,7 +5,7 @@
 #include "PGSStateVRAM.h"
 
 #include <string.h>
-#include "thread_id.hpp"
+#include "thread_id.h"
 #include "common/Pcsx2Defs.h"
 #include "GS/GSState.h"
 #include "GS.h"
@@ -124,7 +124,7 @@ VkInstance pgs_create_instance(PFN_vkGetInstanceProcAddr get_instance_proc_addr,
 	 * the GS thread, which Vulkan forbids. Compile threads register 0
 	 * themselves and never record. */
 	vulkan_ctx->set_num_thread_indices(PGS_THREAD_INDEX_COUNT);
-	Util::set_thread_index_count(PGS_THREAD_INDEX_COUNT);
+	granite_thread_index_count(PGS_THREAD_INDEX_COUNT);
 	vulkan_ctx->set_application_info(app);
 
 	// (the frontend's wrapper is the context's callback as it is)

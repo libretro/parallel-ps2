@@ -9,7 +9,7 @@ add_granite_internal_lib(granite-util
         object_pool.hpp
         owned.hpp
         intrusive_hash_map.hpp
-        thread_index.c thread_id.h thread_id.hpp
+        thread_index.c thread_id.h
         insert_map.c insert_map.h
         flat_map.c flat_map.h
         slot_pool.c slot_pool.h deferred_list.c deferred_list.h
