@@ -1659,12 +1659,14 @@ static void EmitCop1Reg(a64_emit* m, a64r gpr, u32 insn)
 			EmitFpuMulExact(m, A64_X(1), kFpuAcc, fs, ft, insn, intMULA_S);
 		return;
 	}
-	/* DIV.S and SQRT.S under the accurate FPU option: the model's result
-	 * and flags (issue #197's console captures differ from the host's by
-	 * an ulp at times); rare ops, so the interpreter's. */
-	if ((funct == 0x03 || funct == 0x04) && CHECK_FPU_ACC_ARITH)
+	/* DIV.S, SQRT.S and RSQRT.S under the accurate FPU option: the
+	 * model's result and flags (issue #197's console captures differ
+	 * from the host's by an ulp at times); rare ops, so the
+	 * interpreter's. */
+	if ((funct == 0x03 || funct == 0x04 || funct == 0x16) && CHECK_FPU_ACC_ARITH)
 	{
-		EmitFpuInterpCall(m, insn, funct == 0x03 ? intDIV_S : intSQRT_S);
+		EmitFpuInterpCall(m, insn, funct == 0x03 ? intDIV_S
+			: funct == 0x04 ? intSQRT_S : intRSQRT_S);
 		return;
 	}
 	if (funct == 0x03) { EmitDivS(m, A64_X(1), fd, fs, ft); return; } /* DIV.S */

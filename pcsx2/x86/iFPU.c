@@ -1023,7 +1023,7 @@ static void recDIVhelper1(int regd, int regt) /* Sets flags */
 	_freeXMMreg(t1reg);
 }
 
-/* Under the accurate arithmetic option DIV.S and SQRT.S take the
+/* Under the accurate arithmetic option DIV.S, SQRT.S and RSQRT.S take the
  * ps2float model's result (the console's: issue #197's captures differ
  * from the host's by an ulp at times); the flags stay the recompiler's.
  * The raw operands are kept before the host op, then the thunk
@@ -1836,6 +1836,9 @@ void recRSQRT_S_xmm(int info)
 	/* RSQRT doesn't change the round mode, because RSQRTSS ignores the rounding mode in MXCSR. */
 	const int t0reg = _allocTempXMMreg(XMMT_FPS);
 
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_keep(info, 1);
+
 	switch (info & (PROCESS_EE_S | PROCESS_EE_T))
 	{
 		case PROCESS_EE_S:
@@ -1857,6 +1860,8 @@ void recRSQRT_S_xmm(int info)
 	}
 	/* Sets D/I flags on FPU instructions */
 	recRSQRThelper1(EEREC_D, t0reg);
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_result(FPU_EXACT_RSQRT, EEREC_D);
 	_freeXMMreg(t0reg);
 }
 

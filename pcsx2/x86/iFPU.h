@@ -28,7 +28,7 @@ extern const u32 g_maxvals[4];
  * that keeps every register, the same discipline as microVU's exact
  * multiply thunk, and runs the ps2float model on fpu_exact_buf:
  * [0] Fs, [1] Ft, [2..3] the value in and out, [4] the op. */
-enum { FPU_EXACT_MUL = 0, FPU_EXACT_DIV = 1, FPU_EXACT_SQRT = 2 };
+enum { FPU_EXACT_MUL = 0, FPU_EXACT_DIV = 1, FPU_EXACT_SQRT = 2, FPU_EXACT_RSQRT = 3 };
 extern u32 fpu_exact_buf[8];
 extern const void* fpu_exact_stub;
 const void* fpu_exact_stub_emit(void);

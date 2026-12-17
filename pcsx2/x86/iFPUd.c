@@ -992,8 +992,9 @@ static PCSX2_ALIGN(16) u32 fpu_exact_save[16][4];
 const void* fpu_exact_stub;
 
 /* MUL: [2..3] the exact double product of Fs and Ft, corrected as the
- * PS2's tree has it. DIV, SQRT: [2] the result, the model's (a zero or
- * denormal divisor keeps the recompiler's, which set the flags with it). */
+ * PS2's tree has it. DIV, SQRT, RSQRT: [2] the result, the model's (a
+ * zero or denormal divisor keeps the recompiler's, which set the flags
+ * with it). */
 static void fpu_exact_c(void)
 {
 	const u32 s = fpu_exact_buf[0];
@@ -1027,6 +1028,10 @@ static void fpu_exact_c(void)
 			break;
 		case FPU_EXACT_SQRT:
 			fpu_exact_buf[2] = ps2f_raw(ps2f_sqrt(t));
+			break;
+		case FPU_EXACT_RSQRT:
+			if (t & 0x7F800000u)
+				fpu_exact_buf[2] = ps2f_raw(ps2f_rsqrt(s, t));
 			break;
 	}
 }

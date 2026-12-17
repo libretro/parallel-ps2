@@ -161,14 +161,14 @@ model, which is byte-exact against hardware for the covered operations.
   x86 applies the multiplier tree's correction to the exact double
   product, arm64 multiplies the mantissas in a GPR and truncates, and on
   both a cheap test sends the rare product the correction can change to
-  the model. DIV.S and SQRT.S take the model's result under the accurate
-  FPU option. The MADD/MSUB family (MADDA/MSUBA too) is byte-exact on
-  both, results and FCR31: the corrected product feeds the exact
-  accumulate, and the rare product the correction touches goes to the
-  model. MAX/MIN and all compares
-  as integer operations (exact, and faster than the clamped sequences
-  they replaced). A `pcsx2_fpu_softfloat` option routes the remainder
-  through the model for full exactness at interpreter cost.
+  the model. DIV.S, SQRT.S and RSQRT.S take the model's result under the
+  accurate FPU option. The MADD/MSUB family (MADDA/MSUBA too) is
+  byte-exact on both, results and FCR31: the corrected product feeds the
+  exact accumulate, and the rare product the correction touches goes to
+  the model. MAX/MIN and all compares as integer operations (exact, and
+  faster than the clamped sequences they replaced). A
+  `pcsx2_fpu_softfloat` option routes the remainder through the model
+  for full exactness at interpreter cost.
 * **VU interpreters:** fully soft, unconditionally.
 * **VU recompilers (x86 mVU and arm64 aVU), add/sub:** the hardware adder's
   exponent-distance operand masking, emitted inline. Reduces mismatch against
