@@ -165,7 +165,7 @@ public:
 	 * and closes them once every builder has been joined. */
 	bool open_pipeline_handoff(unsigned num_builders, const size_t *jobs);
 	/* Builder @builder only. */
-	void hand_over_pipeline(unsigned builder, Program *program, Util::Hash hash, const Pipeline &pipeline);
+	void hand_over_pipeline(unsigned builder, Program *program, granite_hash hash, const Pipeline &pipeline);
 	/* The recording thread: what has been handed over goes to its
 	 * program's staged set. */
 	void collect_built_pipelines();

@@ -6,7 +6,7 @@
 #include <assert.h>
 #include <stddef.h>
 #include <vector>
-#include "hash.hpp"
+#include "old_hash.hpp"
 #include "old_object_pool.hpp"
 
 namespace OldUtil

@@ -1,4 +1,4 @@
-/* Granite's hash in C (Granite/util/hash.h, and Util::Hasher over it) and
+/* Granite's hash in C (Granite/util/hash.h) and
  * the pipeline keys in C (Granite/vulkan/pipeline_hash.c) against the C++
  * they replaced (hash_reference.hpp, cut from git).
  *
@@ -16,7 +16,7 @@
 #include <string.h>
 #include <math.h>
 #include "hash_reference.hpp"
-#include "hash.hpp"
+#include "hash.h"
 #include "pipeline_hash.h"
 
 static uint64_t s_rng = 0x243F6A8885A308D3ull;
@@ -40,7 +40,6 @@ int main(int argc, char **argv)
 	for (i = 0; i < n; i++)
 	{
 		OldUtil::Hasher a;
-		Util::Hasher b;
 		granite_hash c = GRANITE_HASH_INIT;
 		const unsigned ops = 1 + rnd_n(12);
 		for (unsigned k = 0; k < sizeof(buf); k++)
@@ -51,24 +50,24 @@ int main(int argc, char **argv)
 			const uint64_t v = rnd64();
 			switch (rnd_n(9))
 			{
-			case 0: a.u32((uint32_t)v); b.u32((uint32_t)v); c = granite_hash_u32(c, (uint32_t)v); break;
-			case 1: a.s32((int32_t)v); b.s32((int32_t)v); c = granite_hash_u32(c, (uint32_t)(int32_t)v); break;
-			case 2: a.u64(v); b.u64(v); c = granite_hash_u64(c, v); break;
-			case 3: a.pointer((void *)(uintptr_t)v); b.pointer((void *)(uintptr_t)v); c = granite_hash_u64(c, (uintptr_t)v); break;
+			case 0: a.u32((uint32_t)v); c = granite_hash_u32(c, (uint32_t)v); break;
+			case 1: a.s32((int32_t)v); c = granite_hash_u32(c, (uint32_t)(int32_t)v); break;
+			case 2: a.u64(v); c = granite_hash_u64(c, v); break;
+			case 3: a.pointer((void *)(uintptr_t)v); c = granite_hash_u64(c, (uintptr_t)v); break;
 			case 4:
 			{
 				const size_t words = len & ~(size_t)3;
 				uint32_t w[75];
 				memcpy(w, buf, words);
-				a.data(w, words); b.data(w, words); c = granite_hash_words(c, w, words);
+				a.data(w, words); c = granite_hash_words(c, w, words);
 				break;
 			}
-			case 5: a.data(buf, len); b.data(buf, len); c = granite_hash_bytes(c, buf, len); break;
+			case 5: a.data(buf, len); c = granite_hash_bytes(c, buf, len); break;
 			case 6:
 			{
 				uint16_t hw[150];
 				memcpy(hw, buf, len & ~(size_t)1);
-				a.data(hw, len & ~(size_t)1); b.data(hw, len & ~(size_t)1);
+				a.data(hw, len & ~(size_t)1);
 				for (size_t k = 0; k < len / 2; k++)
 					c = granite_hash_value(c, hw[k]);
 				break;
@@ -81,7 +80,7 @@ int main(int argc, char **argv)
 				sw[0] = -1 - (int32_t)rnd_n(100);
 				if (words == 0)
 					break;
-				a.data(sw, words); b.data(sw, words);
+				a.data(sw, words);
 				for (size_t k = 0; k < words / 4; k++)
 					c = granite_hash_value(c, (uint64_t)(int64_t)sw[k]);
 				break;
@@ -89,7 +88,7 @@ int main(int argc, char **argv)
 			default:
 			{
 				TestEnum e[3] = { TEST_ENUM_A, TEST_ENUM_B, TEST_ENUM_NEG };
-				a.data(e, sizeof(e)); b.data(e, sizeof(e));
+				a.data(e, sizeof(e));
 				for (size_t k = 0; k < 3; k++)
 					c = granite_hash_value(c, (uint64_t)(int64_t)e[k]);
 				break;
@@ -97,9 +96,8 @@ int main(int argc, char **argv)
 			}
 		}
 		checks++;
-		if ((a.get() != b.get() || a.get() != c) && fails++ < 10)
-			printf("FAIL hasher %u: %llx %llx %llx\n", i, (unsigned long long)a.get(), (unsigned long long)b.get(),
-			       (unsigned long long)c);
+		if (a.get() != c && fails++ < 10)
+			printf("FAIL hasher %u: %llx %llx\n", i, (unsigned long long)a.get(), (unsigned long long)c);
 	}
 
 	for (i = 0; i < n; i++)

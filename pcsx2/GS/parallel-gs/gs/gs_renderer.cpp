@@ -571,8 +571,8 @@ bool GSRenderer::use_dynamic_shading(Vulkan::CommandBuffer &cmd)
 /* Ascending, for the binary search below. */
 static int compare_hash(const void *a, const void *b)
 {
-	const Util::Hash x = *static_cast<const Util::Hash *>(a);
-	const Util::Hash y = *static_cast<const Util::Hash *>(b);
+	const granite_hash x = *static_cast<const granite_hash *>(a);
+	const granite_hash y = *static_cast<const granite_hash *>(b);
 	return x < y ? -1 : (x > y ? 1 : 0);
 }
 
@@ -769,13 +769,13 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	 * duplicates.) The render passes of the graphics ones are made
 	 * again here, before any thread is handed one. */
 	std::vector<Vulkan::DeferredPipelineCompile> ordered;
-	Util::Hash *first = nullptr;
+	granite_hash *first = nullptr;
 	size_t num_first = 0;
 	size_t i;
 
 	ordered.reserve(tasks.size() + num_prebuild + num_prebuild_graphics);
 	if (num_prebuild + num_prebuild_graphics)
-		first = static_cast<Util::Hash *>(malloc((num_prebuild + num_prebuild_graphics) * sizeof(*first)));
+		first = static_cast<granite_hash *>(malloc((num_prebuild + num_prebuild_graphics) * sizeof(*first)));
 	for (i = 0; first && i < num_prebuild; i++)
 	{
 		Vulkan::DeferredPipelineCompile compile;

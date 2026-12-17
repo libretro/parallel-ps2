@@ -86,7 +86,7 @@ struct TextureDescriptor
 	uint32_t palette_bank;
 	uint32_t samples;
 	uint32_t latest_palette_bank; // Purely for debug, so we can observe CLUT memoization.
-	Util::Hash hash; // Purely for debug.
+	granite_hash hash; // Purely for debug.
 
 	// This information is purely implied from the desc, so don't compare or hash it.
 	TexRect rect;
@@ -688,7 +688,7 @@ private:
 	struct VariantBuilt
 	{
 		Vulkan::Program *program;
-		Util::Hash hash;
+		granite_hash hash;
 		Vulkan::Pipeline pipeline;
 	};
 	Vulkan::Program *ubershader_dynamic = nullptr;
@@ -699,7 +699,7 @@ private:
 	PGS::thread variant_thread;
 	bool variant_running = false;
 	/* the frame's: what is asked and not taken back */
-	Util::Hash variant_pending[VARIANT_JOBS];
+	granite_hash variant_pending[VARIANT_JOBS];
 	unsigned variant_in_flight = 0;
 	/* LRPS2_TEST_PGS_DYNAMIC: every shading dispatch and copy between
 	 * two formats with the dynamic one */

@@ -23,7 +23,7 @@
 #pragma once
 
 #include <stdint.h>
-#include "hash.hpp"
+#include "hash.h"
 #include "intrusive_hash_map.hpp"
 
 namespace Vulkan

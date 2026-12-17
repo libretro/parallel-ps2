@@ -32,7 +32,7 @@
 static_assert(int(Vulkan::ShaderStage::Count) == GRANITE_NUM_SHADER_STAGES_ALL,
               "resource_layout.c merges a layout per shader stage");
 
-static_assert(sizeof(Util::Hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER,
+static_assert(sizeof(granite_hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER,
               "the pipeline cache's header on disk is the UUID and a hash");
 #include <retro_spsc.h>
 #include "image_format.h"
@@ -214,7 +214,7 @@ Program *Device::request_program(Vulkan::Shader *compute_shader)
 	if (!compute_shader)
 		return nullptr;
 
-	const Util::Hash hash = granite_program_hash(compute_shader->get_hash(), 0, 0);
+	const granite_hash hash = granite_program_hash(compute_shader->get_hash(), 0, 0);
 	auto *ret = programs.find(hash);
 	if (!ret)
 		ret = programs.emplace_yield(hash, this, compute_shader);
@@ -235,7 +235,7 @@ Program *Device::request_program(Shader *vertex, Shader *fragment)
 	if (!vertex || !fragment)
 		return nullptr;
 
-	const Util::Hash hash = granite_program_hash(vertex->get_hash(), fragment->get_hash(), 1);
+	const granite_hash hash = granite_program_hash(vertex->get_hash(), fragment->get_hash(), 1);
 	auto *ret = programs.find(hash);
 
 	if (!ret)
@@ -245,7 +245,7 @@ Program *Device::request_program(Shader *vertex, Shader *fragment)
 
 const PipelineLayout *Device::request_pipeline_layout(const CombinedResourceLayout &layout)
 {
-	const Util::Hash hash = granite_combined_layout_hash(&layout);
+	const granite_hash hash = granite_combined_layout_hash(&layout);
 	auto *ret = pipeline_layouts.find(hash);
 	if (!ret)
 		ret = pipeline_layouts.emplace_yield(hash, hash, this, layout);
@@ -254,7 +254,7 @@ const PipelineLayout *Device::request_pipeline_layout(const CombinedResourceLayo
 
 DescriptorSetAllocator *Device::request_descriptor_set_allocator(const DescriptorSetLayout &layout, const uint32_t *stages_for_bindings)
 {
-	const Util::Hash hash = granite_set_allocator_hash(&layout, stages_for_bindings);
+	const granite_hash hash = granite_set_allocator_hash(&layout, stages_for_bindings);
 
 	auto *ret = descriptor_set_allocators.find(hash);
 	if (!ret)
@@ -429,7 +429,7 @@ bool Device::open_pipeline_handoff(unsigned num_builders, const size_t *jobs)
 	return granite_pipeline_handoff_open(&handoff, num_builders, jobs, stage_built_pipeline, nullptr) != 0;
 }
 
-void Device::hand_over_pipeline(unsigned builder, Program *program, Util::Hash hash, const Pipeline &pipeline)
+void Device::hand_over_pipeline(unsigned builder, Program *program, granite_hash hash, const Pipeline &pipeline)
 {
 	granite_pipeline_handoff_give(&handoff, builder, program, hash, pipeline, device, table);
 }
@@ -2061,27 +2061,25 @@ Cookie::Cookie(Device *device)
 
 const RenderPass &Device::request_render_pass(const RenderPassInfo &info, bool compatible)
 {
-	Hasher h;
-	VkFormat formats[VULKAN_NUM_ATTACHMENTS];
+	/* (the formats as values at their own width: VkFormat is never
+	 * negative, so each hashes as its u32) */
+	granite_hash hash = GRANITE_HASH_INIT;
 
 	for (unsigned i = 0; i < info.num_color_attachments; i++)
 	{
 		VK_ASSERT(info.color_attachments[i]);
-		formats[i] = info.color_attachments[i]->get_format();
+		hash = granite_hash_u32(hash, uint32_t(info.color_attachments[i]->get_format()));
 	}
 
-	h.data(formats, info.num_color_attachments * sizeof(VkFormat));
-	h.u32(info.num_color_attachments);
+	hash = granite_hash_u32(hash, info.num_color_attachments);
 
 	// Compatible render passes do not care about load/store, or image layouts.
 	if (!compatible)
 	{
-		h.u32(info.clear_attachments);
-		h.u32(info.load_attachments);
-		h.u32(info.store_attachments);
+		hash = granite_hash_u32(hash, info.clear_attachments);
+		hash = granite_hash_u32(hash, info.load_attachments);
+		hash = granite_hash_u32(hash, info.store_attachments);
 	}
-
-	auto hash = h.get();
 
 	auto *ret = render_passes.find(hash);
 	if (!ret)
@@ -2216,7 +2214,7 @@ void ViewFactory::free_buffer_view(const CachedBufferView &view)
 
 /* --- render passes (render_pass.c makes them) ---------------------------- */
 
-RenderPass::RenderPass(Util::Hash hash, Device *device_, const RenderPassInfo &info)
+RenderPass::RenderPass(granite_hash hash, Device *device_, const RenderPassInfo &info)
 	: IntrusiveHashMapEnabled<RenderPass>(hash)
 	, device(device_)
 {
@@ -2331,7 +2329,7 @@ void BufferBlock::unmap(Device &device_)
 
 /* --- descriptor sets (descriptor_set.c) -------------------------------- */
 
-DescriptorSetAllocator::DescriptorSetAllocator(Util::Hash hash, Device *device_, const DescriptorSetLayout &layout,
+DescriptorSetAllocator::DescriptorSetAllocator(granite_hash hash, Device *device_, const DescriptorSetLayout &layout,
                                                const uint32_t *stages_for_binds)
 	: IntrusiveHashMapEnabled<DescriptorSetAllocator>(hash)
 	, device(device_)
@@ -2389,7 +2387,7 @@ void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
 /* The cached objects' constructors, which need the device (what was
  * shader.cpp; the rest of it is C, in pipeline_layout.c,
  * descriptor_binder.c and program_pipelines.c, or inline in shader.hpp). */
-PipelineLayout::PipelineLayout(Util::Hash hash, Device *device_, const CombinedResourceLayout &layout_)
+PipelineLayout::PipelineLayout(granite_hash hash, Device *device_, const CombinedResourceLayout &layout_)
 	: Util::IntrusiveHashMapEnabled<PipelineLayout>(hash)
 	, device(device_)
 	, layout(layout_)
@@ -2418,7 +2416,7 @@ PipelineLayout::~PipelineLayout()
 	granite_pipeline_layout_destroy(device->get_device(), &device->get_device_table(), &pipeline_layout);
 }
 
-Shader::Shader(Util::Hash hash, Device *device_, const uint32_t *data, size_t size,
+Shader::Shader(granite_hash hash, Device *device_, const uint32_t *data, size_t size,
                const ResourceLayout *resource_layout)
 	: Util::IntrusiveHashMapEnabled<Shader>(hash)
 	, device(device_)
@@ -2454,7 +2452,7 @@ Program::Program(Device *device_, Shader *compute_shader)
 	device->bake_program(*this);
 }
 
-void Program::stage_pipeline(Util::Hash hash, const Pipeline &pipeline)
+void Program::stage_pipeline(granite_hash hash, const Pipeline &pipeline)
 {
 #ifdef ENABLE_PCSX2_PROFILER
 	pcsx2_profile_pipeline_handover();

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Granite's hash in C (Granite/util/hash.h, Util::Hasher over it) and the
+# Granite's hash in C (Granite/util/hash.h) and the
 # pipeline keys in C (Granite/vulkan/pipeline_hash.c) against the C++ they
 # replaced (hash_reference.hpp, cut from git): values and arrays of every
 # width through the hasher, compute and graphics pipeline keys over random

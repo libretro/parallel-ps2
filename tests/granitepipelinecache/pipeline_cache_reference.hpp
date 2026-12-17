@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "vulkan_headers.hpp"
-#include "hash.hpp"
+#include "../pgs/old_hash.hpp"
 
 namespace Old
 {

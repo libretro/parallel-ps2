@@ -11,7 +11,7 @@
 #include <vector>
 #include "intrusive_hash_map.hpp"
 #include "old_intrusive_hash_map.hpp"
-#include "hash.hpp"
+#include "old_hash.hpp"
 #include "pgs_page_tracker_ref_image.hpp"
 #include "pgs_util.h"
 

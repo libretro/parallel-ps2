@@ -333,7 +333,7 @@ private:
 	void sync_host_vram_page(uint32_t page_index, uint32_t block_mask);
 	void sync_vram_host_page(uint32_t page_index);
 	void sync_shadow_page(uint32_t page_index);
-	void invalidate_texture_hash(Util::Hash hash, bool clut);
+	void invalidate_texture_hash(granite_hash hash, bool clut);
 	void forget_in_render_pass_memoization();
 	void recycle_image_handle(Vulkan::ImageHandle image);
 	void forget_short_term_textures();

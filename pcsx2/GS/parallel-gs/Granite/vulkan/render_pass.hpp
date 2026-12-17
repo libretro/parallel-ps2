@@ -25,7 +25,7 @@
 #include "pipeline_records.h"
 #include "thread_prims.hpp"
 #include "cookie.hpp"
-#include "hash.hpp"
+#include "hash.h"
 #include "image.hpp"
 #include "limits.hpp"
 #include "vulkan_headers.hpp"
@@ -54,7 +54,7 @@ typedef granite_render_pass_signature RenderPassSignature;
 class RenderPass : public HashedObject<RenderPass>, public NoCopyNoMove
 {
 public:
-	RenderPass(Util::Hash hash, Device *device, const RenderPassInfo &info);
+	RenderPass(granite_hash hash, Device *device, const RenderPassInfo &info);
 	~RenderPass();
 
 	VkRenderPass get_render_pass() const

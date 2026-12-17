@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "hash.hpp"
+#include "hash.h"
 #include "insert_map.h"
 #include <stdint.h>
 #include <new>
@@ -60,7 +60,7 @@ public:
 		clear();
 	}
 
-	T *find(Hash hash) const
+	T *find(granite_hash hash) const
 	{
 		return static_cast<T *>(granite_insert_map_find(&map, hash));
 	}
@@ -68,7 +68,7 @@ public:
 	/* The object for @hash: one made here from @p, or the one already
 	 * there, in which case what was made is destroyed. */
 	template <typename... P>
-	T *emplace_yield(Hash hash, P &&... p)
+	T *emplace_yield(granite_hash hash, P &&... p)
 	{
 		void *mem = granite_insert_map_alloc(&map, sizeof(T), alignof(T));
 		if (!mem)

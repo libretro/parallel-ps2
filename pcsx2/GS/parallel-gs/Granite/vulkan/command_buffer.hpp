@@ -102,7 +102,7 @@ struct DeferredPipelineCompile
 	PipelineState static_state;
 	PotentialState potential_static_state;
 
-	Util::Hash hash;
+	granite_hash hash;
 	VkPipelineCache cache;
 	uint32_t subgroup_size_tag;
 };

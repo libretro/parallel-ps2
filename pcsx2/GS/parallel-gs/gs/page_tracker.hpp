@@ -5,7 +5,7 @@
 
 #pragma once
 #include <stddef.h>
-#include "hash.hpp"
+#include "hash.h"
 #include "image.hpp"
 #include "pgs_util.h"
 #include "pgs_page_tracker.h"
@@ -110,20 +110,20 @@ public:
 	};
 	UploadStrategy register_cached_texture(const PageRect *level_rects, uint32_t num_levels,
 	                                       uint32_t csa_mask, uint32_t clut_instance,
-	                                       Util::Hash hash, Vulkan::ImageHandle image)
+	                                       granite_hash hash, Vulkan::ImageHandle image)
 	{
 		const uint32_t layers = image->get_create_info().layers;
 		return static_cast<UploadStrategy>(pgs_page_tracker_register_cached_texture(
 				&t, level_rects, num_levels, csa_mask, clut_instance, hash, image.release(), layers));
 	}
 
-	void register_short_term_cached_texture(const PageRect *level_rects, uint32_t num_levels, Util::Hash hash)
+	void register_short_term_cached_texture(const PageRect *level_rects, uint32_t num_levels, granite_hash hash)
 	{
 		pgs_page_tracker_register_short_term_cached_texture(&t, level_rects, num_levels, hash);
 	}
 
 	/* (a reference of the caller's own: the tracker keeps its) */
-	Vulkan::ImageHandle find_cached_texture(Util::Hash hash) const
+	Vulkan::ImageHandle find_cached_texture(granite_hash hash) const
 	{
 		auto *image = static_cast<Vulkan::Image *>(pgs_page_tracker_find_cached_texture(&t, hash));
 		if (!image)

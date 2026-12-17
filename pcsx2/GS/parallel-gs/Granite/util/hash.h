@@ -27,7 +27,7 @@
 #include <stdint.h>
 #include <retro_inline.h>
 
-/* Granite's hash, for C and C++ (Util::Hasher is it): FNV-1 style over
+/* Granite's hash, for C and C++ (Granite once had Util::Hasher over it): FNV-1 style over
  * whole values -- each multiplies by the 64-bit FNV prime and is xored
  * in at its own width, so words and bytes of the same memory hash
  * differently. Pipeline cache blobs are checked by it on disk: it does

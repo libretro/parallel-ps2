@@ -834,14 +834,13 @@ uint32_t GSInterface::find_or_place_unique_state_vector(const StateVector &state
 		return state_tracker.last_state_index;
 	}
 
-	Util::Hasher hasher;
+	granite_hash state_hash = GRANITE_HASH_INIT;
+	state_hash = granite_hash_u32(state_hash, state.blend_mode);
+	state_hash = granite_hash_u32(state_hash, state.combiner);
+	state_hash = granite_hash_u32(state_hash, state.dimx.x);
+	state_hash = granite_hash_u32(state_hash, state.dimx.y);
 
-	hasher.u32(state.blend_mode);
-	hasher.u32(state.combiner);
-	hasher.u32(state.dimx.x);
-	hasher.u32(state.dimx.y);
-
-	RenderPassState::StateVectorToIndex *cached_state_index = render_pass.state_vector_map.find(hasher.get());
+	RenderPassState::StateVectorToIndex *cached_state_index = render_pass.state_vector_map.find(state_hash);
 	if (cached_state_index)
 	{
 		state_index = cached_state_index->index;
@@ -850,7 +849,7 @@ uint32_t GSInterface::find_or_place_unique_state_vector(const StateVector &state
 	{
 		state_index = uint32_t(render_pass.state_vectors.size());
 		render_pass.state_vectors.push_back(state);
-		render_pass.state_vector_map.insert(hasher.get())->index = state_index;
+		render_pass.state_vector_map.insert(state_hash)->index = state_index;
 	}
 
 	last_state = state;
@@ -959,7 +958,7 @@ void GSInterface::texture_page_rects_read_full()
 		tracker.mark_texture_read(state_tracker.tex.page_rects[level]);
 }
 
-void GSInterface::invalidate_texture_hash(Util::Hash hash, bool clut)
+void GSInterface::invalidate_texture_hash(granite_hash hash, bool clut)
 {
 	if (!clut)
 	{
@@ -1151,21 +1150,21 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		desc.samples = 1u << (sampling_rate_x_log2 + sampling_rate_y_log2);
 	}
 
-	Util::Hasher hasher;
-	hasher.u64(desc.tex0.bits);
-	hasher.u64(desc.tex1.bits);
-	hasher.u64(desc.texa.bits);
-	hasher.u64(desc.miptbp1_3.bits);
-	hasher.u64(desc.miptbp4_6.bits);
-	hasher.u64(desc.clamp.bits);
+	granite_hash texture_hash = GRANITE_HASH_INIT;
+	texture_hash = granite_hash_u64(texture_hash, desc.tex0.bits);
+	texture_hash = granite_hash_u64(texture_hash, desc.tex1.bits);
+	texture_hash = granite_hash_u64(texture_hash, desc.texa.bits);
+	texture_hash = granite_hash_u64(texture_hash, desc.miptbp1_3.bits);
+	texture_hash = granite_hash_u64(texture_hash, desc.miptbp4_6.bits);
+	texture_hash = granite_hash_u64(texture_hash, desc.clamp.bits);
 	// Palette bank needs to be part of hash key.
 	// If the same texture is being used with different palettes things break really fast.
 	// We need to be able to hold different variants of the same texture in the memoization structure.
 	// The page tracker never keeps more than one variant alive however, so the multiple variants only
 	// live as long as we can maintain the render pass.
-	hasher.u64(desc.palette_bank);
-	hasher.u32(desc.samples);
-	RenderPassState::TextureStateToLocalIndex *cached_index = render_pass.texture_map.find(hasher.get());
+	texture_hash = granite_hash_u64(texture_hash, desc.palette_bank);
+	texture_hash = granite_hash_u32(texture_hash, desc.samples);
+	RenderPassState::TextureStateToLocalIndex *cached_index = render_pass.texture_map.find(texture_hash);
 
 	// For explicit feedback, we have to be super careful, and we skip these checks.
 	// This is mostly relevant for potential feedback and textures placed at an address
@@ -1192,13 +1191,13 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		}
 
 		// The render pass might have been flushed, have to requery.
-		cached_index = render_pass.texture_map.find(hasher.get());
+		cached_index = render_pass.texture_map.find(texture_hash);
 
 		// We started long-term, but now we're rendering on top of it in sliced mode, cannot use this reference.
 		if (cached_index && cached_index->valid && cached_index->long_term && !long_term_cache_texture)
 		{
 			texture_page_rects_read_full();
-			cached_index = render_pass.texture_map.find(hasher.get());
+			cached_index = render_pass.texture_map.find(texture_hash);
 		}
 	}
 
@@ -1252,10 +1251,10 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 			}
 		}
 
-		Vulkan::ImageHandle image = tracker.find_cached_texture(hasher.get());
+		Vulkan::ImageHandle image = tracker.find_cached_texture(texture_hash);
 		if (!image)
 		{
-			desc.hash = hasher.get();
+			desc.hash = texture_hash;
 			image = renderer.create_cached_texture(desc);
 
 			// Long-term references can persist across render passes, and intended for normal resource textures.
@@ -1275,7 +1274,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				// The tracker only promotes single-sampled images to CPU uploads.
 				if (tracker.register_cached_texture(state_tracker.tex.page_rects, desc.rect.levels,
 				                                   csa_mask, render_pass.clut_instance,
-				                                   hasher.get(), image) == PageTracker::UploadStrategy::CPU)
+				                                   texture_hash, image) == PageTracker::UploadStrategy::CPU)
 				{
 					renderer.promote_cached_texture_upload_cpu(state_tracker.tex.page_rects[0]);
 				}
@@ -1284,7 +1283,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 			{
 				// Potential feedback textures are handled explicitly w.r.t. FB hazards,
 				// but we still need to consider potential copy hazards.
-				tracker.register_short_term_cached_texture(state_tracker.tex.page_rects, desc.rect.levels, hasher.get());
+				tracker.register_short_term_cached_texture(state_tracker.tex.page_rects, desc.rect.levels, texture_hash);
 				recycle_image_handle(image);
 			}
 
@@ -1302,7 +1301,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		}
 		else
 		{
-			RenderPassState::TextureStateToLocalIndex *tex = render_pass.texture_map.insert(hasher.get());
+			RenderPassState::TextureStateToLocalIndex *tex = render_pass.texture_map.insert(texture_hash);
 			tex->valid_at_texflush = state_tracker.texflush_counter;
 			tex->index = texture_index;
 			tex->long_term = long_term_cache_texture;

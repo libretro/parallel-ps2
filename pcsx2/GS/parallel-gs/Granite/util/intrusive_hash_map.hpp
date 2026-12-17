@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "hash.hpp"
+#include "hash.h"
 #include "flat_map.h"
 #include <stddef.h>
 #include <type_traits>
@@ -37,29 +37,29 @@ class IntrusiveHashMapEnabled
 {
 public:
 	IntrusiveHashMapEnabled() = default;
-	IntrusiveHashMapEnabled(Util::Hash hash)
+	IntrusiveHashMapEnabled(granite_hash hash)
 		: intrusive_hashmap_key(hash)
 	{
 	}
 
-	void set_hash(Util::Hash hash)
+	void set_hash(granite_hash hash)
 	{
 		intrusive_hashmap_key = hash;
 	}
 
-	Util::Hash get_hash() const
+	granite_hash get_hash() const
 	{
 		return intrusive_hashmap_key;
 	}
 
 	/* where the hash is, for insert_map.c to read it in place */
-	const Util::Hash *get_hash_address() const
+	const granite_hash *get_hash_address() const
 	{
 		return &intrusive_hashmap_key;
 	}
 
 private:
-	Hash intrusive_hashmap_key = 0;
+	granite_hash intrusive_hashmap_key = 0;
 };
 
 /* A one-thread map from a hash to an entry held in the table itself
@@ -90,20 +90,20 @@ public:
 		granite_flat_map_reserve(&map, n);
 	}
 
-	T *find(Hash hash) const
+	T *find(granite_hash hash) const
 	{
 		return static_cast<T *>(granite_flat_map_find(&map, hash));
 	}
 
 	/* The entry for @hash: the one there, or a new one with only its key
 	 * set (all else zero). */
-	T *insert(Hash hash)
+	T *insert(granite_hash hash)
 	{
 		int created;
 		return static_cast<T *>(granite_flat_map_insert(&map, hash, &created));
 	}
 
-	bool erase(Hash hash)
+	bool erase(granite_hash hash)
 	{
 		return granite_flat_map_erase(&map, hash) != 0;
 	}

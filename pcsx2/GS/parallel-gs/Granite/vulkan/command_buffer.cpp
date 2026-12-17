@@ -316,7 +316,7 @@ bool CommandBuffer::flush_compute_pipeline(bool synchronous)
  * after collecting what the threads building ahead have handed over
  * since the last miss - else it is built here. Either way the device
  * records it, so the next device builds it ahead first. */
-static Pipeline take_built_pipeline(Device *device, Program *program, Util::Hash hash)
+static Pipeline take_built_pipeline(Device *device, Program *program, granite_hash hash)
 {
 	Pipeline staged = program->take_staged_pipeline(hash);
 	if (staged.pipeline == VK_NULL_HANDLE)

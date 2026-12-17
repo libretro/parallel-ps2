@@ -28,7 +28,7 @@
 
 #include "cookie.hpp"
 #include "descriptor_set.hpp"
-#include "hash.hpp"
+#include "hash.h"
 #include "intrusive.hpp"
 #include "limits.hpp"
 #include "vulkan_headers.hpp"
@@ -70,7 +70,7 @@ typedef granite_resource_binding ResourceBinding;
 class PipelineLayout : public HashedObject<PipelineLayout>
 {
 public:
-	PipelineLayout(Util::Hash hash, Device *device, const CombinedResourceLayout &layout);
+	PipelineLayout(granite_hash hash, Device *device, const CombinedResourceLayout &layout);
 	~PipelineLayout();
 
 	const CombinedResourceLayout &get_resource_layout() const
@@ -117,7 +117,7 @@ private:
 class Shader : public HashedObject<Shader>
 {
 public:
-	Shader(Util::Hash binding, Device *device, const uint32_t *data, size_t size,
+	Shader(granite_hash binding, Device *device, const uint32_t *data, size_t size,
 	       const ResourceLayout *layout = nullptr);
 	~Shader();
 
@@ -131,7 +131,7 @@ public:
 		return module;
 	}
 
-	static Util::Hash hash(const uint32_t *data, size_t size)
+	static granite_hash hash(const uint32_t *data, size_t size)
 	{
 		return granite_hash_words(GRANITE_HASH_INIT, data, size);
 	}
@@ -167,12 +167,12 @@ public:
 		return layout;
 	}
 
-	Pipeline get_pipeline(Util::Hash hash) const
+	Pipeline get_pipeline(granite_hash hash) const
 	{
 		return granite_program_pipelines_get(&pipelines, hash);
 	}
 
-	Pipeline add_pipeline(Util::Hash hash, const Pipeline &pipeline)
+	Pipeline add_pipeline(granite_hash hash, const Pipeline &pipeline)
 	{
 		return granite_program_pipelines_add(&pipelines, hash, pipeline);
 	}
@@ -186,14 +186,14 @@ public:
 	/* Pipelines built ahead wait here, handed over by the device, until
 	 * the recording thread misses on one and takes it into the table.
 	 * That thread's alone: nothing locks. */
-	Pipeline take_staged_pipeline(Util::Hash hash)
+	Pipeline take_staged_pipeline(granite_hash hash)
 	{
 		return granite_program_pipelines_take_staged(&pipelines, hash);
 	}
 
 	/* Keeps @pipeline for a later miss, or destroys it when the table
 	 * or the staged set already has one for @hash. */
-	void stage_pipeline(Util::Hash hash, const Pipeline &pipeline);
+	void stage_pipeline(granite_hash hash, const Pipeline &pipeline);
 	/* Room for @n pipelines in the table and the staged set, made now, so
 	 * the ones built ahead go in during play without allocating. Before
 	 * any is built. */
@@ -203,7 +203,7 @@ public:
 	}
 
 	/* Whether the table or the staged set has one for @hash. */
-	bool has_pipeline(Util::Hash hash) const
+	bool has_pipeline(granite_hash hash) const
 	{
 		return granite_program_pipelines_has(&pipelines, hash) != 0;
 	}

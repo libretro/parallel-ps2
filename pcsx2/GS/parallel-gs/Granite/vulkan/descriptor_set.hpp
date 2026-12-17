@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "hash.hpp"
+#include "hash.h"
 #include "object_pool.hpp"
 #include "vulkan_headers.hpp"
 #include "sampler.hpp"
@@ -142,7 +142,7 @@ enum class BindlessResourceType
 class DescriptorSetAllocator : public HashedObject<DescriptorSetAllocator>
 {
 public:
-	DescriptorSetAllocator(Util::Hash hash, Device *device, const DescriptorSetLayout &layout,
+	DescriptorSetAllocator(granite_hash hash, Device *device, const DescriptorSetLayout &layout,
 	                       const uint32_t *stages_for_bindings);
 	~DescriptorSetAllocator();
 	void operator=(const DescriptorSetAllocator &) = delete;

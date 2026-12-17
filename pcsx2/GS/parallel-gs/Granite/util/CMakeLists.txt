@@ -4,7 +4,7 @@
 # compiled TUs include are retained.
 add_granite_internal_lib(granite-util
         logging.h
-        hash.h hash.hpp
+        hash.h
         intrusive.hpp
         object_pool.hpp
         owned.hpp
