@@ -158,10 +158,13 @@ model, which is byte-exact against hardware for the covered operations.
 * **EE FPU (COP1), interpreter:** fully soft, unconditionally.
 * **EE FPU, x86 and arm64 recompilers:** ADD/SUB byte-exact through an
   extended-range double-precision pipeline; the MUL/MADD family through the
-  same pipeline (near-exact; last-ulp divergences only); MAX/MIN and all
-  compares as integer operations (exact, and faster than the clamped
-  sequences they replaced). A `pcsx2_fpu_softfloat` option routes the
-  remainder through the model for full exactness at interpreter cost.
+  same pipeline, which on x86 applies the multiplier tree's correction (a
+  cheap test sends the rare product it can change to the model), so MUL.S
+  is byte-exact there, and DIV.S and SQRT.S take the model's result (arm64:
+  near-exact, last-ulp divergences only); MAX/MIN and all compares as
+  integer operations (exact, and faster than the clamped sequences they
+  replaced). A `pcsx2_fpu_softfloat` option routes the remainder through
+  the model for full exactness at interpreter cost.
 * **VU interpreters:** fully soft, unconditionally.
 * **VU recompilers (x86 mVU and arm64 aVU), add/sub:** the hardware adder's
   exponent-distance operand masking, emitted inline. Reduces mismatch against

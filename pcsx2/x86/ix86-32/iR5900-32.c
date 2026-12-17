@@ -34,6 +34,7 @@
 
 #include "x86/BaseblockEx.h"
 #include "x86/iR5900.h"
+#include "x86/iFPU.h"
 #include "common/emitter/c89ops.h"
 #include "x86/iR5900Analysis.h"
 
@@ -614,6 +615,7 @@ static void _DynGen_Dispatchers(void)
 	DispatchBlockDiscard = _DynGen_DispatchBlockDiscard();
 	DispatchPageReset = _DynGen_DispatchPageReset();
 	recTlbExceptionExit = _DynGen_TlbExceptionExit();
+	fpu_exact_stub_emit();
 
 	mode.m_write = 0;
 	mode.m_exec  = 1;

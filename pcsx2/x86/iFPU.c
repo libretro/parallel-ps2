@@ -1023,12 +1023,49 @@ static void recDIVhelper1(int regd, int regt) /* Sets flags */
 	_freeXMMreg(t1reg);
 }
 
+/* Under the accurate arithmetic option DIV.S and SQRT.S take the
+ * ps2float model's result (the console's: issue #197's captures differ
+ * from the host's by an ulp at times); the flags stay the recompiler's.
+ * The raw operands are kept before the host op, then the thunk
+ * (iFPUd.c) replaces the result. */
+static void fpu_exact_keep(int info, int with_s)
+{
+	if (with_s)
+	{
+		if (info & PROCESS_EE_S)
+			xe_movss_mx(&fpu_exact_buf[0], EEREC_S);
+		else
+		{
+			xe_mov32_rm(XE_AX, &fpuRegs.fpr[_Fs_]);
+			xe_mov32_mr(&fpu_exact_buf[0], XE_AX);
+		}
+	}
+	if (info & PROCESS_EE_T)
+		xe_movss_mx(&fpu_exact_buf[1], EEREC_T);
+	else
+	{
+		xe_mov32_rm(XE_AX, &fpuRegs.fpr[_Ft_]);
+		xe_mov32_mr(&fpu_exact_buf[1], XE_AX);
+	}
+}
+
+static void fpu_exact_result(int op, int regd)
+{
+	xe_movss_mx(&fpu_exact_buf[2], regd);
+	xe_mov32_mi(&fpu_exact_buf[4], op);
+	xe_call_ptr(fpu_exact_stub);
+	xe_movss_xm(regd, &fpu_exact_buf[2]);
+}
+
 void recDIV_S_xmm(int info)
 {
 	const int srcs = info & (PROCESS_EE_S | PROCESS_EE_T);
 	/* Same cases as recSUBop, with EEREC_D as the destination. */
 	const int t0reg = fpuScratchAlloc(CHECK_FPU_EXTRA_OVERFLOW
 		|| !(srcs & PROCESS_EE_T) || EEREC_D == EEREC_T);
+
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_keep(info, 1);
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUDivFPCR.bitmask);
@@ -1085,6 +1122,8 @@ void recDIV_S_xmm(int info)
 
 	if (EmuConfig.Cpu.FPUFPCR.bitmask != EmuConfig.Cpu.FPUDivFPCR.bitmask)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_result(FPU_EXACT_DIV, EEREC_D);
 	fpuScratchFree(t0reg);
 }
 
@@ -1697,6 +1736,8 @@ void recSQRT_S_xmm(int info)
 		roundmodeFlag = 1;
 	}
 
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_keep(info, 0);
 	if (info & PROCESS_EE_T)
 		xe_movss_xx(EEREC_D, EEREC_T);
 	else
@@ -1724,6 +1765,8 @@ void recSQRT_S_xmm(int info)
 
 	if (roundmodeFlag)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
+	if (CHECK_FPU_ACC_ARITH)
+		fpu_exact_result(FPU_EXACT_SQRT, EEREC_D);
 }
 
 FPURECOMPILE_CONSTCODE_SOFT(SQRT_S, XMMINFO_WRITED | XMMINFO_READT);

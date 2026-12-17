@@ -21,6 +21,7 @@
 #include "iR5900.h"
 #include "common/emitter/c89ops.h"
 #include "iFPU.h"
+#include "../ps2float.h"
 
 /* This is a version of the FPU that emulates an exponent of 0xff and overflow/underflow flags */
 
@@ -419,9 +420,31 @@ static void FPU_MUL(int info, int regd, int sreg, int treg, int acc)
 		xe_fwd_set8(noHack);
 	}
 
+	/* The PS2 multiplier's tree drops a bit the true product keeps: the
+	 * product is corrected by 0x8000 at times (ps2float ps2f_mul_correct),
+	 * which moves the truncated result only when the 23 or 24 bits under
+	 * it are below 0x8000. The double product is exact, so that is its
+	 * bits 21..27 all clear (a superset test, whichever the shift); the
+	 * rare product that passes it, zero aside, goes to the model. */
+	xe_movss_mx(&fpu_exact_buf[0], sreg);
+	xe_movss_mx(&fpu_exact_buf[1], treg);
 	ToDouble(sreg);
 	ToDouble(treg);
 	xe_mulsd_xx(sreg, treg);
+	{
+		uint8_t *bits_set, *zero;
+		xe_movq_rx(XE_CX, sreg);
+		xe_test32_ri(XE_CX, 0x0FE00000);
+		xe_fwd_jcc8(Jcc_NotZero, bits_set);
+		xe_test64_rr(XE_CX, XE_CX);
+		xe_fwd_jcc8(Jcc_Zero, zero);
+		xe_movq_mx(&fpu_exact_buf[2], sreg);
+		xe_mov32_mi(&fpu_exact_buf[4], FPU_EXACT_MUL);
+		xe_call_ptr(fpu_exact_stub);
+		xe_movlps_xm(sreg, &fpu_exact_buf[2]);
+		xe_fwd_set8(bits_set);
+		xe_fwd_set8(zero);
+	}
 	ToPS2FPU_Full(sreg, 1, treg, acc, 0);
 	if (regd != sreg)
 		xe_movss_xx(regd, sreg);
@@ -956,6 +979,78 @@ void DOUBLE_recRSQRT_S_xmm(int info)
 
 	if (roundmodeFlag)
 		xe_ldmxcsr_m(&EmuConfig.Cpu.FPUFPCR.bitmask);
+}
+
+/* ------------------------------------------------------------------ */
+/* Exact-arithmetic thunk */
+/* ------------------------------------------------------------------ */
+PCSX2_ALIGN(16) u32 fpu_exact_buf[8];
+static PCSX2_ALIGN(16) u32 fpu_exact_save[16][4];
+const void* fpu_exact_stub;
+
+/* MUL: [2..3] the exact double product of Fs and Ft, corrected as the
+ * PS2's tree has it. DIV, SQRT: [2] the result, the model's (a zero or
+ * denormal divisor keeps the recompiler's, which set the flags with it). */
+static void fpu_exact_c(void)
+{
+	const u32 s = fpu_exact_buf[0];
+	const u32 t = fpu_exact_buf[1];
+	switch (fpu_exact_buf[4])
+	{
+		case FPU_EXACT_MUL:
+		{
+			u32 ma, mb;
+			u64 full, fixed, p;
+			if (!(s & 0x7F800000u) || !(t & 0x7F800000u))
+				return;
+			ma    = (s & 0x7FFFFFu) | 0x800000u;
+			mb    = (t & 0x7FFFFFu) | 0x800000u;
+			full  = (u64)ma * mb;
+			fixed = ps2f_mul_correct(ma, mb, full);
+			if (fixed == full)
+				return;
+			/* the double holds the 47- or 48-bit product left-aligned
+			 * in its 53: the correction is shifted the same, and a
+			 * borrow out of the mantissa steps the exponent down */
+			p = (u64)fpu_exact_buf[2] | ((u64)fpu_exact_buf[3] << 32);
+			p -= (full - fixed) << (6 - (int)(full >> 47));
+			fpu_exact_buf[2] = (u32)p;
+			fpu_exact_buf[3] = (u32)(p >> 32);
+			break;
+		}
+		case FPU_EXACT_DIV:
+			if (t & 0x7F800000u)
+				fpu_exact_buf[2] = ps2f_raw(ps2f_div(s, t));
+			break;
+		case FPU_EXACT_SQRT:
+			fpu_exact_buf[2] = ps2f_raw(ps2f_sqrt(t));
+			break;
+	}
+}
+
+/* Called from block code, where rsp is 0 mod 16 before the call. It
+ * keeps every vector register and the caller-saved GPRs, so a call site
+ * needs no flush; nine pushes realign the stack, plus the Win64 shadow
+ * space. Lives in the dispatcher page (_DynGen_Dispatchers). */
+const void* fpu_exact_stub_emit(void)
+{
+	static const int saved[9] = { XE_AX, XE_CX, XE_DX, 6 /* rsi */, 7 /* rdi */, 8, 9, 10, 11 };
+	u8* start = x86Ptr;
+	int i;
+	for (i = 0; i < 16; i++)
+		xe_movaps_mx(&fpu_exact_save[i][0], i);
+	for (i = 0; i < 9; i++)
+		xe_push64_r(saved[i]);
+	xe_sub64_ri(XE_SP, 32);
+	xe_call_ptr((const void*)fpu_exact_c);
+	xe_add64_ri(XE_SP, 32);
+	for (i = 8; i >= 0; i--)
+		xe_pop64_r(saved[i]);
+	for (i = 0; i < 16; i++)
+		xe_movaps_xm(i, &fpu_exact_save[i][0]);
+	xe_ret();
+	fpu_exact_stub = start;
+	return start;
 }
 
 #endif
