@@ -1271,6 +1271,103 @@ static void mVUexactMulPS_AVX2(mV, int dst, int to, int from)
 	mVUra_clearNeededXMM(mVU->regAlloc, T6);
 }
 
+/* ------------------------------------------------------------------ */
+/* Exact multiply through the host's multiply. Under a chop, DAZ+FTZ   */
+/* MXCSR (the emulator's default for the EE and the VUs) a host mulps  */
+/* of two PS2 floats is the PS2's product -- truncated, zeros and      */
+/* denormal operands to a signed zero, underflow to a signed zero --   */
+/* in every lane but three kinds, which go to the model whole:         */
+/* - the multiplier tree's correction can move the result: the guard   */
+/*   below, the integer path's own (bits 15..22 of the mantissa        */
+/*   product clear, the recoded operand's low 16 bits not), on the     */
+/*   low words of the products, which pmuludq gives exactly;           */
+/* - an exponent-255 operand or result, which the host reads as        */
+/*   infinity or NaN, or chops to 0x7f7fffff on overflow: any result   */
+/*   magnitude from 0x7f7fffff up;                                     */
+/* a zero result is exact whatever the guard says (a zero or denormal  */
+/* operand, or underflow). Against the integer path that builds every  */
+/* result from the mantissa products, the fast path drops the exponent */
+/* arithmetic, normalisation, sign and saturation selects, and three   */
+/* of its seven temporaries. The rare lanes are the model's exactly,   */
+/* as the integer path's are; tests/vu0sweep holds both to the         */
+/* interpreter.                                                        */
+/* ------------------------------------------------------------------ */
+static PCSX2_ALIGN(16) const u32 s_vuMulChopBig[4] = { 0x7f7ffffeu, 0x7f7ffffeu, 0x7f7ffffeu, 0x7f7ffffeu };
+
+static int mVUexactMulChopOk(mV)
+{
+	/* macro ops run under the EE's MXCSR, microprograms under their VU's */
+	const u32 m = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR.bitmask
+		: (isVU0 ? EmuConfig.Cpu.VU0FPCR.bitmask : EmuConfig.Cpu.VU1FPCR.bitmask);
+	FPControlRegister r;
+	r.bitmask = m;
+	return fpcr_round_mode(r) == FPROUND_CHOP
+		&& (m & FPCR_DENORMALS_ZERO) && (m & FPCR_FLUSH_TO_ZERO);
+}
+
+static void mVUexactMulPS_chop(mV, int dst, int to, int from)
+{
+	const int T1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int T2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int T3 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int T4 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	u32* buf = mVU->exactMulBuf;
+	uint8_t *jSlow, *jDone;
+
+	/* the correction guard, on the low words of the mantissa products */
+	xe_movaps_xx(T1, to);
+	xe_pand_xm(T1, mVUglob.mulman);
+	xe_por_xm(T1, mVUglob.mulimp);
+	xe_movaps_xx(T2, from);
+	xe_pand_xm(T2, mVUglob.mulman);
+	xe_por_xm(T2, mVUglob.mulimp);
+	xe_movaps_xx(T3, T1);
+	xe_pmuludq_xx(T3, T2);         /* lanes 0, 2 */
+	xe_psrlq_xi(T1, 32);
+	xe_psrlq_xi(T2, 32);
+	xe_pmuludq_xx(T1, T2);         /* lanes 1, 3 */
+	xe_pand_xm(T3, mVUglob.mulg);
+	xe_pand_xm(T1, mVUglob.mulg);
+	xe_psllq_xi(T1, 32);
+	xe_por_xx(T3, T1);
+	xe_pxor_xx(T1, T1);
+	xe_pcmpeqd_xx(T3, T1);         /* bits 15..22 clear */
+	xe_movaps_xx(T2, from);
+	xe_pand_xm(T2, mVUglob.multz16);
+	xe_pcmpeqd_xx(T2, T1);         /* recoded operand exact */
+	xe_pandn_xx(T2, T3);           /* T2: lanes the tree may correct */
+	/* the product */
+	xe_movaps_xx(T4, to);
+	xe_mulps_xx(T4, from);
+	xe_movaps_xx(T3, T4);
+	xe_pand_xm(T3, mVUglob.absclip);
+	xe_pcmpeqd_xx(T1, T3);         /* zero results: exact */
+	xe_pandn_xx(T1, T2);
+	xe_pcmpgtd_xm(T3, s_vuMulChopBig);
+	xe_por_xx(T3, T1);
+	xe_movmskps_rx(XE_AX, T3);
+	xe_test32_rr(XE_AX, XE_AX);
+	xe_fwd_jcc32(Jcc_NotZero, jSlow);
+	xe_pxor_xx(T1, T1);
+	xe_movaps_mx(&s_vuMulOvfEvent[0], T1);
+	xe_movaps_xx(dst, T4);
+	xe_fwd_jcc32(Jcc_Unconditional, jDone);
+	/* the model, all four lanes; the thunk saves every register */
+	xe_fwd_set32(jSlow);
+	xe_movaps_mx(&buf[0], to);
+	xe_movaps_mx(&buf[4], from);
+	xe_call_ptr(mVU->exactMulFullStub);
+	xe_movaps_xm(T1, &buf[12]);
+	xe_movaps_mx(&s_vuMulOvfEvent[0], T1);
+	xe_movaps_xm(dst, &buf[8]);
+	xe_fwd_set32(jDone);
+
+	mVUra_clearNeededXMM(mVU->regAlloc, T1);
+	mVUra_clearNeededXMM(mVU->regAlloc, T2);
+	mVUra_clearNeededXMM(mVU->regAlloc, T3);
+	mVUra_clearNeededXMM(mVU->regAlloc, T4);
+}
+
 static void mVUexactMulPS(mV, int dst, int to, int from)
 {
 	int T1;
@@ -1284,6 +1381,11 @@ static void mVUexactMulPS(mV, int dst, int to, int from)
 	uint8_t *jSlow;
 	uint8_t * jDone;
 	u8* packStart;
+	if (mVUexactMulChopOk(mVU))
+	{
+		mVUexactMulPS_chop(mVU, dst, to, from);
+		return;
+	}
 	if (CPU_HAS_AVX2)
 	{
 		mVUexactMulPS_AVX2(mVU, dst, to, from);
@@ -1436,6 +1538,109 @@ static void mVUexactMulPS(mV, int dst, int to, int from)
 	mVUra_clearNeededXMM(mVU->regAlloc, T5);
 	mVUra_clearNeededXMM(mVU->regAlloc, T6);
 	mVUra_clearNeededXMM(mVU->regAlloc, T7);
+}
+
+/* The chop fast path's rare lanes on SSE4.1 hosts: the integer path's
+ * whole multiply as a shared stub, so call sites carry none of it.
+ * mVU->exactMulBuf in: [0..3] to, [4..7] from; out: [8..11] the products,
+ * [12..15] the overflow lanes (also stored to s_vuMulOvfEvent). It keeps
+ * every vector register it uses; the tree stub it calls keeps its own. */
+static PCSX2_ALIGN(16) u32 s_vuMulFullSave[9][4];
+
+static void mVUemitExactMulFullStub(mV)
+{
+	enum { T1 = 0, T2, T3, T4, T5, T6, T7, TO, FROM };
+	u32* buf = mVU->exactMulBuf;
+	int i;
+
+	mVU->exactMulFullStub = x86Ptr;
+	for (i = 0; i < 9; i++)
+		xe_movaps_mx(&s_vuMulFullSave[i][0], i);
+	xe_movaps_xm(TO, &buf[0]);
+	xe_movaps_xm(FROM, &buf[4]);
+	/* T1 = zero-operand mask */
+	xe_pxor_xx(T7, T7);
+	xe_movaps_xx(T1, TO);
+	xe_pand_xm(T1, mVUglob.exponent);
+	xe_pcmpeqd_xx(T1, T7);
+	xe_movaps_xx(T2, FROM);
+	xe_pand_xm(T2, mVUglob.exponent);
+	xe_pcmpeqd_xx(T2, T7);
+	xe_por_xx(T1, T2);
+	/* T2 = result sign */
+	xe_movaps_xx(T2, TO);
+	xe_pxor_xx(T2, FROM);
+	xe_pand_xm(T2, mVUglob.signbit);
+	/* T3, T4 = mantissas with the implicit bit */
+	xe_movaps_xx(T3, TO);
+	xe_pand_xm(T3, mVUglob.mulman);
+	xe_por_xm(T3, mVUglob.mulimp);
+	xe_movaps_xx(T4, FROM);
+	xe_pand_xm(T4, mVUglob.mulman);
+	xe_por_xm(T4, mVUglob.mulimp);
+	/* T5 = biased result exponent */
+	xe_movaps_xx(T5, TO);
+	xe_pand_xm(T5, mVUglob.exponent);
+	xe_psrld_xi(T5, 23);
+	xe_movaps_xx(T6, FROM);
+	xe_pand_xm(T6, mVUglob.exponent);
+	xe_psrld_xi(T6, 23);
+	xe_paddd_xx(T5, T6);
+	xe_psubd_xm(T5, mVUglob.mul127);
+	/* products, corrected by the tree stub in place */
+	xe_movaps_xx(T6, T3);
+	xe_pmuludq_xx(T6, T4);
+	xe_movaps_xx(T7, T3);
+	xe_psrlq_xi(T7, 32);
+	xe_psrlq_xi(T4, 32);
+	xe_pmuludq_xx(T7, T4);
+	xe_movaps_mx(&buf[8], T6);
+	xe_movaps_mx(&buf[12], T7);
+	xe_call_ptr(mVU->exactMulStub);
+	xe_movaps_xm(T6, &buf[8]);
+	xe_movaps_xm(T7, &buf[12]);
+	/* the pack, as mVUexactMulPS's */
+	xe_movaps_xx(T3, T6);
+	xe_psrlq_xi(T3, 23);
+	xe_pand_xm(T3, mVUglob.mullo);
+	xe_movaps_xx(T4, T7);
+	xe_psrlq_xi(T4, 23);
+	xe_psllq_xi(T4, 32);
+	xe_por_xx(T3, T4);
+	xe_movaps_xx(T4, T3);
+	xe_psrld_xi(T4, 24);
+	xe_movaps_xx(T6, T4);
+	xe_pcmpeqd_xm(T6, mVUglob.mul1);
+	xe_movaps_xx(T7, T3);
+	xe_psrld_xi(T7, 1);
+	xe_pand_xx(T7, T6);
+	xe_pandn_xx(T6, T3);
+	xe_por_xx(T6, T7);
+	xe_paddd_xx(T5, T4);
+	xe_movaps_xx(T3, T5);
+	xe_pslld_xi(T3, 23);
+	xe_pand_xm(T6, mVUglob.mulman);
+	xe_por_xx(T3, T6);
+	xe_por_xx(T3, T2);
+	xe_movaps_xx(T4, T5);
+	xe_pcmpgtd_xm(T4, mVUglob.mul255);
+	xe_movaps_mx(&s_vuMulOvfEvent[0], T4);
+	xe_movaps_mx(&buf[12], T4);
+	xe_movaps_xx(T7, T2);
+	xe_por_xm(T7, mVUglob.absclip);
+	xe_pand_xx(T7, T4);
+	xe_pandn_xx(T4, T3);
+	xe_por_xx(T4, T7);
+	xe_movaps_xm(T3, mVUglob.mul1);
+	xe_pcmpgtd_xx(T3, T5);
+	xe_por_xx(T3, T1);
+	xe_pand_xx(T2, T3);
+	xe_pandn_xx(T3, T4);
+	xe_por_xx(T3, T2);
+	xe_movaps_mx(&buf[8], T3);
+	for (i = 0; i < 9; i++)
+		xe_movaps_xm(i, &s_vuMulFullSave[i][0]);
+	xe_ret();
 }
 
 void SSE_MULPS(mV, int to, int from, int t1, int t2)

@@ -229,6 +229,42 @@ static void mVUemitExactMulThunkC(mV)
 	xe_ret();
 }
 
+/* The chop fast path's rare lanes (microVU_Misc.inl mVUexactMulPS_chop):
+ * the four products whole, from the model, with the overflow lanes the
+ * fused ops read. Same register discipline as the thunk above; the SSE2
+ * hosts' form, the others take the SIMD stub below. */
+static void mVUexactMulFullC(u32* buf)
+{
+	int lane;
+	for (lane = 0; lane < 4; lane++)
+	{
+		const ps2f_u64 r = ps2f_mul(buf[lane], buf[4 + lane]);
+		buf[8 + lane]  = (u32)r;
+		buf[12 + lane] = (r & PS2F_OF) ? 0xFFFFFFFFu : 0u;
+	}
+}
+
+static void mVUemitExactMulFullThunkC(mV)
+{
+	static const int saved[9] = { XE_AX, XE_CX, XE_DX, 6 /* rsi */, 7 /* rdi */, 8, 9, 10, 11 };
+	int i;
+
+	mVU->exactMulFullStub = x86Ptr;
+	for (i = 0; i < 16; i++)
+		xe_movaps_mx(&mVU->exactMulSave[i][0], i);
+	for (i = 0; i < 9; i++)
+		xe_push64_r(saved[i]);
+	xe_sub64_ri(XE_SP, 32);
+	xe_mov64_ri(XE_ARG1, (intptr_t)mVU->exactMulBuf);
+	xe_call_ptr((const void*)mVUexactMulFullC);
+	xe_add64_ri(XE_SP, 32);
+	for (i = 8; i >= 0; i--)
+		xe_pop64_r(saved[i]);
+	for (i = 0; i < 16; i++)
+		xe_movaps_xm(i, &mVU->exactMulSave[i][0]);
+	xe_ret();
+}
+
 static void mVUemitExactMulStub(mV)
 {
 	u32* buf = mVU->exactMulBuf;
