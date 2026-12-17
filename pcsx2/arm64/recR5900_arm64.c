@@ -967,20 +967,20 @@ static void EmitFpuInterpCall(a64_emit* m, u32 insn, void (*fn)(void))
 	a64_blr(m, A64_X(16));
 }
 
-/* MUL.S / MULA.S, exact (ps2float ps2f_mul, flags as intMUL_S): the
- * 24x24-bit mantissa product in a GPR, truncated, with the model's
- * exponent ranges (above 255 clamps to the true MAX 0x7fffffff with O|SO;
- * below 1 flushes to signed zero with U|SU; else O clears). The PS2's
+/* The PS2 multiply, exact (ps2float ps2f_mul): the 24x24-bit mantissa
+ * product in a GPR, truncated, with the model's exponent ranges. The PS2's
  * tree corrects the product by 0x8000 at times (ps2f_mul_correct), which
  * moves the truncated result only when the bits under it are below
  * 0x8000: so a product with bits 15..22 all clear (about 1 in 256) goes
- * to the interpreter, which is the model, and every other is exact here.
- * A zero or denormal operand gives a signed zero. x1 = &fpuRegs.
- * Scratch: w0, w2-w7 (+ x aliases); the slow path clobbers x0-x18. */
-static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 ft, u32 insn, void (*model)(void))
+ * to *slow, where the caller runs the interpreter's op, which is the
+ * model. Exponent above 255 goes to *of with w3 the product's sign;
+ * below 1 to *uf (or, with uf NULL, falls through) with w3 its signed
+ * zero; a zero or denormal operand falls through with w3 the signed
+ * zero; anything else falls through with w3 the product.
+ * Scratch: w0, w2-w7 (+ x aliases). */
+static void EmitFpuMulCore(a64_emit* m, a64r xfbase, u32 fs, u32 ft, a64_label* slow, a64_label* of, a64_label* uf)
 {
-	a64_label zero = A64_LABEL_INIT, slow = A64_LABEL_INIT, of = A64_LABEL_INIT, uf = A64_LABEL_INIT;
-	a64_label store_clear_o = A64_LABEL_INIT, done = A64_LABEL_INIT;
+	a64_label done = A64_LABEL_INIT, underflow = A64_LABEL_INIT;
 
 	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
 	a64_ldr(m, A64_W(2), a64_mem_off(xfbase, ft * 4));
@@ -988,15 +988,15 @@ static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 f
 	a64_and_imm(m, A64_W(3), A64_W(3), 0x80000000); /* sign */
 	a64_ubfx(m, A64_W(4), A64_W(0), 23, 8);
 	a64_ubfx(m, A64_W(5), A64_W(2), 23, 8);
-	a64_cbz(m, A64_W(4), &zero);
-	a64_cbz(m, A64_W(5), &zero);
+	a64_cbz(m, A64_W(4), &done);
+	a64_cbz(m, A64_W(5), &done);
 	a64_and_imm(m, A64_W(6), A64_W(0), 0x7fffff);
 	a64_orr_imm(m, A64_W(6), A64_W(6), 0x800000);
 	a64_and_imm(m, A64_W(7), A64_W(2), 0x7fffff);
 	a64_orr_imm(m, A64_W(7), A64_W(7), 0x800000);
 	a64_umull(m, A64_X(6), A64_W(6), A64_W(7)); /* the 47- or 48-bit product */
 	a64_tst_imm(m, A64_X(6), 0x7f8000);
-	a64_b_cond(m, &slow, A64_EQ);
+	a64_b_cond(m, slow, A64_EQ);
 	a64_lsr_imm(m, A64_X(7), A64_X(6), 47);     /* carry out of the top */
 	a64_add(m, A64_W(4), A64_W(4), A64_W(5));
 	a64_sub_imm(m, A64_W(4), A64_W(4), 127);
@@ -1005,13 +1005,29 @@ static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 f
 	a64_lsr(m, A64_X(6), A64_X(6), A64_X(7));
 	a64_and_imm(m, A64_W(6), A64_W(6), 0x7fffff); /* mantissa */
 	a64_cmp_imm(m, A64_W(4), 255);
-	a64_b_cond(m, &of, A64_GT);
+	a64_b_cond(m, of, A64_GT);
 	a64_cmp_imm(m, A64_W(4), 1);
-	a64_b_cond(m, &uf, A64_LT);
+	a64_b_cond(m, uf ? uf : &underflow, A64_LT);
 	a64_lsl_imm(m, A64_W(4), A64_W(4), 23);
 	a64_orr(m, A64_W(6), A64_W(6), A64_W(4));
 	a64_orr(m, A64_W(3), A64_W(6), A64_W(3));
-	a64_b(m, &store_clear_o);
+	a64_bind(m, &underflow);
+	a64_bind(m, &done);
+}
+
+/* MUL.S / MULA.S, exact, flags as intMUL_S: above 255 the true MAX
+ * 0x7fffffff with O|SO; below 1 a signed zero with U|SU and O cleared;
+ * else O cleared. x1 = &fpuRegs. The slow path clobbers x0-x18. */
+static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 ft, u32 insn, void (*model)(void))
+{
+	a64_label slow = A64_LABEL_INIT, of = A64_LABEL_INIT, uf = A64_LABEL_INIT, done = A64_LABEL_INIT;
+
+	EmitFpuMulCore(m, xfbase, fs, ft, &slow, &of, &uf);
+	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_bic_imm(m, A64_W(5), A64_W(5), 0x8000);
+	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off));
+	a64_b(m, &done);
 
 	a64_bind(m, &of);
 	a64_orr_imm(m, A64_W(3), A64_W(3), 0x7fffffff);
@@ -1033,14 +1049,6 @@ static void EmitFpuMulExact(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 f
 
 	a64_bind(m, &slow);
 	EmitFpuInterpCall(m, insn, model);
-	a64_b(m, &done);
-
-	a64_bind(m, &zero); /* w3 is the signed zero */
-	a64_bind(m, &store_clear_o);
-	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
-	a64_bic_imm(m, A64_W(5), A64_W(5), 0x8000);
-	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
-	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off));
 
 	a64_bind(m, &done);
 }
@@ -1198,53 +1206,57 @@ static void EmitFpuAddSubExact(a64_emit* m, a64r xfbase, bool issub, u32 dst_off
 	EmitFpuAddSubExactCore(m, xfbase, issub, dst_off);
 }
 
-/* funct 0x1c MADD.S / 0x1d MSUB.S: temp = fpuDouble(Fs)*fpuDouble(Ft);
- * fd = fpuDouble(ACC) +/- fpuDouble(temp.UL) -- BOTH the intermediate
- * product and ACC are re-clamped through fpuDouble before the add/sub
- * (pcsx2/FPU.c MADD_S/MSUB_S). Then the usual O|SO / U|SU result check.
- * There is NO fused multiply-add on the EE -- the product is a rounded
- * single, so native Fmul + Fadd (not Fmadd) is the exact translation.
- * The accumulate stage runs the exact double pipeline: ACC enters raw
- * (the core handles denormals and exponent-255 the way the model does,
- * where the old fpuDouble clamp destroyed 255-exponent accumulators),
- * the single-precision product enters fpuDouble-clamped as before. The
- * remaining divergence from the model is the product itself: the exact
- * multiply needs the Booth tree, and until then a product that
- * overflows clamps like the old interpreter instead of forcing the
- * mul-signed MAX the model's exception ladder produces. */
-static void EmitFpuMaddS(a64_emit* m, a64r xfbase, u32 fd, u32 fs, u32 ft, bool sub)
+/* funct 0x1c MADD.S / 0x1d MSUB.S and, below, 0x1e MADDA.S / 0x1f
+ * MSUBA.S: the model's fused chain (ps2f_madd/ps2f_msub). The product is
+ * the exact multiply (EmitFpuMulCore); ACC enters raw and the accumulate
+ * runs the exact double pipeline, which handles denormals and exponent
+ * 255 the way the model does. An overflowing product decides the result
+ * instead, as the model's exception ladder has it. There is no fused
+ * multiply-add on the EE: the product is truncated to a single first. */
+static void EmitFpuMaddCommon(a64_emit* m, a64r xfbase, u32 dst_off, u32 fs, u32 ft, bool sub, u32 insn, void (*model)(void))
 {
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(0), A64_W(0));
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, ft * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(1), A64_W(0));
-	a64_fmul(m, A64_S(0), A64_S(0), A64_S(1));
-	a64_fmov(m, A64_W(2), A64_S(0));
-	EmitFpuClampBits(m, A64_W(2), A64_W(4)); /* fpuDouble(temp.UL) */
+	a64_label slow = A64_LABEL_INIT, of = A64_LABEL_INIT, done = A64_LABEL_INIT;
+
+	/* the exact product (ps2f_mul); its underflow is a signed zero the
+	 * accumulate takes as is (ps2f_mac_finish looks at its overflow only) */
+	EmitFpuMulCore(m, xfbase, fs, ft, &slow, &of, NULL);
+	a64_mov(m, A64_W(2), A64_W(3));
 	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, kFpuAcc)); /* raw ACC: the core handles it */
-	EmitFpuAddSubExactCore(m, xfbase, sub, fd * 4);
+	EmitFpuAddSubExactCore(m, xfbase, sub, dst_off);
+	a64_b(m, &done);
+
+	/* An overflowing product decides the result (ps2f_mac_finish): MAX
+	 * 0x7fffffff or MIN 0xffffffff, toward the sign it pushes ACC, with
+	 * O|SO. w3 is the product's sign. */
+	a64_bind(m, &of);
+	if (sub)
+		a64_eor_imm(m, A64_W(3), A64_W(3), 0x80000000);
+	a64_orr_imm(m, A64_W(3), A64_W(3), 0x7fffffff);
+	a64_ldr(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x8000); /* O */
+	a64_orr_imm(m, A64_W(5), A64_W(5), 0x10);   /* SO */
+	a64_str(m, A64_W(5), a64_mem_off(xfbase, 252));
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, dst_off));
+	a64_b(m, &done);
+
+	a64_bind(m, &slow);
+	EmitFpuInterpCall(m, insn, model);
+
+	a64_bind(m, &done);
+}
+
+static void EmitFpuMaddS(a64_emit* m, a64r xfbase, u32 fd, u32 fs, u32 ft, bool sub, u32 insn)
+{
+	EmitFpuMaddCommon(m, xfbase, fd * 4, fs, ft, sub, insn, sub ? intMSUB_S : intMADD_S);
 }
 
 /* funct 0x1e MADDA.S / 0x1f MSUBA.S. The old interpreter read raw ACC
  * and the raw IEEE product here, unlike MADD - that asymmetry died when
  * the interpreter moved to the soft model, where the A forms are the
- * same fused chain with the accumulator as destination. Same shape as
- * EmitFpuMaddS: clamped single product, raw ACC, exact-core accumulate. */
-static void EmitFpuMaddaS(a64_emit* m, a64r xfbase, u32 fs, u32 ft, bool sub)
+ * same fused chain with the accumulator as destination. */
+static void EmitFpuMaddaS(a64_emit* m, a64r xfbase, u32 fs, u32 ft, bool sub, u32 insn)
 {
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(0), A64_W(0));
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, ft * 4));
-	EmitFpuClampBits(m, A64_W(0), A64_W(4));
-	a64_fmov(m, A64_S(1), A64_W(0));
-	a64_fmul(m, A64_S(0), A64_S(0), A64_S(1));
-	a64_fmov(m, A64_W(2), A64_S(0));
-	EmitFpuClampBits(m, A64_W(2), A64_W(4));
-	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, kFpuAcc));
-	EmitFpuAddSubExactCore(m, xfbase, sub, kFpuAcc);
+	EmitFpuMaddCommon(m, xfbase, kFpuAcc, fs, ft, sub, insn, sub ? intMSUBA_S : intMADDA_S);
 }
 
 /* checkOverflow(wd,0) + checkUnderflow(wd,0): DIV.S/SQRT.S/RSQRT.S pass
@@ -1658,10 +1670,10 @@ static void EmitCop1Reg(a64_emit* m, a64r gpr, u32 insn)
 	if (funct == 0x03) { EmitDivS(m, A64_X(1), fd, fs, ft); return; } /* DIV.S */
 	if (funct == 0x04) { EmitSqrtS(m, A64_X(1), fd, ft); return; } /* SQRT.S (source is Ft, not Fs) */
 	if (funct == 0x16) { EmitRsqrtS(m, A64_X(1), fd, fs, ft); return; } /* RSQRT.S */
-	if (funct == 0x1c) { EmitFpuMaddS(m, A64_X(1), fd, fs, ft, false); return; } /* MADD.S */
-	if (funct == 0x1d) { EmitFpuMaddS(m, A64_X(1), fd, fs, ft, true); return; } /* MSUB.S */
-	if (funct == 0x1e) { EmitFpuMaddaS(m, A64_X(1), fs, ft, false); return; } /* MADDA.S */
-	if (funct == 0x1f) { EmitFpuMaddaS(m, A64_X(1), fs, ft, true); return; } /* MSUBA.S */
+	if (funct == 0x1c) { EmitFpuMaddS(m, A64_X(1), fd, fs, ft, false, insn); return; } /* MADD.S */
+	if (funct == 0x1d) { EmitFpuMaddS(m, A64_X(1), fd, fs, ft, true, insn); return; } /* MSUB.S */
+	if (funct == 0x1e) { EmitFpuMaddaS(m, A64_X(1), fs, ft, false, insn); return; } /* MADDA.S */
+	if (funct == 0x1f) { EmitFpuMaddaS(m, A64_X(1), fs, ft, true, insn); return; } /* MSUBA.S */
 	if (funct == 0x24) { EmitCvtW(m, A64_X(1), fd, fs); return; } /* CVT.W.S */
 	if (funct == 0x28) { EmitMaxMinS(m, A64_X(1), fd, fs, ft, true); return; } /* MAX.S */
 	if (funct == 0x29) { EmitMaxMinS(m, A64_X(1), fd, fs, ft, false); return; } /* MIN.S */

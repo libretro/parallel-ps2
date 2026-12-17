@@ -162,8 +162,10 @@ model, which is byte-exact against hardware for the covered operations.
   product, arm64 multiplies the mantissas in a GPR and truncates, and on
   both a cheap test sends the rare product the correction can change to
   the model. DIV.S and SQRT.S take the model's result under the accurate
-  FPU option. The MADD/MSUB family: x86 through the corrected product,
-  arm64 near-exact (last-ulp divergences only). MAX/MIN and all compares
+  FPU option. The MADD/MSUB family (MADDA/MSUBA too) is byte-exact on
+  both, results and FCR31: the corrected product feeds the exact
+  accumulate, and the rare product the correction touches goes to the
+  model. MAX/MIN and all compares
   as integer operations (exact, and faster than the clamped sequences
   they replaced). A `pcsx2_fpu_softfloat` option routes the remainder
   through the model for full exactness at interpreter cost.
