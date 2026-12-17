@@ -11,6 +11,16 @@
 
 namespace ParallelGS
 {
+/* A register as its 64 bits, for the C (pgs_util.c and friends) */
+template <typename T>
+static inline uint64_t pgs_reg_bits(const T &reg)
+{
+	static_assert(sizeof(T) == sizeof(uint64_t), "a register is 64 bits");
+	uint64_t bits;
+	memcpy(&bits, &reg, sizeof(bits));
+	return bits;
+}
+
 template <typename T>
 union Reg64
 {

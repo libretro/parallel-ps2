@@ -12,7 +12,7 @@
 #include "pgs_palette_memo.h"
 #include "device.hpp"
 #include "intrusive_hash_map.hpp"
-#include "gs_util.hpp"
+#include "pgs_util.h"
 #include <stddef.h>
 #include <vector>
 #include <type_traits>
@@ -515,7 +515,7 @@ private:
 		bool has_optimized_short_term_texture_caching = false;
 		bool field_aware_rendering = false;
 
-		PrimOrder last_triangle_parallelogram_order;
+		pgs_prim_order last_triangle_parallelogram_order;
 
 		uint32_t feedback_psm = 0;
 		uint32_t feedback_cpsm = 0;

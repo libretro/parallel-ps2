@@ -32,7 +32,6 @@ static_assert(sizeof(ParallelGS::PaletteUploadDescriptor) == sizeof(pgs_palette_
               offsetof(ParallelGS::PaletteUploadDescriptor, csm1_mask) == offsetof(pgs_palette_upload, csm1_mask) &&
               offsetof(ParallelGS::PaletteUploadDescriptor, incoming_clut_instance) ==
               offsetof(pgs_palette_upload, incoming_clut_instance), "a palette upload is the C's");
-#include "gs_util.hpp"
 #include "shaders/swizzle_utils.h"
 #include "pgs_vertex_kernels.h"
 
@@ -539,7 +538,7 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	uint32_t y_offset = csm2 ? palette_desc.texclut.desc.COV : 0;
 	x_offset += palette_desc.csm2_x_bias;
 
-	PageRect clut_page = compute_page_rect(uint32_t(palette_desc.tex0.desc.CBP), x_offset, y_offset,
+	PageRect clut_page = pgs_compute_page_rect(uint32_t(palette_desc.tex0.desc.CBP), x_offset, y_offset,
 	                                   palette_width, palette_height,
 	                                   palette_desc.texclut.desc.CBW,
 	                                   cpsm);
@@ -1823,18 +1822,18 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		// This helps avoid a lot of false positives when doing feedback rendering with two triangles which form a quad.
 		// Also speeds up raster / binning since we only have to consider one primitive.
 
-		PrimOrder order;
-		is_parallelogram_candidate = triangle_is_parallelogram_candidate(
-				pos, attr, &pre_snap_lo.x, &pre_snap_hi.x, prim.desc, order);
+		pgs_prim_order order;
+		is_parallelogram_candidate = pgs_triangle_is_parallelogram_candidate(
+				pos, attr, &pre_snap_lo.x, &pre_snap_hi.x, pgs_reg_bits(prim.desc), &order) != 0;
 
 		// If no state changed, try to match the parallelogram.
 		if (state_tracker.dirty_flags == 0 && is_parallelogram_candidate &&
 		    render_pass.last_triangle_is_parallelogram_candidate &&
-		    triangles_form_parallelogram(pos, attr, order,
-		                                 render_pass.positions + (render_pass.primitive_count - 1) * 3,
-		                                 render_pass.attributes + (render_pass.primitive_count - 1) * 3,
-		                                 render_pass.last_triangle_parallelogram_order,
-		                                 prim.desc))
+		    pgs_triangles_form_parallelogram(pos, attr, &order,
+		                                     render_pass.positions + (render_pass.primitive_count - 1) * 3,
+		                                     render_pass.attributes + (render_pass.primitive_count - 1) * 3,
+		                                     &render_pass.last_triangle_parallelogram_order,
+		                                     pgs_reg_bits(prim.desc)))
 		{
 			uint32_t &state = render_pass.prim[render_pass.primitive_count - 1].state;
 			state |= (1u << STATE_BIT_PARALLELOGRAM) |
@@ -2185,7 +2184,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 	    payload_qwords > transfer_state.last_flushed_qwords)
 	{
 
-		PageRect dst_rect = compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
+		PageRect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
 										  transfer_state.copy.trxpos.desc.DSAX,
 										  transfer_state.copy.trxpos.desc.DSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2386,7 +2385,7 @@ void GSInterface::init_transfer()
 
 	if (XDIR == LOCAL_TO_LOCAL)
 	{
-		PageRect dst_rect = compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
+		PageRect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
 		                                  transfer_state.copy.trxpos.desc.DSAX,
 		                                  transfer_state.copy.trxpos.desc.DSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2394,7 +2393,7 @@ void GSInterface::init_transfer()
 		                                  transfer_state.copy.bitbltbuf.desc.DBW,
 		                                  transfer_state.copy.bitbltbuf.desc.DPSM);
 
-		PageRect src_rect = compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
+		PageRect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
 		                                  transfer_state.copy.trxpos.desc.SSAX,
 		                                  transfer_state.copy.trxpos.desc.SSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2436,7 +2435,7 @@ void GSInterface::init_transfer()
  * once the GPU has written what they cover. */
 void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 {
-	PageRect src_rect = compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
+	PageRect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
 									  transfer_state.copy.trxpos.desc.SSAX,
 									  transfer_state.copy.trxpos.desc.SSAY,
 									  transfer_state.copy.trxreg.desc.RRW,

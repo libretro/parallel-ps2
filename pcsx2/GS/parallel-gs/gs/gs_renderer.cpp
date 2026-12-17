@@ -32,7 +32,6 @@
 #include <retro_spsc.h>
 #include "shaders/swizzle_utils.h"
 #include "thread_id.h"
-#include "gs_util.hpp"
 #include <rthreads/rthreads.h>
 #include <utility>
 #include <algorithm>
@@ -2711,7 +2710,7 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
                                                 uint32_t depth_psm, uint32_t instance)
 {
 	const RenderPass::Instance &inst = rp.instances[instance];
-	PageRect z_rect = compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
+	PageRect z_rect = pgs_compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 	                                inst.base_x, inst.base_y, inst.coarse_tiles_width << rp.coarse_tile_size_log2,
 	                                inst.coarse_tiles_height << rp.coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 	                                depth_psm);
@@ -3399,7 +3398,7 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 	{
 		const RenderPass::Instance &inst = instance[i];
 
-		fb_rects[i] = compute_page_rect(inst.fb.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
+		fb_rects[i] = pgs_compute_page_rect(inst.fb.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 		                                inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
 		                                inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 		                                inst.fb.frame.desc.PSM);
@@ -3408,7 +3407,7 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 		                     (inst.z_write ? PGS_INSTANCE_Z_WRITE : 0u));
 		if (inst.z_sensitive)
 		{
-			z_rects[i] = compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
+			z_rects[i] = pgs_compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
 			                               inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
 			                               inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
 			                               inst.fb.z.desc.PSM);
@@ -4795,7 +4794,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			pgs_extwrite_setup(pgs_reg_bits(priv.extbuf), pgs_reg_bits(priv.extdata), scanout_width, scanout_height,
 			                   clock_divider, &push);
 
-			PageRect write_rect = compute_page_rect(priv.extbuf.EXBP, priv.extbuf.WDX, priv.extbuf.WDY,
+			PageRect write_rect = pgs_compute_page_rect(priv.extbuf.EXBP, priv.extbuf.WDX, priv.extbuf.WDY,
 			                                    push.resolution[0], push.resolution[1],
 			                                    priv.extbuf.EXBW, PSMCT32);
 			tracker.mark_external_write(write_rect);

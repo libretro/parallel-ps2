@@ -16,8 +16,6 @@
 namespace RefClut
 {
 using namespace ParallelGS;
-template <typename T>
-static inline uint64_t pgs_reg_bits(const T &r) { uint64_t b; memcpy(&b, &r, 8); return b; }
 struct PaletteUploadDescriptor
 {
 	Reg64<TEX0Bits> tex0;
