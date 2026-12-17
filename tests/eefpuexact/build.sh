@@ -1,5 +1,5 @@
 #!/bin/sh
-# EE FPU MUL.S, DIV.S and SQRT.S from the shipping recompiler against
+# EE FPU MUL.S, DIV.S, SQRT.S and MULA/MADD/MSUB(A).S from the shipping recompiler against
 # console captures (issue #197) and against the interpreter. See main.c.
 #
 # Runs the built core: pcsx2_libretro.so/.dll/.dylib at the top of the

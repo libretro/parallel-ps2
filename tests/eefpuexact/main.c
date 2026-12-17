@@ -1,5 +1,6 @@
-/* eefpuexact: EE FPU MUL.S, DIV.S and SQRT.S from the shipping
- * recompiler, held to the console and to the interpreter.
+/* eefpuexact: EE FPU MUL.S, DIV.S, SQRT.S and the MULA/MADD/MSUB family
+ * from the shipping recompiler, held to the console and to the
+ * interpreter.
  *
  * The console rows are imblackouthd-cloud's captures on a retail
  * SCPH-90001 Slim (libretro/parallel-ps2 issue #197, the EEFRONT,
@@ -19,8 +20,11 @@
  *
  * Then random operands, biased to the rare products the multiplier
  * corrects, the zeros, denormals and exponent 255: the recompiler with
- * the accurate option on must match the interpreter bit for bit (a DIV.S
- * by zero aside, whose result the recompiler keeps a host float).
+ * the accurate option on must match the interpreter bit for bit, result
+ * and FCR31 (a DIV.S by zero aside, whose result the recompiler keeps a
+ * host float). The MADD family gets a random ACC too, loaded with ADDA.S
+ * before the op and, for MULA/MADDA/MSUBA, read back with MADD.S; the
+ * first differing operand set is printed.
  *
  * Usage: eefpuexact <path-to-core> <scratch-dir>
  * EEFPUEXACT_FUZZ=n sets the random ops per op (6000). */
@@ -262,7 +266,7 @@ static int s_failures;
  * (which is what makes an emulated arm64 run bearable): r8 points at
  * the data after the code (the scratch page, kseg0), r9 to r11 come
  * back as results. */
-static unsigned s_prog[16384];
+static unsigned s_prog[32768];
 static unsigned s_np;
 static void xp_emit(unsigned w) { s_prog[s_np++] = w; }
 /* A program ends spinning on itself: the interpreter steps a fixed count
@@ -347,21 +351,38 @@ static unsigned xp_rows(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsi
 	return r10;
 }
 
-/* n operand pairs through one op (fd = f1, fs = f1, ft = f2), FCR31
- * cleared before each: a checksum of every result and FCR31 in r11 */
+/* n operand triples through one op, FCR31 cleared before each: a
+ * checksum of every result and FCR31 in r11. The op is fd = f1, fs = f1,
+ * ft = f2; with acc_in, ACC = f3 first (ADDA.S f3, f4 with f4 = +0);
+ * with acc_out the result is ACC, read back with MADD.S f5, f4, f4 after
+ * FCR31 is taken. */
+#define MTC1(rt, fs)        R_(0x11, 0x04, rt, fs, 0, 0)
+#define COP1S(fn, ft, fs, fd) R_(0x11, 0x10, ft, fs, fd, fn)
 static unsigned xp_sweep(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned word,
-	const unsigned* pairs, unsigned n)
+	int acc_in, int acc_out, const unsigned* triples, unsigned n, unsigned* last)
 {
 	unsigned i, loop, r9, r10, r11, base;
 	s_np = 0;
 	xp_emit(OR(11, 0, 0));
+	xp_emit(MTC1(0, 4));
 	loop = s_np;
 	xp_emit(LWC1(1, 0, 8));
 	xp_emit(LWC1(2, 4, 8));
+	if (acc_in)
+	{
+		xp_emit(LWC1(3, 8, 8));
+		xp_emit(COP1S(0x18, 4, 3, 0)); /* ADDA.S f3, f4 */
+	}
 	xp_emit(CTC1(0, 31));
 	xp_emit(word);
-	xp_emit(MFC1(4, 1));
 	xp_emit(CFC1(5, 31));
+	if (acc_out)
+	{
+		xp_emit(COP1S(0x1c, 4, 4, 5)); /* MADD.S f5, f4, f4 */
+		xp_emit(MFC1(4, 5));
+	}
+	else
+		xp_emit(MFC1(4, 1));
 	xp_emit(SLL(12, 11, 5));
 	xp_emit(SUBU(12, 12, 11));
 	xp_emit(ADDU(11, 12, 4));
@@ -370,13 +391,40 @@ static unsigned xp_sweep(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, uns
 	xp_emit(ADDU(11, 12, 5));
 	xp_emit(ADDIU(9, 9, -1));
 	xp_emit(BNE(9, 0, loop - (s_np + 1)));
-	xp_emit(ADDIU(8, 8, 8)); /* delay slot */
+	xp_emit(ADDIU(8, 8, 12)); /* delay slot */
+	xp_emit(OR(9, 4, 0));     /* the last result and FCR31, for a report */
+	xp_emit(OR(10, 5, 0));
 	xp_end();
 	base = s_np;
-	for (i = 0; i < 2 * n; i++)
-		s_prog[base + i] = pairs[i];
-	xp_exec(ee_prep, ee_exec, interp, base + 2 * n, n * 160 + 64, n, &r9, &r10, &r11);
+	for (i = 0; i < 3 * n; i++)
+		s_prog[base + i] = triples[i];
+	xp_exec(ee_prep, ee_exec, interp, base + 3 * n, n * 200 + 64, n, &r9, &r10, &r11);
+	if (last)
+	{
+		last[0] = r9;
+		last[1] = r10;
+	}
 	return r11;
+}
+
+/* The first triple the two disagree on, by halving, and what each gives */
+static void xp_first_miss(ee_prep_t* ee_prep, ee_exec_t* ee_exec, unsigned word, int acc_in, int acc_out,
+	const unsigned* triples, unsigned n)
+{
+	unsigned lo = 0, hi = n, rl[2], il[2];
+	while (hi - lo > 1)
+	{
+		const unsigned mid = (lo + hi) / 2;
+		if (xp_sweep(ee_prep, ee_exec, 0, word, acc_in, acc_out, triples, mid, NULL) !=
+		    xp_sweep(ee_prep, ee_exec, 1, word, acc_in, acc_out, triples, mid, NULL))
+			hi = mid;
+		else
+			lo = mid;
+	}
+	xp_sweep(ee_prep, ee_exec, 0, word, acc_in, acc_out, triples + 3 * lo, 1, rl);
+	xp_sweep(ee_prep, ee_exec, 1, word, acc_in, acc_out, triples + 3 * lo, 1, il);
+	printf("       first at %u: Fs %08x Ft %08x ACC %08x: recompiler %08x FCR31 %08x, interpreter %08x FCR31 %08x\n",
+		lo, triples[3 * lo], triples[3 * lo + 1], triples[3 * lo + 2], rl[0], rl[1], il[0], il[1]);
 }
 
 static unsigned s_rng = 0x2545F491u;
@@ -409,10 +457,15 @@ static unsigned xp_operand(void)
 
 int main(int argc, char** argv)
 {
-	static const struct { const char* name; unsigned word; } ops[] = {
-		{ "MUL.S",  0x46020842u }, /* MUL.S f1, f1, f2 */
-		{ "DIV.S",  0x46020843u }, /* DIV.S f1, f1, f2 */
-		{ "SQRT.S", 0x46020844u }, /* SQRT.S f1, f2 */
+	static const struct { const char* name; unsigned word; int acc_in, acc_out; } ops[] = {
+		{ "MUL.S",   0x46020842u, 0, 0 }, /* MUL.S f1, f1, f2 */
+		{ "DIV.S",   0x46020843u, 0, 0 }, /* DIV.S f1, f1, f2 */
+		{ "SQRT.S",  0x46020844u, 0, 0 }, /* SQRT.S f1, f2 */
+		{ "MULA.S",  0x4602081Au, 0, 1 }, /* MULA.S f1, f2 */
+		{ "MADD.S",  0x4602085Cu, 1, 0 }, /* MADD.S f1, f1, f2 */
+		{ "MSUB.S",  0x4602085Du, 1, 0 }, /* MSUB.S f1, f1, f2 */
+		{ "MADDA.S", 0x4602081Eu, 1, 1 }, /* MADDA.S f1, f2 */
+		{ "MSUBA.S", 0x4602081Fu, 1, 1 }, /* MSUBA.S f1, f2 */
 	};
 	int fuzz = 6000;
 	char path[1100];
@@ -511,7 +564,7 @@ int main(int argc, char** argv)
 		if (!pass)
 			for (k = 0; k < sizeof(ops) / sizeof(ops[0]); k++)
 			{
-				static unsigned pairs[2 * 8000];
+				static unsigned triples[3 * 8000];
 				unsigned rec, itp, n = (unsigned)fuzz;
 				if (n > 8000)
 					n = 8000;
@@ -520,7 +573,7 @@ int main(int argc, char** argv)
 					unsigned a = xp_operand(), b = xp_operand();
 					/* half the multiplies: operands whose product the
 					 * tree corrects, often (low 16 bits of mantissas) */
-					if (k == 0 && (i & 1))
+					if (k != 1 && k != 2 && (i & 1))
 					{
 						a = (a & ~0xFFFFu) | (xp_rand() & 0xFF00u);
 						b = (b & ~0xFFFFu) | (xp_rand() & 0x00FFu);
@@ -531,16 +584,18 @@ int main(int argc, char** argv)
 					 * checkDivideByZero). Not held here. */
 					if (k == 1 && !(b & 0x7F800000u))
 						b |= 0x3F800000u;
-					pairs[2 * i] = a;
-					pairs[2 * i + 1] = b;
+					triples[3 * i] = a;
+					triples[3 * i + 1] = b;
+					triples[3 * i + 2] = xp_operand();
 				}
-				rec = xp_sweep(ee_prep, ee_exec, 0, ops[k].word, pairs, n);
-				itp = xp_sweep(ee_prep, ee_exec, 1, ops[k].word, pairs, n);
+				rec = xp_sweep(ee_prep, ee_exec, 0, ops[k].word, ops[k].acc_in, ops[k].acc_out, triples, n, NULL);
+				itp = xp_sweep(ee_prep, ee_exec, 1, ops[k].word, ops[k].acc_in, ops[k].acc_out, triples, n, NULL);
 				n_fuzz += (int)n;
 				if (rec != itp)
 				{
-					printf("  FAIL %s: %u random operand pairs, recompiler checksum %08x, interpreter %08x\n",
+					printf("  FAIL %s: %u random operand sets, recompiler checksum %08x, interpreter %08x\n",
 						ops[k].name, n, rec, itp);
+					xp_first_miss(ee_prep, ee_exec, ops[k].word, ops[k].acc_in, ops[k].acc_out, triples, n);
 					s_failures++;
 				}
 			}
