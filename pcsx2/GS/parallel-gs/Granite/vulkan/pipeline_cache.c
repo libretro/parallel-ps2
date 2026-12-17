@@ -27,7 +27,7 @@
 #include "pipeline_cache.h"
 #include "hash.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 void granite_pipeline_cache_blob(const uint8_t *data, size_t size, const uint8_t *uuid, const void **blob,
 	size_t *blob_size)

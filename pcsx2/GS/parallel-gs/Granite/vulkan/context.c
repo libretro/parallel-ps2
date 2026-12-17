@@ -28,8 +28,7 @@
 #include "context.h"
 #include "instance_setup.h"
 
-/* (3 error, 1 info) */
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 /* Set by granite_vulkan_loader_init, which the renderer calls as it makes
  * its instance (GSRendererPGS), before any other thread reaches Vulkan. */

@@ -24,8 +24,7 @@
 
 #include "cmd_pool.h"
 
-/* Granite's log (logging.hpp), the frontend's from any thread. */
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 void granite_command_pool_init(granite_command_pool *p, VkDevice device, uint32_t queue_family_index,
                                PFN_vkCreateCommandPool create_command_pool,

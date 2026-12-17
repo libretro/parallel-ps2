@@ -31,8 +31,7 @@
 #define GRANITE_THREAD_LOCAL __thread
 #endif
 
-/* Granite's log (logging.hpp), the frontend's from any thread. */
-void pgs_log(int level, const char *fmt, ...);
+#include "logging.h"
 
 static GRANITE_THREAD_LOCAL unsigned thread_id_to_index = ~0u;
 /* The device generation thread_id_to_index was handed out under. Each

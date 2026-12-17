@@ -26,7 +26,7 @@
 
 #include "render_pass.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 /* (Vulkan::VULKAN_NUM_ATTACHMENTS) */
 #define GRANITE_RENDER_PASS_MAX_ATTACHMENTS 8

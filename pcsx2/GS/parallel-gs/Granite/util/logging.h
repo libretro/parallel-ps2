@@ -20,16 +20,25 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#pragma once
 
-#include <stdio.h>
-#include <string.h>
-#include <stdarg.h>
+#ifndef GRANITE_LOGGING_H
+#define GRANITE_LOGGING_H
 
-/* Granite's and paraLLEl-GS's logs go to the frontend's log from any
- * thread (pgs_log, GSRendererPGS.cpp), at the RETRO_LOG_* level. */
-extern "C" void pgs_log(int level, const char *fmt, ...);
+/* Granite's and paraLLEl-GS's log, the frontend's from any thread
+ * (PGSLog.c): level 3 error, 2 warning, 1 info. */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void pgs_log(int level, const char *fmt, ...);
+
+#ifdef __cplusplus
+}
 
 #define LOGE(...) pgs_log(3, __VA_ARGS__)
 #define LOGW(...) pgs_log(2, __VA_ARGS__)
 #define LOGI(...) pgs_log(1, __VA_ARGS__)
+#endif
+
+#endif

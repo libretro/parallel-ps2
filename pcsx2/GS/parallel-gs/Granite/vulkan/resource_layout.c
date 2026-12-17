@@ -27,7 +27,7 @@
 #include "resource_layout.h"
 #include "hash.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 /* (the fragment stage: Vulkan's order, tessellation and geometry
  * skipped) */

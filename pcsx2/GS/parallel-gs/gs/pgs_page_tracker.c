@@ -17,8 +17,7 @@
 
 #include "pgs_page_tracker.h"
 
-/* the frontend's log (PGSLog.c), at a RETRO_LOG_* level */
-void pgs_log(int level, const char *fmt, ...);
+#include "../Granite/util/logging.h"
 
 /* A page's lists: the cached textures (room page_room, at most this) and
  * the short-term ones */

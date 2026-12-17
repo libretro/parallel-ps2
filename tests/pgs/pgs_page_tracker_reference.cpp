@@ -11,7 +11,7 @@
 #include "pgs_page_tracker_ref_host.hpp"
 #include <algorithm>
 #include <stdlib.h>
-#include "logging.hpp"
+#include "logging.h"
 
 namespace ParallelGS
 {

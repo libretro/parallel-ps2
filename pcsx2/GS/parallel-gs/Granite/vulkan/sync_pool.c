@@ -24,8 +24,7 @@
 
 #include "sync_pool.h"
 
-/* Granite's log (logging.hpp), the frontend's from any thread. */
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 void granite_sync_pool_init(granite_sync_pool *pool, VkDevice device, PFN_vkCreateFence create_fence,
                             PFN_vkDestroyFence destroy_fence, PFN_vkCreateSemaphore create_semaphore,

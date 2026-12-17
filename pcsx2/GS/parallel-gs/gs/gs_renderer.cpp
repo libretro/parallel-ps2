@@ -26,7 +26,7 @@
 #else
 #define PROFILE_SCOPE(z) do {} while (0)
 #endif
-#include "logging.hpp"
+#include "logging.h"
 #include "gs_interface.hpp"
 #include <compat/intrinsics.h>
 #include "shaders/slangmosh.hpp"

@@ -26,7 +26,7 @@
 
 #include "instance_setup.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 uint32_t granite_instance_api_version(uint32_t app_version, uint32_t loader_version)
 {

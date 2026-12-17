@@ -9,7 +9,7 @@
 
 namespace Old
 {
-/* (LOGE is logging.hpp's, through the test's pgs_log) */
+/* (LOGE is logging.h's, through the test's pgs_log) */
 enum class CompileMode { Sync, FailOnCompileRequired, AsyncThread };
 typedef granite_pipeline Pipeline;
 static inline int64_t cpu_features_get_time_usec() { return 0; }

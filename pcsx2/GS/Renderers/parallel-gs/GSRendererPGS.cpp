@@ -15,7 +15,7 @@
 #else
 #define PROFILE_SCOPE(z) do {} while (0)
 #endif
-#include "logging.hpp"
+#include "logging.h"
 #include <streams/file_stream.h>
 #include <file/file_path.h>
 #include "PGSPipelineList.h"

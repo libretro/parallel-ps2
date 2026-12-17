@@ -27,7 +27,7 @@
 
 #include "batch_composer.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 #define GRANITE_BATCH_INITIAL 64
 

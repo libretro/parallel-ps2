@@ -1,5 +1,5 @@
 /* Granite's and paraLLEl-GS's logs (LOGE/LOGW/LOGI, Granite/util/
- * logging.hpp) go to the frontend's log from any thread, at their
+ * logging.h) go to the frontend's log from any thread, at their
  * RETRO_LOG_* level. A line past the buffer is cut: nothing is
  * allocated. */
 
@@ -7,6 +7,8 @@
 #include <stdio.h>
 
 #include <libretro.h>
+
+#include "../../parallel-gs/Granite/util/logging.h"
 
 extern retro_log_printf_t log_cb;
 

@@ -26,7 +26,7 @@
 
 #include "device_features.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 void granite_device_features_init(granite_device_features *ext)
 {

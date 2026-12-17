@@ -3,7 +3,7 @@
 # built in the libretro core; verified via nm). Header-only utilities that the
 # compiled TUs include are retained.
 add_granite_internal_lib(granite-util
-        logging.hpp
+        logging.h
         hash.h hash.hpp
         intrusive.hpp
         object_pool.hpp

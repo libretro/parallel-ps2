@@ -32,7 +32,7 @@
 
 #include "../../../Renderers/Vulkan/VKLoader.h"
 #include <stdlib.h>
-#include "logging.hpp"
+#include "logging.h"
 #include <utility>
 
 // Workaround silly Xlib headers that define macros for these globally :(

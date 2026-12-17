@@ -26,7 +26,7 @@
 
 #include "program_pipelines.h"
 
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 /* a table entry: its key first, as the insert map reads it */
 typedef struct granite_program_pipeline_entry

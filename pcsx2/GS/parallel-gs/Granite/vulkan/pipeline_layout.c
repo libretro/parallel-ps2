@@ -27,8 +27,7 @@
 
 #include "pipeline_layout.h"
 
-/* Granite's log (logging.hpp), the frontend's from any thread. */
-void pgs_log(int level, const char *fmt, ...);
+#include "../util/logging.h"
 
 /* --- update templates ------------------------------------------------- */
 
