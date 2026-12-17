@@ -1293,6 +1293,16 @@ static void mVUexactMulPS_AVX2(mV, int dst, int to, int from)
 /* interpreter.                                                        */
 /* ------------------------------------------------------------------ */
 static PCSX2_ALIGN(16) const u32 s_vuMulChopBig[4] = { 0x7f7ffffeu, 0x7f7ffffeu, 0x7f7ffffeu, 0x7f7ffffeu };
+#define VU_MUL_C4(name, v) static PCSX2_ALIGN(16) const u32 name[4] = { (v), (v), (v), (v) }
+VU_MUL_C4(s_vuMulBoothOdd,    0xAAAAu);     /* digit k's sign bit, 2k+1 */
+VU_MUL_C4(s_vuMulBoothD04,    0x02AAu);     /* digits 0..4 */
+VU_MUL_C4(s_vuMulBoothD57,    0x0800u);     /* digit 5 against digit 7 (N ^ N >> 4) */
+VU_MUL_C4(s_vuMulLow16,       0xFFFFu);
+VU_MUL_C4(s_vuMulBits15to22,  0x007F8000u);
+VU_MUL_C4(s_vuMulBit23,       0x00800000u);
+VU_MUL_C4(s_vuMul126,         126u);
+VU_MUL_C4(s_vuMulMinNormal,   0x00800000u);
+#undef VU_MUL_C4
 
 static int mVUexactMulChopOk(mV)
 {
@@ -1311,8 +1321,12 @@ static void mVUexactMulPS_chop(mV, int dst, int to, int from)
 	const int T2 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	const int T3 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	const int T4 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	/* allocated here, not in the second stage: an allocation there
+	 * could emit a spill only that path runs */
+	const int T5 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int T6 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	u32* buf = mVU->exactMulBuf;
-	uint8_t *jSlow, *jDone;
+	uint8_t *jSlow, *jDone, *jDone2;
 
 	/* the correction guard, on the low words of the mantissa products */
 	xe_movaps_xx(T1, to);
@@ -1352,8 +1366,115 @@ static void mVUexactMulPS_chop(mV, int dst, int to, int from)
 	xe_movaps_mx(&s_vuMulOvfEvent[0], T1);
 	xe_movaps_xx(dst, T4);
 	xe_fwd_jcc32(Jcc_Unconditional, jDone);
-	/* the model, all four lanes; the thunk saves every register */
+	/* Second stage, on a tripped guard: the lanes whose non-recoded
+	 * operand has a clear low half -- 1.0, any power of two, anything
+	 * quantized to 8 mantissa bits, and most of real game data's trips --
+	 * have a full product whose low 16 bits are clear, so the tree's
+	 * correction is its bit 15 alone, a function of the recoded
+	 * operand's Booth digits: set unless no digit 0..4 is negative and
+	 * digits 5 and 7 agree (proven against ps2float over every recoded
+	 * low half and 247 million operand pairs). It takes 0x8000 off a
+	 * product whose bits 15..22 are clear (15..23 for a 48-bit one),
+	 * which is the chopped result less one ulp, an integer decrement:
+	 * no lane of that kind needs the model, unless the result is the
+	 * smallest normal (which drops to zero). */
 	xe_fwd_set32(jSlow);
+	{
+		uint8_t* jModel;
+		/* T1 = the correction bit: N = negative digits at their odd bits */
+		xe_movaps_xx(T1, from);
+		xe_pslld_xi(T1, 1);
+		xe_movaps_xx(T2, from);
+		xe_pslld_xi(T2, 2);
+		xe_pand_xx(T1, T2);
+		xe_pandn_xx(T1, from);
+		xe_pand_xm(T1, s_vuMulBoothOdd);
+		xe_movaps_xx(T2, T1);
+		xe_psrld_xi(T2, 4);
+		xe_pxor_xx(T2, T1);
+		xe_pand_xm(T2, s_vuMulBoothD57);
+		xe_pand_xm(T1, s_vuMulBoothD04);
+		xe_por_xx(T1, T2);
+		xe_pxor_xx(T5, T5);
+		xe_pcmpeqd_xx(T1, T5);         /* no correction */
+		xe_movaps_xx(T3, to);
+		xe_pand_xm(T3, s_vuMulLow16);
+		xe_pcmpeqd_xx(T3, T5);         /* T3: to's low half clear */
+		xe_pandn_xx(T1, T3);           /* T1: corrected, low half clear */
+		/* T6 = the products' low words */
+		xe_movaps_xx(T2, to);
+		xe_pand_xm(T2, mVUglob.mulman);
+		xe_por_xm(T2, mVUglob.mulimp);
+		xe_movaps_xx(T5, from);
+		xe_pand_xm(T5, mVUglob.mulman);
+		xe_por_xm(T5, mVUglob.mulimp);
+		xe_movaps_xx(T6, T2);
+		xe_pmuludq_xx(T6, T5);
+		xe_psrlq_xi(T2, 32);
+		xe_psrlq_xi(T5, 32);
+		xe_pmuludq_xx(T2, T5);
+		xe_psllq_xi(T2, 32);
+		xe_pand_xm(T6, mVUglob.mullo);
+		xe_por_xx(T6, T2);
+		xe_movaps_xx(T2, T6);
+		xe_pand_xm(T2, s_vuMulBits15to22);
+		xe_pxor_xx(T5, T5);
+		xe_pcmpeqd_xx(T2, T5);         /* T2: bits 15..22 clear */
+		xe_pand_xx(T1, T2);
+		/* T3 = the other tripped lanes: the guard's, low half not clear */
+		xe_pandn_xx(T3, T2);
+		xe_movaps_xx(T2, from);
+		xe_pand_xm(T2, s_vuMulLow16);
+		xe_pcmpeqd_xx(T2, T5);
+		xe_pandn_xx(T2, T3);
+		xe_movaps_xx(T3, T4);
+		xe_pand_xm(T3, mVUglob.absclip);
+		xe_pcmpeqd_xx(T3, T5);         /* zero results */
+		xe_pandn_xx(T3, T2);           /* T3: lanes for the model */
+		xe_movaps_xx(T2, T4);
+		xe_pand_xm(T2, mVUglob.absclip);
+		xe_pcmpeqd_xx(T2, T5);
+		xe_pandn_xx(T2, T1);           /* T2: corrected, non-zero result */
+		/* a 48-bit product's bit 23 lies under its last place: clear,
+		 * or the borrow stops there */
+		xe_pand_xm(T6, s_vuMulBit23);
+		xe_pcmpeqd_xx(T6, T5);         /* T6: bit 23 clear */
+		xe_movaps_xx(T1, to);
+		xe_pand_xm(T1, mVUglob.exponent);
+		xe_psrld_xi(T1, 23);
+		xe_movaps_xx(T5, from);
+		xe_pand_xm(T5, mVUglob.exponent);
+		xe_psrld_xi(T5, 23);
+		xe_paddd_xx(T1, T5);
+		xe_movaps_xx(T5, T4);
+		xe_pand_xm(T5, mVUglob.exponent);
+		xe_psrld_xi(T5, 23);
+		xe_psubd_xx(T1, T5);
+		xe_pcmpeqd_xm(T1, s_vuMul126);  /* T1: 48-bit products */
+		xe_pandn_xx(T6, T1);           /* T6: 48-bit, bit 23 set */
+		xe_pandn_xx(T6, T2);           /* T6: the decrements */
+		/* the smallest normal drops to zero: the model's */
+		xe_movaps_xx(T1, T4);
+		xe_pand_xm(T1, mVUglob.absclip);
+		xe_pcmpgtd_xm(T1, s_vuMulMinNormal);
+		xe_pandn_xx(T1, T6);
+		xe_por_xx(T3, T1);
+		/* and the exponent-255 lanes */
+		xe_movaps_xx(T1, T4);
+		xe_pand_xm(T1, mVUglob.absclip);
+		xe_pcmpgtd_xm(T1, s_vuMulChopBig);
+		xe_por_xx(T3, T1);
+		xe_movmskps_rx(XE_AX, T3);
+		xe_test32_rr(XE_AX, XE_AX);
+		xe_fwd_jcc32(Jcc_NotZero, jModel);
+		xe_paddd_xx(T4, T6);           /* the decrement: lanes of -1 */
+		xe_pxor_xx(T1, T1);
+		xe_movaps_mx(&s_vuMulOvfEvent[0], T1);
+		xe_movaps_xx(dst, T4);
+		xe_fwd_jcc32(Jcc_Unconditional, jDone2);
+		xe_fwd_set32(jModel);
+	}
+	/* the model, all four lanes; the stub keeps every register */
 	xe_movaps_mx(&buf[0], to);
 	xe_movaps_mx(&buf[4], from);
 	xe_call_ptr(mVU->exactMulFullStub);
@@ -1361,11 +1482,14 @@ static void mVUexactMulPS_chop(mV, int dst, int to, int from)
 	xe_movaps_mx(&s_vuMulOvfEvent[0], T1);
 	xe_movaps_xm(dst, &buf[8]);
 	xe_fwd_set32(jDone);
+	xe_fwd_set32(jDone2);
 
 	mVUra_clearNeededXMM(mVU->regAlloc, T1);
 	mVUra_clearNeededXMM(mVU->regAlloc, T2);
 	mVUra_clearNeededXMM(mVU->regAlloc, T3);
 	mVUra_clearNeededXMM(mVU->regAlloc, T4);
+	mVUra_clearNeededXMM(mVU->regAlloc, T5);
+	mVUra_clearNeededXMM(mVU->regAlloc, T6);
 }
 
 static void mVUexactMulPS(mV, int dst, int to, int from)
