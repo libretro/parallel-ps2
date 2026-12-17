@@ -168,7 +168,6 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	sync_host_vram_blocks.resize(num_pages * PGS_BLOCKS_PER_PAGE / 32);
 	sync_vram_host_pages.resize(num_pages_u32);
 	/* (a block or a page each, at most every block of local memory) */
-	block_buffer.reserve(size_t(num_pages) * PGS_BLOCKS_PER_PAGE);
 	/* (a render pass takes at most MaxStateVectors) */
 	render_pass.state_vectors.reserve(MaxStateVectors);
 	render_pass.state_vector_map.reserve(MaxStateVectors);
@@ -402,16 +401,8 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 {
 	if ((flags & PAGE_TRACKER_FLUSH_HOST_VRAM_SYNC_BIT) != 0)
 	{
-		block_buffer.clear();
-		for (size_t i = 0, n = sync_host_vram_blocks.size(); i < n; i++)
-		{
-			for (uint32_t bits = sync_host_vram_blocks[i]; bits; bits &= bits - 1)
-				block_buffer.push_back(i * 32 + compat_ctz(bits));
-			sync_host_vram_blocks[i] = 0;
-		}
-
-		if (!block_buffer.empty())
-			renderer.flush_host_vram_copy(block_buffer.data(), block_buffer.size());
+		/* (lent to the renderer, which walks the blocks set and clears them) */
+		renderer.flush_host_vram_copy(sync_host_vram_blocks.data(), sync_host_vram_blocks.size());
 	}
 
 	if ((flags & PAGE_TRACKER_FLUSH_COPY_BIT) != 0)
@@ -439,16 +430,7 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 
 	if ((flags & PAGE_TRACKER_FLUSH_WRITE_BACK_BIT) != 0)
 	{
-		block_buffer.clear();
-		for (size_t i = 0, n = sync_vram_host_pages.size(); i < n; i++)
-		{
-			for (uint32_t bits = sync_vram_host_pages[i]; bits; bits &= bits - 1)
-				block_buffer.push_back(i * 32 + compat_ctz(bits));
-			sync_vram_host_pages[i] = 0;
-		}
-
-		if (!block_buffer.empty())
-			renderer.flush_readback(block_buffer.data(), block_buffer.size());
+		renderer.flush_readback(sync_vram_host_pages.data(), sync_vram_host_pages.size());
 	}
 
 	// For pressure flushes, we need to ensure GPU is kicked.

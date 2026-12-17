@@ -2,7 +2,8 @@
  * against the bit-by-bit walk the renderer's page fills and shadow copies
  * did (gs_renderer.cpp before it): random masks of every density, words
  * all set and all clear among them, pushed through the renderer's range
- * merger (copied here) must give the same ranges in the same order. */
+ * merger (copied here) must give the same ranges in the same order; and
+ * pgs_mask_first_set_word the first word with a bit set. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -11,6 +12,7 @@
 #include "pgs_util.h"
 
 using ParallelGS::pgs_bits_lowest_run;
+using ParallelGS::pgs_mask_first_set_word;
 
 static uint64_t s_rng = 0x9e3779b97f4a7c15ull ^ 0xb175;
 static uint64_t rnd64(void)
@@ -87,6 +89,13 @@ int main(int argc, char **argv)
 		flush(&mb, b);
 		if (a != b && fails++ < 10)
 			printf("FAIL ranges %u\n", it);
+		{
+			unsigned first = 0;
+			while (first < count && !words[first])
+				first++;
+			if (pgs_mask_first_set_word(words, count) != first && fails++ < 10)
+				printf("FAIL first word %u\n", it);
+		}
 	}
 	printf("pgs_bit_runs_equiv: %s (%u masks)\n", fails ? "FAIL" : "ok", n);
 	return fails != 0;

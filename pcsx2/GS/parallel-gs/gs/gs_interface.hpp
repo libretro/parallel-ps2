@@ -376,7 +376,6 @@ private:
 
 	std::vector<uint32_t> sync_host_vram_blocks;
 	std::vector<uint32_t> sync_vram_host_pages;
-	std::vector<uint32_t> block_buffer;
 
 	struct TransferState
 	{

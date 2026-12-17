@@ -243,7 +243,10 @@ public:
 
 	// Copies host VRAM into GPU VRAM.
 	// First logical stage.
-	void flush_host_vram_copy(const uint32_t *block_indices, uint32_t num_indices);
+	/* The blocks set in @block_masks (@num_words words, a bit a block, in
+	 * order) copied from the host's VRAM; the masks are cleared as they
+	 * are walked. */
+	void flush_host_vram_copy(uint32_t *block_masks, size_t num_words);
 
 	// Caching stage.
 	uint32_t update_palette_cache(const PaletteUploadDescriptor &desc);
@@ -288,7 +291,9 @@ public:
 	void flush_rendering(const RenderPass &rp);
 
 	// Readback stage.
-	void flush_readback(const uint32_t *page_indices, uint32_t num_indices);
+	/* The pages set in @page_masks (a bit a page) read back to the host's
+	 * VRAM; the masks are cleared as they are walked. */
+	void flush_readback(uint32_t *page_masks, size_t num_words);
 
 	// Submit to GPU and signal when done.
 	void flush_submit(uint64_t timeline);
@@ -616,7 +621,7 @@ private:
 	                                         const Vulkan::Image *promoted);
 
 	void copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
-	                 const uint32_t *page_indices, uint32_t num_indices, bool invalidate_super_sampling,
+	                 uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
 	                 uint32_t block_size);
 
 	struct CopyDescriptorPayload

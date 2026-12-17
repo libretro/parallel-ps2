@@ -407,6 +407,9 @@ int pgs_deduce_color_feedback_mode(const VertexPosition *pos, const VertexAttrib
  * instead of bit by bit. */
 unsigned pgs_bits_lowest_run(uint32_t bits, unsigned *first);
 
+/* The first of @num_words words of @masks with a bit set, or @num_words */
+size_t pgs_mask_first_set_word(const uint32_t *masks, size_t num_words);
+
 /* A local transfer's pixels (width by height at x, y of a buffer at
  * base_256 with page_stride, in format psm) copied out of the GS memory
  * into packed rows (readback) or from packed rows into it (upload):

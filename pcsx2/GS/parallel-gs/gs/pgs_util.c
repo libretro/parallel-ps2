@@ -1672,3 +1672,12 @@ unsigned pgs_bits_lowest_run(uint32_t bits, unsigned *first)
 	 * 32 unless the word is all ones, the one way @run is 0) */
 	return run ? (unsigned)compat_ctz(run) : 32u;
 }
+
+size_t pgs_mask_first_set_word(const uint32_t *masks, size_t num_words)
+{
+	size_t i;
+	for (i = 0; i < num_words; i++)
+		if (masks[i])
+			break;
+	return i;
+}

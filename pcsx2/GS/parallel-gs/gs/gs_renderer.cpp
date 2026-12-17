@@ -2083,35 +2083,57 @@ void GSRenderer::end_host_write_vram_access()
 	device->unmap_host_buffer(*buffers.cpu, Vulkan::MEMORY_ACCESS_WRITE_BIT);
 }
 
+/* A range of host and GPU VRAM copied, and with @super_sampling_offset
+ * (not 0) its super-sampling state, that far on, cleared */
+static void copy_block_range(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
+                             VkDeviceSize offset, VkDeviceSize range, VkDeviceSize super_sampling_offset)
+{
+	cmd.copy_buffer(dst, offset, src, offset, range);
+	if (super_sampling_offset)
+		cmd.fill_buffer(dst, 0, offset + super_sampling_offset, range);
+}
+
 void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
-                             const uint32_t *page_indices, uint32_t num_indices, bool invalidate_super_sampling,
+                             uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
                              uint32_t block_size)
 {
 	RangeMerger merger;
 	VkDeviceSize offset, range;
-	uint32_t i;
-	bool more;
+	uint32_t bits;
+	unsigned bit = 0, run = 0;
+	size_t i;
 
-	// page_indices is implicitly sorted, so a trivial linear merger is fine and works well.
+	/* The masks walked in order, run by run of set bits, so a linear
+	 * merger joins what touches; each word cleared once walked. A range
+	 * the merger hands out is copied, and its super-sampling state, which
+	 * the CPU's pixels clobber, invalidated. */
 	range_merger_init(&merger);
-	for (i = 0; i <= num_indices; i++)
+	for (i = first_word; i < num_words; i++)
 	{
-		more = (i < num_indices) ?
-		       range_merger_push(&merger, VkDeviceSize(page_indices[i]) * block_size, block_size, &offset, &range) :
-		       range_merger_flush(&merger, &offset, &range);
-		if (!more)
-			continue;
-		cmd.copy_buffer(dst, offset, src, offset, range);
-		// Invalidate all super-sampling state for pixels which CPU clobber.
-		if (invalidate_super_sampling)
-			cmd.fill_buffer(dst, 0, offset + vram_size, range);
+		bits = masks[i];
+		masks[i] = 0;
+		for (; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
+		{
+			run = pgs_bits_lowest_run(bits, &bit);
+			if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * block_size, VkDeviceSize(run) * block_size,
+			                      &offset, &range))
+				copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
+		}
 	}
+	if (range_merger_flush(&merger, &offset, &range))
+		copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
 }
 
-void GSRenderer::flush_host_vram_copy(const uint32_t *block_indices, uint32_t num_indices)
+void GSRenderer::flush_host_vram_copy(uint32_t *block_masks, size_t num_words)
 {
-	if (buffers.gpu == buffers.cpu)
+	const size_t first = pgs_mask_first_set_word(block_masks, num_words);
+	if (first == num_words)
 		return;
+	if (buffers.gpu == buffers.cpu)
+	{
+		memset(block_masks + first, 0, (num_words - first) * sizeof(uint32_t));
+		return;
+	}
 
 	bool first_command = !async_transfer_cmd;
 	ensure_command_buffer(async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
@@ -2127,7 +2149,7 @@ void GSRenderer::flush_host_vram_copy(const uint32_t *block_indices, uint32_t nu
 	if (invalidate_super_sampling)
 		stages |= VK_PIPELINE_STAGE_2_CLEAR_BIT;
 
-	copy_blocks(cmd, *buffers.gpu, *buffers.cpu, block_indices, num_indices, invalidate_super_sampling,
+	copy_blocks(cmd, *buffers.gpu, *buffers.cpu, block_masks, first, num_words, invalidate_super_sampling,
 	            PGS_BLOCK_ALIGNMENT_BYTES);
 	stats.num_copies++;
 
@@ -2138,17 +2160,23 @@ void GSRenderer::flush_host_vram_copy(const uint32_t *block_indices, uint32_t nu
 	check_flush_stats();
 }
 
-void GSRenderer::flush_readback(const uint32_t *page_indices, uint32_t num_indices)
+void GSRenderer::flush_readback(uint32_t *page_masks, size_t num_words)
 {
-	if (buffers.gpu == buffers.cpu)
+	const size_t first = pgs_mask_first_set_word(page_masks, num_words);
+	if (first == num_words)
 		return;
+	if (buffers.gpu == buffers.cpu)
+	{
+		memset(page_masks + first, 0, (num_words - first) * sizeof(uint32_t));
+		return;
+	}
 
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
 	cmd.begin_region("flush-readback");
 
-	copy_blocks(cmd, *buffers.cpu, *buffers.gpu, page_indices, num_indices, false, PageSize);
+	copy_blocks(cmd, *buffers.cpu, *buffers.gpu, page_masks, first, num_words, false, PageSize);
 	stats.num_copies++;
 
 	cmd.barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
