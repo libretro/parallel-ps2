@@ -1499,15 +1499,28 @@ static void EmitCvtW(a64_emit* m, a64r xfbase, u32 fd, u32 fs)
 	a64_bind(m, &done);
 }
 
-/* rs=0x14 (W format) funct 0x20 CVT.S.W: fd = (float)Fs.SL -- plain signed
- * int32 -> single conversion (Scvtf, round-to-nearest = host default FPCR,
- * which EE blocks always run under). No flags, no clamps. */
+/* rs=0x14 (W format) funct 0x20 CVT.S.W: fd = Fs.SL as a single,
+ * truncated like every EE FPU result (the interpreter's cvt_s_w; x86
+ * gets it from its round-to-zero MXCSR). EE blocks here run under the
+ * host's round-to-nearest FPCR, so the int goes to a double, which holds
+ * it exactly, and the double's bits are cut down to a single: the
+ * mantissa's top 23 bits, the exponent rebiased (1023 - 127 = 896), the
+ * sign moved down. Zero keeps its zero. No flags, no clamps: an int32
+ * never makes a denormal or exponent 255. */
 static void EmitCvtS(a64_emit* m, a64r xfbase, u32 fd, u32 fs)
 {
 	a64_ldr(m, A64_W(0), a64_mem_off(xfbase, fs * 4));
-	a64_scvtf(m, A64_S(0), A64_W(0));
-	a64_fmov(m, A64_W(0), A64_S(0));
-	a64_str(m, A64_W(0), a64_mem_off(xfbase, fd * 4));
+	a64_cmp_imm(m, A64_W(0), 0);
+	a64_scvtf(m, A64_D(0), A64_W(0));
+	a64_fmov(m, A64_X(2), A64_D(0));
+	a64_lsr_imm(m, A64_X(3), A64_X(2), 29);        /* sign 34, exp 33..23, mant 22..0 */
+	a64_mov_imm(m, A64_X(0), (u64)896 << 23);
+	a64_sub(m, A64_X(3), A64_X(3), A64_X(0));      /* exp now fits 30..23 */
+	a64_lsr_imm(m, A64_X(2), A64_X(2), 32);
+	a64_and_imm(m, A64_W(2), A64_W(2), 0x80000000u);
+	a64_orr(m, A64_W(3), A64_W(3), A64_W(2));
+	a64_csel(m, A64_W(3), A64_W(3), A64_WZR, A64_NE);
+	a64_str(m, A64_W(3), a64_mem_off(xfbase, fd * 4));
 }
 
 /* funct 0x30 C.F / 0x32 C.EQ / 0x34 C.LT / 0x36 C.LE: the compares are

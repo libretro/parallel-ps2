@@ -888,30 +888,31 @@ FPURECOMPILE_CONSTCODE_EXACT_SS(C_LT, XMMINFO_READS | XMMINFO_READT);
 /* ------------------------------------------------------------------ */
 /* CVT.x XMM */
 /* ------------------------------------------------------------------ */
-/* MXCSR window for the accurate convert: hardware CVT.S.W rounds to
- * nearest, but the EE JIT's global MXCSR is chop, leaving the
- * recompiled convert one ulp low on integers wider than 24 bits of
- * mantissa (census: 162/400, untouched by either accuracy option).
- * Under either option, flip rounding to nearest for the convert
- * only. The nearest-mode value is computed at emission time from
- * the configured FPCR with the RC field cleared. */
+/* CVT.S.W truncates on the console (ps2autotests cpu/ee_fpu
+ * convert.expected: 21 of 21 cvt.s.w rows, e.g. 7fffffff -> 4effffff,
+ * where nearest gives 4f000000), as the interpreter's cvt_s_w does. The
+ * EE JIT's MXCSR is the configured FPCR, chop unless a game's fix
+ * changes the rounding; only then does the convert get a window back to
+ * chop, so the default emission has no MXCSR traffic. (Until now this
+ * window flipped the convert to nearest, from a census against the old
+ * host-cast interpreter rather than the console.) */
 PCSX2_ALIGN(16) static u32 s_cvt_mxcsr_saved;
-PCSX2_ALIGN(16) static u32 s_cvt_mxcsr_nearest;
+PCSX2_ALIGN(16) static u32 s_cvt_mxcsr_chop;
 
-static __fi int cvt_accurate(void) { return CHECK_FPU_SOFT_REC || CHECK_FPU_ACC_ARITH; }
+static __fi int cvt_window(void) { return (EmuConfig.Cpu.FPUFPCR.bitmask & 0x6000u) != 0x6000u; }
 
 static __fi void cvt_round_open(void)
 {
-	if (!cvt_accurate())
+	if (!cvt_window())
 		return;
-	xe_mov32_mi(&s_cvt_mxcsr_nearest, EmuConfig.Cpu.FPUFPCR.bitmask & ~0x6000u);
+	xe_mov32_mi(&s_cvt_mxcsr_chop, EmuConfig.Cpu.FPUFPCR.bitmask | 0x6000u);
 	xe_stmxcsr_m(&s_cvt_mxcsr_saved);
-	xe_ldmxcsr_m(&s_cvt_mxcsr_nearest);
+	xe_ldmxcsr_m(&s_cvt_mxcsr_chop);
 }
 
 static __fi void cvt_round_close(void)
 {
-	if (!cvt_accurate())
+	if (!cvt_window())
 		return;
 	xe_ldmxcsr_m(&s_cvt_mxcsr_saved);
 }

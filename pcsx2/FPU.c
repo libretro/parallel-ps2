@@ -304,9 +304,26 @@ void intCTC1(void) {
 	fpuRegs.fprc[_Fs_] = cpuRegs.GPR.r[_Rt_].UL[0];
 }
 
+/* int32 to single, truncated as the EE FPU rounds everything, whatever
+ * the host's rounding mode: a host (float) cast rounds to nearest on a
+ * host that is not running in round-to-zero (arm64's EE). An int32 never
+ * makes a denormal or exponent 255, so no clamp. */
+static u32 cvt_s_w(s32 v)
+{
+	u32 a = v < 0 ? 0u - (u32)v : (u32)v;
+	u32 e = 31;
+	if (!v)
+		return 0;
+	if (!(a >> 16)) { a <<= 16; e -= 16; }
+	if (!(a >> 24)) { a <<= 8;  e -= 8; }
+	if (!(a >> 28)) { a <<= 4;  e -= 4; }
+	if (!(a >> 30)) { a <<= 2;  e -= 2; }
+	if (!(a >> 31)) { a <<= 1;  e -= 1; }
+	return ((u32)v & 0x80000000u) | ((127u + e) << 23) | ((a >> 8) & 0x7FFFFFu);
+}
+
 void intCVT_S(void) {
-	_FdValf_ = (float)_FsValSl_;
-	_FdValf_ = fpuDouble(_FdValUl_);
+	_FdValUl_ = cvt_s_w(_FsValSl_);
 }
 
 void intCVT_W(void) {
