@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "thread_prims.hpp"
+#include <retro_atomic.h>
 #include <stddef.h>
 #include <utility>
 #include <memory>
@@ -52,22 +52,21 @@ class MultiThreadCounter
 public:
 	MultiThreadCounter()
 	{
-		count.store(1, PGS::memory_order_relaxed);
+		retro_atomic_int_init(&count, 1);
 	}
 
 	inline void add_ref()
 	{
-		count.fetch_add(1, PGS::memory_order_relaxed);
+		retro_atomic_fetch_add_int(&count, 1);
 	}
 
 	inline bool release()
 	{
-		auto result = count.fetch_sub(1, PGS::memory_order_acq_rel);
-		return result == 1;
+		return retro_atomic_fetch_sub_int(&count, 1) == 1;
 	}
 
 private:
-	PGS::atomic_uint32_t count;
+	retro_atomic_int_t count;
 };
 
 template <typename T>

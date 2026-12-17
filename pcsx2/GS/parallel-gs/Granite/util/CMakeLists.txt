@@ -13,13 +13,12 @@ add_granite_internal_lib(granite-util
         insert_map.c insert_map.h
         flat_map.c flat_map.h
         slot_pool.c slot_pool.h deferred_list.c deferred_list.h
-        thread_prims.hpp
        )
 target_include_directories(granite-util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# thread_prims.hpp is Granite's threading on rthreads rather than <thread>,
-# so libretro-common's headers have to be reachable. PUBLIC because
+# Granite threads and counts references with libretro-common's rthreads
+# and retro_atomic, so its headers have to be reachable. PUBLIC because
 # granite-vulkan links granite-util and parallel-gs links granite-vulkan, and
-# both include thread_prims.hpp. The static Makefile already has
+# both include them. The static Makefile already has
 # -I$(LIBRETRO_COMM_DIR)/include globally, so only CMake needed telling.
 target_include_directories(granite-util PUBLIC
         ${CMAKE_SOURCE_DIR}/libretro/libretro-common/include)

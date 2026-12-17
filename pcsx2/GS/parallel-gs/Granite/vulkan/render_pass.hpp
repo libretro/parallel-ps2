@@ -23,7 +23,6 @@
 #pragma once
 
 #include "pipeline_records.h"
-#include "thread_prims.hpp"
 #include "cookie.hpp"
 #include "hash.h"
 #include "image.hpp"

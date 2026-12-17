@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "thread_prims.hpp"
+#include <retro_atomic.h>
 #include "buffer.hpp"
 #include "command_buffer.hpp"
 #include "command_pool.hpp"
@@ -344,7 +344,7 @@ private:
 	QueueInfo queue_info; /* (no queues until set_context) */
 	unsigned num_thread_indices = 1;
 
-	PGS::atomic_uint64_t cookie;
+	retro_atomic_64_t cookie;
 
 	uint64_t allocate_cookie();
 	void bake_program(Program &program);

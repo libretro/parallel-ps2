@@ -5,7 +5,6 @@
 // SPDX-FileContributor: Runar Heyer
 // SPDX-License-Identifier: LGPL-3.0+
 
-#include "thread_prims.hpp"
 #include <features/features_cpu.h>
 #include "gs_renderer.hpp"
 #include "pgs_phase_lut.h"
@@ -403,9 +402,8 @@ void GSRenderer::init_vram(const GSOptions &options)
 
 void GSRenderer::drain_compilation_tasks()
 {
-	compilation_tasks_active = false;
-	for (std::unique_ptr<CompilationTask> &task : compilation_tasks)
-		task->thread.join();
+	retro_atomic_store_release_int(&compilation_tasks_active, 0);
+	/* (each task joins its thread as it goes) */
 	compilation_tasks.clear();
 	small_compile_tasks.clear();
 	/* What they built and nothing took is the programs' to destroy. */
@@ -431,36 +429,14 @@ void GSRenderer::start_variant_builder()
 		goto fail_jobs;
 	if (!retro_eventcount_init(&variant_wake))
 		goto fail_results;
-	variant_stop.store(false, PGS::memory_order_relaxed);
+	retro_atomic_store_release_int(&variant_stop, 0);
 	variant_in_flight = 0;
-	variant_thread = PGS::thread([this]() {
-		// As the compile threads: pipelines only, no command buffer.
-		granite_thread_index_register(0);
-		sthread_setname("PGS-Variant");
-		for (;;)
-		{
-			Vulkan::DeferredPipelineCompile job;
-			VariantBuilt built;
-			if (variant_stop.load(PGS::memory_order_acquire))
-				break;
-			if (retro_spsc_read_avail(&variant_jobs) < sizeof(job))
-			{
-				const int key = retro_eventcount_prepare_wait(&variant_wake);
-				if (retro_spsc_read_avail(&variant_jobs) >= sizeof(job) || variant_stop.load(PGS::memory_order_acquire))
-					retro_eventcount_cancel_wait(&variant_wake);
-				else
-					retro_eventcount_commit_wait(&variant_wake, key);
-				continue;
-			}
-			retro_spsc_read(&variant_jobs, &job, sizeof(job));
-			built.program  = job.program;
-			built.hash     = job.hash;
-			built.pipeline = Vulkan::CommandBuffer::build_compute_pipeline(
-					device, job, Vulkan::CommandBuffer::CompileMode::AsyncThread);
-			/* (answered built or not; room for every job asked) */
-			retro_spsc_write(&variant_results, &built, sizeof(built));
-		}
-	});
+	variant_thread = sthread_create(variant_builder_entry, this);
+	if (!variant_thread)
+	{
+		retro_eventcount_free(&variant_wake);
+		goto fail_results;
+	}
 	variant_running = true;
 	return;
 
@@ -470,13 +446,49 @@ fail_jobs:
 	retro_spsc_free(&variant_jobs);
 }
 
+void GSRenderer::variant_builder_entry(void *renderer)
+{
+	static_cast<GSRenderer *>(renderer)->variant_builder_loop();
+}
+
+void GSRenderer::variant_builder_loop()
+{
+	// As the compile threads: pipelines only, no command buffer.
+	granite_thread_index_register(0);
+	sthread_setname("PGS-Variant");
+	for (;;)
+	{
+		Vulkan::DeferredPipelineCompile job;
+		VariantBuilt built;
+		if (retro_atomic_load_acquire_int(&variant_stop))
+			break;
+		if (retro_spsc_read_avail(&variant_jobs) < sizeof(job))
+		{
+			const int key = retro_eventcount_prepare_wait(&variant_wake);
+			if (retro_spsc_read_avail(&variant_jobs) >= sizeof(job) || retro_atomic_load_acquire_int(&variant_stop))
+				retro_eventcount_cancel_wait(&variant_wake);
+			else
+				retro_eventcount_commit_wait(&variant_wake, key);
+			continue;
+		}
+		retro_spsc_read(&variant_jobs, &job, sizeof(job));
+		built.program  = job.program;
+		built.hash     = job.hash;
+		built.pipeline = Vulkan::CommandBuffer::build_compute_pipeline(
+				device, job, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+		/* (answered built or not; room for every job asked) */
+		retro_spsc_write(&variant_results, &built, sizeof(built));
+	}
+}
+
 void GSRenderer::stop_variant_builder()
 {
 	if (!variant_running)
 		return;
-	variant_stop.store(true, PGS::memory_order_release);
+	retro_atomic_store_release_int(&variant_stop, 1);
 	retro_eventcount_notify(&variant_wake);
-	variant_thread.join();
+	sthread_join(variant_thread);
+	variant_thread = nullptr;
 	/* what it built and nothing took is the programs' to destroy */
 	take_built_variants();
 	retro_eventcount_free(&variant_wake);
@@ -576,15 +588,61 @@ static int compare_hash(const void *a, const void *b)
 	return x < y ? -1 : (x > y ? 1 : 0);
 }
 
+void GSRenderer::compilation_task_entry(void *task)
+{
+	CompilationTask *state = static_cast<CompilationTask *>(task);
+	state->renderer->compilation_task_run(*state);
+}
+
+void GSRenderer::compilation_task_run(CompilationTask &state)
+{
+	size_t k;
+	// Compiles pipelines only, never records a command buffer,
+	// so it can share index 0 rather than take a pool of its own.
+	granite_thread_index_register(0);
+	sthread_setname("PGS-Compile");
+	/* The small passes first, the next one not taken each time. */
+	while (retro_atomic_load_acquire_int(&compilation_tasks_active) &&
+	       (k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < state.num_small)
+	{
+		const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
+		Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+			? Vulkan::CommandBuffer::build_compute_pipeline(
+					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
+			: Vulkan::CommandBuffer::build_graphics_pipeline(
+					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+		if (built.pipeline != VK_NULL_HANDLE)
+			device->hand_over_pipeline(state.builder, task.program, task.hash, built);
+		retro_atomic_fetch_add_size(&small_built, 1);
+		retro_eventcount_notify(&small_built_event);
+	}
+	for (const Vulkan::DeferredPipelineCompile &task: state.dealt)
+	{
+		// If we destroy the device before threads are done spinning.
+		if (!retro_atomic_load_acquire_int(&compilation_tasks_active))
+			break;
+		Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+			? Vulkan::CommandBuffer::build_compute_pipeline(
+					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
+			: Vulkan::CommandBuffer::build_graphics_pipeline(
+					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+		if (built.pipeline != VK_NULL_HANDLE)
+			device->hand_over_pipeline(state.builder, task.program, task.hash, built);
+	}
+	// Published last: the non-blocking drain joins on seeing this.
+	retro_atomic_store_release_int(&state.done, 1);
+}
+
 void GSRenderer::drain_compilation_tasks_nonblock()
 {
 	std::vector<std::unique_ptr<CompilationTask>>::iterator itr = std::remove_if(compilation_tasks.begin(), compilation_tasks.end(),
 	                          [](std::unique_ptr<CompilationTask> &task) {
 		/* The worker publishes done last, so acquiring it means its
-		 * writes are visible and the join below cannot block. */
-		if (!task->done.load(PGS::memory_order_acquire))
+		 * writes are visible and its join (the task's destructor, as
+		 * remove_if's erase drops it) cannot block. */
+		if (!retro_atomic_load_acquire_int(&task->done))
 			return false;
-		task->thread.join();
+		/* (the task's destructor joins it) */
 		return true;
 	});
 	compilation_tasks.erase(itr, compilation_tasks.end());
@@ -620,7 +678,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	/* What every frame dispatches, built before the first (the caller
 	 * waits for them): the binning passes, and the small ones below. */
 	std::vector<Vulkan::DeferredPipelineCompile> small_tasks;
-	compilation_tasks_active = true;
+	retro_atomic_store_release_int(&compilation_tasks_active, 1);
 
 	{
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
@@ -1026,55 +1084,20 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	for (size_t thread_index = 0; thread_index < target_threads; thread_index++)
 	{
 		/* Dealt in turn, so every thread starts on the recorded ones. */
-		std::vector<Vulkan::DeferredPipelineCompile> deferred;
-		size_t t;
-		deferred.reserve(num_dealt / target_threads + 1);
-		for (t = num_small + thread_index; t < num_tasks; t += target_threads)
-			deferred.push_back(tasks[t]);
-
 		std::unique_ptr<CompilationTask> async_task = std::unique_ptr<CompilationTask>(new CompilationTask);
 		CompilationTask *task_state = async_task.get();
-		task_state->done.store(false, PGS::memory_order_relaxed);
-
-		const unsigned builder = unsigned(thread_index);
-		task_state->thread = PGS::thread([this, task_state, builder, num_small, moved_tasks = std::move(deferred)]()
-		{
-			size_t k;
-			// Compiles pipelines only, never records a command buffer,
-			// so it can share index 0 rather than take a pool of its own.
-			granite_thread_index_register(0);
-			sthread_setname("PGS-Compile");
-			/* The small passes first, the next one not taken each time. */
-			while (compilation_tasks_active &&
-			       (k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < num_small)
-			{
-				const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
-				Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
-					? Vulkan::CommandBuffer::build_compute_pipeline(
-							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
-					: Vulkan::CommandBuffer::build_graphics_pipeline(
-							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
-				if (built.pipeline != VK_NULL_HANDLE)
-					device->hand_over_pipeline(builder, task.program, task.hash, built);
-				retro_atomic_fetch_add_size(&small_built, 1);
-				retro_eventcount_notify(&small_built_event);
-			}
-			for (const Vulkan::DeferredPipelineCompile &task: moved_tasks)
-			{
-				// If we destroy the device before threads are done spinning.
-				if (!compilation_tasks_active)
-					break;
-				Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
-					? Vulkan::CommandBuffer::build_compute_pipeline(
-							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
-					: Vulkan::CommandBuffer::build_graphics_pipeline(
-							device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
-				if (built.pipeline != VK_NULL_HANDLE)
-					device->hand_over_pipeline(builder, task.program, task.hash, built);
-			}
-			// Published last: the non-blocking drain joins on seeing this.
-			task_state->done.store(true, PGS::memory_order_release);
-		});
+		size_t t;
+		task_state->renderer = this;
+		task_state->builder = unsigned(thread_index);
+		task_state->num_small = num_small;
+		task_state->dealt.reserve(num_dealt / target_threads + 1);
+		for (t = num_small + thread_index; t < num_tasks; t += target_threads)
+			task_state->dealt.push_back(tasks[t]);
+		task_state->thread = sthread_create(compilation_task_entry, task_state);
+		/* (no thread: the task is finished as it stands, so its builds
+		 * are left to the frame) */
+		if (!task_state->thread)
+			retro_atomic_store_release_int(&task_state->done, 1);
 
 		compilation_tasks.push_back(std::move(async_task));
 	}
@@ -1113,51 +1136,63 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 }
 
 GSRenderer::GSRenderer(PageTracker &tracker_)
-	: tracker(tracker_), compilation_tasks_active(false)
+	: tracker(tracker_)
 {
-	timeline_value = 0;
-	last_submitted_timeline = 0;
+	retro_atomic_int_init(&compilation_tasks_active, 0);
+	retro_atomic_int_init(&variant_stop, 0);
+	retro_atomic_64_init(&timeline_value, 0);
+	retro_atomic_64_init(&last_submitted_timeline, 0);
 	if (!retro_eventcount_init(&submitted_event) || !retro_eventcount_init(&signalled_event)
 	    || !retro_eventcount_init(&small_built_event))
 		LOGE("Failed to create the timeline waiter's eventcounts.\n");
 	retro_atomic_size_init(&small_built, 0);
 	retro_atomic_size_init(&small_compile_next, 0);
-	timeline_thread = PGS::thread([this]() {
-		sthread_setname("PGS-Waiter");
-		uint64_t last_waited = 0;
+	timeline_thread = sthread_create(timeline_waiter_entry, this);
+	if (!timeline_thread)
+		LOGE("Failed to start the timeline waiter thread.\n");
+}
 
-		for (;;)
+void GSRenderer::timeline_waiter_entry(void *renderer)
+{
+	static_cast<GSRenderer *>(renderer)->timeline_waiter_loop();
+}
+
+void GSRenderer::timeline_waiter_loop()
+{
+	sthread_setname("PGS-Waiter");
+	uint64_t last_waited = 0;
+
+	for (;;)
+	{
+		uint64_t submitted = uint64_t(retro_atomic_load_acquire_64(&last_submitted_timeline));
+		if (last_waited >= submitted)
 		{
-			uint64_t submitted = last_submitted_timeline.load(PGS::memory_order_acquire);
-			if (last_waited >= submitted)
-			{
-				int key = retro_eventcount_prepare_wait(&submitted_event);
-				submitted = last_submitted_timeline.load(PGS::memory_order_acquire);
-				if (last_waited < submitted)
-					retro_eventcount_cancel_wait(&submitted_event);
-				else
-				{
-					retro_eventcount_commit_wait(&submitted_event, key);
-					continue;
-				}
-			}
-
-			if (submitted == UINT64_MAX)
-				break;
-
-			last_waited++;
-			if (timeline)
-				device->wait_timeline(timeline, last_waited);
+			int key = retro_eventcount_prepare_wait(&submitted_event);
+			submitted = uint64_t(retro_atomic_load_acquire_64(&last_submitted_timeline));
+			if (last_waited < submitted)
+				retro_eventcount_cancel_wait(&submitted_event);
 			else
 			{
-				VkFence fence = submit_fences[last_waited % MaxSubmitFences];
-				device->get_device_table().vkWaitForFences(device->get_device(), 1, &fence, VK_TRUE, UINT64_MAX);
+				retro_eventcount_commit_wait(&submitted_event, key);
+				continue;
 			}
-
-			timeline_value.store(last_waited, PGS::memory_order_release);
-			retro_eventcount_notify(&signalled_event);
 		}
-	});
+
+		if (submitted == UINT64_MAX)
+			break;
+
+		last_waited++;
+		if (timeline)
+			device->wait_timeline(timeline, last_waited);
+		else
+		{
+			VkFence fence = submit_fences[last_waited % MaxSubmitFences];
+			device->get_device_table().vkWaitForFences(device->get_device(), 1, &fence, VK_TRUE, UINT64_MAX);
+		}
+
+		retro_atomic_store_release_64(&timeline_value, int64_t(last_waited));
+		retro_eventcount_notify(&signalled_event);
+	}
 }
 
 /* Hands the bank's modules to the device, leaving out those declaring
@@ -1463,7 +1498,7 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		const uint32_t gpu_kind = uint32_t(Vulkan::BufferDomain::UMACachedCoherentPreferDevice);
 		const uint32_t host_kind = uint32_t(Vulkan::BufferDomain::CachedHost);
 		const VkDeviceSize want = std::max<VkDeviceSize>(size, attribute_scratch_size);
-		const uint64_t done = timeline_value.load(PGS::memory_order_acquire);
+		const uint64_t done = uint64_t(retro_atomic_load_acquire_64(&timeline_value));
 
 		flush_attribute_scratch(scratch);
 
@@ -1526,7 +1561,7 @@ void GSRenderer::retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain)
 Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain)
 {
 	void *buffer = pgs_scratch_pool_take(&retired_scratch, size, uint32_t(domain),
-	                                     timeline_value.load(PGS::memory_order_acquire));
+	                                     uint64_t(retro_atomic_load_acquire_64(&timeline_value)));
 	return Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(buffer));
 }
 
@@ -1602,11 +1637,12 @@ GSRenderer::~GSRenderer()
 		     static_cast<unsigned long long>(dynamic_dispatches), static_cast<unsigned long long>(dynamic_copies),
 		     static_cast<unsigned long long>(variants_asked));
 
-	last_submitted_timeline.store(UINT64_MAX, PGS::memory_order_release);
+	retro_atomic_store_release_64(&last_submitted_timeline, int64_t(UINT64_MAX));
 	retro_eventcount_notify(&submitted_event);
 
-	if (timeline_thread.joinable())
-		timeline_thread.join();
+	if (timeline_thread)
+		sthread_join(timeline_thread);
+	timeline_thread = nullptr;
 	/* Every value was waited for by the thread before it stopped */
 	if (device)
 	{
@@ -1631,10 +1667,10 @@ void GSRenderer::wait_timeline(uint64_t value)
 	/* Blocking on the GPU, not doing work. Split out so the transfer zone
 	 * reports CPU cost rather than stall. */
 	PROFILE_SCOPE(ZONE_GS_SYNC);
-	while (timeline_value.load(PGS::memory_order_acquire) < value)
+	while (uint64_t(retro_atomic_load_acquire_64(&timeline_value)) < value)
 	{
 		int key = retro_eventcount_prepare_wait(&signalled_event);
-		if (timeline_value.load(PGS::memory_order_acquire) >= value)
+		if (uint64_t(retro_atomic_load_acquire_64(&timeline_value)) >= value)
 		{
 			retro_eventcount_cancel_wait(&signalled_event);
 			break;
@@ -1659,7 +1695,7 @@ uint64_t GSRenderer::query_timeline()
 {
 	// Actually spam-calling vkGetSemaphoreValue a ton of times has serious CPU overhead.
 	// We need to transition into kernel to do that.
-	return timeline_value.load(PGS::memory_order_acquire);
+	return uint64_t(retro_atomic_load_acquire_64(&timeline_value));
 }
 
 void GSRenderer::push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSize offset)
@@ -1806,7 +1842,7 @@ void GSRenderer::flush_submit(uint64_t value)
 			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(timeline, value);
 			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
 		}
-		last_submitted_timeline.store(value, PGS::memory_order_release);
+		retro_atomic_store_release_64(&last_submitted_timeline, int64_t(value));
 		retro_eventcount_notify(&submitted_event);
 		/* Every scratch set aside so far is done with when this value
 		 * signals: the command buffers using it went in above. So is
@@ -2240,7 +2276,7 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_textures(Vulkan::CommandBuffer &c
 		 * follows every use of the pool. */
 		exhausted_descriptor_pools.push({ std::move(bindless_allocator), descriptor_timeline ?
 				next_descriptor_timeline_signal :
-				last_submitted_timeline.load(PGS::memory_order_relaxed) + 1 });
+				uint64_t(retro_atomic_load_relaxed_64(&last_submitted_timeline)) + 1 });
 		bindless_allocator = get_bindless_pool();
 		if (!bindless_allocator || !bindless_allocator->allocate_descriptors(to_allocate))
 		{

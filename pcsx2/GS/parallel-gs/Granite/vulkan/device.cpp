@@ -22,7 +22,7 @@
 
 #define NOMINMAX
 #include <compat/intrinsics.h>
-#include "thread_prims.hpp"
+#include <retro_atomic.h>
 #include "device.hpp"
 #include "render_pass.h"
 #include "pipeline_records.h"
@@ -79,7 +79,7 @@ Device::Device()
 	for (auto &data : queue_data)
 		if (!granite_queue_waits_init(&data.waits))
 			LOGE("Failed to allocate a queue's waits.\n");
-	cookie.store(0);
+	retro_atomic_64_init(&cookie, 0);
 	retro_atomic_int_init(&lock.counter, 0);
 	lock.drained_ok = retro_eventcount_init(&lock.drained);
 }
@@ -2051,7 +2051,7 @@ bool Device::image_format_is_supported(VkFormat format, VkFormatFeatureFlags2 re
 uint64_t Device::allocate_cookie()
 {
 	// Reserve lower bits for "special purposes".
-	return cookie.fetch_add(32, PGS::memory_order_relaxed) + 32;
+	return uint64_t(retro_atomic_fetch_add_64(&cookie, 32)) + 32;
 }
 
 Cookie::Cookie(Device *device)

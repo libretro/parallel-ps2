@@ -5,7 +5,8 @@
 
 #pragma once
 
-#include "thread_prims.hpp"
+#include <retro_atomic.h>
+#include <rthreads/rthreads.h>
 #include <rthreads/retro_eventcount.h>
 #include <retro_spsc.h>
 #include "gs_registers.hpp"
@@ -347,13 +348,15 @@ private:
 	 * MaxSubmitFences on has been waited for. */
 	enum { MaxSubmitFences = 64 };
 	VkFence submit_fences[MaxSubmitFences] = {};
-	PGS::thread timeline_thread;
+	sthread_t *timeline_thread = nullptr;
+	void timeline_waiter_loop();
+	static void timeline_waiter_entry(void *renderer);
 	/* The last timeline value submitted (UINT64_MAX: stop), which the
 	 * waiter thread parks on, and the last one it has seen signalled,
 	 * which wait_timeline parks on: each published with a release and
 	 * an eventcount notify, so neither side takes a lock. */
-	PGS::atomic_uint64_t last_submitted_timeline;
-	PGS::atomic_uint64_t timeline_value;
+	retro_atomic_64_t last_submitted_timeline;
+	retro_atomic_64_t timeline_value;
 	retro_eventcount_t submitted_event;
 	retro_eventcount_t signalled_event;
 
@@ -648,7 +651,7 @@ private:
 	void drain_compilation_tasks_nonblock();
 	/* The rate kick_compilation_tasks built for, x | y << 4. */
 	uint32_t prebuilt_sampling_rate = UINT32_MAX;
-	PGS::atomic_bool compilation_tasks_active;
+	retro_atomic_int_t compilation_tasks_active;
 	/* The device's pipeline handoff is open until every builder is
 	 * joined. */
 	bool handoff_open = false;
@@ -656,14 +659,28 @@ private:
 	/* std::async's future was asked for three things here: run the batch
 	 * on another thread, ask whether it has finished without blocking
 	 * (drain_compilation_tasks_nonblock), and join
-	 * (drain_compilation_tasks).  A PGS::thread plus a flag the worker
-	 * releases as its last act covers all three.  Held by pointer because
-	 * the flag is neither copyable nor movable and the vector grows. */
+	 * (drain_compilation_tasks).  An rthreads thread plus a flag the
+	 * worker releases as its last act covers all three; the task carries
+	 * what the thread builds, so starting it allocates nothing more.  Held
+	 * by pointer because the flag is neither copyable nor movable and the
+	 * vector grows. */
 	struct CompilationTask
 	{
-		PGS::thread thread;
-		PGS::atomic_bool done;
+		GSRenderer *renderer = nullptr;
+		sthread_t *thread = nullptr;
+		retro_atomic_int_t done;
+		unsigned builder = 0;
+		size_t num_small = 0;
+		std::vector<Vulkan::DeferredPipelineCompile> dealt;
+		CompilationTask() { retro_atomic_int_init(&done, 0); }
+		~CompilationTask()
+		{
+			if (thread)
+				sthread_join(thread);
+		}
 	};
+	void compilation_task_run(CompilationTask &task);
+	static void compilation_task_entry(void *task);
 	std::vector<std::unique_ptr<CompilationTask>> compilation_tasks;
 	/* The small passes' pipelines built so far (kick_compilation_tasks
 	 * waits for all of them), and their eventcount. */
@@ -695,8 +712,10 @@ private:
 	retro_spsc_t variant_jobs;    /* frame -> builder: DeferredPipelineCompile */
 	retro_spsc_t variant_results; /* builder -> frame: VariantBuilt */
 	retro_eventcount_t variant_wake;
-	PGS::atomic_bool variant_stop;
-	PGS::thread variant_thread;
+	retro_atomic_int_t variant_stop;
+	sthread_t *variant_thread = nullptr;
+	void variant_builder_loop();
+	static void variant_builder_entry(void *renderer);
 	bool variant_running = false;
 	/* the frame's: what is asked and not taken back */
 	granite_hash variant_pending[VARIANT_JOBS];
