@@ -602,7 +602,7 @@ private:
 
 	void destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc);
 	void destroy_image(VkImage image, const gs_vk_alloc_t &alloc);
-	void destroy_image_view(const CachedImageView &view);
+	void destroy_image_view(VkImageView view);
 public:
 	/* (all zero again after; nothing for one all zero) */
 	void destroy_buffer_view(granite_buffer_view &view);

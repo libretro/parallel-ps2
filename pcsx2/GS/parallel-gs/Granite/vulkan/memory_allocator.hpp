@@ -60,9 +60,4 @@ typedef granite_heap_budget HeapBudget;
 // Avoid cross-dependency in header.
 class Buffer;
 
-struct CachedImageView
-{
-	VkImageView view;
-};
-
 }

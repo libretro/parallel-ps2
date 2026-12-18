@@ -1111,7 +1111,7 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 Device::Deferred::Deferred()
 {
 	granite_deferred_list_init(&destroyed_framebuffers, sizeof(VkFramebuffer), alignof(VkFramebuffer));
-	granite_deferred_list_init(&destroyed_image_views, sizeof(CachedImageView), alignof(CachedImageView));
+	granite_deferred_list_init(&destroyed_image_views, sizeof(VkImageView), alignof(VkImageView));
 	granite_deferred_list_init(&destroyed_buffer_views, sizeof(VkBufferView), alignof(VkBufferView));
 	granite_deferred_list_init(&destroyed_images, sizeof(granite_retired_image), alignof(granite_retired_image));
 	granite_deferred_list_init(&destroyed_buffers, sizeof(granite_retired_buffer), alignof(granite_retired_buffer));
@@ -1175,9 +1175,10 @@ void Device::drain_deferred(PerFrame &f)
 
 
 /* Handed back without a lock (Device::deferred), from any thread. */
-void Device::destroy_image_view(const CachedImageView &view)
+void Device::destroy_image_view(VkImageView view)
 {
-	granite_deferred_list_push(&deferred.destroyed_image_views, &view);
+	if (view != VK_NULL_HANDLE)
+		granite_deferred_list_push(&deferred.destroyed_image_views, &view);
 }
 
 void Device::destroy_buffer_view(granite_buffer_view &view)
@@ -1419,11 +1420,8 @@ void Device::PerFrame::begin()
 	Deferred &d = device.deferred;
 	retire_deferred<VkFramebuffer>(d.destroyed_framebuffers, destroyed_framebuffers,
 	                [&](VkFramebuffer framebuffer) { table.vkDestroyFramebuffer(vkdevice, framebuffer, nullptr); });
-	retire_deferred<CachedImageView>(d.destroyed_image_views, destroyed_image_views,
-	                [&](const CachedImageView &view) {
-		                if (view.view)
-			                table.vkDestroyImageView(vkdevice, view.view, nullptr);
-	                });
+	retire_deferred<VkImageView>(d.destroyed_image_views, destroyed_image_views,
+	                [&](VkImageView view) { table.vkDestroyImageView(vkdevice, view, nullptr); });
 	retire_deferred<VkBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
 	                [&](VkBufferView view) { table.vkDestroyBufferView(vkdevice, view, nullptr); });
 	retire_deferred<granite_retired_image>(d.destroyed_images, destroyed_images, [&](granite_retired_image &image) {
@@ -1606,8 +1604,7 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		}
 	}
 
-	const CachedImageView default_view = { views.view };
-	ImageHandle handle(handle_pool.images.allocate(this, image, default_view, allocation, tmpinfo, views.view_type));
+	ImageHandle handle(handle_pool.images.allocate(this, image, views, allocation, tmpinfo));
 	if (!handle)
 	{
 		/* (no room for the object: what was made goes now) */
@@ -1619,13 +1616,6 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		LOCK_MEMORY();
 		granite_device_allocator_destroy_image(&managers.memory, &made);
 		return ImageHandle(nullptr);
-	}
-	if (views.mip_view_count)
-	{
-		CachedImageView mip_views[GRANITE_IMAGE_MAX_MIP_VIEWS];
-		for (unsigned i = 0; i < views.mip_view_count; i++)
-			mip_views[i].view = views.mip_views[i];
-		handle->get_view().set_mip_views(mip_views, views.mip_view_count);
 	}
 
 	CommandBufferHandle transition_cmd;
@@ -2099,7 +2089,7 @@ BindlessDescriptorPool::~BindlessDescriptorPool()
 void BindlessDescriptorPool::push_texture(const ImageView &view)
 {
 	VK_ASSERT(pool.write_count < pool.total);
-	granite_bindless_pool_push_texture(&pool, view.get_view().view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+	granite_bindless_pool_push_texture(&pool, view.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
 }
 
 void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
@@ -2189,10 +2179,10 @@ Program::~Program()
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
-ImageView::ImageView(Device *device_, const CachedImageView &view_, const ImageViewCreateInfo &info_)
+ImageView::ImageView(Device *device_, const granite_image_views &views_, const ImageViewCreateInfo &info_)
 	: Cookie(device_)
 	, device(device_)
-	, view(view_)
+	, views(views_)
 	, info(info_)
 {
 	const ImageCreateInfo &image_info = info.image->get_create_info();
@@ -2203,42 +2193,37 @@ ImageView::ImageView(Device *device_, const CachedImageView &view_, const ImageV
 		rp.color_attachments[0] = this;
 		compatible_render_pass = &device->request_render_pass(rp, true);
 		framebuffer = granite_framebuffer_create(device->get_device(), &device->get_device_table(),
-		                                         compatible_render_pass->get_render_pass(), view.view,
+		                                         compatible_render_pass->get_render_pass(), views.view,
 		                                         image_info.width, image_info.height);
 	}
-}
-
-void ImageView::free_cached_view(CachedImageView &cached)
-{
-	device->destroy_image_view(cached);
 }
 
 ImageView::~ImageView()
 {
 	if (framebuffer != VK_NULL_HANDLE)
 		device->destroy_framebuffer(framebuffer);
-	free_cached_view(view);
-	for (unsigned i = 0; i < mip_view_count; i++)
-		free_cached_view(mip_views[i]);
+	device->destroy_image_view(views.view);
+	for (unsigned i = 0; i < views.mip_view_count; i++)
+		device->destroy_image_view(views.mip_views[i]);
 }
 
-Image::Image(Device *device_, VkImage image_, const CachedImageView &default_view, const gs_vk_alloc_t &alloc_,
-             const ImageCreateInfo &create_info_, VkImageViewType view_type)
+Image::Image(Device *device_, VkImage image_, const granite_image_views &views, const gs_vk_alloc_t &alloc_,
+             const ImageCreateInfo &create_info_)
     : Cookie(device_)
     , device(device_)
     , image(image_)
     , alloc(alloc_)
     , create_info(create_info_)
 {
-	if (view_type != VK_IMAGE_VIEW_TYPE_MAX_ENUM)
+	if (views.view_type != VK_IMAGE_VIEW_TYPE_MAX_ENUM)
 	{
 		ImageViewCreateInfo info;
 		info.image = this;
-		info.view_type = view_type;
+		info.view_type = views.view_type;
 		info.format = create_info.format;
 		info.levels = create_info.levels;
 		info.layers = create_info.layers;
-		view = ImageViewHandle(device->handle_pool.image_views.allocate(device, default_view, info));
+		view = ImageViewHandle(device->handle_pool.image_views.allocate(device, views, info));
 	}
 }
 

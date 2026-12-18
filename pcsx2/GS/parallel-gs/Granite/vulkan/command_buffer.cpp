@@ -580,7 +580,7 @@ void CommandBuffer::set_bindless(unsigned set, const BindlessDescriptorSet &hand
 void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view)
 {
 	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-	set_texture(set, binding, view.get_view().view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+	set_texture(set, binding, view.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
 	            view.get_cookie());
 }
 
@@ -611,8 +611,7 @@ void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
                                               const Vulkan::ImageView &view, unsigned level)
 {
 	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
-	auto &mip_view = view.get_mip_view(level);
-	set_texture(set, binding, mip_view.view,
+	set_texture(set, binding, view.get_mip_view(level),
 	            VK_IMAGE_LAYOUT_GENERAL,
 	            view.get_cookie() | COOKIE_BIT_PER_MIP | level);
 }

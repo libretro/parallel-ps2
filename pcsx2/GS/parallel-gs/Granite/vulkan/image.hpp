@@ -65,34 +65,25 @@ class ImageView : public Util::IntrusivePtrEnabled<ImageView, ImageViewDeleter, 
 public:
 	friend struct ImageViewDeleter;
 
-	ImageView(Device *device, const CachedImageView &view, const ImageViewCreateInfo &info);
+	ImageView(Device *device, const granite_image_views &views, const ImageViewCreateInfo &info);
 
 	~ImageView();
 
-	// A view of each level, held in the view itself rather than a list
-	// made for each image (no allocation as a texture is made in play).
-	enum { MaxMipViews = GRANITE_IMAGE_MAX_MIP_VIEWS };
-	void set_mip_views(const CachedImageView *views, unsigned count)
-	{
-		VK_ASSERT(!mip_view_count && count <= MaxMipViews);
-		for (unsigned i = 0; i < count; i++)
-			mip_views[i] = views[i];
-		mip_view_count = count;
-	}
-
 	/* Every level and layer: what attachments and plain sampling use. */
-	const CachedImageView &get_view() const
+	VkImageView get_view() const
 	{
-		return view;
+		return views.view;
 	}
 
-	const CachedImageView &get_mip_view(unsigned level) const
+	/* A level's own view, when the image has one per level (held in the
+	 * view itself, no list made for each image); else the whole. */
+	VkImageView get_mip_view(unsigned level) const
 	{
 		VK_ASSERT(level < get_create_info().levels);
-		if (!mip_view_count)
-			return view;
-		VK_ASSERT(level < mip_view_count);
-		return mip_views[level];
+		if (!views.mip_view_count)
+			return views.view;
+		VK_ASSERT(level < views.mip_view_count);
+		return views.mip_views[level];
 	}
 
 	VkFormat get_format() const
@@ -127,14 +118,10 @@ public:
 
 private:
 	Device *device;
-	CachedImageView view = {};
-	CachedImageView mip_views[MaxMipViews] = {};
-	unsigned mip_view_count = 0;
+	granite_image_views views; /* (image_make.h) */
 	ImageViewCreateInfo info;
 	VkFramebuffer framebuffer = VK_NULL_HANDLE;
 	const RenderPass *compatible_render_pass = nullptr;
-
-	void free_cached_view(CachedImageView &cached);
 };
 
 using ImageViewHandle = Util::IntrusivePtr<ImageView>;
@@ -246,8 +233,8 @@ public:
 private:
 	friend class Util::ThreadSafeObjectPool<Image>;
 
-	Image(Device *device, VkImage image, const CachedImageView &default_view, const gs_vk_alloc_t &alloc,
-	      const ImageCreateInfo &info, VkImageViewType view_type);
+	Image(Device *device, VkImage image, const granite_image_views &views, const gs_vk_alloc_t &alloc,
+	      const ImageCreateInfo &info);
 
 	Device *device;
 	VkImage image;
