@@ -552,7 +552,7 @@ private:
 	// recreated only when their size changes. One that is handed out as
 	// the raw scanout is dropped from here, since the caller then holds it.
 	Vulkan::ImageHandle scanout_circuits[2];
-	Vulkan::ImageHandle acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
+	Vulkan::ImageHandle acquire_scanout_image(Vulkan::ImageHandle &slot, const granite_image_info &info,
 	                                          pgs_image_spares *recycle);
 
 	void ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan::CommandBuffer::Type type);

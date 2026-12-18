@@ -353,7 +353,8 @@ unsigned Device::get_graphics_pipeline_records(const GraphicsPipelineRecord **ou
 /* A 1x1 attachment of @format: what a listed pass is made from again. */
 static ImageHandle render_pass_stand_in(Device &device, uint32_t format, uint32_t samples)
 {
-	ImageCreateInfo info = ImageCreateInfo::render_target(1, 1, VkFormat(format));
+	granite_image_info info;
+	granite_image_info_render_target(&info, 1, 1, VkFormat(format));
 	info.samples        = VkSampleCountFlagBits(samples ? samples : 1);
 	info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	return device.create_image(info, nullptr);
@@ -1468,7 +1469,7 @@ bool Device::create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceS
 	return true;
 }
 
-uint8_t *Device::begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload)
+uint8_t *Device::begin_image_upload(const granite_image_info &info, InitialImageBuffer &upload)
 {
 	const VkDeviceSize size = granite_image_upload_layout(info.format, info.type, info.width, info.height,
 	                                                      info.layers, info.levels, upload.blits);
@@ -1507,7 +1508,7 @@ void Device::get_memory_budget(HeapBudget *budget)
 }
 
 
-ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImageBuffer *staging_buffer)
+ImageHandle Device::create_image(const granite_image_info &create_info, InitialImageBuffer *staging_buffer)
 {
 	if (staging_buffer)
 	{
@@ -1570,14 +1571,16 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 			return ImageHandle(nullptr);
 	}
 
-	auto tmpinfo = create_info;
+	/* (its info as made: usage and levels as they came out) */
+	granite_image made = { image, allocation, create_info };
+	granite_image_info &tmpinfo = made.info;
 	tmpinfo.usage = info.usage;
 	tmpinfo.flags = info.flags;
 	tmpinfo.levels = info.mipLevels;
 
 	bool has_view = (info.usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
 	                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) != 0;
-	bool create_mip_views = info.mipLevels > 1 && (create_info.misc & IMAGE_MISC_CREATE_PER_MIP_LEVEL_VIEWS_BIT) != 0;
+	bool create_mip_views = info.mipLevels > 1 && (create_info.misc & GRANITE_IMAGE_MISC_PER_LEVEL_VIEWS_BIT) != 0;
 
 	/* Its own views (image_make.c); images are 2D. The format is asked
 	 * about only for a storage image. */
@@ -1594,17 +1597,17 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 			storage = (props3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) != 0;
 		}
 		if (!granite_image_make_views(device, table, image, tmpinfo.format, tmpinfo.levels, tmpinfo.layers,
-		                              (tmpinfo.misc & IMAGE_MISC_FORCE_ARRAY_BIT) != 0,
+		                              (tmpinfo.misc & GRANITE_IMAGE_MISC_FORCE_ARRAY_BIT) != 0,
 		                              granite_image_view_usage(tmpinfo.usage, storage), create_mip_views, &views))
 		{
-			granite_retired_image made = { image, allocation };
+			granite_retired_image retired = { image, allocation };
 			LOCK_MEMORY();
-			granite_device_allocator_destroy_image(&managers.memory, &made);
+			granite_device_allocator_destroy_image(&managers.memory, &retired);
 			return ImageHandle(nullptr);
 		}
 	}
 
-	ImageHandle handle(handle_pool.images.allocate(this, image, views, allocation, tmpinfo));
+	ImageHandle handle(handle_pool.images.allocate(this, made, views));
 	if (!handle)
 	{
 		/* (no room for the object: what was made goes now) */
@@ -1612,9 +1615,9 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 			table->vkDestroyImageView(device, views.view, nullptr);
 		for (unsigned i = 0; i < views.mip_view_count; i++)
 			table->vkDestroyImageView(device, views.mip_views[i], nullptr);
-		granite_retired_image made = { image, allocation };
+		granite_retired_image retired = { image, allocation };
 		LOCK_MEMORY();
-		granite_device_allocator_destroy_image(&managers.memory, &made);
+		granite_device_allocator_destroy_image(&managers.memory, &retired);
 		return ImageHandle(nullptr);
 	}
 
@@ -2185,7 +2188,7 @@ ImageView::ImageView(Device *device_, const granite_image_views &views_, const I
 	, views(views_)
 	, info(info_)
 {
-	const ImageCreateInfo &image_info = info.image->get_create_info();
+	const granite_image_info &image_info = info.image->get_create_info();
 	if ((image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && info.levels == 1 && info.layers == 1)
 	{
 		RenderPassInfo rp;
@@ -2207,14 +2210,12 @@ ImageView::~ImageView()
 		device->destroy_image_view(views.mip_views[i]);
 }
 
-Image::Image(Device *device_, VkImage image_, const granite_image_views &views, const gs_vk_alloc_t &alloc_,
-             const ImageCreateInfo &create_info_)
+Image::Image(Device *device_, const granite_image &state_, const granite_image_views &views)
     : Cookie(device_)
     , device(device_)
-    , image(image_)
-    , alloc(alloc_)
-    , create_info(create_info_)
+    , state(state_)
 {
+	const granite_image_info &create_info = state.info;
 	if (views.view_type != VK_IMAGE_VIEW_TYPE_MAX_ENUM)
 	{
 		ImageViewCreateInfo info;
@@ -2229,7 +2230,7 @@ Image::Image(Device *device_, VkImage image_, const granite_image_views &views, 
 
 Image::~Image()
 {
-	device->destroy_image(image, alloc);
+	device->destroy_image(state.image, state.alloc);
 }
 
 void ImageViewDeleter::operator()(ImageView *view)

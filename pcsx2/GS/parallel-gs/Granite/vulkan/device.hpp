@@ -271,13 +271,13 @@ public:
 	bool begin_buffer_upload_into(const granite_buffer_info &info, BufferUpload &upload, uint32_t memory_type);
 	/* With an upload (begin_image_upload, its levels written), the image
 	 * starts with them; an upload that could not be had makes no image. */
-	ImageHandle create_image(const ImageCreateInfo &info, InitialImageBuffer *upload = nullptr);
+	ImageHandle create_image(const granite_image_info &info, InitialImageBuffer *upload = nullptr);
 
 	/* A host buffer for an image's levels (2D, one layer, an uncompressed
 	 * format, info.levels of them), mapped: where the caller writes them,
 	 * level by level at blits[level].bufferOffset, with no copy of its own.
 	 * nullptr when it cannot be had. */
-	uint8_t *begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload);
+	uint8_t *begin_image_upload(const granite_image_info &info, InitialImageBuffer &upload);
 
 	/* A texel buffer view, its cookie from the device; given back with
 	 * destroy_buffer_view (after the GPU is done, as for every object). */

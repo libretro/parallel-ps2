@@ -33,13 +33,6 @@ namespace Vulkan
 {
 class Device;
 
-enum ImageMiscFlagBits
-{
-	IMAGE_MISC_FORCE_ARRAY_BIT = 1 << 1,
-	IMAGE_MISC_CREATE_PER_MIP_LEVEL_VIEWS_BIT = 1 << 14
-};
-using ImageMiscFlags = uint32_t;
-
 class Image;
 class RenderPass;
 
@@ -126,59 +119,6 @@ private:
 
 using ImageViewHandle = Util::IntrusivePtr<ImageView>;
 
-struct ImageCreateInfo
-{
-	unsigned width = 0;
-	unsigned height = 0;
-	unsigned depth = 1;
-	unsigned levels = 1;
-	VkFormat format = VK_FORMAT_UNDEFINED;
-	VkImageType type = VK_IMAGE_TYPE_2D;
-	unsigned layers = 1;
-	VkImageUsageFlags usage = 0;
-	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-	VkImageCreateFlags flags = 0;
-	ImageMiscFlags misc = 0;
-	VkImageLayout initial_layout = VK_IMAGE_LAYOUT_GENERAL;
-
-	static ImageCreateInfo immutable_2d_image(unsigned width, unsigned height, VkFormat format)
-	{
-		ImageCreateInfo info;
-		info.width = width;
-		info.height = height;
-		info.depth = 1;
-		info.levels = 1;
-		info.format = format;
-		info.type = VK_IMAGE_TYPE_2D;
-		info.layers = 1;
-		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
-		info.samples = VK_SAMPLE_COUNT_1_BIT;
-		info.flags = 0;
-		info.initial_layout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
-		return info;
-	}
-
-	static ImageCreateInfo render_target(unsigned width, unsigned height, VkFormat format)
-	{
-		ImageCreateInfo info;
-		info.width = width;
-		info.height = height;
-		info.depth = 1;
-		info.levels = 1;
-		info.format = format;
-		info.type = VK_IMAGE_TYPE_2D;
-		info.layers = 1;
-		info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-		             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-
-		info.samples = VK_SAMPLE_COUNT_1_BIT;
-		info.flags = 0;
-		info.misc = 0;
-		info.initial_layout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		return info;
-	}
-};
-
 class Image;
 
 struct ImageDeleter
@@ -212,35 +152,32 @@ public:
 
 	VkImage get_image() const
 	{
-		return image;
+		return state.image;
 	}
 
 	uint32_t get_width(uint32_t lod = 0) const
 	{
-		return std::max<uint32_t>(1u, create_info.width >> lod);
+		return std::max<uint32_t>(1u, state.info.width >> lod);
 	}
 
 	uint32_t get_height(uint32_t lod = 0) const
 	{
-		return std::max<uint32_t>(1u, create_info.height >> lod);
+		return std::max<uint32_t>(1u, state.info.height >> lod);
 	}
 
-	const ImageCreateInfo &get_create_info() const
+	const granite_image_info &get_create_info() const
 	{
-		return create_info;
+		return state.info;
 	}
 
 private:
 	friend class Util::ThreadSafeObjectPool<Image>;
 
-	Image(Device *device, VkImage image, const granite_image_views &views, const gs_vk_alloc_t &alloc,
-	      const ImageCreateInfo &info);
+	Image(Device *device, const granite_image &state, const granite_image_views &views);
 
 	Device *device;
-	VkImage image;
+	granite_image state; /* (image_make.h) */
 	ImageViewHandle view;
-	gs_vk_alloc_t alloc;
-	ImageCreateInfo create_info;
 };
 
 using ImageHandle = Util::IntrusivePtr<Image>;

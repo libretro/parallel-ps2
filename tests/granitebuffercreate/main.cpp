@@ -446,6 +446,28 @@ int main()
 	}
 	CHECK(images_made && views_ok && images_made > views_ok, "an image path untested");
 
+	/* an image's info, as the old factories gave it */
+	for (unsigned n = 0; n < 1000; n++)
+	{
+		const uint32_t w = rnd(), h = rnd();
+		const VkFormat f = VkFormat(rnd_n(200));
+		for (int rt = 0; rt < 2; rt++)
+		{
+			const Old::ImageCreateInfo o = rt ? Old::ImageCreateInfo::render_target(w, h, f) :
+			                                    Old::ImageCreateInfo::immutable_2d_image(w, h, f);
+			granite_image_info c;
+			memset(&c, 0x5a, sizeof(c));
+			if (rt)
+				granite_image_info_render_target(&c, w, h, f);
+			else
+				granite_image_info_sampled(&c, w, h, f);
+			CHECK(c.width == o.width && c.height == o.height && c.depth == o.depth && c.levels == o.levels &&
+			      c.layers == o.layers && c.format == o.format && c.type == o.type && c.usage == o.usage &&
+			      c.samples == o.samples && c.flags == o.flags && c.misc == o.misc &&
+			      c.initial_layout == o.initial_layout, "image info %u (%d) differs", n, rt);
+		}
+	}
+
 	/* the texel views */
 	unsigned views = 0;
 	for (unsigned n = 0; n < 2000; n++, views++)

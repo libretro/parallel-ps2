@@ -39,9 +39,45 @@ struct granite_image_views
 	VkImageView mip_views[GRANITE_IMAGE_MAX_MIP_VIEWS];
 };
 
+/* granite_image_info's misc */
+#define GRANITE_IMAGE_MISC_FORCE_ARRAY_BIT (1u << 1)           /* a 2D array view even of one layer */
+#define GRANITE_IMAGE_MISC_PER_LEVEL_VIEWS_BIT (1u << 14)      /* a view of each level as well */
+
+/* What an image is asked for as (granite_image_info_sampled /
+ * _render_target fill one in). */
+struct granite_image_info
+{
+	uint32_t width;
+	uint32_t height;
+	uint32_t depth;
+	uint32_t levels; /* (0: the full chain) */
+	uint32_t layers;
+	VkFormat format;
+	VkImageType type;
+	VkImageUsageFlags usage;
+	VkSampleCountFlagBits samples;
+	VkImageCreateFlags flags;
+	unsigned misc; /* GRANITE_IMAGE_MISC_* */
+	VkImageLayout initial_layout;
+};
+
+/* A made image: its info as made (usage and levels as they came out). */
+struct granite_image
+{
+	VkImage image;
+	gs_vk_alloc_t alloc;
+	struct granite_image_info info;
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* A 2D image of one level and layer: sampled, read-only once made. */
+void granite_image_info_sampled(struct granite_image_info *info, uint32_t width, uint32_t height, VkFormat format);
+/* A 2D colour attachment of one level and layer, copied to and from. */
+void granite_image_info_render_target(struct granite_image_info *info, uint32_t width, uint32_t height,
+	VkFormat format);
 
 /* The image @info describes, its memory taken from @allocator (of the
  * type images get) and bound. 1 with *@image and *@alloc; 0 with them

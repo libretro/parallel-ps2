@@ -70,6 +70,30 @@ int granite_image_make(VkDevice device, const struct VulkanDeviceTable *table, g
 	return 0;
 }
 
+void granite_image_info_sampled(struct granite_image_info *info, uint32_t width, uint32_t height, VkFormat format)
+{
+	memset(info, 0, sizeof(*info));
+	info->width = width;
+	info->height = height;
+	info->depth = 1;
+	info->levels = 1;
+	info->layers = 1;
+	info->format = format;
+	info->type = VK_IMAGE_TYPE_2D;
+	info->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+	info->samples = VK_SAMPLE_COUNT_1_BIT;
+	info->initial_layout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+}
+
+void granite_image_info_render_target(struct granite_image_info *info, uint32_t width, uint32_t height,
+	VkFormat format)
+{
+	granite_image_info_sampled(info, width, height, format);
+	info->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+	              VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	info->initial_layout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+}
+
 static void granite_image_views_destroy(VkDevice device, const struct VulkanDeviceTable *table,
 	struct granite_image_views *views)
 {

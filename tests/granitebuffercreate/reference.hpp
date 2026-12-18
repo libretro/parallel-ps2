@@ -188,4 +188,58 @@ static int create_views(VkDevice device, const VulkanDeviceTable *table, VkImage
 		out_mips[i] = mip_views[i];
 	return 1;
 }
+
+// ImageCreateInfo and its two factories, from git (image.hpp).
+struct ImageCreateInfo
+{
+	unsigned width = 0;
+	unsigned height = 0;
+	unsigned depth = 1;
+	unsigned levels = 1;
+	VkFormat format = VK_FORMAT_UNDEFINED;
+	VkImageType type = VK_IMAGE_TYPE_2D;
+	unsigned layers = 1;
+	VkImageUsageFlags usage = 0;
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+	VkImageCreateFlags flags = 0;
+	uint32_t misc = 0;
+	VkImageLayout initial_layout = VK_IMAGE_LAYOUT_GENERAL;
+
+	static ImageCreateInfo immutable_2d_image(unsigned width, unsigned height, VkFormat format)
+	{
+		ImageCreateInfo info;
+		info.width = width;
+		info.height = height;
+		info.depth = 1;
+		info.levels = 1;
+		info.format = format;
+		info.type = VK_IMAGE_TYPE_2D;
+		info.layers = 1;
+		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+		info.samples = VK_SAMPLE_COUNT_1_BIT;
+		info.flags = 0;
+		info.initial_layout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+		return info;
+	}
+
+	static ImageCreateInfo render_target(unsigned width, unsigned height, VkFormat format)
+	{
+		ImageCreateInfo info;
+		info.width = width;
+		info.height = height;
+		info.depth = 1;
+		info.levels = 1;
+		info.format = format;
+		info.type = VK_IMAGE_TYPE_2D;
+		info.layers = 1;
+		info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+		             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+		info.samples = VK_SAMPLE_COUNT_1_BIT;
+		info.flags = 0;
+		info.misc = 0;
+		info.initial_layout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+		return info;
+	}
+};
 }

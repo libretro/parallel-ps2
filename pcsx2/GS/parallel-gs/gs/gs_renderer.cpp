@@ -144,8 +144,8 @@ void GSRenderer::init_phase_lut(uint32_t sampling_rate_x_log2, uint32_t sampling
 {
 	// The two levels, built in C (pgs_phase_lut.c) straight into the
 	// upload's buffer: no copy of them on the stack.
-	Vulkan::ImageCreateInfo info = Vulkan::ImageCreateInfo::immutable_2d_image(
-		PGS_PHASE_LUT_GRID, PGS_PHASE_LUT_GRID, VK_FORMAT_R32G32_UINT);
+	granite_image_info info;
+	granite_image_info_sampled(&info, PGS_PHASE_LUT_GRID, PGS_PHASE_LUT_GRID, VK_FORMAT_R32G32_UINT);
 	Vulkan::InitialImageBuffer upload;
 	info.levels = 2;
 
@@ -1302,8 +1302,8 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	init_vram(options);
 	if (!has_indexing)
 	{
-		const Vulkan::ImageCreateInfo blank_info =
-				Vulkan::ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM);
+		granite_image_info blank_info;
+		granite_image_info_sampled(&blank_info, 1, 1, VK_FORMAT_R8G8B8A8_UNORM);
 		Vulkan::InitialImageBuffer upload;
 		if (uint8_t *texel = device->begin_image_upload(blank_info, upload))
 			memset(texel, 0, sizeof(uint32_t));
@@ -1844,12 +1844,12 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	Vulkan::ImageCreateInfo info = img.get_create_info();
+	granite_image_info info = img.get_create_info();
 	info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 	info.width = rect.extent.width;
 	info.height = rect.extent.height;
 	info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-	info.misc |= Vulkan::IMAGE_MISC_FORCE_ARRAY_BIT;
+	info.misc |= GRANITE_IMAGE_MISC_FORCE_ARRAY_BIT;
 
 	/* The last frame's copy taken again when it is the same kind of image;
 	 * what it held is not read (UNDEFINED below), but the scanout sampling
@@ -1857,7 +1857,7 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	bool reused = false;
 	if (previous)
 	{
-		const Vulkan::ImageCreateInfo &p = previous->get_create_info();
+		const granite_image_info &p = previous->get_create_info();
 		reused = p.width == info.width && p.height == info.height && p.depth == info.depth &&
 		         p.levels == info.levels && p.format == info.format && p.type == info.type &&
 		         p.layers == info.layers && p.usage == info.usage && p.samples == info.samples &&
@@ -1902,8 +1902,8 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 
 	if (!img)
 	{
-		Vulkan::ImageCreateInfo info = Vulkan::ImageCreateInfo::immutable_2d_image(
-			desc.rect.width, desc.rect.height, VK_FORMAT_R8G8B8A8_UNORM);
+		granite_image_info info;
+		granite_image_info_sampled(&info, desc.rect.width, desc.rect.height, VK_FORMAT_R8G8B8A8_UNORM);
 
 		info.levels = desc.rect.levels;
 		info.layers = desc.samples;
@@ -1911,7 +1911,7 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 			info.layers++;
 		info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-		info.misc |= Vulkan::IMAGE_MISC_CREATE_PER_MIP_LEVEL_VIEWS_BIT;
+		info.misc |= GRANITE_IMAGE_MISC_PER_LEVEL_VIEWS_BIT;
 
 		// Ignore mips. This is just a crude heuristic.
 		stats.allocated_image_memory += info.width * info.height * info.layers * sizeof(uint32_t);
@@ -4223,7 +4223,7 @@ static void granite_image_release(void *image)
 
 const pgs_image_ops granite_image_ops = { granite_image_retain, granite_image_release };
 
-Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const Vulkan::ImageCreateInfo &info,
+Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const granite_image_info &info,
                                                       pgs_image_spares *recycle)
 {
 	// The kept one first, then one the caller gave back, then a new one.
@@ -4262,7 +4262,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	cmd.begin_region("vsync");
 
-	Vulkan::ImageCreateInfo image_info = Vulkan::ImageCreateInfo::immutable_2d_image(1, 1, VK_FORMAT_R8G8B8A8_UNORM);
+	granite_image_info image_info;
+	granite_image_info_sampled(&image_info, 1, 1, VK_FORMAT_R8G8B8A8_UNORM);
 	image_info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
@@ -4772,8 +4773,9 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, const VSyncInfo &vsync)
 {
-	Vulkan::ImageCreateInfo image_info = Vulkan::ImageCreateInfo::immutable_2d_image(
-			vsync_fields.field[0].width, vsync_fields.field[0].height * 2, VK_FORMAT_R8G8B8A8_UNORM);
+	granite_image_info image_info;
+	granite_image_info_sampled(&image_info, vsync_fields.field[0].width, vsync_fields.field[0].height * 2,
+	                           VK_FORMAT_R8G8B8A8_UNORM);
 	image_info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
