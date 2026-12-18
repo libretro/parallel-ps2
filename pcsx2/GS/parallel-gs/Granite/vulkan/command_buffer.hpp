@@ -24,7 +24,7 @@
 
 #include "buffer.hpp"
 #include "buffer_pool.hpp"
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "image.hpp"
 #include "render_pass.hpp"
 #include "descriptor_binder.h"

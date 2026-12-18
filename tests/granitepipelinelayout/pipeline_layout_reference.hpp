@@ -5,7 +5,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "descriptor_set.hpp"
 
 /* (Granite's util/bitops.hpp for_each_bit, gone from Granite) */

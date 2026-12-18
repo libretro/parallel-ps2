@@ -16,7 +16,7 @@ CC=${CC:-$(echo "$CXX" | sed 's/clang++$/clang/; s/g++$/gcc/; s/c++$/cc/')}
 G="$ROOT/pcsx2/GS/parallel-gs/Granite"
 
 if grep -rln "VULKAN_DEBUG" "$ROOT/pcsx2/GS/parallel-gs" "$ROOT/pcsx2/GS/Renderers/parallel-gs" |
-	grep -vE "/Granite/vulkan/(vulkan_headers\.hpp|CMakeLists\.txt)$"; then
+	grep -vE "/Granite/vulkan/(vulkan_headers\.h|CMakeLists\.txt)$"; then
 	echo "granitedebug: FAIL: VULKAN_DEBUG gates more than VK_ASSERT"
 	exit 1
 fi

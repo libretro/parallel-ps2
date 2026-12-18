@@ -20,22 +20,25 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#pragma once
+#ifndef GRANITE_VULKAN_HEADERS_H
+#define GRANITE_VULKAN_HEADERS_H
+
+/* The Vulkan headers as Granite takes them (through the frontend's
+ * loader, the Win32 surface on Windows), for C and C++ alike. */
 
 #if defined(_WIN32) && !defined(VK_USE_PLATFORM_WIN32_KHR)
 #define VK_USE_PLATFORM_WIN32_KHR
 #endif
 
 #if defined(VULKAN_H_) || defined(VULKAN_CORE_H_)
-#error "Must include vulkan_headers.hpp before Vulkan headers"
+#error "Must include vulkan_headers.h before Vulkan headers"
 #endif
 
 #include "../../../Renderers/Vulkan/VKLoader.h"
 #include <stdlib.h>
-#include "logging.h"
-#include <utility>
+#include "../util/logging.h"
 
-// Workaround silly Xlib headers that define macros for these globally :(
+/* Xlib's headers define these as macros everywhere */
 #ifdef None
 #undef None
 #endif
@@ -50,15 +53,18 @@
 #define VK_ASSERT(x)                                             \
 	do                                                           \
 	{                                                            \
-		if (!bool(x))                                            \
+		if (!(x))                                                \
 		{                                                        \
-			LOGE("Vulkan error at %s:%d.\n", __FILE__, __LINE__); \
+			pgs_log(3, "Vulkan error at %s:%d.\n", __FILE__, __LINE__); \
 			abort();                                        \
 		}                                                        \
 	} while (0)
 #else
 #define VK_ASSERT(x) ((void)0)
 #endif
+
+#ifdef __cplusplus
+#include <utility>
 
 namespace Vulkan
 {
@@ -69,3 +75,6 @@ struct NoCopyNoMove
 	void operator=(const NoCopyNoMove &) = delete;
 };
 }
+#endif
+
+#endif

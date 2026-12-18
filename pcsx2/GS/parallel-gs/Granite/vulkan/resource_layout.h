@@ -24,7 +24,7 @@
 #define GRANITE_RESOURCE_LAYOUT_H
 
 #ifdef __cplusplus
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #else
 #include "../../../Renderers/Vulkan/VKLoader.h"
 #endif

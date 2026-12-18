@@ -6,7 +6,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 
 namespace render_pass_reference
 {

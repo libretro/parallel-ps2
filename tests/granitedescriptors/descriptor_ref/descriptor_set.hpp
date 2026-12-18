@@ -27,7 +27,7 @@
 
 #include "../../pgs/old_hash.hpp"
 #include "../../pgs/old_object_pool.hpp"
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "granite_limits.h"
 #include "dynamic_array.hpp"
 #include <utility>

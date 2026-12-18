@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "../pgs/old_hash.hpp"
 
 namespace Old

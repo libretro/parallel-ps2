@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "vulkan_common.hpp"
 #include "memory_allocator.h"
 #include <stddef.h>

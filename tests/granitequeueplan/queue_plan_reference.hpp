@@ -5,7 +5,7 @@
 #pragma once
 #include <stdint.h>
 #include <vector>
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 
 namespace Old
 {

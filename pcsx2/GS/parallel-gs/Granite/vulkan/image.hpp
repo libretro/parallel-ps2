@@ -26,7 +26,7 @@
 #include "image_format.h"
 #include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include <algorithm>
 
 namespace Vulkan

@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "intrusive.hpp"
 #include "buffer_pool.h"
 

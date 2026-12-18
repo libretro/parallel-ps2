@@ -26,7 +26,7 @@
 #include "object_pool.hpp"
 #include "intrusive_hash_map.hpp"
 #include "insert_only_hash_map.hpp"
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 
 namespace Vulkan
 {

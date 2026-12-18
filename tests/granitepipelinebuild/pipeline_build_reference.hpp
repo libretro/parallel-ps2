@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <functional>
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 
 namespace Old
 {

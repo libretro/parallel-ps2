@@ -27,7 +27,7 @@
 #include "hash.h"
 #include "image.hpp"
 #include "granite_limits.h"
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 
 namespace Vulkan
 {

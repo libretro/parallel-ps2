@@ -25,7 +25,7 @@
 
 #pragma once
 
-#include "vulkan_headers.hpp"
+#include "vulkan_headers.h"
 #include "vulkan_common.hpp"
 #include "GSVulkanHeap.h"
 #include <stddef.h>
