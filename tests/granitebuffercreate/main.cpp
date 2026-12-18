@@ -2,13 +2,15 @@
 // Device::create_buffer code it replaced (reference.hpp, from git): random
 // sizes, usages, domains, family sets and memory type masks through a fake
 // driver that runs out of memory, refuses buffers and fails binds, both
-// sides over their own C allocator; and texel views as the old
+// sides over their own C allocator; images and their views as the old
+// Device::create_image made them (image_make.c); and texel views as the old
 // Device::create_buffer_view made them. The driver's calls, in order, and what
 // comes back must match.
 #include <stdio.h>
 #include <string.h>
 #include <vector>
 #include "buffer_create.h"
+#include "image_make.h"
 #include "reference.hpp"
 
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
@@ -55,6 +57,57 @@ static void VKAPI_CALL f_reqs2(VkDevice, const VkBufferMemoryRequirementsInfo2 *
 static void VKAPI_CALL f_destroy_buffer(VkDevice, VkBuffer buffer, const VkAllocationCallbacks *)
 {
 	log4(3, (uint64_t)(uintptr_t)buffer, 0, 0);
+}
+static int fail_image, fail_image_bind;
+static unsigned fail_view_at; /* (the view made that fails, 1-based; 0 none) */
+static unsigned views_made;
+static VkResult VKAPI_CALL f_create_image(VkDevice, const VkImageCreateInfo *info, const VkAllocationCallbacks *,
+                                          VkImage *image)
+{
+	log4(12, info->format, info->usage, info->mipLevels);
+	if (fail_image)
+		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	*image = (VkImage)(uintptr_t)(0x7000 + ++next_handle[side]);
+	return VK_SUCCESS;
+}
+static void VKAPI_CALL f_image_reqs(VkDevice, VkImage image, VkMemoryRequirements *reqs)
+{
+	log4(13, (uint64_t)(uintptr_t)image, 0, 0);
+	reqs->size = req_size;
+	reqs->alignment = req_align;
+	reqs->memoryTypeBits = req_bits;
+}
+static void VKAPI_CALL f_image_reqs2(VkDevice, const VkImageMemoryRequirementsInfo2 *info, VkMemoryRequirements2 *reqs)
+{
+	log4(14, (uint64_t)(uintptr_t)info->image, 0, 0);
+	reqs->memoryRequirements.size = req_size;
+	reqs->memoryRequirements.alignment = req_align;
+	reqs->memoryRequirements.memoryTypeBits = req_bits;
+	for (VkBaseOutStructure *n = (VkBaseOutStructure *)reqs->pNext; n; n = n->pNext)
+		if (n->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS)
+			((VkMemoryDedicatedRequirements *)n)->prefersDedicatedAllocation = (req_size & 1) != 0;
+}
+static VkResult VKAPI_CALL f_bind_image(VkDevice, VkImage image, VkDeviceMemory memory, VkDeviceSize offset)
+{
+	log4(15, (uint64_t)(uintptr_t)image, (uint64_t)(uintptr_t)memory, offset);
+	return fail_image_bind ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
+}
+static VkResult VKAPI_CALL f_create_image_view(VkDevice, const VkImageViewCreateInfo *info,
+                                               const VkAllocationCallbacks *, VkImageView *view)
+{
+	const VkImageViewUsageCreateInfo *u = (const VkImageViewUsageCreateInfo *)info->pNext;
+	log4(16, (uint64_t)(uintptr_t)info->image, info->format, info->viewType);
+	log4(info->subresourceRange.aspectMask, info->subresourceRange.baseMipLevel, info->subresourceRange.levelCount,
+	     info->subresourceRange.layerCount);
+	log4(u ? u->sType : 0, u ? u->usage : 0, info->subresourceRange.baseArrayLayer, info->flags);
+	if (fail_view_at && ++views_made == fail_view_at)
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	*view = (VkImageView)(uintptr_t)(0x8000 + ++next_handle[side]);
+	return VK_SUCCESS;
+}
+static void VKAPI_CALL f_destroy_image_view(VkDevice, VkImageView view, const VkAllocationCallbacks *)
+{
+	log4(17, (uint64_t)(uintptr_t)view, 0, 0);
 }
 static void VKAPI_CALL f_destroy_image(VkDevice, VkImage image, const VkAllocationCallbacks *)
 {
@@ -173,6 +226,12 @@ int main()
 	table.vkMapMemory = f_map;
 	table.vkUnmapMemory = f_unmap;
 	table.vkCreateBufferView = f_create_view;
+	table.vkCreateImage = f_create_image;
+	table.vkGetImageMemoryRequirements = f_image_reqs;
+	table.vkGetImageMemoryRequirements2 = f_image_reqs2;
+	table.vkBindImageMemory = f_bind_image;
+	table.vkCreateImageView = f_create_image_view;
+	table.vkDestroyImageView = f_destroy_image_view;
 
 	const VkDevice device = (VkDevice)(uintptr_t)0x77;
 	unsigned cases = 0, made = 0, fallbacks = 0, failed = 0;
@@ -290,6 +349,103 @@ int main()
 	}
 	CHECK(warnings, "no fallback warning");
 
+	/* images: made with their memory, and their views */
+	unsigned images = 0, images_made = 0, views_ok = 0;
+	for (unsigned round = 0; round < 32; round++)
+	{
+		const unsigned which = round & 1;
+		layout(which);
+		granite_device_allocator alloc[2];
+		for (side = 0; side < 2; side++)
+		{
+			memset(&alloc[side], 0, sizeof(alloc[side]));
+			CHECK(granite_device_allocator_init(&alloc[side], device, VK_NULL_HANDLE, &table, &props, 64, 0, 0, 0),
+			      "allocator init");
+		}
+		for (unsigned t = 0; t < props.memoryTypeCount; t++)
+			type_left[t][0] = type_left[t][1] = rnd_n(4) ? VkDeviceSize(rnd_n(512)) * MiB : 0;
+		for (unsigned n = 0; n < 200; n++, images++)
+		{
+			VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+			info.imageType = VK_IMAGE_TYPE_2D;
+			info.format = rnd_n(2) ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R32_UINT;
+			info.extent.width = 1 + rnd_n(4096);
+			info.extent.height = 1 + rnd_n(4096);
+			info.extent.depth = 1;
+			info.mipLevels = 1 + rnd_n(20);
+			info.arrayLayers = 1 + rnd_n(3);
+			info.samples = VK_SAMPLE_COUNT_1_BIT;
+			info.usage = rnd() & 0xff;
+			req_size = 1 + rnd_n(64 << 20);
+			req_align = VkDeviceSize(1) << rnd_n(17);
+			req_bits = rnd_n(4) ? (1u << props.memoryTypeCount) - 1 : rnd() & ((1u << props.memoryTypeCount) - 1);
+			fail_image = rnd_n(16) == 0;
+			fail_image_bind = rnd_n(12) == 0;
+
+			VkImage old_image = VK_NULL_HANDLE, new_image = (VkImage)(uintptr_t)0x5a;
+			gs_vk_alloc_t old_alloc = {}, new_alloc;
+			memset(&new_alloc, 0x5a, sizeof(new_alloc));
+			int ok[2];
+			side = 0;
+			ok[0] = Old::create_image(device, &table, &alloc[0], props, info, old_image, old_alloc);
+			side = 1;
+			ok[1] = granite_image_make(device, &table, &alloc[1], &props, &info, &new_image, &new_alloc);
+			CHECK(calls[0] == calls[1] && ok[0] == ok[1], "image %u: making differs", images);
+			if (!ok[0])
+			{
+				gs_vk_alloc_t zero = {};
+				CHECK(new_image == VK_NULL_HANDLE && !memcmp(&new_alloc, &zero, sizeof(zero)), "image %u: left over",
+				      images);
+				continue;
+			}
+			CHECK(old_image == new_image && old_alloc.memory == new_alloc.memory && old_alloc.offset == new_alloc.offset &&
+			      old_alloc.type == new_alloc.type, "image %u: what was made differs", images);
+			images_made++;
+
+			/* its views */
+			const uint32_t levels = info.mipLevels;
+			const int force_array = int(rnd_n(2));
+			const VkImageUsageFlags view_usage = rnd() & 0xff;
+			const int per_level = int(rnd_n(2));
+			const unsigned fail_at = rnd_n(3) ? 0 : 1 + rnd_n(levels + 1);
+			VkImageView old_view = VK_NULL_HANDLE, old_mips[16] = {};
+			VkImageViewType old_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
+			unsigned old_mip_count = 0;
+			granite_image_views v;
+			memset(&v, 0x5a, sizeof(v));
+			fail_view_at = fail_at;
+			views_made = 0;
+			side = 0;
+			ok[0] = Old::create_views(device, &table, old_image, info.format, levels, info.arrayLayers, force_array != 0,
+			                          view_usage, per_level && levels > 1, old_view, old_type, old_mips, old_mip_count);
+			views_made = 0;
+			side = 1;
+			ok[1] = granite_image_make_views(device, &table, new_image, info.format, levels, info.arrayLayers,
+			                                 force_array, view_usage, per_level, &v);
+			fail_view_at = 0;
+			CHECK(calls[0] == calls[1] && ok[0] == ok[1], "image %u: views differ", images);
+			if (ok[0])
+			{
+				CHECK(old_view == v.view && old_type == v.view_type && old_mip_count == v.mip_view_count &&
+				      !memcmp(old_mips, v.mip_views, old_mip_count * sizeof(VkImageView)),
+				      "image %u: the views made differ", images);
+				views_ok++;
+			}
+			else
+			{
+				granite_image_views zero;
+				memset(&zero, 0, sizeof(zero));
+				CHECK(!memcmp(&v, &zero, sizeof(v)), "image %u: views left over", images);
+			}
+			for (side = 0; side < 2; side++)
+				granite_device_allocator_free(&alloc[side], side ? &new_alloc : &old_alloc);
+		}
+		for (side = 0; side < 2; side++)
+			granite_device_allocator_deinit(&alloc[side]);
+		CHECK(calls[0] == calls[1], "image round %u: teardown differs", round);
+	}
+	CHECK(images_made && views_ok && images_made > views_ok, "an image path untested");
+
 	/* the texel views */
 	unsigned views = 0;
 	for (unsigned n = 0; n < 2000; n++, views++)
@@ -309,7 +465,7 @@ int main()
 		CHECK(calls[0] == calls[1] && ok[0] == ok[1] && v[0] == v[1], "view %u differs", views);
 	}
 	CHECK(made && fallbacks && failed, "a path untested: %u made, %u fell back, %u failed", made, fallbacks, failed);
-	printf("granitebuffercreate: %u buffers as before (%u made, %u in fallback memory, %u failed), %u views\n", cases,
-	       made, fallbacks, failed, views);
+	printf("granitebuffercreate: %u buffers as before (%u made, %u in fallback memory, %u failed), %u views; %u images (%u made, %u with views)\n",
+	       cases, made, fallbacks, failed, views, images, images_made, views_ok);
 	return 0;
 }

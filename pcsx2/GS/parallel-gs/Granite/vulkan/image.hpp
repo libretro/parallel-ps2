@@ -24,7 +24,7 @@
 
 #include "vulkan_common.hpp"
 #include "image_format.h"
-#include "vulkan_common.hpp"
+#include "image_make.h"
 #include "memory_allocator.hpp"
 #include "vulkan_headers.h"
 #include <algorithm>
@@ -71,7 +71,7 @@ public:
 
 	// A view of each level, held in the view itself rather than a list
 	// made for each image (no allocation as a texture is made in play).
-	enum { MaxMipViews = 16 };
+	enum { MaxMipViews = GRANITE_IMAGE_MAX_MIP_VIEWS };
 	void set_mip_views(const CachedImageView *views, unsigned count)
 	{
 		VK_ASSERT(!mip_view_count && count <= MaxMipViews);

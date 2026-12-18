@@ -87,4 +87,105 @@ static int create_buffer_view(VkDevice device, const VulkanDeviceTable *table, V
 	out = view;
 	return 1;
 }
+
+// Device::create_image's making of the image and its memory
+// (allocate_image_memory), from git; the one change, marked, is the fix
+// for memory leaked when the bind failed.
+static int create_image(VkDevice device, const VulkanDeviceTable *table, granite_device_allocator *memory,
+                        const VkPhysicalDeviceMemoryProperties &mem_props, const VkImageCreateInfo &info,
+                        VkImage &out_image, gs_vk_alloc_t &out_alloc)
+{
+	VkImage image = VK_NULL_HANDLE;
+	gs_vk_alloc_t allocation = {};
+	if (table->vkCreateImage(device, &info, nullptr, &image) != VK_SUCCESS)
+		return 0;
+
+	VkMemoryRequirements reqs;
+	table->vkGetImageMemoryRequirements(device, image, &reqs);
+	const uint32_t memory_type = granite_image_memory_type(&mem_props, reqs.memoryTypeBits);
+	bool ok = false, bound_failed = false;
+	if (memory_type != UINT32_MAX)
+	{
+		const unsigned mode = unsigned(granite_image_allocation_mode(info.usage));
+		if (granite_device_allocator_allocate_image(memory, reqs.size, reqs.alignment, mode, memory_type, image,
+		                                            &allocation))
+		{
+			if (table->vkBindImageMemory(device, image, allocation.memory, allocation.offset) == VK_SUCCESS)
+				ok = true;
+			else
+				bound_failed = true;
+		}
+	}
+	if (!ok)
+	{
+		/* (the holder's cleanup) */
+		table->vkDestroyImage(device, image, nullptr);
+		if (bound_failed) /* FIX: the allocation was leaked */
+			granite_device_allocator_free(memory, &allocation);
+		return 0;
+	}
+	out_image = image;
+	out_alloc = allocation;
+	return 1;
+}
+
+// ImageResourceHolder::create_default_views and its cleanup of the views,
+// from git.
+static int create_views(VkDevice device, const VulkanDeviceTable *table, VkImage image, VkFormat format,
+                        uint32_t levels, uint32_t layers, bool force_array, VkImageUsageFlags view_usage,
+                        bool create_mip_level_views, VkImageView &out_view, VkImageViewType &out_type,
+                        VkImageView *out_mips, unsigned &out_mip_count)
+{
+	VkImageView image_view = VK_NULL_HANDLE;
+	VkImageView mip_views[16] = {};
+	unsigned mip_view_count = 0;
+	VkImageViewCreateInfo view_info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	view_info.image = image;
+	view_info.format = format;
+	view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	view_info.viewType = granite_image_view_type(layers, force_array);
+	view_info.subresourceRange.levelCount = levels;
+	view_info.subresourceRange.layerCount = layers;
+	const VkImageViewType default_view_type = view_info.viewType;
+
+	bool ok = granite_image_view_create(device, table, &view_info, view_usage, &image_view) != 0;
+	if (ok && create_mip_level_views)
+	{
+		if (view_info.subresourceRange.levelCount > 1)
+		{
+			if (view_info.subresourceRange.levelCount > 16)
+				ok = false;
+			else
+			{
+				VkImageUsageFlags usage = view_usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+				auto info = view_info;
+				for (unsigned level = 0; ok && level < view_info.subresourceRange.levelCount; level++)
+				{
+					info.subresourceRange.baseMipLevel = level;
+					info.subresourceRange.levelCount = 1;
+					VkImageView mip_view = VK_NULL_HANDLE;
+					if (!granite_image_view_create(device, table, &info, usage, &mip_view))
+						ok = false;
+					else
+						mip_views[mip_view_count++] = mip_view;
+				}
+			}
+		}
+	}
+	if (!ok)
+	{
+		if (image_view)
+			table->vkDestroyImageView(device, image_view, nullptr);
+		for (unsigned i = 0; i < mip_view_count; i++)
+			if (mip_views[i])
+				table->vkDestroyImageView(device, mip_views[i], nullptr);
+		return 0;
+	}
+	out_view = image_view;
+	out_type = default_view_type;
+	out_mip_count = mip_view_count;
+	for (unsigned i = 0; i < mip_view_count; i++)
+		out_mips[i] = mip_views[i];
+	return 1;
+}
 }

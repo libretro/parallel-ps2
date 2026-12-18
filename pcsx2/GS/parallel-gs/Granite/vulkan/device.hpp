@@ -136,7 +136,6 @@ public:
 	friend class Texture;
 	friend class DescriptorSetAllocator;
 	friend class Shader;
-	friend class ImageResourceHolder;
 
 	Device();
 	~Device();
@@ -635,7 +634,6 @@ private:
 	void init_workarounds();
 
 
-	bool allocate_image_memory(gs_vk_alloc_t *allocation, VkImage image, VkImageUsageFlags usage);
 
 	void promote_read_write_caches_to_read_only();
 };

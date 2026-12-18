@@ -39,6 +39,7 @@ static_assert(sizeof(granite_hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEAD
 #include "memory_select.h"
 #include "batch_composer.h"
 #include "buffer_create.h"
+#include "image_make.h"
 #include <algorithm>
 #include <limits>
 #include <string.h>
@@ -1469,122 +1470,6 @@ bool Device::create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceS
 	return true;
 }
 
-class ImageResourceHolder
-{
-public:
-	explicit ImageResourceHolder(Device *device_)
-		: device(device_)
-		, table(device_->get_device_table())
-	{
-	}
-
-	~ImageResourceHolder()
-	{
-		if (owned)
-			cleanup();
-	}
-
-	Device *device;
-	const VulkanDeviceTable &table;
-
-	VkImage image = VK_NULL_HANDLE;
-	CachedImageView image_view = {};
-	VkImageViewType default_view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
-	CachedImageView mip_views[ImageView::MaxMipViews] = {};
-	unsigned mip_view_count = 0;
-	gs_vk_alloc_t allocation = {};
-	bool owned = true;
-
-	VkImageViewType get_default_view_type() const
-	{
-		return default_view_type;
-	}
-
-	/* (image_create.c; the format asked about only for a storage image) */
-	VkImageUsageFlags view_usage_for(VkFormat format, VkImageUsageFlags usage) const
-	{
-		int storage = 1;
-		if (usage & VK_IMAGE_USAGE_STORAGE_BIT)
-		{
-			VkFormatProperties3 props3 = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
-			device->get_format_properties(format, &props3);
-			storage = (props3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) != 0;
-		}
-		return granite_image_view_usage(usage, storage);
-	}
-
-	bool create_default_views(const ImageCreateInfo &create_info, bool create_mip_level_views)
-	{
-		VkImageViewCreateInfo view_info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-
-		/* images are 2D */
-		VK_ASSERT(create_info.type == VK_IMAGE_TYPE_2D && create_info.depth == 1);
-		view_info.image = image;
-		view_info.format = create_info.format;
-		view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		view_info.viewType = granite_image_view_type(create_info.layers,
-		                                             (create_info.misc & IMAGE_MISC_FORCE_ARRAY_BIT) != 0);
-		view_info.subresourceRange.levelCount = create_info.levels;
-		view_info.subresourceRange.layerCount = create_info.layers;
-		default_view_type = view_info.viewType;
-
-		const VkImageUsageFlags view_usage = view_usage_for(create_info.format, create_info.usage);
-
-		if (!create_default_view(view_info, view_usage))
-			return false;
-
-		if (create_mip_level_views && !create_mip_views(view_info, view_usage))
-			return false;
-
-		return true;
-	}
-
-	bool create_mip_views(const VkImageViewCreateInfo &info, VkImageUsageFlags view_usage)
-	{
-		VK_ASSERT(info.subresourceRange.levelCount != VK_REMAINING_MIP_LEVELS);
-		if (info.subresourceRange.levelCount <= 1)
-			return true;
-		if (info.subresourceRange.levelCount > ImageView::MaxMipViews)
-			return false;
-
-		view_usage &= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-		auto view_info = info;
-
-		for (unsigned level = 0; level < info.subresourceRange.levelCount; level++)
-		{
-			view_info.subresourceRange.baseMipLevel = level;
-			view_info.subresourceRange.levelCount = 1;
-
-			CachedImageView mip_view = {};
-			if (!granite_image_view_create(device->get_device(), &table, &view_info, view_usage, &mip_view.view))
-				return false;
-			mip_views[mip_view_count++] = mip_view;
-		}
-
-		return true;
-	}
-
-	bool create_default_view(const VkImageViewCreateInfo &info, VkImageUsageFlags usage)
-	{
-		// Create the normal image view. This one contains every subresource.
-		return granite_image_view_create(device->get_device(), &table, &info, usage, &image_view.view) != 0;
-	}
-
-	void cleanup()
-	{
-		VkDevice vkdevice = device->get_device();
-
-		if (image_view.view)
-			table.vkDestroyImageView(vkdevice, image_view.view, nullptr);
-		for (unsigned i = 0; i < mip_view_count; i++)
-			if (mip_views[i].view)
-				table.vkDestroyImageView(vkdevice, mip_views[i].view, nullptr);
-
-		if (image)
-			table.vkDestroyImage(vkdevice, image, nullptr);
-	}
-};
-
 uint8_t *Device::begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload)
 {
 	const VkDeviceSize size = granite_image_upload_layout(info.format, info.type, info.width, info.height,
@@ -1624,41 +1509,6 @@ void Device::get_memory_budget(HeapBudget *budget)
 }
 
 
-bool Device::allocate_image_memory(gs_vk_alloc_t *allocation, VkImage image, VkImageUsageFlags usage)
-{
-	VkMemoryRequirements reqs;
-	table->vkGetImageMemoryRequirements(device, image, &reqs);
-
-	const uint32_t memory_type = granite_image_memory_type(&mem_props, reqs.memoryTypeBits);
-	if (memory_type == UINT32_MAX)
-	{
-		LOGE("Failed to find memory type.\n");
-		return false;
-	}
-
-	const AllocationMode mode = AllocationMode(granite_image_allocation_mode(usage));
-
-	{
-		LOCK_MEMORY();
-		if (!granite_device_allocator_allocate_image(&managers.memory, reqs.size, reqs.alignment, unsigned(mode), memory_type,
-		                                            image, allocation))
-		{
-			LOGE("Failed to allocate image memory (type %u, size: %u).\n",
-			     unsigned(memory_type), unsigned(reqs.size));
-			return false;
-		}
-	}
-
-	if (table->vkBindImageMemory(device, image, allocation->memory,
-	                             allocation->offset) != VK_SUCCESS)
-	{
-		LOGE("Failed to bind image memory.\n");
-		return false;
-	}
-
-	return true;
-}
-
 ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImageBuffer *staging_buffer)
 {
 	if (staging_buffer)
@@ -1669,8 +1519,6 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		unmap_host_buffer(*staging_buffer->buffer, MEMORY_ACCESS_WRITE_BIT);
 		staging_buffer->mapped = nullptr;
 	}
-
-	ImageResourceHolder holder(this);
 
 	VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
 	info.format = create_info.format;
@@ -1715,16 +1563,13 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		return ImageHandle(nullptr);
 	}
 
-	if (table->vkCreateImage(device, &info, nullptr, &holder.image) != VK_SUCCESS)
+	/* Made, its memory taken and bound: image_make.c */
+	VkImage image;
+	gs_vk_alloc_t allocation;
 	{
-		LOGE("Failed to create image in vkCreateImage.\n");
-		return ImageHandle(nullptr);
-	}
-
-	if (!allocate_image_memory(&holder.allocation, holder.image, info.usage))
-	{
-		LOGE("Failed to allocate memory for image.\n");
-		return ImageHandle(nullptr);
+		LOCK_MEMORY();
+		if (!granite_image_make(device, table, &managers.memory, &mem_props, &info, &image, &allocation))
+			return ImageHandle(nullptr);
 	}
 
 	auto tmpinfo = create_info;
@@ -1736,27 +1581,51 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 	                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) != 0;
 	bool create_mip_views = info.mipLevels > 1 && (create_info.misc & IMAGE_MISC_CREATE_PER_MIP_LEVEL_VIEWS_BIT) != 0;
 
-	VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
+	/* Its own views (image_make.c); images are 2D. The format is asked
+	 * about only for a storage image. */
+	granite_image_views views = {};
+	views.view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
 	if (has_view)
 	{
-		if (!holder.create_default_views(tmpinfo, create_mip_views))
+		VK_ASSERT(tmpinfo.type == VK_IMAGE_TYPE_2D && tmpinfo.depth == 1);
+		int storage = 1;
+		if (tmpinfo.usage & VK_IMAGE_USAGE_STORAGE_BIT)
 		{
+			VkFormatProperties3 props3 = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
+			get_format_properties(tmpinfo.format, &props3);
+			storage = (props3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT) != 0;
+		}
+		if (!granite_image_make_views(device, table, image, tmpinfo.format, tmpinfo.levels, tmpinfo.layers,
+		                              (tmpinfo.misc & IMAGE_MISC_FORCE_ARRAY_BIT) != 0,
+		                              granite_image_view_usage(tmpinfo.usage, storage), create_mip_views, &views))
+		{
+			granite_retired_image made = { image, allocation };
 			LOCK_MEMORY();
-			granite_device_allocator_free(&managers.memory, &holder.allocation);
+			granite_device_allocator_destroy_image(&managers.memory, &made);
 			return ImageHandle(nullptr);
 		}
-
-		view_type = holder.get_default_view_type();
 	}
 
-	ImageHandle handle(handle_pool.images.allocate(this, holder.image, holder.image_view, holder.allocation, tmpinfo, view_type));
-	if (handle)
+	const CachedImageView default_view = { views.view };
+	ImageHandle handle(handle_pool.images.allocate(this, image, default_view, allocation, tmpinfo, views.view_type));
+	if (!handle)
 	{
-		holder.owned = false;
-		if (has_view)
-		{
-			handle->get_view().set_mip_views(holder.mip_views, holder.mip_view_count);
-		}
+		/* (no room for the object: what was made goes now) */
+		if (views.view)
+			table->vkDestroyImageView(device, views.view, nullptr);
+		for (unsigned i = 0; i < views.mip_view_count; i++)
+			table->vkDestroyImageView(device, views.mip_views[i], nullptr);
+		granite_retired_image made = { image, allocation };
+		LOCK_MEMORY();
+		granite_device_allocator_destroy_image(&managers.memory, &made);
+		return ImageHandle(nullptr);
+	}
+	if (views.mip_view_count)
+	{
+		CachedImageView mip_views[GRANITE_IMAGE_MAX_MIP_VIEWS];
+		for (unsigned i = 0; i < views.mip_view_count; i++)
+			mip_views[i].view = views.mip_views[i];
+		handle->get_view().set_mip_views(mip_views, views.mip_view_count);
 	}
 
 	CommandBufferHandle transition_cmd;
