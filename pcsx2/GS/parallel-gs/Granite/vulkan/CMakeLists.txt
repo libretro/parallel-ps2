@@ -4,7 +4,6 @@ add_granite_internal_lib(granite-vulkan
         device.cpp device.hpp
         buffer_pool.c buffer_pool.h buffer_pool.hpp
         image.hpp
-        cookie.hpp
         cmd_pool.c cmd_pool.h
         sync_pool.c sync_pool.h
         descriptor_set.c descriptor_set.h descriptor_set.hpp

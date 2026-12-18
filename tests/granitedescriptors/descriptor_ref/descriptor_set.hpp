@@ -32,7 +32,7 @@
 #include "dynamic_array.hpp"
 #include <utility>
 #include <vector>
-#include "cookie.hpp"
+#include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
 
 namespace Vulkan

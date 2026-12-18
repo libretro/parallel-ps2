@@ -26,7 +26,7 @@
 #include "descriptor_binder.h"
 #include "program_pipelines.h"
 
-#include "cookie.hpp"
+#include "vulkan_common.hpp"
 #include "descriptor_set.hpp"
 #include "hash.h"
 #include "intrusive.hpp"

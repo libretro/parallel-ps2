@@ -28,7 +28,7 @@
 #include "granite_limits.h"
 #include <utility>
 #include <vector>
-#include "cookie.hpp"
+#include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
 #include "descriptor_set.h"
 #include "resource_layout.h"

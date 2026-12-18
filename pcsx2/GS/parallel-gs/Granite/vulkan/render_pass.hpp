@@ -23,7 +23,7 @@
 #pragma once
 
 #include "pipeline_records.h"
-#include "cookie.hpp"
+#include "vulkan_common.hpp"
 #include "hash.h"
 #include "image.hpp"
 #include "granite_limits.h"
