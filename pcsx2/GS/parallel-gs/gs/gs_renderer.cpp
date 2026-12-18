@@ -121,14 +121,7 @@ static void begin_region(Vulkan::CommandBuffer &cmd, const char *fmt, Args... ar
 	cmd.begin_region(label);
 }
 
-/* Ranges pushed in increasing order, merged where one continues the last.
- * A push that does not continue it hands the merged range back (true) in
- * out_offset/out_range and starts a new one; flush hands back the last. */
-struct RangeMerger
-{
-	VkDeviceSize merged_offset;
-	VkDeviceSize merged_range;
-};
+static_assert(sizeof(VkDeviceSize) == sizeof(uint64_t), "a VkDeviceSize is the merger's uint64_t");
 
 /* (the C helpers in pgs_util.c, from the renderer's structs) */
 static inline uint32_t copy_pipeline_key(const CopyDescriptor &desc)
@@ -145,43 +138,6 @@ static inline bool instance_might_field_render(const RenderPass &rp, uint32_t in
 {
 	return pgs_instance_might_field_render(rp.instances[instance].base_y, rp.instances[instance].coarse_tiles_height,
 	                                       rp.coarse_tile_size_log2) != 0;
-}
-
-static void range_merger_init(RangeMerger *m)
-{
-	m->merged_offset = 0;
-	m->merged_range = 0;
-}
-
-static bool range_merger_push(RangeMerger *m, VkDeviceSize new_offset, VkDeviceSize new_range,
-                              VkDeviceSize *out_offset, VkDeviceSize *out_range)
-{
-	if (!m->merged_range)
-	{
-		m->merged_offset = new_offset;
-		m->merged_range = new_range;
-		return false;
-	}
-	if (m->merged_offset + m->merged_range == new_offset)
-	{
-		m->merged_range += new_range;
-		return false;
-	}
-	*out_offset = m->merged_offset;
-	*out_range = m->merged_range;
-	m->merged_offset = new_offset;
-	m->merged_range = new_range;
-	return true;
-}
-
-static bool range_merger_flush(RangeMerger *m, VkDeviceSize *out_offset, VkDeviceSize *out_range)
-{
-	if (!m->merged_range)
-		return false;
-	*out_offset = m->merged_offset;
-	*out_range = m->merged_range;
-	m->merged_range = 0;
-	return true;
 }
 
 void GSRenderer::init_phase_lut(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2)
@@ -2097,7 +2053,7 @@ void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &d
                              uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
                              uint32_t block_size)
 {
-	RangeMerger merger;
+	pgs_range_merger merger;
 	VkDeviceSize offset, range;
 	uint32_t bits;
 	unsigned bit = 0, run = 0;
@@ -2107,7 +2063,7 @@ void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &d
 	 * merger joins what touches; each word cleared once walked. A range
 	 * the merger hands out is copied, and its super-sampling state, which
 	 * the CPU's pixels clobber, invalidated. */
-	range_merger_init(&merger);
+	pgs_range_merger_init(&merger);
 	for (i = first_word; i < num_words; i++)
 	{
 		bits = masks[i];
@@ -2115,12 +2071,12 @@ void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &d
 		for (; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
 		{
 			run = pgs_bits_lowest_run(bits, &bit);
-			if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * block_size, VkDeviceSize(run) * block_size,
+			if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * block_size, VkDeviceSize(run) * block_size,
 			                      &offset, &range))
 				copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
 		}
 	}
-	if (range_merger_flush(&merger, &offset, &range))
+	if (pgs_range_merger_flush(&merger, &offset, &range))
 		copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
 }
 
@@ -2727,14 +2683,14 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
 	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 				VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_READ_BIT);
 	{
-		RangeMerger merger;
+		pgs_range_merger merger;
 		VkDeviceSize offset, range;
 		uint32_t x, y, slice, page_index, page_offset;
 		const uint32_t pages = z_rect.page_width * z_rect.page_height;
 		uint32_t p;
 		bool more;
 
-		range_merger_init(&merger);
+		pgs_range_merger_init(&merger);
 		for (p = 0; p <= pages; p++)
 		{
 			if (p < pages)
@@ -2743,10 +2699,10 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
 				x = p % z_rect.page_width;
 				page_index = z_rect.base_page + y * z_rect.page_stride + x;
 				page_offset = (page_index * PGS_PAGE_ALIGNMENT_BYTES) & (vram_size - 1);
-				more = range_merger_push(&merger, page_offset, PGS_PAGE_ALIGNMENT_BYTES, &offset, &range);
+				more = pgs_range_merger_push(&merger, page_offset, PGS_PAGE_ALIGNMENT_BYTES, &offset, &range);
 			}
 			else
-				more = range_merger_flush(&merger, &offset, &range);
+				more = pgs_range_merger_flush(&merger, &offset, &range);
 			if (!more)
 				continue;
 			for (slice = 0; slice < num_vram_slices; slice++)
@@ -4026,11 +3982,11 @@ void GSRenderer::flush_transfer()
 
 	// Prepare atomic buffer for a new linked list setup.
 	{
-		RangeMerger merger;
+		pgs_range_merger merger;
 		VkDeviceSize offset, range;
 		uint32_t bits;
 		unsigned bit = 0, run = 0;
-		range_merger_init(&merger);
+		pgs_range_merger_init(&merger);
 
 		cmd.begin_region("reset-vram-copy-state");
 		// Reset atomic counter.
@@ -4046,14 +4002,14 @@ void GSRenderer::flush_transfer()
 			for (bits = vram_copy_write_pages[i]; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
 			{
 				run = pgs_bits_lowest_run(bits, &bit);
-				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
+				if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
 				                      &offset, &range))
 					cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
 			}
 			vram_copy_write_pages[i] = 0;
 		}
 
-		if (range_merger_flush(&merger, &offset, &range))
+		if (pgs_range_merger_flush(&merger, &offset, &range))
 			cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
 		cmd.end_region();
 	}
@@ -4061,26 +4017,26 @@ void GSRenderer::flush_transfer()
 	// Upper half of VRAM is reserved for read-only caching.
 	{
 		VkDeviceSize read_only_offset = buffers.gpu->get_create_info().size / 2;
-		RangeMerger merger;
+		pgs_range_merger merger;
 		VkDeviceSize offset, range;
 		uint32_t bits;
 		unsigned bit = 0, run = 0;
 
-		range_merger_init(&merger);
+		pgs_range_merger_init(&merger);
 		cmd.begin_region("shadow-vram-cache");
 		for (size_t i = 0, n = sync_vram_shadow_pages.size(); i < n; i++)
 		{
 			for (bits = sync_vram_shadow_pages[i]; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
 			{
 				run = pgs_bits_lowest_run(bits, &bit);
-				if (range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
+				if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
 				                      &offset, &range))
 					cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
 			}
 			sync_vram_shadow_pages[i] = 0;
 		}
 
-		if (range_merger_flush(&merger, &offset, &range))
+		if (pgs_range_merger_flush(&merger, &offset, &range))
 			cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
 		cmd.end_region();
 	}

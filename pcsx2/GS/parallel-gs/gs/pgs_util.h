@@ -407,6 +407,21 @@ int pgs_deduce_color_feedback_mode(const VertexPosition *pos, const VertexAttrib
  * instead of bit by bit. */
 unsigned pgs_bits_lowest_run(uint32_t bits, unsigned *first);
 
+/* Ranges pushed in increasing order, merged where one continues the last.
+ * A push that does not continue it hands the merged range back (1) in
+ * *@out_offset and *@out_range and starts a new one; flush hands back the
+ * last (1), or has none (0). */
+typedef struct pgs_range_merger
+{
+	uint64_t merged_offset;
+	uint64_t merged_range;
+} pgs_range_merger;
+
+void pgs_range_merger_init(pgs_range_merger *m);
+int pgs_range_merger_push(pgs_range_merger *m, uint64_t offset, uint64_t range, uint64_t *out_offset,
+	uint64_t *out_range);
+int pgs_range_merger_flush(pgs_range_merger *m, uint64_t *out_offset, uint64_t *out_range);
+
 /* The first of @num_words words of @masks with a bit set, or @num_words */
 size_t pgs_mask_first_set_word(const uint32_t *masks, size_t num_words);
 

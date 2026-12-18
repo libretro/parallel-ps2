@@ -1,8 +1,10 @@
 /* pgs_bits_lowest_run (pgs_util.c) walking a page mask run by run,
  * against the bit-by-bit walk the renderer's page fills and shadow copies
  * did (gs_renderer.cpp before it): random masks of every density, words
- * all set and all clear among them, pushed through the renderer's range
- * merger (copied here) must give the same ranges in the same order; and
+ * all set and all clear among them: the run walk through
+ * pgs_range_merger (pgs_util.c) must give the ranges the bit walk gave
+ * through the renderer's merger as it was (copied here), in the same
+ * order; and
  * pgs_mask_first_set_word the first word with a bit set. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +15,10 @@
 
 using ParallelGS::pgs_bits_lowest_run;
 using ParallelGS::pgs_mask_first_set_word;
+using ParallelGS::pgs_range_merger;
+using ParallelGS::pgs_range_merger_init;
+using ParallelGS::pgs_range_merger_push;
+using ParallelGS::pgs_range_merger_flush;
 
 static uint64_t s_rng = 0x9e3779b97f4a7c15ull ^ 0xb175;
 static uint64_t rnd64(void)
@@ -59,9 +65,12 @@ int main(int argc, char **argv)
 		uint32_t words[8];
 		const unsigned count = 1 + rnd64() % 8;
 		std::vector<uint64_t> a, b;
-		Merger ma = { 0, 0 }, mb = { 0, 0 };
+		Merger ma = { 0, 0 };
+		pgs_range_merger mb;
+		uint64_t o, r;
 		for (unsigned i = 0; i < count; i++)
 			words[i] = random_word();
+		pgs_range_merger_init(&mb);
 		for (unsigned i = 0; i < count; i++)
 		{
 			uint32_t bits;
@@ -83,10 +92,18 @@ int main(int argc, char **argv)
 						printf("FAIL run %u: %08x -> bit %u run %u\n", it, bits, bit, run);
 					break;
 				}
-				push(&mb, (uint64_t)(i * 32 + bit) * 8192, (uint64_t)run * 8192, b);
+				if (pgs_range_merger_push(&mb, (uint64_t)(i * 32 + bit) * 8192, (uint64_t)run * 8192, &o, &r))
+				{
+					b.push_back(o);
+					b.push_back(r);
+				}
 			}
 		}
-		flush(&mb, b);
+		if (pgs_range_merger_flush(&mb, &o, &r))
+		{
+			b.push_back(o);
+			b.push_back(r);
+		}
 		if (a != b && fails++ < 10)
 			printf("FAIL ranges %u\n", it);
 		{

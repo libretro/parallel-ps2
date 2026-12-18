@@ -1681,3 +1681,40 @@ size_t pgs_mask_first_set_word(const uint32_t *masks, size_t num_words)
 			break;
 	return i;
 }
+
+void pgs_range_merger_init(pgs_range_merger *m)
+{
+	m->merged_offset = 0;
+	m->merged_range = 0;
+}
+
+int pgs_range_merger_push(pgs_range_merger *m, uint64_t offset, uint64_t range, uint64_t *out_offset,
+	uint64_t *out_range)
+{
+	if (!m->merged_range)
+	{
+		m->merged_offset = offset;
+		m->merged_range = range;
+		return 0;
+	}
+	if (m->merged_offset + m->merged_range == offset)
+	{
+		m->merged_range += range;
+		return 0;
+	}
+	*out_offset = m->merged_offset;
+	*out_range = m->merged_range;
+	m->merged_offset = offset;
+	m->merged_range = range;
+	return 1;
+}
+
+int pgs_range_merger_flush(pgs_range_merger *m, uint64_t *out_offset, uint64_t *out_range)
+{
+	if (!m->merged_range)
+		return 0;
+	*out_offset = m->merged_offset;
+	*out_range = m->merged_range;
+	m->merged_range = 0;
+	return 1;
+}
