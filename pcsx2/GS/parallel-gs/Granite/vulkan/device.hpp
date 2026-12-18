@@ -401,7 +401,12 @@ private:
 
 	struct Managers
 	{
-		DeviceAllocator memory;
+		/* memory_allocator.h, zeroed until set up and let go last */
+		struct Memory : granite_device_allocator
+		{
+			Memory() : granite_device_allocator() {}
+			~Memory() { granite_device_allocator_deinit(this); }
+		} memory;
 		/* sync_pool.h, zeroed until set up and let go with the device */
 		struct SyncPool : granite_sync_pool
 		{

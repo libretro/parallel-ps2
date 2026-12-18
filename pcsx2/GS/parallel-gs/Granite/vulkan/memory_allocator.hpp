@@ -55,13 +55,10 @@ enum MemoryAccessFlag : uint32_t
 };
 using MemoryAccessFlags = uint32_t;
 
-class DeviceAllocator;
-
+/* A piece of device memory memory_allocator.c handed out (alloc, its
+ * gs_vk_alloc_t, is what the allocator's calls take) */
 struct DeviceAllocation
 {
-	friend class DeviceAllocator;
-
-public:
 	inline VkDeviceMemory get_memory() const
 	{
 		return alloc.memory;
@@ -83,68 +80,10 @@ public:
 		return alloc.type;
 	}
 
-	inline void free_immediate(DeviceAllocator &allocator);
-
-private:
 	gs_vk_alloc_t alloc = {};
 };
 
 typedef granite_heap_budget HeapBudget;
-
-class DeviceAllocator
-{
-public:
-	/* (in device.cpp: what it takes from the device) */
-	void init(Device *device);
-	~DeviceAllocator()
-	{
-		granite_device_allocator_deinit(&allocator);
-	}
-
-	bool allocate_generic_memory(VkDeviceSize size, VkDeviceSize alignment, AllocationMode mode,
-	                             uint32_t memory_type, DeviceAllocation *alloc)
-	{
-		return granite_device_allocator_allocate_buffer(&allocator, size, alignment, unsigned(mode), memory_type,
-		                                                &alloc->alloc) != 0;
-	}
-	bool allocate_image_memory(VkDeviceSize size, VkDeviceSize alignment, AllocationMode mode,
-	                           uint32_t memory_type, VkImage image, DeviceAllocation *alloc)
-	{
-		return granite_device_allocator_allocate_image(&allocator, size, alignment, unsigned(mode), memory_type,
-		                                               image, &alloc->alloc) != 0;
-	}
-	void free(DeviceAllocation &alloc)
-	{
-		granite_device_allocator_free(&allocator, &alloc.alloc);
-	}
-
-	/* Empty blocks back to the driver. */
-	void garbage_collect()
-	{
-		granite_device_allocator_garbage_collect(&allocator);
-	}
-	void *map_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length)
-	{
-		return granite_device_allocator_map(&allocator, &alloc.alloc, flags, offset, length);
-	}
-	void unmap_memory(const DeviceAllocation &alloc, MemoryAccessFlags flags, VkDeviceSize offset, VkDeviceSize length)
-	{
-		granite_device_allocator_unmap(&allocator, &alloc.alloc, flags, offset, length);
-	}
-
-	void get_memory_budget(HeapBudget *heaps)
-	{
-		granite_device_allocator_get_budget(&allocator, heaps);
-	}
-
-private:
-	granite_device_allocator allocator = {};
-};
-
-inline void DeviceAllocation::free_immediate(DeviceAllocator &allocator)
-{
-	allocator.free(*this);
-}
 
 // Avoid cross-dependency in header.
 class Buffer;

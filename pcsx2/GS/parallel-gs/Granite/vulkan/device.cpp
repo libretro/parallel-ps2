@@ -184,19 +184,19 @@ void Device::add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipel
 
 void *Device::map_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	void *host = managers.memory.map_memory(buffer.get_allocation(), access, 0, buffer.get_create_info().size);
+	void *host = granite_device_allocator_map(&managers.memory, &buffer.get_allocation().alloc, access, 0, buffer.get_create_info().size);
 	return host;
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	managers.memory.unmap_memory(buffer.get_allocation(), access, 0, buffer.get_create_info().size);
+	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation().alloc, access, 0, buffer.get_create_info().size);
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access, VkDeviceSize offset, VkDeviceSize length)
 {
 	VK_ASSERT(offset + length <= buffer.get_create_info().size);
-	managers.memory.unmap_memory(buffer.get_allocation(), access, offset, length);
+	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation().alloc, access, offset, length);
 }
 
 Shader *Device::request_shader(const uint32_t *data, size_t size, const ResourceLayout *layout)
@@ -520,7 +520,10 @@ void Device::set_context(const granite_context &context)
 	init_timeline_semaphores();
 	init_frame_contexts(2); // By default, regular double buffer between CPU and GPU.
 
-	managers.memory.init(this);
+	granite_device_allocator_init(&managers.memory, device, gpu, table, &mem_props,
+	                              gpu_props.limits.nonCoherentAtomSize,
+	                              ext.memory_priority_features.memoryPriority,
+	                              ext.vk12_features.bufferDeviceAddress, ext.supports_memory_budget);
 	granite_sync_pool_init(&managers.sync, device, table->vkCreateFence, table->vkDestroyFence,
 	                       table->vkCreateSemaphore, table->vkDestroySemaphore);
 	managers.ubo.init(this, 256 * 1024, std::max<VkDeviceSize>(16u, gpu_props.limits.minUniformBufferOffsetAlignment),
@@ -1263,7 +1266,7 @@ void Device::wait_idle_nolock()
 
 	{
 		LOCK_MEMORY();
-		managers.memory.garbage_collect();
+		granite_device_allocator_garbage_collect(&managers.memory);
 	}
 }
 
@@ -1433,7 +1436,7 @@ void Device::PerFrame::begin()
 	retire_deferred<VkSemaphore>(d.recycled_semaphores, handed_back_semaphores,
 	                [&](VkSemaphore semaphore) { granite_sync_pool_recycle_semaphore(&managers.sync, semaphore); });
 	retire_deferred<DeviceAllocation>(d.allocations, allocations,
-	                [&](DeviceAllocation &alloc) { alloc.free_immediate(managers.memory); });
+	                [&](DeviceAllocation &alloc) { granite_device_allocator_free(&managers.memory, &alloc.alloc); });
 }
 
 Device::PerFrame::~PerFrame()
@@ -1611,7 +1614,7 @@ uint8_t *Device::begin_image_upload(const ImageCreateInfo &info, InitialImageBuf
 void Device::get_memory_budget(HeapBudget *budget)
 {
 	LOCK_MEMORY();
-	managers.memory.get_memory_budget(budget);
+	granite_device_allocator_get_budget(&managers.memory, budget);
 }
 
 
@@ -1631,7 +1634,8 @@ bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, 
 
 	{
 		LOCK_MEMORY();
-		if (!managers.memory.allocate_image_memory(reqs.size, reqs.alignment, mode, memory_type, image, allocation))
+		if (!granite_device_allocator_allocate_image(&managers.memory, reqs.size, reqs.alignment, unsigned(mode), memory_type,
+		                                            image, &allocation->alloc))
 		{
 			LOGE("Failed to allocate image memory (type %u, size: %u).\n",
 			     unsigned(memory_type), unsigned(reqs.size));
@@ -1732,7 +1736,7 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		if (!holder.create_default_views(tmpinfo, create_mip_views))
 		{
 			LOCK_MEMORY();
-			holder.allocation.free_immediate(managers.memory);
+			granite_device_allocator_free(&managers.memory, &holder.allocation.alloc);
 			return ImageHandle(nullptr);
 		}
 
@@ -1877,8 +1881,9 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 
 	{
 		LOCK_MEMORY();
-		if (!managers.memory.allocate_generic_memory(reqs.memoryRequirements.size, reqs.memoryRequirements.alignment,
-		                                            mode, memory_type, &allocation))
+		if (!granite_device_allocator_allocate_buffer(&managers.memory, reqs.memoryRequirements.size,
+		                                              reqs.memoryRequirements.alignment, unsigned(mode), memory_type,
+		                                              &allocation.alloc))
 		{
 
 			/* the linked domains are scarce: on to host or device memory */
@@ -1892,8 +1897,9 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 			                                                  reqs.memoryRequirements.memoryTypeBits);
 
 			if (memory_type == UINT32_MAX || fallback_domain == domain ||
-			    !managers.memory.allocate_generic_memory(reqs.memoryRequirements.size, reqs.memoryRequirements.alignment,
-			                                            mode, memory_type, &allocation))
+			    !granite_device_allocator_allocate_buffer(&managers.memory, reqs.memoryRequirements.size,
+			                                              reqs.memoryRequirements.alignment, unsigned(mode), memory_type,
+			                                              &allocation.alloc))
 			{
 				LOGE("Failed to allocate fallback memory.\n");
 				table->vkDestroyBuffer(device, buffer, nullptr);
@@ -1906,7 +1912,7 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	{
 		{
 			LOCK_MEMORY();
-			allocation.free_immediate(managers.memory);
+			granite_device_allocator_free(&managers.memory, &allocation.alloc);
 		}
 
 		table->vkDestroyBuffer(device, buffer, nullptr);
@@ -1942,11 +1948,11 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	{
 		void *ptr = nullptr;
 		if (granite_memory_type_host_visible(&mem_props, memory_type))
-			ptr = managers.memory.map_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
+			ptr = granite_device_allocator_map(&managers.memory, &allocation.alloc, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
 		if (ptr)
 		{
 			memset(ptr, 0, create_info.size);
-			managers.memory.unmap_memory(allocation, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
+			granite_device_allocator_unmap(&managers.memory, &allocation.alloc, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
 		}
 		else
 		{
@@ -2144,19 +2150,6 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
 	get_subgroup_caps(&caps);
 	return granite_subgroup_size_supported(&caps, subgroup_full_group, subgroup_minimum_size_log2,
 	                                       subgroup_maximum_size_log2, stage) != 0;
-}
-
-/* --- what the device allocator (memory_allocator.c) takes from the device */
-
-void DeviceAllocator::init(Device *device)
-{
-	const auto &features = device->get_device_features();
-	granite_device_allocator_init(&allocator, device->get_device(), device->get_physical_device(),
-	                              &device->get_device_table(), &device->get_memory_properties(),
-	                              device->get_gpu_properties().limits.nonCoherentAtomSize,
-	                              features.memory_priority_features.memoryPriority,
-	                              features.vk12_features.bufferDeviceAddress,
-	                              features.supports_memory_budget);
 }
 
 /* --- views and samplers ------------------------------------------------ */
