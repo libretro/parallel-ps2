@@ -56,6 +56,10 @@ static void VKAPI_CALL f_destroy_buffer(VkDevice, VkBuffer buffer, const VkAlloc
 {
 	log4(3, (uint64_t)(uintptr_t)buffer, 0, 0);
 }
+static void VKAPI_CALL f_destroy_image(VkDevice, VkImage image, const VkAllocationCallbacks *)
+{
+	log4(11, (uint64_t)(uintptr_t)image, 0, 0);
+}
 static VkResult VKAPI_CALL f_bind(VkDevice, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset)
 {
 	log4(4, (uint64_t)(uintptr_t)buffer, (uint64_t)(uintptr_t)memory, offset);
@@ -161,6 +165,7 @@ int main()
 	table.vkCreateBuffer = f_create_buffer;
 	table.vkGetBufferMemoryRequirements2 = f_reqs2;
 	table.vkDestroyBuffer = f_destroy_buffer;
+	table.vkDestroyImage = f_destroy_image;
 	table.vkBindBufferMemory = f_bind;
 	table.vkGetBufferDeviceAddress = f_bda;
 	table.vkAllocateMemory = f_allocate;
@@ -231,9 +236,45 @@ int main()
 				made++;
 				if (buf.alloc.type != (uint32_t)granite_find_memory_type_for_domain(&props, type, domain, req_bits))
 					fallbacks++;
-				if (rnd_n(2))
-					for (side = 0; side < 2; side++)
-						granite_device_allocator_free(&alloc[side], &a[side]);
+				/* handed back: destroyed then freed, as the device's
+				 * separate lists did, against the one call; as a buffer,
+				 * or as an image over the same memory, or the memory
+				 * not its own */
+				const unsigned how = rnd_n(4);
+				if (how)
+				{
+					const int as_image = how == 2;
+					const int own = how != 3;
+					side = 0;
+					if (as_image)
+						table.vkDestroyImage(device, (VkImage)(uintptr_t)old_buffer, nullptr);
+					else
+						table.vkDestroyBuffer(device, old_buffer, nullptr);
+					if (own)
+						granite_device_allocator_free(&alloc[0], &a[0]);
+					side = 1;
+					if (as_image)
+					{
+						granite_retired_image ri = { (VkImage)(uintptr_t)buf.buffer, buf.alloc };
+						if (!own)
+							memset(&ri.alloc, 0, sizeof(ri.alloc));
+						granite_device_allocator_destroy_image(&alloc[1], &ri);
+						CHECK(ri.image == VK_NULL_HANDLE && ri.alloc.memory == VK_NULL_HANDLE, "case %u: image left", cases);
+					}
+					else
+					{
+						granite_retired_buffer rb = { buf.buffer, buf.alloc };
+						if (!own)
+							memset(&rb.alloc, 0, sizeof(rb.alloc));
+						granite_device_allocator_destroy_buffer(&alloc[1], &rb);
+						CHECK(rb.buffer == VK_NULL_HANDLE && rb.alloc.memory == VK_NULL_HANDLE, "case %u: buffer left",
+						      cases);
+					}
+					if (!own) /* (freed on both sides, to keep the heaps alike) */
+						for (side = 0; side < 2; side++)
+							granite_device_allocator_free(&alloc[side], &a[side]);
+					CHECK(calls[0] == calls[1], "case %u: handing back differs", cases);
+				}
 			}
 			else
 			{

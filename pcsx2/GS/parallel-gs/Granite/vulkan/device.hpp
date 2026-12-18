@@ -484,7 +484,6 @@ private:
 			granite_deferred_node **tail = &head;
 		};
 
-		Retired allocations;
 		Retired destroyed_framebuffers;
 		Retired destroyed_image_views;
 		Retired destroyed_buffer_views;
@@ -507,7 +506,6 @@ private:
 	struct Deferred
 	{
 		/* (deferred_list.c: each holding values of one type, copied in) */
-		granite_deferred_list allocations;
 		granite_deferred_list destroyed_framebuffers;
 		granite_deferred_list destroyed_image_views;
 		granite_deferred_list destroyed_buffer_views;
@@ -603,8 +601,8 @@ private:
 	VkResult submit_batches(VkQueue queue, VkFence fence);
 	VkResult queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence);
 
-	void destroy_buffer(VkBuffer buffer);
-	void destroy_image(VkImage image);
+	void destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc);
+	void destroy_image(VkImage image, const gs_vk_alloc_t &alloc);
 	void destroy_image_view(const CachedImageView &view);
 public:
 	/* (all zero again after; nothing for one all zero) */
@@ -613,7 +611,6 @@ private:
 	void destroy_framebuffer(VkFramebuffer framebuffer);
 	void destroy_semaphore(VkSemaphore semaphore);
 	void recycle_semaphore(VkSemaphore semaphore);
-	void free_memory(const gs_vk_alloc_t &alloc);
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
 	void flush_frame_nolock();

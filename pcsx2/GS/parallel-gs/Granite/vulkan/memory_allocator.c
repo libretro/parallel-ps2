@@ -165,6 +165,22 @@ void granite_device_allocator_free(granite_device_allocator *allocator, gs_vk_al
 	memset(alloc, 0, sizeof(*alloc));
 }
 
+void granite_device_allocator_destroy_buffer(granite_device_allocator *allocator, granite_retired_buffer *retired)
+{
+	if (retired->buffer != VK_NULL_HANDLE)
+		allocator->table->vkDestroyBuffer(allocator->device, retired->buffer, NULL);
+	retired->buffer = VK_NULL_HANDLE;
+	granite_device_allocator_free(allocator, &retired->alloc);
+}
+
+void granite_device_allocator_destroy_image(granite_device_allocator *allocator, granite_retired_image *retired)
+{
+	if (retired->image != VK_NULL_HANDLE)
+		allocator->table->vkDestroyImage(allocator->device, retired->image, NULL);
+	retired->image = VK_NULL_HANDLE;
+	granite_device_allocator_free(allocator, &retired->alloc);
+}
+
 void granite_device_allocator_garbage_collect(granite_device_allocator *allocator)
 {
 	if (allocator->initialized)

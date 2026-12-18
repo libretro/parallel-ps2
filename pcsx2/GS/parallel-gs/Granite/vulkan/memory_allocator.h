@@ -69,6 +69,20 @@ typedef struct granite_device_allocator
 	int initialized;
 } granite_device_allocator;
 
+/* A buffer or image handed back with its memory, to go together once
+ * the GPU is done with them (alloc all zero: memory not its own). */
+typedef struct granite_retired_buffer
+{
+	VkBuffer buffer;
+	gs_vk_alloc_t alloc;
+} granite_retired_buffer;
+
+typedef struct granite_retired_image
+{
+	VkImage image;
+	gs_vk_alloc_t alloc;
+} granite_retired_image;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -93,6 +107,9 @@ int granite_device_allocator_allocate_image(granite_device_allocator *allocator,
 	VkDeviceSize alignment, unsigned mode, uint32_t memory_type, VkImage image, gs_vk_alloc_t *alloc);
 /* Frees and clears; nothing for one all zero. */
 void granite_device_allocator_free(granite_device_allocator *allocator, gs_vk_alloc_t *alloc);
+/* Destroyed, then its memory freed and cleared. */
+void granite_device_allocator_destroy_buffer(granite_device_allocator *allocator, granite_retired_buffer *retired);
+void granite_device_allocator_destroy_image(granite_device_allocator *allocator, granite_retired_image *retired);
 /* Empty blocks back to the driver. */
 void granite_device_allocator_garbage_collect(granite_device_allocator *allocator);
 
