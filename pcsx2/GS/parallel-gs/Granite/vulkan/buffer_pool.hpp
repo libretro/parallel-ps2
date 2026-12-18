@@ -27,8 +27,8 @@
 #include "buffer_pool.h"
 
 /* The device's upload blocks: buffer_pool.c decides which block a
- * request gets and which are kept, and carves them; these classes hold
- * the buffers (their methods in device.cpp). */
+ * request gets and which are kept, and carves them; a block holds its
+ * buffer (the device makes and recycles them, device.cpp). */
 
 namespace Vulkan
 {
@@ -53,33 +53,11 @@ public:
 	VkDeviceSize get_size() const { return size; }
 
 private:
-	friend class BufferPool;
+	friend class Device;
 	Util::IntrusivePtr<Buffer> buffer;
 	VkDeviceSize offset = 0;
 	VkDeviceSize alignment = 0;
 	VkDeviceSize size = 0;
 	uint8_t *mapped = nullptr;
-};
-
-class BufferPool
-{
-public:
-	~BufferPool();
-	void init(Device *device, VkDeviceSize block_size, VkDeviceSize alignment, VkBufferUsageFlags usage);
-	void reset();
-	void set_max_retained_blocks(size_t max_blocks);
-
-	VkDeviceSize get_block_size() const
-	{
-		return pool.block_size;
-	}
-
-	BufferBlock request_block(VkDeviceSize minimum_size);
-	void recycle_block(BufferBlock &block);
-
-private:
-	Device *device = nullptr;
-	granite_buffer_pool pool = {};
-	BufferBlock make_block(Util::IntrusivePtr<Buffer> buffer, VkDeviceSize size);
 };
 }

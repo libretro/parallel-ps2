@@ -413,8 +413,26 @@ private:
 			SyncPool() : granite_sync_pool() {}
 			~SyncPool() { granite_sync_pool_deinit(this); }
 		} sync;
-		BufferPool ubo, staging;
+		/* buffer_pool.h, the uniform and the staging blocks: emptied by
+		 * wait_idle, let go with the device */
+		struct UploadPool : granite_buffer_pool
+		{
+			UploadPool() : granite_buffer_pool() {}
+			~UploadPool() { granite_buffer_pool_deinit(this); }
+		} ubo, staging;
 	};
+	/* @block handed back (to @pool, or to @recycle when it was used) and
+	 * one of at least @size taken in its place (none for 0) */
+	void request_block(BufferBlock &block, VkDeviceSize size, granite_buffer_pool &pool,
+	                   std::vector<BufferBlock> &recycle);
+	/* A block of @pool's of at least @minimum_size, kept or made */
+	BufferBlock request_pool_block(granite_buffer_pool &pool, VkDeviceSize minimum_size);
+	/* @block back to @pool (kept if it has room), emptied */
+	void recycle_pool_block(granite_buffer_pool &pool, BufferBlock &block);
+	BufferBlock make_pool_block(const granite_buffer_pool &pool, BufferHandle buffer, VkDeviceSize size);
+	/* (a kept block's buffer let go, @pool emptied) */
+	static void clear_pool(granite_buffer_pool &pool);
+
 	Managers managers;
 
 	struct

@@ -526,19 +526,21 @@ void Device::set_context(const granite_context &context)
 	                              ext.vk12_features.bufferDeviceAddress, ext.supports_memory_budget);
 	granite_sync_pool_init(&managers.sync, device, table->vkCreateFence, table->vkDestroyFence,
 	                       table->vkCreateSemaphore, table->vkDestroySemaphore);
-	managers.ubo.init(this, 256 * 1024, std::max<VkDeviceSize>(16u, gpu_props.limits.minUniformBufferOffsetAlignment),
-	                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+	granite_buffer_pool_init(&managers.ubo, 256 * 1024,
+	                         std::max<VkDeviceSize>(16u, gpu_props.limits.minUniformBufferOffsetAlignment),
+	                         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+	granite_buffer_pool_init(&managers.staging, 64 * 1024,
+	                         std::max<VkDeviceSize>(gpu_props.limits.minStorageBufferOffsetAlignment,
+	                                                std::max<VkDeviceSize>(16u, gpu_props.limits.optimalBufferCopyOffsetAlignment)),
+	                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
-	managers.staging.init(this, 64 * 1024,
-	                      std::max<VkDeviceSize>(gpu_props.limits.minStorageBufferOffsetAlignment,
-	                                             std::max<VkDeviceSize>(16u, gpu_props.limits.optimalBufferCopyOffsetAlignment)),
-	                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-
-	managers.ubo.set_max_retained_blocks(64);
-	/* Host uploads a frame run to a few megabytes (a game streaming its
+	/* (all they keep, made now: recycling never grows the lists) Host
+	 * uploads a frame run to a few megabytes (a game streaming its
 	 * textures every frame); the blocks they take come back for the next
 	 * frame rather than being made again past the first two megabytes. */
-	managers.staging.set_max_retained_blocks(256);
+	if (!granite_buffer_pool_set_max_retained_blocks(&managers.ubo, 64) ||
+	    !granite_buffer_pool_set_max_retained_blocks(&managers.staging, 256))
+		LOGE("No room for the retained buffer blocks.\n");
 
 	init_stock_samplers();
 }
@@ -579,27 +581,27 @@ void Device::init_stock_samplers()
 	}
 }
 
-static void request_block(Device &device, BufferBlock &block, VkDeviceSize size,
-                          BufferPool &pool, std::vector<BufferBlock> &recycle)
+void Device::request_block(BufferBlock &block, VkDeviceSize size, granite_buffer_pool &pool,
+                           std::vector<BufferBlock> &recycle)
 {
 	if (block.is_mapped())
-		block.unmap(device);
+		block.unmap(*this);
 
 	/* A block larger than the pool's goes back as well: the pool keeps
 	 * what fits its budget. */
 	if (block.get_offset() == 0)
 	{
-		if (block.get_size() >= pool.get_block_size())
-			pool.recycle_block(block);
+		if (block.get_size() >= pool.block_size)
+			recycle_pool_block(pool, block);
 	}
 	else
 	{
-		if (block.get_size() >= pool.get_block_size())
+		if (block.get_size() >= pool.block_size)
 			recycle.push_back(block);
 	}
 
 	if (size)
-		block = pool.request_block(size);
+		block = request_pool_block(pool, size);
 	else
 		block = {};
 }
@@ -612,7 +614,7 @@ void Device::request_uniform_block(BufferBlock &block, VkDeviceSize size)
 
 void Device::request_uniform_block_nolock(BufferBlock &block, VkDeviceSize size)
 {
-	request_block(*this, block, size, managers.ubo, frame().ubo_blocks);
+	request_block(block, size, managers.ubo, frame().ubo_blocks);
 }
 
 void Device::request_staging_block(BufferBlock &block, VkDeviceSize size)
@@ -623,7 +625,7 @@ void Device::request_staging_block(BufferBlock &block, VkDeviceSize size)
 
 void Device::request_staging_block_nolock(BufferBlock &block, VkDeviceSize size)
 {
-	request_block(*this, block, size, managers.staging, frame().staging_blocks);
+	request_block(block, size, managers.staging, frame().staging_blocks);
 }
 
 void Device::submit(CommandBufferHandle &cmd, unsigned semaphore_count, Semaphore *semaphores)
@@ -1097,7 +1099,7 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 	/* What a frame hands back when it retires, with room for a busy
 	 * frame's worth: draining into these during play never grows them */
 	ubo_blocks.reserve(64);
-	staging_blocks.reserve(64);
+	staging_blocks.reserve(256);
 	for (auto &queue_submissions : submissions)
 		queue_submissions.reserve(64);
 	wait_and_recycle_fences.reserve(64);
@@ -1245,8 +1247,8 @@ void Device::wait_idle_nolock()
 	}
 
 	// Free memory for buffer pools.
-	managers.ubo.reset();
-	managers.staging.reset();
+	clear_pool(managers.ubo);
+	clear_pool(managers.staging);
 	for (auto &frame : per_frame)
 	{
 		frame->ubo_blocks.clear();
@@ -1408,9 +1410,9 @@ void Device::PerFrame::begin()
 				granite_command_pool_begin(&cmd_pools[i][j]);
 
 	for (auto &block : ubo_blocks)
-		managers.ubo.recycle_block(block);
+		device.recycle_pool_block(device.managers.ubo, block);
 	for (auto &block : staging_blocks)
-		managers.staging.recycle_block(block);
+		device.recycle_pool_block(device.managers.staging, block);
 	ubo_blocks.clear();
 	staging_blocks.clear();
 
@@ -2198,66 +2200,46 @@ RenderPass::~RenderPass()
 
 /* --- the upload blocks (buffer_pool.c decides) -------------------------- */
 
-void BufferPool::init(Device *device_, VkDeviceSize block_size_, VkDeviceSize alignment_, VkBufferUsageFlags usage_)
-{
-	device = device_;
-	granite_buffer_pool_init(&pool, block_size_, alignment_, usage_);
-}
-
-void BufferPool::set_max_retained_blocks(size_t max_blocks)
-{
-	/* (all it keeps, made now: recycling never grows the list) */
-	if (!granite_buffer_pool_set_max_retained_blocks(&pool, max_blocks))
-		LOGE("No room for %u retained buffer blocks.\n", unsigned(max_blocks));
-}
-
 /* (a kept block's reference adopted, and dropped) */
 static void buffer_pool_release(void *, void *buffer)
 {
 	BufferHandle(static_cast<Buffer *>(buffer));
 }
 
-void BufferPool::reset()
+void Device::clear_pool(granite_buffer_pool &pool)
 {
 	granite_buffer_pool_clear(&pool, buffer_pool_release, nullptr);
 }
 
-BufferPool::~BufferPool()
-{
-	VK_ASSERT(pool.count == 0);
-	reset();
-	granite_buffer_pool_deinit(&pool);
-}
-
-BufferBlock BufferPool::make_block(BufferHandle buffer, VkDeviceSize size)
+BufferBlock Device::make_pool_block(const granite_buffer_pool &pool, BufferHandle buffer, VkDeviceSize size)
 {
 	BufferBlock block;
 	block.buffer = std::move(buffer);
 	// Try to map it, will fail unless the memory is host visible.
-	block.mapped = static_cast<uint8_t *>(device->map_host_buffer(*block.buffer, MEMORY_ACCESS_WRITE_BIT));
+	block.mapped = static_cast<uint8_t *>(map_host_buffer(*block.buffer, MEMORY_ACCESS_WRITE_BIT));
 	block.offset = 0;
 	block.alignment = pool.alignment;
 	block.size = size;
 	return block;
 }
 
-BufferBlock BufferPool::request_block(VkDeviceSize minimum_size)
+BufferBlock Device::request_pool_block(granite_buffer_pool &pool, VkDeviceSize minimum_size)
 {
 	VkDeviceSize size;
 	void *kept = granite_buffer_pool_take(&pool, minimum_size, &size);
 	if (kept)
-		return make_block(BufferHandle(static_cast<Buffer *>(kept)), size);
+		return make_pool_block(pool, BufferHandle(static_cast<Buffer *>(kept)), size);
 
 	BufferCreateInfo info;
 	info.domain = (pool.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0 ? BufferDomain::Host : BufferDomain::LinkedDeviceHost;
 	info.size = size;
 	info.usage = pool.usage;
-	BufferHandle buffer = device->create_buffer(info, nullptr);
-	device->set_name(*buffer, "chain-allocated-block");
-	return make_block(std::move(buffer), size);
+	BufferHandle buffer = create_buffer(info, nullptr);
+	set_name(*buffer, "chain-allocated-block");
+	return make_pool_block(pool, std::move(buffer), size);
 }
 
-void BufferPool::recycle_block(BufferBlock &block)
+void Device::recycle_pool_block(granite_buffer_pool &pool, BufferBlock &block)
 {
 	VK_ASSERT(block.size >= pool.block_size);
 	/* (kept: the pool takes the block's reference) */
