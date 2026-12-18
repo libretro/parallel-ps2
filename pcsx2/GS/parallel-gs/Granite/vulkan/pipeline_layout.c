@@ -26,12 +26,13 @@
 #include <string.h>
 
 #include "pipeline_layout.h"
+#include "resource_layout.h"
 
 #include "../util/logging.h"
 
 /* --- update templates ------------------------------------------------- */
 
-static void granite_template_add(const granite_set_bindings *set, uint32_t mask, VkDescriptorType type,
+static void granite_template_add(const struct granite_set_layout *set, uint32_t mask, VkDescriptorType type,
 	VkDescriptorUpdateTemplateEntry *entries, uint32_t capacity, uint32_t *count)
 {
 	uint32_t b;
@@ -41,7 +42,7 @@ static void granite_template_add(const granite_set_bindings *set, uint32_t mask,
 		uint32_t i;
 		if (!(mask & (1u << b)))
 			continue;
-		for (i = 0; i < set->array_size[b]; i++)
+		for (i = 0; i < GRANITE_META_ARRAY_SIZE(set->meta[b]); i++)
 		{
 			VkDescriptorUpdateTemplateEntry *entry;
 			if (*count >= capacity)
@@ -60,7 +61,7 @@ static void granite_template_add(const granite_set_bindings *set, uint32_t mask,
 	}
 }
 
-uint32_t granite_update_template_entries(const granite_set_bindings *set, VkDescriptorUpdateTemplateEntry *entries,
+uint32_t granite_update_template_entries(const struct granite_set_layout *set, VkDescriptorUpdateTemplateEntry *entries,
 	uint32_t capacity)
 {
 	uint32_t count = 0;
@@ -88,7 +89,7 @@ uint32_t granite_update_template_entries(const granite_set_bindings *set, VkDesc
 
 void granite_pipeline_layout_create(VkDevice device, const struct VulkanDeviceTable *table,
 	uint32_t descriptor_set_mask, uint32_t bindless_descriptor_set_mask, const VkDescriptorSetLayout *pool_layouts,
-	const VkDescriptorSetLayout *push_layouts, const granite_set_bindings *sets, const uint32_t *stages_for_sets,
+	const VkDescriptorSetLayout *push_layouts, const struct granite_set_layout *sets, const uint32_t *stages_for_sets,
 	const VkPushConstantRange *push_constant_range, granite_pipeline_layout *out)
 {
 	VkDescriptorSetLayout layouts[GRANITE_NUM_DESCRIPTOR_SETS];

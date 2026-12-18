@@ -131,7 +131,7 @@ int main(int argc, char **argv)
 	{
 		Vulkan::RefResourceLayout layout;
 		VkDescriptorSetLayout pool[4], push[4];
-		granite_set_bindings sets[4];
+		granite_set_layout sets[4];
 		granite_pipeline_layout pl;
 		unsigned s;
 
@@ -171,7 +171,7 @@ int main(int argc, char **argv)
 			layout.stages_for_sets[s] = rnd_n(2) ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
 			pool[s] = (VkDescriptorSetLayout)(uintptr_t)(0x100 + s);
 			push[s] = rnd_n(2) ? (VkDescriptorSetLayout)(uintptr_t)(0x200 + s) : VK_NULL_HANDLE;
-			sets[s] = Vulkan::granite_bindings_from(set);
+			sets[s] = set;
 		}
 
 		s_side = 0;

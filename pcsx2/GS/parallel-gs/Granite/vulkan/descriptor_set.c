@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "descriptor_set.h"
+#include "resource_layout.h"
 
 #include "../util/logging.h"
 
@@ -157,7 +158,7 @@ static int granite_descriptor_resize_states(granite_descriptor_allocator *alloca
 /* --- the allocator ----------------------------------------------------- */
 
 int granite_descriptor_allocator_init(granite_descriptor_allocator *allocator, VkDevice device,
-	const struct VulkanDeviceTable *table, const granite_set_bindings *set_bindings, const uint32_t *stages,
+	const struct VulkanDeviceTable *table, const struct granite_set_layout *set_bindings, const uint32_t *stages,
 	uint32_t num_threads, uint32_t num_frames, int descriptor_indexing, int push_descriptor, int overallocation)
 {
 	VkDescriptorSetLayoutBinding bindings[GRANITE_NUM_BINDINGS * 9];
@@ -171,7 +172,7 @@ int granite_descriptor_allocator_init(granite_descriptor_allocator *allocator, V
 	allocator->device         = device;
 	allocator->table          = table;
 	allocator->overallocation = overallocation;
-	allocator->bindless       = set_bindings->array_size[0] == GRANITE_UNSIZED_ARRAY;
+	allocator->bindless       = GRANITE_META_ARRAY_SIZE(set_bindings->meta[0]) == GRANITE_UNSIZED_ARRAY;
 
 	if (!allocator->bindless && !granite_descriptor_resize_states(allocator, num_threads, num_frames))
 		return 0;
@@ -199,7 +200,7 @@ int granite_descriptor_allocator_init(granite_descriptor_allocator *allocator, V
 	for (i = 0; i < GRANITE_NUM_BINDINGS; i++)
 	{
 		const uint32_t bit = 1u << i;
-		uint32_t array_size = set_bindings->array_size[i];
+		uint32_t array_size = GRANITE_META_ARRAY_SIZE(set_bindings->meta[i]);
 		uint32_t pool_array_size;
 		if (stages[i] == 0)
 			continue;

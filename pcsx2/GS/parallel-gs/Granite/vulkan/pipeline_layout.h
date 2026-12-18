@@ -63,7 +63,7 @@ extern "C" {
  * attachment, one entry an array element (RenderDoc mishandles a count
  * above 1). At most capacity entries (the rest dropped, and logged);
  * returns how many. */
-uint32_t granite_update_template_entries(const granite_set_bindings *set, VkDescriptorUpdateTemplateEntry *entries,
+uint32_t granite_update_template_entries(const struct granite_set_layout *set, VkDescriptorUpdateTemplateEntry *entries,
 	uint32_t capacity);
 
 /* The pipeline layout of the sets in descriptor_set_mask (set i's layouts
@@ -74,7 +74,7 @@ uint32_t granite_update_template_entries(const granite_set_bindings *set, VkDesc
  * left VK_NULL_HANDLE (and logged). */
 void granite_pipeline_layout_create(VkDevice device, const struct VulkanDeviceTable *table,
 	uint32_t descriptor_set_mask, uint32_t bindless_descriptor_set_mask, const VkDescriptorSetLayout *pool_layouts,
-	const VkDescriptorSetLayout *push_layouts, const granite_set_bindings *sets, const uint32_t *stages_for_sets,
+	const VkDescriptorSetLayout *push_layouts, const struct granite_set_layout *sets, const uint32_t *stages_for_sets,
 	const VkPushConstantRange *push_constant_range, granite_pipeline_layout *out);
 void granite_pipeline_layout_destroy(VkDevice device, const struct VulkanDeviceTable *table,
 	granite_pipeline_layout *layout);

@@ -24,7 +24,8 @@
 #include <vector>
 
 #include "device.hpp"        /* (descriptor_ref/: the stand-in, the reference) */
-#include "descriptor_set.h"  /* (the C) */
+#include "descriptor_set.h"
+#include "resource_layout.h"  /* (the C) */
 
 namespace Vulkan
 {
@@ -217,7 +218,7 @@ int main(int argc, char **argv)
 	{
 		Vulkan::Device device;
 		Vulkan::DescriptorSetLayout layout;
-		granite_set_bindings bindings;
+		granite_set_layout bindings;
 		uint32_t stages[32];
 		const bool bindless = rnd_n(4) == 0;
 		granite_descriptor_allocator c_alloc;
@@ -275,6 +276,7 @@ int main(int argc, char **argv)
 					*masks[rnd_n(9)] |= 1u << b; /* (aliasing, now and then) */
 			}
 		}
+		memset(&bindings, 0, sizeof(bindings));
 		bindings.sampled_image_mask = layout.sampled_image_mask;
 		bindings.storage_image_mask = layout.storage_image_mask;
 		bindings.uniform_buffer_mask = layout.uniform_buffer_mask;
@@ -284,8 +286,11 @@ int main(int argc, char **argv)
 		bindings.input_attachment_mask = layout.input_attachment_mask;
 		bindings.sampler_mask = layout.sampler_mask;
 		bindings.separate_image_mask = layout.separate_image_mask;
+		/* (the set layout as the bank holds it: the array size in the
+		 * metadata's low 7 bits) */
 		for (unsigned i = 0; i < 32; i++)
-			bindings.array_size[i] = layout.meta[i].array_size;
+			bindings.meta[i] = layout.meta[i].array_size == Vulkan::DescriptorSetLayout::UNSIZED_ARRAY ?
+			                   GRANITE_UNSIZED_ARRAY : uint8_t(layout.meta[i].array_size);
 
 		s_side = 0;
 		Vulkan::DescriptorSetAllocator *old_alloc = new Vulkan::DescriptorSetAllocator(0, &device, layout, stages);

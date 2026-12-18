@@ -37,23 +37,10 @@
 /* an array size that marks a binding bindless (unsized) */
 #define GRANITE_UNSIZED_ARRAY 0x7f
 
-/* A set layout's bindings: a mask per descriptor type, bit i for
- * binding i, and each binding's array size. */
-typedef struct granite_set_bindings
-{
-	uint32_t sampled_image_mask;
-	uint32_t storage_image_mask;
-	uint32_t uniform_buffer_mask;
-	uint32_t storage_buffer_mask;
-	uint32_t sampled_texel_buffer_mask;
-	uint32_t storage_texel_buffer_mask;
-	uint32_t input_attachment_mask;
-	uint32_t sampler_mask;
-	uint32_t separate_image_mask;
-	/* samplers baked into the layout: no update template entry */
-	uint32_t immutable_sampler_mask;
-	uint8_t array_size[GRANITE_NUM_BINDINGS];
-} granite_set_bindings;
+/* A set's bindings are its granite_set_layout (resource_layout.h, read
+ * from the shader bank): a mask per descriptor type, bit i for binding i,
+ * and each binding's array size in its metadata. */
+struct granite_set_layout;
 
 typedef struct granite_descriptor_pool
 {
@@ -116,7 +103,7 @@ extern "C" {
  * Returns 0 when there is no room for the states; a layout the driver
  * will not make is left VK_NULL_HANDLE (and logged). */
 int granite_descriptor_allocator_init(granite_descriptor_allocator *allocator, VkDevice device,
-	const struct VulkanDeviceTable *table, const granite_set_bindings *bindings, const uint32_t *stages,
+	const struct VulkanDeviceTable *table, const struct granite_set_layout *bindings, const uint32_t *stages,
 	uint32_t num_threads, uint32_t num_frames, int descriptor_indexing, int push_descriptor, int overallocation);
 /* Destroys the pools and the layouts. */
 void granite_descriptor_allocator_deinit(granite_descriptor_allocator *allocator);

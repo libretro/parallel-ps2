@@ -2269,11 +2269,9 @@ DescriptorSetAllocator::DescriptorSetAllocator(granite_hash hash, Device *device
 	: IntrusiveHashMapEnabled<DescriptorSetAllocator>(hash)
 	, device(device_)
 {
-	const granite_set_bindings bindings = granite_bindings_from(layout);
-
 	const auto &features = device->get_device_features();
 	if (!granite_descriptor_allocator_init(
-	        &allocator, device->get_device(), &device->get_device_table(), &bindings, stages_for_binds,
+	        &allocator, device->get_device(), &device->get_device_table(), &layout, stages_for_binds,
 	        device->num_thread_indices, uint32_t(device->per_frame.size()), features.vk12_features.descriptorIndexing,
 	        features.vk14_features.pushDescriptor,
 	        features.descriptor_pool_overallocation_features.descriptorPoolOverallocation == VK_TRUE))
@@ -2329,18 +2327,16 @@ PipelineLayout::PipelineLayout(granite_hash hash, Device *device_, const Combine
 {
 	VkDescriptorSetLayout pool_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
 	VkDescriptorSetLayout push_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
-	granite_set_bindings sets[VULKAN_NUM_DESCRIPTOR_SETS];
 	granite_descriptor_allocator *allocators[VULKAN_NUM_DESCRIPTOR_SETS];
 	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
 	{
 		set_allocators[i] = device->request_descriptor_set_allocator(layout.sets[i], layout.stages_for_bindings[i]);
 		pool_layouts[i] = set_allocators[i]->get_layout_for_pool();
 		push_layouts[i] = set_allocators[i]->get_layout_for_push();
-		sets[i] = granite_bindings_from(layout.sets[i]);
 		allocators[i] = set_allocators[i]->get_set_allocator();
 	}
 	granite_pipeline_layout_create(device->get_device(), &device->get_device_table(), layout.descriptor_set_mask,
-	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, sets,
+	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, layout.sets,
 	                               layout.stages_for_sets, &layout.push_constant_range, &pipeline_layout);
 	granite_binder_layout_init(&binder_layout, hash, layout.push_constant_layout_hash, &pipeline_layout, allocators,
 	                           layout.descriptor_set_mask, layout.bindless_descriptor_set_mask);
