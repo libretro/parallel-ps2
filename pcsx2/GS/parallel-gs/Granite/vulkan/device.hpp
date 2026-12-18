@@ -108,7 +108,6 @@ struct HandlePool
 	VulkanObjectPool<Buffer> buffers;
 	VulkanObjectPool<Image> images;
 	VulkanObjectPool<ImageView> image_views;
-	VulkanObjectPool<BufferView> buffer_views;
 	VulkanObjectPool<CommandBuffer> command_buffers;
 	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
 };
@@ -122,8 +121,6 @@ public:
 	// Don't want to expose a lot of internal guts to make this work.
 	friend class Buffer;
 	friend struct BufferDeleter;
-	friend class BufferView;
-	friend struct BufferViewDeleter;
 	friend class ImageView;
 	friend struct ImageViewDeleter;
 	friend class Image;
@@ -283,7 +280,10 @@ public:
 	 * nullptr when it cannot be had. */
 	uint8_t *begin_image_upload(const ImageCreateInfo &info, InitialImageBuffer &upload);
 
-	BufferViewHandle create_buffer_view(const BufferViewCreateInfo &view_info);
+	/* A texel buffer view, its cookie from the device; given back with
+	 * destroy_buffer_view (after the GPU is done, as for every object). */
+	bool create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceSize offset, VkDeviceSize range,
+	                        granite_buffer_view *view);
 
 	BindlessDescriptorPoolHandle create_bindless_descriptor_pool(BindlessResourceType type,
 	                                                             unsigned num_sets, unsigned num_descriptors);
@@ -606,7 +606,10 @@ private:
 	void destroy_buffer(VkBuffer buffer);
 	void destroy_image(VkImage image);
 	void destroy_image_view(const CachedImageView &view);
-	void destroy_buffer_view(const CachedBufferView &view);
+public:
+	/* (all zero again after; nothing for one all zero) */
+	void destroy_buffer_view(granite_buffer_view &view);
+private:
 	void destroy_framebuffer(VkFramebuffer framebuffer);
 	void destroy_semaphore(VkSemaphore semaphore);
 	void recycle_semaphore(VkSemaphore semaphore);

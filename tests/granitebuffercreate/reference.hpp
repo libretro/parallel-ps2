@@ -71,4 +71,20 @@ static int create_buffer(VkDevice device, const VulkanDeviceTable *table, granit
 	out_bda = bda;
 	return 1;
 }
+
+// Device::create_buffer_view's making of the view, from git.
+static int create_buffer_view(VkDevice device, const VulkanDeviceTable *table, VkBuffer buffer, VkFormat format,
+                              VkDeviceSize offset, VkDeviceSize range, VkBufferView &out)
+{
+	VkBufferViewCreateInfo vk_info = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
+	VkBufferView view = VK_NULL_HANDLE;
+	vk_info.buffer = buffer;
+	vk_info.format = format;
+	vk_info.offset = offset;
+	vk_info.range = range;
+	if (table->vkCreateBufferView(device, &vk_info, nullptr, &view) != VK_SUCCESS)
+		return 0;
+	out = view;
+	return 1;
+}
 }

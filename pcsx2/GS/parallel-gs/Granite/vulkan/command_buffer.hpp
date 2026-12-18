@@ -176,7 +176,7 @@ public:
 
 	void set_program(Program *program);
 
-	void set_buffer_view(unsigned set, unsigned binding, const BufferView &view);
+	void set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view);
 	void set_texture(unsigned set, unsigned binding, const ImageView &view);
 	void set_texture(unsigned set, unsigned binding, const ImageView &view, granite_stock_sampler sampler);
 	void set_storage_texture_level(unsigned set, unsigned binding, const ImageView &view, unsigned level);

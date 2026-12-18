@@ -2,7 +2,8 @@
 // Device::create_buffer code it replaced (reference.hpp, from git): random
 // sizes, usages, domains, family sets and memory type masks through a fake
 // driver that runs out of memory, refuses buffers and fails binds, both
-// sides over their own C allocator. The driver's calls, in order, and what
+// sides over their own C allocator; and texel views as the old
+// Device::create_buffer_view made them. The driver's calls, in order, and what
 // comes back must match.
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +65,17 @@ static VkDeviceAddress VKAPI_CALL f_bda(VkDevice, const VkBufferDeviceAddressInf
 {
 	log4(5, (uint64_t)(uintptr_t)info->buffer, info->sType, 0);
 	return ((uint64_t)(uintptr_t)info->buffer) << 20;
+}
+static int fail_view;
+static VkResult VKAPI_CALL f_create_view(VkDevice, const VkBufferViewCreateInfo *info, const VkAllocationCallbacks *,
+                                         VkBufferView *view)
+{
+	log4(10, info->sType, (uint64_t)(uintptr_t)info->pNext, info->flags);
+	log4((uint64_t)(uintptr_t)info->buffer, info->format, info->offset, info->range);
+	if (fail_view)
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	*view = (VkBufferView)(uintptr_t)(0x9000 + ++next_handle[side]);
+	return VK_SUCCESS;
 }
 static VkResult VKAPI_CALL f_allocate(VkDevice, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *,
                                       VkDeviceMemory *memory)
@@ -155,6 +167,7 @@ int main()
 	table.vkFreeMemory = f_free;
 	table.vkMapMemory = f_map;
 	table.vkUnmapMemory = f_unmap;
+	table.vkCreateBufferView = f_create_view;
 
 	const VkDevice device = (VkDevice)(uintptr_t)0x77;
 	unsigned cases = 0, made = 0, fallbacks = 0, failed = 0;
@@ -235,8 +248,27 @@ int main()
 		CHECK(calls[0] == calls[1], "round %u: teardown differs", round);
 	}
 	CHECK(warnings, "no fallback warning");
+
+	/* the texel views */
+	unsigned views = 0;
+	for (unsigned n = 0; n < 2000; n++, views++)
+	{
+		static const VkFormat formats[] = { VK_FORMAT_R8_UINT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R16_UINT };
+		const VkBuffer b = (VkBuffer)(uintptr_t)(1 + rnd_n(1000));
+		const VkFormat f = formats[rnd_n(3)];
+		const VkDeviceSize offset = VkDeviceSize(rnd_n(64)) * 256;
+		const VkDeviceSize range = rnd_n(2) ? VK_WHOLE_SIZE : 1 + rnd_n(4096);
+		VkBufferView v[2] = { VK_NULL_HANDLE, (VkBufferView)(uintptr_t)0x5a5a };
+		int ok[2];
+		fail_view = rnd_n(8) == 0;
+		side = 0;
+		ok[0] = Old::create_buffer_view(device, &table, b, f, offset, range, v[0]);
+		side = 1;
+		ok[1] = granite_buffer_view_make(device, &table, b, f, offset, range, &v[1]);
+		CHECK(calls[0] == calls[1] && ok[0] == ok[1] && v[0] == v[1], "view %u differs", views);
+	}
 	CHECK(made && fallbacks && failed, "a path untested: %u made, %u fell back, %u failed", made, fallbacks, failed);
-	printf("granitebuffercreate: %u buffers as before (%u made, %u in fallback memory, %u failed)\n", cases, made,
-	       fallbacks, failed);
+	printf("granitebuffercreate: %u buffers as before (%u made, %u in fallback memory, %u failed), %u views\n", cases,
+	       made, fallbacks, failed, views);
 	return 0;
 }

@@ -120,3 +120,19 @@ fail_buffer:
 	memset(buffer, 0, sizeof(*buffer));
 	return 0;
 }
+
+int granite_buffer_view_make(VkDevice device, const struct VulkanDeviceTable *table, VkBuffer buffer,
+	VkFormat format, VkDeviceSize offset, VkDeviceSize range, VkBufferView *view)
+{
+	VkBufferViewCreateInfo info;
+	memset(&info, 0, sizeof(info));
+	info.sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO;
+	info.buffer = buffer;
+	info.format = format;
+	info.offset = offset;
+	info.range = range;
+	if (table->vkCreateBufferView(device, &info, NULL, view) == VK_SUCCESS)
+		return 1;
+	*view = VK_NULL_HANDLE;
+	return 0;
+}

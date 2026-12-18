@@ -430,6 +430,7 @@ private:
 	pgs_scratch_pool retired_attribute_scratch = {};
 	VkDeviceSize attribute_scratch_size = 0;
 	void retire_scratch(Scratch &scratch, int domain);
+	void release_lut_views();
 	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, int domain);
 
 	struct AttributeScratch : Scratch
@@ -487,9 +488,9 @@ private:
 		VkDeviceSize ssbo_alignment = 0;
 
 		Vulkan::BufferHandle fixed_rcp_lut;
-		Vulkan::BufferViewHandle fixed_rcp_lut_view;
+		granite_buffer_view fixed_rcp_lut_view;
 		Vulkan::BufferHandle float_rcp_lut;
-		Vulkan::BufferViewHandle float_rcp_lut_view;
+		granite_buffer_view float_rcp_lut_view;
 		Vulkan::ImageHandle phase_lut;
 
 

@@ -36,12 +36,6 @@ struct BufferDeleter
 	void operator()(Buffer *buffer);
 };
 
-class BufferView;
-struct BufferViewDeleter
-{
-	void operator()(BufferView *view);
-};
-
 class Buffer : public Util::IntrusivePtrEnabled<Buffer, BufferDeleter, HandleCounter>,
                public Cookie
 {
@@ -80,39 +74,4 @@ private:
 };
 using BufferHandle = Util::IntrusivePtr<Buffer>;
 
-struct BufferViewCreateInfo
-{
-	const Buffer *buffer;
-	VkFormat format;
-	VkDeviceSize offset;
-	VkDeviceSize range;
-};
-
-class BufferView : public Util::IntrusivePtrEnabled<BufferView, BufferViewDeleter, HandleCounter>,
-                   public Cookie
-{
-public:
-	friend struct BufferViewDeleter;
-	~BufferView();
-
-	VkBufferView get_view() const
-	{
-		VK_ASSERT(view.view);
-		return view.view;
-	}
-
-	const Buffer &get_buffer() const
-	{
-		return *info.buffer;
-	}
-
-private:
-	friend class Util::ThreadSafeObjectPool<BufferView>;
-	BufferView(Device *device, const CachedBufferView &view, const BufferViewCreateInfo &info);
-
-	Device *device;
-	CachedBufferView view;
-	BufferViewCreateInfo info;
-};
-using BufferViewHandle = Util::IntrusivePtr<BufferView>;
 }

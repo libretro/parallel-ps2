@@ -553,13 +553,13 @@ void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buf
 	set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
 }
 
-void CommandBuffer::set_buffer_view(unsigned set, unsigned binding, const BufferView &view)
+void CommandBuffer::set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(view.get_buffer().get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);
+	VK_ASSERT(view.view != VK_NULL_HANDLE);
 	/* a uniform texel buffer's cookie: the view's, plus one */
-	granite_binder_set_buffer_view(&binder, set, binding, view.get_view(), view.get_cookie() + 1);
+	granite_binder_set_buffer_view(&binder, set, binding, view.view, view.cookie + 1);
 }
 
 void CommandBuffer::set_texture(unsigned set, unsigned binding,

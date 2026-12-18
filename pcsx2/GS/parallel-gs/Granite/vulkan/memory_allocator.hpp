@@ -65,9 +65,4 @@ struct CachedImageView
 	VkImageView view;
 };
 
-struct CachedBufferView
-{
-	VkBufferView view;
-};
-
 }

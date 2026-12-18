@@ -50,6 +50,13 @@ struct granite_buffer
 	struct granite_buffer_info info;
 };
 
+/* A texel buffer view; its cookie tells descriptor sets apart. */
+struct granite_buffer_view
+{
+	VkBufferView view;
+	uint64_t cookie;
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -64,6 +71,11 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 	const VkPhysicalDeviceMemoryProperties *mem_props, VkPhysicalDeviceType device_type,
 	VkDeviceSize non_coherent_atom, int device_address, const uint32_t *families, unsigned family_count,
 	const struct granite_buffer_info *info, struct granite_buffer *buffer);
+
+/* A view of @format over @buffer's [@offset, @offset + @range). 1 with
+ * *@view, 0 with it VK_NULL_HANDLE. */
+int granite_buffer_view_make(VkDevice device, const struct VulkanDeviceTable *table, VkBuffer buffer,
+	VkFormat format, VkDeviceSize offset, VkDeviceSize range, VkBufferView *view);
 
 #ifdef __cplusplus
 }

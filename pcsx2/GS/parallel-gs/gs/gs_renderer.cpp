@@ -1264,6 +1264,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 		return false;
 	}
 
+	release_lut_views();
 	buffers = {};
 	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
 	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
@@ -1605,6 +1606,16 @@ GSRenderer::~GSRenderer()
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
 	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
+	release_lut_views();
+}
+
+/* The texel views of the reciprocal tables go back with their buffers. */
+void GSRenderer::release_lut_views()
+{
+	if (!device)
+		return;
+	device->destroy_buffer_view(buffers.fixed_rcp_lut_view);
+	device->destroy_buffer_view(buffers.float_rcp_lut_view);
 }
 
 void GSRenderer::wait_timeline(uint64_t value)
@@ -2270,8 +2281,8 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_frame_resources(const RenderPass 
 
 	cmd.set_storage_buffer(0, BINDING_VRAM, *buffers.gpu);
 
-	triangle_setup_cmd->set_buffer_view(0, BINDING_FIXED_RCP_LUT, *buffers.fixed_rcp_lut_view);
-	triangle_setup_cmd->set_buffer_view(0, BINDING_FLOAT_RCP_LUT, *buffers.float_rcp_lut_view);
+	triangle_setup_cmd->set_buffer_view(0, BINDING_FIXED_RCP_LUT, buffers.fixed_rcp_lut_view);
+	triangle_setup_cmd->set_buffer_view(0, BINDING_FLOAT_RCP_LUT, buffers.float_rcp_lut_view);
 	cmd.set_texture(0, BINDING_PHASE_LUT, buffers.phase_lut->get_view(), GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
 
 	triangle_setup_cmd->set_storage_buffer(0, BINDING_VERTEX_POSITION, *buffers.pos_scratch.gpu_buffer,
@@ -3834,12 +3845,8 @@ void GSRenderer::init_luts()
 	buf_info.usage = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
 	buffers.fixed_rcp_lut = device->create_buffer(buf_info, rcp_tab);
 
-	Vulkan::BufferViewCreateInfo view_info = {};
-	view_info.offset = 0;
-	view_info.range = VK_WHOLE_SIZE;
-	view_info.format = VK_FORMAT_R8_UINT;
-	view_info.buffer = buffers.fixed_rcp_lut.get();
-	buffers.fixed_rcp_lut_view = device->create_buffer_view(view_info);
+	device->create_buffer_view(*buffers.fixed_rcp_lut, VK_FORMAT_R8_UINT, 0, VK_WHOLE_SIZE,
+	                           &buffers.fixed_rcp_lut_view);
 
 	// The float table written in place (the buffer's memory or its
 	// staging buffer), no copy of it first.
@@ -3852,9 +3859,8 @@ void GSRenderer::init_luts()
 			lut[i] = 1.0f / (1.0f + (float(i) + 0.5f) / 256.0f);
 	}
 	buffers.float_rcp_lut = device->finish_buffer_upload(upload);
-	view_info.format = VK_FORMAT_R32_SFLOAT;
-	view_info.buffer = buffers.float_rcp_lut.get();
-	buffers.float_rcp_lut_view = device->create_buffer_view(view_info);
+	device->create_buffer_view(*buffers.float_rcp_lut, VK_FORMAT_R32_SFLOAT, 0, VK_WHOLE_SIZE,
+	                           &buffers.float_rcp_lut_view);
 }
 
 void GSRenderer::flush_palette_upload()

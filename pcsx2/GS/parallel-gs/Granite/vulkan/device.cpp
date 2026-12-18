@@ -1117,7 +1117,7 @@ Device::Deferred::Deferred()
 	granite_deferred_list_init(&allocations, sizeof(gs_vk_alloc_t), alignof(gs_vk_alloc_t));
 	granite_deferred_list_init(&destroyed_framebuffers, sizeof(VkFramebuffer), alignof(VkFramebuffer));
 	granite_deferred_list_init(&destroyed_image_views, sizeof(CachedImageView), alignof(CachedImageView));
-	granite_deferred_list_init(&destroyed_buffer_views, sizeof(CachedBufferView), alignof(CachedBufferView));
+	granite_deferred_list_init(&destroyed_buffer_views, sizeof(VkBufferView), alignof(VkBufferView));
 	granite_deferred_list_init(&destroyed_images, sizeof(VkImage), alignof(VkImage));
 	granite_deferred_list_init(&destroyed_buffers, sizeof(VkBuffer), alignof(VkBuffer));
 	granite_deferred_list_init(&destroyed_descriptor_pools, sizeof(VkDescriptorPool), alignof(VkDescriptorPool));
@@ -1187,9 +1187,12 @@ void Device::destroy_image_view(const CachedImageView &view)
 	granite_deferred_list_push(&deferred.destroyed_image_views, &view);
 }
 
-void Device::destroy_buffer_view(const CachedBufferView &view)
+void Device::destroy_buffer_view(granite_buffer_view &view)
 {
-	granite_deferred_list_push(&deferred.destroyed_buffer_views, &view);
+	if (view.view != VK_NULL_HANDLE)
+		granite_deferred_list_push(&deferred.destroyed_buffer_views, &view.view);
+	view.view = VK_NULL_HANDLE;
+	view.cookie = 0;
 }
 
 void Device::destroy_semaphore(VkSemaphore semaphore)
@@ -1425,11 +1428,8 @@ void Device::PerFrame::begin()
 		                if (view.view)
 			                table.vkDestroyImageView(vkdevice, view.view, nullptr);
 	                });
-	retire_deferred<CachedBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
-	                [&](const CachedBufferView &view) {
-		                if (view.view)
-			                table.vkDestroyBufferView(vkdevice, view.view, nullptr);
-	                });
+	retire_deferred<VkBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
+	                [&](VkBufferView view) { table.vkDestroyBufferView(vkdevice, view, nullptr); });
 	retire_deferred<VkImage>(d.destroyed_images, destroyed_images,
 	                [&](VkImage image) { table.vkDestroyImage(vkdevice, image, nullptr); });
 	retire_deferred<VkBuffer>(d.destroyed_buffers, destroyed_buffers,
@@ -1464,17 +1464,14 @@ Device::PerFrame::~PerFrame()
 	}
 }
 
-BufferViewHandle Device::create_buffer_view(const BufferViewCreateInfo &view_info)
+bool Device::create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceSize offset, VkDeviceSize range,
+                                granite_buffer_view *view)
 {
-	VkBufferViewCreateInfo vk_info = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
-	CachedBufferView view = {};
-	vk_info.buffer = view_info.buffer->get_buffer();
-	vk_info.format = view_info.format;
-	vk_info.offset = view_info.offset;
-	vk_info.range = view_info.range;
-	if (table->vkCreateBufferView(device, &vk_info, nullptr, &view.view) != VK_SUCCESS)
-		return BufferViewHandle(nullptr);
-	return BufferViewHandle(handle_pool.buffer_views.allocate(this, view, view_info));
+	view->cookie = 0;
+	if (!granite_buffer_view_make(device, table, buffer.get_buffer(), format, offset, range, &view->view))
+		return false;
+	view->cookie = allocate_cookie();
+	return true;
 }
 
 class ImageResourceHolder
@@ -2416,23 +2413,4 @@ void BufferDeleter::operator()(Buffer *buffer)
 	buffer->device->handle_pool.buffers.free(buffer);
 }
 
-BufferView::BufferView(Device *device_,
-                       const CachedBufferView &view_,
-                       const BufferViewCreateInfo &create_info_)
-	: Cookie(device_)
-	, device(device_)
-	, view(view_)
-	, info(create_info_)
-{
-}
-
-BufferView::~BufferView()
-{
-	device->destroy_buffer_view(view);
-}
-
-void BufferViewDeleter::operator()(BufferView *view)
-{
-	view->device->handle_pool.buffer_views.free(view);
-}
 }
