@@ -107,7 +107,6 @@ private:
 	DeviceAllocation alloc;
 	BufferCreateInfo info;
 	VkDeviceAddress bda;
-	bool owns_buffer = true;
 };
 using BufferHandle = Util::IntrusivePtr<Buffer>;
 

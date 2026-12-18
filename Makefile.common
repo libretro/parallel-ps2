@@ -679,6 +679,7 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/image_format.c \
 	$(GRANITE_DIR)/vulkan/batch_composer.c \
 	$(GRANITE_DIR)/vulkan/image_create.c \
+	$(GRANITE_DIR)/vulkan/buffer_create.c \
 	$(GRANITE_DIR)/vulkan/context.c \
 	$(GRANITE_DIR)/vulkan/draw_state.c
 

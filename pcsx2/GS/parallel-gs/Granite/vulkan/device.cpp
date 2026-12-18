@@ -38,6 +38,7 @@ static_assert(sizeof(granite_hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEAD
 #include "image_format.h"
 #include "memory_select.h"
 #include "batch_composer.h"
+#include "buffer_create.h"
 #include <algorithm>
 #include <limits>
 #include <string.h>
@@ -1862,86 +1863,21 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 		return BufferHandle{};
 	}
 
-	/* shared by every queue family there is (image_create.c) */
-	VkBufferCreateInfo info;
-	uint32_t sharing_indices[QUEUE_INDEX_COUNT];
-	granite_buffer_create_info(&info, create_info.size, create_info.usage,
-	                           get_device_features().vk12_features.bufferDeviceAddress,
-	                           queue_info.family_indices, QUEUE_INDEX_COUNT, sharing_indices);
-
-	if (table->vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS)
-		return BufferHandle(nullptr);
-
-	VkMemoryRequirements2 reqs = { VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
-	VkBufferMemoryRequirementsInfo2 req_info = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2 };
-	req_info.buffer = buffer;
-	table->vkGetBufferMemoryRequirements2(device, &req_info, &reqs);
-
-	reqs.memoryRequirements.alignment = granite_buffer_alignment(reqs.memoryRequirements.alignment,
-	                                                            gpu_props.limits.nonCoherentAtomSize);
-
-	const int domain = int(create_info.domain);
-	uint32_t memory_type = granite_find_memory_type_for_domain(&mem_props, gpu_props.deviceType, domain,
-	                                                           reqs.memoryRequirements.memoryTypeBits);
-	if (memory_type == UINT32_MAX)
-	{
-		LOGE("Failed to find memory type.\n");
-		table->vkDestroyBuffer(device, buffer, nullptr);
-		return BufferHandle(nullptr);
-	}
-
-	const AllocationMode mode = AllocationMode(granite_buffer_allocation_mode(domain, create_info.usage));
-
+	/* Made, its memory taken and bound, its address read: buffer_create.c */
+	uint32_t memory_type;
+	VkDeviceAddress bda;
 	{
 		LOCK_MEMORY();
-		if (!granite_device_allocator_allocate_buffer(&managers.memory, reqs.memoryRequirements.size,
-		                                              reqs.memoryRequirements.alignment, unsigned(mode), memory_type,
-		                                              &allocation.alloc))
-		{
-
-			/* the linked domains are scarce: on to host or device memory */
-			const int fallback_domain = granite_buffer_fallback_domain(domain);
-			if (fallback_domain != domain)
-				LOGW("Exhausted %s memory, falling back to %s.\n",
-				     domain == GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST ? "LinkedDeviceHost" : "LinkedDeviceHostPreferDevice",
-				     fallback_domain == GRANITE_BUFFER_DOMAIN_HOST ? "host" : "device");
-
-			memory_type = granite_find_memory_type_for_domain(&mem_props, gpu_props.deviceType, fallback_domain,
-			                                                  reqs.memoryRequirements.memoryTypeBits);
-
-			if (memory_type == UINT32_MAX || fallback_domain == domain ||
-			    !granite_device_allocator_allocate_buffer(&managers.memory, reqs.memoryRequirements.size,
-			                                              reqs.memoryRequirements.alignment, unsigned(mode), memory_type,
-			                                              &allocation.alloc))
-			{
-				LOGE("Failed to allocate fallback memory.\n");
-				table->vkDestroyBuffer(device, buffer, nullptr);
-				return BufferHandle(nullptr);
-			}
-		}
-	}
-
-	if (table->vkBindBufferMemory(device, buffer, allocation.get_memory(), allocation.get_offset()) != VK_SUCCESS)
-	{
-		{
-			LOCK_MEMORY();
-			granite_device_allocator_free(&managers.memory, &allocation.alloc);
-		}
-
-		table->vkDestroyBuffer(device, buffer, nullptr);
-		return BufferHandle(nullptr);
+		if (!granite_buffer_make(device, table, &managers.memory, &mem_props, gpu_props.deviceType,
+		                         gpu_props.limits.nonCoherentAtomSize,
+		                         get_device_features().vk12_features.bufferDeviceAddress, queue_info.family_indices,
+		                         QUEUE_INDEX_COUNT, create_info.size, create_info.usage, int(create_info.domain),
+		                         &buffer, &allocation.alloc, &memory_type, &bda))
+			return BufferHandle(nullptr);
 	}
 
 	auto tmpinfo = create_info;
 	tmpinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-
-	VkDeviceAddress bda = 0;
-	if (get_device_features().vk12_features.bufferDeviceAddress)
-	{
-		VkBufferDeviceAddressInfo bda_info = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
-		bda_info.buffer = buffer;
-		bda = table->vkGetBufferDeviceAddress(device, &bda_info);
-	}
 
 	BufferHandle handle(handle_pool.buffers.allocate(this, buffer, allocation, tmpinfo, bda));
 
@@ -2482,11 +2418,8 @@ Buffer::Buffer(Device *device_, VkBuffer buffer_, const DeviceAllocation &alloc_
 
 Buffer::~Buffer()
 {
-	if (owns_buffer)
-	{
-		device->destroy_buffer(buffer);
-		device->free_memory(alloc);
-	}
+	device->destroy_buffer(buffer);
+	device->free_memory(alloc);
 }
 
 void BufferDeleter::operator()(Buffer *buffer)
