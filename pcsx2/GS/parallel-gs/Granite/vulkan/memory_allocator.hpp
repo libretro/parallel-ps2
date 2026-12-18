@@ -55,34 +55,6 @@ enum MemoryAccessFlag : uint32_t
 };
 using MemoryAccessFlags = uint32_t;
 
-/* A piece of device memory memory_allocator.c handed out (alloc, its
- * gs_vk_alloc_t, is what the allocator's calls take) */
-struct DeviceAllocation
-{
-	inline VkDeviceMemory get_memory() const
-	{
-		return alloc.memory;
-	}
-
-	inline VkDeviceSize get_offset() const
-	{
-		return alloc.offset;
-	}
-
-	inline VkDeviceSize get_size() const
-	{
-		return alloc.size;
-	}
-
-	/* (the memory type index) */
-	inline uint32_t get_memory_type() const
-	{
-		return alloc.type;
-	}
-
-	gs_vk_alloc_t alloc = {};
-};
-
 typedef granite_heap_budget HeapBudget;
 
 // Avoid cross-dependency in header.

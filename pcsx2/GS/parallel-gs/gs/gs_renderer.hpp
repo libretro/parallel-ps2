@@ -429,8 +429,8 @@ private:
 	pgs_scratch_pool retired_scratch = {};
 	pgs_scratch_pool retired_attribute_scratch = {};
 	VkDeviceSize attribute_scratch_size = 0;
-	void retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain);
-	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain);
+	void retire_scratch(Scratch &scratch, int domain);
+	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, int domain);
 
 	struct AttributeScratch : Scratch
 	{

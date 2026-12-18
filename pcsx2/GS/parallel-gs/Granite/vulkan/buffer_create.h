@@ -26,23 +26,44 @@
 
 #include "vulkan_headers.h"
 #include "memory_allocator.h"
+#include "memory_select.h"
+
+/* Zero filled when made (no initial data). */
+#define GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT 1u
+
+/* What a buffer is asked for as. */
+struct granite_buffer_info
+{
+	VkDeviceSize size;
+	VkBufferUsageFlags usage;
+	int domain;    /* GRANITE_BUFFER_DOMAIN_* (memory_select.h) */
+	unsigned misc; /* GRANITE_BUFFER_MISC_* */
+};
+
+/* A made buffer: its info has the transfer usages added; alloc.type is
+ * its memory type. */
+struct granite_buffer
+{
+	VkBuffer buffer;
+	VkDeviceAddress bda;
+	gs_vk_alloc_t alloc;
+	struct granite_buffer_info info;
+};
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* A buffer of @size for @usage made in memory of @domain (memory_select.h's
- * GRANITE_BUFFER_DOMAIN_*), shared by the queue families of @families
- * (@family_count), its memory taken from @allocator and bound, and its
- * device address read when @device_address. The linked domains are
+/* A buffer as @info asks, in memory of its domain, shared by the queue
+ * families of @families (@family_count), its memory taken from
+ * @allocator and bound, and its device address read when
+ * @device_address. The linked domains are
  * scarce: when they run out, host or device memory is taken instead. 1
- * with *@buffer, *@alloc, *@memory_type and *@bda; 0 with nothing left
- * made. */
+ * with *@buffer filled in; 0 with it all zero, nothing left made. */
 int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, granite_device_allocator *allocator,
 	const VkPhysicalDeviceMemoryProperties *mem_props, VkPhysicalDeviceType device_type,
 	VkDeviceSize non_coherent_atom, int device_address, const uint32_t *families, unsigned family_count,
-	VkDeviceSize size, VkBufferUsageFlags usage, int domain, VkBuffer *buffer, gs_vk_alloc_t *alloc,
-	uint32_t *memory_type, VkDeviceAddress *bda);
+	const struct granite_buffer_info *info, struct granite_buffer *buffer);
 
 #ifdef __cplusplus
 }

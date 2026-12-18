@@ -23,39 +23,12 @@
 #pragma once
 
 #include "vulkan_common.hpp"
-#include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
-#include "memory_select.h"
+#include "buffer_create.h"
 
 namespace Vulkan
 {
 class Device;
-
-enum class BufferDomain
-{
-	/* (memory_select.h) */
-	Device = GRANITE_BUFFER_DOMAIN_DEVICE, // Device local. Probably not visible from CPU.
-	LinkedDeviceHost = GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST, // On desktop, directly mapped VRAM over PCI.
-	LinkedDeviceHostPreferDevice = GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST_PREFER_DEVICE, // Prefer device local of host visible.
-	Host = GRANITE_BUFFER_DOMAIN_HOST, // Host-only, needs to be synced to GPU. Might be device local as well on iGPUs.
-	CachedHost = GRANITE_BUFFER_DOMAIN_CACHED_HOST,
-	UMACachedCoherentPreferDevice = GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE, // Aim for DEVICE | CACHED | COHERENT, but fallback to plain DEVICE if not supported.
-};
-
-enum BufferMiscFlagBits
-{
-	BUFFER_MISC_ZERO_INITIALIZE_BIT = 1 << 0
-};
-
-using BufferMiscFlags = uint32_t;
-
-struct BufferCreateInfo
-{
-	BufferDomain domain = BufferDomain::Device;
-	VkDeviceSize size = 0;
-	VkBufferUsageFlags usage = 0;
-	BufferMiscFlags misc = 0;
-};
 
 class Buffer;
 struct BufferDeleter
@@ -78,35 +51,32 @@ public:
 
 	VkBuffer get_buffer() const
 	{
-		return buffer;
+		return state.buffer;
 	}
 
-	const BufferCreateInfo &get_create_info() const
+	const granite_buffer_info &get_create_info() const
 	{
-		return info;
+		return state.info;
 	}
 
-	const DeviceAllocation &get_allocation() const
+	/* (alloc.type: the memory type) */
+	const gs_vk_alloc_t &get_allocation() const
 	{
-		return alloc;
+		return state.alloc;
 	}
 
 	VkDeviceAddress get_device_address() const
 	{
-		VK_ASSERT(bda);
-		return bda;
+		VK_ASSERT(state.bda);
+		return state.bda;
 	}
 
 private:
 	friend class Util::ThreadSafeObjectPool<Buffer>;
-	Buffer(Device *device, VkBuffer buffer, const DeviceAllocation &alloc, const BufferCreateInfo &info,
-	       VkDeviceAddress bda);
+	Buffer(Device *device, const granite_buffer &state);
 
 	Device *device;
-	VkBuffer buffer;
-	DeviceAllocation alloc;
-	BufferCreateInfo info;
-	VkDeviceAddress bda;
+	granite_buffer state; /* (buffer_create.h) */
 };
 using BufferHandle = Util::IntrusivePtr<Buffer>;
 

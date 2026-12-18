@@ -28,7 +28,7 @@
 /* Which memory type a buffer or an image goes in, and how the allocator
  * treats it (memory_select.c). */
 
-/* What a buffer's memory is for (Vulkan::BufferDomain, in its order). */
+/* What a buffer's memory is for (granite_buffer_info's domain). */
 enum
 {
 	GRANITE_BUFFER_DOMAIN_DEVICE = 0,                   /* device local, perhaps not visible to the CPU */

@@ -188,28 +188,35 @@ int main()
 			fail_create = rnd_n(16) == 0;
 			fail_bind = rnd_n(16) == 0;
 
-			VkBuffer buffer[2];
+			VkBuffer old_buffer = VK_NULL_HANDLE;
 			gs_vk_alloc_t a[2];
-			uint32_t mtype[2] = { 0, 0 };
-			VkDeviceAddress addr[2] = { 0, 0 };
+			uint32_t old_type = 0;
+			VkDeviceAddress old_bda = 0;
 			int ok[2];
+			const granite_buffer_info info = { size, usage, domain, unsigned(rnd_n(2)) };
+			granite_buffer buf;
 			memset(a, 0, sizeof(a));
+			memset(&buf, 0x5a, sizeof(buf));
 			side = 0;
 			ok[0] = Old::create_buffer(device, &table, &alloc[0], props, type, atom, bda, families, family_count, size,
-			                           usage, domain, buffer[0], a[0], mtype[0], addr[0]);
+			                           usage, domain, old_buffer, a[0], old_type, old_bda);
 			side = 1;
-			ok[1] = granite_buffer_make(device, &table, &alloc[1], &props, type, atom, bda, families, family_count, size,
-			                            usage, domain, &buffer[1], &a[1], &mtype[1], &addr[1]);
+			ok[1] = granite_buffer_make(device, &table, &alloc[1], &props, type, atom, bda, families, family_count, &info,
+			                            &buf);
+			a[1] = buf.alloc;
 			CHECK(calls[0] == calls[1], "case %u: the driver's calls differ", cases);
 			CHECK(ok[0] == ok[1], "case %u: made %d against %d", cases, ok[1], ok[0]);
 			if (ok[0])
 			{
-				CHECK(buffer[0] == buffer[1] && mtype[0] == mtype[1] && addr[0] == addr[1], "case %u: what was made differs",
-				      cases);
+				CHECK(old_buffer == buf.buffer && old_type == buf.alloc.type && old_bda == buf.bda,
+				      "case %u: what was made differs", cases);
+				CHECK(buf.info.size == size && buf.info.domain == domain && buf.info.misc == info.misc &&
+				      buf.info.usage == (usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT),
+				      "case %u: the info kept differs", cases);
 				CHECK(a[0].memory == a[1].memory && a[0].offset == a[1].offset && a[0].size == a[1].size &&
 				      a[0].type == a[1].type && a[0].block == a[1].block, "case %u: the allocations differ", cases);
 				made++;
-				if (mtype[1] != (uint32_t)granite_find_memory_type_for_domain(&props, type, domain, req_bits))
+				if (buf.alloc.type != (uint32_t)granite_find_memory_type_for_domain(&props, type, domain, req_bits))
 					fallbacks++;
 				if (rnd_n(2))
 					for (side = 0; side < 2; side++)
@@ -217,8 +224,9 @@ int main()
 			}
 			else
 			{
-				CHECK(buffer[1] == VK_NULL_HANDLE && a[1].memory == VK_NULL_HANDLE, "case %u: left over after failing",
-				      cases);
+				granite_buffer zero;
+				memset(&zero, 0, sizeof(zero));
+				CHECK(!memcmp(&buf, &zero, sizeof(buf)), "case %u: left over after failing", cases);
 				failed++;
 			}
 		}

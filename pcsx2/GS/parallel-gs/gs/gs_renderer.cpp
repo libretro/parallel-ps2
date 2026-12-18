@@ -252,13 +252,13 @@ void GSRenderer::set_field_aware_super_sampling(bool enable)
 
 Vulkan::BufferHandle GSRenderer::create_vram_buffer(VkDeviceSize size, bool &host_visible)
 {
-	Vulkan::BufferCreateInfo info = {};
+	granite_buffer_info info = {};
 	info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 	info.size = size;
 	// Ideally we just have one big memory pool.
 	// On iGPU there should be no need to copy memory around.
-	info.domain = Vulkan::BufferDomain::UMACachedCoherentPreferDevice;
-	info.misc = Vulkan::BUFFER_MISC_ZERO_INITIALIZE_BIT;
+	info.domain = GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE;
+	info.misc = GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT;
 	Vulkan::BufferHandle buffer = device->create_buffer(info);
 	device->set_name(*buffer, "vram-gpu");
 	host_visible = device->map_host_buffer(*buffer, 0) != nullptr;
@@ -286,10 +286,10 @@ void GSRenderer::init_vram(const GSOptions &options)
 
 	if (!host_visible)
 	{
-		Vulkan::BufferCreateInfo info = {};
+		granite_buffer_info info = {};
 		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-		info.domain = Vulkan::BufferDomain::CachedHost;
-		info.misc = Vulkan::BUFFER_MISC_ZERO_INITIALIZE_BIT;
+		info.domain = GRANITE_BUFFER_DOMAIN_CACHED_HOST;
+		info.misc = GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT;
 		info.size = vram_size;
 		buffers.cpu = device->create_buffer(info);
 		device->set_name(*buffers.cpu, "vram-cpu");
@@ -301,9 +301,9 @@ void GSRenderer::init_vram(const GSOptions &options)
 		buffers.cpu = buffers.gpu;
 	}
 
-	Vulkan::BufferCreateInfo info = {};
+	granite_buffer_info info = {};
 	info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-	info.domain = Vulkan::BufferDomain::Device;
+	info.domain = GRANITE_BUFFER_DOMAIN_DEVICE;
 	info.size = CLUTInstances * CLUTSize;
 	buffers.clut = device->create_buffer(info);
 	device->set_name(*buffers.clut, "clut");
@@ -328,10 +328,10 @@ void GSRenderer::init_vram(const GSOptions &options)
 
 	/* Twice the largest transfer (LRPS2_TEST_PGS_UPLOAD_RING: bytes) */
 	{
-		Vulkan::BufferCreateInfo ring = {};
+		granite_buffer_info ring = {};
 		const char *test = getenv("LRPS2_TEST_PGS_UPLOAD_RING");
 		ring.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-		ring.domain = Vulkan::BufferDomain::CachedHost;
+		ring.domain = GRANITE_BUFFER_DOMAIN_CACHED_HOST;
 		ring.size = test && atoi(test) > 0 ? VkDeviceSize(atoi(test)) : 2 * VkDeviceSize(vram_size);
 		upload_ring.buffer = device->create_buffer(ring);
 		upload_ring.host = upload_ring.buffer ? static_cast<uint8_t *>(
@@ -1283,10 +1283,10 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 			return false;
 		if (field_display_width == 720)
 		{
-			Vulkan::BufferCreateInfo spill = {};
+			granite_buffer_info spill = {};
 			spill.size = 28u * PageSize;
 			spill.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-			spill.domain = Vulkan::BufferDomain::Device;
+			spill.domain = GRANITE_BUFFER_DOMAIN_DEVICE;
 			rr5_depth_spill = device->create_buffer(spill);
 			if (!rr5_depth_spill)
 				return false;
@@ -1442,8 +1442,8 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 
 	if (!scratch.buffer || scratch.offset + size > scratch.size)
 	{
-		const uint32_t gpu_kind = uint32_t(Vulkan::BufferDomain::UMACachedCoherentPreferDevice);
-		const uint32_t host_kind = uint32_t(Vulkan::BufferDomain::CachedHost);
+		const uint32_t gpu_kind = uint32_t(GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE);
+		const uint32_t host_kind = uint32_t(GRANITE_BUFFER_DOMAIN_CACHED_HOST);
 		const VkDeviceSize want = std::max<VkDeviceSize>(size, attribute_scratch_size);
 		const uint64_t done = uint64_t(retro_atomic_load_acquire_64(&timeline_value));
 
@@ -1460,9 +1460,9 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.gpu_buffer.release(), scratch.size, gpu_kind,
 		                        granite_buffer_release);
 
-		Vulkan::BufferCreateInfo info = {};
+		granite_buffer_info info = {};
 		info.size = want;
-		info.domain = Vulkan::BufferDomain::UMACachedCoherentPreferDevice;
+		info.domain = GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE;
 		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
 		scratch.gpu_buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
@@ -1480,7 +1480,7 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		else
 		{
 			info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-			info.domain = Vulkan::BufferDomain::CachedHost;
+			info.domain = GRANITE_BUFFER_DOMAIN_CACHED_HOST;
 			info.size = scratch.size;
 			scratch.buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
 					pgs_scratch_pool_take(&retired_attribute_scratch, scratch.size, host_kind, done)));
@@ -1498,14 +1498,14 @@ void GSRenderer::commit_attribute_scratch(VkDeviceSize size, AttributeScratch &s
 
 /* The scratch's buffer, when it has one, set aside for the GPU to finish
  * with; the oldest set aside goes when there are too many. */
-void GSRenderer::retire_scratch(Scratch &scratch, Vulkan::BufferDomain domain)
+void GSRenderer::retire_scratch(Scratch &scratch, int domain)
 {
 	/* (pgs_scratch_pool.c: its reference the pool's now) */
 	pgs_scratch_pool_retire(&retired_scratch, scratch.buffer.release(), scratch.size, uint32_t(domain),
 	                        granite_buffer_release);
 }
 
-Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, Vulkan::BufferDomain domain)
+Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, int domain)
 {
 	void *buffer = pgs_scratch_pool_take(&retired_scratch, size, uint32_t(domain),
 	                                     uint64_t(retro_atomic_load_acquire_64(&timeline_value)));
@@ -1523,10 +1523,10 @@ VkDeviceSize GSRenderer::allocate_device_scratch(VkDeviceSize size, Scratch &scr
 	scratch.offset = align_offset(scratch.offset, align);
 	if (!scratch.buffer || scratch.offset + size > scratch.size)
 	{
-		Vulkan::BufferCreateInfo info = {};
+		granite_buffer_info info = {};
 		constexpr VkDeviceSize DefaultScratchBufferSize = 32 * 1024 * 1024;
 		info.size = std::max<VkDeviceSize>(size, DefaultScratchBufferSize);
-		info.domain = data ? Vulkan::BufferDomain::LinkedDeviceHostPreferDevice : Vulkan::BufferDomain::Device;
+		info.domain = data ? GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST_PREFER_DEVICE : GRANITE_BUFFER_DOMAIN_DEVICE;
 		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
 		             VK_BUFFER_USAGE_TRANSFER_DST_BIT |
 		             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
@@ -3828,9 +3828,9 @@ void GSRenderer::init_luts()
 		0x04, 0x03, 0x03, 0x02, 0x02, 0x01, 0x01, 0x01
 	};
 
-	Vulkan::BufferCreateInfo buf_info = {};
+	granite_buffer_info buf_info = {};
 	buf_info.size = sizeof(rcp_tab);
-	buf_info.domain = Vulkan::BufferDomain::Device;
+	buf_info.domain = GRANITE_BUFFER_DOMAIN_DEVICE;
 	buf_info.usage = VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
 	buffers.fixed_rcp_lut = device->create_buffer(buf_info, rcp_tab);
 

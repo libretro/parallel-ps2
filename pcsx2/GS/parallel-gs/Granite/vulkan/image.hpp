@@ -246,13 +246,13 @@ public:
 private:
 	friend class Util::ThreadSafeObjectPool<Image>;
 
-	Image(Device *device, VkImage image, const CachedImageView &default_view, const DeviceAllocation &alloc,
+	Image(Device *device, VkImage image, const CachedImageView &default_view, const gs_vk_alloc_t &alloc,
 	      const ImageCreateInfo &info, VkImageViewType view_type);
 
 	Device *device;
 	VkImage image;
 	ImageViewHandle view;
-	DeviceAllocation alloc;
+	gs_vk_alloc_t alloc;
 	ImageCreateInfo create_info;
 };
 

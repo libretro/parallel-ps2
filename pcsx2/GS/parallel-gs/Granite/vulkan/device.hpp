@@ -140,7 +140,6 @@ public:
 	friend class DescriptorSetAllocator;
 	friend class Shader;
 	friend class ImageResourceHolder;
-	friend struct DeviceAllocationDeleter;
 
 	Device();
 	~Device();
@@ -264,16 +263,16 @@ public:
 
 	// Create buffers and images.
 	/* @initial: info.size bytes the buffer starts with. */
-	BufferHandle create_buffer(const BufferCreateInfo &info, const void *initial = nullptr);
+	BufferHandle create_buffer(const granite_buffer_info &info, const void *initial = nullptr);
 
 	/* A buffer whose contents the caller writes in place: begin_buffer_upload
 	 * makes it and hands back where to write them (the buffer's own memory
 	 * when the CPU can see it, else a staging buffer copied in on the
 	 * transfer queue), finish_buffer_upload hands it over. nullptr when it
 	 * cannot be had (finish then gives none). */
-	uint8_t *begin_buffer_upload(const BufferCreateInfo &info, BufferUpload &upload);
+	uint8_t *begin_buffer_upload(const granite_buffer_info &info, BufferUpload &upload);
 	BufferHandle finish_buffer_upload(BufferUpload &upload);
-	bool begin_buffer_upload_into(const BufferCreateInfo &info, BufferUpload &upload, uint32_t memory_type);
+	bool begin_buffer_upload_into(const granite_buffer_info &info, BufferUpload &upload, uint32_t memory_type);
 	/* With an upload (begin_image_upload, its levels written), the image
 	 * starts with them; an upload that could not be had makes no image. */
 	ImageHandle create_image(const ImageCreateInfo &info, InitialImageBuffer *upload = nullptr);
@@ -611,7 +610,7 @@ private:
 	void destroy_framebuffer(VkFramebuffer framebuffer);
 	void destroy_semaphore(VkSemaphore semaphore);
 	void recycle_semaphore(VkSemaphore semaphore);
-	void free_memory(const DeviceAllocation &alloc);
+	void free_memory(const gs_vk_alloc_t &alloc);
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
 	void flush_frame_nolock();
@@ -636,7 +635,7 @@ private:
 	void init_workarounds();
 
 
-	bool allocate_image_memory(DeviceAllocation *allocation, VkImage image, VkImageUsageFlags usage);
+	bool allocate_image_memory(gs_vk_alloc_t *allocation, VkImage image, VkImageUsageFlags usage);
 
 	void promote_read_write_caches_to_read_only();
 };

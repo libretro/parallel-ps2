@@ -185,19 +185,19 @@ void Device::add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipel
 
 void *Device::map_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	void *host = granite_device_allocator_map(&managers.memory, &buffer.get_allocation().alloc, access, 0, buffer.get_create_info().size);
+	void *host = granite_device_allocator_map(&managers.memory, &buffer.get_allocation(), access, 0, buffer.get_create_info().size);
 	return host;
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation().alloc, access, 0, buffer.get_create_info().size);
+	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation(), access, 0, buffer.get_create_info().size);
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access, VkDeviceSize offset, VkDeviceSize length)
 {
 	VK_ASSERT(offset + length <= buffer.get_create_info().size);
-	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation().alloc, access, offset, length);
+	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation(), access, offset, length);
 }
 
 Shader *Device::request_shader(const uint32_t *data, size_t size, const ResourceLayout *layout)
@@ -1107,14 +1107,14 @@ Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
 	recycled_semaphores.reserve(64);
 }
 
-void Device::free_memory(const DeviceAllocation &alloc)
+void Device::free_memory(const gs_vk_alloc_t &alloc)
 {
 	granite_deferred_list_push(&deferred.allocations, &alloc);
 }
 
 Device::Deferred::Deferred()
 {
-	granite_deferred_list_init(&allocations, sizeof(DeviceAllocation), alignof(DeviceAllocation));
+	granite_deferred_list_init(&allocations, sizeof(gs_vk_alloc_t), alignof(gs_vk_alloc_t));
 	granite_deferred_list_init(&destroyed_framebuffers, sizeof(VkFramebuffer), alignof(VkFramebuffer));
 	granite_deferred_list_init(&destroyed_image_views, sizeof(CachedImageView), alignof(CachedImageView));
 	granite_deferred_list_init(&destroyed_buffer_views, sizeof(CachedBufferView), alignof(CachedBufferView));
@@ -1443,8 +1443,8 @@ void Device::PerFrame::begin()
 	recycled_semaphores.clear();
 	retire_deferred<VkSemaphore>(d.recycled_semaphores, handed_back_semaphores,
 	                [&](VkSemaphore semaphore) { granite_sync_pool_recycle_semaphore(&managers.sync, semaphore); });
-	retire_deferred<DeviceAllocation>(d.allocations, allocations,
-	                [&](DeviceAllocation &alloc) { granite_device_allocator_free(&managers.memory, &alloc.alloc); });
+	retire_deferred<gs_vk_alloc_t>(d.allocations, allocations,
+	                [&](gs_vk_alloc_t &alloc) { granite_device_allocator_free(&managers.memory, &alloc); });
 }
 
 Device::PerFrame::~PerFrame()
@@ -1500,7 +1500,7 @@ public:
 	VkImageViewType default_view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
 	CachedImageView mip_views[ImageView::MaxMipViews] = {};
 	unsigned mip_view_count = 0;
-	DeviceAllocation allocation;
+	gs_vk_alloc_t allocation = {};
 	bool owned = true;
 
 	VkImageViewType get_default_view_type() const
@@ -1606,8 +1606,8 @@ uint8_t *Device::begin_image_upload(const ImageCreateInfo &info, InitialImageBuf
 		return nullptr;
 	}
 
-	BufferCreateInfo buffer_info = {};
-	buffer_info.domain = BufferDomain::Host;
+	granite_buffer_info buffer_info = {};
+	buffer_info.domain = GRANITE_BUFFER_DOMAIN_HOST;
 	buffer_info.size = size;
 	buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 	upload.buffer = create_buffer(buffer_info, nullptr);
@@ -1632,7 +1632,7 @@ void Device::get_memory_budget(HeapBudget *budget)
 }
 
 
-bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, VkImageUsageFlags usage)
+bool Device::allocate_image_memory(gs_vk_alloc_t *allocation, VkImage image, VkImageUsageFlags usage)
 {
 	VkMemoryRequirements reqs;
 	table->vkGetImageMemoryRequirements(device, image, &reqs);
@@ -1649,7 +1649,7 @@ bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, 
 	{
 		LOCK_MEMORY();
 		if (!granite_device_allocator_allocate_image(&managers.memory, reqs.size, reqs.alignment, unsigned(mode), memory_type,
-		                                            image, &allocation->alloc))
+		                                            image, allocation))
 		{
 			LOGE("Failed to allocate image memory (type %u, size: %u).\n",
 			     unsigned(memory_type), unsigned(reqs.size));
@@ -1657,8 +1657,8 @@ bool Device::allocate_image_memory(DeviceAllocation *allocation, VkImage image, 
 		}
 	}
 
-	if (table->vkBindImageMemory(device, image, allocation->get_memory(),
-	                             allocation->get_offset()) != VK_SUCCESS)
+	if (table->vkBindImageMemory(device, image, allocation->memory,
+	                             allocation->offset) != VK_SUCCESS)
 	{
 		LOGE("Failed to bind image memory.\n");
 		return false;
@@ -1750,7 +1750,7 @@ ImageHandle Device::create_image(const ImageCreateInfo &create_info, InitialImag
 		if (!holder.create_default_views(tmpinfo, create_mip_views))
 		{
 			LOCK_MEMORY();
-			granite_device_allocator_free(&managers.memory, &holder.allocation.alloc);
+			granite_device_allocator_free(&managers.memory, &holder.allocation);
 			return ImageHandle(nullptr);
 		}
 
@@ -1851,12 +1851,9 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 	return BindlessDescriptorPoolHandle{handle};
 }
 
-BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const void *initial)
+BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const void *initial)
 {
-	DeviceAllocation allocation;
-	VkBuffer buffer;
-
-	bool zero_initialize = (create_info.misc & BUFFER_MISC_ZERO_INITIALIZE_BIT) != 0;
+	bool zero_initialize = (create_info.misc & GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT) != 0;
 	if (initial && zero_initialize)
 	{
 		LOGE("Cannot initialize buffer with data and clear.\n");
@@ -1864,22 +1861,18 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	}
 
 	/* Made, its memory taken and bound, its address read: buffer_create.c */
-	uint32_t memory_type;
-	VkDeviceAddress bda;
+	granite_buffer made;
 	{
 		LOCK_MEMORY();
 		if (!granite_buffer_make(device, table, &managers.memory, &mem_props, gpu_props.deviceType,
 		                         gpu_props.limits.nonCoherentAtomSize,
 		                         get_device_features().vk12_features.bufferDeviceAddress, queue_info.family_indices,
-		                         QUEUE_INDEX_COUNT, create_info.size, create_info.usage, int(create_info.domain),
-		                         &buffer, &allocation.alloc, &memory_type, &bda))
+		                         QUEUE_INDEX_COUNT, &create_info, &made))
 			return BufferHandle(nullptr);
 	}
+	const uint32_t memory_type = made.alloc.type;
 
-	auto tmpinfo = create_info;
-	tmpinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-
-	BufferHandle handle(handle_pool.buffers.allocate(this, buffer, allocation, tmpinfo, bda));
+	BufferHandle handle(handle_pool.buffers.allocate(this, made));
 
 	if (initial)
 	{
@@ -1897,11 +1890,11 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	{
 		void *ptr = nullptr;
 		if (granite_memory_type_host_visible(&mem_props, memory_type))
-			ptr = granite_device_allocator_map(&managers.memory, &allocation.alloc, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
+			ptr = granite_device_allocator_map(&managers.memory, &made.alloc, MEMORY_ACCESS_WRITE_BIT, 0, made.alloc.size);
 		if (ptr)
 		{
 			memset(ptr, 0, create_info.size);
-			granite_device_allocator_unmap(&managers.memory, &allocation.alloc, MEMORY_ACCESS_WRITE_BIT, 0, allocation.get_size());
+			granite_device_allocator_unmap(&managers.memory, &made.alloc, MEMORY_ACCESS_WRITE_BIT, 0, made.alloc.size);
 		}
 		else
 		{
@@ -1917,7 +1910,7 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 
 /* Where an upload's bytes go: the buffer's own memory, mapped, when the
  * CPU can see it, else a host staging buffer. */
-bool Device::begin_buffer_upload_into(const BufferCreateInfo &create_info, BufferUpload &upload, uint32_t memory_type)
+bool Device::begin_buffer_upload_into(const granite_buffer_info &create_info, BufferUpload &upload, uint32_t memory_type)
 {
 	upload.staging.reset();
 	upload.mapped = nullptr;
@@ -1930,8 +1923,8 @@ bool Device::begin_buffer_upload_into(const BufferCreateInfo &create_info, Buffe
 			return true;
 	}
 
-	BufferCreateInfo staging_info = create_info;
-	staging_info.domain = BufferDomain::Host;
+	granite_buffer_info staging_info = create_info;
+	staging_info.domain = GRANITE_BUFFER_DOMAIN_HOST;
 	staging_info.misc = 0;
 	upload.staging = create_buffer(staging_info, nullptr);
 	if (!upload.staging)
@@ -1950,14 +1943,14 @@ bool Device::begin_buffer_upload_into(const BufferCreateInfo &create_info, Buffe
 	return true;
 }
 
-uint8_t *Device::begin_buffer_upload(const BufferCreateInfo &info, BufferUpload &upload)
+uint8_t *Device::begin_buffer_upload(const granite_buffer_info &info, BufferUpload &upload)
 {
-	BufferCreateInfo buffer_info = info;
-	buffer_info.misc &= ~BUFFER_MISC_ZERO_INITIALIZE_BIT;
+	granite_buffer_info buffer_info = info;
+	buffer_info.misc &= ~GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT;
 	upload.buffer = create_buffer(buffer_info, nullptr);
 	if (!upload.buffer)
 		return nullptr;
-	if (!begin_buffer_upload_into(info, upload, upload.buffer->get_allocation().get_memory_type()))
+	if (!begin_buffer_upload_into(info, upload, upload.buffer->get_allocation().type))
 		return nullptr;
 	return upload.mapped;
 }
@@ -2166,8 +2159,8 @@ BufferBlock Device::request_pool_block(granite_buffer_pool &pool, VkDeviceSize m
 	if (kept)
 		return make_pool_block(pool, BufferHandle(static_cast<Buffer *>(kept)), size);
 
-	BufferCreateInfo info;
-	info.domain = (pool.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0 ? BufferDomain::Host : BufferDomain::LinkedDeviceHost;
+	granite_buffer_info info;
+	info.domain = (pool.usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0 ? GRANITE_BUFFER_DOMAIN_HOST : GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST;
 	info.size = size;
 	info.usage = pool.usage;
 	BufferHandle buffer = create_buffer(info, nullptr);
@@ -2368,7 +2361,7 @@ ImageView::~ImageView()
 		free_cached_view(mip_views[i]);
 }
 
-Image::Image(Device *device_, VkImage image_, const CachedImageView &default_view, const DeviceAllocation &alloc_,
+Image::Image(Device *device_, VkImage image_, const CachedImageView &default_view, const gs_vk_alloc_t &alloc_,
              const ImageCreateInfo &create_info_, VkImageViewType view_type)
     : Cookie(device_)
     , device(device_)
@@ -2391,7 +2384,7 @@ Image::Image(Device *device_, VkImage image_, const CachedImageView &default_vie
 Image::~Image()
 {
 	device->destroy_image(image);
-	if (alloc.get_memory())
+	if (alloc.memory)
 		device->free_memory(alloc);
 }
 
@@ -2405,21 +2398,17 @@ void ImageDeleter::operator()(Image *image)
 	image->device->handle_pool.images.free(image);
 }
 
-Buffer::Buffer(Device *device_, VkBuffer buffer_, const DeviceAllocation &alloc_, const BufferCreateInfo &info_,
-               VkDeviceAddress bda_)
+Buffer::Buffer(Device *device_, const granite_buffer &state_)
     : Cookie(device_)
     , device(device_)
-    , buffer(buffer_)
-    , alloc(alloc_)
-    , info(info_)
-    , bda(bda_)
+    , state(state_)
 {
 }
 
 Buffer::~Buffer()
 {
-	device->destroy_buffer(buffer);
-	device->free_memory(alloc);
+	device->destroy_buffer(state.buffer);
+	device->free_memory(state.alloc);
 }
 
 void BufferDeleter::operator()(Buffer *buffer)

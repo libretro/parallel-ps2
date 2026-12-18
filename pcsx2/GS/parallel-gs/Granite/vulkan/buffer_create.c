@@ -35,8 +35,7 @@
 int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, granite_device_allocator *allocator,
 	const VkPhysicalDeviceMemoryProperties *mem_props, VkPhysicalDeviceType device_type,
 	VkDeviceSize non_coherent_atom, int device_address, const uint32_t *families, unsigned family_count,
-	VkDeviceSize size, VkBufferUsageFlags usage, int domain, VkBuffer *buffer, gs_vk_alloc_t *alloc,
-	uint32_t *memory_type, VkDeviceAddress *bda)
+	const struct granite_buffer_info *buffer_info, struct granite_buffer *buffer)
 {
 	VkBufferCreateInfo info;
 	uint32_t sharing[GRANITE_BUFFER_MAX_FAMILIES];
@@ -45,18 +44,18 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 	VkDeviceSize alignment;
 	unsigned mode;
 	uint32_t type;
+	const int domain = buffer_info->domain;
+	const VkBufferUsageFlags usage = buffer_info->usage;
+	gs_vk_alloc_t *alloc = &buffer->alloc;
 
-	*buffer = VK_NULL_HANDLE;
-	memset(alloc, 0, sizeof(*alloc));
-	*memory_type = UINT32_MAX;
-	*bda = 0;
+	memset(buffer, 0, sizeof(*buffer));
 	if (family_count > GRANITE_BUFFER_MAX_FAMILIES)
 		return 0;
 
-	granite_buffer_create_info(&info, size, usage, device_address, families, family_count, sharing);
-	if (table->vkCreateBuffer(device, &info, NULL, buffer) != VK_SUCCESS)
+	granite_buffer_create_info(&info, buffer_info->size, usage, device_address, families, family_count, sharing);
+	if (table->vkCreateBuffer(device, &info, NULL, &buffer->buffer) != VK_SUCCESS)
 	{
-		*buffer = VK_NULL_HANDLE;
+		buffer->buffer = VK_NULL_HANDLE;
 		return 0;
 	}
 
@@ -64,7 +63,7 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 	reqs.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
 	memset(&req_info, 0, sizeof(req_info));
 	req_info.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2;
-	req_info.buffer = *buffer;
+	req_info.buffer = buffer->buffer;
 	table->vkGetBufferMemoryRequirements2(device, &req_info, &reqs);
 	alignment = granite_buffer_alignment(reqs.memoryRequirements.alignment, non_coherent_atom);
 
@@ -98,7 +97,7 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 		}
 	}
 
-	if (table->vkBindBufferMemory(device, *buffer, alloc->memory, alloc->offset) != VK_SUCCESS)
+	if (table->vkBindBufferMemory(device, buffer->buffer, alloc->memory, alloc->offset) != VK_SUCCESS)
 	{
 		granite_device_allocator_free(allocator, alloc);
 		goto fail_buffer;
@@ -109,15 +108,15 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 		VkBufferDeviceAddressInfo bda_info;
 		memset(&bda_info, 0, sizeof(bda_info));
 		bda_info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
-		bda_info.buffer = *buffer;
-		*bda = table->vkGetBufferDeviceAddress(device, &bda_info);
+		bda_info.buffer = buffer->buffer;
+		buffer->bda = table->vkGetBufferDeviceAddress(device, &bda_info);
 	}
-	*memory_type = type;
+	buffer->info = *buffer_info;
+	buffer->info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	return 1;
 
 fail_buffer:
-	table->vkDestroyBuffer(device, *buffer, NULL);
-	*buffer = VK_NULL_HANDLE;
-	memset(alloc, 0, sizeof(*alloc));
+	table->vkDestroyBuffer(device, buffer->buffer, NULL);
+	memset(buffer, 0, sizeof(*buffer));
 	return 0;
 }
