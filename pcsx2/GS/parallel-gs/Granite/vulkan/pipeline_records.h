@@ -23,11 +23,7 @@
 #ifndef GRANITE_PIPELINE_RECORDS_H
 #define GRANITE_PIPELINE_RECORDS_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 #include "program_pipelines.h"
 #include "pipeline_hash.h"
 

@@ -23,11 +23,7 @@
 #ifndef GRANITE_CONTEXT_H
 #define GRANITE_CONTEXT_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 #include "device_features.h"
 #include "queue_plan.h"

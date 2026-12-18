@@ -23,11 +23,7 @@
 #ifndef GRANITE_RENDER_PASS_H
 #define GRANITE_RENDER_PASS_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* paraLLEl-GS's render passes (render_pass.c): one subpass drawing to
  * colour attachments, no depth. Each attachment stays in

@@ -23,11 +23,7 @@
 #ifndef GRANITE_IMAGE_CREATE_H
 #define GRANITE_IMAGE_CREATE_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* What making an image or a buffer works out before the driver is asked
  * (image_create.c): an upload's layout, the queue families sharing it, its

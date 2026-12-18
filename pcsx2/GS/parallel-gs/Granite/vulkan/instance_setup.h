@@ -23,11 +23,7 @@
 #ifndef GRANITE_INSTANCE_SETUP_H
 #define GRANITE_INSTANCE_SETUP_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* The instance, and the GPU picked from it (instance_setup.c). */
 

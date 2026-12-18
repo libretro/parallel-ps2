@@ -23,11 +23,7 @@
 #ifndef GRANITE_IMAGE_FORMAT_H
 #define GRANITE_IMAGE_FORMAT_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* Image formats (image_format.c). Every image is colour: no depth or
  * stencil format is made. */

@@ -23,11 +23,7 @@
 #ifndef GRANITE_DRAW_STATE_H
 #define GRANITE_DRAW_STATE_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 #include "descriptor_binder.h"
 #include "program_pipelines.h"

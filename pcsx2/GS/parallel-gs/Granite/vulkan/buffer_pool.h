@@ -24,11 +24,7 @@
 #define GRANITE_BUFFER_POOL_H
 
 #include <stddef.h>
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* The blocks the device's uniform and staging uploads are carved from
  * (buffer_pool.c): which kept block a request is given, which given back

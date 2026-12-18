@@ -23,11 +23,7 @@
 #ifndef GRANITE_DEVICE_FEATURES_H
 #define GRANITE_DEVICE_FEATURES_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* What the device is made with, and what it reports (device_features.c):
  * the device extensions paraLLEl-GS enables, the feature structs it

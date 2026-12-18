@@ -23,11 +23,7 @@
 #ifndef GRANITE_MEMORY_ALLOCATOR_H
 #define GRANITE_MEMORY_ALLOCATOR_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 #include "../../../Renderers/Vulkan/GSVulkanHeap.h"
 
 /* The device's memory (memory_allocator.c): the core's heap

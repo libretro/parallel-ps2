@@ -23,11 +23,7 @@
 #ifndef GRANITE_COMMAND_RECORD_H
 #define GRANITE_COMMAND_RECORD_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* Commands a command buffer records as they come (command_record.c):
  * barriers, copies and fills, the render pass, and debug labels. */

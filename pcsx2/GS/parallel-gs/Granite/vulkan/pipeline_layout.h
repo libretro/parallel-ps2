@@ -25,11 +25,7 @@
 
 #include "granite_limits.h"
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 #include "descriptor_set.h"
 
 /* Shader modules and pipeline layouts (pipeline_layout.c): a pipeline layout of up

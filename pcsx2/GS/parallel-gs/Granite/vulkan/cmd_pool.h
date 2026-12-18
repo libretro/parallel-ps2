@@ -23,11 +23,7 @@
 #ifndef GRANITE_COMMAND_POOL_H
 #define GRANITE_COMMAND_POOL_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* One thread's command buffers for one queue in one frame: a transient
  * VkCommandPool and the buffers allocated from it, kept in fixed room

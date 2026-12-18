@@ -25,11 +25,7 @@
 
 #include "granite_limits.h"
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 #include "pipeline_hash.h"
 
 /* What a compute or graphics pipeline is created from (pipeline_build.c):

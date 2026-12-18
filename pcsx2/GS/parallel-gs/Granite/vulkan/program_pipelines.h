@@ -23,11 +23,7 @@
 #ifndef GRANITE_PROGRAM_PIPELINES_H
 #define GRANITE_PROGRAM_PIPELINES_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 #include "insert_map.h"
 #include "flat_map.h"
 

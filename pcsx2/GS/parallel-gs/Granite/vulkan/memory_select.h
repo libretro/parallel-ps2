@@ -23,11 +23,7 @@
 #ifndef GRANITE_MEMORY_SELECT_H
 #define GRANITE_MEMORY_SELECT_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* Which memory type a buffer or an image goes in, and how the allocator
  * treats it (memory_select.c). */

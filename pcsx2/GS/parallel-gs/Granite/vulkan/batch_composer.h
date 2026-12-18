@@ -23,11 +23,7 @@
 #ifndef GRANITE_BATCH_COMPOSER_H
 #define GRANITE_BATCH_COMPOSER_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* A queue submission's batches (batch_composer.c): waits, command buffers
  * and signals, a new batch begun where a signal must come before what

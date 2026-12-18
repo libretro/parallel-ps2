@@ -23,11 +23,7 @@
 #ifndef GRANITE_QUEUE_PLAN_H
 #define GRANITE_QUEUE_PLAN_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* Which queues the device is made with (queue_plan.c): every pass on one
  * graphics-and-compute queue, which can present to the surface if there

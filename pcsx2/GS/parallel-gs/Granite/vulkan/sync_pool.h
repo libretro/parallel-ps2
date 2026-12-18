@@ -23,11 +23,7 @@
 #ifndef GRANITE_SYNC_POOL_H
 #define GRANITE_SYNC_POOL_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* The device's unsignalled binary semaphores and fences, handed back
  * once waited on and handed out again. Each kind keeps up to ROOM; one

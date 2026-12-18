@@ -23,11 +23,7 @@
 #ifndef GRANITE_PIPELINE_CACHE_H
 #define GRANITE_PIPELINE_CACHE_H
 
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* The Vulkan pipeline cache as it is kept on disk (pipeline_cache.c): the
  * GPU's pipelineCacheUUID, the hash of the driver's blob, then the blob.

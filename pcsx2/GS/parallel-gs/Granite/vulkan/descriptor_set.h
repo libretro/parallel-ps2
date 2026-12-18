@@ -26,11 +26,7 @@
 #include "granite_limits.h"
 
 #include <stddef.h>
-#ifdef __cplusplus
 #include "vulkan_headers.h"
-#else
-#include "../../../Renderers/Vulkan/VKLoader.h"
-#endif
 
 /* Descriptor sets (descriptor_set.c): a set layout made from a shader's
  * bindings, the sets of one layout handed out per thread and frame from
