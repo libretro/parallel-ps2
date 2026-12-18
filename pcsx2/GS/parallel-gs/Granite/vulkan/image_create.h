@@ -76,6 +76,12 @@ VkImageViewType granite_image_view_type(uint32_t layers, int force_array);
  * where the format's optimal tiling has it (@storage_supported). */
 VkImageUsageFlags granite_image_view_usage(VkImageUsageFlags usage, int storage_supported);
 
+/* The view @info describes, made for @usage of its image (the usage
+ * chained in front of whatever @info chains), into *@view; 0 (and
+ * *@view VK_NULL_HANDLE) when the driver refuses it. */
+int granite_image_view_create(VkDevice device, const struct VulkanDeviceTable *table,
+	const VkImageViewCreateInfo *info, VkImageUsageFlags usage, VkImageView *view);
+
 #ifdef __cplusplus
 }
 #endif

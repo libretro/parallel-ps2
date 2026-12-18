@@ -539,7 +539,6 @@ void Device::set_context(const granite_context &context)
 	 * textures every frame); the blocks they take come back for the next
 	 * frame rather than being made again past the first two megabytes. */
 	managers.staging.set_max_retained_blocks(256);
-	managers.views.init(this);
 
 	init_stock_samplers();
 }
@@ -574,8 +573,9 @@ void Device::init_stock_samplers()
 		info.addressModeU = info.addressModeV = info.addressModeW = address;
 		info.maxAnisotropy = 1.0f;
 		info.maxLod = VK_LOD_CLAMP_NONE;
-		if (stock_samplers[i] == VK_NULL_HANDLE)
-			stock_samplers[i] = managers.views.create_sampler(&info);
+		if (stock_samplers[i] == VK_NULL_HANDLE &&
+		    table->vkCreateSampler(device, &info, nullptr, &stock_samplers[i]) != VK_SUCCESS)
+			stock_samplers[i] = VK_NULL_HANDLE;
 	}
 }
 
@@ -1009,13 +1009,12 @@ Device::~Device()
 {
 	/* (whoever opened it has joined its builders by now) */
 	close_pipeline_handoff();
-	managers.views.teardown();
 
 	wait_idle();
 
 	for (auto &sampler : stock_samplers)
 		if (sampler != VK_NULL_HANDLE)
-			managers.views.destroy_sampler(sampler);
+			table->vkDestroySampler(device, sampler, nullptr);
 
 	if (table)
 		table->vkDestroyPipelineCache(device, legacy_pipeline_cache, nullptr);
@@ -1419,9 +1418,15 @@ void Device::PerFrame::begin()
 	retire_deferred<VkFramebuffer>(d.destroyed_framebuffers, destroyed_framebuffers,
 	                [&](VkFramebuffer framebuffer) { table.vkDestroyFramebuffer(vkdevice, framebuffer, nullptr); });
 	retire_deferred<CachedImageView>(d.destroyed_image_views, destroyed_image_views,
-	                [&](const CachedImageView &view) { managers.views.free_image_view(view); });
+	                [&](const CachedImageView &view) {
+		                if (view.view)
+			                table.vkDestroyImageView(vkdevice, view.view, nullptr);
+	                });
 	retire_deferred<CachedBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
-	                [&](const CachedBufferView &view) { managers.views.free_buffer_view(view); });
+	                [&](const CachedBufferView &view) {
+		                if (view.view)
+			                table.vkDestroyBufferView(vkdevice, view.view, nullptr);
+	                });
 	retire_deferred<VkImage>(d.destroyed_images, destroyed_images,
 	                [&](VkImage image) { table.vkDestroyImage(vkdevice, image, nullptr); });
 	retire_deferred<VkBuffer>(d.destroyed_buffers, destroyed_buffers,
@@ -1458,8 +1463,13 @@ Device::PerFrame::~PerFrame()
 
 BufferViewHandle Device::create_buffer_view(const BufferViewCreateInfo &view_info)
 {
-	CachedBufferView view;
-	if (!managers.views.create_buffer_view(view_info, view))
+	VkBufferViewCreateInfo vk_info = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
+	CachedBufferView view = {};
+	vk_info.buffer = view_info.buffer->get_buffer();
+	vk_info.format = view_info.format;
+	vk_info.offset = view_info.offset;
+	vk_info.range = view_info.range;
+	if (table->vkCreateBufferView(device, &vk_info, nullptr, &view.view) != VK_SUCCESS)
 		return BufferViewHandle(nullptr);
 	return BufferViewHandle(handle_pool.buffer_views.allocate(this, view, view_info));
 }
@@ -1551,7 +1561,7 @@ public:
 			view_info.subresourceRange.levelCount = 1;
 
 			CachedImageView mip_view = {};
-			if (!device->managers.views.create_image_view(view_info, view_usage, mip_view))
+			if (!granite_image_view_create(device->get_device(), &table, &view_info, view_usage, &mip_view.view))
 				return false;
 			mip_views[mip_view_count++] = mip_view;
 		}
@@ -1562,17 +1572,18 @@ public:
 	bool create_default_view(const VkImageViewCreateInfo &info, VkImageUsageFlags usage)
 	{
 		// Create the normal image view. This one contains every subresource.
-		return device->managers.views.create_image_view(info, usage, image_view);
+		return granite_image_view_create(device->get_device(), &table, &info, usage, &image_view.view) != 0;
 	}
 
 	void cleanup()
 	{
-		auto &m = device->managers.views;
-		m.free_image_view(image_view);
-		for (unsigned i = 0; i < mip_view_count; i++)
-			m.free_image_view(mip_views[i]);
-
 		VkDevice vkdevice = device->get_device();
+
+		if (image_view.view)
+			table.vkDestroyImageView(vkdevice, image_view.view, nullptr);
+		for (unsigned i = 0; i < mip_view_count; i++)
+			if (mip_views[i].view)
+				table.vkDestroyImageView(vkdevice, mip_views[i].view, nullptr);
 
 		if (image)
 			table.vkDestroyImage(vkdevice, image, nullptr);
@@ -2153,60 +2164,6 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
 }
 
 /* --- views and samplers ------------------------------------------------ */
-
-bool ViewFactory::init(Vulkan::Device *device_)
-{
-	device = device_;
-	return true;
-}
-
-VkSampler ViewFactory::create_sampler(const VkSamplerCreateInfo *info)
-{
-	VkSampler samp = VK_NULL_HANDLE;
-	if (device->get_device_table().vkCreateSampler(device->get_device(), info, nullptr, &samp) != VK_SUCCESS)
-		return VK_NULL_HANDLE;
-	return samp;
-}
-
-void ViewFactory::destroy_sampler(VkSampler sampler)
-{
-	device->get_device_table().vkDestroySampler(device->get_device(), sampler, nullptr);
-}
-
-bool ViewFactory::create_image_view(const VkImageViewCreateInfo &info, VkImageUsageFlags usage,
-                                    CachedImageView &view)
-{
-	VkImageViewUsageCreateInfo view_usage_create_info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO };
-	auto tmpinfo = info;
-	view = {};
-	view_usage_create_info.usage = usage;
-	view_usage_create_info.pNext = tmpinfo.pNext;
-	tmpinfo.pNext = &view_usage_create_info;
-	return device->get_device_table().vkCreateImageView(device->get_device(), &tmpinfo, nullptr, &view.view) == VK_SUCCESS;
-}
-
-void ViewFactory::free_image_view(const CachedImageView &view)
-{
-	if (view.view)
-		device->get_device_table().vkDestroyImageView(device->get_device(), view.view, nullptr);
-}
-
-bool ViewFactory::create_buffer_view(const BufferViewCreateInfo &info, CachedBufferView &view)
-{
-	VkBufferViewCreateInfo vk_info = { VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO };
-	view = {};
-	vk_info.buffer = info.buffer->get_buffer();
-	vk_info.format = info.format;
-	vk_info.offset = info.offset;
-	vk_info.range = info.range;
-	return device->get_device_table().vkCreateBufferView(device->get_device(), &vk_info, nullptr, &view.view) == VK_SUCCESS;
-}
-
-void ViewFactory::free_buffer_view(const CachedBufferView &view)
-{
-	if (view.view)
-		device->get_device_table().vkDestroyBufferView(device->get_device(), view.view, nullptr);
-}
 
 /* --- render passes (render_pass.c makes them) ---------------------------- */
 

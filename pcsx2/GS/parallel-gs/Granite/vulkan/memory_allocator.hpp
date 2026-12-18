@@ -98,24 +98,4 @@ struct CachedBufferView
 	VkBufferView view;
 };
 
-struct BufferViewCreateInfo;
-
-/* Makes and frees the device's image views, buffer views and samplers. */
-class ViewFactory
-{
-public:
-	bool init(Device *device);
-	void teardown() {}
-
-	bool create_image_view(const VkImageViewCreateInfo &info, VkImageUsageFlags usage, CachedImageView &view);
-	void free_image_view(const CachedImageView &view);
-	bool create_buffer_view(const BufferViewCreateInfo &info, CachedBufferView &view);
-	void free_buffer_view(const CachedBufferView &view);
-
-	VkSampler create_sampler(const VkSamplerCreateInfo *info);
-	void destroy_sampler(VkSampler sampler);
-
-private:
-	Device *device = nullptr;
-};
 }

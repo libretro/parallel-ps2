@@ -414,7 +414,6 @@ private:
 			~SyncPool() { granite_sync_pool_deinit(this); }
 		} sync;
 		BufferPool ubo, staging;
-		ViewFactory views;
 	};
 	Managers managers;
 

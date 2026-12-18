@@ -139,3 +139,18 @@ VkImageUsageFlags granite_image_view_usage(VkImageUsageFlags usage, int storage_
 		usage &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT;
 	return usage;
 }
+
+int granite_image_view_create(VkDevice device, const struct VulkanDeviceTable *table,
+	const VkImageViewCreateInfo *info, VkImageUsageFlags usage, VkImageView *view)
+{
+	VkImageViewUsageCreateInfo usage_info;
+	VkImageViewCreateInfo chained = *info;
+
+	memset(&usage_info, 0, sizeof(usage_info));
+	usage_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+	usage_info.usage = usage;
+	usage_info.pNext = info->pNext;
+	chained.pNext = &usage_info;
+	*view = VK_NULL_HANDLE;
+	return table->vkCreateImageView(device, &chained, NULL, view) == VK_SUCCESS;
+}
