@@ -462,7 +462,7 @@ void GSRenderer::take_built_variants()
 				break;
 			}
 		if (built.pipeline.pipeline != VK_NULL_HANDLE)
-			built.program->stage_pipeline(built.hash, built.pipeline);
+			device->stage_pipeline(*built.program, built.hash, built.pipeline);
 	}
 }
 
@@ -479,10 +479,10 @@ bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd, bool record)
 	if (test_dynamic)
 		return true;
 	cmd.extract_pipeline_state(job);
-	if (job.program->has_pipeline(job.hash))
+	if (granite_program_pipelines_has(&job.program->pipelines, job.hash))
 		return false;
 	device->collect_built_pipelines();
-	if (job.program->has_pipeline(job.hash))
+	if (granite_program_pipelines_has(&job.program->pipelines, job.hash))
 		return false;
 	for (i = 0; i < variant_in_flight; i++)
 		if (variant_pending[i] == job.hash)
@@ -553,7 +553,7 @@ void GSRenderer::compilation_task_run(CompilationTask &state)
 	       (k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < state.num_small)
 	{
 		const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
-		Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+		Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
 			? Vulkan::CommandBuffer::build_compute_pipeline(
 					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
 			: Vulkan::CommandBuffer::build_graphics_pipeline(
@@ -568,7 +568,7 @@ void GSRenderer::compilation_task_run(CompilationTask &state)
 		// If we destroy the device before threads are done spinning.
 		if (!retro_atomic_load_acquire_int(&compilation_tasks_active))
 			break;
-		Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+		Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
 			? Vulkan::CommandBuffer::build_compute_pipeline(
 					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
 			: Vulkan::CommandBuffer::build_graphics_pipeline(
@@ -956,7 +956,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		qsort(first, num_first, sizeof(*first), compare_hash);
 	for (i = 0; i < tasks.size(); i++)
 		if ((!num_first || !bsearch(&tasks[i].hash, first, num_first, sizeof(*first), compare_hash)) &&
-		    !tasks[i].program->has_pipeline(tasks[i].hash))
+		    !granite_program_pipelines_has(&tasks[i].program->pipelines, tasks[i].hash))
 			ordered.push_back(tasks[i]);
 	free(first);
 	tasks.swap(ordered);
@@ -964,7 +964,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		/* (the small ones ahead of all, so each thread starts on them) */
 		size_t n = 0;
 		for (i = 0; i < small_tasks.size(); i++)
-			if (!small_tasks[i].program->has_pipeline(small_tasks[i].hash))
+			if (!granite_program_pipelines_has(&small_tasks[i].program->pipelines, small_tasks[i].hash))
 				small_tasks[n++] = small_tasks[i];
 		small_tasks.resize(n);
 		/* The scanout's with them: the first vsync draws with them. A
@@ -972,7 +972,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		for (i = 0; i < scanout_tasks.size(); i++)
 		{
 			size_t r;
-			if (scanout_tasks[i].program->has_pipeline(scanout_tasks[i].hash))
+			if (granite_program_pipelines_has(&scanout_tasks[i].program->pipelines, scanout_tasks[i].hash))
 				continue;
 			small_tasks.push_back(scanout_tasks[i]);
 			for (r = 0; r < tasks.size(); r++)
@@ -1001,7 +1001,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		{
 			for (run = 1; i + run < programs.size() && programs[i + run] == programs[i]; run++)
 				;
-			programs[i]->reserve_pipelines(run);
+			granite_program_pipelines_reserve(&programs[i]->pipelines, run);
 		}
 	}
 
@@ -1058,7 +1058,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		while ((k = retro_atomic_fetch_add_size(&small_compile_next, 1)) < num_small)
 		{
 			const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
-			Vulkan::Pipeline built = task.program->get_shader(Vulkan::ShaderStage::Compute)
+			Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
 				? Vulkan::CommandBuffer::build_compute_pipeline(
 						device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
 				: Vulkan::CommandBuffer::build_graphics_pipeline(
@@ -1066,7 +1066,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			/* (staged as a builder's are, so the first use takes it and
 			 * records it for the next session as before) */
 			if (built.pipeline != VK_NULL_HANDLE)
-				task.program->stage_pipeline(task.hash, built);
+				device->stage_pipeline(*task.program, task.hash, built);
 			retro_atomic_fetch_add_size(&small_built, 1);
 		}
 	}
@@ -1172,12 +1172,12 @@ struct BankDevice
 		return true;
 	}
 
-	Vulkan::Program *request_program(const uint32_t *code, size_t size, const Vulkan::ResourceLayout *layout)
+	Vulkan::Program *request_program(const uint32_t *code, size_t size, const granite_resource_layout *layout)
 	{
 		return usable(code, size) ? device.request_program(code, size, layout) : nullptr;
 	}
 
-	Vulkan::Shader *request_shader(const uint32_t *code, size_t size, const Vulkan::ResourceLayout *layout)
+	Vulkan::Shader *request_shader(const uint32_t *code, size_t size, const granite_resource_layout *layout)
 	{
 		return usable(code, size) ? device.request_shader(code, size, layout) : nullptr;
 	}
@@ -1219,8 +1219,8 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	/* The ubershader's resources, with room for the variant pushed after
 	 * the descriptor. */
 	{
-		Vulkan::ResourceLayout dynamic_layout =
-				ubershader_program->get_shader(Vulkan::ShaderStage::Compute)->get_layout();
+		granite_resource_layout dynamic_layout =
+				ubershader_program->shaders[GRANITE_SHADER_STAGE_COMPUTE]->layout;
 		dynamic_layout.push_constant_size = sizeof(ShadingDescriptor) + sizeof(ShadingVariant);
 		dynamic_layout.spec_constant_mask = PGS_DYNAMIC_SPEC_MASK;
 		const uint32_t *code = has_8bit ? pgs_ubershader_dynamic : pgs_ubershader_dynamic_no8;

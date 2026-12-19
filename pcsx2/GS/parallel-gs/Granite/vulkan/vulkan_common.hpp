@@ -25,7 +25,6 @@
 #include "intrusive.hpp"
 #include "object_pool.hpp"
 #include "intrusive_hash_map.hpp"
-#include "insert_only_hash_map.hpp"
 #include "vulkan_headers.h"
 
 namespace Vulkan
@@ -34,8 +33,6 @@ using HandleCounter = Util::MultiThreadCounter;
 
 template <typename T>
 using VulkanObjectPool = Util::ThreadSafeObjectPool<T>;
-template <typename T>
-using VulkanCache = Util::InsertOnlyHashMap<T>;
 
 class Device;
 
@@ -54,9 +51,6 @@ public:
 private:
 	uint64_t cookie;
 };
-
-template <typename T>
-using HashedObject = Util::IntrusiveHashMapEnabled<T>;
 
 enum QueueIndices
 {

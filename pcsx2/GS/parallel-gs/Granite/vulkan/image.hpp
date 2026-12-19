@@ -25,6 +25,7 @@
 #include "vulkan_common.hpp"
 #include "image_format.h"
 #include "image_make.h"
+#include "object_cache.h"
 #include "memory_allocator.hpp"
 #include "vulkan_headers.h"
 #include <algorithm>
@@ -34,7 +35,7 @@ namespace Vulkan
 class Device;
 
 class Image;
-class RenderPass;
+typedef ::granite_cached_render_pass RenderPass; /* (object_cache.h) */
 
 class Image;
 

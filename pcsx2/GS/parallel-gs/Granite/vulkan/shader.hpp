@@ -32,18 +32,11 @@
 #include "intrusive.hpp"
 #include "granite_limits.h"
 #include "vulkan_headers.h"
+#include "object_cache.h"
 
 namespace Vulkan
 {
 class Device;
-
-enum class ShaderStage
-{
-	Vertex = 0,
-	Fragment = 4, // Skip over tess/geom to match Vulkan ordering.
-	Compute,
-	Count
-};
 
 /* What a shader binds (resource_layout.h), zero until its reflection is
  * read in. */
@@ -67,152 +60,10 @@ typedef granite_combined_layout CombinedResourceLayout;
 /* (pipeline_layout.h: every member at offset 0, as update templates read it) */
 typedef granite_resource_binding ResourceBinding;
 
-class PipelineLayout : public HashedObject<PipelineLayout>
-{
-public:
-	PipelineLayout(granite_hash hash, Device *device, const CombinedResourceLayout &layout);
-	~PipelineLayout();
-
-	const CombinedResourceLayout &get_resource_layout() const
-	{
-		return layout;
-	}
-
-	// Legacy
-	VkPipelineLayout get_layout() const
-	{
-		return pipeline_layout.layout;
-	}
-
-	DescriptorSetAllocator *get_allocator(unsigned set) const
-	{
-		return set_allocators[set];
-	}
-
-	VkDescriptorUpdateTemplate get_update_template(unsigned set) const
-	{
-		return pipeline_layout.update_template[set];
-	}
-
-	uint32_t get_push_set_index() const
-	{
-		return pipeline_layout.push_set_index;
-	}
-
-	const granite_binder_layout &get_binder_layout() const
-	{
-		return binder_layout;
-	}
-
-private:
-	Device *device;
-	CombinedResourceLayout layout;
-	DescriptorSetAllocator *set_allocators[VULKAN_NUM_DESCRIPTOR_SETS] = {};
-	/* (pipeline_layout.c makes it) */
-	granite_pipeline_layout pipeline_layout = {};
-	/* what this layout means to a command buffer's descriptor binder */
-	granite_binder_layout binder_layout = {};
-};
-
-class Shader : public HashedObject<Shader>
-{
-public:
-	Shader(granite_hash binding, Device *device, const uint32_t *data, size_t size,
-	       const ResourceLayout *layout = nullptr);
-	~Shader();
-
-	const ResourceLayout &get_layout() const
-	{
-		return layout;
-	}
-
-	VkShaderModule get_module() const
-	{
-		return module;
-	}
-
-	static granite_hash hash(const uint32_t *data, size_t size)
-	{
-		return granite_hash_words(GRANITE_HASH_INIT, data, size);
-	}
-
-private:
-	Device *device;
-	VkShaderModule module = VK_NULL_HANDLE;
-	ResourceLayout layout;
-};
-
-/* (program_pipelines.h) */
+/* The device's cached objects, C structs (object_cache.h): a pipeline
+ * layout, a shader, a program and its pipelines (program_pipelines.h). */
+typedef granite_layout PipelineLayout;
+typedef granite_shader Shader;
+typedef granite_program Program;
 typedef granite_pipeline Pipeline;
-
-class Program : public HashedObject<Program>
-{
-public:
-	Program(Device *device, Shader *vertex, Shader *fragment);
-	Program(Device *device, Shader *compute);
-	~Program();
-
-	inline Shader *get_shader(ShaderStage stage) const
-	{
-		return shaders[unsigned(stage)];
-	}
-
-	void set_pipeline_layout(const PipelineLayout *new_layout)
-	{
-		layout = new_layout;
-	}
-
-	const PipelineLayout *get_pipeline_layout() const
-	{
-		return layout;
-	}
-
-	Pipeline get_pipeline(granite_hash hash) const
-	{
-		return granite_program_pipelines_get(&pipelines, hash);
-	}
-
-	Pipeline add_pipeline(granite_hash hash, const Pipeline &pipeline)
-	{
-		return granite_program_pipelines_add(&pipelines, hash, pipeline);
-	}
-
-	/* (the table itself, for granite_pipeline_create) */
-	granite_program_pipelines *get_pipelines()
-	{
-		return &pipelines;
-	}
-
-	/* Pipelines built ahead wait here, handed over by the device, until
-	 * the recording thread misses on one and takes it into the table.
-	 * That thread's alone: nothing locks. */
-	Pipeline take_staged_pipeline(granite_hash hash)
-	{
-		return granite_program_pipelines_take_staged(&pipelines, hash);
-	}
-
-	/* Keeps @pipeline for a later miss, or destroys it when the table
-	 * or the staged set already has one for @hash. */
-	void stage_pipeline(granite_hash hash, const Pipeline &pipeline);
-	/* Room for @n pipelines in the table and the staged set, made now, so
-	 * the ones built ahead go in during play without allocating. Before
-	 * any is built. */
-	void reserve_pipelines(size_t n)
-	{
-		granite_program_pipelines_reserve(&pipelines, n);
-	}
-
-	/* Whether the table or the staged set has one for @hash. */
-	bool has_pipeline(granite_hash hash) const
-	{
-		return granite_program_pipelines_has(&pipelines, hash) != 0;
-	}
-
-private:
-	Device *device;
-	Shader *shaders[unsigned(ShaderStage::Count)] = {};
-	const PipelineLayout *layout = nullptr;
-	/* the table and the staged set (program_pipelines.c) */
-	granite_program_pipelines pipelines;
-};
 }

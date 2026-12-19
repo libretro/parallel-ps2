@@ -29,7 +29,7 @@
 #include "pipeline_cache.h"
 #include "resource_layout.h"
 
-static_assert(int(Vulkan::ShaderStage::Count) == GRANITE_NUM_SHADER_STAGES_ALL,
+static_assert(GRANITE_SHADER_STAGE_COMPUTE + 1 == GRANITE_NUM_SHADER_STAGES_ALL,
               "resource_layout.c merges a layout per shader stage");
 
 static_assert(sizeof(granite_hash) + VK_UUID_SIZE == GRANITE_PIPELINE_CACHE_HEADER,
@@ -75,6 +75,7 @@ Device::Device()
 	granite_device_features_init(&ext);
 	granite_queue_info_init(&queue_info);
 	records = granite_pipeline_records_create();
+	granite_object_caches_init(&caches);
 	if (!granite_batch_init(&batch))
 		LOGE("Failed to allocate the submission batches.\n");
 	for (auto &data : queue_data)
@@ -201,81 +202,38 @@ void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access, V
 	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation(), access, offset, length);
 }
 
-Shader *Device::request_shader(const uint32_t *data, size_t size, const ResourceLayout *layout)
+/* The caches (object_cache.c). */
+Shader *Device::request_shader(const uint32_t *data, size_t size, const granite_resource_layout *layout)
 {
-	auto hash = Shader::hash(data, size);
-	auto *ret = shaders.find(hash);
-	if (!ret)
-		ret = shaders.emplace_yield(hash, hash, this, data, size, layout);
-	return ret;
+	return granite_caches_request_shader(&caches, data, size, layout);
 }
 
 Program *Device::request_program(Vulkan::Shader *compute_shader)
 {
-	if (!compute_shader)
-		return nullptr;
-
-	const granite_hash hash = granite_program_hash(compute_shader->get_hash(), 0, 0);
-	auto *ret = programs.find(hash);
-	if (!ret)
-		ret = programs.emplace_yield(hash, this, compute_shader);
-	return ret;
+	return compute_shader ? granite_caches_request_program(&caches, compute_shader, nullptr, nullptr) : nullptr;
 }
 
-Program *Device::request_program(const uint32_t *compute_data, size_t compute_size, const ResourceLayout *layout)
+Program *Device::request_program(const uint32_t *compute_data, size_t compute_size,
+                                 const granite_resource_layout *layout)
 {
 	if (!compute_size)
 		return nullptr;
-
-	auto *compute_shader = request_shader(compute_data, compute_size, layout);
-	return request_program(compute_shader);
+	return request_program(request_shader(compute_data, compute_size, layout));
 }
 
 Program *Device::request_program(Shader *vertex, Shader *fragment)
 {
 	if (!vertex || !fragment)
 		return nullptr;
-
-	const granite_hash hash = granite_program_hash(vertex->get_hash(), fragment->get_hash(), 1);
-	auto *ret = programs.find(hash);
-
-	if (!ret)
-		ret = programs.emplace_yield(hash, this, vertex, fragment);
-	return ret;
+	return granite_caches_request_program(&caches, nullptr, vertex, fragment);
 }
 
-const PipelineLayout *Device::request_pipeline_layout(const CombinedResourceLayout &layout)
+void Device::stage_pipeline(Program &program, granite_hash hash, const Pipeline &pipeline)
 {
-	const granite_hash hash = granite_combined_layout_hash(&layout);
-	auto *ret = pipeline_layouts.find(hash);
-	if (!ret)
-		ret = pipeline_layouts.emplace_yield(hash, hash, this, layout);
-	return ret;
-}
-
-DescriptorSetAllocator *Device::request_descriptor_set_allocator(const DescriptorSetLayout &layout, const uint32_t *stages_for_bindings)
-{
-	const granite_hash hash = granite_set_allocator_hash(&layout, stages_for_bindings);
-
-	auto *ret = descriptor_set_allocators.find(hash);
-	if (!ret)
-		ret = descriptor_set_allocators.emplace_yield(hash, hash, this, layout, stages_for_bindings);
-	return ret;
-}
-
-/* A program's combined layout from its shaders' (resource_layout.c). */
-void Device::bake_program(Program &program)
-{
-	const granite_resource_layout *stages[GRANITE_NUM_SHADER_STAGES_ALL];
-	for (unsigned i = 0; i < GRANITE_NUM_SHADER_STAGES_ALL; i++)
-	{
-		const Shader *shader = program.get_shader(static_cast<ShaderStage>(i));
-		stages[i] = shader ? &shader->get_layout() : nullptr;
-	}
-	CombinedResourceLayout layout;
-	granite_combined_layout_merge(&layout, stages);
-
-	program.set_pipeline_layout(request_pipeline_layout(layout));
+#ifdef ENABLE_PCSX2_PROFILER
+	pcsx2_profile_pipeline_handover();
+#endif
+	granite_program_pipelines_stage(&program.pipelines, hash, pipeline, device, table);
 }
 
 /* The pipeline cache on disk: pipeline_cache.c. */
@@ -289,7 +247,7 @@ void Device::record_compute_pipeline(const DeferredPipelineCompile &compile)
 {
 	ComputePipelineRecord r;
 	unsigned i;
-	r.program_hash      = compile.program->get_hash();
+	r.program_hash      = compile.program->hash;
 	r.pipeline_hash     = compile.hash;
 	for (i = 0; i < 3; i++)
 		r.static_words[i] = compile.static_state.words[i];
@@ -309,13 +267,13 @@ bool Device::resolve_compute_pipeline_record(const ComputePipelineRecord &record
                                              DeferredPipelineCompile &compile) const
 {
 	unsigned i;
-	Program *program = programs.find(record.program_hash);
+	Program *program = static_cast<Program *>(granite_insert_map_find(&caches.programs, record.program_hash));
 
-	if (!program || !program->get_shader(ShaderStage::Compute) || !program->get_pipeline_layout())
+	if (!program || !program->shaders[GRANITE_SHADER_STAGE_COMPUTE] || !program->layout)
 		return false;
 	compile = DeferredPipelineCompile();
 	compile.program = program;
-	compile.layout  = program->get_pipeline_layout();
+	compile.layout  = program->layout;
 	for (i = 0; i < 3; i++)
 		compile.static_state.words[i] = record.static_words[i];
 	for (i = 0; i < VULKAN_NUM_USER_SPEC_CONSTANTS; i++)
@@ -331,9 +289,9 @@ void Device::record_graphics_pipeline(const DeferredPipelineCompile &compile)
 {
 	GraphicsPipelineRecord r;
 	unsigned i;
-	r.program_hash     = compile.program->get_hash();
+	r.program_hash     = compile.program->hash;
 	r.pipeline_hash    = compile.hash;
-	r.render_pass_hash = compile.compatible_render_pass->get_hash();
+	r.render_pass_hash = compile.compatible_render_pass->hash;
 	for (i = 0; i < 3; i++)
 		r.static_words[i] = compile.static_state.words[i];
 	for (i = 0; i < VULKAN_NUM_USER_SPEC_CONSTANTS; i++)
@@ -341,7 +299,7 @@ void Device::record_graphics_pipeline(const DeferredPipelineCompile &compile)
 	r.spec_masks        = compile.potential_static_state.spec_constant_mask;
 	r.subgroup_size_tag = compile.subgroup_size_tag;
 	memcpy(r.blend_constants, compile.potential_static_state.blend_constants, sizeof(r.blend_constants));
-	r.pass = compile.compatible_render_pass->get_signature();
+	r.pass = compile.compatible_render_pass->signature;
 	granite_pipeline_records_add_graphics(records, &r);
 }
 
@@ -384,27 +342,27 @@ const RenderPass *Device::recreate_render_pass(const RenderPassSignature &sig, c
 		info.store_attachments = ops->store_attachments;
 	}
 	/* The stand-ins go once this returns; the pass holds none of them. */
-	return &request_render_pass(info, !ops);
+	return request_render_pass(info, !ops);
 }
 
 bool Device::resolve_graphics_pipeline_record(const GraphicsPipelineRecord &record,
                                               DeferredPipelineCompile &compile)
 {
 	unsigned i;
-	Program *program = programs.find(record.program_hash);
+	Program *program = static_cast<Program *>(granite_insert_map_find(&caches.programs, record.program_hash));
 	const RenderPass *pass;
 
-	if (!program || program->get_shader(ShaderStage::Compute) || !program->get_pipeline_layout())
+	if (!program || program->shaders[GRANITE_SHADER_STAGE_COMPUTE] || !program->layout)
 		return false;
-	pass = render_passes.find(record.render_pass_hash);
+	pass = static_cast<const RenderPass *>(granite_insert_map_find(&caches.render_passes, record.render_pass_hash));
 	if (!pass)
 		pass = recreate_render_pass(record.pass);
-	if (!pass || pass->get_hash() != record.render_pass_hash)
+	if (!pass || pass->hash != record.render_pass_hash)
 		return false;
 
 	compile = DeferredPipelineCompile();
 	compile.program               = program;
-	compile.layout                = program->get_pipeline_layout();
+	compile.layout                = program->layout;
 	compile.compatible_render_pass = pass;
 	for (i = 0; i < 3; i++)
 		compile.static_state.words[i] = record.static_words[i];
@@ -421,14 +379,14 @@ bool Device::resolve_graphics_pipeline_record(const GraphicsPipelineRecord &reco
 
 /* The handoff (pipeline_records.c): what it collects goes to its
  * program's staged set. */
-static void stage_built_pipeline(void *program, uint64_t hash, granite_pipeline pipeline, void *)
+static void stage_built_pipeline(void *program, uint64_t hash, granite_pipeline pipeline, void *device)
 {
-	static_cast<Program *>(program)->stage_pipeline(hash, pipeline);
+	static_cast<Device *>(device)->stage_pipeline(*static_cast<Program *>(program), hash, pipeline);
 }
 
 bool Device::open_pipeline_handoff(unsigned num_builders, const size_t *jobs)
 {
-	return granite_pipeline_handoff_open(&handoff, num_builders, jobs, stage_built_pipeline, nullptr) != 0;
+	return granite_pipeline_handoff_open(&handoff, num_builders, jobs, stage_built_pipeline, this) != 0;
 }
 
 void Device::hand_over_pipeline(unsigned builder, Program *program, granite_hash hash, const Pipeline &pipeline)
@@ -438,12 +396,12 @@ void Device::hand_over_pipeline(unsigned builder, Program *program, granite_hash
 
 void Device::collect_built_pipelines()
 {
-	granite_pipeline_handoff_collect(&handoff, stage_built_pipeline, nullptr);
+	granite_pipeline_handoff_collect(&handoff, stage_built_pipeline, this);
 }
 
 void Device::close_pipeline_handoff()
 {
-	granite_pipeline_handoff_close(&handoff, stage_built_pipeline, nullptr);
+	granite_pipeline_handoff_close(&handoff, stage_built_pipeline, this);
 }
 
 size_t Device::get_pipeline_cache_size()
@@ -518,6 +476,10 @@ void Device::set_context(const granite_context &context)
 	mem_props = context.mem_props;
 	gpu_props = context.gpu_props;
 	ext = context.ext;
+
+	granite_object_caches_set_device(&caches, device, table, num_thread_indices, ext.vk12_features.descriptorIndexing,
+	                                 ext.vk14_features.pushDescriptor,
+	                                 ext.descriptor_pool_overallocation_features.descriptorPoolOverallocation == VK_TRUE);
 
 	init_workarounds();
 	init_timeline_semaphores();
@@ -1034,6 +996,9 @@ Device::~Device()
 	if (lock.drained_ok)
 		retro_eventcount_free(&lock.drained);
 	lock.drained_ok = false;
+
+	/* (last, as the cache members went after the destructor did) */
+	granite_object_caches_deinit(&caches);
 }
 
 void Device::deinit_timeline_semaphores()
@@ -1073,6 +1038,8 @@ void Device::init_frame_contexts(unsigned count)
 		auto frame = std::unique_ptr<PerFrame>(new PerFrame(this, i));
 		per_frame.emplace_back(std::move(frame));
 	}
+	/* (set allocators made from now on keep a state per frame) */
+	caches.num_frames = count;
 }
 
 Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
@@ -1276,7 +1243,7 @@ void Device::wait_idle_nolock()
 /* The device's caches (pipeline layouts, descriptor set allocators,
  * shaders, programs and their pipelines, render passes, immutable
  * samplers and conversions) are insert-only maps that lookups read
- * without a lock (Util::InsertOnlyHashMap): there is nothing to promote
+ * without a lock (object_cache.c, over insert_map.c): there is nothing to promote
  * and no lock for a reader to hold. */
 void Device::promote_read_write_caches_to_read_only()
 {
@@ -1291,9 +1258,8 @@ void Device::next_frame_context()
 	end_frame_nolock();
 
 
-	descriptor_set_allocators.for_each([](DescriptorSetAllocator &allocator) {
-		allocator.begin_frame();
-	});
+	/* (with the frame index as it stands, before it moves on) */
+	granite_caches_begin_frame(&caches, frame_context_index);
 
 	VK_ASSERT(!per_frame.empty());
 	frame_context_index++;
@@ -1687,12 +1653,12 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 		return BindlessDescriptorPoolHandle{nullptr};
 	}
 
-	auto *allocator = request_descriptor_set_allocator(layout, stages_for_sets);
+	auto *allocator = granite_caches_request_set_allocator(&caches, &layout, stages_for_sets);
 
 	VkDescriptorPool pool = VK_NULL_HANDLE;
 
 	if (allocator)
-		pool = allocator->allocate_bindless_pool(num_sets, num_descriptors);
+		pool = granite_descriptor_allocator_bindless_pool(&allocator->allocator, num_sets, num_descriptors);
 
 	if (!pool)
 	{
@@ -1863,32 +1829,21 @@ Cookie::Cookie(Device *device)
 {
 }
 
-const RenderPass &Device::request_render_pass(const RenderPassInfo &info, bool compatible)
+const RenderPass *Device::request_render_pass(const RenderPassInfo &info, bool compatible)
 {
-	/* (the formats as values at their own width: VkFormat is never
-	 * negative, so each hashes as its u32) */
-	granite_hash hash = GRANITE_HASH_INIT;
-
+	uint32_t formats[VULKAN_NUM_ATTACHMENTS];
+	uint32_t samples[VULKAN_NUM_ATTACHMENTS];
+	VK_ASSERT(info.num_color_attachments && info.num_color_attachments <= VULKAN_NUM_ATTACHMENTS);
+	VK_ASSERT(!(info.clear_attachments & info.load_attachments));
 	for (unsigned i = 0; i < info.num_color_attachments; i++)
 	{
 		VK_ASSERT(info.color_attachments[i]);
-		hash = granite_hash_u32(hash, uint32_t(info.color_attachments[i]->get_format()));
+		formats[i] = uint32_t(info.color_attachments[i]->get_format());
+		samples[i] = info.color_attachments[i]->get_create_info().samples;
 	}
-
-	hash = granite_hash_u32(hash, info.num_color_attachments);
-
-	// Compatible render passes do not care about load/store, or image layouts.
-	if (!compatible)
-	{
-		hash = granite_hash_u32(hash, info.clear_attachments);
-		hash = granite_hash_u32(hash, info.load_attachments);
-		hash = granite_hash_u32(hash, info.store_attachments);
-	}
-
-	auto *ret = render_passes.find(hash);
-	if (!ret)
-		ret = render_passes.emplace_yield(hash, hash, this, info);
-	return *ret;
+	return granite_caches_request_render_pass(&caches, info.num_color_attachments, formats, samples,
+	                                          info.clear_attachments, info.load_attachments,
+	                                          info.store_attachments, compatible);
 }
 
 
@@ -1951,35 +1906,6 @@ bool Device::supports_subgroup_size_log2(bool subgroup_full_group, uint8_t subgr
 /* --- views and samplers ------------------------------------------------ */
 
 /* --- render passes (render_pass.c makes them) ---------------------------- */
-
-RenderPass::RenderPass(granite_hash hash, Device *device_, const RenderPassInfo &info)
-	: IntrusiveHashMapEnabled<RenderPass>(hash)
-	, device(device_)
-{
-	VK_ASSERT(info.num_color_attachments);
-	VK_ASSERT(!(info.clear_attachments & info.load_attachments));
-
-	memset(&signature, 0, sizeof(signature));
-	signature.num_color = info.num_color_attachments;
-	for (unsigned i = 0; i < info.num_color_attachments; i++)
-	{
-		VK_ASSERT(info.color_attachments[i]);
-		signature.formats[i] = info.color_attachments[i]->get_format();
-		signature.samples[i] = info.color_attachments[i]->get_create_info().samples;
-	}
-	samples = signature.samples[0];
-
-	render_pass = granite_render_pass_create(device->get_device(), &device->get_device_table(), signature.num_color,
-	                                         signature.formats, signature.samples, info.clear_attachments,
-	                                         info.load_attachments, info.store_attachments);
-	if (render_pass == VK_NULL_HANDLE)
-		LOGE("Failed to create render pass.");
-}
-
-RenderPass::~RenderPass()
-{
-	granite_render_pass_destroy(device->get_device(), &device->get_device_table(), render_pass);
-}
 
 /* --- the upload blocks (buffer_pool.c decides) -------------------------- */
 
@@ -2047,32 +1973,6 @@ void BufferBlock::unmap(Device &device_)
 
 /* --- descriptor sets (descriptor_set.c) -------------------------------- */
 
-DescriptorSetAllocator::DescriptorSetAllocator(granite_hash hash, Device *device_, const DescriptorSetLayout &layout,
-                                               const uint32_t *stages_for_binds)
-	: IntrusiveHashMapEnabled<DescriptorSetAllocator>(hash)
-	, device(device_)
-{
-	const auto &features = device->get_device_features();
-	if (!granite_descriptor_allocator_init(
-	        &allocator, device->get_device(), &device->get_device_table(), &layout, stages_for_binds,
-	        device->num_thread_indices, uint32_t(device->per_frame.size()), features.vk12_features.descriptorIndexing,
-	        features.vk14_features.pushDescriptor,
-	        features.descriptor_pool_overallocation_features.descriptorPoolOverallocation == VK_TRUE))
-		LOGE("No room for the descriptor set states.\n");
-}
-
-DescriptorSetAllocator::~DescriptorSetAllocator()
-{
-	granite_descriptor_allocator_deinit(&allocator);
-}
-
-void DescriptorSetAllocator::begin_frame()
-{
-	if (!granite_descriptor_allocator_begin_frame(&allocator, device->num_thread_indices,
-	                                              uint32_t(device->per_frame.size()), device->frame_context_index))
-		LOGE("No room for the descriptor set states.\n");
-}
-
 BindlessDescriptorPool::BindlessDescriptorPool(Device *device_, DescriptorSetAllocator *allocator_,
                                                VkDescriptorPool desc_pool, uint32_t num_sets, uint32_t num_desc)
 	: device(device_)
@@ -2100,85 +2000,6 @@ void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
 	pool->device->handle_pool.bindless_descriptor_pool.free(pool);
 }
 
-/* The cached objects' constructors, which need the device (what was
- * shader.cpp; the rest of it is C, in pipeline_layout.c,
- * descriptor_binder.c and program_pipelines.c, or inline in shader.hpp). */
-PipelineLayout::PipelineLayout(granite_hash hash, Device *device_, const CombinedResourceLayout &layout_)
-	: Util::IntrusiveHashMapEnabled<PipelineLayout>(hash)
-	, device(device_)
-	, layout(layout_)
-{
-	VkDescriptorSetLayout pool_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
-	VkDescriptorSetLayout push_layouts[VULKAN_NUM_DESCRIPTOR_SETS];
-	granite_descriptor_allocator *allocators[VULKAN_NUM_DESCRIPTOR_SETS];
-	for (unsigned i = 0; i < VULKAN_NUM_DESCRIPTOR_SETS; i++)
-	{
-		set_allocators[i] = device->request_descriptor_set_allocator(layout.sets[i], layout.stages_for_bindings[i]);
-		pool_layouts[i] = set_allocators[i]->get_layout_for_pool();
-		push_layouts[i] = set_allocators[i]->get_layout_for_push();
-		allocators[i] = set_allocators[i]->get_set_allocator();
-	}
-	granite_pipeline_layout_create(device->get_device(), &device->get_device_table(), layout.descriptor_set_mask,
-	                               layout.bindless_descriptor_set_mask, pool_layouts, push_layouts, layout.sets,
-	                               layout.stages_for_sets, &layout.push_constant_range, &pipeline_layout);
-	granite_binder_layout_init(&binder_layout, hash, layout.push_constant_layout_hash, &pipeline_layout, allocators,
-	                           layout.descriptor_set_mask, layout.bindless_descriptor_set_mask);
-}
-
-PipelineLayout::~PipelineLayout()
-{
-	granite_pipeline_layout_destroy(device->get_device(), &device->get_device_table(), &pipeline_layout);
-}
-
-Shader::Shader(granite_hash hash, Device *device_, const uint32_t *data, size_t size,
-               const ResourceLayout *resource_layout)
-	: Util::IntrusiveHashMapEnabled<Shader>(hash)
-	, device(device_)
-{
-	module = granite_shader_module_create(device->get_device(), &device->get_device_table(), data, size);
-
-	if (resource_layout)
-		layout = *resource_layout;
-
-	if (layout.bindless_set_mask != 0 && !device->get_device_features().vk12_features.descriptorIndexing)
-		LOGE("Sufficient features for descriptor indexing is not supported on this device.\n");
-}
-
-Shader::~Shader()
-{
-	granite_shader_module_destroy(device->get_device(), &device->get_device_table(), module);
-}
-
-Program::Program(Device *device_, Shader *vertex, Shader *fragment)
-    : device(device_)
-{
-	shaders[unsigned(ShaderStage::Vertex)] = vertex;
-	shaders[unsigned(ShaderStage::Fragment)] = fragment;
-	granite_program_pipelines_init(&pipelines);
-	device->bake_program(*this);
-}
-
-Program::Program(Device *device_, Shader *compute_shader)
-    : device(device_)
-{
-	shaders[unsigned(ShaderStage::Compute)] = compute_shader;
-	granite_program_pipelines_init(&pipelines);
-	device->bake_program(*this);
-}
-
-void Program::stage_pipeline(granite_hash hash, const Pipeline &pipeline)
-{
-#ifdef ENABLE_PCSX2_PROFILER
-	pcsx2_profile_pipeline_handover();
-#endif
-	granite_program_pipelines_stage(&pipelines, hash, pipeline, device->get_device(), &device->get_device_table());
-}
-
-Program::~Program()
-{
-	granite_program_pipelines_destroy(&pipelines, device->get_device(), &device->get_device_table());
-}
-
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
@@ -2195,9 +2016,9 @@ Image::Image(Device *device_, const granite_image &state_, const granite_image_v
 		RenderPassInfo rp;
 		rp.num_color_attachments = 1;
 		rp.color_attachments[0] = this;
-		compatible_render_pass = &device->request_render_pass(rp, true);
+		compatible_render_pass = device->request_render_pass(rp, true);
 		framebuffer = granite_framebuffer_create(device->get_device(), &device->get_device_table(),
-		                                         compatible_render_pass->get_render_pass(), views.view,
+		                                         compatible_render_pass->render_pass, views.view,
 		                                         image_info.width, image_info.height);
 	}
 }

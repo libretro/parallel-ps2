@@ -25,6 +25,7 @@
 #include "hash.h"
 #include "object_pool.hpp"
 #include "vulkan_headers.h"
+#include "object_cache.h"
 #include "granite_limits.h"
 #include <utility>
 #include <vector>
@@ -48,8 +49,9 @@ static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
 /* The sets themselves: descriptor_set.c. These classes are their C++
  * face, their methods that need the device in device.cpp. */
 
-class DescriptorSetAllocator;
 class BindlessDescriptorPool;
+/* A descriptor set layout's allocator, cached (object_cache.h). */
+typedef granite_set_allocator DescriptorSetAllocator;
 class Image;
 
 struct BindlessDescriptorPoolDeleter
@@ -119,52 +121,4 @@ enum class BindlessResourceType
 	Image
 };
 
-class DescriptorSetAllocator : public HashedObject<DescriptorSetAllocator>
-{
-public:
-	DescriptorSetAllocator(granite_hash hash, Device *device, const DescriptorSetLayout &layout,
-	                       const uint32_t *stages_for_bindings);
-	~DescriptorSetAllocator();
-	void operator=(const DescriptorSetAllocator &) = delete;
-	DescriptorSetAllocator(const DescriptorSetAllocator &) = delete;
-
-	void begin_frame();
-	VkDescriptorSet request_descriptor_set(unsigned thread_index, unsigned frame_context)
-	{
-		VK_ASSERT(!allocator.bindless);
-		return granite_descriptor_allocator_request(&allocator, thread_index, frame_context);
-	}
-
-	VkDescriptorSetLayout get_layout_for_pool() const
-	{
-		return allocator.set_layout_pool;
-	}
-
-	VkDescriptorSetLayout get_layout_for_push() const
-	{
-		return allocator.set_layout_push;
-	}
-
-	void clear()
-	{
-		granite_descriptor_allocator_clear(&allocator);
-	}
-
-	// Legacy descriptors.
-	VkDescriptorPool allocate_bindless_pool(unsigned num_sets, unsigned num_descriptors)
-	{
-		return granite_descriptor_allocator_bindless_pool(&allocator, num_sets, num_descriptors);
-	}
-
-	/* the allocator the descriptor binder asks for sets */
-	granite_descriptor_allocator *get_set_allocator()
-	{
-		return &allocator;
-	}
-
-private:
-	friend class BindlessDescriptorPool;
-	Device *device;
-	granite_descriptor_allocator allocator;
-};
 }

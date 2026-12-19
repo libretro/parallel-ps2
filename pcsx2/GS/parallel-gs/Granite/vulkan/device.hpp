@@ -126,13 +126,8 @@ public:
 	friend struct CommandBufferDeleter;
 	friend class BindlessDescriptorPool;
 	friend struct BindlessDescriptorPoolDeleter;
-	friend class Program;
 	friend class Cookie;
-	friend class PipelineLayout;
-	friend class RenderPass;
 	friend class Texture;
-	friend class DescriptorSetAllocator;
-	friend class Shader;
 
 	Device();
 	~Device();
@@ -242,11 +237,14 @@ public:
 	QueueIndices get_physical_queue_type(CommandBuffer::Type queue_type) const;
 
 	// Request shaders and programs. These objects are owned by the Device.
-	Shader *request_shader(const uint32_t *code, size_t size, const ResourceLayout *layout = nullptr);
+	Shader *request_shader(const uint32_t *code, size_t size, const granite_resource_layout *layout = nullptr);
 	Program *request_program(const uint32_t *compute_data, size_t compute_size,
-	                         const ResourceLayout *layout = nullptr);
+	                         const granite_resource_layout *layout = nullptr);
 	Program *request_program(Shader *vertex, Shader *fragment);
 	Program *request_program(Shader *compute);
+	/* Keeps a pipeline built ahead for @program's next miss, or destroys
+	 * it when one for @hash is there (program_pipelines.c). */
+	void stage_pipeline(Program &program, granite_hash hash, const Pipeline &pipeline);
 
 
 	// Map and unmap buffer objects.
@@ -373,14 +371,11 @@ private:
 	retro_atomic_64_t cookie;
 
 	uint64_t allocate_cookie();
-	void bake_program(Program &program);
 
 	void request_uniform_block(BufferBlock &block, VkDeviceSize size);
 	void request_staging_block(BufferBlock &block, VkDeviceSize size);
 
-	const PipelineLayout *request_pipeline_layout(const CombinedResourceLayout &layout);
-	DescriptorSetAllocator *request_descriptor_set_allocator(const DescriptorSetLayout &layout, const uint32_t *stages_for_bindings);
-	const RenderPass &request_render_pass(const RenderPassInfo &info, bool compatible);
+	const RenderPass *request_render_pass(const RenderPassInfo &info, bool compatible);
 
 	VkPhysicalDeviceMemoryProperties mem_props;
 	VkPhysicalDeviceProperties gpu_props;
@@ -564,11 +559,9 @@ private:
 	/* made with the device, kept until it goes */
 	VkSampler stock_samplers[GRANITE_STOCK_SAMPLER_COUNT] = {};
 
-	VulkanCache<PipelineLayout> pipeline_layouts;
-	VulkanCache<DescriptorSetAllocator> descriptor_set_allocators;
-	VulkanCache<RenderPass> render_passes;
-	VulkanCache<Shader> shaders;
-	VulkanCache<Program> programs;
+	/* shaders, programs, pipeline layouts, set allocators, render passes
+	 * (object_cache.c) */
+	granite_object_caches caches;
 
 	VkPipelineCache legacy_pipeline_cache = VK_NULL_HANDLE;
 

@@ -28,8 +28,44 @@
 #include <new>
 #include <utility>
 
+/* The device's caches went to C (Granite/vulkan/object_cache.c, over
+ * insert_map.c directly); this C++ wrapper over the C map stays here for
+ * the tests that drive the map through it (graniteinsertmap, pgsreserve,
+ * graniteprogram). */
 namespace Util
 {
+/* An object the device's caches (InsertOnlyHashMap) find by its hash,
+ * which it holds. */
+template <typename T>
+class IntrusiveHashMapEnabled
+{
+public:
+	IntrusiveHashMapEnabled() = default;
+	IntrusiveHashMapEnabled(granite_hash hash)
+		: intrusive_hashmap_key(hash)
+	{
+	}
+
+	void set_hash(granite_hash hash)
+	{
+		intrusive_hashmap_key = hash;
+	}
+
+	granite_hash get_hash() const
+	{
+		return intrusive_hashmap_key;
+	}
+
+	/* where the hash is, for insert_map.c to read it in place */
+	const granite_hash *get_hash_address() const
+	{
+		return &intrusive_hashmap_key;
+	}
+
+private:
+	granite_hash intrusive_hashmap_key = 0;
+};
+
 /* An insert-only map from a hash to an object it owns, for the device's
  * caches (shaders, programs, layouts, render passes, descriptor set
  * allocators, and each program's pipelines): the lock-free map of

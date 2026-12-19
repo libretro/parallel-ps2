@@ -36,7 +36,7 @@ static_assert(GRANITE_DYNAMIC_VIEWPORT_BIT == Vulkan::COMMAND_BUFFER_DIRTY_VIEWP
               GRANITE_DYNAMIC_SCISSOR_BIT == Vulkan::COMMAND_BUFFER_DIRTY_SCISSOR_BIT &&
               GRANITE_DYNAMIC_BLEND_CONSTANTS_BIT == Vulkan::COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT,
               "pipeline_build.h's dynamic state bits are the command buffer's");
-static_assert(GRANITE_NUM_SHADER_STAGES == unsigned(Vulkan::ShaderStage::Count) &&
+static_assert(GRANITE_NUM_SHADER_STAGES == GRANITE_NUM_SHADER_STAGES_ALL &&
               GRANITE_NUM_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
               GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
               "pipeline_build.h's limits are Granite's");
@@ -185,9 +185,9 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
 	VK_ASSERT(info.num_color_attachments == 1 && info.color_attachments[0]->get_framebuffer());
 	framebuffer = info.color_attachments[0]->get_framebuffer();
 	pipeline_state.compatible_render_pass = info.color_attachments[0]->get_compatible_render_pass();
-	actual_render_pass = &device->request_render_pass(info, false);
+	actual_render_pass = device->request_render_pass(info, false);
 
-	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->get_render_pass(), framebuffer,
+	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->render_pass, framebuffer,
 	                              info.color_attachments[0]->get_width(),
 	                              info.color_attachments[0]->get_height(), info.num_color_attachments,
 	                              info.clear_attachments, info.clear_color, &draw_state.viewport, &draw_state.scissor);
@@ -222,9 +222,9 @@ Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPip
 	granite_subgroup_caps caps;
 	device->get_subgroup_caps(&caps);
 	granite_compute_pipeline_desc desc;
-	if (!granite_compute_pipeline_desc_init(&desc, compile.layout->get_layout(),
-	                                        compile.program->get_shader(ShaderStage::Compute)->get_module(),
-	                                        compile.layout->get_resource_layout().combined_spec_constant_mask &
+	if (!granite_compute_pipeline_desc_init(&desc, compile.layout->pipeline_layout.layout,
+	                                        compile.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]->module,
+	                                        compile.layout->layout.combined_spec_constant_mask &
 	                                        get_combined_spec_constant_mask(compile),
 	                                        compile.potential_static_state.spec_constants, &caps,
 	                                        state.subgroup_control_size, state.subgroup_full_group,
@@ -237,7 +237,7 @@ Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPip
 
 	/* Built ahead: the caller's to hand over, nothing holds it yet. */
 	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 0, &desc.info, 0,
-	                               mode == CompileMode::AsyncThread ? nullptr : compile.program->get_pipelines(),
+	                               mode == CompileMode::AsyncThread ? nullptr : &compile.program->pipelines,
 	                               compile.hash);
 }
 
@@ -267,17 +267,17 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 		return {};
 
 	const auto &st = compile.static_state.state;
-	const auto &resource_layout = compile.layout->get_resource_layout();
+	const auto &resource_layout = compile.layout->layout;
 	granite_graphics_pipeline_state state;
-	state.layout = compile.layout->get_layout();
-	state.render_pass = compile.compatible_render_pass->get_render_pass();
-	state.num_color_attachments = compile.compatible_render_pass->get_num_color_attachments();
-	state.sample_count = compile.compatible_render_pass->get_sample_count();
+	state.layout = compile.layout->pipeline_layout.layout;
+	state.render_pass = compile.compatible_render_pass->render_pass;
+	state.num_color_attachments = compile.compatible_render_pass->signature.num_color;
+	state.sample_count = compile.compatible_render_pass->samples;
 	state.render_target_mask = resource_layout.render_target_mask;
 	for (unsigned i = 0; i < GRANITE_NUM_SHADER_STAGES; i++)
 	{
-		auto *shader = compile.program->get_shader(static_cast<ShaderStage>(i));
-		state.modules[i] = shader ? shader->get_module() : VK_NULL_HANDLE;
+		const Shader *shader = compile.program->shaders[i];
+		state.modules[i] = shader ? shader->module : VK_NULL_HANDLE;
 		state.stage_spec_masks[i] = resource_layout.spec_constant_mask[i];
 	}
 	state.spec_mask = get_combined_spec_constant_mask(compile);
@@ -299,14 +299,14 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 	/* Built ahead: the caller's to hand over, nothing holds it yet. */
 	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 1, &desc.info,
 	                               desc.dynamic_mask,
-	                               mode == CompileMode::AsyncThread ? nullptr : compile.program->get_pipelines(),
+	                               mode == CompileMode::AsyncThread ? nullptr : &compile.program->pipelines,
 	                               compile.hash);
 }
 
 bool CommandBuffer::flush_compute_pipeline(bool synchronous)
 {
 	update_hash_compute_pipeline(pipeline_state);
-	draw_state.pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
+	draw_state.pipeline = granite_program_pipelines_get(&pipeline_state.program->pipelines, pipeline_state.hash);
 	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return flush_compute_pipeline_miss(synchronous);
 	return true;
@@ -318,11 +318,11 @@ bool CommandBuffer::flush_compute_pipeline(bool synchronous)
  * records it, so the next device builds it ahead first. */
 static Pipeline take_built_pipeline(Device *device, Program *program, granite_hash hash)
 {
-	Pipeline staged = program->take_staged_pipeline(hash);
+	Pipeline staged = granite_program_pipelines_take_staged(&program->pipelines, hash);
 	if (staged.pipeline == VK_NULL_HANDLE)
 	{
 		device->collect_built_pipelines();
-		staged = program->take_staged_pipeline(hash);
+		staged = granite_program_pipelines_take_staged(&program->pipelines, hash);
 	}
 	return staged;
 }
@@ -337,7 +337,7 @@ bool CommandBuffer::flush_compute_pipeline_miss(bool synchronous)
 	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
 
 	if (staged.pipeline != VK_NULL_HANDLE)
-		draw_state.pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
+		draw_state.pipeline = granite_program_pipelines_add(&pipeline_state.program->pipelines, pipeline_state.hash, staged);
 	else
 		draw_state.pipeline = build_compute_pipeline(
 			device, pipeline_state,
@@ -353,8 +353,8 @@ void CommandBuffer::update_hash_compute_pipeline(DeferredPipelineCompile &compil
 {
 	const auto &state = compile.static_state.state;
 	compile.hash = granite_compute_pipeline_hash(
-			compile.program->get_hash(), compile.layout->get_hash(),
-			compile.layout->get_resource_layout().combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
+			compile.program->hash, compile.layout->hash,
+			compile.layout->layout.combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
 			compile.potential_static_state.spec_constants, state.subgroup_control_size,
 			state.subgroup_minimum_size_log2, state.subgroup_maximum_size_log2, state.subgroup_full_group,
 			compile.subgroup_size_tag);
@@ -364,18 +364,18 @@ void CommandBuffer::update_hash_graphics_pipeline(DeferredPipelineCompile &compi
 {
 	const auto &state = compile.static_state.state;
 	compile.hash = granite_graphics_pipeline_hash(
-			compile.compatible_render_pass->get_hash(), compile.program->get_hash(), compile.layout->get_hash(),
+			compile.compatible_render_pass->hash, compile.program->hash, compile.layout->hash,
 			compile.static_state.words, sizeof(compile.static_state.words), state.blend_enable,
 			state.dynamic_blend_constants, state.src_color_blend, state.src_alpha_blend, state.dst_color_blend,
 			state.dst_alpha_blend, compile.potential_static_state.blend_constants,
-			compile.layout->get_resource_layout().combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
+			compile.layout->layout.combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
 			compile.potential_static_state.spec_constants);
 }
 
 bool CommandBuffer::flush_graphics_pipeline(bool synchronous)
 {
 	update_hash_graphics_pipeline(pipeline_state);
-	draw_state.pipeline = pipeline_state.program->get_pipeline(pipeline_state.hash);
+	draw_state.pipeline = granite_program_pipelines_get(&pipeline_state.program->pipelines, pipeline_state.hash);
 	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
 		return flush_graphics_pipeline_miss(synchronous);
 	return true;
@@ -392,7 +392,7 @@ bool CommandBuffer::flush_graphics_pipeline_miss(bool synchronous)
 	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
 
 	if (staged.pipeline != VK_NULL_HANDLE)
-		draw_state.pipeline = pipeline_state.program->add_pipeline(pipeline_state.hash, staged);
+		draw_state.pipeline = granite_program_pipelines_add(&pipeline_state.program->pipelines, pipeline_state.hash, staged);
 	else
 		draw_state.pipeline = build_graphics_pipeline(
 			device, pipeline_state,
@@ -471,21 +471,21 @@ void CommandBuffer::set_program(Program *program)
 	if (!program)
 		return;
 
-	set_program_layout(program->get_pipeline_layout());
+	set_program_layout(program->layout);
 }
 
 void CommandBuffer::set_program_layout(const PipelineLayout *layout)
 {
 	VK_ASSERT(layout);
 	if (granite_binder_change_layout(&binder,
-	                                 pipeline_state.layout ? &pipeline_state.layout->get_binder_layout() : nullptr,
-	                                 &layout->get_binder_layout()))
+	                                 pipeline_state.layout ? &pipeline_state.layout->binder_layout : nullptr,
+	                                 &layout->binder_layout))
 		set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
 
 	pipeline_state.layout = layout;
-	draw_state.layout = layout->get_layout();
-	draw_state.binder_layout = &layout->get_binder_layout();
-	draw_state.push_range = layout->get_resource_layout().push_constant_range;
+	draw_state.layout = layout->pipeline_layout.layout;
+	draw_state.binder_layout = &layout->binder_layout;
+	draw_state.push_range = layout->layout.push_constant_range;
 	VK_ASSERT(draw_state.push_range.offset == 0);
 }
 
@@ -622,7 +622,7 @@ void CommandBuffer::draw(uint32_t vertex_count, uint32_t instance_count, uint32_
 	VK_ASSERT(!is_compute);
 	if (flush_render_state(true) != VK_NULL_HANDLE)
 	{
-		VK_ASSERT(pipeline_state.program->get_shader(ShaderStage::Vertex) != nullptr);
+		VK_ASSERT(pipeline_state.program->shaders[GRANITE_SHADER_STAGE_VERTEX] != nullptr);
 		table.vkCmdDraw(cmd, vertex_count, instance_count, first_vertex, first_instance);
 	}
 	else

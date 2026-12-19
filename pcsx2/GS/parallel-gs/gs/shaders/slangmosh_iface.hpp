@@ -2,10 +2,12 @@
 #ifndef SLANGMOSH_GENERATED_ParallelGSiface_H
 #define SLANGMOSH_GENERATED_ParallelGSiface_H
 #include <stdint.h>
+struct granite_program;
+struct granite_shader;
 namespace Vulkan
 {
-class Program;
-class Shader;
+typedef ::granite_program Program;
+typedef ::granite_shader Shader;
 }
 
 namespace ParallelGS

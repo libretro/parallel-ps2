@@ -34,9 +34,13 @@
 #include <vector>
 #include "vulkan_common.hpp"
 #include "memory_allocator.hpp"
+#include "../../graniteinsertmap/insert_only_hash_map.hpp"
 
 namespace Vulkan
 {
+/* (vulkan_common.hpp had it before the caches went to C) */
+template <typename T>
+using HashedObject = Util::IntrusiveHashMapEnabled<T>;
 class Device;
 struct ArraySizeAccessMeta
 {

@@ -28,6 +28,7 @@
 #include "image.hpp"
 #include "granite_limits.h"
 #include "vulkan_headers.h"
+#include "object_cache.h"
 
 namespace Vulkan
 {
@@ -50,37 +51,6 @@ struct RenderPassInfo
 /* (pipeline_records.h: the pipeline list on disk holds it) */
 typedef granite_render_pass_signature RenderPassSignature;
 
-class RenderPass : public HashedObject<RenderPass>, public NoCopyNoMove
-{
-public:
-	RenderPass(granite_hash hash, Device *device, const RenderPassInfo &info);
-	~RenderPass();
-
-	VkRenderPass get_render_pass() const
-	{
-		return render_pass;
-	}
-
-	const RenderPassSignature &get_signature() const
-	{
-		return signature;
-	}
-
-	uint32_t get_sample_count() const
-	{
-		return samples;
-	}
-
-	unsigned get_num_color_attachments() const
-	{
-		return signature.num_color;
-	}
-
-private:
-	Device *device;
-	VkRenderPass render_pass = VK_NULL_HANDLE;
-	RenderPassSignature signature;
-	uint32_t samples = 1;
-};
-
+/* A cached render pass (object_cache.h). */
+typedef granite_cached_render_pass RenderPass;
 }

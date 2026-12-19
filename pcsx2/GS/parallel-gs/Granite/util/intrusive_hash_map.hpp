@@ -30,38 +30,6 @@
 
 namespace Util
 {
-/* An object the device's caches (InsertOnlyHashMap) find by its hash,
- * which it holds. */
-template <typename T>
-class IntrusiveHashMapEnabled
-{
-public:
-	IntrusiveHashMapEnabled() = default;
-	IntrusiveHashMapEnabled(granite_hash hash)
-		: intrusive_hashmap_key(hash)
-	{
-	}
-
-	void set_hash(granite_hash hash)
-	{
-		intrusive_hashmap_key = hash;
-	}
-
-	granite_hash get_hash() const
-	{
-		return intrusive_hashmap_key;
-	}
-
-	/* where the hash is, for insert_map.c to read it in place */
-	const granite_hash *get_hash_address() const
-	{
-		return &intrusive_hashmap_key;
-	}
-
-private:
-	granite_hash intrusive_hashmap_key = 0;
-};
-
 /* A one-thread map from a hash to an entry held in the table itself
  * (flat_map.c): T is a trivially copyable struct whose first member is
  * its uint64_t key. Clearing is O(1); reserve makes the room up front.
