@@ -21,64 +21,34 @@
  */
 
 #define NOMINMAX
+
+#define NOMINMAX
 #include "command_buffer.hpp"
-#include "pipeline_hash.h"
-#include "pipeline_build.h"
-#include "descriptor_binder.h"
-#include "command_record.h"
+#include "device.hpp"
 
 static_assert(GRANITE_NUM_BINDINGS == Vulkan::VULKAN_NUM_BINDINGS &&
               GRANITE_PUSH_CONSTANT_SIZE == Vulkan::VULKAN_PUSH_CONSTANT_SIZE &&
               GRANITE_NUM_DESCRIPTOR_SETS == Vulkan::VULKAN_NUM_DESCRIPTOR_SETS,
               "descriptor_binder.h's limits are Granite's");
-
-static_assert(GRANITE_DYNAMIC_VIEWPORT_BIT == Vulkan::COMMAND_BUFFER_DIRTY_VIEWPORT_BIT &&
-              GRANITE_DYNAMIC_SCISSOR_BIT == Vulkan::COMMAND_BUFFER_DIRTY_SCISSOR_BIT &&
-              GRANITE_DYNAMIC_BLEND_CONSTANTS_BIT == Vulkan::COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT,
-              "pipeline_build.h's dynamic state bits are the command buffer's");
 static_assert(GRANITE_NUM_SHADER_STAGES == GRANITE_NUM_SHADER_STAGES_ALL &&
               GRANITE_NUM_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
               GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
               "pipeline_build.h's limits are Granite's");
-#include "device.hpp"
-#include "image_format.h"
-#include "thread_id.h"
-#include <string.h>
-
-using namespace Util;
+static_assert(sizeof(granite_static_state) == 3 * sizeof(uint32_t),
+              "the static state is three words, hashed and recorded as they are");
 
 namespace Vulkan
 {
-
-static inline uint32_t get_combined_spec_constant_mask(const DeferredPipelineCompile &compile)
-{
-	return compile.potential_static_state.spec_constant_mask;
-}
-
 CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCache cache, Type type_)
     : device(device_)
-    , table(device_->get_device_table())
-    , cmd(cmd_)
-    , type(type_)
 {
-	pipeline_state.cache = cache;
-	draw_state.table = &table;
-	draw_state.cmd = cmd;
-	draw_state.device = device->get_device();
-	draw_state.binder = &binder;
-	draw_state.resolve = resolve_pipeline;
-	draw_state.resolve_ctx = this;
-	begin_compute();
-	memset(&pipeline_state.static_state, 0, sizeof(pipeline_state.static_state));
-	granite_binder_init(&binder);
-
-	// Set up extra state which PSO creation depends on implicitly.
-	// This needs to affect hashing to make Fossilize path behave as expected.
-	auto &features = device->get_device_features();
-	pipeline_state.subgroup_size_tag =
-			(features.vk13_props.minSubgroupSize << 0) |
-			(features.vk13_props.maxSubgroupSize << 8);
-
+	/* (the device's subgroup size range: pipeline creation depends on
+	 * it implicitly, so it is in the key) */
+	const auto &features = device->get_device_features();
+	granite_cmdbuf_init(&state, &device->get_device_table(), device->get_device(), cmd_, int(type_), cache,
+	                    (features.vk13_props.minSubgroupSize << 0) | (features.vk13_props.maxSubgroupSize << 8),
+	                    &device->get_pipeline_builder(), &device->get_cmdbuf_hooks(), device->get_stock_samplers(),
+	                    &device->frame_context_index, device->consumes_debug_markers());
 }
 
 CommandBuffer::~CommandBuffer()
@@ -87,406 +57,28 @@ CommandBuffer::~CommandBuffer()
 	VK_ASSERT(!staging_block.is_mapped());
 }
 
-void CommandBuffer::fill_buffer(const Buffer &dst, uint32_t value)
-{
-	fill_buffer(dst, value, 0, VK_WHOLE_SIZE);
-}
-
-void CommandBuffer::fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size)
-{
-	table.vkCmdFillBuffer(cmd, dst.get_buffer(), offset, size, value);
-}
-
-void CommandBuffer::copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
-                                VkDeviceSize size)
-{
-	granite_cmd_copy_buffer(&table, cmd, dst.get_buffer(), dst_offset, src.get_buffer(), src_offset, size);
-}
-
-void CommandBuffer::copy_buffer(const Buffer &dst, const Buffer &src)
-{
-	VK_ASSERT(dst.get_create_info().size == src.get_create_info().size);
-	copy_buffer(dst, 0, src, 0, dst.get_create_info().size);
-}
-
-void CommandBuffer::copy_image(const Vulkan::Image &dst, const Vulkan::Image &src, const VkOffset3D &dst_offset,
-                               const VkOffset3D &src_offset, const VkExtent3D &extent,
-                               const VkImageSubresourceLayers &dst_subresource,
-                               const VkImageSubresourceLayers &src_subresource)
-{
-	granite_cmd_copy_image(&table, cmd, dst.get_image(), src.get_image(), &dst_offset, &src_offset, &extent,
-	                       &dst_subresource, &src_subresource);
-}
-
-void CommandBuffer::copy_buffer_to_image(const Image &image, const Buffer &buffer, unsigned num_blits,
-                                         const VkBufferImageCopy *blits)
-{
-	table.vkCmdCopyBufferToImage(cmd, buffer.get_buffer(),
-	                             image.get_image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_blits, blits);
-}
-
-void CommandBuffer::barrier(VkPipelineStageFlags2 src_stages, VkAccessFlags2 src_access,
-                            VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access)
-{
-	VK_ASSERT(!actual_render_pass);
-	VK_ASSERT(!framebuffer);
-	granite_cmd_memory_barrier(&table, cmd, src_stages, src_access, dst_stages, dst_access);
-}
-
-void CommandBuffer::barrier(const VkDependencyInfo &dep)
-{
-	VK_ASSERT(!actual_render_pass);
-	VK_ASSERT(!framebuffer);
-	table.vkCmdPipelineBarrier2(cmd, &dep);
-}
-
-void CommandBuffer::image_barrier(const Image &image,
-                                  VkImageLayout old_layout, VkImageLayout new_layout,
-                                  VkPipelineStageFlags2 src_stages, VkAccessFlags2 src_access,
-                                  VkPipelineStageFlags2 dst_stages, VkAccessFlags2 dst_access)
-{
-	VK_ASSERT(!actual_render_pass);
-	VK_ASSERT(!framebuffer);
-	granite_cmd_image_barrier(&table, cmd, image.get_image(), image.get_create_info().levels,
-	                          image.get_create_info().layers, old_layout, new_layout, src_stages, src_access,
-	                          dst_stages, dst_access);
-}
-
-void CommandBuffer::begin_context()
-{
-	draw_state.dirty = ~0u;
-	granite_binder_begin(&binder);
-	draw_state.pipeline = {};
-	draw_state.layout = VK_NULL_HANDLE;
-	pipeline_state.layout = nullptr;
-	pipeline_state.program = nullptr;
-	pipeline_state.potential_static_state.spec_constant_mask = 0;
-}
-
-void CommandBuffer::begin_compute()
-{
-	is_compute = true;
-	begin_context();
-}
-
-void CommandBuffer::begin_graphics()
-{
-	is_compute = false;
-	begin_context();
-}
-
 void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
 {
-	VK_ASSERT(!framebuffer);
-	VK_ASSERT(!pipeline_state.compatible_render_pass);
-	VK_ASSERT(!actual_render_pass);
-
+	VK_ASSERT(!state.framebuffer && !state.pipeline_state.compatible_render_pass && !state.actual_render_pass);
 	/* One colour attachment, whose view is its framebuffer */
 	VK_ASSERT(info.num_color_attachments == 1 && info.color_attachments[0]->get_framebuffer());
-	framebuffer = info.color_attachments[0]->get_framebuffer();
-	pipeline_state.compatible_render_pass = info.color_attachments[0]->get_compatible_render_pass();
-	actual_render_pass = device->request_render_pass(info, false);
-
-	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->render_pass, framebuffer,
-	                              info.color_attachments[0]->get_width(),
-	                              info.color_attachments[0]->get_height(), info.num_color_attachments,
-	                              info.clear_attachments, info.clear_color, &draw_state.viewport, &draw_state.scissor);
-
-	begin_graphics();
-}
-
-void CommandBuffer::end_render_pass()
-{
-	VK_ASSERT(framebuffer);
-	VK_ASSERT(actual_render_pass);
-	VK_ASSERT(pipeline_state.compatible_render_pass);
-
-	table.vkCmdEndRenderPass(cmd);
-
-	framebuffer = VK_NULL_HANDLE;
-	actual_render_pass = nullptr;
-	pipeline_state.compatible_render_pass = nullptr;
-	begin_compute();
+	const Image &target = *info.color_attachments[0];
+	granite_cmdbuf_begin_render_pass(&state, target.get_framebuffer(), target.get_compatible_render_pass(),
+	                                 device->request_render_pass(info, false), target.get_width(),
+	                                 target.get_height(), info.num_color_attachments, info.clear_attachments,
+	                                 info.clear_color);
 }
 
 Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                CompileMode mode)
 {
-	/* (pipeline_build.c) */
-	if (mode == CompileMode::FailOnCompileRequired &&
-	    !granite_pipeline_can_fail_on_compile(device->get_device_features().vk13_features.pipelineCreationCacheControl,
-	                                          device->get_workarounds().broken_pipeline_cache_control))
-		return {};
-
-	const auto &state = compile.static_state.state;
-	granite_subgroup_caps caps;
-	device->get_subgroup_caps(&caps);
-	granite_compute_pipeline_desc desc;
-	if (!granite_compute_pipeline_desc_init(&desc, compile.layout->pipeline_layout.layout,
-	                                        compile.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]->module,
-	                                        compile.layout->layout.combined_spec_constant_mask &
-	                                        get_combined_spec_constant_mask(compile),
-	                                        compile.potential_static_state.spec_constants, &caps,
-	                                        state.subgroup_control_size, state.subgroup_full_group,
-	                                        state.subgroup_minimum_size_log2, state.subgroup_maximum_size_log2,
-	                                        mode == CompileMode::FailOnCompileRequired))
-	{
-		LOGE("Subgroup size configuration not supported.\n");
-		return {};
-	}
-
-	/* Built ahead: the caller's to hand over, nothing holds it yet. */
-	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 0, &desc.info, 0,
-	                               mode == CompileMode::AsyncThread ? nullptr : &compile.program->pipelines,
-	                               compile.hash);
-}
-
-void CommandBuffer::extract_pipeline_state(DeferredPipelineCompile &compile) const
-{
-	compile = pipeline_state;
-
-	if (!compile.program)
-	{
-		LOGE("Attempting to extract pipeline state when no program is bound.\n");
-		return;
-	}
-
-	if (is_compute)
-		update_hash_compute_pipeline(compile);
-	else
-		update_hash_graphics_pipeline(compile);
+	return granite_pipeline_compile_build_compute(&device->get_pipeline_builder(), &compile, int(mode));
 }
 
 Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                 CompileMode mode)
 {
-	/* (pipeline_build.c) */
-	if (mode == CompileMode::FailOnCompileRequired &&
-	    !granite_pipeline_can_fail_on_compile(device->get_device_features().vk13_features.pipelineCreationCacheControl,
-	                                          device->get_workarounds().broken_pipeline_cache_control))
-		return {};
-
-	const auto &st = compile.static_state.state;
-	const auto &resource_layout = compile.layout->layout;
-	granite_graphics_pipeline_state state;
-	state.layout = compile.layout->pipeline_layout.layout;
-	state.render_pass = compile.compatible_render_pass->render_pass;
-	state.num_color_attachments = compile.compatible_render_pass->signature.num_color;
-	state.sample_count = compile.compatible_render_pass->samples;
-	state.render_target_mask = resource_layout.render_target_mask;
-	for (unsigned i = 0; i < GRANITE_NUM_SHADER_STAGES; i++)
-	{
-		const Shader *shader = compile.program->shaders[i];
-		state.modules[i] = shader ? shader->module : VK_NULL_HANDLE;
-		state.stage_spec_masks[i] = resource_layout.spec_constant_mask[i];
-	}
-	state.spec_mask = get_combined_spec_constant_mask(compile);
-	state.spec_constants = compile.potential_static_state.spec_constants;
-	state.write_mask = st.write_mask;
-	state.blend_enable = st.blend_enable;
-	state.dynamic_blend_constants = st.dynamic_blend_constants;
-	state.src_color_blend = st.src_color_blend;
-	state.dst_color_blend = st.dst_color_blend;
-	state.color_blend_op = st.color_blend_op;
-	state.src_alpha_blend = st.src_alpha_blend;
-	state.dst_alpha_blend = st.dst_alpha_blend;
-	state.alpha_blend_op = st.alpha_blend_op;
-	state.blend_constants = compile.potential_static_state.blend_constants;
-	state.fail_on_compile_required = mode == CompileMode::FailOnCompileRequired;
-
-	granite_graphics_pipeline_desc desc;
-	granite_graphics_pipeline_desc_init(&desc, &state);
-	/* Built ahead: the caller's to hand over, nothing holds it yet. */
-	return granite_pipeline_create(&device->get_device_table(), device->get_device(), compile.cache, 1, &desc.info,
-	                               desc.dynamic_mask,
-	                               mode == CompileMode::AsyncThread ? nullptr : &compile.program->pipelines,
-	                               compile.hash);
-}
-
-bool CommandBuffer::flush_compute_pipeline(bool synchronous)
-{
-	update_hash_compute_pipeline(pipeline_state);
-	draw_state.pipeline = granite_program_pipelines_get(&pipeline_state.program->pipelines, pipeline_state.hash);
-	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
-		return flush_compute_pipeline_miss(synchronous);
-	return true;
-}
-
-/* Not in the table: one built ahead is taken from the staged ones -
- * after collecting what the threads building ahead have handed over
- * since the last miss - else it is built here. Either way the device
- * records it, so the next device builds it ahead first. */
-static Pipeline take_built_pipeline(Device *device, Program *program, granite_hash hash)
-{
-	Pipeline staged = granite_program_pipelines_take_staged(&program->pipelines, hash);
-	if (staged.pipeline == VK_NULL_HANDLE)
-	{
-		device->collect_built_pipelines();
-		staged = granite_program_pipelines_take_staged(&program->pipelines, hash);
-	}
-	return staged;
-}
-
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#elif defined(_MSC_VER)
-__declspec(noinline)
-#endif
-bool CommandBuffer::flush_compute_pipeline_miss(bool synchronous)
-{
-	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
-
-	if (staged.pipeline != VK_NULL_HANDLE)
-		draw_state.pipeline = granite_program_pipelines_add(&pipeline_state.program->pipelines, pipeline_state.hash, staged);
-	else
-		draw_state.pipeline = build_compute_pipeline(
-			device, pipeline_state,
-			synchronous ? CompileMode::Sync : CompileMode::FailOnCompileRequired);
-	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
-		return false;
-	device->record_compute_pipeline(pipeline_state);
-	return true;
-}
-
-/* The pipeline keys: pipeline_hash.c. */
-void CommandBuffer::update_hash_compute_pipeline(DeferredPipelineCompile &compile)
-{
-	const auto &state = compile.static_state.state;
-	compile.hash = granite_compute_pipeline_hash(
-			compile.program->hash, compile.layout->hash,
-			compile.layout->layout.combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
-			compile.potential_static_state.spec_constants, state.subgroup_control_size,
-			state.subgroup_minimum_size_log2, state.subgroup_maximum_size_log2, state.subgroup_full_group,
-			compile.subgroup_size_tag);
-}
-
-void CommandBuffer::update_hash_graphics_pipeline(DeferredPipelineCompile &compile)
-{
-	const auto &state = compile.static_state.state;
-	compile.hash = granite_graphics_pipeline_hash(
-			compile.compatible_render_pass->hash, compile.program->hash, compile.layout->hash,
-			compile.static_state.words, sizeof(compile.static_state.words), state.blend_enable,
-			state.dynamic_blend_constants, state.src_color_blend, state.src_alpha_blend, state.dst_color_blend,
-			state.dst_alpha_blend, compile.potential_static_state.blend_constants,
-			compile.layout->layout.combined_spec_constant_mask & get_combined_spec_constant_mask(compile),
-			compile.potential_static_state.spec_constants);
-}
-
-bool CommandBuffer::flush_graphics_pipeline(bool synchronous)
-{
-	update_hash_graphics_pipeline(pipeline_state);
-	draw_state.pipeline = granite_program_pipelines_get(&pipeline_state.program->pipelines, pipeline_state.hash);
-	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
-		return flush_graphics_pipeline_miss(synchronous);
-	return true;
-}
-
-/* As flush_compute_pipeline_miss. */
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#elif defined(_MSC_VER)
-__declspec(noinline)
-#endif
-bool CommandBuffer::flush_graphics_pipeline_miss(bool synchronous)
-{
-	Pipeline staged = take_built_pipeline(device, pipeline_state.program, pipeline_state.hash);
-
-	if (staged.pipeline != VK_NULL_HANDLE)
-		draw_state.pipeline = granite_program_pipelines_add(&pipeline_state.program->pipelines, pipeline_state.hash, staged);
-	else
-		draw_state.pipeline = build_graphics_pipeline(
-			device, pipeline_state,
-			synchronous ? CompileMode::Sync : CompileMode::FailOnCompileRequired);
-	if (draw_state.pipeline.pipeline == VK_NULL_HANDLE)
-		return false;
-	device->record_graphics_pipeline(pipeline_state);
-	return true;
-}
-
-void CommandBuffer::extract_graphics_pipeline_state(DeferredPipelineCompile &compile,
-                                                    const RenderPass &pass) const
-{
-	compile = pipeline_state;
-	compile.compatible_render_pass = &pass;
-	if (compile.program)
-		update_hash_graphics_pipeline(compile);
-}
-
-/* (granite_draw_flush's: the pipeline for the state set) */
-int CommandBuffer::resolve_pipeline(void *self, int synchronous)
-{
-	CommandBuffer *cmd = static_cast<CommandBuffer *>(self);
-	return cmd->is_compute ? cmd->flush_compute_pipeline(synchronous != 0) : cmd->flush_graphics_pipeline(synchronous != 0);
-}
-
-/* (draw_state.c) */
-VkPipeline CommandBuffer::flush_compute_state(bool synchronous)
-{
-	if (!pipeline_state.program)
-		return VK_NULL_HANDLE;
-	VK_ASSERT(pipeline_state.layout);
-	return granite_draw_flush(&draw_state, VK_PIPELINE_BIND_POINT_COMPUTE, synchronous, device->frame_context_index);
-}
-
-VkPipeline CommandBuffer::flush_render_state(bool synchronous)
-{
-	if (!pipeline_state.program)
-		return VK_NULL_HANDLE;
-	VK_ASSERT(pipeline_state.layout);
-	return granite_draw_flush(&draw_state, VK_PIPELINE_BIND_POINT_GRAPHICS, synchronous, device->frame_context_index);
-}
-
-void CommandBuffer::set_viewport(const VkViewport &viewport_)
-{
-	VK_ASSERT(framebuffer);
-	draw_state.viewport = viewport_;
-	set_dirty(COMMAND_BUFFER_DIRTY_VIEWPORT_BIT);
-}
-
-void CommandBuffer::set_scissor(const VkRect2D &rect)
-{
-	VK_ASSERT(framebuffer);
-	VK_ASSERT(rect.offset.x >= 0);
-	VK_ASSERT(rect.offset.y >= 0);
-	draw_state.scissor = rect;
-	set_dirty(COMMAND_BUFFER_DIRTY_SCISSOR_BIT);
-}
-
-void CommandBuffer::push_constants(const void *data, VkDeviceSize offset, VkDeviceSize range)
-{
-	VK_ASSERT(offset + range <= VULKAN_PUSH_CONSTANT_SIZE);
-	memcpy(binder.push_constant_data + offset, data, range);
-	set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
-}
-
-void CommandBuffer::set_program(Program *program)
-{
-	if (pipeline_state.program == program)
-		return;
-
-	pipeline_state.program = program;
-	draw_state.pipeline = {};
-
-	set_dirty(COMMAND_BUFFER_DIRTY_PIPELINE_BIT);
-	if (!program)
-		return;
-
-	set_program_layout(program->layout);
-}
-
-void CommandBuffer::set_program_layout(const PipelineLayout *layout)
-{
-	VK_ASSERT(layout);
-	if (granite_binder_change_layout(&binder,
-	                                 pipeline_state.layout ? &pipeline_state.layout->binder_layout : nullptr,
-	                                 &layout->binder_layout))
-		set_dirty(COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT);
-
-	pipeline_state.layout = layout;
-	draw_state.layout = layout->pipeline_layout.layout;
-	draw_state.binder_layout = &layout->binder_layout;
-	draw_state.push_range = layout->layout.push_constant_range;
-	VK_ASSERT(draw_state.push_range.offset == 0);
+	return granite_pipeline_compile_build_graphics(&device->get_pipeline_builder(), &compile, int(mode));
 }
 
 BufferBlockAllocation CommandBuffer::allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size)
@@ -502,11 +94,6 @@ BufferBlockAllocation CommandBuffer::allocate_constant_range(unsigned set, unsig
 	return data;
 }
 
-void *CommandBuffer::allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
-{
-	return allocate_constant_range(set, binding, size).host;
-}
-
 BufferBlockAllocation CommandBuffer::request_scratch_buffer_memory(VkDeviceSize size)
 {
 	if (size == 0)
@@ -518,7 +105,6 @@ BufferBlockAllocation CommandBuffer::request_scratch_buffer_memory(VkDeviceSize 
 		device->request_staging_block(staging_block, size);
 		data = staging_block.allocate(size);
 	}
-
 	return data;
 }
 
@@ -530,185 +116,15 @@ void *CommandBuffer::update_buffer(const Buffer &buffer, VkDeviceSize offset, Vk
 	return data.host;
 }
 
-void CommandBuffer::set_uniform_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
-                                       VkDeviceSize range)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-	granite_binder_set_buffer(&binder, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
-}
-
-void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
-                                       VkDeviceSize range)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-	granite_binder_set_buffer(&binder, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
-}
-
-void CommandBuffer::set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer)
-{
-	set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
-}
-
-void CommandBuffer::set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(view.view != VK_NULL_HANDLE);
-	/* a uniform texel buffer's cookie: the view's, plus one */
-	granite_binder_set_buffer_view(&binder, set, binding, view.view, view.cookie + 1);
-}
-
-void CommandBuffer::set_texture(unsigned set, unsigned binding,
-                                VkImageView view, VkImageLayout layout, uint64_t cookie)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	granite_binder_set_image(&binder, set, binding, view, layout, cookie);
-}
-
-void CommandBuffer::set_bindless(unsigned set, const BindlessDescriptorSet &handle)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(handle.valid);
-	granite_binder_set_bindless(&binder, set, handle.handle.set);
-}
-
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const Image &image)
-{
-	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-	set_texture(set, binding, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-	            image.get_cookie());
-}
-
-enum CookieBits
-{
-	COOKIE_BIT_UNORM = 1 << 0,
-	COOKIE_BIT_SRGB = 1 << 1,
-	COOKIE_BIT_PER_MIP = 1 << 4
-};
-
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler stock)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-	set_sampler(set, binding, stock);
-	set_texture(set, binding, image);
-}
-
-void CommandBuffer::set_sampler(unsigned set, unsigned binding, granite_stock_sampler stock)
-{
-	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
-	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	granite_binder_set_sampler(&binder, set, binding, device->get_stock_samplers(), stock);
-}
-
-void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
-                                              const Vulkan::Image &image, unsigned level)
-{
-	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
-	set_texture(set, binding, image.get_mip_view(level),
-	            VK_IMAGE_LAYOUT_GENERAL,
-	            image.get_cookie() | COOKIE_BIT_PER_MIP | level);
-}
-
-
-void CommandBuffer::draw(uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance)
-{
-	VK_ASSERT(!is_compute);
-	if (flush_render_state(true) != VK_NULL_HANDLE)
-	{
-		VK_ASSERT(pipeline_state.program->shaders[GRANITE_SHADER_STAGE_VERTEX] != nullptr);
-		table.vkCmdDraw(cmd, vertex_count, instance_count, first_vertex, first_instance);
-	}
-	else
-		LOGE("Failed to flush render state, draw call will be dropped.\n");
-}
-
-void CommandBuffer::dispatch_indirect(const Buffer &buffer, VkDeviceSize offset)
-{
-	VK_ASSERT(is_compute);
-	if (flush_compute_state(true) != VK_NULL_HANDLE)
-	{
-		table.vkCmdDispatchIndirect(cmd, buffer.get_buffer(), offset);
-	}
-	else
-		LOGE("Failed to flush render state, dispatch will be dropped.\n");
-}
-
-void CommandBuffer::dispatch(uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
-{
-	VK_ASSERT(is_compute);
-	if (flush_compute_state(true) != VK_NULL_HANDLE)
-	{
-		table.vkCmdDispatch(cmd, groups_x, groups_y, groups_z);
-	}
-	else
-		LOGE("Failed to flush render state, dispatch will be dropped.\n");
-}
-
-void CommandBuffer::clear_render_state()
-{
-	// Preserve spec constant mask.
-	auto &state = pipeline_state.static_state.state;
-	memset(&state, 0, sizeof(state));
-}
-
-void CommandBuffer::set_opaque_sprite_state()
-{
-	clear_render_state();
-	pipeline_state.static_state.state.write_mask = ~0u;
-	set_dirty(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-}
-
-void CommandBuffer::end_threaded_recording()
-{
-	if (is_ended)
-		return;
-
-	is_ended = true;
-
-	// We must end a command buffer on the same thread index we started it on.
-	VK_ASSERT(granite_thread_index() == draw_state.thread_index);
-
-	if (table.vkEndCommandBuffer(cmd) != VK_SUCCESS)
-		LOGE("Failed to end command buffer.\n");
-}
-
 void CommandBuffer::end()
 {
 	// When called, we're holding a device submission lock.
-	end_threaded_recording();
+	granite_cmdbuf_end_recording(&state);
 
 	if (ubo_block.is_mapped())
 		device->request_uniform_block_nolock(ubo_block, 0);
 	if (staging_block.is_mapped())
 		device->request_staging_block_nolock(staging_block, 0);
-}
-
-/* Labels and regions are recorded only for a tool that reads them
- * (Device::consumes_debug_markers): with none attached each is a driver
- * call on the draw path that nothing ever sees. */
-void CommandBuffer::insert_label(const char *name, const float *color)
-{
-	if (device->consumes_debug_markers() && vkCmdInsertDebugUtilsLabelEXT)
-		granite_cmd_label(vkCmdInsertDebugUtilsLabelEXT, cmd, name, color);
-}
-
-void CommandBuffer::begin_region(const char *name, const float *color)
-{
-	if (device->consumes_debug_markers() && vkCmdBeginDebugUtilsLabelEXT)
-		granite_cmd_label(vkCmdBeginDebugUtilsLabelEXT, cmd, name, color);
-}
-
-void CommandBuffer::end_region()
-{
-	if (device->consumes_debug_markers() && vkCmdEndDebugUtilsLabelEXT)
-		vkCmdEndDebugUtilsLabelEXT(cmd);
 }
 
 void CommandBufferDeleter::operator()(Vulkan::CommandBuffer *cmd)

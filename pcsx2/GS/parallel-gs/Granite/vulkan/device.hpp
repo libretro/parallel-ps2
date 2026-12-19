@@ -348,6 +348,17 @@ public:
 		return ext;
 	}
 
+	/* What command buffers build pipelines with and reach the device
+	 * through (cmdbuf.c). */
+	const granite_pipeline_builder &get_pipeline_builder() const
+	{
+		return pipeline_builder;
+	}
+	const granite_cmdbuf_hooks &get_cmdbuf_hooks() const
+	{
+		return cmdbuf_hooks;
+	}
+
 	bool consumes_debug_markers() const
 	{
 		return debug_marker_sensitive;
@@ -382,6 +393,8 @@ private:
 
 	DeviceFeatures ext;
 	bool debug_marker_sensitive = false;
+	granite_pipeline_builder pipeline_builder = {};
+	granite_cmdbuf_hooks cmdbuf_hooks = {};
 	void init_stock_samplers();
 	void init_timeline_semaphores();
 	void deinit_timeline_semaphores();

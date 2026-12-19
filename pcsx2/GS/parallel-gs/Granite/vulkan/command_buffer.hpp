@@ -22,90 +22,23 @@
 
 #pragma once
 
+
 #include "buffer.hpp"
 #include "buffer_pool.hpp"
 #include "vulkan_headers.h"
 #include "image.hpp"
 #include "render_pass.hpp"
-#include "descriptor_binder.h"
 #include "shader.hpp"
 #include "vulkan_common.hpp"
-#include "draw_state.h"
+#include "cmdbuf.h"
+#include "command_record.h"
+#include "descriptor_set.hpp"
 #include <string.h>
 
 namespace Vulkan
 {
-enum CommandBufferDirtyBits
-{
-	/* (draw_state.h) */
-	COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT = GRANITE_DIRTY_STATIC_STATE_BIT,
-	COMMAND_BUFFER_DIRTY_PIPELINE_BIT = GRANITE_DIRTY_PIPELINE_BIT,
-
-	COMMAND_BUFFER_DIRTY_VIEWPORT_BIT = GRANITE_DIRTY_VIEWPORT_BIT,
-	COMMAND_BUFFER_DIRTY_SCISSOR_BIT = GRANITE_DIRTY_SCISSOR_BIT,
-	COMMAND_BUFFER_DIRTY_PUSH_CONSTANTS_BIT = GRANITE_DIRTY_PUSH_CONSTANTS_BIT,
-	COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT = GRANITE_DIRTY_BLEND_CONSTANTS_BIT,
-
-	COMMAND_BUFFER_DYNAMIC_BITS = COMMAND_BUFFER_DIRTY_VIEWPORT_BIT | COMMAND_BUFFER_DIRTY_SCISSOR_BIT |
-	                              COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT
-};
-using CommandBufferDirtyFlags = uint32_t;
-
-#define BLEND_FACTOR_BITS 5
-#define BLEND_OP_BITS 3
-/* Every pass draws a triangle strip, culling nothing, into colour alone:
- * blend, write mask and subgroup control are all a pipeline varies by. */
-union PipelineState {
-	struct
-	{
-		// Word 0, tightly packed.
-		uint32_t blend_enable : 1;
-		uint32_t src_color_blend : BLEND_FACTOR_BITS;
-		uint32_t dst_color_blend : BLEND_FACTOR_BITS;
-		uint32_t color_blend_op : BLEND_OP_BITS;
-		uint32_t src_alpha_blend : BLEND_FACTOR_BITS;
-		uint32_t dst_alpha_blend : BLEND_FACTOR_BITS;
-		uint32_t alpha_blend_op : BLEND_OP_BITS;
-		/* Blend constants are dynamic state, set by
-		 * set_dynamic_blend_constants: not part of the pipeline. */
-		uint32_t dynamic_blend_constants : 1;
-		uint32_t subgroup_control_size : 1;
-		uint32_t subgroup_full_group : 1;
-		uint32_t padding0 : 2;
-
-		// Word 1, tightly packed.
-		uint32_t subgroup_minimum_size_log2 : 3;
-		uint32_t subgroup_maximum_size_log2 : 3;
-		uint32_t padding1 : 26;
-
-		// Word 2
-		uint32_t write_mask;
-	} state;
-	uint32_t words[3];
-};
-
-struct PotentialState
-{
-	float blend_constants[4];
-	uint32_t spec_constants[VULKAN_NUM_USER_SPEC_CONSTANTS];
-	uint8_t spec_constant_mask;
-};
-
-static_assert(VULKAN_NUM_DESCRIPTOR_SETS == 4, "Number of descriptor sets != 4.");
-
-struct DeferredPipelineCompile
-{
-	Program *program;
-	const PipelineLayout *layout;
-
-	const RenderPass *compatible_render_pass;
-	PipelineState static_state;
-	PotentialState potential_static_state;
-
-	granite_hash hash;
-	VkPipelineCache cache;
-	uint32_t subgroup_size_tag;
-};
+/* What a pipeline is built from (pipeline_compile.h). */
+typedef granite_pipeline_compile DeferredPipelineCompile;
 
 class CommandBuffer;
 struct CommandBufferDeleter
@@ -114,6 +47,10 @@ struct CommandBufferDeleter
 };
 
 class Device;
+
+/* A command buffer: its recording state and every command it records
+ * are C (cmdbuf.c); this holds the handle, the device and the
+ * blocks constant data and scratch memory come from. */
 class CommandBuffer : public Util::IntrusivePtrEnabled<CommandBuffer, CommandBufferDeleter, HandleCounter>
 {
 public:
@@ -128,12 +65,21 @@ public:
 	~CommandBuffer();
 	VkCommandBuffer get_command_buffer() const
 	{
-		return cmd;
+		return state.cmd;
 	}
 
-	void begin_region(const char *name, const float *color = nullptr);
-	void insert_label(const char *name, const float *color = nullptr);
-	void end_region();
+	void begin_region(const char *name, const float *color = nullptr)
+	{
+		granite_cmdbuf_begin_region(&state, name, color);
+	}
+	void insert_label(const char *name, const float *color = nullptr)
+	{
+		granite_cmdbuf_insert_label(&state, name, color);
+	}
+	void end_region()
+	{
+		granite_cmdbuf_end_region(&state);
+	}
 
 	Device &get_device()
 	{
@@ -142,56 +88,143 @@ public:
 
 	void set_thread_index(unsigned index_)
 	{
-		draw_state.thread_index = index_;
+		state.draw_state.thread_index = index_;
 	}
 
-	void fill_buffer(const Buffer &dst, uint32_t value);
-	void fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size);
+	void fill_buffer(const Buffer &dst, uint32_t value)
+	{
+		fill_buffer(dst, value, 0, VK_WHOLE_SIZE);
+	}
+	void fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size)
+	{
+		state.table->vkCmdFillBuffer(state.cmd, dst.get_buffer(), offset, size, value);
+	}
 	void copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
-	                 VkDeviceSize size);
-	void copy_buffer(const Buffer &dst, const Buffer &src);
-	void copy_image(const Image &dst, const Image &src,
-	                const VkOffset3D &dst_offset, const VkOffset3D &src_offset,
-	                const VkExtent3D &extent,
-	                const VkImageSubresourceLayers &dst_subresource,
-	                const VkImageSubresourceLayers &src_subresource);
-
-	void copy_buffer_to_image(const Image &image, const Buffer &buffer, unsigned num_blits, const VkBufferImageCopy *blits);
+	                 VkDeviceSize size)
+	{
+		granite_cmd_copy_buffer(state.table, state.cmd, dst.get_buffer(), dst_offset, src.get_buffer(), src_offset,
+		                        size);
+	}
+	void copy_buffer(const Buffer &dst, const Buffer &src)
+	{
+		VK_ASSERT(dst.get_create_info().size == src.get_create_info().size);
+		copy_buffer(dst, 0, src, 0, dst.get_create_info().size);
+	}
+	void copy_image(const Image &dst, const Image &src, const VkOffset3D &dst_offset, const VkOffset3D &src_offset,
+	                const VkExtent3D &extent, const VkImageSubresourceLayers &dst_subresource,
+	                const VkImageSubresourceLayers &src_subresource)
+	{
+		granite_cmd_copy_image(state.table, state.cmd, dst.get_image(), src.get_image(), &dst_offset, &src_offset,
+		                       &extent, &dst_subresource, &src_subresource);
+	}
+	void copy_buffer_to_image(const Image &image, const Buffer &buffer, unsigned num_blits,
+	                          const VkBufferImageCopy *blits)
+	{
+		state.table->vkCmdCopyBufferToImage(state.cmd, buffer.get_buffer(), image.get_image(),
+		                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_blits, blits);
+	}
 
 	// Simplified global memory barrier.
-	void barrier(VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-	             VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
-
+	void barrier(VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+	             VkAccessFlags2 dst_access)
+	{
+		VK_ASSERT(!state.framebuffer);
+		granite_cmdbuf_barrier(&state, src_stage, src_access, dst_stage, dst_access);
+	}
 	// Full expressive barrier.
-	void barrier(const VkDependencyInfo &dep);
-
-	void image_barrier(const Image &image,
-	                   VkImageLayout old_layout, VkImageLayout new_layout,
-	                   VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-	                   VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
-
+	void barrier(const VkDependencyInfo &dep)
+	{
+		VK_ASSERT(!state.framebuffer);
+		granite_cmdbuf_barrier_dep(&state, &dep);
+	}
+	void image_barrier(const Image &image, VkImageLayout old_layout, VkImageLayout new_layout,
+	                   VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+	                   VkAccessFlags2 dst_access)
+	{
+		VK_ASSERT(!state.framebuffer);
+		granite_cmdbuf_image_barrier(&state, image.get_image(), image.get_create_info().levels,
+		                             image.get_create_info().layers, old_layout, new_layout, src_stage, src_access,
+		                             dst_stage, dst_access);
+	}
 
 	void begin_render_pass(const RenderPassInfo &info);
-	void end_render_pass();
+	void end_render_pass()
+	{
+		VK_ASSERT(state.framebuffer && state.actual_render_pass && state.pipeline_state.compatible_render_pass);
+		granite_cmdbuf_end_render_pass(&state);
+	}
 
-	void set_program(Program *program);
+	void set_program(Program *program)
+	{
+		granite_cmdbuf_set_program(&state, program);
+	}
 
-	void set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view);
-	void set_texture(unsigned set, unsigned binding, const Image &image);
-	void set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler sampler);
-	void set_storage_texture_level(unsigned set, unsigned binding, const Image &image, unsigned level);
-	void set_sampler(unsigned set, unsigned binding, granite_stock_sampler sampler);
+	void set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS && view.view != VK_NULL_HANDLE);
+		/* a uniform texel buffer's cookie: the view's, plus one */
+		granite_cmdbuf_set_buffer_view(&state, set, binding, view.view, view.cookie + 1);
+	}
+	void set_texture(unsigned set, unsigned binding, const Image &image)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
+		VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+		granite_cmdbuf_set_image(&state, set, binding, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+		                         image.get_cookie());
+	}
+	void set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler sampler)
+	{
+		set_sampler(set, binding, sampler);
+		set_texture(set, binding, image);
+	}
+	/* (a level's own view: its cookie the image's, marked per level) */
+	void set_storage_texture_level(unsigned set, unsigned binding, const Image &image, unsigned level)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
+		VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
+		granite_cmdbuf_set_image(&state, set, binding, image.get_mip_view(level), VK_IMAGE_LAYOUT_GENERAL,
+		                         image.get_cookie() | (1u << 4) | level);
+	}
+	void set_sampler(unsigned set, unsigned binding, granite_stock_sampler sampler)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
+		granite_cmdbuf_set_sampler(&state, set, binding, unsigned(sampler));
+	}
 	void set_uniform_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
-	                        VkDeviceSize range);
-	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer);
+	                        VkDeviceSize range)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
+		VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+		granite_cmdbuf_set_buffer(&state, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
+	}
+	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer)
+	{
+		set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
+	}
 	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
-	                        VkDeviceSize range);
+	                        VkDeviceSize range)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
+		VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+		granite_cmdbuf_set_buffer(&state, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
+	}
 
-	void set_bindless(unsigned set, const BindlessDescriptorSet &handle);
+	void set_bindless(unsigned set, const BindlessDescriptorSet &handle)
+	{
+		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && handle.valid);
+		granite_cmdbuf_set_bindless(&state, set, handle.handle.set);
+	}
 
-	void push_constants(const void *data, VkDeviceSize offset, VkDeviceSize range);
+	void push_constants(const void *data, VkDeviceSize offset, VkDeviceSize range)
+	{
+		VK_ASSERT(offset + range <= VULKAN_PUSH_CONSTANT_SIZE);
+		granite_cmdbuf_push_constants(&state, data, offset, range);
+	}
 
-	void *allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size);
+	void *allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
+	{
+		return allocate_constant_range(set, binding, size).host;
+	}
 	// The same, with where it went: another command buffer of this frame,
 	// submitted after this one, can bind the range as it is instead of
 	// copying the data into its own (this one's end flushes it).
@@ -206,233 +239,148 @@ public:
 	void *update_buffer(const Buffer &buffer, VkDeviceSize offset, VkDeviceSize size);
 	BufferBlockAllocation request_scratch_buffer_memory(VkDeviceSize size);
 
-	void set_viewport(const VkViewport &viewport);
-	void set_scissor(const VkRect2D &rect);
+	void set_viewport(const VkViewport &viewport)
+	{
+		VK_ASSERT(state.framebuffer);
+		granite_cmdbuf_set_viewport(&state, &viewport);
+	}
+	void set_scissor(const VkRect2D &rect)
+	{
+		VK_ASSERT(state.framebuffer && rect.offset.x >= 0 && rect.offset.y >= 0);
+		granite_cmdbuf_set_scissor(&state, &rect);
+	}
 
 	void draw(uint32_t vertex_count, uint32_t instance_count = 1, uint32_t first_vertex = 0,
-	          uint32_t first_instance = 0);
-
-	void dispatch(uint32_t groups_x, uint32_t groups_y, uint32_t groups_z);
-
-	void dispatch_indirect(const Buffer &buffer, VkDeviceSize offset);
-	void set_opaque_sprite_state();
-
-#define SET_STATIC_STATE(value)                               \
-	do                                                        \
-	{                                                         \
-		if (pipeline_state.static_state.state.value != value) \
-		{                                                     \
-			pipeline_state.static_state.state.value = value;  \
-			set_dirty(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT); \
-		}                                                     \
-	} while (0)
-
-#define SET_POTENTIALLY_STATIC_STATE(value)                       \
-	do                                                            \
-	{                                                             \
-		if (pipeline_state.potential_static_state.value != value) \
-		{                                                         \
-			pipeline_state.potential_static_state.value = value;  \
-			set_dirty(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);     \
-		}                                                         \
-	} while (0)
-
-	inline void set_blend_enable(bool blend_enable)
+	          uint32_t first_instance = 0)
 	{
-		SET_STATIC_STATE(blend_enable);
+		VK_ASSERT(!state.is_compute);
+		granite_cmdbuf_draw(&state, vertex_count, instance_count, first_vertex, first_instance);
+	}
+	void dispatch(uint32_t groups_x, uint32_t groups_y, uint32_t groups_z)
+	{
+		VK_ASSERT(state.is_compute);
+		granite_cmdbuf_dispatch(&state, groups_x, groups_y, groups_z);
+	}
+	void dispatch_indirect(const Buffer &buffer, VkDeviceSize offset)
+	{
+		VK_ASSERT(state.is_compute);
+		granite_cmdbuf_dispatch_indirect(&state, buffer.get_buffer(), offset);
+	}
+	void set_opaque_sprite_state()
+	{
+		granite_cmdbuf_set_opaque_sprite_state(&state);
 	}
 
-	inline void set_blend_factors(VkBlendFactor src_color_blend, VkBlendFactor src_alpha_blend,
-	                              VkBlendFactor dst_color_blend, VkBlendFactor dst_alpha_blend)
+	/* The pipeline state setters (cmdbuf.h, inline). */
+	void set_blend_enable(bool blend_enable)
 	{
-		SET_STATIC_STATE(src_color_blend);
-		SET_STATIC_STATE(dst_color_blend);
-		SET_STATIC_STATE(src_alpha_blend);
-		SET_STATIC_STATE(dst_alpha_blend);
+		granite_cmdbuf_set_blend_enable(&state, blend_enable);
 	}
-
-	inline void set_blend_op(VkBlendOp color_blend_op, VkBlendOp alpha_blend_op)
+	void set_blend_factors(VkBlendFactor src_color_blend, VkBlendFactor src_alpha_blend,
+	                       VkBlendFactor dst_color_blend, VkBlendFactor dst_alpha_blend)
 	{
-		SET_STATIC_STATE(color_blend_op);
-		SET_STATIC_STATE(alpha_blend_op);
+		granite_cmdbuf_set_blend_factors(&state, src_color_blend, src_alpha_blend, dst_color_blend, dst_alpha_blend);
 	}
-
-	inline void set_blend_op(VkBlendOp blend_op)
+	void set_blend_op(VkBlendOp color_blend_op, VkBlendOp alpha_blend_op)
+	{
+		granite_cmdbuf_set_blend_op(&state, color_blend_op, alpha_blend_op);
+	}
+	void set_blend_op(VkBlendOp blend_op)
 	{
 		set_blend_op(blend_op, blend_op);
 	}
-
-	inline void set_specialization_constant_mask(uint32_t spec_constant_mask)
+	void set_specialization_constant_mask(uint32_t spec_constant_mask)
 	{
 		VK_ASSERT((spec_constant_mask & ~((1u << VULKAN_NUM_USER_SPEC_CONSTANTS) - 1u)) == 0u);
-		SET_POTENTIALLY_STATIC_STATE(spec_constant_mask);
+		granite_cmdbuf_set_spec_constant_mask(&state, spec_constant_mask);
 	}
-
 	template <typename T>
-	inline void set_specialization_constant(unsigned index, const T &value)
+	void set_specialization_constant(unsigned index, const T &value)
 	{
-		VK_ASSERT(index < VULKAN_NUM_USER_SPEC_CONSTANTS);
 		static_assert(sizeof(value) == sizeof(uint32_t), "Spec constant data must be 32-bit.");
-		if (memcmp(&pipeline_state.potential_static_state.spec_constants[index], &value, sizeof(value)))
-		{
-			memcpy(&pipeline_state.potential_static_state.spec_constants[index], &value, sizeof(value));
-			if (pipeline_state.potential_static_state.spec_constant_mask & (1u << index))
-				set_dirty(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-		}
+		VK_ASSERT(index < VULKAN_NUM_USER_SPEC_CONSTANTS);
+		uint32_t bits;
+		memcpy(&bits, &value, sizeof(bits));
+		granite_cmdbuf_set_spec_constant(&state, index, bits);
 	}
-
-	inline void set_specialization_constant(unsigned index, bool value)
+	void set_specialization_constant(unsigned index, bool value)
 	{
 		set_specialization_constant(index, uint32_t(value));
 	}
-
-	inline uint32_t get_specialization_constant(unsigned index) const
+	uint32_t get_specialization_constant(unsigned index) const
 	{
-		uint32_t value;
 		VK_ASSERT(index < VULKAN_NUM_USER_SPEC_CONSTANTS);
-		memcpy(&value, &pipeline_state.potential_static_state.spec_constants[index], sizeof(value));
-		return value;
+		return state.pipeline_state.potential_static_state.spec_constants[index];
+	}
+	Program *get_program() const
+	{
+		return state.pipeline_state.program;
+	}
+	uint32_t get_specialization_constant_mask() const
+	{
+		return state.pipeline_state.potential_static_state.spec_constant_mask;
+	}
+	void enable_subgroup_size_control(bool subgroup_control_size)
+	{
+		granite_cmdbuf_enable_subgroup_size_control(&state, subgroup_control_size);
+	}
+	void set_subgroup_size_log2(bool subgroup_full_group, uint8_t subgroup_minimum_size_log2,
+	                            uint8_t subgroup_maximum_size_log2)
+	{
+		VK_ASSERT(subgroup_minimum_size_log2 < 8 && subgroup_maximum_size_log2 < 8);
+		granite_cmdbuf_set_subgroup_size_log2(&state, subgroup_full_group, subgroup_minimum_size_log2,
+		                                      subgroup_maximum_size_log2);
+	}
+	void set_dynamic_blend_constants(const float blend_constants[4])
+	{
+		granite_cmdbuf_set_dynamic_blend_constants(&state, blend_constants);
 	}
 
-	inline Program *get_program() const
+	Type get_command_buffer_type() const
 	{
-		return pipeline_state.program;
-	}
-
-	inline uint32_t get_specialization_constant_mask() const
-	{
-		return pipeline_state.potential_static_state.spec_constant_mask;
-	}
-
-	inline void enable_subgroup_size_control(bool subgroup_control_size)
-	{
-		SET_STATIC_STATE(subgroup_control_size);
-	}
-
-	inline void set_subgroup_size_log2(bool subgroup_full_group,
-	                                   uint8_t subgroup_minimum_size_log2,
-	                                   uint8_t subgroup_maximum_size_log2)
-	{
-		VK_ASSERT(subgroup_minimum_size_log2 < 8);
-		VK_ASSERT(subgroup_maximum_size_log2 < 8);
-
-		SET_STATIC_STATE(subgroup_full_group);
-		SET_STATIC_STATE(subgroup_minimum_size_log2);
-		SET_STATIC_STATE(subgroup_maximum_size_log2);
-	}
-
-#define SET_DYNAMIC_STATE(state, flags)   \
-	do                                    \
-	{                                     \
-		if (draw_state.state != state)          \
-		{                                 \
-			draw_state.state = state;           \
-			set_dirty(flags);             \
-		}                                 \
-	} while (0)
-
-	/* Blend constants the pipeline takes as dynamic state: one pipeline
-	 * for every value, the value set with vkCmdSetBlendConstants when it
-	 * changes. Static state again after the next clear of the state. */
-	inline void set_dynamic_blend_constants(const float blend_constants[4])
-	{
-		if (!pipeline_state.static_state.state.dynamic_blend_constants)
-		{
-			pipeline_state.static_state.state.dynamic_blend_constants = 1;
-			set_dirty(COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT);
-		}
-		SET_DYNAMIC_STATE(blend_constants[0], COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT);
-		SET_DYNAMIC_STATE(blend_constants[1], COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT);
-		SET_DYNAMIC_STATE(blend_constants[2], COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT);
-		SET_DYNAMIC_STATE(blend_constants[3], COMMAND_BUFFER_DIRTY_BLEND_CONSTANTS_BIT);
-	}
-
-	inline Type get_command_buffer_type() const
-	{
-		return type;
+		return Type(state.type);
 	}
 
 	// Used when recording command buffers in a thread, and submitting them in a different thread.
 	// Need to make sure that no further commands on the VkCommandBuffer happen.
-	void end_threaded_recording();
+	void end_threaded_recording()
+	{
+		granite_cmdbuf_end_recording(&state);
+	}
 	// End is called automatically by Device in submission. Should not be called by application.
 	void end();
 
-	void extract_pipeline_state(DeferredPipelineCompile &compile) const;
+	void extract_pipeline_state(DeferredPipelineCompile &compile) const
+	{
+		granite_cmdbuf_extract_pipeline_state(&state, &compile);
+	}
+	/* The graphics state set so far as it would be drawn with in @pass,
+	 * whether or not a render pass is begun. */
+	void extract_graphics_pipeline_state(DeferredPipelineCompile &compile, const RenderPass &pass) const
+	{
+		granite_cmdbuf_extract_graphics_pipeline_state(&state, &compile, &pass);
+	}
 
 	enum class CompileMode
 	{
-		Sync,
-		FailOnCompileRequired,
+		Sync = GRANITE_COMPILE_SYNC,
+		FailOnCompileRequired = GRANITE_COMPILE_FAIL_ON_COMPILE_REQUIRED,
 		/* Built ahead, off the recording thread: returned to the caller
 		 * and held by nothing, for Device::hand_over_pipeline. */
-		AsyncThread
+		AsyncThread = GRANITE_COMPILE_ASYNC_THREAD
 	};
 	static Pipeline build_graphics_pipeline(Device *device, const DeferredPipelineCompile &compile, CompileMode mode);
 	static Pipeline build_compute_pipeline(Device *device, const DeferredPipelineCompile &compile, CompileMode mode);
-	static void update_hash_compute_pipeline(DeferredPipelineCompile &compile);
-	static void update_hash_graphics_pipeline(DeferredPipelineCompile &compile);
-	/* The graphics state set so far as it would be drawn with in @pass,
-	 * whether or not a render pass is begun. */
-	void extract_graphics_pipeline_state(DeferredPipelineCompile &compile,
-	                                     const RenderPass &pass) const;
 
 private:
 	friend class Util::ThreadSafeObjectPool<CommandBuffer>;
 	CommandBuffer(Device *device, VkCommandBuffer cmd, VkPipelineCache cache, Type type);
 
 	Device *device;
-	const VulkanDeviceTable &table;
-	VkCommandBuffer cmd;
-	Type type;
-
-	VkFramebuffer framebuffer = VK_NULL_HANDLE;
-	const RenderPass *actual_render_pass = nullptr;
-
-	/* what is bound, and which sets need writing or binding again */
-	granite_descriptor_binder binder;
-
-	/* the pipeline, what is dirty, the dynamic state, and what the flush
-	 * before a draw or dispatch needs (draw_state.c) */
-	granite_draw_state draw_state = {};
-
-	bool is_compute = true;
-	bool is_ended = false;
-
-	void set_dirty(CommandBufferDirtyFlags flags)
-	{
-		draw_state.dirty |= flags;
-	}
-
-	DeferredPipelineCompile pipeline_state = {};
-#ifndef _MSC_VER
-	static_assert(sizeof(pipeline_state.static_state.words) >= sizeof(pipeline_state.static_state.state),
-	              "Hashable pipeline state is not large enough!");
-#endif
-
-	VkPipeline flush_render_state(bool synchronous);
-	VkPipeline flush_compute_state(bool synchronous);
-	void clear_render_state();
-
-	bool flush_graphics_pipeline(bool synchronous);
-	bool flush_compute_pipeline(bool synchronous);
-	bool flush_compute_pipeline_miss(bool synchronous);
-	bool flush_graphics_pipeline_miss(bool synchronous);
-	static int resolve_pipeline(void *self, int synchronous);
-	void begin_graphics();
-
-	void begin_compute();
-	void begin_context();
+	granite_cmdbuf state; /* (cmdbuf.h) */
 
 	BufferBlock ubo_block;
 	BufferBlock staging_block;
-
-	void set_texture(unsigned set, unsigned binding,
-	                 VkImageView view, VkImageLayout layout, uint64_t cookie);
-
-
-	void set_program_layout(const PipelineLayout *layout);
-
 };
 
 using CommandBufferHandle = Util::IntrusivePtr<CommandBuffer>;

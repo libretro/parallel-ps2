@@ -281,7 +281,7 @@ bool Device::resolve_compute_pipeline_record(const ComputePipelineRecord &record
 	compile.potential_static_state.spec_constant_mask = uint8_t(record.spec_masks & 0xff);
 	compile.subgroup_size_tag = record.subgroup_size_tag;
 	compile.cache             = legacy_pipeline_cache;
-	CommandBuffer::update_hash_compute_pipeline(compile);
+	granite_pipeline_compile_hash_compute(&compile);
 	return compile.hash == record.pipeline_hash;
 }
 
@@ -373,7 +373,7 @@ bool Device::resolve_graphics_pipeline_record(const GraphicsPipelineRecord &reco
 	       sizeof(compile.potential_static_state.blend_constants));
 	compile.subgroup_size_tag = record.subgroup_size_tag;
 	compile.cache             = legacy_pipeline_cache;
-	CommandBuffer::update_hash_graphics_pipeline(compile);
+	granite_pipeline_compile_hash_graphics(&compile);
 	return compile.hash == record.pipeline_hash;
 }
 
@@ -482,6 +482,24 @@ void Device::set_context(const granite_context &context)
 	                                 ext.descriptor_pool_overallocation_features.descriptorPoolOverallocation == VK_TRUE);
 
 	init_workarounds();
+
+	/* (what command buffers build pipelines with and reach back through) */
+	pipeline_builder.table = table;
+	pipeline_builder.device = device;
+	get_subgroup_caps(&pipeline_builder.caps);
+	pipeline_builder.can_fail_on_compile = granite_pipeline_can_fail_on_compile(
+		ext.vk13_features.pipelineCreationCacheControl, workarounds.broken_pipeline_cache_control);
+	cmdbuf_hooks.device = this;
+	cmdbuf_hooks.collect_built_pipelines = [](void *self) {
+		static_cast<Device *>(self)->collect_built_pipelines();
+	};
+	cmdbuf_hooks.record_compute = [](void *self, const granite_pipeline_compile *compile) {
+		static_cast<Device *>(self)->record_compute_pipeline(*compile);
+	};
+	cmdbuf_hooks.record_graphics = [](void *self, const granite_pipeline_compile *compile) {
+		static_cast<Device *>(self)->record_graphics_pipeline(*compile);
+	};
+
 	init_timeline_semaphores();
 	init_frame_contexts(2); // By default, regular double buffer between CPU and GPU.
 
