@@ -1057,7 +1057,7 @@ void Device::deinit_timeline_semaphores()
 
 bool Device::reserve_image_handles(size_t n)
 {
-	return handle_pool.images.reserve(n) && handle_pool.image_views.reserve(n);
+	return handle_pool.images.reserve(n);
 }
 
 void Device::init_frame_contexts(unsigned count)
@@ -2182,14 +2182,15 @@ Program::~Program()
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
-ImageView::ImageView(Device *device_, const granite_image_views &views_, const ImageViewCreateInfo &info_)
+ImageView::ImageView(Device *device_, const Image *image_, const granite_image_views &views_)
 	: Cookie(device_)
 	, device(device_)
+	, image(image_)
 	, views(views_)
-	, info(info_)
 {
-	const granite_image_info &image_info = info.image->get_create_info();
-	if ((image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && info.levels == 1 && info.layers == 1)
+	const granite_image_info &image_info = image->get_create_info();
+	if (views.view != VK_NULL_HANDLE && (image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
+	    image_info.levels == 1 && image_info.layers == 1)
 	{
 		RenderPassInfo rp;
 		rp.num_color_attachments = 1;
@@ -2214,28 +2215,13 @@ Image::Image(Device *device_, const granite_image &state_, const granite_image_v
     : Cookie(device_)
     , device(device_)
     , state(state_)
+    , view(device_, this, views)
 {
-	const granite_image_info &create_info = state.info;
-	if (views.view_type != VK_IMAGE_VIEW_TYPE_MAX_ENUM)
-	{
-		ImageViewCreateInfo info;
-		info.image = this;
-		info.view_type = views.view_type;
-		info.format = create_info.format;
-		info.levels = create_info.levels;
-		info.layers = create_info.layers;
-		view = ImageViewHandle(device->handle_pool.image_views.allocate(device, views, info));
-	}
 }
 
 Image::~Image()
 {
 	device->destroy_image(state.image, state.alloc);
-}
-
-void ImageViewDeleter::operator()(ImageView *view)
-{
-	view->device->handle_pool.image_views.free(view);
 }
 
 void ImageDeleter::operator()(Image *image)

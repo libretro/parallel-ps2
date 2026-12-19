@@ -36,31 +36,17 @@ class Device;
 class Image;
 class RenderPass;
 
-struct ImageViewCreateInfo
-{
-	const Image *image = nullptr;
-	VkFormat format = VK_FORMAT_UNDEFINED;
-	unsigned levels = 1;
-	unsigned layers = 1;
-	VkImageViewType view_type = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
-};
-
-class ImageView;
-
-struct ImageViewDeleter
-{
-	void operator()(ImageView *view);
-};
-
-class ImageView : public Util::IntrusivePtrEnabled<ImageView, ImageViewDeleter, HandleCounter>,
-                  public Cookie
+/* An image's own views, held in the image (not refcounted or pooled
+ * apart: its life is the image's). */
+class ImageView : public Cookie
 {
 public:
-	friend struct ImageViewDeleter;
-
-	ImageView(Device *device, const granite_image_views &views, const ImageViewCreateInfo &info);
+	ImageView(Device *device, const Image *image, const granite_image_views &views);
 
 	~ImageView();
+
+	ImageView(ImageView &&) = delete;
+	ImageView &operator=(ImageView &&) = delete;
 
 	/* Every level and layer: what attachments and plain sampling use. */
 	VkImageView get_view() const
@@ -72,26 +58,18 @@ public:
 	 * view itself, no list made for each image); else the whole. */
 	VkImageView get_mip_view(unsigned level) const
 	{
-		VK_ASSERT(level < get_create_info().levels);
+		VK_ASSERT(views.view != VK_NULL_HANDLE);
 		if (!views.mip_view_count)
 			return views.view;
 		VK_ASSERT(level < views.mip_view_count);
 		return views.mip_views[level];
 	}
 
-	VkFormat get_format() const
-	{
-		return info.format;
-	}
+	inline VkFormat get_format() const;
 
 	const Image &get_image() const
 	{
-		return *info.image;
-	}
-
-	const ImageViewCreateInfo &get_create_info() const
-	{
-		return info;
+		return *image;
 	}
 
 	inline unsigned get_view_width() const;
@@ -111,13 +89,12 @@ public:
 
 private:
 	Device *device;
+	const Image *image;
 	granite_image_views views; /* (image_make.h) */
-	ImageViewCreateInfo info;
 	VkFramebuffer framebuffer = VK_NULL_HANDLE;
 	const RenderPass *compatible_render_pass = nullptr;
 };
 
-using ImageViewHandle = Util::IntrusivePtr<ImageView>;
 
 class Image;
 
@@ -140,14 +117,14 @@ public:
 
 	const ImageView &get_view() const
 	{
-		VK_ASSERT(view);
-		return *view;
+		VK_ASSERT(view.get_view() != VK_NULL_HANDLE);
+		return view;
 	}
 
 	ImageView &get_view()
 	{
-		VK_ASSERT(view);
-		return *view;
+		VK_ASSERT(view.get_view() != VK_NULL_HANDLE);
+		return view;
 	}
 
 	VkImage get_image() const
@@ -177,18 +154,23 @@ private:
 
 	Device *device;
 	granite_image state; /* (image_make.h) */
-	ImageViewHandle view;
+	ImageView view;      /* (after state: made from it) */
 };
 
 using ImageHandle = Util::IntrusivePtr<Image>;
 
 inline unsigned ImageView::get_view_width() const
 {
-	return info.image->get_width();
+	return image->get_width();
 }
 
 inline unsigned ImageView::get_view_height() const
 {
-	return info.image->get_height();
+	return image->get_height();
+}
+
+inline VkFormat ImageView::get_format() const
+{
+	return image->get_create_info().format;
 }
 }

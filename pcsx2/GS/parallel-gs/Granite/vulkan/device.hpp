@@ -107,7 +107,6 @@ struct HandlePool
 {
 	VulkanObjectPool<Buffer> buffers;
 	VulkanObjectPool<Image> images;
-	VulkanObjectPool<ImageView> image_views;
 	VulkanObjectPool<CommandBuffer> command_buffers;
 	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
 };
@@ -122,7 +121,6 @@ public:
 	friend class Buffer;
 	friend struct BufferDeleter;
 	friend class ImageView;
-	friend struct ImageViewDeleter;
 	friend class Image;
 	friend struct ImageDeleter;
 	friend class CommandBuffer;
