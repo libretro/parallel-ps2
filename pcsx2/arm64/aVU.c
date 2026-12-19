@@ -517,7 +517,14 @@ static __fi void mVUinitFirstPass(microVU* mVU, uptr pState, u8* thisPtr)
  * ------------------------------------------------------------------ */
 
 static u8* s_mvu_cache[2];
+#if defined(__SWITCH2__)
+/* 16 MB each: with the EE's 32 MB, the IOP's 16 MB and the VIF's, two of
+ * 64 MB were more JIT memory than the console gives a core, and both VUs
+ * ran on the interpreter (Craig). */
+#define kMvuRecSize 0x1000000
+#else
 #define kMvuRecSize 0x4000000
+#endif
 
 /* Only run this once per VU! ;) */
 static void mVUinit(microVU* mVU, uint vuIndex)
