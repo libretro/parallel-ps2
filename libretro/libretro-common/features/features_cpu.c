@@ -118,7 +118,7 @@ extern long syscall(long number, ...);
 #include <wiiu/os/time.h>
 #endif
 
-#if defined(HAVE_LIBNX)
+#if defined(HAVE_LIBNX) && !defined(__SWITCH2__)
 #include <switch.h>
 #endif
 
@@ -232,7 +232,7 @@ retro_perf_tick_t cpu_features_get_perf_counter(void)
    time_ticks = svcGetSystemTick();
 #elif defined(WIIU)
    time_ticks = OSGetSystemTime();
-#elif defined(HAVE_LIBNX)
+#elif defined(HAVE_LIBNX) && !defined(__SWITCH2__)
    time_ticks = armGetSystemTick();
 #elif defined(__EMSCRIPTEN__)
    time_ticks = emscripten_get_now() * 1000;
@@ -264,7 +264,7 @@ retro_time_t cpu_features_get_time_usec(void)
    return ticks_to_microsecs(gettime());
 #elif defined(WIIU)
    return ticks_to_us(OSGetSystemTime());
-#elif defined(SWITCH) || defined(HAVE_LIBNX)
+#elif (defined(SWITCH) || defined(HAVE_LIBNX)) && !defined(__SWITCH2__)
    return (svcGetSystemTick() * 10) / 192;
 #elif defined(_3DS)
    return osGetTime() * 1000;

@@ -120,6 +120,11 @@ PCSX2_ALIGN(32) static const mVU_Globals mVUglob = {
 #define _Is_ ((mVU->code >> 11) & 0xF) /* The is part of the instruction register */
 #define _Id_ ((mVU->code >>  6) & 0xF) /* The id part of the instruction register */
 
+/* newlib's <ctype.h> (Switch 2) defines _X as a character class: taken in
+ * here first so that a later include of it cannot replace this one, which
+ * made every single-lane load and store (ILW, LQ.w...) use the x lane */
+#include <ctype.h>
+#undef _X
 #define _X ((mVU->code >> 24) & 0x1)
 #define _Y ((mVU->code >> 23) & 0x1)
 #define _Z ((mVU->code >> 22) & 0x1)
