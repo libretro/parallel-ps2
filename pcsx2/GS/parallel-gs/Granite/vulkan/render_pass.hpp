@@ -31,12 +31,12 @@
 
 namespace Vulkan
 {
-class ImageView;
+class Image;
 /* One subpass drawing to colour attachments: all paraLLEl-GS asks of a
  * render pass. */
 struct RenderPassInfo
 {
-	const ImageView *color_attachments[VULKAN_NUM_ATTACHMENTS];
+	const Image *color_attachments[VULKAN_NUM_ATTACHMENTS];
 	unsigned num_color_attachments = 0;
 	uint32_t clear_attachments = 0;
 	uint32_t load_attachments = 0;

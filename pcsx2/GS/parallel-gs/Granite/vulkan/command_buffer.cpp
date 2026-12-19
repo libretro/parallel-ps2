@@ -188,8 +188,8 @@ void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
 	actual_render_pass = &device->request_render_pass(info, false);
 
 	granite_cmd_begin_render_pass(&table, cmd, actual_render_pass->get_render_pass(), framebuffer,
-	                              info.color_attachments[0]->get_view_width(),
-	                              info.color_attachments[0]->get_view_height(), info.num_color_attachments,
+	                              info.color_attachments[0]->get_width(),
+	                              info.color_attachments[0]->get_height(), info.num_color_attachments,
 	                              info.clear_attachments, info.clear_color, &draw_state.viewport, &draw_state.scissor);
 
 	begin_graphics();
@@ -577,11 +577,11 @@ void CommandBuffer::set_bindless(unsigned set, const BindlessDescriptorSet &hand
 	granite_binder_set_bindless(&binder, set, handle.handle.set);
 }
 
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view)
+void CommandBuffer::set_texture(unsigned set, unsigned binding, const Image &image)
 {
-	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-	set_texture(set, binding, view.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-	            view.get_cookie());
+	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+	set_texture(set, binding, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+	            image.get_cookie());
 }
 
 enum CookieBits
@@ -591,13 +591,13 @@ enum CookieBits
 	COOKIE_BIT_PER_MIP = 1 << 4
 };
 
-void CommandBuffer::set_texture(unsigned set, unsigned binding, const ImageView &view, granite_stock_sampler stock)
+void CommandBuffer::set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler stock)
 {
 	VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS);
 	VK_ASSERT(binding < VULKAN_NUM_BINDINGS);
-	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
 	set_sampler(set, binding, stock);
-	set_texture(set, binding, view);
+	set_texture(set, binding, image);
 }
 
 void CommandBuffer::set_sampler(unsigned set, unsigned binding, granite_stock_sampler stock)
@@ -608,12 +608,12 @@ void CommandBuffer::set_sampler(unsigned set, unsigned binding, granite_stock_sa
 }
 
 void CommandBuffer::set_storage_texture_level(unsigned set, unsigned binding,
-                                              const Vulkan::ImageView &view, unsigned level)
+                                              const Vulkan::Image &image, unsigned level)
 {
-	VK_ASSERT(view.get_image().get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
-	set_texture(set, binding, view.get_mip_view(level),
+	VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
+	set_texture(set, binding, image.get_mip_view(level),
 	            VK_IMAGE_LAYOUT_GENERAL,
-	            view.get_cookie() | COOKIE_BIT_PER_MIP | level);
+	            image.get_cookie() | COOKIE_BIT_PER_MIP | level);
 }
 
 

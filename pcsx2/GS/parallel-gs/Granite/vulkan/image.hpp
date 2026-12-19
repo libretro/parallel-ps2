@@ -36,66 +36,6 @@ class Device;
 class Image;
 class RenderPass;
 
-/* An image's own views, held in the image (not refcounted or pooled
- * apart: its life is the image's). */
-class ImageView : public Cookie
-{
-public:
-	ImageView(Device *device, const Image *image, const granite_image_views &views);
-
-	~ImageView();
-
-	ImageView(ImageView &&) = delete;
-	ImageView &operator=(ImageView &&) = delete;
-
-	/* Every level and layer: what attachments and plain sampling use. */
-	VkImageView get_view() const
-	{
-		return views.view;
-	}
-
-	/* A level's own view, when the image has one per level (held in the
-	 * view itself, no list made for each image); else the whole. */
-	VkImageView get_mip_view(unsigned level) const
-	{
-		VK_ASSERT(views.view != VK_NULL_HANDLE);
-		if (!views.mip_view_count)
-			return views.view;
-		VK_ASSERT(level < views.mip_view_count);
-		return views.mip_views[level];
-	}
-
-	inline VkFormat get_format() const;
-
-	const Image &get_image() const
-	{
-		return *image;
-	}
-
-	inline unsigned get_view_width() const;
-	inline unsigned get_view_height() const;
-
-	/* The view of a colour attachment image of one level and layer is
-	 * also a framebuffer, made with the view, for its compatible pass. */
-	VkFramebuffer get_framebuffer() const
-	{
-		return framebuffer;
-	}
-
-	const RenderPass *get_compatible_render_pass() const
-	{
-		return compatible_render_pass;
-	}
-
-private:
-	Device *device;
-	const Image *image;
-	granite_image_views views; /* (image_make.h) */
-	VkFramebuffer framebuffer = VK_NULL_HANDLE;
-	const RenderPass *compatible_render_pass = nullptr;
-};
-
-
 class Image;
 
 struct ImageDeleter
@@ -115,16 +55,39 @@ public:
 
 	Image &operator=(Image &&) = delete;
 
-	const ImageView &get_view() const
+	/* Every level and layer: what attachments and plain sampling use. */
+	VkImageView get_view() const
 	{
-		VK_ASSERT(view.get_view() != VK_NULL_HANDLE);
-		return view;
+		VK_ASSERT(views.view != VK_NULL_HANDLE);
+		return views.view;
 	}
 
-	ImageView &get_view()
+	/* A level's own view, when the image has one per level (held in the
+	 * image itself, no list made for each image); else the whole. */
+	VkImageView get_mip_view(unsigned level) const
 	{
-		VK_ASSERT(view.get_view() != VK_NULL_HANDLE);
-		return view;
+		VK_ASSERT(views.view != VK_NULL_HANDLE);
+		if (!views.mip_view_count)
+			return views.view;
+		VK_ASSERT(level < views.mip_view_count);
+		return views.mip_views[level];
+	}
+
+	VkFormat get_format() const
+	{
+		return state.info.format;
+	}
+
+	/* A colour attachment image of one level and layer is also a
+	 * framebuffer, made with its view, for its compatible pass. */
+	VkFramebuffer get_framebuffer() const
+	{
+		return framebuffer;
+	}
+
+	const RenderPass *get_compatible_render_pass() const
+	{
+		return compatible_render_pass;
 	}
 
 	VkImage get_image() const
@@ -153,24 +116,12 @@ private:
 	Image(Device *device, const granite_image &state, const granite_image_views &views);
 
 	Device *device;
-	granite_image state; /* (image_make.h) */
-	ImageView view;      /* (after state: made from it) */
+	granite_image state;       /* (image_make.h) */
+	granite_image_views views; /* (all null for an image made without) */
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	const RenderPass *compatible_render_pass = nullptr;
 };
 
 using ImageHandle = Util::IntrusivePtr<Image>;
 
-inline unsigned ImageView::get_view_width() const
-{
-	return image->get_width();
-}
-
-inline unsigned ImageView::get_view_height() const
-{
-	return image->get_height();
-}
-
-inline VkFormat ImageView::get_format() const
-{
-	return image->get_create_info().format;
-}
 }

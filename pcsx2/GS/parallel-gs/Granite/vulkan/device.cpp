@@ -374,7 +374,7 @@ const RenderPass *Device::recreate_render_pass(const RenderPassSignature &sig, c
 		images[i] = render_pass_stand_in(*this, sig.formats[i], sig.samples[i]);
 		if (!images[i])
 			return nullptr;
-		info.color_attachments[i] = &images[i]->get_view();
+		info.color_attachments[i] = images[i].get();
 	}
 	info.num_color_attachments = sig.num_color;
 	if (ops)
@@ -1965,7 +1965,7 @@ RenderPass::RenderPass(granite_hash hash, Device *device_, const RenderPassInfo 
 	{
 		VK_ASSERT(info.color_attachments[i]);
 		signature.formats[i] = info.color_attachments[i]->get_format();
-		signature.samples[i] = info.color_attachments[i]->get_image().get_create_info().samples;
+		signature.samples[i] = info.color_attachments[i]->get_create_info().samples;
 	}
 	samples = signature.samples[0];
 
@@ -2089,10 +2089,10 @@ BindlessDescriptorPool::~BindlessDescriptorPool()
 	granite_bindless_pool_deinit(&pool);
 }
 
-void BindlessDescriptorPool::push_texture(const ImageView &view)
+void BindlessDescriptorPool::push_texture(const Image &image)
 {
 	VK_ASSERT(pool.write_count < pool.total);
-	granite_bindless_pool_push_texture(&pool, view.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+	granite_bindless_pool_push_texture(&pool, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
 }
 
 void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
@@ -2182,13 +2182,13 @@ Program::~Program()
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
-ImageView::ImageView(Device *device_, const Image *image_, const granite_image_views &views_)
-	: Cookie(device_)
-	, device(device_)
-	, image(image_)
-	, views(views_)
+Image::Image(Device *device_, const granite_image &state_, const granite_image_views &views_)
+    : Cookie(device_)
+    , device(device_)
+    , state(state_)
+    , views(views_)
 {
-	const granite_image_info &image_info = image->get_create_info();
+	const granite_image_info &image_info = state.info;
 	if (views.view != VK_NULL_HANDLE && (image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
 	    image_info.levels == 1 && image_info.layers == 1)
 	{
@@ -2202,26 +2202,14 @@ ImageView::ImageView(Device *device_, const Image *image_, const granite_image_v
 	}
 }
 
-ImageView::~ImageView()
+Image::~Image()
 {
+	device->destroy_image(state.image, state.alloc);
 	if (framebuffer != VK_NULL_HANDLE)
 		device->destroy_framebuffer(framebuffer);
 	device->destroy_image_view(views.view);
 	for (unsigned i = 0; i < views.mip_view_count; i++)
 		device->destroy_image_view(views.mip_views[i]);
-}
-
-Image::Image(Device *device_, const granite_image &state_, const granite_image_views &views)
-    : Cookie(device_)
-    , device(device_)
-    , state(state_)
-    , view(device_, this, views)
-{
-}
-
-Image::~Image()
-{
-	device->destroy_image(state.image, state.alloc);
 }
 
 void ImageDeleter::operator()(Image *image)

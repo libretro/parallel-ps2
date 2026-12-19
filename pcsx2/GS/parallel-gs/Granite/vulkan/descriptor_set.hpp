@@ -50,7 +50,7 @@ static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
 
 class DescriptorSetAllocator;
 class BindlessDescriptorPool;
-class ImageView;
+class Image;
 
 struct BindlessDescriptorPoolDeleter
 {
@@ -102,7 +102,7 @@ public:
 	{
 		return pool.descriptor_base;
 	}
-	void push_texture(const ImageView &view);
+	void push_texture(const Image &image);
 	void update()
 	{
 		granite_bindless_pool_update(&pool);

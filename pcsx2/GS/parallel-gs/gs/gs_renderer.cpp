@@ -2206,12 +2206,12 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_textures(Vulkan::CommandBuffer &c
 		{
 			if (i < rp.num_textures)
 			{
-				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *rp.textures[i].view);
+				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *rp.textures[i].texture_image);
 				if (rp.textures[i].info.arrayed)
 					bound_texture_has_array = true;
 			}
 			else
-				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, blank_texture->get_view());
+				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *blank_texture);
 		}
 		bindless_base = 0;
 		return range;
@@ -2253,7 +2253,7 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_textures(Vulkan::CommandBuffer &c
 
 	for (uint32_t i = 0; i < rp.num_textures; i++)
 	{
-		bindless_allocator->push_texture(*rp.textures[i].view);
+		bindless_allocator->push_texture(*rp.textures[i].texture_image);
 		if (rp.textures[i].info.arrayed)
 			bound_texture_has_array = true;
 	}
@@ -2283,7 +2283,7 @@ Vulkan::BufferBlockAllocation GSRenderer::bind_frame_resources(const RenderPass 
 
 	triangle_setup_cmd->set_buffer_view(0, BINDING_FIXED_RCP_LUT, buffers.fixed_rcp_lut_view);
 	triangle_setup_cmd->set_buffer_view(0, BINDING_FLOAT_RCP_LUT, buffers.float_rcp_lut_view);
-	cmd.set_texture(0, BINDING_PHASE_LUT, buffers.phase_lut->get_view(), GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
+	cmd.set_texture(0, BINDING_PHASE_LUT, *buffers.phase_lut, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
 
 	triangle_setup_cmd->set_storage_buffer(0, BINDING_VERTEX_POSITION, *buffers.pos_scratch.gpu_buffer,
 	                                       buffers.pos_scratch.offset, rp.num_primitives * 3 * sizeof(VertexPosition));
@@ -3786,7 +3786,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 			insert_label(cmd, "  AEM: %u, TA0: 0x%x, TA1: 0x%x", info.aem, info.ta0, info.ta1);
 		}
 
-		cmd.set_storage_texture_level(0, 1, img.get_view(), level);
+		cmd.set_storage_texture_level(0, 1, img, level);
 		cmd.push_constants(&info, 0, sizeof(info));
 
 		if (upload.indirection.buffer)
@@ -4134,7 +4134,7 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
 
 	Vulkan::RenderPassInfo rp_info;
 	rp_info.num_color_attachments = 1;
-	rp_info.color_attachments[0] = &img.get_view();
+	rp_info.color_attachments[0] = &img;
 	rp_info.store_attachments = 1u << 0;
 	if (memcmp(&rect.valid_extent, &rect.image_extent, sizeof(VkExtent2D)) != 0)
 		rp_info.clear_attachments = 1u << 0;
@@ -4143,7 +4143,7 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
 	cmd.set_opaque_sprite_state();
 	cmd.set_program(sample_quad[promoted ? 1 : 0]);
 	if (promoted)
-		cmd.set_texture(0, 0, promoted->get_view());
+		cmd.set_texture(0, 0, *promoted);
 	else
 		cmd.set_storage_buffer(0, 0, *buffers.gpu);
 
@@ -4601,7 +4601,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	Vulkan::RenderPassInfo rp = {};
 	rp.num_color_attachments = 1;
-	rp.color_attachments[0] = &merged->get_view();
+	rp.color_attachments[0] = merged.get();
 	rp.clear_attachments = 1u << 0;
 	rp.store_attachments = 1u << 0;
 
@@ -4617,7 +4617,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (SLBG == PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2 && circuit2)
 	{
 		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, circuit2->get_view(), GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
+		cmd.set_texture(0, 0, *circuit2, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -4634,7 +4634,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (circuit1)
 	{
 		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, circuit1->get_view(), GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
+		cmd.set_texture(0, 0, *circuit1, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -4696,21 +4696,21 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		cmd.set_specialization_constant(1, uint32_t(can_potentially_super_sample()));
 
 		cmd.set_storage_buffer(0, 0, *buffers.gpu);
-		const Vulkan::ImageView *view = nullptr;
+		const Vulkan::Image *readback_image = nullptr;
 
 		uint32_t scanout_width = real_mode_width;
 		uint32_t scanout_height = merged->get_height();
 
 		// The circuit read back: the merged image, or circuit 2 or 1 if read.
 		if (priv.extbuf.FBIN == 0)
-			view = &merged->get_view();
+			readback_image = merged.get();
 		else if (circuit2)
-			view = &circuit2->get_view();
+			readback_image = circuit2.get();
 		else if (circuit1)
-			view = &circuit1->get_view();
+			readback_image = circuit1.get();
 
 		// Not sure what should happen if we haven't enabled the output circuit.
-		if (view)
+		if (readback_image)
 		{
 			// The window, clamped to what the scanout feeds (pgs_scanout.c).
 			static_assert(sizeof(pgs_extwrite_push) == 13 * sizeof(uint32_t), "the extwrite shader's registers");
@@ -4725,7 +4725,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			cmd.push_constants(&push, 0, sizeof(push));
 
 			// Is the write-back filtered at all? Probably not, but whatever.
-			cmd.set_texture(0, 1, *view, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
+			cmd.set_texture(0, 1, *readback_image, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
 			cmd.dispatch((push.resolution[0] + 7) / 8, (push.resolution[1] + 7) / 8, 1);
 			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 			            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -4790,7 +4790,7 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 
 	Vulkan::RenderPassInfo rp_info = {};
 	rp_info.num_color_attachments = 1;
-	rp_info.color_attachments[0] = &deinterlaced->get_view();
+	rp_info.color_attachments[0] = deinterlaced.get();
 	rp_info.store_attachments = 1u << 0;
 	cmd.begin_render_pass(rp_info);
 	cmd.set_opaque_sprite_state();
@@ -4806,7 +4806,7 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 	cmd.push_constants(&push, 0, sizeof(push));
 
 	for (int i = 0; i < 4; i++)
-		cmd.set_texture(0, i, static_cast<Vulkan::Image *>(vsync_fields.field[i].image)->get_view());
+		cmd.set_texture(0, i, *static_cast<Vulkan::Image *>(vsync_fields.field[i].image));
 
 	cmd.draw(3);
 	cmd.end_render_pass();

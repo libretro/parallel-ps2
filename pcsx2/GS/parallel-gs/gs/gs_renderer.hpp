@@ -155,7 +155,7 @@ static constexpr uint32_t MaxSamplingRateLog2 = 2;
 
 struct TextureInfo
 {
-	const Vulkan::ImageView *view;
+	const Vulkan::Image *texture_image;
 	TexInfo info;
 };
 

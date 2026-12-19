@@ -1290,15 +1290,15 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		}
 
 		TextureInfo info = {};
-		info.view = &image->get_view();
+		info.texture_image = image.get();
 		info.info.sizes = vec4{ float(width), float(height),
-		                        1.0f / float(info.view->get_view_width()),
-		                        1.0f / float(info.view->get_view_height()) };
+		                        1.0f / float(info.texture_image->get_width()),
+		                        1.0f / float(info.texture_image->get_height()) };
 
 		if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::CLAMP)
 		{
 			info.info.region.x = 0.0f;
-			info.info.region.z = float(info.view->get_view_width()) - 1.0f;
+			info.info.region.z = float(info.texture_image->get_width()) - 1.0f;
 		}
 		else if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::REGION_CLAMP)
 		{
@@ -1309,7 +1309,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::CLAMP)
 		{
 			info.info.region.y = 0.0f;
-			info.info.region.w = float(info.view->get_view_height()) - 1.0f;
+			info.info.region.w = float(info.texture_image->get_height()) - 1.0f;
 		}
 		else if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::REGION_CLAMP)
 		{
@@ -3521,7 +3521,7 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 		const uint32_t tex_index = pgs_backbuffer_blit_texture(render_pass.prim, rp.num_primitives,
 		                                                       render_pass.state_vectors.data(), instance,
 		                                                       rp.num_textures);
-		if (tex_index == UINT32_MAX || rp.textures[tex_index].view->get_image().get_create_info().levels > 1)
+		if (tex_index == UINT32_MAX || rp.textures[tex_index].texture_image->get_create_info().levels > 1)
 			continue;
 
 		ivec2 lo, hi;
@@ -3529,7 +3529,7 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 		                                &rp.textures[tex_index].info.sizes.x, &lo.x, &hi.x))
 			continue;
 
-		const Vulkan::Image &img = render_pass.tex_infos[tex_index].view->get_image();
+		const Vulkan::Image &img = *render_pass.tex_infos[tex_index].texture_image;
 		if (pgs_backbuffer_blit_snap(&lo.x, &hi.x, int32_t(img.get_width()), int32_t(img.get_height())))
 		{
 			// The cached texture has been recycled, so need to make a copy of it for later scanout.

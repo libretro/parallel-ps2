@@ -177,9 +177,9 @@ public:
 	void set_program(Program *program);
 
 	void set_buffer_view(unsigned set, unsigned binding, const granite_buffer_view &view);
-	void set_texture(unsigned set, unsigned binding, const ImageView &view);
-	void set_texture(unsigned set, unsigned binding, const ImageView &view, granite_stock_sampler sampler);
-	void set_storage_texture_level(unsigned set, unsigned binding, const ImageView &view, unsigned level);
+	void set_texture(unsigned set, unsigned binding, const Image &image);
+	void set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler sampler);
+	void set_storage_texture_level(unsigned set, unsigned binding, const Image &image, unsigned level);
 	void set_sampler(unsigned set, unsigned binding, granite_stock_sampler sampler);
 	void set_uniform_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
 	                        VkDeviceSize range);

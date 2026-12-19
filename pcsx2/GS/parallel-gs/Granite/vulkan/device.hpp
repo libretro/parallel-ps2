@@ -120,7 +120,6 @@ public:
 	// Don't want to expose a lot of internal guts to make this work.
 	friend class Buffer;
 	friend struct BufferDeleter;
-	friend class ImageView;
 	friend class Image;
 	friend struct ImageDeleter;
 	friend class CommandBuffer;
