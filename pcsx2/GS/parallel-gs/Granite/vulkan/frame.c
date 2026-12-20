@@ -128,6 +128,12 @@ int granite_frame_init(granite_frame *frame, const granite_frame_device *dev, un
 	ok &= granite_frame_array_init(&array, &frame->recycled_semaphores_capacity, sizeof(VkSemaphore), 64);
 	frame->recycled_semaphores = (VkSemaphore *)array;
 
+	for (i = 0; i < GRANITE_QUEUE_COUNT; i++)
+	{
+		ok &= granite_frame_array_init(&array, &frame->submissions_capacity[i], sizeof(VkCommandBuffer), 64);
+		frame->submissions[i] = (VkCommandBuffer *)array;
+	}
+
 	granite_retired_init(&frame->framebuffers);
 	granite_retired_init(&frame->image_views);
 	granite_retired_init(&frame->buffer_views);
@@ -334,6 +340,17 @@ int granite_frame_push_recycled_semaphore(granite_frame *frame, VkSemaphore sema
 	return ok;
 }
 
+int granite_frame_push_submission(granite_frame *frame, unsigned queue, VkCommandBuffer cmd)
+{
+	void *array = frame->submissions[queue];
+	const int ok = granite_frame_array_push(&array, &frame->num_submissions[queue], &frame->submissions_capacity[queue],
+	                                        sizeof(cmd), &cmd);
+	frame->submissions[queue] = (VkCommandBuffer *)array;
+	if (!ok)
+		pgs_log(3, "No room for a submission's command buffer.\n");
+	return ok;
+}
+
 void granite_frame_deinit(granite_frame *frame)
 {
 	unsigned i, j;
@@ -348,6 +365,11 @@ void granite_frame_deinit(granite_frame *frame)
 	free(frame->recycled_semaphores);
 	frame->fences = NULL;
 	frame->recycled_semaphores = NULL;
+	for (i = 0; i < GRANITE_QUEUE_COUNT; i++)
+	{
+		free(frame->submissions[i]);
+		frame->submissions[i] = NULL;
+	}
 	for (i = 0; i < GRANITE_QUEUE_COUNT; i++)
 	{
 		if (!frame->cmd_pools[i])

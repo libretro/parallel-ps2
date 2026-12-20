@@ -106,6 +106,11 @@ typedef struct granite_frame
 
 	granite_retired framebuffers, image_views, buffer_views, images, buffers, descriptor_pools;
 	granite_retired handed_back_semaphores, semaphores;
+
+	/* the command buffers ended and waiting for their queue's next
+	 * submission (queue_submit.c) */
+	VkCommandBuffer *submissions[GRANITE_QUEUE_COUNT];
+	size_t num_submissions[GRANITE_QUEUE_COUNT], submissions_capacity[GRANITE_QUEUE_COUNT];
 } granite_frame;
 
 /* @frame made: @num_threads command pools a queue (on @family_indices),
@@ -133,6 +138,10 @@ void granite_frame_trim(granite_frame *frame);
  * semaphore recycled at once). */
 int granite_frame_push_fence(granite_frame *frame, VkFence fence);
 int granite_frame_push_recycled_semaphore(granite_frame *frame, VkSemaphore semaphore);
+
+/* An ended command buffer for @queue's next submission. 0 when there was
+ * no room (it is not submitted). */
+int granite_frame_push_submission(granite_frame *frame, unsigned queue, VkCommandBuffer cmd);
 
 /* @frame torn down: what was handed back since filed and retired, then
  * its room and command pools freed. */

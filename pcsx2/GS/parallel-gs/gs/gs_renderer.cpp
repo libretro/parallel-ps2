@@ -1076,7 +1076,7 @@ void GSRenderer::timeline_waiter_loop()
 			break;
 
 		last_waited++;
-		if (timeline)
+		if (timeline.semaphore)
 			device->wait_timeline(timeline, last_waited);
 		else
 		{
@@ -1586,7 +1586,7 @@ void GSRenderer::flush_submit(uint64_t value)
 
 	if (async_transfer_cmd)
 	{
-		Vulkan::Semaphore sem;
+		Vulkan::Semaphore sem = {};
 		granite_cmdbuf_end_region(async_transfer_cmd->get_state());
 		device->submit(async_transfer_cmd, 1, &sem);
 		device->add_wait_semaphore(Vulkan::CommandBuffer::Type::Generic, std::move(sem),
@@ -1636,7 +1636,7 @@ void GSRenderer::flush_submit(uint64_t value)
 	if (direct_cmd)
 		device->submit(direct_cmd);
 
-	if (value && !timeline)
+	if (value && !timeline.semaphore)
 	{
 		/* The slot's last fence is the value MaxSubmitFences back. */
 		uint32_t slot = uint32_t(value % MaxSubmitFences);
@@ -1649,7 +1649,7 @@ void GSRenderer::flush_submit(uint64_t value)
 
 	if (value)
 	{
-		if (timeline)
+		if (timeline.semaphore)
 		{
 			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(timeline, value);
 			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
@@ -1665,7 +1665,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		// Only a pool exhausted since the last signal waits on this
 		// value; otherwise the signal, an empty queue submission of its
 		// own, says nothing anyone reads. The value stays until it does.
-		if (descriptor_timeline && !exhausted_descriptor_pools.empty() &&
+		if (descriptor_timeline.semaphore && !exhausted_descriptor_pools.empty() &&
 		    exhausted_descriptor_pools.back().timeline == next_descriptor_timeline_signal)
 		{
 			Vulkan::Semaphore binary =
@@ -1986,7 +1986,7 @@ void GSRenderer::ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan:
 Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
 {
 	/* Without timeline semaphores a pool's value is the main timeline's. */
-	uint64_t progress = descriptor_timeline ? query_timeline(descriptor_timeline) : query_timeline();
+	uint64_t progress = descriptor_timeline.semaphore ? query_timeline(descriptor_timeline) : query_timeline();
 
 	if (!exhausted_descriptor_pools.empty() && progress >= exhausted_descriptor_pools.front().timeline)
 	{
@@ -2035,7 +2035,7 @@ pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 		{
 			/* Without timeline semaphores: the next value submitted, which
 			 * follows every use of the pool. */
-			r->exhausted_descriptor_pools.push({ std::move(r->bindless_allocator), r->descriptor_timeline ?
+			r->exhausted_descriptor_pools.push({ std::move(r->bindless_allocator), r->descriptor_timeline.semaphore ?
 					r->next_descriptor_timeline_signal :
 					uint64_t(retro_atomic_load_relaxed_64(&r->last_submitted_timeline)) + 1 });
 			r->bindless_allocator = r->get_bindless_pool();

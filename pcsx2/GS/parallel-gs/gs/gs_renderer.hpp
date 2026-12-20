@@ -274,7 +274,7 @@ private:
 	uint32_t next_clut_instance = 0;
 	uint32_t base_clut_instance = 0;
 
-	Vulkan::Semaphore timeline;
+	Vulkan::Semaphore timeline = {};
 	/* Without timeline semaphores, each value submitted signals a fence
 	 * of these, made at init, which the waiter thread waits for in turn:
 	 * a slot is reset and signalled again only once the value
@@ -442,7 +442,7 @@ private:
 	Vulkan::BindlessDescriptorPoolHandle spare_pools[SPARE_POOLS];
 	unsigned num_spare_pools = 0;
 	Vulkan::BindlessDescriptorPoolHandle get_bindless_pool();
-	Vulkan::Semaphore descriptor_timeline;
+	Vulkan::Semaphore descriptor_timeline = {};
 	uint64_t next_descriptor_timeline_signal = 1;
 
 	// The two CRTC circuit images, kept from one vsync to the next and

@@ -38,6 +38,7 @@
 #include "buffer_pool.hpp"
 #include "buffer_block.h"
 #include "frame.h"
+#include "queue_submit.h"
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -65,19 +66,8 @@ typedef granite_queue_info QueueInfo;
  * wait for; a binary one comes from the device's pool. owned: the
  * VkSemaphore goes back with it, given to a wait (which recycles a
  * binary one) or to Device::release_semaphore. */
-struct Semaphore
-{
-	VkSemaphore semaphore = VK_NULL_HANDLE;
-	uint64_t value = 0;
-	bool timeline = false;
-	bool signalled = false;
-	bool owned = false;
-
-	explicit operator bool() const
-	{
-		return semaphore != VK_NULL_HANDLE;
-	}
-};
+/* (queue_submit.h) */
+typedef granite_semaphore Semaphore;
 
 /* Driver bugs Device::init_workarounds steers around. */
 struct ImplementationWorkarounds
@@ -449,8 +439,8 @@ private:
 	/* Until no command buffer is outstanding. */
 	void wait_drained();
 
-	/* A frame context (frame.c), and the command buffers submitted in it
-	 * that wait for the queue's next flush. */
+	/* A frame context (frame.c), with the command buffers submitted in it
+	 * that wait for their queue's next flush. */
 	struct PerFrame
 	{
 		PerFrame(Device *device, unsigned index);
@@ -459,7 +449,6 @@ private:
 		PerFrame(const PerFrame &) = delete;
 
 		granite_frame state;
-		std::vector<CommandBufferHandle> submissions[QUEUE_INDEX_COUNT];
 	};
 	/* What any thread hands back for deletion or recycling: pushed
 	 * without a lock, and filed into the frame that is current when the
@@ -487,30 +476,18 @@ private:
 	// the hashmap data structures below, so it must be declared before.
 	std::vector<std::unique_ptr<PerFrame>> per_frame;
 
-	struct QueueData
-	{
-		granite_queue_waits waits = {}; /* (batch_composer.h) */
-		bool need_fence = false;
-
-		VkSemaphore timeline_semaphore = VK_NULL_HANDLE;
-		uint64_t current_timeline = 0;
-		uint32_t implicit_sync_to_queues = 0;
-		uint32_t has_incoming_queue_dependencies = 0;
-	} queue_data[QUEUE_INDEX_COUNT];
-
-	/* A fence set on the way in is the caller's, signalled in place of
-	 * one from the pool. */
-	struct InternalFence
-	{
-		VkFence fence;
-		VkSemaphore timeline;
-		uint64_t value;
-	};
-
+	/* each queue's waits, timeline and dependencies, and its
+	 * submissions (queue_submit.c) */
+	granite_submitter submitter;
+	typedef granite_fence_signal InternalFence;
 	void submit_queue(QueueIndices physical_type, InternalFence *fence,
 	                  Semaphore *external_semaphore = nullptr,
 	                  unsigned semaphore_count = 0,
-	                  Semaphore *semaphore = nullptr);
+	                  Semaphore *semaphore = nullptr)
+	{
+		granite_submitter_submit(&submitter, &frame().state, physical_type, fence, external_semaphore,
+		                         semaphore_count, semaphore);
+	}
 
 	PerFrame &frame()
 	{
@@ -539,22 +516,6 @@ private:
 	void (*queue_unlock_callback)(void *user) = nullptr;
 	void *queue_lock_user = nullptr;
 	void flush_frame_nolock(QueueIndices physical_type);
-	void submit_empty_inner(QueueIndices type, InternalFence *fence,
-	                        Semaphore *external_semaphore,
-	                        unsigned semaphore_count,
-	                        Semaphore *semaphore);
-
-	/* One submission's batches at a time, under the device's lock
-	 * (batch_composer.h). */
-	granite_batch batch;
-	void add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipelineStageFlags2 stages);
-	static void recycle_waited_semaphore(void *frame, VkSemaphore semaphore);
-	void emit_queue_signals(Semaphore *external_semaphore,
-	                        VkSemaphore sem, uint64_t timeline, InternalFence *fence,
-	                        unsigned semaphore_count, Semaphore *semaphores);
-	void emit_implicit_sync_to_queues(QueueIndices physical_type);
-	VkResult submit_batches(VkQueue queue, VkFence fence);
-	VkResult queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo2 *submits, VkFence fence);
 
 	void destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc);
 	void destroy_image(VkImage image, const gs_vk_alloc_t &alloc);
