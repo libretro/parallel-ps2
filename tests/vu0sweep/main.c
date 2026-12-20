@@ -13,8 +13,11 @@
  * add/sub and multiply families multiply and add on the host there and
  * are not held, by design (the VU Accurate Add/Sub and VU Exact Multiply
  * options trade speed for it).
- * Pass 2, both options on: every op, the add/sub and multiply families
- * included.
+ * Pass 2, those two options and VU Exact Divide on: every op, the
+ * add/sub and multiply families included.
+ *
+ * Both passes also hold VDIV to four console rows (VU1DIVR, issue #197):
+ * the interpreter always, the recompiler with VU Exact Divide on.
  *
  * Operands mix ordinary values with zeros, denormals, exponent 255 and
  * the mantissa ends, and in two pairs of three one operand's low mantissa
@@ -54,6 +57,7 @@ typedef void ee_exec_t(int, unsigned char*, unsigned);
 static char s_system_dir[1024];
 static const char* s_exact_mul = "disabled";
 static const char* s_addsub    = "disabled";
+static const char* s_exact_div = "disabled";
 
 /* GetProcAddress already returns a function pointer; POSIX dlsym returns
  * an object pointer, copied across as lrps2_smoke does. */
@@ -114,6 +118,7 @@ static bool xp_environment(unsigned cmd, void* data)
 			else if (!strcmp(var->key, "pcsx2_ee_cpu"))             var->value = "Recompiler";
 			else if (!strcmp(var->key, "pcsx2_vu_exact_mul"))       var->value = s_exact_mul;
 			else if (!strcmp(var->key, "pcsx2_vu_accurate_addsub")) var->value = s_addsub;
+			else if (!strcmp(var->key, "pcsx2_vu_exact_div"))       var->value = s_exact_div;
 			return var->value != NULL;
 		case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 			*(bool*)data = false;
@@ -281,6 +286,28 @@ static unsigned xp_vsweep(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, un
 	return r11;
 }
 
+/* VDIV Q, vf1x, vf2x; VWAITQ; Q back in r9 */
+static unsigned xp_vdiv(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned a, unsigned b)
+{
+	unsigned r9, r10, r11, base, i;
+	s_np = 0;
+	xp_emit(LQC2(1, 0, 8));
+	xp_emit(LQC2(2, 16, 8));
+	xp_emit(0x4A0003BCu | (2u << 16) | (1u << 11)); /* VDIV Q, vf1x, vf2x */
+	xp_emit(0x4A0003BFu);                          /* VWAITQ */
+	xp_emit(CFC2(9, 22));
+	xp_end();
+	while (s_np & 3) xp_emit(0);
+	base = s_np;
+	for (i = 0; i < 4; i++)
+	{
+		s_prog[base + i] = a;
+		s_prog[base + 4 + i] = b;
+	}
+	xp_exec(ee_prep, ee_exec, interp, base + 8, 400, 0, &r9, &r10, &r11);
+	return r9;
+}
+
 static unsigned s_rng = 0x2545F491u;
 static unsigned xp_rand(void)
 {
@@ -401,6 +428,7 @@ int main(int argc, char** argv)
 	{
 		s_exact_mul = pass ? "enabled" : "disabled";
 		s_addsub    = pass ? "enabled" : "disabled";
+		s_exact_div = pass ? "enabled" : "disabled";
 		if (!load_game(NULL))
 		{
 			fprintf(stderr, "vu0sweep: retro_load_game failed\n");
@@ -457,9 +485,33 @@ int main(int argc, char** argv)
 				s_failures++;
 			}
 		}
+		/* Console rows: TechBlackouTT's VU1DIVR captures on a retail
+		 * SCPH-90001 Slim (issue #197), 1.0 / Ft in VU1 micro mode; the
+		 * divider is VU0's too. The last one is the row that tells the
+		 * model from round-to-nearest (3C864B8A). The interpreter
+		 * always; the recompiler with VU Exact Divide on. */
+		{
+			static const unsigned divr[4][2] = {
+				{ 0x42800000u, 0x3C800000u }, { 0x426C0000u, 0x3C8AD8F3u },
+				{ 0x42380000u, 0x3CB21643u }, { 0x42740000u, 0x3C864B8Bu },
+			};
+			for (k = 0; k < 4; k++)
+			{
+				const unsigned rq = xp_vdiv(ee_prep, ee_exec, 0, 0x3F800000u, divr[k][0]);
+				const unsigned iq = xp_vdiv(ee_prep, ee_exec, 1, 0x3F800000u, divr[k][0]);
+				/* the recompiler is held only with VU Exact Divide on:
+				 * off, it divides on the host, chopped, by design */
+				if ((pass && rq != divr[k][1]) || iq != divr[k][1])
+				{
+					printf("  FAIL VDIV 1/%08x%s: console %08x, recompiler %08x, interpreter %08x\n", divr[k][0],
+						pass ? " (exact options)" : "", divr[k][1], rq, iq);
+					s_failures++;
+				}
+			}
+		}
 		unload_game();
 	}
-	printf("vu0sweep: %u op sweeps, %d failures\n", n_ops, s_failures);
+	printf("vu0sweep: %u op sweeps and 8 console divides, %d failures\n", n_ops, s_failures);
 	fflush(stdout);
 	deinit_fn();
 	return s_failures ? 1 : 0;
