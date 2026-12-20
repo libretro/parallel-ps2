@@ -24,6 +24,7 @@
 #include <compat/intrinsics.h>
 #include <retro_atomic.h>
 #include "device.hpp"
+#include "cmdbuf_handles.h"
 #include "render_pass.h"
 #include "pipeline_records.h"
 #include "pipeline_cache.h"
@@ -1597,18 +1598,18 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 		VK_ASSERT(create_info.initial_layout != VK_IMAGE_LAYOUT_UNDEFINED);
 
 		auto transfer_cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-		transfer_cmd->image_barrier(*handle, VK_IMAGE_LAYOUT_UNDEFINED,
+		granite_cmdbuf_image_barrier_handle(transfer_cmd->get_state(), &*handle, VK_IMAGE_LAYOUT_UNDEFINED,
 		                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 		                            VK_PIPELINE_STAGE_NONE, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
 		                            VK_ACCESS_TRANSFER_WRITE_BIT);
 
-		transfer_cmd->begin_region("copy-image-to-gpu");
-		transfer_cmd->copy_buffer_to_image(*handle, *buffer,
+		granite_cmdbuf_begin_region(transfer_cmd->get_state(), "copy-image-to-gpu", nullptr);
+		granite_cmdbuf_copy_buffer_to_image(transfer_cmd->get_state(), &*handle, buffer,
 		                                   staging_buffer->blit_count, staging_buffer->blits);
-		transfer_cmd->end_region();
+		granite_cmdbuf_end_region(transfer_cmd->get_state());
 
-		transfer_cmd->image_barrier(
-				*handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		granite_cmdbuf_image_barrier_handle(transfer_cmd->get_state(),
+				&*handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 				tmpinfo.initial_layout,
 				VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 				VK_PIPELINE_STAGE_NONE, VK_ACCESS_NONE);
@@ -1618,7 +1619,7 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 	else if (create_info.initial_layout != VK_IMAGE_LAYOUT_UNDEFINED)
 	{
 		auto cmd = request_command_buffer(CommandBuffer::Type::Generic);
-		cmd->image_barrier(*handle, info.initialLayout, create_info.initial_layout,
+		granite_cmdbuf_image_barrier_handle(cmd->get_state(), &*handle, info.initialLayout, create_info.initial_layout,
 		                   VK_PIPELINE_STAGE_NONE, 0,
 		                   VK_PIPELINE_STAGE_NONE, 0);
 		transition_cmd = std::move(cmd);
@@ -1728,9 +1729,9 @@ BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const
 		else
 		{
 			auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-			cmd->begin_region("fill-buffer-staging");
-			cmd->fill_buffer(*handle, 0);
-			cmd->end_region();
+			granite_cmdbuf_begin_region(cmd->get_state(), "fill-buffer-staging", nullptr);
+			granite_cmdbuf_fill_buffer(cmd->get_state(), &*handle, 0, 0, VK_WHOLE_SIZE);
+			granite_cmdbuf_end_region(cmd->get_state());
 			submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
 		}
 	}
@@ -1802,9 +1803,9 @@ BufferHandle Device::finish_buffer_upload(BufferUpload &upload)
 
 	unmap_host_buffer(*upload.staging, MEMORY_ACCESS_WRITE_BIT);
 	auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-	cmd->begin_region("copy-buffer-staging");
-	cmd->copy_buffer(*upload.buffer, *upload.staging);
-	cmd->end_region();
+	granite_cmdbuf_begin_region(cmd->get_state(), "copy-buffer-staging", nullptr);
+	granite_cmdbuf_copy_buffer(cmd->get_state(), upload.buffer.get(), 0, upload.staging.get(), 0, upload.buffer->state.info.size);
+	granite_cmdbuf_end_region(cmd->get_state());
 	submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
 	upload.staging.reset();
 	return std::move(upload.buffer);

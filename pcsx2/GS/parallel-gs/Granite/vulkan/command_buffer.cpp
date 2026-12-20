@@ -57,18 +57,6 @@ CommandBuffer::~CommandBuffer()
 	VK_ASSERT(!state.staging_block.mapped);
 }
 
-void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
-{
-	VK_ASSERT(!state.framebuffer && !state.pipeline_state.compatible_render_pass && !state.actual_render_pass);
-	/* One colour attachment, whose view is its framebuffer */
-	VK_ASSERT(info.num_color_attachments == 1 && info.color_attachments[0]->framebuffer);
-	const Image &target = *info.color_attachments[0];
-	granite_cmdbuf_begin_render_pass(&state, target.framebuffer, target.compatible_render_pass,
-	                                 device->request_render_pass(info, false), granite_image_width(&target, 0),
-	                                 granite_image_height(&target, 0), info.num_color_attachments, info.clear_attachments,
-	                                 info.clear_color);
-}
-
 Pipeline CommandBuffer::build_compute_pipeline(Device *device, const DeferredPipelineCompile &compile,
                                                CompileMode mode)
 {

@@ -76,23 +76,23 @@ static constexpr uint32_t MaxPendingCopiesWithoutFlush = 1023; // 10 bits. Reser
 static constexpr float LabelColor[] = { 1.0f, 0.8f, 0.8f, 1.0f };
 
 template <typename... Args>
-static void insert_label(Vulkan::CommandBuffer &cmd, const char *fmt, Args... args)
+static void insert_label(granite_cmdbuf *cmd, const char *fmt, Args... args)
 {
 	char label[256];
-	if (!cmd.get_device().consumes_debug_markers())
+	if (!cmd->debug_markers)
 		return;
 	snprintf(label, sizeof(label), fmt, args...);
-	cmd.insert_label(label, LabelColor);
+	granite_cmdbuf_insert_label(cmd, label, LabelColor);
 }
 
 template <typename... Args>
-static void begin_region(Vulkan::CommandBuffer &cmd, const char *fmt, Args... args)
+static void begin_region(granite_cmdbuf *cmd, const char *fmt, Args... args)
 {
 	char label[256];
-	if (!cmd.get_device().consumes_debug_markers())
+	if (!cmd->debug_markers)
 		return;
 	snprintf(label, sizeof(label), fmt, args...);
-	cmd.begin_region(label);
+	granite_cmdbuf_begin_region(cmd, label, nullptr);
 }
 
 static_assert(sizeof(VkDeviceSize) == sizeof(uint64_t), "a VkDeviceSize is the merger's uint64_t");
@@ -172,8 +172,8 @@ void GSRenderer::invalidate_super_sampling_state(
 		bool host_visible = false;
 		Vulkan::BufferHandle grown = create_vram_buffer(vram_buffer_size(vram_size, needed), host_visible);
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		cmd->copy_buffer(*grown, 0, *buffers.gpu, 0, vram_size);
-		cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		granite_cmdbuf_copy_buffer(cmd->get_state(), &*grown, 0, &*buffers.gpu, 0, vram_size);
+		granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 		             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 		device->submit(cmd);
 		device->wait_idle();
@@ -191,13 +191,13 @@ void GSRenderer::invalidate_super_sampling_state(
 
 	// Clear reference values and all super sample memory to 0.
 	Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-	cmd->begin_region("invalidate-super-sampling");
-	cmd->barrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+	granite_cmdbuf_begin_region(cmd->get_state(), "invalidate-super-sampling", nullptr);
+	granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
 	             VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-	cmd->fill_buffer(*buffers.gpu, 0, vram_size, clear_size);
-	cmd->barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_fill_buffer(cmd->get_state(), &*buffers.gpu, 0, vram_size, clear_size);
+	granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-	cmd->end_region();
+	granite_cmdbuf_end_region(cmd->get_state());
 	device->submit(cmd);
 
 	init_phase_lut(sampling_rate_x_log2, sampling_rate_y_log2);
@@ -576,7 +576,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 
 	{
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		cmd->set_program(ubershader_program);
+		granite_cmdbuf_set_program(cmd->get_state(), ubershader_program);
 		Vulkan::DeferredPipelineCompile deferred = {};
 
 		/* The native rate, which a pass that cannot super-sample drops
@@ -593,8 +593,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		// the pass asks for.
 		std::vector<pgs_ubershader_variant> variants(PGS_UBERSHADER_VARIANTS_MAX);
 
-		cmd->set_specialization_constant_mask(0xff);
-		cmd->enable_subgroup_size_control(true);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xff);
+		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), true);
 
 		/* Each rate with the subgroup size its shading pass asks for. */
 		for (r = 0; r < num_rates; r++)
@@ -602,9 +602,9 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			const struct pgs_sampling_rate *rates = &sampling_rates[r];
 			const uint32_t minimum_subgroup_size_log2 = rates->sample_x + rates->sample_y;
 			if (device->supports_subgroup_size_log2(true, 6, 6))
-				cmd->set_subgroup_size_log2(true, 6, 6);
+				granite_cmdbuf_set_subgroup_size_log2(cmd->get_state(), true, 6, 6);
 			else if (device->supports_subgroup_size_log2(true, minimum_subgroup_size_log2, 6))
-				cmd->set_subgroup_size_log2(true, minimum_subgroup_size_log2, 6);
+				granite_cmdbuf_set_subgroup_size_log2(cmd->get_state(), true, minimum_subgroup_size_log2, 6);
 			else
 				continue;
 
@@ -613,8 +613,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			for (uint32_t v = 0; v < num_variants; v++)
 			{
 				for (uint32_t c = 0; c < 8; c++)
-					cmd->set_specialization_constant(c, variants[v].spec[c]);
-				cmd->extract_pipeline_state(deferred);
+					granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
+				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 				/* (the plain variants, which nearly every draw takes, are waited for) */
 				(variants[v].small ? small_tasks : tasks).push_back(deferred);
 			}
@@ -624,22 +624,22 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			 * subgroup size: whatever variant a pass needs draws at once. */
 			if (ubershader_dynamic)
 			{
-				cmd->set_program(ubershader_dynamic);
-				cmd->set_specialization_constant_mask(PGS_DYNAMIC_SPEC_MASK);
-				cmd->set_specialization_constant(0, rates->sample_x);
-				cmd->set_specialization_constant(1, rates->sample_y);
-				cmd->set_specialization_constant(4, vram_size - 1);
-				cmd->extract_pipeline_state(deferred);
+				granite_cmdbuf_set_program(cmd->get_state(), ubershader_dynamic);
+				granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), PGS_DYNAMIC_SPEC_MASK);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, rates->sample_x);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, rates->sample_y);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 4, vram_size - 1);
+				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 				small_tasks.push_back(deferred);
 				if (rates->sample_y != 0)
 				{
-					cmd->set_specialization_constant(0, 0);
-					cmd->set_specialization_constant(1, 0);
-					cmd->extract_pipeline_state(deferred);
+					granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, 0);
+					granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, 0);
+					granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 					small_tasks.push_back(deferred);
 				}
-				cmd->set_program(ubershader_program);
-				cmd->set_specialization_constant_mask(0xff);
+				granite_cmdbuf_set_program(cmd->get_state(), ubershader_program);
+				granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xff);
 			}
 		}
 
@@ -649,20 +649,20 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		cmd->set_program(vram_copy_program);
+		granite_cmdbuf_set_program(cmd->get_state(), vram_copy_program);
 
 		// Every format's host transfer and local copy, first pass and copy (pgs_prebuild.c);
 		// waited for, as the first frames upload and copy.
 		pgs_pipeline_variant variants[PGS_COPY_VARIANTS_MAX];
 		const uint32_t num_variants = pgs_copy_variants(vram_size - 1, can_potentially_super_sample(),
 		                                                VRAM_COPY_SOURCE_DYNAMIC, variants);
-		cmd->enable_subgroup_size_control(false);
-		cmd->set_specialization_constant_mask(0x7f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x7f);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
 			for (uint32_t c = 0; c < 7; c++)
-				cmd->set_specialization_constant(c, variants[v].spec[c]);
-			cmd->extract_pipeline_state(deferred);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -672,8 +672,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		cmd->enable_subgroup_size_control(false);
-		cmd->set_specialization_constant_mask(0xf);
+		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xf);
 
 		// Every format with its palette's, reading a page or all memory, on both builds,
 		// with indirection or without (pgs_prebuild.c).
@@ -681,10 +681,10 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		const uint32_t num_variants = pgs_upload_variants(PageSize - 1, vram_size - 1, variants);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			cmd->set_program(upload_programs[variants[v].program]);
+			granite_cmdbuf_set_program(cmd->get_state(), upload_programs[variants[v].program]);
 			for (uint32_t c = 0; c < 4; c++)
-				cmd->set_specialization_constant(c, variants[v].spec[c]);
-			cmd->extract_pipeline_state(deferred);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -694,9 +694,9 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
 		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		cmd->set_program(binning_program);
-		cmd->set_specialization_constant_mask(0x1f);
-		cmd->enable_subgroup_size_control(true);
+		granite_cmdbuf_set_program(cmd->get_state(), binning_program);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x1f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), true);
 
 		// Flat and hierarchical, native and super-sampled, every shared size, feedback or
 		// not (pgs_prebuild.c).
@@ -704,10 +704,10 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		const uint32_t num_variants = pgs_binning_variants(variants);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			set_hierarchical_binning_subgroup_config(*cmd, variants[v].program);
+			set_hierarchical_binning_subgroup_config(cmd->get_state(), variants[v].program);
 			for (uint32_t c = 1; c < 5; c++)
-				cmd->set_specialization_constant(c, variants[v].spec[c]);
-			cmd->extract_pipeline_state(deferred);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -795,39 +795,39 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 				for (s = 0; s < 5 && super_samples[s] <= max_super_samples; s++)
 					for (f = 0; f < 4; f++)
 					{
-						cmd->set_opaque_sprite_state();
-						cmd->set_program(sample_quad[promoted]);
-						cmd->set_specialization_constant_mask(0x7);
-						cmd->set_specialization_constant(0, psms[f]);
-						cmd->set_specialization_constant(1, vram_size - 1);
-						cmd->set_specialization_constant(2, super_samples[s]);
-						cmd->extract_graphics_pipeline_state(deferred, *pass);
+						granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
+						granite_cmdbuf_set_program(cmd->get_state(), sample_quad[promoted]);
+						granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x7);
+						granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, psms[f]);
+						granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, vram_size - 1);
+						granite_cmdbuf_set_spec_constant(cmd->get_state(), 2, super_samples[s]);
+						granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
 						scanout_tasks.push_back(deferred);
 					}
 
-			cmd->set_specialization_constant_mask(0);
-			cmd->set_opaque_sprite_state();
-			cmd->set_program(blit_quad);
-			cmd->extract_graphics_pipeline_state(deferred, *pass);
+			granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
+			granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
+			granite_cmdbuf_set_program(cmd->get_state(), blit_quad);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
-			cmd->set_blend_enable(true);
-			cmd->set_blend_op(VK_BLEND_OP_ADD);
-			cmd->set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+			granite_cmdbuf_set_blend_enable(cmd->get_state(), true);
+			granite_cmdbuf_set_blend_op(cmd->get_state(), VK_BLEND_OP_ADD, VK_BLEND_OP_ADD);
+			granite_cmdbuf_set_blend_factors(cmd->get_state(), VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
 			                       VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ZERO);
-			cmd->extract_graphics_pipeline_state(deferred, *pass);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
 			{
 				static const float no_alp[4] = {};
-				cmd->set_blend_factors(VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
+				granite_cmdbuf_set_blend_factors(cmd->get_state(), VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
 				                       VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA, VK_BLEND_FACTOR_ZERO);
-				cmd->set_dynamic_blend_constants(no_alp);
-				cmd->extract_graphics_pipeline_state(deferred, *pass);
+				granite_cmdbuf_set_dynamic_blend_constants(cmd->get_state(), no_alp);
+				granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
 				scanout_tasks.push_back(deferred);
 			}
 
-			cmd->set_opaque_sprite_state();
-			cmd->set_program(weave_quad);
-			cmd->extract_graphics_pipeline_state(deferred, *pass);
+			granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
+			granite_cmdbuf_set_program(cmd->get_state(), weave_quad);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
 			device->submit_discard(cmd);
 		}
@@ -845,56 +845,56 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		static const uint8_t arrays[5][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 1, 0, 1 }, { 1, 1, 1 } };
 		unsigned r, a;
 
-		cmd->enable_subgroup_size_control(false);
-		cmd->set_program(triangle_setup_program);
-		cmd->set_specialization_constant_mask(0x1f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
+		granite_cmdbuf_set_program(cmd->get_state(), triangle_setup_program);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x1f);
 		for (r = 0; r < (rate ? 2u : 1u); r++)
 			for (a = 0; a < 5; a++)
 			{
-				cmd->set_specialization_constant(0, rates[r][0]);
-				cmd->set_specialization_constant(1, rates[r][1]);
-				cmd->set_specialization_constant(2, uint32_t(arrays[a][0]));
-				cmd->set_specialization_constant(3, uint32_t(arrays[a][1]));
-				cmd->set_specialization_constant(4, uint32_t(arrays[a][2]));
-				cmd->extract_pipeline_state(deferred);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, rates[r][0]);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, rates[r][1]);
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 2, uint32_t(arrays[a][0]));
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 3, uint32_t(arrays[a][1]));
+				granite_cmdbuf_set_spec_constant(cmd->get_state(), 4, uint32_t(arrays[a][2]));
+				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 				small_tasks.push_back(deferred);
 			}
 
-		cmd->set_specialization_constant_mask(0);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
 		if (use_bda)
 		{
-			cmd->set_program(shaders.qword_clear);
-			cmd->extract_pipeline_state(deferred);
+			granite_cmdbuf_set_program(cmd->get_state(), shaders.qword_clear);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
-			cmd->set_program(shaders.sampler_feedback);
-			cmd->extract_pipeline_state(deferred);
+			granite_cmdbuf_set_program(cmd->get_state(), shaders.sampler_feedback);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
 		}
 
-		cmd->set_specialization_constant_mask(1);
-		cmd->set_program(single_sample_program);
-		cmd->set_specialization_constant(
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 1);
+		granite_cmdbuf_set_program(cmd->get_state(), single_sample_program);
+		granite_cmdbuf_set_spec_constant(cmd->get_state(),
 				0, std::min<uint32_t>(512u, device->get_gpu_properties().limits.maxComputeWorkGroupSize[0]));
-		cmd->extract_pipeline_state(deferred);
+		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 		small_tasks.push_back(deferred);
-		cmd->set_program(clut_write_program);
-		cmd->set_specialization_constant(0, vram_size - 1);
-		cmd->extract_pipeline_state(deferred);
+		granite_cmdbuf_set_program(cmd->get_state(), clut_write_program);
+		granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, vram_size - 1);
+		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 		small_tasks.push_back(deferred);
 
 		if (rr5_mirror_program)
 		{
-			cmd->set_specialization_constant_mask(0);
-			cmd->set_program(rr5_mirror_program);
-			cmd->extract_pipeline_state(deferred);
+			granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
+			granite_cmdbuf_set_program(cmd->get_state(), rr5_mirror_program);
+			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 			small_tasks.push_back(deferred);
 		}
 
-		cmd->set_specialization_constant_mask(3);
-		cmd->set_program(shaders.extwrite);
-		cmd->set_specialization_constant(0, vram_size - 1);
-		cmd->set_specialization_constant(1, uint32_t(can_potentially_super_sample()));
-		cmd->extract_pipeline_state(deferred);
+		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 3);
+		granite_cmdbuf_set_program(cmd->get_state(), shaders.extwrite);
+		granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, vram_size - 1);
+		granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, uint32_t(can_potentially_super_sample()));
+		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
 		small_tasks.push_back(deferred);
 		device->submit_discard(cmd);
 	}
@@ -1378,8 +1378,8 @@ pgs_scratch_host GSRenderer::scratch_host()
 		const bool first_command = !r->async_transfer_cmd;
 		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
 		if (first_command)
-			r->async_transfer_cmd->begin_region("AsyncTransfer");
-		return r->async_transfer_cmd->update_buffer(*buffer, offset, size);
+			granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AsyncTransfer", nullptr);
+		return granite_cmdbuf_update_buffer(r->async_transfer_cmd->get_state(), &*buffer, offset, size);
 	};
 	host.transfer_copy = [](void *self, granite_buffer_handle *dst, granite_buffer_handle *src, VkDeviceSize offset,
 	                        VkDeviceSize size) {
@@ -1387,10 +1387,10 @@ pgs_scratch_host GSRenderer::scratch_host()
 		const bool first_command = !r->async_transfer_cmd;
 		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
 		if (first_command)
-			r->async_transfer_cmd->begin_region("AsyncTransfer");
-		r->async_transfer_cmd->begin_region("AttributeFlush");
-		r->async_transfer_cmd->copy_buffer(*dst, offset, *src, offset, size);
-		r->async_transfer_cmd->end_region();
+			granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AsyncTransfer", nullptr);
+		granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AttributeFlush", nullptr);
+		granite_cmdbuf_copy_buffer(r->async_transfer_cmd->get_state(), &*dst, offset, &*src, offset, size);
+		granite_cmdbuf_end_region(r->async_transfer_cmd->get_state());
 	};
 	host.user = this;
 	host.retired = &retired_scratch;
@@ -1547,7 +1547,7 @@ void GSRenderer::flush_qword_clears()
 
 	if (!use_bda)
 	{
-		const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd.get());
+		const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd->get_state());
 		pgs_dispatch_qword_fills(&ctx, qword_fills.data(), qword_fills.size());
 		for (const QwordFill &fill : qword_fills)
 			granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
@@ -1557,7 +1557,7 @@ void GSRenderer::flush_qword_clears()
 
 	uint32_t count = qword_clears.size();
 	VkDeviceSize offset = allocate_device_scratch(count * sizeof(qword_clears.front()), buffers.rebar_scratch, qword_clears.data());
-	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd.get());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd->get_state());
 	pgs_dispatch_qword_clears(&ctx, shaders.qword_clear, buffers.rebar_scratch.buffer, offset, count,
 	                          device->get_gpu_properties().limits.maxComputeWorkGroupCount[0]);
 	qword_clears.clear();
@@ -1587,7 +1587,7 @@ void GSRenderer::flush_submit(uint64_t value)
 	if (async_transfer_cmd)
 	{
 		Vulkan::Semaphore sem;
-		async_transfer_cmd->end_region();
+		granite_cmdbuf_end_region(async_transfer_cmd->get_state());
 		device->submit(async_transfer_cmd, 1, &sem);
 		device->add_wait_semaphore(Vulkan::CommandBuffer::Type::Generic, std::move(sem),
 		                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, true);
@@ -1596,7 +1596,7 @@ void GSRenderer::flush_submit(uint64_t value)
 	if (clear_cmd)
 	{
 		/* Without buffer device address the clears were fills. */
-		clear_cmd->barrier(use_bda ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT :
+		granite_cmdbuf_barrier(clear_cmd->get_state(), use_bda ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT :
 		                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
 		                   use_bda ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT :
 		                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -1604,13 +1604,13 @@ void GSRenderer::flush_submit(uint64_t value)
 		                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
 		                   VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
 
-		clear_cmd->end_region();
+		granite_cmdbuf_end_region(clear_cmd->get_state());
 		device->submit(clear_cmd);
 	}
 
 	if (triangle_setup_cmd)
 	{
-		triangle_setup_cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(triangle_setup_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
 		                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
 		                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
@@ -1620,14 +1620,14 @@ void GSRenderer::flush_submit(uint64_t value)
 
 	if (heuristic_cmd)
 	{
-		heuristic_cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(heuristic_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 		device->submit(heuristic_cmd);
 	}
 
 	if (binning_cmd)
 	{
-		binning_cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(binning_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
 		                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
 		device->submit(binning_cmd);
@@ -1699,7 +1699,7 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
                                                     Vulkan::ImageHandle previous)
 {
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 
 	granite_image_info info = img.state.info;
 	info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1724,26 +1724,30 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	previous.reset();
 	device->set_name(*copy_img, "Sharp Backbuffer");
 
-	cmd.begin_region("Sharp Backbuffer Copy");
-	cmd.image_barrier(img, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+	granite_cmdbuf_begin_region(cmd, "Sharp Backbuffer Copy", nullptr);
+	granite_cmdbuf_image_barrier_handle(cmd, &img, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 	                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-	cmd.image_barrier(*copy_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+	granite_cmdbuf_image_barrier_handle(cmd, &*copy_img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 	                  reused ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0, 0,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 
-	cmd.copy_image(*copy_img, img, {}, { rect.offset.x, rect.offset.y, 0 }, { rect.extent.width, rect.extent.height, 1 },
-	               { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, info.layers }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, info.layers });
+	{
+		const VkOffset3D dst_offset = {}, src_offset = { rect.offset.x, rect.offset.y, 0 };
+		const VkExtent3D extent = { rect.extent.width, rect.extent.height, 1 };
+		const VkImageSubresourceLayers layers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, info.layers };
+		granite_cmdbuf_copy_image(cmd, &*copy_img, &img, &dst_offset, &src_offset, &extent, &layers, &layers);
+	}
 
-	cmd.image_barrier(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+	granite_cmdbuf_image_barrier_handle(cmd, &img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, 0,
 	                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-	cmd.image_barrier(*copy_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+	granite_cmdbuf_image_barrier_handle(cmd, &*copy_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
 	                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 	                  VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 
 	return copy_img;
 }
@@ -1902,11 +1906,11 @@ void GSRenderer::end_host_write_vram_access()
 
 /* A range of host and GPU VRAM copied, and with @super_sampling_offset
  * (not 0) its super-sampling state, that far on, cleared */
-void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
+void GSRenderer::copy_blocks(granite_cmdbuf *cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
                              uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
                              uint32_t block_size)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_copy_blocks(&ctx, &dst, &src, masks, first_word, num_words, invalidate_super_sampling, block_size);
 }
 
@@ -1923,12 +1927,12 @@ void GSRenderer::flush_host_vram_copy(uint32_t *block_masks, size_t num_words)
 
 	bool first_command = !async_transfer_cmd;
 	ensure_command_buffer(async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
-	Vulkan::CommandBuffer &cmd = *async_transfer_cmd;
+	granite_cmdbuf *cmd = async_transfer_cmd->get_state();
 
 	if (first_command)
-		cmd.begin_region("AsyncTransfer");
+		granite_cmdbuf_begin_region(cmd, "AsyncTransfer", nullptr);
 
-	cmd.begin_region("flush-host-vram-copy");
+	granite_cmdbuf_begin_region(cmd, "flush-host-vram-copy", nullptr);
 
 	VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_COPY_BIT;
 	bool invalidate_super_sampling = can_potentially_super_sample();
@@ -1939,10 +1943,10 @@ void GSRenderer::flush_host_vram_copy(uint32_t *block_masks, size_t num_words)
 	            PGS_BLOCK_ALIGNMENT_BYTES);
 	stats.num_copies++;
 
-	cmd.barrier(stages, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_barrier(cmd, stages, VK_ACCESS_2_TRANSFER_WRITE_BIT,
 	            stages, VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
 
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 	check_flush_stats();
 }
 
@@ -1958,18 +1962,18 @@ void GSRenderer::flush_readback(uint32_t *page_masks, size_t num_words)
 	}
 
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 
-	cmd.begin_region("flush-readback");
+	granite_cmdbuf_begin_region(cmd, "flush-readback", nullptr);
 
 	copy_blocks(cmd, *buffers.cpu, *buffers.gpu, page_masks, first, num_words, false, PageSize);
 	stats.num_copies++;
 
-	cmd.barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
 	            VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
 	            VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 	check_flush_stats();
 }
 
@@ -2062,11 +2066,11 @@ void GSRenderer::scratch_from_range(Scratch &scratch, const pgs_buffer_range &ra
 
 /* What the passes in C (pgs_dispatch.c) read of the renderer, for one
  * call; @cmd may be null where no command is recorded. */
-pgs_dispatch_ctx GSRenderer::dispatch_ctx(Vulkan::CommandBuffer *cmd) const
+pgs_dispatch_ctx GSRenderer::dispatch_ctx(granite_cmdbuf *cmd) const
 {
 	pgs_dispatch_ctx ctx;
 	const auto &features = device->get_device_features();
-	ctx.cmd = cmd ? cmd->get_state() : nullptr;
+	ctx.cmd = cmd;
 	ctx.vram = buffers.gpu.get();
 	ctx.vram_size = vram_size;
 	ctx.prim = buffers.prim;
@@ -2107,46 +2111,46 @@ uint32_t GSRenderer::get_target_hierarchical_binning(
 	return pgs_dispatch_hierarchical_binning(&ctx, num_primitives, coarse_tiles_width, coarse_tiles_height);
 }
 
-void GSRenderer::dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
+void GSRenderer::dispatch_triangle_setup(granite_cmdbuf *cmd, const RenderPass &rp)
 {
-	uint32_t *opaque_fbmasks = cmd.allocate_typed_constant_data<uint32_t>(0, BINDING_OPAQUE_FBMASKS, MaxRenderPassInstances);
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	uint32_t *opaque_fbmasks = static_cast<uint32_t *>(granite_cmdbuf_allocate_constant_data(cmd, 0, BINDING_OPAQUE_FBMASKS, (MaxRenderPassInstances) * sizeof(uint32_t)));
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_triangle_setup(&ctx, &rp, triangle_setup_program, opaque_fbmasks);
 }
 
-void GSRenderer::dispatch_single_sample_heuristic(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
+void GSRenderer::dispatch_single_sample_heuristic(granite_cmdbuf *cmd, const RenderPass &rp)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_single_sample_heuristic(&ctx, &rp, single_sample_program,
 	                                     indirect_single_sample_heuristic.buffer->state.buffer,
 	                                     indirect_single_sample_heuristic.offset);
 }
 
-void GSRenderer::set_hierarchical_binning_subgroup_config(Vulkan::CommandBuffer &cmd, uint32_t hier_factor) const
+void GSRenderer::set_hierarchical_binning_subgroup_config(granite_cmdbuf *cmd, uint32_t hier_factor) const
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_binning_subgroup_config(&ctx, hier_factor);
 }
 
-void GSRenderer::dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+void GSRenderer::dispatch_binning(granite_cmdbuf *cmd, const RenderPass &rp,
                                   uint32_t instance, uint32_t base_primitive, uint32_t num_primitives)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_binning(&ctx, &rp, binning_program, instance, base_primitive, num_primitives);
 }
 
-void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+void GSRenderer::dispatch_cache_read_only_depth(granite_cmdbuf *cmd, const RenderPass &rp,
                                                 uint32_t depth_psm, uint32_t instance)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_cache_read_only_depth(&ctx, &rp, depth_psm, instance);
 }
 
 /* A shading dispatch: with its own variant, else the dynamic one. */
-void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
+void GSRenderer::dispatch_shading(granite_cmdbuf *cmd, const RenderPass &rp, uint32_t instance,
                                   uint32_t base_primitive, uint32_t num_primitives)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	dynamic_dispatches += pgs_dispatch_shading(&ctx, &rp, instance, base_primitive, num_primitives);
 }
 
@@ -2155,12 +2159,12 @@ const Vulkan::Buffer *GSRenderer::copy_source_buffer(const CopyDescriptorPayload
 	return copy.copy.trxdir.desc.XDIR == HOST_TO_LOCAL ? copy.alloc.buffer.get() : buffers.gpu.get();
 }
 
-void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
+void GSRenderer::emit_copy_vram(granite_cmdbuf *cmd,
 								const uint32_t *dispatch_order, uint32_t num_dispatches, bool prepare_only)
 {
 	static_assert(offsetof(CopyDescriptorPayload, copy) == 0,
 	              "a payload starts with its descriptor (pgs_dispatch_copy_vram)");
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	dynamic_copies += pgs_dispatch_copy_vram(
 			&ctx, vram_copy_program, pending_copies.data(), sizeof(CopyDescriptorPayload), dispatch_order,
 			num_dispatches, use_bda ? nullptr : copy_source_buffer(pending_copies[dispatch_order[0]]),
@@ -2193,16 +2197,16 @@ void GSRenderer::materialize_rr5_native_view(uint32_t source_page, uint32_t dest
 	uint32_t push[5] = { source_page, destination_page, width, width == 720 ? 12u : 10u, depth_mode };
 	flush_transfer();
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-	cmd.barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+	granite_cmdbuf *cmd = direct_cmd->get_state();
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(0);
-	cmd.set_program(rr5_mirror_program);
-	cmd.set_storage_buffer(0, 0, *buffers.gpu);
-	cmd.push_constants(push, 0, sizeof(push));
-	cmd.dispatch(80, 28, 1);
-	cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+	granite_cmdbuf_enable_subgroup_size_control(cmd, false);
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+	granite_cmdbuf_set_program(cmd, rr5_mirror_program);
+	granite_cmdbuf_set_storage_buffer(cmd, 0, 0, &*buffers.gpu);
+	granite_cmdbuf_push_constants(cmd, push, 0, sizeof(push));
+	granite_cmdbuf_dispatch(cmd, 80, 28, 1);
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 }
 /* Cable's expanded depth wraps over 28 native colour-view pages. Keep
@@ -2211,12 +2215,12 @@ void GSRenderer::copy_rr5_wrapped_depth(unsigned preserve)
 {
 	flush_transfer();
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-	cmd.barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+	granite_cmdbuf *cmd = direct_cmd->get_state();
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
-	cmd.copy_buffer(preserve ? *rr5_depth_spill : *buffers.gpu, 0,
-		preserve ? *buffers.gpu : *rr5_depth_spill, 0, 28u * PageSize);
-	cmd.barrier(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_copy_buffer(cmd, preserve ? rr5_depth_spill.get() : buffers.gpu.get(), 0,
+		preserve ? buffers.gpu.get() : rr5_depth_spill.get(), 0, 28u * PageSize);
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 }
 void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect)
@@ -2310,9 +2314,9 @@ static const char *reason_to_str(FlushReason reason)
 void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
                                  uint32_t base_primitive, uint32_t num_primitives)
 {
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 	{
-		const pgs_dispatch_ctx ds = dispatch_ctx(&cmd);
+		const pgs_dispatch_ctx ds = dispatch_ctx(cmd);
 		const pgs_bind_ctx bc = bind_ctx(ds);
 		pgs_buffer_range single = {}, super = {};
 		pgs_bind_frame_resources_instanced(&bc, &rp, instance, num_primitives, bindless_base);
@@ -2324,12 +2328,12 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 
 	if (device->consumes_debug_markers())
 	{
-		begin_region(*binning_cmd, "Binning %u[%u] [%u, %u)", rp.label_key,
+		begin_region(binning_cmd->get_state(), "Binning %u[%u] [%u, %u)", rp.label_key,
 		             instance, base_primitive, base_primitive + num_primitives);
 	}
-	dispatch_binning(*binning_cmd, rp, instance, base_primitive, num_primitives);
+	dispatch_binning(binning_cmd->get_state(), rp, instance, base_primitive, num_primitives);
 	if (device->consumes_debug_markers())
-		binning_cmd->end_region();
+		granite_cmdbuf_end_region(binning_cmd->get_state());
 
 	if (device->consumes_debug_markers())
 	{
@@ -2382,19 +2386,19 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 			             (state.blend_mode >> BLEND_MODE_D_MODE_OFFSET) & ((1u << BLEND_MODE_D_MODE_BITS) - 1u));
 			insert_label(cmd, "  DIMX: %016llx",
 			             (static_cast<unsigned long long>(state.dimx.y) << 32) | state.dimx.x);
-			cmd.end_region();
+			granite_cmdbuf_end_region(cmd);
 		}
 	}
 
 	dispatch_shading(cmd, rp, instance, base_primitive, num_primitives);
 
 	if (device->consumes_debug_markers())
-		cmd.end_region();
+		granite_cmdbuf_end_region(cmd);
 
 	work_list_single_sample = {};
 	work_list_super_sample = {};
 
-	cmd.set_specialization_constant_mask(0);
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
 
 	stats.num_render_passes++;
 }
@@ -2476,7 +2480,7 @@ void GSRenderer::ensure_clear_cmd()
 	bool first_clear_cmd = !clear_cmd;
 	ensure_command_buffer(clear_cmd, Vulkan::CommandBuffer::Type::Generic);
 	if (first_clear_cmd)
-		clear_cmd->begin_region("clear-memory");
+		granite_cmdbuf_begin_region(clear_cmd->get_state(), "clear-memory", nullptr);
 }
 
 void GSRenderer::flush_rendering(const RenderPass &rp)
@@ -2501,11 +2505,11 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 
 	ensure_command_buffer(binning_cmd, Vulkan::CommandBuffer::Type::Generic);
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 
 	granite_constant_range tex_infos, states;
 	{
-		const pgs_dispatch_ctx ds = dispatch_ctx(&cmd);
+		const pgs_dispatch_ctx ds = dispatch_ctx(cmd);
 		const pgs_bind_ctx bc = bind_ctx(ds);
 		pgs_buffer_range heuristic = {};
 		uint8_t has_array = 0;
@@ -2522,28 +2526,28 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	}
 
 	if (device->consumes_debug_markers())
-		begin_region(*triangle_setup_cmd, "TriangleSetup %u", rp.label_key);
-	dispatch_triangle_setup(*triangle_setup_cmd, rp);
+		begin_region(triangle_setup_cmd->get_state(), "TriangleSetup %u", rp.label_key);
+	dispatch_triangle_setup(triangle_setup_cmd->get_state(), rp);
 	if (device->consumes_debug_markers())
-		triangle_setup_cmd->end_region();
+		granite_cmdbuf_end_region(triangle_setup_cmd->get_state());
 
 	if (needs_single_sample_heuristic)
 	{
 		if (device->consumes_debug_markers())
-			begin_region(*heuristic_cmd, "Heuristic %u", rp.label_key);
-		dispatch_single_sample_heuristic(*heuristic_cmd, rp);
+			begin_region(heuristic_cmd->get_state(), "Heuristic %u", rp.label_key);
+		dispatch_single_sample_heuristic(heuristic_cmd->get_state(), rp);
 		if (device->consumes_debug_markers())
-			heuristic_cmd->end_region();
+			granite_cmdbuf_end_region(heuristic_cmd->get_state());
 	}
 	indirect_single_sample_heuristic = {};
 
 	if (!texture_analysis.empty())
 	{
 		if (device->consumes_debug_markers())
-			begin_region(*binning_cmd, "Texture analysis %u", rp.label_key);
-		dispatch_texture_analysis(*binning_cmd, rp, states, tex_infos);
+			begin_region(binning_cmd->get_state(), "Texture analysis %u", rp.label_key);
+		dispatch_texture_analysis(binning_cmd->get_state(), rp, states, tex_infos);
 		if (device->consumes_debug_markers())
-			binning_cmd->end_region();
+			granite_cmdbuf_end_region(binning_cmd->get_state());
 		texture_analysis.clear();
 	}
 
@@ -2571,7 +2575,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 				{
 					if (!first_run)
 					{
-						cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+						granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 						            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 						            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 					}
@@ -2593,7 +2597,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 			}
 		}
 
-		cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		            VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
 		            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
 		            VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
@@ -2729,11 +2733,11 @@ uint32_t GSRenderer::update_palette_cache(const PaletteUploadDescriptor &desc)
 	return next_clut_instance;
 }
 
-void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+void GSRenderer::dispatch_texture_analysis(granite_cmdbuf *cmd, const RenderPass &rp,
                                            const granite_constant_range &states,
                                            const granite_constant_range &tex_infos)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	const pgs_buffer_range state_range = { states.buffer, states.offset, states.padded_size };
 	const pgs_buffer_range tex_info_range = { tex_infos.buffer, tex_infos.offset, tex_infos.padded_size };
 	pgs_dispatch_texture_analysis(&ctx, &rp, shaders.sampler_feedback, texture_analysis.data(),
@@ -2810,7 +2814,7 @@ void GSRenderer::flush_palette_upload()
 	if (palette_uploads.empty())
 		return;
 
-	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd->get_state());
 	pgs_dispatch_palette_upload(&ctx, clut_write_program, palette_uploads.data(), uint32_t(palette_uploads.size()),
 	                            base_clut_instance, CLUTInstances);
 
@@ -2824,7 +2828,7 @@ void GSRenderer::flush_cache_upload()
 
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	flush_palette_upload();
-	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd->get_state());
 	pgs_upload_queue_flush(&texture_uploads, &ctx, upload_programs);
 }
 
@@ -2842,11 +2846,11 @@ void GSRenderer::flush_transfer()
 		return;
 
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 
-	cmd.begin_region("vram-copy");
+	granite_cmdbuf_begin_region(cmd, "vram-copy", nullptr);
 
-	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 	            VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
 				VK_ACCESS_TRANSFER_WRITE_BIT);
 
@@ -2858,11 +2862,11 @@ void GSRenderer::flush_transfer()
 		unsigned bit = 0, run = 0;
 		pgs_range_merger_init(&merger);
 
-		cmd.begin_region("reset-vram-copy-state");
+		granite_cmdbuf_begin_region(cmd, "reset-vram-copy-state", nullptr);
 		// Reset atomic counter.
-		cmd.fill_buffer(*buffers.vram_copy_atomics, 0, 0, PGS_VALID_PAGE_COPY_WRITE_OFFSET);
+		granite_cmdbuf_fill_buffer(cmd, &*buffers.vram_copy_atomics, 0, 0, PGS_VALID_PAGE_COPY_WRITE_OFFSET);
 		// Reset hazard exist bitfield.
-		cmd.fill_buffer(*buffers.vram_copy_atomics, 0, PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET + vram_size, vram_size / 32);
+		granite_cmdbuf_fill_buffer(cmd, &*buffers.vram_copy_atomics, 0, PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET + vram_size, vram_size / 32);
 
 
 		/* (run by run of pages: a word all set, as a copy that wraps
@@ -2874,14 +2878,14 @@ void GSRenderer::flush_transfer()
 				run = pgs_bits_lowest_run(bits, &bit);
 				if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
 				                      &offset, &range))
-					cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
+					granite_cmdbuf_fill_buffer(cmd, &*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
 			}
 			vram_copy_write_pages[i] = 0;
 		}
 
 		if (pgs_range_merger_flush(&merger, &offset, &range))
-			cmd.fill_buffer(*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
-		cmd.end_region();
+			granite_cmdbuf_fill_buffer(cmd, &*buffers.vram_copy_atomics, UINT32_MAX, offset + PGS_LINKED_VRAM_COPY_WRITE_LIST_OFFSET, range);
+		granite_cmdbuf_end_region(cmd);
 	}
 
 	// Upper half of VRAM is reserved for read-only caching.
@@ -2893,7 +2897,7 @@ void GSRenderer::flush_transfer()
 		unsigned bit = 0, run = 0;
 
 		pgs_range_merger_init(&merger);
-		cmd.begin_region("shadow-vram-cache");
+		granite_cmdbuf_begin_region(cmd, "shadow-vram-cache", nullptr);
 		for (size_t i = 0, n = sync_vram_shadow_pages.size(); i < n; i++)
 		{
 			for (bits = sync_vram_shadow_pages[i]; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
@@ -2901,23 +2905,23 @@ void GSRenderer::flush_transfer()
 				run = pgs_bits_lowest_run(bits, &bit);
 				if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * PageSize, VkDeviceSize(run) * PageSize,
 				                      &offset, &range))
-					cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
+					granite_cmdbuf_copy_buffer(cmd, &*buffers.gpu, offset + read_only_offset, &*buffers.gpu, offset, range);
 			}
 			sync_vram_shadow_pages[i] = 0;
 		}
 
 		if (pgs_range_merger_flush(&merger, &offset, &range))
-			cmd.copy_buffer(*buffers.gpu, offset + read_only_offset, *buffers.gpu, offset, range);
-		cmd.end_region();
+			granite_cmdbuf_copy_buffer(cmd, &*buffers.gpu, offset + read_only_offset, &*buffers.gpu, offset, range);
+		granite_cmdbuf_end_region(cmd);
 	}
 
-	cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
 	// The descriptors written straight into the constant data, and the copies'
 	// pipeline keys and sources for their dispatch order (pgs_util.c).
 	const uint32_t num_copies = uint32_t(pending_copies.size());
-	TransferDescriptor *ubo = cmd.allocate_typed_constant_data<TransferDescriptor>(0, 3, num_copies);
+	TransferDescriptor *ubo = static_cast<TransferDescriptor *>(granite_cmdbuf_allocate_constant_data(cmd, 0, 3, (num_copies) * sizeof(TransferDescriptor)));
 	uint32_t copy_keys[MaxPendingCopiesWithoutFlush];
 	uint64_t copy_sources[MaxPendingCopiesWithoutFlush];
 	for (uint32_t i = 0; i < num_copies; i++)
@@ -2957,27 +2961,27 @@ void GSRenderer::flush_transfer()
 	const uint32_t num_dispatches = pgs_copy_dispatches(copy_keys, use_bda ? nullptr : copy_sources, num_copies,
 	                                                    dispatch_order, dispatch_scratch, dispatches);
 
-	cmd.begin_region("prepare-copy");
+	granite_cmdbuf_begin_region(cmd, "prepare-copy", nullptr);
 	for (uint32_t i = 0; i < num_dispatches; i++)
 		emit_copy_vram(cmd, dispatch_order + dispatches[i].offset, dispatches[i].range, true);
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 
-	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 	            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 
-	cmd.begin_region("actual-copy");
+	granite_cmdbuf_begin_region(cmd, "actual-copy", nullptr);
 	for (uint32_t i = 0; i < num_dispatches; i++)
 		emit_copy_vram(cmd, dispatch_order + dispatches[i].offset, dispatches[i].range, false);
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 
 	pending_copies.clear();
 
-	cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 	            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
 	            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
 	            VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
 
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 }
 
 void GSRenderer::transfer_overlap_barrier()
@@ -2985,12 +2989,12 @@ void GSRenderer::transfer_overlap_barrier()
 	flush_transfer();
 }
 
-void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::Image &img, const DISPFBBits &dispfb,
+void GSRenderer::sample_crtc_circuit(granite_cmdbuf *cmd, const Vulkan::Image &img, const DISPFBBits &dispfb,
                                      const SamplingRect &rect, uint32_t super_samples,
                                      uint32_t scale_x_log2, uint32_t scale_y_log2, bool filtered,
                                      const Vulkan::Image *promoted)
 {
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	pgs_dispatch_sample_crtc_circuit(&ctx, sample_quad[0], sample_quad[1], &img, pgs_reg_bits(dispfb), &rect,
 	                                 super_samples, scale_x_log2, scale_y_log2, filtered, promoted);
 }
@@ -3064,9 +3068,9 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	// Assume that all pending operations have been flushed.
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	granite_cmdbuf *cmd = direct_cmd->get_state();
 
-	cmd.begin_region("vsync");
+	granite_cmdbuf_begin_region(cmd, "vsync", nullptr);
 
 	granite_image_info image_info;
 	granite_image_info_sampled(&image_info, 1, 1, VK_FORMAT_R8G8B8A8_UNORM);
@@ -3136,7 +3140,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	case PGS_SCANOUT_UNDOCUMENTED_29: insert_label(cmd, "Weird undocumented 640x480"); break;
 	default:
 		LOGW("Unknown video format.\n");
-		cmd.end_region();
+		granite_cmdbuf_end_region(cmd);
 		{ PROFILE_SCOPE(ZONE_GS_VS_FLUSH); flush_submit(0); }
 		return {};
 	}
@@ -3326,7 +3330,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 		if (result.image)
 		{
-			cmd.image_barrier(*result.image, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+			granite_cmdbuf_image_barrier_handle(cmd, &*result.image, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 			                  info.dst_layout,
 			                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 			                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -3383,7 +3387,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	if (circuit1)
 	{
-		cmd.image_barrier(*circuit1, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+		granite_cmdbuf_image_barrier_handle(cmd, &*circuit1, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 		                  VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
 		                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 		                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -3391,7 +3395,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	if (circuit2)
 	{
-		cmd.image_barrier(*circuit2, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+		granite_cmdbuf_image_barrier_handle(cmd, &*circuit2, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 		                  VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
 		                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 		                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -3399,32 +3403,26 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 	// A field taken back from the ring was sampled by the previous
 	// deinterlace; order that read before this write.
-	cmd.image_barrier(*merged, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+	granite_cmdbuf_image_barrier_handle(cmd, &*merged, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 	                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 	                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT);
 
 	// Execution barrier so that we don't render to VRAM before we're done sampling.
-	cmd.barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
-
-	Vulkan::RenderPassInfo rp = {};
-	rp.num_color_attachments = 1;
-	rp.color_attachments[0] = merged.get();
-	rp.clear_attachments = 1u << 0;
-	rp.store_attachments = 1u << 0;
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
 
 	// All of this is somewhat ad-hoc and incomplete. Works fine in the games I've tested so far :)
+	VkClearColorValue clear_color = {};
+	clear_color.float32[0] = float(priv.bgcolor.R) * (1.0f / 255.0f);
+	clear_color.float32[1] = float(priv.bgcolor.G) * (1.0f / 255.0f);
+	clear_color.float32[2] = float(priv.bgcolor.B) * (1.0f / 255.0f);
 
-	rp.clear_color[0].float32[0] = float(priv.bgcolor.R) * (1.0f / 255.0f);
-	rp.clear_color[0].float32[1] = float(priv.bgcolor.G) * (1.0f / 255.0f);
-	rp.clear_color[0].float32[2] = float(priv.bgcolor.B) * (1.0f / 255.0f);
-
-	cmd.begin_render_pass(rp);
-	cmd.set_opaque_sprite_state();
+	granite_cmdbuf_begin_image_pass(cmd, device->get_object_caches(), merged.get(), 1u << 0, 0, 1u << 0, &clear_color);
+	granite_cmdbuf_set_opaque_sprite_state(cmd);
 
 	if (SLBG == PMODEBits::SLBG_ALPHA_BLEND_CIRCUIT2 && circuit2)
 	{
-		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, *circuit2, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
+		granite_cmdbuf_set_program(cmd, blit_quad);
+		granite_cmdbuf_set_texture_sampler(cmd, 0, 0, &*circuit2, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -3432,16 +3430,16 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		                         scanout_scale_x_log2, scanout_scale_y_log2, field_aware_rendering && !info.phase,
 		                         &vp.x))
 		{
-			cmd.set_viewport(vp);
+			granite_cmdbuf_set_viewport(cmd, &vp);
 
-			cmd.draw(3);
+			granite_cmdbuf_draw(cmd, 3, 1, 0, 0);
 		}
 	}
 
 	if (circuit1)
 	{
-		cmd.set_program(blit_quad);
-		cmd.set_texture(0, 0, *circuit1, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
+		granite_cmdbuf_set_program(cmd, blit_quad);
+		granite_cmdbuf_set_texture_sampler(cmd, 0, 0, &*circuit1, GRANITE_STOCK_SAMPLER_LINEAR_CLAMP);
 
 		VkViewport vp = {};
 		vp.maxDepth = 1.0f;
@@ -3449,39 +3447,39 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		                         scanout_scale_x_log2, scanout_scale_y_log2, field_aware_rendering && !info.phase,
 		                         &vp.x))
 		{
-			cmd.set_viewport(vp);
+			granite_cmdbuf_set_viewport(cmd, &vp);
 
 			if (MMOD == PMODEBits::MMOD_ALPHA_ALP)
 			{
 				// Constant blend factor blend.
 				if (ALP != 0xff)
 				{
-					cmd.set_blend_enable(true);
-					cmd.set_blend_op(VK_BLEND_OP_ADD);
-					cmd.set_blend_factors(VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
+					granite_cmdbuf_set_blend_enable(cmd, true);
+					granite_cmdbuf_set_blend_op(cmd, VK_BLEND_OP_ADD, VK_BLEND_OP_ADD);
+					granite_cmdbuf_set_blend_factors(cmd, VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
 					                      VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA, VK_BLEND_FACTOR_ZERO);
 
 					float alp = float(uint32_t(priv.pmode.ALP)) * (1.0f / 255.0f);
 					const float alps[4] = { alp, alp, alp, alp };
 					// Dynamic: one pipeline for every ALP, so a fade
 					// builds none.
-					cmd.set_dynamic_blend_constants(alps);
+					granite_cmdbuf_set_dynamic_blend_constants(cmd, alps);
 				}
 			}
 			else
 			{
 				// Normal alpha-blend.
-				cmd.set_blend_enable(true);
-				cmd.set_blend_op(VK_BLEND_OP_ADD);
-				cmd.set_blend_factors(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+				granite_cmdbuf_set_blend_enable(cmd, true);
+				granite_cmdbuf_set_blend_op(cmd, VK_BLEND_OP_ADD, VK_BLEND_OP_ADD);
+				granite_cmdbuf_set_blend_factors(cmd, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
 					VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ZERO);
 			}
 
-			cmd.draw(3);
+			granite_cmdbuf_draw(cmd, 3, 1, 0, 0);
 		}
 	}
 
-	cmd.end_render_pass();
+	granite_cmdbuf_end_render_pass(cmd);
 
 	const bool need_intermediate_pass = priv.extwrite.WRITE || is_interlaced || force_deinterlace;
 	VkPipelineStageFlags2 dst_stage =
@@ -3489,20 +3487,20 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	if (priv.extwrite.WRITE)
 		dst_stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 
-	cmd.image_barrier(*merged, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+	granite_cmdbuf_image_barrier_handle(cmd, &*merged, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 	                  need_intermediate_pass ? VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL : info.dst_layout,
 	                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 					  dst_stage, need_intermediate_pass ? VkAccessFlags2(VK_ACCESS_2_SHADER_SAMPLED_READ_BIT) : info.dst_access);
 
 	if (priv.extwrite.WRITE)
 	{
-		cmd.enable_subgroup_size_control(false);
-		cmd.set_program(shaders.extwrite);
-		cmd.set_specialization_constant_mask(3);
-		cmd.set_specialization_constant(0, vram_size - 1);
-		cmd.set_specialization_constant(1, uint32_t(can_potentially_super_sample()));
+		granite_cmdbuf_enable_subgroup_size_control(cmd, false);
+		granite_cmdbuf_set_program(cmd, shaders.extwrite);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 3);
+		granite_cmdbuf_set_spec_constant(cmd, 0, vram_size - 1);
+		granite_cmdbuf_set_spec_constant(cmd, 1, uint32_t(can_potentially_super_sample()));
 
-		cmd.set_storage_buffer(0, 0, *buffers.gpu);
+		granite_cmdbuf_set_storage_buffer(cmd, 0, 0, &*buffers.gpu);
 		const Vulkan::Image *readback_image = nullptr;
 
 		uint32_t scanout_width = real_mode_width;
@@ -3529,12 +3527,12 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			                                    push.resolution[0], push.resolution[1],
 			                                    priv.extbuf.EXBW, PSMCT32);
 			tracker.mark_external_write(write_rect);
-			cmd.push_constants(&push, 0, sizeof(push));
+			granite_cmdbuf_push_constants(cmd, &push, 0, sizeof(push));
 
 			// Is the write-back filtered at all? Probably not, but whatever.
-			cmd.set_texture(0, 1, *readback_image, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
-			cmd.dispatch((push.resolution[0] + 7) / 8, (push.resolution[1] + 7) / 8, 1);
-			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			granite_cmdbuf_set_texture_sampler(cmd, 0, 1, &*readback_image, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
+			granite_cmdbuf_dispatch(cmd, (push.resolution[0] + 7) / 8, (push.resolution[1] + 7) / 8, 1);
+			granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 			            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
 			            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 		}
@@ -3544,7 +3542,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		     info.dst_access != VK_ACCESS_2_SHADER_SAMPLED_READ_BIT ||
 		     info.dst_layout != VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL))
 		{
-			cmd.image_barrier(*merged, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, info.dst_layout,
+			granite_cmdbuf_image_barrier_handle(cmd, &*merged, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, info.dst_layout,
 			                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
 			                  info.dst_stage, info.dst_access);
 		}
@@ -3568,7 +3566,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	}
 
-	cmd.end_region();
+	granite_cmdbuf_end_region(cmd);
 
 	result.image = std::move(merged);
 	result.interlaced = should_deinterlace;
@@ -3579,7 +3577,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	return result;
 }
 
-Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, const VSyncInfo &vsync)
+Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(granite_cmdbuf *cmd, const VSyncInfo &vsync)
 {
 	granite_image_info image_info;
 	granite_image_info_sampled(&image_info, vsync_fields.field[0].width, vsync_fields.field[0].height * 2,
@@ -3591,7 +3589,7 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 	acquire_scanout_image(deinterlaced, image_info, vsync.recycle);
 	device->set_name(*deinterlaced, "Deinterlaced");
 
-	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(cmd);
 	const granite_image_handle *fields[4];
 	for (int i = 0; i < 4; i++)
 		fields[i] = static_cast<const Vulkan::Image *>(vsync_fields.field[i].image);

@@ -22,6 +22,7 @@
 #include "pgs_bind.h"
 #include "pgs_scratch.h"
 #include "pgs_upload_queue.h"
+#include "../Granite/vulkan/cmdbuf_handles.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
 #include "pgs_image_slab.h"
@@ -464,26 +465,26 @@ private:
 
 	pgs_bind_ctx bind_ctx(const pgs_dispatch_ctx &ds);
 	void scratch_from_range(Scratch &scratch, const pgs_buffer_range &range);
-	void dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
-	void dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
+	void dispatch_triangle_setup(granite_cmdbuf *cmd, const RenderPass &rp);
+	void dispatch_binning(granite_cmdbuf *cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
-	void dispatch_single_sample_heuristic(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
-	void dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
+	void dispatch_single_sample_heuristic(granite_cmdbuf *cmd, const RenderPass &rp);
+	void dispatch_texture_analysis(granite_cmdbuf *cmd, const RenderPass &rp,
 	                               const granite_constant_range &states,
 	                               const granite_constant_range &tex_infos);
-	void dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
+	void dispatch_shading(granite_cmdbuf *cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 
 	void flush_palette_upload();
 
-	void dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t depth_psm, uint32_t instance);
+	void dispatch_cache_read_only_depth(granite_cmdbuf *cmd, const RenderPass &rp, uint32_t depth_psm, uint32_t instance);
 
 	void flush_rendering(const RenderPass &rp, uint32_t instance, uint32_t base_primitive, uint32_t num_primitives);
 
 	/* (pgs_scanout.h) */
 	typedef pgs_sampling_rect SamplingRect;
 
-	void sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::Image &img,
+	void sample_crtc_circuit(granite_cmdbuf *cmd, const Vulkan::Image &img,
 	                         const DISPFBBits &dispfb, const SamplingRect &rect, uint32_t super_samples,
 	                         uint32_t scale_x_log2, uint32_t scale_y_log2, bool filtered,
 	                         const Vulkan::Image *promoted);
@@ -492,7 +493,7 @@ private:
 	                                         const DISPLAYBits &display, bool force_progressive,
 	                                         const Vulkan::Image *promoted);
 
-	void copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
+	void copy_blocks(granite_cmdbuf *cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
 	                 uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
 	                 uint32_t block_size);
 
@@ -505,7 +506,7 @@ private:
 	};
 	std::vector<CopyDescriptorPayload> pending_copies;
 	const Vulkan::Buffer *copy_source_buffer(const CopyDescriptorPayload &copy) const;
-	void emit_copy_vram(Vulkan::CommandBuffer &cmd,
+	void emit_copy_vram(granite_cmdbuf *cmd,
 	                    const uint32_t *dispatch_order,
 	                    uint32_t num_dispatches, bool prepare_only);
 
@@ -515,7 +516,7 @@ private:
 	// The last fields the deinterlacer reads, and the one that fell out of
 	// the ring, written next (pgs_scanout_images.c).
 	pgs_field_ring vsync_fields = {};
-	Vulkan::ImageHandle fastmad_deinterlace(Vulkan::CommandBuffer &cmd, const VSyncInfo &vsync);
+	Vulkan::ImageHandle fastmad_deinterlace(granite_cmdbuf *cmd, const VSyncInfo &vsync);
 
 	// Slangmosh
 	Shaders<> shaders;
@@ -640,9 +641,9 @@ private:
 
 
 	bool scanout_is_interlaced(const PrivRegisterState &priv, const VSyncInfo &info) const;
-	pgs_dispatch_ctx dispatch_ctx(Vulkan::CommandBuffer *cmd) const;
+	pgs_dispatch_ctx dispatch_ctx(granite_cmdbuf *cmd) const;
 	uint32_t get_target_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height) const;
-	void set_hierarchical_binning_subgroup_config(Vulkan::CommandBuffer &cmd, uint32_t hier_factor) const;
+	void set_hierarchical_binning_subgroup_config(granite_cmdbuf *cmd, uint32_t hier_factor) const;
 
 	void allocate_upload_indirection(TextureAnalysis &analysis, pgs_texture_upload_source &upload);
 

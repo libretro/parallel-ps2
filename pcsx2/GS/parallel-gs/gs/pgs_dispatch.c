@@ -20,6 +20,7 @@
 #include "../Granite/vulkan/buffer_create.h"
 #include "../Granite/vulkan/image_make.h"
 #include "../Granite/vulkan/object_cache.h"
+#include "../Granite/vulkan/cmdbuf_handles.h"
 #include "../Granite/vulkan/pipeline_build.h"
 #include "../Granite/util/logging.h"
 
@@ -963,15 +964,9 @@ int pgs_dispatch_upload_texture(const pgs_dispatch_ctx *ctx, struct granite_prog
 static void pgs_dispatch_begin_image_pass(const pgs_dispatch_ctx *ctx, const struct granite_image_handle *image,
 	uint32_t clear_mask)
 {
-	const uint32_t format = (uint32_t)image->state.info.format;
-	const uint32_t samples = (uint32_t)image->state.info.samples;
 	VkClearColorValue clear;
 	memset(&clear, 0, sizeof(clear));
-	granite_cmdbuf_begin_render_pass(ctx->cmd, image->framebuffer, image->compatible_render_pass,
-	                                 granite_caches_request_render_pass(ctx->caches, 1, &format, &samples, clear_mask,
-	                                                                    0, 1u, 0),
-	                                 granite_image_width(image, 0), granite_image_height(image, 0), 1, clear_mask,
-	                                 &clear);
+	granite_cmdbuf_begin_image_pass(ctx->cmd, ctx->caches, image, clear_mask, 0, 1u, &clear);
 }
 
 static void pgs_dispatch_image_barrier(granite_cmdbuf *cmd, const struct granite_image_handle *image,
