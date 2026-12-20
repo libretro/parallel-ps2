@@ -128,6 +128,7 @@ typedef struct pgs_texture_upload_source
 	const struct granite_image_handle *image;
 	uint64_t tex0, texa, clamp, miptbp1_3, miptbp4_6;
 	uint32_t rect_x, rect_y;
+	uint32_t rect_width, rect_height;
 	uint32_t base0;
 	uint32_t palette_bank, latest_palette_bank;
 	uint32_t samples;

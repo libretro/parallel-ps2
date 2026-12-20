@@ -1298,10 +1298,10 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	 * texture's upload, analysis and barriers, the copies queued (flushed
 	 * at MaxPendingCopiesWithoutFlush), the images taken back, and the
 	 * first bindless pool. */
-	texture_uploads.reserve(MaxTextures);
+	pgs_upload_queue_free(&texture_uploads);
+	if (!pgs_upload_queue_init(&texture_uploads, MaxTextures))
+		return false;
 	texture_analysis.reserve(MaxTextures);
-	pre_image_barriers.reserve(MaxTextures);
-	post_image_barriers.reserve(MaxTextures);
 	qword_clears.reserve(4 * MaxTextures);
 	qword_fills.reserve(4 * MaxTextures);
 	palette_uploads.reserve(CLUTInstances);
@@ -1469,6 +1469,7 @@ GSRenderer::~GSRenderer()
 	/* (qword fills never flushed: their references) */
 	for (const QwordFill &fill : qword_fills)
 		granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
+	pgs_upload_queue_free(&texture_uploads);
 	release_scratch_arenas();
 	release_lut_views();
 }
@@ -1792,36 +1793,32 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 		device->set_name(*img, name_str);
 	}
 
-	VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-	barrier.image = img->state.image;
-	barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-	barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-	barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-	barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS };
-
-	pre_image_barriers.push_back(barrier);
-
-	barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-	barrier.newLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
-	barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-	barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-	barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-	barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-
-	post_image_barriers.push_back(barrier);
-	texture_uploads.push_back({ img, desc });
+	/* (its layout transitions queued with it) */
+	pgs_texture_upload_source *upload = pgs_upload_queue_push(&texture_uploads, img.get());
+	if (!upload)
+		return {};
+	upload->tex0 = desc.tex0.bits;
+	upload->texa = desc.texa.bits;
+	upload->clamp = desc.clamp.bits;
+	upload->miptbp1_3 = desc.miptbp1_3.bits;
+	upload->miptbp4_6 = desc.miptbp4_6.bits;
+	upload->rect_x = desc.rect.x;
+	upload->rect_y = desc.rect.y;
+	upload->rect_width = desc.rect.width;
+	upload->rect_height = desc.rect.height;
+	upload->base0 = uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width));
+	upload->palette_bank = desc.palette_bank;
+	upload->latest_palette_bank = desc.latest_palette_bank;
+	upload->samples = desc.samples;
+	upload->hash = desc.hash;
 
 	return img;
 }
 
-void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureUpload &upload)
+void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, pgs_texture_upload_source &upload)
 {
-	uint32_t horiz_blocks = (upload.desc.rect.width + 7) / 8;
-	uint32_t vert_blocks = (upload.desc.rect.height + 7) / 8;
+	uint32_t horiz_blocks = (upload.rect_width + 7) / 8;
+	uint32_t vert_blocks = (upload.rect_height + 7) / 8;
 	uint32_t num_blocks = horiz_blocks * vert_blocks;
 	uint32_t qword_blocks = (num_blocks + 127) / 128;
 
@@ -1832,8 +1829,7 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 
 	VkDeviceSize indirect_workgroups_offset = allocate_device_scratch(sizeof(uvec4), buffers.device_scratch, nullptr);
 	analysis.indirect_dispatch_va = buffers.device_scratch.buffer->state.bda + indirect_workgroups_offset;
-	upload.indirection.indirect = retained_buffer(buffers.device_scratch.buffer);
-	upload.indirection.indirect_offset = indirect_workgroups_offset;
+	granite_buffer_handle *const indirect = buffers.device_scratch.buffer;
 	qword_clears.push_back(analysis.indirect_dispatch_va);
 
 	VkDeviceSize bit_block_offset = allocate_device_scratch(qword_blocks * sizeof(uvec4), buffers.device_scratch, nullptr);
@@ -1845,25 +1841,24 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 	VkDeviceSize workgroups_offset = allocate_device_scratch(
 			sizeof(uvec4) + num_blocks * sizeof(uvec2), buffers.device_scratch, nullptr);
 	analysis.indirect_workgroups_va = buffers.device_scratch.buffer->state.bda + workgroups_offset;
-	upload.indirection.buffer = retained_buffer(buffers.device_scratch.buffer);
-	upload.indirection.offset = workgroups_offset;
-	upload.indirection.size = sizeof(uvec4) + num_blocks * sizeof(uvec2);
+	pgs_upload_set_indirection(&upload, buffers.device_scratch.buffer, workgroups_offset,
+	                           sizeof(uvec4) + num_blocks * sizeof(uvec2), indirect, indirect_workgroups_offset);
 	qword_clears.push_back(analysis.indirect_workgroups_va);
 
-	analysis.base_xy = (upload.desc.rect.x & 0xffffu) | ((upload.desc.rect.y & 0xffffu) << 16u);
-	analysis.size_minus_1 = uvec2{ upload.desc.rect.width - 1u, upload.desc.rect.height - 1u };
+	analysis.base_xy = (upload.rect_x & 0xffffu) | ((upload.rect_y & 0xffffu) << 16u);
+	analysis.size_minus_1 = uvec2{ upload.rect_width - 1u, upload.rect_height - 1u };
 }
 
 void GSRenderer::commit_cached_texture(uint32_t tex_info_index, bool sampler_feedback)
 {
 	// Assert that there were no stray flushes between create_cached_texture() and commit_cached_texture().
-	assert(!texture_uploads.empty());
+	assert(texture_uploads.count);
 
 	/* Sampler feedback writes through buffer device addresses. */
 	if (sampler_feedback && use_bda)
 	{
 		texture_analysis.resize(std::max<size_t>(texture_analysis.size(), tex_info_index + 1));
-		allocate_upload_indirection(texture_analysis[tex_info_index], texture_uploads.back());
+		allocate_upload_indirection(texture_analysis[tex_info_index], *pgs_upload_queue_back(&texture_uploads));
 	}
 
 	// Delay any flushing since we may want to modify the texture upload based on the page tracker later.
@@ -1873,8 +1868,8 @@ void GSRenderer::commit_cached_texture(uint32_t tex_info_index, bool sampler_fee
 void GSRenderer::promote_cached_texture_upload_cpu(const PageRect &rect)
 {
 	// Assert that there were no stray flushed between create_cached_texture() and commit_cached_texture().
-	assert(!texture_uploads.empty());
-	TextureUpload &upload = texture_uploads.back();
+	assert(texture_uploads.count);
+	pgs_texture_upload_source &upload = *pgs_upload_queue_back(&texture_uploads);
 
 	assert(rect.page_width == 1 && rect.page_height == 1);
 	const uint8_t *vram = static_cast<const uint8_t *>(begin_host_vram_access());
@@ -1887,9 +1882,8 @@ void GSRenderer::promote_cached_texture_upload_cpu(const PageRect &rect)
 
 	scratch_size *= PGS_BLOCK_ALIGNMENT_BYTES;
 
-	upload.scratch.offset = allocate_device_scratch(scratch_size, buffers.rebar_scratch, vram);
-	upload.scratch.size = scratch_size;
-	upload.scratch.buffer = retained_buffer(buffers.rebar_scratch.buffer);
+	const VkDeviceSize offset = allocate_device_scratch(scratch_size, buffers.rebar_scratch, vram);
+	pgs_upload_set_scratch(&upload, buffers.rebar_scratch.buffer, offset, scratch_size);
 }
 
 void *GSRenderer::begin_host_vram_access()
@@ -2749,32 +2743,6 @@ void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const Ren
 /* The CLUT format an upload pipeline is built for: upload.comp reads it
  * for a palette only, and then only whether it is 16-bit; one value for
  * each, so TEX0.CPSM's other bits make no variant of their own. */
-void GSRenderer::upload_texture(const TextureUpload &upload)
-{
-	const TextureDescriptor &desc = upload.desc;
-	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
-	pgs_texture_upload_source source;
-
-	source.image = upload.image.get();
-	source.tex0 = desc.tex0.bits;
-	source.texa = desc.texa.bits;
-	source.clamp = desc.clamp.bits;
-	source.miptbp1_3 = desc.miptbp1_3.bits;
-	source.miptbp4_6 = desc.miptbp4_6.bits;
-	source.rect_x = desc.rect.x;
-	source.rect_y = desc.rect.y;
-	source.base0 = uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width));
-	source.palette_bank = desc.palette_bank;
-	source.latest_palette_bank = desc.latest_palette_bank;
-	source.samples = desc.samples;
-	source.hash = desc.hash;
-	source.scratch = { upload.scratch.buffer.get(), upload.scratch.offset, upload.scratch.size };
-	source.indirection = { upload.indirection.buffer.get(), upload.indirection.offset, upload.indirection.size };
-	source.indirect = upload.indirection.indirect.get();
-	source.indirect_offset = upload.indirection.indirect_offset;
-	pgs_dispatch_upload_texture(&ctx, upload_programs[int(desc.samples > 1)], &source);
-}
-
 void GSRenderer::init_luts()
 {
 	static const uint8_t rcp_tab[256] =
@@ -2856,30 +2824,8 @@ void GSRenderer::flush_cache_upload()
 
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	flush_palette_upload();
-	if (texture_uploads.empty())
-		return;
-
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-
-	VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-	dep.imageMemoryBarrierCount = pre_image_barriers.size();
-	dep.pImageMemoryBarriers = pre_image_barriers.data();
-	cmd.barrier(dep);
-
-	cmd.begin_region("cache-upload");
-	// TODO: We could potentially sort this based on shader key to avoid some context rolls, but eeeeeh.
-	for (TextureUpload &upload : texture_uploads)
-		upload_texture(upload);
-
-	cmd.end_region();
-
-	dep.imageMemoryBarrierCount = post_image_barriers.size();
-	dep.pImageMemoryBarriers = post_image_barriers.data();
-	cmd.barrier(dep);
-
-	texture_uploads.clear();
-	pre_image_barriers.clear();
-	post_image_barriers.clear();
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
+	pgs_upload_queue_flush(&texture_uploads, &ctx, upload_programs);
 }
 
 void GSRenderer::mark_shadow_page_sync(uint32_t page_index)

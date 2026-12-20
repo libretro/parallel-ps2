@@ -21,6 +21,7 @@
 #include "pgs_dispatch.h"
 #include "pgs_bind.h"
 #include "pgs_scratch.h"
+#include "pgs_upload_queue.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
 #include "pgs_image_slab.h"
@@ -295,8 +296,6 @@ private:
 	bool field_aware_super_sampling = false;
 	bool super_sampled_copies_only = false;
 
-	std::vector<VkImageMemoryBarrier2> pre_image_barriers;
-	std::vector<VkImageMemoryBarrier2> post_image_barriers;
 	std::vector<PaletteUploadDescriptor> palette_uploads;
 	std::vector<VkDeviceAddress> qword_clears;
 	/* Without buffer device address the clears are fills of these. */
@@ -358,21 +357,6 @@ private:
 	/* (pgs_scratch.h) */
 	typedef pgs_attribute_scratch AttributeScratch;
 
-	struct TextureUpload
-	{
-		Vulkan::ImageHandle image;
-		TextureDescriptor desc;
-		Scratch scratch;
-		struct
-		{
-			Vulkan::BufferHandle buffer;
-			VkDeviceSize offset;
-			VkDeviceSize size;
-			Vulkan::BufferHandle indirect;
-			VkDeviceSize indirect_offset;
-		} indirection;
-	};
-
 	/* (pgs_dispatch.h) */
 	typedef pgs_texture_analysis TextureAnalysis;
 	static_assert(sizeof(TextureAnalysis) % 16 == 0, "Unaligned TextureAnalysis");
@@ -382,7 +366,8 @@ private:
 	              sizeof(TextureAnalysis) == 48, "TextureAnalysis no longer matches sampler_feedback.comp's std140 layout");
 	static_assert(sizeof(TextureAnalysis) * MaxTextures <= Vulkan::VULKAN_MAX_UBO_SIZE, "Too large analysis struct.");
 
-	std::vector<TextureUpload> texture_uploads;
+	/* (pgs_upload_queue.c: with the image barriers around them) */
+	pgs_upload_queue texture_uploads = {};
 	std::vector<TextureAnalysis> texture_analysis;
 
 	struct
@@ -472,7 +457,6 @@ private:
 	void init_vram(const GSOptions &options);
 	Vulkan::BufferHandle create_vram_buffer(VkDeviceSize size, bool &host_visible);
 
-	void upload_texture(const TextureUpload &upload);
 
 	bool bound_texture_has_array = false;
 	// Where this pass's textures start in the bound bindless set.
@@ -660,7 +644,7 @@ private:
 	uint32_t get_target_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height) const;
 	void set_hierarchical_binning_subgroup_config(Vulkan::CommandBuffer &cmd, uint32_t hier_factor) const;
 
-	void allocate_upload_indirection(TextureAnalysis &analysis, TextureUpload &upload);
+	void allocate_upload_indirection(TextureAnalysis &analysis, pgs_texture_upload_source &upload);
 
 	void flush_qword_clears();
 	void ensure_clear_cmd();
