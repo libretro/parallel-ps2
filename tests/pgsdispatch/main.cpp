@@ -16,6 +16,7 @@
 #include <algorithm>
 #include "reference.hpp"
 #include "pgs_dispatch.h"
+#include "pgs_bind.h"
 
 using namespace ParallelGS;
 
@@ -90,18 +91,64 @@ void granite_cmdbuf_insert_label(granite_cmdbuf *, const char *n, const float *c
 		put(b);
 	}
 }
-void granite_cmdbuf_set_buffer(granite_cmdbuf *, unsigned set, unsigned binding, VkBuffer b, uint64_t cookie,
+void granite_cmdbuf_set_buffer(granite_cmdbuf *c, unsigned set, unsigned binding, VkBuffer b, uint64_t cookie,
                                VkDeviceSize o, VkDeviceSize r)
 {
-	put(10); put(set); put(binding); put(uint64_t(uintptr_t(b))); put(cookie); put(o); put(r);
+	put(10); put(uint64_t(uintptr_t(c))); put(set); put(binding); put(uint64_t(uintptr_t(b))); put(cookie); put(o); put(r);
 }
-void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *, unsigned set, unsigned binding, VkDeviceSize size)
+/* constant data: blocks handed out in turn, each its own fake buffer */
+static granite_buffer_handle s_ubo_handles[64];
+static std::vector<uint8_t> s_ubo_blocks[64];
+static unsigned s_ubo_count;
+void granite_cmdbuf_allocate_constant_range(granite_cmdbuf *c, unsigned set, unsigned binding, VkDeviceSize size,
+                                            granite_constant_range *range)
 {
-	put(11); put(set); put(binding); put(size);
+	put(11); put(uint64_t(uintptr_t(c))); put(set); put(binding); put(size);
 	s_constants.assign(size_t(size) + 16, 0xcd);
 	s_constant_size = size_t(size);
-	return s_constants.data();
+	const unsigned k = s_ubo_count++ % 64;
+	s_ubo_blocks[k].assign(size_t(size) + 16, 0xcd);
+	range->host = s_constants.data();
+	range->buffer = &s_ubo_handles[k];
+	range->offset = 256u * k;
+	range->padded_size = (size + 255) & ~VkDeviceSize(255);
+	granite_cmdbuf_set_buffer(c, set, binding, s_ubo_handles[k].state.buffer, s_ubo_handles[k].cookie, range->offset,
+	                          range->padded_size);
 }
+void granite_cmdbuf_set_buffer_view(granite_cmdbuf *c, unsigned set, unsigned binding, VkBufferView view,
+                                    uint64_t cookie)
+{
+	put(22); put(uint64_t(uintptr_t(c))); put(set); put(binding); put(uint64_t(uintptr_t(view))); put(cookie);
+}
+void granite_cmdbuf_set_sampler(granite_cmdbuf *c, unsigned set, unsigned binding, unsigned stock)
+{
+	put(23); put(uint64_t(uintptr_t(c))); put(set); put(binding); put(stock);
+}
+void granite_cmdbuf_set_bindless(granite_cmdbuf *c, unsigned set, VkDescriptorSet ds)
+{
+	put(24); put(uint64_t(uintptr_t(c))); put(set); put(uint64_t(uintptr_t(ds)));
+}
+/* the bindless pools: answers from the seeded sequence */
+static uint64_t s_pool_seed;
+static uint32_t pool_rnd()
+{
+	s_pool_seed = s_pool_seed * 6364136223846793005ull + 1442695040888963407ull;
+	return uint32_t(s_pool_seed >> 33);
+}
+int granite_bindless_pool_allocate(granite_bindless_pool *p, uint32_t count)
+{
+	put(25); put(uint64_t(uintptr_t(p))); put(count);
+	if (pool_rnd() % 4 == 0)
+		return 0;
+	p->descriptor_base = pool_rnd() % 1000;
+	p->set_valid = 1;
+	return 1;
+}
+void granite_bindless_pool_push_texture(granite_bindless_pool *p, VkImageView view, VkImageLayout layout)
+{
+	put(26); put(uint64_t(uintptr_t(p))); put(uint64_t(uintptr_t(view))); put(layout);
+}
+void granite_bindless_pool_update(granite_bindless_pool *p) { put(27); put(uint64_t(uintptr_t(p))); }
 void granite_cmd_fill_buffer(const struct VulkanDeviceTable *, VkCommandBuffer, VkBuffer dst, VkDeviceSize o,
                              VkDeviceSize size, uint32_t value)
 {
@@ -136,10 +183,10 @@ void granite_cmdbuf_set_scissor(granite_cmdbuf *, const VkRect2D *r)
 {
 	put(18); put(uint32_t(r->offset.x)); put(uint32_t(r->offset.y)); put(r->extent.width); put(r->extent.height);
 }
-void granite_cmdbuf_set_image(granite_cmdbuf *, unsigned set, unsigned binding, VkImageView view, VkImageLayout layout,
+void granite_cmdbuf_set_image(granite_cmdbuf *c, unsigned set, unsigned binding, VkImageView view, VkImageLayout layout,
 	uint64_t cookie)
 {
-	put(19); put(set); put(binding); put(uint64_t(uintptr_t(view))); put(layout); put(cookie);
+	put(19); put(uint64_t(uintptr_t(c))); put(set); put(binding); put(uint64_t(uintptr_t(view))); put(layout); put(cookie);
 }
 void granite_cmdbuf_draw(granite_cmdbuf *c, uint32_t a, uint32_t b, uint32_t cc, uint32_t d)
 {
@@ -171,6 +218,41 @@ static int fake_variant_missing(granite_cmdbuf *, int record)
 	return int((s_variant_seed >> 40) & 1);
 }
 static int ctx_variant_missing(void *, granite_cmdbuf *c, int record) { return fake_variant_missing(c, record); }
+
+/* device scratch: a linear allocator over two fake buffers, moving to
+ * the other now and then (a new scratch buffer) */
+static granite_buffer_handle *s_scratch_handles;
+static VkDeviceSize s_scratch_offset;
+static unsigned s_scratch_which;
+static VkDeviceSize fake_scratch(VkDeviceSize size, const granite_buffer_handle **buffer)
+{
+	s_scratch_offset = (s_scratch_offset + 255) & ~VkDeviceSize(255);
+	if (pool_rnd() % 5 == 0)
+	{
+		s_scratch_which ^= 1;
+		s_scratch_offset = 0;
+	}
+	put(30); put(size); put(s_scratch_which); put(s_scratch_offset);
+	*buffer = &s_scratch_handles[s_scratch_which];
+	const VkDeviceSize o = s_scratch_offset;
+	s_scratch_offset += size;
+	return o;
+}
+static void fake_clear(const granite_buffer_handle *b, VkDeviceSize o) { put(31); put(uint64_t(uintptr_t(b))); put(o); }
+static granite_bindless_pool s_pools[3];
+static unsigned s_pool_current;
+static int s_pool_none;
+static granite_bindless_pool *fake_pool(int fresh)
+{
+	put(32); put(uint64_t(fresh));
+	if (fresh || s_pool_none)
+		s_pool_current = (s_pool_current + 1) % 3;
+	s_pool_none = pool_rnd() % 8 == 0;
+	return s_pool_none ? nullptr : &s_pools[s_pool_current];
+}
+static VkDeviceSize ctx_scratch(void *, VkDeviceSize size, const granite_buffer_handle **buffer) { return fake_scratch(size, buffer); }
+static void ctx_clear(void *, const granite_buffer_handle *b, VkDeviceSize o) { fake_clear(b, o); }
+static granite_bindless_pool *ctx_pool(void *, int fresh) { return fake_pool(fresh); }
 
 /* the new side's payloads: a descriptor first, then the renderer's own */
 struct NewPayload { pgs_copy_descriptor copy; void *rest[3]; };
@@ -205,12 +287,24 @@ int main()
 		handles[i].state.info.size = 0x10000u * (i + 1);
 		handles[i].cookie = 77 + i;
 	}
-	unsigned per_pass[11] = {};
+	unsigned per_pass[16] = {};
+	static granite_cmdbuf cbs[4];
+	for (unsigned i = 0; i < 64; i++)
+	{
+		memset(static_cast<void *>(&s_ubo_handles[i]), 0, sizeof(s_ubo_handles[i]));
+		s_ubo_handles[i].state.buffer = (VkBuffer)(uintptr_t)(0x8000 + i);
+		s_ubo_handles[i].cookie = 900 + i;
+	}
+	s_scratch_handles = &handles[2];
+	for (unsigned i = 0; i < 3; i++)
+		s_pools[i].set = (VkDescriptorSet)(uintptr_t)(0xA000 + i);
+	static TexInfo tex_info_store[64];
+	static pgs_texture_info rp_textures[64];
 	uint64_t dynamic_seen = 0;
 	static const uint32_t zpsms[] = { 0, 1, 2, 3, 10, 5, 7 }; /* (ZBUF PSM fields: Z32, Z24, Z16, Z16S and others) */
 	unsigned cases = 0;
 
-	for (unsigned run = 0; run < 30000; run++)
+	for (unsigned run = 0; run < 40000; run++)
 	{
 		pgs_render_pass rp;
 		memset(&rp, 0, sizeof(rp));
@@ -288,7 +382,7 @@ int main()
 		vram.state.buffer = o.gpu;
 		vram.state.info.size = o.gpu_size;
 
-		const unsigned which = rnd_n(11);
+		const unsigned which = rnd_n(16);
 		const uint32_t instance = rnd_n(rp.num_instances);
 		uint32_t base_primitive = rnd_n(rp.num_primitives);
 		uint32_t num_primitives = 1 + rnd_n(rp.num_primitives);
@@ -391,6 +485,47 @@ int main()
 				order[0] = 0;
 		}
 		const uint64_t variant_seed = (uint64_t(rnd()) << 32) | rnd();
+		const uint64_t pool_seed = (uint64_t(rnd()) << 32) | rnd();
+
+		/* binding: textures (some arrays), heuristic or not, indexing or not */
+		o.has_indexing = rnd_n(2);
+		o.has_16bit = rnd_n(2);
+		o.blank_texture = &images[7];
+		o.phase_lut = &images[2];
+		o.fixed_rcp_lut_view = { (VkBufferView)(uintptr_t)0xB001, 41 };
+		o.float_rcp_lut_view = { (VkBufferView)(uintptr_t)0xB002, 43 };
+		o.pos_scratch = { &handles[5], rnd() & ~255u };
+		o.attr_scratch = { &handles[6], rnd() & ~255u };
+		o.prim_scratch = { &handles[7], rnd() & ~255u };
+		o.fake_scratch = fake_scratch;
+		o.fake_clear = fake_clear;
+		o.fake_pool = fake_pool;
+		bool with_heuristic = rnd_n(2);
+		const uint32_t bindless_base_in = rnd_n(1000);
+		if (which >= 11)
+		{
+			rp.num_textures = o.has_indexing ? rnd_n(64) : rnd_n(PGS_FIXED_TEXTURES + 1);
+			rp.textures = rp_textures;
+			for (unsigned i = 0; i < rp.num_textures; i++)
+			{
+				memset(&rp_textures[i], 0, sizeof(rp_textures[i]));
+				for (unsigned b = 0; b < sizeof(TexInfo); b++)
+					reinterpret_cast<uint8_t *>(&rp_textures[i].info)[b] = uint8_t(rnd());
+				rp_textures[i].info.arrayed = rnd_n(6) == 0;
+				rp_textures[i].texture_image = &images[rnd_n(8)];
+			}
+			(void)tex_info_store;
+			if (rnd_n(3) == 0)
+				for (unsigned i = 0; i < rp.num_instances; i++)
+					rp.instances[i].sampling_rate_y_log2 = 0;
+			if (which == 15 || which == 14)
+				num_primitives = 1 + rnd_n(rp.num_primitives);
+		}
+		/* (the renderer has the heuristic's command buffer where an instance
+		 * super-samples) */
+		for (unsigned i = 0; i < rp.num_instances; i++)
+			if (rp.instances[i].sampling_rate_y_log2)
+				with_heuristic = true;
 
 		/* copy blocks: random masks (empty, full and partial words) */
 		const size_t num_words = rnd_n(256), first_word = rnd_n(num_words + 1);
@@ -484,12 +619,26 @@ int main()
 
 		for (int side = 0; side < 2; side++)
 		{
-			granite_cmdbuf c;
+			static granite_cmdbuf cs;
+			granite_cmdbuf &c = cs;
 			memset(&c, 0, sizeof(c));
 			s_log.clear();
 			s_constants.clear();
 			s_constant_size = 0;
 			s_variant_seed = variant_seed;
+			s_pool_seed = pool_seed;
+			s_ubo_count = 0;
+			s_scratch_offset = 0;
+			s_scratch_which = 0;
+			s_pool_current = 0;
+			s_pool_none = 0;
+			for (unsigned i = 0; i < 3; i++)
+			{
+				s_pools[i].set_valid = int(i == 0 && (pool_seed & 1));
+				s_pools[i].descriptor_base = uint32_t(pool_seed >> 40) % 100;
+			}
+			memset(cbs, 0, sizeof(cbs));
+			granite_cmdbuf *const heuristic_cb = with_heuristic ? &cbs[2] : nullptr;
 			uint64_t dynamic = 0;
 			if (side == 0)
 			{
@@ -520,6 +669,49 @@ int main()
 					                      filtered != 0, promoted);
 					break;
 				case 10: o.fastmad_deinterlace(cmd, target, fields, vsync); break;
+				default:
+				{
+					Old::Cmd ts = { &cbs[1] }, he = { &cbs[2] }, bi = { &cbs[3] };
+					o.direct_cmd = &cmd;
+					o.triangle_setup_cmd = &ts;
+					o.heuristic_cmd = with_heuristic ? &he : nullptr;
+					o.binning_cmd = &bi;
+					o.bindless_allocator = nullptr;
+					o.bindless_base = bindless_base_in;
+					o.device_scratch = { nullptr, 0, 0 };
+					o.work_list_single_sample_out = o.work_list_super_sample_out = o.indirect_heuristic_out = { nullptr, 0, 0 };
+					o.bound_texture_has_array_out = false;
+					granite_constant_range r = {};
+					switch (which)
+					{
+					case 11:
+						r = o.bind_textures(cmd, rp);
+						if (r.host)
+							memcpy(s_ubo_blocks[0].data(), r.host, 0);
+						put(o.bound_texture_has_array_out); put(o.bindless_base);
+						break;
+					case 12:
+						r = o.bind_frame_resources(rp);
+						break;
+					case 13:
+						o.allocate_scratch_buffers(cmd, rp);
+						put(uint64_t(uintptr_t(o.indirect_heuristic_out.buffer))); put(o.indirect_heuristic_out.offset);
+						put(o.indirect_heuristic_out.size);
+						break;
+					case 14:
+						o.bind_frame_resources_instanced(rp, instance, num_primitives);
+						break;
+					case 15:
+						o.allocate_scratch_buffers_instanced(cmd, rp, instance, num_primitives);
+						put(uint64_t(uintptr_t(o.work_list_single_sample_out.buffer)));
+						put(o.work_list_single_sample_out.offset); put(o.work_list_single_sample_out.size);
+						put(uint64_t(uintptr_t(o.work_list_super_sample_out.buffer)));
+						put(o.work_list_super_sample_out.offset); put(o.work_list_super_sample_out.size);
+						break;
+					}
+					put(uint64_t(uintptr_t(r.buffer))); put(r.offset); put(r.padded_size);
+					break;
+				}
 				}
 			}
 			else
@@ -550,6 +742,7 @@ int main()
 				ctx.user = nullptr;
 				ctx.clut = o.clut;
 				ctx.caches = fake_caches;
+				ctx.cmd = &c;
 				switch (which)
 				{
 				case 0: pgs_dispatch_triangle_setup(&ctx, &rp, &programs[0], masks[1]); break;
@@ -606,6 +799,62 @@ int main()
 					pgs_dispatch_weave(&ctx, o.weave_quad, &target, fields, vsync.phase, vsync.deinterlace,
 					                   vsync.dst_layout, vsync.dst_stage, vsync.dst_access);
 					break;
+				default:
+				{
+					pgs_bind_ctx bc;
+					bc.dispatch = &ctx;
+					bc.triangle_setup = &cbs[1];
+					bc.heuristic = heuristic_cb;
+					bc.binning = &cbs[3];
+					bc.has_16bit = o.has_16bit;
+					bc.has_indexing = o.has_indexing;
+					bc.scratch_alloc = ctx_scratch;
+					bc.qword_clear = ctx_clear;
+					bc.bindless_pool = ctx_pool;
+					bc.user = nullptr;
+					bc.fixed_rcp_lut = &o.fixed_rcp_lut_view;
+					bc.float_rcp_lut = &o.float_rcp_lut_view;
+					bc.phase_lut = o.phase_lut;
+					bc.blank_texture = o.blank_texture;
+					bc.pos = { o.pos_scratch.gpu_buffer, o.pos_scratch.offset, 0 };
+					bc.attr = { o.attr_scratch.gpu_buffer, o.attr_scratch.offset, 0 };
+					bc.prim = { o.prim_scratch.gpu_buffer, o.prim_scratch.offset, 0 };
+					granite_constant_range r = {};
+					switch (which)
+					{
+					case 11:
+					{
+						uint8_t has_array = 0;
+						uint32_t base = bindless_base_in;
+						pgs_bind_textures(&bc, &rp, &r, &has_array, &base);
+						put(has_array); put(base);
+						break;
+					}
+					case 12:
+						pgs_bind_frame_resources(&bc, &rp, &r);
+						break;
+					case 13:
+					{
+						pgs_buffer_range h = {};
+						pgs_bind_scratch(&bc, &rp, &h);
+						put(uint64_t(uintptr_t(h.buffer))); put(h.offset); put(h.size);
+						break;
+					}
+					case 14:
+						pgs_bind_frame_resources_instanced(&bc, &rp, instance, num_primitives, bindless_base_in);
+						break;
+					case 15:
+					{
+						pgs_buffer_range a = {}, b = {};
+						pgs_bind_scratch_instanced(&bc, &rp, instance, num_primitives, &a, &b);
+						put(uint64_t(uintptr_t(a.buffer))); put(a.offset); put(a.size);
+						put(uint64_t(uintptr_t(b.buffer))); put(b.offset); put(b.size);
+						break;
+					}
+					}
+					put(uint64_t(uintptr_t(r.buffer))); put(r.offset); put(r.padded_size);
+					break;
+				}
 				}
 			}
 			snapshot(&c);
@@ -623,7 +872,9 @@ int main()
 	CHECK(dynamic_seen != 0, "no dynamic shading or copy taken");
 	printf("pgsdispatch: %u passes recorded as before (%u triangle setup, %u single-sample heuristic, %u binning, "
 	       "%u read-only depth, %u shading, %u VRAM transfers, %u block copies, %u texture analyses, %u uploads, "
-	       "%u CRTC circuits, %u weaves)\n", cases, per_pass[0], per_pass[1], per_pass[2], per_pass[3], per_pass[4],
-	       per_pass[5], per_pass[6], per_pass[7], per_pass[8], per_pass[9], per_pass[10]);
+	       "%u CRTC circuits, %u weaves; bound: %u textures, %u frame resources, %u scratch, %u instance constants, "
+	       "%u instance scratch)\n", cases, per_pass[0], per_pass[1], per_pass[2], per_pass[3], per_pass[4],
+	       per_pass[5], per_pass[6], per_pass[7], per_pass[8], per_pass[9], per_pass[10], per_pass[11], per_pass[12],
+	       per_pass[13], per_pass[14], per_pass[15]);
 	return 0;
 }

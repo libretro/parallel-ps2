@@ -215,9 +215,10 @@ void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDevi
 	cmd->draw_state.dirty |= GRANITE_DIRTY_PUSH_CONSTANTS_BIT;
 }
 
-void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size)
+void granite_cmdbuf_allocate_constant_range(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size,
+	granite_constant_range *range)
 {
-	return cmd->hooks->allocate_constant_data(cmd->owner, set, binding, size);
+	cmd->hooks->allocate_constant_range(cmd->owner, set, binding, size, range);
 }
 
 void granite_cmdbuf_set_opaque_sprite_state(granite_cmdbuf *cmd)

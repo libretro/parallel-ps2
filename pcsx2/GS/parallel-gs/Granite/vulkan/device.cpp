@@ -502,8 +502,14 @@ void Device::set_context(const granite_context &context)
 	cmdbuf_hooks.record_graphics = [](void *self, const granite_pipeline_compile *compile) {
 		static_cast<Device *>(self)->record_graphics_pipeline(*compile);
 	};
-	cmdbuf_hooks.allocate_constant_data = [](void *owner, unsigned set, unsigned binding, VkDeviceSize size) {
-		return static_cast<CommandBuffer *>(owner)->allocate_constant_data(set, binding, size);
+	cmdbuf_hooks.allocate_constant_range = [](void *owner, unsigned set, unsigned binding, VkDeviceSize size,
+	                                          granite_constant_range *range) {
+		const BufferBlockAllocation data =
+				static_cast<CommandBuffer *>(owner)->allocate_constant_range(set, binding, size);
+		range->host = data.host;
+		range->buffer = data.buffer.get();
+		range->offset = data.offset;
+		range->padded_size = data.padded_size;
 	};
 
 	init_timeline_semaphores();

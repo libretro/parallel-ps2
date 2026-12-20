@@ -34,6 +34,19 @@
 #include "draw_state.h"
 #include "pipeline_compile.h"
 
+struct granite_buffer_handle;
+
+/* Constant data out of a command buffer's uniform blocks: where to write
+ * it, and where it is (for another command buffer of the frame, submitted
+ * after this one, to bind as it is instead of a copy of its own). */
+typedef struct granite_constant_range
+{
+	void *host;
+	const struct granite_buffer_handle *buffer;
+	VkDeviceSize offset;
+	VkDeviceSize padded_size;
+} granite_constant_range;
+
 /* What a command buffer needs from its device beyond the C state: the
  * pipelines built ahead to collect on a miss, the device's lists of the
  * pipelines it used (for the next device to build them ahead), and
@@ -45,7 +58,8 @@ typedef struct granite_cmdbuf_hooks
 	void (*collect_built_pipelines)(void *device);
 	void (*record_compute)(void *device, const granite_pipeline_compile *compile);
 	void (*record_graphics)(void *device, const granite_pipeline_compile *compile);
-	void *(*allocate_constant_data)(void *owner, unsigned set, unsigned binding, VkDeviceSize size);
+	void (*allocate_constant_range)(void *owner, unsigned set, unsigned binding, VkDeviceSize size,
+		granite_constant_range *range);
 } granite_cmdbuf_hooks;
 
 /* A command buffer's recording state: what is bound, the pipeline state
@@ -106,8 +120,10 @@ void granite_cmdbuf_set_viewport(granite_cmdbuf *cmd, const VkViewport *viewport
 void granite_cmdbuf_set_scissor(granite_cmdbuf *cmd, const VkRect2D *rect);
 void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDeviceSize offset, VkDeviceSize range);
 /* @size bytes of constant data, bound as the uniform buffer at @set,
- * @binding, written by the caller before the next draw or dispatch. */
-void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size);
+ * @binding, written by the caller before the next draw or dispatch;
+ * *@range where they are. */
+void granite_cmdbuf_allocate_constant_range(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size,
+	granite_constant_range *range);
 
 void granite_cmdbuf_set_buffer(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkBuffer buffer, uint64_t cookie,
 	VkDeviceSize offset, VkDeviceSize range);
@@ -228,6 +244,15 @@ static INLINE void granite_cmdbuf_set_dynamic_blend_constants(granite_cmdbuf *cm
 			cmd->draw_state.blend_constants[i] = constants[i];
 			cmd->draw_state.dirty |= GRANITE_DIRTY_BLEND_CONSTANTS_BIT;
 		}
+}
+
+/* (the same, only where to write it) */
+static INLINE void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *cmd, unsigned set, unsigned binding,
+	VkDeviceSize size)
+{
+	granite_constant_range range;
+	granite_cmdbuf_allocate_constant_range(cmd, set, binding, size, &range);
+	return range.host;
 }
 
 #endif

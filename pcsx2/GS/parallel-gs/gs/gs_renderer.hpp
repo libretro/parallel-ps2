@@ -19,6 +19,7 @@
 #include "shaders/data_structures.h"
 #include "pgs_render_pass.h"
 #include "pgs_dispatch.h"
+#include "pgs_bind.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
 #include "pgs_image_slab.h"
@@ -487,24 +488,20 @@ private:
 	Vulkan::BufferHandle create_vram_buffer(VkDeviceSize size, bool &host_visible);
 
 	void upload_texture(const TextureUpload &upload);
-	Vulkan::BufferBlockAllocation bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
 
 	bool bound_texture_has_array = false;
 	// Where this pass's textures start in the bound bindless set.
 	uint32_t bindless_base = 0;
 
-	Vulkan::BufferBlockAllocation bind_frame_resources(const RenderPass &rp);
-	void bind_frame_resources_instanced(const RenderPass &rp, uint32_t instance, uint32_t num_primitives);
-	void allocate_scratch_buffers(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
-	void allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
-	                                        uint32_t instance, uint32_t num_primitives);
+	pgs_bind_ctx bind_ctx(const pgs_dispatch_ctx &ds);
+	void scratch_from_range(Scratch &scratch, const pgs_buffer_range &range);
 	void dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
 	void dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 	void dispatch_single_sample_heuristic(Vulkan::CommandBuffer &cmd, const RenderPass &rp);
 	void dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
-	                               const Vulkan::BufferBlockAllocation &states,
-	                               const Vulkan::BufferBlockAllocation &tex_infos);
+	                               const granite_constant_range &states,
+	                               const granite_constant_range &tex_infos);
 	void dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 

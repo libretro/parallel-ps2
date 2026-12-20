@@ -636,6 +636,7 @@ SOURCES_C += \
 	$(PGS_DIR)/gs/pgs_backbuffer.c \
 	$(PGS_DIR)/gs/pgs_scanout.c \
 	$(PGS_DIR)/gs/pgs_dispatch.c \
+	$(PGS_DIR)/gs/pgs_bind.c \
 	$(PGS_DIR)/gs/pgs_prebuild.c \
 	$(PGS_DIR)/gs/pgs_scanout_images.c \
 	$(PGS_DIR)/gs/pgs_upload_ring.c \

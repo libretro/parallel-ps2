@@ -2097,212 +2097,63 @@ Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
 	}
 }
 
-Vulkan::BufferBlockAllocation GSRenderer::bind_textures(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
+/* What pgs_bind.c reads of the renderer, for one pass: @ds the dispatch
+ * context of the shading's command buffer (kept by the caller). */
+pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 {
-	VK_ASSERT(rp.num_textures <= MaxTextures);
-	/* The pass's texture descriptions written once, into the binning's
-	 * constants (submitted before the shading, and where the texture
-	 * analysis reads them), and the shading bound to the same range */
-	const Vulkan::BufferBlockAllocation range = binning_cmd->allocate_constant_range(
-			0, BINDING_TEXTURE_INFO, std::max<uint32_t>(1, rp.num_textures) * sizeof(TexInfo));
-	TexInfo *tex_infos = reinterpret_cast<TexInfo *>(range.host);
-	for (uint32_t i = 0; i < rp.num_textures; i++)
-		tex_infos[i] = rp.textures[i].info;
-	cmd.set_uniform_buffer(0, BINDING_TEXTURE_INFO, *range.buffer, range.offset, range.padded_size);
-
-	bound_texture_has_array = false;
-
-	/* Without descriptor indexing: the pass's textures in the fixed array,
-	 * the rest of it the blank texture. */
-	if (!has_indexing)
-	{
-		VK_ASSERT(rp.num_textures <= PGS_FIXED_TEXTURES);
-		for (uint32_t i = 0; i < PGS_FIXED_TEXTURES; i++)
+	pgs_bind_ctx ctx;
+	ctx.dispatch = &ds;
+	ctx.triangle_setup = triangle_setup_cmd ? triangle_setup_cmd->get_state() : nullptr;
+	ctx.heuristic = heuristic_cmd ? heuristic_cmd->get_state() : nullptr;
+	ctx.binning = binning_cmd ? binning_cmd->get_state() : nullptr;
+	ctx.has_16bit = has_16bit;
+	ctx.has_indexing = has_indexing;
+	ctx.scratch_alloc = [](void *self, VkDeviceSize size, const granite_buffer_handle **buffer) -> VkDeviceSize {
+		GSRenderer *r = static_cast<GSRenderer *>(self);
+		const VkDeviceSize offset = r->allocate_device_scratch(size, r->buffers.device_scratch, nullptr);
+		*buffer = r->buffers.device_scratch.buffer.get();
+		return offset;
+	};
+	ctx.qword_clear = [](void *self, const granite_buffer_handle *buffer, VkDeviceSize offset) {
+		GSRenderer *r = static_cast<GSRenderer *>(self);
+		/* (scratch_alloc's: the device scratch) */
+		VK_ASSERT(buffer == r->buffers.device_scratch.buffer.get());
+		(void)buffer;
+		r->push_qword_clear(r->buffers.device_scratch.buffer, offset);
+	};
+	ctx.bindless_pool = [](void *self, int fresh) -> granite_bindless_pool * {
+		GSRenderer *r = static_cast<GSRenderer *>(self);
+		if (fresh)
 		{
-			if (i < rp.num_textures)
-			{
-				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *rp.textures[i].texture_image);
-				if (rp.textures[i].info.arrayed)
-					bound_texture_has_array = true;
-			}
-			else
-				cmd.set_texture(DESCRIPTOR_SET_IMAGES, i, *blank_texture);
+			/* Without timeline semaphores: the next value submitted, which
+			 * follows every use of the pool. */
+			r->exhausted_descriptor_pools.push({ std::move(r->bindless_allocator), r->descriptor_timeline ?
+					r->next_descriptor_timeline_signal :
+					uint64_t(retro_atomic_load_relaxed_64(&r->last_submitted_timeline)) + 1 });
+			r->bindless_allocator = r->get_bindless_pool();
 		}
-		bindless_base = 0;
-		return range;
-	}
-
-	if (!bindless_allocator)
-		bindless_allocator = get_bindless_pool();
-
-	if (!bindless_allocator)
-	{
-		LOGE("Failed to allocate bindless set.\n");
-		return range;
-	}
-
-	if (rp.num_textures == 0 && bindless_allocator->get_descriptor_set())
-	{
-		// Just bind dummy set and forget.
-		bindless_base = bindless_allocator->get_descriptor_base();
-		cmd.set_bindless(DESCRIPTOR_SET_IMAGES, bindless_allocator->get_descriptor_set());
-		return range;
-	}
-
-	uint32_t to_allocate = std::max<uint32_t>(1, rp.num_textures);
-
-	if (!bindless_allocator->allocate_descriptors(to_allocate))
-	{
-		/* Without timeline semaphores: the next value submitted, which
-		 * follows every use of the pool. */
-		exhausted_descriptor_pools.push({ std::move(bindless_allocator), descriptor_timeline ?
-				next_descriptor_timeline_signal :
-				uint64_t(retro_atomic_load_relaxed_64(&last_submitted_timeline)) + 1 });
-		bindless_allocator = get_bindless_pool();
-		if (!bindless_allocator || !bindless_allocator->allocate_descriptors(to_allocate))
-		{
-			LOGE("Failed to allocate descriptors from a fresh set.\n");
-			return range;
-		}
-	}
-
-	for (uint32_t i = 0; i < rp.num_textures; i++)
-	{
-		bindless_allocator->push_texture(*rp.textures[i].texture_image);
-		if (rp.textures[i].info.arrayed)
-			bound_texture_has_array = true;
-	}
-	bindless_allocator->update();
-	bindless_base = bindless_allocator->get_descriptor_base();
-	cmd.set_bindless(DESCRIPTOR_SET_IMAGES, bindless_allocator->get_descriptor_set());
-	return range;
+		else if (!r->bindless_allocator)
+			r->bindless_allocator = r->get_bindless_pool();
+		return r->bindless_allocator ? r->bindless_allocator->get_state() : nullptr;
+	};
+	ctx.user = this;
+	ctx.fixed_rcp_lut = &buffers.fixed_rcp_lut_view;
+	ctx.float_rcp_lut = &buffers.float_rcp_lut_view;
+	ctx.phase_lut = buffers.phase_lut.get();
+	ctx.blank_texture = blank_texture.get();
+	ctx.pos = { buffers.pos_scratch.gpu_buffer.get(), buffers.pos_scratch.offset, 0 };
+	ctx.attr = { buffers.attr_scratch.gpu_buffer.get(), buffers.attr_scratch.offset, 0 };
+	ctx.prim = { buffers.prim_scratch.gpu_buffer.get(), buffers.prim_scratch.offset, 0 };
+	return ctx;
 }
 
-Vulkan::BufferBlockAllocation GSRenderer::bind_frame_resources(const RenderPass &rp)
+/* (a range of the device scratch, its buffer the scratch's, as a Scratch) */
+void GSRenderer::scratch_from_range(Scratch &scratch, const pgs_buffer_range &range)
 {
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-
-	/* The state vectors written once, into triangle setup's constants
-	 * (submitted before the texture analysis and the shading), and those
-	 * bound to the same range */
-	const Vulkan::BufferBlockAllocation states = triangle_setup_cmd->allocate_constant_range(
-			0, BINDING_STATE_VECTORS, std::max<uint32_t>(1, rp.num_states) * sizeof(StateVector));
-	memcpy(states.host, rp.states, rp.num_states * sizeof(StateVector));
-	cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
-
-	cmd.set_storage_buffer(0, BINDING_CLUT, *buffers.clut);
-	cmd.set_sampler(0, BINDING_SAMPLER_NEAREST, GRANITE_STOCK_SAMPLER_NEAREST_WRAP);
-	cmd.set_sampler(0, BINDING_SAMPLER_LINEAR, GRANITE_STOCK_SAMPLER_LINEAR_WRAP);
-
-	cmd.set_storage_buffer(0, BINDING_VRAM, *buffers.gpu);
-
-	triangle_setup_cmd->set_buffer_view(0, BINDING_FIXED_RCP_LUT, buffers.fixed_rcp_lut_view);
-	triangle_setup_cmd->set_buffer_view(0, BINDING_FLOAT_RCP_LUT, buffers.float_rcp_lut_view);
-	cmd.set_texture(0, BINDING_PHASE_LUT, *buffers.phase_lut, GRANITE_STOCK_SAMPLER_NEAREST_CLAMP);
-
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_VERTEX_POSITION, *buffers.pos_scratch.gpu_buffer,
-	                                       buffers.pos_scratch.offset, rp.num_primitives * 3 * sizeof(VertexPosition));
-	if (heuristic_cmd)
-	{
-		heuristic_cmd->set_storage_buffer(0, BINDING_VERTEX_POSITION, *buffers.pos_scratch.gpu_buffer,
-		                                  buffers.pos_scratch.offset, rp.num_primitives * 3 * sizeof(VertexPosition));
-	}
-
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_VERTEX_ATTRIBUTES, *buffers.attr_scratch.gpu_buffer,
-	                                       buffers.attr_scratch.offset, rp.num_primitives * 3 * sizeof(VertexAttribute));
-
-	cmd.set_storage_buffer(0, BINDING_PRIMITIVE_ATTRIBUTES, *buffers.prim_scratch.gpu_buffer,
-	                       buffers.prim_scratch.offset, rp.num_primitives * sizeof(PrimitiveAttribute));
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_PRIMITIVE_ATTRIBUTES, *buffers.prim_scratch.gpu_buffer,
-	                                       buffers.prim_scratch.offset, rp.num_primitives * sizeof(PrimitiveAttribute));
-
-	if (heuristic_cmd)
-	{
-		heuristic_cmd->set_storage_buffer(0, BINDING_PRIMITIVE_ATTRIBUTES, *buffers.prim_scratch.gpu_buffer,
-		                                  buffers.prim_scratch.offset, rp.num_primitives * sizeof(PrimitiveAttribute));
-	}
-
-	binning_cmd->set_storage_buffer(0, BINDING_PRIMITIVE_ATTRIBUTES, *buffers.prim_scratch.gpu_buffer,
-	                                buffers.prim_scratch.offset, rp.num_primitives * sizeof(PrimitiveAttribute));
-
-	commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexPosition), buffers.pos_scratch);
-	commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexAttribute), buffers.attr_scratch);
-	commit_attribute_scratch(rp.num_primitives * sizeof(PrimitiveAttribute), buffers.prim_scratch);
-	return states;
-}
-
-void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t instance, uint32_t num_primitives)
-{
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-
-	const pgs_render_pass_instance &inst = rp.instances[instance];
-
-	uint32_t hier_binning = get_target_hierarchical_binning(
-			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
-
-	/* Written in place, once, into the binning's constants (submitted
-	 * before the shading), and the shading bound to the same range */
-	const Vulkan::BufferBlockAllocation range =
-			binning_cmd->allocate_constant_range(0, BINDING_CONSTANTS, sizeof(GlobalConstants));
-	GlobalConstants &constants = *reinterpret_cast<GlobalConstants *>(range.host);
-	constants = {};
-	constants.base_pixel.x = int(inst.base_x);
-	constants.base_pixel.y = int(inst.base_y);
-	constants.coarse_tile_size_log2 = int(rp.coarse_tile_size_log2);
-	constants.coarse_fb_width = int(pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
-	constants.coarse_primitive_list_stride = int(num_primitives);
-	constants.fb_color_page = int(pgs_frame_page(inst.fb.frame, vram_size));
-	constants.fb_depth_page = int(pgs_zbuf_page(inst.fb.zbuf, vram_size));
-	constants.fb_page_stride = int(pgs_frame_fbw(inst.fb.frame));
-	constants.bindless_base = int(bindless_base);
-
-	cmd.set_uniform_buffer(0, BINDING_CONSTANTS, *range.buffer, range.offset, range.padded_size);
-}
-
-void GSRenderer::allocate_scratch_buffers(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
-{
-	VkDeviceSize primitive_setup_size = sizeof(PrimitiveSetup) * rp.num_primitives;
-	VkDeviceSize transformed_attributes_size = sizeof(TransformedAttributes) * rp.num_primitives;
-
-	VkDeviceSize primitive_setup_offset = allocate_device_scratch(primitive_setup_size, buffers.device_scratch, nullptr);
-	cmd.set_storage_buffer(0, BINDING_PRIMITIVE_SETUP,
-	                       *buffers.device_scratch.buffer, primitive_setup_offset, primitive_setup_size);
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_PRIMITIVE_SETUP,
-	                                       *buffers.device_scratch.buffer, primitive_setup_offset, primitive_setup_size);
-	binning_cmd->set_storage_buffer(0, BINDING_PRIMITIVE_SETUP,
-	                                *buffers.device_scratch.buffer, primitive_setup_offset, primitive_setup_size);
-
-	VkDeviceSize transformed_attributes_offset = allocate_device_scratch(transformed_attributes_size, buffers.device_scratch, nullptr);
-	cmd.set_storage_buffer(0, BINDING_TRANSFORMED_ATTRIBUTES,
-	                       *buffers.device_scratch.buffer, transformed_attributes_offset, transformed_attributes_size);
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_TRANSFORMED_ATTRIBUTES,
-	                                       *buffers.device_scratch.buffer, transformed_attributes_offset, transformed_attributes_size);
-	binning_cmd->set_storage_buffer(0, BINDING_TRANSFORMED_ATTRIBUTES,
-	                                *buffers.device_scratch.buffer, transformed_attributes_offset, transformed_attributes_size);
-
-	VkDeviceSize single_sampled_heuristic_offset =
-			allocate_device_scratch(sizeof(SingleSampleHeuristic), buffers.device_scratch, nullptr);
-	triangle_setup_cmd->set_storage_buffer(0, BINDING_SINGLE_SAMPLE_HEURISTIC,
-	                                       *buffers.device_scratch.buffer,
-	                                       single_sampled_heuristic_offset, sizeof(SingleSampleHeuristic));
-
-	for (uint32_t i = 0; i < rp.num_instances; i++)
-	{
-		if (rp.instances[i].sampling_rate_y_log2 != 0)
-		{
-			heuristic_cmd->set_storage_buffer(0, BINDING_SINGLE_SAMPLE_HEURISTIC,
-			                                  *buffers.device_scratch.buffer,
-			                                  single_sampled_heuristic_offset, sizeof(SingleSampleHeuristic));
-
-			for (VkDeviceSize bda_offset = 0; bda_offset < sizeof(SingleSampleHeuristic); bda_offset += 16)
-				push_qword_clear(buffers.device_scratch.buffer, single_sampled_heuristic_offset + bda_offset);
-
-			indirect_single_sample_heuristic = buffers.device_scratch;
-			indirect_single_sample_heuristic.offset = single_sampled_heuristic_offset;
-			indirect_single_sample_heuristic.size = sizeof(SingleSampleHeuristic);
-			break;
-		}
-	}
+	VK_ASSERT(range.buffer == buffers.device_scratch.buffer.get());
+	scratch = buffers.device_scratch;
+	scratch.offset = range.offset;
+	scratch.size = range.size;
 }
 
 /* What the passes in C (pgs_dispatch.c) read of the renderer, for one
@@ -2350,56 +2201,6 @@ uint32_t GSRenderer::get_target_hierarchical_binning(
 {
 	const pgs_dispatch_ctx ctx = dispatch_ctx(nullptr);
 	return pgs_dispatch_hierarchical_binning(&ctx, num_primitives, coarse_tiles_width, coarse_tiles_height);
-}
-
-void GSRenderer::allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
-                                                    uint32_t instance, uint32_t num_primitives)
-{
-	const pgs_render_pass_instance &inst = rp.instances[instance];
-
-	uint32_t hier_binning = get_target_hierarchical_binning(
-			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
-	uint32_t aligned_width = pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning);
-	uint32_t aligned_height = pgs_align_coarse_tiles(inst.coarse_tiles_height, hier_binning);
-
-	VkDeviceSize num_coarse_tiles = aligned_width * aligned_height;
-	VkDeviceSize primitive_count_size = num_coarse_tiles * sizeof(uint32_t);
-	/* Without 16-bit storage an entry is a word. */
-	VkDeviceSize primitive_list_size = num_coarse_tiles * num_primitives * (has_16bit ? sizeof(uint16_t) : sizeof(uint32_t));
-
-	VkDeviceSize primitive_count_offset = allocate_device_scratch(primitive_count_size, buffers.device_scratch, nullptr);
-	cmd.set_storage_buffer(0, BINDING_COARSE_PRIMITIVE_COUNT, *buffers.device_scratch.buffer,
-	                       primitive_count_offset, primitive_count_size);
-	binning_cmd->set_storage_buffer(0, BINDING_COARSE_PRIMITIVE_COUNT, *buffers.device_scratch.buffer,
-	                                primitive_count_offset, primitive_count_size);
-
-	VkDeviceSize primitive_list_offset = allocate_device_scratch(primitive_list_size, buffers.device_scratch, nullptr);
-	cmd.set_storage_buffer(0, BINDING_COARSE_TILE_LIST, *buffers.device_scratch.buffer,
-	                       primitive_list_offset, primitive_list_size);
-	binning_cmd->set_storage_buffer(0, BINDING_COARSE_TILE_LIST, *buffers.device_scratch.buffer,
-	                                primitive_list_offset, primitive_list_size);
-
-	VkDeviceSize work_list_size = 256 + aligned_width * aligned_height * sizeof(uvec2);
-
-	VkDeviceSize work_list_scratch = allocate_device_scratch(work_list_size, buffers.device_scratch, nullptr);
-	push_qword_clear(buffers.device_scratch.buffer, work_list_scratch);
-
-	binning_cmd->set_storage_buffer(1, 0, *buffers.device_scratch.buffer, work_list_scratch, work_list_size);
-	work_list_single_sample = buffers.device_scratch;
-	work_list_single_sample.offset = work_list_scratch;
-	work_list_single_sample.size = work_list_size;
-
-	if (inst.sampling_rate_y_log2 != 0)
-	{
-		work_list_scratch = allocate_device_scratch(work_list_size, buffers.device_scratch, nullptr);
-		push_qword_clear(buffers.device_scratch.buffer, work_list_scratch);
-		binning_cmd->set_storage_buffer(1, 1, *buffers.device_scratch.buffer, work_list_scratch, work_list_size);
-		work_list_super_sample = buffers.device_scratch;
-		work_list_super_sample.offset = work_list_scratch;
-		work_list_super_sample.size = work_list_size;
-	}
-	else
-		binning_cmd->set_storage_buffer(1, 1, *buffers.device_scratch.buffer, work_list_scratch, work_list_size);
 }
 
 void GSRenderer::dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
@@ -2606,8 +2407,16 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
                                  uint32_t base_primitive, uint32_t num_primitives)
 {
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
-	bind_frame_resources_instanced(rp, instance, num_primitives);
-	allocate_scratch_buffers_instanced(cmd, rp, instance, num_primitives);
+	{
+		const pgs_dispatch_ctx ds = dispatch_ctx(&cmd);
+		const pgs_bind_ctx bc = bind_ctx(ds);
+		pgs_buffer_range single = {}, super = {};
+		pgs_bind_frame_resources_instanced(&bc, &rp, instance, num_primitives, bindless_base);
+		pgs_bind_scratch_instanced(&bc, &rp, instance, num_primitives, &single, &super);
+		scratch_from_range(work_list_single_sample, single);
+		if (super.buffer)
+			scratch_from_range(work_list_super_sample, super);
+	}
 
 	if (device->consumes_debug_markers())
 	{
@@ -2790,9 +2599,23 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	const Vulkan::BufferBlockAllocation tex_infos = bind_textures(cmd, rp);
-	const Vulkan::BufferBlockAllocation states = bind_frame_resources(rp);
-	allocate_scratch_buffers(cmd, rp);
+	granite_constant_range tex_infos, states;
+	{
+		const pgs_dispatch_ctx ds = dispatch_ctx(&cmd);
+		const pgs_bind_ctx bc = bind_ctx(ds);
+		pgs_buffer_range heuristic = {};
+		uint8_t has_array = 0;
+		VK_ASSERT(rp.num_textures <= (has_indexing ? MaxTextures : uint32_t(PGS_FIXED_TEXTURES)));
+		pgs_bind_textures(&bc, &rp, &tex_infos, &has_array, &bindless_base);
+		bound_texture_has_array = has_array != 0;
+		pgs_bind_frame_resources(&bc, &rp, &states);
+		commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexPosition), buffers.pos_scratch);
+		commit_attribute_scratch(rp.num_primitives * 3 * sizeof(VertexAttribute), buffers.attr_scratch);
+		commit_attribute_scratch(rp.num_primitives * sizeof(PrimitiveAttribute), buffers.prim_scratch);
+		pgs_bind_scratch(&bc, &rp, &heuristic);
+		if (heuristic.buffer)
+			scratch_from_range(indirect_single_sample_heuristic, heuristic);
+	}
 
 	if (device->consumes_debug_markers())
 		begin_region(*triangle_setup_cmd, "TriangleSetup %u", rp.label_key);
@@ -3015,12 +2838,12 @@ uint32_t GSRenderer::update_palette_cache(const PaletteUploadDescriptor &desc)
 }
 
 void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
-                                           const Vulkan::BufferBlockAllocation &states,
-                                           const Vulkan::BufferBlockAllocation &tex_infos)
+                                           const granite_constant_range &states,
+                                           const granite_constant_range &tex_infos)
 {
 	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
-	const pgs_buffer_range state_range = { states.buffer.get(), states.offset, states.padded_size };
-	const pgs_buffer_range tex_info_range = { tex_infos.buffer.get(), tex_infos.offset, tex_infos.padded_size };
+	const pgs_buffer_range state_range = { states.buffer, states.offset, states.padded_size };
+	const pgs_buffer_range tex_info_range = { tex_infos.buffer, tex_infos.offset, tex_infos.padded_size };
 	pgs_dispatch_texture_analysis(&ctx, &rp, shaders.sampler_feedback, texture_analysis.data(),
 	                              uint32_t(texture_analysis.size()), &state_range, &tex_info_range);
 }

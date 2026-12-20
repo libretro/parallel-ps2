@@ -106,6 +106,11 @@ public:
 		return pool.descriptor_base;
 	}
 	void push_texture(const Image &image);
+	/* (the C state, for the recording in C) */
+	granite_bindless_pool *get_state()
+	{
+		return &pool;
+	}
 	void update()
 	{
 		granite_bindless_pool_update(&pool);
