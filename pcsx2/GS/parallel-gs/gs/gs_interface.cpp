@@ -24,14 +24,6 @@
 #include "pgs_backbuffer.h"
 #include "../../GSMipTable.h"
 
-/* (pgs_palette_memo.c keeps uploads as pgs_palette_upload, copied as
- * bytes) */
-static_assert(sizeof(ParallelGS::PaletteUploadDescriptor) == sizeof(pgs_palette_upload) &&
-              offsetof(ParallelGS::PaletteUploadDescriptor, texclut) == offsetof(pgs_palette_upload, texclut) &&
-              offsetof(ParallelGS::PaletteUploadDescriptor, csm2_x_offsets) == offsetof(pgs_palette_upload, csm2_x_offsets) &&
-              offsetof(ParallelGS::PaletteUploadDescriptor, csm1_mask) == offsetof(pgs_palette_upload, csm1_mask) &&
-              offsetof(ParallelGS::PaletteUploadDescriptor, incoming_clut_instance) ==
-              offsetof(pgs_palette_upload, incoming_clut_instance), "a palette upload is the C's");
 #include "shaders/swizzle_utils.h"
 #include "pgs_vertex_kernels.h"
 
@@ -512,17 +504,18 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 
 	rewrite_forwarded_clut_upload(ctx, upload, palette_width, palette_height);
 
-	PaletteUploadDescriptor palette_desc;
-	memcpy(static_cast<void *>(&palette_desc), &upload, sizeof(palette_desc));
-	const uint32_t cpsm = uint32_t(palette_desc.tex0.desc.CPSM);
-	bool csm2 = palette_desc.tex0.desc.CSM == TEX0Bits::CSM_LAYOUT_LINE;
-	uint32_t x_offset = csm2 ? palette_desc.texclut.desc.COU * TEX0Bits::COU_SCALE : 0;
-	uint32_t y_offset = csm2 ? palette_desc.texclut.desc.COV : 0;
+	PaletteUploadDescriptor &palette_desc = upload;
+	const Reg64<TEX0Bits> palette_tex0(palette_desc.tex0);
+	const Reg64<TEXCLUTBits> palette_texclut(palette_desc.texclut);
+	const uint32_t cpsm = uint32_t(palette_tex0.desc.CPSM);
+	bool csm2 = palette_tex0.desc.CSM == TEX0Bits::CSM_LAYOUT_LINE;
+	uint32_t x_offset = csm2 ? palette_texclut.desc.COU * TEX0Bits::COU_SCALE : 0;
+	uint32_t y_offset = csm2 ? palette_texclut.desc.COV : 0;
 	x_offset += palette_desc.csm2_x_bias;
 
-	PageRect clut_page = pgs_compute_page_rect(uint32_t(palette_desc.tex0.desc.CBP), x_offset, y_offset,
+	PageRect clut_page = pgs_compute_page_rect(uint32_t(palette_tex0.desc.CBP), x_offset, y_offset,
 	                                   palette_width, palette_height,
-	                                   palette_desc.texclut.desc.CBW,
+	                                   palette_texclut.desc.CBW,
 	                                   cpsm);
 
 	page.base_page = clut_page.base_page;

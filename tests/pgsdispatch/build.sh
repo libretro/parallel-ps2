@@ -24,7 +24,7 @@ INC="-I$DIR -I$P/gs -I$G/vulkan -I$G/util -I$ROOT/pcsx2/GS/Renderers/Vulkan -I$L
 	-isystem $ROOT/3rdparty/vulkan-headers/include"
 "$CC" -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 $INC -c "$P/gs/pgs_dispatch.c" -o "$TMP/dispatch.o"
 "$CC" -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 $INC -c "$P/gs/pgs_bind.c" -o "$TMP/bind.o"
-for f in pgs_util.c pgs_scanout.c pgs_backbuffer.c; do
+for f in pgs_util.c pgs_scanout.c pgs_backbuffer.c pgs_clut.c; do
 	"$CC" -O2 -w $INC -c "$P/gs/$f" -o "$TMP/${f%.c}.o"
 done
 "$CC" -O2 -w $INC -c "$G/vulkan/pipeline_build.c" -o "$TMP/pipeline_build.o"

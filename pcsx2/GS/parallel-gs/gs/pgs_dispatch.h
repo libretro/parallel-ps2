@@ -8,7 +8,8 @@
  * the single-sample heuristic, binning and its subgroup choice, the
  * read-only copy of a depth buffer, shading, VRAM transfers, the CPU
  * and GPU VRAM copies, texture analysis and uploads, the CRTC circuits'
- * sampling and the weave of fields. What
+ * sampling and the weave of fields, the palette writes and the queued
+ * qword clears. What
  * they read of the renderer comes in a pgs_dispatch_ctx filled by the
  * caller for the call. MSVC C89. */
 
@@ -21,6 +22,7 @@
 #include "pgs_render_pass.h"
 #include "pgs_copy.h"
 #include "pgs_scanout.h"
+#include "pgs_palette_memo.h"
 
 /* The specialisation constants the dynamic ubershader keeps: the sampling
  * rate (0, 1) and the VRAM mask (4). */
@@ -85,6 +87,14 @@ typedef struct pgs_dispatch_ctx
 	const struct granite_buffer_handle *clut;
 	struct granite_object_caches *caches;
 } pgs_dispatch_ctx;
+
+/* A qword of a buffer to clear (without buffer device addresses: by
+ * fills), the buffer's reference held by the queue. */
+typedef struct pgs_qword_fill
+{
+	const struct granite_buffer_handle *buffer;
+	VkDeviceSize offset;
+} pgs_qword_fill;
 
 /* A texture's analysis for sampler feedback, as sampler_feedback.comp
  * reads it (std140). */
@@ -211,6 +221,21 @@ void pgs_dispatch_sample_crtc_circuit(const pgs_dispatch_ctx *ctx, struct granit
 void pgs_dispatch_weave(const pgs_dispatch_ctx *ctx, struct granite_program *program,
 	const struct granite_image_handle *image, const struct granite_image_handle *const *fields, uint32_t phase,
 	uint32_t method, VkImageLayout dst_layout, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
+
+/* The @count palette @uploads written into the CLUT with @program, on
+ * instances from @base_instance + 1 on (mod @instances): their
+ * descriptors into constant data, a dispatch per batch (pgs_clut.c). */
+void pgs_dispatch_palette_upload(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const pgs_palette_upload *uploads, uint32_t count, uint32_t base_instance, uint32_t instances);
+
+/* The @count queued qword clears as fills, neighbouring qwords of one
+ * buffer as one. */
+void pgs_dispatch_qword_fills(const pgs_dispatch_ctx *ctx, const pgs_qword_fill *fills, size_t count);
+
+/* @count qword clears by address (the addresses at @offset of @list),
+ * with @program; @max_groups_x the device's workgroup count limit. */
+void pgs_dispatch_qword_clears(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const struct granite_buffer_handle *list, VkDeviceSize offset, uint32_t count, uint32_t max_groups_x);
 
 #ifdef __cplusplus
 }

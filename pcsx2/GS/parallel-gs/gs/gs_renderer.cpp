@@ -1551,6 +1551,9 @@ GSRenderer::~GSRenderer()
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
 	pgs_scratch_pool_clear(&retired_scratch, pgs_granite_buffer_release);
 	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_granite_buffer_release);
+	/* (qword fills never flushed: their references) */
+	for (const QwordFill &fill : qword_fills)
+		granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
 	release_lut_views();
 }
 
@@ -1604,7 +1607,11 @@ void GSRenderer::push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSi
 	if (use_bda)
 		qword_clears.push_back(buffer->state.bda + offset);
 	else
-		qword_fills.push_back({ buffer, offset });
+	{
+		/* (its reference the queue's until flushed) */
+		granite_buffer_retain(const_cast<granite_buffer_handle *>(buffer.get()));
+		qword_fills.push_back({ buffer.get(), offset });
+	}
 }
 
 void GSRenderer::flush_qword_clears()
@@ -1613,42 +1620,19 @@ void GSRenderer::flush_qword_clears()
 
 	if (!use_bda)
 	{
-		/* Neighbouring qwords of one buffer go as one fill. */
-		size_t i = 0, n = qword_fills.size();
-		while (i < n)
-		{
-			const Vulkan::Buffer &buffer = *qword_fills[i].buffer;
-			VkDeviceSize offset = qword_fills[i].offset;
-			VkDeviceSize size = 16;
-			for (i++; i < n && qword_fills[i].buffer.get() == &buffer &&
-			          qword_fills[i].offset == offset + size; i++)
-				size += 16;
-			clear_cmd->fill_buffer(buffer, 0, offset, size);
-		}
+		const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd.get());
+		pgs_dispatch_qword_fills(&ctx, qword_fills.data(), qword_fills.size());
+		for (const QwordFill &fill : qword_fills)
+			granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
 		qword_fills.clear();
 		return;
 	}
 
 	uint32_t count = qword_clears.size();
 	VkDeviceSize offset = allocate_device_scratch(count * sizeof(qword_clears.front()), buffers.rebar_scratch, qword_clears.data());
-	clear_cmd->enable_subgroup_size_control(false);
-	clear_cmd->set_specialization_constant_mask(0);
-	clear_cmd->set_program(shaders.qword_clear);
-	clear_cmd->set_storage_buffer(0, 0, *buffers.rebar_scratch.buffer, offset, count * sizeof(qword_clears.front()));
-	clear_cmd->push_constants(&count, 0, sizeof(count));
-
-	uint32_t wgx = (count + 63) / 64;
-
-	if (wgx <= device->get_gpu_properties().limits.maxComputeWorkGroupCount[0])
-	{
-		clear_cmd->dispatch(wgx, 1, 1);
-	}
-	else
-	{
-		// Shouldn't really happen, but if it does, just eat the extra dummy threads.
-		clear_cmd->dispatch(0xffff, (wgx + 0xfffe) / 0xffff, 1);
-	}
-
+	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd.get());
+	pgs_dispatch_qword_clears(&ctx, shaders.qword_clear, buffers.rebar_scratch.buffer.get(), offset, count,
+	                          device->get_gpu_properties().limits.maxComputeWorkGroupCount[0]);
 	qword_clears.clear();
 }
 
@@ -2788,18 +2772,6 @@ void GSRenderer::mark_clut_read(uint32_t clut_instance)
 		last_clut_update_is_read = true;
 }
 
-bool PaletteUploadDescriptor::fully_replaces_clut_upload(const PaletteUploadDescriptor &old) const
-{
-	bool is_8bit = tex0.desc.PSM == PSMT8 || tex0.desc.PSM == PSMT8H;
-	bool old_is_8bit = old.tex0.desc.PSM == PSMT8 || old.tex0.desc.PSM == PSMT8H;
-
-	// Technically we could just check that new write just covers all of old's footprint, but that's too cumbersome.
-	// A straight equal check is sufficient.
-	return old.tex0.desc.CPSM == tex0.desc.CPSM &&
-	       old.tex0.desc.CSA == tex0.desc.CSA &&
-	       is_8bit == old_is_8bit;
-}
-
 void GSRenderer::rewind_clut_instance(uint32_t index)
 {
 	assert(palette_uploads.empty());
@@ -2819,7 +2791,7 @@ void GSRenderer::rewind_clut_instance(uint32_t index)
 uint32_t GSRenderer::update_palette_cache(const PaletteUploadDescriptor &desc)
 {
 	if (!last_clut_update_is_read && !palette_uploads.empty() &&
-	    desc.fully_replaces_clut_upload(palette_uploads.back()))
+	    pgs_palette_upload_replaces(&desc, &palette_uploads.back()))
 	{
 		uint32_t old_incoming = palette_uploads.back().incoming_clut_instance;
 		palette_uploads.back() = desc;
@@ -2944,65 +2916,9 @@ void GSRenderer::flush_palette_upload()
 	if (palette_uploads.empty())
 		return;
 
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_program(clut_write_program);
-	cmd.set_specialization_constant_mask(1);
-	cmd.set_specialization_constant(0, vram_size - 1);
-
-	cmd.set_storage_buffer(0, 0, *buffers.gpu);
-	cmd.set_storage_buffer(0, BINDING_CLUT, *buffers.clut);
-	// The descriptors written straight into the constant data (pgs_clut.c).
-	static_assert(sizeof(PaletteUploadDescriptor) == sizeof(pgs_palette_upload), "a palette upload is pgs_palette_upload");
-	const pgs_palette_upload *uploads = reinterpret_cast<const pgs_palette_upload *>(palette_uploads.data());
-	const uint32_t num_uploads = uint32_t(palette_uploads.size());
-	const uint32_t first_instance = (base_clut_instance + 1) % CLUTInstances;
-	pgs_clut_descriptors(uploads, num_uploads, first_instance, CLUTInstances,
-	                     cmd.allocate_typed_constant_data<CLUTDescriptor>(0, 1, num_uploads));
-
-	cmd.begin_region("flush-palette-upload");
-
-	if (device->consumes_debug_markers())
-	{
-		for (size_t i = 0, n = palette_uploads.size(); i < n; i++)
-		{
-			PaletteUploadDescriptor &upload = palette_uploads[i];
-			insert_label(cmd, "Bank %u - 0x%x - %s - %u colors - CSA %u - CSM %u - COU/V %u, %u - bias %u, incoming %u",
-			             uint32_t(base_clut_instance + 1 + i) % CLUTInstances,
-			             uint32_t(upload.tex0.desc.CBP) * PGS_BLOCK_ALIGNMENT_BYTES,
-			             pgs_psm_name(uint32_t(upload.tex0.desc.CPSM)),
-			             ((uint32_t(upload.tex0.desc.PSM) == PSMT8 ||
-			               uint32_t(upload.tex0.desc.PSM) == PSMT8H) ? 256 : 16),
-			             uint32_t(upload.tex0.desc.CSA),
-			             uint32_t(upload.tex0.desc.CSM),
-			             upload.texclut.desc.COU * 16,
-			             upload.texclut.desc.COV,
-			             upload.csm2_x_bias, upload.incoming_clut_instance);
-		}
-	}
-
-	// Dispatches split where an upload replaces the whole CLUT or reads out of order (pgs_clut.c).
-	pgs_clut_batch_cursor cursor;
-	pgs_clut_batch batch;
-	pgs_clut_batches_begin(&cursor, uploads, first_instance, CLUTInstances);
-	while (pgs_clut_next_batch(&cursor, uploads, num_uploads, first_instance, CLUTInstances, &batch))
-	{
-		if (batch.hazard)
-			insert_label(cmd, "Hazard - incoming %u", batch.read_index);
-		static_assert(offsetof(pgs_clut_batch, wg_offset) == 2 * sizeof(uint32_t), "the push constants lead");
-		cmd.push_constants(&batch, 0, 3 * sizeof(uint32_t));
-		if (device->consumes_debug_markers())
-			insert_label(cmd, "Split [%u, %u)", batch.wg_offset, batch.wg_offset + batch.count);
-		cmd.dispatch(1, 1, 1);
-		if (batch.barrier_after)
-		{
-			cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-			            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-		}
-	}
-
-	cmd.end_region();
-	cmd.set_specialization_constant_mask(0);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
+	pgs_dispatch_palette_upload(&ctx, clut_write_program, palette_uploads.data(), uint32_t(palette_uploads.size()),
+	                            base_clut_instance, CLUTInstances);
 
 	base_clut_instance = next_clut_instance;
 	palette_uploads.clear();

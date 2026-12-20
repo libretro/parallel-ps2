@@ -109,18 +109,8 @@ struct TextureDescriptor
 
 };
 
-struct PaletteUploadDescriptor
-{
-	Reg64<TEX0Bits> tex0;
-	Reg64<TEXCLUTBits> texclut;
-	// Allows for certain FB forwarding techniques.
-	uint32_t csm2_x_bias;
-	uint32_t csm2_x_offsets[4];
-	uint32_t csm1_reference_base;
-	uint32_t csm1_mask;
-	uint32_t incoming_clut_instance;
-	bool fully_replaces_clut_upload(const PaletteUploadDescriptor &old) const;
-};
+/* (pgs_palette_memo.h: the registers as their bits) */
+typedef pgs_palette_upload PaletteUploadDescriptor;
 
 /* (pgs_copy.h) */
 typedef pgs_copy_descriptor CopyDescriptor;
@@ -309,11 +299,8 @@ private:
 	std::vector<PaletteUploadDescriptor> palette_uploads;
 	std::vector<VkDeviceAddress> qword_clears;
 	/* Without buffer device address the clears are fills of these. */
-	struct QwordFill
-	{
-		Vulkan::BufferHandle buffer;
-		VkDeviceSize offset;
-	};
+	/* (pgs_dispatch.h: each buffer's reference held until flushed) */
+	typedef pgs_qword_fill QwordFill;
 	std::vector<QwordFill> qword_fills;
 	bool use_bda = true;
 	void push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSize offset);

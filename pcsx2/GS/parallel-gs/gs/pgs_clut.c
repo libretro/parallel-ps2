@@ -284,3 +284,17 @@ int pgs_clut_next_batch(pgs_clut_batch_cursor *cursor, const pgs_palette_upload 
 		cursor->begin = count;
 	return 1;
 }
+
+/* (TEX0's PSM, CPSM and CSA) */
+int pgs_palette_upload_replaces(const pgs_palette_upload *upload, const pgs_palette_upload *old)
+{
+	const uint32_t psm = (uint32_t)(upload->tex0 >> 20) & 63u, old_psm = (uint32_t)(old->tex0 >> 20) & 63u;
+	const int is_8bit = psm == (uint32_t)PSMT8 || psm == (uint32_t)PSMT8H;
+	const int old_is_8bit = old_psm == (uint32_t)PSMT8 || old_psm == (uint32_t)PSMT8H;
+
+	/* (that the new write covers all of the old one's footprint would do,
+	 * but an equal check is enough) */
+	return ((uint32_t)(old->tex0 >> 51) & 15u) == ((uint32_t)(upload->tex0 >> 51) & 15u) &&
+	       ((uint32_t)(old->tex0 >> 56) & 31u) == ((uint32_t)(upload->tex0 >> 56) & 31u) &&
+	       is_8bit == old_is_8bit;
+}

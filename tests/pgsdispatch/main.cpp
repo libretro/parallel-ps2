@@ -287,7 +287,9 @@ int main()
 		handles[i].state.info.size = 0x10000u * (i + 1);
 		handles[i].cookie = 77 + i;
 	}
-	unsigned per_pass[16] = {};
+	unsigned per_pass[19] = {};
+	static std::vector<pgs_palette_upload> new_uploads;
+	static std::vector<pgs_qword_fill> new_fills;
 	static granite_cmdbuf cbs[4];
 	for (unsigned i = 0; i < 64; i++)
 	{
@@ -304,7 +306,7 @@ int main()
 	static const uint32_t zpsms[] = { 0, 1, 2, 3, 10, 5, 7 }; /* (ZBUF PSM fields: Z32, Z24, Z16, Z16S and others) */
 	unsigned cases = 0;
 
-	for (unsigned run = 0; run < 40000; run++)
+	for (unsigned run = 0; run < 48000; run++)
 	{
 		pgs_render_pass rp;
 		memset(&rp, 0, sizeof(rp));
@@ -382,7 +384,7 @@ int main()
 		vram.state.buffer = o.gpu;
 		vram.state.info.size = o.gpu_size;
 
-		const unsigned which = rnd_n(16);
+		const unsigned which = rnd_n(19);
 		const uint32_t instance = rnd_n(rp.num_instances);
 		uint32_t base_primitive = rnd_n(rp.num_primitives);
 		uint32_t num_primitives = 1 + rnd_n(rp.num_primitives);
@@ -521,6 +523,80 @@ int main()
 			if (which == 15 || which == 14)
 				num_primitives = 1 + rnd_n(rp.num_primitives);
 		}
+		/* palette uploads: random registers, replacing ones merged as the
+		 * renderer queues them (update_palette_cache) */
+		const uint32_t clut_instances = rnd_n(2) ? 1024u : 4u + rnd_n(8);
+		o.base_clut_instance = rnd_n(clut_instances);
+		o.clut_write_program = &programs[0];
+		o.qword_clear_program = &programs[1];
+		o.palette_uploads.clear();
+		new_uploads.clear();
+		unsigned replaced_old = 0, replaced_new = 0;
+		if (which == 16)
+		{
+			const unsigned n = 1 + rnd_n(std::min<uint32_t>(clut_instances - 1, 40));
+			uint32_t incoming = o.base_clut_instance;
+			for (unsigned i = 0; i < n; i++)
+			{
+				Old::Renderer::PaletteUploadDescriptor d;
+				memset(static_cast<void *>(&d), 0, sizeof(d));
+				d.tex0.bits = (uint64_t(rnd()) << 32) | rnd();
+				if (rnd_n(2) && !o.palette_uploads.empty())
+					d.tex0.bits = (d.tex0.bits & ~((63ull << 20) | (15ull << 51) | (31ull << 56))) |
+					              (o.palette_uploads.back().tex0.bits & ((63ull << 20) | (15ull << 51) | (31ull << 56)));
+				d.texclut.bits = (uint64_t(rnd()) << 32) | rnd();
+				d.csm2_x_bias = rnd_n(64);
+				for (int k = 0; k < 4; k++)
+					d.csm2_x_offsets[k] = rnd_n(64);
+				d.csm1_reference_base = rnd_n(1024);
+				d.csm1_mask = rnd();
+				d.incoming_clut_instance = rnd_n(3) ? incoming : rnd_n(clut_instances);
+				const bool read_between = rnd_n(2);
+				pgs_palette_upload u;
+				memcpy(&u, &d, sizeof(u));
+				if (!read_between && !o.palette_uploads.empty() && d.fully_replaces_clut_upload(o.palette_uploads.back()))
+				{
+					const uint32_t keep = o.palette_uploads.back().incoming_clut_instance;
+					o.palette_uploads.back() = d;
+					o.palette_uploads.back().incoming_clut_instance = keep;
+					replaced_old++;
+				}
+				else
+					o.palette_uploads.push_back(d);
+				if (!read_between && !new_uploads.empty() && pgs_palette_upload_replaces(&u, &new_uploads.back()))
+				{
+					const uint32_t keep = new_uploads.back().incoming_clut_instance;
+					new_uploads.back() = u;
+					new_uploads.back().incoming_clut_instance = keep;
+					replaced_new++;
+				}
+				else
+					new_uploads.push_back(u);
+				incoming = (incoming + 1) % clut_instances;
+			}
+		}
+
+		/* qword fills: runs and gaps over three buffers */
+		o.qword_fills.clear();
+		new_fills.clear();
+		if (which == 17)
+		{
+			const unsigned n = rnd_n(80);
+			VkDeviceSize at = (rnd() & 0xffff) * 16;
+			const granite_buffer_handle *b = &handles[rnd_n(3)];
+			for (unsigned i = 0; i < n; i++)
+			{
+				if (rnd_n(4) == 0)
+					b = &handles[rnd_n(3)];
+				at = rnd_n(3) ? at + 16 : (rnd() & 0xffff) * 16;
+				o.qword_fills.push_back({ b, at });
+				new_fills.push_back({ b, at });
+			}
+		}
+		const uint32_t clear_count = rnd_n(4) ? rnd_n(5000) : rnd_n(1u << 24);
+		const uint32_t clear_max_x = rnd_n(2) ? 65535u : 1u + rnd_n(400);
+		const VkDeviceSize clear_offset = rnd() & ~255u;
+
 		/* (the renderer has the heuristic's command buffer where an instance
 		 * super-samples) */
 		for (unsigned i = 0; i < rp.num_instances; i++)
@@ -669,6 +745,12 @@ int main()
 					                      filtered != 0, promoted);
 					break;
 				case 10: o.fastmad_deinterlace(cmd, target, fields, vsync); break;
+				case 16:
+					o.flush_palette_upload(cmd, clut_instances);
+					put(o.palette_uploads.size()); put(replaced_old);
+					break;
+				case 17: o.flush_qword_fills(cmd); break;
+				case 18: o.flush_qword_clears(cmd, handles[4], clear_offset, clear_count, clear_max_x); break;
 				default:
 				{
 					Old::Cmd ts = { &cbs[1] }, he = { &cbs[2] }, bi = { &cbs[3] };
@@ -799,6 +881,15 @@ int main()
 					pgs_dispatch_weave(&ctx, o.weave_quad, &target, fields, vsync.phase, vsync.deinterlace,
 					                   vsync.dst_layout, vsync.dst_stage, vsync.dst_access);
 					break;
+				case 16:
+					pgs_dispatch_palette_upload(&ctx, &programs[0], new_uploads.data(), uint32_t(new_uploads.size()),
+					                            o.base_clut_instance, clut_instances);
+					put(new_uploads.size()); put(replaced_new);
+					break;
+				case 17: pgs_dispatch_qword_fills(&ctx, new_fills.data(), new_fills.size()); break;
+				case 18:
+					pgs_dispatch_qword_clears(&ctx, &programs[1], &handles[4], clear_offset, clear_count, clear_max_x);
+					break;
 				default:
 				{
 					pgs_bind_ctx bc;
@@ -873,8 +964,8 @@ int main()
 	printf("pgsdispatch: %u passes recorded as before (%u triangle setup, %u single-sample heuristic, %u binning, "
 	       "%u read-only depth, %u shading, %u VRAM transfers, %u block copies, %u texture analyses, %u uploads, "
 	       "%u CRTC circuits, %u weaves; bound: %u textures, %u frame resources, %u scratch, %u instance constants, "
-	       "%u instance scratch)\n", cases, per_pass[0], per_pass[1], per_pass[2], per_pass[3], per_pass[4],
+	       "%u instance scratch; %u palette flushes, %u qword fills, %u qword clears)\n", cases, per_pass[0], per_pass[1], per_pass[2], per_pass[3], per_pass[4],
 	       per_pass[5], per_pass[6], per_pass[7], per_pass[8], per_pass[9], per_pass[10], per_pass[11], per_pass[12],
-	       per_pass[13], per_pass[14], per_pass[15]);
+	       per_pass[13], per_pass[14], per_pass[15], per_pass[16], per_pass[17], per_pass[18]);
 	return 0;
 }

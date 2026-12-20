@@ -13,6 +13,7 @@
 #include "pgs_util.h"
 #include "pgs_scanout.h"
 #include "pgs_backbuffer.h"
+#include "pgs_clut.h"
 #include "shaders/swizzle_utils.h"
 #include "../Granite/vulkan/cmdbuf.h"
 #include "../Granite/vulkan/command_record.h"
@@ -1090,4 +1091,111 @@ void pgs_dispatch_weave(const pgs_dispatch_ctx *ctx, struct granite_program *pro
 	                           dst_stage, dst_access);
 
 	granite_cmdbuf_end_region(cmd);
+}
+
+void pgs_dispatch_palette_upload(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const pgs_palette_upload *uploads, uint32_t count, uint32_t base_instance, uint32_t instances)
+{
+	granite_cmdbuf *cmd = ctx->cmd;
+	const uint32_t first_instance = (base_instance + 1) % instances;
+	pgs_clut_batch_cursor cursor;
+	pgs_clut_batch batch;
+	char label[256];
+	uint32_t i;
+
+	granite_cmdbuf_enable_subgroup_size_control(cmd, 0);
+	granite_cmdbuf_set_program(cmd, program);
+	granite_cmdbuf_set_spec_constant_mask(cmd, 1);
+	granite_cmdbuf_set_spec_constant(cmd, 0, ctx->vram_size - 1);
+
+	pgs_dispatch_bind_storage(cmd, 0, 0, ctx->vram);
+	pgs_dispatch_bind_storage(cmd, 0, BINDING_CLUT, ctx->clut);
+	/* the descriptors written straight into the constant data */
+	pgs_clut_descriptors(uploads, count, first_instance, instances,
+	                     (CLUTDescriptor *)granite_cmdbuf_allocate_constant_data(
+	                         cmd, 0, 1, (VkDeviceSize)count * sizeof(CLUTDescriptor)));
+
+	granite_cmdbuf_begin_region(cmd, "flush-palette-upload", NULL);
+
+	if (ctx->debug_markers)
+	{
+		for (i = 0; i < count; i++)
+		{
+			const uint64_t tex0 = uploads[i].tex0, texclut = uploads[i].texclut;
+			const uint32_t psm = (uint32_t)(tex0 >> 20) & 63u;
+			sprintf(label, "Bank %u - 0x%x - %s - %u colors - CSA %u - CSM %u - COU/V %u, %u - bias %u, incoming %u",
+			        (unsigned)((base_instance + 1 + i) % instances),
+			        (unsigned)(((uint32_t)(tex0 >> 37) & 0x3fffu) * PGS_BLOCK_ALIGNMENT_BYTES),
+			        pgs_psm_name((uint32_t)(tex0 >> 51) & 15u),
+			        (psm == (uint32_t)PSMT8 || psm == (uint32_t)PSMT8H) ? 256u : 16u,
+			        (unsigned)((uint32_t)(tex0 >> 56) & 31u), (unsigned)((uint32_t)(tex0 >> 55) & 1u),
+			        (unsigned)(((uint32_t)(texclut >> 6) & 63u) * 16u), (unsigned)((uint32_t)(texclut >> 12) & 0x3ffu),
+			        (unsigned)uploads[i].csm2_x_bias, (unsigned)uploads[i].incoming_clut_instance);
+			granite_cmdbuf_insert_label(cmd, label, pgs_dispatch_label_color);
+		}
+	}
+
+	/* dispatches split where an upload replaces the whole CLUT or reads
+	 * out of order (pgs_clut.c) */
+	pgs_clut_batches_begin(&cursor, uploads, first_instance, instances);
+	while (pgs_clut_next_batch(&cursor, uploads, count, first_instance, instances, &batch))
+	{
+		if (batch.hazard)
+		{
+			sprintf(label, "Hazard - incoming %u", (unsigned)batch.read_index);
+			pgs_dispatch_label(ctx, label);
+		}
+		/* (the push constants lead the batch) */
+		granite_cmdbuf_push_constants(cmd, &batch, 0, 3 * sizeof(uint32_t));
+		if (ctx->debug_markers)
+		{
+			sprintf(label, "Split [%u, %u)", (unsigned)batch.wg_offset, (unsigned)(batch.wg_offset + batch.count));
+			pgs_dispatch_label(ctx, label);
+		}
+		granite_cmdbuf_dispatch(cmd, 1, 1, 1);
+		if (batch.barrier_after)
+		{
+			granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+		}
+	}
+
+	granite_cmdbuf_end_region(cmd);
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+}
+
+void pgs_dispatch_qword_fills(const pgs_dispatch_ctx *ctx, const pgs_qword_fill *fills, size_t count)
+{
+	granite_cmdbuf *cmd = ctx->cmd;
+	size_t i = 0;
+
+	/* neighbouring qwords of one buffer go as one fill */
+	while (i < count)
+	{
+		const struct granite_buffer_handle *buffer = fills[i].buffer;
+		const VkDeviceSize offset = fills[i].offset;
+		VkDeviceSize size = 16;
+		for (i++; i < count && fills[i].buffer == buffer && fills[i].offset == offset + size; i++)
+			size += 16;
+		granite_cmd_fill_buffer(cmd->table, cmd->cmd, buffer->state.buffer, offset, size, 0);
+	}
+}
+
+void pgs_dispatch_qword_clears(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const struct granite_buffer_handle *list, VkDeviceSize offset, uint32_t count, uint32_t max_groups_x)
+{
+	granite_cmdbuf *cmd = ctx->cmd;
+	const uint32_t wgx = (count + 63) / 64;
+
+	granite_cmdbuf_enable_subgroup_size_control(cmd, 0);
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+	granite_cmdbuf_set_program(cmd, program);
+	granite_cmdbuf_set_buffer(cmd, 0, 0, list->state.buffer, list->cookie, offset,
+	                          (VkDeviceSize)count * sizeof(VkDeviceAddress));
+	granite_cmdbuf_push_constants(cmd, &count, 0, sizeof(count));
+
+	if (wgx <= max_groups_x)
+		granite_cmdbuf_dispatch(cmd, wgx, 1, 1);
+	else /* (should not happen: the extra threads eaten) */
+		granite_cmdbuf_dispatch(cmd, 0xffff, (wgx + 0xfffe) / 0xffff, 1);
 }

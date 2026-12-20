@@ -7,7 +7,8 @@
  * sample_crtc_circuit and fastmad_deinterlace's recording, and
  * bind_textures, bind_frame_resources (without its attribute commits),
  * bind_frame_resources_instanced, allocate_scratch_buffers and
- * allocate_scratch_buffers_instanced, from git
+ * allocate_scratch_buffers_instanced, and flush_palette_upload's and
+ * flush_qword_clears' recording, from git
  * (before pgs_dispatch.c), on a stand-in for the renderer and
  * its command buffer; the registers read through the old Reg64
  * bitfields, the transfer registers through their old structs. */
@@ -23,6 +24,7 @@
 #include "pgs_scanout.h"
 #include "pgs_render_pass.h"
 #include "pgs_backbuffer.h"
+#include "pgs_clut.h"
 #include "pgs_dispatch.h"
 #include "shaders/swizzle_utils.h"
 #include "cmdbuf.h"
@@ -249,6 +251,30 @@ struct Renderer
 	granite_bindless_pool *bindless_allocator;
 	struct DevScratch { const granite_buffer_handle *buffer; VkDeviceSize offset, size; };
 	DevScratch device_scratch, work_list_single_sample_out, work_list_super_sample_out, indirect_heuristic_out;
+	/* palette uploads and clears */
+	struct PaletteUploadDescriptor
+	{
+		Reg64<TEX0Bits> tex0;
+		Reg64<TEXCLUTBits> texclut;
+		uint32_t csm2_x_bias;
+		uint32_t csm2_x_offsets[4];
+		uint32_t csm1_reference_base;
+		uint32_t csm1_mask;
+		uint32_t incoming_clut_instance;
+		bool fully_replaces_clut_upload(const PaletteUploadDescriptor &old) const
+		{
+			bool is_8bit = tex0.desc.PSM == PSMT8 || tex0.desc.PSM == PSMT8H;
+			bool old_is_8bit = old.tex0.desc.PSM == PSMT8 || old.tex0.desc.PSM == PSMT8H;
+			return old.tex0.desc.CPSM == tex0.desc.CPSM &&
+			       old.tex0.desc.CSA == tex0.desc.CSA &&
+			       is_8bit == old_is_8bit;
+		}
+	};
+	std::vector<PaletteUploadDescriptor> palette_uploads;
+	uint32_t base_clut_instance;
+	granite_program *clut_write_program, *qword_clear_program;
+	struct QwordFill { const granite_buffer_handle *buffer; VkDeviceSize offset; };
+	std::vector<QwordFill> qword_fills;
 	VkBuffer indirect;
 	VkDeviceSize indirect_offset;
 
@@ -1404,6 +1430,97 @@ struct Renderer
 		}
 		else
 			binning_cmd->set_storage_buffer(1, 1, *device_scratch.buffer, work_list_scratch, work_list_size);
+	}
+
+	void flush_palette_upload(Cmd &cmd, uint32_t CLUTInstances)
+	{
+		cmd.enable_subgroup_size_control(false);
+		cmd.set_program(clut_write_program);
+		cmd.set_specialization_constant_mask(1);
+		cmd.set_specialization_constant(0, vram_size - 1);
+
+		cmd.set_storage_buffer(0, 0, *gpu_handle);
+		cmd.set_storage_buffer(0, BINDING_CLUT, *clut);
+		static_assert(sizeof(PaletteUploadDescriptor) == sizeof(pgs_palette_upload), "a palette upload is pgs_palette_upload");
+		const pgs_palette_upload *uploads = reinterpret_cast<const pgs_palette_upload *>(palette_uploads.data());
+		const uint32_t num_uploads = uint32_t(palette_uploads.size());
+		const uint32_t first_instance = (base_clut_instance + 1) % CLUTInstances;
+		pgs_clut_descriptors(uploads, num_uploads, first_instance, CLUTInstances,
+		                     cmd.allocate_typed_constant_data<CLUTDescriptor>(0, 1, num_uploads));
+
+		cmd.begin_region("flush-palette-upload");
+
+		if (debug_markers)
+		{
+			for (size_t i = 0, n = palette_uploads.size(); i < n; i++)
+			{
+				PaletteUploadDescriptor &upload = palette_uploads[i];
+				insert_label(cmd, "Bank %u - 0x%x - %s - %u colors - CSA %u - CSM %u - COU/V %u, %u - bias %u, incoming %u",
+				             uint32_t(base_clut_instance + 1 + i) % CLUTInstances,
+				             uint32_t(upload.tex0.desc.CBP) * PGS_BLOCK_ALIGNMENT_BYTES,
+				             psm_to_str(uint32_t(upload.tex0.desc.CPSM)),
+				             ((uint32_t(upload.tex0.desc.PSM) == PSMT8 ||
+				               uint32_t(upload.tex0.desc.PSM) == PSMT8H) ? 256 : 16),
+				             uint32_t(upload.tex0.desc.CSA),
+				             uint32_t(upload.tex0.desc.CSM),
+				             upload.texclut.desc.COU * 16,
+				             upload.texclut.desc.COV,
+				             upload.csm2_x_bias, upload.incoming_clut_instance);
+			}
+		}
+
+		pgs_clut_batch_cursor cursor;
+		pgs_clut_batch batch;
+		pgs_clut_batches_begin(&cursor, uploads, first_instance, CLUTInstances);
+		while (pgs_clut_next_batch(&cursor, uploads, num_uploads, first_instance, CLUTInstances, &batch))
+		{
+			if (batch.hazard)
+				insert_label(cmd, "Hazard - incoming %u", batch.read_index);
+			cmd.push_constants(&batch, 0, 3 * sizeof(uint32_t));
+			if (debug_markers)
+				insert_label(cmd, "Split [%u, %u)", batch.wg_offset, batch.wg_offset + batch.count);
+			cmd.dispatch(1, 1, 1);
+			if (batch.barrier_after)
+			{
+				cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+				            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+			}
+		}
+
+		cmd.end_region();
+		cmd.set_specialization_constant_mask(0);
+	}
+
+	void flush_qword_fills(Cmd &clear_cmd)
+	{
+		size_t i = 0, n = qword_fills.size();
+		while (i < n)
+		{
+			const granite_buffer_handle &buffer = *qword_fills[i].buffer;
+			VkDeviceSize offset = qword_fills[i].offset;
+			VkDeviceSize size = 16;
+			for (i++; i < n && qword_fills[i].buffer == &buffer &&
+			          qword_fills[i].offset == offset + size; i++)
+				size += 16;
+			clear_cmd.fill_buffer(buffer, 0, offset, size);
+		}
+	}
+
+	void flush_qword_clears(Cmd &clear_cmd, const granite_buffer_handle &rebar, VkDeviceSize offset, uint32_t count,
+	                        uint32_t max_x)
+	{
+		clear_cmd.enable_subgroup_size_control(false);
+		clear_cmd.set_specialization_constant_mask(0);
+		clear_cmd.set_program(qword_clear_program);
+		clear_cmd.set_storage_buffer(0, 0, rebar, offset, count * sizeof(VkDeviceAddress));
+		clear_cmd.push_constants(&count, 0, sizeof(count));
+
+		uint32_t wgx = (count + 63) / 64;
+
+		if (wgx <= max_x)
+			clear_cmd.dispatch(wgx, 1, 1);
+		else
+			clear_cmd.dispatch(0xffff, (wgx + 0xfffe) / 0xffff, 1);
 	}
 };
 }

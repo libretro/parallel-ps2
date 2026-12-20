@@ -99,6 +99,10 @@ void pgs_clut_batches_begin(pgs_clut_batch_cursor *cursor, const pgs_palette_upl
 int pgs_clut_next_batch(pgs_clut_batch_cursor *cursor, const pgs_palette_upload *uploads, uint32_t count,
 	uint32_t first_instance, uint32_t instances, pgs_clut_batch *batch);
 
+/* Whether @upload, queued after @old with nothing read in between, makes
+ * @old's writes pointless: the same CLUT format, offset and size class. */
+int pgs_palette_upload_replaces(const pgs_palette_upload *upload, const pgs_palette_upload *old);
+
 #ifdef __cplusplus
 }
 }
