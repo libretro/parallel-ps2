@@ -3,7 +3,9 @@
  * dispatch_cache_read_only_depth, and dispatch_shading (with its
  * dispatch_shading_commands, dispatch_read_aliased_depth_passes,
  * dispatch_shading_indirect and use_dynamic_shading) and emit_copy_vram,
- * from git (before pgs_dispatch.c), on a stand-in for the renderer and
+ * and copy_blocks, dispatch_texture_analysis, upload_texture,
+ * sample_crtc_circuit and fastmad_deinterlace's recording, from git
+ * (before pgs_dispatch.c), on a stand-in for the renderer and
  * its command buffer; the registers read through the old Reg64
  * bitfields, the transfer registers through their old structs. */
 #pragma once
@@ -24,6 +26,8 @@
 #include "command_record.h"
 #include "buffer_create.h"
 #include "pipeline_build.h"
+#include "image_make.h"
+#include "object_cache.h"
 
 namespace Old
 {
@@ -127,6 +131,53 @@ struct Cmd
 		return static_cast<T *>(granite_cmdbuf_allocate_constant_data(c, set, binding, count * sizeof(T)));
 	}
 	void dispatch_indirect(const granite_buffer_handle &b, VkDeviceSize o) { dispatch_indirect(b.state.buffer, o); }
+	void fill_buffer(const granite_buffer_handle &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size)
+	{
+		granite_cmd_fill_buffer(c->table, c->cmd, dst.state.buffer, offset, size, value);
+	}
+	void copy_buffer(const granite_buffer_handle &dst, VkDeviceSize doff, const granite_buffer_handle &src,
+	                 VkDeviceSize soff, VkDeviceSize size)
+	{
+		granite_cmd_copy_buffer(c->table, c->cmd, dst.state.buffer, doff, src.state.buffer, soff, size);
+	}
+	void set_uniform_buffer(unsigned set, unsigned binding, const granite_buffer_handle &b, VkDeviceSize o,
+	                        VkDeviceSize r)
+	{
+		granite_cmdbuf_set_buffer(c, set, binding, b.state.buffer, b.cookie, o, r);
+	}
+	void set_texture(unsigned set, unsigned binding, const granite_image_handle &image)
+	{
+		granite_cmdbuf_set_image(c, set, binding, image.views.view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, image.cookie);
+	}
+	void set_storage_texture_level(unsigned set, unsigned binding, const granite_image_handle &image, unsigned level)
+	{
+		granite_cmdbuf_set_image(c, set, binding, granite_image_mip_view(&image, level), VK_IMAGE_LAYOUT_GENERAL,
+		                         image.cookie | (1u << 4) | level);
+	}
+	void image_barrier(const granite_image_handle &image, VkImageLayout old_layout, VkImageLayout new_layout,
+	                   VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+	                   VkAccessFlags2 dst_access)
+	{
+		granite_cmdbuf_image_barrier(c, image.state.image, image.state.info.levels, image.state.info.layers,
+		                             old_layout, new_layout, src_stage, src_access, dst_stage, dst_access);
+	}
+	/* (CommandBuffer::begin_render_pass with Device::request_render_pass,
+	 * for RenderPassInfo of one attachment) */
+	granite_object_caches *caches;
+	void begin_render_pass(const granite_image_handle &target, uint32_t clear, uint32_t store)
+	{
+		uint32_t format = uint32_t(target.state.info.format), samples = target.state.info.samples;
+		VkClearColorValue clear_color[4] = {};
+		granite_cmdbuf_begin_render_pass(c, target.framebuffer, target.compatible_render_pass,
+		                                 granite_caches_request_render_pass(caches, 1, &format, &samples, clear, 0,
+		                                                                    store, false),
+		                                 granite_image_width(&target, 0), granite_image_height(&target, 0), 1, clear,
+		                                 clear_color);
+	}
+	void end_render_pass() { granite_cmdbuf_end_render_pass(c); }
+	void set_opaque_sprite_state() { granite_cmdbuf_set_opaque_sprite_state(c); }
+	void set_scissor(const VkRect2D &r) { granite_cmdbuf_set_scissor(c, &r); }
+	void draw(uint32_t n) { granite_cmdbuf_draw(c, n, 1, 0, 0); }
 	void copy_buffer(VkBuffer dst, VkDeviceSize doff, VkBuffer src, VkDeviceSize soff, VkDeviceSize size)
 	{
 		granite_cmd_copy_buffer(c->table, c->cmd, dst, doff, src, soff, size);
@@ -157,6 +208,11 @@ struct Renderer
 	std::vector<CopyDescriptorPayload> pending_copies;
 	uint64_t dynamic_dispatches, dynamic_copies;
 	int (*fake_variant_missing)(granite_cmdbuf *, int);
+	/* copies, analysis, uploads, scanout */
+	const granite_buffer_handle *clut;
+	granite_program *sampler_feedback, *upload_programs[2], *sample_quad[2], *weave_quad;
+	std::vector<pgs_texture_analysis> texture_analysis;
+	struct BlockAllocation { const granite_buffer_handle *buffer; VkDeviceSize offset, padded_size; };
 	VkBuffer indirect;
 	VkDeviceSize indirect_offset;
 
@@ -790,6 +846,289 @@ struct Renderer
 
 		if (num_wgs)
 			cmd.dispatch(num_wgs, 1, 1);
+	}
+
+	static void copy_block_range(Cmd &cmd, const granite_buffer_handle &dst, const granite_buffer_handle &src,
+	                             VkDeviceSize offset, VkDeviceSize range, VkDeviceSize super_sampling_offset)
+	{
+		cmd.copy_buffer(dst, offset, src, offset, range);
+		if (super_sampling_offset)
+			cmd.fill_buffer(dst, 0, offset + super_sampling_offset, range);
+	}
+
+	void copy_blocks(Cmd &cmd, const granite_buffer_handle &dst, const granite_buffer_handle &src,
+	                 uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
+	                 uint32_t block_size)
+	{
+		pgs_range_merger merger;
+		uint64_t offset, range;
+		uint32_t bits;
+		unsigned bit = 0, run = 0;
+		size_t i;
+
+		pgs_range_merger_init(&merger);
+		for (i = first_word; i < num_words; i++)
+		{
+			bits = masks[i];
+			masks[i] = 0;
+			for (; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
+			{
+				run = pgs_bits_lowest_run(bits, &bit);
+				if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * block_size, VkDeviceSize(run) * block_size,
+				                      &offset, &range))
+					copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
+			}
+		}
+		if (pgs_range_merger_flush(&merger, &offset, &range))
+			copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
+	}
+
+	void dispatch_texture_analysis(Cmd &cmd, const pgs_render_pass &rp,
+	                               const BlockAllocation &states, const BlockAllocation &tex_infos)
+	{
+		cmd.enable_subgroup_size_control(false);
+		cmd.set_specialization_constant_mask(0);
+		cmd.set_program(sampler_feedback);
+		memcpy(cmd.allocate_typed_constant_data<pgs_texture_analysis>(1, 0, unsigned(texture_analysis.size())),
+		       texture_analysis.data(),
+		       texture_analysis.size() * sizeof(pgs_texture_analysis));
+
+		cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
+		cmd.set_uniform_buffer(0, BINDING_TEXTURE_INFO, *tex_infos.buffer, tex_infos.offset, tex_infos.padded_size);
+
+		uint32_t ssaa_sample_offset = 0;
+		for (uint32_t i = 0; i < rp.num_instances; i++)
+		{
+			uint32_t max_local_coord = 1u << rp.instances[i].sampling_rate_y_log2;
+			max_local_coord--;
+			max_local_coord <<= (PGS_RASTER_SUBSAMPLE_BITS - rp.instances[i].sampling_rate_y_log2);
+			ssaa_sample_offset = std::max<uint32_t>(ssaa_sample_offset, max_local_coord);
+		}
+
+		struct
+		{
+			uint32_t num_primitives;
+			uint32_t num_textures;
+			uint32_t ssaa_sample_offset;
+		} push = { rp.num_primitives, uint32_t(texture_analysis.size()), ssaa_sample_offset };
+		cmd.push_constants(&push, 0, sizeof(push));
+		cmd.dispatch((rp.num_primitives + 255) / 256, 1, 1);
+	}
+
+	struct TextureDescriptor
+	{
+		Reg64<TEX0Bits> tex0;
+		Reg64<MIPTBPBits> miptbp1_3;
+		Reg64<MIPTBPBits> miptbp4_6;
+		Reg64<TEXABits> texa;
+		Reg64<CLAMPBits> clamp;
+		uint32_t palette_bank;
+		uint32_t samples;
+		uint32_t latest_palette_bank;
+		uint64_t hash;
+		struct { uint32_t x, y; } rect;
+	};
+	struct UploadScratch { const granite_buffer_handle *buffer; VkDeviceSize offset, size; };
+	struct TextureUpload
+	{
+		const granite_image_handle *image;
+		TextureDescriptor desc;
+		UploadScratch scratch;
+		struct
+		{
+			const granite_buffer_handle *buffer;
+			VkDeviceSize offset;
+			VkDeviceSize size;
+			const granite_buffer_handle *indirect;
+			VkDeviceSize indirect_offset;
+		} indirection;
+		uint32_t base0; /* (rr5_render_texture_base's answer) */
+	};
+	bool upload_texture(Cmd &cmd, const TextureUpload &upload)
+	{
+		const TextureDescriptor &desc = upload.desc;
+		const granite_image_handle &img = *upload.image;
+		const UploadScratch &scratch = upload.scratch;
+
+		uint32_t levels = img.state.info.levels;
+		cmd.set_program(upload_programs[int(upload.desc.samples > 1)]);
+		if (scratch.buffer)
+			cmd.set_storage_buffer(0, 0, *scratch.buffer, scratch.offset, scratch.size);
+		else
+			cmd.set_storage_buffer(0, 0, *gpu_handle);
+		cmd.set_storage_buffer(0, BINDING_CLUT, *clut);
+
+		if (upload.desc.samples > 1 && scratch.buffer)
+			return false;
+
+		if (upload.indirection.buffer)
+			cmd.set_storage_buffer(0, 2, *upload.indirection.buffer, upload.indirection.offset, upload.indirection.size);
+		else
+			cmd.set_storage_buffer(0, 2, *gpu_handle);
+
+		pgs_upload_info info;
+		pgs_upload_info_init(desc.rect.x, desc.rect.y, desc.tex0.bits, desc.texa.bits, desc.clamp.bits, desc.palette_bank,
+		                     &info);
+		const uint32_t base0 = upload.base0;
+
+		cmd.enable_subgroup_size_control(false);
+		cmd.set_specialization_constant_mask(0xf);
+		cmd.set_specialization_constant(0, uint32_t(desc.tex0.desc.PSM));
+		cmd.set_specialization_constant(2, pgs_clut_upload_format(uint32_t(desc.tex0.desc.PSM), uint32_t(desc.tex0.desc.CPSM)));
+		cmd.set_specialization_constant(3, bool(upload.indirection.buffer));
+
+		if (scratch.buffer)
+			cmd.set_specialization_constant(1, uint32_t(8 * 1024 - 1));
+		else
+			cmd.set_specialization_constant(1, vram_size - 1);
+
+		for (uint32_t level = 0; level < levels; level++)
+		{
+			pgs_upload_level_source(level, base0, desc.tex0.bits, desc.miptbp1_3.bits, desc.miptbp4_6.bits,
+			                        &info.addr_block, &info.stride_block);
+			info.width = granite_image_width(&img, level);
+			info.height = granite_image_height(&img, level);
+
+			if (debug_markers)
+			{
+				insert_label(cmd,
+				             "%s mip %u%s - 0x%x - %s - %u x %u (stride %u) + (%u, %u) - CPSM %s - CSA %u - bank %u / %u - %016llx",
+				             (scratch.buffer ? "CPU" : "GPU"),
+				             level, upload.desc.samples > 1 ? " (SSAA)" : "",
+				             info.addr_block * PGS_BLOCK_ALIGNMENT_BYTES,
+				             psm_to_str(uint32_t(desc.tex0.desc.PSM)),
+				             info.width, info.height, info.stride_block * PGS_BUFFER_WIDTH_SCALE,
+				             info.off_x, info.off_y,
+				             psm_to_str(uint32_t(desc.tex0.desc.CPSM)),
+				             uint32_t(desc.tex0.desc.CSA),
+				             desc.palette_bank, desc.latest_palette_bank,
+				             static_cast<unsigned long long>(desc.hash));
+
+				insert_label(cmd, "  AEM: %u, TA0: 0x%x, TA1: 0x%x", info.aem, info.ta0, info.ta1);
+			}
+
+			cmd.set_storage_texture_level(0, 1, img, level);
+			cmd.push_constants(&info, 0, sizeof(info));
+
+			if (upload.indirection.buffer)
+				cmd.dispatch_indirect(*upload.indirection.indirect, upload.indirection.indirect_offset);
+			else
+				cmd.dispatch((info.width + 7) / 8, (info.height + 7) / 8, img.state.info.layers);
+
+			if (levels > 1)
+				pgs_upload_info_next_level(&info, desc.clamp.bits);
+		}
+
+		cmd.set_specialization_constant_mask(0);
+		return true;
+	}
+
+	struct SamplingRect
+	{
+		VkExtent2D valid_extent;
+		VkExtent2D image_extent;
+		uint32_t phase_offset;
+		uint32_t phase_stride;
+	};
+	void sample_crtc_circuit(Cmd &cmd, const granite_image_handle &img, const DISPFBBits &dispfb,
+	                         const SamplingRect &rect, uint32_t super_samples,
+	                         uint32_t scale_x_log2, uint32_t scale_y_log2, bool filtered,
+	                         const granite_image_handle *promoted)
+	{
+		cmd.image_barrier(img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+		                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+		                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+		uint32_t clear = 0;
+		if (memcmp(&rect.valid_extent, &rect.image_extent, sizeof(VkExtent2D)) != 0)
+			clear = 1u << 0;
+		cmd.begin_render_pass(img, clear, 1u << 0);
+
+		cmd.set_opaque_sprite_state();
+		cmd.set_program(sample_quad[promoted ? 1 : 0]);
+		if (promoted)
+			cmd.set_texture(0, 0, *promoted);
+		else
+			cmd.set_storage_buffer(0, 0, *gpu_handle);
+
+		VkExtent2D valid_extent = rect.valid_extent;
+		if (super_samples > 1)
+		{
+			valid_extent.width <<= scale_x_log2;
+			valid_extent.height <<= scale_y_log2;
+		}
+		cmd.set_scissor({{ 0, 0 }, valid_extent });
+
+		cmd.set_specialization_constant_mask(0x7);
+		cmd.set_specialization_constant(0, uint32_t(dispfb.PSM));
+		cmd.set_specialization_constant(1, vram_size - 1);
+		cmd.set_specialization_constant(2, super_samples);
+
+		struct Registers
+		{
+			uint32_t fbp;
+			uint32_t fbw;
+			uint32_t dbx;
+			uint32_t dby;
+			uint32_t phase;
+			uint32_t phase_stride;
+		} push = {};
+
+		push.fbp = uint32_t(dispfb.page(vram_size));
+		push.fbw = uint32_t(dispfb.FBW);
+		push.dbx = uint32_t(dispfb.DBX);
+		push.dby = uint32_t(dispfb.DBY);
+		push.phase = rect.phase_offset;
+		push.phase_stride = rect.phase_stride | (scale_x_log2 << 16) | (scale_y_log2 << 20) |
+		                    (uint32_t(filtered) << 24);
+		cmd.push_constants(&push, 0, sizeof(push));
+
+		cmd.draw(3);
+
+		cmd.end_render_pass();
+	}
+
+	struct VSyncInfo
+	{
+		uint32_t phase;
+		uint32_t deinterlace;
+		VkImageLayout dst_layout;
+		VkPipelineStageFlags2 dst_stage;
+		VkAccessFlags2 dst_access;
+	};
+	/* (fastmad_deinterlace, its image already acquired) */
+	void fastmad_deinterlace(Cmd &cmd, const granite_image_handle &deinterlaced, const granite_image_handle *const *fields,
+	                         const VSyncInfo &vsync)
+	{
+		cmd.image_barrier(deinterlaced, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+		                  0, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+		cmd.begin_region("deinterlace");
+
+		cmd.begin_render_pass(deinterlaced, 0, 1u << 0);
+		cmd.set_opaque_sprite_state();
+		cmd.set_program(weave_quad);
+
+		struct Push
+		{
+			uint32_t phase;
+			uint32_t height_minus_1;
+			uint32_t method;
+		} push = { vsync.phase, granite_image_height(&deinterlaced, 0) - 1, uint32_t(vsync.deinterlace) };
+
+		cmd.push_constants(&push, 0, sizeof(push));
+
+		for (int i = 0; i < 4; i++)
+			cmd.set_texture(0, i, *fields[i]);
+
+		cmd.draw(3);
+		cmd.end_render_pass();
+
+		cmd.image_barrier(deinterlaced, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, vsync.dst_layout,
+		                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		                  vsync.dst_stage, vsync.dst_access);
+
+		cmd.end_region();
 	}
 };
 }

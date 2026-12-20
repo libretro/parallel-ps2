@@ -48,6 +48,9 @@ void granite_cmd_image_barriers(const struct VulkanDeviceTable *table, VkCommand
 void granite_cmd_copy_buffer(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkBuffer dst,
 	VkDeviceSize dst_offset, VkBuffer src, VkDeviceSize src_offset, VkDeviceSize size);
 
+void granite_cmd_fill_buffer(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkBuffer dst,
+	VkDeviceSize offset, VkDeviceSize size, uint32_t value);
+
 /* @src in TRANSFER_SRC_OPTIMAL to @dst in TRANSFER_DST_OPTIMAL */
 void granite_cmd_copy_image(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkImage dst, VkImage src,
 	const VkOffset3D *dst_offset, const VkOffset3D *src_offset, const VkExtent3D *extent,

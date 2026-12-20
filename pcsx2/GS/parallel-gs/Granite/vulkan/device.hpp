@@ -349,6 +349,11 @@ public:
 	{
 		return pipeline_builder;
 	}
+	/* (render passes asked for by the C recording passes) */
+	granite_object_caches *get_object_caches()
+	{
+		return &caches;
+	}
 	const granite_cmdbuf_hooks &get_cmdbuf_hooks() const
 	{
 		return cmdbuf_hooks;

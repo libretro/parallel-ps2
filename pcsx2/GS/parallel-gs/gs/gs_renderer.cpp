@@ -1916,7 +1916,7 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 	uint32_t qword_blocks = (num_blocks + 127) / 128;
 
 	analysis = {};
-	analysis.flags = TextureAnalysis::ENABLED_BIT;
+	analysis.flags = PGS_TEXTURE_ANALYSIS_ENABLED_BIT;
 	analysis.block_stride_layers = horiz_blocks;
 	analysis.block_stride_layers |= upload.image->state.info.layers << 16u;
 
@@ -1998,43 +1998,12 @@ void GSRenderer::end_host_write_vram_access()
 
 /* A range of host and GPU VRAM copied, and with @super_sampling_offset
  * (not 0) its super-sampling state, that far on, cleared */
-static void copy_block_range(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
-                             VkDeviceSize offset, VkDeviceSize range, VkDeviceSize super_sampling_offset)
-{
-	cmd.copy_buffer(dst, offset, src, offset, range);
-	if (super_sampling_offset)
-		cmd.fill_buffer(dst, 0, offset + super_sampling_offset, range);
-}
-
 void GSRenderer::copy_blocks(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &dst, const Vulkan::Buffer &src,
                              uint32_t *masks, size_t first_word, size_t num_words, bool invalidate_super_sampling,
                              uint32_t block_size)
 {
-	pgs_range_merger merger;
-	VkDeviceSize offset, range;
-	uint32_t bits;
-	unsigned bit = 0, run = 0;
-	size_t i;
-
-	/* The masks walked in order, run by run of set bits, so a linear
-	 * merger joins what touches; each word cleared once walked. A range
-	 * the merger hands out is copied, and its super-sampling state, which
-	 * the CPU's pixels clobber, invalidated. */
-	pgs_range_merger_init(&merger);
-	for (i = first_word; i < num_words; i++)
-	{
-		bits = masks[i];
-		masks[i] = 0;
-		for (; bits; bits &= ~(run == 32 ? UINT32_MAX : ((1u << run) - 1u) << bit))
-		{
-			run = pgs_bits_lowest_run(bits, &bit);
-			if (pgs_range_merger_push(&merger, VkDeviceSize(i * 32 + bit) * block_size, VkDeviceSize(run) * block_size,
-			                      &offset, &range))
-				copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
-		}
-	}
-	if (pgs_range_merger_flush(&merger, &offset, &range))
-		copy_block_range(cmd, dst, src, offset, range, invalidate_super_sampling ? vram_size : 0);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_copy_blocks(&ctx, &dst, &src, masks, first_word, num_words, invalidate_super_sampling, block_size);
 }
 
 void GSRenderer::flush_host_vram_copy(uint32_t *block_masks, size_t num_words)
@@ -2371,6 +2340,8 @@ pgs_dispatch_ctx GSRenderer::dispatch_ctx(Vulkan::CommandBuffer *cmd) const
 		};
 	}
 	ctx.user = const_cast<GSRenderer *>(this);
+	ctx.clut = buffers.clut.get();
+	ctx.caches = device->get_object_caches();
 	return ctx;
 }
 
@@ -3047,35 +3018,11 @@ void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const Ren
                                            const Vulkan::BufferBlockAllocation &states,
                                            const Vulkan::BufferBlockAllocation &tex_infos)
 {
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(0);
-	cmd.set_program(shaders.sampler_feedback);
-	memcpy(cmd.allocate_typed_constant_data<TextureAnalysis>(1, 0, texture_analysis.size()),
-	       texture_analysis.data(),
-	       texture_analysis.size() * sizeof(TextureAnalysis));
-
-	/* The pass's state vectors and texture descriptions as triangle setup
-	 * and the shading have them, not copied again */
-	cmd.set_uniform_buffer(0, BINDING_STATE_VECTORS, *states.buffer, states.offset, states.padded_size);
-	cmd.set_uniform_buffer(0, BINDING_TEXTURE_INFO, *tex_infos.buffer, tex_infos.offset, tex_infos.padded_size);
-
-	uint32_t ssaa_sample_offset = 0;
-	for (uint32_t i = 0; i < rp.num_instances; i++)
-	{
-		uint32_t max_local_coord = 1u << rp.instances[i].sampling_rate_y_log2;
-		max_local_coord--;
-		max_local_coord <<= (PGS_RASTER_SUBSAMPLE_BITS - rp.instances[i].sampling_rate_y_log2);
-		ssaa_sample_offset = std::max<uint32_t>(ssaa_sample_offset, max_local_coord);
-	}
-
-	struct
-	{
-		uint32_t num_primitives;
-		uint32_t num_textures;
-		uint32_t ssaa_sample_offset;
-	} push = { rp.num_primitives, uint32_t(texture_analysis.size()), ssaa_sample_offset };
-	cmd.push_constants(&push, 0, sizeof(push));
-	cmd.dispatch((rp.num_primitives + 255) / 256, 1, 1);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const pgs_buffer_range state_range = { states.buffer.get(), states.offset, states.padded_size };
+	const pgs_buffer_range tex_info_range = { tex_infos.buffer.get(), tex_infos.offset, tex_infos.padded_size };
+	pgs_dispatch_texture_analysis(&ctx, &rp, shaders.sampler_feedback, texture_analysis.data(),
+	                              uint32_t(texture_analysis.size()), &state_range, &tex_info_range);
 }
 
 /* The CLUT format an upload pipeline is built for: upload.comp reads it
@@ -3084,86 +3031,27 @@ void GSRenderer::dispatch_texture_analysis(Vulkan::CommandBuffer &cmd, const Ren
 void GSRenderer::upload_texture(const TextureUpload &upload)
 {
 	const TextureDescriptor &desc = upload.desc;
-	const Vulkan::Image &img = *upload.image;
-	const Scratch &scratch = upload.scratch;
-	Vulkan::CommandBuffer &cmd = *direct_cmd;
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd.get());
+	pgs_texture_upload_source source;
 
-	uint32_t levels = img.state.info.levels;
-	cmd.set_program(upload_programs[int(upload.desc.samples > 1)]);
-	if (scratch.buffer)
-		cmd.set_storage_buffer(0, 0, *scratch.buffer, scratch.offset, scratch.size);
-	else
-		cmd.set_storage_buffer(0, 0, *buffers.gpu);
-	cmd.set_storage_buffer(0, BINDING_CLUT, *buffers.clut);
-
-	if (upload.desc.samples > 1 && scratch.buffer)
-	{
-		LOGE("CPU scratch upload with super-sampling should never happen ...\n");
-		return;
-	}
-
-	if (upload.indirection.buffer)
-		cmd.set_storage_buffer(0, 2, *upload.indirection.buffer, upload.indirection.offset, upload.indirection.size);
-	else
-		cmd.set_storage_buffer(0, 2, *buffers.gpu);
-
-	// The upload shader's registers (pgs_util.c).
-	static_assert(sizeof(pgs_upload_info) == 15 * sizeof(uint32_t), "the upload shader's registers");
-	pgs_upload_info info;
-	pgs_upload_info_init(desc.rect.x, desc.rect.y, desc.tex0.bits, desc.texa.bits, desc.clamp.bits, desc.palette_bank,
-	                     &info);
-	const uint32_t base0 = uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width));
-
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(0xf);
-	cmd.set_specialization_constant(0, uint32_t(desc.tex0.desc.PSM));
-	cmd.set_specialization_constant(2, pgs_clut_upload_format(uint32_t(desc.tex0.desc.PSM), uint32_t(desc.tex0.desc.CPSM)));
-	cmd.set_specialization_constant(3, bool(upload.indirection.buffer));
-
-	// Makes it feasible to handle REGION_CLAMP where we only access one page, but at an offset.
-	if (scratch.buffer)
-		cmd.set_specialization_constant(1, PageSize - 1);
-	else
-		cmd.set_specialization_constant(1, vram_size - 1);
-
-	for (uint32_t level = 0; level < levels; level++)
-	{
-		pgs_upload_level_source(level, base0, desc.tex0.bits, desc.miptbp1_3.bits, desc.miptbp4_6.bits,
-		                        &info.addr_block, &info.stride_block);
-		info.width = granite_image_width(&img, level);
-		info.height = granite_image_height(&img, level);
-
-		if (device->consumes_debug_markers())
-		{
-			insert_label(cmd,
-			             "%s mip %u%s - 0x%x - %s - %u x %u (stride %u) + (%u, %u) - CPSM %s - CSA %u - bank %u / %u - %016llx",
-			             (scratch.buffer ? "CPU" : "GPU"),
-			             level, upload.desc.samples > 1 ? " (SSAA)" : "",
-			             info.addr_block * PGS_BLOCK_ALIGNMENT_BYTES,
-			             pgs_psm_name(uint32_t(desc.tex0.desc.PSM)),
-			             info.width, info.height, info.stride_block * PGS_BUFFER_WIDTH_SCALE,
-			             info.off_x, info.off_y,
-			             pgs_psm_name(uint32_t(desc.tex0.desc.CPSM)),
-			             uint32_t(desc.tex0.desc.CSA),
-			             desc.palette_bank, desc.latest_palette_bank,
-			             static_cast<unsigned long long>(desc.hash));
-
-			insert_label(cmd, "  AEM: %u, TA0: 0x%x, TA1: 0x%x", info.aem, info.ta0, info.ta1);
-		}
-
-		cmd.set_storage_texture_level(0, 1, img, level);
-		cmd.push_constants(&info, 0, sizeof(info));
-
-		if (upload.indirection.buffer)
-			cmd.dispatch_indirect(*upload.indirection.indirect, upload.indirection.indirect_offset);
-		else
-			cmd.dispatch((info.width + 7) / 8, (info.height + 7) / 8, img.state.info.layers);
-
-		if (levels > 1)
-			pgs_upload_info_next_level(&info, desc.clamp.bits);
-	}
-
-	cmd.set_specialization_constant_mask(0);
+	source.image = upload.image.get();
+	source.tex0 = desc.tex0.bits;
+	source.texa = desc.texa.bits;
+	source.clamp = desc.clamp.bits;
+	source.miptbp1_3 = desc.miptbp1_3.bits;
+	source.miptbp4_6 = desc.miptbp4_6.bits;
+	source.rect_x = desc.rect.x;
+	source.rect_y = desc.rect.y;
+	source.base0 = uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width));
+	source.palette_bank = desc.palette_bank;
+	source.latest_palette_bank = desc.latest_palette_bank;
+	source.samples = desc.samples;
+	source.hash = desc.hash;
+	source.scratch = { upload.scratch.buffer.get(), upload.scratch.offset, upload.scratch.size };
+	source.indirection = { upload.indirection.buffer.get(), upload.indirection.offset, upload.indirection.size };
+	source.indirect = upload.indirection.indirect.get();
+	source.indirect_offset = upload.indirection.indirect_offset;
+	pgs_dispatch_upload_texture(&ctx, upload_programs[int(desc.samples > 1)], &source);
 }
 
 void GSRenderer::init_luts()
@@ -3491,78 +3379,20 @@ void GSRenderer::sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::I
                                      uint32_t scale_x_log2, uint32_t scale_y_log2, bool filtered,
                                      const Vulkan::Image *promoted)
 {
-	// A kept image was sampled by the previous merge; order that read
-	// before this write.
-	cmd.image_barrier(img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-	                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-	                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-
-	Vulkan::RenderPassInfo rp_info;
-	rp_info.num_color_attachments = 1;
-	rp_info.color_attachments[0] = &img;
-	rp_info.store_attachments = 1u << 0;
-	if (memcmp(&rect.valid_extent, &rect.image_extent, sizeof(VkExtent2D)) != 0)
-		rp_info.clear_attachments = 1u << 0;
-	cmd.begin_render_pass(rp_info);
-
-	cmd.set_opaque_sprite_state();
-	cmd.set_program(sample_quad[promoted ? 1 : 0]);
-	if (promoted)
-		cmd.set_texture(0, 0, *promoted);
-	else
-		cmd.set_storage_buffer(0, 0, *buffers.gpu);
-
-	VkExtent2D valid_extent = rect.valid_extent;
-	if (super_samples > 1)
-	{
-		valid_extent.width <<= scale_x_log2;
-		valid_extent.height <<= scale_y_log2;
-	}
-	cmd.set_scissor({{ 0, 0 }, valid_extent });
-
-	cmd.set_specialization_constant_mask(0x7);
-	cmd.set_specialization_constant(0, uint32_t(dispfb.PSM));
-	cmd.set_specialization_constant(1, vram_size - 1);
-	cmd.set_specialization_constant(2, super_samples);
-
-	struct Registers
-	{
-		uint32_t fbp;
-		uint32_t fbw;
-		uint32_t dbx;
-		uint32_t dby;
-		uint32_t phase;
-		uint32_t phase_stride;
-	} push = {};
-
-	push.fbp = uint32_t(dispfb.page(vram_size));
-	push.fbw = uint32_t(dispfb.FBW);
-	push.dbx = uint32_t(dispfb.DBX);
-	push.dby = uint32_t(dispfb.DBY);
-	push.phase = rect.phase_offset;
-	// The upper half of phase_stride carries the per-axis scanout scale
-	// log2s (X in bits 16..19, Y in bits 20..23) and the tent filter flag
-	// (bit 24) so the push layout (and the serialized reflection for it)
-	// stays unchanged.
-	push.phase_stride = rect.phase_stride | (scale_x_log2 << 16) | (scale_y_log2 << 20) |
-	                    (uint32_t(filtered) << 24);
-	cmd.push_constants(&push, 0, sizeof(push));
-
-	cmd.draw(3);
-
-	cmd.end_render_pass();
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_sample_crtc_circuit(&ctx, sample_quad[0], sample_quad[1], &img, pgs_reg_bits(dispfb), &rect,
+	                                 super_samples, scale_x_log2, scale_y_log2, filtered, promoted);
 }
 
 GSRenderer::SamplingRect GSRenderer::compute_circuit_rect(const PrivRegisterState &priv, uint32_t phase,
                                                           const DISPLAYBits &display, bool force_progressive,
                                                           const Vulkan::Image *promoted)
 {
-	// (pgs_scanout.c, laid out as SamplingRect)
-	static_assert(sizeof(SamplingRect) == sizeof(pgs_sampling_rect), "SamplingRect is pgs_sampling_rect");
+	// (pgs_scanout.c)
 	SamplingRect rect;
 	pgs_circuit_rect(priv.smode2.INT, priv.smode2.FFMD, force_progressive, phase, pgs_reg_bits(display),
 	                 promoted ? granite_image_width(promoted, 0) : 0, promoted ? granite_image_height(promoted, 0) : 0,
-	                 reinterpret_cast<pgs_sampling_rect *>(&rect));
+	                 &rect);
 	return rect;
 }
 
@@ -3812,8 +3642,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 
 		SamplingRect rect = compute_circuit_rect(priv, phase, *display[c], force_progressive, promoted[c]);
 		phase_offset[c] = rect.phase_offset;
-		image_info.width = rect.image_extent.width;
-		image_info.height = rect.image_extent.height;
+		image_info.width = rect.image_width;
+		image_info.height = rect.image_height;
 
 		if (image_info.width && image_info.height)
 		{
@@ -4150,39 +3980,12 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 	acquire_scanout_image(deinterlaced, image_info, vsync.recycle);
 	device->set_name(*deinterlaced, "Deinterlaced");
 
-	cmd.image_barrier(*deinterlaced, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-	                  0, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-
-	cmd.begin_region("deinterlace");
-
-	Vulkan::RenderPassInfo rp_info = {};
-	rp_info.num_color_attachments = 1;
-	rp_info.color_attachments[0] = deinterlaced.get();
-	rp_info.store_attachments = 1u << 0;
-	cmd.begin_render_pass(rp_info);
-	cmd.set_opaque_sprite_state();
-	cmd.set_program(weave_quad);
-
-	struct Push
-	{
-		uint32_t phase;
-		uint32_t height_minus_1;
-		uint32_t method;
-	} push = { vsync.phase, granite_image_height(deinterlaced.get(), 0) - 1, uint32_t(vsync.deinterlace) };
-
-	cmd.push_constants(&push, 0, sizeof(push));
-
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	const granite_image_handle *fields[4];
 	for (int i = 0; i < 4; i++)
-		cmd.set_texture(0, i, *static_cast<Vulkan::Image *>(vsync_fields.field[i].image));
-
-	cmd.draw(3);
-	cmd.end_render_pass();
-
-	cmd.image_barrier(*deinterlaced, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, vsync.dst_layout,
-	                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-	                  vsync.dst_stage, vsync.dst_access);
-
-	cmd.end_region();
+		fields[i] = static_cast<const Vulkan::Image *>(vsync_fields.field[i].image);
+	pgs_dispatch_weave(&ctx, weave_quad, deinterlaced.get(), fields, vsync.phase, uint32_t(vsync.deinterlace),
+	                   vsync.dst_layout, vsync.dst_stage, vsync.dst_access);
 	return deinterlaced;
 }
 }

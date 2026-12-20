@@ -388,17 +388,8 @@ private:
 		} indirection;
 	};
 
-	struct TextureAnalysis
-	{
-		VkDeviceAddress indirect_dispatch_va;
-		VkDeviceAddress indirect_workgroups_va;
-		VkDeviceAddress indirect_bitmask_va;
-		uvec2 size_minus_1;
-		uint32_t base_xy;
-		uint32_t block_stride_layers;
-		uint32_t flags;
-		enum { ENABLED_BIT = 1 << 0 };
-	};
+	/* (pgs_dispatch.h) */
+	typedef pgs_texture_analysis TextureAnalysis;
 	static_assert(sizeof(TextureAnalysis) % 16 == 0, "Unaligned TextureAnalysis");
 	static_assert(offsetof(TextureAnalysis, base_xy) == 32 &&
 	              offsetof(TextureAnalysis, block_stride_layers) == 36 &&
@@ -523,13 +514,8 @@ private:
 
 	void flush_rendering(const RenderPass &rp, uint32_t instance, uint32_t base_primitive, uint32_t num_primitives);
 
-	struct SamplingRect
-	{
-		VkExtent2D valid_extent;
-		VkExtent2D image_extent;
-		uint32_t phase_offset;
-		uint32_t phase_stride;
-	};
+	/* (pgs_scanout.h) */
+	typedef pgs_sampling_rect SamplingRect;
 
 	void sample_crtc_circuit(Vulkan::CommandBuffer &cmd, const Vulkan::Image &img,
 	                         const DISPFBBits &dispfb, const SamplingRect &rect, uint32_t super_samples,

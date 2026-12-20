@@ -103,7 +103,7 @@ public:
 	}
 	void fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size)
 	{
-		state.table->vkCmdFillBuffer(state.cmd, dst.state.buffer, offset, size, value);
+		granite_cmd_fill_buffer(state.table, state.cmd, dst.state.buffer, offset, size, value);
 	}
 	void copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
 	                 VkDeviceSize size)

@@ -102,6 +102,55 @@ void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *, unsigned set, unsi
 	s_constant_size = size_t(size);
 	return s_constants.data();
 }
+void granite_cmd_fill_buffer(const struct VulkanDeviceTable *, VkCommandBuffer, VkBuffer dst, VkDeviceSize o,
+                             VkDeviceSize size, uint32_t value)
+{
+	put(13); put(uint64_t(uintptr_t(dst))); put(o); put(size); put(value);
+}
+void granite_cmdbuf_image_barrier(granite_cmdbuf *, VkImage image, uint32_t levels, uint32_t layers,
+	VkImageLayout old_layout, VkImageLayout new_layout, VkPipelineStageFlags2 a, VkAccessFlags2 b,
+	VkPipelineStageFlags2 cc, VkAccessFlags2 d)
+{
+	put(14); put(uint64_t(uintptr_t(image))); put(levels); put(layers); put(old_layout); put(new_layout);
+	put(a); put(b); put(cc); put(d);
+}
+const granite_cached_render_pass *granite_caches_request_render_pass(granite_object_caches *caches,
+	uint32_t num_color, const uint32_t *formats, const uint32_t *samples, uint32_t clear_mask, uint32_t load_mask,
+	uint32_t store_mask, int compatible)
+{
+	put(15); put(uint64_t(uintptr_t(caches))); put(num_color);
+	for (uint32_t i = 0; i < num_color; i++) { put(formats[i]); put(samples[i]); }
+	put(clear_mask); put(load_mask); put(store_mask); put(uint64_t(compatible));
+	return reinterpret_cast<const granite_cached_render_pass *>(uintptr_t(0x9000 + clear_mask * 16 + store_mask));
+}
+void granite_cmdbuf_begin_render_pass(granite_cmdbuf *, VkFramebuffer fb, const granite_cached_render_pass *compat,
+	const granite_cached_render_pass *actual, uint32_t w, uint32_t h, uint32_t n, uint32_t clear,
+	const VkClearColorValue *color)
+{
+	put(16); put(uint64_t(uintptr_t(fb))); put(uint64_t(uintptr_t(compat))); put(uint64_t(uintptr_t(actual)));
+	put(w); put(h); put(n); put(clear);
+	for (uint32_t i = 0; i < n; i++) for (int k = 0; k < 4; k++) put(color[i].uint32[k]);
+}
+void granite_cmdbuf_end_render_pass(granite_cmdbuf *) { put(17); }
+void granite_cmdbuf_set_scissor(granite_cmdbuf *, const VkRect2D *r)
+{
+	put(18); put(uint32_t(r->offset.x)); put(uint32_t(r->offset.y)); put(r->extent.width); put(r->extent.height);
+}
+void granite_cmdbuf_set_image(granite_cmdbuf *, unsigned set, unsigned binding, VkImageView view, VkImageLayout layout,
+	uint64_t cookie)
+{
+	put(19); put(set); put(binding); put(uint64_t(uintptr_t(view))); put(layout); put(cookie);
+}
+void granite_cmdbuf_draw(granite_cmdbuf *c, uint32_t a, uint32_t b, uint32_t cc, uint32_t d)
+{
+	put(20); put(a); put(b); put(cc); put(d); snapshot(c);
+}
+void granite_cmdbuf_set_opaque_sprite_state(granite_cmdbuf *c)
+{
+	put(21);
+	memset(&c->pipeline_state.static_state.state, 0, sizeof(c->pipeline_state.static_state.state));
+	c->pipeline_state.static_state.state.write_mask = ~0u;
+}
 void granite_cmd_copy_buffer(const struct VulkanDeviceTable *, VkCommandBuffer, VkBuffer dst, VkDeviceSize doff,
                              VkBuffer src, VkDeviceSize soff, VkDeviceSize size)
 {
@@ -134,7 +183,20 @@ int main()
 	static VertexPosition pos[240];
 	static VertexAttribute attr[240];
 	static StateVector states[16];
-	static granite_program programs[6];
+	static granite_program programs[12];
+	static granite_image_handle images[8];
+	for (unsigned i = 0; i < 8; i++)
+	{
+		memset(static_cast<void *>(&images[i]), 0, sizeof(images[i]));
+		images[i].state.image = (VkImage)(uintptr_t)(0x2000 + i);
+		images[i].cookie = 500 + 32 * i;
+		images[i].views.view = (VkImageView)(uintptr_t)(0x3000 + i);
+		images[i].framebuffer = (VkFramebuffer)(uintptr_t)(0x4000 + i);
+		images[i].compatible_render_pass = reinterpret_cast<const granite_cached_render_pass *>(uintptr_t(0x5000 + i));
+	}
+	static uint32_t masks_old[256], masks_new[256];
+	static pgs_texture_analysis analysis[64];
+	static granite_object_caches *const fake_caches = reinterpret_cast<granite_object_caches *>(uintptr_t(0x6000));
 	static granite_buffer_handle handles[8];
 	for (unsigned i = 0; i < 8; i++)
 	{
@@ -143,12 +205,12 @@ int main()
 		handles[i].state.info.size = 0x10000u * (i + 1);
 		handles[i].cookie = 77 + i;
 	}
-	unsigned per_pass[6] = {};
+	unsigned per_pass[11] = {};
 	uint64_t dynamic_seen = 0;
 	static const uint32_t zpsms[] = { 0, 1, 2, 3, 10, 5, 7 }; /* (ZBUF PSM fields: Z32, Z24, Z16, Z16S and others) */
 	unsigned cases = 0;
 
-	for (unsigned run = 0; run < 20000; run++)
+	for (unsigned run = 0; run < 30000; run++)
 	{
 		pgs_render_pass rp;
 		memset(&rp, 0, sizeof(rp));
@@ -226,7 +288,7 @@ int main()
 		vram.state.buffer = o.gpu;
 		vram.state.info.size = o.gpu_size;
 
-		const unsigned which = rnd_n(6);
+		const unsigned which = rnd_n(11);
 		const uint32_t instance = rnd_n(rp.num_instances);
 		uint32_t base_primitive = rnd_n(rp.num_primitives);
 		uint32_t num_primitives = 1 + rnd_n(rp.num_primitives);
@@ -329,6 +391,92 @@ int main()
 				order[0] = 0;
 		}
 		const uint64_t variant_seed = (uint64_t(rnd()) << 32) | rnd();
+
+		/* copy blocks: random masks (empty, full and partial words) */
+		const size_t num_words = rnd_n(256), first_word = rnd_n(num_words + 1);
+		for (unsigned i = 0; i < 256; i++)
+		{
+			const unsigned k = rnd_n(4);
+			masks_old[i] = k == 0 ? 0 : k == 1 ? UINT32_MAX : rnd() & rnd();
+		}
+		memcpy(masks_new, masks_old, sizeof(masks_old));
+		const int invalidate_ss = int(rnd_n(2));
+		const uint32_t block_size = rnd_n(2) ? 256u : 8192u;
+
+		/* analyses and their bindings */
+		o.clut = &handles[6];
+		o.sampler_feedback = &programs[6];
+		o.upload_programs[0] = &programs[7];
+		o.upload_programs[1] = &programs[8];
+		o.sample_quad[0] = &programs[9];
+		o.sample_quad[1] = &programs[10];
+		o.weave_quad = &programs[11];
+		o.texture_analysis.resize(rnd_n(64));
+		for (size_t i = 0; i < o.texture_analysis.size(); i++)
+		{
+			for (unsigned b = 0; b < sizeof(analysis[i]); b++)
+				reinterpret_cast<uint8_t *>(&analysis[i])[b] = uint8_t(rnd());
+			o.texture_analysis[i] = analysis[i];
+		}
+		const Old::Renderer::BlockAllocation states_alloc = { &handles[4], rnd() & ~255u, 1u + rnd_n(65536) };
+		const Old::Renderer::BlockAllocation tex_alloc = { &handles[5], rnd() & ~255u, 1u + rnd_n(65536) };
+
+		/* an upload: random registers, levels and sources */
+		granite_image_handle &up_img = images[0];
+		up_img.state.info.width = 1 + rnd_n(1024);
+		up_img.state.info.height = 1 + rnd_n(1024);
+		up_img.state.info.levels = 1 + rnd_n(7);
+		up_img.state.info.layers = 1 + rnd_n(4);
+		up_img.views.mip_view_count = rnd_n(2) ? up_img.state.info.levels : 0;
+		for (unsigned l = 0; l < 7; l++)
+			up_img.views.mip_views[l] = (VkImageView)(uintptr_t)(0x7000 + l);
+		Old::Renderer::TextureUpload up;
+		memset(static_cast<void *>(&up), 0, sizeof(up));
+		up.image = &up_img;
+		up.desc.tex0.bits = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.miptbp1_3.bits = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.miptbp4_6.bits = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.texa.bits = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.clamp.bits = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.palette_bank = rnd_n(64);
+		up.desc.latest_palette_bank = rnd_n(64);
+		up.desc.samples = rnd_n(2) ? 1 : 1u << rnd_n(4);
+		up.desc.hash = (uint64_t(rnd()) << 32) | rnd();
+		up.desc.rect.x = rnd_n(2048);
+		up.desc.rect.y = rnd_n(2048);
+		up.base0 = rnd_n(16384);
+		if (rnd_n(2))
+			up.scratch = { &handles[4], rnd() & ~255u, 8192 };
+		if (rnd_n(2))
+			up.indirection = { &handles[5], rnd() & ~255u, 1u + rnd_n(4096), &handles[7], rnd() & ~63u };
+
+		/* scanout: a circuit image, maybe promoted, and the fields */
+		granite_image_handle &target = images[1];
+		target.state.info.width = 1 + rnd_n(2048);
+		target.state.info.height = 1 + rnd_n(2048);
+		target.state.info.levels = 1;
+		target.state.info.layers = 1;
+		target.state.info.format = VkFormat(rnd_n(3) ? 37 : 44);
+		target.state.info.samples = VkSampleCountFlagBits(1);
+		const uint64_t dispfb = (uint64_t(rnd()) << 32) | rnd();
+		Reg64<DISPFBBits> dispfb_reg(dispfb);
+		pgs_sampling_rect rect;
+		rect.valid_width = rnd_n(1024);
+		rect.valid_height = rnd_n(1024);
+		rect.image_width = rnd_n(2) ? rect.valid_width : rnd_n(1024);
+		rect.image_height = rnd_n(2) ? rect.valid_height : rnd_n(1024);
+		rect.phase_offset = rnd_n(4);
+		rect.phase_stride = rnd_n(4);
+		Old::Renderer::SamplingRect old_rect = { { rect.valid_width, rect.valid_height },
+		                                         { rect.image_width, rect.image_height },
+		                                         rect.phase_offset, rect.phase_stride };
+		const uint32_t super_samples = 1u << rnd_n(4);
+		const uint32_t scale_x = rnd_n(3), scale_y = rnd_n(3);
+		const int filtered = int(rnd_n(2));
+		const granite_image_handle *promoted = rnd_n(2) ? &images[2] : nullptr;
+		const granite_image_handle *fields[4] = { &images[3], &images[4], &images[5], &images[6] };
+		Old::Renderer::VSyncInfo vsync = { rnd_n(4), rnd_n(4), VkImageLayout(rnd_n(8)), VkPipelineStageFlags2(rnd()),
+		                                   VkAccessFlags2(rnd()) };
 		const uint32_t depth_psm = rnd_n(2) ? PSMZ24 : PSMZ16;
 		std::vector<uint64_t> logs[2];
 		uint32_t masks[2][PGS_MAX_RENDER_PASS_INSTANCES];
@@ -346,6 +494,7 @@ int main()
 			if (side == 0)
 			{
 				Old::Cmd cmd = { &c };
+				cmd.caches = fake_caches;
 				switch (which)
 				{
 				case 0: o.dispatch_triangle_setup(cmd, rp, masks[0]); break;
@@ -360,6 +509,17 @@ int main()
 					o.emit_copy_vram(cmd, order, num_order, prepare_only != 0);
 					dynamic = o.dynamic_copies;
 					break;
+				case 6:
+					o.copy_blocks(cmd, handles[0], handles[1], masks_old, first_word, num_words, invalidate_ss != 0,
+					              block_size);
+					break;
+				case 7: o.dispatch_texture_analysis(cmd, rp, states_alloc, tex_alloc); break;
+				case 8: dynamic = o.upload_texture(cmd, up); break;
+				case 9:
+					o.sample_crtc_circuit(cmd, target, dispfb_reg.desc, old_rect, super_samples, scale_x, scale_y,
+					                      filtered != 0, promoted);
+					break;
+				case 10: o.fastmad_deinterlace(cmd, target, fields, vsync); break;
 				}
 			}
 			else
@@ -388,6 +548,8 @@ int main()
 				ctx.work_list_super_sample_offset = o.work_list_super_sample.offset;
 				ctx.variant_missing = o.variant_running ? ctx_variant_missing : nullptr;
 				ctx.user = nullptr;
+				ctx.clut = o.clut;
+				ctx.caches = fake_caches;
 				switch (which)
 				{
 				case 0: pgs_dispatch_triangle_setup(&ctx, &rp, &programs[0], masks[1]); break;
@@ -401,6 +563,49 @@ int main()
 						o.use_bda ? nullptr : o.copy_source_buffer(o.pending_copies[order[0]]), o.vram_copy_atomics,
 						o.vram_copy_payloads, prepare_only));
 					break;
+				case 6:
+					pgs_dispatch_copy_blocks(&ctx, &handles[0], &handles[1], masks_new, first_word, num_words,
+					                         invalidate_ss, block_size);
+					break;
+				case 7:
+				{
+					const pgs_buffer_range sr = { states_alloc.buffer, states_alloc.offset, states_alloc.padded_size };
+					const pgs_buffer_range tr = { tex_alloc.buffer, tex_alloc.offset, tex_alloc.padded_size };
+					pgs_dispatch_texture_analysis(&ctx, &rp, o.sampler_feedback, analysis,
+					                              uint32_t(o.texture_analysis.size()), &sr, &tr);
+					break;
+				}
+				case 8:
+				{
+					pgs_texture_upload_source src;
+					src.image = up.image;
+					src.tex0 = up.desc.tex0.bits;
+					src.texa = up.desc.texa.bits;
+					src.clamp = up.desc.clamp.bits;
+					src.miptbp1_3 = up.desc.miptbp1_3.bits;
+					src.miptbp4_6 = up.desc.miptbp4_6.bits;
+					src.rect_x = up.desc.rect.x;
+					src.rect_y = up.desc.rect.y;
+					src.base0 = up.base0;
+					src.palette_bank = up.desc.palette_bank;
+					src.latest_palette_bank = up.desc.latest_palette_bank;
+					src.samples = up.desc.samples;
+					src.hash = up.desc.hash;
+					src.scratch = { up.scratch.buffer, up.scratch.offset, up.scratch.size };
+					src.indirection = { up.indirection.buffer, up.indirection.offset, up.indirection.size };
+					src.indirect = up.indirection.indirect;
+					src.indirect_offset = up.indirection.indirect_offset;
+					dynamic = uint64_t(pgs_dispatch_upload_texture(&ctx, o.upload_programs[up.desc.samples > 1], &src));
+					break;
+				}
+				case 9:
+					pgs_dispatch_sample_crtc_circuit(&ctx, o.sample_quad[0], o.sample_quad[1], &target, dispfb, &rect,
+					                                 super_samples, scale_x, scale_y, filtered, promoted);
+					break;
+				case 10:
+					pgs_dispatch_weave(&ctx, o.weave_quad, &target, fields, vsync.phase, vsync.deinterlace,
+					                   vsync.dst_layout, vsync.dst_stage, vsync.dst_access);
+					break;
 				}
 			}
 			snapshot(&c);
@@ -411,12 +616,14 @@ int main()
 		CHECK(logs[0] == logs[1], "run %u (pass %u): the recordings differ (%zu against %zu entries)", run, which,
 		      logs[1].size(), logs[0].size());
 		CHECK(!memcmp(masks[0], masks[1], sizeof(masks[0])), "run %u: opaque masks differ", run);
+		CHECK(!memcmp(masks_old, masks_new, sizeof(masks_old)), "run %u: block masks left differ", run);
 		cases++;
 		per_pass[which]++;
 	}
 	CHECK(dynamic_seen != 0, "no dynamic shading or copy taken");
 	printf("pgsdispatch: %u passes recorded as before (%u triangle setup, %u single-sample heuristic, %u binning, "
-	       "%u read-only depth, %u shading, %u VRAM transfers)\n", cases, per_pass[0], per_pass[1], per_pass[2],
-	       per_pass[3], per_pass[4], per_pass[5]);
+	       "%u read-only depth, %u shading, %u VRAM transfers, %u block copies, %u texture analyses, %u uploads, "
+	       "%u CRTC circuits, %u weaves)\n", cases, per_pass[0], per_pass[1], per_pass[2], per_pass[3], per_pass[4],
+	       per_pass[5], per_pass[6], per_pass[7], per_pass[8], per_pass[9], per_pass[10]);
 	return 0;
 }
