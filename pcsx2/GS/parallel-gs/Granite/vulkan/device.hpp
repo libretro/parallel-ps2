@@ -37,6 +37,7 @@
 #include "context.h"
 #include "buffer_pool.hpp"
 #include "buffer_block.h"
+#include "frame.h"
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -448,6 +449,8 @@ private:
 	/* Until no command buffer is outstanding. */
 	void wait_drained();
 
+	/* A frame context (frame.c), and the command buffers submitted in it
+	 * that wait for the queue's next flush. */
 	struct PerFrame
 	{
 		PerFrame(Device *device, unsigned index);
@@ -455,79 +458,30 @@ private:
 		void operator=(const PerFrame &) = delete;
 		PerFrame(const PerFrame &) = delete;
 
-		bool wait(uint64_t timeout);
-		void begin();
-		void trim_command_pools();
-
-		Device &device;
-		unsigned frame_index;
-		const VulkanDeviceTable &table;
-		Managers &managers;
-
-		/* A command pool a thread index, a queue: num_cmd_pools of each,
-		 * made with the frame (zeroed, so one not made deinits as
-		 * nothing). */
-		granite_command_pool *cmd_pools[QUEUE_INDEX_COUNT] = {};
-		unsigned num_cmd_pools = 0;
-		VkSemaphore timeline_semaphores[QUEUE_INDEX_COUNT] = {};
-		uint64_t timeline_fences[QUEUE_INDEX_COUNT] = {};
-
-		/* (buffer_block.c) */
-		granite_block_list ubo_blocks = {};
-		granite_block_list staging_blocks = {};
-
-		std::vector<VkFence> wait_and_recycle_fences;
-
-		/* What was handed back through Device::deferred, kept as the
-		 * lists' own nodes (taken whole, in order): nothing is copied out
-		 * of them until the frame retires it. */
-		struct Retired
-		{
-			granite_deferred_node *head = nullptr;
-			granite_deferred_node **tail = &head;
-		};
-
-		Retired destroyed_framebuffers;
-		Retired destroyed_image_views;
-		Retired destroyed_buffer_views;
-		Retired destroyed_images;
-		Retired destroyed_buffers;
-		Retired destroyed_descriptor_pools;
+		granite_frame state;
 		std::vector<CommandBufferHandle> submissions[QUEUE_INDEX_COUNT];
-		/* (the waits' own, pushed here on the submitting thread) */
-		std::vector<VkSemaphore> recycled_semaphores;
-		Retired handed_back_semaphores;
-		Retired destroyed_semaphores;
-
-		bool in_destructor = false;
 	};
 	/* What any thread hands back for deletion or recycling: pushed
 	 * without a lock, and filed into the frame that is current when the
-	 * frame advances (drain_deferred). An item filed a frame late is
+	 * frame advances (granite_frame_drain). An item filed a frame late is
 	 * deleted a frame late, which is always safe. Declared before
 	 * per_frame, so it outlives the frames that drain it as they go. */
-	struct Deferred
+	struct HandedBack
 	{
-		/* (deferred_list.c: each holding values of one type, copied in) */
-		granite_deferred_list destroyed_framebuffers;
-		granite_deferred_list destroyed_image_views;
-		granite_deferred_list destroyed_buffer_views;
-		granite_deferred_list destroyed_images;
-		granite_deferred_list destroyed_buffers;
-		granite_deferred_list destroyed_descriptor_pools;
-		granite_deferred_list recycled_semaphores;
-		granite_deferred_list destroyed_semaphores;
-		Deferred();
-		~Deferred();
-		Deferred(const Deferred &) = delete;
-		void operator=(const Deferred &) = delete;
+		granite_handed_back lists;
+		HandedBack()
+		{
+			granite_handed_back_init(&lists);
+		}
+		~HandedBack()
+		{
+			granite_handed_back_free(&lists);
+		}
+		HandedBack(const HandedBack &) = delete;
+		void operator=(const HandedBack &) = delete;
 	} deferred;
-	/* Files everything handed back so far into @f. Called where the
-	 * frame advances, in wait_idle, and by a frame as it is destroyed. */
-	void drain_deferred(PerFrame &f);
-	static void take_deferred(granite_deferred_list &list, PerFrame::Retired &retired);
-	template <typename T, typename F>
-	static void retire_deferred(granite_deferred_list &list, PerFrame::Retired &retired, F &&func);
+	/* (what the frames work with: filled as they are made) */
+	granite_frame_device frame_device = {};
 
 	// The per frame structure must be destroyed after
 	// the hashmap data structures below, so it must be declared before.

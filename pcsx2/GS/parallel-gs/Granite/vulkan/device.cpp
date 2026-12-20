@@ -589,7 +589,7 @@ void Device::init_stock_samplers()
 void Device::request_block(granite_buffer_block &block, VkDeviceSize size, bool staging)
 {
 	if (!granite_buffer_block_request(&block_host, &block, size, staging ? &managers.staging : &managers.ubo,
-	                                  staging ? &frame().staging_blocks : &frame().ubo_blocks))
+	                                  staging ? &frame().state.staging_blocks : &frame().state.ubo_blocks))
 		LOGE("No room to keep a used upload block: let go early.\n");
 }
 
@@ -691,7 +691,7 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 	VkSemaphore timeline_semaphore = data.timeline_semaphore;
 	uint64_t timeline_value = ++data.current_timeline;
 	VkQueue queue = queue_info.queues[physical_type];
-	frame().timeline_fences[physical_type] = data.current_timeline;
+	frame().state.timeline_fences[physical_type] = data.current_timeline;
 
 	// Add external wait semaphores.
 	granite_batch_reset(&batch);
@@ -721,7 +721,7 @@ void Device::submit_empty_inner(QueueIndices physical_type, InternalFence *fence
 /* (a binary semaphore waited on goes back to the frame's pool) */
 void Device::recycle_waited_semaphore(void *frame, VkSemaphore semaphore)
 {
-	static_cast<PerFrame *>(frame)->recycled_semaphores.push_back(semaphore);
+	granite_frame_push_recycled_semaphore(&static_cast<PerFrame *>(frame)->state, semaphore);
 }
 
 void Device::emit_implicit_sync_to_queues(QueueIndices physical_type)
@@ -871,7 +871,7 @@ void Device::submit_queue(QueueIndices physical_type, InternalFence *fence,
 	uint64_t timeline_value = ++data.current_timeline;
 
 	VkQueue queue = queue_info.queues[physical_type];
-	frame().timeline_fences[physical_type] = data.current_timeline;
+	frame().state.timeline_fences[physical_type] = data.current_timeline;
 
 	granite_batch_reset(&batch);
 	if (!granite_queue_waits_flush(&data.waits, &batch, recycle_waited_semaphore, &frame()))
@@ -925,7 +925,7 @@ void Device::end_frame_nolock()
 			InternalFence fence = {};
 			submit_queue(i, &fence);
 			if (fence.fence != VK_NULL_HANDLE)
-				frame().wait_and_recycle_fences.push_back(fence.fence);
+				granite_frame_push_fence(&frame().state, fence.fence);
 			queue_data[i].need_fence = false;
 
 			VK_ASSERT(queue_data[i].waits.count == 0);
@@ -959,7 +959,7 @@ CommandBufferHandle Device::request_command_buffer_for_thread(unsigned thread_in
 CommandBufferHandle Device::request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type)
 {
 	auto physical_type = get_physical_queue_type(type);
-	auto cmd = granite_command_pool_request(&frame().cmd_pools[physical_type][thread_index]);
+	auto cmd = granite_command_pool_request(&frame().state.cmd_pools[physical_type][thread_index]);
 
 	VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1013,9 +1013,9 @@ void Device::deinit_timeline_semaphores()
 	// Make sure we don't accidentally try to wait for these after we destroy the semaphores.
 	for (auto &frame : per_frame)
 	{
-		for (auto &fence : frame->timeline_fences)
+		for (auto &fence : frame->state.timeline_fences)
 			fence = 0;
-		for (auto &timeline : frame->timeline_semaphores)
+		for (auto &timeline : frame->state.timeline_semaphores)
 			timeline = VK_NULL_HANDLE;
 	}
 }
@@ -1033,6 +1033,15 @@ void Device::init_frame_contexts(unsigned count)
 	// Clear out caches which might contain stale data from now on.
 	per_frame.clear();
 
+	frame_device.device = device;
+	frame_device.table = table;
+	frame_device.sync = &managers.sync;
+	frame_device.memory = &managers.memory;
+	frame_device.ubo = &managers.ubo;
+	frame_device.staging = &managers.staging;
+	frame_device.handed_back = &deferred.lists;
+	frame_device.timeline = ext.vk12_features.timelineSemaphore;
+
 	for (unsigned i = 0; i < count; i++)
 	{
 		auto frame = std::unique_ptr<PerFrame>(new PerFrame(this, i));
@@ -1043,151 +1052,71 @@ void Device::init_frame_contexts(unsigned count)
 }
 
 Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
-    : device(*device_)
-    , frame_index(frame_index_)
-    , table(device_->get_device_table())
-    , managers(device_->managers)
 {
-	const unsigned count = device_->num_thread_indices;
-	num_cmd_pools = count;
+	uint32_t families[QUEUE_INDEX_COUNT];
+	VkSemaphore timelines[QUEUE_INDEX_COUNT];
 	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
 	{
-		timeline_semaphores[i] = device.queue_data[i].timeline_semaphore;
-		cmd_pools[i] = static_cast<granite_command_pool *>(calloc(count, sizeof(granite_command_pool)));
-		if (!cmd_pools[i])
-		{
-			LOGE("Failed to allocate the frame's command pools.\n");
-			continue;
-		}
-		for (unsigned j = 0; j < count; j++)
-			granite_command_pool_init(&cmd_pools[i][j], device_->get_device(), device_->queue_info.family_indices[i],
-			                          table.vkCreateCommandPool, table.vkDestroyCommandPool,
-			                          table.vkAllocateCommandBuffers, table.vkFreeCommandBuffers,
-			                          table.vkResetCommandPool, table.vkTrimCommandPool);
+		families[i] = device_->queue_info.family_indices[i];
+		timelines[i] = device_->queue_data[i].timeline_semaphore;
 	}
-
-	/* What a frame hands back when it retires, with room for a busy
-	 * frame's worth: draining into these during play never grows them */
-	if (!granite_block_list_init(&ubo_blocks, 64) || !granite_block_list_init(&staging_blocks, 256))
-		LOGE("No room for a frame's upload blocks.\n");
+	granite_frame_init(&state, &device_->frame_device, frame_index_, device_->num_thread_indices, families, timelines);
+	/* (room for a busy frame's submissions) */
 	for (auto &queue_submissions : submissions)
 		queue_submissions.reserve(64);
-	wait_and_recycle_fences.reserve(64);
-	recycled_semaphores.reserve(64);
 }
 
-Device::Deferred::Deferred()
+Device::PerFrame::~PerFrame()
 {
-	granite_deferred_list_init(&destroyed_framebuffers, sizeof(VkFramebuffer), alignof(VkFramebuffer));
-	granite_deferred_list_init(&destroyed_image_views, sizeof(VkImageView), alignof(VkImageView));
-	granite_deferred_list_init(&destroyed_buffer_views, sizeof(VkBufferView), alignof(VkBufferView));
-	granite_deferred_list_init(&destroyed_images, sizeof(granite_retired_image), alignof(granite_retired_image));
-	granite_deferred_list_init(&destroyed_buffers, sizeof(granite_retired_buffer), alignof(granite_retired_buffer));
-	granite_deferred_list_init(&destroyed_descriptor_pools, sizeof(VkDescriptorPool), alignof(VkDescriptorPool));
-	granite_deferred_list_init(&recycled_semaphores, sizeof(VkSemaphore), alignof(VkSemaphore));
-	granite_deferred_list_init(&destroyed_semaphores, sizeof(VkSemaphore), alignof(VkSemaphore));
+	granite_frame_deinit(&state);
 }
-
-Device::Deferred::~Deferred()
-{
-	granite_deferred_list_free(&destroyed_framebuffers);
-	granite_deferred_list_free(&destroyed_image_views);
-	granite_deferred_list_free(&destroyed_buffer_views);
-	granite_deferred_list_free(&destroyed_images);
-	granite_deferred_list_free(&destroyed_buffers);
-	granite_deferred_list_free(&destroyed_descriptor_pools);
-	granite_deferred_list_free(&recycled_semaphores);
-	granite_deferred_list_free(&destroyed_semaphores);
-}
-
-/* A deferred list taken whole and linked after what the frame has
- * already: its nodes, not copies of their values. */
-void Device::take_deferred(granite_deferred_list &list, PerFrame::Retired &retired)
-{
-	granite_deferred_node *n = granite_deferred_list_take(&list);
-	if (!n)
-		return;
-	*retired.tail = n;
-	while (n->next)
-		n = n->next;
-	retired.tail = &n->next;
-}
-
-/* Each value to @func, in the order taken, its node given back. */
-template <typename T, typename F>
-void Device::retire_deferred(granite_deferred_list &list, PerFrame::Retired &retired, F &&func)
-{
-	granite_deferred_node *n = retired.head;
-	while (n)
-	{
-		granite_deferred_node *next = n->next;
-		func(*static_cast<T *>(granite_deferred_list_value(&list, n)));
-		granite_deferred_list_release(&list, n);
-		n = next;
-	}
-	retired.head = nullptr;
-	retired.tail = &retired.head;
-}
-
-void Device::drain_deferred(PerFrame &f)
-{
-	take_deferred(deferred.destroyed_framebuffers, f.destroyed_framebuffers);
-	take_deferred(deferred.destroyed_image_views, f.destroyed_image_views);
-	take_deferred(deferred.destroyed_buffer_views, f.destroyed_buffer_views);
-	take_deferred(deferred.destroyed_images, f.destroyed_images);
-	take_deferred(deferred.destroyed_buffers, f.destroyed_buffers);
-	take_deferred(deferred.destroyed_descriptor_pools, f.destroyed_descriptor_pools);
-	take_deferred(deferred.recycled_semaphores, f.handed_back_semaphores);
-	take_deferred(deferred.destroyed_semaphores, f.destroyed_semaphores);
-}
-
 
 /* Handed back without a lock (Device::deferred), from any thread. */
 void Device::destroy_image_view(VkImageView view)
 {
 	if (view != VK_NULL_HANDLE)
-		granite_deferred_list_push(&deferred.destroyed_image_views, &view);
+		granite_deferred_list_push(&deferred.lists.image_views, &view);
 }
 
 void Device::destroy_buffer_view(granite_buffer_view &view)
 {
 	if (view.view != VK_NULL_HANDLE)
-		granite_deferred_list_push(&deferred.destroyed_buffer_views, &view.view);
+		granite_deferred_list_push(&deferred.lists.buffer_views, &view.view);
 	view.view = VK_NULL_HANDLE;
 	view.cookie = 0;
 }
 
 void Device::destroy_semaphore(VkSemaphore semaphore)
 {
-	granite_deferred_list_push(&deferred.destroyed_semaphores, &semaphore);
+	granite_deferred_list_push(&deferred.lists.semaphores, &semaphore);
 }
 
 void Device::recycle_semaphore(VkSemaphore semaphore)
 {
-	granite_deferred_list_push(&deferred.recycled_semaphores, &semaphore);
+	granite_deferred_list_push(&deferred.lists.recycled_semaphores, &semaphore);
 }
 
 /* One push each: the object and its memory go together. */
 void Device::destroy_image(VkImage image, const gs_vk_alloc_t &alloc)
 {
 	const granite_retired_image retired = { image, alloc };
-	granite_deferred_list_push(&deferred.destroyed_images, &retired);
+	granite_deferred_list_push(&deferred.lists.images, &retired);
 }
 
 void Device::destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc)
 {
 	const granite_retired_buffer retired = { buffer, alloc };
-	granite_deferred_list_push(&deferred.destroyed_buffers, &retired);
+	granite_deferred_list_push(&deferred.lists.buffers, &retired);
 }
 
 void Device::destroy_descriptor_pool(VkDescriptorPool desc_pool)
 {
-	granite_deferred_list_push(&deferred.destroyed_descriptor_pools, &desc_pool);
+	granite_deferred_list_push(&deferred.lists.descriptor_pools, &desc_pool);
 }
 
 void Device::destroy_framebuffer(VkFramebuffer framebuffer)
 {
-	granite_deferred_list_push(&deferred.destroyed_framebuffers, &framebuffer);
+	granite_deferred_list_push(&deferred.lists.framebuffers, &framebuffer);
 }
 
 void Device::wait_idle()
@@ -1200,7 +1129,7 @@ void Device::wait_idle_nolock()
 {
 	if (!per_frame.empty())
 	{
-		drain_deferred(frame());
+		granite_frame_drain(&frame().state);
 		end_frame_nolock();
 	}
 
@@ -1220,8 +1149,8 @@ void Device::wait_idle_nolock()
 	clear_pool(managers.staging);
 	for (auto &frame : per_frame)
 	{
-		granite_block_list_clear(&frame->ubo_blocks);
-		granite_block_list_clear(&frame->staging_blocks);
+		granite_block_list_clear(&frame->state.ubo_blocks);
+		granite_block_list_clear(&frame->state.staging_blocks);
 	}
 
 
@@ -1230,8 +1159,8 @@ void Device::wait_idle_nolock()
 
 	for (auto &frame : per_frame)
 	{
-		frame->begin();
-		frame->trim_command_pools();
+		granite_frame_begin(&frame->state);
+		granite_frame_trim(&frame->state);
 	}
 
 	{
@@ -1253,7 +1182,7 @@ void Device::next_frame_context()
 {
 	DRAIN_FRAME_LOCK();
 
-	drain_deferred(frame());
+	granite_frame_drain(&frame().state);
 	// Flush the frame here as we might have pending staging command buffers from init stage.
 	end_frame_nolock();
 
@@ -1268,7 +1197,7 @@ void Device::next_frame_context()
 
 	promote_read_write_caches_to_read_only();
 
-	frame().begin();
+	granite_frame_begin(&frame().state);
 }
 
 void Device::add_frame_counter_nolock()
@@ -1301,126 +1230,6 @@ void Device::wait_drained()
 			return;
 		}
 		retro_eventcount_commit_wait(&lock.drained, key);
-	}
-}
-
-void Device::PerFrame::trim_command_pools()
-{
-	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-		if (cmd_pools[i])
-			for (unsigned j = 0; j < num_cmd_pools; j++)
-				granite_command_pool_trim(&cmd_pools[i][j]);
-}
-
-bool Device::PerFrame::wait(uint64_t timeout)
-{
-	VkDevice vkdevice = device.get_device();
-	bool has_timeline = true;
-
-	for (auto &sem : timeline_semaphores)
-	{
-		if (sem == VK_NULL_HANDLE)
-		{
-			has_timeline = false;
-			break;
-		}
-	}
-
-	if (device.get_device_features().vk12_features.timelineSemaphore && has_timeline)
-	{
-		VkSemaphoreWaitInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
-		VkSemaphore sems[QUEUE_INDEX_COUNT];
-		uint64_t values[QUEUE_INDEX_COUNT];
-		for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-		{
-			if (timeline_fences[i])
-			{
-				sems[info.semaphoreCount] = timeline_semaphores[i];
-				values[info.semaphoreCount] = timeline_fences[i];
-				info.semaphoreCount++;
-			}
-		}
-
-		if (info.semaphoreCount)
-		{
-			info.pSemaphores = sems;
-			info.pValues = values;
-
-			if (table.vkWaitSemaphores(vkdevice, &info, timeout) != VK_SUCCESS)
-				return false;
-		}
-	}
-
-	// If we're using timeline semaphores, these paths should never be hit (or only for swapchain maintenance1).
-	if (!wait_and_recycle_fences.empty())
-	{
-
-		if (table.vkWaitForFences(vkdevice, wait_and_recycle_fences.size(), wait_and_recycle_fences.data(), VK_TRUE, timeout) != VK_SUCCESS)
-			return false;
-		table.vkResetFences(vkdevice, wait_and_recycle_fences.size(), wait_and_recycle_fences.data());
-		for (auto &fence : wait_and_recycle_fences)
-			granite_sync_pool_recycle_fence(&managers.sync, fence);
-		wait_and_recycle_fences.clear();
-	}
-
-	return true;
-}
-
-void Device::PerFrame::begin()
-{
-	VkDevice vkdevice = device.get_device();
-
-	wait(UINT64_MAX);
-
-	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-		if (cmd_pools[i])
-			for (unsigned j = 0; j < num_cmd_pools; j++)
-				granite_command_pool_begin(&cmd_pools[i][j]);
-
-	granite_block_list_recycle(&ubo_blocks, &device.managers.ubo);
-	granite_block_list_recycle(&staging_blocks, &device.managers.staging);
-
-	Deferred &d = device.deferred;
-	retire_deferred<VkFramebuffer>(d.destroyed_framebuffers, destroyed_framebuffers,
-	                [&](VkFramebuffer framebuffer) { table.vkDestroyFramebuffer(vkdevice, framebuffer, nullptr); });
-	retire_deferred<VkImageView>(d.destroyed_image_views, destroyed_image_views,
-	                [&](VkImageView view) { table.vkDestroyImageView(vkdevice, view, nullptr); });
-	retire_deferred<VkBufferView>(d.destroyed_buffer_views, destroyed_buffer_views,
-	                [&](VkBufferView view) { table.vkDestroyBufferView(vkdevice, view, nullptr); });
-	retire_deferred<granite_retired_image>(d.destroyed_images, destroyed_images, [&](granite_retired_image &image) {
-		granite_device_allocator_destroy_image(&managers.memory, &image);
-	});
-	retire_deferred<granite_retired_buffer>(d.destroyed_buffers, destroyed_buffers, [&](granite_retired_buffer &buffer) {
-		granite_device_allocator_destroy_buffer(&managers.memory, &buffer);
-	});
-	retire_deferred<VkSemaphore>(d.destroyed_semaphores, destroyed_semaphores,
-	                [&](VkSemaphore semaphore) { table.vkDestroySemaphore(vkdevice, semaphore, nullptr); });
-	retire_deferred<VkDescriptorPool>(d.destroyed_descriptor_pools, destroyed_descriptor_pools,
-	                [&](VkDescriptorPool pool) { table.vkDestroyDescriptorPool(vkdevice, pool, nullptr); });
-	for (auto &semaphore : recycled_semaphores)
-		granite_sync_pool_recycle_semaphore(&managers.sync, semaphore);
-	recycled_semaphores.clear();
-	retire_deferred<VkSemaphore>(d.recycled_semaphores, handed_back_semaphores,
-	                [&](VkSemaphore semaphore) { granite_sync_pool_recycle_semaphore(&managers.sync, semaphore); });
-}
-
-Device::PerFrame::~PerFrame()
-{
-	in_destructor = true;
-	/* Anything handed back since the last drain, from the caches torn
-	 * down after the device's own destructor, is deleted here. */
-	device.drain_deferred(*this);
-	begin();
-	/* (emptied by begin: their room) */
-	granite_block_list_free(&ubo_blocks);
-	granite_block_list_free(&staging_blocks);
-	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-	{
-		if (!cmd_pools[i])
-			continue;
-		for (unsigned j = 0; j < num_cmd_pools; j++)
-			granite_command_pool_deinit(&cmd_pools[i][j]);
-		free(cmd_pools[i]);
 	}
 }
 

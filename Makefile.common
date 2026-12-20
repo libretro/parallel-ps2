@@ -667,6 +667,7 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/render_pass.c \
 	$(GRANITE_DIR)/vulkan/buffer_pool.c \
 	$(GRANITE_DIR)/vulkan/buffer_block.c \
+	$(GRANITE_DIR)/vulkan/frame.c \
 	$(GRANITE_DIR)/vulkan/descriptor_set.c \
 	$(GRANITE_DIR)/vulkan/pipeline_layout.c \
 	$(GRANITE_DIR)/vulkan/pipeline_hash.c \
