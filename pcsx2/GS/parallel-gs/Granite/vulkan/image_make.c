@@ -25,6 +25,8 @@
 
 #include "image_make.h"
 #include "image_create.h"
+#include "object_cache.h"
+#include "render_pass.h"
 #include "memory_select.h"
 #include "../util/logging.h"
 
@@ -145,4 +147,31 @@ int granite_image_make_views(VkDevice device, const struct VulkanDeviceTable *ta
 fail:
 	granite_image_views_destroy(device, table, views);
 	return 0;
+}
+
+void granite_image_handle_init(granite_image_handle *handle, const granite_handle_owner *owner, uint64_t cookie,
+	const struct granite_image *state, const struct granite_image_views *views,
+	struct granite_object_caches *caches)
+{
+	const struct granite_image_info *info = &state->info;
+	memset(handle, 0, sizeof(*handle));
+	retro_atomic_int_init(&handle->refs, 1);
+	handle->cookie = cookie;
+	handle->owner = owner;
+	handle->state = *state;
+	handle->views = *views;
+
+	if (views->view != VK_NULL_HANDLE && (info->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && info->levels == 1 &&
+	    info->layers == 1)
+	{
+		/* (a compatible pass: any clear, load and store) */
+		const uint32_t format = (uint32_t)info->format;
+		const uint32_t samples = (uint32_t)info->samples;
+		handle->compatible_render_pass =
+			granite_caches_request_render_pass(caches, 1, &format, &samples, 0, 0, 0, 1);
+		if (handle->compatible_render_pass)
+			handle->framebuffer = granite_framebuffer_create(caches->device, caches->table,
+			                                                 handle->compatible_render_pass->render_pass, views->view,
+			                                                 info->width, info->height);
+	}
 }

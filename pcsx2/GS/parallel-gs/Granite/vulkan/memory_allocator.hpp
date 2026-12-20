@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "buffer_create.h"
 #include "vulkan_headers.h"
 #include "vulkan_common.hpp"
 #include "memory_allocator.h"
@@ -58,6 +59,6 @@ using MemoryAccessFlags = uint32_t;
 typedef granite_heap_budget HeapBudget;
 
 // Avoid cross-dependency in header.
-class Buffer;
+typedef ::granite_buffer_handle Buffer; /* (buffer_create.h) */
 
 }

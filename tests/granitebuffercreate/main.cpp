@@ -11,6 +11,7 @@
 #include <vector>
 #include "buffer_create.h"
 #include "image_make.h"
+#include "object_cache.h"
 #include "reference.hpp"
 
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
@@ -164,6 +165,19 @@ extern "C" void VKAPI_CALL fake_memory_properties2(VkPhysicalDevice, VkPhysicalD
 }
 extern "C" {
 PFN_vkGetPhysicalDeviceMemoryProperties2 pcsx2_vkGetPhysicalDeviceMemoryProperties2 = fake_memory_properties2;
+}
+
+/* (image_make.c's handle init links against these; never reached here) */
+extern "C" const granite_cached_render_pass *granite_caches_request_render_pass(granite_object_caches *, uint32_t,
+                                                                               const uint32_t *, const uint32_t *,
+                                                                               uint32_t, uint32_t, uint32_t, int)
+{
+	return nullptr;
+}
+extern "C" VkFramebuffer granite_framebuffer_create(VkDevice, const struct VulkanDeviceTable *, VkRenderPass, VkImageView,
+                                                    uint32_t, uint32_t)
+{
+	return VK_NULL_HANDLE;
 }
 
 static unsigned warnings;

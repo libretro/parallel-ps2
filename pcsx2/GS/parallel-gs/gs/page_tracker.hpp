@@ -112,7 +112,7 @@ public:
 	                                       uint32_t csa_mask, uint32_t clut_instance,
 	                                       granite_hash hash, Vulkan::ImageHandle image)
 	{
-		const uint32_t layers = image->get_create_info().layers;
+		const uint32_t layers = image->state.info.layers;
 		return static_cast<UploadStrategy>(pgs_page_tracker_register_cached_texture(
 				&t, level_rects, num_levels, csa_mask, clut_instance, hash, image.release(), layers));
 	}

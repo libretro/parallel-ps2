@@ -118,15 +118,10 @@ class Device
 public:
 	// Device-based objects which need to poke at internal data structures when their lifetimes end.
 	// Don't want to expose a lot of internal guts to make this work.
-	friend class Buffer;
-	friend struct BufferDeleter;
-	friend class Image;
-	friend struct ImageDeleter;
 	friend class CommandBuffer;
 	friend struct CommandBufferDeleter;
 	friend class BindlessDescriptorPool;
 	friend struct BindlessDescriptorPoolDeleter;
-	friend class Cookie;
 	friend class Texture;
 
 	Device();
@@ -394,6 +389,9 @@ private:
 	DeviceFeatures ext;
 	bool debug_marker_sensitive = false;
 	granite_pipeline_builder pipeline_builder = {};
+	granite_handle_owner handle_owner = {};
+	static void retire_buffer(void *self, granite_buffer_handle *handle);
+	static void retire_image(void *self, granite_image_handle *handle);
 	granite_cmdbuf_hooks cmdbuf_hooks = {};
 	void init_stock_samplers();
 	void init_timeline_semaphores();

@@ -26,52 +26,20 @@
 #include "memory_allocator.hpp"
 #include "buffer_create.h"
 
+/* (IntrusivePtr's reference ops for the C handle: buffer_create.h) */
+inline void granite_intrusive_retain(granite_buffer_handle *handle)
+{
+	granite_buffer_retain(handle);
+}
+inline void granite_intrusive_release(granite_buffer_handle *handle)
+{
+	granite_buffer_release(handle);
+}
+
 namespace Vulkan
 {
-class Device;
-
-class Buffer;
-struct BufferDeleter
-{
-	void operator()(Buffer *buffer);
-};
-
-class Buffer : public Util::IntrusivePtrEnabled<Buffer, BufferDeleter, HandleCounter>,
-               public Cookie
-{
-public:
-	friend struct BufferDeleter;
-	~Buffer();
-
-	VkBuffer get_buffer() const
-	{
-		return state.buffer;
-	}
-
-	const granite_buffer_info &get_create_info() const
-	{
-		return state.info;
-	}
-
-	/* (alloc.type: the memory type) */
-	const gs_vk_alloc_t &get_allocation() const
-	{
-		return state.alloc;
-	}
-
-	VkDeviceAddress get_device_address() const
-	{
-		VK_ASSERT(state.bda);
-		return state.bda;
-	}
-
-private:
-	friend class Util::ThreadSafeObjectPool<Buffer>;
-	Buffer(Device *device, const granite_buffer &state);
-
-	Device *device;
-	granite_buffer state; /* (buffer_create.h) */
-};
+/* A buffer is a C handle (buffer_create.h): its VkBuffer, memory, info
+ * and address in .state, its descriptor cookie in .cookie. */
+typedef ::granite_buffer_handle Buffer;
 using BufferHandle = Util::IntrusivePtr<Buffer>;
-
 }

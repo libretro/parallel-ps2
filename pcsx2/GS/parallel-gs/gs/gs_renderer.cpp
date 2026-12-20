@@ -60,9 +60,9 @@ namespace ParallelGS
 namespace ParallelGS
 {
 /* A Granite buffer reference let go (pgs_scratch_pool.c's buffers) */
-static void granite_buffer_release(void *buffer)
+static void pgs_granite_buffer_release(void *buffer)
 {
-	static_cast<Vulkan::Buffer *>(buffer)->release_reference();
+	granite_buffer_release(static_cast<Vulkan::Buffer *>(buffer));
 }
 
 // If we've seen a normal render pass, just flush right away.
@@ -190,7 +190,7 @@ void GSRenderer::invalidate_super_sampling_state(
 	// the buffer with one that does, carrying the live VRAM across. The
 	// sample copies and the shadow are cleared below either way.
 	SuperSampling needed = SuperSampling(1u << (sampling_rate_x_log2 + sampling_rate_y_log2));
-	if (vram_buffer_size(vram_size, needed) > buffers.gpu->get_create_info().size)
+	if (vram_buffer_size(vram_size, needed) > buffers.gpu->state.info.size)
 	{
 		flush_submit(0);
 		device->wait_idle();
@@ -209,7 +209,7 @@ void GSRenderer::invalidate_super_sampling_state(
 		buffers.gpu = std::move(grown);
 	}
 
-	VkDeviceSize clear_size = buffers.gpu->get_create_info().size - vram_size;
+	VkDeviceSize clear_size = buffers.gpu->state.info.size - vram_size;
 	if (!clear_size)
 		return;
 
@@ -602,7 +602,7 @@ void GSRenderer::drain_compilation_tasks_nonblock()
 
 bool GSRenderer::can_potentially_super_sample() const
 {
-	return buffers.gpu->get_create_info().size > vram_size * 2;
+	return buffers.gpu->state.info.size > vram_size * 2;
 }
 
 void GSRenderer::kick_compilation_tasks(const GSOptions *options,
@@ -1266,8 +1266,8 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 
 	release_lut_views();
 	buffers = {};
-	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
-	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_scratch, pgs_granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_granite_buffer_release);
 	pgs_scratch_pool_init(&retired_scratch, 4);
 	pgs_scratch_pool_init(&retired_attribute_scratch, 6);
 	device = device_;
@@ -1456,10 +1456,10 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		 * (pgs_scratch_pool.c). */
 		if (scratch.buffer && scratch.buffer != scratch.gpu_buffer)
 			pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.buffer.release(), scratch.size, host_kind,
-			                        granite_buffer_release);
+			                        pgs_granite_buffer_release);
 		scratch.buffer.reset();
 		pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.gpu_buffer.release(), scratch.size, gpu_kind,
-		                        granite_buffer_release);
+		                        pgs_granite_buffer_release);
 
 		granite_buffer_info info = {};
 		info.size = want;
@@ -1471,7 +1471,7 @@ void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &
 		if (!scratch.gpu_buffer)
 			scratch.gpu_buffer = device->create_buffer(info);
 		scratch.offset = 0;
-		scratch.size = scratch.gpu_buffer->get_create_info().size;
+		scratch.size = scratch.gpu_buffer->state.info.size;
 		scratch.flushed_to = 0;
 
 		if (device->map_host_buffer(*scratch.gpu_buffer, 0))
@@ -1503,7 +1503,7 @@ void GSRenderer::retire_scratch(Scratch &scratch, int domain)
 {
 	/* (pgs_scratch_pool.c: its reference the pool's now) */
 	pgs_scratch_pool_retire(&retired_scratch, scratch.buffer.release(), scratch.size, uint32_t(domain),
-	                        granite_buffer_release);
+	                        pgs_granite_buffer_release);
 }
 
 Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, int domain)
@@ -1537,7 +1537,7 @@ VkDeviceSize GSRenderer::allocate_device_scratch(VkDeviceSize size, Scratch &scr
 		if (!scratch.buffer)
 			scratch.buffer = device->create_buffer(info);
 		scratch.offset = 0;
-		scratch.size = scratch.buffer->get_create_info().size;
+		scratch.size = scratch.buffer->state.info.size;
 	}
 
 	VkDeviceSize offset = scratch.offset;
@@ -1604,8 +1604,8 @@ GSRenderer::~GSRenderer()
 	retro_eventcount_free(&signalled_event);
 	retro_eventcount_free(&small_built_event);
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
-	pgs_scratch_pool_clear(&retired_scratch, granite_buffer_release);
-	pgs_scratch_pool_clear(&retired_attribute_scratch, granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_scratch, pgs_granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_granite_buffer_release);
 	release_lut_views();
 }
 
@@ -1657,7 +1657,7 @@ uint64_t GSRenderer::query_timeline()
 void GSRenderer::push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSize offset)
 {
 	if (use_bda)
-		qword_clears.push_back(buffer->get_device_address() + offset);
+		qword_clears.push_back(buffer->state.bda + offset);
 	else
 		qword_fills.push_back({ buffer, offset });
 }
@@ -1834,7 +1834,8 @@ void GSRenderer::recycle_image_handle(Vulkan::ImageHandle image)
 {
 	// Have to defer this until render pass is flushed, since an invalidate doesn't mean the texture is
 	// immune from reuse.
-	if (image->get_width() <= RECYCLED_IMAGE_MAX_DIM && image->get_height() <= RECYCLED_IMAGE_MAX_DIM)
+	if (granite_image_width(image.get(), 0) <= RECYCLED_IMAGE_MAX_DIM &&
+	    granite_image_height(image.get(), 0) <= RECYCLED_IMAGE_MAX_DIM)
 		recycled_image_handles.push_back(std::move(image));
 }
 
@@ -1844,7 +1845,7 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	granite_image_info info = img.get_create_info();
+	granite_image_info info = img.state.info;
 	info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 	info.width = rect.extent.width;
 	info.height = rect.extent.height;
@@ -1857,7 +1858,7 @@ Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, co
 	bool reused = false;
 	if (previous)
 	{
-		const granite_image_info &p = previous->get_create_info();
+		const granite_image_info &p = previous->state.info;
 		reused = p.width == info.width && p.height == info.height && p.depth == info.depth &&
 		         p.levels == info.levels && p.format == info.format && p.type == info.type &&
 		         p.layers == info.layers && p.usage == info.usage && p.samples == info.samples &&
@@ -1937,7 +1938,7 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 	}
 
 	VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-	barrier.image = img->get_image();
+	barrier.image = img->state.image;
 	barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 	barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 	barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -1972,23 +1973,23 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 	analysis = {};
 	analysis.flags = TextureAnalysis::ENABLED_BIT;
 	analysis.block_stride_layers = horiz_blocks;
-	analysis.block_stride_layers |= upload.image->get_create_info().layers << 16u;
+	analysis.block_stride_layers |= upload.image->state.info.layers << 16u;
 
 	VkDeviceSize indirect_workgroups_offset = allocate_device_scratch(sizeof(uvec4), buffers.device_scratch, nullptr);
-	analysis.indirect_dispatch_va = buffers.device_scratch.buffer->get_device_address() + indirect_workgroups_offset;
+	analysis.indirect_dispatch_va = buffers.device_scratch.buffer->state.bda + indirect_workgroups_offset;
 	upload.indirection.indirect = buffers.device_scratch.buffer;
 	upload.indirection.indirect_offset = indirect_workgroups_offset;
 	qword_clears.push_back(analysis.indirect_dispatch_va);
 
 	VkDeviceSize bit_block_offset = allocate_device_scratch(qword_blocks * sizeof(uvec4), buffers.device_scratch, nullptr);
-	analysis.indirect_bitmask_va = buffers.device_scratch.buffer->get_device_address() + bit_block_offset;
+	analysis.indirect_bitmask_va = buffers.device_scratch.buffer->state.bda + bit_block_offset;
 
 	for (uint32_t i = 0; i < qword_blocks; i++)
 		qword_clears.push_back(analysis.indirect_bitmask_va + sizeof(uvec4) * i);
 
 	VkDeviceSize workgroups_offset = allocate_device_scratch(
 			sizeof(uvec4) + num_blocks * sizeof(uvec2), buffers.device_scratch, nullptr);
-	analysis.indirect_workgroups_va = buffers.device_scratch.buffer->get_device_address() + workgroups_offset;
+	analysis.indirect_workgroups_va = buffers.device_scratch.buffer->state.bda + workgroups_offset;
 	upload.indirection.buffer = buffers.device_scratch.buffer;
 	upload.indirection.offset = workgroups_offset;
 	upload.indirection.size = sizeof(uvec4) + num_blocks * sizeof(uvec2);
@@ -2688,7 +2689,7 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
 		num_vram_slices = 2u + (1u << sample_rate_log2);
 
 	// Upper half of VRAM is reserved for read-only caching.
-	VkDeviceSize read_only_offset = buffers.gpu->get_create_info().size / 2;
+	VkDeviceSize read_only_offset = buffers.gpu->state.info.size / 2;
 
 	cmd.begin_region("depth-read-only-cache");
 	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
@@ -2785,7 +2786,7 @@ void GSRenderer::dispatch_read_aliased_depth_passes(Vulkan::CommandBuffer &cmd, 
 {
 	ivec4 bb = ivec4{ INT_MAX, INT_MAX, INT_MIN, INT_MIN };
 
-	uint32_t half_gpu_size = buffers.gpu->get_create_info().size / 2;
+	uint32_t half_gpu_size = buffers.gpu->state.info.size / 2;
 	if (get_bits_per_pixel(depth_psm) == 16)
 		push.fb_index_depth_offset = half_gpu_size / sizeof(uint16_t);
 	else
@@ -3575,10 +3576,10 @@ void GSRenderer::move_image_handles_to_slab()
 	{
 		Vulkan::ImageHandle &handle = recycled_image_handles[i];
 		RecycledImage entry;
-		entry.width = handle->get_width();
-		entry.height = handle->get_height();
-		entry.levels = handle->get_create_info().levels;
-		entry.layers = handle->get_create_info().layers;
+		entry.width = granite_image_width(handle.get(), 0);
+		entry.height = granite_image_height(handle.get(), 0);
+		entry.levels = handle->state.info.levels;
+		entry.layers = handle->state.info.layers;
 		int evicted;
 		unsigned id = pgs_image_slab_give(image_slab_index.get(), entry.width, entry.height,
 		                                entry.levels, entry.layers, &evicted);
@@ -3723,7 +3724,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 	const Scratch &scratch = upload.scratch;
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	uint32_t levels = img.get_create_info().levels;
+	uint32_t levels = img.state.info.levels;
 	cmd.set_program(upload_programs[int(upload.desc.samples > 1)]);
 	if (scratch.buffer)
 		cmd.set_storage_buffer(0, 0, *scratch.buffer, scratch.offset, scratch.size);
@@ -3765,8 +3766,8 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 	{
 		pgs_upload_level_source(level, base0, desc.tex0.bits, desc.miptbp1_3.bits, desc.miptbp4_6.bits,
 		                        &info.addr_block, &info.stride_block);
-		info.width = img.get_width(level);
-		info.height = img.get_height(level);
+		info.width = granite_image_width(&img, level);
+		info.height = granite_image_height(&img, level);
 
 		if (device->consumes_debug_markers())
 		{
@@ -3792,7 +3793,7 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 		if (upload.indirection.buffer)
 			cmd.dispatch_indirect(*upload.indirection.indirect, upload.indirection.indirect_offset);
 		else
-			cmd.dispatch((info.width + 7) / 8, (info.height + 7) / 8, img.get_create_info().layers);
+			cmd.dispatch((info.width + 7) / 8, (info.height + 7) / 8, img.state.info.layers);
 
 		if (levels > 1)
 			pgs_upload_info_next_level(&info, desc.clamp.bits);
@@ -4022,7 +4023,7 @@ void GSRenderer::flush_transfer()
 
 	// Upper half of VRAM is reserved for read-only caching.
 	{
-		VkDeviceSize read_only_offset = buffers.gpu->get_create_info().size / 2;
+		VkDeviceSize read_only_offset = buffers.gpu->state.info.size / 2;
 		pgs_range_merger merger;
 		VkDeviceSize offset, range;
 		uint32_t bits;
@@ -4068,13 +4069,13 @@ void GSRenderer::flush_transfer()
 		// Without BDA, an offset into the buffer emit_copy_vram binds.
 		if (desc.trxdir.desc.XDIR == HOST_TO_LOCAL)
 		{
-			source_bda = (use_bda ? copy.alloc.buffer->get_device_address() : 0) + copy.alloc.offset - copy.host_base;
+			source_bda = (use_bda ? copy.alloc.buffer->state.bda : 0) + copy.alloc.offset - copy.host_base;
 			source_size = uint32_t(desc.host_data_size);
 		}
 		else
 		{
-			VkDeviceSize offset = desc.needs_shadow_vram ? buffers.gpu->get_create_info().size / 2 : 0;
-			source_bda = (use_bda ? buffers.gpu->get_device_address() : 0) + offset;
+			VkDeviceSize offset = desc.needs_shadow_vram ? buffers.gpu->state.info.size / 2 : 0;
+			source_bda = (use_bda ? buffers.gpu->state.bda : 0) + offset;
 			source_size = UINT32_MAX;
 		}
 		pgs_transfer_descriptor(desc.bitbltbuf.bits, desc.trxpos.bits, desc.trxreg.bits,
@@ -4196,7 +4197,7 @@ GSRenderer::SamplingRect GSRenderer::compute_circuit_rect(const PrivRegisterStat
 	static_assert(sizeof(SamplingRect) == sizeof(pgs_sampling_rect), "SamplingRect is pgs_sampling_rect");
 	SamplingRect rect;
 	pgs_circuit_rect(priv.smode2.INT, priv.smode2.FFMD, force_progressive, phase, pgs_reg_bits(display),
-	                 promoted ? promoted->get_width() : 0, promoted ? promoted->get_height() : 0,
+	                 promoted ? granite_image_width(promoted, 0) : 0, promoted ? granite_image_height(promoted, 0) : 0,
 	                 reinterpret_cast<pgs_sampling_rect *>(&rect));
 	return rect;
 }
@@ -4211,17 +4212,17 @@ bool GSRenderer::scanout_is_interlaced(const PrivRegisterState &priv, const VSyn
 	return is_interlaced;
 }
 
-static void granite_image_retain(void *image)
+static void pgs_granite_image_retain(void *image)
 {
-	static_cast<Vulkan::Image *>(image)->add_reference();
+	granite_image_retain(static_cast<Vulkan::Image *>(image));
 }
 
-static void granite_image_release(void *image)
+static void pgs_granite_image_release(void *image)
 {
-	static_cast<Vulkan::Image *>(image)->release_reference();
+	granite_image_release(static_cast<Vulkan::Image *>(image));
 }
 
-const pgs_image_ops granite_image_ops = { granite_image_retain, granite_image_release };
+const pgs_image_ops granite_image_ops = { pgs_granite_image_retain, pgs_granite_image_release };
 
 Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot, const granite_image_info &info,
                                                       pgs_image_spares *recycle)
@@ -4229,7 +4230,7 @@ Vulkan::ImageHandle GSRenderer::acquire_scanout_image(Vulkan::ImageHandle &slot,
 	// The kept one first, then one the caller gave back, then a new one.
 	// Every user of these images starts from VK_IMAGE_LAYOUT_UNDEFINED, so
 	// whatever a reused image held is discarded, never read.
-	if (slot && slot->get_width() == info.width && slot->get_height() == info.height)
+	if (slot && granite_image_width(slot.get(), 0) == info.width && granite_image_height(slot.get(), 0) == info.height)
 		return slot;
 
 	slot.reset();
@@ -4303,9 +4304,9 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	const bool scanout_filtered = plan.filtered != 0;
 	const uint32_t super_samples = plan.super_samples;
 
-	if (promoted1 && promoted1->get_create_info().layers < plan.promoted_layers)
+	if (promoted1 && promoted1->state.info.layers < plan.promoted_layers)
 		promoted1 = nullptr;
-	if (promoted2 && promoted2->get_create_info().layers < plan.promoted_layers)
+	if (promoted2 && promoted2->state.info.layers < plan.promoted_layers)
 		promoted2 = nullptr;
 
 	uint32_t phase = 0;
@@ -4352,9 +4353,9 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	// It's possible the input had higher resolution.
 	// Make a fake mode in this case that has more lines to compensate.
 	if (promoted1)
-		mode_height = std::max<uint32_t>(mode_height, promoted1->get_height());
+		mode_height = std::max<uint32_t>(mode_height, granite_image_height(promoted1, 0));
 	if (promoted2)
-		mode_height = std::max<uint32_t>(mode_height, promoted2->get_height());
+		mode_height = std::max<uint32_t>(mode_height, granite_image_height(promoted2, 0));
 
 	if (device->consumes_debug_markers())
 	{
@@ -4477,8 +4478,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 	{
 		// The CRTC offset math in the single sampled domain (pgs_scanout.c).
 		const uint32_t circuit_width[2] = {
-			circuit1 ? circuit1->get_width() >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
-			circuit2 ? circuit2->get_width() >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
+			circuit1 ? granite_image_width(circuit1.get(), 0) >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
+			circuit2 ? granite_image_width(circuit2.get(), 0) >> (high_resolution_scanout ? scanout_scale_x_log2 : 0) : 0,
 		};
 		const uint32_t magh[2] = { priv.display1.MAGH + 1u, priv.display2.MAGH + 1u };
 		pgs_scanout_adapt_width(circuit_width, magh, clock_divider, &sampling_rate_mhz,
@@ -4506,9 +4507,10 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		}
 
 		// One circuit read, opaque and within the mode, goes out as it is (pgs_scanout.c).
-		const uint32_t circuit_width[2] = { circuit1 ? circuit1->get_width() : 0, circuit2 ? circuit2->get_width() : 0 };
-		const uint32_t circuit_height[2] = { circuit1 ? circuit1->get_height() : 0,
-		                                     circuit2 ? circuit2->get_height() : 0 };
+		const uint32_t circuit_width[2] = { circuit1 ? granite_image_width(circuit1.get(), 0) : 0,
+		                                    circuit2 ? granite_image_width(circuit2.get(), 0) : 0 };
+		const uint32_t circuit_height[2] = { circuit1 ? granite_image_height(circuit1.get(), 0) : 0,
+		                                     circuit2 ? granite_image_height(circuit2.get(), 0) : 0 };
 		const int raw = pgs_scanout_raw_circuit(circuit_width, circuit_height, MMOD, ALP, SLBG, effective_mode_width,
 		                                        effective_mode_height);
 		if (raw)
@@ -4525,8 +4527,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
 			                  info.dst_stage, info.dst_access);
 
-			result.internal_width = result.image->get_width() >> scanout_scale_x_log2;
-			result.internal_height = result.image->get_height() >> scanout_scale_y_log2;
+			result.internal_width = granite_image_width(result.image.get(), 0) >> scanout_scale_x_log2;
+			result.internal_height = granite_image_height(result.image.get(), 0) >> scanout_scale_y_log2;
 			result.double_strike = double_strike;
 
 			{ PROFILE_SCOPE(ZONE_GS_VS_FLUSH); flush_submit(0); }
@@ -4699,7 +4701,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		const Vulkan::Image *readback_image = nullptr;
 
 		uint32_t scanout_width = real_mode_width;
-		uint32_t scanout_height = merged->get_height();
+		uint32_t scanout_height = granite_image_height(merged.get(), 0);
 
 		// The circuit read back: the merged image, or circuit 2 or 1 if read.
 		if (priv.extbuf.FBIN == 0)
@@ -4748,7 +4750,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		// The field leaving the ring is next frame's merged image, unless
 		// the ring still holds it under another index (the holes of the
 		// first frames alias); pgs_scanout_images.c.
-		const uint32_t field_width = merged->get_width(), field_height = merged->get_height();
+		const uint32_t field_width = granite_image_width(merged.get(), 0);
+		const uint32_t field_height = granite_image_height(merged.get(), 0);
 		const pgs_image_ref field = { merged.release(), field_width, field_height };
 		pgs_field_ring_push(&vsync_fields, field, &granite_image_ops);
 
@@ -4801,7 +4804,7 @@ Vulkan::ImageHandle GSRenderer::fastmad_deinterlace(Vulkan::CommandBuffer &cmd, 
 		uint32_t phase;
 		uint32_t height_minus_1;
 		uint32_t method;
-	} push = { vsync.phase, deinterlaced->get_height() - 1, uint32_t(vsync.deinterlace) };
+	} push = { vsync.phase, granite_image_height(deinterlaced.get(), 0) - 1, uint32_t(vsync.deinterlace) };
 
 	cmd.push_constants(&push, 0, sizeof(push));
 

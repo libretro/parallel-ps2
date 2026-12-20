@@ -76,6 +76,9 @@ Device::Device()
 	granite_queue_info_init(&queue_info);
 	records = granite_pipeline_records_create();
 	granite_object_caches_init(&caches);
+	handle_owner.device = this;
+	handle_owner.retire_buffer = retire_buffer;
+	handle_owner.retire_image = retire_image;
 	if (!granite_batch_init(&batch))
 		LOGE("Failed to allocate the submission batches.\n");
 	for (auto &data : queue_data)
@@ -187,19 +190,19 @@ void Device::add_queue_wait(QueueData &data, const Semaphore &semaphore, VkPipel
 
 void *Device::map_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	void *host = granite_device_allocator_map(&managers.memory, &buffer.get_allocation(), access, 0, buffer.get_create_info().size);
+	void *host = granite_device_allocator_map(&managers.memory, &buffer.state.alloc, access, 0, buffer.state.info.size);
 	return host;
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
 {
-	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation(), access, 0, buffer.get_create_info().size);
+	granite_device_allocator_unmap(&managers.memory, &buffer.state.alloc, access, 0, buffer.state.info.size);
 }
 
 void Device::unmap_host_buffer(const Buffer &buffer, MemoryAccessFlags access, VkDeviceSize offset, VkDeviceSize length)
 {
-	VK_ASSERT(offset + length <= buffer.get_create_info().size);
-	granite_device_allocator_unmap(&managers.memory, &buffer.get_allocation(), access, offset, length);
+	VK_ASSERT(offset + length <= buffer.state.info.size);
+	granite_device_allocator_unmap(&managers.memory, &buffer.state.alloc, access, offset, length);
 }
 
 /* The caches (object_cache.c). */
@@ -1447,7 +1450,7 @@ bool Device::create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceS
                                 granite_buffer_view *view)
 {
 	view->cookie = 0;
-	if (!granite_buffer_view_make(device, table, buffer.get_buffer(), format, offset, range, &view->view))
+	if (!granite_buffer_view_make(device, table, buffer.state.buffer, format, offset, range, &view->view))
 		return false;
 	view->cookie = allocate_cookie();
 	return true;
@@ -1591,8 +1594,10 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 		}
 	}
 
-	ImageHandle handle(handle_pool.images.allocate(this, made, views));
-	if (!handle)
+	ImageHandle handle(handle_pool.images.allocate());
+	if (handle)
+		granite_image_handle_init(handle.get(), &handle_owner, allocate_cookie(), &made, &views, &caches);
+	else
 	{
 		/* (no room for the object: what was made goes now) */
 		if (views.view)
@@ -1710,7 +1715,16 @@ BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const
 	}
 	const uint32_t memory_type = made.alloc.type;
 
-	BufferHandle handle(handle_pool.buffers.allocate(this, made));
+	BufferHandle handle(handle_pool.buffers.allocate());
+	if (!handle)
+	{
+		/* (no room for the object: what was made goes now) */
+		granite_retired_buffer retired = { made.buffer, made.alloc };
+		LOCK_MEMORY();
+		granite_device_allocator_destroy_buffer(&managers.memory, &retired);
+		return BufferHandle(nullptr);
+	}
+	granite_buffer_handle_init(handle.get(), &handle_owner, allocate_cookie(), &made);
 
 	if (initial)
 	{
@@ -1788,7 +1802,7 @@ uint8_t *Device::begin_buffer_upload(const granite_buffer_info &info, BufferUplo
 	upload.buffer = create_buffer(buffer_info, nullptr);
 	if (!upload.buffer)
 		return nullptr;
-	if (!begin_buffer_upload_into(info, upload, upload.buffer->get_allocation().type))
+	if (!begin_buffer_upload_into(info, upload, upload.buffer->state.alloc.type))
 		return nullptr;
 	return upload.mapped;
 }
@@ -1842,11 +1856,6 @@ uint64_t Device::allocate_cookie()
 	return uint64_t(retro_atomic_fetch_add_64(&cookie, 32)) + 32;
 }
 
-Cookie::Cookie(Device *device)
-    : cookie(device->allocate_cookie())
-{
-}
-
 const RenderPass *Device::request_render_pass(const RenderPassInfo &info, bool compatible)
 {
 	uint32_t formats[VULKAN_NUM_ATTACHMENTS];
@@ -1856,8 +1865,8 @@ const RenderPass *Device::request_render_pass(const RenderPassInfo &info, bool c
 	for (unsigned i = 0; i < info.num_color_attachments; i++)
 	{
 		VK_ASSERT(info.color_attachments[i]);
-		formats[i] = uint32_t(info.color_attachments[i]->get_format());
-		samples[i] = info.color_attachments[i]->get_create_info().samples;
+		formats[i] = uint32_t(info.color_attachments[i]->state.info.format);
+		samples[i] = info.color_attachments[i]->state.info.samples;
 	}
 	return granite_caches_request_render_pass(&caches, info.num_color_attachments, formats, samples,
 	                                          info.clear_attachments, info.load_attachments,
@@ -1889,12 +1898,12 @@ void Device::set_name(uint64_t object, VkObjectType type, const char *name)
 
 void Device::set_name(const Buffer &buffer, const char *name)
 {
-	set_name((uint64_t)buffer.get_buffer(), VK_OBJECT_TYPE_BUFFER, name);
+	set_name((uint64_t)buffer.state.buffer, VK_OBJECT_TYPE_BUFFER, name);
 }
 
 void Device::set_name(const Image &image, const char *name)
 {
-	set_name((uint64_t)image.get_image(), VK_OBJECT_TYPE_IMAGE, name);
+	set_name((uint64_t)image.state.image, VK_OBJECT_TYPE_IMAGE, name);
 }
 
 const VulkanDeviceTable &Device::get_device_table() const
@@ -2010,7 +2019,7 @@ BindlessDescriptorPool::~BindlessDescriptorPool()
 void BindlessDescriptorPool::push_texture(const Image &image)
 {
 	VK_ASSERT(pool.write_count < pool.total);
-	granite_bindless_pool_push_texture(&pool, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+	granite_bindless_pool_push_texture(&pool, image.views.view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
 }
 
 void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
@@ -2021,56 +2030,26 @@ void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
-Image::Image(Device *device_, const granite_image &state_, const granite_image_views &views_)
-    : Cookie(device_)
-    , device(device_)
-    , state(state_)
-    , views(views_)
+/* The last reference to a buffer or image gone (granite_handles.h):
+ * what it holds goes to the frame's lists, destroyed once the GPU is
+ * done, and its slot back to the pool. */
+void Device::retire_buffer(void *self, granite_buffer_handle *handle)
 {
-	const granite_image_info &image_info = state.info;
-	if (views.view != VK_NULL_HANDLE && (image_info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
-	    image_info.levels == 1 && image_info.layers == 1)
-	{
-		RenderPassInfo rp;
-		rp.num_color_attachments = 1;
-		rp.color_attachments[0] = this;
-		compatible_render_pass = device->request_render_pass(rp, true);
-		framebuffer = granite_framebuffer_create(device->get_device(), &device->get_device_table(),
-		                                         compatible_render_pass->render_pass, views.view,
-		                                         image_info.width, image_info.height);
-	}
+	Device *device = static_cast<Device *>(self);
+	device->destroy_buffer(handle->state.buffer, handle->state.alloc);
+	device->handle_pool.buffers.free(handle);
 }
 
-Image::~Image()
+void Device::retire_image(void *self, granite_image_handle *handle)
 {
-	device->destroy_image(state.image, state.alloc);
-	if (framebuffer != VK_NULL_HANDLE)
-		device->destroy_framebuffer(framebuffer);
-	device->destroy_image_view(views.view);
-	for (unsigned i = 0; i < views.mip_view_count; i++)
-		device->destroy_image_view(views.mip_views[i]);
-}
-
-void ImageDeleter::operator()(Image *image)
-{
-	image->device->handle_pool.images.free(image);
-}
-
-Buffer::Buffer(Device *device_, const granite_buffer &state_)
-    : Cookie(device_)
-    , device(device_)
-    , state(state_)
-{
-}
-
-Buffer::~Buffer()
-{
-	device->destroy_buffer(state.buffer, state.alloc);
-}
-
-void BufferDeleter::operator()(Buffer *buffer)
-{
-	buffer->device->handle_pool.buffers.free(buffer);
+	Device *device = static_cast<Device *>(self);
+	device->destroy_image(handle->state.image, handle->state.alloc);
+	if (handle->framebuffer != VK_NULL_HANDLE)
+		device->destroy_framebuffer(handle->framebuffer);
+	device->destroy_image_view(handle->views.view);
+	for (unsigned i = 0; i < handle->views.mip_view_count; i++)
+		device->destroy_image_view(handle->views.mip_views[i]);
+	device->handle_pool.images.free(handle);
 }
 
 }

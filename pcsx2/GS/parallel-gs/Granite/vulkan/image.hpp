@@ -30,99 +30,26 @@
 #include "vulkan_headers.h"
 #include <algorithm>
 
+/* (IntrusivePtr's reference ops for the C handle: image_make.h) */
+inline void granite_intrusive_retain(granite_image_handle *handle)
+{
+	granite_image_retain(handle);
+}
+inline void granite_intrusive_release(granite_image_handle *handle)
+{
+	granite_image_release(handle);
+}
+
 namespace Vulkan
 {
 class Device;
 
-class Image;
 typedef ::granite_cached_render_pass RenderPass; /* (object_cache.h) */
 
-class Image;
-
-struct ImageDeleter
-{
-	void operator()(Image *image);
-};
-
-class Image : public Util::IntrusivePtrEnabled<Image, ImageDeleter, HandleCounter>,
-              public Cookie
-{
-public:
-	friend struct ImageDeleter;
-
-	~Image();
-
-	Image(Image &&) = delete;
-
-	Image &operator=(Image &&) = delete;
-
-	/* Every level and layer: what attachments and plain sampling use. */
-	VkImageView get_view() const
-	{
-		VK_ASSERT(views.view != VK_NULL_HANDLE);
-		return views.view;
-	}
-
-	/* A level's own view, when the image has one per level (held in the
-	 * image itself, no list made for each image); else the whole. */
-	VkImageView get_mip_view(unsigned level) const
-	{
-		VK_ASSERT(views.view != VK_NULL_HANDLE);
-		if (!views.mip_view_count)
-			return views.view;
-		VK_ASSERT(level < views.mip_view_count);
-		return views.mip_views[level];
-	}
-
-	VkFormat get_format() const
-	{
-		return state.info.format;
-	}
-
-	/* A colour attachment image of one level and layer is also a
-	 * framebuffer, made with its view, for its compatible pass. */
-	VkFramebuffer get_framebuffer() const
-	{
-		return framebuffer;
-	}
-
-	const RenderPass *get_compatible_render_pass() const
-	{
-		return compatible_render_pass;
-	}
-
-	VkImage get_image() const
-	{
-		return state.image;
-	}
-
-	uint32_t get_width(uint32_t lod = 0) const
-	{
-		return std::max<uint32_t>(1u, state.info.width >> lod);
-	}
-
-	uint32_t get_height(uint32_t lod = 0) const
-	{
-		return std::max<uint32_t>(1u, state.info.height >> lod);
-	}
-
-	const granite_image_info &get_create_info() const
-	{
-		return state.info;
-	}
-
-private:
-	friend class Util::ThreadSafeObjectPool<Image>;
-
-	Image(Device *device, const granite_image &state, const granite_image_views &views);
-
-	Device *device;
-	granite_image state;       /* (image_make.h) */
-	granite_image_views views; /* (all null for an image made without) */
-	VkFramebuffer framebuffer = VK_NULL_HANDLE;
-	const RenderPass *compatible_render_pass = nullptr;
-};
-
+/* An image is a C handle (image_make.h): its VkImage, memory and info in
+ * .state, its views, framebuffer and compatible pass, its descriptor
+ * cookie in .cookie. */
+typedef ::granite_image_handle Image;
 using ImageHandle = Util::IntrusivePtr<Image>;
 
 }

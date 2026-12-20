@@ -27,6 +27,9 @@
 #include "vulkan_headers.h"
 #include "memory_allocator.h"
 #include "memory_select.h"
+#include "granite_handles.h"
+#include <retro_atomic.h>
+#include <retro_inline.h>
 
 /* Zero filled when made (no initial data). */
 #define GRANITE_BUFFER_MISC_ZERO_INITIALIZE_BIT 1u
@@ -57,6 +60,16 @@ struct granite_buffer_view
 	uint64_t cookie;
 };
 
+/* A buffer as a handle: refcounted, with its descriptor cookie (its
+ * number among the device's objects) and its owner. */
+typedef struct granite_buffer_handle
+{
+	retro_atomic_int_t refs;
+	uint64_t cookie;
+	const granite_handle_owner *owner;
+	struct granite_buffer state;
+} granite_buffer_handle;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -77,8 +90,24 @@ int granite_buffer_make(VkDevice device, const struct VulkanDeviceTable *table, 
 int granite_buffer_view_make(VkDevice device, const struct VulkanDeviceTable *table, VkBuffer buffer,
 	VkFormat format, VkDeviceSize offset, VkDeviceSize range, VkBufferView *view);
 
+/* @handle holding @state, one reference, for @owner. */
+void granite_buffer_handle_init(granite_buffer_handle *handle, const granite_handle_owner *owner, uint64_t cookie,
+	const struct granite_buffer *state);
+
 #ifdef __cplusplus
 }
 #endif
+
+static INLINE void granite_buffer_retain(granite_buffer_handle *handle)
+{
+	retro_atomic_fetch_add_int(&handle->refs, 1);
+}
+
+/* The last one: to the owner (granite_handles.h). */
+static INLINE void granite_buffer_release(granite_buffer_handle *handle)
+{
+	if (retro_atomic_fetch_sub_int(&handle->refs, 1) == 1)
+		handle->owner->retire_buffer(handle->owner->device, handle);
+}
 
 #endif

@@ -136,3 +136,13 @@ int granite_buffer_view_make(VkDevice device, const struct VulkanDeviceTable *ta
 	*view = VK_NULL_HANDLE;
 	return 0;
 }
+
+void granite_buffer_handle_init(granite_buffer_handle *handle, const granite_handle_owner *owner, uint64_t cookie,
+	const struct granite_buffer *state)
+{
+	memset(handle, 0, sizeof(*handle));
+	retro_atomic_int_init(&handle->refs, 1);
+	handle->cookie = cookie;
+	handle->owner = owner;
+	handle->state = *state;
+}

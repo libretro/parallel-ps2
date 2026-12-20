@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "buffer_create.h"
 #include "vulkan_headers.h"
 #include "intrusive.hpp"
 #include "buffer_pool.h"
@@ -33,7 +34,7 @@
 namespace Vulkan
 {
 class Device;
-class Buffer;
+typedef ::granite_buffer_handle Buffer; /* (buffer_create.h) */
 
 struct BufferBlockAllocation
 {

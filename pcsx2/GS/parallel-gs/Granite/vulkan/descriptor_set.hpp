@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "image_make.h"
 #include "hash.h"
 #include "object_pool.hpp"
 #include "vulkan_headers.h"
@@ -52,7 +53,7 @@ static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
 class BindlessDescriptorPool;
 /* A descriptor set layout's allocator, cached (object_cache.h). */
 typedef granite_set_allocator DescriptorSetAllocator;
-class Image;
+typedef ::granite_image_handle Image; /* (image_make.h) */
 
 struct BindlessDescriptorPoolDeleter
 {

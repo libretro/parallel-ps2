@@ -34,24 +34,6 @@ using HandleCounter = Util::MultiThreadCounter;
 template <typename T>
 using VulkanObjectPool = Util::ThreadSafeObjectPool<T>;
 
-class Device;
-
-/* An object's number among all the device made, for the binder to tell
- * what is bound apart (Device::allocate_cookie, in device.cpp) */
-class Cookie
-{
-public:
-	Cookie(Device *device);
-
-	uint64_t get_cookie() const
-	{
-		return cookie;
-	}
-
-private:
-	uint64_t cookie;
-};
-
 enum QueueIndices
 {
 	QUEUE_INDEX_GRAPHICS,

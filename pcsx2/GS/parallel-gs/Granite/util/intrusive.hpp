@@ -105,6 +105,29 @@ private:
 	ReferenceOps reference_count;
 };
 
+/* How IntrusivePtr takes and drops a reference: for the classes that
+ * derive from IntrusivePtrEnabled, through it; the C handles
+ * (granite_buffer_handle, granite_image_handle) have plain overloads,
+ * found by argument-dependent lookup, that call their C retain and
+ * release. */
+template <typename T>
+inline void granite_intrusive_retain(T *data)
+{
+	using ReferenceBase = IntrusivePtrEnabled<typename T::EnabledBase, typename T::EnabledDeleter,
+	                                          typename T::EnabledReferenceOp>;
+	// Static up-cast here to avoid potential issues with multiple intrusive inheritance.
+	// Also makes sure that the pointer type actually inherits from this type.
+	static_cast<ReferenceBase *>(data)->add_reference();
+}
+
+template <typename T>
+inline void granite_intrusive_release(T *data)
+{
+	using ReferenceBase = IntrusivePtrEnabled<typename T::EnabledBase, typename T::EnabledDeleter,
+	                                          typename T::EnabledReferenceOp>;
+	static_cast<ReferenceBase *>(data)->release_reference();
+}
+
 template <typename T>
 class IntrusivePtr
 {
@@ -166,15 +189,8 @@ public:
 
 	void reset()
 	{
-		using ReferenceBase = IntrusivePtrEnabled<
-				typename T::EnabledBase,
-				typename T::EnabledDeleter,
-				typename T::EnabledReferenceOp>;
-
-		// Static up-cast here to avoid potential issues with multiple intrusive inheritance.
-		// Also makes sure that the pointer type actually inherits from this type.
 		if (data)
-			static_cast<ReferenceBase *>(data)->release_reference();
+			granite_intrusive_release(data);
 		data = nullptr;
 	}
 
@@ -184,34 +200,21 @@ public:
 		static_assert(std::is_base_of<T, U>::value,
 		              "Cannot safely assign downcasted intrusive pointers.");
 
-		using ReferenceBase = IntrusivePtrEnabled<
-				typename T::EnabledBase,
-				typename T::EnabledDeleter,
-				typename T::EnabledReferenceOp>;
-
 		reset();
 		data = static_cast<T *>(other.data);
-
-		// Static up-cast here to avoid potential issues with multiple intrusive inheritance.
-		// Also makes sure that the pointer type actually inherits from this type.
 		if (data)
-			static_cast<ReferenceBase *>(data)->add_reference();
+			granite_intrusive_retain(data);
 		return *this;
 	}
 
 	IntrusivePtr &operator=(const IntrusivePtr &other)
 	{
-		using ReferenceBase = IntrusivePtrEnabled<
-				typename T::EnabledBase,
-				typename T::EnabledDeleter,
-				typename T::EnabledReferenceOp>;
-
 		if (this != &other)
 		{
 			reset();
 			data = other.data;
 			if (data)
-				static_cast<ReferenceBase *>(data)->add_reference();
+				granite_intrusive_retain(data);
 		}
 		return *this;
 	}

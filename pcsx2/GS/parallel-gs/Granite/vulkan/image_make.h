@@ -26,6 +26,9 @@
 
 #include "vulkan_headers.h"
 #include "memory_allocator.h"
+#include "granite_handles.h"
+#include <retro_atomic.h>
+#include <retro_inline.h>
 
 #define GRANITE_IMAGE_MAX_MIP_VIEWS 16
 
@@ -69,6 +72,23 @@ struct granite_image
 	struct granite_image_info info;
 };
 
+struct granite_cached_render_pass;
+struct granite_object_caches;
+
+/* An image as a handle: refcounted, with its descriptor cookie and its
+ * owner, its own views, and, for a colour attachment of one level and
+ * layer, the framebuffer of its view for its compatible pass. */
+typedef struct granite_image_handle
+{
+	retro_atomic_int_t refs;
+	uint64_t cookie;
+	const granite_handle_owner *owner;
+	struct granite_image state;
+	struct granite_image_views views; /* (all null for an image made without) */
+	VkFramebuffer framebuffer;
+	const struct granite_cached_render_pass *compatible_render_pass;
+} granite_image_handle;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -95,8 +115,46 @@ int granite_image_make_views(VkDevice device, const struct VulkanDeviceTable *ta
 	uint32_t levels, uint32_t layers, int force_array, VkImageUsageFlags view_usage, int per_level,
 	struct granite_image_views *views);
 
+/* @handle holding @state and @views, one reference, for @owner; the
+ * framebuffer made when it is a colour attachment of one level and layer
+ * (its compatible pass from @caches). */
+void granite_image_handle_init(granite_image_handle *handle, const granite_handle_owner *owner, uint64_t cookie,
+	const struct granite_image *state, const struct granite_image_views *views,
+	struct granite_object_caches *caches);
+
 #ifdef __cplusplus
 }
 #endif
+
+static INLINE void granite_image_retain(granite_image_handle *handle)
+{
+	retro_atomic_fetch_add_int(&handle->refs, 1);
+}
+
+/* The last one: to the owner (granite_handles.h). */
+static INLINE void granite_image_release(granite_image_handle *handle)
+{
+	if (retro_atomic_fetch_sub_int(&handle->refs, 1) == 1)
+		handle->owner->retire_image(handle->owner->device, handle);
+}
+
+/* A level's size: never below 1. */
+static INLINE uint32_t granite_image_width(const granite_image_handle *handle, uint32_t lod)
+{
+	const uint32_t w = handle->state.info.width >> lod;
+	return w ? w : 1u;
+}
+
+static INLINE uint32_t granite_image_height(const granite_image_handle *handle, uint32_t lod)
+{
+	const uint32_t h = handle->state.info.height >> lod;
+	return h ? h : 1u;
+}
+
+/* A level's own view, when the image has one per level; else the whole. */
+static INLINE VkImageView granite_image_mip_view(const granite_image_handle *handle, unsigned level)
+{
+	return handle->views.mip_view_count ? handle->views.mip_views[level] : handle->views.view;
+}
 
 #endif

@@ -97,30 +97,30 @@ public:
 	}
 	void fill_buffer(const Buffer &dst, uint32_t value, VkDeviceSize offset, VkDeviceSize size)
 	{
-		state.table->vkCmdFillBuffer(state.cmd, dst.get_buffer(), offset, size, value);
+		state.table->vkCmdFillBuffer(state.cmd, dst.state.buffer, offset, size, value);
 	}
 	void copy_buffer(const Buffer &dst, VkDeviceSize dst_offset, const Buffer &src, VkDeviceSize src_offset,
 	                 VkDeviceSize size)
 	{
-		granite_cmd_copy_buffer(state.table, state.cmd, dst.get_buffer(), dst_offset, src.get_buffer(), src_offset,
+		granite_cmd_copy_buffer(state.table, state.cmd, dst.state.buffer, dst_offset, src.state.buffer, src_offset,
 		                        size);
 	}
 	void copy_buffer(const Buffer &dst, const Buffer &src)
 	{
-		VK_ASSERT(dst.get_create_info().size == src.get_create_info().size);
-		copy_buffer(dst, 0, src, 0, dst.get_create_info().size);
+		VK_ASSERT(dst.state.info.size == src.state.info.size);
+		copy_buffer(dst, 0, src, 0, dst.state.info.size);
 	}
 	void copy_image(const Image &dst, const Image &src, const VkOffset3D &dst_offset, const VkOffset3D &src_offset,
 	                const VkExtent3D &extent, const VkImageSubresourceLayers &dst_subresource,
 	                const VkImageSubresourceLayers &src_subresource)
 	{
-		granite_cmd_copy_image(state.table, state.cmd, dst.get_image(), src.get_image(), &dst_offset, &src_offset,
+		granite_cmd_copy_image(state.table, state.cmd, dst.state.image, src.state.image, &dst_offset, &src_offset,
 		                       &extent, &dst_subresource, &src_subresource);
 	}
 	void copy_buffer_to_image(const Image &image, const Buffer &buffer, unsigned num_blits,
 	                          const VkBufferImageCopy *blits)
 	{
-		state.table->vkCmdCopyBufferToImage(state.cmd, buffer.get_buffer(), image.get_image(),
+		state.table->vkCmdCopyBufferToImage(state.cmd, buffer.state.buffer, image.state.image,
 		                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, num_blits, blits);
 	}
 
@@ -142,8 +142,8 @@ public:
 	                   VkAccessFlags2 dst_access)
 	{
 		VK_ASSERT(!state.framebuffer);
-		granite_cmdbuf_image_barrier(&state, image.get_image(), image.get_create_info().levels,
-		                             image.get_create_info().layers, old_layout, new_layout, src_stage, src_access,
+		granite_cmdbuf_image_barrier(&state, image.state.image, image.state.info.levels,
+		                             image.state.info.layers, old_layout, new_layout, src_stage, src_access,
 		                             dst_stage, dst_access);
 	}
 
@@ -168,9 +168,9 @@ public:
 	void set_texture(unsigned set, unsigned binding, const Image &image)
 	{
 		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
-		VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_SAMPLED_BIT);
-		granite_cmdbuf_set_image(&state, set, binding, image.get_view(), VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
-		                         image.get_cookie());
+		VK_ASSERT(image.state.info.usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+		granite_cmdbuf_set_image(&state, set, binding, image.views.view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+		                         image.cookie);
 	}
 	void set_texture(unsigned set, unsigned binding, const Image &image, granite_stock_sampler sampler)
 	{
@@ -181,9 +181,9 @@ public:
 	void set_storage_texture_level(unsigned set, unsigned binding, const Image &image, unsigned level)
 	{
 		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
-		VK_ASSERT(image.get_create_info().usage & VK_IMAGE_USAGE_STORAGE_BIT);
-		granite_cmdbuf_set_image(&state, set, binding, image.get_mip_view(level), VK_IMAGE_LAYOUT_GENERAL,
-		                         image.get_cookie() | (1u << 4) | level);
+		VK_ASSERT(image.state.info.usage & VK_IMAGE_USAGE_STORAGE_BIT);
+		granite_cmdbuf_set_image(&state, set, binding, granite_image_mip_view(&image, level), VK_IMAGE_LAYOUT_GENERAL,
+		                         image.cookie | (1u << 4) | level);
 	}
 	void set_sampler(unsigned set, unsigned binding, granite_stock_sampler sampler)
 	{
@@ -194,19 +194,19 @@ public:
 	                        VkDeviceSize range)
 	{
 		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
-		VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-		granite_cmdbuf_set_buffer(&state, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
+		VK_ASSERT(buffer.state.info.usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+		granite_cmdbuf_set_buffer(&state, set, binding, buffer.state.buffer, buffer.cookie, offset, range);
 	}
 	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer)
 	{
-		set_storage_buffer(set, binding, buffer, 0, buffer.get_create_info().size);
+		set_storage_buffer(set, binding, buffer, 0, buffer.state.info.size);
 	}
 	void set_storage_buffer(unsigned set, unsigned binding, const Buffer &buffer, VkDeviceSize offset,
 	                        VkDeviceSize range)
 	{
 		VK_ASSERT(set < VULKAN_NUM_DESCRIPTOR_SETS && binding < VULKAN_NUM_BINDINGS);
-		VK_ASSERT(buffer.get_create_info().usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-		granite_cmdbuf_set_buffer(&state, set, binding, buffer.get_buffer(), buffer.get_cookie(), offset, range);
+		VK_ASSERT(buffer.state.info.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+		granite_cmdbuf_set_buffer(&state, set, binding, buffer.state.buffer, buffer.cookie, offset, range);
 	}
 
 	void set_bindless(unsigned set, const BindlessDescriptorSet &handle)
@@ -264,7 +264,7 @@ public:
 	void dispatch_indirect(const Buffer &buffer, VkDeviceSize offset)
 	{
 		VK_ASSERT(state.is_compute);
-		granite_cmdbuf_dispatch_indirect(&state, buffer.get_buffer(), offset);
+		granite_cmdbuf_dispatch_indirect(&state, buffer.state.buffer, offset);
 	}
 	void set_opaque_sprite_state()
 	{

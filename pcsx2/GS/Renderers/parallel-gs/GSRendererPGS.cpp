@@ -615,8 +615,8 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 		if (vsync.image)
 		{
 			bool geom_changed                = false;
-			uint32_t new_base_width          = vsync.image->get_width();
-			uint32_t new_base_height         = vsync.image->get_height();
+			uint32_t new_base_width          = granite_image_width(vsync.image.get(), 0);
+			uint32_t new_base_height         = granite_image_height(vsync.image.get(), 0);
 			/* What follows is the frontend's: its slot, the wait on it,
 			 * set_image and the video callback, which on a threaded
 			 * video path holds until a slot frees. Its own zone, so
@@ -644,11 +644,11 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 
 			retro_vulkan_image &vkimage = vsync_descs[sync_index];
 			vkimage = {};
-			vkimage.image_view = vsync.image->get_view();
+			vkimage.image_view = vsync.image->views.view;
 			vkimage.image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			vkimage.create_info = {
 				VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0,
-				vsync.image->get_image(), VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM,
+				vsync.image->state.image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM,
 				{ VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY },
 				{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
 			};

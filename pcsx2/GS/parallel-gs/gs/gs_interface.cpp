@@ -1292,13 +1292,13 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		TextureInfo info = {};
 		info.texture_image = image.get();
 		info.info.sizes = vec4{ float(width), float(height),
-		                        1.0f / float(info.texture_image->get_width()),
-		                        1.0f / float(info.texture_image->get_height()) };
+		                        1.0f / float(granite_image_width(info.texture_image, 0)),
+		                        1.0f / float(granite_image_height(info.texture_image, 0)) };
 
 		if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::CLAMP)
 		{
 			info.info.region.x = 0.0f;
-			info.info.region.z = float(info.texture_image->get_width()) - 1.0f;
+			info.info.region.z = float(granite_image_width(info.texture_image, 0)) - 1.0f;
 		}
 		else if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::REGION_CLAMP)
 		{
@@ -1309,7 +1309,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::CLAMP)
 		{
 			info.info.region.y = 0.0f;
-			info.info.region.w = float(info.texture_image->get_height()) - 1.0f;
+			info.info.region.w = float(granite_image_height(info.texture_image, 0)) - 1.0f;
 		}
 		else if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::REGION_CLAMP)
 		{
@@ -3521,7 +3521,7 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 		const uint32_t tex_index = pgs_backbuffer_blit_texture(render_pass.prim, rp.num_primitives,
 		                                                       render_pass.state_vectors.data(), instance,
 		                                                       rp.num_textures);
-		if (tex_index == UINT32_MAX || rp.textures[tex_index].texture_image->get_create_info().levels > 1)
+		if (tex_index == UINT32_MAX || rp.textures[tex_index].texture_image->state.info.levels > 1)
 			continue;
 
 		ivec2 lo, hi;
@@ -3530,7 +3530,8 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 			continue;
 
 		const Vulkan::Image &img = *render_pass.tex_infos[tex_index].texture_image;
-		if (pgs_backbuffer_blit_snap(&lo.x, &hi.x, int32_t(img.get_width()), int32_t(img.get_height())))
+		if (pgs_backbuffer_blit_snap(&lo.x, &hi.x, int32_t(granite_image_width(&img, 0)),
+		                             int32_t(granite_image_height(&img, 0))))
 		{
 			// The cached texture has been recycled, so need to make a copy of it for later scanout.
 			// We don't know yet if we need to resolve the multisamples, so just copy all samples as-is.
@@ -3597,8 +3598,8 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	// If the promoted buffer looks like it was downsampled from a full frame, we can patch away FFMD
 	// and avoid unnecessary deinterlacing, also avoids doing field-adaptive rendering by mistake,
 	// since the game is clearly not actually field rendered.
-	if ((promoted1 && promoted1->get_height() > 350) ||
-	    (promoted2 && promoted2->get_height() > 350))
+	if ((promoted1 && granite_image_height(promoted1, 0) > 350) ||
+	    (promoted2 && granite_image_height(promoted2, 0) > 350))
 	{
 		priv_registers.smode2.FFMD = 0;
 	}

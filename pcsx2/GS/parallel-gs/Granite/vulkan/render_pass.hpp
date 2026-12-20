@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "image_make.h"
 #include "pipeline_records.h"
 #include "vulkan_common.hpp"
 #include "hash.h"
@@ -32,7 +33,7 @@
 
 namespace Vulkan
 {
-class Image;
+typedef ::granite_image_handle Image; /* (image_make.h) */
 /* One subpass drawing to colour attachments: all paraLLEl-GS asks of a
  * render pass. */
 struct RenderPassInfo
