@@ -1445,7 +1445,7 @@ mVUop(mVU_MR32)
 		const a64r Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, -1, 0, true);
 		const a64r Ft = mVUra_allocReg(mVU->regAlloc, -1, _Ft_, _X_Y_Z_W, true);
 		if (_XYZW_SS)
-			mVUunpack_xyzw(Ft, Fs, (_X ? 1 : (_Y ? 2 : (_Z ? 3 : 0))));
+			mVUunpack_xyzw(Ft, Fs, (VU_FX ? 1 : (VU_FY ? 2 : (VU_FZ ? 3 : 0))));
 		else
 			mVUshufflePS(Ft, Fs, 0x39);
 		mVUra_clearNeeded(mVU->regAlloc, Ft);
@@ -1614,10 +1614,10 @@ mVUop(mVU_ISW)
 			armMoveAddressToReg(base, optaddr);
 		else
 			mvuComplexAddr(base, vuRegs[mVU->index].Mem, gprT1q);
-		if (_X) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 0));
-		if (_Y) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 4));
-		if (_Z) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 8));
-		if (_W) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 12));
+		if (VU_FX) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 0));
+		if (VU_FY) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 4));
+		if (VU_FZ) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 8));
+		if (VU_FW) a64_str(armAsm, a64_asw(regT), a64_mem_off(base, 12));
 		mVUra_clearNeeded(mVU->regAlloc, regT);
 	}
 	pass3 {  }
@@ -1658,10 +1658,10 @@ mVUop(mVU_ISWR)
 		armMoveAddressToReg(baseR, base);
 		if (hasIs)
 			a64_add(armAsm, baseR, baseR, gprT1q);
-		if (_X) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 0));
-		if (_Y) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 4));
-		if (_Z) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 8));
-		if (_W) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 12));
+		if (VU_FX) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 0));
+		if (VU_FY) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 4));
+		if (VU_FZ) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 8));
+		if (VU_FW) a64_str(armAsm, a64_asw(regT), a64_mem_off(baseR, 12));
 		mVUra_clearNeeded(mVU->regAlloc, regT);
 
 	}

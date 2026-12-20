@@ -120,18 +120,18 @@ PCSX2_ALIGN(32) static const mVU_Globals mVUglob = {
 #define _Is_ ((mVU->code >> 11) & 0xF) /* The is part of the instruction register */
 #define _Id_ ((mVU->code >>  6) & 0xF) /* The id part of the instruction register */
 
-/* newlib's <ctype.h> (Switch 2) defines _X as a character class: taken in
- * here first so that a later include of it cannot replace this one, which
- * made every single-lane load and store (ILW, LQ.w...) use the x lane */
-#include <ctype.h>
-#undef _X
-#define _X ((mVU->code >> 24) & 0x1)
-#define _Y ((mVU->code >> 23) & 0x1)
-#define _Z ((mVU->code >> 22) & 0x1)
-#define _W ((mVU->code >> 21) & 0x1)
+/* The field bits, named apart from the C library: newlib's <ctype.h>
+ * (Switch 2) has its own _X, a character class, which replaced the lane
+ * macro this used to be and sent every single-lane load and store (ILW,
+ * LQ.w...) to the x lane. The VU interpreter and the x86 microVU name
+ * them the same way. */
+#define VU_FX ((mVU->code >> 24) & 0x1)
+#define VU_FY ((mVU->code >> 23) & 0x1)
+#define VU_FZ ((mVU->code >> 22) & 0x1)
+#define VU_FW ((mVU->code >> 21) & 0x1)
 
 #define _X_Y_Z_W   (((mVU->code >> 21) & 0xF))
-#define _XYZW_SS   (_X + _Y + _Z + _W == 1)
+#define _XYZW_SS   (VU_FX + VU_FY + VU_FZ + VU_FW == 1)
 #define _XYZW_SS2  (_XYZW_SS && (_X_Y_Z_W != 8))
 #define _XYZW_PS   (_X_Y_Z_W == 0xf)
 #define _XYZWss(x) ((x == 8) || (x == 4) || (x == 2) || (x == 1))
@@ -156,8 +156,8 @@ PCSX2_ALIGN(32) static const mVU_Globals mVUglob = {
 #define isVU0       (mVU->index == 0)
 #define getIndex    (isVU1 ? 1 : 0)
 #define getVUmem(x) (((isVU1) ? (x & 0x3ff) : ((x >= 0x400) ? (x & 0x43f) : (x & 0xff))) * 16)
-#define offsetSS    ((_X) ? (0) : ((_Y) ? (4) : ((_Z) ? 8 : 12)))
-#define offsetReg   ((_X) ? (0) : ((_Y) ? (1) : ((_Z) ? 2 :  3)))
+#define offsetSS    ((VU_FX) ? (0) : ((VU_FY) ? (4) : ((VU_FZ) ? 8 : 12)))
+#define offsetReg   ((VU_FX) ? (0) : ((VU_FY) ? (1) : ((VU_FZ) ? 2 :  3)))
 
 /* ------------------------------------------------------------------
  * Recompiler-pass function-signature macros

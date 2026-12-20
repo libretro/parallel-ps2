@@ -27,10 +27,10 @@
 #define analyzeReg1(a0, a1, a2) analyzeReg1_(a0, a1, &(a2))
 static __ri void analyzeReg1_(mV, int xReg, microVFreg* vfRead) {
 	if (xReg) {
-		if (_X) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].x); vfRead->reg = xReg; vfRead->x = 1; }
-		if (_Y) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].y); vfRead->reg = xReg; vfRead->y = 1; }
-		if (_Z) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].z); vfRead->reg = xReg; vfRead->z = 1; }
-		if (_W) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].w); vfRead->reg = xReg; vfRead->w = 1; }
+		if (VU_FX) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].x); vfRead->reg = xReg; vfRead->x = 1; }
+		if (VU_FY) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].y); vfRead->reg = xReg; vfRead->y = 1; }
+		if (VU_FZ) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].z); vfRead->reg = xReg; vfRead->z = 1; }
+		if (VU_FW) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].w); vfRead->reg = xReg; vfRead->w = 1; }
 	}
 }
 
@@ -41,10 +41,10 @@ static __ri void analyzeReg2_(mV, int xReg, microVFreg* vfWrite, bool isLowOp)
 	if (xReg)
 	{
 		#define bReg(x, y) mVUregsTemp.VFreg[y] = x; mVUregsTemp.VF[y]
-		if (_X) { bReg(xReg, isLowOp).x = 4; vfWrite->reg = xReg; vfWrite->x = 4; }
-		if (_Y) { bReg(xReg, isLowOp).y = 4; vfWrite->reg = xReg; vfWrite->y = 4; }
-		if (_Z) { bReg(xReg, isLowOp).z = 4; vfWrite->reg = xReg; vfWrite->z = 4; }
-		if (_W) { bReg(xReg, isLowOp).w = 4; vfWrite->reg = xReg; vfWrite->w = 4; }
+		if (VU_FX) { bReg(xReg, isLowOp).x = 4; vfWrite->reg = xReg; vfWrite->x = 4; }
+		if (VU_FY) { bReg(xReg, isLowOp).y = 4; vfWrite->reg = xReg; vfWrite->y = 4; }
+		if (VU_FZ) { bReg(xReg, isLowOp).z = 4; vfWrite->reg = xReg; vfWrite->z = 4; }
+		if (VU_FW) { bReg(xReg, isLowOp).w = 4; vfWrite->reg = xReg; vfWrite->w = 4; }
 	}
 }
 
@@ -115,10 +115,10 @@ static __ri void analyzeReg6_(mV, int xReg, microVFreg* vfRead)
 {
 	if (xReg)
 	{
-		if (_X) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].y); vfRead->reg = xReg; vfRead->y = 1; }
-		if (_Y) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].z); vfRead->reg = xReg; vfRead->z = 1; }
-		if (_Z) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].w); vfRead->reg = xReg; vfRead->w = 1; }
-		if (_W) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].x); vfRead->reg = xReg; vfRead->x = 1; }
+		if (VU_FX) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].y); vfRead->reg = xReg; vfRead->y = 1; }
+		if (VU_FY) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].z); vfRead->reg = xReg; vfRead->z = 1; }
+		if (VU_FZ) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].w); vfRead->reg = xReg; vfRead->w = 1; }
+		if (VU_FW) { mVUstall = pcsx2_max_i(mVUstall, mVUregs.VF[xReg].x); vfRead->reg = xReg; vfRead->x = 1; }
 	}
 }
 

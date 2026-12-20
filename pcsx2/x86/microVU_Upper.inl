@@ -21,10 +21,10 @@
 /* ------------------------------------------------------------------ */
 
 #define AND_XYZW ((_XYZW_SS && modXYZW) ? (1) : (mFLAG.doFlag ? (_X_Y_Z_W) : (flipMask[_X_Y_Z_W])))
-#define ADD_XYZW ((_XYZW_SS && modXYZW) ? (_X ? 3 : (_Y ? 2 : (_Z ? 1 : 0))) : 0)
+#define ADD_XYZW ((_XYZW_SS && modXYZW) ? (VU_FX ? 3 : (VU_FY ? 2 : (VU_FZ ? 1 : 0))) : 0)
 #define SHIFT_XYZW(gprReg) \
 	do { \
-		if (_XYZW_SS && modXYZW && !_W) \
+		if (_XYZW_SS && modXYZW && !VU_FW) \
 		{ \
 			xe_shl32_ri((gprReg), ADD_XYZW); \
 		} \
@@ -542,7 +542,7 @@ static __fi void mVUaccOfHold(mV, int res, int old, bool ss, bool owned)
 	if (ss)
 	{
 		/* lane 0 is the one dest field */
-		xe_shr32_ri(gprT1, _X ? 3 : (_Y ? 2 : (_Z ? 1 : 0)));
+		xe_shr32_ri(gprT1, VU_FX ? 3 : (VU_FY ? 2 : (VU_FZ ? 1 : 0)));
 		xe_and32_ri(gprT1, 1);
 		xe_shl32_ri(gprT1, 3);
 	}

@@ -1283,7 +1283,7 @@ mVUop(mVU_MR32)
 		const int Fs = mVUra_allocReg(mVU->regAlloc, _Fs_, -1, 0, 1);
 		const int Ft = mVUra_allocReg(mVU->regAlloc, -1, _Ft_, _X_Y_Z_W, 1);
 		if (_XYZW_SS)
-			mVUunpack_xyzw(Ft, Fs, (_X ? 1 : (_Y ? 2 : (_Z ? 3 : 0))));
+			mVUunpack_xyzw(Ft, Fs, (VU_FX ? 1 : (VU_FY ? 2 : (VU_FZ ? 3 : 0))));
 		else
 			xe_pshufd_xxi(Ft, Fs, 0x39);
 		mVUra_clearNeededXMM(mVU->regAlloc, Ft);
@@ -1437,10 +1437,10 @@ mVUop(mVU_ISW)
 		/* If regT is dirty, the high bits might not be zero. */
 		regT = mVUra_allocGPR(mVU->regAlloc, _It_, -1, 0, 1);
 		 if (optaddr.has) mptr = optaddr.m; else xe_complexaddr_si(mptr, gprT2q, vuRegs[mVU->index].Mem, gprT1q, 1);
-		if (_X) xe_mov32_memgr(mptr, regT);
-		if (_Y) xe_mov32_memgr(e_mem_off(mptr, 4), regT);
-		if (_Z) xe_mov32_memgr(e_mem_off(mptr, 8), regT);
-		if (_W) xe_mov32_memgr(e_mem_off(mptr, 12), regT);
+		if (VU_FX) xe_mov32_memgr(mptr, regT);
+		if (VU_FY) xe_mov32_memgr(e_mem_off(mptr, 4), regT);
+		if (VU_FZ) xe_mov32_memgr(e_mem_off(mptr, 8), regT);
+		if (VU_FW) xe_mov32_memgr(e_mem_off(mptr, 12), regT);
 		mVUra_clearNeededGPR(mVU->regAlloc, regT);
 	}
 }
@@ -1489,25 +1489,25 @@ mVUop(mVU_ISWR)
 				} \
 				{ struct e_mem xm; E_MEM(xm, gprT2q, is, 1, (intptr_t)((offset) - register_offset)); xe_mov32_memgr(xm, regT); } \
 			} while (0)
-			if (_X) MVU_ISW_LANE(0);
-			if (_Y) MVU_ISW_LANE(4);
-			if (_Z) MVU_ISW_LANE(8);
-			if (_W) MVU_ISW_LANE(12);
+			if (VU_FX) MVU_ISW_LANE(0);
+			if (VU_FY) MVU_ISW_LANE(4);
+			if (VU_FZ) MVU_ISW_LANE(8);
+			if (VU_FW) MVU_ISW_LANE(12);
 #undef MVU_ISW_LANE
 		}
 		else if ((is < 0))
 		{
-			if (_X) xe_mov32_mr((void*)((uptr)base), regT);
-			if (_Y) xe_mov32_mr((void*)((uptr)base + 4), regT);
-			if (_Z) xe_mov32_mr((void*)((uptr)base + 8), regT);
-			if (_W) xe_mov32_mr((void*)((uptr)base + 12), regT);
+			if (VU_FX) xe_mov32_mr((void*)((uptr)base), regT);
+			if (VU_FY) xe_mov32_mr((void*)((uptr)base + 4), regT);
+			if (VU_FZ) xe_mov32_mr((void*)((uptr)base + 8), regT);
+			if (VU_FW) xe_mov32_mr((void*)((uptr)base + 12), regT);
 		}
 		else
 		{
-			if (_X) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 0); xe_mov32_memgr(xm, regT); }
-			if (_Y) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 4); xe_mov32_memgr(xm, regT); }
-			if (_Z) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 8); xe_mov32_memgr(xm, regT); }
-			if (_W) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 12); xe_mov32_memgr(xm, regT); }
+			if (VU_FX) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 0); xe_mov32_memgr(xm, regT); }
+			if (VU_FY) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 4); xe_mov32_memgr(xm, regT); }
+			if (VU_FZ) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 8); xe_mov32_memgr(xm, regT); }
+			if (VU_FW) { struct e_mem xm; E_MEM(xm, E_NOREG, is, 1, (intptr_t)(uptr)base + 12); xe_mov32_memgr(xm, regT); }
 		}
 		mVUra_clearNeededGPR(mVU->regAlloc, regT);
 	}

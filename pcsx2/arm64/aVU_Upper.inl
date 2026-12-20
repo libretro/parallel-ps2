@@ -29,10 +29,10 @@
  * ------------------------------------------------------------------ */
 
 #define AND_XYZW ((_XYZW_SS && modXYZW) ? (1) : (mFLAG.doFlag ? (_X_Y_Z_W) : (flipMask[_X_Y_Z_W])))
-#define ADD_XYZW ((_XYZW_SS && modXYZW) ? (_X ? 3 : (_Y ? 2 : (_Z ? 1 : 0))) : 0)
+#define ADD_XYZW ((_XYZW_SS && modXYZW) ? (VU_FX ? 3 : (VU_FY ? 2 : (VU_FZ ? 1 : 0))) : 0)
 #define SHIFT_XYZW(gprReg) \
 	do { \
-		if (_XYZW_SS && modXYZW && !_W) \
+		if (_XYZW_SS && modXYZW && !VU_FW) \
 		{ \
 			a64_lsl_imm(armAsm, a64_asw(gprReg), a64_asw(gprReg), ADD_XYZW); \
 		} \
@@ -526,7 +526,7 @@ static void mVUaccOfHold(mV, a64r res, a64r old, bool ss, bool owned)
 	mVUallocMFLAGa(mVU, gprT1, mFLAG.lastWrite);
 	a64_lsr_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 12);
 	a64_dup(armAsm, a64_as(h, A64K_4S), a64_asw(gprT1));
-	mvuLdrQ(mVU, t, ss ? &s_vuAccOfBitsSS[_X ? 0 : (_Y ? 1 : (_Z ? 2 : 3))][0] : &s_vuAccOfBits[0]);
+	mvuLdrQ(mVU, t, ss ? &s_vuAccOfBitsSS[VU_FX ? 0 : (VU_FY ? 1 : (VU_FZ ? 2 : 3))][0] : &s_vuAccOfBits[0]);
 	a64_and(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B), a64_as(t, A64K_16B));
 	a64_cmeq_zero(armAsm, a64_as(h, A64K_4S), a64_as(h, A64K_4S));
 	a64_mvn(armAsm, a64_as(h, A64K_16B), a64_as(h, A64K_16B));   /* held lanes */

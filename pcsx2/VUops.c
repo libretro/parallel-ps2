@@ -19,12 +19,12 @@
 #define _Is_ (_Fs_ & 0xF)
 #define _Id_ (_Fd_ & 0xF)
 
-#define _X ((VU->code >> 24) & 0x1)
-#define _Y ((VU->code >> 23) & 0x1)
-#define _Z ((VU->code >> 22) & 0x1)
-#define _W ((VU->code >> 21) & 0x1)
+#define VU_FX ((VU->code >> 24) & 0x1)
+#define VU_FY ((VU->code >> 23) & 0x1)
+#define VU_FZ ((VU->code >> 22) & 0x1)
+#define VU_FW ((VU->code >> 21) & 0x1)
 
-#define _XYZW ((VU->code >> 21) & 0xF)
+#define VU_FXYZW ((VU->code >> 21) & 0xF)
 
 #define _Fsf_ ((VU->code >> 21) & 0x03)
 #define _Ftf_ ((VU->code >> 23) & 0x03)
@@ -513,10 +513,10 @@ static __fi void applyUnaryFunction(VURegs* VU, u32 (*Fn)(u32))
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) { VU->VF[_Ft_].i.x = Fn(VU->VF[_Fs_].i.x); }
-	if (_Y) { VU->VF[_Ft_].i.y = Fn(VU->VF[_Fs_].i.y); }
-	if (_Z) { VU->VF[_Ft_].i.z = Fn(VU->VF[_Fs_].i.z); }
-	if (_W) { VU->VF[_Ft_].i.w = Fn(VU->VF[_Fs_].i.w); }
+	if (VU_FX) { VU->VF[_Ft_].i.x = Fn(VU->VF[_Fs_].i.x); }
+	if (VU_FY) { VU->VF[_Ft_].i.y = Fn(VU->VF[_Fs_].i.y); }
+	if (VU_FZ) { VU->VF[_Ft_].i.z = Fn(VU->VF[_Fs_].i.z); }
+	if (VU_FW) { VU->VF[_Ft_].i.w = Fn(VU->VF[_Fs_].i.w); }
 }
 
 static __fi u32 vuOpABS(u32 fs)
@@ -540,10 +540,10 @@ static __fi void _vuADD(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -558,10 +558,10 @@ static __fi void _vuADDi(VURegs* VU)
 
 	/* The TriAce ADDi hack is gone: it emulated the >= 25 exponent
 	 * distance discard that the exact adder performs by construction. */
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL));} else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL));} else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL));} else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL));} else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL));} else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL));} else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL));} else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL));} else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -573,10 +573,10 @@ static __fi void _vuADDq(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -591,10 +591,10 @@ static __fi void _vuADDx(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftx = VU->VF[_Ft_].i.x;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -608,10 +608,10 @@ static __fi void _vuADDy(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	fty = VU->VF[_Ft_].i.y;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, fty));} else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, fty));} else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, fty));} else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, fty));} else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, fty));} else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, fty));} else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, fty));} else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, fty));} else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -625,10 +625,10 @@ static __fi void _vuADDz(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftz = VU->VF[_Ft_].i.z;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -642,18 +642,18 @@ static __fi void _vuADDw(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftw = VU->VF[_Ft_].i.w;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuADDA(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -661,10 +661,10 @@ static __fi void _vuADDAi(VURegs* VU)
 {
 	u32 ti = VU->VI[REG_I].UL;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ti)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ti)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ti)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ti)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ti)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ti)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ti)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ti)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -672,10 +672,10 @@ static __fi void _vuADDAq(VURegs* VU)
 {
 	u32 tf = VU->VI[REG_Q].UL;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tf)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tf)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tf)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tf)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tf)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tf)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tf)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tf)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -683,10 +683,10 @@ static __fi void _vuADDAx(VURegs* VU)
 {
 	u32 tx = VU->VF[_Ft_].i.x;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tx)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tx)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tx)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tx)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tx)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tx)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tx)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tx)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -694,10 +694,10 @@ static __fi void _vuADDAy(VURegs* VU)
 {
 	u32 ty = VU->VF[_Ft_].i.y;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ty)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ty)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ty)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ty)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, ty)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, ty)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, ty)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, ty)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -705,10 +705,10 @@ static __fi void _vuADDAz(VURegs* VU)
 {
 	u32 tz = VU->VF[_Ft_].i.z;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tz)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tz)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tz)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tz)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tz)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tz)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tz)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tz)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -716,10 +716,10 @@ static __fi void _vuADDAw(VURegs* VU)
 {
 	u32 tw = VU->VF[_Ft_].i.w;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tw)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tw)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tw)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tw)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.x, tw)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.y, tw)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.z, tw)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_add(VU->VF[_Fs_].i.w, tw)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -732,10 +732,10 @@ static __fi void _vuSUB(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x));  } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y));  } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z));  } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w));  } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x));  } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y));  } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z));  } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w));  } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -747,10 +747,10 @@ static __fi void _vuSUBi(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -762,10 +762,10 @@ static __fi void _vuSUBq(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -779,10 +779,10 @@ static __fi void _vuSUBx(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftx = VU->VF[_Ft_].i.x;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -796,10 +796,10 @@ static __fi void _vuSUBy(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	fty = VU->VF[_Ft_].i.y;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, fty)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, fty)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, fty)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, fty)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, fty)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, fty)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, fty)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, fty)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -813,10 +813,10 @@ static __fi void _vuSUBz(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftz = VU->VF[_Ft_].i.z;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -830,35 +830,35 @@ static __fi void _vuSUBw(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftw = VU->VF[_Ft_].i.w;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 
 static __fi void _vuSUBA(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuSUBAi(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuSUBAq(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -866,10 +866,10 @@ static __fi void _vuSUBAx(VURegs* VU)
 {
 	u32 tx = VU->VF[_Ft_].i.x;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tx)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tx)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tx)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tx)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tx)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tx)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tx)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tx)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -877,10 +877,10 @@ static __fi void _vuSUBAy(VURegs* VU)
 {
 	u32 ty = VU->VF[_Ft_].i.y;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ty)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ty)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ty)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ty)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, ty)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, ty)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, ty)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, ty)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -888,10 +888,10 @@ static __fi void _vuSUBAz(VURegs* VU)
 {
 	u32 tz = VU->VF[_Ft_].i.z;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tz)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tz)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tz)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tz)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tz)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tz)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tz)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tz)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -899,10 +899,10 @@ static __fi void _vuSUBAw(VURegs* VU)
 {
 	u32 tw = VU->VF[_Ft_].i.w;
 
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tw)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tw)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tw)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tw)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.x, tw)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.y, tw)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.z, tw)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_sub(VU->VF[_Fs_].i.w, tw)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -914,10 +914,10 @@ static __fi void _vuMUL(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -929,10 +929,10 @@ static __fi void _vuMULi(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -944,10 +944,10 @@ static __fi void _vuMULq(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -961,10 +961,10 @@ static __fi void _vuMULx(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
  	ftx = VU->VF[_Ft_].i.x;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftx)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftx)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftx)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftx)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -979,10 +979,10 @@ static __fi void _vuMULy(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
  	fty = VU->VF[_Ft_].i.y;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, fty)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, fty)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, fty)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, fty)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, fty)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, fty)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, fty)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, fty)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -996,10 +996,10 @@ static __fi void _vuMULz(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
  	ftz = VU->VF[_Ft_].i.z;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftz)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftz)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftz)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftz)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1013,68 +1013,68 @@ static __fi void _vuMULw(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftw = VU->VF[_Ft_].i.w;
-	if (_X){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
-	if (_W){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, ftw)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, ftw)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, ftw)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, ftw)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 
 static __fi void _vuMULA(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAi(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAq(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAx(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.x)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.x)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.x)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.x)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.x)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.x)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAy(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.y)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.y)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.y)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.y)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.y)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.y)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAz(VURegs* VU)
 {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.z)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.z)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.z)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.z)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.z)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.z)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMULAw(VURegs*  VU) {
-	if (_X){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.w)); } else VU_MACx_CLEAR(VU);
-	if (_Y){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.w)); } else VU_MACy_CLEAR(VU);
-	if (_Z){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.w)); } else VU_MACz_CLEAR(VU);
-	if (_W){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
+	if (VU_FX){ VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.w)); } else VU_MACx_CLEAR(VU);
+	if (VU_FY){ VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.w)); } else VU_MACy_CLEAR(VU);
+	if (VU_FZ){ VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.w)); } else VU_MACz_CLEAR(VU);
+	if (VU_FW){ VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_mul(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w)); } else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1086,10 +1086,10 @@ static __fi void _vuMADD(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1102,10 +1102,10 @@ static __fi void _vuMADDi(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_I].UL, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_I].UL, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_I].UL, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_I].UL, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_I].UL, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_I].UL, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_I].UL, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_I].UL, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1117,10 +1117,10 @@ static __fi void _vuMADDq(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1134,10 +1134,10 @@ static __fi void _vuMADDx(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftx = VU->VF[_Ft_].i.x;
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftx, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftx, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftx, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftx, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftx, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftx, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftx, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftx, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1151,10 +1151,10 @@ static __fi void _vuMADDy(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	fty = VU->VF[_Ft_].i.y;
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, fty, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, fty, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, fty, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, fty, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, fty, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, fty, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, fty, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, fty, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1168,10 +1168,10 @@ static __fi void _vuMADDz(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftz = VU->VF[_Ft_].i.z;
-	if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftz, 0)); else VU_MACx_CLEAR(VU);
-	if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftz, 0)); else VU_MACy_CLEAR(VU);
-	if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftz, 0)); else VU_MACz_CLEAR(VU);
-	if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftz, 0)); else VU_MACw_CLEAR(VU);
+	if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftz, 0)); else VU_MACx_CLEAR(VU);
+	if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftz, 0)); else VU_MACy_CLEAR(VU);
+	if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftz, 0)); else VU_MACz_CLEAR(VU);
+	if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftz, 0)); else VU_MACw_CLEAR(VU);
 	VU_STAT_UPDATE(VU);
 }
 
@@ -1185,18 +1185,18 @@ static __fi void _vuMADDw(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftw = VU->VF[_Ft_].i.w;
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftw, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftw, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftw, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftw, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftw, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftw, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftw, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftw, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMADDA(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1204,10 +1204,10 @@ static __fi void _vuMADDAi(VURegs* VU)
 {
 	u32 ti = VU->VI[REG_I].UL;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ti, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ti, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ti, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ti, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, ti, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, ti, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, ti, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, ti, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1215,42 +1215,42 @@ static __fi void _vuMADDAq(VURegs* VU)
 {
 	u32 tq = VU->VI[REG_Q].UL;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, tq, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, tq, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, tq, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, tq, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, tq, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, tq, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, tq, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, tq, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMADDAx(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMADDAy(VURegs*  VU) {
-	if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+	if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMADDAz(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMADDAw(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_madd(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1262,10 +1262,10 @@ static __fi void _vuMSUB(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1278,10 +1278,10 @@ static __fi void _vuMSUBi(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ti, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ti, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ti, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ti, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ti, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ti, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ti, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ti, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1294,10 +1294,10 @@ static __fi void _vuMSUBq(VURegs* VU)
 	else
 		dst = &VU->VF[_Fd_];
 
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tq, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tq, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tq, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tq, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tq, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tq, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tq, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tq, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1312,10 +1312,10 @@ static __fi void _vuMSUBx(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftx = VU->VF[_Ft_].i.x;
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftx, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftx, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftx, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftx, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftx, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftx, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftx, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftx, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1330,10 +1330,10 @@ static __fi void _vuMSUBy(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	fty = VU->VF[_Ft_].i.y;
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, fty, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, fty, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, fty, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, fty, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, fty, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, fty, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, fty, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, fty, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1348,10 +1348,10 @@ static __fi void _vuMSUBz(VURegs* VU)
 		dst = &VU->VF[_Fd_];
 
 	ftz = VU->VF[_Ft_].i.z;
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftz, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftz, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftz, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftz, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftz, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftz, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftz, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftz, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1363,35 +1363,35 @@ static __fi void _vuMSUBw(VURegs* VU)
 	else dst = &VU->VF[_Fd_];
 
 	ftw = VU->VF[_Ft_].i.w;
-    if (_X) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftw, 0)); else VU_MACx_CLEAR(VU);
-    if (_Y) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftw, 0)); else VU_MACy_CLEAR(VU);
-    if (_Z) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftw, 0)); else VU_MACz_CLEAR(VU);
-    if (_W) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftw, 0)); else VU_MACw_CLEAR(VU);
+    if (VU_FX) dst->i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ftw, 0)); else VU_MACx_CLEAR(VU);
+    if (VU_FY) dst->i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ftw, 0)); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) dst->i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ftw, 0)); else VU_MACz_CLEAR(VU);
+    if (VU_FW) dst->i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ftw, 0)); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 
 static __fi void _vuMSUBA(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMSUBAi(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_I].UL, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_I].UL, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_I].UL, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_I].UL, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_I].UL, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_I].UL, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_I].UL, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_I].UL, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
 static __fi void _vuMSUBAq(VURegs*  VU) {
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, VU->VI[REG_Q].UL, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, VU->VI[REG_Q].UL, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, VU->VI[REG_Q].UL, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, VU->VI[REG_Q].UL, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1399,10 +1399,10 @@ static __fi void _vuMSUBAx(VURegs* VU)
 {
 	u32 tx = VU->VF[_Ft_].i.x;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tx, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tx, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tx, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tx, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tx, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tx, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tx, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tx, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1410,10 +1410,10 @@ static __fi void _vuMSUBAy(VURegs* VU)
 {
 	u32 ty = VU->VF[_Ft_].i.y;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ty, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ty, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ty, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ty, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, ty, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, ty, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, ty, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, ty, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1421,10 +1421,10 @@ static __fi void _vuMSUBAz(VURegs* VU)
 {
 	u32 tz = VU->VF[_Ft_].i.z;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tz, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tz, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tz, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tz, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tz, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tz, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tz, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tz, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1432,10 +1432,10 @@ static __fi void _vuMSUBAw(VURegs* VU)
 {
 	u32 tw = VU->VF[_Ft_].i.w;
 
-    if (_X) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tw, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
-    if (_Y) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tw, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
-    if (_Z) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tw, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
-    if (_W) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tw, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
+    if (VU_FX) VU->ACC.i.x = VU_MACx_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.x, VU->VF[_Fs_].i.x, tw, IsOverflowSet(VU, 3))); else VU_MACx_CLEAR(VU);
+    if (VU_FY) VU->ACC.i.y = VU_MACy_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.y, VU->VF[_Fs_].i.y, tw, IsOverflowSet(VU, 2))); else VU_MACy_CLEAR(VU);
+    if (VU_FZ) VU->ACC.i.z = VU_MACz_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.z, VU->VF[_Fs_].i.z, tw, IsOverflowSet(VU, 1))); else VU_MACz_CLEAR(VU);
+    if (VU_FW) VU->ACC.i.w = VU_MACw_UPDATE_SOFT(VU, ps2f_msub(VU->ACC.i.w, VU->VF[_Fs_].i.w, tw, IsOverflowSet(VU, 0))); else VU_MACw_CLEAR(VU);
     VU_STAT_UPDATE(VU);
 }
 
@@ -1457,10 +1457,10 @@ static __fi void _vuMAX(VURegs* VU)
 	if (_Fd_ == 0)
 		return;
 
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w);
 }
 
 static __fi void _vuMAXi(VURegs* VU)
@@ -1468,10 +1468,10 @@ static __fi void _vuMAXi(VURegs* VU)
 	if (_Fd_ == 0)
 		return;
 
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL);
 }
 
 static __fi void _vuMAXx(VURegs* VU)
@@ -1482,10 +1482,10 @@ static __fi void _vuMAXx(VURegs* VU)
 		return;
 
 	ftx = VU->VF[_Ft_].i.x;
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftx);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftx);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftx);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftx);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftx);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftx);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftx);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftx);
 }
 
 static __fi void _vuMAXy(VURegs* VU)
@@ -1496,10 +1496,10 @@ static __fi void _vuMAXy(VURegs* VU)
 		return;
 
 	fty = VU->VF[_Ft_].i.y;
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, fty);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, fty);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, fty);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, fty);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, fty);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, fty);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, fty);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, fty);
 }
 
 static __fi void _vuMAXz(VURegs* VU)
@@ -1510,10 +1510,10 @@ static __fi void _vuMAXz(VURegs* VU)
 		return;
 
 	ftz = VU->VF[_Ft_].i.z;
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftz);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftz);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftz);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftz);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftz);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftz);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftz);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftz);
 }
 
 static __fi void _vuMAXw(VURegs* VU)
@@ -1524,10 +1524,10 @@ static __fi void _vuMAXw(VURegs* VU)
 		return;
 
 	ftw = VU->VF[_Ft_].i.w;
-	if (_X) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftw);
-	if (_Y) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftw);
-	if (_Z) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftw);
-	if (_W) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftw);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_max(VU->VF[_Fs_].i.x, ftw);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_max(VU->VF[_Fs_].i.y, ftw);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_max(VU->VF[_Fs_].i.z, ftw);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_max(VU->VF[_Fs_].i.w, ftw);
 }
 
 static __fi void _vuMINI(VURegs* VU)
@@ -1536,10 +1536,10 @@ static __fi void _vuMINI(VURegs* VU)
 		return;
 
 	/* ft is bc */
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, VU->VF[_Ft_].i.x);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, VU->VF[_Ft_].i.y);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, VU->VF[_Ft_].i.z);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, VU->VF[_Ft_].i.w);
 }
 
 static __fi void _vuMINIi(VURegs* VU)
@@ -1548,10 +1548,10 @@ static __fi void _vuMINIi(VURegs* VU)
 		return;
 
 	/* ft is bc */
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, VU->VI[REG_I].UL);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, VU->VI[REG_I].UL);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, VU->VI[REG_I].UL);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, VU->VI[REG_I].UL);
 }
 
 static __fi void _vuMINIx(VURegs* VU)
@@ -1562,10 +1562,10 @@ static __fi void _vuMINIx(VURegs* VU)
 		return;
 
 	ftx = VU->VF[_Ft_].i.x;
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftx);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftx);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftx);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftx);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftx);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftx);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftx);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftx);
 }
 
 static __fi void _vuMINIy(VURegs* VU)
@@ -1576,10 +1576,10 @@ static __fi void _vuMINIy(VURegs* VU)
 		return;
 
 	fty = VU->VF[_Ft_].i.y;
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, fty);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, fty);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, fty);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, fty);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, fty);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, fty);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, fty);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, fty);
 }
 
 static __fi void _vuMINIz(VURegs* VU)
@@ -1590,10 +1590,10 @@ static __fi void _vuMINIz(VURegs* VU)
 		return;
 
 	ftz = VU->VF[_Ft_].i.z;
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftz);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftz);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftz);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftz);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftz);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftz);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftz);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftz);
 }
 
 static __fi void _vuMINIw(VURegs* VU)
@@ -1604,10 +1604,10 @@ static __fi void _vuMINIw(VURegs* VU)
 		return;
 
 	ftw = VU->VF[_Ft_].i.w;
-	if (_X) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftw);
-	if (_Y) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftw);
-	if (_Z) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftw);
-	if (_W) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftw);
+	if (VU_FX) VU->VF[_Fd_].i.x = fp_min(VU->VF[_Fs_].i.x, ftw);
+	if (VU_FY) VU->VF[_Fd_].i.y = fp_min(VU->VF[_Fs_].i.y, ftw);
+	if (VU_FZ) VU->VF[_Fd_].i.z = fp_min(VU->VF[_Fs_].i.z, ftw);
+	if (VU_FW) VU->VF[_Fd_].i.w = fp_min(VU->VF[_Fs_].i.w, ftw);
 }
 
 static __fi void _vuOPMULA(VURegs* VU)
@@ -1672,19 +1672,19 @@ static __fi s32 float_to_int(float value)
 static __fi void _vuFTOI0(VURegs*  VU) {
 	if (_Ft_ == 0) return;
 
-	if (_X) VU->VF[_Ft_].SL[0] = float_to_int(vuDouble(VU->VF[_Fs_].i.x));
-	if (_Y) VU->VF[_Ft_].SL[1] = float_to_int(vuDouble(VU->VF[_Fs_].i.y));
-	if (_Z) VU->VF[_Ft_].SL[2] = float_to_int(vuDouble(VU->VF[_Fs_].i.z));
-	if (_W) VU->VF[_Ft_].SL[3] = float_to_int(vuDouble(VU->VF[_Fs_].i.w));
+	if (VU_FX) VU->VF[_Ft_].SL[0] = float_to_int(vuDouble(VU->VF[_Fs_].i.x));
+	if (VU_FY) VU->VF[_Ft_].SL[1] = float_to_int(vuDouble(VU->VF[_Fs_].i.y));
+	if (VU_FZ) VU->VF[_Ft_].SL[2] = float_to_int(vuDouble(VU->VF[_Fs_].i.z));
+	if (VU_FW) VU->VF[_Ft_].SL[3] = float_to_int(vuDouble(VU->VF[_Fs_].i.w));
 }
 
 static __fi void _vuFTOI4(VURegs*  VU) {
 	if (_Ft_ == 0) return;
 
-	if (_X) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.x)));
-	if (_Y) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.y)));
-	if (_Z) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.z)));
-	if (_W) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.w)));
+	if (VU_FX) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.x)));
+	if (VU_FY) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.y)));
+	if (VU_FZ) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.z)));
+	if (VU_FW) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int4(vuDouble(VU->VF[_Fs_].i.w)));
 }
 
 static __fi void _vuFTOI12(VURegs* VU)
@@ -1692,10 +1692,10 @@ static __fi void _vuFTOI12(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.x)));
-	if (_Y) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.y)));
-	if (_Z) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.z)));
-	if (_W) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.w)));
+	if (VU_FX) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.x)));
+	if (VU_FY) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.y)));
+	if (VU_FZ) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.z)));
+	if (VU_FW) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int12(vuDouble(VU->VF[_Fs_].i.w)));
 }
 
 static __fi void _vuFTOI15(VURegs* VU)
@@ -1703,10 +1703,10 @@ static __fi void _vuFTOI15(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.x)));
-	if (_Y) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.y)));
-	if (_Z) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.z)));
-	if (_W) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.w)));
+	if (VU_FX) VU->VF[_Ft_].SL[0] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.x)));
+	if (VU_FY) VU->VF[_Ft_].SL[1] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.y)));
+	if (VU_FZ) VU->VF[_Ft_].SL[2] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.z)));
+	if (VU_FW) VU->VF[_Ft_].SL[3] = float_to_int(float_to_int15(vuDouble(VU->VF[_Fs_].i.w)));
 }
 
 static __fi void _vuITOF0(VURegs* VU)
@@ -1714,10 +1714,10 @@ static __fi void _vuITOF0(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].f.x = vu_itof_chop(VU->VF[_Fs_].SL[0]);
-	if (_Y) VU->VF[_Ft_].f.y = vu_itof_chop(VU->VF[_Fs_].SL[1]);
-	if (_Z) VU->VF[_Ft_].f.z = vu_itof_chop(VU->VF[_Fs_].SL[2]);
-	if (_W) VU->VF[_Ft_].f.w = vu_itof_chop(VU->VF[_Fs_].SL[3]);
+	if (VU_FX) VU->VF[_Ft_].f.x = vu_itof_chop(VU->VF[_Fs_].SL[0]);
+	if (VU_FY) VU->VF[_Ft_].f.y = vu_itof_chop(VU->VF[_Fs_].SL[1]);
+	if (VU_FZ) VU->VF[_Ft_].f.z = vu_itof_chop(VU->VF[_Fs_].SL[2]);
+	if (VU_FW) VU->VF[_Ft_].f.w = vu_itof_chop(VU->VF[_Fs_].SL[3]);
 }
 
 static __fi void _vuITOF4(VURegs* VU)
@@ -1725,10 +1725,10 @@ static __fi void _vuITOF4(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].f.x = int4_to_float(VU->VF[_Fs_].SL[0]);
-	if (_Y) VU->VF[_Ft_].f.y = int4_to_float(VU->VF[_Fs_].SL[1]);
-	if (_Z) VU->VF[_Ft_].f.z = int4_to_float(VU->VF[_Fs_].SL[2]);
-	if (_W) VU->VF[_Ft_].f.w = int4_to_float(VU->VF[_Fs_].SL[3]);
+	if (VU_FX) VU->VF[_Ft_].f.x = int4_to_float(VU->VF[_Fs_].SL[0]);
+	if (VU_FY) VU->VF[_Ft_].f.y = int4_to_float(VU->VF[_Fs_].SL[1]);
+	if (VU_FZ) VU->VF[_Ft_].f.z = int4_to_float(VU->VF[_Fs_].SL[2]);
+	if (VU_FW) VU->VF[_Ft_].f.w = int4_to_float(VU->VF[_Fs_].SL[3]);
 }
 
 static __fi void _vuITOF12(VURegs* VU)
@@ -1736,10 +1736,10 @@ static __fi void _vuITOF12(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].f.x = int12_to_float(VU->VF[_Fs_].SL[0]);
-	if (_Y) VU->VF[_Ft_].f.y = int12_to_float(VU->VF[_Fs_].SL[1]);
-	if (_Z) VU->VF[_Ft_].f.z = int12_to_float(VU->VF[_Fs_].SL[2]);
-	if (_W) VU->VF[_Ft_].f.w = int12_to_float(VU->VF[_Fs_].SL[3]);
+	if (VU_FX) VU->VF[_Ft_].f.x = int12_to_float(VU->VF[_Fs_].SL[0]);
+	if (VU_FY) VU->VF[_Ft_].f.y = int12_to_float(VU->VF[_Fs_].SL[1]);
+	if (VU_FZ) VU->VF[_Ft_].f.z = int12_to_float(VU->VF[_Fs_].SL[2]);
+	if (VU_FW) VU->VF[_Ft_].f.w = int12_to_float(VU->VF[_Fs_].SL[3]);
 }
 
 static __fi void _vuITOF15(VURegs* VU)
@@ -1747,10 +1747,10 @@ static __fi void _vuITOF15(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].f.x = int15_to_float(VU->VF[_Fs_].SL[0]);
-	if (_Y) VU->VF[_Ft_].f.y = int15_to_float(VU->VF[_Fs_].SL[1]);
-	if (_Z) VU->VF[_Ft_].f.z = int15_to_float(VU->VF[_Fs_].SL[2]);
-	if (_W) VU->VF[_Ft_].f.w = int15_to_float(VU->VF[_Fs_].SL[3]);
+	if (VU_FX) VU->VF[_Ft_].f.x = int15_to_float(VU->VF[_Fs_].SL[0]);
+	if (VU_FY) VU->VF[_Ft_].f.y = int15_to_float(VU->VF[_Fs_].SL[1]);
+	if (VU_FZ) VU->VF[_Ft_].f.z = int15_to_float(VU->VF[_Fs_].SL[2]);
+	if (VU_FW) VU->VF[_Ft_].f.w = int15_to_float(VU->VF[_Fs_].SL[3]);
 }
 
 static __fi void _vuCLIP(VURegs* VU)
@@ -1897,10 +1897,10 @@ static __fi void _vuMOVE(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].UL[0] = VU->VF[_Fs_].UL[0];
-	if (_Y) VU->VF[_Ft_].UL[1] = VU->VF[_Fs_].UL[1];
-	if (_Z) VU->VF[_Ft_].UL[2] = VU->VF[_Fs_].UL[2];
-	if (_W) VU->VF[_Ft_].UL[3] = VU->VF[_Fs_].UL[3];
+	if (VU_FX) VU->VF[_Ft_].UL[0] = VU->VF[_Fs_].UL[0];
+	if (VU_FY) VU->VF[_Ft_].UL[1] = VU->VF[_Fs_].UL[1];
+	if (VU_FZ) VU->VF[_Ft_].UL[2] = VU->VF[_Fs_].UL[2];
+	if (VU_FW) VU->VF[_Ft_].UL[3] = VU->VF[_Fs_].UL[3];
 }
 
 static __fi void _vuMFIR(VURegs* VU)
@@ -1908,10 +1908,10 @@ static __fi void _vuMFIR(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].SL[0] = (s32)VU->VI[_Is_].SS[0];
-	if (_Y) VU->VF[_Ft_].SL[1] = (s32)VU->VI[_Is_].SS[0];
-	if (_Z) VU->VF[_Ft_].SL[2] = (s32)VU->VI[_Is_].SS[0];
-	if (_W) VU->VF[_Ft_].SL[3] = (s32)VU->VI[_Is_].SS[0];
+	if (VU_FX) VU->VF[_Ft_].SL[0] = (s32)VU->VI[_Is_].SS[0];
+	if (VU_FY) VU->VF[_Ft_].SL[1] = (s32)VU->VI[_Is_].SS[0];
+	if (VU_FZ) VU->VF[_Ft_].SL[2] = (s32)VU->VI[_Is_].SS[0];
+	if (VU_FW) VU->VF[_Ft_].SL[3] = (s32)VU->VI[_Is_].SS[0];
 }
 
 static __fi void _vuMTIR(VURegs* VU)
@@ -1931,10 +1931,10 @@ static __fi void _vuMR32(VURegs* VU)
 		return;
 
 	tx = VU->VF[_Fs_].i.x;
-	if (_X) VU->VF[_Ft_].i.x = VU->VF[_Fs_].i.y;
-	if (_Y) VU->VF[_Ft_].i.y = VU->VF[_Fs_].i.z;
-	if (_Z) VU->VF[_Ft_].i.z = VU->VF[_Fs_].i.w;
-	if (_W) VU->VF[_Ft_].i.w = tx;
+	if (VU_FX) VU->VF[_Ft_].i.x = VU->VF[_Fs_].i.y;
+	if (VU_FY) VU->VF[_Ft_].i.y = VU->VF[_Fs_].i.z;
+	if (VU_FZ) VU->VF[_Ft_].i.z = VU->VF[_Fs_].i.w;
+	if (VU_FW) VU->VF[_Ft_].i.w = tx;
 }
 
 /* -------------------------------------------------------------------------------------- */
@@ -1961,10 +1961,10 @@ static __ri void _vuLQ(VURegs* VU)
 	imm  = (VU->code & 0x400) ? (VU->code & 0x3ff) | 0xfc00 : (VU->code & 0x3ff);
 	addr = ((imm + VU->VI[_Is_].SS[0]) * 16);
 	ptr  = (u32*)GET_VU_MEM(VU, addr);
-	if (_X) VU->VF[_Ft_].UL[0] = ptr[0];
-	if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
-	if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
-	if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+	if (VU_FX) VU->VF[_Ft_].UL[0] = ptr[0];
+	if (VU_FY) VU->VF[_Ft_].UL[1] = ptr[1];
+	if (VU_FZ) VU->VF[_Ft_].UL[2] = ptr[2];
+	if (VU_FW) VU->VF[_Ft_].UL[3] = ptr[3];
 }
 
 static __ri void _vuLQD(VURegs* VU)
@@ -1980,10 +1980,10 @@ static __ri void _vuLQD(VURegs* VU)
 		return;
 
 	ptr = (u32*)GET_VU_MEM(VU, (u32)addr * 16);
-	if (_X) VU->VF[_Ft_].UL[0] = ptr[0];
-	if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
-	if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
-	if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+	if (VU_FX) VU->VF[_Ft_].UL[0] = ptr[0];
+	if (VU_FY) VU->VF[_Ft_].UL[1] = ptr[1];
+	if (VU_FZ) VU->VF[_Ft_].UL[2] = ptr[2];
+	if (VU_FW) VU->VF[_Ft_].UL[3] = ptr[3];
 }
 
 static __ri void _vuLQI(VURegs* VU)
@@ -1993,10 +1993,10 @@ static __ri void _vuLQI(VURegs* VU)
 	{
 		u32 addr = (VU->VI[_Is_].US[0] * 16);
 		u32* ptr = (u32*)GET_VU_MEM(VU, addr);
-		if (_X) VU->VF[_Ft_].UL[0] = ptr[0];
-		if (_Y) VU->VF[_Ft_].UL[1] = ptr[1];
-		if (_Z) VU->VF[_Ft_].UL[2] = ptr[2];
-		if (_W) VU->VF[_Ft_].UL[3] = ptr[3];
+		if (VU_FX) VU->VF[_Ft_].UL[0] = ptr[0];
+		if (VU_FY) VU->VF[_Ft_].UL[1] = ptr[1];
+		if (VU_FZ) VU->VF[_Ft_].UL[2] = ptr[2];
+		if (VU_FW) VU->VF[_Ft_].UL[3] = ptr[3];
 	}
 	if (_Is_ != 0)
 		VU->VI[_Is_].US[0]++;
@@ -2007,10 +2007,10 @@ static __ri void _vuSQ(VURegs* VU)
 	s16 imm  = (VU->code & 0x400) ? (VU->code & 0x3ff) | 0xfc00 : (VU->code & 0x3ff);
 	u16 addr = ((imm + VU->VI[_It_].SS[0]) * 16);
 	u32* ptr = (u32*)GET_VU_MEM(VU, addr);
-	if (_X) ptr[0] = VU->VF[_Fs_].UL[0];
-	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
-	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
-	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
+	if (VU_FX) ptr[0] = VU->VF[_Fs_].UL[0];
+	if (VU_FY) ptr[1] = VU->VF[_Fs_].UL[1];
+	if (VU_FZ) ptr[2] = VU->VF[_Fs_].UL[2];
+	if (VU_FW) ptr[3] = VU->VF[_Fs_].UL[3];
 }
 
 static __ri void _vuSQD(VURegs* VU)
@@ -2022,10 +2022,10 @@ static __ri void _vuSQD(VURegs* VU)
 	if (_It_ != 0)
 		VU->VI[_It_].US[0] = addr;
 	ptr = (u32*)GET_VU_MEM(VU, (u32)addr * 16);
-	if (_X) ptr[0] = VU->VF[_Fs_].UL[0];
-	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
-	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
-	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
+	if (VU_FX) ptr[0] = VU->VF[_Fs_].UL[0];
+	if (VU_FY) ptr[1] = VU->VF[_Fs_].UL[1];
+	if (VU_FZ) ptr[2] = VU->VF[_Fs_].UL[2];
+	if (VU_FW) ptr[3] = VU->VF[_Fs_].UL[3];
 }
 
 static __ri void _vuSQI(VURegs* VU)
@@ -2033,10 +2033,10 @@ static __ri void _vuSQI(VURegs* VU)
 	u32* ptr;
 	_vuBackupVI(VU, _It_);
 	ptr = (u32*)GET_VU_MEM(VU, (u32)(VU->VI[_It_].US[0] * 16));
-	if (_X) ptr[0] = VU->VF[_Fs_].UL[0];
-	if (_Y) ptr[1] = VU->VF[_Fs_].UL[1];
-	if (_Z) ptr[2] = VU->VF[_Fs_].UL[2];
-	if (_W) ptr[3] = VU->VF[_Fs_].UL[3];
+	if (VU_FX) ptr[0] = VU->VF[_Fs_].UL[0];
+	if (VU_FY) ptr[1] = VU->VF[_Fs_].UL[1];
+	if (VU_FZ) ptr[2] = VU->VF[_Fs_].UL[2];
+	if (VU_FW) ptr[3] = VU->VF[_Fs_].UL[3];
 	if (_It_ != 0) VU->VI[_It_].US[0]++;
 }
 
@@ -2052,10 +2052,10 @@ static __ri void _vuILW(VURegs* VU)
 	addr = ((imm + VU->VI[_Is_].SS[0]) * 16);
 	ptr  = (u16*)GET_VU_MEM(VU, addr);
 
-	if (_X) VU->VI[_It_].US[0] = ptr[0];
-	if (_Y) VU->VI[_It_].US[0] = ptr[2];
-	if (_Z) VU->VI[_It_].US[0] = ptr[4];
-	if (_W) VU->VI[_It_].US[0] = ptr[6];
+	if (VU_FX) VU->VI[_It_].US[0] = ptr[0];
+	if (VU_FY) VU->VI[_It_].US[0] = ptr[2];
+	if (VU_FZ) VU->VI[_It_].US[0] = ptr[4];
+	if (VU_FW) VU->VI[_It_].US[0] = ptr[6];
 }
 
 static __fi void _vuISW(VURegs* VU)
@@ -2063,10 +2063,10 @@ static __fi void _vuISW(VURegs* VU)
 	s16 imm = (VU->code & 0x400) ? (VU->code & 0x3ff) | 0xfc00 : (VU->code & 0x3ff);
 	u16 addr = ((imm + VU->VI[_Is_].SS[0]) * 16);
 	u16* ptr = (u16*)GET_VU_MEM(VU, addr);
-	if (_X) { ptr[0] = VU->VI[_It_].US[0]; ptr[1] = 0; }
-	if (_Y) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
-	if (_Z) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
-	if (_W) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
+	if (VU_FX) { ptr[0] = VU->VI[_It_].US[0]; ptr[1] = 0; }
+	if (VU_FY) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
+	if (VU_FZ) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
+	if (VU_FW) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
 }
 
 static __ri void _vuILWR(VURegs* VU)
@@ -2077,20 +2077,20 @@ static __ri void _vuILWR(VURegs* VU)
 
 	ptr = (u16*)GET_VU_MEM(VU, (u32)(VU->VI[_Is_].US[0] * 16));
 
-	if (_X) VU->VI[_It_].US[0] = ptr[0];
-	if (_Y) VU->VI[_It_].US[0] = ptr[2];
-	if (_Z) VU->VI[_It_].US[0] = ptr[4];
-	if (_W) VU->VI[_It_].US[0] = ptr[6];
+	if (VU_FX) VU->VI[_It_].US[0] = ptr[0];
+	if (VU_FY) VU->VI[_It_].US[0] = ptr[2];
+	if (VU_FZ) VU->VI[_It_].US[0] = ptr[4];
+	if (VU_FW) VU->VI[_It_].US[0] = ptr[6];
 }
 
 static __ri void _vuISWR(VURegs* VU)
 {
 	u32 addr = (VU->VI[_Is_].US[0] * 16);
 	u16* ptr = (u16*)GET_VU_MEM(VU, addr);
-	if (_X) { ptr[0] = VU->VI[_It_].US[0]; ptr[1] = 0; }
-	if (_Y) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
-	if (_Z) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
-	if (_W) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
+	if (VU_FX) { ptr[0] = VU->VI[_It_].US[0]; ptr[1] = 0; }
+	if (VU_FY) { ptr[2] = VU->VI[_It_].US[0]; ptr[3] = 0; }
+	if (VU_FZ) { ptr[4] = VU->VI[_It_].US[0]; ptr[5] = 0; }
+	if (VU_FW) { ptr[6] = VU->VI[_It_].US[0]; ptr[7] = 0; }
 }
 
 /* code contributed by _Riff_
@@ -2117,10 +2117,10 @@ static __ri void _vuRGET(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].UL[0] = VU->VI[REG_R].UL;
-	if (_Y) VU->VF[_Ft_].UL[1] = VU->VI[REG_R].UL;
-	if (_Z) VU->VF[_Ft_].UL[2] = VU->VI[REG_R].UL;
-	if (_W) VU->VF[_Ft_].UL[3] = VU->VI[REG_R].UL;
+	if (VU_FX) VU->VF[_Ft_].UL[0] = VU->VI[REG_R].UL;
+	if (VU_FY) VU->VF[_Ft_].UL[1] = VU->VI[REG_R].UL;
+	if (VU_FZ) VU->VF[_Ft_].UL[2] = VU->VI[REG_R].UL;
+	if (VU_FW) VU->VF[_Ft_].UL[3] = VU->VI[REG_R].UL;
 }
 
 static __ri void _vuRNEXT(VURegs* VU)
@@ -2130,10 +2130,10 @@ static __ri void _vuRNEXT(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].UL[0] = VU->VI[REG_R].UL;
-	if (_Y) VU->VF[_Ft_].UL[1] = VU->VI[REG_R].UL;
-	if (_Z) VU->VF[_Ft_].UL[2] = VU->VI[REG_R].UL;
-	if (_W) VU->VF[_Ft_].UL[3] = VU->VI[REG_R].UL;
+	if (VU_FX) VU->VF[_Ft_].UL[0] = VU->VI[REG_R].UL;
+	if (VU_FY) VU->VF[_Ft_].UL[1] = VU->VI[REG_R].UL;
+	if (VU_FZ) VU->VF[_Ft_].UL[2] = VU->VI[REG_R].UL;
+	if (VU_FW) VU->VF[_Ft_].UL[3] = VU->VI[REG_R].UL;
 }
 
 static __ri void _vuFSAND(VURegs* VU)
@@ -2416,10 +2416,10 @@ static __ri void _vuMFP(VURegs* VU)
 	if (_Ft_ == 0)
 		return;
 
-	if (_X) VU->VF[_Ft_].i.x = VU->VI[REG_P].UL;
-	if (_Y) VU->VF[_Ft_].i.y = VU->VI[REG_P].UL;
-	if (_Z) VU->VF[_Ft_].i.z = VU->VI[REG_P].UL;
-	if (_W) VU->VF[_Ft_].i.w = VU->VI[REG_P].UL;
+	if (VU_FX) VU->VF[_Ft_].i.x = VU->VI[REG_P].UL;
+	if (VU_FY) VU->VF[_Ft_].i.y = VU->VI[REG_P].UL;
+	if (VU_FZ) VU->VF[_Ft_].i.z = VU->VI[REG_P].UL;
+	if (VU_FW) VU->VF[_Ft_].i.w = VU->VI[REG_P].UL;
 }
 
 /* AVX-512 was surveyed across the EFU and none of it earns a code path.
@@ -2807,9 +2807,9 @@ static __ri void _vuXTOP(VURegs* VU)
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Fd_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
 	VUregsn->VIwrite = ((MAC)?(1<<REG_MAC_FLAG):0); \
 	VUregsn->VIread  = (1 << REG_I)|((ACC)?(1<<REG_ACC_FLAG):0)|GET_VF0_FLAG(_Fs_); \
@@ -2819,9 +2819,9 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Fd_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
 	VUregsn->VIwrite = ((MAC)?(1<<REG_MAC_FLAG):0); \
 	VUregsn->VIread  = (1 << REG_Q)|((ACC)?(1<<REG_ACC_FLAG):0)|GET_VF0_FLAG(_Fs_); \
@@ -2831,11 +2831,11 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Fd_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = _Ft_; \
-	VUregsn->VFr1xyzw= _XYZW; \
+	VUregsn->VFr1xyzw= VU_FXYZW; \
 	VUregsn->VIwrite = ((MAC)?(1<<REG_MAC_FLAG):0); \
 	VUregsn->VIread  = ((ACC)?(1<<REG_ACC_FLAG):0)|GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_); \
 }
@@ -2844,9 +2844,9 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Fd_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = _Ft_; \
 	VUregsn->VFr1xyzw= xyzw; \
 	VUregsn->VIwrite = ((MAC)?(1<<REG_MAC_FLAG):0); \
@@ -2863,50 +2863,50 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = 0; \
-	VUregsn->VFwxyzw= _XYZW; \
+	VUregsn->VFwxyzw= VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
 	VUregsn->VIwrite = (1<<REG_ACC_FLAG)|(1<<REG_MAC_FLAG); \
-	VUregsn->VIread  = (1 << REG_I)|GET_VF0_FLAG(_Fs_)|(((readacc)||_XYZW!=15)?(1<<REG_ACC_FLAG):0); \
+	VUregsn->VIread  = (1 << REG_I)|GET_VF0_FLAG(_Fs_)|(((readacc)||VU_FXYZW!=15)?(1<<REG_ACC_FLAG):0); \
 }
 
 #define VUREGS_ACCFSQ(OP, readacc) \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = 0; \
-	VUregsn->VFwxyzw= _XYZW; \
+	VUregsn->VFwxyzw= VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
 	VUregsn->VIwrite = (1<<REG_ACC_FLAG)|(1<<REG_MAC_FLAG); \
-	VUregsn->VIread  = (1 << REG_Q)|GET_VF0_FLAG(_Fs_)|(((readacc)||_XYZW!=15)?(1<<REG_ACC_FLAG):0); \
+	VUregsn->VIread  = (1 << REG_Q)|GET_VF0_FLAG(_Fs_)|(((readacc)||VU_FXYZW!=15)?(1<<REG_ACC_FLAG):0); \
 }
 
 #define VUREGS_ACCFSFT(OP, readacc) \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = 0; \
-	VUregsn->VFwxyzw= _XYZW; \
+	VUregsn->VFwxyzw= VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = _Ft_; \
-	VUregsn->VFr1xyzw= _XYZW; \
+	VUregsn->VFr1xyzw= VU_FXYZW; \
 	VUregsn->VIwrite = (1<<REG_ACC_FLAG)|(1<<REG_MAC_FLAG); \
-	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(((readacc)||_XYZW!=15)?(1<<REG_ACC_FLAG):0); \
+	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(((readacc)||VU_FXYZW!=15)?(1<<REG_ACC_FLAG):0); \
 }
 
 #define VUREGS_ACCFSFTxyzw(OP, xyzw, readacc) \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = 0; \
-	VUregsn->VFwxyzw= _XYZW; \
+	VUregsn->VFwxyzw= VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = _Ft_; \
 	VUregsn->VFr1xyzw= xyzw; \
 	VUregsn->VIwrite = (1<<REG_ACC_FLAG)|(1<<REG_MAC_FLAG); \
-	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(((readacc)||_XYZW!=15)?(1<<REG_ACC_FLAG):0); \
+	VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|GET_VF0_FLAG(_Ft_)|(((readacc)||VU_FXYZW!=15)?(1<<REG_ACC_FLAG):0); \
 }
 
 #define VUREGS_ACCFSFTx(OP, readacc) VUREGS_ACCFSFTxyzw(OP, 8, readacc)
@@ -2918,9 +2918,9 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Ft_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
 	VUregsn->VFr1xyzw = 0xff; \
 	VUregsn->VIwrite = 0; \
@@ -2954,7 +2954,7 @@ static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_EFU; \
 	VUregsn->VFwrite = 0; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = 0; \
     VUregsn->VIwrite = 1 << REG_P; \
 	VUregsn->VIread  = GET_VF0_FLAG(_Fs_); \
@@ -3011,13 +3011,13 @@ VUREGS_ACCFSFTw(SUBAw, 0);
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 		VUregsn->pipe = VUPIPE_FMAC; \
 		VUregsn->VFwrite = (ACC)?0:_Fd_; \
-		VUregsn->VFwxyzw = _XYZW; \
+		VUregsn->VFwxyzw = VU_FXYZW; \
 		VUregsn->VFread0 = _Fs_; \
-		VUregsn->VFr0xyzw= _XYZW; \
+		VUregsn->VFr0xyzw= VU_FXYZW; \
 		VUregsn->VFread1 = _Ft_; \
 		VUregsn->VFr1xyzw= xyzw; \
 		VUregsn->VIwrite = ((ACC)?(1<<REG_ACC_FLAG):0)|(1<<REG_MAC_FLAG); \
-		VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|(((ACC)&&(_XYZW!=15))?(1<<REG_ACC_FLAG):0); \
+		VUregsn->VIread  = GET_VF0_FLAG(_Fs_)|(((ACC)&&(VU_FXYZW!=15))?(1<<REG_ACC_FLAG):0); \
 }
 
 VUREGS_FDFSFT(MUL, 0, 1);
@@ -3044,9 +3044,9 @@ VUREGS_FDFSQ(MADDq, 1, 1);
 static __ri void _vuRegs##OP(const VURegs* VU, _VURegsNum *VUregsn) { \
 	VUregsn->pipe = VUPIPE_FMAC; \
 	VUregsn->VFwrite = _Fd_; \
-	VUregsn->VFwxyzw = _XYZW; \
+	VUregsn->VFwxyzw = VU_FXYZW; \
 	VUregsn->VFread0 = _Fs_; \
-	VUregsn->VFr0xyzw= _XYZW; \
+	VUregsn->VFr0xyzw= VU_FXYZW; \
 	VUregsn->VFread1 = _Ft_; \
 	VUregsn->VFr1xyzw= xyzw; \
 	VUregsn->VIwrite = (1<<REG_MAC_FLAG); \
@@ -3061,9 +3061,9 @@ static __ri void _vuRegsMADDw(const VURegs* VU, _VURegsNum* VUregsn)
 {
    VUregsn->pipe      = VUPIPE_FMAC;
    VUregsn->VFwrite   = _Fd_;
-   VUregsn->VFwxyzw   = _XYZW;
+   VUregsn->VFwxyzw   = VU_FXYZW;
    VUregsn->VFread0   = _Fs_;
-   VUregsn->VFr0xyzw  = _XYZW;
+   VUregsn->VFr0xyzw  = VU_FXYZW;
    VUregsn->VFread1   = _Ft_;
    VUregsn->VFr1xyzw  = 1;
    VUregsn->VIwrite   = (1<<REG_MAC_FLAG);
@@ -3220,9 +3220,9 @@ static __ri void _vuRegsMOVE(const VURegs* VU, _VURegsNum* VUregsn)
 {
    VUregsn->pipe      = _Ft_ == 0 ? VUPIPE_NONE : VUPIPE_FMAC;
    VUregsn->VFwrite   = _Ft_;
-   VUregsn->VFwxyzw   = _XYZW;
+   VUregsn->VFwxyzw   = VU_FXYZW;
    VUregsn->VFread0   = _Fs_;
-   VUregsn->VFr0xyzw  = _XYZW;
+   VUregsn->VFr0xyzw  = VU_FXYZW;
    VUregsn->VFread1   = 0;
    VUregsn->VFr1xyzw  = 0;
    VUregsn->VIwrite   = 0;
@@ -3232,7 +3232,7 @@ static __ri void _vuRegsMFIR(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 0;
@@ -3254,9 +3254,9 @@ static __ri void _vuRegsMR32(const VURegs* VU, _VURegsNum* VUregsn)
 {
    VUregsn->pipe      = VUPIPE_FMAC;
    VUregsn->VFwrite   = _Ft_;
-   VUregsn->VFwxyzw   = _XYZW;
+   VUregsn->VFwxyzw   = VU_FXYZW;
    VUregsn->VFread0   = _Fs_;
-   VUregsn->VFr0xyzw  = (_XYZW >> 1) | ((_XYZW << 3) & 0x8);  /* rotate */
+   VUregsn->VFr0xyzw  = (VU_FXYZW >> 1) | ((VU_FXYZW << 3) & 0x8);  /* rotate */
    VUregsn->VFread1   = 0;
    VUregsn->VFr1xyzw  = 0xff;
    VUregsn->VIwrite   = 0;
@@ -3267,7 +3267,7 @@ static __ri void _vuRegsLQ(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 0;
@@ -3278,7 +3278,7 @@ static __ri void _vuRegsLQD(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 1 << _Is_;
@@ -3289,7 +3289,7 @@ static __ri void _vuRegsLQI(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 1 << _Is_;
@@ -3301,7 +3301,7 @@ static __ri void _vuRegsSQ(const VURegs* VU, _VURegsNum* VUregsn)
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = 0;
     VUregsn->VFread0  = _Fs_;
-    VUregsn->VFr0xyzw = _XYZW;
+    VUregsn->VFr0xyzw = VU_FXYZW;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 0;
     VUregsn->VIread   = 1 << _It_;
@@ -3312,7 +3312,7 @@ static __ri void _vuRegsSQD(const VURegs* VU, _VURegsNum* VUregsn)
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = 0;
     VUregsn->VFread0  = _Fs_;
-    VUregsn->VFr0xyzw = _XYZW;
+    VUregsn->VFr0xyzw = VU_FXYZW;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 1 << _It_;
     VUregsn->VIread   = 1 << _It_;
@@ -3323,7 +3323,7 @@ static __ri void _vuRegsSQI(const VURegs* VU, _VURegsNum* VUregsn)
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = 0;
     VUregsn->VFread0  = _Fs_;
-    VUregsn->VFr0xyzw = _XYZW;
+    VUregsn->VFr0xyzw = VU_FXYZW;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 1 << _It_;
     VUregsn->VIread   = 1 << _It_;
@@ -3386,7 +3386,7 @@ static __ri void _vuRegsRGET(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 0;
@@ -3397,7 +3397,7 @@ static __ri void _vuRegsRNEXT(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe     = VUPIPE_FMAC;
     VUregsn->VFwrite  = _Ft_;
-    VUregsn->VFwxyzw  = _XYZW;
+    VUregsn->VFwxyzw  = VU_FXYZW;
     VUregsn->VFread0  = 0;
     VUregsn->VFread1  = 0;
     VUregsn->VIwrite  = 1 << REG_R;
@@ -3649,7 +3649,7 @@ static __ri void _vuRegsMFP(const VURegs* VU, _VURegsNum* VUregsn)
 {
     VUregsn->pipe    = VUPIPE_FMAC;
     VUregsn->VFwrite = _Ft_;
-    VUregsn->VFwxyzw = _XYZW;
+    VUregsn->VFwxyzw = VU_FXYZW;
     VUregsn->VFread0 = 0;
     VUregsn->VFread1 = 0;
     VUregsn->VIwrite = 0;
