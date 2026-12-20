@@ -28,8 +28,9 @@
 #include "buffer_pool.h"
 
 /* The device's upload blocks: buffer_pool.c decides which block a
- * request gets and which are kept, and carves them; a block holds its
- * buffer (the device makes and recycles them, device.cpp). */
+ * request gets and which are kept, and carves them; buffer_block.c gives
+ * them out and back. A BufferBlockAllocation holds a reference to its
+ * block's buffer, for a caller that keeps it past its command buffer. */
 
 namespace Vulkan
 {
@@ -44,21 +45,4 @@ struct BufferBlockAllocation
 	VkDeviceSize padded_size;
 };
 
-class BufferBlock
-{
-public:
-	BufferBlockAllocation allocate(VkDeviceSize allocate_size);
-	bool is_mapped() const { return mapped != nullptr; }
-	void unmap(Device &device);
-	VkDeviceSize get_offset() const { return offset; }
-	VkDeviceSize get_size() const { return size; }
-
-private:
-	friend class Device;
-	Util::IntrusivePtr<Buffer> buffer;
-	VkDeviceSize offset = 0;
-	VkDeviceSize alignment = 0;
-	VkDeviceSize size = 0;
-	uint8_t *mapped = nullptr;
-};
 }

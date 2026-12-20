@@ -36,6 +36,7 @@
 #include "shader.hpp"
 #include "context.h"
 #include "buffer_pool.hpp"
+#include "buffer_block.h"
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -383,8 +384,6 @@ private:
 
 	uint64_t allocate_cookie();
 
-	void request_uniform_block(BufferBlock &block, VkDeviceSize size);
-	void request_staging_block(BufferBlock &block, VkDeviceSize size);
 
 	const RenderPass *request_render_pass(const RenderPassInfo &info, bool compatible);
 
@@ -427,15 +426,11 @@ private:
 			~UploadPool() { granite_buffer_pool_deinit(this); }
 		} ubo, staging;
 	};
-	/* @block handed back (to @pool, or to @recycle when it was used) and
-	 * one of at least @size taken in its place (none for 0) */
-	void request_block(BufferBlock &block, VkDeviceSize size, granite_buffer_pool &pool,
-	                   std::vector<BufferBlock> &recycle);
-	/* A block of @pool's of at least @minimum_size, kept or made */
-	BufferBlock request_pool_block(granite_buffer_pool &pool, VkDeviceSize minimum_size);
-	/* @block back to @pool (kept if it has room), emptied */
-	void recycle_pool_block(granite_buffer_pool &pool, BufferBlock &block);
-	BufferBlock make_pool_block(const granite_buffer_pool &pool, BufferHandle buffer, VkDeviceSize size);
+	/* (buffer_block.c: the blocks' buffers made, mapped and unmapped) */
+	granite_block_host block_host;
+	/* @block handed back and one of at least @size taken in its place
+	 * (none for 0): the uniform blocks', or with @staging the staging's */
+	void request_block(granite_buffer_block &block, VkDeviceSize size, bool staging);
 	/* (a kept block's buffer let go, @pool emptied) */
 	static void clear_pool(granite_buffer_pool &pool);
 
@@ -477,8 +472,9 @@ private:
 		VkSemaphore timeline_semaphores[QUEUE_INDEX_COUNT] = {};
 		uint64_t timeline_fences[QUEUE_INDEX_COUNT] = {};
 
-		std::vector<BufferBlock> ubo_blocks;
-		std::vector<BufferBlock> staging_blocks;
+		/* (buffer_block.c) */
+		granite_block_list ubo_blocks = {};
+		granite_block_list staging_blocks = {};
 
 		std::vector<VkFence> wait_and_recycle_fences;
 
@@ -628,8 +624,6 @@ private:
 	void add_wait_semaphore_nolock(QueueIndices type, Semaphore semaphore,
 	                               VkPipelineStageFlags2 stages, bool flush);
 
-	void request_uniform_block_nolock(BufferBlock &block, VkDeviceSize size);
-	void request_staging_block_nolock(BufferBlock &block, VkDeviceSize size);
 
 	void add_frame_counter_nolock();
 	void decrement_frame_counter_nolock();

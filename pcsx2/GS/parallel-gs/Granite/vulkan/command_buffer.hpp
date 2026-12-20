@@ -229,12 +229,17 @@ public:
 
 	void *allocate_constant_data(unsigned set, unsigned binding, VkDeviceSize size)
 	{
-		return allocate_constant_range(set, binding, size).host;
+		return granite_cmdbuf_allocate_constant_data(&state, set, binding, size);
 	}
 	// The same, with where it went: another command buffer of this frame,
 	// submitted after this one, can bind the range as it is instead of
 	// copying the data into its own (this one's end flushes it).
-	BufferBlockAllocation allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size);
+	granite_constant_range allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size)
+	{
+		granite_constant_range range;
+		granite_cmdbuf_allocate_constant_range(&state, set, binding, size, &range);
+		return range;
+	}
 
 	template <typename T>
 	T *allocate_typed_constant_data(unsigned set, unsigned binding, unsigned count)
@@ -242,7 +247,11 @@ public:
 		return static_cast<T *>(allocate_constant_data(set, binding, count * sizeof(T)));
 	}
 
-	void *update_buffer(const Buffer &buffer, VkDeviceSize offset, VkDeviceSize size);
+	void *update_buffer(const Buffer &buffer, VkDeviceSize offset, VkDeviceSize size)
+	{
+		return granite_cmdbuf_update_buffer(&state, &buffer, offset, size);
+	}
+	/* (the staging block's buffer, a reference of the caller's own) */
 	BufferBlockAllocation request_scratch_buffer_memory(VkDeviceSize size);
 
 	void set_viewport(const VkViewport &viewport)
@@ -385,8 +394,6 @@ private:
 	Device *device;
 	granite_cmdbuf state; /* (cmdbuf.h) */
 
-	BufferBlock ubo_block;
-	BufferBlock staging_block;
 };
 
 using CommandBufferHandle = Util::IntrusivePtr<CommandBuffer>;

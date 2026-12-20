@@ -19,7 +19,7 @@
 
 struct granite_bindless_pool;
 struct granite_buffer_view;
-struct granite_constant_range;
+struct granite_block_allocation;
 
 #ifdef __cplusplus
 namespace ParallelGS {
@@ -62,12 +62,12 @@ typedef struct pgs_bind_ctx
  * and its textures bound. Whether one is an array in *@has_array, the
  * first descriptor the shading indexes from in *@bindless_base. */
 void pgs_bind_textures(const pgs_bind_ctx *ctx, const pgs_render_pass *rp,
-	struct granite_constant_range *tex_infos, uint8_t *has_array, uint32_t *bindless_base);
+	struct granite_block_allocation *tex_infos, uint8_t *has_array, uint32_t *bindless_base);
 
 /* The state vectors (into triangle setup's constants, *@states) and the
  * frame's resources bound. */
 void pgs_bind_frame_resources(const pgs_bind_ctx *ctx, const pgs_render_pass *rp,
-	struct granite_constant_range *states);
+	struct granite_block_allocation *states);
 
 /* @instance's constants (into the binning's constants). */
 void pgs_bind_frame_resources_instanced(const pgs_bind_ctx *ctx, const pgs_render_pass *rp, uint32_t instance,

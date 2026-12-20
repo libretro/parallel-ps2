@@ -33,33 +33,26 @@
 #include "descriptor_binder.h"
 #include "draw_state.h"
 #include "pipeline_compile.h"
+#include "buffer_block.h"
 
 struct granite_buffer_handle;
 
 /* Constant data out of a command buffer's uniform blocks: where to write
  * it, and where it is (for another command buffer of the frame, submitted
  * after this one, to bind as it is instead of a copy of its own). */
-typedef struct granite_constant_range
-{
-	void *host;
-	const struct granite_buffer_handle *buffer;
-	VkDeviceSize offset;
-	VkDeviceSize padded_size;
-} granite_constant_range;
+typedef granite_block_allocation granite_constant_range;
 
 /* What a command buffer needs from its device beyond the C state: the
  * pipelines built ahead to collect on a miss, the device's lists of the
- * pipelines it used (for the next device to build them ahead), and
- * constant data out of the command buffer's own uniform blocks (its
- * owner's). */
+ * pipelines it used (for the next device to build them ahead), and new
+ * uniform and staging blocks (buffer_block.c, the old one given back). */
 typedef struct granite_cmdbuf_hooks
 {
 	void *device;
 	void (*collect_built_pipelines)(void *device);
 	void (*record_compute)(void *device, const granite_pipeline_compile *compile);
 	void (*record_graphics)(void *device, const granite_pipeline_compile *compile);
-	void (*allocate_constant_range)(void *owner, unsigned set, unsigned binding, VkDeviceSize size,
-		granite_constant_range *range);
+	void (*request_block)(void *device, granite_buffer_block *block, VkDeviceSize size, int staging);
 } granite_cmdbuf_hooks;
 
 /* A command buffer's recording state: what is bound, the pipeline state
@@ -87,7 +80,9 @@ typedef struct granite_cmdbuf
 	const granite_cmdbuf_hooks *hooks;
 	const VkSampler *stock_samplers;
 	const unsigned *frame_index; /* the device's frame context */
-	void *owner; /* what holds the uniform blocks (the C++ CommandBuffer) */
+	/* the blocks its constant data and staging are carved from */
+	granite_buffer_block ubo_block;
+	granite_buffer_block staging_block;
 } granite_cmdbuf;
 
 #ifdef __cplusplus
@@ -124,6 +119,15 @@ void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDevi
  * *@range where they are. */
 void granite_cmdbuf_allocate_constant_range(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size,
 	granite_constant_range *range);
+/* @size bytes of staging, for the caller to write and copy from (all
+ * zero for none). */
+void granite_cmdbuf_request_staging(granite_cmdbuf *cmd, VkDeviceSize size, granite_block_allocation *out);
+/* @size bytes of staging for the caller to write, copied into @buffer at
+ * @offset: where to write them, NULL for none. */
+void *granite_cmdbuf_update_buffer(granite_cmdbuf *cmd, const struct granite_buffer_handle *buffer,
+	VkDeviceSize offset, VkDeviceSize size);
+/* Recording ended: the blocks given back to the device. */
+void granite_cmdbuf_end(granite_cmdbuf *cmd);
 
 void granite_cmdbuf_set_buffer(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkBuffer buffer, uint64_t cookie,
 	VkDeviceSize offset, VkDeviceSize range);

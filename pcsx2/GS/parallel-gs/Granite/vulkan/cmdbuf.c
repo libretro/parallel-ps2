@@ -25,6 +25,7 @@
 
 #include "cmdbuf.h"
 #include "command_record.h"
+#include "buffer_create.h"
 #include "program_pipelines.h"
 #include "../util/logging.h"
 
@@ -218,8 +219,49 @@ void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDevi
 void granite_cmdbuf_allocate_constant_range(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size,
 	granite_constant_range *range)
 {
-	cmd->hooks->allocate_constant_range(cmd->owner, set, binding, size, range);
+	VK_ASSERT(size <= GRANITE_MAX_UBO_SIZE);
+	if (!granite_buffer_block_allocate(&cmd->ubo_block, size, range))
+	{
+		cmd->hooks->request_block(cmd->hooks->device, &cmd->ubo_block, size, 0);
+		granite_buffer_block_allocate(&cmd->ubo_block, size, range);
+	}
+	granite_cmdbuf_set_buffer(cmd, set, binding, range->buffer->state.buffer, range->buffer->cookie, range->offset,
+	                          range->padded_size);
 }
+
+void granite_cmdbuf_request_staging(granite_cmdbuf *cmd, VkDeviceSize size, granite_block_allocation *out)
+{
+	memset(out, 0, sizeof(*out));
+	if (size == 0)
+		return;
+	if (!granite_buffer_block_allocate(&cmd->staging_block, size, out))
+	{
+		cmd->hooks->request_block(cmd->hooks->device, &cmd->staging_block, size, 1);
+		granite_buffer_block_allocate(&cmd->staging_block, size, out);
+	}
+}
+
+void *granite_cmdbuf_update_buffer(granite_cmdbuf *cmd, const struct granite_buffer_handle *buffer,
+	VkDeviceSize offset, VkDeviceSize size)
+{
+	granite_block_allocation data;
+	granite_cmdbuf_request_staging(cmd, size, &data);
+	if (data.host)
+		granite_cmd_copy_buffer(cmd->table, cmd->cmd, buffer->state.buffer, offset, data.buffer->state.buffer,
+		                        data.offset, size);
+	return data.host;
+}
+
+void granite_cmdbuf_end(granite_cmdbuf *cmd)
+{
+	/* (the caller holds the device's submission lock) */
+	granite_cmdbuf_end_recording(cmd);
+	if (cmd->ubo_block.mapped)
+		cmd->hooks->request_block(cmd->hooks->device, &cmd->ubo_block, 0, 0);
+	if (cmd->staging_block.mapped)
+		cmd->hooks->request_block(cmd->hooks->device, &cmd->staging_block, 0, 1);
+}
+
 
 void granite_cmdbuf_set_opaque_sprite_state(granite_cmdbuf *cmd)
 {

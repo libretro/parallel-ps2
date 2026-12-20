@@ -49,13 +49,12 @@ CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCa
 	                    (features.vk13_props.minSubgroupSize << 0) | (features.vk13_props.maxSubgroupSize << 8),
 	                    &device->get_pipeline_builder(), &device->get_cmdbuf_hooks(), device->get_stock_samplers(),
 	                    &device->frame_context_index, device->consumes_debug_markers());
-	state.owner = this;
 }
 
 CommandBuffer::~CommandBuffer()
 {
-	VK_ASSERT(!ubo_block.is_mapped());
-	VK_ASSERT(!staging_block.is_mapped());
+	VK_ASSERT(!state.ubo_block.mapped);
+	VK_ASSERT(!state.staging_block.mapped);
 }
 
 void CommandBuffer::begin_render_pass(const RenderPassInfo &info)
@@ -82,50 +81,19 @@ Pipeline CommandBuffer::build_graphics_pipeline(Device *device, const DeferredPi
 	return granite_pipeline_compile_build_graphics(&device->get_pipeline_builder(), &compile, int(mode));
 }
 
-BufferBlockAllocation CommandBuffer::allocate_constant_range(unsigned set, unsigned binding, VkDeviceSize size)
-{
-	VK_ASSERT(size <= VULKAN_MAX_UBO_SIZE);
-	auto data = ubo_block.allocate(size);
-	if (!data.host)
-	{
-		device->request_uniform_block(ubo_block, size);
-		data = ubo_block.allocate(size);
-	}
-	set_uniform_buffer(set, binding, *data.buffer, data.offset, data.padded_size);
-	return data;
-}
-
 BufferBlockAllocation CommandBuffer::request_scratch_buffer_memory(VkDeviceSize size)
 {
-	if (size == 0)
-		return {};
-
-	auto data = staging_block.allocate(size);
-	if (!data.host)
-	{
-		device->request_staging_block(staging_block, size);
-		data = staging_block.allocate(size);
-	}
-	return data;
-}
-
-void *CommandBuffer::update_buffer(const Buffer &buffer, VkDeviceSize offset, VkDeviceSize size)
-{
-	auto data = request_scratch_buffer_memory(size);
-	if (data.host)
-		copy_buffer(buffer, offset, *data.buffer, data.offset, size);
-	return data.host;
+	granite_block_allocation data;
+	granite_cmdbuf_request_staging(&state, size, &data);
+	if (data.buffer)
+		granite_buffer_retain(const_cast<Buffer *>(data.buffer));
+	return { data.host, Util::IntrusivePtr<Buffer>(const_cast<Buffer *>(data.buffer)), data.offset, data.padded_size };
 }
 
 void CommandBuffer::end()
 {
 	// When called, we're holding a device submission lock.
-	granite_cmdbuf_end_recording(&state);
-
-	if (ubo_block.is_mapped())
-		device->request_uniform_block_nolock(ubo_block, 0);
-	if (staging_block.is_mapped())
-		device->request_staging_block_nolock(staging_block, 0);
+	granite_cmdbuf_end(&state);
 }
 
 void CommandBufferDeleter::operator()(Vulkan::CommandBuffer *cmd)
