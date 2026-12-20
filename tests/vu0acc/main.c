@@ -1,7 +1,7 @@
 /* vu0acc: VU0 macro-mode (COP2) multiply-accumulate chains from the
  * shipping recompiler and the interpreter, held to the console.
  *
- * The rows are imblackouthd-cloud's VU0ACC captures on a retail
+ * The rows are TechBlackouTT's VU0ACC captures on a retail
  * SCPH-90001 Slim (libretro/parallel-ps2 issue #197): 12 runs of the
  * EE COP2 sequences below, each seeded with VMULAx.x ACC, vf5, vf8x, then
  *   kind 0: VMUL.xyz vf4,vf2,vf1; VADDw.x vf3,vf0,vf0w; VADDAy.x ACC,vf4,vf4y;

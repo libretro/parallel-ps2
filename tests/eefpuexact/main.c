@@ -3,7 +3,7 @@
  * the MULA/MADD/MSUB family, ADD/SUB(A).S, MAX/MIN.S, the compares and
  * the conversions.
  *
- * The console rows are imblackouthd-cloud's captures on a retail
+ * The console rows are TechBlackouTT's captures on a retail
  * SCPH-90001 Slim (libretro/parallel-ps2 issue #197, the EEFRONT,
  * EEFRONT2, EEACOV, EEDIV and EESQRT probes): the instruction word, Fs,
  * Ft (for SQRT.S the loaded F0, Ft), the result, FCR31 before and after.
