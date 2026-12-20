@@ -15,8 +15,6 @@
 
 #define COBJMACROS
 #define CINTERFACE
-/* (the methods that return a struct, as functions that do it right) */
-#define WIDL_C_INLINE_WRAPPERS
 
 #include <float.h>
 #include <stdio.h>
@@ -38,6 +36,20 @@
 #include "GS/Renderers/Common/GSKeyHash.h"
 #include "D3D12Builders.h"
 #include "GSDevice12.h"
+
+/* Older Windows SDK C headers declare these COM methods as returning
+ * structs by value. MSVC then passes a hidden result pointer BEFORE
+ * This for large structs, and no pointer at all for small ones. Use
+ * the actual COM signatures (This, result, ...) with either SDK.
+ * Copy the slot without calling through its possibly wrong prototype. */
+typedef D3D12_CPU_DESCRIPTOR_HANDLE* (STDMETHODCALLTYPE *d12_cpu_start_fn)(
+	ID3D12DescriptorHeap*, D3D12_CPU_DESCRIPTOR_HANDLE*);
+typedef D3D12_GPU_DESCRIPTOR_HANDLE* (STDMETHODCALLTYPE *d12_gpu_start_fn)(
+	ID3D12DescriptorHeap*, D3D12_GPU_DESCRIPTOR_HANDLE*);
+typedef D3D12_RESOURCE_ALLOCATION_INFO* (STDMETHODCALLTYPE *d12_allocation_info_fn)(
+	ID3D12Device*, D3D12_RESOURCE_ALLOCATION_INFO*, UINT, UINT, const D3D12_RESOURCE_DESC*);
+typedef D3D12_RESOURCE_DESC* (STDMETHODCALLTYPE *d12_resource_desc_fn)(ID3D12Resource*, D3D12_RESOURCE_DESC*);
+typedef LUID* (STDMETHODCALLTYPE *d12_adapter_luid_fn)(ID3D12Device*, LUID*);
 
 extern retro_environment_t environ_cb;
 
@@ -357,14 +369,18 @@ int gs_d3d12_device_create_descriptor_heap(void* device, u32 type, u32 num_descr
 		return 0;
 	*heap = h;
 	{
+		d12_cpu_start_fn get_cpu_start;
 		D3D12_CPU_DESCRIPTOR_HANDLE c;
-		h->lpVtbl->GetCPUDescriptorHandleForHeapStart(h, &c);
+		memcpy(&get_cpu_start, &h->lpVtbl->GetCPUDescriptorHandleForHeapStart, sizeof(get_cpu_start));
+		get_cpu_start(h, &c);
 		base_cpu->ptr = c.ptr;
 	}
 	if (shader_visible)
 	{
+		d12_gpu_start_fn get_gpu_start;
 		D3D12_GPU_DESCRIPTOR_HANDLE g;
-		h->lpVtbl->GetGPUDescriptorHandleForHeapStart(h, &g);
+		memcpy(&get_gpu_start, &h->lpVtbl->GetGPUDescriptorHandleForHeapStart, sizeof(get_gpu_start));
+		get_gpu_start(h, &g);
 		base_gpu->ptr = g.ptr;
 	}
 	*increment = ID3D12Device_GetDescriptorHandleIncrementSize(d, desc.Type);
@@ -685,12 +701,14 @@ static bool d12_create_placed_resource(gs_device_d3d12* dev, const D3D12_RESOURC
 	D3D12_HEAP_TYPE heap_type, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear_value,
 	ID3D12Resource** out_resource, gs_d3d12_alloc_t* out_alloc)
 {
+	d12_allocation_info_fn get_allocation_info;
 	D3D12_RESOURCE_ALLOCATION_INFO info;
 	const D3D12_HEAP_FLAGS heap_flags = d12_heap_flags_for_resource(desc, dev->heaps_hold_anything);
 	gs_d3d12_alloc_t alloc;
 	HRESULT hr;
 
-	dev->device->lpVtbl->GetResourceAllocationInfo(dev->device, &info, 0, 1, desc);
+	memcpy(&get_allocation_info, &dev->device->lpVtbl->GetResourceAllocationInfo, sizeof(get_allocation_info));
+	get_allocation_info(dev->device, &info, 0, 1, desc);
 	memset(&alloc, 0, sizeof(alloc));
 
 	if (info.SizeInBytes == UINT64_MAX)
@@ -2765,8 +2783,10 @@ static u32 gs_sync_slots_from_mask(u32 mask)
 
 static DXGI_FORMAT d12_resource_format(ID3D12Resource* r)
 {
+	d12_resource_desc_fn get_resource_desc;
 	D3D12_RESOURCE_DESC desc;
-	r->lpVtbl->GetDesc(r, &desc);
+	memcpy(&get_resource_desc, &r->lpVtbl->GetDesc, sizeof(get_resource_desc));
+	get_resource_desc(r, &desc);
 	return desc.Format;
 }
 
@@ -4672,6 +4692,7 @@ static bool d12_dev_create(gs_device* d)
 	size_t first         = 0;
 	bool warming;
 	u32 slot;
+	d12_adapter_luid_fn get_adapter_luid;
 	LUID luid;
 
 	dev->dxgi_factory = gs_d3d_create_factory(GSConfig.UseDebugDevice);
@@ -4720,7 +4741,8 @@ static bool d12_dev_create(gs_device* d)
 		log_cb(RETRO_LOG_INFO, "GS: D3D12 debug layer is on; validation messages go to this log.\n");
 	}
 
-	dev->device->lpVtbl->GetAdapterLuid(dev->device, &luid);
+	memcpy(&get_adapter_luid, &dev->device->lpVtbl->GetAdapterLuid, sizeof(get_adapter_luid));
+	get_adapter_luid(dev->device, &luid);
 
 	if (FAILED(IDXGIFactory5_EnumAdapterByLuid(dev->dxgi_factory, luid, &s_iid_dxgi_adapter, (void**)&dev->adapter)))
 	{

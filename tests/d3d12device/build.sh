@@ -72,6 +72,7 @@ for want in $EXPECTED; do
   line=$(cd "$TMP" && env -u TMPDIR WINEDEBUG=-all WINEDLLOVERRIDES="d3d12=n" $RUN ./d3d12device.exe $c | tr -d "\r")
   echo "$line"
   got=$(echo "$line" | sed -n 's/.*log \([0-9a-f]*\)$/\1/p')
+  [ "$c" != 0 ] || first_log=$got
   case "$line" in
     *" 0 calls on released ones"*) ;;
     *) echo "FAIL: context $c called an object it had released"; fail=1 ;;
@@ -86,5 +87,31 @@ for want in $EXPECTED; do
   fi
   c=$((c + 1))
 done
+# Windows SDK 18362 declared struct results by value in C. Rebuild only
+# the caller with those declarations. The driver keeps the real COM ABI
+# (This followed by the result pointer) and must see the same calls.
+if [ -z "$D3D12DEV_ROOT" ] && [ -f "$TMP/inc/d3d12.h" ]; then
+  mkdir "$TMP/legacy"
+  python3 - "$TMP/inc/d3d12.h" "$TMP/legacy/d3d12.h" <<'PYSDK'
+import re, sys
+from pathlib import Path
+header = Path(sys.argv[1]).read_text()
+for result, method in [('D3D12_RESOURCE_ALLOCATION_INFO', 'GetResourceAllocationInfo'),
+                       ('D3D12_RESOURCE_DESC', 'GetDesc'), ('LUID', 'GetAdapterLuid'),
+                       ('D3D12_CPU_DESCRIPTOR_HANDLE', 'GetCPUDescriptorHandleForHeapStart'),
+                       ('D3D12_GPU_DESCRIPTOR_HANDLE', 'GetGPUDescriptorHandleForHeapStart')]:
+    pattern = (result + r'\s*\*\s*(\(STDMETHODCALLTYPE \*' + method +
+               r'\)\(\s*\w+ \*This),\s*' + result + r' \*__ret')
+    header, count = re.subn(pattern, result + r' \1', header)
+    if not count:
+        sys.exit('d3d12device: missing SDK declaration for ' + method)
+Path(sys.argv[2]).write_text(header)
+PYSDK
+  "$CC" $C89 -O2 $DEFS -I"$TMP/legacy" $INC -c "$DX12/GSDevice12.c" -o "$TMP/GSDevice12.c.o"
+  "$CC" -static "$TMP"/*.o -o "$TMP/legacy.exe" -luuid
+  line=$(cd "$TMP" && env -u TMPDIR WINEDEBUG=-all WINEDLLOVERRIDES="d3d12=n" $RUN ./legacy.exe 0)
+  echo "legacy SDK: $line"
+  [ "$(echo "$line" | tr -d "\r" | sed -n 's/.*log \([0-9a-f]*\)$/\1/p')" = "$first_log" ] || exit 1
+fi
 [ $fail = 0 ] || exit 1
 echo "d3d12device: ok"
