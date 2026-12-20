@@ -52,10 +52,12 @@ namespace ParallelGS
 
 namespace ParallelGS
 {
-/* A Granite buffer reference let go (pgs_scratch_pool.c's buffers) */
-static void pgs_granite_buffer_release(void *buffer)
+
+/* A counted reference to a buffer one is held to already. */
+static Vulkan::BufferHandle retained_buffer(granite_buffer_handle *buffer)
 {
-	granite_buffer_release(static_cast<Vulkan::Buffer *>(buffer));
+	granite_buffer_retain(buffer);
+	return Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(buffer));
 }
 
 // If we've seen a normal render pass, just flush right away.
@@ -1210,9 +1212,10 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	}
 
 	release_lut_views();
+	release_scratch_arenas();
 	buffers = {};
-	pgs_scratch_pool_clear(&retired_scratch, pgs_granite_buffer_release);
-	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_scratch, pgs_scratch_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_scratch_buffer_release);
 	pgs_scratch_pool_init(&retired_scratch, 4);
 	pgs_scratch_pool_init(&retired_attribute_scratch, 6);
 	device = device_;
@@ -1354,161 +1357,73 @@ static VkDeviceSize align_offset(VkDeviceSize offset, VkDeviceSize align)
 	return (offset + align - 1) & ~(align - 1);
 }
 
+/* What pgs_scratch.c needs of the device and the frame's transfer. */
+pgs_scratch_host GSRenderer::scratch_host()
+{
+	pgs_scratch_host host;
+	host.create = [](void *self, const granite_buffer_info *info) -> granite_buffer_handle * {
+		return static_cast<GSRenderer *>(self)->device->create_buffer(*info).release();
+	};
+	host.map = [](void *self, granite_buffer_handle *buffer, uint32_t access) -> void * {
+		return static_cast<GSRenderer *>(self)->device->map_host_buffer(*buffer, Vulkan::MemoryAccessFlags(access));
+	};
+	host.unmap = [](void *self, granite_buffer_handle *buffer, uint32_t access, VkDeviceSize offset,
+	                VkDeviceSize size) {
+		static_cast<GSRenderer *>(self)->device->unmap_host_buffer(*buffer, Vulkan::MemoryAccessFlags(access),
+		                                                           offset, size);
+	};
+	host.transfer_update = [](void *self, granite_buffer_handle *buffer, VkDeviceSize offset,
+	                          VkDeviceSize size) -> void * {
+		GSRenderer *r = static_cast<GSRenderer *>(self);
+		const bool first_command = !r->async_transfer_cmd;
+		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
+		if (first_command)
+			r->async_transfer_cmd->begin_region("AsyncTransfer");
+		return r->async_transfer_cmd->update_buffer(*buffer, offset, size);
+	};
+	host.transfer_copy = [](void *self, granite_buffer_handle *dst, granite_buffer_handle *src, VkDeviceSize offset,
+	                        VkDeviceSize size) {
+		GSRenderer *r = static_cast<GSRenderer *>(self);
+		const bool first_command = !r->async_transfer_cmd;
+		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
+		if (first_command)
+			r->async_transfer_cmd->begin_region("AsyncTransfer");
+		r->async_transfer_cmd->begin_region("AttributeFlush");
+		r->async_transfer_cmd->copy_buffer(*dst, offset, *src, offset, size);
+		r->async_transfer_cmd->end_region();
+	};
+	host.user = this;
+	host.retired = &retired_scratch;
+	host.retired_attribute = &retired_attribute_scratch;
+	host.done = uint64_t(retro_atomic_load_acquire_64(&timeline_value));
+	host.alignment = buffers.ssbo_alignment;
+	host.attribute_size = attribute_scratch_size;
+	return host;
+}
+
 void GSRenderer::flush_attribute_scratch(AttributeScratch &scratch)
 {
-	if (!scratch.buffer || scratch.offset == scratch.flushed_to)
-		return;
-
-	// Flush CPU caches if needed.
-	device->unmap_host_buffer(*scratch.buffer, Vulkan::MEMORY_ACCESS_WRITE_BIT,
-	                          scratch.flushed_to, scratch.offset - scratch.flushed_to);
-
-	// Do PCI-e transfer if needed.
-	if (scratch.gpu_buffer != scratch.buffer)
-	{
-		bool first_command = !async_transfer_cmd;
-		ensure_command_buffer(async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
-		if (first_command)
-			async_transfer_cmd->begin_region("AsyncTransfer");
-
-		async_transfer_cmd->begin_region("AttributeFlush");
-		async_transfer_cmd->copy_buffer(*scratch.gpu_buffer, scratch.flushed_to,
-		                                *scratch.buffer, scratch.flushed_to,
-		                                scratch.offset - scratch.flushed_to);
-		async_transfer_cmd->end_region();
-	}
-
-	scratch.flushed_to = scratch.offset;
+	const pgs_scratch_host host = scratch_host();
+	pgs_attribute_scratch_flush(&host, &scratch);
 }
 
 void GSRenderer::reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &scratch)
 {
-	VkDeviceSize align = buffers.ssbo_alignment;
-	scratch.offset = align_offset(scratch.offset, align);
-
-	if (!scratch.buffer || scratch.offset + size > scratch.size)
-	{
-		const uint32_t gpu_kind = uint32_t(GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE);
-		const uint32_t host_kind = uint32_t(GRANITE_BUFFER_DOMAIN_CACHED_HOST);
-		const VkDeviceSize want = std::max<VkDeviceSize>(size, attribute_scratch_size);
-		const uint64_t done = uint64_t(retro_atomic_load_acquire_64(&timeline_value));
-
-		flush_attribute_scratch(scratch);
-
-		/* The full one set aside, and its host copy if it has one, until
-		 * the submissions reading them are done; one set aside before
-		 * and done with taken back instead of a new buffer mid-game
-		 * (pgs_scratch_pool.c). */
-		if (scratch.buffer && scratch.buffer != scratch.gpu_buffer)
-			pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.buffer.release(), scratch.size, host_kind,
-			                        pgs_granite_buffer_release);
-		scratch.buffer.reset();
-		pgs_scratch_pool_retire(&retired_attribute_scratch, scratch.gpu_buffer.release(), scratch.size, gpu_kind,
-		                        pgs_granite_buffer_release);
-
-		granite_buffer_info info = {};
-		info.size = want;
-		info.domain = GRANITE_BUFFER_DOMAIN_UMA_CACHED_COHERENT_PREFER_DEVICE;
-		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-
-		scratch.gpu_buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
-				pgs_scratch_pool_take(&retired_attribute_scratch, want, gpu_kind, done)));
-		if (!scratch.gpu_buffer)
-			scratch.gpu_buffer = device->create_buffer(info);
-		scratch.offset = 0;
-		scratch.size = scratch.gpu_buffer->state.info.size;
-		scratch.flushed_to = 0;
-
-		if (device->map_host_buffer(*scratch.gpu_buffer, 0))
-		{
-			scratch.buffer = scratch.gpu_buffer;
-		}
-		else
-		{
-			info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-			info.domain = GRANITE_BUFFER_DOMAIN_CACHED_HOST;
-			info.size = scratch.size;
-			scratch.buffer = Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(
-					pgs_scratch_pool_take(&retired_attribute_scratch, scratch.size, host_kind, done)));
-			if (!scratch.buffer)
-				scratch.buffer = device->create_buffer(info);
-		}
-	}
+	const pgs_scratch_host host = scratch_host();
+	pgs_attribute_scratch_reserve(&host, &scratch, size);
 }
 
 void GSRenderer::commit_attribute_scratch(VkDeviceSize size, AttributeScratch &scratch)
 {
 	stats.allocated_scratch_memory += size;
-	scratch.offset += size;
+	scratch.host.offset += size;
 }
 
-/* The scratch's buffer, when it has one, set aside for the GPU to finish
- * with; the oldest set aside goes when there are too many. */
-void GSRenderer::retire_scratch(Scratch &scratch, int domain)
+VkDeviceSize GSRenderer::allocate_device_scratch(VkDeviceSize size, pgs_scratch_arena &scratch, const void *data)
 {
-	/* (pgs_scratch_pool.c: its reference the pool's now) */
-	pgs_scratch_pool_retire(&retired_scratch, scratch.buffer.release(), scratch.size, uint32_t(domain),
-	                        pgs_granite_buffer_release);
-}
-
-Vulkan::BufferHandle GSRenderer::take_retired_scratch(VkDeviceSize size, int domain)
-{
-	void *buffer = pgs_scratch_pool_take(&retired_scratch, size, uint32_t(domain),
-	                                     uint64_t(retro_atomic_load_acquire_64(&timeline_value)));
-	return Vulkan::BufferHandle(static_cast<Vulkan::Buffer *>(buffer));
-}
-
-VkDeviceSize GSRenderer::allocate_device_scratch(VkDeviceSize size, Scratch &scratch, const void *data)
-{
-	// Trivial linear allocator. Reduces pressure on Granite allocator.
-	// It's important that we don't allocate too huge buffers here, then we don't get suballocation in Granite
-	// (which would be quite bad).
-	VkDeviceSize align = buffers.ssbo_alignment;
+	const pgs_scratch_host host = scratch_host();
 	stats.allocated_scratch_memory += size;
-
-	scratch.offset = align_offset(scratch.offset, align);
-	if (!scratch.buffer || scratch.offset + size > scratch.size)
-	{
-		granite_buffer_info info = {};
-		constexpr VkDeviceSize DefaultScratchBufferSize = 32 * 1024 * 1024;
-		info.size = std::max<VkDeviceSize>(size, DefaultScratchBufferSize);
-		info.domain = data ? GRANITE_BUFFER_DOMAIN_LINKED_DEVICE_HOST_PREFER_DEVICE : GRANITE_BUFFER_DOMAIN_DEVICE;
-		info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-		             VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-		             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-
-		retire_scratch(scratch, info.domain);
-		scratch.buffer = take_retired_scratch(info.size, info.domain);
-		if (!scratch.buffer)
-			scratch.buffer = device->create_buffer(info);
-		scratch.offset = 0;
-		scratch.size = scratch.buffer->state.info.size;
-	}
-
-	VkDeviceSize offset = scratch.offset;
-
-	if (data)
-	{
-		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*scratch.buffer, Vulkan::MEMORY_ACCESS_WRITE_BIT));
-
-		if (mapped)
-		{
-			memcpy(mapped + offset, data, size);
-		}
-		else
-		{
-			// Fallback when sufficient ReBAR is not available.
-			// This also happens when capturing with RenderDoc since persistently mapped ReBAR is horrible for capture perf.
-			bool first_command = !async_transfer_cmd;
-			ensure_command_buffer(async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
-			if (first_command)
-				async_transfer_cmd->begin_region("AsyncTransfer");
-			memcpy(async_transfer_cmd->update_buffer(*scratch.buffer, offset, size), data, size);
-		}
-	}
-
-	scratch.offset += size;
-	return offset;
+	return pgs_scratch_alloc(&host, &scratch, size, data);
 }
 
 GSRenderer::~GSRenderer()
@@ -1549,12 +1464,23 @@ GSRenderer::~GSRenderer()
 	retro_eventcount_free(&signalled_event);
 	retro_eventcount_free(&small_built_event);
 	pgs_field_ring_release(&vsync_fields, &granite_image_ops);
-	pgs_scratch_pool_clear(&retired_scratch, pgs_granite_buffer_release);
-	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_granite_buffer_release);
+	pgs_scratch_pool_clear(&retired_scratch, pgs_scratch_buffer_release);
+	pgs_scratch_pool_clear(&retired_attribute_scratch, pgs_scratch_buffer_release);
 	/* (qword fills never flushed: their references) */
 	for (const QwordFill &fill : qword_fills)
 		granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
+	release_scratch_arenas();
 	release_lut_views();
+}
+
+/* The scratch arenas' references (pgs_scratch.c) let go. */
+void GSRenderer::release_scratch_arenas()
+{
+	pgs_scratch_arena_release(&buffers.device_scratch);
+	pgs_scratch_arena_release(&buffers.rebar_scratch);
+	pgs_attribute_scratch_release(&buffers.pos_scratch);
+	pgs_attribute_scratch_release(&buffers.attr_scratch);
+	pgs_attribute_scratch_release(&buffers.prim_scratch);
 }
 
 /* The texel views of the reciprocal tables go back with their buffers. */
@@ -1602,15 +1528,15 @@ uint64_t GSRenderer::query_timeline()
 	return uint64_t(retro_atomic_load_acquire_64(&timeline_value));
 }
 
-void GSRenderer::push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSize offset)
+void GSRenderer::push_qword_clear(granite_buffer_handle *buffer, VkDeviceSize offset)
 {
 	if (use_bda)
 		qword_clears.push_back(buffer->state.bda + offset);
 	else
 	{
 		/* (its reference the queue's until flushed) */
-		granite_buffer_retain(const_cast<granite_buffer_handle *>(buffer.get()));
-		qword_fills.push_back({ buffer.get(), offset });
+		granite_buffer_retain(buffer);
+		qword_fills.push_back({ buffer, offset });
 	}
 }
 
@@ -1631,7 +1557,7 @@ void GSRenderer::flush_qword_clears()
 	uint32_t count = qword_clears.size();
 	VkDeviceSize offset = allocate_device_scratch(count * sizeof(qword_clears.front()), buffers.rebar_scratch, qword_clears.data());
 	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd.get());
-	pgs_dispatch_qword_clears(&ctx, shaders.qword_clear, buffers.rebar_scratch.buffer.get(), offset, count,
+	pgs_dispatch_qword_clears(&ctx, shaders.qword_clear, buffers.rebar_scratch.buffer, offset, count,
 	                          device->get_gpu_properties().limits.maxComputeWorkGroupCount[0]);
 	qword_clears.clear();
 }
@@ -1906,7 +1832,7 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 
 	VkDeviceSize indirect_workgroups_offset = allocate_device_scratch(sizeof(uvec4), buffers.device_scratch, nullptr);
 	analysis.indirect_dispatch_va = buffers.device_scratch.buffer->state.bda + indirect_workgroups_offset;
-	upload.indirection.indirect = buffers.device_scratch.buffer;
+	upload.indirection.indirect = retained_buffer(buffers.device_scratch.buffer);
 	upload.indirection.indirect_offset = indirect_workgroups_offset;
 	qword_clears.push_back(analysis.indirect_dispatch_va);
 
@@ -1919,7 +1845,7 @@ void GSRenderer::allocate_upload_indirection(TextureAnalysis &analysis, TextureU
 	VkDeviceSize workgroups_offset = allocate_device_scratch(
 			sizeof(uvec4) + num_blocks * sizeof(uvec2), buffers.device_scratch, nullptr);
 	analysis.indirect_workgroups_va = buffers.device_scratch.buffer->state.bda + workgroups_offset;
-	upload.indirection.buffer = buffers.device_scratch.buffer;
+	upload.indirection.buffer = retained_buffer(buffers.device_scratch.buffer);
 	upload.indirection.offset = workgroups_offset;
 	upload.indirection.size = sizeof(uvec4) + num_blocks * sizeof(uvec2);
 	qword_clears.push_back(analysis.indirect_workgroups_va);
@@ -1963,7 +1889,7 @@ void GSRenderer::promote_cached_texture_upload_cpu(const PageRect &rect)
 
 	upload.scratch.offset = allocate_device_scratch(scratch_size, buffers.rebar_scratch, vram);
 	upload.scratch.size = scratch_size;
-	upload.scratch.buffer = buffers.rebar_scratch.buffer;
+	upload.scratch.buffer = retained_buffer(buffers.rebar_scratch.buffer);
 }
 
 void *GSRenderer::begin_host_vram_access()
@@ -2095,13 +2021,13 @@ pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 	ctx.scratch_alloc = [](void *self, VkDeviceSize size, const granite_buffer_handle **buffer) -> VkDeviceSize {
 		GSRenderer *r = static_cast<GSRenderer *>(self);
 		const VkDeviceSize offset = r->allocate_device_scratch(size, r->buffers.device_scratch, nullptr);
-		*buffer = r->buffers.device_scratch.buffer.get();
+		*buffer = r->buffers.device_scratch.buffer;
 		return offset;
 	};
 	ctx.qword_clear = [](void *self, const granite_buffer_handle *buffer, VkDeviceSize offset) {
 		GSRenderer *r = static_cast<GSRenderer *>(self);
 		/* (scratch_alloc's: the device scratch) */
-		VK_ASSERT(buffer == r->buffers.device_scratch.buffer.get());
+		VK_ASSERT(buffer == r->buffers.device_scratch.buffer);
 		(void)buffer;
 		r->push_qword_clear(r->buffers.device_scratch.buffer, offset);
 	};
@@ -2125,17 +2051,17 @@ pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 	ctx.float_rcp_lut = &buffers.float_rcp_lut_view;
 	ctx.phase_lut = buffers.phase_lut.get();
 	ctx.blank_texture = blank_texture.get();
-	ctx.pos = { buffers.pos_scratch.gpu_buffer.get(), buffers.pos_scratch.offset, 0 };
-	ctx.attr = { buffers.attr_scratch.gpu_buffer.get(), buffers.attr_scratch.offset, 0 };
-	ctx.prim = { buffers.prim_scratch.gpu_buffer.get(), buffers.prim_scratch.offset, 0 };
+	ctx.pos = { buffers.pos_scratch.gpu_buffer, buffers.pos_scratch.host.offset, 0 };
+	ctx.attr = { buffers.attr_scratch.gpu_buffer, buffers.attr_scratch.host.offset, 0 };
+	ctx.prim = { buffers.prim_scratch.gpu_buffer, buffers.prim_scratch.host.offset, 0 };
 	return ctx;
 }
 
 /* (a range of the device scratch, its buffer the scratch's, as a Scratch) */
 void GSRenderer::scratch_from_range(Scratch &scratch, const pgs_buffer_range &range)
 {
-	VK_ASSERT(range.buffer == buffers.device_scratch.buffer.get());
-	scratch = buffers.device_scratch;
+	VK_ASSERT(range.buffer == buffers.device_scratch.buffer);
+	scratch.buffer = retained_buffer(buffers.device_scratch.buffer);
 	scratch.offset = range.offset;
 	scratch.size = range.size;
 }
@@ -2517,21 +2443,21 @@ void GSRenderer::reserve_primitive_buffers(uint32_t num_primitives)
 	reserve_attribute_scratch(num_primitives * sizeof(PrimitiveAttribute), buffers.prim_scratch);
 
 	{
-		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.pos_scratch.buffer,
+		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.pos_scratch.host.buffer,
 		                                                              Vulkan::MEMORY_ACCESS_WRITE_BIT));
-		buffers.pos = reinterpret_cast<VertexPosition *>(mapped + buffers.pos_scratch.offset);
+		buffers.pos = reinterpret_cast<VertexPosition *>(mapped + buffers.pos_scratch.host.offset);
 	}
 
 	{
-		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.attr_scratch.buffer,
+		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.attr_scratch.host.buffer,
 		                                                              Vulkan::MEMORY_ACCESS_WRITE_BIT));
-		buffers.attr = reinterpret_cast<VertexAttribute *>(mapped + buffers.attr_scratch.offset);
+		buffers.attr = reinterpret_cast<VertexAttribute *>(mapped + buffers.attr_scratch.host.offset);
 	}
 
 	{
-		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.prim_scratch.buffer,
+		uint8_t *mapped = static_cast<uint8_t *>(device->map_host_buffer(*buffers.prim_scratch.host.buffer,
 		                                                              Vulkan::MEMORY_ACCESS_WRITE_BIT));
-		buffers.prim = reinterpret_cast<PrimitiveAttribute *>(mapped + buffers.prim_scratch.offset);
+		buffers.prim = reinterpret_cast<PrimitiveAttribute *>(mapped + buffers.prim_scratch.host.offset);
 	}
 }
 

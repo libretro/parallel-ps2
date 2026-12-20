@@ -20,6 +20,7 @@
 #include "pgs_render_pass.h"
 #include "pgs_dispatch.h"
 #include "pgs_bind.h"
+#include "pgs_scratch.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
 #include "pgs_image_slab.h"
@@ -303,7 +304,7 @@ private:
 	typedef pgs_qword_fill QwordFill;
 	std::vector<QwordFill> qword_fills;
 	bool use_bda = true;
-	void push_qword_clear(const Vulkan::BufferHandle &buffer, VkDeviceSize offset);
+	void push_qword_clear(granite_buffer_handle *buffer, VkDeviceSize offset);
 	Vulkan::Program *vram_copy_program = nullptr;
 	/* Without 8-bit storage, the _no8 variants. */
 	bool has_8bit = true;
@@ -351,15 +352,11 @@ private:
 	pgs_scratch_pool retired_scratch = {};
 	pgs_scratch_pool retired_attribute_scratch = {};
 	VkDeviceSize attribute_scratch_size = 0;
-	void retire_scratch(Scratch &scratch, int domain);
 	void release_lut_views();
-	Vulkan::BufferHandle take_retired_scratch(VkDeviceSize size, int domain);
+	void release_scratch_arenas();
 
-	struct AttributeScratch : Scratch
-	{
-		Vulkan::BufferHandle gpu_buffer;
-		VkDeviceSize flushed_to = 0;
-	};
+	/* (pgs_scratch.h) */
+	typedef pgs_attribute_scratch AttributeScratch;
 
 	struct TextureUpload
 	{
@@ -396,7 +393,7 @@ private:
 		Vulkan::BufferHandle vram_copy_atomics;
 		Vulkan::BufferHandle vram_copy_payloads;
 
-		Scratch device_scratch, rebar_scratch;
+		pgs_scratch_arena device_scratch, rebar_scratch;
 
 		VkDeviceSize ssbo_alignment = 0;
 
@@ -412,13 +409,14 @@ private:
 		VertexPosition *pos = nullptr;
 		VertexAttribute *attr = nullptr;
 		PrimitiveAttribute *prim = nullptr;
-	} buffers;
+	} buffers = {};
 
 	Scratch indirect_single_sample_heuristic;
 	Scratch work_list_single_sample;
 	Scratch work_list_super_sample;
 
-	VkDeviceSize allocate_device_scratch(VkDeviceSize size, Scratch &scratch, const void *data);
+	VkDeviceSize allocate_device_scratch(VkDeviceSize size, pgs_scratch_arena &scratch, const void *data);
+	pgs_scratch_host scratch_host();
 	void reserve_attribute_scratch(VkDeviceSize size, AttributeScratch &scratch);
 	void commit_attribute_scratch(VkDeviceSize size, AttributeScratch &scratch);
 	void flush_attribute_scratch(AttributeScratch &scratch);
