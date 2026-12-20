@@ -575,16 +575,33 @@ static bool update_option_visibility(void)
 	return updated;
 }
 
+#ifdef __SWITCH2__
+/* Horizon switches between the threads of a core only when one of them waits
+ * or yields, so a wait that spins for another thread can spin forever there:
+ * closing content hung at "(VMManager) Pausing..." (Craig). Yield to any
+ * thread, whatever its priority (YieldType_ToAnyThread). */
+void svcSleepThread(int64_t nano);
+#define CPU_THREAD_PAUSE_YIELD() svcSleepThread(-2)
+#else
+#define CPU_THREAD_PAUSE_YIELD() ((void)0)
+#endif
+
 static void cpu_thread_pause(void)
 {
 	while (vm_get_state() == VM_STATE_RUNNING
 		&& retro_atomic_load_acquire_int(&cpu_thread_resumes_taken)
 		!= retro_atomic_load_acquire_int(&cpu_thread_resumes))
+	{
 		mtgs_main_loop(true);
+		CPU_THREAD_PAUSE_YIELD();
+	}
 	vm_set_paused(true);
 	mtgs_frame_gate_stop(1);
 	while((enum vm_state)retro_atomic_load_acquire_int(&cpu_thread_state) != VM_STATE_PAUSED)
+	{
 		mtgs_main_loop(true);
+		CPU_THREAD_PAUSE_YIELD();
+	}
 }
 
 /* Counterpart to cpu_thread_pause(): count the resume, store the new
