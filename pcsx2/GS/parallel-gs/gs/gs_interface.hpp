@@ -507,7 +507,7 @@ private:
 		// actually straddling into framebuffer territory.
 		pgs_potential_feedback potential_feedback = {}; /* (pgs_feedback.h) */
 
-		RenderPass::Feedback feedback_mode = RenderPass::Feedback::None;
+		pgs_render_pass_feedback feedback_mode = PGS_RENDER_PASS_FEEDBACK_NONE;
 		bool has_aa1 = false;
 		bool has_scanmsk = false;
 		bool has_hazardous_short_term_texture_caching = false;
@@ -649,7 +649,7 @@ private:
 	bool get_and_clear_dirty_flag(StateDirtyFlags flags);
 
 	void check_frame_buffer_state();
-	void mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, RenderPass::Feedback mode);
+	void mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, pgs_render_pass_feedback mode);
 	bool draw_is_degenerate();
 	uint32_t find_or_place_unique_state_vector(const StateVector &state);
 	uint32_t drawing_kick_update_state_vector();

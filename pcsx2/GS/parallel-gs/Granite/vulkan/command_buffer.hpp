@@ -86,6 +86,12 @@ public:
 		return *device;
 	}
 
+	/* the recording state, for the C that records into it (cmdbuf.h) */
+	granite_cmdbuf *get_state()
+	{
+		return &state;
+	}
+
 	void set_thread_index(unsigned index_)
 	{
 		state.draw_state.thread_index = index_;

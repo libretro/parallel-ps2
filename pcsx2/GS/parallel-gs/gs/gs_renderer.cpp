@@ -13,6 +13,7 @@
 #include "pgs_host_copy.h"
 #include "pgs_crtc_mode.h"
 #include "pgs_scanout.h"
+#include "pgs_dispatch.h"
 #include "pgs_clut.h"
 #include "pgs_backbuffer.h"
 #include "pgs_prebuild.h"
@@ -2321,7 +2322,7 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 {
 	Vulkan::CommandBuffer &cmd = *direct_cmd;
 
-	const RenderPass::Instance &inst = rp.instances[instance];
+	const pgs_render_pass_instance &inst = rp.instances[instance];
 
 	uint32_t hier_binning = get_target_hierarchical_binning(
 			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
@@ -2337,9 +2338,9 @@ void GSRenderer::bind_frame_resources_instanced(const RenderPass &rp, uint32_t i
 	constants.coarse_tile_size_log2 = int(rp.coarse_tile_size_log2);
 	constants.coarse_fb_width = int(pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning));
 	constants.coarse_primitive_list_stride = int(num_primitives);
-	constants.fb_color_page = int(inst.fb.frame.desc.page(vram_size));
-	constants.fb_depth_page = int(inst.fb.z.desc.page(vram_size));
-	constants.fb_page_stride = int(inst.fb.frame.desc.FBW);
+	constants.fb_color_page = int(pgs_frame_page(inst.fb.frame, vram_size));
+	constants.fb_depth_page = int(pgs_zbuf_page(inst.fb.zbuf, vram_size));
+	constants.fb_page_stride = int(pgs_frame_fbw(inst.fb.frame));
 	constants.bindless_base = int(bindless_base);
 
 	cmd.set_uniform_buffer(0, BINDING_CONSTANTS, *range.buffer, range.offset, range.padded_size);
@@ -2391,24 +2392,40 @@ void GSRenderer::allocate_scratch_buffers(Vulkan::CommandBuffer &cmd, const Rend
 	}
 }
 
+/* What the passes in C (pgs_dispatch.c) read of the renderer, for one
+ * call; @cmd may be null where no command is recorded. */
+pgs_dispatch_ctx GSRenderer::dispatch_ctx(Vulkan::CommandBuffer *cmd) const
+{
+	pgs_dispatch_ctx ctx;
+	const auto &features = device->get_device_features();
+	ctx.cmd = cmd ? cmd->get_state() : nullptr;
+	ctx.vram = buffers.gpu.get();
+	ctx.vram_size = vram_size;
+	ctx.prim = buffers.prim;
+	ctx.pos = buffers.pos;
+	ctx.attr = buffers.attr;
+	ctx.subgroup_caps = &device->get_pipeline_builder().caps;
+	ctx.subgroup_size = features.vk11_props.subgroupSize;
+	ctx.max_workgroup_size_x = device->get_gpu_properties().limits.maxComputeWorkGroupSize[0];
+	ctx.max_workgroup_invocations = device->get_gpu_properties().limits.maxComputeWorkGroupInvocations;
+	ctx.bound_texture_has_array = bound_texture_has_array;
+	ctx.field_aware_super_sampling = field_aware_super_sampling;
+	ctx.super_sampled_copies_only = super_sampled_copies_only;
+	ctx.debug_markers = device->consumes_debug_markers();
+	return ctx;
+}
+
 uint32_t GSRenderer::get_target_hierarchical_binning(
 		uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height) const
 {
-#ifdef __APPLE__
-	// Broken Metal drivers can't deal with the hierarchical binning for some reason.
-	return 1;
-#endif
-
-	// (pgs_util.c)
-	return pgs_hierarchical_binning(num_primitives, coarse_tiles_width, coarse_tiles_height,
-	                                device->get_device_features().vk11_props.subgroupSize,
-	                                device->get_gpu_properties().limits.maxComputeWorkGroupInvocations);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(nullptr);
+	return pgs_dispatch_hierarchical_binning(&ctx, num_primitives, coarse_tiles_width, coarse_tiles_height);
 }
 
 void GSRenderer::allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
                                                     uint32_t instance, uint32_t num_primitives)
 {
-	const RenderPass::Instance &inst = rp.instances[instance];
+	const pgs_render_pass_instance &inst = rp.instances[instance];
 
 	uint32_t hier_binning = get_target_hierarchical_binning(
 			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
@@ -2455,279 +2472,39 @@ void GSRenderer::allocate_scratch_buffers_instanced(Vulkan::CommandBuffer &cmd, 
 		binning_cmd->set_storage_buffer(1, 1, *buffers.device_scratch.buffer, work_list_scratch, work_list_size);
 }
 
-bool GSRenderer::render_pass_instance_is_deduced_blur(const RenderPass &rp, uint32_t instance) const
-{
-	// (pgs_scanout.c)
-	return pgs_instance_is_deduced_blur(buffers.prim, buffers.pos, buffers.attr, rp.num_primitives, instance) != 0;
-}
-
 void GSRenderer::dispatch_triangle_setup(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 {
-	struct Push
-	{
-		uint32_t num_primitives;
-		uint32_t z_shift_to_bucket;
-		uint32_t rp_is_blur_mask;
-	} push = {};
-
-	push.num_primitives = rp.num_primitives;
-	uint32_t sampling_rate_x_log2 = 0;
-	uint32_t sampling_rate_y_log2 = 0;
-	bool allow_field_render = false;
-
-	unsigned int *opaque_fbmasks = cmd.allocate_typed_constant_data<uint32_t>(0, BINDING_OPAQUE_FBMASKS, MaxRenderPassInstances);
-
-	for (uint32_t i = 0; i < rp.num_instances; i++)
-	{
-		const RenderPass::Instance &inst = rp.instances[i];
-
-		opaque_fbmasks[i] = inst.opaque_fbmask;
-
-		// If we don't know, assume 24-bit range. If Z buffer isn't used at all, it's unlikely there will be proper 3D objects anyway.
-		uint32_t depth_psm = inst.z_sensitive ? (inst.fb.z.desc.PSM | ZBUFBits::PSM_MSB) : PSMZ24;
-
-		switch (depth_psm)
-		{
-		case PSMZ16S:
-		case PSMZ16:
-			push.z_shift_to_bucket |= 1 << (4 * i);
-			break;
-
-		case PSMZ24:
-			push.z_shift_to_bucket |= 2 << (4 * i);
-			break;
-
-		case PSMZ32:
-			push.z_shift_to_bucket |= 3 << (4 * i);
-			break;
-
-		default:
-			LOGE("Unexpected Z format: %u\n", inst.fb.z.desc.PSM);
-			break;
-		}
-
-		sampling_rate_x_log2 = std::max<uint32_t>(sampling_rate_x_log2, inst.sampling_rate_x_log2);
-		sampling_rate_y_log2 = std::max<uint32_t>(sampling_rate_y_log2, inst.sampling_rate_y_log2);
-
-		if (bound_texture_has_array && render_pass_instance_is_deduced_blur(rp, i))
-		{
-			push.rp_is_blur_mask |= 1u << i;
-			if (device->consumes_debug_markers())
-				insert_label(cmd, "Instance %u, deduced blur kernel", i);
-		}
-
-		if (field_aware_super_sampling && instance_might_field_render(rp, i))
-			allow_field_render = true;
-	}
-
-	cmd.push_constants(&push, 0, sizeof(push));
-
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_program(triangle_setup_program);
-	cmd.set_specialization_constant_mask(0x1f);
-	cmd.set_specialization_constant(0, sampling_rate_x_log2);
-	cmd.set_specialization_constant(1, sampling_rate_y_log2);
-	cmd.set_specialization_constant(2, bound_texture_has_array);
-
-	cmd.set_specialization_constant(3, bound_texture_has_array && allow_field_render);
-	cmd.set_specialization_constant(4, bound_texture_has_array && super_sampled_copies_only);
-
-	cmd.dispatch((rp.num_primitives + 63) / 64, 1, 1);
+	uint32_t *opaque_fbmasks = cmd.allocate_typed_constant_data<uint32_t>(0, BINDING_OPAQUE_FBMASKS, MaxRenderPassInstances);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_triangle_setup(&ctx, &rp, triangle_setup_program, opaque_fbmasks);
 }
 
 void GSRenderer::dispatch_single_sample_heuristic(Vulkan::CommandBuffer &cmd, const RenderPass &rp)
 {
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(1);
-	cmd.set_program(single_sample_program);
-
-	cmd.set_specialization_constant(
-			0, std::min<uint32_t>(512u, device->get_gpu_properties().limits.maxComputeWorkGroupSize[0]));
-
-	struct Push
-	{
-		uint32_t num_primitives;
-		uint32_t z_shift_bucket;
-		uint32_t z_shift;
-		uint32_t z_max;
-		uint32_t instance;
-	} push = {};
-
-	push.num_primitives = rp.num_primitives;
-
-	for (uint32_t i = 0; i < rp.num_instances; i++)
-	{
-		const RenderPass::Instance &inst = rp.instances[i];
-		push.instance = i;
-
-		if (inst.sampling_rate_y_log2 == 0)
-			continue;
-
-		// If we don't know, assume 24-bit range. If Z buffer isn't used at all, it's unlikely there will be proper 3D objects anyway.
-		uint32_t depth_psm = inst.z_sensitive ? (inst.fb.z.desc.PSM | ZBUFBits::PSM_MSB) : PSMZ24;
-
-		switch (depth_psm)
-		{
-		case PSMZ16S:
-		case PSMZ16:
-			push.z_shift_bucket = 8;
-			push.z_shift = 0;
-			push.z_max = 0xffffu;
-			break;
-
-		case PSMZ24:
-			push.z_shift_bucket = 16;
-			push.z_shift = 0;
-			push.z_max = 0xffffffu;
-			break;
-
-		case PSMZ32:
-			push.z_shift_bucket = 16;
-			push.z_shift = 8;
-			push.z_max = UINT32_MAX;
-			break;
-
-		default:
-			LOGE("Unexpected Z format: %u\n", inst.fb.z.desc.PSM);
-			break;
-		}
-
-		cmd.push_constants(&push, 0, sizeof(push));
-		cmd.dispatch_indirect(*indirect_single_sample_heuristic.buffer, indirect_single_sample_heuristic.offset);
-	}
-
-	cmd.set_specialization_constant_mask(0);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_single_sample_heuristic(&ctx, &rp, single_sample_program,
+	                                     indirect_single_sample_heuristic.buffer->state.buffer,
+	                                     indirect_single_sample_heuristic.offset);
 }
 
 void GSRenderer::set_hierarchical_binning_subgroup_config(Vulkan::CommandBuffer &cmd, uint32_t hier_factor) const
 {
-	const bool is_hierarchical = hier_factor != 1;
-	const uint32_t subgroup_size = cmd.get_device().get_device_features().vk11_props.subgroupSize;
-
-	// We cannot take good advantage of wave64 in the hierarchical binner, otherwise, we prefer large waves.
-	uint32_t size_log2 = is_hierarchical ? 5 : 6;
-
-	while (size_log2 >= 2)
-	{
-		if (device->supports_subgroup_size_log2(true, size_log2, size_log2))
-		{
-			cmd.set_subgroup_size_log2(true, size_log2, size_log2);
-			uint32_t wg_size = std::min<uint32_t>(subgroup_size, 1u << size_log2);
-			cmd.set_specialization_constant(0, wg_size * hier_factor * hier_factor);
-			return;
-		}
-
-		size_log2--;
-	}
-
-	// Fallback case, allow whatever.
-	cmd.set_subgroup_size_log2(true, 2, 7);
-	cmd.set_specialization_constant(0, subgroup_size * hier_factor * hier_factor);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_binning_subgroup_config(&ctx, hier_factor);
 }
 
 void GSRenderer::dispatch_binning(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
                                   uint32_t instance, uint32_t base_primitive, uint32_t num_primitives)
 {
-	const RenderPass::Instance &inst = rp.instances[instance];
-
-	uint32_t hier_binning = get_target_hierarchical_binning(
-			num_primitives, inst.coarse_tiles_width, inst.coarse_tiles_height);
-
-	cmd.enable_subgroup_size_control(true);
-	cmd.set_specialization_constant_mask(0x1f);
-	cmd.set_specialization_constant(1, 0u);
-	cmd.set_specialization_constant(2, uint32_t(inst.sampling_rate_y_log2 != 0));
-	cmd.set_specialization_constant(3, hier_binning);
-
-	// The shared memory in 1024-primitive units, and the blends it may demote (pgs_util.c).
-	cmd.set_specialization_constant(4, pgs_binning_shared_1024(hier_binning, num_primitives));
-	const uint32_t blend_demote = pgs_binning_blend_demote(rp.allow_blend_demote, rp.states, rp.num_states);
-
-	set_hierarchical_binning_subgroup_config(cmd, hier_binning);
-
-	struct Push
-	{
-		uint32_t base_x, base_y;
-		uint32_t base_primitive;
-		uint32_t instance;
-		uint32_t end_primitives;
-		uint32_t num_samples;
-		uint32_t force_super_sample;
-		uint32_t allow_blend_demote;
-	} push = {
-		inst.base_x, inst.base_y,
-		base_primitive, instance, base_primitive + num_primitives,
-		1u << (inst.sampling_rate_x_log2 + inst.sampling_rate_y_log2),
-		// Technically we can decay to 2x SSAA here and splat, but that too complicated to support.
-		uint32_t(field_aware_super_sampling && instance_might_field_render(rp, instance)),
-		blend_demote,
-	};
-
-	cmd.push_constants(&push, 0, sizeof(push));
-	cmd.set_program(binning_program);
-
-	uint32_t tiles_x = pgs_align_coarse_tiles(inst.coarse_tiles_width, hier_binning) / hier_binning;
-	uint32_t tiles_y = pgs_align_coarse_tiles(inst.coarse_tiles_height, hier_binning) / hier_binning;
-	cmd.dispatch(tiles_x, tiles_y, 1);
-
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(0);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_binning(&ctx, &rp, binning_program, instance, base_primitive, num_primitives);
 }
 
 void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
                                                 uint32_t depth_psm, uint32_t instance)
 {
-	const RenderPass::Instance &inst = rp.instances[instance];
-	PageRect z_rect = pgs_compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
-	                                inst.base_x, inst.base_y, inst.coarse_tiles_width << rp.coarse_tile_size_log2,
-	                                inst.coarse_tiles_height << rp.coarse_tile_size_log2, inst.fb.frame.desc.FBW,
-	                                depth_psm);
-
-	uint32_t num_vram_slices = 1;
-	uint32_t sample_rate_log2 = inst.sampling_rate_y_log2 + inst.sampling_rate_x_log2;
-	if (sample_rate_log2 > 0)
-		num_vram_slices = 2u + (1u << sample_rate_log2);
-
-	// Upper half of VRAM is reserved for read-only caching.
-	VkDeviceSize read_only_offset = buffers.gpu->state.info.size / 2;
-
-	cmd.begin_region("depth-read-only-cache");
-	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
-				VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-	{
-		pgs_range_merger merger;
-		VkDeviceSize offset, range;
-		uint32_t x, y, slice, page_index, page_offset;
-		const uint32_t pages = z_rect.page_width * z_rect.page_height;
-		uint32_t p;
-		bool more;
-
-		pgs_range_merger_init(&merger);
-		for (p = 0; p <= pages; p++)
-		{
-			if (p < pages)
-			{
-				y = p / z_rect.page_width;
-				x = p % z_rect.page_width;
-				page_index = z_rect.base_page + y * z_rect.page_stride + x;
-				page_offset = (page_index * PGS_PAGE_ALIGNMENT_BYTES) & (vram_size - 1);
-				more = pgs_range_merger_push(&merger, page_offset, PGS_PAGE_ALIGNMENT_BYTES, &offset, &range);
-			}
-			else
-				more = pgs_range_merger_flush(&merger, &offset, &range);
-			if (!more)
-				continue;
-			for (slice = 0; slice < num_vram_slices; slice++)
-			{
-				cmd.copy_buffer(*buffers.gpu, vram_size * slice + offset + read_only_offset,
-				                *buffers.gpu, vram_size * slice + offset,
-				                range);
-			}
-		}
-	}
-	cmd.barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-	            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-	cmd.end_region();
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	pgs_dispatch_cache_read_only_depth(&ctx, &rp, depth_psm, instance);
 }
 
 /* A shading dispatch: with its own variant, else the dynamic one. */
@@ -2748,7 +2525,7 @@ void GSRenderer::dispatch_shading_commands(
 		Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 		bool post_barrier, uint32_t base_primitive, uint32_t num_primitives)
 {
-	const RenderPass::Instance &inst = rp.instances[instance];
+	const pgs_render_pass_instance &inst = rp.instances[instance];
 
 	(void)base_primitive;
 	if (!num_primitives)
@@ -2853,7 +2630,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
                                   uint32_t base_primitive, uint32_t num_primitives)
 {
 	cmd.begin_region("shading");
-	const RenderPass::Instance &inst = rp.instances[instance];
+	const pgs_render_pass_instance &inst = rp.instances[instance];
 
 	// The shading itself runs at workgroup size == 64, we can handle multiple subgroups, but prefer large waves,
 	// since we're doing so much scalar work.
@@ -2870,18 +2647,18 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 	else if (device->supports_subgroup_size_log2(true, minimum_subgroup_size_log2, 6))
 		cmd.set_subgroup_size_log2(true, minimum_subgroup_size_log2, 6);
 
-	uint32_t color_psm = inst.fb.frame.desc.PSM;
-	uint32_t depth_psm = inst.fb.z.desc.PSM | ZBUFBits::PSM_MSB;
+	uint32_t color_psm = pgs_frame_psm(inst.fb.frame);
+	uint32_t depth_psm = pgs_zbuf_psm(inst.fb.zbuf) | PGS_ZBUF_PSM_MSB;
 
 	if (inst.z_sensitive)
 	{
 		depth_psm = pgs_effective_z_psm(color_psm, depth_psm);
 
 #ifdef PARALELL_GS_DEBUG
-		if (depth_psm != (rp.fb.z.desc.PSM | ZBUFBits::PSM_MSB))
+		if (depth_psm != (pgs_zbuf_psm(rp.fb.zbuf) | PGS_ZBUF_PSM_MSB))
 		{
 			LOGW("Invalid Z format detected, changed PSM %s to %s.\n",
-			     psm_to_str(rp.fb.z.desc.PSM | ZBUFBits::PSM_MSB), psm_to_str(depth_psm));
+			     psm_to_str(pgs_zbuf_psm(rp.fb.zbuf) | PGS_ZBUF_PSM_MSB), psm_to_str(depth_psm));
 		}
 #endif
 	}
@@ -2891,7 +2668,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 	cmd.set_specialization_constant(4, vram_size - 1);
 
 	// With depth on the frame buffer's pages, where depth and colour fight (pgs_backbuffer.c).
-	bool fb_z_alias = inst.z_sensitive && inst.fb.frame.desc.page(vram_size) == inst.fb.z.desc.page(vram_size);
+	bool fb_z_alias = inst.z_sensitive && pgs_frame_page(inst.fb.frame, vram_size) == pgs_zbuf_page(inst.fb.zbuf, vram_size);
 	pgs_alias_scan scan = { UINT32_MAX, 0, 0, 0 };
 	if (fb_z_alias)
 		pgs_shading_alias_scan(buffers.prim + base_primitive, num_primitives, instance, &scan);
@@ -2900,7 +2677,7 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 	const uint32_t last_primitive_index_z_sensitive = scan.last_z_sensitive;
 	const bool single_primitive_step = scan.single_step != 0;
 
-	if (rp.feedback_mode != RenderPass::Feedback::None)
+	if (rp.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE)
 	{
 		cmd.set_specialization_constant(6, rp.feedback_texture_psm);
 		cmd.set_specialization_constant(7, rp.feedback_texture_cpsm);
@@ -2913,8 +2690,8 @@ void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &
 
 	const uint32_t variant_flags = pgs_shading_variant_flags(
 			rp.has_aa1, rp.has_scanmsk, first_primitive_index_z_sensitive != UINT32_MAX,
-			rp.feedback_mode == RenderPass::Feedback::None ? 0 :
-			rp.feedback_mode == RenderPass::Feedback::Depth ? 2 : 1,
+			rp.feedback_mode == PGS_RENDER_PASS_FEEDBACK_NONE ? 0 :
+			rp.feedback_mode == PGS_RENDER_PASS_FEEDBACK_DEPTH ? 2 : 1,
 			can_potentially_super_sample(), bound_texture_has_array);
 	cmd.set_specialization_constant(5, variant_flags);
 
@@ -3285,23 +3062,23 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 
 	if (device->consumes_debug_markers())
 	{
-		const RenderPass::Instance &inst = rp.instances[instance];
-		uint32_t depth_psm = inst.fb.z.desc.PSM | (3u << 4);
+		const pgs_render_pass_instance &inst = rp.instances[instance];
+		uint32_t depth_psm = pgs_zbuf_psm(inst.fb.zbuf) | (3u << 4);
 
 		begin_region(cmd,
 		             "RP %u[%u] - %u prims - %u tex%s - %ux%u + (%u, %u) - %ux%u - FB 0x%x %s - Z 0x%x %s - %s",
 		             rp.label_key, instance,
-		             num_primitives, rp.num_textures, (rp.feedback_mode != RenderPass::Feedback::None ? " (feedback)" : ""),
+		             num_primitives, rp.num_textures, (rp.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE ? " (feedback)" : ""),
 		             inst.coarse_tiles_width << rp.coarse_tile_size_log2,
 		             inst.coarse_tiles_height << rp.coarse_tile_size_log2,
 		             inst.base_x, inst.base_y,
 		             1u << rp.coarse_tile_size_log2,
 		             1u << rp.coarse_tile_size_log2,
-		             inst.fb.frame.desc.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
-		             psm_to_str(inst.fb.frame.desc.PSM),
-		             (inst.z_sensitive ? inst.fb.z.desc.page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
+		             pgs_frame_page(inst.fb.frame, vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
+		             psm_to_str(pgs_frame_psm(inst.fb.frame)),
+		             (inst.z_sensitive ? pgs_zbuf_page(inst.fb.zbuf, vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
 		             psm_to_str(depth_psm),
-		             reason_to_str(rp.flush_reason));
+		             reason_to_str(FlushReason(rp.flush_reason)));
 
 		for (uint32_t i = 0; i < rp.num_states && instance == 0; i++)
 		{
@@ -3352,7 +3129,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 }
 
 static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances],
-                                         const RenderPass::Instance *instance,
+                                         const pgs_render_pass_instance *instance,
                                          uint32_t num_instances, uint32_t coarse_tile_size_log2, uint32_t vram_size)
 {
 	PageRect fb_rects[MaxRenderPassInstances];
@@ -3361,21 +3138,21 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
 
 	for (uint32_t i = 0; i < num_instances; i++)
 	{
-		const RenderPass::Instance &inst = instance[i];
+		const pgs_render_pass_instance &inst = instance[i];
 
-		fb_rects[i] = pgs_compute_page_rect(inst.fb.frame.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
+		fb_rects[i] = pgs_compute_page_rect(pgs_frame_page(inst.fb.frame, vram_size) * PGS_BLOCKS_PER_PAGE,
 		                                inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
-		                                inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
-		                                inst.fb.frame.desc.PSM);
+		                                inst.coarse_tiles_height << coarse_tile_size_log2, pgs_frame_fbw(inst.fb.frame),
+		                                pgs_frame_psm(inst.fb.frame));
 
 		z_flags[i] = uint8_t((inst.z_sensitive ? PGS_INSTANCE_Z_SENSITIVE : 0u) |
 		                     (inst.z_write ? PGS_INSTANCE_Z_WRITE : 0u));
 		if (inst.z_sensitive)
 		{
-			z_rects[i] = pgs_compute_page_rect(inst.fb.z.desc.page(vram_size) * PGS_BLOCKS_PER_PAGE,
+			z_rects[i] = pgs_compute_page_rect(pgs_zbuf_page(inst.fb.zbuf, vram_size) * PGS_BLOCKS_PER_PAGE,
 			                               inst.base_x, inst.base_y, inst.coarse_tiles_width << coarse_tile_size_log2,
-			                               inst.coarse_tiles_height << coarse_tile_size_log2, inst.fb.frame.desc.FBW,
-			                               inst.fb.z.desc.PSM);
+			                               inst.coarse_tiles_height << coarse_tile_size_log2, pgs_frame_fbw(inst.fb.frame),
+			                               pgs_zbuf_psm(inst.fb.zbuf));
 		}
 	}
 

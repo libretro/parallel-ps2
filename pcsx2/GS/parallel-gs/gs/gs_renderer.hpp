@@ -17,6 +17,8 @@
 #include "pgs_upload_ring.h"
 #include "pgs_scratch_pool.h"
 #include "shaders/data_structures.h"
+#include "pgs_render_pass.h"
+#include "pgs_dispatch.h"
 #include "shaders/slangmosh_iface.hpp"
 #include <memory>
 #include "pgs_image_slab.h"
@@ -133,11 +135,8 @@ struct CopyDescriptor
 	bool needs_shadow_vram;
 };
 
-struct FBDescriptor
-{
-	Reg64<FRAMEBits> frame;
-	Reg64<ZBUFBits> z;
-};
+/* (pgs_render_pass.h: FRAME and ZBUF as their bits) */
+typedef pgs_fb_descriptor FBDescriptor;
 
 static constexpr uint32_t MaxPrimitivesPerFlush = 64 * 1024;
 static constexpr uint32_t MaxStateVectors = Vulkan::VULKAN_MAX_UBO_SIZE / sizeof(StateVector);
@@ -146,70 +145,16 @@ static constexpr uint32_t MaxTextures = std::min<uint32_t>(
 static constexpr uint32_t CLUTInstances = 1024;
 static constexpr uint32_t PageSize = 8 * 1024;
 static constexpr uint32_t CLUTSize = 1024; // This cannot be larger unless we also increase texture index bits.
-static constexpr uint32_t MaxRenderPassInstances = 8;
+static constexpr uint32_t MaxRenderPassInstances = PGS_MAX_RENDER_PASS_INSTANCES;
 
 // While 64x MSAA is theoretically possible,
 // it can only work on AMD since we'd need wave size of 64.
 // It would also be far too slow to be practical.
 static constexpr uint32_t MaxSamplingRateLog2 = 2;
 
-struct TextureInfo
-{
-	const Vulkan::Image *texture_image;
-	TexInfo info;
-};
-
-struct RenderPass
-{
-	struct Instance
-	{
-		FBDescriptor fb;
-		uint32_t base_x, base_y;
-		uint32_t coarse_tiles_width;
-		uint32_t coarse_tiles_height;
-		uint32_t opaque_fbmask;
-
-		// 0, 1 or 2.
-		uint32_t sampling_rate_x_log2;
-		uint32_t sampling_rate_y_log2;
-		bool z_sensitive;
-		bool z_write;
-		bool channel_shuffle;
-	};
-	Instance instances[MaxRenderPassInstances];
-	uint32_t num_instances;
-
-	uint32_t coarse_tile_size_log2;
-
-	uint32_t num_primitives;
-
-	const StateVector *states;
-	uint32_t num_states;
-
-	const TextureInfo *textures;
-	uint32_t num_textures;
-
-	uint32_t label_key;
-
-	bool has_aa1;
-	bool has_scanmsk;
-	bool allow_blend_demote;
-
-	// For debugging. Aids capture tools.
-
-	enum Feedback
-	{
-		None,
-		Color,
-		Depth
-	};
-
-	Feedback feedback_mode;
-
-	uint32_t feedback_texture_psm;
-	uint32_t feedback_texture_cpsm;
-	FlushReason flush_reason;
-};
+/* A render pass and what it draws with (pgs_render_pass.h) */
+typedef pgs_texture_info TextureInfo;
+typedef pgs_render_pass RenderPass;
 
 struct PrivRegisterState;
 struct VSyncInfo;
@@ -597,7 +542,6 @@ private:
 
 	void flush_palette_upload();
 
-	bool render_pass_instance_is_deduced_blur(const RenderPass &rp, uint32_t instance) const;
 
 
 	void dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t depth_psm, uint32_t instance);
@@ -771,6 +715,7 @@ private:
 
 
 	bool scanout_is_interlaced(const PrivRegisterState &priv, const VSyncInfo &info) const;
+	pgs_dispatch_ctx dispatch_ctx(Vulkan::CommandBuffer *cmd) const;
 	uint32_t get_target_hierarchical_binning(uint32_t num_primitives, uint32_t coarse_tiles_width, uint32_t coarse_tiles_height) const;
 	void set_hierarchical_binning_subgroup_config(Vulkan::CommandBuffer &cmd, uint32_t hier_factor) const;
 

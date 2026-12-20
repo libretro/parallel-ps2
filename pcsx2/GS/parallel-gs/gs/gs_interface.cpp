@@ -297,15 +297,15 @@ void GSInterface::flush_render_pass(FlushReason reason)
 		for (uint32_t i = 0; i < rp.num_instances; i++)
 		{
 			RenderPassState::Instance &inst = render_pass.instances[i];
-			RenderPass::Instance &pass = rp.instances[i];
+			pgs_render_pass_instance &pass = rp.instances[i];
 
 			assert(inst.bb.x <= inst.bb.z && inst.bb.y <= inst.bb.w);
 			assert(inst.bb.x >= 0 && inst.bb.y >= 0);
 			assert(inst.bb.z < 2048 && inst.bb.w < 2048);
 
-			pass.fb.frame = inst.frame;
-			pass.fb.z = inst.zbuf;
-			assert(inst.bb.z < std::max<int>(1, pass.fb.frame.desc.FBW) * PGS_BUFFER_WIDTH_SCALE);
+			pass.fb.frame = inst.frame.bits;
+			pass.fb.zbuf = inst.zbuf.bits;
+			assert(inst.bb.z < std::max<int>(1, pgs_frame_fbw(pass.fb.frame)) * PGS_BUFFER_WIDTH_SCALE);
 
 			pass.base_x = inst.bb.x;
 			pass.base_y = inst.bb.y;
@@ -343,7 +343,7 @@ void GSInterface::flush_render_pass(FlushReason reason)
 		rp.has_scanmsk = render_pass.has_scanmsk;
 
 		rp.label_key = render_pass.label_key++;
-		rp.flush_reason = reason;
+		rp.flush_reason = pgs_flush_reason(reason);
 		//////
 
 		renderer.flush_rendering(rp);
@@ -383,7 +383,7 @@ void GSInterface::flush_render_pass(FlushReason reason)
 	inst.z_page_height_log2 = instance.z_page_height_log2;
 
 	render_pass.last_triangle_is_parallelogram_candidate = false;
-	render_pass.feedback_mode = RenderPass::Feedback::None;
+	render_pass.feedback_mode = PGS_RENDER_PASS_FEEDBACK_NONE;
 	render_pass.has_aa1 = false;
 	render_pass.has_scanmsk = false;
 	render_pass.has_hazardous_short_term_texture_caching = false;
@@ -682,12 +682,12 @@ bool GSInterface::get_and_clear_dirty_flag(StateDirtyFlags flags)
 	return ret;
 }
 
-void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, RenderPass::Feedback mode)
+void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, pgs_render_pass_feedback mode)
 {
-	if (render_pass.feedback_mode != RenderPass::Feedback::None && mode != render_pass.feedback_mode)
+	if (render_pass.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE && mode != render_pass.feedback_mode)
 		tracker.flush_render_pass(FlushReason::TextureHazard);
 
-	if (render_pass.feedback_mode != RenderPass::Feedback::None)
+	if (render_pass.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE)
 	{
 		if (uint32_t(tex0.PSM) != render_pass.feedback_psm ||
 		    (is_palette_format(render_pass.feedback_psm) &&
@@ -697,14 +697,14 @@ void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, Re
 		}
 	}
 
-	if (render_pass.feedback_mode == RenderPass::Feedback::None)
+	if (render_pass.feedback_mode == PGS_RENDER_PASS_FEEDBACK_NONE)
 	{
 		render_pass.feedback_mode = mode;
 		render_pass.feedback_psm = uint32_t(tex0.PSM);
 		render_pass.feedback_cpsm = is_palette_format(render_pass.feedback_psm) ? uint32_t(tex0.CPSM) : 0;
 	}
 
-	if (render_pass.feedback_mode == RenderPass::Feedback::Depth)
+	if (render_pass.feedback_mode == PGS_RENDER_PASS_FEEDBACK_DEPTH)
 		render_pass.instances[render_pass.current_instance].z_feedback = true;
 }
 
@@ -1045,7 +1045,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	{
 		mark_render_pass_has_texture_feedback(ctx.tex0.desc,
 		                                      render_pass.is_color_feedback ?
-		                                      RenderPass::Feedback::Color : RenderPass::Feedback::Depth);
+		                                      PGS_RENDER_PASS_FEEDBACK_COLOR : PGS_RENDER_PASS_FEEDBACK_DEPTH);
 
 		// Lock the current CLUT upload as sensitive.
 		if (is_palette_format(render_pass.feedback_psm))
@@ -3506,8 +3506,8 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 
 	for (uint32_t instance = 0; instance < rp.num_instances; instance++)
 	{
-		const RenderPass::Instance &inst = rp.instances[instance];
-		uint32_t fbp = inst.fb.frame.desc.page(vram_size);
+		const pgs_render_pass_instance &inst = rp.instances[instance];
+		uint32_t fbp = pgs_frame_page(inst.fb.frame, vram_size);
 		PromotedBackbuffer *promoted = find_promoted_backbuffer(fbp);
 		if (!promoted)
 			continue;
