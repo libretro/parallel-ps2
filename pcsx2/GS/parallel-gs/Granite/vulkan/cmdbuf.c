@@ -215,6 +215,11 @@ void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDevi
 	cmd->draw_state.dirty |= GRANITE_DIRTY_PUSH_CONSTANTS_BIT;
 }
 
+void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size)
+{
+	return cmd->hooks->allocate_constant_data(cmd->owner, set, binding, size);
+}
+
 void granite_cmdbuf_set_opaque_sprite_state(granite_cmdbuf *cmd)
 {
 	/* (the spec constant mask is not in the static state: kept) */

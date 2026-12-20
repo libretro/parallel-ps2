@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "../../GSDepthAddress.h"
+#include "pgs_copy.h"
 
 namespace ParallelGS
 {
@@ -187,49 +188,11 @@ struct ZBUFBits
 	}
 };
 
-struct BITBLTBUFBits
-{
-	FIELD32(SBP, 14);
-	PAD32(2);
-	FIELD32(SBW, 6);
-	PAD32(2);
-	FIELD32(SPSM, 6);
-	PAD32(2);
-	FIELD32(DBP, 14);
-	PAD32(2);
-	FIELD32(DBW, 6);
-	PAD32(2);
-	FIELD32(DPSM, 6);
-	PAD32(2);
-};
-
-struct TRXDIRBits
-{
-	FIELD32(XDIR, 2);
-	PAD32(30);
-	PAD32(32);
-};
-
-struct TRXPOSBits
-{
-	FIELD32(SSAX, 11);
-	PAD32(5);
-	FIELD32(SSAY, 11);
-	PAD32(5);
-	FIELD32(DSAX, 11);
-	PAD32(5);
-	FIELD32(DSAY, 11);
-	FIELD32(DIR, 2);
-	PAD32(3);
-};
-
-struct TRXREGBits
-{
-	FIELD32(RRW, 12);
-	PAD32(20);
-	FIELD32(RRH, 12);
-	PAD32(20);
-};
+/* (pgs_copy.h: the transfer registers, for the C as well) */
+typedef pgs_bitbltbuf_bits BITBLTBUFBits;
+typedef pgs_trxdir_bits TRXDIRBits;
+typedef pgs_trxpos_bits TRXPOSBits;
+typedef pgs_trxreg_bits TRXREGBits;
 
 struct RGBAQBits
 {

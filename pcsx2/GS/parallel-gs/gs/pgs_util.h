@@ -435,6 +435,9 @@ int pgs_vram_readback(void *readback_data, const void *host_data, uint32_t psm, 
 int pgs_vram_upload(void *vram_data, const void *upload_data, uint32_t psm, uint32_t base_256,
 	uint32_t page_stride, uint32_t dst_x, uint32_t dst_y, uint32_t width, uint32_t height, uint32_t vram_mask);
 
+/* A pixel storage format's name, for labels and logs ("?" when unknown). */
+const char *pgs_psm_name(uint32_t psm);
+
 #ifdef __cplusplus
 }
 }

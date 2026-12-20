@@ -49,6 +49,7 @@ CommandBuffer::CommandBuffer(Device *device_, VkCommandBuffer cmd_, VkPipelineCa
 	                    (features.vk13_props.minSubgroupSize << 0) | (features.vk13_props.maxSubgroupSize << 8),
 	                    &device->get_pipeline_builder(), &device->get_cmdbuf_hooks(), device->get_stock_samplers(),
 	                    &device->frame_context_index, device->consumes_debug_markers());
+	state.owner = this;
 }
 
 CommandBuffer::~CommandBuffer()

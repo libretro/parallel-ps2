@@ -1718,3 +1718,24 @@ int pgs_range_merger_flush(pgs_range_merger *m, uint64_t *out_offset, uint64_t *
 	m->merged_range = 0;
 	return 1;
 }
+
+const char *pgs_psm_name(uint32_t psm)
+{
+	switch (psm)
+	{
+	case PSMCT32: return "PSMCT32";
+	case PSMCT24: return "PSMCT24";
+	case PSMCT16: return "PSMCT16";
+	case PSMCT16S: return "PSMCT16S";
+	case PSMT8: return "PSMT8";
+	case PSMT4: return "PSMT4";
+	case PSMT8H: return "PSMT8H";
+	case PSMT4HL: return "PSMT4HL";
+	case PSMT4HH: return "PSMT4HH";
+	case PSMZ32: return "PSMTZ32";
+	case PSMZ24: return "PSMTZ24";
+	case PSMZ16: return "PSMTZ16";
+	case PSMZ16S: return "PSMTZ16S";
+	default: return "?";
+	}
+}

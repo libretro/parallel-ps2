@@ -44,14 +44,6 @@ namespace ParallelGS
 #include "shaders/ubershader_dynamic.inc"
 }
 
-/* The specialisation constants the dynamic ubershader keeps: the sampling
- * rate (0, 1) and the VRAM mask (4). */
-#define PGS_DYNAMIC_SPEC_MASK ((1u << 0) | (1u << 1) | (1u << 4))
-
-/* vram_copy's SOURCE_FMT (SOURCE_FMT_DYNAMIC there, no PSM) for a source
- * format read from the copy's descriptor. */
-#define VRAM_COPY_SOURCE_DYNAMIC 0xffffffffu
-
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wformat-security"
 #elif defined(__GNUC__)
@@ -80,27 +72,6 @@ static constexpr uint32_t MaxPendingCopiesWithoutFlush = 1023; // 10 bits. Reser
 
 // Pink-ish. Intended to look good in RenderDoc's default light theme.
 static constexpr float LabelColor[] = { 1.0f, 0.8f, 0.8f, 1.0f };
-
-static const char *psm_to_str(uint32_t psm)
-{
-	switch (psm)
-	{
-	case PSMCT32: return "PSMCT32";
-	case PSMCT24: return "PSMCT24";
-	case PSMCT16: return "PSMCT16";
-	case PSMCT16S: return "PSMCT16S";
-	case PSMT8: return "PSMT8";
-	case PSMT4: return "PSMT4";
-	case PSMT8H: return "PSMT8H";
-	case PSMT4HL: return "PSMT4HL";
-	case PSMT4HH: return "PSMT4HH";
-	case PSMZ32: return "PSMTZ32";
-	case PSMZ24: return "PSMTZ24";
-	case PSMZ16: return "PSMTZ16";
-	case PSMZ16S: return "PSMTZ16S";
-	default: return "?";
-	}
-}
 
 template <typename... Args>
 static void insert_label(Vulkan::CommandBuffer &cmd, const char *fmt, Args... args)
@@ -471,7 +442,7 @@ void GSRenderer::take_built_variants()
  * state bound stands for is not built (asked of the builder if it is not
  * asked yet, and with record listed for the next session then, whether
  * or not this one gets to draw with it), or under LRPS2_TEST_PGS_DYNAMIC. */
-bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd, bool record)
+bool GSRenderer::variant_missing(granite_cmdbuf *cmd, bool record)
 {
 	Vulkan::DeferredPipelineCompile job;
 	unsigned i;
@@ -479,7 +450,7 @@ bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd, bool record)
 	take_built_variants();
 	if (test_dynamic)
 		return true;
-	cmd.extract_pipeline_state(job);
+	granite_cmdbuf_extract_pipeline_state(cmd, &job);
 	if (granite_program_pipelines_has(&job.program->pipelines, job.hash))
 		return false;
 	device->collect_built_pipelines();
@@ -498,33 +469,6 @@ bool GSRenderer::variant_missing(Vulkan::CommandBuffer &cmd, bool record)
 		if (record)
 			device->record_compute_pipeline(job);
 	}
-	return true;
-}
-
-/* Before a shading dispatch: true, with the dynamic ubershader bound and
- * the variant it stands for pushed, when the dispatch's own variant is
- * not built (asked of the builder if it is not asked yet); the caller
- * binds the ubershader and the mask back after the dispatch. False, with
- * nothing changed, when the variant is there, or there is no builder or
- * no dynamic ubershader (debug captures have none). */
-bool GSRenderer::use_dynamic_shading(Vulkan::CommandBuffer &cmd)
-{
-	ShadingVariant variant;
-
-	if (!variant_running || cmd.get_program() != ubershader_program)
-		return false;
-	if (!variant_missing(cmd, false))
-		return false;
-
-	variant.fb_fmt        = cmd.get_specialization_constant(2);
-	variant.zb_fmt        = cmd.get_specialization_constant(3);
-	variant.flags         = cmd.get_specialization_constant(5);
-	variant.feedback_psm  = cmd.get_specialization_constant(6);
-	variant.feedback_cpsm = cmd.get_specialization_constant(7);
-	cmd.set_program(ubershader_dynamic);
-	cmd.set_specialization_constant_mask(PGS_DYNAMIC_SPEC_MASK);
-	cmd.push_constants(&variant, sizeof(ShadingDescriptor), sizeof(variant));
-	dynamic_dispatches++;
 	return true;
 }
 
@@ -1927,14 +1871,14 @@ Vulkan::ImageHandle GSRenderer::create_cached_texture(const TextureDescriptor &d
 		char name_str[128];
 
 		snprintf(name_str, sizeof(name_str), "%s%s - [%u x %u] + (%u, %u) - 0x%x - bank %u @ %u - %s",
-		         psm_to_str(desc.tex0.desc.PSM),
+		         pgs_psm_name(desc.tex0.desc.PSM),
 		         desc.samples > 1 ? " (SSAA)" : "",
 		         desc.rect.width, desc.rect.height,
 		         desc.rect.x, desc.rect.y,
 		         uint32_t(rr5_render_texture_base(desc.tex0.bits, field_display_width)) * PGS_BLOCK_ALIGNMENT_BYTES,
 		         desc.palette_bank,
 		         uint32_t(desc.tex0.desc.CSA),
-		         psm_to_str(uint32_t(desc.tex0.desc.CSM)));
+		         pgs_psm_name(uint32_t(desc.tex0.desc.CSM)));
 		device->set_name(*img, name_str);
 	}
 
@@ -2412,6 +2356,21 @@ pgs_dispatch_ctx GSRenderer::dispatch_ctx(Vulkan::CommandBuffer *cmd) const
 	ctx.field_aware_super_sampling = field_aware_super_sampling;
 	ctx.super_sampled_copies_only = super_sampled_copies_only;
 	ctx.debug_markers = device->consumes_debug_markers();
+	ctx.can_super_sample = can_potentially_super_sample();
+	ctx.ubershader = ubershader_program;
+	ctx.ubershader_dynamic = ubershader_dynamic;
+	ctx.work_list_single_sample = work_list_single_sample.buffer.get();
+	ctx.work_list_single_sample_offset = work_list_single_sample.offset;
+	ctx.work_list_super_sample = work_list_super_sample.buffer.get();
+	ctx.work_list_super_sample_offset = work_list_super_sample.offset;
+	ctx.variant_missing = nullptr;
+	if (variant_running)
+	{
+		ctx.variant_missing = [](void *self, granite_cmdbuf *c, int record) -> int {
+			return static_cast<GSRenderer *>(self)->variant_missing(c, record != 0);
+		};
+	}
+	ctx.user = const_cast<GSRenderer *>(this);
 	return ctx;
 }
 
@@ -2508,277 +2467,11 @@ void GSRenderer::dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, cons
 }
 
 /* A shading dispatch: with its own variant, else the dynamic one. */
-void GSRenderer::dispatch_shading_indirect(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &buffer, VkDeviceSize offset)
-{
-	const uint32_t mask = cmd.get_specialization_constant_mask();
-	if (use_dynamic_shading(cmd))
-	{
-		cmd.dispatch_indirect(buffer, offset);
-		cmd.set_program(ubershader_program);
-		cmd.set_specialization_constant_mask(mask);
-	}
-	else
-		cmd.dispatch_indirect(buffer, offset);
-}
-
-void GSRenderer::dispatch_shading_commands(
-		Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
-		bool post_barrier, uint32_t base_primitive, uint32_t num_primitives)
-{
-	const pgs_render_pass_instance &inst = rp.instances[instance];
-
-	(void)base_primitive;
-	if (!num_primitives)
-		return;
-
-	if (inst.sampling_rate_y_log2 != 0)
-	{
-		cmd.set_specialization_constant(0, inst.sampling_rate_x_log2);
-		cmd.set_specialization_constant(1, inst.sampling_rate_y_log2);
-		cmd.set_storage_buffer(DESCRIPTOR_SET_WORKGROUP_LIST, 0,
-		                       *work_list_super_sample.buffer, work_list_super_sample.offset + 256, VK_WHOLE_SIZE);
-		dispatch_shading_indirect(cmd, *work_list_super_sample.buffer, work_list_super_sample.offset);
-	}
-
-	cmd.set_specialization_constant(0, 0);
-	cmd.set_specialization_constant(1, 0);
-	cmd.set_storage_buffer(DESCRIPTOR_SET_WORKGROUP_LIST, 0,
-	                       *work_list_single_sample.buffer, work_list_single_sample.offset + 256,
-	                       VK_WHOLE_SIZE);
-	dispatch_shading_indirect(cmd, *work_list_single_sample.buffer, work_list_single_sample.offset);
-
-	if (post_barrier)
-	{
-		cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-		            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-		            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-	}
-}
-
-void GSRenderer::dispatch_read_aliased_depth_passes(Vulkan::CommandBuffer &cmd, const RenderPass &rp,
-                                                    uint32_t instance, uint32_t depth_psm,
-                                                    ShadingDescriptor &push,
-                                                    uint32_t base_primitive,
-                                                    uint32_t next_lo_index, uint32_t num_primitives)
-{
-	ivec4 bb = ivec4{ INT_MAX, INT_MAX, INT_MIN, INT_MIN };
-
-	uint32_t half_gpu_size = buffers.gpu->state.info.size / 2;
-	if (get_bits_per_pixel(depth_psm) == 16)
-		push.fb_index_depth_offset = half_gpu_size / sizeof(uint16_t);
-	else
-		push.fb_index_depth_offset = half_gpu_size / sizeof(uint32_t);
-
-	for (uint32_t i = next_lo_index; i < num_primitives; i++)
-	{
-		uint32_t &state = buffers.prim[base_primitive + i].state;
-		uint32_t prim_instance = (state >> STATE_VERTEX_RENDER_PASS_INSTANCE_OFFSET) &
-		                         ((1u << STATE_VERTEX_RENDER_PASS_INSTANCE_COUNT) - 1u);
-
-		// Only care about sprites here. If we're doing normal triangle rendering,
-		// it's doubtful we're doing anything interesting with feedback on aliasing.
-		// Most likely some kind of weird post effect if anything.
-		if (instance != prim_instance || (state & (1u << STATE_BIT_SPRITE)) == 0)
-			continue;
-
-		i16vec4 &prim_bb = buffers.prim[base_primitive + i].bb;
-
-		ivec4 hazard_bb = ivec4{std::max<int>(bb.x, prim_bb.x),
-		                       std::max<int>(bb.y, prim_bb.y),
-		                       std::min<int>(bb.z, prim_bb.z),
-		                       std::min<int>(bb.w, prim_bb.w) };
-
-		bool overlap = hazard_bb.x <= hazard_bb.z && hazard_bb.y <= hazard_bb.w &&
-		               (state & ((1u << STATE_BIT_Z_TEST) | (1u << STATE_BIT_Z_WRITE))) != 0;
-
-		if (overlap)
-		{
-			push.lo_primitive_index = base_primitive + next_lo_index;
-			push.hi_primitive_index = base_primitive + i - 1;
-			cmd.push_constants(&push, 0, sizeof(push));
-			dispatch_cache_read_only_depth(cmd, rp, depth_psm, instance);
-			dispatch_shading_commands(cmd, rp, instance, true,
-			                          push.lo_primitive_index,
-			                          push.hi_primitive_index - push.lo_primitive_index + 1);
-
-			next_lo_index = i;
-			overlap = false;
-			bb = ivec4{ prim_bb.x, prim_bb.y, prim_bb.z, prim_bb.w };
-		}
-		else
-		{
-			// Expand the BB.
-			bb = ivec4{std::min<int>(bb.x, prim_bb.x),
-			           std::min<int>(bb.y, prim_bb.y),
-			           std::max<int>(bb.z, prim_bb.z),
-			           std::max<int>(bb.w, prim_bb.w) };
-		}
-	}
-
-	if (next_lo_index < num_primitives)
-	{
-		push.lo_primitive_index = base_primitive + next_lo_index;
-		push.hi_primitive_index = UINT32_MAX;
-		cmd.push_constants(&push, 0, sizeof(push));
-		dispatch_cache_read_only_depth(cmd, rp, depth_psm, instance);
-		dispatch_shading_commands(cmd, rp, instance, false, push.lo_primitive_index,
-		                          (num_primitives + base_primitive) - push.lo_primitive_index);
-	}
-}
-
 void GSRenderer::dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
                                   uint32_t base_primitive, uint32_t num_primitives)
 {
-	cmd.begin_region("shading");
-	const pgs_render_pass_instance &inst = rp.instances[instance];
-
-	// The shading itself runs at workgroup size == 64, we can handle multiple subgroups, but prefer large waves,
-	// since we're doing so much scalar work.
-
-	cmd.set_specialization_constant_mask(0xff);
-
-	cmd.enable_subgroup_size_control(true);
-
-	uint32_t minimum_subgroup_size_log2 = inst.sampling_rate_x_log2 + inst.sampling_rate_y_log2;
-
-	// Prefer Wave64 if we can get away with it.
-	if (device->supports_subgroup_size_log2(true, 6, 6))
-		cmd.set_subgroup_size_log2(true, 6, 6);
-	else if (device->supports_subgroup_size_log2(true, minimum_subgroup_size_log2, 6))
-		cmd.set_subgroup_size_log2(true, minimum_subgroup_size_log2, 6);
-
-	uint32_t color_psm = pgs_frame_psm(inst.fb.frame);
-	uint32_t depth_psm = pgs_zbuf_psm(inst.fb.zbuf) | PGS_ZBUF_PSM_MSB;
-
-	if (inst.z_sensitive)
-	{
-		depth_psm = pgs_effective_z_psm(color_psm, depth_psm);
-
-#ifdef PARALELL_GS_DEBUG
-		if (depth_psm != (pgs_zbuf_psm(rp.fb.zbuf) | PGS_ZBUF_PSM_MSB))
-		{
-			LOGW("Invalid Z format detected, changed PSM %s to %s.\n",
-			     psm_to_str(pgs_zbuf_psm(rp.fb.zbuf) | PGS_ZBUF_PSM_MSB), psm_to_str(depth_psm));
-		}
-#endif
-	}
-
-	cmd.set_specialization_constant(2, color_psm);
-	cmd.set_specialization_constant(3, inst.z_sensitive ? depth_psm : UINT32_MAX);
-	cmd.set_specialization_constant(4, vram_size - 1);
-
-	// With depth on the frame buffer's pages, where depth and colour fight (pgs_backbuffer.c).
-	bool fb_z_alias = inst.z_sensitive && pgs_frame_page(inst.fb.frame, vram_size) == pgs_zbuf_page(inst.fb.zbuf, vram_size);
-	pgs_alias_scan scan = { UINT32_MAX, 0, 0, 0 };
-	if (fb_z_alias)
-		pgs_shading_alias_scan(buffers.prim + base_primitive, num_primitives, instance, &scan);
-	const uint32_t first_primitive_index_z_sensitive = scan.first_z_sensitive;
-	const uint32_t last_primitive_index_single_step = scan.last_single_step;
-	const uint32_t last_primitive_index_z_sensitive = scan.last_z_sensitive;
-	const bool single_primitive_step = scan.single_step != 0;
-
-	if (rp.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE)
-	{
-		cmd.set_specialization_constant(6, rp.feedback_texture_psm);
-		cmd.set_specialization_constant(7, rp.feedback_texture_cpsm);
-	}
-	else
-	{
-		cmd.set_specialization_constant(6, 0);
-		cmd.set_specialization_constant(7, 0);
-	}
-
-	const uint32_t variant_flags = pgs_shading_variant_flags(
-			rp.has_aa1, rp.has_scanmsk, first_primitive_index_z_sensitive != UINT32_MAX,
-			rp.feedback_mode == PGS_RENDER_PASS_FEEDBACK_NONE ? 0 :
-			rp.feedback_mode == PGS_RENDER_PASS_FEEDBACK_DEPTH ? 2 : 1,
-			can_potentially_super_sample(), bound_texture_has_array);
-	cmd.set_specialization_constant(5, variant_flags);
-
-	assert(inst.sampling_rate_x_log2 <= 2);
-	assert(inst.sampling_rate_y_log2 <= 3);
-
-	cmd.set_program(ubershader_program);
-	ivec2 snap_raster_mask = ivec2{ -(1 << inst.sampling_rate_y_log2),
-	                               -(1 << inst.sampling_rate_y_log2) };
-	// Snap single-sampled raster to half-texel instead.
-	if (inst.sampling_rate_y_log2 && field_aware_super_sampling && instance_might_field_render(rp, instance))
-		snap_raster_mask.y >>= 1;
-
-	// If we're doing channel shuffle, but insist on super-sampling, we must make sure
-	// to never do any resolve since that leads to a non-sensical result.
-	// The best we can do is to demote to single samples, but declare that the super samples
-	// are still valid so that we can keep using the super samples until we're forced to decay.
-	ShadingDescriptor push = {
-		snap_raster_mask,
-		uint32_t(inst.channel_shuffle && inst.sampling_rate_y_log2 != 0),
-		base_primitive,
-		base_primitive + num_primitives - 1,
-		0, // Offset filled in later.
-	};
-
-	// First, dispatch any work which is not reliant on Z at all.
-	if (fb_z_alias && first_primitive_index_z_sensitive != 0)
-	{
-		push.lo_primitive_index = base_primitive;
-		push.hi_primitive_index = base_primitive + first_primitive_index_z_sensitive - 1;
-		cmd.push_constants(&push, 0, sizeof(push));
-		dispatch_shading_commands(cmd, rp, instance, true, push.lo_primitive_index, first_primitive_index_z_sensitive);
-	}
-
-	if (single_primitive_step)
-	{
-		// Pure mayhem, game will rely on non-local feedback effects due to Z swizzling.
-		// Render one primitive at a time.
-		// Not much we can do about this other than render two tiles in sync in a single workgroup,
-		// and then do barrier() after every primitive and exchange color and depth values as needed.
-		// That however, is complete insanity, but if we end up seeing content that really hammers
-		// this hard, we might not have a choice ...
-		for (uint32_t i = first_primitive_index_z_sensitive; i <= last_primitive_index_single_step; i++)
-		{
-			push.lo_primitive_index = base_primitive + i;
-			push.hi_primitive_index = base_primitive + i;
-			cmd.push_constants(&push, 0, sizeof(push));
-			dispatch_shading_commands(cmd, rp, instance, true, push.lo_primitive_index, 1);
-		}
-
-		if (last_primitive_index_single_step + 1 < num_primitives)
-		{
-			if (last_primitive_index_z_sensitive > last_primitive_index_single_step)
-			{
-				// If there is still work to do that is read-only, use cached depth for the rest of the render pass.
-				dispatch_read_aliased_depth_passes(
-						cmd, rp, instance, depth_psm, push,
-						base_primitive, last_primitive_index_single_step + 1,
-						num_primitives);
-			}
-			else
-			{
-				// If no further primitives need to read-depth, treat it as non-depth to speed up things.
-				cmd.set_specialization_constant(3, UINT32_MAX);
-				push.lo_primitive_index = base_primitive + last_primitive_index_single_step + 1;
-				push.hi_primitive_index = UINT32_MAX;
-				cmd.push_constants(&push, 0, sizeof(push));
-				dispatch_shading_commands(cmd, rp, instance, false,
-				                          push.lo_primitive_index,
-				                          (base_primitive + num_primitives) - push.lo_primitive_index);
-			}
-		}
-	}
-	else if (fb_z_alias)
-	{
-		dispatch_read_aliased_depth_passes(
-				cmd, rp, instance, depth_psm, push,
-				base_primitive, first_primitive_index_z_sensitive, num_primitives);
-	}
-	else
-	{
-		cmd.push_constants(&push, 0, sizeof(push));
-		dispatch_shading_commands(cmd, rp, instance, false, base_primitive, num_primitives);
-	}
-
-	cmd.end_region();
-	cmd.enable_subgroup_size_control(false);
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	dynamic_dispatches += pgs_dispatch_shading(&ctx, &rp, instance, base_primitive, num_primitives);
 }
 
 const Vulkan::Buffer *GSRenderer::copy_source_buffer(const CopyDescriptorPayload &copy) const
@@ -2789,119 +2482,13 @@ const Vulkan::Buffer *GSRenderer::copy_source_buffer(const CopyDescriptorPayload
 void GSRenderer::emit_copy_vram(Vulkan::CommandBuffer &cmd,
 								const uint32_t *dispatch_order, uint32_t num_dispatches, bool prepare_only)
 {
-	cmd.set_program(vram_copy_program);
-	CopyDescriptor &base_desc = pending_copies[dispatch_order[0]].copy;
-
-	// One thread will write two values in PSMT4 fused mode.
-	bool is_fused_nibble = copy_is_fused_nibble(base_desc);
-	const uint32_t workgroup_size = is_fused_nibble ? 32 : 64;
-
-	const uint32_t spsm = base_desc.bitbltbuf.desc.SPSM;
-	const uint32_t dpsm = base_desc.bitbltbuf.desc.DPSM;
-
-	cmd.enable_subgroup_size_control(false);
-	cmd.set_specialization_constant_mask(0x7f);
-	cmd.set_specialization_constant(0, workgroup_size);
-	/* A host transfer and a copy's first pass read no source format (a
-	 * host transfer's SPSM is whatever was left in BITBLTBUF): keyed on
-	 * the destination's, as built ahead. */
-	cmd.set_specialization_constant(1, base_desc.trxdir.desc.XDIR == HOST_TO_LOCAL || prepare_only ? dpsm : spsm);
-	cmd.set_specialization_constant(2, dpsm);
-	cmd.set_specialization_constant(3, vram_size - 1);
-	cmd.set_specialization_constant(4, base_desc.trxdir.desc.XDIR);
-	cmd.set_specialization_constant(5, uint32_t(can_potentially_super_sample()));
-	cmd.set_specialization_constant(6, uint32_t(prepare_only));
-	/* Between two formats: the source format the descriptor's while the
-	 * pair's own pipeline is built, and listed for the next session (without
-	 * a builder, always). */
-	if (!prepare_only && base_desc.trxdir.desc.XDIR == LOCAL_TO_LOCAL && spsm != dpsm &&
-	    (!variant_running || variant_missing(cmd, true)))
-	{
-		cmd.set_specialization_constant(1, VRAM_COPY_SOURCE_DYNAMIC);
-		dynamic_copies++;
-	}
-
-	cmd.set_storage_buffer(0, 0, *buffers.gpu);
-	cmd.set_storage_buffer(0, 1, *buffers.vram_copy_atomics);
-	cmd.set_storage_buffer(0, 2, *buffers.vram_copy_payloads);
-	if (!use_bda)
-		cmd.set_storage_buffer(0, 5, *copy_source_buffer(pending_copies[dispatch_order[0]]));
-
-	uint32_t max_wgs = 0;
-	for (uint32_t i = 0; i < num_dispatches; i++)
-		max_wgs += pgs_copy_workgroups(pending_copies[dispatch_order[i]].copy.trxreg.bits);
-
-	constexpr uint32_t MaxWorkgroups = 4096;
-
-	uvec4 *work_items = cmd.allocate_typed_constant_data<uvec4>(1, 0, std::min<uint32_t>(MaxWorkgroups, max_wgs));
-	uint32_t num_wgs = 0;
-
-	for (uint32_t i = 0; i < num_dispatches; i++)
-	{
-		CopyDescriptor &desc = pending_copies[dispatch_order[i]].copy;
-		assert(copy_pipeline_key(desc) == copy_pipeline_key(base_desc));
-
-		if (device->consumes_debug_markers())
-		{
-			if (base_desc.trxdir.desc.XDIR == HOST_TO_LOCAL)
-			{
-				insert_label(cmd, "VRAMUpload #%u - 0x%x - %s - %u x %u (stride %u) + (%u, %u)",
-				             dispatch_order[i],
-				             desc.bitbltbuf.desc.DBP * PGS_BLOCK_ALIGNMENT_BYTES,
-				             psm_to_str(desc.bitbltbuf.desc.DPSM),
-				             desc.trxreg.desc.RRW, desc.trxreg.desc.RRH,
-				             desc.bitbltbuf.desc.DBW * PGS_BUFFER_WIDTH_SCALE,
-				             desc.trxpos.desc.DSAX, desc.trxpos.desc.DSAY);
-
-				if (desc.host_data_size < desc.host_data_size_required || desc.host_data_size_offset)
-				{
-					insert_label(cmd, "  Partial %zu / %zu + %zu",
-					             desc.host_data_size, desc.host_data_size_required, desc.host_data_size_offset);
-				}
-			}
-			else if (desc.trxdir.desc.XDIR == LOCAL_TO_LOCAL)
-			{
-				insert_label(cmd, "LocalCopyDst #%u - 0x%x - %s - %u x %u (stride %u) + (%u, %u)",
-							 dispatch_order[i],
-				             desc.bitbltbuf.desc.DBP * PGS_BLOCK_ALIGNMENT_BYTES,
-				             psm_to_str(desc.bitbltbuf.desc.DPSM),
-				             desc.trxreg.desc.RRW, desc.trxreg.desc.RRH,
-				             desc.bitbltbuf.desc.DBW * PGS_BUFFER_WIDTH_SCALE,
-				             desc.trxpos.desc.DSAX, desc.trxpos.desc.DSAY);
-
-				insert_label(cmd, "LocalCopySrc #%u - 0x%x - %s - %u x %u (stride %u) + (%u, %u)",
-				             dispatch_order[i],
-				             desc.bitbltbuf.desc.SBP * PGS_BLOCK_ALIGNMENT_BYTES,
-				             psm_to_str(desc.bitbltbuf.desc.SPSM),
-				             desc.trxreg.desc.RRW, desc.trxreg.desc.RRH,
-				             desc.bitbltbuf.desc.SBW * PGS_BUFFER_WIDTH_SCALE,
-				             desc.trxpos.desc.SSAX, desc.trxpos.desc.SSAY);
-			}
-		}
-
-		// Its workgroups' items written straight into the dispatch's constant
-		// data, a dispatch each time it fills (pgs_util.c).
-		static_assert(sizeof(uvec4) == 4 * sizeof(uint32_t), "a work item is four words");
-		const uint32_t total = pgs_copy_workgroups(desc.trxreg.bits);
-		uint32_t cursor = 0;
-		while (cursor < total)
-		{
-			if (num_wgs == MaxWorkgroups)
-			{
-				cmd.dispatch(num_wgs, 1, 1);
-				max_wgs -= num_wgs;
-				work_items = cmd.allocate_typed_constant_data<uvec4>(1, 0, std::min<uint32_t>(MaxWorkgroups, max_wgs));
-				num_wgs = 0;
-			}
-			num_wgs += pgs_copy_work_items(desc.trxreg.bits, dispatch_order[i], &cursor,
-			                               &work_items[num_wgs].x, MaxWorkgroups - num_wgs);
-		}
-	}
-
-	if (num_wgs)
-	{
-		cmd.dispatch(num_wgs, 1, 1);
-	}
+	static_assert(offsetof(CopyDescriptorPayload, copy) == 0,
+	              "a payload starts with its descriptor (pgs_dispatch_copy_vram)");
+	const pgs_dispatch_ctx ctx = dispatch_ctx(&cmd);
+	dynamic_copies += pgs_dispatch_copy_vram(
+			&ctx, vram_copy_program, pending_copies.data(), sizeof(CopyDescriptorPayload), dispatch_order,
+			num_dispatches, use_bda ? nullptr : copy_source_buffer(pending_copies[dispatch_order[0]]),
+			buffers.vram_copy_atomics.get(), buffers.vram_copy_payloads.get(), prepare_only);
 }
 
 bool GSRenderer::upload_ring_holds(const void *p) const
@@ -3075,9 +2662,9 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 		             1u << rp.coarse_tile_size_log2,
 		             1u << rp.coarse_tile_size_log2,
 		             pgs_frame_page(inst.fb.frame, vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
-		             psm_to_str(pgs_frame_psm(inst.fb.frame)),
+		             pgs_psm_name(pgs_frame_psm(inst.fb.frame)),
 		             (inst.z_sensitive ? pgs_zbuf_page(inst.fb.zbuf, vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
-		             psm_to_str(depth_psm),
+		             pgs_psm_name(depth_psm),
 		             reason_to_str(FlushReason(rp.flush_reason)));
 
 		for (uint32_t i = 0; i < rp.num_states && instance == 0; i++)
@@ -3553,10 +3140,10 @@ void GSRenderer::upload_texture(const TextureUpload &upload)
 			             (scratch.buffer ? "CPU" : "GPU"),
 			             level, upload.desc.samples > 1 ? " (SSAA)" : "",
 			             info.addr_block * PGS_BLOCK_ALIGNMENT_BYTES,
-			             psm_to_str(uint32_t(desc.tex0.desc.PSM)),
+			             pgs_psm_name(uint32_t(desc.tex0.desc.PSM)),
 			             info.width, info.height, info.stride_block * PGS_BUFFER_WIDTH_SCALE,
 			             info.off_x, info.off_y,
-			             psm_to_str(uint32_t(desc.tex0.desc.CPSM)),
+			             pgs_psm_name(uint32_t(desc.tex0.desc.CPSM)),
 			             uint32_t(desc.tex0.desc.CSA),
 			             desc.palette_bank, desc.latest_palette_bank,
 			             static_cast<unsigned long long>(desc.hash));
@@ -3672,7 +3259,7 @@ void GSRenderer::flush_palette_upload()
 			insert_label(cmd, "Bank %u - 0x%x - %s - %u colors - CSA %u - CSM %u - COU/V %u, %u - bias %u, incoming %u",
 			             uint32_t(base_clut_instance + 1 + i) % CLUTInstances,
 			             uint32_t(upload.tex0.desc.CBP) * PGS_BLOCK_ALIGNMENT_BYTES,
-			             psm_to_str(uint32_t(upload.tex0.desc.CPSM)),
+			             pgs_psm_name(uint32_t(upload.tex0.desc.CPSM)),
 			             ((uint32_t(upload.tex0.desc.PSM) == PSMT8 ||
 			               uint32_t(upload.tex0.desc.PSM) == PSMT8H) ? 256 : 16),
 			             uint32_t(upload.tex0.desc.CSA),
@@ -4215,7 +3802,7 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			             "EN%u: 0x%x - %s - stride %u - DBX/Y %u, %u - DX/Y %u, %u - DW/H %u, %u - MAGH/V %u, %u",
 			             c + 1,
 			             dispfb[c]->page(vram_size) * PGS_PAGE_ALIGNMENT_BYTES,
-			             psm_to_str(dispfb[c]->PSM),
+			             pgs_psm_name(dispfb[c]->PSM),
 			             dispfb[c]->FBW * PGS_BUFFER_WIDTH_SCALE,
 			             dispfb[c]->DBX, dispfb[c]->DBY,
 			             display[c]->DX, display[c]->DY,

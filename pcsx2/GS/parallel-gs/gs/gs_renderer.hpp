@@ -121,19 +121,8 @@ struct PaletteUploadDescriptor
 	bool fully_replaces_clut_upload(const PaletteUploadDescriptor &old) const;
 };
 
-struct CopyDescriptor
-{
-	Reg64<BITBLTBUFBits> bitbltbuf;
-	Reg64<TRXPOSBits> trxpos;
-	Reg64<TRXREGBits> trxreg;
-	Reg64<TRXDIRBits> trxdir;
-
-	const void *host_data;
-	size_t host_data_size;
-	size_t host_data_size_offset;
-	size_t host_data_size_required;
-	bool needs_shadow_vram;
-};
+/* (pgs_copy.h) */
+typedef pgs_copy_descriptor CopyDescriptor;
 
 /* (pgs_render_pass.h: FRAME and ZBUF as their bits) */
 typedef pgs_fb_descriptor FBDescriptor;
@@ -528,21 +517,7 @@ private:
 	void dispatch_shading(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance,
 	                      uint32_t base_primitive, uint32_t num_primitives);
 
-	void dispatch_shading_commands(Vulkan::CommandBuffer &cmd,
-	                               const RenderPass &rp,
-	                               uint32_t instance,
-	                               bool post_barrier,
-	                               uint32_t base_primitive,
-	                               uint32_t num_primitives);
-
-	void dispatch_read_aliased_depth_passes(
-			Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t instance, uint32_t depth_psm,
-			ShadingDescriptor &push,
-			uint32_t base_primitive, uint32_t first_z_sensitive, uint32_t num_primitives);
-
 	void flush_palette_upload();
-
-
 
 	void dispatch_cache_read_only_depth(Vulkan::CommandBuffer &cmd, const RenderPass &rp, uint32_t depth_psm, uint32_t instance);
 
@@ -678,9 +653,7 @@ private:
 	void start_variant_builder();
 	void stop_variant_builder();
 	void take_built_variants();
-	bool variant_missing(Vulkan::CommandBuffer &cmd, bool record);
-	bool use_dynamic_shading(Vulkan::CommandBuffer &cmd);
-	void dispatch_shading_indirect(Vulkan::CommandBuffer &cmd, const Vulkan::Buffer &buffer, VkDeviceSize offset);
+	bool variant_missing(granite_cmdbuf *cmd, bool record);
 
 	uint64_t query_timeline(const Vulkan::Semaphore &sem) const;
 

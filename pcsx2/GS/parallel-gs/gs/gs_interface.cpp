@@ -2358,10 +2358,10 @@ void GSInterface::init_transfer()
 	flush_pending_transfer(false);
 	fifo_readback_materialize();
 
-	transfer_state.copy.trxdir = registers.trxdir;
-	transfer_state.copy.trxreg = registers.trxreg;
-	transfer_state.copy.trxpos = registers.trxpos;
-	transfer_state.copy.bitbltbuf = registers.bitbltbuf;
+	transfer_state.copy.trxdir.bits = registers.trxdir.bits;
+	transfer_state.copy.trxreg.bits = registers.trxreg.bits;
+	transfer_state.copy.trxpos.bits = registers.trxpos.bits;
+	transfer_state.copy.bitbltbuf.bits = registers.bitbltbuf.bits;
 
 	uint32_t XDIR = transfer_state.copy.trxdir.desc.XDIR;
 

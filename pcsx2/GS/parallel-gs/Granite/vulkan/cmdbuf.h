@@ -35,14 +35,17 @@
 #include "pipeline_compile.h"
 
 /* What a command buffer needs from its device beyond the C state: the
- * pipelines built ahead to collect on a miss, and the device's lists of
- * the pipelines it used (for the next device to build them ahead). */
+ * pipelines built ahead to collect on a miss, the device's lists of the
+ * pipelines it used (for the next device to build them ahead), and
+ * constant data out of the command buffer's own uniform blocks (its
+ * owner's). */
 typedef struct granite_cmdbuf_hooks
 {
 	void *device;
 	void (*collect_built_pipelines)(void *device);
 	void (*record_compute)(void *device, const granite_pipeline_compile *compile);
 	void (*record_graphics)(void *device, const granite_pipeline_compile *compile);
+	void *(*allocate_constant_data)(void *owner, unsigned set, unsigned binding, VkDeviceSize size);
 } granite_cmdbuf_hooks;
 
 /* A command buffer's recording state: what is bound, the pipeline state
@@ -70,6 +73,7 @@ typedef struct granite_cmdbuf
 	const granite_cmdbuf_hooks *hooks;
 	const VkSampler *stock_samplers;
 	const unsigned *frame_index; /* the device's frame context */
+	void *owner; /* what holds the uniform blocks (the C++ CommandBuffer) */
 } granite_cmdbuf;
 
 #ifdef __cplusplus
@@ -101,6 +105,9 @@ void granite_cmdbuf_set_program(granite_cmdbuf *cmd, granite_program *program);
 void granite_cmdbuf_set_viewport(granite_cmdbuf *cmd, const VkViewport *viewport);
 void granite_cmdbuf_set_scissor(granite_cmdbuf *cmd, const VkRect2D *rect);
 void granite_cmdbuf_push_constants(granite_cmdbuf *cmd, const void *data, VkDeviceSize offset, VkDeviceSize range);
+/* @size bytes of constant data, bound as the uniform buffer at @set,
+ * @binding, written by the caller before the next draw or dispatch. */
+void *granite_cmdbuf_allocate_constant_data(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkDeviceSize size);
 
 void granite_cmdbuf_set_buffer(granite_cmdbuf *cmd, unsigned set, unsigned binding, VkBuffer buffer, uint64_t cookie,
 	VkDeviceSize offset, VkDeviceSize range);
