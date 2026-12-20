@@ -434,7 +434,11 @@ static int mtgs_wait_or_wedge(void)
 	}
 }
 
-bool mtgs_main_loop(bool flush_all)
+/* park_first (with flush_all): park on the eventcount until the next
+ * notify first, then drain as mtgs_main_loop(true) does. The park
+ * consumes that notify, so the first drain must not ask the eventcount
+ * whether there is work. */
+static bool mtgs_main_loop_ex(bool flush_all, bool park_first)
 {
 	for (;;)
 	{
@@ -443,7 +447,12 @@ bool mtgs_main_loop(bool flush_all)
 
 		if (flush_all)
 		{
-			if (!work_eventcount_check(&s_sem_event))
+			if (park_first)
+			{
+				park_first = false;
+				work_eventcount_wait(&s_sem_event);
+			}
+			else if (!work_eventcount_check(&s_sem_event))
 				return true;
 		}
 		else
@@ -685,6 +694,40 @@ void mtgs_wait_gs(bool isMTVU)
 #ifdef ENABLE_PCSX2_PROFILER
 	g_ee_wait_ticks += pcsx2_profile_now_ticks() - t_wait0;
 #endif
+}
+
+bool mtgs_main_loop(bool flush_all)
+{
+	return mtgs_main_loop_ex(flush_all, false);
+}
+
+/* The frontend's thread, waiting for the EE thread to reach a state
+ * (cpu_thread_pause): it drains the ring, which the EE may be held on,
+ * and otherwise parks on the eventcount the EE's ring writes notify and
+ * mtgs_kick() notifies when the EE thread changes state. A wait, not a
+ * spin: a host that only switches between a core's threads when one of
+ * them waits (Horizon) runs the EE thread meanwhile, and anywhere else
+ * the frontend's thread stops burning a core while the EE gets there.
+ * Returns when done() says so, or when the GS is not open (nothing to
+ * drain, and the eventcount may be dead): the caller then waits on its
+ * own. done() is read after a drain that saw every notify before it, so
+ * a state stored before its notify is never missed. */
+void mtgs_wait_until(bool (*done)(void))
+{
+	for (;;)
+	{
+		mtgs_main_loop_ex(true, false);
+		if (done() || !mtgs_is_open())
+			return;
+		mtgs_main_loop_ex(true, true);
+		if (done())
+			return;
+	}
+}
+
+void mtgs_kick(void)
+{
+	work_eventcount_notify(&s_sem_event);
 }
 
 void mtgs_wait_for_close(void)

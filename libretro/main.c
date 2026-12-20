@@ -175,6 +175,11 @@ static retro_atomic_int_t cpu_thread_resumes_taken;
 /* Initialised in retro_load_game, before the EE thread exists. */
 static retro_eventcount_t cpu_thread_resume_ec;
 static bool               cpu_thread_resume_ec_inited = false;
+/* The other way: the EE thread notifies it when it stores
+ * cpu_thread_state or takes a resume, for cpu_thread_pause() to wait on
+ * with the GS closed. Initialised with the one above. */
+static retro_eventcount_t cpu_thread_state_ec;
+static bool               cpu_thread_state_ec_inited = false;
 
 static freezeData fd;
 static u8* fd_data = NULL;
@@ -575,33 +580,60 @@ static bool update_option_visibility(void)
 	return updated;
 }
 
-#ifdef __SWITCH2__
-/* Horizon switches between the threads of a core only when one of them waits
- * or yields, so a wait that spins for another thread can spin forever there:
- * closing content hung at "(VMManager) Pausing..." (Craig). Yield to any
- * thread, whatever its priority (YieldType_ToAnyThread). */
-void svcSleepThread(int64_t nano);
-#define CPU_THREAD_PAUSE_YIELD() svcSleepThread(-2)
-#else
-#define CPU_THREAD_PAUSE_YIELD() ((void)0)
-#endif
+/* The EE thread, each time it stores cpu_thread_state or takes a resume:
+ * wakes a cpu_thread_pause() parked on either eventcount. */
+static void cpu_thread_state_notify(void)
+{
+	mtgs_kick();
+	if (cpu_thread_state_ec_inited)
+		retro_eventcount_notify(&cpu_thread_state_ec);
+}
+
+static bool cpu_thread_took_resume(void)
+{
+	return vm_get_state() != VM_STATE_RUNNING
+		|| retro_atomic_load_acquire_int(&cpu_thread_resumes_taken)
+		== retro_atomic_load_acquire_int(&cpu_thread_resumes);
+}
+
+static bool cpu_thread_is_paused(void)
+{
+	return (enum vm_state)retro_atomic_load_acquire_int(&cpu_thread_state) == VM_STATE_PAUSED;
+}
+
+/* Waits, without spinning, until done(). With the GS open the ring is
+ * drained meanwhile (the EE may be held on it: mtgs_wait_until); with
+ * it closed there is nothing to drain and the EE thread's own notify
+ * is the wake. Both ways park on an eventcount, so Horizon, which
+ * switches between a core's threads only when one of them waits or
+ * yields, runs the EE thread: the spin this replaces hung closing
+ * content at "(VMManager) Pausing..." on the Switch 2 (Craig). */
+static void cpu_thread_wait_for(bool (*done)(void))
+{
+	while (!done())
+	{
+		int key;
+		if (mtgs_is_open())
+		{
+			mtgs_wait_until(done);
+			continue;
+		}
+		key = retro_eventcount_prepare_wait(&cpu_thread_state_ec);
+		if (done() || mtgs_is_open())
+		{
+			retro_eventcount_cancel_wait(&cpu_thread_state_ec);
+			continue;
+		}
+		retro_eventcount_commit_wait(&cpu_thread_state_ec, key);
+	}
+}
 
 static void cpu_thread_pause(void)
 {
-	while (vm_get_state() == VM_STATE_RUNNING
-		&& retro_atomic_load_acquire_int(&cpu_thread_resumes_taken)
-		!= retro_atomic_load_acquire_int(&cpu_thread_resumes))
-	{
-		mtgs_main_loop(true);
-		CPU_THREAD_PAUSE_YIELD();
-	}
+	cpu_thread_wait_for(cpu_thread_took_resume);
 	vm_set_paused(true);
 	mtgs_frame_gate_stop(1);
-	while((enum vm_state)retro_atomic_load_acquire_int(&cpu_thread_state) != VM_STATE_PAUSED)
-	{
-		mtgs_main_loop(true);
-		CPU_THREAD_PAUSE_YIELD();
-	}
+	cpu_thread_wait_for(cpu_thread_is_paused);
 }
 
 /* Counterpart to cpu_thread_pause(): count the resume, store the new
@@ -2489,6 +2521,7 @@ static void cpu_thread_entry(const VMBootParameters* boot_params)
 			{
 				enum vm_state _st = vm_get_state();
 				retro_atomic_store_release_int(&cpu_thread_state, (int)_st);
+				cpu_thread_state_notify();
 				switch (_st)
 				{
 					case VM_STATE_INITIALIZING:
@@ -2498,6 +2531,7 @@ static void cpu_thread_entry(const VMBootParameters* boot_params)
 					case VM_STATE_RUNNING:
 						retro_atomic_store_release_int(&cpu_thread_resumes_taken,
 							retro_atomic_load_acquire_int(&cpu_thread_resumes));
+						cpu_thread_state_notify();
 						vm_execute();
 						continue;
 
@@ -3160,6 +3194,11 @@ bool retro_load_game(const struct retro_game_info* game)
 	{
 		retro_eventcount_init(&cpu_thread_resume_ec);
 		cpu_thread_resume_ec_inited = true;
+	}
+	if (!cpu_thread_state_ec_inited)
+	{
+		retro_eventcount_init(&cpu_thread_state_ec);
+		cpu_thread_state_ec_inited = true;
 	}
 	cpu_thread_boot_params = boot_params;
 	cpu_thread = sthread_create_with_stack_size(cpu_thread_entry_trampoline, NULL,

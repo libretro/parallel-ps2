@@ -240,6 +240,8 @@ extern void mtgs_post_vsync_start(void);
 /* False only when the bounded frontend-thread wait timed out before a
  * vsync was consumed; flush_all callers always get true. */
 extern bool mtgs_main_loop(bool flush_all);
+extern void mtgs_wait_until(bool (*done)(void));
+extern void mtgs_kick(void);
 extern void mtgs_apply_settings(void);
 extern void mtgs_try_open_gs(void);
 extern void mtgs_close_gs(void);
