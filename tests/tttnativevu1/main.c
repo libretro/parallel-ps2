@@ -995,11 +995,56 @@ static void projection_depth_range(void)
 #endif
 
 #include "../tttground640/cases.h"
+#ifdef TTT_VU1_NATIVE
+/* The batches' DIV and roots must be the recompilers' to the bit: with VU
+ * Exact Divide off those add the console divider's likelier last digit
+ * (microVU_Lower.inl mVUdivRound, mVUsqrtRound), and a batch that kept
+ * the host's truncated quotient let VU1's half of a calculation drift an
+ * ulp from VU0's, which flickered the whole scene in Tekken Tag at 120
+ * fps. These are tests/vuexact's div rows, which hold the recompilers on
+ * x86 and arm64 to the same values: DIV truncated and +1 in both
+ * quotient widths, roots for both exponent parities, and RSQRT (root,
+ * then divide) with each of the two digits. */
+static void last_digit(void)
+{
+	static const unsigned rows[20][4] = {
+		{ 0, 0x3F800000u, 0x426C0000u, 0x3C8AD8F3u }, { 0, 0x3F800000u, 0x42740000u, 0x3C864B8Bu },
+		{ 0, 0xC227C491u, 0x405A021Bu, 0xC145011Cu }, { 0, 0x399E2F28u, 0xC0F6F356u, 0xB823FB19u },
+		{ 0, 0xB954424Eu, 0xBD41EEF0u, 0x3B8C1866u }, { 0, 0x3F94A12Eu, 0xBF935298u, 0xBF8122B4u },
+		{ 0, 0x3F800000u, 0x458ED01Fu, 0x3965726Bu }, { 0, 0x3F800000u, 0x468ED01Fu, 0x3865726Bu },
+		{ 1, 0, 0x3DDCD3B0u, 0x3EA81FDEu }, { 1, 0, 0x3DDFA981u, 0x3EA93349u },
+		{ 1, 0, 0x3B6D29B2u, 0x3D7666C8u }, { 1, 0, 0x390270D8u, 0x3C36BCB2u },
+		{ 1, 0, 0x482887C5u, 0x43CFB5F6u }, { 1, 0, 0x3E4210A7u, 0x3EDEE43Eu },
+		{ 2, 0xBB280062u, 0x3DDCD3B0u, 0xBBFFD00Fu }, { 2, 0x37929F8Fu, 0x41D0D408u, 0x366595BBu },
+		{ 2, 0x3EC370E1u, 0x3DDFA981u, 0x3F93D9DBu }, { 2, 0x3BAEACF6u, 0x439E4598u, 0x399D15D4u },
+		{ 2, 0x3F800000u, 0x3E4210A7u, 0x40130360u }, { 2, 0x3F800000u, 0x439E4598u, 0x3D663854u },
+	};
+	ttt_fp_state saved = ttt_fp_get();
+	unsigned k;
+	ttt_fp_enter();
+	for (k = 0; k < 20; k++)
+	{
+		const unsigned* row = rows[k];
+		const float got = row[0] == 0 ? dv(bitsf(row[1]), bitsf(row[2]))
+		                : row[0] == 1 ? sq(bitsf(row[2]))
+		                              : dv(bitsf(row[1]), sq(bitsf(row[2])));
+		if (fbits(got) != row[3])
+		{
+			ttt_fp_restore(saved);
+			fprintf(stderr, "tttnativevu1: row %u: %08x, want %08x\n", k, fbits(got), row[3]);
+			assert(0);
+		}
+	}
+	ttt_fp_restore(saved);
+}
+#endif
+
 int main(void)
 {
 #ifdef TTT_VU1_NATIVE
 	unsigned r;
 	ttt_fp_state saved = ttt_fp_get();
+	last_digit();
 	for (r = 0; r < 4; r++)
 	{
 		ttt_fp_restore(test_rounding(saved, r));
@@ -1031,7 +1076,7 @@ int main(void)
   test_ground640();
 	}
 	ttt_fp_restore(saved);
-	puts("tttnativevu1: mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
+	puts("tttnativevu1: last digits, mesh/skinning packets/registers/cycles, borrowed inputs, bounds/numeric fallback and FP restoration passed");
 #else
 	puts("tttnativevu1: unsupported hosts retain the original VU provider");
 #endif

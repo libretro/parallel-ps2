@@ -31,9 +31,50 @@ static float add(float a, float b)
 {
 	return a + b;
 }
+/* DIV, and the root of SQRT/RSQRT/ERSQRT, as the recompilers give them
+ * without VU Exact Divide: the host's truncated answer, then the console
+ * divider's likelier last digit (pcsx2/x86/microVU_Lower.inl mVUdivRound
+ * and mVUsqrtRound, the arm64 twins in aVU_Lower.inl). These batches run
+ * only under that FP state (chop, denormals flushed: ttt_fp_compatible)
+ * and never with Exact Divide on, so the rules always apply, and in the
+ * same order of the same double operations: the native batch and the
+ * recompiled microprogram must agree to the bit, or the VU0 and VU1
+ * halves of one calculation stop matching. */
+static unsigned fbits(float x)
+{
+	unsigned v;
+	memcpy(&v, &x, 4);
+	return v;
+}
+static float bitsf(unsigned v)
+{
+	float x;
+	memcpy(&x, &v, 4);
+	return x;
+}
 static float dv(float a, float b)
 {
-	return a / b;
+	const float t = a / b;
+	const unsigned q = fbits(t) & 0x7fffffffu;
+	/* |a| / |b| in double; the conversions flush denormals as CVTSS2SD
+	 * and FCVT do under this state */
+	const double qd = (double)bitsf(fbits(a) & 0x7fffffffu) / (double)bitsf(fbits(b) & 0x7fffffffu);
+	const double td = (double)bitsf(q), u = (double)bitsf(q + 1u) - td;
+	double d = qd - td, e;
+	int finite;
+	finite = d < u;
+	/* the 25-bit case (dividend mantissa above the divisor's) compares 2d - u */
+	e = (int)(fbits(a) & 0x7fffffu) > (int)(fbits(b) & 0x7fffffu) ? d - u : 0.0;
+	d = d + e;
+	return bitsf(fbits(t) + (unsigned)(finite && u * 0.4765625 <= d));
+}
+static float sq(float x)
+{
+	const float r = ttt_sqrt(x);
+	const unsigned q = fbits(r);
+	const double point = (fbits(x) & 0x00800000u) ? 732.0 / 1024.0 : 831.0 / 1024.0;
+	const double rd = (double)r, d = ttt_sqrt_d((double)x) - rd, u = (double)bitsf(q + 1u) - rd;
+	return bitsf(q + (unsigned)(d < u && u * point <= d));
 }
 static void load(float* v, unsigned reg, const unsigned char* m, unsigned q) { memcpy(v + reg * 4, m + (q & 1023) * 16, 16); }
 static void store(unsigned char* m, unsigned q, const float* v, unsigned reg) { memcpy(m + (q & 1023) * 16, v + reg * 4, 16); }
@@ -1203,7 +1244,7 @@ static int batch050_angular_prepare(const unsigned char* vu, const unsigned char
 					if (!angular_tail)
 						goto done;
 					angular = 1;
-					cache->reciprocal[vertex] = dv(1, ttt_sqrt(length));
+					cache->reciprocal[vertex] = dv(1, sq(length));
 					if (!spherical_angular_safe(vu, mem + p * 16u, cache->reciprocal[vertex], cache->angle + vertex))
 						goto done;
 				}

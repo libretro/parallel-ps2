@@ -85,7 +85,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				delta[1] = mul(delta[1], v[31 * 4 + 3]);
 				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
 				oldp = reciprocal;
-				reciprocal = dv(1, ttt_sqrt(sum));
+				reciprocal = dv(1, sq(sum));
 				memcpy(pos, positions + vertex * 4, 16);
 				vertex++;
 				memcpy(v + 15 * 4, pos, 16);
@@ -284,7 +284,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 				if (clip & 0x3ffffu)
 				{
 					sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
-					reciprocal = dv(1, ttt_sqrt(sum));
+					reciprocal = dv(1, sq(sum));
 				}
 				else
 					reciprocal = cache->reciprocal[vertex - 1u];
@@ -393,7 +393,7 @@ static int batch050_prepared(unsigned char* __restrict vu, unsigned char* __rest
 					delta[c] = v[21 * 4 + c] - fl(mem + (p + 3u) * 16u + c * 4u);
 				sum = add(add(mul(delta[0], delta[0]), mul(delta[1], delta[1])), mul(delta[2], delta[2]));
 				oldp = reciprocal;
-				reciprocal = dv(1, ttt_sqrt(sum));
+				reciprocal = dv(1, sq(sum));
 				memcpy(pos, positions + vertex++ * 4, 16);
 				acc[3] = add(v[6 * 4 + 3], v[0]);
 				screen[3] = add(acc[3], mul(v[5 * 4 + 3], pos[3]));

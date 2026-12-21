@@ -12,6 +12,7 @@ static void ttt_fp_restore(ttt_fp_state state) { _mm_setcsr(state); }
 static int ttt_fp_compatible(uint64_t state) { return (state & 0xffffu) == 0xffc0u; }
 #endif
 static float ttt_sqrt(float value) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(value))); }
+static double ttt_sqrt_d(double value) { return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(value))); }
 #elif defined(__aarch64__) || defined(_M_ARM64)
 #define TTT_VU1_NEON 1
 #include <arm_neon.h>
@@ -39,5 +40,6 @@ static void ttt_fp_restore(ttt_fp_state state)
 static int ttt_fp_compatible(uint64_t state) { return state == 0x01c00000u; }
 #endif
 static float ttt_sqrt(float value) { return vget_lane_f32(vsqrt_f32(vdup_n_f32(value)), 0); }
+static double ttt_sqrt_d(double value) { return vget_lane_f64(vsqrt_f64(vdup_n_f64(value)), 0); }
 #endif
 #endif
