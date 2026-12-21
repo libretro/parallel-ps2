@@ -69,6 +69,7 @@ int sif_fifo_to_ee(sifFifo *f, DMACh *ch, u32 num, int qwc)
 		int run = (int)dmaContiguousQwc(addr);
 		if (run > qwc - done)
 			run = qwc - done;
+		mmap_NoteHostWrite(to, (size_t)run << 4);
 		sif_fifo_read(f, to, run << 2);
 		done += run;
 		addr += (u32)run << 4;

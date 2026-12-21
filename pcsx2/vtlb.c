@@ -56,6 +56,26 @@ static vtlbHandler DefaultPhyHandler;
 static vtlbHandler UnmappedVirtHandler;
 static vtlbHandler UnmappedPhyHandler;
 static vtlbHandler ReadOnlyVirtHandler; /* TLB pages with D clear */
+static vtlbHandler SoftProtHandler;     /* stores to protected RAM, software protection */
+
+/* Software code protection (below, after the page protection state) */
+int vtlb_soft_protect;
+static int s_soft_protect_requested;
+/* Per 4K page of RAM, the virtual pages last seen mapping it straight
+ * (kseg0, kseg1, the TLB's): the vmapW entries to change when its
+ * protection does. One may be stale, mapped elsewhere since; it is checked
+ * against vmap and dropped. More than fit (overflow): the whole map is
+ * searched for that page instead. */
+#define SP_ALIASES 7
+typedef struct sp_aliases
+{
+	u32 vpage[SP_ALIASES];
+	u8 count;
+	u8 overflow;
+} sp_aliases;
+static sp_aliases s_sp_alias[PS2MEM_TOTAL_RAM >> VTLB_PAGE_BITS];
+static void sp_register(void);
+static void sp_note(u32 vaddr, vtlb_virt_t vmv);
 
 typedef struct FastmemVirtualMapping
 {
@@ -386,7 +406,7 @@ RETURNS_R128 vtlb_memRead128(u32 mem)
 #define VTLB_DEFINE_MEMWRITE(bits, type, rwft_row, cache_write, fp_type)       \
 void vtlb_memWrite##bits(u32 addr, type data)                                  \
 {                                                                              \
-	vtlb_virt_t vmv = vtlbdata.vmap[addr >> VTLB_PAGE_BITS];                   \
+	vtlb_virt_t vmv = vtlbdata.vmapW[addr >> VTLB_PAGE_BITS];                  \
 	uptr p          = vmv + addr;                                              \
                                                                                \
 	if ((sptr)p < 0)                                                           \
@@ -421,7 +441,7 @@ void vtlb_memWrite128(u32 mem, const r128* value_ptr)
 void TAKES_R128 vtlb_memWrite128(u32 mem, r128 value)
 {
 #endif
-	vtlb_virt_t vmv = vtlbdata.vmap[mem >> VTLB_PAGE_BITS];
+	vtlb_virt_t vmv = vtlbdata.vmapW[mem >> VTLB_PAGE_BITS];
 	uptr p          = vmv + mem;
 
 	if ((sptr)p < 0)
@@ -1232,6 +1252,8 @@ static VTLB_INLINE void vtlb_VMapSet(u32 vaddr, vtlb_virt_t vmv, u32* run_start,
 			*run_start = vaddr;
 		*run_size += VTLB_PAGE_SIZE;
 		*slot = vmv;
+		if (vtlb_soft_protect)
+			sp_note(vaddr, vmv);
 	}
 }
 
@@ -1408,6 +1430,8 @@ static void vtlb_VSetTLBRun(u32 vaddr, u32 paddr, u32 size, int run_mode)
 				run_start = vaddr;
 			run_size += VTLB_PAGE_SIZE;
 			*slot = vmv;
+			if (vtlb_soft_protect)
+				sp_note(vaddr, vmv);
 		}
 	}
 
@@ -1517,6 +1541,7 @@ void vtlb_Init(void)
 	UnmappedPhyHandler = vtlb_RegisterHandler(VTLB_BuildUnmappedHandler(vtlbUnmappedP));
 	DefaultPhyHandler = vtlb_RegisterHandler(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 	ReadOnlyVirtHandler = vtlb_RegisterHandler(VTLB_BuildUnmappedHandler(vtlbReadOnlyV));
+	sp_register();
 
 	/* done ! */
 
@@ -1579,6 +1604,7 @@ void vtlb_ResetFastmem(void)
 }
 
 #define VMAP_SIZE (sizeof(vtlb_virt_t) * VTLB_VMAP_ITEMS)
+#define VMAP_ALLOC_SIZE (vtlb_soft_protect ? VMAP_SIZE * 2 : VMAP_SIZE)
 
 /* Reserves the vtlb core allocation used by various emulation components! */
 /* [TODO] basemem - request allocating memory at the specified virtual location, which can allow */
@@ -1589,7 +1615,17 @@ bool vtlb_Core_Alloc(void)
 	/* Can't return regions to the bump allocator */
 	if (!s_vmap)
 	{
-		s_vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_SIZE);
+		/* Software protection's store map follows vmap at a fixed distance,
+		 * which the recompiler adds to the vmap base it keeps */
+#if defined(__SWITCH2__)
+		vtlb_soft_protect = 1;
+#elif defined(ARCH_ARM64)
+		vtlb_soft_protect = s_soft_protect_requested;
+#else
+		/* (the x86 recompiler's own stores look in vmap) */
+		vtlb_soft_protect = 0;
+#endif
+		s_vmap = (vtlb_virt_t*)vmm_bump_alloc(&GetVmMemory()->bump, VMAP_ALLOC_SIZE);
 		if (!s_vmap)
 		{
 			log_cb(RETRO_LOG_ERROR, "Failed to allocate vtlb vmap\n");
@@ -1603,8 +1639,23 @@ bool vtlb_Core_Alloc(void)
 		mode.m_read  = true;
 		mode.m_write = true;
 		mode.m_exec  = false;
-		mprotect(s_vmap, VMAP_SIZE, host_prot(mode));
+		mprotect(s_vmap, VMAP_ALLOC_SIZE, host_prot(mode));
 		vtlbdata.vmap = s_vmap;
+		vtlbdata.vmapW = s_vmap;
+		if (vtlb_soft_protect)
+		{
+			u32 v;
+			vtlbdata.vmapW = (vtlb_virt_t*)((u8*)s_vmap + VTLB_VMAPW_OFFSET);
+			/* (taken from the map as it stands: it may be kept from the
+			 * last machine, whose entries the map's setters see as
+			 * unchanged) */
+			memset(s_sp_alias, 0, sizeof(s_sp_alias));
+			for (v = 0; v < VTLB_VMAP_ITEMS; v++)
+				sp_note(v << VTLB_PAGE_BITS, vtlbdata.vmap[v]);
+			/* (a fastmem store has no page lookup) */
+			emu_config_disable_fastmem();
+			log_cb(RETRO_LOG_INFO, "EE code protection: software\n");
+		}
 	}
 
 	if (!vtlbdata.fastmem_base)
@@ -1675,7 +1726,7 @@ bool vtlb_Core_Alloc(void)
 #define PPMAP_SIZE (sizeof(*vtlbdata.ppmap) * VTLB_VMAP_ITEMS)
 
 /* Both come out of the host map's bump block (Memory.h). */
-PCSX2_STATIC_ASSERT(VMAP_SIZE + PPMAP_SIZE <= HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET,
+PCSX2_STATIC_ASSERT(VMAP_SIZE * 2 + PPMAP_SIZE <= HOSTMEM_MAIN_SIZE - HOSTMEM_BUMP_OFFSET,
 		"the vtlb maps outgrow the bump block");
 
 /* The LUT is only used for 1 game so we allocate it only when the gamefix is enabled (save 4MB) */
@@ -1717,8 +1768,9 @@ void vtlb_Core_Free(void)
 
 	if (vtlbdata.vmap)
 	{
-		mprotect(vtlbdata.vmap, VMAP_SIZE, host_prot(mode));
+		mprotect(vtlbdata.vmap, VMAP_ALLOC_SIZE, host_prot(mode));
 		vtlbdata.vmap = NULL;
+		vtlbdata.vmapW = NULL;
 	}
 	if (vtlbdata.ppmap)
 	{
@@ -1780,6 +1832,142 @@ typedef struct vtlb_PageProtectionInfo
 } vtlb_PageProtectionInfo;
 
 static PCSX2_ALIGN(16) vtlb_PageProtectionInfo m_PageProtectInfo[PS2MEM_TOTAL_RAM >> __pageshift];
+/* How many pages are in ProtMode_Write: none, and a host write has
+ * nothing to look up */
+static u32 s_protected_pages;
+
+/* ---- software protection ----
+ * Where the host can't protect a page or deliver the fault (the Switch 2),
+ * a protected page's stores are routed instead: vmapW, which every store
+ * looks its page up in, sends each virtual page of a protected RAM page to
+ * SoftProtHandler, which drops the page's code (mmap_ClearCpuBlock, which
+ * lets the page go) and then stores. Every other entry is vmap's own, so
+ * a store anywhere else costs what it did; loads keep using vmap. */
+
+void vtlb_SoftProtectRequest(void)
+{
+	s_soft_protect_requested = 1;
+}
+
+/* What a store to the 4K page at vaddr finds, straight onto RAM at off */
+static VTLB_INLINE vtlb_virt_t sp_store_entry(vtlb_virt_t vmv, u32 vaddr, uptr off)
+{
+	if (m_PageProtectInfo[off >> __pageshift].Mode == ProtMode_Write)
+		return vtlb_virt_make(vtlb_phys_from_handler(SoftProtHandler), (u32)off, vaddr);
+	return vmv;
+}
+
+/* The RAM offset of the 4K page a vmap entry maps straight, or false */
+static VTLB_INLINE int sp_ram_offset(vtlb_virt_t vmv, u32 vaddr, uptr* off)
+{
+	if (!eeMem || vtlb_virt_is_handler(vmv, vaddr))
+		return 0;
+	*off = vtlb_virt_ptr(vmv, vaddr) - (uptr)eeMem->Main;
+	return *off < sizeof(eeMem->Main);
+}
+
+/* The vmap entry for the 4K page at vaddr is now vmv */
+static void sp_note(u32 vaddr, vtlb_virt_t vmv)
+{
+	const u32 v = vaddr >> VTLB_PAGE_BITS;
+	uptr off;
+	if (sp_ram_offset(vmv, vaddr, &off))
+	{
+		sp_aliases* a = &s_sp_alias[off >> VTLB_PAGE_BITS];
+		u32 i;
+		for (i = 0; i < a->count && a->vpage[i] != v; i++)
+			;
+		if (i == a->count && !a->overflow)
+		{
+			if (a->count == SP_ALIASES)
+			{
+				/* the stale ones out */
+				u32 k, n = 0;
+				uptr o;
+				for (k = 0; k < a->count; k++)
+					if (sp_ram_offset(vtlbdata.vmap[a->vpage[k]], a->vpage[k] << VTLB_PAGE_BITS, &o) &&
+						(o >> VTLB_PAGE_BITS) == (off >> VTLB_PAGE_BITS))
+						a->vpage[n++] = a->vpage[k];
+				a->count = (u8)n;
+			}
+			if (a->count < SP_ALIASES)
+				a->vpage[a->count++] = v;
+			else
+				a->overflow = 1;
+		}
+		vtlbdata.vmapW[v] = sp_store_entry(vmv, vaddr, off);
+	}
+	else
+		vtlbdata.vmapW[v] = vmv;
+}
+
+/* The protection of the 4K RAM page at off changed: its stores follow */
+static void sp_refresh(uptr off)
+{
+	sp_aliases* a = &s_sp_alias[off >> VTLB_PAGE_BITS];
+	uptr o;
+	u32 k, n = 0;
+	if (a->overflow)
+	{
+		u32 v;
+		for (v = 0; v < VTLB_VMAP_ITEMS; v++)
+			if (sp_ram_offset(vtlbdata.vmap[v], v << VTLB_PAGE_BITS, &o) &&
+				(o >> VTLB_PAGE_BITS) == (off >> VTLB_PAGE_BITS))
+				vtlbdata.vmapW[v] = sp_store_entry(vtlbdata.vmap[v], v << VTLB_PAGE_BITS, o);
+		return;
+	}
+	for (k = 0; k < a->count; k++)
+	{
+		const u32 v = a->vpage[k];
+		if (sp_ram_offset(vtlbdata.vmap[v], v << VTLB_PAGE_BITS, &o) &&
+			(o >> VTLB_PAGE_BITS) == (off >> VTLB_PAGE_BITS))
+		{
+			vtlbdata.vmapW[v] = sp_store_entry(vtlbdata.vmap[v], v << VTLB_PAGE_BITS, o);
+			a->vpage[n++] = v;
+		}
+	}
+	a->count = (u8)n;
+}
+
+/* Every 4K page of the protection page rampage */
+static void sp_refresh_page(u32 rampage)
+{
+	uptr off;
+	for (off = (uptr)rampage << __pageshift; off < ((uptr)(rampage + 1) << __pageshift); off += VTLB_PAGE_SIZE)
+		sp_refresh(off);
+}
+
+static void mmap_ClearCpuBlock(uint offset);
+
+/* A store to a protected page: the code compiled from it goes first, as
+ * the write fault would have done, and with it the protection */
+static VTLB_INLINE void sp_hit(u32 off)
+{
+	if (m_PageProtectInfo[off >> __pageshift].Mode == ProtMode_Write)
+		mmap_ClearCpuBlock(off);
+}
+
+/* (Loads never look in vmapW; these serve anything that might.) */
+static mem8_t  spRead8(u32 a)  { return *(mem8_t*)&eeMem->Main[a]; }
+static mem16_t spRead16(u32 a) { return *(mem16_t*)&eeMem->Main[a]; }
+static mem32_t spRead32(u32 a) { return *(mem32_t*)&eeMem->Main[a]; }
+static mem64_t spRead64(u32 a) { return *(mem64_t*)&eeMem->Main[a]; }
+static RETURNS_R128 spRead128(u32 a) { return r128_load(&eeMem->Main[a]); }
+static void spWrite8(u32 a, mem8_t d)   { sp_hit(a); *(mem8_t*)&eeMem->Main[a] = d; }
+static void spWrite16(u32 a, mem16_t d) { sp_hit(a); *(mem16_t*)&eeMem->Main[a] = d; }
+static void spWrite32(u32 a, mem32_t d) { sp_hit(a); *(mem32_t*)&eeMem->Main[a] = d; }
+static void spWrite64(u32 a, mem64_t d) { sp_hit(a); *(mem64_t*)&eeMem->Main[a] = d; }
+#if PCSX2_MINGW_R128_BY_PTR
+static void spWrite128(u32 a, const r128* d) { sp_hit(a); r128_store(&eeMem->Main[a], r128_load(d)); }
+#else
+static void TAKES_R128 spWrite128(u32 a, r128 d) { sp_hit(a); r128_store(&eeMem->Main[a], d); }
+#endif
+
+static void sp_register(void)
+{
+	SoftProtHandler = vtlb_RegisterHandler(spRead8, spRead16, spRead32, spRead64, spRead128,
+		spWrite8, spWrite16, spWrite32, spWrite64, spWrite128);
+}
 
 
 /* returns: */
@@ -1831,6 +2019,12 @@ void mmap_MarkCountedRamPage(u32 paddr)
 		return; /* skip town if we're already protected. */
 
 	m_PageProtectInfo[rampage].Mode = ProtMode_Write;
+	s_protected_pages++;
+	if (vtlb_soft_protect)
+	{
+		sp_refresh_page((u32)rampage);
+		return;
+	}
 	mode.m_read  = true;
 	mode.m_write = false;
 	mode.m_exec  = false;
@@ -1842,18 +2036,25 @@ void mmap_MarkCountedRamPage(u32 paddr)
 /* offset - offset of address relative to psM. */
 /* All recompiled blocks belonging to the page are cleared, and any new blocks recompiled */
 /* from code residing in this page will use manual protection. */
-static __fi void mmap_ClearCpuBlock(uint offset)
+static void mmap_ClearCpuBlock(uint offset)
 {
-	PageProtectionMode mode;
 	int rampage = offset >> __pageshift;
 
-	mode.m_read  = true;
-	mode.m_write = true;
-	mode.m_exec  = false;
-	mprotect(&eeMem->Main[rampage << __pageshift], __pagesize, host_prot(mode));
-	if ((emu_hot & EMU_HOT_FASTMEM))
-		vtlb_UpdateFastmemProtection(rampage << __pageshift, __pagesize, mode);
+	if (m_PageProtectInfo[rampage].Mode == ProtMode_Write)
+		s_protected_pages--;
 	m_PageProtectInfo[rampage].Mode = ProtMode_Manual;
+	if (vtlb_soft_protect)
+		sp_refresh_page((u32)rampage);
+	else
+	{
+		PageProtectionMode mode;
+		mode.m_read  = true;
+		mode.m_write = true;
+		mode.m_exec  = false;
+		mprotect(&eeMem->Main[rampage << __pageshift], __pagesize, host_prot(mode));
+		if ((emu_hot & EMU_HOT_FASTMEM))
+			vtlb_UpdateFastmemProtection(rampage << __pageshift, __pagesize, mode);
+	}
 	/* Clear takes an instruction count, not a byte count -- every other */
 	/* caller passes one (COP0 uses 0x400 for a TLB page, CDVD uses */
 	/* BlockSize / 4, IopMem uses 1 for a word). Passing __pagesize here */
@@ -1861,31 +2062,37 @@ static __fi void mmap_ClearCpuBlock(uint offset)
 	Cpu->Clear(m_PageProtectInfo[rampage].ReverseRamMap, __pagesize / 4);
 }
 
-/* Unprotect a range of main RAM the way a write fault would, for writers that */
-/* reach EE memory without going through the fault handler: the reverse VIF1 */
-/* download has the GS memcpy straight into RAM from the MTGS consumer thread, */
-/* where a protected page faults with no recompiled instruction behind it and */
-/* no handler on that thread, so it goes unhandled instead of being fixed up. */
-/* Invalidating the blocks is not enough on its own -- the protection has to */
-/* come off too, which is what mmap_ClearCpuBlock does. */
-void mmap_UnprotectRamRange(u32 paddr, u32 size)
+/* What a write fault would do, for the emulator's own writes into EE RAM:
+ * DMA, the reverse VIF1 download (whose GS memcpy runs on the MTGS thread,
+ * where a protected page would fault with no handler, so this comes off on
+ * the EE thread first), the boot's argument strings. Invalidating the
+ * blocks is not enough on its own -- the protection has to come off too,
+ * which is what mmap_ClearCpuBlock does. With software protection nothing
+ * else sees these writes at all. */
+void mmap_NoteHostWrite(const void* host, size_t size)
 {
-	u32 offset;
-	u32 end;
+	uptr offset, end;
 
-	if (!eeMem || size == 0)
+	if (!s_protected_pages || !eeMem || !size)
 		return;
-
-	paddr &= ~__pagemask;
-	end = paddr + size;
+	offset = (uptr)host - (uptr)eeMem->Main;
+	if (offset >= ps2_exposed_ram)
+		return;
+	end = offset + size;
 	if (end > ps2_exposed_ram)
 		end = ps2_exposed_ram;
 
-	for (offset = paddr; offset < end; offset += __pagesize)
+	for (offset &= ~(uptr)__pagemask; offset < end; offset += __pagesize)
 	{
 		if (m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
-			mmap_ClearCpuBlock(offset);
+			mmap_ClearCpuBlock((uint)offset);
 	}
+}
+
+void mmap_UnprotectRamRange(u32 paddr, u32 size)
+{
+	if (eeMem && paddr < ps2_exposed_ram)
+		mmap_NoteHostWrite(&eeMem->Main[paddr], size);
 }
 
 static bool vtlb_PageFaultHandler(const retro_fault_info_t* info)
@@ -1933,6 +2140,18 @@ void mmap_ResetBlockTracking(void)
 	mode.m_read  = true;
 	mode.m_write = true;
 	mode.m_exec  = false;
+	s_protected_pages = 0;
+	if (vtlb_soft_protect)
+	{
+		for (page = 0; page < (ps2_exposed_ram >> __pageshift); page++)
+			if (m_PageProtectInfo[page].Mode == ProtMode_Write)
+			{
+				m_PageProtectInfo[page].Mode = ProtMode_None;
+				sp_refresh_page(page);
+			}
+		memset(m_PageProtectInfo, 0, sizeof(m_PageProtectInfo));
+		return;
+	}
 	if (eeMem)
 		mprotect(eeMem->Main, ps2_exposed_ram, host_prot(mode));
 	/* A fastmem view of a page is write-protected only while the page is

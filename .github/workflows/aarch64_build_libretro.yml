@@ -89,6 +89,17 @@ jobs:
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
         run: sh tests/eefpuclamp/build.sh
 
+      # Code the EE rewrites -- stores of every width through kseg0, kseg1
+      # and the TLB, and an SPR DMA -- on the arm64 EE recompiler with the
+      # host's page protection and with the vtlb's software protection,
+      # the Switch 2's, where each must drop the code it overwrites.
+      - name: Run the self-modifying code suite on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+        run: sh tests/smcprot/build.sh
+
       # The arm64 VU recompiler: ops leave alone the registers they only
       # read, in every clamp mode (an emitter once borrowed v0-v2, where
       # the allocator caches guest VFs first, as scratch). Micro mode: the

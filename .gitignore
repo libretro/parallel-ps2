@@ -150,6 +150,7 @@ build*/
 /tests/fastmem/fastmem_lazy
 /tests/tlbmap/tlbmap
 /tests/tlbexc/tlbexc
+/tests/smcprot/smcprot
 /tests/gsalign/gsalign_test
 /tests/gs/gs_vertex_oracle
 /tests/gs/gs_vertex_bench

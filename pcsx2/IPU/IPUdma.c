@@ -165,6 +165,7 @@ void IPU0dma(void)
 
 	readsize = pcsx2_min_u(ipu0ch.qwc, (u32)ipuRegs.ctrl.OFC);
 	readsize = pcsx2_min_u(readsize, dmaContiguousQwc(ipu0ch.madr));
+	mmap_NoteHostWrite(pMem, (size_t)readsize << 4);
 	ipu_fifo_out_read(pMem, readsize);
 
 	ipu0ch.madr += readsize << 4;

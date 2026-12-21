@@ -57,7 +57,7 @@
 #define HOSTMEM_IOPMEM_OFFSET       0x09000000
 #define HOSTMEM_VUMEM_OFFSET        0x09c00000
 #define HOSTMEM_BUMP_OFFSET         0x0a000000
-#define HOSTMEM_MAIN_SIZE           0x0b000000
+#define HOSTMEM_MAIN_SIZE           0x0b400000 /* bump: the vtlb's vmap and its store copy, the ppmap */
 #else
 #define HOSTMEM_MAIN_SIZE           0x14000000
 #define HOSTMEM_IOPMEM_OFFSET       0x09000000 /* IOP main memory and ROMs */

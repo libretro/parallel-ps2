@@ -76,8 +76,8 @@ void vif1TransferToMemory(void)
 	/* invalidates the blocks but never calls MemProtect, so the page stays */
 	/* read-only and the memcpy still faults. The protection has to come off */
 	/* as well, which is what the fault handler's mmap_ClearCpuBlock does and */
-	/* what mmap_UnprotectRamRange applies over a range. */
-	mmap_UnprotectRamRange(vif1ch.madr & 0x1ffffff0, size * 16);
+	/* what mmap_NoteHostWrite applies over a range. */
+	mmap_NoteHostWrite(pMem, (size_t)size * 16);
 
 	mtgs_init_and_read_fifo((u8*)pMem, size);
 

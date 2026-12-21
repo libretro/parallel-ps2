@@ -88,6 +88,7 @@ static void memcpy_to_spr(u32 dst, u8* src, size_t size)
 static void memcpy_from_spr(u8* dst, u32 src, size_t size)
 {
 	src &= _16kb - 1;
+	mmap_NoteHostWrite(dst, size);
 
 	if (src + size >= _16kb) {
 		size_t end = _16kb - src;

@@ -101,11 +101,11 @@ static u32 s_page_clears[kRamPages]; /* per RAM page */
 static INLINE bool PageIsManual(u32 pg)
 {
 #if defined(__SWITCH2__)
-	(void)pg;
-	return true;
-#else
-	return pg < kRamPages && s_page_clears[pg] >= kManualClears;
+	/* (nothing to protect a page with but the vtlb's software protection) */
+	if (!vtlb_soft_protect)
+		return true;
 #endif
+	return pg < kRamPages && s_page_clears[pg] >= kManualClears;
 }
 /* Any page the block's source spans having gone manual makes the block manual:
  * none of them are protected any more, so it must validate all of its source. */
@@ -359,6 +359,22 @@ static INLINE void EmitVmapLookup(a64_emit* m, a64_label* slow)
 	a64_add(m, A64_X(10), A64_X(10), A64_X(0)); /* + guest addr */
 	a64_tbnz(m, A64_X(10), 63, slow); /* sign bit = handler */
 }
+/* A store's: with software code protection it looks in vmapW, which
+ * follows vmap at VTLB_VMAPW_OFFSET and sends a page holding compiled code
+ * to the slow path (whose handler drops that code); else as a load's */
+static INLINE void EmitVmapLookupStore(a64_emit* m, a64_label* slow)
+{
+	if (!vtlb_soft_protect)
+	{
+		EmitVmapLookup(m, slow);
+		return;
+	}
+	a64_lsr_imm(m, A64_W(11), A64_W(0), 12);
+	a64_add_imm(m, A64_X(10), vmapbase, (s64)VTLB_VMAPW_OFFSET);
+	a64_ldr(m, A64_X(10), a64_mem_reg(A64_X(10), A64_X(11), 3));
+	a64_add(m, A64_X(10), A64_X(10), A64_X(0));
+	a64_tbnz(m, A64_X(10), 63, slow);
+}
 
 /* ---- C.50: fastmem ----
  * The vtlb already maintains a 4 GB host area (vtlbdata.fastmem_base) in
@@ -431,7 +447,7 @@ static INLINE bool FastmemMode(void)
 {
 	static int mode = -1;
 	if (mode < 0)
-		mode = (CHECK_FASTMEM && vtlbdata.fastmem_base != 0) ? 1 : 0;
+		mode = (CHECK_FASTMEM && vtlbdata.fastmem_base != 0 && !vtlb_soft_protect) ? 1 : 0;
 	return mode != 0;
 }
 static INLINE bool InlineVmapEnabled(void) { return InlineMemEnabled() && !FastmemMode(); }
@@ -3581,7 +3597,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				 * drops the stale blocks -> the kernel retries this Str;
 				 * identical flow to interpreter stores. */
 				a64_label slow = A64_LABEL_INIT, done = A64_LABEL_INIT;
-				EmitVmapLookup(m, &slow);
+				EmitVmapLookupStore(m, &slow);
 				switch (op)
 				{
 					case 0x28: a64_strb(m, A64_W(1), a64_mem_off(A64_X(10), 0)); break; /* SB */
@@ -3665,7 +3681,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			{
 				if (InlineVmapEnabled())
 				{
-					EmitVmapLookup(m, &slow);
+					EmitVmapLookupStore(m, &slow);
 					a64_ldr(m, A64_Q(0), a64_mem_off(gpr, rt * 16)); /* GPR.r[0] is kept zero */
 					a64_str(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
 					a64_b(m, &done);

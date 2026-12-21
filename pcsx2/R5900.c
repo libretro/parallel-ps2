@@ -641,7 +641,10 @@ static int ParseArgumentString(u32 arg_block)
 
 		isSpace = (curchar == ' ');
 		if (isSpace)
+		{
+			mmap_NoteHostWrite(PSM(arg_block + i), 1);
 			memset(PSM(arg_block + i), 0, 1);
+		}
 		else if (wasSpace) /* then we're at a new arg */
 		{
 			if (argc < KMAXARGS)
@@ -701,8 +704,10 @@ void eeloadHook(void)
 			{
 				arg_ptr = memRead32(cpuRegs.GPR.n.a1.UD[0] + (a * 4));
 				arg_len = strlen((char *)PSM(arg_ptr));
+				mmap_NoteHostWrite(PSM(arg_ptr + arg_len), 1);
 				memset(PSM(arg_ptr + arg_len), 0x20, 1);
 			}
+			mmap_NoteHostWrite(PSM(arg_ptr + arg_len + 1), 512);
 			strlcpy((char *)PSM(arg_ptr + arg_len + 1), game_args, 512);
 			first_arg_ptr = memRead32(cpuRegs.GPR.n.a1.UD[0]);
 			argc = ParseArgumentString(first_arg_ptr);
@@ -744,6 +749,7 @@ void eeloadHook(void)
 				if (!strcmp((char*)PSM(g_osdsys_str), "rom0:OSDSYS"))
 				{
 					/* Overwrite OSDSYS with game's ELF name */
+					mmap_NoteHostWrite(PSM(g_osdsys_str), EELOAD_START + EELOAD_SIZE - g_osdsys_str);
 					snprintf((char*)PSM(g_osdsys_str), EELOAD_START + EELOAD_SIZE - g_osdsys_str, "%s%s", prefix, elftoload);
 					g_GameLoading = true;
 					return;
@@ -774,6 +780,7 @@ void eeloadHook2(void)
 	/* Add args string after game's ELF name that was written over "rom0:OSDSYS" by eeloadHook(). In between the ELF name and args */
 	/* string we insert a space character so that ParseArgumentString() has one continuous string to process. */
 	game_len = strlen((char *)PSM(g_osdsys_str));
+	mmap_NoteHostWrite(PSM(g_osdsys_str + game_len), EELOAD_START + EELOAD_SIZE - g_osdsys_str - game_len);
 	memset(PSM(g_osdsys_str + game_len), 0x20, 1);
 	strlcpy((char *)PSM(g_osdsys_str + game_len + 1), game_args, EELOAD_START + EELOAD_SIZE - g_osdsys_str - game_len - 1);
 	argc = ParseArgumentString(g_osdsys_str);
@@ -810,6 +817,14 @@ PS2_AUDIT_EXPORT
 void ps2_audit_ee_protect(unsigned vaddr)
 {
 	mmap_MarkCountedRamPage(vaddr);
+}
+
+/* Software code protection (vtlb.h) for the machine about to be made,
+ * as the Switch 2 has: before retro_load_game. tests/smcprot. */
+PS2_AUDIT_EXPORT
+void ps2_audit_soft_protect(void)
+{
+	vtlb_SoftProtectRequest();
 }
 
 /* Puts the EE past the game's entry point, the state a save state of a

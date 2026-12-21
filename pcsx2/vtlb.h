@@ -232,6 +232,12 @@ typedef struct
 	u32* ppmap; /* 4MB (allocated by vtlb_init), PS2 virtual to PS2 physical */
 
 	uptr fastmem_base;
+
+	/* What stores look their page up in: vmap itself, or with software
+	 * code protection (vtlb_soft_protect) a copy of it VTLB_VMAPW_OFFSET
+	 * bytes on, in which the pages of RAM holding compiled code go to a
+	 * handler that drops that code before it stores */
+	vtlb_virt_t* vmapW;
 } vtlb_map_t;
 
 #ifdef __cplusplus
@@ -272,14 +278,33 @@ typedef enum vtlb_ProtectionMode
 	ProtMode_NotRequired 	/* page doesn't require any protection */
 } vtlb_ProtectionMode;
 
-/* vtlb.c's EE RAM page protection, which the recompilers drive. Vif1_Dma.c
- * lifts the protection before the GS writes into EE RAM. */
+/* vtlb.c's EE RAM page protection, which the recompilers drive.
+ *
+ * A page holding compiled code is protected so that a write to it drops
+ * that code first. With the host's page protection that is a write fault;
+ * where there is none, or no fault delivery (the Switch 2), it is software
+ * protection: stores take their page from vmapW, where such a page goes
+ * to a handler. Either way the emulator's own writes into EE RAM (DMA,
+ * the boot's argument strings) say so first, through mmap_NoteHostWrite:
+ * with page protection that saves the fault (and one on a thread with no
+ * fault handler would be fatal), and with software protection nothing
+ * else would see them. */
+#define VTLB_VMAPW_OFFSET (sizeof(vtlb_virt_t) * VTLB_VMAP_ITEMS)
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Software protection, decided when the vtlb's memory is first allocated:
+ * on the Switch 2, and where vtlb_SoftProtectRequest asked for it first.
+ * It needs fastmem off (a fastmem store has no page lookup). */
+extern int vtlb_soft_protect;
+extern void vtlb_SoftProtectRequest(void);
 extern vtlb_ProtectionMode mmap_GetRamPageInfo(u32 paddr);
 extern void mmap_MarkCountedRamPage(u32 paddr);
 extern void mmap_ResetBlockTracking(void);
+/* About to write size bytes at host, which may be in EE RAM: any code
+ * compiled from there goes (and the page's protection with it) */
+extern void mmap_NoteHostWrite(const void* host, size_t size);
+/* The same for size bytes at physical address paddr */
 extern void mmap_UnprotectRamRange(u32 paddr, u32 size);
 #ifdef __cplusplus
 }

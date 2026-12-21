@@ -351,10 +351,15 @@ bool hwMFIFOWrite(u32 addr, const u128* data, uint qwc)
 	startpos = (addr & rmsk) / 16;
 	endpos   = startpos + qwc;
 	if (endpos < ringsize)
+	{
+		mmap_NoteHostWrite(&dst[startpos], (size_t)qwc * 16);
 		memcpy(&dst[startpos], data, qwc * 16);
+	}
 	else
 	{
 		first = ringsize - startpos;
+		mmap_NoteHostWrite(&dst[startpos], (size_t)first * 16);
+		mmap_NoteHostWrite(dst, (size_t)(endpos % ringsize) * 16);
 		memcpy(&dst[startpos], data, first * 16);
 		memcpy(dst, data + first, (endpos % ringsize) * 16);
 	}

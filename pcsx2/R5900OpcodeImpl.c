@@ -199,6 +199,7 @@ static int __Deci2Call(int call, u32 *addr)
 				deci2buffer[copylen] = '\0';
 
 			}
+			mmap_NoteHostWrite(&((u32*)PSM(deci2addr))[3], 4);
 			((u32*)PSM(deci2addr))[3] = 0;
 			return 1;
 		}
