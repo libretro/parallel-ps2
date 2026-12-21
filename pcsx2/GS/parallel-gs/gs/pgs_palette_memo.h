@@ -5,7 +5,7 @@
 
 /* The render pass's memo of the palettes it has uploaded
  * (pgs_palette_memo.c, was the memoization in
- * GSInterface::handle_clut_upload): a game that uploads the same CLUT
+ * pgs_gs_handle_clut_upload): a game that uploads the same CLUT
  * over and over gets the palette it already has. */
 
 #ifndef PGS_PALETTE_MEMO_H_

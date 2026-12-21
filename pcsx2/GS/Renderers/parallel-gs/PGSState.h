@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-/* Where RegisterState (gs_interface.hpp) keeps what a state holds, in
+/* Where RegisterState (pgs_gs.h) keeps what a state holds, in
  * bytes; GSRendererPGS.cpp checks these against the struct. Each context
  * is 96 bytes: TEX0, TEX1, CLAMP, XYOFFSET, MIPTBP1, MIPTBP2, SCISSOR,
  * ALPHA, TEST, FBA, FRAME, ZBUF. */

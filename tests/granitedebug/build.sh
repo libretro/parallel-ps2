@@ -41,7 +41,15 @@ for f in "$G"/vulkan/*.cpp "$G"/util/*.cpp; do
 		FAIL=1
 	fi
 done
+for f in "$ROOT"/pcsx2/GS/parallel-gs/gs/*.c; do
+	[ -e "$f" ] || continue
+	if ! "$CC" -std=c89 -fsyntax-only -w $DEFS $INC "$f"; then
+		echo "granitedebug: FAIL: $f"
+		FAIL=1
+	fi
+done
 for f in "$ROOT"/pcsx2/GS/parallel-gs/gs/*.cpp "$ROOT"/pcsx2/GS/Renderers/parallel-gs/*.cpp; do
+	[ -e "$f" ] || continue
 	if ! "$CXX" -std=c++17 -fsyntax-only -w $DEFS $INC "$f"; then
 		echo "granitedebug: FAIL: $f"
 		FAIL=1

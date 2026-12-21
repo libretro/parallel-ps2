@@ -620,9 +620,10 @@ endif
 # ============================================================================
 ifeq ($(HAVE_VULKAN), 1)
 # parallel-gs core
-SOURCES_CXX += \
-	$(PGS_DIR)/gs/gs_interface.cpp
 SOURCES_C += \
+	$(PGS_DIR)/gs/pgs_gs.c \
+	$(PGS_DIR)/gs/pgs_gs_draw.c \
+	$(PGS_DIR)/gs/pgs_gs_gif.c \
 	$(PGS_DIR)/gs/pgs_renderer.c \
 	$(PGS_DIR)/gs/pgs_renderer_build.c \
 	$(PGS_DIR)/gs/pgs_renderer_scanout.c \

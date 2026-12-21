@@ -69,7 +69,7 @@ typedef struct pgs_priv_regs
 /* A field of a register (a run of @bits from bit @shift) */
 #define PGS_REG_FIELD(reg, shift, bits) ((uint32_t)(((reg) >> (shift)) & ((1ull << (bits)) - 1u)))
 
-/* What the frontend asks of a vsync (VSyncInfo's, gs_interface.hpp). */
+/* What the frontend asks of a vsync (pgs_gs_vsync's). */
 typedef struct pgs_vsync_info
 {
 	uint32_t phase;
@@ -122,7 +122,7 @@ typedef struct pgs_texture_descriptor
 	pgs_texture_rect rect;
 } pgs_texture_descriptor;
 
-/* GSOptions' (gs_interface.hpp): the sample grid (1 to 32 samples), VRAM,
+/* pgs_gs_options' (pgs_gs.h): the sample grid (1 to 32 samples), VRAM,
  * the field display, and the pipelines recorded before. */
 typedef struct pgs_renderer_options
 {

@@ -2,7 +2,7 @@
 #ifndef PGS_VERTEX_KERNELS_H
 #define PGS_VERTEX_KERNELS_H
 
-/* Vertex-kick kernels for paraLLEl-GS, lifted out of GSInterface so the
+/* Vertex-kick kernels for paraLLEl-GS, lifted out of the GS (pgs_gs.h) so the
  * per-vertex sequences can be pinned by tests and read without the vector
  * template layer around them.
  *

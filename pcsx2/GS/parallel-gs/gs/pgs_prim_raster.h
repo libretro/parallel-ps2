@@ -3,8 +3,8 @@
  * SPDX-FileContributor: Runar Heyer
  * SPDX-License-Identifier: LGPL-3.0+ */
 
-/* Where a primitive lands (was the middle of
- * GSInterface::drawing_kick_append): the scissor a context's registers
+/* Where a primitive lands (for the middle of the drawing kick,
+ * pgs_gs_kick.inc): the scissor a context's registers
  * give, the pixel box a primitive covers inside it, its shape's state
  * bits, the shift that wraps it past the frame buffer's edge, and the
  * render pass box it grows. Inline, as they run for every primitive. MSVC

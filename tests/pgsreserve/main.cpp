@@ -47,7 +47,7 @@ void operator delete(void *p) noexcept { free(p); }
 void operator delete(void *p, size_t) noexcept { free(p); }
 
 #include "insert_only_hash_map.hpp"
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 #include "slot_pool.h"
 
 static int fails;

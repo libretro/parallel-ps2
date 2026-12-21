@@ -8,7 +8,7 @@
 #include "vulkan_headers.h"
 #include "../pgs/old_hash.hpp"
 #include "insert_only_hash_map.hpp"
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 
 namespace Old
 {

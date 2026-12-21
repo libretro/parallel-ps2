@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0+ */
 
 /* Backbuffer promotion (pgs_backbuffer.c, was the heart of
- * GSInterface::promote_render_pass_to_backbuffer): whether a render pass
+ * pgs_gs_promote_render_pass_to_backbuffer): whether a render pass
  * instance that wrote a frame buffer scanned out is a blit of one
  * texture, and the region of the texture it blits, to show in its
  * place; and the ubershader's per-pass choices, beside it in GSRenderer. */

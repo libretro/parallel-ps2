@@ -1,10 +1,9 @@
 #pragma once
 
-/* The interface's C++ face of Granite, until the interface is C: the C
- * device (Granite/vulkan/device.h) as Vulkan::Device, its handles held
- * by Util::IntrusivePtr, and the old names the interface still uses.
- * Nothing here holds state of its own; it goes with gs_interface.cpp and
- * GSRendererPGS.cpp as they are converted. */
+/* GSRendererPGS.cpp's C++ face of Granite, until it is C: the C device
+ * (Granite/vulkan/device.h) as Vulkan::Device, its handles held by
+ * Util::IntrusivePtr, and the old names it still uses. Nothing here holds
+ * state of its own; it goes when GSRendererPGS.cpp is converted. */
 
 #include <string.h>
 #include "device.h"

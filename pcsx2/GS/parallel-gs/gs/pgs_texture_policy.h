@@ -5,7 +5,7 @@
 
 /* How a draw's texture is cached and what of it is read
  * (pgs_texture_policy.c, was the middle of
- * GSInterface::drawing_kick_update_texture): whether it is held past the
+ * pgs_gs_draw.c's texture update): whether it is held past the
  * render pass, and the CLAMP and TEX1 its upload is keyed on. Registers
  * are their 64 bits. */
 

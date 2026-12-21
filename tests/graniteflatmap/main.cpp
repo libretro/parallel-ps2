@@ -24,7 +24,7 @@
 #include <map>
 #include <algorithm>
 #include "flat_map_reference.hpp"
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 
 /* libretro-common's aligned allocator, counted, exact sizes for ASan */
 static long s_live, s_allocs;

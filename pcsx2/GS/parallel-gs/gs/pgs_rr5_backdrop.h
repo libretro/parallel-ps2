@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 
-/* Ridge Racer V's backdrop on a widened field (pgs_rr5_backdrop.c, was
- * part of GSInterface::drawing_kick_append): its triangles span the
+/* Ridge Racer V's backdrop on a widened field (pgs_rr5_backdrop.c, for the
+ * drawing kick, pgs_gs_kick.inc): its triangles span the
  * game's six columns of a repeating texture; widened, they are spread
  * over @columns of them (the screen's aspect) and cut along each
  * column's edges, so every piece samples one repeat. */

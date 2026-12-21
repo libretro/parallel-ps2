@@ -6,7 +6,7 @@
 #include "../Vulkan/VKLoaderPlatformDefines.h"
 #include "SaveState.h"
 #include "Config.h"
-#include "gs_interface.hpp"
+#include "pgs_gs.h"
 #include "granite_device.hpp"
 
 #include <libretro_vulkan.h>
@@ -35,7 +35,8 @@ public:
 private:
 	ParallelGS::PrivRegisterState *priv;
 	Vulkan::Device dev;
-	ParallelGS::GSInterface iface;
+	/* (made and let go with the renderer: pgs_gs.c) */
+	ParallelGS::pgs_gs iface;
 
 	/* The list of pipelines in use and the device's pipeline cache, as
 	 * read at Init (PGSPipelineList.h): kept to merge into, and to leave
@@ -51,7 +52,7 @@ private:
 	void load_pipelines();
 	void save_pipelines();
 
-	ParallelGS::SuperSampling current_super_sampling = ParallelGS::SuperSampling::X1;
+	uint32_t current_super_sampling         = 1;
 	bool current_ordered_super_sampling     = false;
 	bool current_super_sample_textures      = false;
 

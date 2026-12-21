@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0+ */
 
 /* What a TEX0 write does to the CLUT (pgs_clut.c, was the front of
- * GSInterface::handle_clut_upload and rewrite_forwarded_clut_upload):
+ * pgs_gs_handle_clut_upload and rewrite_forwarded_clut_upload):
  * whether it loads one, what the load is, and whether it can be read from
  * the texture two lines just drew it from. Registers are their 64 bits. */
 

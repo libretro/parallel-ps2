@@ -3,7 +3,7 @@
  * and threw away shows in the count. */
 #include <retro_atomic.h>
 #include "insert_only_hash_map.hpp"
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 #include <stdint.h>
 
 namespace

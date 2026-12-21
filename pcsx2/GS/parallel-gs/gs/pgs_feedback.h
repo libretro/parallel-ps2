@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0+ */
 
 /* Whether a draw's texture is its frame or depth buffer, read back while
- * written (pgs_feedback.c, was GSInterface::update_color_feedback_state).
+ * written (pgs_feedback.c, was the GS's colour feedback check).
  * Registers are passed as their 64 bits, as the GS has them. */
 
 #ifndef PGS_FEEDBACK_H_

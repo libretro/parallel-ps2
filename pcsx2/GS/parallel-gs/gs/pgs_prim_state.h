@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0+ */
 
 /* What a draw's registers make of its primitives (pgs_prim_state.c, was
- * GSInterface::drawing_kick_update_state and
+ * pgs_gs_draw.c's state update and
  * drawing_kick_update_state_vector): the state vector, the template's
  * texture and state words, and the per-primitive record's base. Registers
  * are their 64 bits. */

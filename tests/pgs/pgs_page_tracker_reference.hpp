@@ -9,7 +9,7 @@
 
 #pragma once
 #include <vector>
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 #include "old_intrusive_hash_map.hpp"
 #include "old_hash.hpp"
 #include "pgs_page_tracker_ref_image.hpp"

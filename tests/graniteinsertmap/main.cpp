@@ -24,7 +24,7 @@
 #include <atomic>
 #include "insert_map_reference.hpp"
 #include "insert_only_hash_map.hpp"
-#include "intrusive_hash_map.hpp"
+#include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 
 /* libretro-common's aligned allocator, counted (what is live, how many
  * allocations), each block exactly the size asked so an overrun shows

@@ -179,6 +179,7 @@ bool pgs_create_device2(
 GSRendererPGS::GSRendererPGS(u8 *basemem)
 	: priv(reinterpret_cast<PrivRegisterState *>(basemem))
 {
+	pgs_gs_create(&iface);
 }
 
 u8 *GSRendererPGS::GetRegsMem()
@@ -191,11 +192,12 @@ GSRendererPGS::~GSRendererPGS()
 	if (pipelines_persist)
 	{
 		/* Nothing builds into the cache or records while it is read. */
-		iface.stop_compilation_tasks();
+		pgs_gs_stop_compilation_tasks(&iface);
 		save_pipelines();
 	}
 	free(pipeline_list_file);
 	pgs_release_vsync_images();
+	pgs_gs_destroy(&iface);
 }
 
 /* ------------------------------------------------------------------------
@@ -346,18 +348,18 @@ void GSRendererPGS::save_pipelines()
 }
 
 /* The super-sampling the option asks for (PGSHandover.c) */
-static ParallelGS::SuperSampling pgs_super_sampling_option(bool *ordered)
+static uint32_t pgs_super_sampling_option(bool *ordered)
 {
 	int grid;
 	const uint32_t samples = pgs_handover_super_sampling(GSConfig.PGSSuperSampling, &grid);
 	*ordered = grid != 0;
-	return ParallelGS::SuperSampling(samples);
+	return samples;
 }
 
 /* The options' hacks, at init and when they change */
-static ParallelGS::Hacks pgs_hacks_option()
+static pgs_gs_hacks pgs_hacks_option()
 {
-	ParallelGS::Hacks hacks;
+	pgs_gs_hacks hacks = {};
 	hacks.disable_mipmaps = GSConfig.PGSDisableMipmaps != 0;
 	hacks.backbuffer_promotion = GSConfig.PGSSharpBackbuffer != 0;
 	/* Honor the unsynchronized-readback download mode for parallel-GS,
@@ -394,7 +396,8 @@ bool GSRendererPGS::Init()
 	load_pipelines();
 	dev.set_queue_lock(pgs_lock_frontend_queue, pgs_unlock_frontend_queue, nullptr);
 
-	GSOptions opts = {};
+	pgs_gs_options opts = {};
+	bool ordered;
 	opts.vram_size = gs_local_memory_boot_size();
 	if ((GSConfig.RR5DisplayWidth == 640 || GSConfig.RR5DisplayWidth == 720) &&
 	    (GSConfig.RR5DisplayMode == 1 || GSConfig.RR5DisplayMode == 2))
@@ -407,54 +410,61 @@ bool GSRendererPGS::Init()
 	opts.vram_size = LRPS2_TEST_PGS_VRAM_BYTES;
 #endif
 
-	opts.super_sampling         = pgs_super_sampling_option(&opts.ordered_super_sampling);
+	opts.super_sampling         = pgs_super_sampling_option(&ordered);
+	opts.ordered_super_sampling = ordered;
 	opts.dynamic_super_sampling = true;
 	opts.super_sampled_textures = GSConfig.PGSSuperSampleTextures != 0;
 	opts.prebuild               = pipeline_list;
 	opts.num_prebuild           = pipeline_list_count;
 	opts.prebuild_graphics      = pipeline_list_graphics;
 	opts.num_prebuild_graphics  = pipeline_list_graphics_count;
-	if (!iface.init(&dev, opts))
+	if (!pgs_gs_init(&iface, &dev, &opts))
 		return false;
 	pipelines_persist = true;
 
 	/* (all three as set, so UpdateConfig sets the rate again only when
 	 * one of them changes) */
 	current_super_sampling         = opts.super_sampling;
-	current_ordered_super_sampling = opts.ordered_super_sampling;
-	current_super_sample_textures  = opts.super_sampled_textures;
+	current_ordered_super_sampling = opts.ordered_super_sampling != 0;
+	current_super_sample_textures  = opts.super_sampled_textures != 0;
 
-	iface.set_hacks(pgs_hacks_option());
+	{
+		const pgs_gs_hacks hacks = pgs_hacks_option();
+		pgs_gs_set_hacks(&iface, &hacks);
+	}
 
 	return true;
 }
 
 void GSRendererPGS::Reset(bool /*hardware_reset*/)
 {
-	iface.reset_context_state();
+	pgs_gs_reset_context_state(&iface);
 }
 
 void GSRendererPGS::UpdateConfig()
 {
 	bool ordered;
-	const ParallelGS::SuperSampling super_sampling = pgs_super_sampling_option(&ordered);
+	const uint32_t super_sampling = pgs_super_sampling_option(&ordered);
 	const bool textures = GSConfig.PGSSuperSampleTextures != 0;
 
 	if (super_sampling != current_super_sampling || ordered != current_ordered_super_sampling ||
 	    textures != current_super_sample_textures)
 	{
-		iface.set_super_sampling_rate(super_sampling, ordered, textures);
+		pgs_gs_set_super_sampling_rate(&iface, super_sampling, ordered, textures);
 		current_super_sampling = super_sampling;
 		current_ordered_super_sampling = ordered;
 		current_super_sample_textures = textures;
 	}
 
-	iface.set_hacks(pgs_hacks_option());
+	{
+		const pgs_gs_hacks hacks = pgs_hacks_option();
+		pgs_gs_set_hacks(&iface, &hacks);
+	}
 }
 
 int GSRendererPGS::GetSaveStateSize() const
 {
-	return static_cast<int>(gs_state_size_for_memory(iface.get_vram_size()));
+	return static_cast<int>(gs_state_size_for_memory(iface.vram_size));
 }
 
 /* PGSState.c's view of RegisterState and GIFPath */
@@ -478,11 +488,11 @@ static_assert(offsetof(ContextState, tex1) == 8 && offsetof(ContextState, miptbl
               offsetof(ContextState, fba) == 72 && offsetof(ContextState, frame) == 80 &&
               offsetof(ContextState, zbuf) == 88, "PGSState.c's ContextState offsets");
 static_assert(sizeof(GIFTagBits) == 16 && offsetof(ParallelGS::GIFPath, reg) == 16 && offsetof(ParallelGS::GIFPath, loop) == 20 &&
-              sizeof(ParallelGS::GIFPath) == 24, "PGSState.c's GIFPath");
+              sizeof(ParallelGS::GIFPath) == 24, "PGSState.c's ParallelGS::GIFPath");
 
 int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 {
-	const u32 bytes = iface.get_vram_size();
+	const u32 bytes = iface.vram_size;
 	if (!data || !GetSaveStateSize())
 		return -1;
 	if (sizeonly)
@@ -494,21 +504,21 @@ int GSRendererPGS::Freeze(freezeData* data, bool sizeonly)
 	if (!data->data || data->size < GetSaveStateSize())
 		return -1;
 
-	const void *vram = iface.map_vram_read(0, bytes);
+	const void *vram = pgs_gs_map_vram_read(&iface, 0, bytes);
 	if (!vram)
 		return -1;
-	const auto &regs = iface.get_register_state();
+	const RegisterState &regs = iface.registers;
 
 	/* The header, registers, local memory, GIF paths and internal Q
 	 * (PGSState.c) */
 	pgs_state_write(data->data, gs_state_wire_version_for_memory(bytes), gs_state_header_size_for_memory(bytes),
-	                bytes, &regs, vram, &iface.get_gif_path(0), regs.internal_q);
+	                bytes, &regs, vram, &iface.paths[0], regs.internal_q);
 	return 0;
 }
 
 int GSRendererPGS::Defrost(freezeData* data)
 {
-	const u32 bytes = iface.get_vram_size();
+	const u32 bytes = iface.vram_size;
 	if (!data || !data->data || data->size <= 0)
 		return -1;
 
@@ -517,12 +527,12 @@ int GSRendererPGS::Defrost(freezeData* data)
 
 	/* Local memory as it is, to write only the pages the state changes;
 	 * without it nothing of the state is taken. */
-	const u8* cur = static_cast<const u8*>(iface.map_vram_read(0, bytes));
+	const u8* cur = static_cast<const u8*>(pgs_gs_map_vram_read(&iface, 0, bytes));
 	if (!cur)
 		return -1;
 
 	const u8* ptr = data->data;
-	auto &regs = iface.get_register_state();
+	RegisterState &regs = iface.registers;
 
 	u32 version;
 	memcpy(&version, ptr, sizeof(version));
@@ -544,29 +554,29 @@ int GSRendererPGS::Defrost(freezeData* data)
 		const u8* next = ptr;
 		size_t offset = 0, size;
 
-		while ((offset = pgs_next_changed_run(cur, next, bytes, PageSize, offset, &size)) < bytes)
+		while ((offset = pgs_next_changed_run(cur, next, bytes, PGS_PAGE_SIZE, offset, &size)) < bytes)
 		{
-			memcpy(iface.map_vram_write(offset, size), next + offset, size);
-			iface.end_vram_write(offset, size);
+			memcpy(pgs_gs_map_vram_write(&iface, offset, size), next + offset, size);
+			pgs_gs_end_vram_write(&iface, offset, size);
 			offset += size;
 		}
 		ptr += bytes;
 	}
 
 	/* The GIF paths and internal Q (PGSState.c) */
-	pgs_state_read_tail(ptr, &iface.get_gif_path(0), &regs.internal_q);
+	pgs_state_read_tail(ptr, &iface.paths[0], &regs.internal_q);
 
-	iface.clobber_register_state();
+	pgs_gs_clobber_register_state(&iface);
 	return 0;
 }
 
 void GSRendererPGS::VSync(u32 field, bool registers_written)
 {
-	iface.flush();
-	iface.get_priv_register_state() = *priv;
-	if (GSConfig.RR5DisplayWidth && iface.get_vram_size() == 8u * 1024u * 1024u)
+	pgs_gs_flush(&iface);
+	iface.priv_registers = *priv;
+	if (GSConfig.RR5DisplayWidth && iface.vram_size == 8u * 1024u * 1024u)
 	{
-		PrivRegisterState &scanout = iface.get_priv_register_state();
+		PrivRegisterState &scanout = iface.priv_registers;
 		uint64_t raw;
 		memcpy(&raw, &scanout.dispfb1, sizeof(raw));
 		raw = rr5_render_dispfb(raw, GSConfig.RR5DisplayWidth);
@@ -583,7 +593,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 		memcpy(&scanout.display2, &display2, sizeof(display2));
 	}
 
-	VSyncInfo info = {};
+	pgs_vsync_info info = {};
 
 	/* The field, deinterlacing and high-resolution scanout the options
 	 * ask for (PGSHandover.c). */
@@ -591,7 +601,7 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 	pgs_handover_scanout_options(field, int(GSConfig.InterlaceMode), GSConfig.PGSHighResScanout, &options);
 	info.phase            = options.phase;
 	info.skip_deinterlace = options.skip_deinterlace != 0;
-	info.deinterlace      = DeinterlaceMethod(options.deinterlace);
+	info.deinterlace      = options.deinterlace;
 
 	info.anti_blur = GSConfig.PCRTCAntiBlur;
 	info.force_progressive = true;
@@ -608,15 +618,15 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 	info.high_resolution_scanout                 = options.high_resolution;
 	info.high_res_scanout_filtered               = options.high_res_filtered != 0;
 	info.high_res_scanout_full_field             = options.high_res_full_field != 0;
-	auto vsync                                   = iface.vsync(info);
+	pgs_scanout_result vsync                     = pgs_gs_vsync(&iface, &info);
 
 	if (hw_render_iface)
 	{
 		if (vsync.image)
 		{
 			bool geom_changed                = false;
-			uint32_t new_base_width          = granite_image_width(vsync.image.get(), 0);
-			uint32_t new_base_height         = granite_image_height(vsync.image.get(), 0);
+			uint32_t new_base_width          = granite_image_width(vsync.image, 0);
+			uint32_t new_base_height         = granite_image_height(vsync.image, 0);
 			/* What follows is the frontend's: its slot, the wait on it,
 			 * set_image and the video callback, which on a threaded
 			 * video path holds until a slot frees. Its own zone, so
@@ -677,7 +687,8 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			 * wait above said the frontend is done with it; the one just
 			 * handed over stays until this slot comes round again. */
 			{
-				pgs_image_ref handed = { vsync.image.release(), new_base_width, new_base_height };
+				pgs_image_ref handed = { vsync.image, new_base_width, new_base_height };
+				vsync.image = nullptr;
 				pgs_sync_ring_hand_over(&vsync_ring, sync_slots, sync_index, handed, &granite_image_ops);
 			}
 			last_base_width  = new_base_width;
@@ -690,6 +701,9 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 			video_cb(nullptr, 0, 0, 0);
 		}
 	}
+	/* (an image not handed over is let go) */
+	if (vsync.image)
+		granite_image_release(vsync.image);
 	/* vsync() ended with a flush that already moved the device to its
 	 * next frame context; nothing was submitted since. */
 }
@@ -697,12 +711,12 @@ void GSRendererPGS::VSync(u32 field, bool registers_written)
 void GSRendererPGS::Transfer(const u8* mem, u32 size)
 {
 	size *= 16;
-	iface.gif_transfer(3, mem, size);
+	pgs_gs_gif_transfer(&iface, 3, mem, size);
 }
 
 void GSRendererPGS::ReadFIFO(u8 *mem, u32 size)
 {
-	iface.read_transfer_fifo(mem, size);
+	pgs_gs_read_transfer_fifo(&iface, mem, size);
 }
 
 /* --- the table GSEntry.c calls through (gs_renderer_ops, GSBackend.h) ----
