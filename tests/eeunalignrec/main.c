@@ -6,7 +6,8 @@
  * offsets that cross must come out the same.
  *
  * A synthetic BIOS copies a program and a two-page byte pattern into RAM.
- * The program loads each pair from the pattern and stores the result; it
+ * The program loads each pair from the pattern and stores the result, and
+ * quadwords from it with LQC2, stored back with SQC2; it
  * clears 32 bytes around each store's target, stores a known value with
  * the pair, and leaves the bytes for the harness to compare.
  *
@@ -123,6 +124,10 @@ static void resolve(void)
 #define SDR 0x2D
 #define SWL 0x2A
 #define SWR 0x2E
+#define LQC2 0x36
+#define SQC2 0x3E
+#define OUTQ 0x80840000u /* LQC2 results, by SQC2 */
+#define OUTQ_PHYS 0x00840000u
 #define JR_RA 0x03E00008u
 
 #define PROG_ROM 0x20000u
@@ -219,6 +224,14 @@ static void build_bios(void)
 			li(t2, target);
 			pair(k, t3, t2, 0);
 		}
+	/* LQC2 from the pattern (quadwords in mid-page and the page's last),
+	 * and SQC2 of the register to s5 */
+	for (i = 0; i < 16; i++)
+	{
+		mem(LQC2, 1, (int)(i < 15 ? 0x100 + 16 * i : 0xff0) - 0x1000, s1);
+		mem(SQC2, 1, 0, s5);
+		addiu(s5, s5, 16);
+	}
 	/* the loads again, through V_LOAD, results at s4 */
 	for (k = 0; k < 2; k++)
 		for (i = 0; i < s_noffs; i++)
@@ -269,7 +282,7 @@ static void build_bios(void)
 
 	at_rom(ROM_BASE + 0x4000);
 	label("body");
-	li(t0, 0x20400000); mtc0(t0, C0_STATUS); w(0x0000000F); /* CU1 | BEV, kernel */
+	li(t0, 0x60400000); mtc0(t0, C0_STATUS); w(0x0000000F); /* CU1 | CU2 | BEV, kernel */
 	li(t2, ROM_BASE + PROG_ROM); li(t3, PROG); li(t4, nwords);
 	label("copy");
 	mem(LW, t5, 0, t2); mem(SW, t5, 0, t3);
@@ -286,6 +299,7 @@ static void build_bios(void)
 	mtc0(zero, C0_HI);
 	li(s2, V_LOAD + 0x1000);
 	li(s4, OUTV);
+	li(s5, OUTQ);
 	li(t9, PROG); w(RR(0x09, t9, 0, ra, 0)); nop(); /* jalr */
 
 	lui(k1, 0xA00F);
@@ -549,6 +563,17 @@ int main(int argc, char** argv)
 					printf("differs: %s through the TLB at page offset %03x\n", k == 2 ? "SDL/SDR" : "SWL/SWR",
 						(unsigned)s_offs[i]);
 			}
+		out = ram + OUTQ_PHYS;
+		for (i = 0; i < 16; i++, out += 16)
+		{
+			int bad = 0;
+			for (j = 0; j < 16; j++)
+				if (out[j] != pat_byte((i < 15 ? 0x100 + 16 * i : 0xff0) + j))
+					bad = 1;
+			checked++;
+			if (bad && wrong++ < 5)
+				printf("differs: LQC2/SQC2, quadword %u\n", i);
+		}
 		printf("checked %u\n", checked);
 		printf("wrong %u\n", wrong);
 	}

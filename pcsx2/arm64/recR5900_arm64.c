@@ -501,7 +501,8 @@ static INLINE void DeferFastmemStub(a64_emit* m, uint64_t fn, int kind, u32 rt)
  * the call inline the common case jumped over it, a taken branch per
  * access. Now the lookup's handler test branches out to the call, and the
  * call branches back. Nothing is patched here: these are plain stubs.
- * kind as a fastmem stub's: 0 args live, 1 x1 = &GPR[rt] first. */
+ * kind as a fastmem stub's: 0 args live, 1 x1 = &GPR[rt] first; and 2, a
+ * call that cannot raise a TLB exception (no check after it). */
 typedef struct VmSlow
 {
 	a64_label slow;   /* the lookup's handler branch lands here */
@@ -527,7 +528,7 @@ static INLINE void VmSlowEnd(a64_emit* m, VmSlow* v, uint64_t fn, int kind, u32 
 {
 	a64_bind(m, &v->resume);
 	v->fn = fn; v->kind = kind; v->rt = rt;
-	v->tlb = TlbPendingNew();
+	v->tlb = kind == 2 ? NULL : TlbPendingNew();
 }
 
 /* Emitted once per block, after the epilogue: nothing falls through into it. */
@@ -553,7 +554,8 @@ static INLINE void EmitFastmemStubs(a64_emit* m)
 			a64_add_imm(m, A64_X(1), A64_X(19), v->rt * 16);
 		a64_mov_imm(m, A64_X(16), v->fn);
 		a64_blr(m, A64_X(16));
-		EmitTlbBranch(m, v->tlb);
+		if (v->tlb)
+			EmitTlbBranch(m, v->tlb);
 		a64_b(m, &v->resume);
 	}
 	s_vm_nslow = 0;
@@ -3373,6 +3375,17 @@ static bool EmitCop2Transfer(a64_emit* m, a64r gpr, u32 insn)
 static INLINE bool IsQfsrv(u32 insn) { return (insn & 0x3f) == 0x28 && ((insn >> 6) & 0x1f) == 0x1b; }
 static INLINE bool IsPcpyh(u32 insn) { return (insn & 0x3f) == 0x29 && ((insn >> 6) & 0x1f) == 0x1b; }
 
+/* vu0Sync() returns at once unless VU0 is running (VPU_STAT bit 0): test
+ * that here and call it, out of line, only then */
+static INLINE void EmitVu0SyncIfRunning(a64_emit* m)
+{
+	VmSlow* v = VmSlowBegin();
+	a64_ldr(m, A64_W(16), AbsMem(m, A64_X(16), &vuRegs[0].VI[REG_VPU_STAT].UL, 4));
+	a64_tst_imm(m, A64_W(16), 1);
+	a64_b_cond(m, &v->slow, A64_NE);
+	VmSlowEnd(m, v, ((uint64_t)(&vu0Sync)), 2, 0);
+}
+
 static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 {
 	u32 op;
@@ -4027,22 +4040,43 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 		 * mask it, LQC2/SQC2 hand the raw address to memRead128/memWrite128),
 		 * and LQC2 with ft == 0 still performs the read -- the load can have
 		 * side effects -- it just throws the value away. */
+		/* Both inline now: vu0Sync is called only while VU0 runs (its own
+		 * first test), out of line; and the access takes the vmap lookup
+		 * when there is no fastmem, as memRead128/memWrite128's direct case
+		 * does -- the raw address, unaligned -- with the wrapper out of
+		 * line for a handler. */
 		case 0x36: /* LQC2 */
 		{
 			static u128 s_lqc2_sink; /* ft == 0: the read happens, the value doesn't land */
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&vu0Sync))); a64_blr(m, A64_X(16));
+			EmitVu0SyncIfRunning(m);
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_mov_imm(m, A64_X(1), rt ? ((uint64_t)(&vuRegs[0].VF[rt]))
 			             : ((uint64_t)(&s_lqc2_sink)));
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
+			if (InlineVmapEnabled())
+			{
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookup(m, &v->slow);
+				a64_ldr(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
+				a64_str(m, A64_Q(0), a64_mem_off(A64_X(1), 0));
+				VmSlowEnd(m, v, ((uint64_t)(&eeRead128_arm64)), 0, 0);
+			}
+			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			return true;
 		}
 		case 0x3e: /* SQC2 */
 		{
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&vu0Sync))); a64_blr(m, A64_X(16));
+			EmitVu0SyncIfRunning(m);
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_mov_imm(m, A64_X(1), ((uint64_t)(&vuRegs[0].VF[rt]))); /* VF[0] is the (0,0,0,1) constant */
-			a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
+			if (InlineVmapEnabled())
+			{
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookupStore(m, &v->slow);
+				a64_ldr(m, A64_Q(0), a64_mem_off(A64_X(1), 0));
+				a64_str(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
+				VmSlowEnd(m, v, ((uint64_t)(&eeWrite128_arm64)), 0, 0);
+			}
+			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			return true;
 		}
 		default: return false;
