@@ -358,6 +358,19 @@ static void mVUsqrtRound(mV, a64r Ft)
 	mVUra_clearNeeded(mVU->regAlloc, C);
 }
 
+/* P = 1 / Fs.x (the EFU's ERCPR, and ERSQRT's second half) through the
+ * divider's rule; mVU_xmmPQ is already flipped to the P instance */
+static void mVUefuRecip(mV, a64r Fs)
+{
+	const a64r X  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	mvuLdrSS(mVU, X, mVU->glob.one);
+	mVUdivRound(mVU, X, Fs, t1);
+	a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(X, A64K_4S), 0);
+	mVUra_clearNeeded(mVU->regAlloc, X);
+	mVUra_clearNeeded(mVU->regAlloc, t1);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -792,10 +805,15 @@ mVUop(mVU_ERCPR)
 			return;
 		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
-		a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
-		mvuLdrSS(mVU, Fs, mVU->glob.one);
-		SSE_DIVSS(mVU, Fs, mVU_xmmPQ, xEmptyReg, xEmptyReg);
-		a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+		if (mVUdivRoundOk(mVU))
+			mVUefuRecip(mVU, Fs); /* the divider's 1 / Fs with its likelier last digit */
+		else
+		{
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+			mvuLdrSS(mVU, Fs, mVU->glob.one);
+			SSE_DIVSS(mVU, Fs, mVU_xmmPQ, xEmptyReg, xEmptyReg);
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeeded(mVU->regAlloc, Fs);
 	}
@@ -892,10 +910,20 @@ mVUop(mVU_ERSQRT)
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mvuLdrQ(mVU, RQSCRATCH, mVU->glob.absclip);
 		a64_and(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
-		mVUscalarSqrtKeep(mVU_xmmPQ, Fs); /* keep Q lanes (see aVU_IR.h) */
-		mvuLdrSS(mVU, Fs, mVU->glob.one);
-		SSE_DIVSS(mVU, Fs, mVU_xmmPQ, xEmptyReg, xEmptyReg);
-		a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+		if (mVUdivRoundOk(mVU))
+		{
+			/* the model's root, then its divider, each with its
+			 * likelier last digit */
+			mVUsqrtRound(mVU, Fs);
+			mVUefuRecip(mVU, Fs);
+		}
+		else
+		{
+			mVUscalarSqrtKeep(mVU_xmmPQ, Fs); /* keep Q lanes (see aVU_IR.h) */
+			mvuLdrSS(mVU, Fs, mVU->glob.one);
+			SSE_DIVSS(mVU, Fs, mVU_xmmPQ, xEmptyReg, xEmptyReg);
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+		}
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeeded(mVU->regAlloc, Fs);
 	}
@@ -1005,7 +1033,13 @@ mVUop(mVU_ESQRT)
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		mvuLdrQ(mVU, RQSCRATCH, mVU->glob.absclip);
 		a64_and(armAsm, a64_as(Fs, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH, A64K_16B));
-		mVUscalarSqrtKeep(mVU_xmmPQ, Fs); /* keep Q lanes (see aVU_IR.h) */
+		if (mVUdivRoundOk(mVU))
+		{
+			mVUsqrtRound(mVU, Fs); /* the likelier last digit */
+			a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(Fs, A64K_4S), 0);
+		}
+		else
+			mVUscalarSqrtKeep(mVU_xmmPQ, Fs); /* keep Q lanes (see aVU_IR.h) */
 		mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeeded(mVU->regAlloc, Fs);
 	}

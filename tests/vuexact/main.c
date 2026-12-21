@@ -15,10 +15,10 @@
  * saturation of x86 single-lane MADDA/MSUBA landed on ACC's other lanes.
  * The div pass runs DIV, SQRT and RSQRT, and the EFU square roots and
  * reciprocal, with exact divide on. The div rows run DIV, SQRT and RSQRT
- * with it off, in VU0 and VU1 micro mode and in COP2, on four console
- * rows and 24 of the model's where its last digit is the likelier one,
- * which the recompilers' own last-digit rules (mVUdivRound,
- * mVUsqrtRound) get right. OPMULA and OPMSUB are defined for
+ * with it off, in VU0 and VU1 micro mode and in COP2, and ESQRT, ERSQRT
+ * and ERCPR in VU1, on four console rows and 36 of the model's where its
+ * last digit is the likelier one, which the recompilers' own last-digit
+ * rules (mVUdivRound, mVUsqrtRound) get right. OPMULA and OPMSUB are defined for
  * .xyz only and run with that mask.
  *
  * Usage: vuexact <path-to-core> <scratch-dir> [micro]
@@ -548,8 +548,9 @@ static const char* const s_onoff[] = {"disabled", "enabled"};
  * likelier one, truncated and one ulp up, in both quotient widths and
  * every sign. SQRT: eight of the model's roots, both exponent parities,
  * truncated and +1. RSQRT: eight of the model's, its root and its
- * quotient each truncated and +1. */
-static const unsigned s_divrows[28][4] = {
+ * quotient each truncated and +1. Then the EFU's ESQRT, ERSQRT and
+ * ERCPR (VU1, into P), four rows each. */
+static const unsigned s_divrows[40][4] = {
 	{ 0, 0x3F800000u, 0x42800000u, 0x3C800000u }, { 0, 0x3F800000u, 0x426C0000u, 0x3C8AD8F3u },
 	{ 0, 0x3F800000u, 0x42380000u, 0x3CB21643u }, { 0, 0x3F800000u, 0x42740000u, 0x3C864B8Bu },
 	{ 0, 0xC227C491u, 0x405A021Bu, 0xC145011Cu }, /* 24-bit, truncated */
@@ -576,15 +577,27 @@ static const unsigned s_divrows[28][4] = {
 	{ 2, 0x3A39262Cu, 0x390270D8u, 0x3D81B084u }, /* root +1, quotient truncated */
 	{ 2, 0x3BAEACF6u, 0x439E4598u, 0x399D15D4u }, /* root +1, quotient +1 */
 	{ 2, 0x3E175756u, 0x3E4210A7u, 0x3EADD24Bu }, /* root +1, quotient +1 */
+	{ 3, 0, 0x4163E3E4u, 0x40718959u }, /* truncated */
+	{ 3, 0, 0x3B4F41D8u, 0x3D6657C7u }, /* truncated */
+	{ 3, 0, 0x482887C5u, 0x43CFB5F6u }, /* +1 */
+	{ 3, 0, 0x3F919F50u, 0x3F8886F2u }, /* +1 */
+	{ 4, 0, 0xC3B5C6F3u, 0x3D56D200u }, /* root truncated, quotient +1 */
+	{ 4, 0, 0xC899F576u, 0x3AE96C27u }, /* root truncated, quotient +1 */
+	{ 4, 0, 0xB82B02FCu, 0x431C9BF0u }, /* root +1, quotient truncated */
+	{ 4, 0, 0xB9773645u, 0x42824157u }, /* root +1, quotient +1 */
+	{ 5, 0, 0x35D6569Eu, 0x4918E139u }, /* truncated */
+	{ 5, 0, 0x3213BDFFu, 0x4CDDCAB2u }, /* truncated */
+	{ 5, 0, 0xBBA6BF89u, 0xC344830Bu }, /* +1 */
+	{ 5, 0, 0xB8DE77B9u, 0xC6134B17u }, /* +1 */
 };
-static const unsigned s_ndivrows = 28;
+static const unsigned s_ndivrows = 40;
 
 static void xp_divrows(int nwhere)
 {
-	static const char* const names[3] = { "L.DIV", "L.SQRT", "L.RSQRT" };
+	static const char* const names[6] = { "L.DIV", "L.SQRT", "L.RSQRT", "L.ESQRT", "L.ERSQRT", "L.ERCPR" };
 	static const unsigned sh[3] = { 2, 1, 0 }; /* ft vf2, fs vf1 */
-	int where, oi[3], k, j;
-	for (j = 0; j < 3; j++)
+	int where, oi[6], k, j;
+	for (j = 0; j < 6; j++)
 		for (oi[j] = 0; oi[j] < s_nops; oi[j]++)
 			if (!strcmp(s_ops[oi[j]].name, names[j]))
 				break;
@@ -592,17 +605,20 @@ static void xp_divrows(int nwhere)
 		for (k = 0; k < (int)s_ndivrows; k++)
 		{
 			const unsigned* row = s_divrows[k];
+			const int efu = row[0] >= 3; /* VU1 only, Fs in, P out */
 			state_t rec;
+			if (efu && where != 1)
+				continue;
 			memset(s_seed, 0, sizeof(s_seed));
-			s_seed[1][0] = row[1];
+			s_seed[1][0] = efu ? row[2] : row[1];
 			s_seed[2][0] = row[2];
 			xp_run(where, 0, &s_ops[oi[row[0]]], 0, sh, 0, 1, &rec);
 			s_cases++;
-			if (rec.q != row[3])
+			if ((efu ? rec.p : rec.q) != row[3])
 			{
 				s_fail[0]++;
 				printf("  FAIL div rows %s %s %08x %08x: %s %08x, rec %08x\n", s_where[where], names[row[0]] + 2,
-					row[1], row[2], k < 4 ? "console" : "model", row[3], rec.q);
+					row[1], row[2], k < 4 ? "console" : "model", row[3], efu ? rec.p : rec.q);
 			}
 		}
 }

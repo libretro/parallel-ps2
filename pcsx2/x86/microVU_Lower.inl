@@ -203,6 +203,19 @@ static void mVUsqrtRound(mV, int Ft)
 	mVUra_clearNeededXMM(mVU->regAlloc, t1);
 }
 
+/* P = 1 / Fs.x (the EFU's ERCPR, and ERSQRT's second half) through the
+ * divider's rule; xmmPQ is already flipped to the P instance */
+static void mVUefuRecip(mV, int Fs)
+{
+	const int X  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	xe_movss_xm(X, mVUglob.one);
+	mVUdivRound(mVU, X, Fs, t1);
+	xe_movss_xx(xmmPQ, X);
+	mVUra_clearNeededXMM(mVU->regAlloc, X);
+	mVUra_clearNeededXMM(mVU->regAlloc, t1);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -711,10 +724,18 @@ mVUop(mVU_ERCPR)
 			return;
 		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
-		xe_movss_xx(xmmPQ, Fs);
-		xe_movss_xm(Fs, mVUglob.one);
-		SSE_DIVSS(mVU, Fs, xmmPQ, -1, -1);
-		xe_movss_xx(xmmPQ, Fs);
+		if (mVUdivRoundOk(mVU))
+		{
+			/* the divider's 1 / Fs with its likelier last digit */
+			mVUefuRecip(mVU, Fs);
+		}
+		else
+		{
+			xe_movss_xx(xmmPQ, Fs);
+			xe_movss_xm(Fs, mVUglob.one);
+			SSE_DIVSS(mVU, Fs, xmmPQ, -1, -1);
+			xe_movss_xx(xmmPQ, Fs);
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 	}
@@ -811,10 +832,20 @@ mVUop(mVU_ERSQRT)
 		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_andps_xm(Fs, mVUglob.absclip);
-		xe_sqrtss_xx(xmmPQ, Fs);
-		xe_movss_xm(Fs, mVUglob.one);
-		SSE_DIVSS(mVU, Fs, xmmPQ, -1, -1);
-		xe_movss_xx(xmmPQ, Fs);
+		if (mVUdivRoundOk(mVU))
+		{
+			/* the model's root, then its divider, each with its
+			 * likelier last digit */
+			mVUsqrtRound(mVU, Fs);
+			mVUefuRecip(mVU, Fs);
+		}
+		else
+		{
+			xe_sqrtss_xx(xmmPQ, Fs);
+			xe_movss_xm(Fs, mVUglob.one);
+			SSE_DIVSS(mVU, Fs, xmmPQ, -1, -1);
+			xe_movss_xx(xmmPQ, Fs);
+		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 	}
@@ -920,7 +951,13 @@ mVUop(mVU_ESQRT)
 		}
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip xmmPQ to get Valid P instance */
 		xe_andps_xm(Fs, mVUglob.absclip);
-		xe_sqrtss_xx(xmmPQ, Fs);
+		if (mVUdivRoundOk(mVU))
+		{
+			mVUsqrtRound(mVU, Fs); /* the likelier last digit */
+			xe_movss_xx(xmmPQ, Fs);
+		}
+		else
+			xe_sqrtss_xx(xmmPQ, Fs);
 		xe_pshufd_xxi(xmmPQ, xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6); /* Flip back */
 		mVUra_clearNeededXMM(mVU->regAlloc, Fs);
 	}
