@@ -195,27 +195,12 @@ static void mVUexactEfuVU1(void)
 	microVU1.exactDivBuf[0] = vuops_efu_exact((int)microVU1.exactDivBuf[2], microVU1.exactEfuVec);
 }
 
+#include "../microVU/microVU_ExactDiv.inl"
+
 /* Backup Volatile Regs (EAX, ECX, EDX, MM0~7, XMM0~7, are all volatile according to 32bit Win/Linux ABI) */
 static void mVUexactDivC(microVU* mVU)
 {
-	const u32 a = mVU->exactDivBuf[0];
-	const u32 b = mVU->exactDivBuf[1];
-	const u32 op = mVU->exactDivBuf[2];
-	const ps2f_u64 r = (op == 0) ? ps2f_div(a, b)
-	                 : (op == 1) ? ps2f_sqrt(b)
-	                 : (op == 2) ? ps2f_rsqrt(a, b)
-	                 : (op == 3) ? ps2f_esqrt(b)
-	                 : (op == 4) ? ps2f_ersqrt(b)
-	                             : ps2f_ercpr(b);
-	mVU->exactDivBuf[0] = ps2f_raw(r);
-	/* the EFU ops (3..5) leave the D and I flags alone */
-	if (op < 3)
-		mVU->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
-	/* RSQRT of a negative root is I as well, -0 included (beside its D),
-	 * which the model loses by dropping the sign before its sqrt
-	 * (VUops.c _vuRSQRT) */
-	if (op == 2 && (b & 0x80000000u))
-		mVU->divFlag |= divI;
+	mVUexactDivModel(mVU->index, mVU->exactDivBuf, &mVU->divFlag);
 }
 static void mVUexactDivVU0(void) { mVUexactDivC(&microVU0); }
 static void mVUexactDivVU1(void) { mVUexactDivC(&microVU1); }

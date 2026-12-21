@@ -188,6 +188,11 @@ static int s_failures;
 #define ADDU(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x21)
 #define SUBU(rd, rs, rt)    R_(0, rs, rt, rd, 0, 0x23)
 #define OR(rd, rs, rt)      R_(0, rs, rt, rd, 0, 0x25)
+#define LUI(rt, imm)        I_(0x0F, 0, rt, imm)
+#define ORI(rt, rs, imm)    I_(0x0D, rs, rt, imm)
+#define MTC1(rt, fs)        R_(0x11, 0x04, rt, fs, 0, 0)
+#define MFC1(rt, fs)        R_(0x11, 0x00, rt, fs, 0, 0)
+#define ADD_S(fd, fs, ft)   R_(0x11, 0x10, ft, fs, fd, 0x00)
 #define LQC2(vf, off, base) I_(0x36, base, vf, off)
 #define SQC2(vf, off, base) I_(0x3E, base, vf, off)
 #define CFC2(rt, rd)        R_(0x12, 0x02, rt, rd, 0, 0)
@@ -307,6 +312,57 @@ static unsigned xp_vdiv(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsi
 	}
 	xp_exec(ee_prep, ee_exec, interp, base + 8, 400, 0, &r9, &r10, &r11);
 	return r9;
+}
+
+/* The EE's live registers across the divider: GPRs and FPU registers
+ * the recompiler keeps in host registers, dirtied before VDIV, VSQRT and
+ * VRSQRT in macro mode and used after, folded into r11 with Q in r9.
+ * With VU Exact Divide on, each of the three is a C call from the middle
+ * of the EE's block, and every host register it may touch has to come
+ * back as it was. */
+static void xp_vdivlive(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned* q, unsigned* sum)
+{
+	static const unsigned char gprs[12] = { 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 24, 25 };
+	unsigned r10, base, i, k;
+	s_np = 0;
+	xp_emit(OR(11, 0, 0));
+	for (k = 0; k < 12; k++)
+	{
+		const unsigned v = 0x3F800000u + k * 0x00123457u;
+		xp_emit(LUI(gprs[k], v >> 16));
+		xp_emit(ORI(gprs[k], gprs[k], v & 0xFFFFu));
+		if (k < 8) xp_emit(MTC1(gprs[k], k));
+	}
+	xp_emit(LQC2(1, 0, 8));
+	xp_emit(LQC2(2, 16, 8));
+	for (i = 0; i < 3; i++)
+	{
+		for (k = 0; k < 8; k++)  xp_emit(ADD_S(k, k, (k + 1) & 7));
+		for (k = 0; k < 12; k++) xp_emit(ADDU(gprs[k], gprs[k], gprs[(k + 5) % 12]));
+		xp_emit(i == 0 ? (0x4A0003BCu | (2u << 16) | (1u << 11))   /* VDIV Q, vf1x, vf2x */
+		      : i == 1 ? (0x4A0003BDu | (2u << 16))                /* VSQRT Q, vf2x */
+		               : (0x4A0003BEu | (2u << 16) | (1u << 11))); /* VRSQRT Q, vf1x, vf2x */
+		xp_emit(0x4A0003BFu);                                    /* VWAITQ */
+	}
+	for (k = 0; k < 8; k++)  xp_emit(ADD_S(k, k, (k + 3) & 7));
+	for (k = 0; k < 12; k++) xp_emit(ADDU(gprs[k], gprs[k], gprs[(k + 7) % 12]));
+	for (k = 0; k < 20; k++)
+	{
+		if (k < 8) xp_emit(MFC1(1, k)); else xp_emit(OR(1, gprs[k - 8], 0));
+		xp_emit(SLL(12, 11, 5));
+		xp_emit(SUBU(12, 12, 11));
+		xp_emit(ADDU(11, 12, 1));
+	}
+	xp_emit(CFC2(9, 22));
+	xp_end();
+	while (s_np & 3) xp_emit(0);
+	base = s_np;
+	for (i = 0; i < 4; i++)
+	{
+		s_prog[base + i] = 0x40400000u;     /* 3 */
+		s_prog[base + 4 + i] = 0x40E00000u; /* 7 */
+	}
+	xp_exec(ee_prep, ee_exec, interp, base + 8, 2000, 0, q, &r10, sum);
 }
 
 /* VMULx.xyzw vf4, vf1, vf2x; vf4.x back in r9 */
@@ -531,6 +587,18 @@ int main(int argc, char** argv)
 						pass ? " (exact options)" : "", divr[k][1], rq, iq);
 					s_failures++;
 				}
+			}
+		}
+		/* The EE's registers across the divider's C calls in macro mode */
+		{
+			unsigned rq, rs, iq, is;
+			xp_vdivlive(ee_prep, ee_exec, 0, &rq, &rs);
+			xp_vdivlive(ee_prep, ee_exec, 1, &iq, &is);
+			if ((pass && rq != iq) || rs != is)
+			{
+				printf("  FAIL EE registers across VDIV/VSQRT/VRSQRT%s: recompiler Q %08x sum %08x, interpreter Q %08x sum %08x\n",
+					pass ? " (exact options)" : "", rq, rs, iq, is);
+				s_failures++;
 			}
 		}
 		/* Console rows: TechBlackouTT's ACC649, RDM819 and BCN614 captures

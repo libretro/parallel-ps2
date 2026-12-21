@@ -175,26 +175,11 @@ static __fi void testNeg(mV, a64r xmmReg, a64r gprTemp)
  * computes the specials and the invalid and zero-divide flags the
  * branchy emissions below otherwise construct by hand.
  * ------------------------------------------------------------------ */
+#include "../microVU/microVU_ExactDiv.inl"
+
 static void aVUexactDivC(microVU* m)
 {
-	const u32 a = m->exactDivBuf[0];
-	const u32 b = m->exactDivBuf[1];
-	const u32 op = m->exactDivBuf[2];
-	const ps2f_u64 r = (op == 0) ? ps2f_div(a, b)
-	                 : (op == 1) ? ps2f_sqrt(b)
-	                 : (op == 2) ? ps2f_rsqrt(a, b)
-	                 : (op == 3) ? ps2f_esqrt(b)
-	                 : (op == 4) ? ps2f_ersqrt(b)
-	                             : ps2f_ercpr(b);
-	m->exactDivBuf[0] = ps2f_raw(r);
-	/* the EFU ops (3..5) leave the D and I flags alone */
-	if (op < 3)
-		m->divFlag = (r & PS2F_IV) ? divI : ((r & PS2F_DZ) ? divD : 0);
-	/* RSQRT of a negative root is I as well, -0 included (beside its D),
-	 * which the model loses by dropping the sign before its sqrt
-	 * (VUops.c _vuRSQRT) */
-	if (op == 2 && (b & 0x80000000u))
-		m->divFlag |= divI;
+	mVUexactDivModel(m->index, m->exactDivBuf, &m->divFlag);
 }
 
 /* The EFU's vector and arctangent ops under exact divide: the

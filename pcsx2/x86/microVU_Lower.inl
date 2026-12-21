@@ -77,16 +77,19 @@ mVUop(mVU_DIV)
 			 * backupRegs' own stack and shadow-space discipline.
 			 * Replaces the all-sixteen-xmm thunk whose insurance cost
 			 * was the bulk of exactdiv's measured frame-level price.
-			 * MXCSR round-trips as before -- cheap insurance, ps2f is
-			 * integer-only. */
+			 * In macro mode the allocator is not the only owner: the
+			 * EE's recompiler keeps its own registers live across the
+			 * op, so there every caller-saved register is saved (the
+			 * C side may use any of them, vector ones included).
+			 * MXCSR round-trips as before. */
 			xe_movss_mx(&mVU->exactDivBuf[0], Fs);
 			xe_movss_mx(&mVU->exactDivBuf[1], Ft);
 			xe_mov32_mi(&mVU->exactDivBuf[2], 0);
 			xe_stmxcsr_m(&mVU->exactDivMxcsr);
-			mVUbackupRegs(mVU, 1, 1);
+			mVUbackupRegs(mVU, 1, !mVU->cop2);
 			if (!isVU1) xe_fastcall0(mVUexactDivVU0);
 			else        xe_fastcall0(mVUexactDivVU1);
-			mVUrestoreRegs(mVU, 1, 1);
+			mVUrestoreRegs(mVU, 1, !mVU->cop2);
 			xe_ldmxcsr_m(&mVU->exactDivMxcsr);
 			xe_movss_xm(Fs, &mVU->exactDivBuf[0]);
 			goto div_write;
@@ -147,10 +150,10 @@ mVUop(mVU_SQRT)
 			xe_movss_mx(&mVU->exactDivBuf[1], Ft);
 			xe_mov32_mi(&mVU->exactDivBuf[2], 1);
 			xe_stmxcsr_m(&mVU->exactDivMxcsr);
-			mVUbackupRegs(mVU, 1, 1);
+			mVUbackupRegs(mVU, 1, !mVU->cop2);
 			if (!isVU1) xe_fastcall0(mVUexactDivVU0);
 			else        xe_fastcall0(mVUexactDivVU1);
-			mVUrestoreRegs(mVU, 1, 1);
+			mVUrestoreRegs(mVU, 1, !mVU->cop2);
 			xe_ldmxcsr_m(&mVU->exactDivMxcsr);
 			xe_movss_xm(Ft, &mVU->exactDivBuf[0]);
 			goto sqrt_write;
@@ -197,10 +200,10 @@ mVUop(mVU_RSQRT)
 			xe_movss_mx(&mVU->exactDivBuf[1], Ft);
 			xe_mov32_mi(&mVU->exactDivBuf[2], 2);
 			xe_stmxcsr_m(&mVU->exactDivMxcsr);
-			mVUbackupRegs(mVU, 1, 1);
+			mVUbackupRegs(mVU, 1, !mVU->cop2);
 			if (!isVU1) xe_fastcall0(mVUexactDivVU0);
 			else        xe_fastcall0(mVUexactDivVU1);
-			mVUrestoreRegs(mVU, 1, 1);
+			mVUrestoreRegs(mVU, 1, !mVU->cop2);
 			xe_ldmxcsr_m(&mVU->exactDivMxcsr);
 			xe_movss_xm(Fs, &mVU->exactDivBuf[0]);
 			goto div_write;
