@@ -5,6 +5,7 @@
 #include "cam-frame.h"
 
 #include <retro_atomic.h>
+#include <compat/strl.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -46,16 +47,30 @@ static retro_atomic_int_t s_cam_config;
 static eyetoy_frame_mailbox s_frames;
 static retro_atomic_int_t s_mic_wanted;
 static eyetoy_sample_ring s_ring;
+/* The game has a camera or microphone open that the frontend gives
+ * nothing for (the test pattern, silence): the main thread says why */
+static retro_atomic_int_t s_cam_unserved;
+static retro_atomic_int_t s_mic_unserved;
 
 /* Main thread only. */
+static retro_environment_t s_env;
 static bool s_cam_available;
+/* The frontend's camera interface: version 2 (with its status), else 1 */
 static struct retro_camera_callback s_cam;
+static struct retro_camera_callback_v2 s_cam2;
+static retro_camera_start_t s_cam_start;
+static retro_camera_stop_t s_cam_stop;
+static retro_camera_get_status_t s_cam_status;
+static enum retro_capture_status s_cam_reason;
 static bool s_cam_running;
 static bool s_cam_failed;
+static bool s_cam_told;
 static eyetoy_frame_encoder* s_encoder;
 
 static bool s_mic_available;
 static struct retro_microphone_interface s_mic_if;
+static enum retro_capture_status s_mic_reason;
+static bool s_mic_told;
 static retro_microphone_t* s_mic;
 static unsigned s_mic_rate;
 static bool s_mic_failed;
@@ -194,12 +209,14 @@ static int pattern_video_open(eyetoy_video_device* dev, int width, int height, e
 	pattern_video* v = (pattern_video*)dev;
 	(void)mirror;
 	v->size = eyetoy_encode_test_pattern(v->enc, v->frame, width, height, format);
+	retro_atomic_store_release_int(&s_cam_unserved, 1);
 	return 0;
 }
 
 static int pattern_video_close(eyetoy_video_device* dev)
 {
 	(void)dev;
+	retro_atomic_store_release_int(&s_cam_unserved, 0);
 	return 0;
 }
 
@@ -277,23 +294,80 @@ static eyetoy_mic* frontend_mic_create(void)
 
 /* ---- the main thread's side ---- */
 
+/* Why the frontend's camera or microphone gives the game nothing, said
+ * once, on screen, as the frontend's reason has it */
+static void tell(const char* device, enum retro_capture_status reason)
+{
+	char text[160];
+	unsigned version = 0;
+	const char* why;
+	switch (reason)
+	{
+		case RETRO_CAPTURE_STATUS_DENIED:    why = "access to it is turned off in the frontend's settings"; break;
+		case RETRO_CAPTURE_STATUS_NO_DEVICE: why = "the frontend has none to give"; break;
+		case RETRO_CAPTURE_STATUS_FAILED:    why = "the frontend could not start it"; break;
+		default: return;
+	}
+	strlcpy(text, "EyeToy: no ", sizeof(text));
+	strlcat(text, device, sizeof(text));
+	strlcat(text, ", as ", sizeof(text));
+	strlcat(text, why, sizeof(text));
+	strlcat(text, ".", sizeof(text));
+	log_cb(RETRO_LOG_WARN, "%s\n", text);
+	if (!s_env)
+		return;
+	if (s_env(RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION, &version) && version >= 1)
+	{
+		struct retro_message_ext msg;
+		msg.msg      = text;
+		msg.duration = 5000;
+		msg.priority = 2;
+		msg.level    = RETRO_LOG_WARN;
+		msg.target   = RETRO_MESSAGE_TARGET_ALL;
+		msg.type     = RETRO_MESSAGE_TYPE_NOTIFICATION;
+		msg.progress = -1;
+		s_env(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &msg);
+	}
+	else
+	{
+		struct retro_message msg;
+		msg.msg    = text;
+		msg.frames = 300;
+		s_env(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+	}
+}
+
 static void run_camera(void)
 {
 	const bool wanted = (retro_atomic_load_acquire_int(&s_cam_config) & CAM_WANTED) != 0;
 
 	if (wanted && !s_cam_running && !s_cam_failed)
 	{
-		s_cam_running = s_cam.start && s_cam.start();
+		s_cam_running = s_cam_start && s_cam_start();
 		s_cam_failed = !s_cam_running;
-		if (s_cam_failed)
+		/* (a version 1 start says yes to a camera it was not allowed to
+		 * use; version 2's status tells) */
+		if (s_cam_status)
+		{
+			const enum retro_capture_status status = s_cam_status();
+			if (status == RETRO_CAPTURE_STATUS_DENIED || status == RETRO_CAPTURE_STATUS_NO_DEVICE ||
+				status == RETRO_CAPTURE_STATUS_FAILED)
+			{
+				if (!s_cam_told)
+					tell("camera", status);
+				s_cam_told = true;
+			}
+		}
+		else if (s_cam_failed)
 			log_cb(RETRO_LOG_WARN, "EyeToy: the frontend could not start its camera\n");
 	}
 	else if (!wanted)
 	{
-		if (s_cam_running && s_cam.stop)
-			s_cam.stop();
+		if (s_cam_running && s_cam_stop)
+			s_cam_stop();
 		s_cam_running = false;
 		s_cam_failed = false;
+		s_cam_told = false;
 	}
 }
 
@@ -316,7 +390,10 @@ static void run_microphone(void)
 		}
 		else
 		{
-			log_cb(RETRO_LOG_WARN, "EyeToy: the frontend could not open its microphone\n");
+			if (s_mic_if.get_mic_status)
+				tell("microphone", s_mic_if.get_mic_status(s_mic));
+			else
+				log_cb(RETRO_LOG_WARN, "EyeToy: the frontend could not open its microphone\n");
 			if (s_mic)
 				s_mic_if.close_mic(s_mic);
 			s_mic = NULL;
@@ -355,29 +432,73 @@ static void run_microphone(void)
 
 void eyetoy_frontend_load(retro_environment_t env_cb)
 {
-	if (!s_encoder)
-	{
-		s_encoder = eyetoy_encoder_create();
-		if (!eyetoy_mailbox_init(&s_frames))
-			eyetoy_mailbox_free(&s_frames);
-	}
+	const bool encoder_ok = (s_encoder || (s_encoder = eyetoy_encoder_create())) &&
+		(s_frames.buf[0].data || eyetoy_mailbox_init(&s_frames));
+	if (!encoder_ok)
+		eyetoy_mailbox_free(&s_frames);
+	s_env = env_cb;
 	retro_atomic_int_init(&s_cam_config, 0);
 	retro_atomic_int_init(&s_mic_wanted, 0);
+	retro_atomic_int_init(&s_cam_unserved, 0);
+	retro_atomic_int_init(&s_mic_unserved, 0);
 	eyetoy_mailbox_reset(&s_frames);
 	eyetoy_ring_reset(&s_ring);
+	s_cam_told = s_mic_told = false;
 
-	memset(&s_cam, 0, sizeof(s_cam));
-	s_cam.caps = 1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER;
-	s_cam.width = 640;
-	s_cam.height = 480;
-	s_cam.frame_raw_framebuffer = on_camera_frame;
-	s_cam_available = s_encoder && s_frames.buf[0].data &&
-		env_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE, &s_cam) && s_cam.start;
+	/* The camera: version 2 of the interface, whose status says why there
+	 * are no frames, else version 1 */
+	s_cam_available = false;
+	s_cam_start = NULL;
+	s_cam_stop = NULL;
+	s_cam_status = NULL;
+	s_cam_reason = RETRO_CAPTURE_STATUS_UNKNOWN;
+	memset(&s_cam2, 0, sizeof(s_cam2));
+	s_cam2.interface_version = RETRO_CAMERA_INTERFACE_VERSION;
+	s_cam2.caps = 1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER;
+	s_cam2.width = 640;
+	s_cam2.height = 480;
+	s_cam2.frame_raw_framebuffer = on_camera_frame;
+	if (encoder_ok && env_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2, &s_cam2) && s_cam2.interface_version >= 2 &&
+		s_cam2.start)
+	{
+		s_cam_start = s_cam2.start;
+		s_cam_stop = s_cam2.stop;
+		s_cam_status = s_cam2.get_status;
+		s_cam_reason = s_cam_status ? s_cam_status() : RETRO_CAPTURE_STATUS_UNKNOWN;
+		/* (a camera the user has not allowed, or none: the test pattern) */
+		s_cam_available = s_cam_reason != RETRO_CAPTURE_STATUS_DENIED && s_cam_reason != RETRO_CAPTURE_STATUS_NO_DEVICE;
+	}
+	else
+	{
+		memset(&s_cam, 0, sizeof(s_cam));
+		s_cam.caps = 1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER;
+		s_cam.width = 640;
+		s_cam.height = 480;
+		s_cam.frame_raw_framebuffer = on_camera_frame;
+		if (encoder_ok && env_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE, &s_cam) && s_cam.start)
+		{
+			s_cam_start = s_cam.start;
+			s_cam_stop = s_cam.stop;
+			s_cam_available = true;
+		}
+	}
 
+	/* The microphone: version 2, which is given even when the frontend will
+	 * not capture and says why, else version 1 */
 	memset(&s_mic_if, 0, sizeof(s_mic_if));
-	s_mic_if.interface_version = RETRO_MICROPHONE_INTERFACE_VERSION;
-	s_mic_available = env_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, &s_mic_if) &&
-		s_mic_if.interface_version && s_mic_if.open_mic && s_mic_if.read_mic;
+	s_mic_if.interface_version = RETRO_MICROPHONE_INTERFACE_VERSION_2;
+	if (!env_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, &s_mic_if) || s_mic_if.interface_version < 2)
+	{
+		memset(&s_mic_if, 0, sizeof(s_mic_if));
+		s_mic_if.interface_version = RETRO_MICROPHONE_INTERFACE_VERSION;
+		if (!env_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, &s_mic_if))
+			s_mic_if.interface_version = 0;
+		/* (version 1 has no get_mic_status; never read it there) */
+		s_mic_if.get_mic_status = NULL;
+	}
+	s_mic_available = s_mic_if.interface_version && s_mic_if.open_mic && s_mic_if.read_mic;
+	s_mic_reason = (!s_mic_available && s_mic_if.get_mic_status) ? s_mic_if.get_mic_status(NULL)
+		: RETRO_CAPTURE_STATUS_UNKNOWN;
 
 	log_cb(RETRO_LOG_INFO, "EyeToy: %s, %s\n",
 		s_cam_available ? "the frontend's camera" : "no camera from the frontend (test pattern)",
@@ -388,14 +509,24 @@ void eyetoy_frontend_run(void)
 {
 	if (s_cam_available)
 		run_camera();
+	else if (!s_cam_told && retro_atomic_load_acquire_int(&s_cam_unserved))
+	{
+		tell("camera", s_cam_reason);
+		s_cam_told = true;
+	}
 	if (s_mic_available)
 		run_microphone();
+	else if (!s_mic_told && retro_atomic_load_acquire_int(&s_mic_unserved))
+	{
+		tell("microphone", s_mic_reason);
+		s_mic_told = true;
+	}
 }
 
 void eyetoy_frontend_unload(void)
 {
-	if (s_cam_running && s_cam.stop)
-		s_cam.stop();
+	if (s_cam_running && s_cam_stop)
+		s_cam_stop();
 	s_cam_running = false;
 	s_cam_failed = false;
 	s_cam_available = false;
@@ -420,5 +551,7 @@ eyetoy_mic* eyetoy_mic_create(void)
 {
 	if (s_mic_available)
 		return frontend_mic_create();
+	/* (the main thread says why, when the frontend said) */
+	retro_atomic_store_release_int(&s_mic_unserved, 1);
 	return NULL;
 }
