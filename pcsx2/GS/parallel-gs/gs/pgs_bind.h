@@ -84,6 +84,12 @@ void pgs_bind_scratch(const pgs_bind_ctx *ctx, const pgs_render_pass *rp, pgs_bu
 void pgs_bind_scratch_instanced(const pgs_bind_ctx *ctx, const pgs_render_pass *rp, uint32_t instance,
 	uint32_t num_primitives, pgs_buffer_range *single_sample, pgs_buffer_range *super_sample);
 
+/* A reference to @range's own buffer in *@held (the one held before
+ * dropped). The range's buffer, not the scratch's current one: a later
+ * allocation may have filled the arena and moved the scratch on, leaving
+ * an earlier range's offset in the buffer it was cut from. */
+void pgs_buffer_range_hold(struct granite_buffer_handle **held, const pgs_buffer_range *range);
+
 #ifdef __cplusplus
 }
 }

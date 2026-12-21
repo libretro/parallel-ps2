@@ -272,3 +272,14 @@ void pgs_bind_scratch_instanced(const pgs_bind_ctx *ctx, const pgs_render_pass *
 	}
 	pgs_bind_range(ctx->binning, 1, 1, buffer, work_list, work_list_size);
 }
+
+void pgs_buffer_range_hold(struct granite_buffer_handle **held, const pgs_buffer_range *range)
+{
+	granite_buffer_handle *buffer = (granite_buffer_handle *)range->buffer;
+	/* retained first: @held may be @range's buffer already */
+	if (buffer)
+		granite_buffer_retain(buffer);
+	if (*held)
+		granite_buffer_release(*held);
+	*held = buffer;
+}

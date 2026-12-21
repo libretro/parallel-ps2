@@ -1759,13 +1759,11 @@ static pgs_bind_ctx pgs_renderer_bind_ctx(pgs_renderer *r, const pgs_dispatch_ct
 	return ctx;
 }
 
-/* (a range of the device scratch, its buffer the scratch's, held) */
-static void pgs_renderer_scratch_from_range(pgs_renderer *r, pgs_scratch_ref *scratch, const pgs_buffer_range *range)
+/* (a range of the device scratch, held with the buffer it was cut from:
+ * the scratch may have moved on to another arena since) */
+static void pgs_renderer_scratch_from_range(pgs_scratch_ref *scratch, const pgs_buffer_range *range)
 {
-	VK_ASSERT(range->buffer == r->buffers.device_scratch.buffer);
-	pgs_release_buffer(&scratch->buffer);
-	granite_buffer_retain(r->buffers.device_scratch.buffer);
-	scratch->buffer = r->buffers.device_scratch.buffer;
+	pgs_buffer_range_hold(&scratch->buffer, range);
 	scratch->offset = range->offset;
 	scratch->size = range->size;
 }
@@ -2276,9 +2274,9 @@ static void pgs_renderer_flush_instance(pgs_renderer *r, const pgs_render_pass *
 		memset(&super, 0, sizeof(super));
 		pgs_bind_frame_resources_instanced(&bc, rp, instance, num_primitives, r->bindless_base);
 		pgs_bind_scratch_instanced(&bc, rp, instance, num_primitives, &single, &super);
-		pgs_renderer_scratch_from_range(r, &r->work_list_single_sample, &single);
+		pgs_renderer_scratch_from_range(&r->work_list_single_sample, &single);
 		if (super.buffer)
-			pgs_renderer_scratch_from_range(r, &r->work_list_super_sample, &super);
+			pgs_renderer_scratch_from_range(&r->work_list_super_sample, &super);
 	}
 
 	if (markers)
@@ -2433,7 +2431,7 @@ void pgs_renderer_flush_rendering(pgs_renderer *r, const pgs_render_pass *rp)
 		                                      &r->buffers.prim_scratch);
 		pgs_bind_scratch(&bc, rp, &heuristic);
 		if (heuristic.buffer)
-			pgs_renderer_scratch_from_range(r, &r->indirect_single_sample_heuristic, &heuristic);
+			pgs_renderer_scratch_from_range(&r->indirect_single_sample_heuristic, &heuristic);
 	}
 
 	if (markers)

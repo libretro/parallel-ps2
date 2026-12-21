@@ -258,6 +258,8 @@ static granite_bindless_pool *ctx_pool(void *, int fresh) { return fake_pool(fre
 struct NewPayload { pgs_copy_descriptor copy; void *rest[3]; };
 
 #define CHECK(c, ...) do { if (!(c)) { printf("pgsdispatch: " __VA_ARGS__); printf("\n"); return 1; } } while (0)
+static unsigned hold_split, hold_fails;
+#define HOLD_CHECK(c, ...) do { if (!(c)) { if (hold_fails++ < 10) { printf("pgsdispatch: " __VA_ARGS__); printf("\n"); } } } while (0)
 
 int main()
 {
@@ -940,6 +942,40 @@ int main()
 						pgs_bind_scratch_instanced(&bc, &rp, instance, num_primitives, &a, &b);
 						put(uint64_t(uintptr_t(a.buffer))); put(a.offset); put(a.size);
 						put(uint64_t(uintptr_t(b.buffer))); put(b.offset); put(b.size);
+						if (side == 1)
+						{
+							/* the renderer holds each work list with its own
+							 * buffer: where the super-sampled one moved the
+							 * scratch to another arena, the single-sampled
+							 * offset is still the first arena's */
+							granite_buffer_handle *held = nullptr;
+							const pgs_buffer_range *both_ranges[2] = { &a, &b };
+							for (unsigned k = 0; k < 2; k++)
+								if (both_ranges[k]->buffer)
+									const_cast<granite_buffer_handle *>(both_ranges[k]->buffer)->refs = 1;
+							for (unsigned k = 0; k < 2; k++)
+							{
+								granite_buffer_handle *h = const_cast<granite_buffer_handle *>(both_ranges[k]->buffer);
+								if (!h)
+									continue;
+								pgs_buffer_range_hold(&held, both_ranges[k]);
+								HOLD_CHECK(held == h && h->refs == 2, "work list %u not held with its own buffer", k);
+								pgs_buffer_range_hold(&held, both_ranges[k]);
+								HOLD_CHECK(held == h && h->refs == 2, "work list %u held twice", k);
+							}
+							if (held)
+							{
+								granite_buffer_handle *h = held;
+								const pgs_buffer_range none = {};
+								pgs_buffer_range_hold(&held, &none);
+								HOLD_CHECK(!held && h->refs == 1, "a work list's buffer not let go");
+							}
+							if (b.buffer && a.buffer != b.buffer)
+								hold_split++;
+							for (unsigned k = 0; k < 2; k++)
+								if (both_ranges[k]->buffer)
+									const_cast<granite_buffer_handle *>(both_ranges[k]->buffer)->refs = 0;
+						}
 						break;
 					}
 					}
@@ -961,6 +997,8 @@ int main()
 		per_pass[which]++;
 	}
 	CHECK(dynamic_seen != 0, "no dynamic shading or copy taken");
+	CHECK(!hold_fails, "%u work list holds wrong", hold_fails);
+	CHECK(hold_split != 0, "no work lists split across two arenas");
 	printf("pgsdispatch: %u passes recorded as before (%u triangle setup, %u single-sample heuristic, %u binning, "
 	       "%u read-only depth, %u shading, %u VRAM transfers, %u block copies, %u texture analyses, %u uploads, "
 	       "%u CRTC circuits, %u weaves; bound: %u textures, %u frame resources, %u scratch, %u instance constants, "
