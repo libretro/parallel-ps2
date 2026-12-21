@@ -443,7 +443,12 @@ static void intEventTest(void)
 	/* Perform counters, ints, and IOP updates: */
 	_cpuEventTest_Shared();
 
-	if (intExitExecution)
+	/* Only from inside Execute: an exit asked for outside it (see
+	 * intSafeExitExecution) stays pending for the next Execute's first
+	 * event test. Instructions stepped outside Execute -- the audit
+	 * stepper's -- reach this through a branch, and the jump buffer then
+	 * belongs to an Execute that has returned. */
+	if (intExitExecution && intInExecute)
 	{
 		intExitExecution = false;
 		fastjmp_jmp(&intJmpBuf, 1);

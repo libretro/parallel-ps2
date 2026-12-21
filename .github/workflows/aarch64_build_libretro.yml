@@ -123,6 +123,18 @@ jobs:
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
         run: sh tests/eeunalignrec/build.sh
 
+      # VU0 ops swept through COP2 on the arm64 core, against the model and
+      # console captures. It steps EE instructions outside Execute through
+      # the audit stepper, which once jumped through Execute's stale jump
+      # buffer from a branch's event test.
+      - name: Run the VU0 sweep on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_RUN: qemu-aarch64 -L /usr/aarch64-linux-gnu
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+        run: sh tests/vu0sweep/build.sh
+
       # The arm64 VU recompiler: ops leave alone the registers they only
       # read, in every clamp mode (an emitter once borrowed v0-v2, where
       # the allocator caches guest VFs first, as scratch). Micro mode: the
