@@ -17,10 +17,9 @@ extern "C" {
  * frame. */
 #define EYETOY_MAX_FRAME_SIZE (640 * 480 * 3)
 
-/* Both resample to the dst size by nearest neighbour; mirror flips left
- * and right. */
+/* Resamples to the dst size by nearest neighbour; mirror flips left and
+ * right. */
 void eyetoy_xrgb_to_rgb(const u32* src, int src_w, int src_h, size_t src_pitch, u8* dst, int dst_w, int dst_h, bool mirror);
-void eyetoy_yuyv_to_rgb(const u8* src, int src_w, int src_h, u8* dst, int dst_w, int dst_h, bool mirror);
 
 /* What an encode needs, kept by whoever encodes rather than on the stack:
  * the MPEG writer's scratch, the JPEG Huffman tables, and a picture's RGB. */

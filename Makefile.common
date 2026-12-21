@@ -439,7 +439,6 @@ SOURCES_C += \
 	$(LRPS2_DIR)/USB/usb-eyetoy/cam-frame.c \
 	$(LRPS2_DIR)/USB/usb-eyetoy/cam-jpeg.c \
 	$(LRPS2_DIR)/USB/usb-eyetoy/eyetoy-frontend.c \
-	$(LRPS2_DIR)/USB/usb-eyetoy/eyetoy-host.c \
 	$(LRPS2_DIR)/USB/usb-eyetoy/jo_mpeg.c \
 	$(LRPS2_DIR)/USB/usb-eyetoy/usb-eyetoy-webcam.c
 

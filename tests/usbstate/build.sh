@@ -24,7 +24,7 @@ USBC="$ROOT/libretro/USB.c \
   $U/usb-python2/p2io.c $U/usb-python2/usb-python2.c \
   $U/usb-perfect-pool/ppcam.c \
   $U/usb-eyetoy/cam-frame.c $U/usb-eyetoy/cam-jpeg.c $U/usb-eyetoy/eyetoy-frontend.c \
-  $U/usb-eyetoy/eyetoy-host.c $U/usb-eyetoy/jo_mpeg.c $U/usb-eyetoy/usb-eyetoy-webcam.c"
+  $U/usb-eyetoy/jo_mpeg.c $U/usb-eyetoy/usb-eyetoy-webcam.c"
 CXXSRC="$DIR/main.cpp"
 CSRC="$LC/rthreads/rthreads.c $LC/compat/compat_strl.c"
 

@@ -990,7 +990,6 @@ set(pcsx2USBSources
 	USB/usb-eyetoy/cam-frame.c
 	USB/usb-eyetoy/cam-jpeg.c
 	USB/usb-eyetoy/eyetoy-frontend.c
-	USB/usb-eyetoy/eyetoy-host.c
 	USB/usb-eyetoy/jo_mpeg.c
 	USB/usb-eyetoy/usb-eyetoy-webcam.c
 )
@@ -1016,7 +1015,6 @@ set(pcsx2USBHeaders
 	USB/usb-eyetoy/cam-frame.h
 	USB/usb-eyetoy/cam-jpeg.h
 	USB/usb-eyetoy/eyetoy-frontend.h
-	USB/usb-eyetoy/eyetoy-host.h
 	USB/usb-eyetoy/jo_mpeg.h
 	USB/usb-eyetoy/ov519.h
 	USB/usb-eyetoy/usb-eyetoy-webcam.h

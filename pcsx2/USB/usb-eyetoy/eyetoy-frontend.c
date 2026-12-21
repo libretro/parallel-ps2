@@ -2,7 +2,6 @@
 /* SPDX-License-Identifier: GPL-3.0+ */
 
 #include "eyetoy-frontend.h"
-#include "eyetoy-host.h"
 #include "cam-frame.h"
 
 #include <retro_atomic.h>
@@ -380,8 +379,9 @@ void eyetoy_frontend_load(retro_environment_t env_cb)
 	s_mic_available = env_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, &s_mic_if) &&
 		s_mic_if.interface_version && s_mic_if.open_mic && s_mic_if.read_mic;
 
-	log_cb(RETRO_LOG_INFO, "EyeToy: camera from the %s, microphone from the %s\n",
-		s_cam_available ? "frontend" : "host", s_mic_available ? "frontend" : "host");
+	log_cb(RETRO_LOG_INFO, "EyeToy: %s, %s\n",
+		s_cam_available ? "the frontend's camera" : "no camera from the frontend (test pattern)",
+		s_mic_available ? "the frontend's microphone" : "no microphone from the frontend");
 }
 
 void eyetoy_frontend_run(void)
@@ -406,13 +406,13 @@ void eyetoy_frontend_unload(void)
 	s_mic_available = false;
 }
 
+/* The camera and microphone are the frontend's, through the libretro
+ * interfaces, or none: a frontend without a camera shows the test
+ * pattern, and one without a microphone gives silence. */
 eyetoy_video_device* eyetoy_video_create(void)
 {
-	eyetoy_video_device* dev;
 	if (s_cam_available)
 		return frontend_video_create();
-	if ((dev = eyetoy_host_video_create()))
-		return dev;
 	return pattern_video_create();
 }
 
@@ -420,5 +420,5 @@ eyetoy_mic* eyetoy_mic_create(void)
 {
 	if (s_mic_available)
 		return frontend_mic_create();
-	return eyetoy_host_mic_create();
+	return NULL;
 }

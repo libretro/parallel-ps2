@@ -8,11 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static u8 clamp_u8(int v)
-{
-	return (u8)(v < 0 ? 0 : v > 255 ? 255 : v);
-}
-
 void eyetoy_xrgb_to_rgb(const u32* src, int src_w, int src_h, size_t src_pitch, u8* dst, int dst_w, int dst_h, bool mirror)
 {
 	int x, y;
@@ -25,27 +20,6 @@ void eyetoy_xrgb_to_rgb(const u32* src, int src_w, int src_h, size_t src_pitch, 
 			*dst++ = (u8)(p >> 16);
 			*dst++ = (u8)(p >> 8);
 			*dst++ = (u8)p;
-		}
-	}
-}
-
-void eyetoy_yuyv_to_rgb(const u8* src, int src_w, int src_h, u8* dst, int dst_w, int dst_h, bool mirror)
-{
-	int x, y;
-	for (y = 0; y < dst_h; y++)
-	{
-		const u8* row = src + (y * src_h / dst_h) * src_w * 2;
-		for (x = 0; x < dst_w; x++)
-		{
-			const int sx = (mirror ? dst_w - 1 - x : x) * src_w / dst_w;
-			const u8* pair = row + (sx & ~1) * 2;
-			/* BT.601 limited range */
-			const int c = 298 * (row[sx * 2] - 16) + 128;
-			const int d = pair[1] - 128;
-			const int e = pair[3] - 128;
-			*dst++ = clamp_u8((c + 409 * e) >> 8);
-			*dst++ = clamp_u8((c - 100 * d - 208 * e) >> 8);
-			*dst++ = clamp_u8((c + 516 * d) >> 8);
 		}
 	}
 }
