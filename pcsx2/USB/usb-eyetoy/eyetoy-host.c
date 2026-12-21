@@ -3,7 +3,9 @@
 
 #include "eyetoy-host.h"
 
-#if defined(__linux__) && !defined(__ANDROID__)
+/* V4L2 and ALSA: desktop Linux's. Not Android's, nor the Switch 2's, whose
+ * toolchain may say __linux__ but whose SDK has neither (nor <sys/mman.h>). */
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(__SWITCH2__)
 
 #include "cam-frame.h"
 
