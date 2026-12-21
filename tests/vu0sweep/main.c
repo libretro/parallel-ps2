@@ -16,8 +16,9 @@
  * Pass 2, those two options and VU Exact Divide on: every op, the
  * add/sub and multiply families included.
  *
- * Both passes also hold VDIV to four console rows (VU1DIVR, issue #197):
- * the interpreter always, the recompiler with VU Exact Divide on.
+ * Both passes also hold VDIV to four console rows (VU1DIVR, issue #197)
+ * and VMULx to five (ACC649, RDM819, BCN614): the interpreter always,
+ * the recompiler with VU Exact Divide and Exact Multiply on.
  *
  * Operands mix ordinary values with zeros, denormals, exponent 255 and
  * the mantissa ends, and in two pairs of three one operand's low mantissa
@@ -308,6 +309,29 @@ static unsigned xp_vdiv(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsi
 	return r9;
 }
 
+/* VMULx.xyzw vf4, vf1, vf2x; vf4.x back in r9 */
+static unsigned xp_vmulx(ee_prep_t* ee_prep, ee_exec_t* ee_exec, int interp, unsigned fs, unsigned ft)
+{
+	unsigned r9, r10, r11, base, i;
+	s_np = 0;
+	xp_emit(LQC2(1, 0, 8));
+	xp_emit(LQC2(2, 16, 8));
+	xp_emit(V1(0x18, 15, 2, 1, 4));
+	xp_emit(SQC2(4, 32, 8));
+	xp_emit(LW(9, 32, 8));
+	xp_end();
+	while (s_np & 3) xp_emit(0);
+	base = s_np;
+	for (i = 0; i < 4; i++)
+	{
+		s_prog[base + i] = fs;
+		s_prog[base + 4 + i] = ft;
+		s_prog[base + 8 + i] = 0;
+	}
+	xp_exec(ee_prep, ee_exec, interp, base + 12, 400, 0, &r9, &r10, &r11);
+	return r9;
+}
+
 static unsigned s_rng = 0x2545F491u;
 static unsigned xp_rand(void)
 {
@@ -509,9 +533,36 @@ int main(int argc, char** argv)
 				}
 			}
 		}
+		/* Console rows: TechBlackouTT's ACC649, RDM819 and BCN614 captures
+		 * on a retail SCPH-90001 Slim (issue #197), Fs times broadcast
+		 * Ft.x in VU1 micro mode (MULAx and MULx); the multiplier is
+		 * VU0's too. Three of the five are one below the chopped product,
+		 * and two are the same operands the other way round, which are
+		 * not: the order matters. The interpreter always; the recompiler
+		 * with VU Exact Multiply on. */
+		{
+			static const unsigned mulr[5][3] = {
+				{ 0x3E800000u, 0x3BFD6C4Bu, 0x3AFD6C4Au }, /* ACC649 R4 */
+				{ 0x3E800000u, 0xB9E9DAC6u, 0xB8E9DAC5u }, /* RDM819 R0, R1 */
+				{ 0xB9E9DAC6u, 0x3E800000u, 0xB8E9DAC6u }, /* RDM819 R2, R3 */
+				{ 0x3F800000u, 0x3A9FF129u, 0x3A9FF128u }, /* BCN614 R0 */
+				{ 0x3A9FF129u, 0x3F800000u, 0x3A9FF129u }, /* BCN614 R1 */
+			};
+			for (k = 0; k < 5; k++)
+			{
+				const unsigned rp = xp_vmulx(ee_prep, ee_exec, 0, mulr[k][0], mulr[k][1]);
+				const unsigned ip = xp_vmulx(ee_prep, ee_exec, 1, mulr[k][0], mulr[k][1]);
+				if ((pass && rp != mulr[k][2]) || ip != mulr[k][2])
+				{
+					printf("  FAIL VMULx %08x * %08x%s: console %08x, recompiler %08x, interpreter %08x\n",
+						mulr[k][0], mulr[k][1], pass ? " (exact options)" : "", mulr[k][2], rp, ip);
+					s_failures++;
+				}
+			}
+		}
 		unload_game();
 	}
-	printf("vu0sweep: %u op sweeps and 8 console divides, %d failures\n", n_ops, s_failures);
+	printf("vu0sweep: %u op sweeps, 8 console divides and 10 console multiplies, %d failures\n", n_ops, s_failures);
 	fflush(stdout);
 	deinit_fn();
 	return s_failures ? 1 : 0;
