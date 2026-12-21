@@ -79,12 +79,10 @@ static PCSX2_ALIGN(16) const u32 s_vuDivPoint[4]    = { 0u, 0x3FDE8000u, 0u, 0x3
 
 static int mVUdivRoundOk(mV)
 {
-	const u32 m = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR.bitmask
-		: (isVU0 ? EmuConfig.Cpu.VU0FPCR.bitmask : EmuConfig.Cpu.VU1FPCR.bitmask);
-	FPControlRegister r;
-	r.bitmask = m;
+	const FPControlRegister r = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR
+		: (isVU0 ? EmuConfig.Cpu.VU0FPCR : EmuConfig.Cpu.VU1FPCR);
 	return !CHECK_VU_EXACTDIV && fpcr_round_mode(r) == FPROUND_CHOP
-		&& (m & FPCR_DENORMALS_ZERO) && (m & FPCR_FLUSH_TO_ZERO);
+		&& fpcr_flushes_denormals(r);
 }
 
 /* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */

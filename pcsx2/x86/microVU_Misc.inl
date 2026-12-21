@@ -1292,12 +1292,10 @@ VU_MUL_C4(s_vuMulMinNormal,   0x00800000u);
 static int mVUexactMulChopOk(mV)
 {
 	/* macro ops run under the EE's MXCSR, microprograms under their VU's */
-	const u32 m = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR.bitmask
-		: (isVU0 ? EmuConfig.Cpu.VU0FPCR.bitmask : EmuConfig.Cpu.VU1FPCR.bitmask);
-	FPControlRegister r;
-	r.bitmask = m;
+	const FPControlRegister r = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR
+		: (isVU0 ? EmuConfig.Cpu.VU0FPCR : EmuConfig.Cpu.VU1FPCR);
 	return fpcr_round_mode(r) == FPROUND_CHOP
-		&& (m & FPCR_DENORMALS_ZERO) && (m & FPCR_FLUSH_TO_ZERO);
+		&& fpcr_flushes_denormals(r);
 }
 
 static void mVUexactMulPS_chop(mV, int dst, int to, int from)

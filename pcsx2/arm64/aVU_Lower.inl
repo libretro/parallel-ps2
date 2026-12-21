@@ -246,7 +246,7 @@ static int mVUdivRoundOk(mV)
 	const FPControlRegister r = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR
 		: (isVU0 ? EmuConfig.Cpu.VU0FPCR : EmuConfig.Cpu.VU1FPCR);
 	return !CHECK_VU_EXACTDIV && fpcr_round_mode(r) == FPROUND_CHOP
-		&& (r.bitmask & FPCR_FZ_BIT);
+		&& fpcr_flushes_denormals(r);
 }
 
 /* FCVT Dd, Sn: the emitter has no single-to-double form */

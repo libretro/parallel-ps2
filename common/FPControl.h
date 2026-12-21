@@ -84,6 +84,12 @@ static PCSX2_INLINE FPControlRegister fpcr_set_flush_to_zero(FPControlRegister r
 	return r;
 }
 
+/* Denormal inputs and results both flushed to zero, as the PS2's are */
+static PCSX2_INLINE int fpcr_flushes_denormals(FPControlRegister r)
+{
+	return (r.bitmask & FPCR_DENORMALS_ZERO) && (r.bitmask & FPCR_FLUSH_TO_ZERO);
+}
+
 #elif defined(_M_ARM64) || defined(__aarch64__)
 
 typedef struct FPControlRegister
@@ -148,6 +154,12 @@ static PCSX2_INLINE FPControlRegister fpcr_set_denormals_are_zero(FPControlRegis
 static PCSX2_INLINE FPControlRegister fpcr_set_flush_to_zero(FPControlRegister r, bool on)
 {
 	return fpcr_set_denormals_are_zero(r, on);
+}
+
+/* Denormal inputs and results both flushed to zero, as the PS2's are (FZ) */
+static PCSX2_INLINE int fpcr_flushes_denormals(FPControlRegister r)
+{
+	return (r.bitmask & FPCR_FZ_BIT) != 0;
 }
 
 #else
