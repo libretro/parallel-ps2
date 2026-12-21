@@ -357,8 +357,11 @@ static INLINE void EmitVmapLookup(a64_emit* m, a64_label* slow)
 {
 	a64_lsr_imm(m, A64_W(11), A64_W(0), 12);
 	a64_ldr(m, A64_X(10), a64_mem_reg(vmapbase, A64_X(11), 3)); /* vmv.value */
-	a64_add(m, A64_X(10), A64_X(10), A64_X(0)); /* + guest addr */
-	a64_tbnz(m, A64_X(10), 63, slow); /* sign bit = handler */
+	/* + guest addr; the sign bit (N) = handler. (b.mi, not tbnz: the slow
+	 * path is out of line past the block, beyond tbnz's 32 KB. No op keeps
+	 * flags live across a memory access.) */
+	a64_adds(m, A64_X(10), A64_X(10), A64_X(0));
+	a64_b_cond(m, slow, A64_MI);
 }
 /* A store's: with software code protection it looks in vmapW, which
  * follows vmap at VTLB_VMAPW_OFFSET and sends a page holding compiled code
@@ -373,8 +376,8 @@ static INLINE void EmitVmapLookupStore(a64_emit* m, a64_label* slow)
 	a64_lsr_imm(m, A64_W(11), A64_W(0), 12);
 	a64_add_imm(m, A64_X(10), vmapbase, (s64)VTLB_VMAPW_OFFSET);
 	a64_ldr(m, A64_X(10), a64_mem_reg(A64_X(10), A64_X(11), 3));
-	a64_add(m, A64_X(10), A64_X(10), A64_X(0));
-	a64_tbnz(m, A64_X(10), 63, slow);
+	a64_adds(m, A64_X(10), A64_X(10), A64_X(0));
+	a64_b_cond(m, slow, A64_MI);
 }
 
 /* ---- C.50: fastmem ----
@@ -493,6 +496,40 @@ static INLINE void DeferFastmemStub(a64_emit* m, uint64_t fn, int kind, u32 rt)
 	p->fn = fn; p->kind = kind; p->rt = rt; p->resume = resume;
 	p->tlb = TlbPendingNew();
 }
+/* The inline vmap path's wrapper calls, out of line the same way: without
+ * fastmem (the Switch 2 has none) every access is a vmap lookup, and with
+ * the call inline the common case jumped over it, a taken branch per
+ * access. Now the lookup's handler test branches out to the call, and the
+ * call branches back. Nothing is patched here: these are plain stubs.
+ * kind as a fastmem stub's: 0 args live, 1 x1 = &GPR[rt] first. */
+typedef struct VmSlow
+{
+	a64_label slow;   /* the lookup's handler branch lands here */
+	a64_label resume; /* after the fast path */
+	uint64_t  fn;
+	int       kind;
+	u32       rt;
+	a64_label* tlb;
+} VmSlow;
+static VmSlow s_vm_slow[kMaxBlockSites];
+static u32    s_vm_nslow;
+
+static INLINE VmSlow* VmSlowBegin(void)
+{
+	VmSlow* v = &s_vm_slow[s_vm_nslow++];
+	pxAssert(s_vm_nslow <= kMaxBlockSites);
+	a64_label_init(&v->slow);
+	a64_label_init(&v->resume);
+	return v;
+}
+/* Closes the fast path: the stub resumes here */
+static INLINE void VmSlowEnd(a64_emit* m, VmSlow* v, uint64_t fn, int kind, u32 rt)
+{
+	a64_bind(m, &v->resume);
+	v->fn = fn; v->kind = kind; v->rt = rt;
+	v->tlb = TlbPendingNew();
+}
+
 /* Emitted once per block, after the epilogue: nothing falls through into it. */
 static INLINE void EmitFastmemStubs(a64_emit* m)
 {
@@ -508,6 +545,18 @@ static INLINE void EmitFastmemStubs(a64_emit* m)
 		EmitTlbBranch(m, p->tlb);
 		a64_b(m, p->resume);
 	}
+	for (i = 0; i < s_vm_nslow; i++)
+	{
+		VmSlow* v = &s_vm_slow[i];
+		a64_bind(m, &v->slow);
+		if (v->kind == 1)
+			a64_add_imm(m, A64_X(1), A64_X(19), v->rt * 16);
+		a64_mov_imm(m, A64_X(16), v->fn);
+		a64_blr(m, A64_X(16));
+		EmitTlbBranch(m, v->tlb);
+		a64_b(m, &v->resume);
+	}
+	s_vm_nslow = 0;
 }
 
 /* ---- C.27: block-local write-through GPR register cache ----
@@ -3495,8 +3544,8 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				 * the wrapper call. Same value semantics: Ldrb/Ldrh/Ldr w0
 				 * zero-extend into x0 exactly like the u32-returning
 				 * wrappers. */
-				a64_label slow = A64_LABEL_INIT, done = A64_LABEL_INIT;
-				EmitVmapLookup(m, &slow);
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookup(m, &v->slow);
 				switch (op)
 				{
 					case 0x20: case 0x24: a64_ldrb(m, A64_W(0), a64_mem_off(A64_X(10), 0)); break; /* LB/LBU */
@@ -3504,10 +3553,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 					case 0x23: case 0x27: a64_ldr(m, A64_W(0), a64_mem_off(A64_X(10), 0)); break; /* LW/LWU */
 					default:              a64_ldr(m, A64_X(0), a64_mem_off(A64_X(10), 0)); break; /* LD */
 				}
-				a64_b(m, &done);
-				a64_bind(m, &slow);
-				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
-				a64_bind(m, &done);
+				VmSlowEnd(m, v, fn, 0, 0);
 			}
 			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); } /* result in x0 (u32 returns are zero-extended in x0) */
 			if (rt)
@@ -3598,8 +3644,8 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				 * PageFaultHandler -> mmap_ClearCpuBlock unprotects and
 				 * drops the stale blocks -> the kernel retries this Str;
 				 * identical flow to interpreter stores. */
-				a64_label slow = A64_LABEL_INIT, done = A64_LABEL_INIT;
-				EmitVmapLookupStore(m, &slow);
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookupStore(m, &v->slow);
 				switch (op)
 				{
 					case 0x28: a64_strb(m, A64_W(1), a64_mem_off(A64_X(10), 0)); break; /* SB */
@@ -3607,10 +3653,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 					case 0x2b: a64_str(m, A64_W(1), a64_mem_off(A64_X(10), 0)); break; /* SW */
 					default:   a64_str(m, A64_X(1), a64_mem_off(A64_X(10), 0)); break; /* SD */
 				}
-				a64_b(m, &done);
-				a64_bind(m, &slow);
-				a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
-				a64_bind(m, &done);
+				VmSlowEnd(m, v, fn, 0, 0);
 			}
 			else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			return true;
@@ -3625,7 +3668,6 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 		 * compiler-generated 128-bit copies. */
 		case 0x1e: /* LQ */
 		{
-			a64_label slow = A64_LABEL_INIT, done = A64_LABEL_INIT;
 			if (!rt) return false; /* rt==0: rare, leave to interp */
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_and_imm(m, A64_W(0), A64_W(0), 0xfffffff0);
@@ -3644,26 +3686,26 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				a64_str(m, A64_Q(0), a64_mem_off(gpr, rt * 16));
 				DeferFastmemStub(m, ((uint64_t)(&eeRead128_arm64)), 1, rt);
 			}
+			else if (InlineVmapEnabled())
+			{
+				/* (the stub's wrapper writes GPR[rt] itself, so it resumes
+				 * after the Str) */
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookup(m, &v->slow);
+				a64_ldr(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
+				a64_str(m, A64_Q(0), a64_mem_off(gpr, rt * 16));
+				VmSlowEnd(m, v, ((uint64_t)(&eeRead128_arm64)), 1, rt);
+			}
 			else
 			{
-				if (InlineVmapEnabled())
-				{
-					EmitVmapLookup(m, &slow);
-					a64_ldr(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
-					a64_str(m, A64_Q(0), a64_mem_off(gpr, rt * 16));
-					a64_b(m, &done);
-					a64_bind(m, &slow);
-				}
 				a64_add_imm(m, A64_X(1), gpr, rt * 16);
 				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
-				a64_bind(m, &done);
 			}
 			RcInvalidate(&s_rc, rt); /* 128-bit write bypasses StoreGpr (both paths) */
 			return true;
 		}
 		case 0x1f: /* SQ */
 		{
-			a64_label slow = A64_LABEL_INIT, done = A64_LABEL_INIT;
 			{ const a64r a = SrcGpr(m, gpr, rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), simm); }
 			a64_and_imm(m, A64_W(0), A64_W(0), 0xfffffff0);
 			RcFlushReg(&s_rc, m, gpr, rt); /* the 128-bit source is read from memory */
@@ -3679,19 +3721,18 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			}
 				DeferFastmemStub(m, ((uint64_t)(&eeWrite128_arm64)), 1, rt);
 			}
+			else if (InlineVmapEnabled())
+			{
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookupStore(m, &v->slow);
+				a64_ldr(m, A64_Q(0), a64_mem_off(gpr, rt * 16)); /* GPR.r[0] is kept zero */
+				a64_str(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
+				VmSlowEnd(m, v, ((uint64_t)(&eeWrite128_arm64)), 1, rt);
+			}
 			else
 			{
-				if (InlineVmapEnabled())
-				{
-					EmitVmapLookupStore(m, &slow);
-					a64_ldr(m, A64_Q(0), a64_mem_off(gpr, rt * 16)); /* GPR.r[0] is kept zero */
-					a64_str(m, A64_Q(0), a64_mem_off(A64_X(10), 0));
-					a64_b(m, &done);
-					a64_bind(m, &slow);
-				}
 				a64_add_imm(m, A64_X(1), gpr, rt * 16);
 				a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite128_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m);
-				a64_bind(m, &done);
 			}
 			return true;
 		}
@@ -3897,6 +3938,15 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			}
 				DeferFastmemStub(m, ((uint64_t)(&eeRead32_arm64)), 0, 0);
 			}
+			else if (InlineVmapEnabled())
+			{
+				/* (without fastmem, the integer loads' inline lookup: these
+				 * were a wrapper call on every access) */
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookup(m, &v->slow);
+				a64_ldr(m, A64_W(0), a64_mem_off(A64_X(10), 0));
+				VmSlowEnd(m, v, ((uint64_t)(&eeRead32_arm64)), 0, 0);
+			}
 			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeRead32_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			a64_mov_imm(m, A64_X(1), ((uint64_t)(&fpuRegs))); a64_str(m, A64_W(0), a64_mem_off(A64_X(1), rt * 4));
 			a64_bind(m, &skip);
@@ -3917,6 +3967,13 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 				FmSiteEnd(fm_site);
 			}
 				DeferFastmemStub(m, ((uint64_t)(&eeWrite32_arm64)), 0, 0);
+			}
+			else if (InlineVmapEnabled())
+			{
+				VmSlow* v = VmSlowBegin();
+				EmitVmapLookupStore(m, &v->slow);
+				a64_str(m, A64_W(1), a64_mem_off(A64_X(10), 0));
+				VmSlowEnd(m, v, ((uint64_t)(&eeWrite32_arm64)), 0, 0);
 			}
 			else { a64_mov_imm(m, A64_X(16), ((uint64_t)(&eeWrite32_arm64))); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 			a64_bind(m, &skip);
@@ -4698,6 +4755,7 @@ static BlockFn CompileBlock(u32 pc)
 		s_code_pos = 0;
 		s_fm_nsites = 0; /* C.50: the code they point at gets overwritten */
 		s_fm_npending = 0;
+		s_vm_nslow = 0;
 	}
 
 	start = s_code + s_code_pos;
@@ -4723,6 +4781,7 @@ static BlockFn CompileBlock(u32 pc)
 	s_blk_rec = s_blk_key ? (rec_ptr ? rec_ptr : a64_blocks_get(&s_blocks, pc, s_blk_key)) : NULL;
 	s_fm_npending = 0; /* C.50/C.51: per-block site state */
 	s_fm_nlabels = 0;
+	s_vm_nslow = 0;
 	s_ma_npending = 0; /* C.53 */
 	s_exit_npending = 0; /* C.54 */
 	s_exit_nlabels = 0;
