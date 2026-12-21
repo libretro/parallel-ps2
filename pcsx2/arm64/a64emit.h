@@ -327,6 +327,10 @@ void a64_lsl_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift);
 void a64_lsr_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift);
 void a64_asr_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift);
 void a64_ubfx(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width);
+void a64_sbfx(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width);
+/* Field rn[width-1:0] placed at lsb, zero or sign extended above */
+void a64_ubfiz(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width);
+void a64_sbfiz(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width);
 void a64_bfi(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width);
 void a64_sxtb(a64_emit* e, a64r rd, a64r rn);
 void a64_sxth(a64_emit* e, a64r rd, a64r rn);

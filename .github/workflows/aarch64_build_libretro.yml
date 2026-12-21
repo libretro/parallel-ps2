@@ -100,6 +100,17 @@ jobs:
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
         run: sh tests/smcprot/build.sh
 
+      # EE constant shifts and masks on the arm64 EE recompiler, which
+      # fuses a shift and the shift or mask on its result into one
+      # bitfield move: every fused pair, from another register and in
+      # place, held to the EE's semantics on several values.
+      - name: Run the shift pair suite on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+        run: sh tests/eeshiftrec/build.sh
+
       # The arm64 VU recompiler: ops leave alone the registers they only
       # read, in every clamp mode (an emitter once borrowed v0-v2, where
       # the allocator caches guest VFs first, as scratch). Micro mode: the

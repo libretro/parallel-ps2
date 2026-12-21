@@ -37,6 +37,7 @@
  * the analysis-flag plumbing they gate on. */
 #include "arm64/AsmHelpers.h"
 #include "arm64/aR5900Analysis.h"
+#include "arm64/aR5900ShiftPair.h"
 #include "VUmicro.h" /* _vu0FinishMicro, _vu0WaitMicro, vu0Sync */
 #include "../Config.h"
 
@@ -3315,9 +3316,10 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			switch (funct)
 			{
 				/* 32-bit shifts -> sign-extend to 64 (direct-to-cache, C.27-3) */
-				case 0x00: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_lsl_imm(m, a64_asw(d), a64_asw(a), sa); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SLL */
-				case 0x02: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_lsr_imm(m, a64_asw(d), a64_asw(a), sa); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SRL */
-				case 0x03: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_asr_imm(m, a64_asw(d), a64_asw(a), sa); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SRA */
+				case 0x00: /* SLL */
+				case 0x02: /* SRL */
+				case 0x03: /* SRA: each the shift and its sign extension as one bitfield move */
+					if (rd) { ee_shiftpair_field f; const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), d = DstGpr(m, gpr, rd, A64_X(0)); ee_shiftpair_single(insn, &f); ee_shiftpair_emit(m, d, a, &f); FinishDst(m, gpr, rd, d); } return true;
 				case 0x04: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), b = SrcGpr(m, gpr, rs, A64_X(1)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_lsl(m, a64_asw(d), a64_asw(a), a64_asw(b)); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SLLV */
 				case 0x06: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), b = SrcGpr(m, gpr, rs, A64_X(1)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_lsr(m, a64_asw(d), a64_asw(a), a64_asw(b)); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SRLV */
 				case 0x07: if (rd) { const a64r a = SrcGpr(m, gpr, rt, A64_X(0)), b = SrcGpr(m, gpr, rs, A64_X(1)), d = DstGpr(m, gpr, rd, A64_X(0)); a64_asr(m, a64_asw(d), a64_asw(a), a64_asw(b)); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rd, d); } return true; /* SRAV */
@@ -3424,7 +3426,7 @@ static bool EmitSimple(a64_emit* m, a64r gpr, u32 insn)
 			} return true; /* DADDIU */
 		case 0x0a: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, A64_X(1), simm64); a64_cmp(m, a, A64_X(1)); a64_cset(m, d, A64_LT); FinishDst(m, gpr, rt, d); } return true; /* SLTI */
 		case 0x0b: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, A64_X(1), simm64); a64_cmp(m, a, A64_X(1)); a64_cset(m, d, A64_LO); FinishDst(m, gpr, rt, d); } return true; /* SLTIU */
-		case 0x0c: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, A64_X(1), (uint64_t)zimm); a64_and(m, d, a, A64_X(1)); FinishDst(m, gpr, rt, d); } return true; /* ANDI */
+		case 0x0c: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_and_imm(m, d, a, (uint64_t)zimm); FinishDst(m, gpr, rt, d); } return true; /* ANDI (a mask an immediate encodes is one instruction) */
 		case 0x0d: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, A64_X(1), (uint64_t)zimm); a64_orr(m, d, a, A64_X(1)); FinishDst(m, gpr, rt, d); } return true; /* ORI */
 		case 0x0e: if (rt) { const a64r a = SrcGpr(m, gpr, rs, A64_X(0)), d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, A64_X(1), (uint64_t)zimm); a64_eor(m, d, a, A64_X(1)); FinishDst(m, gpr, rt, d); } return true; /* XORI */
 		case 0x0f: if (rt) { const a64r d = DstGpr(m, gpr, rt, A64_X(0)); a64_mov_imm(m, a64_asw(d), zimm << 16); a64_sxtw(m, d, a64_asw(d)); FinishDst(m, gpr, rt, d); } return true; /* LUI */
@@ -4820,6 +4822,26 @@ static BlockFn CompileBlock(u32 pc)
 			{
 				EmitUnalignedPair(masm, gpr, &up);
 				cyc += OpCycles(insn) + OpCycles(memRead32(p + 4));
+				p += 8; n += 2;
+				continue;
+			}
+		}
+		/* A constant shift and a shift or mask on its result in one bitfield
+		 * move (aR5900ShiftPair.h); the same block and page rules */
+		if (n + 2 <= kMaxInsns && !(s_blk_key && (p & 0xfffu) == 0xff8u))
+		{
+			const u32 next = memRead32(p + 4);
+			ee_shiftpair_field f;
+			u32 src, dst;
+			if (ee_shiftpair_match(insn, next, &f, &src, &dst))
+			{
+				a64r a, d;
+				s_rc.pinned = 0; /* a new op: as EmitSimple starts */
+				a = SrcGpr(masm, gpr, src, A64_X(0));
+				d = DstGpr(masm, gpr, dst, A64_X(0));
+				ee_shiftpair_emit(masm, d, a, &f);
+				FinishDst(masm, gpr, dst, d);
+				cyc += OpCycles(insn) + OpCycles(next);
 				p += 8; n += 2;
 				continue;
 			}

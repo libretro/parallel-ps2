@@ -811,6 +811,17 @@ void a64_lsl_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift) { lsl_enc(e, rd,
 void a64_lsr_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift) { lsr_enc(e, rd, rn, shift); }
 void a64_asr_imm(a64_emit* e, a64r rd, a64r rn, unsigned shift) { asr_enc(e, rd, rn, shift); }
 void a64_ubfx(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width) { bitfield(e, rd, rn, lsb, lsb + width - 1, UBFM); }
+void a64_sbfx(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width) { bitfield(e, rd, rn, lsb, lsb + width - 1, SBFM); }
+void a64_ubfiz(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width)
+{
+	unsigned size = rbits(rd);
+	bitfield(e, rd, rn, (size - lsb) & (size - 1), width - 1, UBFM);
+}
+void a64_sbfiz(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width)
+{
+	unsigned size = rbits(rd);
+	bitfield(e, rd, rn, (size - lsb) & (size - 1), width - 1, SBFM);
+}
 void a64_bfi(a64_emit* e, a64r rd, a64r rn, unsigned lsb, unsigned width)
 {
 	unsigned size = rbits(rd);
