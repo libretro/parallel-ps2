@@ -29,7 +29,7 @@
 #include "vulkan_common.hpp"
 #include "descriptor_set.hpp"
 #include "hash.h"
-#include "intrusive.hpp"
+#include "../ref_pgs_cxx/intrusive.hpp"
 #include "granite_limits.h"
 #include "vulkan_headers.h"
 #include "object_cache.h"

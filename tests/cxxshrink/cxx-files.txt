@@ -1,3 +1,0 @@
-pcsx2/GS/Renderers/parallel-gs/GSRendererPGS.cpp
-pcsx2/GS/parallel-gs/gs/granite_device.hpp
-pcsx2/GS/parallel-gs/gs/intrusive.hpp

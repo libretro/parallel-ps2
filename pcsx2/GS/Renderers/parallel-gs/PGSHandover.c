@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 
-/* What GSRendererPGS::VSync works out around a handover
+/* What the vsync (GSRendererPGS.c) works out around a handover
  * (PGSHandover.h). */
 
 #include "PGSHandover.h"

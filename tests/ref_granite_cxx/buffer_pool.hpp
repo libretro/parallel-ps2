@@ -24,7 +24,7 @@
 
 #include "buffer_create.h"
 #include "vulkan_headers.h"
-#include "intrusive.hpp"
+#include "../ref_pgs_cxx/intrusive.hpp"
 #include "buffer_pool.h"
 
 /* The device's upload blocks: buffer_pool.c decides which block a

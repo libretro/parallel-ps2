@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 
 /* paraLLEl-GS's registers and GIF paths in a savestate (PGSState.c):
- * the layout GSRendererPGS::Freeze writes and Defrost reads around local
+ * the layout GSRendererPGS.c freezes and defrosts around local
  * memory. MSVC C89. */
 
 #ifndef PGS_STATE_H_
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /* Where RegisterState (pgs_gs.h) keeps what a state holds, in
- * bytes; GSRendererPGS.cpp checks these against the struct. Each context
+ * bytes; GSRendererPGS.c checks these against the struct. Each context
  * is 96 bytes: TEX0, TEX1, CLAMP, XYOFFSET, MIPTBP1, MIPTBP2, SCISSOR,
  * ALPHA, TEST, FBA, FRAME, ZBUF. */
 #define PGS_STATE_CTX0       0

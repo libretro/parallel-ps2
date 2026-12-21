@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 
-/* What GSRendererPGS::VSync works out before and around handing a frame
+/* What the vsync (GSRendererPGS.c) works out before and around handing a frame
  * over (PGSHandover.c): the scanout options from the core's, Ridge Racer
  * V's widened display, the frontend's sync slots and the frame's aspect
  * ratio. MSVC C89. */

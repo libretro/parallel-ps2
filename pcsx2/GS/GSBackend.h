@@ -84,7 +84,7 @@ void gs_gsdx_purge_texture_cache(void);
 struct gs_texture* gs_gsdx_lookup_palette_source(u32 cbp, u32 cpsm, u32 cbw, int* offset_x, int* offset_y,
 	float* scale, float* sample, int w, int h);
 
-/* paraLLEl-GS (Renderers/parallel-gs/GSRendererPGS.cpp, under
+/* paraLLEl-GS (Renderers/parallel-gs/GSRendererPGS.c, under
  * HAVE_PARALLEL_GS): NULL if it did not come up */
 const struct gs_renderer_ops* gs_pgs_open(u8* basemem);
 void gs_pgs_close(void);

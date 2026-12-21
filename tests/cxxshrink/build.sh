@@ -143,8 +143,8 @@ echo "== negative: a new C++ unit and a stale entry are caught, a made-up name i
 { cat "$TMP/found"; echo pcsx2/arm64/recR5900_arm64.cpp; } | LC_ALL=C sort > "$TMP/grown"
 if compare "$TMP/grown" "$LIST" > "$TMP/out"; then echo "  FAIL: a new .cpp passed"; exit 1; fi
 grep -q 'recR5900_arm64.cpp is C++' "$TMP/out" || { cat "$TMP/out"; exit 1; }
-sed 1d "$TMP/found" > "$TMP/shrunk"
-if compare "$TMP/shrunk" "$LIST" > "$TMP/out"; then echo "  FAIL: a stale entry passed"; exit 1; fi
+{ cat "$LIST"; echo pcsx2/GS/converted_long_ago.cpp; } | LC_ALL=C sort > "$TMP/stale"
+if compare "$TMP/found" "$TMP/stale" > "$TMP/out"; then echo "  FAIL: a stale entry passed"; exit 1; fi
 grep -q 'is gone' "$TMP/out" || { cat "$TMP/out"; exit 1; }
 printf 'pcsx2/Config.h\nzz/made-up-by-MG.h\n' > "$TMP/names"
 existing "$ROOT" < "$TMP/names" > "$TMP/kept" || { echo "  FAIL: a missing last name failed the filter"; exit 1; }

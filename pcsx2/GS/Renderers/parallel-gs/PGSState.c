@@ -93,7 +93,7 @@ void pgs_state_read_gif(const uint8_t *src, void *path)
 	memset(p + 20, 0, 4);
 }
 
-/* (a GIFPath, 24 bytes: GSRendererPGS.cpp checks it) */
+/* (a GIFPath, 24 bytes: GSRendererPGS.c checks it) */
 #define PGS_STATE_GIF_PATH_SIZE 24
 
 size_t pgs_state_write(uint8_t *dst, uint32_t version, uint32_t header_bytes, uint32_t vram_bytes,

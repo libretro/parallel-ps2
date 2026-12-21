@@ -25,7 +25,7 @@
 #pragma once
 
 #include "vulkan_headers.h"
-#include "intrusive.hpp"
+#include "../../ref_pgs_cxx/intrusive.hpp"
 #include <vector>
 #include <algorithm>
 

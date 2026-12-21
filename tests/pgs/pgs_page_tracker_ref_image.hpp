@@ -3,7 +3,7 @@
  * (pgs_page_tracker_equiv.cpp). */
 #pragma once
 #include <stdint.h>
-#include "intrusive.hpp"
+#include "../ref_pgs_cxx/intrusive.hpp"
 
 /* (the shared structs want the Vulkan type; the headers are not here) */
 typedef uint64_t VkDeviceAddress;

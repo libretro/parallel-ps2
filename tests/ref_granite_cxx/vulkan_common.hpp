@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "intrusive.hpp"
+#include "../ref_pgs_cxx/intrusive.hpp"
 #include "../ref_pgs_cxx/intrusive_hash_map.hpp"
 #include "granite_limits.h"
 #include "vulkan_headers.h"

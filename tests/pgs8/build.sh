@@ -1,6 +1,6 @@
 #!/bin/sh
 # Supply a profiler core with LRPS2_TEST_PGS_VRAM_BYTES=8388608 in the
-# GSRendererPGS.cpp compile to exercise the opt-in backend before UI wiring.
+# GSRendererPGS.c compile to exercise the opt-in backend before UI wiring.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
