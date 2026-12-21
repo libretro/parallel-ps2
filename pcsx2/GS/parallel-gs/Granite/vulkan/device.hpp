@@ -24,7 +24,9 @@
 
 #include <retro_atomic.h>
 #include "buffer.hpp"
-#include "command_buffer.hpp"
+#include "buffer_pool.hpp"
+#include "cmdbuf.h"
+#include "slot_pool.h"
 #include "cmd_pool.h"
 #include "sync_pool.h"
 #include "pipeline_build.h"
@@ -95,13 +97,35 @@ struct InitialImageBuffer
 	VkBufferImageCopy blits[GRANITE_IMAGE_MAX_LEVELS];
 };
 
+/* What a pipeline is built from (pipeline_compile.h). */
+typedef granite_pipeline_compile DeferredPipelineCompile;
+
+/* The handles' slots (slot_pool.c): taken and given back on any thread
+ * without a lock, let go with the device, last. */
 struct HandlePool
 {
-	VulkanObjectPool<Buffer> buffers;
-	VulkanObjectPool<Image> images;
-	VulkanObjectPool<CommandBuffer> command_buffers;
-	VulkanObjectPool<BindlessDescriptorPool> bindless_descriptor_pool;
+	granite_slot_pool buffers, images, command_buffers, bindless_pools;
+	HandlePool()
+	{
+		granite_slot_pool_init(&buffers, sizeof(granite_buffer_handle), alignof(granite_buffer_handle));
+		granite_slot_pool_init(&images, sizeof(granite_image_handle), alignof(granite_image_handle));
+		granite_slot_pool_init(&command_buffers, sizeof(granite_cmdbuf), alignof(granite_cmdbuf));
+		granite_slot_pool_init(&bindless_pools, sizeof(granite_bindless_pool), alignof(granite_bindless_pool));
+	}
+	~HandlePool()
+	{
+		granite_slot_pool_clear(&buffers);
+		granite_slot_pool_clear(&images);
+		granite_slot_pool_clear(&command_buffers);
+		granite_slot_pool_clear(&bindless_pools);
+	}
+	HandlePool(const HandlePool &) = delete;
+	void operator=(const HandlePool &) = delete;
 };
+
+/* A scratch range of a command buffer's staging block, the block's buffer
+ * a reference of the caller's own. */
+BufferBlockAllocation request_scratch_buffer_memory(granite_cmdbuf *cmd, VkDeviceSize size);
 
 
 class Device
@@ -110,11 +134,6 @@ class Device
 public:
 	// Device-based objects which need to poke at internal data structures when their lifetimes end.
 	// Don't want to expose a lot of internal guts to make this work.
-	friend class CommandBuffer;
-	friend struct CommandBufferDeleter;
-	friend class BindlessDescriptorPool;
-	friend struct BindlessDescriptorPoolDeleter;
-	friend class Texture;
 
 	Device();
 	~Device();
@@ -206,22 +225,23 @@ public:
 
 	// Submission interface, may be called from any thread at any time.
 	void flush_frame();
-	CommandBufferHandle request_command_buffer(CommandBuffer::Type type = CommandBuffer::Type::Generic);
-	CommandBufferHandle request_command_buffer_for_thread(unsigned thread_index, CommandBuffer::Type type = CommandBuffer::Type::Generic);
+	/* A command buffer begun for @type's queue, recorded through cmdbuf.h:
+	 * the caller's until given to submit or submit_discard, which take it
+	 * (cmd is null after). */
+	granite_cmdbuf *request_command_buffer(QueueIndices type = QUEUE_INDEX_GRAPHICS);
 
-	void submit(CommandBufferHandle &cmd,
+	void submit(granite_cmdbuf *&cmd,
 	            unsigned semaphore_count = 0, Semaphore *semaphore = nullptr);
 
-	void submit_empty(CommandBuffer::Type type,
+	void submit_empty(QueueIndices type,
 	                  Semaphore *semaphore = nullptr);
 
 	/* Without timeline semaphores: what is submitted to the queue so far
 	 * signals fence, the caller's own, unsignalled. */
-	void submit_empty_signal(CommandBuffer::Type type, VkFence fence);
+	void submit_empty_signal(QueueIndices type, VkFence fence);
 	// Mark that there have been work submitted in this frame context outside our control
 	// that accesses resources Vulkan::Device owns.
-	void submit_discard(CommandBufferHandle &cmd);
-	QueueIndices get_physical_queue_type(CommandBuffer::Type queue_type) const;
+	void submit_discard(granite_cmdbuf *&cmd);
 
 	// Request shaders and programs. These objects are owned by the Device.
 	Shader *request_shader(const uint32_t *code, size_t size, const granite_resource_layout *layout = nullptr);
@@ -266,8 +286,11 @@ public:
 	bool create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceSize offset, VkDeviceSize range,
 	                        granite_buffer_view *view);
 
-	BindlessDescriptorPoolHandle create_bindless_descriptor_pool(BindlessResourceType type,
-	                                                             unsigned num_sets, unsigned num_descriptors);
+	/* A pool of image descriptors (descriptor_set.c), one set of
+	 * @num_descriptors; the caller's until release_bindless_pool, its
+	 * VkDescriptorPool destroyed once the GPU is done. */
+	granite_bindless_pool *create_bindless_descriptor_pool(unsigned num_sets, unsigned num_descriptors);
+	void release_bindless_pool(granite_bindless_pool *pool);
 
 	// Render pass helpers.
 	bool image_format_is_supported(VkFormat format, VkFormatFeatureFlags2KHR required, VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL) const;
@@ -275,7 +298,7 @@ public:
 
 	// Semaphore API:
 
-	void add_wait_semaphore(CommandBuffer::Type type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush);
+	void add_wait_semaphore(QueueIndices type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush);
 
 	// If transfer_ownership is set, Semaphore owns the VkSemaphore. Otherwise, application must
 	// free the semaphore when GPU usage of it is complete.
@@ -530,10 +553,10 @@ private:
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
 	void flush_frame_nolock();
-	CommandBufferHandle request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type);
-	void submit_discard_nolock(CommandBufferHandle &cmd);
-	void submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_to_queues);
-	void submit_nolock(CommandBufferHandle cmd,
+	granite_cmdbuf *request_command_buffer_nolock(unsigned thread_index, QueueIndices type);
+	void submit_discard_nolock(granite_cmdbuf *&cmd);
+	void submit_and_sync_to_queues(granite_cmdbuf *&cmd, uint32_t sync_to_queues);
+	void submit_nolock(granite_cmdbuf *&cmd,
 	                   unsigned semaphore_count, Semaphore *semaphore);
 	void submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore);
 	void add_wait_semaphore_nolock(QueueIndices type, Semaphore semaphore,

@@ -1,5 +1,5 @@
 /* Granite's containers made ahead (util/insert_only_hash_map.hpp,
- * intrusive_hash_map.hpp, the lock-free object_pool.hpp): after reserve(n), n entries
+ * intrusive_hash_map.hpp, the lock-free slot_pool.c): after reserve(n), n entries
  * go in without allocating - the insert-only map's from four threads at
  * once - every one is found, entries past n still go in (allocating),
  * and everything is given back (the sanitizers see a leak). The
@@ -48,7 +48,7 @@ void operator delete(void *p, size_t) noexcept { free(p); }
 
 #include "insert_only_hash_map.hpp"
 #include "intrusive_hash_map.hpp"
-#include "object_pool.hpp"
+#include "slot_pool.h"
 
 static int fails;
 #define CHECK(c) \
@@ -166,26 +166,28 @@ int main()
 		CHECK(allocs() == before);
 	}
 
-	/* the lock-free pool images and views come from (object_pool.hpp):
+	/* the lock-free pool images and views come from (slot_pool.c):
 	 * 4096 reserved, past its first blocks of 64, 128 ... */
 	{
-		Util::ThreadSafeObjectPool<Node> pool;
-		static Node *held[4096];
+		granite_slot_pool pool;
+		static void *held[4096];
 		int i;
-		CHECK(pool.reserve(4096));
+		granite_slot_pool_init(&pool, sizeof(Node), alignof(Node));
+		CHECK(granite_slot_pool_reserve(&pool, 4096));
 		before = allocs();
 		for (i = 0; i < 4096; i++)
-			CHECK((held[i] = pool.allocate((uint64_t)i)) != nullptr);
+			CHECK((held[i] = granite_slot_pool_take(&pool)) != nullptr);
 		for (i = 0; i < 4096; i++)
-			pool.free(held[i]);
+			granite_slot_pool_give(&pool, held[i]);
 		for (i = 0; i < 4096; i++)
-			held[i] = pool.allocate((uint64_t)i);
+			held[i] = granite_slot_pool_take(&pool);
 		CHECK(allocs() == before);
 		/* (reserved again: nothing more) */
-		CHECK(pool.reserve(4096));
+		CHECK(granite_slot_pool_reserve(&pool, 4096));
 		CHECK(allocs() == before);
 		for (i = 0; i < 4096; i++)
-			pool.free(held[i]);
+			granite_slot_pool_give(&pool, held[i]);
+		granite_slot_pool_clear(&pool);
 	}
 
 	if (fails)

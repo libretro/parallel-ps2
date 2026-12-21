@@ -23,16 +23,12 @@
 #pragma once
 
 #include "intrusive.hpp"
-#include "object_pool.hpp"
 #include "intrusive_hash_map.hpp"
 #include "vulkan_headers.h"
 
 namespace Vulkan
 {
 using HandleCounter = Util::MultiThreadCounter;
-
-template <typename T>
-using VulkanObjectPool = Util::ThreadSafeObjectPool<T>;
 
 enum QueueIndices
 {

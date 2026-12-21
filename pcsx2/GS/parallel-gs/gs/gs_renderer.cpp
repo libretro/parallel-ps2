@@ -171,9 +171,9 @@ void GSRenderer::invalidate_super_sampling_state(
 
 		bool host_visible = false;
 		Vulkan::BufferHandle grown = create_vram_buffer(vram_buffer_size(vram_size, needed), host_visible);
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		granite_cmdbuf_copy_buffer(cmd->get_state(), &*grown, 0, &*buffers.gpu, 0, vram_size);
-		granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		granite_cmdbuf *cmd = device->request_command_buffer();
+		granite_cmdbuf_copy_buffer(cmd, &*grown, 0, &*buffers.gpu, 0, vram_size);
+		granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 		             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 		device->submit(cmd);
 		device->wait_idle();
@@ -190,14 +190,14 @@ void GSRenderer::invalidate_super_sampling_state(
 	flush_submit(0);
 
 	// Clear reference values and all super sample memory to 0.
-	Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-	granite_cmdbuf_begin_region(cmd->get_state(), "invalidate-super-sampling", nullptr);
-	granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+	granite_cmdbuf *cmd = device->request_command_buffer();
+	granite_cmdbuf_begin_region(cmd, "invalidate-super-sampling", nullptr);
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
 	             VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-	granite_cmdbuf_fill_buffer(cmd->get_state(), &*buffers.gpu, 0, vram_size, clear_size);
-	granite_cmdbuf_barrier(cmd->get_state(), VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+	granite_cmdbuf_fill_buffer(cmd, &*buffers.gpu, 0, vram_size, clear_size);
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-	granite_cmdbuf_end_region(cmd->get_state());
+	granite_cmdbuf_end_region(cmd);
 	device->submit(cmd);
 
 	init_phase_lut(sampling_rate_x_log2, sampling_rate_y_log2);
@@ -395,8 +395,7 @@ void GSRenderer::variant_builder_loop()
 		retro_spsc_read(&variant_jobs, &job, sizeof(job));
 		built.program  = job.program;
 		built.hash     = job.hash;
-		built.pipeline = Vulkan::CommandBuffer::build_compute_pipeline(
-				device, job, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+		built.pipeline = granite_pipeline_compile_build_compute(&device->get_pipeline_builder(), &job, GRANITE_COMPILE_ASYNC_THREAD);
 		/* (answered built or not; room for every job asked) */
 		retro_spsc_write(&variant_results, &built, sizeof(built));
 	}
@@ -501,10 +500,8 @@ void GSRenderer::compilation_task_run(CompilationTask &state)
 	{
 		const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
 		Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
-			? Vulkan::CommandBuffer::build_compute_pipeline(
-					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
-			: Vulkan::CommandBuffer::build_graphics_pipeline(
-					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+			? granite_pipeline_compile_build_compute(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD)
+			: granite_pipeline_compile_build_graphics(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD);
 		if (built.pipeline != VK_NULL_HANDLE)
 			device->hand_over_pipeline(state.builder, task.program, task.hash, built);
 		retro_atomic_fetch_add_size(&small_built, 1);
@@ -516,10 +513,8 @@ void GSRenderer::compilation_task_run(CompilationTask &state)
 		if (!retro_atomic_load_acquire_int(&compilation_tasks_active))
 			break;
 		Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
-			? Vulkan::CommandBuffer::build_compute_pipeline(
-					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
-			: Vulkan::CommandBuffer::build_graphics_pipeline(
-					device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+			? granite_pipeline_compile_build_compute(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD)
+			: granite_pipeline_compile_build_graphics(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD);
 		if (built.pipeline != VK_NULL_HANDLE)
 			device->hand_over_pipeline(state.builder, task.program, task.hash, built);
 	}
@@ -575,8 +570,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	retro_atomic_store_release_int(&compilation_tasks_active, 1);
 
 	{
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		granite_cmdbuf_set_program(cmd->get_state(), ubershader_program);
+		granite_cmdbuf *cmd = device->request_command_buffer();
+		granite_cmdbuf_set_program(cmd, ubershader_program);
 		Vulkan::DeferredPipelineCompile deferred = {};
 
 		/* The native rate, which a pass that cannot super-sample drops
@@ -593,8 +588,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		// the pass asks for.
 		std::vector<pgs_ubershader_variant> variants(PGS_UBERSHADER_VARIANTS_MAX);
 
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xff);
-		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), true);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0xff);
+		granite_cmdbuf_enable_subgroup_size_control(cmd, true);
 
 		/* Each rate with the subgroup size its shading pass asks for. */
 		for (r = 0; r < num_rates; r++)
@@ -602,9 +597,9 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			const struct pgs_sampling_rate *rates = &sampling_rates[r];
 			const uint32_t minimum_subgroup_size_log2 = rates->sample_x + rates->sample_y;
 			if (device->supports_subgroup_size_log2(true, 6, 6))
-				granite_cmdbuf_set_subgroup_size_log2(cmd->get_state(), true, 6, 6);
+				granite_cmdbuf_set_subgroup_size_log2(cmd, true, 6, 6);
 			else if (device->supports_subgroup_size_log2(true, minimum_subgroup_size_log2, 6))
-				granite_cmdbuf_set_subgroup_size_log2(cmd->get_state(), true, minimum_subgroup_size_log2, 6);
+				granite_cmdbuf_set_subgroup_size_log2(cmd, true, minimum_subgroup_size_log2, 6);
 			else
 				continue;
 
@@ -613,8 +608,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			for (uint32_t v = 0; v < num_variants; v++)
 			{
 				for (uint32_t c = 0; c < 8; c++)
-					granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
-				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+					granite_cmdbuf_set_spec_constant(cmd, c, variants[v].spec[c]);
+				granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 				/* (the plain variants, which nearly every draw takes, are waited for) */
 				(variants[v].small ? small_tasks : tasks).push_back(deferred);
 			}
@@ -624,22 +619,22 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			 * subgroup size: whatever variant a pass needs draws at once. */
 			if (ubershader_dynamic)
 			{
-				granite_cmdbuf_set_program(cmd->get_state(), ubershader_dynamic);
-				granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), PGS_DYNAMIC_SPEC_MASK);
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, rates->sample_x);
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, rates->sample_y);
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 4, vram_size - 1);
-				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+				granite_cmdbuf_set_program(cmd, ubershader_dynamic);
+				granite_cmdbuf_set_spec_constant_mask(cmd, PGS_DYNAMIC_SPEC_MASK);
+				granite_cmdbuf_set_spec_constant(cmd, 0, rates->sample_x);
+				granite_cmdbuf_set_spec_constant(cmd, 1, rates->sample_y);
+				granite_cmdbuf_set_spec_constant(cmd, 4, vram_size - 1);
+				granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 				small_tasks.push_back(deferred);
 				if (rates->sample_y != 0)
 				{
-					granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, 0);
-					granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, 0);
-					granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+					granite_cmdbuf_set_spec_constant(cmd, 0, 0);
+					granite_cmdbuf_set_spec_constant(cmd, 1, 0);
+					granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 					small_tasks.push_back(deferred);
 				}
-				granite_cmdbuf_set_program(cmd->get_state(), ubershader_program);
-				granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xff);
+				granite_cmdbuf_set_program(cmd, ubershader_program);
+				granite_cmdbuf_set_spec_constant_mask(cmd, 0xff);
 			}
 		}
 
@@ -648,21 +643,21 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		granite_cmdbuf_set_program(cmd->get_state(), vram_copy_program);
+		granite_cmdbuf *cmd = device->request_command_buffer();
+		granite_cmdbuf_set_program(cmd, vram_copy_program);
 
 		// Every format's host transfer and local copy, first pass and copy (pgs_prebuild.c);
 		// waited for, as the first frames upload and copy.
 		pgs_pipeline_variant variants[PGS_COPY_VARIANTS_MAX];
 		const uint32_t num_variants = pgs_copy_variants(vram_size - 1, can_potentially_super_sample(),
 		                                                VRAM_COPY_SOURCE_DYNAMIC, variants);
-		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x7f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd, false);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0x7f);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
 			for (uint32_t c = 0; c < 7; c++)
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+				granite_cmdbuf_set_spec_constant(cmd, c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -671,9 +666,9 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0xf);
+		granite_cmdbuf *cmd = device->request_command_buffer();
+		granite_cmdbuf_enable_subgroup_size_control(cmd, false);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0xf);
 
 		// Every format with its palette's, reading a page or all memory, on both builds,
 		// with indirection or without (pgs_prebuild.c).
@@ -681,10 +676,10 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		const uint32_t num_variants = pgs_upload_variants(PageSize - 1, vram_size - 1, variants);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			granite_cmdbuf_set_program(cmd->get_state(), upload_programs[variants[v].program]);
+			granite_cmdbuf_set_program(cmd, upload_programs[variants[v].program]);
 			for (uint32_t c = 0; c < 4; c++)
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+				granite_cmdbuf_set_spec_constant(cmd, c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -693,10 +688,10 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 
 	{
 		Vulkan::DeferredPipelineCompile deferred = {};
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
-		granite_cmdbuf_set_program(cmd->get_state(), binning_program);
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x1f);
-		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), true);
+		granite_cmdbuf *cmd = device->request_command_buffer();
+		granite_cmdbuf_set_program(cmd, binning_program);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0x1f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd, true);
 
 		// Flat and hierarchical, native and super-sampled, every shared size, feedback or
 		// not (pgs_prebuild.c).
@@ -704,10 +699,10 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		const uint32_t num_variants = pgs_binning_variants(variants);
 		for (uint32_t v = 0; v < num_variants; v++)
 		{
-			set_hierarchical_binning_subgroup_config(cmd->get_state(), variants[v].program);
+			set_hierarchical_binning_subgroup_config(cmd, variants[v].program);
 			for (uint32_t c = 1; c < 5; c++)
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), c, variants[v].spec[c]);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+				granite_cmdbuf_set_spec_constant(cmd, c, variants[v].spec[c]);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
 		}
 
@@ -787,7 +782,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 			static const uint32_t super_samples[] = { 1, 4, 8, 16, 32 };
 			const uint32_t max_super_samples = can_potentially_super_sample()
 				? uint32_t(get_max_supported_super_sampling()) : 1u;
-			Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
+			granite_cmdbuf *cmd = device->request_command_buffer();
 			Vulkan::DeferredPipelineCompile deferred = {};
 			unsigned promoted, s, f;
 
@@ -795,39 +790,39 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 				for (s = 0; s < 5 && super_samples[s] <= max_super_samples; s++)
 					for (f = 0; f < 4; f++)
 					{
-						granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
-						granite_cmdbuf_set_program(cmd->get_state(), sample_quad[promoted]);
-						granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x7);
-						granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, psms[f]);
-						granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, vram_size - 1);
-						granite_cmdbuf_set_spec_constant(cmd->get_state(), 2, super_samples[s]);
-						granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
+						granite_cmdbuf_set_opaque_sprite_state(cmd);
+						granite_cmdbuf_set_program(cmd, sample_quad[promoted]);
+						granite_cmdbuf_set_spec_constant_mask(cmd, 0x7);
+						granite_cmdbuf_set_spec_constant(cmd, 0, psms[f]);
+						granite_cmdbuf_set_spec_constant(cmd, 1, vram_size - 1);
+						granite_cmdbuf_set_spec_constant(cmd, 2, super_samples[s]);
+						granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, &*pass);
 						scanout_tasks.push_back(deferred);
 					}
 
-			granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
-			granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
-			granite_cmdbuf_set_program(cmd->get_state(), blit_quad);
-			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
+			granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+			granite_cmdbuf_set_opaque_sprite_state(cmd);
+			granite_cmdbuf_set_program(cmd, blit_quad);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
-			granite_cmdbuf_set_blend_enable(cmd->get_state(), true);
-			granite_cmdbuf_set_blend_op(cmd->get_state(), VK_BLEND_OP_ADD, VK_BLEND_OP_ADD);
-			granite_cmdbuf_set_blend_factors(cmd->get_state(), VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+			granite_cmdbuf_set_blend_enable(cmd, true);
+			granite_cmdbuf_set_blend_op(cmd, VK_BLEND_OP_ADD, VK_BLEND_OP_ADD);
+			granite_cmdbuf_set_blend_factors(cmd, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
 			                       VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ZERO);
-			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
 			{
 				static const float no_alp[4] = {};
-				granite_cmdbuf_set_blend_factors(cmd->get_state(), VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
+				granite_cmdbuf_set_blend_factors(cmd, VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE,
 				                       VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA, VK_BLEND_FACTOR_ZERO);
-				granite_cmdbuf_set_dynamic_blend_constants(cmd->get_state(), no_alp);
-				granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
+				granite_cmdbuf_set_dynamic_blend_constants(cmd, no_alp);
+				granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, &*pass);
 				scanout_tasks.push_back(deferred);
 			}
 
-			granite_cmdbuf_set_opaque_sprite_state(cmd->get_state());
-			granite_cmdbuf_set_program(cmd->get_state(), weave_quad);
-			granite_cmdbuf_extract_graphics_pipeline_state(cmd->get_state(), &deferred, &*pass);
+			granite_cmdbuf_set_opaque_sprite_state(cmd);
+			granite_cmdbuf_set_program(cmd, weave_quad);
+			granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, &*pass);
 			scanout_tasks.push_back(deferred);
 			device->submit_discard(cmd);
 		}
@@ -839,62 +834,62 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	 * and super-sampled copies; the qword clears; the single-sample
 	 * heuristic; CLUT writes; texture analysis; EXTWRITE. */
 	{
-		Vulkan::CommandBufferHandle cmd = device->request_command_buffer();
+		granite_cmdbuf *cmd = device->request_command_buffer();
 		Vulkan::DeferredPipelineCompile deferred = {};
 		const uint32_t rates[2][2] = { { 0, 0 }, { sampling_rate_x_log2, sampling_rate_y_log2 } };
 		static const uint8_t arrays[5][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 1, 0, 1 }, { 1, 1, 1 } };
 		unsigned r, a;
 
-		granite_cmdbuf_enable_subgroup_size_control(cmd->get_state(), false);
-		granite_cmdbuf_set_program(cmd->get_state(), triangle_setup_program);
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0x1f);
+		granite_cmdbuf_enable_subgroup_size_control(cmd, false);
+		granite_cmdbuf_set_program(cmd, triangle_setup_program);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0x1f);
 		for (r = 0; r < (rate ? 2u : 1u); r++)
 			for (a = 0; a < 5; a++)
 			{
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, rates[r][0]);
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, rates[r][1]);
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 2, uint32_t(arrays[a][0]));
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 3, uint32_t(arrays[a][1]));
-				granite_cmdbuf_set_spec_constant(cmd->get_state(), 4, uint32_t(arrays[a][2]));
-				granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+				granite_cmdbuf_set_spec_constant(cmd, 0, rates[r][0]);
+				granite_cmdbuf_set_spec_constant(cmd, 1, rates[r][1]);
+				granite_cmdbuf_set_spec_constant(cmd, 2, uint32_t(arrays[a][0]));
+				granite_cmdbuf_set_spec_constant(cmd, 3, uint32_t(arrays[a][1]));
+				granite_cmdbuf_set_spec_constant(cmd, 4, uint32_t(arrays[a][2]));
+				granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 				small_tasks.push_back(deferred);
 			}
 
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 0);
 		if (use_bda)
 		{
-			granite_cmdbuf_set_program(cmd->get_state(), shaders.qword_clear);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+			granite_cmdbuf_set_program(cmd, shaders.qword_clear);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
-			granite_cmdbuf_set_program(cmd->get_state(), shaders.sampler_feedback);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+			granite_cmdbuf_set_program(cmd, shaders.sampler_feedback);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
 		}
 
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 1);
-		granite_cmdbuf_set_program(cmd->get_state(), single_sample_program);
-		granite_cmdbuf_set_spec_constant(cmd->get_state(),
+		granite_cmdbuf_set_spec_constant_mask(cmd, 1);
+		granite_cmdbuf_set_program(cmd, single_sample_program);
+		granite_cmdbuf_set_spec_constant(cmd,
 				0, std::min<uint32_t>(512u, device->get_gpu_properties().limits.maxComputeWorkGroupSize[0]));
-		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+		granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 		small_tasks.push_back(deferred);
-		granite_cmdbuf_set_program(cmd->get_state(), clut_write_program);
-		granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, vram_size - 1);
-		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+		granite_cmdbuf_set_program(cmd, clut_write_program);
+		granite_cmdbuf_set_spec_constant(cmd, 0, vram_size - 1);
+		granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 		small_tasks.push_back(deferred);
 
 		if (rr5_mirror_program)
 		{
-			granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 0);
-			granite_cmdbuf_set_program(cmd->get_state(), rr5_mirror_program);
-			granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+			granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+			granite_cmdbuf_set_program(cmd, rr5_mirror_program);
+			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			small_tasks.push_back(deferred);
 		}
 
-		granite_cmdbuf_set_spec_constant_mask(cmd->get_state(), 3);
-		granite_cmdbuf_set_program(cmd->get_state(), shaders.extwrite);
-		granite_cmdbuf_set_spec_constant(cmd->get_state(), 0, vram_size - 1);
-		granite_cmdbuf_set_spec_constant(cmd->get_state(), 1, uint32_t(can_potentially_super_sample()));
-		granite_cmdbuf_extract_pipeline_state(cmd->get_state(), &deferred);
+		granite_cmdbuf_set_spec_constant_mask(cmd, 3);
+		granite_cmdbuf_set_program(cmd, shaders.extwrite);
+		granite_cmdbuf_set_spec_constant(cmd, 0, vram_size - 1);
+		granite_cmdbuf_set_spec_constant(cmd, 1, uint32_t(can_potentially_super_sample()));
+		granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 		small_tasks.push_back(deferred);
 		device->submit_discard(cmd);
 	}
@@ -1006,10 +1001,8 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		{
 			const Vulkan::DeferredPipelineCompile &task = small_compile_tasks[k];
 			Vulkan::Pipeline built = task.program->shaders[GRANITE_SHADER_STAGE_COMPUTE]
-				? Vulkan::CommandBuffer::build_compute_pipeline(
-						device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread)
-				: Vulkan::CommandBuffer::build_graphics_pipeline(
-						device, task, Vulkan::CommandBuffer::CompileMode::AsyncThread);
+				? granite_pipeline_compile_build_compute(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD)
+				: granite_pipeline_compile_build_graphics(&device->get_pipeline_builder(), &task, GRANITE_COMPILE_ASYNC_THREAD);
 			/* (staged as a builder's are, so the first use takes it and
 			 * records it for the next session as before) */
 			if (built.pipeline != VK_NULL_HANDLE)
@@ -1320,7 +1313,7 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 		while (num_spare_pools < SPARE_POOLS)
 		{
 			spare_pools[num_spare_pools] = device->create_bindless_descriptor_pool(
-					Vulkan::BindlessResourceType::Image, 1, Vulkan::VULKAN_NUM_BINDINGS_BINDLESS_VARYING);
+					1, Vulkan::VULKAN_NUM_BINDINGS_BINDLESS_VARYING);
 			if (!spare_pools[num_spare_pools])
 				break;
 			num_spare_pools++;
@@ -1376,21 +1369,21 @@ pgs_scratch_host GSRenderer::scratch_host()
 	                          VkDeviceSize size) -> void * {
 		GSRenderer *r = static_cast<GSRenderer *>(self);
 		const bool first_command = !r->async_transfer_cmd;
-		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
+		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::QUEUE_INDEX_TRANSFER);
 		if (first_command)
-			granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AsyncTransfer", nullptr);
-		return granite_cmdbuf_update_buffer(r->async_transfer_cmd->get_state(), &*buffer, offset, size);
+			granite_cmdbuf_begin_region(r->async_transfer_cmd, "AsyncTransfer", nullptr);
+		return granite_cmdbuf_update_buffer(r->async_transfer_cmd, &*buffer, offset, size);
 	};
 	host.transfer_copy = [](void *self, granite_buffer_handle *dst, granite_buffer_handle *src, VkDeviceSize offset,
 	                        VkDeviceSize size) {
 		GSRenderer *r = static_cast<GSRenderer *>(self);
 		const bool first_command = !r->async_transfer_cmd;
-		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
+		r->ensure_command_buffer(r->async_transfer_cmd, Vulkan::QUEUE_INDEX_TRANSFER);
 		if (first_command)
-			granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AsyncTransfer", nullptr);
-		granite_cmdbuf_begin_region(r->async_transfer_cmd->get_state(), "AttributeFlush", nullptr);
-		granite_cmdbuf_copy_buffer(r->async_transfer_cmd->get_state(), &*dst, offset, &*src, offset, size);
-		granite_cmdbuf_end_region(r->async_transfer_cmd->get_state());
+			granite_cmdbuf_begin_region(r->async_transfer_cmd, "AsyncTransfer", nullptr);
+		granite_cmdbuf_begin_region(r->async_transfer_cmd, "AttributeFlush", nullptr);
+		granite_cmdbuf_copy_buffer(r->async_transfer_cmd, &*dst, offset, &*src, offset, size);
+		granite_cmdbuf_end_region(r->async_transfer_cmd);
 	};
 	host.user = this;
 	host.retired = &retired_scratch;
@@ -1472,6 +1465,27 @@ GSRenderer::~GSRenderer()
 	pgs_upload_queue_free(&texture_uploads);
 	release_scratch_arenas();
 	release_lut_views();
+	release_bindless_pools();
+}
+
+/* The bindless pools the renderer holds, back to the device (their
+ * VkDescriptorPools destroyed once the GPU is done). */
+void GSRenderer::release_bindless_pools()
+{
+	if (!device)
+		return;
+	device->release_bindless_pool(bindless_allocator);
+	bindless_allocator = nullptr;
+	while (!exhausted_descriptor_pools.empty())
+	{
+		device->release_bindless_pool(exhausted_descriptor_pools.front().exhausted_pool);
+		exhausted_descriptor_pools.pop();
+	}
+	while (num_spare_pools)
+	{
+		device->release_bindless_pool(spare_pools[--num_spare_pools]);
+		spare_pools[num_spare_pools] = nullptr;
+	}
 }
 
 /* The scratch arenas' references (pgs_scratch.c) let go. */
@@ -1547,7 +1561,7 @@ void GSRenderer::flush_qword_clears()
 
 	if (!use_bda)
 	{
-		const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd->get_state());
+		const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd);
 		pgs_dispatch_qword_fills(&ctx, qword_fills.data(), qword_fills.size());
 		for (const QwordFill &fill : qword_fills)
 			granite_buffer_release(const_cast<granite_buffer_handle *>(fill.buffer));
@@ -1557,7 +1571,7 @@ void GSRenderer::flush_qword_clears()
 
 	uint32_t count = qword_clears.size();
 	VkDeviceSize offset = allocate_device_scratch(count * sizeof(qword_clears.front()), buffers.rebar_scratch, qword_clears.data());
-	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd->get_state());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(clear_cmd);
 	pgs_dispatch_qword_clears(&ctx, shaders.qword_clear, buffers.rebar_scratch.buffer, offset, count,
 	                          device->get_gpu_properties().limits.maxComputeWorkGroupCount[0]);
 	qword_clears.clear();
@@ -1587,16 +1601,16 @@ void GSRenderer::flush_submit(uint64_t value)
 	if (async_transfer_cmd)
 	{
 		Vulkan::Semaphore sem = {};
-		granite_cmdbuf_end_region(async_transfer_cmd->get_state());
+		granite_cmdbuf_end_region(async_transfer_cmd);
 		device->submit(async_transfer_cmd, 1, &sem);
-		device->add_wait_semaphore(Vulkan::CommandBuffer::Type::Generic, std::move(sem),
+		device->add_wait_semaphore(Vulkan::QUEUE_INDEX_GRAPHICS, std::move(sem),
 		                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, true);
 	}
 
 	if (clear_cmd)
 	{
 		/* Without buffer device address the clears were fills. */
-		granite_cmdbuf_barrier(clear_cmd->get_state(), use_bda ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT :
+		granite_cmdbuf_barrier(clear_cmd, use_bda ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT :
 		                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
 		                   use_bda ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT :
 		                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -1604,13 +1618,13 @@ void GSRenderer::flush_submit(uint64_t value)
 		                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
 		                   VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
 
-		granite_cmdbuf_end_region(clear_cmd->get_state());
+		granite_cmdbuf_end_region(clear_cmd);
 		device->submit(clear_cmd);
 	}
 
 	if (triangle_setup_cmd)
 	{
-		granite_cmdbuf_barrier(triangle_setup_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(triangle_setup_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
 		                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
 		                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
@@ -1620,14 +1634,14 @@ void GSRenderer::flush_submit(uint64_t value)
 
 	if (heuristic_cmd)
 	{
-		granite_cmdbuf_barrier(heuristic_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(heuristic_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 		device->submit(heuristic_cmd);
 	}
 
 	if (binning_cmd)
 	{
-		granite_cmdbuf_barrier(binning_cmd->get_state(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		granite_cmdbuf_barrier(binning_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
 		                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
 		device->submit(binning_cmd);
@@ -1644,7 +1658,7 @@ void GSRenderer::flush_submit(uint64_t value)
 			wait_timeline(value - MaxSubmitFences);
 		if (value > MaxSubmitFences)
 			device->get_device_table().vkResetFences(device->get_device(), 1, &submit_fences[slot]);
-		device->submit_empty_signal(Vulkan::CommandBuffer::Type::Generic, submit_fences[slot]);
+		device->submit_empty_signal(Vulkan::QUEUE_INDEX_GRAPHICS, submit_fences[slot]);
 	}
 
 	if (value)
@@ -1652,7 +1666,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		if (timeline.semaphore)
 		{
 			Vulkan::Semaphore binary = device->request_timeline_semaphore_as_binary(timeline, value);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
+			device->submit_empty(Vulkan::QUEUE_INDEX_GRAPHICS, &binary);
 		}
 		retro_atomic_store_release_64(&last_submitted_timeline, int64_t(value));
 		retro_eventcount_notify(&submitted_event);
@@ -1670,7 +1684,7 @@ void GSRenderer::flush_submit(uint64_t value)
 		{
 			Vulkan::Semaphore binary =
 					device->request_timeline_semaphore_as_binary(descriptor_timeline, next_descriptor_timeline_signal++);
-			device->submit_empty(Vulkan::CommandBuffer::Type::Generic, &binary);
+			device->submit_empty(Vulkan::QUEUE_INDEX_GRAPHICS, &binary);
 		}
 	}
 
@@ -1698,8 +1712,8 @@ void GSRenderer::recycle_image_handle(Vulkan::ImageHandle image)
 Vulkan::ImageHandle GSRenderer::copy_cached_texture(const Vulkan::Image &img, const VkRect2D &rect,
                                                     Vulkan::ImageHandle previous)
 {
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 
 	granite_image_info info = img.state.info;
 	info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1926,8 +1940,8 @@ void GSRenderer::flush_host_vram_copy(uint32_t *block_masks, size_t num_words)
 	}
 
 	bool first_command = !async_transfer_cmd;
-	ensure_command_buffer(async_transfer_cmd, Vulkan::CommandBuffer::Type::AsyncTransfer);
-	granite_cmdbuf *cmd = async_transfer_cmd->get_state();
+	ensure_command_buffer(async_transfer_cmd, Vulkan::QUEUE_INDEX_TRANSFER);
+	granite_cmdbuf *cmd = async_transfer_cmd;
 
 	if (first_command)
 		granite_cmdbuf_begin_region(cmd, "AsyncTransfer", nullptr);
@@ -1961,8 +1975,8 @@ void GSRenderer::flush_readback(uint32_t *page_masks, size_t num_words)
 		return;
 	}
 
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 
 	granite_cmdbuf_begin_region(cmd, "flush-readback", nullptr);
 
@@ -1977,30 +1991,35 @@ void GSRenderer::flush_readback(uint32_t *page_masks, size_t num_words)
 	check_flush_stats();
 }
 
-void GSRenderer::ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan::CommandBuffer::Type type)
+void GSRenderer::ensure_command_buffer(granite_cmdbuf *&cmd, Vulkan::QueueIndices type)
 {
 	if (!cmd)
 		cmd = device->request_command_buffer(type);
 }
 
-Vulkan::BindlessDescriptorPoolHandle GSRenderer::get_bindless_pool()
+granite_bindless_pool *GSRenderer::get_bindless_pool()
 {
 	/* Without timeline semaphores a pool's value is the main timeline's. */
 	uint64_t progress = descriptor_timeline.semaphore ? query_timeline(descriptor_timeline) : query_timeline();
 
 	if (!exhausted_descriptor_pools.empty() && progress >= exhausted_descriptor_pools.front().timeline)
 	{
-		Vulkan::BindlessDescriptorPoolHandle ret = std::move(exhausted_descriptor_pools.front().exhausted_pool);
+		granite_bindless_pool *ret = exhausted_descriptor_pools.front().exhausted_pool;
 		exhausted_descriptor_pools.pop();
-		ret->reset();
+		if (ret)
+			granite_bindless_pool_reset(ret);
 		return ret;
 	}
 	else if (num_spare_pools)
-		return std::move(spare_pools[--num_spare_pools]);
+	{
+		granite_bindless_pool *ret = spare_pools[--num_spare_pools];
+		spare_pools[num_spare_pools] = nullptr;
+		return ret;
+	}
 	else
 	{
 		/* One set a pool, the render passes' texture ranges within it. */
-		return device->create_bindless_descriptor_pool(Vulkan::BindlessResourceType::Image, 1,
+		return device->create_bindless_descriptor_pool(1,
 		                                               Vulkan::VULKAN_NUM_BINDINGS_BINDLESS_VARYING);
 	}
 }
@@ -2011,9 +2030,9 @@ pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 {
 	pgs_bind_ctx ctx;
 	ctx.dispatch = &ds;
-	ctx.triangle_setup = triangle_setup_cmd ? triangle_setup_cmd->get_state() : nullptr;
-	ctx.heuristic = heuristic_cmd ? heuristic_cmd->get_state() : nullptr;
-	ctx.binning = binning_cmd ? binning_cmd->get_state() : nullptr;
+	ctx.triangle_setup = triangle_setup_cmd ? triangle_setup_cmd : nullptr;
+	ctx.heuristic = heuristic_cmd ? heuristic_cmd : nullptr;
+	ctx.binning = binning_cmd ? binning_cmd : nullptr;
 	ctx.has_16bit = has_16bit;
 	ctx.has_indexing = has_indexing;
 	ctx.scratch_alloc = [](void *self, VkDeviceSize size, const granite_buffer_handle **buffer) -> VkDeviceSize {
@@ -2035,14 +2054,15 @@ pgs_bind_ctx GSRenderer::bind_ctx(const pgs_dispatch_ctx &ds)
 		{
 			/* Without timeline semaphores: the next value submitted, which
 			 * follows every use of the pool. */
-			r->exhausted_descriptor_pools.push({ std::move(r->bindless_allocator), r->descriptor_timeline.semaphore ?
-					r->next_descriptor_timeline_signal :
-					uint64_t(retro_atomic_load_relaxed_64(&r->last_submitted_timeline)) + 1 });
+			/* (one pushed out for room goes, destroyed when the GPU is done) */
+			r->device->release_bindless_pool(r->exhausted_descriptor_pools.push({ r->bindless_allocator,
+					r->descriptor_timeline.semaphore ? r->next_descriptor_timeline_signal :
+					uint64_t(retro_atomic_load_relaxed_64(&r->last_submitted_timeline)) + 1 }));
 			r->bindless_allocator = r->get_bindless_pool();
 		}
 		else if (!r->bindless_allocator)
 			r->bindless_allocator = r->get_bindless_pool();
-		return r->bindless_allocator ? r->bindless_allocator->get_state() : nullptr;
+		return r->bindless_allocator;
 	};
 	ctx.user = this;
 	ctx.fixed_rcp_lut = &buffers.fixed_rcp_lut_view;
@@ -2196,8 +2216,8 @@ void GSRenderer::materialize_rr5_native_view(uint32_t source_page, uint32_t dest
 {
 	uint32_t push[5] = { source_page, destination_page, width, width == 720 ? 12u : 10u, depth_mode };
 	flush_transfer();
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 	granite_cmdbuf_enable_subgroup_size_control(cmd, false);
@@ -2214,8 +2234,8 @@ void GSRenderer::materialize_rr5_native_view(uint32_t source_page, uint32_t dest
 void GSRenderer::copy_rr5_wrapped_depth(unsigned preserve)
 {
 	flush_transfer();
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
 	granite_cmdbuf_copy_buffer(cmd, preserve ? rr5_depth_spill.get() : buffers.gpu.get(), 0,
@@ -2257,9 +2277,9 @@ void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_re
 			 * source cannot start before its scratch: it keeps the room. */
 			if (use_bda)
 				host_base = first;
-			ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
+			ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 			stats.allocated_scratch_memory += desc.host_data_size - host_base;
-			alloc = direct_cmd->request_scratch_buffer_memory(desc.host_data_size - host_base);
+			alloc = Vulkan::request_scratch_buffer_memory(direct_cmd, desc.host_data_size - host_base);
 			memcpy(alloc.host + (first - host_base), static_cast<const uint8_t *>(desc.host_data) + first,
 			       desc.host_data_size - first);
 		}
@@ -2314,7 +2334,7 @@ static const char *reason_to_str(FlushReason reason)
 void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
                                  uint32_t base_primitive, uint32_t num_primitives)
 {
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	granite_cmdbuf *cmd = direct_cmd;
 	{
 		const pgs_dispatch_ctx ds = dispatch_ctx(cmd);
 		const pgs_bind_ctx bc = bind_ctx(ds);
@@ -2328,12 +2348,12 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 
 	if (device->consumes_debug_markers())
 	{
-		begin_region(binning_cmd->get_state(), "Binning %u[%u] [%u, %u)", rp.label_key,
+		begin_region(binning_cmd, "Binning %u[%u] [%u, %u)", rp.label_key,
 		             instance, base_primitive, base_primitive + num_primitives);
 	}
-	dispatch_binning(binning_cmd->get_state(), rp, instance, base_primitive, num_primitives);
+	dispatch_binning(binning_cmd, rp, instance, base_primitive, num_primitives);
 	if (device->consumes_debug_markers())
-		granite_cmdbuf_end_region(binning_cmd->get_state());
+		granite_cmdbuf_end_region(binning_cmd);
 
 	if (device->consumes_debug_markers())
 	{
@@ -2478,9 +2498,9 @@ void GSRenderer::ensure_clear_cmd()
 {
 	// Attempted async compute here for binning, etc, but it's not very useful in practice.
 	bool first_clear_cmd = !clear_cmd;
-	ensure_command_buffer(clear_cmd, Vulkan::CommandBuffer::Type::Generic);
+	ensure_command_buffer(clear_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 	if (first_clear_cmd)
-		granite_cmdbuf_begin_region(clear_cmd->get_state(), "clear-memory", nullptr);
+		granite_cmdbuf_begin_region(clear_cmd, "clear-memory", nullptr);
 }
 
 void GSRenderer::flush_rendering(const RenderPass &rp)
@@ -2491,21 +2511,21 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 
 	ensure_clear_cmd();
 
-	ensure_command_buffer(triangle_setup_cmd, Vulkan::CommandBuffer::Type::Generic);
+	ensure_command_buffer(triangle_setup_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 	bool needs_single_sample_heuristic = false;
 	for (uint32_t i = 0; i < rp.num_instances; i++)
 	{
 		if (rp.instances[i].sampling_rate_y_log2 != 0)
 		{
-			ensure_command_buffer(heuristic_cmd, Vulkan::CommandBuffer::Type::Generic);
+			ensure_command_buffer(heuristic_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 			needs_single_sample_heuristic = true;
 			break;
 		}
 	}
 
-	ensure_command_buffer(binning_cmd, Vulkan::CommandBuffer::Type::Generic);
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(binning_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 
 	granite_constant_range tex_infos, states;
 	{
@@ -2526,28 +2546,28 @@ void GSRenderer::flush_rendering(const RenderPass &rp)
 	}
 
 	if (device->consumes_debug_markers())
-		begin_region(triangle_setup_cmd->get_state(), "TriangleSetup %u", rp.label_key);
-	dispatch_triangle_setup(triangle_setup_cmd->get_state(), rp);
+		begin_region(triangle_setup_cmd, "TriangleSetup %u", rp.label_key);
+	dispatch_triangle_setup(triangle_setup_cmd, rp);
 	if (device->consumes_debug_markers())
-		granite_cmdbuf_end_region(triangle_setup_cmd->get_state());
+		granite_cmdbuf_end_region(triangle_setup_cmd);
 
 	if (needs_single_sample_heuristic)
 	{
 		if (device->consumes_debug_markers())
-			begin_region(heuristic_cmd->get_state(), "Heuristic %u", rp.label_key);
-		dispatch_single_sample_heuristic(heuristic_cmd->get_state(), rp);
+			begin_region(heuristic_cmd, "Heuristic %u", rp.label_key);
+		dispatch_single_sample_heuristic(heuristic_cmd, rp);
 		if (device->consumes_debug_markers())
-			granite_cmdbuf_end_region(heuristic_cmd->get_state());
+			granite_cmdbuf_end_region(heuristic_cmd);
 	}
 	indirect_single_sample_heuristic = {};
 
 	if (!texture_analysis.empty())
 	{
 		if (device->consumes_debug_markers())
-			begin_region(binning_cmd->get_state(), "Texture analysis %u", rp.label_key);
-		dispatch_texture_analysis(binning_cmd->get_state(), rp, states, tex_infos);
+			begin_region(binning_cmd, "Texture analysis %u", rp.label_key);
+		dispatch_texture_analysis(binning_cmd, rp, states, tex_infos);
 		if (device->consumes_debug_markers())
-			granite_cmdbuf_end_region(binning_cmd->get_state());
+			granite_cmdbuf_end_region(binning_cmd);
 		texture_analysis.clear();
 	}
 
@@ -2814,7 +2834,7 @@ void GSRenderer::flush_palette_upload()
 	if (palette_uploads.empty())
 		return;
 
-	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd->get_state());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd);
 	pgs_dispatch_palette_upload(&ctx, clut_write_program, palette_uploads.data(), uint32_t(palette_uploads.size()),
 	                            base_clut_instance, CLUTInstances);
 
@@ -2826,9 +2846,9 @@ void GSRenderer::flush_cache_upload()
 {
 	tracker.clear_cache_pages();
 
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 	flush_palette_upload();
-	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd->get_state());
+	const pgs_dispatch_ctx ctx = dispatch_ctx(direct_cmd);
 	pgs_upload_queue_flush(&texture_uploads, &ctx, upload_programs);
 }
 
@@ -2845,8 +2865,8 @@ void GSRenderer::flush_transfer()
 	if (pending_copies.empty())
 		return;
 
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 
 	granite_cmdbuf_begin_region(cmd, "vram-copy", nullptr);
 
@@ -3067,8 +3087,8 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 		return {};
 
 	// Assume that all pending operations have been flushed.
-	ensure_command_buffer(direct_cmd, Vulkan::CommandBuffer::Type::Generic);
-	granite_cmdbuf *cmd = direct_cmd->get_state();
+	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
+	granite_cmdbuf *cmd = direct_cmd;
 
 	granite_cmdbuf_begin_region(cmd, "vsync", nullptr);
 

@@ -24,7 +24,6 @@
 
 #include "image_make.h"
 #include "hash.h"
-#include "object_pool.hpp"
 #include "vulkan_headers.h"
 #include "object_cache.h"
 #include "granite_limits.h"
@@ -47,84 +46,10 @@ typedef granite_set_layout DescriptorSetLayout;
 static const unsigned VULKAN_NUM_SETS_PER_POOL = GRANITE_SETS_PER_POOL;
 static const unsigned VULKAN_DESCRIPTOR_RING_SIZE = 16;
 
-/* The sets themselves: descriptor_set.c. These classes are their C++
- * face, their methods that need the device in device.cpp. */
+/* The sets themselves, and the bindless pools: descriptor_set.c. */
 
-class BindlessDescriptorPool;
 /* A descriptor set layout's allocator, cached (object_cache.h). */
 typedef granite_set_allocator DescriptorSetAllocator;
 typedef ::granite_image_handle Image; /* (image_make.h) */
-
-struct BindlessDescriptorPoolDeleter
-{
-	void operator()(BindlessDescriptorPool *pool);
-};
-
-struct BindlessDescriptorSet
-{
-	union Handle
-	{
-		VkDescriptorSet set;
-		VkDeviceSize offset;
-	} handle = {};
-
-	bool valid = false;
-
-	explicit operator bool() const { return valid; }
-};
-
-class BindlessDescriptorPool : public Util::IntrusivePtrEnabled<BindlessDescriptorPool, BindlessDescriptorPoolDeleter, HandleCounter>
-{
-public:
-	friend struct BindlessDescriptorPoolDeleter;
-	explicit BindlessDescriptorPool(Device *device, DescriptorSetAllocator *allocator, VkDescriptorPool pool,
-	                                uint32_t total_sets, uint32_t total_descriptors);
-	~BindlessDescriptorPool();
-	void operator=(const BindlessDescriptorPool &) = delete;
-	BindlessDescriptorPool(const BindlessDescriptorPool &) = delete;
-
-	void reset()
-	{
-		granite_bindless_pool_reset(&pool);
-	}
-	bool allocate_descriptors(unsigned count)
-	{
-		return granite_bindless_pool_allocate(&pool, count) != 0;
-	}
-	BindlessDescriptorSet get_descriptor_set() const
-	{
-		BindlessDescriptorSet set;
-		set.handle.set = pool.set;
-		set.valid = pool.set_valid != 0;
-		return set;
-	}
-	// The first descriptor of the range the last allocate_descriptors()
-	// took, as the shader indexes the set: the pool holds one set, every
-	// range at its own place in it.
-	uint32_t get_descriptor_base() const
-	{
-		return pool.descriptor_base;
-	}
-	void push_texture(const Image &image);
-	/* (the C state, for the recording in C) */
-	granite_bindless_pool *get_state()
-	{
-		return &pool;
-	}
-	void update()
-	{
-		granite_bindless_pool_update(&pool);
-	}
-
-private:
-	Device *device;
-	granite_bindless_pool pool;
-};
-using BindlessDescriptorPoolHandle = Util::IntrusivePtr<BindlessDescriptorPool>;
-
-enum class BindlessResourceType
-{
-	Image
-};
 
 }

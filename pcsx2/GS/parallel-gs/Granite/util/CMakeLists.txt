@@ -6,7 +6,6 @@ add_granite_internal_lib(granite-util
         logging.h
         hash.h
         intrusive.hpp
-        object_pool.hpp
         owned.hpp
         intrusive_hash_map.hpp
         thread_index.c thread_id.h

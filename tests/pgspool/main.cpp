@@ -26,7 +26,8 @@ extern "C" void granite_slot_pool_between_read_and_cas(void)
 		sthread_yield();
 }
 
-#include "object_pool.hpp"
+#include "slot_pool.h"
+#include <new>
 #include "deferred_list.h"
 
 namespace
@@ -40,7 +41,19 @@ struct Obj
 
 enum { THREADS = 4, SHARED = 16, LIVE = 20000 };
 
-Util::ThreadSafeObjectPool<Obj> s_pool;
+/* Objs in the slot pool's slots, as the device keeps its handles */
+struct ObjPool
+{
+	granite_slot_pool pool;
+	ObjPool() { granite_slot_pool_init(&pool, sizeof(Obj), alignof(Obj)); }
+	~ObjPool() { granite_slot_pool_clear(&pool); }
+	Obj *allocate(uint32_t id)
+	{
+		void *mem = granite_slot_pool_take(&pool);
+		return mem ? new(mem) Obj(id) : nullptr;
+	}
+	void free(Obj *o) { o->~Obj(); granite_slot_pool_give(&pool, o); }
+} s_pool;
 retro_atomic_ptr_t s_shared[SHARED];
 retro_atomic_int_t s_fails;
 int s_iters;

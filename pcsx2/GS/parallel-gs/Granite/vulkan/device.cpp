@@ -64,6 +64,17 @@ extern "C" void pcsx2_profile_pipeline_handover(void);
 
 using namespace Util;
 
+static_assert(GRANITE_NUM_BINDINGS == Vulkan::VULKAN_NUM_BINDINGS &&
+              GRANITE_PUSH_CONSTANT_SIZE == Vulkan::VULKAN_PUSH_CONSTANT_SIZE &&
+              GRANITE_NUM_DESCRIPTOR_SETS == Vulkan::VULKAN_NUM_DESCRIPTOR_SETS,
+              "descriptor_binder.h's limits are Granite's");
+static_assert(GRANITE_NUM_SHADER_STAGES == GRANITE_NUM_SHADER_STAGES_ALL &&
+              GRANITE_NUM_ATTACHMENTS == Vulkan::VULKAN_NUM_ATTACHMENTS &&
+              GRANITE_NUM_USER_SPEC_CONSTANTS == Vulkan::VULKAN_NUM_USER_SPEC_CONSTANTS,
+              "pipeline_build.h's limits are Granite's");
+static_assert(sizeof(granite_static_state) == 3 * sizeof(uint32_t),
+              "the static state is three words, hashed and recorded as they are");
+
 namespace Vulkan
 {
 Device::Device()
@@ -152,12 +163,12 @@ void Device::wait_timeline(const Semaphore &timeline, uint64_t value)
 	table->vkWaitSemaphores(device, &wait_info, UINT64_MAX);
 }
 
-void Device::add_wait_semaphore(CommandBuffer::Type type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush)
+void Device::add_wait_semaphore(QueueIndices type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush)
 {
 	VK_ASSERT(semaphore.signalled);
 
 	LOCK();
-	add_wait_semaphore_nolock(get_physical_queue_type(type), std::move(semaphore), stages, flush);
+	add_wait_semaphore_nolock(type, semaphore, stages, flush);
 }
 
 void Device::add_wait_semaphore_nolock(QueueIndices physical_type, Semaphore semaphore,
@@ -583,67 +594,58 @@ void Device::request_block(granite_buffer_block &block, VkDeviceSize size, bool 
 		LOGE("No room to keep a used upload block: let go early.\n");
 }
 
-void Device::submit(CommandBufferHandle &cmd, unsigned semaphore_count, Semaphore *semaphores)
+void Device::submit(granite_cmdbuf *&cmd, unsigned semaphore_count, Semaphore *semaphores)
 {
 	LOCK();
-	submit_nolock(std::move(cmd), semaphore_count, semaphores);
+	submit_nolock(cmd, semaphore_count, semaphores);
 }
 
-void Device::submit_and_sync_to_queues(CommandBufferHandle &cmd, uint32_t sync_to_queues)
+void Device::submit_and_sync_to_queues(granite_cmdbuf *&cmd, uint32_t sync_to_queues)
 {
 	LOCK();
 
-	auto type = cmd->get_command_buffer_type();
-	auto physical_type = get_physical_queue_type(type);
-
+	const unsigned physical_type = cmd->type;
 	granite_submitter_resolve_cycles(&submitter, &frame().state, physical_type, sync_to_queues);
-	submit_nolock(std::move(cmd), 0, nullptr);
+	submit_nolock(cmd, 0, nullptr);
 	granite_submitter_mark_sync(&submitter, physical_type, sync_to_queues);
 }
 
-void Device::submit_discard_nolock(CommandBufferHandle &cmd)
+void Device::submit_discard_nolock(granite_cmdbuf *&cmd)
 {
-
-	cmd->end();
-
-	cmd.reset();
+	granite_cmdbuf_end(cmd);
+	granite_slot_pool_give(&handle_pool.command_buffers, cmd);
+	cmd = nullptr;
 	decrement_frame_counter_nolock();
 }
 
-void Device::submit_discard(CommandBufferHandle &cmd)
+void Device::submit_discard(granite_cmdbuf *&cmd)
 {
 	LOCK();
 	submit_discard_nolock(cmd);
 }
 
-QueueIndices Device::get_physical_queue_type(CommandBuffer::Type queue_type) const
+void Device::submit_nolock(granite_cmdbuf *&cmd, unsigned semaphore_count, Semaphore *semaphores)
 {
-	// Enums match.
-	return QueueIndices(queue_type);
-}
-
-void Device::submit_nolock(CommandBufferHandle cmd, unsigned semaphore_count, Semaphore *semaphores)
-{
-	auto type = cmd->get_command_buffer_type();
-	auto physical_type = get_physical_queue_type(type);
+	const unsigned physical_type = cmd->type;
 
 	/* (ended: only its VkCommandBuffer is needed to submit it, and the
-	 * object goes back to the pool) */
-	cmd->end();
-	granite_frame_push_submission(&frame().state, physical_type, cmd->get_command_buffer());
-	cmd.reset();
+	 * slot goes back to the pool) */
+	granite_cmdbuf_end(cmd);
+	granite_frame_push_submission(&frame().state, physical_type, cmd->cmd);
+	granite_slot_pool_give(&handle_pool.command_buffers, cmd);
+	cmd = nullptr;
 
 	if (semaphore_count)
-		submit_queue(physical_type, nullptr, nullptr, semaphore_count, semaphores);
+		submit_queue(QueueIndices(physical_type), nullptr, nullptr, semaphore_count, semaphores);
 
 	decrement_frame_counter_nolock();
 }
 
-void Device::submit_empty(CommandBuffer::Type type, Semaphore *semaphore)
+void Device::submit_empty(QueueIndices type, Semaphore *semaphore)
 {
 	VK_ASSERT(!semaphore || !semaphore->timeline || semaphore->value);
 	LOCK();
-	submit_empty_nolock(get_physical_queue_type(type), semaphore);
+	submit_empty_nolock(type, semaphore);
 }
 
 void Device::submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore)
@@ -651,13 +653,13 @@ void Device::submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphor
 	submit_queue(physical_type, nullptr, semaphore, 0, nullptr);
 }
 
-void Device::submit_empty_signal(CommandBuffer::Type type, VkFence fence)
+void Device::submit_empty_signal(QueueIndices type, VkFence fence)
 {
 	InternalFence signalled_fence = {};
 	VK_ASSERT(!ext.vk12_features.timelineSemaphore);
 	signalled_fence.fence = fence;
 	LOCK();
-	submit_queue(get_physical_queue_type(type), &signalled_fence, nullptr, 0, nullptr);
+	submit_queue(type, &signalled_fence, nullptr, 0, nullptr);
 }
 
 void Device::flush_frame_nolock(QueueIndices physical_type)
@@ -681,30 +683,44 @@ void Device::flush_frame_nolock()
 	granite_submitter_flush_all(&submitter, &frame().state);
 }
 
-CommandBufferHandle Device::request_command_buffer(CommandBuffer::Type type)
-{
-	return request_command_buffer_for_thread(granite_thread_index(), type);
-}
-
-CommandBufferHandle Device::request_command_buffer_for_thread(unsigned thread_index, CommandBuffer::Type type)
+granite_cmdbuf *Device::request_command_buffer(QueueIndices type)
 {
 	LOCK();
-	return request_command_buffer_nolock(thread_index, type);
+	return request_command_buffer_nolock(granite_thread_index(), type);
 }
 
-CommandBufferHandle Device::request_command_buffer_nolock(unsigned thread_index, CommandBuffer::Type type)
+granite_cmdbuf *Device::request_command_buffer_nolock(unsigned thread_index, QueueIndices type)
 {
-	auto physical_type = get_physical_queue_type(type);
-	auto cmd = granite_command_pool_request(&frame().state.cmd_pools[physical_type][thread_index]);
+	granite_cmdbuf *state = static_cast<granite_cmdbuf *>(granite_slot_pool_take(&handle_pool.command_buffers));
+	if (!state)
+	{
+		LOGE("No room for a command buffer.\n");
+		return nullptr;
+	}
+	VkCommandBuffer cmd = granite_command_pool_request(&frame().state.cmd_pools[type][thread_index]);
 
 	VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 	table->vkBeginCommandBuffer(cmd, &info);
 	add_frame_counter_nolock();
-	CommandBufferHandle handle(handle_pool.command_buffers.allocate(this, cmd, legacy_pipeline_cache, type));
-	handle->set_thread_index(thread_index);
 
-	return handle;
+	/* (the device's subgroup size range: pipeline creation depends on
+	 * it implicitly, so it is in the key) */
+	granite_cmdbuf_init(state, table, device, cmd, int(type), legacy_pipeline_cache,
+	                    (ext.vk13_props.minSubgroupSize << 0) | (ext.vk13_props.maxSubgroupSize << 8),
+	                    &pipeline_builder, &cmdbuf_hooks, stock_samplers, &frame_context_index,
+	                    consumes_debug_markers());
+	state->draw_state.thread_index = thread_index;
+	return state;
+}
+
+BufferBlockAllocation request_scratch_buffer_memory(granite_cmdbuf *cmd, VkDeviceSize size)
+{
+	granite_block_allocation data;
+	granite_cmdbuf_request_staging(cmd, size, &data);
+	if (data.buffer)
+		granite_buffer_retain(const_cast<Buffer *>(data.buffer));
+	return { data.host, Util::IntrusivePtr<Buffer>(const_cast<Buffer *>(data.buffer)), data.offset, data.padded_size };
 }
 
 
@@ -756,7 +772,7 @@ void Device::deinit_timeline_semaphores()
 
 bool Device::reserve_image_handles(size_t n)
 {
-	return handle_pool.images.reserve(n);
+	return granite_slot_pool_reserve(&handle_pool.images, n) != 0;
 }
 
 void Device::init_frame_contexts(unsigned count)
@@ -1112,9 +1128,12 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 		}
 	}
 
-	ImageHandle handle(handle_pool.images.allocate());
+	ImageHandle handle(static_cast<Image *>(granite_slot_pool_take(&handle_pool.images)));
 	if (handle)
+	{
+		memset(handle.get(), 0, sizeof(Image));
 		granite_image_handle_init(handle.get(), &handle_owner, allocate_cookie(), &made, &views, &caches);
+	}
 	else
 	{
 		/* (no room for the object: what was made goes now) */
@@ -1128,7 +1147,7 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 		return ImageHandle(nullptr);
 	}
 
-	CommandBufferHandle transition_cmd;
+	granite_cmdbuf *transition_cmd = nullptr;
 
 	// Copy initial data to texture.
 	if (staging_buffer)
@@ -1137,32 +1156,32 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 
 		VK_ASSERT(create_info.initial_layout != VK_IMAGE_LAYOUT_UNDEFINED);
 
-		auto transfer_cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-		granite_cmdbuf_image_barrier_handle(transfer_cmd->get_state(), &*handle, VK_IMAGE_LAYOUT_UNDEFINED,
+		granite_cmdbuf *transfer_cmd = request_command_buffer(QUEUE_INDEX_TRANSFER);
+		granite_cmdbuf_image_barrier_handle(transfer_cmd, &*handle, VK_IMAGE_LAYOUT_UNDEFINED,
 		                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 		                            VK_PIPELINE_STAGE_NONE, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
 		                            VK_ACCESS_TRANSFER_WRITE_BIT);
 
-		granite_cmdbuf_begin_region(transfer_cmd->get_state(), "copy-image-to-gpu", nullptr);
-		granite_cmdbuf_copy_buffer_to_image(transfer_cmd->get_state(), &*handle, buffer,
+		granite_cmdbuf_begin_region(transfer_cmd, "copy-image-to-gpu", nullptr);
+		granite_cmdbuf_copy_buffer_to_image(transfer_cmd, &*handle, buffer,
 		                                   staging_buffer->blit_count, staging_buffer->blits);
-		granite_cmdbuf_end_region(transfer_cmd->get_state());
+		granite_cmdbuf_end_region(transfer_cmd);
 
-		granite_cmdbuf_image_barrier_handle(transfer_cmd->get_state(),
+		granite_cmdbuf_image_barrier_handle(transfer_cmd,
 				&*handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 				tmpinfo.initial_layout,
 				VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 				VK_PIPELINE_STAGE_NONE, VK_ACCESS_NONE);
 
-		transition_cmd = std::move(transfer_cmd);
+		transition_cmd = transfer_cmd;
 	}
 	else if (create_info.initial_layout != VK_IMAGE_LAYOUT_UNDEFINED)
 	{
-		auto cmd = request_command_buffer(CommandBuffer::Type::Generic);
-		granite_cmdbuf_image_barrier_handle(cmd->get_state(), &*handle, info.initialLayout, create_info.initial_layout,
+		granite_cmdbuf *cmd = request_command_buffer(QUEUE_INDEX_GRAPHICS);
+		granite_cmdbuf_image_barrier_handle(cmd, &*handle, info.initialLayout, create_info.initial_layout,
 		                   VK_PIPELINE_STAGE_NONE, 0,
 		                   VK_PIPELINE_STAGE_NONE, 0);
-		transition_cmd = std::move(cmd);
+		transition_cmd = cmd;
 	}
 
 	/* Graphics sees the image as it was left. */
@@ -1172,11 +1191,10 @@ ImageHandle Device::create_image(const granite_image_info &create_info, InitialI
 	return handle;
 }
 
-BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessResourceType type,
-                                                                     unsigned num_sets, unsigned num_descriptors)
+granite_bindless_pool *Device::create_bindless_descriptor_pool(unsigned num_sets, unsigned num_descriptors)
 {
 	if (!ext.vk12_features.descriptorIndexing)
-		return BindlessDescriptorPoolHandle{nullptr};
+		return nullptr;
 
 	DescriptorSetLayout layout = {};
 	const uint32_t stages_for_sets[VULKAN_NUM_BINDINGS] = { VK_SHADER_STAGE_ALL };
@@ -1184,15 +1202,8 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 	for (unsigned i = 1; i < VULKAN_NUM_BINDINGS; i++)
 		layout.meta[i] = 1;
 
-	switch (type)
-	{
-	case BindlessResourceType::Image:
-		layout.separate_image_mask = 1;
-		break;
-
-	default:
-		return BindlessDescriptorPoolHandle{nullptr};
-	}
+	/* (images, the one kind of bindless resource) */
+	layout.separate_image_mask = 1;
 
 	auto *allocator = granite_caches_request_set_allocator(&caches, &layout, stages_for_sets);
 
@@ -1204,12 +1215,29 @@ BindlessDescriptorPoolHandle Device::create_bindless_descriptor_pool(BindlessRes
 	if (!pool)
 	{
 		LOGE("Failed to allocate bindless pool.\n");
-		return BindlessDescriptorPoolHandle{nullptr};
+		return nullptr;
 	}
 
-	auto *handle = handle_pool.bindless_descriptor_pool.allocate(this, allocator, pool,
-	                                                             num_sets, num_descriptors);
-	return BindlessDescriptorPoolHandle{handle};
+	(void)num_sets;
+	auto *bindless = static_cast<granite_bindless_pool *>(granite_slot_pool_take(&handle_pool.bindless_pools));
+	if (!bindless)
+	{
+		destroy_descriptor_pool(pool);
+		return nullptr;
+	}
+	if (!granite_bindless_pool_init(bindless, &allocator->allocator, pool, num_descriptors))
+		LOGE("No room for a bindless pool's writes.\n");
+	return bindless;
+}
+
+void Device::release_bindless_pool(granite_bindless_pool *bindless)
+{
+	if (!bindless)
+		return;
+	if (bindless->pool)
+		destroy_descriptor_pool(bindless->pool);
+	granite_bindless_pool_deinit(bindless);
+	granite_slot_pool_give(&handle_pool.bindless_pools, bindless);
 }
 
 BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const void *initial)
@@ -1233,7 +1261,7 @@ BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const
 	}
 	const uint32_t memory_type = made.alloc.type;
 
-	BufferHandle handle(handle_pool.buffers.allocate());
+	BufferHandle handle(static_cast<Buffer *>(granite_slot_pool_take(&handle_pool.buffers)));
 	if (!handle)
 	{
 		/* (no room for the object: what was made goes now) */
@@ -1242,6 +1270,7 @@ BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const
 		granite_device_allocator_destroy_buffer(&managers.memory, &retired);
 		return BufferHandle(nullptr);
 	}
+	memset(handle.get(), 0, sizeof(Buffer));
 	granite_buffer_handle_init(handle.get(), &handle_owner, allocate_cookie(), &made);
 
 	if (initial)
@@ -1268,10 +1297,10 @@ BufferHandle Device::create_buffer(const granite_buffer_info &create_info, const
 		}
 		else
 		{
-			auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-			granite_cmdbuf_begin_region(cmd->get_state(), "fill-buffer-staging", nullptr);
-			granite_cmdbuf_fill_buffer(cmd->get_state(), &*handle, 0, 0, VK_WHOLE_SIZE);
-			granite_cmdbuf_end_region(cmd->get_state());
+			granite_cmdbuf *cmd = request_command_buffer(QUEUE_INDEX_TRANSFER);
+			granite_cmdbuf_begin_region(cmd, "fill-buffer-staging", nullptr);
+			granite_cmdbuf_fill_buffer(cmd, &*handle, 0, 0, VK_WHOLE_SIZE);
+			granite_cmdbuf_end_region(cmd);
 			submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
 		}
 	}
@@ -1342,10 +1371,10 @@ BufferHandle Device::finish_buffer_upload(BufferUpload &upload)
 	}
 
 	unmap_host_buffer(*upload.staging, MEMORY_ACCESS_WRITE_BIT);
-	auto cmd = request_command_buffer(CommandBuffer::Type::AsyncTransfer);
-	granite_cmdbuf_begin_region(cmd->get_state(), "copy-buffer-staging", nullptr);
-	granite_cmdbuf_copy_buffer(cmd->get_state(), upload.buffer.get(), 0, upload.staging.get(), 0, upload.buffer->state.info.size);
-	granite_cmdbuf_end_region(cmd->get_state());
+	granite_cmdbuf *cmd = request_command_buffer(QUEUE_INDEX_TRANSFER);
+	granite_cmdbuf_begin_region(cmd, "copy-buffer-staging", nullptr);
+	granite_cmdbuf_copy_buffer(cmd, upload.buffer.get(), 0, upload.staging.get(), 0, upload.buffer->state.info.size);
+	granite_cmdbuf_end_region(cmd);
 	submit_and_sync_to_queues(cmd, 1u << QUEUE_INDEX_GRAPHICS);
 	upload.staging.reset();
 	return std::move(upload.buffer);
@@ -1470,33 +1499,6 @@ void Device::clear_pool(granite_buffer_pool &pool)
 
 /* --- descriptor sets (descriptor_set.c) -------------------------------- */
 
-BindlessDescriptorPool::BindlessDescriptorPool(Device *device_, DescriptorSetAllocator *allocator_,
-                                               VkDescriptorPool desc_pool, uint32_t num_sets, uint32_t num_desc)
-	: device(device_)
-{
-	(void)num_sets;
-	if (!granite_bindless_pool_init(&pool, &allocator_->allocator, desc_pool, num_desc))
-		LOGE("No room for a bindless pool's writes.\n");
-}
-
-BindlessDescriptorPool::~BindlessDescriptorPool()
-{
-	if (pool.pool)
-		device->destroy_descriptor_pool(pool.pool);
-	granite_bindless_pool_deinit(&pool);
-}
-
-void BindlessDescriptorPool::push_texture(const Image &image)
-{
-	VK_ASSERT(pool.write_count < pool.total);
-	granite_bindless_pool_push_texture(&pool, image.views.view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
-}
-
-void BindlessDescriptorPoolDeleter::operator()(BindlessDescriptorPool *pool)
-{
-	pool->device->handle_pool.bindless_descriptor_pool.free(pool);
-}
-
 /* The image and buffer handles' constructors and deleters, which need the
  * device (what was image.cpp and buffer.cpp; an image view's framebuffer
  * is made in render_pass.c, and its accessors are inline in image.hpp). */
@@ -1507,7 +1509,7 @@ void Device::retire_buffer(void *self, granite_buffer_handle *handle)
 {
 	Device *device = static_cast<Device *>(self);
 	device->destroy_buffer(handle->state.buffer, handle->state.alloc);
-	device->handle_pool.buffers.free(handle);
+	granite_slot_pool_give(&device->handle_pool.buffers, handle);
 }
 
 void Device::retire_image(void *self, granite_image_handle *handle)
@@ -1519,7 +1521,7 @@ void Device::retire_image(void *self, granite_image_handle *handle)
 	device->destroy_image_view(handle->views.view);
 	for (unsigned i = 0; i < handle->views.mip_view_count; i++)
 		device->destroy_image_view(handle->views.mip_views[i]);
-	device->handle_pool.images.free(handle);
+	granite_slot_pool_give(&device->handle_pool.images, handle);
 }
 
 }

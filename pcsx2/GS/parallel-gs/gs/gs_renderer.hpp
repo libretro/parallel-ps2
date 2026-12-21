@@ -263,12 +263,12 @@ public:
 private:
 	PageTracker &tracker;
 	Vulkan::Device *device = nullptr;
-	Vulkan::CommandBufferHandle direct_cmd;
-	Vulkan::CommandBufferHandle async_transfer_cmd;
-	Vulkan::CommandBufferHandle triangle_setup_cmd;
-	Vulkan::CommandBufferHandle clear_cmd;
-	Vulkan::CommandBufferHandle heuristic_cmd;
-	Vulkan::CommandBufferHandle binning_cmd;
+	granite_cmdbuf *direct_cmd = nullptr;
+	granite_cmdbuf *async_transfer_cmd = nullptr;
+	granite_cmdbuf *triangle_setup_cmd = nullptr;
+	granite_cmdbuf *clear_cmd = nullptr;
+	granite_cmdbuf *heuristic_cmd = nullptr;
+	granite_cmdbuf *binning_cmd = nullptr;
 	uint32_t vram_size = 0;
 	uint32_t field_display_width = 0;
 	uint32_t next_clut_instance = 0;
@@ -407,15 +407,17 @@ private:
 	void commit_attribute_scratch(VkDeviceSize size, AttributeScratch &scratch);
 	void flush_attribute_scratch(AttributeScratch &scratch);
 
-	Vulkan::BindlessDescriptorPoolHandle bindless_allocator;
+	/* (the renderer's own, released to the device: release_bindless_pools) */
+	granite_bindless_pool *bindless_allocator = nullptr;
 	struct ExhaustedDescriptorPool
 	{
-		Vulkan::BindlessDescriptorPoolHandle exhausted_pool;
+		granite_bindless_pool *exhausted_pool = nullptr;
 		uint64_t timeline = 0;
 	};
 	/* The pools used up, oldest first, each handed back once the GPU is
 	 * past its value: room for EXHAUSTED_POOLS, made with the renderer (one
-	 * past it lets the oldest go, destroyed when the GPU is done). And the
+	 * past it hands the oldest back, to be released: destroyed when the
+	 * GPU is done). And the
 	 * pools made at init past the first, taken before one is made in play. */
 	enum { EXHAUSTED_POOLS = 16, SPARE_POOLS = 3 };
 	struct ExhaustedPoolRing
@@ -425,23 +427,31 @@ private:
 		bool empty() const { return count == 0; }
 		ExhaustedDescriptorPool &front() { return e[first]; }
 		ExhaustedDescriptorPool &back() { return e[(first + count - 1) % EXHAUSTED_POOLS]; }
+		/* (the front's pool is the caller's from here) */
 		void pop()
 		{
 			e[first] = {};
 			first = (first + 1) % EXHAUSTED_POOLS;
 			count--;
 		}
-		void push(ExhaustedDescriptorPool &&p)
+		/* The pool pushed out to make room, or null. */
+		granite_bindless_pool *push(const ExhaustedDescriptorPool &p)
 		{
+			granite_bindless_pool *out = nullptr;
 			if (count == EXHAUSTED_POOLS)
+			{
+				out = front().exhausted_pool;
 				pop();
-			e[(first + count) % EXHAUSTED_POOLS] = std::move(p);
+			}
+			e[(first + count) % EXHAUSTED_POOLS] = p;
 			count++;
+			return out;
 		}
 	} exhausted_descriptor_pools;
-	Vulkan::BindlessDescriptorPoolHandle spare_pools[SPARE_POOLS];
+	granite_bindless_pool *spare_pools[SPARE_POOLS] = {};
 	unsigned num_spare_pools = 0;
-	Vulkan::BindlessDescriptorPoolHandle get_bindless_pool();
+	granite_bindless_pool *get_bindless_pool();
+	void release_bindless_pools();
 	Vulkan::Semaphore descriptor_timeline = {};
 	uint64_t next_descriptor_timeline_signal = 1;
 
@@ -452,7 +462,7 @@ private:
 	Vulkan::ImageHandle acquire_scanout_image(Vulkan::ImageHandle &slot, const granite_image_info &info,
 	                                          pgs_image_spares *recycle);
 
-	void ensure_command_buffer(Vulkan::CommandBufferHandle &cmd, Vulkan::CommandBuffer::Type type);
+	void ensure_command_buffer(granite_cmdbuf *&cmd, Vulkan::QueueIndices type);
 	void init_luts();
 	void init_phase_lut(uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2);
 	void init_vram(const GSOptions &options);
