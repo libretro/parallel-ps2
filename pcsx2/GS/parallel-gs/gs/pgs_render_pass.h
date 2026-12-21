@@ -3,10 +3,9 @@
  * SPDX-FileContributor: Runar Heyer
  * SPDX-License-Identifier: LGPL-3.0+ */
 
-/* A render pass as the renderer records it (was GSRenderer's RenderPass,
- * gs_renderer.hpp): its instances, each drawing into one frame and depth
- * buffer, the primitives, state vectors and textures it draws with, and
- * why it was flushed. The FRAME and ZBUF registers are kept as their 64
+/* A render pass as the renderer records it: its instances, each drawing
+ * into one frame and depth buffer, the primitives, state vectors and
+ * textures it draws with, and why it was flushed. The FRAME and ZBUF registers are kept as their 64
  * bits, read through the decoders below. MSVC C89. */
 
 #ifndef PGS_RENDER_PASS_H_

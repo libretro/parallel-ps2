@@ -6,7 +6,7 @@
 #pragma once
 
 #include "pgs_page_tracker.h"
-#include "gs_renderer.hpp"
+#include "pgs_renderer.h"
 #include "gs_registers.hpp"
 #include "pgs_feedback.h"
 #include "pgs_palette_memo.h"
@@ -24,6 +24,107 @@
 
 namespace ParallelGS
 {
+/* A vsync's picture, its image a handle (pgs_scanout_result's otherwise). */
+struct ScanoutResult
+{
+	Vulkan::ImageHandle image;
+	// Always reported in the single-sampled domain.
+	uint32_t internal_width;
+	uint32_t internal_height;
+	// This is relevant for aspect ratio correction.
+	// If only a fraction of the horizontal or vertical region was scanned out,
+	// we have to adjust the input aspect ratio.
+	// Mode width/height are used as reference for the target output aspect ratio.
+	uint32_t mode_width;
+	uint32_t mode_height;
+
+	// Log2 of the scanout upsample factor actually used (0 = native).
+	uint32_t high_resolution_scanout;
+
+	// If the result was interlaced.
+	// The result may already be deinterlaced automatically unless it was skipped.
+	bool interlaced;
+
+	// Signals that the output is using progressive scan over composite, i.e. "240p".
+	// Aspect ratio computation might need to change.
+	bool double_strike;
+
+	// If interlaced, top (0) or bottom (1).
+	uint32_t interlace_phase;
+
+	// Pixel clock rate. Generally 13.5 MHz for interlaced 640x480 video and 27 MHz for progressive 640x480.
+	// If high_resolution_scanout is used, this may lower a bit to compensate. E.g. 512x448 might be 10.8 MHz.
+	float sampling_rate_mhz;
+};
+
+typedef pgs_texture_rect TexRect;
+
+/* pgs_texture_descriptor, its registers typed */
+struct TextureDescriptor
+{
+	Reg64<TEX0Bits> tex0;
+	Reg64<TEX1Bits> tex1;
+	Reg64<MIPTBPBits> miptbp1_3;
+	Reg64<MIPTBPBits> miptbp4_6;
+	Reg64<TEXABits> texa;
+	Reg64<CLAMPBits> clamp;
+	uint32_t palette_bank;
+	uint32_t samples;
+	uint32_t latest_palette_bank; // Purely for debug, so we can observe CLUT memoization.
+	granite_hash hash; // Purely for debug.
+
+	// This information is purely implied from the desc, so don't compare or hash it.
+	TexRect rect;
+
+	inline bool operator==(const TextureDescriptor &other) const
+	{
+		return tex0.bits == other.tex0.bits &&
+		       tex1.bits == other.tex1.bits &&
+		       miptbp1_3.bits == other.miptbp1_3.bits &&
+		       miptbp4_6.bits == other.miptbp4_6.bits &&
+		       texa.bits == other.texa.bits &&
+		       clamp.bits == other.clamp.bits &&
+		       palette_bank == other.palette_bank &&
+		       samples == other.samples;
+	}
+};
+static_assert(sizeof(TextureDescriptor) == sizeof(pgs_texture_descriptor) &&
+              offsetof(TextureDescriptor, clamp) == offsetof(pgs_texture_descriptor, clamp) &&
+              offsetof(TextureDescriptor, palette_bank) == offsetof(pgs_texture_descriptor, palette_bank) &&
+              offsetof(TextureDescriptor, hash) == offsetof(pgs_texture_descriptor, hash) &&
+              offsetof(TextureDescriptor, rect) == offsetof(pgs_texture_descriptor, rect),
+              "TextureDescriptor is pgs_texture_descriptor");
+
+/* (pgs_palette_memo.h: the registers as their bits) */
+typedef pgs_palette_upload PaletteUploadDescriptor;
+/* (pgs_copy.h) */
+typedef pgs_copy_descriptor CopyDescriptor;
+/* (pgs_render_pass.h: FRAME and ZBUF as their bits) */
+typedef pgs_fb_descriptor FBDescriptor;
+/* A render pass and what it draws with (pgs_render_pass.h) */
+typedef pgs_texture_info TextureInfo;
+typedef pgs_render_pass RenderPass;
+
+/* (pgs_renderer.h) */
+static constexpr uint32_t MaxPrimitivesPerFlush = PGS_MAX_PRIMITIVES_PER_FLUSH;
+static constexpr uint32_t MaxStateVectors = PGS_MAX_STATE_VECTORS;
+static constexpr uint32_t MaxTextures = PGS_MAX_TEXTURES;
+static constexpr uint32_t CLUTInstances = PGS_CLUT_INSTANCES;
+static constexpr uint32_t PageSize = PGS_PAGE_SIZE;
+static constexpr uint32_t CLUTSize = PGS_CLUT_SIZE;
+static constexpr uint32_t MaxRenderPassInstances = PGS_MAX_RENDER_PASS_INSTANCES;
+static constexpr uint32_t MaxSamplingRateLog2 = PGS_MAX_SAMPLING_RATE_LOG2;
+
+enum class SuperSampling
+{
+	X1 = 1,
+	X2 = 2,
+	X4 = 4,
+	X8 = 8,
+	X16 = 16,
+	X32 = 32
+};
+
 struct ContextState
 {
 	Reg64<TEX0Bits> tex0;
@@ -352,7 +453,15 @@ private:
 		void operator=(const Tracker &) = delete;
 		pgs_page_tracker t;
 	} tracker;
-	GSRenderer renderer;
+	/* (pgs_renderer.c; made and let go with the interface) */
+	struct Renderer
+	{
+		explicit Renderer(pgs_page_tracker &tracker);
+		~Renderer();
+		Renderer(const Renderer &) = delete;
+		void operator=(const Renderer &) = delete;
+		pgs_renderer r;
+	} renderer;
 	uint32_t vram_size = 0;
 	uint32_t field_display_width = 0;
 	bool field_full_overlay = false;

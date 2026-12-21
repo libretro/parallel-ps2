@@ -70,7 +70,7 @@ void pgs_scanout_setup(const pgs_scanout_request *req, pgs_scanout_plan *plan);
 
 /* A CRTC circuit's sampling rectangle: what of its DISPLAY (@display;
  * or of a @promoted_width x @promoted_height image when not 0) is read
- * at field @phase. Laid out as GSRenderer::SamplingRect. */
+ * at field @phase. */
 typedef struct pgs_sampling_rect
 {
 	uint32_t valid_width, valid_height;

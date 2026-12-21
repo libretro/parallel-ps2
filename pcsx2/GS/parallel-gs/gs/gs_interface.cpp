@@ -8,7 +8,7 @@
 // SPDX-FileContributor: Runar Heyer
 // SPDX-License-Identifier: LGPL-3.0+
 
-/* See gs_renderer.cpp: only reach into the emulator tree when profiling. */
+/* Only reach into the emulator tree when profiling. */
 #ifdef ENABLE_PCSX2_PROFILER
 #include "pcsx2/Profiler.h"
 #else
@@ -94,6 +94,31 @@ GSInterface::Tracker::~Tracker()
 	pgs_page_tracker_free(&t);
 }
 
+GSInterface::Renderer::Renderer(pgs_page_tracker &tracker)
+{
+	pgs_renderer_create(&r, &tracker);
+}
+
+GSInterface::Renderer::~Renderer()
+{
+	pgs_renderer_destroy(&r);
+}
+
+/* GSOptions' part the renderer reads */
+static pgs_renderer_options gs_interface_renderer_options(const GSOptions &options)
+{
+	pgs_renderer_options o = {};
+	o.super_sampling = uint32_t(options.super_sampling);
+	o.vram_size = options.vram_size;
+	o.field_display_width = options.field_display_width;
+	o.dynamic_super_sampling = options.dynamic_super_sampling;
+	o.prebuild = options.prebuild;
+	o.num_prebuild = options.num_prebuild;
+	o.prebuild_graphics = options.prebuild_graphics;
+	o.num_prebuild_graphics = options.num_prebuild_graphics;
+	return o;
+}
+
 GSInterface::GSInterface()
 	: tracker(*this), renderer(tracker.t)
 {
@@ -123,7 +148,7 @@ void GSInterface::reset_context_state_registers()
 
 void GSInterface::stop_compilation_tasks()
 {
-	renderer.stop_compilation_tasks();
+	pgs_renderer_stop_compilation_tasks(&renderer.r);
 }
 
 GSInterface::~GSInterface()
@@ -188,18 +213,19 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 	if (!transfer_state.fifo_readback)
 		return false;
 
-	if (!renderer.init(device, options))
+	const pgs_renderer_options renderer_options = gs_interface_renderer_options(options);
+	if (!pgs_renderer_init(&renderer.r, device, &renderer_options))
 		return false;
 
 	set_super_sampling_rate(options.super_sampling,
 	                        options.ordered_super_sampling,
 	                        options.super_sampled_textures);
-	renderer.kick_compilation_tasks(&options, sampling_rate_x_log2, sampling_rate_y_log2);
+	pgs_renderer_kick_compilation_tasks(&renderer.r, &renderer_options, sampling_rate_x_log2, sampling_rate_y_log2);
 
-	renderer.reserve_primitive_buffers(MaxPrimitivesPerFlush);
-	render_pass.positions = renderer.get_reserved_vertex_positions();
-	render_pass.attributes = renderer.get_reserved_vertex_attributes();
-	render_pass.prim = renderer.get_reserved_primitive_attributes();
+	pgs_renderer_reserve_primitive_buffers(&renderer.r, MaxPrimitivesPerFlush);
+	render_pass.positions = pgs_renderer_vertex_positions(&renderer.r);
+	render_pass.attributes = pgs_renderer_vertex_attributes(&renderer.r);
+	render_pass.prim = pgs_renderer_primitive_attributes(&renderer.r);
 	return true;
 }
 
@@ -208,7 +234,7 @@ void GSInterface::set_super_sampling_rate(SuperSampling super_sampling,
 {
 	super_sampled_textures = super_sampled_textures_;
 	super_sampling = SuperSampling(std::min<uint32_t>(
-			uint32_t(super_sampling), uint32_t(renderer.get_max_supported_super_sampling())));
+			uint32_t(super_sampling), pgs_renderer_max_super_sampling(&renderer.r)));
 
 	switch (super_sampling)
 	{
@@ -265,8 +291,8 @@ void GSInterface::set_super_sampling_rate(SuperSampling super_sampling,
 	}
 
 	super_sampled_copies = sampling_rate_y_log2 != 0 && !super_sampled_textures;
-	renderer.invalidate_super_sampling_state(sampling_rate_x_log2, sampling_rate_y_log2, super_sampled_copies);
-	renderer.kick_compilation_tasks(nullptr, sampling_rate_x_log2, sampling_rate_y_log2);
+	pgs_renderer_invalidate_super_sampling_state(&renderer.r, sampling_rate_x_log2, sampling_rate_y_log2, super_sampled_copies);
+	pgs_renderer_kick_compilation_tasks(&renderer.r, nullptr, sampling_rate_x_log2, sampling_rate_y_log2);
 }
 
 void GSInterface::flush_render_pass(pgs_flush_reason reason)
@@ -348,7 +374,7 @@ void GSInterface::flush_render_pass(pgs_flush_reason reason)
 		rp.flush_reason = pgs_flush_reason(reason);
 		//////
 
-		renderer.flush_rendering(rp);
+		pgs_renderer_flush_rendering(&renderer.r, &rp);
 
 		// Need to call this after flush rendering to ensure that the images
 		// have been cached properly.
@@ -357,7 +383,7 @@ void GSInterface::flush_render_pass(pgs_flush_reason reason)
 
 	// If we used memoization of CLUT and ended on an old instance, we need to notify the renderer
 	// so it uses the current index as read input to future updates.
-	renderer.rewind_clut_instance(render_pass.clut_instance);
+	pgs_renderer_rewind_clut_instance(&renderer.r, render_pass.clut_instance);
 	render_pass.latest_clut_instance = render_pass.clut_instance;
 
 	render_pass.held_images.clear();
@@ -393,10 +419,10 @@ void GSInterface::flush_render_pass(pgs_flush_reason reason)
 	state_tracker.dirty_flags = STATE_DIRTY_ALL_BITS;
 	//state_tracker.current_copy_cache_hazard_counter = 0;
 
-	renderer.reserve_primitive_buffers(MaxPrimitivesPerFlush);
-	render_pass.positions = renderer.get_reserved_vertex_positions();
-	render_pass.attributes = renderer.get_reserved_vertex_attributes();
-	render_pass.prim = renderer.get_reserved_primitive_attributes();
+	pgs_renderer_reserve_primitive_buffers(&renderer.r, MaxPrimitivesPerFlush);
+	render_pass.positions = pgs_renderer_vertex_positions(&renderer.r);
+	render_pass.attributes = pgs_renderer_vertex_attributes(&renderer.r);
+	render_pass.prim = pgs_renderer_primitive_attributes(&renderer.r);
 }
 
 void GSInterface::flush(uint32_t flags, pgs_flush_reason reason)
@@ -404,25 +430,25 @@ void GSInterface::flush(uint32_t flags, pgs_flush_reason reason)
 	if ((flags & PGS_TRACKER_FLUSH_HOST_VRAM_SYNC_BIT) != 0)
 	{
 		/* (lent to the renderer, which walks the blocks set and clears them) */
-		renderer.flush_host_vram_copy(sync_host_vram_blocks.data(), sync_host_vram_blocks.size());
+		pgs_renderer_flush_host_vram_copy(&renderer.r, sync_host_vram_blocks.data(), sync_host_vram_blocks.size());
 	}
 
 	if ((flags & PGS_TRACKER_FLUSH_COPY_BIT) != 0)
 	{
 		if ((flags & (PGS_TRACKER_FLUSH_CACHE_BIT | PGS_TRACKER_FLUSH_FB_BIT | PGS_TRACKER_FLUSH_WRITE_BACK_BIT)) != 0)
 		{
-			renderer.flush_transfer();
+			pgs_renderer_flush_transfer(&renderer.r);
 		}
 		else
 		{
 			// If we're not flushing anything beyond copies, it means we're just resolving a WAW hazard internally.
-			renderer.transfer_overlap_barrier();
+			pgs_renderer_flush_transfer(&renderer.r);
 		}
 	}
 
 	if ((flags & PGS_TRACKER_FLUSH_CACHE_BIT) != 0)
 	{
-		renderer.flush_cache_upload();
+		pgs_renderer_flush_cache_upload(&renderer.r);
 		// VRAM may have changed, so need to reset memoization state.
 		pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	}
@@ -432,14 +458,14 @@ void GSInterface::flush(uint32_t flags, pgs_flush_reason reason)
 
 	if ((flags & PGS_TRACKER_FLUSH_WRITE_BACK_BIT) != 0)
 	{
-		renderer.flush_readback(sync_vram_host_pages.data(), sync_vram_host_pages.size());
+		pgs_renderer_flush_readback(&renderer.r, sync_vram_host_pages.data(), sync_vram_host_pages.size());
 	}
 
 	// For pressure flushes, we need to ensure GPU is kicked.
 	if (reason == PGS_FLUSH_REASON_PRESSURE_FLUSH)
 	{
 		uint64_t value = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_SUBMISSION_FLUSH);
-		renderer.flush_submit(value);
+		pgs_renderer_flush_submit(&renderer.r, value);
 	}
 }
 
@@ -455,7 +481,7 @@ void GSInterface::sync_vram_host_page(uint32_t page_index)
 
 void GSInterface::sync_shadow_page(uint32_t page_index)
 {
-	renderer.mark_shadow_page_sync(page_index);
+	pgs_renderer_mark_shadow_page_sync(&renderer.r, page_index);
 }
 
 /* (pgs_clut.c) */
@@ -551,7 +577,7 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 		return;
 	}
 
-	render_pass.clut_instance = renderer.update_palette_cache(palette_desc);
+	render_pass.clut_instance = pgs_renderer_update_palette_cache(&renderer.r, &palette_desc);
 	bool replacing_clut = render_pass.latest_clut_instance == render_pass.clut_instance;
 	render_pass.latest_clut_instance = render_pass.clut_instance;
 	mark_texture_state_dirty();
@@ -975,12 +1001,13 @@ void GSInterface::forget_short_term_textures()
 
 void GSInterface::recycle_image_handle(Vulkan::ImageHandle image)
 {
-	renderer.recycle_image_handle(std::move(image));
+	if (image)
+		pgs_renderer_recycle_image(&renderer.r, image.release());
 }
 
 uint64_t GSInterface::query_timeline()
 {
-	return renderer.query_timeline();
+	return pgs_renderer_query_timeline(&renderer.r);
 }
 
 void GSInterface::mark_texture_state_dirty()
@@ -1014,7 +1041,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				{
 					prepare_rr5_native_depth(1);
 					pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_TEXTURE_HAZARD);
-					renderer.copy_rr5_wrapped_depth(1);
+					pgs_renderer_copy_rr5_wrapped_depth(&renderer.r, 1);
 					field_depth_spilled = true;
 				}
 				pgs_page_rect source = {}, destination = {};
@@ -1028,7 +1055,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				destination.block_mask = destination.write_mask = UINT32_MAX;
 				(void)pgs_page_tracker_mark_transfer_copy(&tracker.t, &destination, &source);
 				pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
-				renderer.materialize_rr5_native_view(source.base_page, native_page, field_display_width, 0);
+				pgs_renderer_materialize_rr5_native_view(&renderer.r, source.base_page, native_page, field_display_width, 0);
 				field_mirror_epoch[index] = field_colour_epoch[index];
 			}
 		}
@@ -1052,7 +1079,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 
 		// Lock the current CLUT upload as sensitive.
 		if (is_palette_format(render_pass.feedback_psm))
-			renderer.mark_clut_read(render_pass.clut_instance);
+			pgs_renderer_mark_clut_read(&renderer.r, render_pass.clut_instance);
 
 		// Special index indicating on-tile feedback.
 		// We could add a different sentinel for depth feedback.
@@ -1082,7 +1109,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		desc.palette_bank = render_pass.clut_instance;
 		desc.latest_palette_bank = render_pass.latest_clut_instance;
 		// Lock the current CLUT upload as sensitive.
-		renderer.mark_clut_read(render_pass.clut_instance);
+		pgs_renderer_mark_clut_read(&renderer.r, render_pass.clut_instance);
 	}
 
 	/* How it is cached, and the CLAMP and TEX1 it is keyed on
@@ -1107,7 +1134,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	const uint32_t page_height = get_data_structure(uint32_t(desc.tex0.desc.PSM)).page_height;
 
 	// Memoize this computation.
-	state_tracker.tex.rect = desc.rect = GSRenderer::compute_effective_texture_rect(desc);
+	state_tracker.tex.rect = desc.rect = pgs_compute_effective_texture_rect(desc.tex0.bits, desc.tex1.bits, desc.clamp.bits);
 	state_tracker.tex.levels[0].base = rr5_render_texture_base(desc.tex0.bits, field_display_width);
 	state_tracker.tex.levels[0].stride = desc.tex0.desc.TBW;
 
@@ -1245,7 +1272,8 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		if (!image)
 		{
 			desc.hash = texture_hash;
-			image = renderer.create_cached_texture(desc);
+			image = Vulkan::ImageHandle(pgs_renderer_create_cached_texture(
+					&renderer.r, reinterpret_cast<const pgs_texture_descriptor *>(&desc)));
 
 			// Long-term references can persist across render passes, and intended for normal resource textures.
 			// They will generally be invalidated when it's overwritten by a copy or FB write.
@@ -1269,7 +1297,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				                                             csa_mask, render_pass.clut_instance, texture_hash,
 				                                             kept.release(), layers) == PGS_UPLOAD_CPU)
 				{
-					renderer.promote_cached_texture_upload_cpu(state_tracker.tex.page_rects[0]);
+					pgs_renderer_promote_cached_texture_upload_cpu(&renderer.r, &state_tracker.tex.page_rects[0]);
 				}
 			}
 			else
@@ -1280,7 +1308,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				recycle_image_handle(image);
 			}
 
-			renderer.commit_cached_texture(render_pass.tex_infos.size(),
+			pgs_renderer_commit_cached_texture(&renderer.r, uint32_t(render_pass.tex_infos.size()),
 			                               desc.rect.levels == 1 && !long_term_cache_texture);
 		}
 
@@ -1537,7 +1565,7 @@ void GSInterface::restore_rr5_wrapped_depth()
 	destination.block_mask = destination.write_mask = UINT32_MAX;
 	pgs_page_tracker_mark_transfer_write(&tracker.t, &destination);
 	pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
-	renderer.copy_rr5_wrapped_depth(0);
+	pgs_renderer_copy_rr5_wrapped_depth(&renderer.r, 0);
 	field_depth_spilled = false;
 	field_mirror_epoch[0] = UINT64_MAX;
 }
@@ -1561,7 +1589,7 @@ void GSInterface::prepare_rr5_native_depth(unsigned force)
 	destination.write_mask = 0x00ffffffu;
 	(void)pgs_page_tracker_mark_transfer_copy(&tracker.t, &destination, &source);
 	pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
-	renderer.materialize_rr5_native_view(source.base_page, 140, field_display_width, field_display_mode);
+	pgs_renderer_materialize_rr5_native_view(&renderer.r, source.base_page, 140, field_display_width, field_display_mode);
 	field_native_depth_epoch = field_depth_epoch;
 }
 extern "C" float lrps2_rrv_backdrop_columns(void);
@@ -2122,7 +2150,7 @@ void GSInterface::post_draw_kick_handler()
 	// If we have buffered up too much, flush out automatically now.
 	if (render_pass.pending_palette_updates >= (CLUTInstances - 1) ||
 	    render_pass.primitive_count >= MaxPrimitivesPerFlush ||
-		render_pass.tex_infos.size() >= renderer.get_max_textures() ||
+		render_pass.tex_infos.size() >= pgs_renderer_max_textures(&renderer.r) ||
 		render_pass.state_vectors.size() >= MaxStateVectors)
 	{
 		flush_pending_transfer(true);
@@ -2209,7 +2237,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		if (cpu_candidate)
 		{
 			// Attempt a non-blocking write.
-			copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, renderer.query_timeline());
+			copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, pgs_renderer_query_timeline(&renderer.r));
 
 			if (!copy_cpu && (hazard & PGS_COPY_CACHE_HAZARD_FORCE_WAIT) != 0)
 			{
@@ -2217,7 +2245,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 				{
 					// We want to avoid real race conditions. We'll just end up doing work out of order.
 					uint64_t host_timeline = pgs_page_tracker_get_submitted_host_write_timeline(&tracker.t, &dst_rect);
-					renderer.wait_timeline(host_timeline);
+					pgs_renderer_wait_timeline(&renderer.r, host_timeline);
 
 					// Highly speculative, but if the only concern is a stray FB write, we assume that the ordering
 					// between these two is not important, since we'll be overwriting the value anyway.
@@ -2235,10 +2263,10 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 					if (host_timeline == UINT64_MAX)
 					{
 						host_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
-						renderer.flush_submit(host_timeline);
+						pgs_renderer_flush_submit(&renderer.r, host_timeline);
 					}
-					renderer.wait_timeline(host_timeline);
-					copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, renderer.query_timeline());
+					pgs_renderer_wait_timeline(&renderer.r, host_timeline);
+					copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, pgs_renderer_query_timeline(&renderer.r));
 				}
 
 				assert(copy_cpu);
@@ -2247,7 +2275,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 
 		if (copy_cpu)
 		{
-			void *mapped = renderer.begin_host_vram_access();
+			void *mapped = pgs_renderer_begin_host_vram_access(&renderer.r);
 			copy_cpu = pgs_vram_upload(mapped, transfer_state.copy.host_data, transfer_state.copy.bitbltbuf.desc.DPSM,
 			                           transfer_state.copy.bitbltbuf.desc.DBP, transfer_state.copy.bitbltbuf.desc.DBW,
 			                           transfer_state.copy.trxpos.desc.DSAX, transfer_state.copy.trxpos.desc.DSAY,
@@ -2261,7 +2289,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		if (!copy_cpu)
 		{
 			pgs_page_tracker_mark_transfer_write(&tracker.t, &dst_rect);
-			renderer.copy_vram(transfer_state.copy, dst_rect);
+			pgs_renderer_copy_vram(&renderer.r, &transfer_state.copy, &dst_rect);
 		}
 
 		// Very possible we just have to flush early and we never receive more image data until
@@ -2276,7 +2304,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		transfer_state.host_to_local_payload.clear();
 		if (transfer_state.ring)
 		{
-			renderer.upload_ring_end();
+			pgs_renderer_upload_ring_end(&renderer.r);
 			transfer_state.ring = nullptr;
 			transfer_state.ring_qwords = 0;
 		}
@@ -2397,7 +2425,7 @@ void GSInterface::init_transfer()
 
 		transfer_state.copy.needs_shadow_vram = pgs_page_tracker_mark_transfer_copy(&tracker.t, &dst_rect, &src_rect);
 		pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
-		renderer.copy_vram(transfer_state.copy, dst_rect);
+		pgs_renderer_copy_vram(&renderer.r, &transfer_state.copy, &dst_rect);
 		invalidate_promoted_backbuffer(transfer_state.copy.bitbltbuf.desc.DBP / PGS_BLOCKS_PER_PAGE);
 	}
 	else if (XDIR == HOST_TO_LOCAL)
@@ -2439,7 +2467,7 @@ void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 
 	uint64_t host_timeline = pgs_page_tracker_get_host_read_timeline(&tracker.t, &src_rect);
 
-	if (hacks.unsynced_readbacks && renderer.query_timeline() < host_timeline)
+	if (hacks.unsynced_readbacks && pgs_renderer_query_timeline(&renderer.r) < host_timeline)
 	{
 		memset(dst, 0, bytes);
 		return;
@@ -2448,11 +2476,11 @@ void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 	if (host_timeline == UINT64_MAX)
 	{
 		host_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
-		renderer.flush_submit(host_timeline);
+		pgs_renderer_flush_submit(&renderer.r, host_timeline);
 	}
-	renderer.wait_timeline(host_timeline);
+	pgs_renderer_wait_timeline(&renderer.r, host_timeline);
 
-	void *mapped = renderer.begin_host_vram_access();
+	void *mapped = pgs_renderer_begin_host_vram_access(&renderer.r);
 
 	if (!pgs_vram_readback(dst, mapped, transfer_state.copy.bitbltbuf.desc.SPSM,
 	                       transfer_state.copy.bitbltbuf.desc.SBP, transfer_state.copy.bitbltbuf.desc.SBW,
@@ -2988,7 +3016,7 @@ void GSInterface::transfer_append(const uint64_t *payload, size_t count)
 {
 	if (!transfer_state.ring && transfer_state.host_to_local_payload.empty())
 		transfer_state.ring = reinterpret_cast<uint64_t *>(
-				renderer.upload_ring_begin(size_t(transfer_state.required_qwords) * sizeof(uint64_t)));
+				pgs_renderer_upload_ring_begin(&renderer.r, size_t(transfer_state.required_qwords) * sizeof(uint64_t)));
 	if (transfer_state.ring)
 	{
 		const size_t room = transfer_state.required_qwords - transfer_state.ring_qwords;
@@ -3255,12 +3283,12 @@ void *GSInterface::map_vram_write(size_t offset, size_t size)
 	if (host_write_timeline == UINT64_MAX)
 	{
 		host_write_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
-		renderer.flush_submit(host_write_timeline);
+		pgs_renderer_flush_submit(&renderer.r, host_write_timeline);
 	}
 
-	renderer.wait_timeline(host_write_timeline);
+	pgs_renderer_wait_timeline(&renderer.r, host_write_timeline);
 
-	return static_cast<uint8_t *>(renderer.begin_host_vram_access()) + offset;
+	return static_cast<uint8_t *>(pgs_renderer_begin_host_vram_access(&renderer.r)) + offset;
 }
 
 void GSInterface::end_vram_write(size_t offset, size_t size)
@@ -3278,7 +3306,7 @@ void GSInterface::end_vram_write(size_t offset, size_t size)
 	page_rect.block_mask = UINT32_MAX;
 	page_rect.write_mask = UINT32_MAX;
 
-	renderer.end_host_write_vram_access();
+	pgs_renderer_end_host_write_vram_access(&renderer.r);
 	pgs_page_tracker_commit_host_write(&tracker.t, &page_rect);
 }
 
@@ -3302,12 +3330,12 @@ const void *GSInterface::map_vram_read(size_t offset, size_t size)
 	if (host_read_timeline == UINT64_MAX)
 	{
 		host_read_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
-		renderer.flush_submit(host_read_timeline);
+		pgs_renderer_flush_submit(&renderer.r, host_read_timeline);
 	}
 
-	renderer.wait_timeline(host_read_timeline);
+	pgs_renderer_wait_timeline(&renderer.r, host_read_timeline);
 
-	return static_cast<const uint8_t *>(renderer.begin_host_vram_access()) + offset;
+	return static_cast<const uint8_t *>(pgs_renderer_begin_host_vram_access(&renderer.r)) + offset;
 }
 
 void GSInterface::flush()
@@ -3315,7 +3343,7 @@ void GSInterface::flush()
 	restore_rr5_wrapped_depth();
 	flush_pending_transfer(true);
 	uint64_t value = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_SUBMISSION_FLUSH);
-	renderer.flush_submit(value);
+	pgs_renderer_flush_submit(&renderer.r, value);
 }
 
 void GSInterface::clobber_register_state()
@@ -3548,8 +3576,9 @@ void GSInterface::promote_render_pass_to_backbuffer(const RenderPass &rp)
 			// The cached texture has been recycled, so need to make a copy of it for later scanout.
 			// We don't know yet if we need to resolve the multisamples, so just copy all samples as-is.
 			// At most once a frame, into the last frame's copy when it is the same kind of image.
-			promoted->img = renderer.copy_cached_texture(
-					img, VkRect2D{{lo.x, lo.y}, {uint32_t(hi.x - lo.x), uint32_t(hi.y - lo.y)}}, std::move(promoted->kept));
+			const VkRect2D copy_rect = { { lo.x, lo.y }, { uint32_t(hi.x - lo.x), uint32_t(hi.y - lo.y) } };
+			promoted->img = Vulkan::ImageHandle(pgs_renderer_copy_cached_texture(&renderer.r, &img, &copy_rect,
+			                                                                     promoted->kept.release()));
 		}
 	}
 }
@@ -3578,6 +3607,17 @@ void GSInterface::register_backbuffer_promotion_fbp(uint32_t fbp)
 	promoted_backbuffers[0] = {};
 	promoted_backbuffers[0].FBP = fbp;
 	num_promoted_backbuffers++;
+}
+
+/* A privileged register as the 64 bits of its slot (SMODE2's padding runs
+ * past them; its fields are in the low word) */
+template <typename T>
+static inline uint64_t gs_priv_reg_bits(const T &reg)
+{
+	static_assert(sizeof(T) >= sizeof(uint64_t) && alignof(T) <= 16, "a privileged register's slot");
+	uint64_t bits;
+	memcpy(&bits, &reg, sizeof(bits));
+	return bits;
 }
 
 ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
@@ -3628,12 +3668,57 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	if (info.fields_shown_whole && sampling_rate_y_log2 && !priv_registers.smode2.INT)
 		render_pass.field_aware_rendering = true;
 
-	renderer.set_field_aware_super_sampling(render_pass.field_aware_rendering);
+	pgs_renderer_set_field_aware_super_sampling(&renderer.r, render_pass.field_aware_rendering);
 
 
-	ScanoutResult result = renderer.vsync(priv_registers, info,
-	                             sampling_rate_x_log2, sampling_rate_y_log2,
-								 promoted1, promoted2);
+	pgs_priv_regs priv = {};
+	priv.pmode = gs_priv_reg_bits(priv_registers.pmode);
+	priv.smode1 = gs_priv_reg_bits(priv_registers.smode1);
+	priv.smode2 = gs_priv_reg_bits(priv_registers.smode2);
+	priv.syncv = gs_priv_reg_bits(priv_registers.syncv);
+	priv.dispfb1 = gs_priv_reg_bits(priv_registers.dispfb1);
+	priv.display1 = gs_priv_reg_bits(priv_registers.display1);
+	priv.dispfb2 = gs_priv_reg_bits(priv_registers.dispfb2);
+	priv.display2 = gs_priv_reg_bits(priv_registers.display2);
+	priv.extbuf = gs_priv_reg_bits(priv_registers.extbuf);
+	priv.extdata = gs_priv_reg_bits(priv_registers.extdata);
+	priv.extwrite = gs_priv_reg_bits(priv_registers.extwrite);
+	priv.bgcolor = gs_priv_reg_bits(priv_registers.bgcolor);
+
+	pgs_vsync_info vsync = {};
+	vsync.phase = info.phase;
+	vsync.dst_layout = info.dst_layout;
+	vsync.dst_stage = info.dst_stage;
+	vsync.dst_access = info.dst_access;
+	vsync.force_progressive = info.force_progressive;
+	vsync.overscan = info.overscan;
+	vsync.anti_blur = info.anti_blur;
+	vsync.crtc_offsets = info.crtc_offsets;
+	vsync.fields_shown_whole = info.fields_shown_whole;
+	vsync.adapt_to_internal_horizontal_resolution = info.adapt_to_internal_horizontal_resolution;
+	vsync.raw_circuit_scanout = info.raw_circuit_scanout;
+	vsync.recycle = info.recycle;
+	vsync.high_resolution_scanout = info.high_resolution_scanout;
+	vsync.high_res_scanout_filtered = info.high_res_scanout_filtered;
+	vsync.high_res_scanout_full_field = info.high_res_scanout_full_field;
+	vsync.skip_deinterlace = info.skip_deinterlace;
+	vsync.deinterlace = uint32_t(info.deinterlace);
+
+	const pgs_scanout_result scanout = pgs_renderer_vsync(&renderer.r, &priv, &vsync,
+	                                                      sampling_rate_x_log2, sampling_rate_y_log2,
+	                                                      promoted1, promoted2);
+	ScanoutResult result;
+	/* (the reference is the handle's) */
+	result.image = Vulkan::ImageHandle(scanout.image);
+	result.internal_width = scanout.internal_width;
+	result.internal_height = scanout.internal_height;
+	result.mode_width = scanout.mode_width;
+	result.mode_height = scanout.mode_height;
+	result.high_resolution_scanout = scanout.high_resolution_scanout;
+	result.interlaced = scanout.interlaced != 0;
+	result.double_strike = scanout.double_strike != 0;
+	result.interlace_phase = scanout.interlace_phase;
+	result.sampling_rate_mhz = scanout.sampling_rate_mhz;
 
 	if (hacks.backbuffer_promotion && result.image)
 	{

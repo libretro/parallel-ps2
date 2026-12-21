@@ -621,9 +621,11 @@ endif
 ifeq ($(HAVE_VULKAN), 1)
 # parallel-gs core
 SOURCES_CXX += \
-	$(PGS_DIR)/gs/gs_interface.cpp \
-	$(PGS_DIR)/gs/gs_renderer.cpp
+	$(PGS_DIR)/gs/gs_interface.cpp
 SOURCES_C += \
+	$(PGS_DIR)/gs/pgs_renderer.c \
+	$(PGS_DIR)/gs/pgs_renderer_build.c \
+	$(PGS_DIR)/gs/pgs_renderer_scanout.c \
 	$(PGS_DIR)/gs/shaders/slangmosh.c \
 	$(PGS_DIR)/gs/pgs_page_tracker.c \
 	$(PGS_DIR)/gs/pgs_phase_lut.c \

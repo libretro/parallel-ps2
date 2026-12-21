@@ -3,7 +3,5 @@ pcsx2/GS/parallel-gs/gs/granite_device.hpp
 pcsx2/GS/parallel-gs/gs/gs_interface.cpp
 pcsx2/GS/parallel-gs/gs/gs_interface.hpp
 pcsx2/GS/parallel-gs/gs/gs_registers.hpp
-pcsx2/GS/parallel-gs/gs/gs_renderer.cpp
-pcsx2/GS/parallel-gs/gs/gs_renderer.hpp
 pcsx2/GS/parallel-gs/gs/intrusive.hpp
 pcsx2/GS/parallel-gs/gs/intrusive_hash_map.hpp
