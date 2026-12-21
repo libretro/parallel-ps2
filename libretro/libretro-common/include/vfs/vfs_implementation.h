@@ -172,6 +172,10 @@ int64_t retro_vfs_file_view_impl(libretro_vfs_implementation_file *stream,
  * before. */
 #define RETRO_VFS_FILE_ACCESS_HINT_IMPL_STABLE (1 << 16)
 
+/* Internal, read-only mapping of an atomically replaced archive.
+ * The caller uses only the mapped view, size and close. */
+#define RETRO_VFS_FILE_ACCESS_HINT_IMPL_ARCHIVE (1 << 17)
+
 /* struct retro_vfs_file_identity is libretro.h's (VFS API v7) */
 
 /* Fills @id for a plain-file stream opened on the descriptor path
@@ -265,6 +269,10 @@ void retro_vfs_file_prefetch_impl(
 int retro_vfs_stat_impl(const char *path, int32_t *size);
 
 int retro_vfs_stat_64_impl(const char *path, int64_t *size);
+#ifdef HAVE_ZIP_ASSETS
+bool retro_vfs_is_native_directory(const char *path);
+bool retro_vfs_native_path_missing(const char *path);
+#endif
 
 int retro_vfs_mkdir_impl(const char *dir);
 

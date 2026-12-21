@@ -1,23 +1,32 @@
 /* Copyright (C) 2026 The RetroArch team. SPDX-License-Identifier: MIT */
+/*
+ * What it implements: timed DVD subpicture composition and menu-button
+ * highlights, selection and command extraction.
+ *
+ * What it does not implement: DVD VM command execution, CSS decryption or text
+ * subtitle layout.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include <formats/rdvd_overlay.h>
+#include "rdvd_spu_internal.h"
 
 #define DVD_WIDTH 720
 #define DVD_HEIGHT 576
-#define DVD_UNIT_BYTES 65535
+#define DVD_INDEX_STRIDE ((DVD_WIDTH + 3) / 4)
 
 typedef struct rdvd_overlay_display
 {
    unsigned color[4], alpha[4], rect[4], field[2];
+   const uint8_t *region_base;
    unsigned region, region_bytes;
    bool shown, forced, area, offsets;
 } rdvd_overlay_display_t;
 
 struct rdvd_overlay
 {
-   rdvd_spu_stream_t *stream;
-   uint8_t *current, *pending;
+   rdvd_spu_stream_t stream;
+   uint8_t *current;
    rdvd_spu_packet_t unit;
    rdvd_overlay_display_t display;
    uint64_t epoch, now, pending_pts, hli_start, hli_end, select_end;
@@ -26,8 +35,8 @@ struct rdvd_overlay
    uint32_t palette[16];
    rdvd_highlight_t hli;
    uint8_t pci[RDVD_PCI_BYTES - 1], command[8];
-   uint8_t regions[DVD_UNIT_BYTES];
-   uint8_t indices[DVD_WIDTH * DVD_HEIGHT];
+   uint8_t regions[RDVD_SPU_MAX_BYTES];
+   uint8_t indices[DVD_HEIGHT][DVD_INDEX_STRIDE];
    bool enabled, have_unit, controls_done, have_hli, hli_live;
    bool activated, have_command, forced_done, failed, bitmap_valid;
 };
@@ -131,23 +140,12 @@ static bool overlay_validate(const rdvd_spu_packet_t *unit)
 
 rdvd_overlay_t *rdvd_overlay_new(void)
 {
-   static const uint8_t fragment = 0;
-   rdvd_spu_packet_t unit;
-   size_t consumed;
    rdvd_overlay_t *o = (rdvd_overlay_t *)calloc(1, sizeof(*o));
    if (!o)
       return NULL;
-   o->stream = rdvd_spu_stream_new();
-   o->current = (uint8_t *)malloc(DVD_UNIT_BYTES);
-   o->pending = (uint8_t *)malloc(DVD_UNIT_BYTES);
-   if (!o->stream || !o->current || !o->pending)
-   {
-      rdvd_overlay_free(o);
-      return NULL;
-   }
-   /* Reserve the stream reader's fragment storage during construction. */
-   if (rdvd_spu_stream_feed(o->stream, &fragment, 1, 0, &consumed, &unit) !=
-       RDVD_SPU_MORE)
+   o->current = (uint8_t *)malloc(RDVD_SPU_MAX_BYTES);
+   o->stream.buffer = (uint8_t *)malloc(RDVD_SPU_MAX_BYTES);
+   if (!o->current || !o->stream.buffer)
    {
       rdvd_overlay_free(o);
       return NULL;
@@ -160,9 +158,8 @@ void rdvd_overlay_free(rdvd_overlay_t *o)
 {
    if (!o)
       return;
-   rdvd_spu_stream_free(o->stream);
    free(o->current);
-   free(o->pending);
+   free(o->stream.buffer);
    free(o);
 }
 
@@ -170,7 +167,7 @@ void rdvd_overlay_reset(rdvd_overlay_t *o, uint64_t epoch)
 {
    if (!o)
       return;
-   rdvd_spu_stream_reset(o->stream);
+   rdvd_spu_stream_reset(&o->stream);
    memset(&o->unit, 0, sizeof(o->unit));
    memset(&o->display, 0, sizeof(o->display));
    memset(&o->hli, 0, sizeof(o->hli));
@@ -190,7 +187,7 @@ void rdvd_overlay_stream_reset(rdvd_overlay_t *o)
 {
    if (!o)
       return;
-   rdvd_spu_stream_reset(o->stream);
+   rdvd_spu_stream_reset(&o->stream);
    memset(&o->unit, 0, sizeof(o->unit));
    memset(&o->display, 0, sizeof(o->display));
    o->pending_bytes = 0;
@@ -230,7 +227,16 @@ enum rdvd_overlay_result rdvd_overlay_feed(rdvd_overlay_t *o,
       return RDVD_OVERLAY_ERROR;
    if (o->pending_bytes)
       return RDVD_OVERLAY_BUSY;
-   status = rdvd_spu_stream_feed(o->stream, data, size, pts, consumed, &unit);
+   /* Region settings can survive a program change. Preserve them only
+    * when their old slot is about to accept another packet. */
+   if (size && o->display.region_base == o->stream.buffer)
+   {
+      memcpy(o->regions, o->stream.buffer + o->display.region,
+             o->display.region_bytes);
+      o->display.region_base = o->regions;
+      o->display.region = 0;
+   }
+   status = rdvd_spu_stream_feed(&o->stream, data, size, pts, consumed, &unit);
    if (status == RDVD_SPU_MORE)
       return RDVD_OVERLAY_MORE;
    if (status != RDVD_SPU_READY || unit.pts == RDVD_SPU_NO_PTS ||
@@ -239,8 +245,10 @@ enum rdvd_overlay_result rdvd_overlay_feed(rdvd_overlay_t *o,
    o->pending_delay = overlay_u16(unit.data + unit.control_offset);
    if (unit.pts > (uint64_t)-1 - (uint64_t)o->pending_delay * 1024)
       return RDVD_OVERLAY_ERROR;
-   /* Control programs and future display survive caller/PES reuse. */
-   memcpy(o->pending, unit.data, unit.size);
+   /* Fragments already occupy the pending slot. Only whole packets
+    * borrow PES bytes. The busy check protects this slot until tick. */
+   if (unit.data != o->stream.buffer)
+      memcpy(o->stream.buffer, unit.data, unit.size);
    o->pending_bytes = unit.size;
    o->pending_pts = unit.pts;
    return RDVD_OVERLAY_READY;
@@ -328,9 +336,9 @@ static bool overlay_bitmap(rdvd_overlay_t *o)
    for (y = d->rect[2]; y <= d->rect[3]; y++)
    {
       unsigned row = y - d->rect[2], parity = row & 1;
-      if (!rdvd_spu_decode_row(&o->unit, field[parity], width,
-                               o->indices + row * DVD_WIDTH, DVD_WIDTH,
-                               &field[parity]))
+      if (!rdvd_spu_decode_packed_row(&o->unit, field[parity], width,
+                                      o->indices[row], DVD_INDEX_STRIDE,
+                                      &field[parity]))
          return false;
    }
    o->bitmap_valid = true;
@@ -383,8 +391,8 @@ static bool overlay_controls(rdvd_overlay_t *o, uint64_t now)
             picture_changed = true;
             break;
          case 7:
-            memcpy(o->regions, o->unit.data + event.values[0], event.values[1]);
-            o->display.region = 0;
+            o->display.region_base = o->unit.data;
+            o->display.region = event.values[0];
             o->display.region_bytes = event.values[1];
             break;
          }
@@ -415,8 +423,8 @@ bool rdvd_overlay_tick(rdvd_overlay_t *o, uint64_t now, uint64_t epoch)
       if (!overlay_controls(o,
                             o->pending_pts + (uint64_t)o->pending_delay * 1024))
          return false;
-      o->current = o->pending;
-      o->pending = old;
+      o->current = o->stream.buffer;
+      o->stream.buffer = old;
       rdvd_spu_packet_read(o->current, o->pending_bytes, &o->unit);
       o->unit.pts = o->pending_pts;
       o->pending_bytes = 0;
@@ -579,7 +587,7 @@ static const uint8_t *overlay_line(rdvd_overlay_t *o, unsigned y,
    *count = 0;
    while (at < end)
    {
-      const uint8_t *p = o->regions + at;
+      const uint8_t *p = o->display.region_base + at;
       unsigned y0, y1, n;
       if (p[0] == 15 && p[1] == 255 && p[2] == 255 && p[3] == 255)
          break;
@@ -596,6 +604,24 @@ static const uint8_t *overlay_line(rdvd_overlay_t *o, unsigned y,
    return NULL;
 }
 
+/* Copy only rows outside the composited area. Navigation slots
+ * normally have tightly packed rows, including the no-overlay case. */
+static void overlay_copy_rows(const uint32_t *base, size_t base_stride,
+      uint32_t *output, size_t output_stride, unsigned width,
+      unsigned first, unsigned end)
+{
+   unsigned y;
+   if (first >= end)
+      return;
+   if (base_stride == width && output_stride == width)
+      memcpy(output + first * output_stride, base + first * base_stride,
+             (size_t)(end - first) * width * sizeof(uint32_t));
+   else
+      for (y = first; y < end; y++)
+         memcpy(output + y * output_stride, base + y * base_stride,
+                width * sizeof(uint32_t));
+}
+
 bool rdvd_overlay_render(rdvd_overlay_t *o, const uint32_t *base,
                          size_t base_stride, uint32_t *output,
                          size_t output_stride, unsigned width, unsigned height)
@@ -604,7 +630,8 @@ bool rdvd_overlay_render(rdvd_overlay_t *o, const uint32_t *base,
    rdvd_button_t button;
    rdvd_button_color_t highlight;
    rdvd_packet_t packet;
-   unsigned x, y;
+   unsigned x, y, left, right, bottom;
+   uint32_t rgb[16];
    uintptr_t base_address, output_address;
    size_t base_bytes, output_bytes;
    bool have_button = false;
@@ -623,24 +650,40 @@ bool rdvd_overlay_render(rdvd_overlay_t *o, const uint32_t *base,
        (base_address < output_address + output_bytes &&
         output_address < base_address + base_bytes))
       return false;
-   for (y = 0; y < height; y++)
-      memcpy(output + y * output_stride, base + y * base_stride,
-             width * sizeof(uint32_t));
    d = &o->display;
    if (!o->bitmap_valid || !d->shown || !d->area || !d->offsets ||
-       (!o->enabled && !d->forced && !o->hli_live))
+       (!o->enabled && !d->forced && !o->hli_live) ||
+       d->rect[0] >= width || d->rect[2] >= height)
+   {
+      overlay_copy_rows(base, base_stride, output, output_stride, width, 0, height);
       return true;
+   }
+   /* DVD rectangles are inclusive. Clip once and write each output
+    * pixel once, blending directly from the immutable base. */
+   left = d->rect[0];
+   right = d->rect[1] < width ? d->rect[1] + 1 : width;
+   bottom = d->rect[3] < height ? d->rect[3] + 1 : height;
+   overlay_copy_rows(base, base_stride, output, output_stride, width, 0, d->rect[2]);
+   for (x = 0; x < 16; x++)
+      rgb[x] = overlay_rgb(o->palette[x]);
    packet = overlay_packet(o);
    if (o->hli_live && rdvd_button_read(&packet, o->group, o->selected, &button))
       have_button = rdvd_button_color_read(&packet, button.color, o->activated,
                                            &highlight);
-   for (y = d->rect[2]; y <= d->rect[3] && y < height; y++)
+   for (y = d->rect[2]; y < bottom; y++)
    {
       unsigned count, segment = 0, color[4], alpha[4];
       const uint8_t *regions = overlay_line(o, y, &count);
+      const uint8_t *indices = o->indices[y - d->rect[2]];
+      const uint32_t *src = base + y * base_stride;
+      uint32_t *dst = output + y * output_stride;
+      if (left)
+         memcpy(dst, src, left * sizeof(*dst));
+      if (right < width)
+         memcpy(dst + right, src + right, (width - right) * sizeof(*dst));
       memcpy(color, d->color, sizeof(color));
       memcpy(alpha, d->alpha, sizeof(alpha));
-      for (x = d->rect[0]; x <= d->rect[1] && x < width; x++)
+      for (x = left; x < right; x++)
       {
          unsigned index, selected_color, selected_alpha, i;
          while (segment < count && x >= overlay_u16(regions + 6 * segment))
@@ -654,7 +697,7 @@ bool rdvd_overlay_render(rdvd_overlay_t *o, const uint32_t *base,
             }
             segment++;
          }
-         index = o->indices[(y - d->rect[2]) * DVD_WIDTH + x - d->rect[0]];
+         index = (indices[(x - left) >> 2] >> (2 * ((x - left) & 3))) & 3;
          selected_color = color[index];
          selected_alpha = alpha[index];
          if (have_button && x >= button.x_start && x <= button.x_end &&
@@ -663,10 +706,9 @@ bool rdvd_overlay_render(rdvd_overlay_t *o, const uint32_t *base,
             selected_color = highlight.indices[index];
             selected_alpha = highlight.alpha[index];
          }
-         output[y * output_stride + x] = overlay_blend(
-             base[y * base_stride + x], overlay_rgb(o->palette[selected_color]),
-             selected_alpha);
+         dst[x] = overlay_blend(src[x], rgb[selected_color], selected_alpha);
       }
    }
+   overlay_copy_rows(base, base_stride, output, output_stride, width, bottom, height);
    return true;
 }

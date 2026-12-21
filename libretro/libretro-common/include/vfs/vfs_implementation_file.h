@@ -29,6 +29,7 @@
 
 #include <vfs/vfs.h>
 #include <retro_atomic.h>
+#include <vfs/vfs_mtp.h>
 
 /* Windows positional I/O keeps a second handle in a pointer atomic; the
  * volatile backend (a PS2 TU forced onto it, built with MinGW in the
@@ -57,6 +58,9 @@ struct libretro_vfs_implementation_file
    uint64_t ra_next;
    uint64_t ra_last;
 #endif
+#ifdef VFS_HAVE_MTP
+   struct vfs_mtp_file *mtp;
+#endif
    FILE *fp;
 #ifdef _WIN32
    HANDLE fh;
@@ -68,6 +72,7 @@ struct libretro_vfs_implementation_file
    uint64_t npos;
    uint64_t nbuf_at;
    size_t   nbuf_len;
+   unsigned nbuf_capacity;
    int      nerr;
    int      ndirty;
 #if !defined(_XBOX) && !defined(HAVE_MMAP)
@@ -75,7 +80,10 @@ struct libretro_vfs_implementation_file
 #endif
 #endif
    char *buf;
-   char* orig_path;
+   char *orig_path; /* Owned tail storage following the handle. */
+#ifdef HAVE_ZIP_ASSETS
+   void *archive_lease;
+#endif
    uint8_t *mapped;
    int fd;
    unsigned hints;
@@ -132,6 +140,7 @@ struct libretro_vfs_implementation_file
    HANDLE              at_ev[8];
    retro_atomic_int_t  at_ev_busy;
    retro_atomic_int_t  at_sync_busy;
+   retro_atomic_int_t  at_read_cache_stale;
 #endif
 #if defined(_WIN32) && defined(HAVE_CDROM)
    /* Native Windows DVD sessions owned by this control handle only.

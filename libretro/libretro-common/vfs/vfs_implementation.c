@@ -206,6 +206,7 @@
 
 #include <vfs/vfs_implementation.h>
 #include <vfs/vfs_implementation_file.h>
+#include <file/archive_mount.h>
 #ifdef VFS_HAVE_WRITEV
 #include <sys/uio.h>
 #endif
@@ -374,9 +375,9 @@ static void vfs_unix_to_filetime(int64_t unix_s, FILETIME *ft)
 #define RFILE_HINT_SIZE_STALE (1 << 14)
 
 /* A stream on Windows NT opens a handle of its own rather than a C
- * runtime FILE, keeps its own position and a 64 KiB buffer, and reads
- * and writes at offsets - with no CRT lock or buffer on the way, and its
- * reads and writes at offsets on the same handle. The buffer holds what
+ * runtime FILE, keeps its own position and buffers up to 64 KiB.
+ * Reads and writes use offsets on the same handle, without a CRT lock
+ * or buffer along the way. The native buffer holds what
  * was last read or a run of writes not yet in the file, never both.
  * VFS_WIN32_NO_NATIVE keeps the C runtime;
  * samples/file/vfs/vfs_native_bench.c times the two. */
@@ -390,8 +391,6 @@ static void vfs_unix_to_filetime(int64_t unix_s, FILETIME *ft)
 #define INVALID_FILE_SIZE ((DWORD)0xFFFFFFFF)
 #endif
 #define VFS_NATIVE_BUF          0x10000
-static bool    vfs_native_open(libretro_vfs_implementation_file *stream,
-      const char *path, unsigned mode);
 static int     vfs_native_flush(libretro_vfs_implementation_file *stream);
 static int64_t vfs_native_write(libretro_vfs_implementation_file *stream,
       const void *s, uint64_t len);
@@ -691,6 +690,13 @@ static int path_is_cdrom(const char *p)
 }
 #endif
 
+#ifdef VFS_HAVE_MTP
+static bool path_is_mtp(const char *path)
+{
+   return path && !strncmp(path, "mtp://", 6);
+}
+
+#endif
 #ifdef HAVE_SMBCLIENT
 static int path_is_smb(const char *p)
 {
@@ -717,6 +723,15 @@ static int path_is_saf(const char *p)
          && p[3] == ':' && p[4] == '/' && p[5] == '/'
          && p[6] != '\0');
 }
+
+/* Match through the separator so a longer tree cannot match a prefix. */
+static const char *vfs_saf_shared_suffix(const char *src, const char *suffix,
+      const char *dst)
+{
+   size_t prefix = (size_t)(suffix - src);
+   return src[prefix - 1] == '/' && !strncmp(src, dst, prefix)
+      ? dst + prefix : NULL;
+}
 #endif
 
 int64_t retro_vfs_file_seek_internal(
@@ -735,6 +750,10 @@ int64_t retro_vfs_file_seek_internal(
 #ifdef HAVE_CDROM
       if (stream->scheme == VFS_SCHEME_CDROM)
          return retro_vfs_file_seek_cdrom(stream, offset, whence);
+#endif
+#ifdef VFS_HAVE_MTP
+      if (stream->scheme == VFS_SCHEME_MTP)
+         return vfs_mtp_seek(stream->mtp, offset, whence);
 #endif
 #ifdef HAVE_SMBCLIENT
       if (stream->scheme == VFS_SCHEME_SMB)
@@ -914,19 +933,27 @@ static void vfs_wide_free(wchar_t *wide, const wchar_t *buf)
 #endif
 
 #ifdef VFS_NATIVE
+enum vfs_native_result
+{
+   VFS_NATIVE_RETRY,
+   VFS_NATIVE_OPENED,
+   VFS_NATIVE_MISSING
+};
+
 /* Write streams as the C runtime opens them - "wb" and "w+b" create or
  * truncate, "r+b" opens what is there - shared for reading and writing
  * as it shares them; a read-only one also lets the file be renamed or
  * deleted under it. Opened to read as well as write, so reads at offsets
  * go through the handle itself. */
-static bool vfs_native_open(libretro_vfs_implementation_file *stream,
+static enum vfs_native_result vfs_native_open(
+      libretro_vfs_implementation_file *stream,
       const char *path, unsigned mode)
 {
    wchar_t  wide_buf[VFS_WIDE_STACK];
    wchar_t *wide;
    HANDLE   h;
    DWORD    hi = 0, lo;
-   char    *buf;
+   char    *buf     = NULL;
    bool     write   = mode != RETRO_VFS_FILE_ACCESS_READ;
    DWORD    access  = write ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
    DWORD    share   = write ? (FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -936,18 +963,32 @@ static bool vfs_native_open(libretro_vfs_implementation_file *stream,
    /* NT only: 9x's ReadFile takes no offset on a file */
    if (     (GetVersion() & 0x80000000u)
          || !(wide = vfs_wide(path, wide_buf, VFS_WIDE_STACK)))
-      return false;
+      return VFS_NATIVE_RETRY;
    h = CreateFileW(wide, access, share, NULL, create, FILE_ATTRIBUTE_NORMAL,
          NULL);
-   vfs_wide_free(wide, wide_buf);
    if (h == INVALID_HANDLE_VALUE)
-      return false;
+   {
+      /* The wide CRT would repeat the same lookup on a missing read,
+       * including the loose override probe for every mounted asset. */
+#if !defined(LEGACY_WIN32) && !defined(LEGACY_WIN32_RUNTIME)
+      DWORD error = GetLastError();
+      if (!write && (error == ERROR_FILE_NOT_FOUND
+                  || error == ERROR_PATH_NOT_FOUND))
+      {
+         vfs_wide_free(wide, wide_buf);
+         return VFS_NATIVE_MISSING;
+      }
+#endif
+      vfs_wide_free(wide, wide_buf);
+      return VFS_NATIVE_RETRY;
+   }
+   vfs_wide_free(wide, wide_buf);
    lo = GetFileSize(h, &hi);
    if (     (lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR)
-         || !(buf = (char*)malloc(VFS_NATIVE_BUF)))
+         || (write && !(buf = (char*)malloc(VFS_NATIVE_BUF))))
    {
       CloseHandle(h);
-      return false;
+      return VFS_NATIVE_RETRY;
    }
    stream->fh        = h;
    stream->buf       = buf;
@@ -955,6 +996,7 @@ static bool vfs_native_open(libretro_vfs_implementation_file *stream,
    stream->npos      = 0;
    stream->nbuf_at   = 0;
    stream->nbuf_len  = 0;
+   stream->nbuf_capacity = VFS_NATIVE_BUF;
    stream->nerr      = 0;
    stream->ndirty    = 0;
    stream->hints    |= RFILE_HINT_WIN32_NATIVE;
@@ -963,7 +1005,7 @@ static bool vfs_native_open(libretro_vfs_implementation_file *stream,
       stream->hints |= RFILE_HINT_NATIVE_READ;
    if (write)
       stream->hints |= RFILE_HINT_NATIVE_WRITE;
-   return true;
+   return VFS_NATIVE_OPENED;
 }
 
 /* The run of writes the buffer holds, into the file in one call. The
@@ -1102,6 +1144,14 @@ static int64_t vfs_native_read(libretro_vfs_implementation_file *stream,
    /* what was written goes to the file before anything is read back */
    if (stream->ndirty && vfs_native_flush(stream) != 0)
       return -1;
+   /* Positional writers leave the shared cursor and its buffer alone.
+    * Only the sequential reader drops cached bytes after a write. */
+   if ((stream->hints & RFILE_HINT_NATIVE_WRITE)
+         && retro_atomic_load_acquire_int(&stream->at_read_cache_stale))
+   {
+      retro_atomic_fetch_and_int(&stream->at_read_cache_stale, 0);
+      stream->nbuf_len = 0;
+   }
    while (len != 0)
    {
       uint64_t at = stream->npos;
@@ -1119,19 +1169,71 @@ static int64_t vfs_native_read(libretro_vfs_implementation_file *stream,
          stream->npos += n;
          continue;
       }
-      if (len >= VFS_NATIVE_BUF)
+      /* A read-only handle needs scratch only for read-ahead. For a
+       * whole file read use the caller's storage even below 64 KiB.
+       * The size at open is a hint, never a cap on a growing file.
+       * If scratch allocation fails, direct reads still work. */
+      /* A tail probe needs little scratch. Restore sequential read-ahead
+       * if a later request starts far enough before the known end, or
+       * consumes a full refill from newly appended data. */
+      if (stream->buf && stream->nbuf_capacity < VFS_NATIVE_BUF
+            && len < VFS_NATIVE_BUF
+            && ((at < (uint64_t)stream->size
+                  && (uint64_t)stream->size - at >= VFS_NATIVE_BUF)
+               || (at > (uint64_t)stream->size
+                  && stream->nbuf_len == stream->nbuf_capacity
+                  && at == stream->nbuf_at + stream->nbuf_len)))
+      {
+         char *grown = (char*)realloc(stream->buf, VFS_NATIVE_BUF);
+         if (grown)
+         {
+            stream->buf = grown;
+            stream->nbuf_capacity = VFS_NATIVE_BUF;
+         }
+      }
+      if (!stream->buf && len < stream->nbuf_capacity
+            && at < (uint64_t)stream->size
+            && len < (uint64_t)stream->size - at)
+      {
+         /* Round up for random refills, including after the file grows. */
+         if ((uint64_t)stream->size - at < VFS_NATIVE_BUF)
+            stream->nbuf_capacity = ((unsigned)((uint64_t)stream->size - at) + 4095u) & ~4095u;
+         stream->buf = (char*)malloc(stream->nbuf_capacity);
+      }
+      if (!stream->buf || len >= stream->nbuf_capacity)
       {
          if ((got = vfs_win32_io(stream->fh, NULL, p, len, at, false)) < 0)
             break;
          stream->npos += (uint64_t)got;
+         /* A successful read beyond the opening size proves the file
+          * grew. Buffer subsequent small reads through the new data. */
+         if (got > 0 && len < VFS_NATIVE_BUF
+               && stream->npos > (uint64_t)stream->size
+               && (!stream->buf || at == stream->nbuf_at + stream->nbuf_len))
+         {
+            char *grown = (char*)realloc(stream->buf, VFS_NATIVE_BUF);
+            if (grown)
+            {
+               stream->buf = grown;
+               stream->nbuf_capacity = VFS_NATIVE_BUF;
+            }
+         }
          total        += (uint64_t)got;
          return (int64_t)total;
       }
       {
-         uint64_t fill = VFS_NATIVE_BUF;
+         uint64_t fill = stream->nbuf_capacity;
          if (     at != stream->nbuf_at + stream->nbuf_len
                && (at != 0 || stream->nbuf_len))
             fill = (len + 4095) & ~(uint64_t)4095;
+         /* Limit speculative read-ahead near the known end. Always
+          * request at least len so a growing file stays visible. */
+         if (at < (uint64_t)stream->size)
+         {
+            uint64_t remaining = (uint64_t)stream->size - at;
+            if (fill > remaining)
+               fill = remaining < len ? len : remaining;
+         }
          got = vfs_win32_io(stream->fh, NULL, stream->buf, fill, at, false);
       }
       if (got <= 0)
@@ -1428,6 +1530,27 @@ static int64_t vfs_stable_size(libretro_vfs_implementation_file *stream,
 #endif
 }
 
+/* Keep the path alive with the handle, including during failed-open
+ * cleanup. Only the handle needs clearing before the path is copied. */
+static libretro_vfs_implementation_file *vfs_file_alloc(const char *path)
+{
+   libretro_vfs_implementation_file *stream;
+   size_t len;
+   if (!path)
+      return NULL;
+   len = strlen(path);
+   if (len > SIZE_MAX - sizeof(*stream) - 1)
+      return NULL;
+   stream = (libretro_vfs_implementation_file*)malloc(sizeof(*stream) + len + 1);
+   if (!stream)
+      return NULL;
+   memset(stream, 0, sizeof(*stream));
+   stream->fd = -1;
+   stream->orig_path = (char*)(stream + 1);
+   memcpy(stream->orig_path, path, len + 1);
+   return stream;
+}
+
 static libretro_vfs_implementation_file *vfs_file_open(
       const char *path, unsigned mode, unsigned hints,
       struct retro_vfs_file_identity *id)
@@ -1435,16 +1558,10 @@ static libretro_vfs_implementation_file *vfs_file_open(
    int64_t                      stable_size = -1;
    int                                flags = 0;
    const char                     *mode_str = NULL;
-   libretro_vfs_implementation_file *stream =
-      (libretro_vfs_implementation_file*)
-      calloc(1, sizeof(*stream));
-
-   if (!stream)
-      return NULL;
-
-   stream->fd                     = -1;
-   stream->hints                  = hints;
-   stream->scheme                 = VFS_SCHEME_NONE;
+   libretro_vfs_implementation_file *stream;
+#ifdef HAVE_CDROM
+   int cdrom;
+#endif
 
 #ifdef VFS_FRONTEND
    if (     path
@@ -1462,23 +1579,36 @@ static libretro_vfs_implementation_file *vfs_file_open(
 #endif
 
 #ifdef HAVE_CDROM
-   if (path_is_cdrom(path))
+   cdrom = path_is_cdrom(path);
+   if (cdrom)
+      path += sizeof("cdrom://") - 1;
+#endif
+   if (!(stream = vfs_file_alloc(path)))
+      return NULL;
+   stream->hints  = hints;
+   stream->scheme = VFS_SCHEME_NONE;
+
+#ifdef HAVE_CDROM
+   if (cdrom)
    {
       /* The sector cache and cue sheet state only exist for cdrom://
        * handles, so they are allocated here rather than carried by
        * every open file. Zeroed, because the old inline member was
-       * zeroed by the calloc() above and the cdrom paths rely on
+       * zeroed with the handle and the cdrom paths rely on
        * that (cue_buf NULL, last_frame_valid false, cur_track 0). */
       if (!(stream->cdrom = (vfs_cdrom_t*)calloc(1, sizeof(*stream->cdrom))))
       {
          free(stream);
          return NULL;
       }
-      path             += sizeof("cdrom://")-1;
-      stream->scheme    = VFS_SCHEME_CDROM;
+      stream->scheme = VFS_SCHEME_CDROM;
    }
 #endif
 
+#ifdef VFS_HAVE_MTP
+   if (path_is_mtp(path))
+      stream->scheme = VFS_SCHEME_MTP;
+#endif
 #ifdef HAVE_SMBCLIENT
    if (path_is_smb(path))
    {
@@ -1496,9 +1626,6 @@ static libretro_vfs_implementation_file *vfs_file_open(
       stream->scheme    = VFS_SCHEME_SAF;
    }
 #endif
-
-   if (path)
-      stream->orig_path = strdup(path);
 
 #ifdef VFS_HAVE_FILE_MAPPING
    /* Only a descriptor can be mapped: plain files, and SAF, which the
@@ -1623,6 +1750,13 @@ static libretro_vfs_implementation_file *vfs_file_open(
             break;
 #endif
 
+#ifdef VFS_HAVE_MTP
+         case VFS_SCHEME_MTP:
+            if (mode != RETRO_VFS_FILE_ACCESS_READ ||
+                  !(stream->mtp = vfs_mtp_open(stream->orig_path, &stable_size)))
+               goto error;
+            break;
+#endif
 #ifdef HAVE_SMBCLIENT
          case VFS_SCHEME_SMB:
             if (!retro_vfs_file_open_smb(stream, path, mode, hints))
@@ -1639,13 +1773,12 @@ static libretro_vfs_implementation_file *vfs_file_open(
 #if defined(ANDROID) && defined(HAVE_SAF)
          case VFS_SCHEME_SAF:
             {
-               struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
+               struct retro_vfs_saf_path_buffer saf_buf;
                int fd;
-               if (!retro_vfs_path_split_saf(&saf_split_result, path))
+               if (!retro_vfs_path_buffer_saf(&saf_buf, path))
                   goto error;
-               fd = retro_vfs_file_open_saf(saf_split_result.tree, saf_split_result.path, mode);
-               free(saf_split_result.path);
-               free(saf_split_result.tree);
+               fd = retro_vfs_file_open_saf(saf_buf.view.tree, saf_buf.view.path, mode);
+               retro_vfs_path_buffer_free_saf(&saf_buf);
                if (fd == -1)
                   goto error;
                stream->fp = fdopen(fd, mode_str);
@@ -1660,10 +1793,17 @@ static libretro_vfs_implementation_file *vfs_file_open(
 
          default:
 #ifdef VFS_NATIVE
-            if (     !(stream->hints
-                     & RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS)
-                  && vfs_native_open(stream, path, mode))
-               break;
+            if (!(stream->hints & RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS))
+            {
+               enum vfs_native_result result = vfs_native_open(stream, path, mode);
+               if (result == VFS_NATIVE_OPENED)
+                  break;
+               if (result == VFS_NATIVE_MISSING)
+               {
+                  errno = ENOENT;
+                  goto error;
+               }
+            }
 #endif
             if (!(fp = (FILE*)fopen_utf8(path, mode_str)))
             {
@@ -1784,12 +1924,11 @@ static libretro_vfs_implementation_file *vfs_file_open(
 #if defined(ANDROID) && defined(HAVE_SAF)
          case VFS_SCHEME_SAF:
             {
-               struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-               if (!retro_vfs_path_split_saf(&saf_split_result, path))
+               struct retro_vfs_saf_path_buffer saf_buf;
+               if (!retro_vfs_path_buffer_saf(&saf_buf, path))
                   goto error;
-               stream->fd = retro_vfs_file_open_saf(saf_split_result.tree, saf_split_result.path, mode);
-               free(saf_split_result.path);
-               free(saf_split_result.tree);
+               stream->fd = retro_vfs_file_open_saf(saf_buf.view.tree, saf_buf.view.path, mode);
+               retro_vfs_path_buffer_free_saf(&saf_buf);
             }
             break;
 #endif
@@ -2006,6 +2145,18 @@ static libretro_vfs_implementation_file *vfs_file_open(
          retro_vfs_file_seek_internal(stream, 0, SEEK_SET);
       }
    }
+#if defined(_WIN32) && !defined(_XBOX) && !defined(HAVE_MMAP) && defined(HAVE_ZIP_ASSETS)
+   /* A Win32 view keeps the section alive on its own. Holding the CRT
+    * descriptor open would deny a rename over the archive on update. */
+   if (stream->mapped && (hints & RETRO_VFS_FILE_ACCESS_HINT_IMPL_ARCHIVE)
+         && !(hints & RETRO_VFS_FILE_ACCESS_HINT_IMPL_STABLE))
+   {
+      CloseHandle(stream->map_handle);
+      stream->map_handle = NULL;
+      close(stream->fd);
+      stream->fd = -1;
+   }
+#endif
    /* Appends (retro_vfs_file_write_at_impl) start at the end as opened */
    retro_atomic_size_init(&stream->append_end,
          stream->size > 0 ? (size_t)stream->size : 0);
@@ -2015,6 +2166,7 @@ static libretro_vfs_implementation_file *vfs_file_open(
    retro_atomic_ptr_init(&stream->at_ovl, NULL);
    retro_atomic_int_init(&stream->at_ev_busy, 0);
    retro_atomic_int_init(&stream->at_sync_busy, 0);
+   retro_atomic_int_init(&stream->at_read_cache_stale, 0);
 #endif
    return stream;
 
@@ -2026,7 +2178,32 @@ error:
 libretro_vfs_implementation_file *retro_vfs_file_open_impl(
       const char *path, unsigned mode, unsigned hints)
 {
-   return vfs_file_open(path, mode, hints, NULL);
+   libretro_vfs_implementation_file *s = vfs_file_open(path, mode, hints, NULL);
+#ifdef HAVE_ASSET_MOUNTS
+   if (!s && path && mode == RETRO_VFS_FILE_ACCESS_READ)
+   {
+      uint8_t *bytes;
+      uint64_t size;
+      void *lease = file_archive_acquire(path, &bytes, &size);
+      if (lease)
+      {
+         s = vfs_file_alloc(path);
+         if (!s)
+         {
+            file_archive_release(lease);
+            return NULL;
+         }
+         s->archive_lease = lease;
+         s->mapped = bytes;
+         s->mapsize = s->size = size;
+         s->hints = RFILE_HINT_UNBUFFERED | RETRO_VFS_FILE_ACCESS_HINT_FREQUENT_ACCESS;
+#ifdef VFS_SIZE_LAZY
+         retro_atomic_int_init(&s->size_grown, 0);
+#endif
+      }
+   }
+#endif
+   return s;
 }
 
 libretro_vfs_implementation_file *retro_vfs_file_open_stable_impl(
@@ -2051,6 +2228,14 @@ libretro_vfs_implementation_file *retro_vfs_file_open_stable_impl(
 int retro_vfs_file_close_impl(libretro_vfs_implementation_file *stream)
 {
    int result = 0;
+#ifdef HAVE_ASSET_MOUNTS
+   if (stream && stream->archive_lease)
+   {
+      file_archive_release(stream->archive_lease);
+      free(stream);
+      return 0;
+   }
+#endif
    if (!stream)
       return -1;
 
@@ -2062,6 +2247,15 @@ int retro_vfs_file_close_impl(libretro_vfs_implementation_file *stream)
    }
 #endif
 
+#ifdef VFS_HAVE_MTP
+   if (stream->scheme == VFS_SCHEME_MTP)
+   {
+      if (stream->mtp)
+         vfs_mtp_close(stream->mtp);
+      free(stream);
+      return 0;
+   }
+#endif
 #ifdef HAVE_SMBCLIENT
    if (stream->scheme == VFS_SCHEME_SMB)
    {
@@ -2168,9 +2362,6 @@ netend:
    if (stream->buf)
       free(stream->buf);
 
-   if (stream->orig_path)
-      free(stream->orig_path);
-
    free(stream);
 
    return result;
@@ -2178,11 +2369,19 @@ netend:
 
 int retro_vfs_file_error_impl(libretro_vfs_implementation_file *stream)
 {
+#ifdef HAVE_ASSET_MOUNTS
+   if (stream && stream->archive_lease)
+      return 0;
+#endif
    if (!stream)
       return -1;
 #ifdef HAVE_CDROM
    if (stream->scheme == VFS_SCHEME_CDROM)
       return retro_vfs_file_error_cdrom(stream);
+#endif
+#ifdef VFS_HAVE_MTP
+   if (stream->scheme == VFS_SCHEME_MTP)
+      return vfs_mtp_error(stream->mtp);
 #endif
 #ifdef HAVE_SMBCLIENT
     if (stream->scheme == VFS_SCHEME_SMB)
@@ -3218,6 +3417,10 @@ int64_t retro_vfs_file_truncate_impl(libretro_vfs_implementation_file *stream, i
    int     fd     = -1;
    int     done   = 0;
    int64_t fp_pos = -1; /* the stdio stream's, to go back to */
+#ifdef VFS_HAVE_MTP
+   if (stream && stream->scheme == VFS_SCHEME_MTP)
+      return -1;
+#endif
 #ifdef VFS_NATIVE
    /* The handle's end moved to @len, after the writes the buffer holds;
     * what it held as read may lie past the new end */
@@ -3305,6 +3508,10 @@ int64_t retro_vfs_file_tell_impl(libretro_vfs_implementation_file *stream)
       if (stream->scheme == VFS_SCHEME_CDROM)
          return retro_vfs_file_tell_cdrom(stream);
 #endif
+#ifdef VFS_HAVE_MTP
+      if (stream->scheme == VFS_SCHEME_MTP)
+         return vfs_mtp_tell(stream->mtp);
+#endif
 #ifdef HAVE_SMBCLIENT
       if (stream->scheme == VFS_SCHEME_SMB)
          return retro_vfs_file_tell_smb(stream);
@@ -3339,6 +3546,22 @@ int64_t retro_vfs_file_view_impl(libretro_vfs_implementation_file *stream,
    if (!stream || !ptr || len > (uint64_t)INT64_MAX)
       return -1;
 
+#ifdef VFS_NATIVE
+   /* A small read may have fetched an entire buffer. Lend its tail
+    * until the next operation on this handle. Leave refills to read,
+    * which can bypass the buffer for large requests. */
+   if (stream->hints & RFILE_HINT_WIN32_NATIVE)
+   {
+      uint64_t off = stream->npos - stream->nbuf_at;
+      if ((stream->hints & RFILE_HINT_NATIVE_WRITE) || off >= stream->nbuf_len)
+         return -1;
+      if (len > stream->nbuf_len - off)
+         len = stream->nbuf_len - off;
+      *ptr = (const uint8_t*)stream->buf + (size_t)off;
+      stream->npos += len;
+      return (int64_t)len;
+   }
+#endif
    if ((stream->hints & RFILE_HINT_UNBUFFERED) == 0)
    {
 #ifdef HAVE_SMBCLIENT
@@ -3394,6 +3617,10 @@ int64_t retro_vfs_file_read_impl(libretro_vfs_implementation_file *stream,
 #ifdef HAVE_CDROM
       if (stream->scheme == VFS_SCHEME_CDROM)
          return retro_vfs_file_read_cdrom(stream, s, len);
+#endif
+#ifdef VFS_HAVE_MTP
+      if (stream->scheme == VFS_SCHEME_MTP)
+         return vfs_mtp_read(stream->mtp, s, len);
 #endif
 #ifdef HAVE_SMBCLIENT
       if (stream->scheme == VFS_SCHEME_SMB)
@@ -3481,6 +3708,10 @@ int64_t retro_vfs_file_read_impl(libretro_vfs_implementation_file *stream,
          ssize_t _got   = (ssize_t)sceIoRead((SceUID)stream->fd, p, (SceSize)_chunk);
 #else
          ssize_t _got   = read(stream->fd, p, (unsigned)_chunk);
+#if defined(_POSIX_VERSION)
+         if (_got < 0 && errno == EINTR)
+            continue;
+#endif
 #endif
          if (_got < 0)
             return (total != 0) ? (int64_t)total : -1;
@@ -3502,6 +3733,10 @@ int64_t retro_vfs_file_write_impl(libretro_vfs_implementation_file *stream, cons
    if (!stream)
       return -1;
 
+#ifdef VFS_HAVE_MTP
+   if (stream->scheme == VFS_SCHEME_MTP)
+      return -1;
+#endif
 #ifdef VFS_NATIVE
    if (stream->hints & RFILE_HINT_WIN32_NATIVE)
       return vfs_native_write(stream, s, len);
@@ -3579,6 +3814,10 @@ int64_t retro_vfs_file_write_impl(libretro_vfs_implementation_file *stream, cons
          ssize_t _put   = (ssize_t)sceIoWrite((SceUID)stream->fd, p, (SceSize)_chunk);
 #else
          ssize_t _put   = write(stream->fd, p, (unsigned)_chunk);
+#if defined(_POSIX_VERSION)
+         if (_put < 0 && errno == EINTR)
+            continue;
+#endif
 #endif
          if (_put < 0)
          {
@@ -3612,6 +3851,82 @@ int64_t retro_vfs_file_write_impl(libretro_vfs_implementation_file *stream, cons
  * the least), and the stack array stays small */
 #define VFS_WRITEV_MAX 16
 
+#ifdef VFS_HAVE_WRITEV
+static VFS_NOINLINE int64_t vfs_writev_descriptor(
+      libretro_vfs_implementation_file *stream,
+      const struct retro_vfs_span *spans, size_t count)
+{
+   int64_t total = 0;
+   const struct retro_vfs_span *end = spans + count;
+#ifndef VFS_SIZE_LAZY
+   int64_t pos = retro_vfs_file_tell_impl(stream);
+#endif
+   while (spans != end)
+   {
+      struct iovec iov[VFS_WRITEV_MAX];
+      int used = 0;
+      size_t want = 0;
+      ssize_t put;
+
+      /* Empty pieces consume neither vector slots nor syscalls.
+       * Leave a piece beyond the byte limit for the next batch. */
+      while (spans != end && used < VFS_WRITEV_MAX)
+      {
+         const struct retro_vfs_span *piece;
+         size_t len;
+         while (!(len = spans->len))
+            if (++spans == end)
+               goto batch_ready;
+         if (len > VFS_STDIO_IO_CHUNK_MAX - want)
+            break;
+         piece = spans++;
+         iov[used].iov_base = (void*)piece->data;
+         iov[used].iov_len  = len;
+         used++;
+         want += len;
+      }
+batch_ready:
+      if (!want)
+      {
+         int64_t one;
+         if (spans == end)
+            break;
+         one = retro_vfs_file_write_impl(stream,
+               spans->data, spans->len);
+         if (one < 0)
+            return total ? total : -1;
+         total += one;
+         if ((uint64_t)one < spans->len)
+            return total;
+         spans++;
+         continue;
+      }
+      do
+      {
+         /* A sparse batch or the tail of a full batch can reduce
+          * to one piece. Avoid importing a vector for that write. */
+         if (used == 1)
+            put = write(stream->fd, iov[0].iov_base, want);
+         else
+            put = writev(stream->fd, iov, used);
+      } while (put < 0 && errno == EINTR);
+      if (put < 0)
+         return total ? total : -1;
+      total += put;
+#ifdef VFS_SIZE_LAZY
+      if (put > 0)
+         stream->hints |= RFILE_HINT_SIZE_STALE;
+#else
+      if (pos >= 0 && pos + total > stream->size)
+         stream->size = pos + total;
+#endif
+      if ((size_t)put < want)
+         return total;
+   }
+   return total;
+}
+#endif
+
 int64_t retro_vfs_file_writev_impl(libretro_vfs_implementation_file *stream,
       const struct retro_vfs_span *spans, size_t count)
 {
@@ -3621,63 +3936,16 @@ int64_t retro_vfs_file_writev_impl(libretro_vfs_implementation_file *stream,
    if (!stream || (count && !spans))
       return -1;
 
+   if (!count)
+      return 0;
+   if (count == 1)
+      return spans[0].len ? retro_vfs_file_write_impl(stream,
+            spans[0].data, spans[0].len) : 0;
+
 #ifdef VFS_HAVE_WRITEV
    if (     (stream->hints & RFILE_HINT_UNBUFFERED)
          && stream->scheme == VFS_SCHEME_NONE)
-   {
-#ifndef VFS_SIZE_LAZY
-      int64_t pos = retro_vfs_file_tell_impl(stream);
-#endif
-      while (i < count)
-      {
-         struct iovec iov[VFS_WRITEV_MAX];
-         size_t  n    = 0;
-         size_t  want = 0;
-         ssize_t put;
-
-         /* Empty pieces carry nothing; a piece past the per-call
-          * clamp goes on its own, through the write loop */
-         while (     i + n < count && n < VFS_WRITEV_MAX
-               &&    spans[i + n].len <= VFS_STDIO_IO_CHUNK_MAX
-               &&    want + spans[i + n].len <= VFS_STDIO_IO_CHUNK_MAX)
-         {
-            iov[n].iov_base = (void*)spans[i + n].data;
-            iov[n].iov_len  = spans[i + n].len;
-            want           += spans[i + n].len;
-            n++;
-         }
-         if (!n)
-         {
-            int64_t one = retro_vfs_file_write_impl(stream,
-                  spans[i].data, spans[i].len);
-            if (one < 0)
-               return total ? total : -1;
-            total += one;
-            if ((uint64_t)one < spans[i].len)
-               return total;
-            i++;
-            continue;
-         }
-         do
-         {
-            put = writev(stream->fd, iov, (int)n);
-         } while (put < 0 && errno == EINTR);
-         if (put < 0)
-            return total ? total : -1;
-         total += put;
-#ifdef VFS_SIZE_LAZY
-         if (put > 0)
-            stream->hints |= RFILE_HINT_SIZE_STALE;
-#else
-         if (pos >= 0 && pos + total > stream->size)
-            stream->size = pos + total;
-#endif
-         if ((size_t)put < want)
-            return total;
-         i += n;
-      }
-      return total;
-   }
+      return vfs_writev_descriptor(stream, spans, count);
 #endif
 
    /* One write per piece, through whatever this stream writes with */
@@ -3828,16 +4096,20 @@ static HANDLE vfs_positional_handle(libretro_vfs_implementation_file *stream,
                                          : &stream->at_handle;
    HANDLE base, made = INVALID_HANDLE_VALUE;
    HANDLE at = (HANDLE)retro_atomic_load_acquire_ptr(slot);
-   DWORD  version = GetVersion();
+   DWORD  version;
    int    fd;
    if (at)
       return at;
+#ifdef VFS_NATIVE
+   /* Opening a native stream already established NT support for
+    * synchronous I/O at an offset on its own handle. */
+   if (!overlapped && (stream->hints & RFILE_HINT_WIN32_NATIVE))
+      return stream->fh;
+#endif
+   version = GetVersion();
    if (version & 0x80000000u)
       return NULL;
 #ifdef VFS_NATIVE
-   /* its own handle is synchronous and reads at offsets already */
-   if ((stream->hints & RFILE_HINT_WIN32_NATIVE) && !overlapped)
-      return stream->fh;
    if (stream->hints & RFILE_HINT_WIN32_NATIVE)
       base = stream->fh;
    else
@@ -3981,7 +4253,11 @@ int64_t retro_vfs_file_read_at_impl(libretro_vfs_implementation_file *stream,
                ? (size_t)VFS_STDIO_IO_CHUNK_MAX : (size_t)len;
          ssize_t _got   = VFS_PREAD(fd, p, _chunk, offset + (int64_t)total);
          if (_got < 0)
+         {
+            if (errno == EINTR)
+               continue;
             return (total != 0) ? (int64_t)total : -1;
+         }
          if (_got == 0)
             break;
          total += (uint64_t)_got;
@@ -4051,7 +4327,11 @@ int64_t retro_vfs_file_write_at_impl(libretro_vfs_implementation_file *stream,
                ? (size_t)VFS_STDIO_IO_CHUNK_MAX : (size_t)len;
          ssize_t _put   = VFS_PWRITE(fd, p, _chunk, offset + (int64_t)total);
          if (_put <= 0)
+         {
+            if (_put < 0 && errno == EINTR)
+               continue;
             break;
+         }
          total += (uint64_t)_put;
          p     += _put;
          len   -= (uint64_t)_put;
@@ -4066,7 +4346,13 @@ int64_t retro_vfs_file_write_at_impl(libretro_vfs_implementation_file *stream,
       int64_t put = vfs_positional_io(stream, (void*)s, len,
             (uint64_t)offset, true);
       if (put > 0)
+      {
+#ifdef VFS_NATIVE
+         if (stream->hints & RFILE_HINT_WIN32_NATIVE)
+            retro_atomic_store_release_int(&stream->at_read_cache_stale, 1);
+#endif
          vfs_size_grown(stream);
+      }
       return put;
    }
 #else
@@ -4081,6 +4367,10 @@ int retro_vfs_file_flush_impl(libretro_vfs_implementation_file *stream)
       return -1;
 #ifdef HAVE_CDROM
    if (stream->scheme == VFS_SCHEME_CDROM)
+      return 0;
+#endif
+#ifdef VFS_HAVE_MTP
+   if (stream->scheme == VFS_SCHEME_MTP)
       return 0;
 #endif
 #ifdef HAVE_SMBCLIENT
@@ -4124,12 +4414,11 @@ int retro_vfs_file_remove_impl(const char *path)
 #if defined(ANDROID) && defined(HAVE_SAF)
       if (path_is_saf(path))
       {
-         struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-         if (!retro_vfs_path_split_saf(&saf_split_result, path))
+         struct retro_vfs_saf_path_buffer saf_buf;
+         if (!retro_vfs_path_buffer_saf(&saf_buf, path))
             return -1;
-         ret = retro_vfs_file_remove_saf(saf_split_result.tree, saf_split_result.path);
-         free(saf_split_result.path);
-         free(saf_split_result.tree);
+         ret = retro_vfs_file_remove_saf(saf_buf.view.tree, saf_buf.view.path);
+         retro_vfs_path_buffer_free_saf(&saf_buf);
          return ret;
       }
 #endif
@@ -4271,21 +4560,24 @@ int retro_vfs_file_rename_impl(const char *old_path, const char *new_path)
 #if defined(ANDROID) && defined(HAVE_SAF)
       if (path_is_saf(old_path) && path_is_saf(new_path))
       {
-         int ret;
-         struct libretro_vfs_implementation_saf_path_split_result saf_split_result_old, saf_split_result_new;
-         if (!retro_vfs_path_split_saf(&saf_split_result_old, old_path))
+         int ret = -1;
+         const char *suffix;
+         struct retro_vfs_saf_path_buffer old_saf, new_saf;
+         if (!retro_vfs_path_buffer_saf(&old_saf, old_path))
             return -1;
-         if (!retro_vfs_path_split_saf(&saf_split_result_new, new_path))
+
+         /* Different escapes can still denote the same decoded tree. */
+         suffix = vfs_saf_shared_suffix(old_path, old_saf.view.path, new_path);
+         if (suffix)
+            ret = retro_vfs_file_rename_saf(old_saf.view.tree, old_saf.view.path,
+                  old_saf.view.tree, suffix);
+         else if (retro_vfs_path_buffer_saf(&new_saf, new_path))
          {
-            free(saf_split_result_old.path);
-            free(saf_split_result_old.tree);
-            return -1;
+            ret = retro_vfs_file_rename_saf(old_saf.view.tree, old_saf.view.path,
+                  new_saf.view.tree, new_saf.view.path);
+            retro_vfs_path_buffer_free_saf(&new_saf);
          }
-         ret = retro_vfs_file_rename_saf(saf_split_result_old.tree, saf_split_result_old.path, saf_split_result_new.tree, saf_split_result_new.path);
-         free(saf_split_result_new.path);
-         free(saf_split_result_new.tree);
-         free(saf_split_result_old.path);
-         free(saf_split_result_old.tree);
+         retro_vfs_path_buffer_free_saf(&old_saf);
          return ret;
       }
 #endif
@@ -4779,6 +5071,10 @@ void retro_vfs_file_prefetch_impl(
       libretro_vfs_implementation_file *stream, uint64_t offset,
       uint64_t len)
 {
+#ifdef HAVE_ASSET_MOUNTS
+   if (stream && stream->archive_lease)
+      return;
+#endif
    if (!stream || !len)
       return;
    if (stream->scheme != VFS_SCHEME_NONE)
@@ -5635,6 +5931,10 @@ static int retro_vfs_stat_full(const char *path, int64_t *size, int64_t *mtime)
    if (!path || !*path)
       return 0;
 
+#ifdef VFS_HAVE_MTP
+   if (path_is_mtp(path))
+      return vfs_mtp_stat(path, size);
+#endif
 #ifdef HAVE_SMBCLIENT
    if (path_is_smb(path))
       return retro_vfs_stat_smb(path, size);
@@ -5647,12 +5947,11 @@ static int retro_vfs_stat_full(const char *path, int64_t *size, int64_t *mtime)
 #if defined(ANDROID) && defined(HAVE_SAF)
    if (path_is_saf(path))
    {
-      struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-      if (!retro_vfs_path_split_saf(&saf_split_result, path))
+      struct retro_vfs_saf_path_buffer saf_buf;
+      if (!retro_vfs_path_buffer_saf(&saf_buf, path))
          return 0;
-      ret = retro_vfs_stat_saf(saf_split_result.tree, saf_split_result.path, size);
-      free(saf_split_result.path);
-      free(saf_split_result.tree);
+      ret = retro_vfs_stat_saf(saf_buf.view.tree, saf_buf.view.path, size);
+      retro_vfs_path_buffer_free_saf(&saf_buf);
       return ret;
    }
 #endif
@@ -5813,9 +6112,41 @@ static int retro_vfs_stat_full(const char *path, int64_t *size, int64_t *mtime)
    return ret;
 }
 
+#ifdef HAVE_ZIP_ASSETS
+/* Do not infer absence from access errors or failed path conversions. */
+bool retro_vfs_native_path_missing(const char *path)
+{
+#if defined(VFS_NATIVE) && !defined(LEGACY_WIN32_RUNTIME) && !defined(LEGACY_WIN32)
+   wchar_t buf[MAX_PATH];
+   DWORD err;
+   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
+            buf, MAX_PATH) || GetFileAttributesW(buf) != INVALID_FILE_ATTRIBUTES)
+      return false;
+   err = GetLastError();
+   return err == ERROR_PATH_NOT_FOUND || err == ERROR_FILE_NOT_FOUND;
+#elif defined(HAVE_MMAP) && !defined(_WIN32) && !defined(ANDROID)
+   struct stat st;
+   return stat(path, &st) < 0 && errno == ENOENT;
+#else
+   (void)path;
+   return false;
+#endif
+}
+
+bool retro_vfs_is_native_directory(const char *path)
+{
+   return (retro_vfs_stat_full(path, NULL, NULL) & RETRO_VFS_STAT_IS_DIRECTORY) != 0;
+}
+#endif
+
 int retro_vfs_stat_64_impl(const char *path, int64_t *size)
 {
-   return retro_vfs_stat_full(path, size, NULL);
+   int flags = retro_vfs_stat_full(path, size, NULL);
+#ifdef HAVE_ASSET_MOUNTS
+   if (!flags)
+      flags = file_archive_stat(path, size);
+#endif
+   return flags;
 }
 
 int retro_vfs_get_mtime_impl(const char *path, int64_t *mtime)
@@ -5875,12 +6206,11 @@ int retro_vfs_mkdir_impl(const char *dir)
    if (path_is_saf(dir))
    {
       int ret;
-      struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-      if (!retro_vfs_path_split_saf(&saf_split_result, dir))
+      struct retro_vfs_saf_path_buffer saf_buf;
+      if (!retro_vfs_path_buffer_saf(&saf_buf, dir))
          return -1;
-      ret = retro_vfs_mkdir_saf(saf_split_result.tree, saf_split_result.path);
-      free(saf_split_result.path);
-      free(saf_split_result.tree);
+      ret = retro_vfs_mkdir_saf(saf_buf.view.tree, saf_buf.view.path);
+      retro_vfs_path_buffer_free_saf(&saf_buf);
       return ret;
    }
    else
@@ -5960,13 +6290,12 @@ int retro_vfs_rmdir_impl(const char *dir)
    if (path_is_saf(dir))
    {
       int ret;
-      struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-      if (!retro_vfs_path_split_saf(&saf_split_result, dir))
+      struct retro_vfs_saf_path_buffer saf_buf;
+      if (!retro_vfs_path_buffer_saf(&saf_buf, dir))
          return -1;
-      ret = retro_vfs_file_remove_saf(saf_split_result.tree,
-            saf_split_result.path);
-      free(saf_split_result.path);
-      free(saf_split_result.tree);
+      ret = retro_vfs_file_remove_saf(saf_buf.view.tree,
+            saf_buf.view.path);
+      retro_vfs_path_buffer_free_saf(&saf_buf);
       return ret == 0 ? 0 : -1;
    }
 #endif
@@ -6031,13 +6360,29 @@ int retro_vfs_rmdir_impl(const char *dir)
 #define VFS_WIN32_NAME_UTF8_MAX (MAX_PATH * 3 + 1)
 #endif
 
+#if defined(HAVE_NFSCLIENT) || (defined(ANDROID) && defined(HAVE_SAF)) \
+      || !(defined(_WIN32) || defined(VITA) \
+            || defined(VFS_HAVE_FSTATAT))
+#define VFS_NEED_DIRENT_PATH
+#endif
+
 #ifdef VFS_FRONTEND
 struct retro_vfs_dir_handle
 #else
 struct libretro_vfs_implementation_dir
 #endif
 {
-   char* orig_path;
+   char *orig_path; /* Owned tail storage following the handle. */
+#ifdef VFS_NEED_DIRENT_PATH
+   char *entry_path;
+   size_t entry_prefix_len;
+#endif
+#ifdef HAVE_ASSET_MOUNTS
+   struct string_list *children;
+   size_t child;
+   uint64_t native_names;
+   bool virtual_only;
+#endif
 #if defined(_WIN32)
 #if defined(LEGACY_WIN32_RUNTIME)
    /* Unlike every other site, the difference here is a type, not a
@@ -6056,8 +6401,12 @@ struct libretro_vfs_implementation_dir
 #endif
    HANDLE directory;
    bool next;
-   char path[PATH_MAX_LENGTH];
-   char name_utf8[VFS_WIN32_NAME_UTF8_MAX];
+   /* The search pattern is consumed before the first filename. */
+   union
+   {
+      wchar_t pattern[VFS_WIN32_NAME_UTF8_MAX / 2];
+      char name_utf8[VFS_WIN32_NAME_UTF8_MAX];
+   } scratch;
 #elif defined(VITA)
    SceUID directory;
    SceIoDirent entry;
@@ -6071,6 +6420,9 @@ struct libretro_vfs_implementation_dir
 #endif
 #if defined(ANDROID) && defined(HAVE_SAF)
    libretro_vfs_implementation_saf_dir *saf_directory;
+#endif
+#ifdef VFS_HAVE_MTP
+   struct vfs_mtp_dir *mtp;
 #endif
 #ifdef HAVE_SMBCLIENT
    smb_dir_handle* smb_handle;
@@ -6283,13 +6635,13 @@ int retro_vfs_set_mtime_impl(const char *path, int64_t mtime)
  * drive root ("C:"), a UNC share prefix or a doubled separator is just
  * a rung that fails harmlessly instead of a component we try to
  * create.  @dir is modified in place and restored before returning.
- * Returns 0 when @dir exists afterwards. */
+ * Preserve the final mkdir result: 0 created, -2 exists, -1 failed. */
 static int vfs_copy_mkdir_parents(char *dir)
 {
    char *sep;
    int   ret = retro_vfs_mkdir_impl(dir);
    if (ret != -1)
-      return 0;               /* 0 created, -2 already there */
+      return ret;
    /* Strip the last component (ignoring a trailing separator) and
     * recurse; stop at the top of the string. */
    sep = dir + strlen(dir);
@@ -6307,7 +6659,7 @@ static int vfs_copy_mkdir_parents(char *dir)
       vfs_copy_mkdir_parents(dir);
       *sep   = c;
    }
-   return retro_vfs_mkdir_impl(dir) != -1 ? 0 : -1;
+   return retro_vfs_mkdir_impl(dir);
 }
 
 /* ---- copy: begin / step / close --------------------------------------
@@ -6367,6 +6719,7 @@ struct retro_vfs_copy_handle
 #if defined(VFS_HAVE_COPY_FILE_RANGE)
    int      in_fd;     /* -1 when the kernel path is not in use */
    int      out_fd;
+   bool     resumed;   /* destination may still have a reserved tail */
 #endif
    /* Portable path: both ends through the VFS so either may be any
     * backend (SAF, SMB, CDROM, native). */
@@ -6387,17 +6740,45 @@ static void vfs_copy_handle_free(struct retro_vfs_copy_handle *h)
    if (h->in)  retro_vfs_file_close_impl(h->in);
    if (h->out) retro_vfs_file_close_impl(h->out);
    free(h->buf);
-   free(h->src);
-   free(h->dst);
    free(h);
 }
 
-/* Opens the portable path's two ends and buffer.  With @resume the
- * destination is opened in place (no truncate) and both ends are
- * positioned at h->done, for taking over a copy another path started.
- * Returns 0 or -1. */
-static int vfs_copy_open_portable(struct retro_vfs_copy_handle *h, bool resume)
+#if defined(VFS_HAVE_COPY_FILE_RANGE)
+/* copy_file_range uses explicit offsets, leaving both native file
+ * positions at zero. Transfer ownership together before positioning
+ * the streams so cleanup always has exactly one owner per descriptor. */
+static int vfs_copy_adopt_files(struct retro_vfs_copy_handle *h)
 {
+   libretro_vfs_implementation_file *in =
+      (libretro_vfs_implementation_file*)calloc(1, sizeof(*in));
+   libretro_vfs_implementation_file *out =
+      (libretro_vfs_implementation_file*)calloc(1, sizeof(*out));
+   if (!in || !out)
+   {
+      free(in);
+      free(out);
+      return -1;
+   }
+
+   in->scheme = out->scheme = VFS_SCHEME_NONE;
+   in->hints = out->hints = RFILE_HINT_UNBUFFERED
+      | RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK;
+   in->fd = h->in_fd;
+   out->fd = h->out_fd;
+   h->in_fd = h->out_fd = -1;
+   h->in = in;
+   h->out = out;
+   h->resumed = true;
+   return 0;
+}
+#endif
+
+/* A partial kernel copy must resume at the completed byte count
+ * without truncating the destination, regardless of why it stopped. */
+static int vfs_copy_open_portable(struct retro_vfs_copy_handle *h)
+{
+   bool resume = h->done > 0;
+
    /* No point in a buffer larger than what is left to copy. */
    {
       int64_t left = h->total - h->done;
@@ -6407,24 +6788,42 @@ static int vfs_copy_open_portable(struct retro_vfs_copy_handle *h, bool resume)
       if (h->buf_len < VFS_COPY_BUF_MIN)
          h->buf_len = VFS_COPY_BUF_MIN;
    }
-   if (!(h->buf = (char*)malloc(h->buf_len)))
+#if defined(VFS_HAVE_COPY_FILE_RANGE)
+   if (h->in_fd >= 0)
    {
-      h->buf_len = VFS_COPY_BUF_MIN;
-      if (!(h->buf = (char*)malloc(h->buf_len)))
+#if defined(ANDROID) && defined(HAVE_SAF)
+      if (path_is_saf(h->src) || path_is_saf(h->dst))
+      {
+         int out_fd = h->out_fd;
+         close(h->in_fd);
+         h->in_fd = h->out_fd = -1;
+         if (close(out_fd) != 0)
+            return -1;
+      }
+      else
+#endif
+      if (vfs_copy_adopt_files(h) != 0)
          return -1;
    }
-   h->in = retro_vfs_file_open_impl(h->src, RETRO_VFS_FILE_ACCESS_READ,
-         RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
+#endif
    if (!h->in)
-      return -1;
-   h->out = retro_vfs_file_open_impl(h->dst,
-         resume ? (RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING)
-                : RETRO_VFS_FILE_ACCESS_WRITE,
-         RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
-   if (!h->out)
-      return -1;
-   if (resume && h->done > 0)
    {
+      h->in = retro_vfs_file_open_impl(h->src, RETRO_VFS_FILE_ACCESS_READ,
+            RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
+      if (!h->in)
+         return -1;
+      h->out = retro_vfs_file_open_impl(h->dst,
+            resume ? (RETRO_VFS_FILE_ACCESS_READ_WRITE | RETRO_VFS_FILE_ACCESS_UPDATE_EXISTING)
+                   : RETRO_VFS_FILE_ACCESS_WRITE,
+            RETRO_VFS_FILE_ACCESS_HINT_SEQUENTIAL_BULK);
+      if (!h->out)
+         return -1;
+   }
+   if (resume)
+   {
+#if defined(VFS_HAVE_COPY_FILE_RANGE)
+      h->resumed = true;
+#endif
       if (     retro_vfs_file_seek_impl(h->in,  h->done, RETRO_VFS_SEEK_POSITION_START) < 0
             || retro_vfs_file_seek_impl(h->out, h->done, RETRO_VFS_SEEK_POSITION_START) < 0)
          return -1;
@@ -6432,32 +6831,84 @@ static int vfs_copy_open_portable(struct retro_vfs_copy_handle *h, bool resume)
    return 0;
 }
 
-/* One portable step: up to @budget bytes through the buffer.
+/* Fully lent copies never need transfer storage. Once a read needs
+ * it, retain the buffer until the copy handle is closed. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static bool vfs_copy_alloc_buffer(struct retro_vfs_copy_handle *h)
+{
+   if (!(h->buf = (char*)malloc(h->buf_len)))
+   {
+      if (h->buf_len <= VFS_COPY_BUF_MIN
+            || !(h->buf = (char*)malloc(VFS_COPY_BUF_MIN)))
+         return false;
+      h->buf_len = VFS_COPY_BUF_MIN;
+   }
+   return true;
+}
+
+/* One portable step: up to @budget bytes, borrowed when available.
  * Returns the new status. */
 static int vfs_copy_step_portable(struct retro_vfs_copy_handle *h, int64_t budget)
 {
+   /* A read may populate native read-ahead for the next step.
+    * Within a step, stop probing once the source declines. */
+   bool lend = true;
    while (budget > 0)
    {
       size_t  want = h->buf_len;
-      int64_t n;
+      int64_t n, written;
+      const uint8_t *cursor;
+      const uint8_t *span = NULL;
       if ((int64_t)want > budget)
          want = (size_t)budget;
-      n = retro_vfs_file_read_impl(h->in, h->buf, want);
+      n = lend ? retro_vfs_file_view_impl(h->in, want, &span) : -1;
+      if (n < 0)
+      {
+         if (lend && !h->buf)
+         {
+            if (!vfs_copy_alloc_buffer(h))
+               return RETRO_VFS_COPY_FAILED;
+            if (want > h->buf_len)
+               want = h->buf_len;
+         }
+         lend = false;
+         n = retro_vfs_file_read_impl(h->in, h->buf, want);
+         span = (const uint8_t*)h->buf;
+      }
       VFS_COPY_DBG("portable: want %lu -> read %lld (done %lld budget %lld)\n",
             (unsigned long)want, (long long)n, (long long)h->done, (long long)budget);
-      if (n < 0)
+      if (n < 0 || (uint64_t)n > want || (n && !span))
          return RETRO_VFS_COPY_FAILED;
       if (n == 0)
       {
          /* EOF: close dst so a DONE report means "complete and closed". */
          libretro_vfs_implementation_file *out = h->out;
+#if defined(VFS_HAVE_COPY_FILE_RANGE)
+         /* A destination inherited from the kernel path may still
+          * be preallocated at the original source size. */
+         if (h->resumed && h->done < h->total
+               && retro_vfs_file_truncate_impl(out, h->done) != 0)
+            return RETRO_VFS_COPY_FAILED;
+#endif
          h->out = NULL;
          if (retro_vfs_file_close_impl(out) != 0)
             return RETRO_VFS_COPY_FAILED;
          return RETRO_VFS_COPY_DONE;
       }
-      if (retro_vfs_file_write_impl(h->out, h->buf, (uint64_t)n) != n)
-         return RETRO_VFS_COPY_FAILED;
+      /* Finish the loan before touching the source again. */
+      cursor = span;
+      while ((written = retro_vfs_file_write_impl(h->out,
+                  cursor, (uint64_t)n)) != n)
+      {
+         if (written <= 0 || written > n)
+            return RETRO_VFS_COPY_FAILED;
+         h->done += written;
+         budget  -= written;
+         cursor  += (size_t)written;
+         n       -= written;
+      }
       h->done += n;
       budget  -= n;
    }
@@ -6472,36 +6923,51 @@ static int vfs_copy_step_portable(struct retro_vfs_copy_handle *h, int64_t budge
  * the portable path, which is bounded by construction. */
 static bool vfs_cfr_untrusted = false;
 
+/* SAF providers hand back descriptors the kernel can copy between.
+ * Open the source before creating or truncating the destination. */
+static void vfs_copy_open_fds(struct retro_vfs_copy_handle *h)
+{
+#if defined(ANDROID) && defined(HAVE_SAF)
+   struct retro_vfs_saf_path_buffer split;
+   if (path_is_saf(h->src))
+   {
+      const char *suffix;
+      if (!retro_vfs_path_buffer_saf(&split, h->src))
+         return;
+      suffix = vfs_saf_shared_suffix(h->src, split.view.path, h->dst);
+      if (suffix)
+         h->in_fd = retro_vfs_copy_open_saf(split.view.tree, split.view.path,
+               suffix, &h->out_fd);
+      else
+         h->in_fd = retro_vfs_file_open_saf(split.view.tree, split.view.path,
+               RETRO_VFS_FILE_ACCESS_READ);
+      retro_vfs_path_buffer_free_saf(&split);
+      if (suffix)
+         return;
+   }
+   else
+#endif
+      h->in_fd = open(h->src, O_RDONLY | O_CLOEXEC);
+   if (h->in_fd < 0)
+      return;
+#if defined(ANDROID) && defined(HAVE_SAF)
+   if (path_is_saf(h->dst))
+   {
+      if (!retro_vfs_path_buffer_saf(&split, h->dst))
+         return;
+      h->out_fd = retro_vfs_file_open_saf(split.view.tree, split.view.path,
+            RETRO_VFS_FILE_ACCESS_WRITE);
+      retro_vfs_path_buffer_free_saf(&split);
+   }
+   else
+#endif
+      h->out_fd = open(h->dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+}
+
 /* Kernel path: copy_file_range at explicit offsets, resumable from
  * h->done with no state in the kernel between steps.  Returns 1 if it
  * is in use after this call, 0 if the kernel declined before any byte
  * moved (caller falls back to the portable path), -1 on error. */
-/* A descriptor for one end of a kernel copy. A SAF document is opened
- * by its provider, which hands back a descriptor like any other: the
- * kernel copies between it and the other end with no buffer here,
- * and declines with an error the step turns into the portable path
- * when the provider's descriptor is not a file (a pipe, a socket). */
-static int vfs_copy_open_fd(const char *path, bool write)
-{
-#if defined(ANDROID) && defined(HAVE_SAF)
-   if (path_is_saf(path))
-   {
-      struct libretro_vfs_implementation_saf_path_split_result split;
-      int fd;
-      if (!retro_vfs_path_split_saf(&split, path))
-         return -1;
-      fd = retro_vfs_file_open_saf(split.tree, split.path,
-            write ? RETRO_VFS_FILE_ACCESS_WRITE : RETRO_VFS_FILE_ACCESS_READ);
-      free(split.path);
-      free(split.tree);
-      return fd;
-   }
-#endif
-   return write
-      ? open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)
-      : open(path, O_RDONLY | O_CLOEXEC);
-}
-
 static int vfs_copy_open_linux(struct retro_vfs_copy_handle *h)
 {
    if (vfs_cfr_untrusted)
@@ -6509,10 +6975,9 @@ static int vfs_copy_open_linux(struct retro_vfs_copy_handle *h)
       VFS_COPY_DBG("open: kernel path retired, portable\n");
       return 0;
    }
-   h->in_fd = vfs_copy_open_fd(h->src, false);
+   vfs_copy_open_fds(h);
    if (h->in_fd < 0)
       return 0;
-   h->out_fd = vfs_copy_open_fd(h->dst, true);
    if (h->out_fd < 0)
    {
       close(h->in_fd);
@@ -6527,6 +6992,19 @@ static int vfs_copy_open_linux(struct retro_vfs_copy_handle *h)
    return 1;
 }
 
+/* A refusal can arrive after earlier requests in the same step.
+ * Only the unused budget is available to the portable loop. */
+static int vfs_copy_fallback_linux(struct retro_vfs_copy_handle *h,
+      int64_t budget, int err)
+{
+   if (err != EXDEV && err != ENOSYS && err != EINVAL
+         && err != EOPNOTSUPP && err != EPERM)
+      return RETRO_VFS_COPY_FAILED;
+   if (vfs_copy_open_portable(h) != 0)
+      return RETRO_VFS_COPY_FAILED;
+   return vfs_copy_step_portable(h, budget);
+}
+
 static int vfs_copy_step_linux(struct retro_vfs_copy_handle *h, int64_t budget)
 {
    while (budget > 0 && h->done < h->total)
@@ -6536,12 +7014,34 @@ static int vfs_copy_step_linux(struct retro_vfs_copy_handle *h, int64_t budget)
       long long off_in  = (long long)h->done;
       long long off_out = (long long)h->done;
       ssize_t n;
+      int err;
       if ((int64_t)want > budget)
          want = (size_t)budget;
       /* Every argument widened to long: syscall() reads its varargs
        * as longs, and an int or unsigned in a register may carry
        * whatever was in its upper half. */
-#if defined(VFS_COPY_TEST_FAKE_CFR)
+#if defined(VFS_COPY_TEST_FAKE_CFR) && VFS_COPY_TEST_FAKE_CFR == 0
+      (void)off_in;
+      (void)off_out;
+      errno = EXDEV;
+      n = -1;
+#elif defined(VFS_COPY_TEST_FAKE_CFR) && VFS_COPY_TEST_FAKE_CFR == 3
+      /* A successful short request followed by a refusal within
+       * the same step. Keep the explicit-offset descriptor semantics. */
+      if (!h->done)
+      {
+         char tmp[1024];
+         n = pread(h->in_fd, tmp, want < sizeof(tmp) ? want : sizeof(tmp),
+               (off_t)off_in);
+         if (n > 0)
+            n = pwrite(h->out_fd, tmp, (size_t)n, (off_t)off_out);
+      }
+      else
+      {
+         errno = EOPNOTSUPP;
+         n = -1;
+      }
+#elif defined(VFS_COPY_TEST_FAKE_CFR)
       /* Test-only stand-in for a kernel that ignores len and copies to
        * EOF (what gVisor was seen doing): the samples build with this
        * to exercise the distrust-and-resume path on a real kernel. */
@@ -6563,24 +7063,15 @@ static int vfs_copy_step_linux(struct retro_vfs_copy_handle *h, int64_t budget)
       n = (ssize_t)syscall(SYS_copy_file_range, (long)h->in_fd, (long)&off_in,
             (long)h->out_fd, (long)&off_out, (long)want, 0L);
 #endif
+      err = n < 0 ? errno : 0;
       VFS_COPY_DBG("copy_file_range: want %lu at %lld -> %ld errno %d (budget %lld total %lld)\n",
-            (unsigned long)want, (long long)h->done, (long)n, n < 0 ? errno : 0,
+            (unsigned long)want, (long long)h->done, (long)n, err,
             (long long)budget, (long long)h->total);
       if (n < 0)
       {
-         if (h->done == 0 && (errno == EXDEV || errno == ENOSYS
-                  || errno == EINVAL || errno == EOPNOTSUPP || errno == EPERM))
-         {
-            /* Kernel cannot do this pair: hand over to the portable
-             * path from offset 0.  The fds go; the VFS opens its own. */
-            close(h->in_fd);
-            close(h->out_fd);
-            h->in_fd = h->out_fd = -1;
-            if (vfs_copy_open_portable(h, false) != 0)
-               return RETRO_VFS_COPY_FAILED;
-            return vfs_copy_step_portable(h, budget);
-         }
-         return RETRO_VFS_COPY_FAILED;
+         if (err == EINTR)
+            continue;
+         return vfs_copy_fallback_linux(h, budget, err);
       }
       if (n == 0)
          break; /* src shrank under us; what we have is the file */
@@ -6602,19 +7093,25 @@ static int vfs_copy_step_linux(struct retro_vfs_copy_handle *h, int64_t budget)
    {
       /* Continue this copy on the portable path from where the
        * kernel left it. */
-      close(h->in_fd);
-      close(h->out_fd);
-      h->in_fd = h->out_fd = -1;
-      if (vfs_copy_open_portable(h, true) != 0)
+      if (vfs_copy_open_portable(h) != 0)
          return RETRO_VFS_COPY_FAILED;
       return RETRO_VFS_COPY_RUNNING;
    }
    if (h->done >= h->total || budget > 0)
    {
       int out_fd = h->out_fd;
-      h->out_fd  = -1;
-      /* fallocate may have reserved more than src turned out to hold */
-      if (ftruncate(out_fd, (off_t)h->done) != 0 || close(out_fd) != 0)
+      /* Native destinations start empty and preallocation extends
+       * only to total. Trim early EOF or a kernel overshoot. SAF
+       * providers need not truncate on open. Keep ownership on a
+       * trim error so the failed-step cleanup closes the descriptor. */
+      if ((h->done != h->total || vfs_cfr_untrusted
+#if defined(ANDROID) && defined(HAVE_SAF)
+               || path_is_saf(h->dst)
+#endif
+          ) && ftruncate(out_fd, (off_t)h->done) != 0)
+         return RETRO_VFS_COPY_FAILED;
+      h->out_fd = -1;
+      if (close(out_fd) != 0)
          return RETRO_VFS_COPY_FAILED;
       return RETRO_VFS_COPY_DONE;
    }
@@ -6626,8 +7123,9 @@ struct retro_vfs_copy_handle *retro_vfs_copy_begin_impl(
       const char *src, const char *dst, unsigned flags)
 {
    struct retro_vfs_copy_handle *h = NULL;
+   size_t src_len, dst_len;
    int64_t src_size = 0;
-   int     sflags, dflags;
+   int     sflags, dflags = -1; /* Destination not queried yet. */
    bool    native   = true; /* both ends are plain paths */
    bool    kernel   = true; /* both ends have descriptors */
 
@@ -6641,19 +7139,58 @@ struct retro_vfs_copy_handle *retro_vfs_copy_begin_impl(
       return NULL;
 #endif
 
-   sflags = retro_vfs_stat_full(src, &src_size, NULL);
+#if defined(ANDROID) && defined(HAVE_SAF)
+   if (path_is_saf(src) && path_is_saf(dst))
+   {
+      struct retro_vfs_saf_path_buffer split;
+      if (!retro_vfs_path_buffer_saf(&split, src))
+         return NULL;
+      sflags = retro_vfs_copy_stat_saf(split.view.tree, split.view.path, &src_size,
+            vfs_saf_shared_suffix(src, split.view.path, dst), &dflags);
+      retro_vfs_path_buffer_free_saf(&split);
+   }
+   else
+#endif
+      sflags = retro_vfs_stat_full(src, &src_size, NULL);
    if (     !(sflags & RETRO_VFS_STAT_IS_VALID)
          ||  (sflags & RETRO_VFS_STAT_IS_DIRECTORY)
          ||  (sflags & RETRO_VFS_STAT_IS_CHARACTER_SPECIAL))
       return NULL;
 
-   dflags = retro_vfs_stat_full(dst, NULL, NULL);
+   if (dflags == -1)
+      dflags = retro_vfs_stat_full(dst, NULL, NULL);
    if (dflags & RETRO_VFS_STAT_IS_VALID)
    {
       if (dflags & RETRO_VFS_STAT_IS_DIRECTORY)
          return NULL;
       if (!(flags & RETRO_VFS_COPY_OVERWRITE))
          return NULL;
+   }
+
+   /* Own both paths for the lifetime of the copy. Reserve storage before
+    * removing an existing destination or creating its parents. */
+   src_len = strlen(src);
+   dst_len = strlen(dst);
+   if (src_len > SIZE_MAX - sizeof(*h) - 2
+         || dst_len > SIZE_MAX - sizeof(*h) - 2 - src_len)
+      return NULL;
+   h = (struct retro_vfs_copy_handle*)malloc(
+         sizeof(*h) + src_len + dst_len + 2);
+   if (!h)
+      return NULL;
+   memset(h, 0, sizeof(*h));
+#if defined(VFS_HAVE_COPY_FILE_RANGE)
+   h->in_fd = h->out_fd = -1;
+#endif
+   h->src    = (char*)(h + 1);
+   h->dst    = h->src + src_len + 1;
+   memcpy(h->src, src, src_len + 1);
+   memcpy(h->dst, dst, dst_len + 1);
+   h->total  = src_size;
+   h->status = RETRO_VFS_COPY_RUNNING;
+
+   if (dflags & RETRO_VFS_STAT_IS_VALID)
+   {
       /* cp -f semantics: a stale read-only dst must not defeat an
        * explicit overwrite, and a fresh inode is what the kernel
        * paths want anyway.  Windows refuses to delete a read-only
@@ -6663,47 +7200,44 @@ struct retro_vfs_copy_handle *retro_vfs_copy_begin_impl(
          if (     !(dflags & RETRO_VFS_STAT_IS_READONLY)
                || retro_vfs_set_readonly_impl(dst, 0) != 0
                || retro_vfs_file_remove_impl(dst) != 0)
-            return NULL;
+            goto fail_before_open;
       }
    }
    else
    {
       /* Parent directory of dst, if dst has one. */
-      const char *last = strrchr(dst, '/');
-      const char *bs   = strrchr(dst, '\\');
-      if (bs > last)
-         last = bs;
-      if (last && last > dst)
+      char *dst_dir = h->dst;
+      size_t n = dst_len;
+      while (n && dst_dir[n - 1] != '/' && dst_dir[n - 1] != '\\')
+         n--;
+      if (n > 1)
       {
-         size_t n = (size_t)(last - dst);
-         char  *dst_dir;
-         int    parent_ok;
-         if (n >= PATH_MAX_LENGTH || !(dst_dir = (char*)malloc(n + 1)))
-            return NULL;
-         memcpy(dst_dir, dst, n);
+         int mkdir_ret;
+         bool parent_ok;
+         n--;
+         if (n >= PATH_MAX_LENGTH)
+            goto fail_before_open;
          dst_dir[n] = '\0';
-         /* mkdir reports "exists" for a file of that name too, so
-          * confirm the parent really is a directory. */
-         parent_ok =   vfs_copy_mkdir_parents(dst_dir) == 0
-                    && (retro_vfs_stat_full(dst_dir, NULL, NULL) & RETRO_VFS_STAT_IS_DIRECTORY);
-         free(dst_dir);
+         mkdir_ret = vfs_copy_mkdir_parents(dst_dir);
+#if defined(ANDROID) && defined(HAVE_SAF)
+         /* SAF returns -2 only after confirming the directory MIME type. */
+         if (mkdir_ret == -2 && path_is_saf(dst_dir))
+            parent_ok = true;
+         else
+#endif
+            /* Other backends can report "exists" for a regular file. */
+            parent_ok = mkdir_ret != -1
+                  && (retro_vfs_stat_full(dst_dir, NULL, NULL) & RETRO_VFS_STAT_IS_DIRECTORY);
+         dst_dir[n] = dst[n];
          if (!parent_ok)
-            return NULL;
+            goto fail_before_open;
       }
    }
 
-   if (!(h = (struct retro_vfs_copy_handle*)calloc(1, sizeof(*h))))
-      return NULL;
-#if defined(VFS_HAVE_COPY_FILE_RANGE)
-   h->in_fd = h->out_fd = -1;
+#ifdef VFS_HAVE_MTP
+   if (path_is_mtp(src))
+      native = kernel = false;
 #endif
-   h->src    = strdup(src);
-   h->dst    = strdup(dst);
-   h->total  = src_size;
-   h->status = RETRO_VFS_COPY_RUNNING;
-   if (!h->src || !h->dst)
-      goto fail;
-
    /* Fast paths only when both ends are native. */
 #if defined(HAVE_SMBCLIENT)
    if (path_is_smb(src) || path_is_smb(dst))
@@ -6745,9 +7279,13 @@ struct retro_vfs_copy_handle *retro_vfs_copy_begin_impl(
 #endif
    (void)native;
    (void)kernel;
-   if (vfs_copy_open_portable(h, false) != 0)
+   if (vfs_copy_open_portable(h) != 0)
       goto fail;
    return h;
+
+fail_before_open:
+   free(h);
+   return NULL;
 
 fail:
    vfs_copy_handle_free(h);
@@ -6811,7 +7349,26 @@ int retro_vfs_copy_close_impl(struct retro_vfs_copy_handle *h)
    return status == RETRO_VFS_COPY_DONE ? 0 : -1;
 }
 
-libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
+#if defined(_WIN32) && (!defined(LEGACY_WIN32) || defined(LEGACY_WIN32_RUNTIME))
+static HANDLE vfs_find_first_wide(libretro_vfs_implementation_dir *rdir,
+      const char *path, WIN32_FIND_DATAW *entry)
+{
+   wchar_t *pattern = rdir->scratch.pattern;
+   HANDLE result;
+   if (MultiByteToWideChar(CP_UTF8, 0, path, -1, pattern,
+            sizeof(rdir->scratch.pattern) / sizeof(*pattern)))
+      return FindFirstFileW(pattern, entry);
+
+   /* Preserve long paths and the converter's codepage fallback. */
+   if (!(pattern = utf8_to_utf16_string_alloc(path)))
+      return INVALID_HANDLE_VALUE;
+   result = FindFirstFileW(pattern, entry);
+   free(pattern);
+   return result;
+}
+#endif
+
+static libretro_vfs_implementation_dir *vfs_native_opendir(
       const char *name, bool include_hidden)
 {
 #if defined(_WIN32)
@@ -6820,35 +7377,41 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
 #if defined(LEGACY_WIN32) || defined(LEGACY_WIN32_RUNTIME)
    char *path_local   = NULL;
 #endif
-#if !defined(LEGACY_WIN32) || defined(LEGACY_WIN32_RUNTIME)
-   wchar_t *path_wide = NULL;
-#endif
 #endif
    libretro_vfs_implementation_dir *rdir;
+   size_t name_len;
 
    /* Reject NULL or empty string paths*/
    if (!name || (*name == 0))
       return NULL;
 
-   /*Allocate RDIR struct. Tidied later with retro_closedir*/
-   if (!(rdir = (libretro_vfs_implementation_dir*)
-            calloc(1, sizeof(*rdir))))
+   /* Metadata fallbacks may need the directory long after the caller
+    * reuses its buffer. Keep it with the handle, leaving room for the
+    * Windows search suffix and terminator. */
+   name_len = strlen(name);
+   if (name_len > (size_t)-1 - sizeof(*rdir) - 3)
       return NULL;
+   if (!(rdir = (libretro_vfs_implementation_dir*)
+            calloc(1, sizeof(*rdir) + name_len + 3)))
+      return NULL;
+   rdir->orig_path = (char*)(rdir + 1);
+   memcpy(rdir->orig_path, name, name_len + 1);
 
-   rdir->orig_path       = strdup(name);
-   if (rdir->orig_path == NULL)
+#ifdef VFS_HAVE_MTP
+   if (path_is_mtp(name))
    {
+      if ((rdir->mtp = vfs_mtp_opendir(name, include_hidden)))
+         return rdir;
       free(rdir);
       return NULL;
    }
-
+#endif
 #ifdef HAVE_SMBCLIENT
    if (path_is_smb(name))
    {
       smb_dir_handle *dh = retro_vfs_opendir_smb(name, include_hidden);
       if (!dh)
       {
-         free(rdir->orig_path);
          free(rdir);
          return NULL;
       }
@@ -6864,7 +7427,6 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
       nfs_dir_handle *dh = retro_vfs_opendir_nfs(name, include_hidden);
       if (!dh)
       {
-         free(rdir->orig_path);
          free(rdir);
          return NULL;
       }
@@ -6880,19 +7442,17 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
 
    if (path_is_saf(name))
    {
-      struct libretro_vfs_implementation_saf_path_split_result saf_split_result;
-      if (!retro_vfs_path_split_saf(&saf_split_result, name))
+      struct retro_vfs_saf_path_buffer saf_buf;
+      if (!retro_vfs_path_buffer_saf(&saf_buf, name))
       {
-         free(rdir->orig_path);
          free(rdir);
          return NULL;
       }
-      rdir->saf_directory = retro_vfs_opendir_saf(saf_split_result.tree, saf_split_result.path, include_hidden);
-      free(saf_split_result.path);
-      free(saf_split_result.tree);
+      rdir->saf_directory = retro_vfs_opendir_saf(saf_buf.view.tree,
+            saf_buf.view.path, include_hidden);
+      retro_vfs_path_buffer_free_saf(&saf_buf);
       if (rdir->saf_directory == NULL)
       {
-         free(rdir->orig_path);
          free(rdir);
          return NULL;
       }
@@ -6901,15 +7461,8 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
 #endif
 
 #if defined(_WIN32)
-   /* The path, a separator and the "*" the search appends */
-   _len = strlen(name);
-   if (!(path_buf = (char*)malloc(_len + 3)))
-   {
-      free(rdir->orig_path);
-      free(rdir);
-      return NULL;
-   }
-   memcpy(path_buf, name, _len);
+   path_buf = rdir->orig_path;
+   _len     = name_len;
    /* Non-NT platforms don't like extra slashes in the path */
    if (path_buf[_len - 1] != '\\')
       path_buf [_len++]    = '\\';
@@ -6926,10 +7479,7 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
    }
    else
    {
-      path_wide            = utf8_to_utf16_string_alloc(path_buf);
-      rdir->directory      = FindFirstFileW(path_wide, &rdir->entry.w);
-      if (path_wide)
-         free(path_wide);
+      rdir->directory = vfs_find_first_wide(rdir, path_buf, &rdir->entry.w);
    }
 #elif defined(LEGACY_WIN32)
    path_local              = utf8_to_local_string_alloc(path_buf);
@@ -6937,12 +7487,9 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
    if (path_local)
       free(path_local);
 #else
-   path_wide               = utf8_to_utf16_string_alloc(path_buf);
-   rdir->directory         = FindFirstFileW(path_wide, &rdir->entry);
-   if (path_wide)
-      free(path_wide);
+   rdir->directory = vfs_find_first_wide(rdir, path_buf, &rdir->entry);
 #endif
-   free(path_buf);
+   path_buf[name_len] = '\0';
 
 #elif defined(VITA)
    rdir->directory       = sceIoDopen(name);
@@ -6991,8 +7538,34 @@ libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
    return NULL;
 }
 
-bool retro_vfs_readdir_impl(libretro_vfs_implementation_dir *rdir)
+libretro_vfs_implementation_dir *retro_vfs_opendir_impl(
+      const char *name, bool include_hidden)
 {
+   libretro_vfs_implementation_dir *d = vfs_native_opendir(name, include_hidden);
+#ifdef HAVE_ASSET_MOUNTS
+   struct string_list *children = file_archive_children(name, include_hidden);
+   if (children && !d)
+   {
+      d = (libretro_vfs_implementation_dir*)calloc(1, sizeof(*d));
+      if (!d)
+      {
+         string_list_free(children);
+         return NULL;
+      }
+      d->virtual_only = true;
+   }
+   if (d)
+      d->children = children;
+#endif
+   return d;
+}
+
+static bool vfs_native_readdir(libretro_vfs_implementation_dir *rdir)
+{
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+      return vfs_mtp_next(rdir->mtp);
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
    {
@@ -7059,9 +7632,10 @@ bool retro_vfs_readdir_impl(libretro_vfs_implementation_dir *rdir)
 static const char *vfs_win32_name_local(
       libretro_vfs_implementation_dir *rdir, const char *src)
 {
-   if (!local_to_utf8_string(src, rdir->name_utf8, sizeof(rdir->name_utf8)))
+   if (!local_to_utf8_string(src, rdir->scratch.name_utf8,
+            sizeof(rdir->scratch.name_utf8)))
       return NULL;
-   return rdir->name_utf8;
+   return rdir->scratch.name_utf8;
 }
 #endif
 
@@ -7081,11 +7655,11 @@ static const char *vfs_win32_name_utf16(
    while (src[in_len])
       in_len++;
 
-   if (utf16_conv_utf8((uint8_t*)rdir->name_utf8, &out_len,
+   if (utf16_conv_utf8((uint8_t*)rdir->scratch.name_utf8, &out_len,
             (const uint16_t*)src, in_len))
    {
-      rdir->name_utf8[out_len] = '\0';
-      return rdir->name_utf8;
+      rdir->scratch.name_utf8[out_len] = '\0';
+      return rdir->scratch.name_utf8;
    }
 
    /* Unpaired surrogate: utf16_conv_utf8() stops at one, and NTFS
@@ -7095,15 +7669,91 @@ static const char *vfs_win32_name_utf16(
     * costs does not matter. */
    if (!(name = utf16_to_utf8_string_alloc(src)))
       return NULL;
-   strlcpy(rdir->name_utf8, name, sizeof(rdir->name_utf8));
+   strlcpy(rdir->scratch.name_utf8, name, sizeof(rdir->scratch.name_utf8));
    free(name);
-   return rdir->name_utf8;
+   return rdir->scratch.name_utf8;
 }
 #endif
 #endif
 
+#ifdef HAVE_ASSET_MOUNTS
+/* Native entries are returned first. Remember possible overrides without
+ * allocating a second directory listing. Collisions and ambiguous names
+ * still go through the filesystem, which decides case and alias matches. */
+static uint64_t vfs_native_name_bit(const char *name)
+{
+   const unsigned char *p = (const unsigned char*)name;
+   unsigned hash = 0;
+   if (!p || !*p)
+      return UINT64_MAX;
+   while (*p)
+   {
+      unsigned c = *p++;
+      if (c >= 128)
+         return UINT64_MAX;
+      hash = hash * 33 + (c | 32);
+   }
+   if (p[-1] == '.' || p[-1] == ' ')
+      return UINT64_MAX;
+   return (uint64_t)1 << (hash & 63);
+}
+#endif
+
+bool retro_vfs_readdir_impl(libretro_vfs_implementation_dir *rdir)
+{
+#ifdef HAVE_ASSET_MOUNTS
+   if (rdir->children)
+   {
+      if (!rdir->virtual_only && !rdir->child && vfs_native_readdir(rdir))
+      {
+         if (rdir->native_names != UINT64_MAX)
+         {
+            const char *name;
+#if defined(_WIN32)
+#if defined(LEGACY_WIN32_RUNTIME) || defined(LEGACY_WIN32)
+            /* Keep the native check for codepage-dependent aliases. */
+            rdir->native_names = UINT64_MAX;
+#else
+            /* The short name can also resolve to this loose entry. */
+            if (*rdir->entry.cAlternateFileName)
+               rdir->native_names |= vfs_native_name_bit(vfs_win32_name_utf16(
+                        rdir, rdir->entry.cAlternateFileName));
+#endif
+#endif
+            name = retro_vfs_dirent_get_name_impl(rdir);
+            if (!name || (strcmp(name, ".") && strcmp(name, "..")))
+               rdir->native_names |= vfs_native_name_bit(name);
+         }
+         return true;
+      }
+      while (rdir->child < rdir->children->size)
+      {
+         char path[PATH_MAX_LENGTH];
+         const char *name = rdir->children->elems[rdir->child++].data;
+         if (rdir->virtual_only || !rdir->native_names
+               || (rdir->native_names != UINT64_MAX
+                  && !(rdir->native_names & vfs_native_name_bit(name))))
+            return true;
+         fill_pathname_join_special(path, rdir->orig_path, name, sizeof(path));
+         if (!retro_vfs_stat_full(path, NULL, NULL))
+            return true;
+      }
+      return false;
+   }
+#endif
+   return vfs_native_readdir(rdir);
+}
+
 const char *retro_vfs_dirent_get_name_impl(libretro_vfs_implementation_dir *rdir)
 {
+#ifdef HAVE_ASSET_MOUNTS
+   if (rdir && rdir->child)
+      return rdir->children->elems[rdir->child - 1].data;
+#endif
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+      return vfs_mtp_name(rdir->mtp);
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
       /* Borrowed from the directory handle until its next readdir/close. */
@@ -7139,31 +7789,61 @@ const char *retro_vfs_dirent_get_name_impl(libretro_vfs_implementation_dir *rdir
    }
 }
 
+#ifdef VFS_NEED_DIRENT_PATH
+/* Borrowed until the next path lookup on this directory or closedir.
+ * Rebuild the name each time, since readdir may reuse its entry. */
+static char *vfs_dirent_path(libretro_vfs_implementation_dir *rdir,
+      const char *name)
+{
+   if (!name || !rdir->orig_path)
+      return NULL;
+   if (!rdir->entry_path)
+   {
+      rdir->entry_path = (char*)malloc(PATH_MAX_LENGTH);
+      if (!rdir->entry_path)
+         return NULL;
+      rdir->entry_prefix_len = fill_pathname_join_special(
+            rdir->entry_path, rdir->orig_path, "", PATH_MAX_LENGTH);
+   }
+   if (strlcpy(rdir->entry_path + rdir->entry_prefix_len, name,
+            PATH_MAX_LENGTH - rdir->entry_prefix_len)
+         >= PATH_MAX_LENGTH - rdir->entry_prefix_len)
+      return NULL;
+   return rdir->entry_path;
+}
+#endif
+
 #if !defined(_WIN32) && !defined(VITA) && !defined(__PSL1GHT__) && !defined(__PS3__)
 /* Split out of retro_vfs_dirent_is_dir_impl() so that the d_type test
  * there does not carry this one's frame. Filesystems that populate
  * d_type - ext4, APFS, NTFS - answer from the dirent alone and never
- * reach this. The joined path is on the heap: next to the stat it is
- * cheap, and it keeps the frame within the 2 KiB thread-stack budget. */
+ * reach this. Follow links relative to the open directory when possible,
+ * even if its original path has since been renamed. */
 static VFS_NOINLINE bool retro_vfs_dirent_is_dir_stat(
       libretro_vfs_implementation_dir *rdir)
 {
    struct stat buf;
-   bool        is_dir;
-   char       *path = (char*)malloc(PATH_MAX_LENGTH);
-
-   if (!path)
-      return false;
-   fill_pathname_join_special(path, rdir->orig_path,
-         retro_vfs_dirent_get_name_impl(rdir), PATH_MAX_LENGTH);
-   is_dir = stat(path, &buf) == 0 && S_ISDIR(buf.st_mode);
-   free(path);
-   return is_dir;
+#ifdef VFS_HAVE_FSTATAT
+   const struct dirent *entry = (const struct dirent*)rdir->entry;
+   return entry && fstatat(dirfd(rdir->directory), entry->d_name, &buf, 0) == 0
+         && S_ISDIR(buf.st_mode);
+#else
+   const char *path = vfs_dirent_path(rdir, retro_vfs_dirent_get_name_impl(rdir));
+   return path && stat(path, &buf) == 0 && S_ISDIR(buf.st_mode);
+#endif
 }
 #endif
 
 bool retro_vfs_dirent_is_dir_impl(libretro_vfs_implementation_dir *rdir)
 {
+#ifdef HAVE_ASSET_MOUNTS
+   if (rdir && rdir->child)
+      return rdir->children->elems[rdir->child - 1].attr.i != 0;
+#endif
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+      return vfs_mtp_is_dir(rdir->mtp);
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
       return rdir->smb_is_dir;
@@ -7227,17 +7907,9 @@ static VFS_NOINLINE bool retro_vfs_dirent_is_link_slow(
       libretro_vfs_implementation_dir *rdir)
 {
    struct stat st;
-   char *path;
-   bool link                  = true;
    const struct dirent *entry = (const struct dirent*)rdir->entry;
-   if (!rdir->orig_path || !(path = (char*)malloc(PATH_MAX_LENGTH)))
-      return true;
-   fill_pathname_join_special(path, rdir->orig_path, entry->d_name,
-         PATH_MAX_LENGTH);
-   if (lstat(path, &st) == 0)
-      link = S_ISLNK(st.st_mode) != 0;
-   free(path);
-   return link;
+   const char *path = vfs_dirent_path(rdir, entry->d_name);
+   return !path || lstat(path, &st) != 0 || S_ISLNK(st.st_mode);
 }
 #endif
 
@@ -7248,6 +7920,10 @@ bool retro_vfs_dirent_is_link_impl(libretro_vfs_implementation_dir *rdir)
 {
    if (!rdir)
       return false;
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+      return false;
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
       return false;
@@ -7378,29 +8054,28 @@ bool retro_vfs_path_is_link_impl(const char *path)
  * so the fast paths do not carry its frame, and the joined path is on
  * the heap to keep this one within the 2 KiB thread-stack budget.  Only
  * compiled where some branch of dirent_stat reaches it. */
-#if defined(HAVE_NFSCLIENT) || (defined(ANDROID) && defined(HAVE_SAF)) \
-      || !(defined(_WIN32) || defined(VITA) \
-            || defined(VFS_HAVE_FSTATAT))
+#ifdef VFS_NEED_DIRENT_PATH
 static VFS_NOINLINE int retro_vfs_dirent_stat_slow(
       libretro_vfs_implementation_dir *rdir, int64_t *size, int64_t *mtime)
 {
-   char       *path;
-   int         flags;
-   const char *name = retro_vfs_dirent_get_name_impl(rdir);
-   if (!name || !rdir->orig_path || !(path = (char*)malloc(PATH_MAX_LENGTH)))
-      return 0;
-   fill_pathname_join_special(path, rdir->orig_path, name, PATH_MAX_LENGTH);
-   flags = retro_vfs_stat_full(path, size, mtime);
-   free(path);
-   return flags;
+   const char *path = vfs_dirent_path(rdir, retro_vfs_dirent_get_name_impl(rdir));
+   return path ? retro_vfs_stat_full(path, size, mtime) : 0;
 }
 #endif
 
 int retro_vfs_dirent_stat_impl(libretro_vfs_implementation_dir *rdir,
       int64_t *size, int64_t *mtime)
 {
+#ifdef HAVE_ASSET_MOUNTS
+   if (rdir && rdir->child)
+      return 0;
+#endif
    if (!rdir)
       return 0;
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+      return 0;
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
       return retro_vfs_dirent_stat_smb(rdir->smb_handle, size, mtime);
@@ -7473,10 +8148,29 @@ int retro_vfs_dirent_stat_impl(libretro_vfs_implementation_dir *rdir,
 int retro_vfs_closedir_impl(libretro_vfs_implementation_dir *rdir)
 {
    int ret = 0;
+#ifdef HAVE_ASSET_MOUNTS
+   if (rdir && rdir->children)
+   {
+      string_list_free(rdir->children);
+      if (rdir->virtual_only)
+      {
+         free(rdir);
+         return 0;
+      }
+   }
+#endif
 
    if (!rdir)
       return -1;
 
+#ifdef VFS_HAVE_MTP
+   if (rdir->mtp)
+   {
+      vfs_mtp_closedir(rdir->mtp);
+      free(rdir);
+      return 0;
+   }
+#endif
 #ifdef HAVE_SMBCLIENT
    if (rdir->smb_handle)
    {
@@ -7511,8 +8205,9 @@ int retro_vfs_closedir_impl(libretro_vfs_implementation_dir *rdir)
 #endif
    }
 
-   if (rdir->orig_path)
-      free(rdir->orig_path);
+#ifdef VFS_NEED_DIRENT_PATH
+   free(rdir->entry_path);
+#endif
    free(rdir);
    return ret;
 }

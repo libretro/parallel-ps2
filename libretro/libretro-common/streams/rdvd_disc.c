@@ -275,9 +275,14 @@ static bool rdvd_disc_audio(rdvd_disc_t *d)
       if (index > 7)
          return false;
       format = d->vts.data[0x204 + 8 * i] >> 5;
-      if (format == 0 || format == 4)
+      if (format == 0 || format == 4
+#ifdef HAVE_RDTS_DECODER
+          || format == 6
+#endif
+          )
       {
-         d->info.audio_kind = format == 0 ? RDVD_PACKET_AC3 : RDVD_PACKET_LPCM;
+         d->info.audio_kind = format == 0 ? RDVD_PACKET_AC3 :
+               format == 4 ? RDVD_PACKET_LPCM : RDVD_PACKET_DTS;
          d->info.audio_index = index;
          return true;
       }
@@ -931,6 +936,70 @@ css_error:
    if (d->error == RDVD_DISC_ERROR_NONE)
       d->error = RDVD_DISC_ERROR_CSS;
    return -1;
+}
+
+static uint32_t rdvd_seek_u32(const uint8_t *p)
+{
+   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+          ((uint32_t)p[2] << 8) | p[3];
+}
+
+bool rdvd_disc_time_target(rdvd_disc_t *d, const rdvd_cell_t *cell,
+      uint64_t ticks, uint32_t *sector)
+{
+   rdvd_ifo_span_t table;
+   rdvd_vobu_map_t map;
+   unsigned lo, hi, index;
+   uint32_t first, last, best;
+   uint8_t *bytes;
+   bool success = false;
+   if (!d || !cell || !sector || !d->explicit_route ||
+       d->route_domain != RDVD_NAV_TITLE || cell->interleaved ||
+       !rdvd_ifo_table_read(&d->vts, RDVD_IFO_TITLE_VOBUS, &table) ||
+       !rdvd_vobu_map_read(table.data, table.size, &map) ||
+       !rdvd_vobu_find_in_cell(&map, cell->first_sector, cell->first_sector,
+          cell->last_sector, &first, &lo) ||
+       !rdvd_vobu_find_in_cell(&map, cell->last_vobu_start, cell->first_sector,
+          cell->last_sector, &last, &hi))
+      return false;
+   bytes = (uint8_t*)malloc(2048);
+   if (!bytes) return false;
+   best = first;
+   hi++;
+   while (lo < hi && !rdvd_cancelled(d))
+   {
+      rdvd_vob_span_t span;
+      uint64_t elapsed = 0;
+      size_t at;
+      uint32_t candidate;
+      bool found = false;
+      index = lo + (hi - lo) / 2;
+      candidate = rdvd_seek_u32(map.data + 4 + 4 * (size_t)index);
+      if (!rdvd_vob_span_read(&d->map, (uint64_t)candidate * 2048, 2048, &span) ||
+          span.bytes != 2048 || rdvd_movie_read(d, &d->files[span.segment - 1],
+             span.file_offset, bytes, 2048) != 2048)
+         goto done;
+      for (at = 0; at + 6 < 2048; at++)
+         if (!bytes[at] && !bytes[at+1] && bytes[at+2] == 1 && bytes[at+3] == 0xbf)
+         {
+            rdvd_packet_t packet;
+            rdvd_nav_t nav;
+            size_t length = ((size_t)bytes[at+4] << 8) | bytes[at+5];
+            if (length <= 2048 - at - 6 &&
+                rdvd_packet_read(0xbf, bytes + at + 6, length, &packet) &&
+                packet.kind == RDVD_PACKET_PCI && packet.size >= 28 &&
+                rdvd_nav_read(&packet, &nav) && nav.sector == candidate &&
+                rdvd_time_read(packet.data + 24, &elapsed))
+            { found = true; break; }
+         }
+      if (!found) goto done;
+      if (elapsed <= ticks) { best = candidate; lo = index + 1; }
+      else hi = index;
+   }
+   if (!rdvd_cancelled(d)) { *sector = best; success = true; }
+done:
+   free(bytes);
+   return success;
 }
 
 int64_t rdvd_disc_read(rdvd_disc_t *d, void *buffer, size_t capacity)

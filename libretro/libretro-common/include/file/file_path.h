@@ -309,12 +309,9 @@ bool path_is_absolute(const char *path);
  * E.g.: in_path = "/foo/bar/baz/boo.c", replace = ""     =>
  * s = "/foo/bar/baz/boo"
  *
- * Hidden non-leaf function cost:
- * - calls strlcpy 2x
- * - calls strrchr
- * - calls strlcat
+ * An empty replacement removes the extension without a second copy.
  *
- * @return Length of the string copied into @s
+ * @return Length of the stored stem plus the full replacement length.
  */
 size_t fill_pathname(char *s, const char *in_path,
       const char *replace, size_t len);
@@ -568,6 +565,8 @@ size_t fill_pathname_join_delim(char *s, const char *dir,
 size_t fill_pathname_expand_special(char *s,
       const char *in_path, size_t len);
 
+/* Includes the abbreviation prefix in the returned length.
+ * A result >= len indicates truncation. */
 size_t fill_pathname_abbreviate_special(char *s,
       const char *in_path, size_t len);
 
@@ -585,6 +584,11 @@ size_t fill_pathname_abbreviate_special(char *s,
  **/
 size_t fill_pathname_abbreviated_or_relative(char *s,
 		const char *in_refpath, const char *in_path, size_t len);
+
+/* Copy dir and append a sanitized filename when part is nonempty.
+ * The output buffer must not overlap either input. */
+void fill_pathname_join_sanitized(char *s, const char *dir,
+      const char *part, size_t len);
 
 /**
  * sanitize_path_part:

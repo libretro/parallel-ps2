@@ -75,6 +75,12 @@ typedef struct RFILE RFILE;
  */
 void filestream_vfs_init(const struct retro_vfs_interface_info* vfs_info);
 
+#ifdef HAVE_ZIP_ASSETS
+/* A native directory known to be absent but present in a mounted ZIP.
+ * Valid only for the current batch of reads. */
+bool filestream_archive_only_dir(const char *dir);
+#endif
+
 /**
  * Returns the size of the given file, in bytes.
  *
@@ -113,6 +119,14 @@ int64_t filestream_truncate(RFILE *stream, int64_t length);
  * @see retro_vfs_open_t
  */
 RFILE* filestream_open(const char *path, unsigned mode, unsigned hints);
+
+/* Offer a borrowed read-only stream to consume. The callback must not
+ * close or retain the wrapper. Returning true closes the stream and
+ * returns NULL, as does an open error. Returning false requests an
+ * owned stream at the current position. Close it with filestream_close.
+ * Use ud to distinguish successful consumption from an error. */
+RFILE *filestream_open_read_or_consume(const char *path,
+      bool (*consume)(RFILE *file, void *ud), void *ud);
 
 /**
  * Sets the current position of the file stream.
@@ -179,6 +193,10 @@ int64_t filestream_read_at(RFILE *stream, void *data, int64_t len,
  * Writes \c len bytes at \c offset the same way.  With
  * \c RETRO_VFS_WRITE_AT_APPEND for \c offset each call appends, whole
  * and after the one before it, whichever thread it came from.
+ *
+ * Sequential readers may already have prefetched bytes overlapping
+ * the write. Use \c filestream_read_at to reread the updated range
+ * directly without consuming that lookahead or changing the cursor.
  *
  * @return The number of bytes written, or -1 as \c filestream_read_at.
  * @see retro_vfs_write_at_t
@@ -250,6 +268,16 @@ int filestream_close(RFILE *stream);
  * @see filestream_write_file
  */
 int64_t filestream_read_file(const char *path, void **buf, int64_t *len);
+
+/**
+ * Like filestream_read_file(), with caller-supplied open hints and an
+ * optional read-only mapping. If mapped is supplied and *mapped is
+ * non-NULL on success, *buf is borrowed, has no extra terminator and
+ * stays valid until filestream_close(*mapped). Otherwise the caller
+ * owns the buffer and must free it. Passing NULL disables borrowing.
+ */
+int64_t filestream_read_file_or_map(const char *path, void **buf, int64_t *len,
+      unsigned hints, RFILE **mapped);
 
 /**
  * Reads a line of text from the given file,
@@ -325,6 +353,15 @@ int filestream_eof(RFILE *stream);
  * \c false if there was an error.
  */
 bool filestream_write_file(const char *path, const void *data, int64_t size);
+
+/**
+ * Write a disposable staging file in place. Like filestream_write_file(),
+ * but attempt to remove the partial file if writing or closing fails.
+ * An open failure leaves the path alone. Use filestream_write_file_atomic()
+ * when existing contents must survive a failed write.
+ */
+bool filestream_write_file_staged(const char *path, const void *data,
+      int64_t size);
 
 /**
  * Writes the entirety of a given buffer to a file at a given path,
@@ -503,7 +540,7 @@ int filestream_rename(const char *old_path, const char *new_path);
  *
  * It runs the copy of \c filestream_copy_begin to the end, so it uses
  * the platform's copy primitive where there is one, and falls back to
- * \c filestream_open/read/write where that copy cannot start. Code
+ * VFS reads, loans and writes where that copy cannot start. Code
  * that must not block should use \c filestream_copy_begin itself.
  *
  * @param src_path Path to the file to copy.

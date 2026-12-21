@@ -1,11 +1,11 @@
 /* Copyright (C) 2026 The RetroArch team. SPDX-License-Identifier: MIT */
 /*
  * What it implements: DVD program-stream/private-packet handling,
- * LPCM/AC-3 packet assembly, SPU parsing, IFO navigation tables and VOB
- * source ranges.
+ * LPCM/AC-3 packet assembly and optional DTS core assembly, SPU parsing,
+ * IFO navigation tables and VOB source ranges.
  *
- * What it does not implement: DVD virtual-machine command execution,
- * CSS decryption or disc authoring.
+ * What it does not implement: disc authoring. VM command execution and
+ * CSS decryption are separate helpers in rdvd_vm.c and rdvd_css.c.
  */
 
 #include <stdlib.h>
@@ -13,24 +13,22 @@
 
 #include <formats/rdvd_lpcm.h>
 #include <formats/rdvd_ac3.h>
+#ifdef HAVE_RDTS_DECODER
+#include <formats/rdvd_dts.h>
+#endif
 #include <formats/rdvd_demux.h>
 #include <formats/rdvd_packet.h>
 #include <formats/rdvd_spu.h>
 #include <formats/rdvd_ifo.h>
 #include <formats/rdvd_source.h>
 
-/* Every piece builds by default. A test that wants only some defines
+/* Every enabled piece builds by default. DTS requires HAVE_RDTS_DECODER.
+ * A test that wants only some defines
  * RDVD_ONLY and an RDVD_WITH_<piece> per piece wanted, of LPCM, AC3,
- * DEMUX, PACKET, SPU, IFO and SOURCE. */
+ * DTS, DEMUX, PACKET, SPU, IFO and SOURCE. */
 
 #if !defined(RDVD_ONLY) || defined(RDVD_WITH_SPU)
-struct rdvd_spu_stream
-{
-   uint64_t pts;
-   uint8_t *buffer;
-   size_t have;
-   size_t expected;
-};
+#include "rdvd_spu_internal.h"
 #endif
 
 #if !defined(RDVD_ONLY) || defined(RDVD_WITH_LPCM)
@@ -292,6 +290,152 @@ enum rdvd_ac3_result rdvd_ac3_next(rdvd_ac3_t *audio,
    frame->size = info.frame_bytes;
    frame->info = info;
    return RDVD_AC3_FRAME;
+}
+#endif
+
+#if defined(HAVE_RDTS_DECODER) && (!defined(RDVD_ONLY) || defined(RDVD_WITH_DTS))
+bool rdvd_dts_init(rdvd_dts_t *audio, unsigned index,
+      uint8_t *buffer, size_t capacity)
+{
+   if (!audio)
+      return false;
+   memset(audio, 0, sizeof(*audio));
+   if (!buffer || capacity < RDVD_DTS_BUFFER_BYTES || index > 7)
+      return false;
+   audio->buffer = buffer;
+   audio->index = index;
+   return true;
+}
+
+void rdvd_dts_reset(rdvd_dts_t *audio)
+{
+   if (!audio)
+      return;
+   audio->input = NULL;
+   audio->remaining = audio->used = 0;
+   audio->synchronized = audio->borrowing = audio->failed = false;
+}
+
+bool rdvd_dts_feed(rdvd_dts_t *audio, const rdvd_packet_t *packet)
+{
+   size_t offset = 0;
+   if (!audio || !audio->buffer || audio->failed || audio->borrowing
+         || !packet || packet->kind != RDVD_PACKET_DTS
+         || packet->index != audio->index || (!packet->data && packet->size))
+      return false;
+   if (!audio->synchronized)
+   {
+      if (!packet->frame_count)
+         return true;
+      if (!packet->first_access_unit)
+         return false;
+      offset = packet->first_access_unit - 1;
+      if (offset > packet->size)
+         return false;
+      audio->synchronized = true;
+   }
+   audio->input = packet->data ? packet->data + offset : NULL;
+   audio->remaining = packet->size - offset;
+   audio->borrowing = true;
+   return true;
+}
+
+static enum rdvd_dts_result rdvd_dts_fail(rdvd_dts_t *audio)
+{
+   audio->failed = true;
+   audio->borrowing = false;
+   audio->input = NULL;
+   audio->remaining = audio->used = 0;
+   return RDVD_DTS_ERROR;
+}
+
+enum rdvd_dts_result rdvd_dts_next(rdvd_dts_t *audio,
+      rdvd_dts_frame_t *frame)
+{
+   rdts_frame_info_t info;
+   const uint8_t *data;
+   size_t available, take;
+   enum rdts_status status;
+   if (frame)
+      memset(frame, 0, sizeof(*frame));
+   if (!audio || !audio->buffer || !frame)
+      return RDVD_DTS_ERROR;
+   if (audio->failed)
+      return RDVD_DTS_ERROR;
+   if (!audio->borrowing)
+      return RDVD_DTS_MORE;
+   if (!audio->remaining)
+   {
+      audio->borrowing = false;
+      audio->input = NULL;
+      return RDVD_DTS_MORE;
+   }
+   if (audio->used && audio->used < 16)
+   {
+      take = 16 - audio->used;
+      if (take > audio->remaining)
+         take = audio->remaining;
+      memcpy(audio->buffer + audio->used, audio->input, take);
+      audio->used += take;
+      audio->input += take;
+      audio->remaining -= take;
+   }
+   data = audio->used ? audio->buffer : audio->input;
+   available = audio->used ? audio->used : audio->remaining;
+   status = rdts_parse_frame_info(data, available, &info);
+   if (status == RDTS_NEED_MORE)
+   {
+      if (!audio->used)
+      {
+         memcpy(audio->buffer, audio->input, audio->remaining);
+         audio->used = audio->remaining;
+         audio->remaining = 0;
+      }
+      audio->borrowing = false;
+      audio->input = NULL;
+      return RDVD_DTS_MORE;
+   }
+   if (status != RDTS_OK || info.kind != RDTS_KIND_CORE
+         || info.frame_bytes > RDVD_DTS_BUFFER_BYTES || !info.frame_bytes)
+      return rdvd_dts_fail(audio);
+   if (audio->used)
+   {
+      if (audio->used > info.frame_bytes)
+         return rdvd_dts_fail(audio);
+      take = info.frame_bytes - audio->used;
+      if (take > audio->remaining)
+         take = audio->remaining;
+      memcpy(audio->buffer + audio->used, audio->input, take);
+      audio->used += take;
+      audio->input += take;
+      audio->remaining -= take;
+      if (audio->used < info.frame_bytes)
+      {
+         audio->borrowing = false;
+         audio->input = NULL;
+         return RDVD_DTS_MORE;
+      }
+      frame->data = audio->buffer;
+      audio->used = 0;
+   }
+   else if (audio->remaining < info.frame_bytes)
+   {
+      memcpy(audio->buffer, audio->input, audio->remaining);
+      audio->used = audio->remaining;
+      audio->remaining = 0;
+      audio->input = NULL;
+      audio->borrowing = false;
+      return RDVD_DTS_MORE;
+   }
+   else
+   {
+      frame->data = audio->input;
+      audio->input += info.frame_bytes;
+      audio->remaining -= info.frame_bytes;
+   }
+   frame->size = info.frame_bytes;
+   frame->info = info;
+   return RDVD_DTS_FRAME;
 }
 #endif
 
@@ -598,7 +742,7 @@ bool rdvd_spu_packet_read(const uint8_t *data, size_t size, rdvd_spu_packet_t *o
    if (!out)
       return false;
    memset(out, 0, sizeof(*out));
-   if (!data || size < 9 || size > 65535 || rdvd_spu_u16(data) != size)
+   if (!data || size < 9 || size > RDVD_SPU_MAX_BYTES || rdvd_spu_u16(data) != size)
       return false;
    control = rdvd_spu_u16(data + 2);
    if (control < 4 || control > size - 5)
@@ -661,7 +805,7 @@ enum rdvd_spu_result rdvd_spu_stream_feed(rdvd_spu_stream_t *stream,
    }
    if (!stream->buffer)
    {
-      stream->buffer = (uint8_t*)malloc(65535);
+      stream->buffer = (uint8_t*)malloc(RDVD_SPU_MAX_BYTES);
       if (!stream->buffer) goto error;
    }
    if (stream->have < 2)
@@ -776,14 +920,15 @@ error:
    return RDVD_SPU_ERROR;
 }
 
-bool rdvd_spu_decode_row(const rdvd_spu_packet_t *packet, unsigned start,
-      unsigned width, uint8_t *output, size_t capacity, unsigned *next)
+static bool rdvd_spu_row(const rdvd_spu_packet_t *packet, unsigned start,
+      unsigned width, uint8_t *output, size_t capacity, unsigned *next, bool packed)
 {
    static const unsigned thresholds[4] = {1, 4, 16, 64};
    rdvd_spu_packet_t p;
    unsigned nibble, written = 0;
    if (next) *next = 0;
-   if (!packet || !output || !next || !width || width > 4096 || capacity < width
+   if (!packet || !output || !next || !width || width > 4096
+         || capacity < (packed ? (width + 3) / 4 : width)
          || !rdvd_spu_packet_read(packet->data, packet->size, &p)
          || start < 4 || start >= p.control_offset)
       return false;
@@ -803,11 +948,44 @@ bool rdvd_spu_decode_row(const rdvd_spu_packet_t *packet, unsigned start,
       run = code >> 2;
       if (!run) run = width - written;
       if (run > width - written) return false;
-      memset(output + written, (int)(code & 3), run);
+      if (packed)
+      {
+         unsigned color = code & 3;
+         /* Finish a partially written byte, fill whole bytes, then
+          * initialise the next partial byte with zeroed high pairs. */
+         while (run && (written & 3))
+         {
+            output[written >> 2] |= (uint8_t)(color << (2 * (written & 3)));
+            written++;
+            run--;
+         }
+         if (run >= 4)
+         {
+            memset(output + (written >> 2), (int)(color * 0x55), run >> 2);
+            written += run & ~3u;
+            run &= 3;
+         }
+         if (run)
+            output[written >> 2] = (uint8_t)((color * 0x55) & ((1u << (2 * run)) - 1));
+      }
+      else
+         memset(output + written, (int)(code & 3), run);
       written += run;
    }
    *next = (nibble + 1) / 2;
    return true;
+}
+
+bool rdvd_spu_decode_row(const rdvd_spu_packet_t *packet, unsigned start,
+      unsigned width, uint8_t *output, size_t capacity, unsigned *next)
+{
+   return rdvd_spu_row(packet, start, width, output, capacity, next, false);
+}
+
+bool rdvd_spu_decode_packed_row(const rdvd_spu_packet_t *packet, unsigned start,
+      unsigned width, uint8_t *output, size_t capacity, unsigned *next)
+{
+   return rdvd_spu_row(packet, start, width, output, capacity, next, true);
 }
 #endif
 
@@ -885,6 +1063,52 @@ bool rdvd_pgc_program_cells(const rdvd_pgc_t *pgc, unsigned number,
       return false;
    *first = p.data[p.offsets[1] + number - 1];
    *last = number == p.programs ? p.cells : (unsigned)p.data[p.offsets[1] + number] - 1;
+   return true;
+}
+
+bool rdvd_time_read(const uint8_t time[4], uint64_t *ticks)
+{
+   unsigned i, values[4], code;
+   if (!ticks) return false;
+   *ticks = 0;
+   if (!time) return false;
+   for (i = 0; i < 4; i++)
+   {
+      unsigned v = i == 3 ? time[i] & 63 : time[i];
+      if ((v & 15) > 9 || (v >> 4) > 9) return false;
+      values[i] = (v >> 4) * 10 + (v & 15);
+   }
+   code = time[3] >> 6;
+   if (values[1] > 59 || values[2] > 59 || code == 2
+         || (!code && values[3])
+         || (code == 1 && values[3] >= 25)
+         || (code == 3 && values[3] >= 30)) return false;
+   *ticks = ((uint64_t)values[0] * 3600 + values[1] * 60 + values[2]) * 90000
+      + (uint64_t)values[3] * (code == 1 ? 3600 : 3003);
+   return true;
+}
+
+bool rdvd_pgc_timing(const rdvd_pgc_t *pgc, unsigned cell,
+      uint64_t *start, uint64_t *duration)
+{
+   rdvd_pgc_t p;
+   unsigned i;
+   uint64_t offset = 0, total;
+   if (start) *start = 0;
+   if (duration) *duration = 0;
+   if (!start || !duration || !rdvd_pgc_validate(pgc, &p)
+         || !cell || cell > p.cells || !rdvd_time_read(p.data + 4, &total))
+      return false;
+   for (i = 0; i < cell; i++)
+   {
+      uint64_t length;
+      const uint8_t *play = p.data + p.offsets[2] + i * 24;
+      if ((play[0] & 0x30) || !rdvd_time_read(play + 4, &length)) return false;
+      if (i + 1 < cell) offset += length;
+   }
+   if (offset > total) return false;
+   *start = offset;
+   *duration = total;
    return true;
 }
 

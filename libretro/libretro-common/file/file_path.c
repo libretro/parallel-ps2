@@ -241,6 +241,29 @@ const char *path_get_archive_delim(const char *path)
 }
 
 /**
+ * path_get_extension_mutable:
+ * @path               : path
+ *
+ * Returns the last dot in the basename, including a trailing dot,
+ * or NULL if there is none. Only write through the returned pointer
+ * when the original path is writable.
+ **/
+char *path_get_extension_mutable(const char *path)
+{
+   char *dot;
+   const char *p;
+   if (!path || !(dot = (char*)strrchr(path, '.')))
+      return NULL;
+
+   /* The last dot belongs to the basename unless a separator follows
+    * it. Leave archive delimiters and literal hashes to path_basename. */
+   for (p = dot + 1; *p; p++)
+      if (PATH_CHAR_IS_SLASH(*p) || *p == '#')
+         return dot < path_basename(path) ? NULL : dot;
+   return dot;
+}
+
+/**
  * path_get_extension:
  * @path               : path
  *
@@ -251,33 +274,8 @@ const char *path_get_archive_delim(const char *path)
  **/
 const char *path_get_extension(const char *path)
 {
-   const char *ext;
-   if (  path
-       && (ext = strrchr(path_basename(path), '.'))
-       && ext[1] != '\0')
-      return ext + 1;
-   return "";
-}
-
-/**
- * path_get_extension_mutable:
- * @path               : path
- *
- * Specialized version of path_get_extension(). Return
- * value is mutable.
- *
- * Gets extension of file. Only '.'s
- * after the last slash are considered.
- *
- * @return extension part from the path.
- **/
-char *path_get_extension_mutable(const char *path)
-{
-   char *ext = NULL;
-   if (    path && *path != '\0'
-       && ((ext = (char*)strrchr(path_basename(path), '.'))))
-      return ext;
-   return NULL;
+   const char *dot = path_get_extension_mutable(path);
+   return dot && dot[1] ? dot + 1 : "";
 }
 
 /**
@@ -299,8 +297,7 @@ char *path_remove_extension(char *s)
    char *last = path_get_extension_mutable(s);
    if (!last)
       return NULL;
-   if (*last)
-      *last = '\0';
+   *last = '\0';
    return s;
 }
 
@@ -382,11 +379,13 @@ size_t fill_pathname(char *s, const char *in_path,
    size_t _len = strlcpy(s, in_path, len);
    if (_len >= len)
       _len = (len > 0) ? len - 1 : 0;
-   if ((tok = (char*)strrchr(path_basename(s), '.')))
+   if (len && (tok = path_get_extension_mutable(s)))
    {
       *tok = '\0'; _len = tok - s;
    }
-   _len += strlcpy(s + _len, replace,  len - _len);
+   /* Removing an extension already left the result terminated. */
+   if (*replace)
+      _len += strlcpy(s + _len, replace, len - _len);
    return _len;
 }
 
@@ -417,6 +416,30 @@ char *find_last_slash(const char *str)
 #endif
 }
 
+/* The join already knows the stored length. On Windows only the
+ * last separator determines which style to append. */
+static size_t fill_pathname_slash_len(char *s, size_t len, size_t used)
+{
+   char slash = PATH_DEFAULT_SLASH_C();
+   if (used + 2 > len)
+      return used;
+#ifdef _WIN32
+   {
+      size_t i = used;
+      while (i && s[i - 1] != '/' && s[i - 1] != '\\')
+         i--;
+      if (i)
+         slash = s[i - 1];
+   }
+#endif
+   if (!used || s[used - 1] != slash)
+   {
+      s[used++] = slash;
+      s[used]   = '\0';
+   }
+   return used;
+}
+
 /**
  * fill_pathname_slash:
  * @s                  : path
@@ -427,26 +450,7 @@ char *find_last_slash(const char *str)
  **/
 size_t fill_pathname_slash(char *s, size_t len)
 {
-   size_t _len         = strlen(s);
-   char *last_slash    = find_last_slash(s);
-   if (!last_slash)
-   {
-      if (_len + 2 <= len)
-      {
-         s[  _len]     = PATH_DEFAULT_SLASH_C();
-         s[++_len]     = '\0';
-      }
-   }
-   else if (last_slash != (s + _len - 1))
-   {
-      /* Try to preserve slash type. */
-      if (_len + 2 <= len)
-      {
-         s[  _len]     = last_slash[0];
-         s[++_len]     = '\0';
-      }
-   }
-   return _len;
+   return fill_pathname_slash_len(s, len, strlen(s));
 }
 
 /**
@@ -970,27 +974,20 @@ bool path_is_absolute(const char *path)
 #if !defined(RARCH_CONSOLE) && !defined(_WIN32)
 /* Resolves ".", ".." and repeated slashes in @s by its text alone,
  * rebasing a relative path on the current working directory; no
- * component needs to exist.  Returns @s, or NULL when the result would
- * not fit or a ".." would climb above the root. */
-char *path_resolve_lexical(char *s, size_t len)
+ * component needs to exist. The caller supplies a separate
+ * PATH_MAX_LENGTH buffer whose contents are valid only on success. */
+static bool path_resolve_lexical_into(const char *s, char *tmp)
 {
-   /* on the heap: a path is more than a thread's stack on the small
-    * targets can spare */
-   char *tmp;
-   char *ret = NULL;
-   size_t t;
-   char *p;
+   size_t t = 0;
+   const char *p;
    const char *next;
    const char *buf_end;
-   if (!(tmp = (char*)malloc(PATH_MAX_LENGTH)))
-      return NULL;
-   t       = 0;
    if (!path_is_absolute(s))
    {
       size_t _len;
       size_t s_len;
       if (!getcwd(tmp, PATH_MAX_LENGTH - 1))
-         goto end;
+         return false;
       _len  = strlen(tmp);
       t    += _len;
       if (tmp[_len - 1] != '/')
@@ -998,13 +995,11 @@ char *path_resolve_lexical(char *s, size_t len)
       if (!s || *s == '\0')
       {
          tmp[t] = '\0';
-         strlcpy(s, tmp, len);
-         ret = s;
-         goto end;
+         return true;
       }
       s_len = strlen(s);
       if (t + s_len >= PATH_MAX_LENGTH)
-         goto end;
+         return false;
       buf_end = s + s_len;
       p = s;
    }
@@ -1014,7 +1009,7 @@ char *path_resolve_lexical(char *s, size_t len)
       for (p = s; *p == '/' && t < PATH_MAX_LENGTH - 1; p++)
          tmp[t++] = '/';
       if (*p == '/')           /* still more slashes -> input too long */
-         goto end;
+         return false;
       buf_end = p + strlen(p);
    }
    do
@@ -1023,32 +1018,45 @@ char *path_resolve_lexical(char *s, size_t len)
          next = buf_end;
       if (next - p == 2 && p[0] == '.' && p[1] == '.')
       {
-         p = (char *)next + 1;
+         p = next + 1;
          if (t == 1 || tmp[t - 2] == '/')
-            goto end;
+            return false;
          t -= 2;
          while (tmp[t] != '/')
             t--;
          t++;
       }
       else if (next - p == 1 && p[0] == '.')
-         p = (char *)next + 1;
+         p = next + 1;
       else if (next - p == 0)
          p += 1;
       else
       {
-         if (t + (next - p) + 1 > PATH_MAX_LENGTH - 1)
-            goto end;
-         while (p <= next)
-            tmp[t++] = *p++;
+         /* Include the separator or the final terminator. */
+         size_t bytes = (size_t)(next - p) + 1;
+         if (bytes > PATH_MAX_LENGTH - 1 - t)
+            return false;
+         memcpy(tmp + t, p, bytes);
+         t += bytes;
+         p  = next + 1;
       }
    } while (next < buf_end);
    tmp[t] = '\0';
-   strlcpy(s, tmp, len);
-   ret = s;
-end:
+   return true;
+}
+
+char *path_resolve_lexical(char *s, size_t len)
+{
+   /* Keep the input intact on failure without a path-sized stack buffer. */
+   char *tmp = (char*)malloc(PATH_MAX_LENGTH);
+   bool resolved;
+   if (!tmp)
+      return NULL;
+   resolved = path_resolve_lexical_into(s, tmp);
+   if (resolved)
+      strlcpy(s, tmp, len);
    free(tmp);
-   return ret;
+   return resolved ? s : NULL;
 }
 #endif
 
@@ -1135,17 +1143,11 @@ static bool path_relative_split(const char *path, const char *base,
    return true;
 }
 
-size_t path_relative_to(char *s,
-      const char *path, const char *base, size_t len)
+static size_t path_relative_join(char *s, const char *trimmed_path,
+      const char *trimmed_base, size_t len)
 {
    size_t i;
    size_t _len;
-   const char *trimmed_path, *trimmed_base;
-
-   /* For different drives, return absolute path */
-   if (!path_relative_split(path, base, &trimmed_path, &trimmed_base))
-      return strlcpy(s, path, len);
-
    /* Each segment of base turns into ".." */
    _len = 0;
    for (i = 0; trimmed_base[i]; i++)
@@ -1164,6 +1166,18 @@ size_t path_relative_to(char *s,
 
    _len += strlcpy(s + _len, trimmed_path, len - _len);
    return _len;
+}
+
+size_t path_relative_to(char *s,
+      const char *path, const char *base, size_t len)
+{
+   const char *trimmed_path, *trimmed_base;
+
+   /* For different drives, return absolute path */
+   if (!path_relative_split(path, base, &trimmed_path, &trimmed_base))
+      return strlcpy(s, path, len);
+
+   return path_relative_join(s, trimmed_path, trimmed_base, len);
 }
 
 /**
@@ -1237,7 +1251,7 @@ size_t fill_pathname_join(char *s, const char *dir,
       _len     = 0;
 
    if (_len)
-      _len     = fill_pathname_slash(s, len);
+      _len     = fill_pathname_slash_len(s, len, _len);
    return _len + strlcpy(s + _len, path, len - _len);
 }
 
@@ -1349,75 +1363,50 @@ size_t fill_pathname_abbreviate_special(char *s,
       const char *in_path, size_t len)
 {
 #if !defined(RARCH_CONSOLE) && defined(RARCH_INTERNAL)
-   unsigned i;
-   const char *candidates[3];
-   const char *notations[3];
-   size_t cand_len[3];
-   char application_dir[DIR_MAX_LENGTH];
-   char home_dir[DIR_MAX_LENGTH];
-   application_dir[0] = '\0';
-   candidates[0] = application_dir;
-   candidates[1] = home_dir;
-   candidates[2] = NULL;
-   notations [0] = ":";
-   notations [1] = "~";
-   notations [2] = NULL;
-   cand_len[0] = fill_pathname_application_dir(application_dir, sizeof(application_dir));
-   cand_len[1] = fill_pathname_home_dir(home_dir, sizeof(home_dir));
-   cand_len[2] = 0;
-   for (i = 0; candidates[i]; i++)
+   char dir[DIR_MAX_LENGTH];
+   size_t dir_len;
+   char notation = ':';
+
+   dir[0]  = '\0';
+   dir_len = fill_pathname_application_dir(dir, sizeof(dir));
+   if (!dir_len || dir_len >= sizeof(dir) || strncmp(in_path, dir, dir_len))
    {
-      if (  cand_len[i] > 0
-          && !strncmp(in_path, candidates[i], cand_len[i]))
-      {
-         size_t _len     = strlcpy(s, notations[i], len);
-         if (_len >= len)
-            return _len;
-         s              += _len;
-         len            -= _len;
-         in_path        += cand_len[i];
-         if (!PATH_CHAR_IS_SLASH(*in_path))
-         {
-            size_t sl    = strlcpy(s, PATH_DEFAULT_SLASH(), len);
-            if (sl >= len)
-               return _len + sl;
-            s           += sl;
-            len         -= sl;
-         }
-         break;
-      }
+      notation = '~';
+      dir_len  = fill_pathname_home_dir(dir, sizeof(dir));
+      if (!dir_len || dir_len >= sizeof(dir) || strncmp(in_path, dir, dir_len))
+         return strlcpy(s, in_path, len);
    }
-#endif
+
+   in_path += dir_len;
+   if (len < 2)
+   {
+      if (len)
+         *s = '\0';
+      return 1;
+   }
+
+   s[0] = notation;
+   if (PATH_CHAR_IS_SLASH(*in_path))
+      return 1 + strlcpy(s + 1, in_path, len - 1);
+
+   /* The matched directory may already include the separator. */
+   if (len == 2)
+   {
+      s[1] = '\0';
+      return 2;
+   }
+   s[1] = PATH_DEFAULT_SLASH_C();
+   return 2 + strlcpy(s + 2, in_path, len - 2);
+#else
    return strlcpy(s, in_path, len);
+#endif
 }
 
-/**
- * sanitize_path_part:
- *
- * @path_part               : directory or filename
- * @len                     : length of path_part
- *
- * Takes single part of a path eg. single filename
- * or directory, and removes any special chars that are
- * unavailable.
- *
- * @returns newly allocated string that has been sanitized.
- * Caller is responsible for freeing the returned string.
- **/
-char *sanitize_path_part(const char *path_part, size_t len)
+static void copy_sanitized_path_part(char *tmp, const char *path_part, size_t len)
 {
    size_t i;
    size_t j = 0;
-   char *tmp = NULL;
-
-   if (!path_part || *path_part == '\0')
-      return NULL;
-
-   tmp = (char *)malloc((len + 1) * sizeof(char));
-   if (!tmp)
-      return NULL;
-
-   for (i = 0; path_part[i] != '\0'; i++)
+   for (i = 0; j + 1 < len && path_part[i] != '\0'; i++)
    {
       char c = path_part[i];
       /* Skip filesystem-unsafe characters */
@@ -1440,7 +1429,44 @@ char *sanitize_path_part(const char *path_part, size_t len)
    }
 
    tmp[j] = '\0';
+}
 
+void fill_pathname_join_sanitized(char *s, const char *dir,
+      const char *part, size_t len)
+{
+   size_t used = strlcpy(s, dir, len);
+   if (!part || !*part || used >= len)
+      return;
+   if (used)
+      used = fill_pathname_slash_len(s, len, used);
+   copy_sanitized_path_part(s + used, part, len - used);
+}
+
+/**
+ * sanitize_path_part:
+ *
+ * @path_part               : directory or filename
+ * @len                     : length of path_part
+ *
+ * Takes single part of a path eg. single filename
+ * or directory, and removes any special chars that are
+ * unavailable.
+ *
+ * @returns newly allocated string that has been sanitized.
+ * Caller is responsible for freeing the returned string.
+ **/
+char *sanitize_path_part(const char *path_part, size_t len)
+{
+   char *tmp = NULL;
+
+   if (!path_part || *path_part == '\0')
+      return NULL;
+
+   tmp = (char *)malloc((len + 1) * sizeof(char));
+   if (!tmp)
+      return NULL;
+
+   copy_sanitized_path_part(tmp, path_part, len + 1);
    return tmp;
 }
 
@@ -1505,6 +1531,64 @@ static int get_pathname_num_slashes(const char *in_path)
    return num_slashes;
 }
 
+/* The destination can overlap either input. */
+static size_t path_copy_reference_name(char *s, size_t len,
+      const char *name, size_t name_len)
+{
+   if (name_len < len)
+      memmove(s, name, name_len + 1);
+   else if (len)
+   {
+      memmove(s, name, len - 1);
+      s[len - 1] = '\0';
+   }
+   return name_len;
+}
+
+static size_t path_choose_reference(char *s, size_t len,
+      const char *abs_path, const char *ref_path)
+{
+   const char *trimmed_path, *trimmed_base;
+   int rel_slashes;
+   size_t _len;
+
+   /* Depth of the relative form: one '..' per directory left in the
+    * base past the common prefix, plus what remains of the path */
+   if (path_relative_split(abs_path, ref_path, &trimmed_path, &trimmed_base))
+   {
+      rel_slashes = get_pathname_num_slashes(trimmed_base)
+                  + get_pathname_num_slashes(trimmed_path);
+      /* A filename alone always wins, including ties. */
+      if (!rel_slashes)
+         return strlcpy(s, trimmed_path, len);
+   }
+   else
+   {
+      trimmed_path = abs_path;
+      trimmed_base = "";
+      rel_slashes = get_pathname_num_slashes(abs_path);
+   }
+
+   _len = fill_pathname_abbreviate_special(s, abs_path, len);
+
+   /* Use the shortest path, preferring the relative path */
+   if (rel_slashes <= get_pathname_num_slashes(s))
+      _len = path_relative_join(s, trimmed_path, trimmed_base, len);
+   return _len;
+}
+
+#ifdef UINTPTR_MAX
+/* Include the source terminator. Compare distances without forming
+ * pointers beyond either buffer. */
+static bool path_reference_disjoint(const char *s, size_t len,
+      const char *src, size_t n)
+{
+   uintptr_t out = (uintptr_t)s;
+   uintptr_t in  = (uintptr_t)src;
+   return out < in ? in - out >= len : out - in > n;
+}
+#endif
+
 /**
  * fill_pathname_abbreviated_or_relative:
  *
@@ -1522,58 +1606,177 @@ size_t fill_pathname_abbreviated_or_relative(char *s,
       const char *in_refpath, const char *in_path, size_t len)
 {
    size_t _len;
-   int rel_slashes;
+   const char *relative = NULL;
    const char *trimmed_path, *trimmed_base;
-   /* Both working paths on the heap, to keep the frame within the
-    * 2 KiB thread-stack budget. */
-   char *abs_path = (char*)malloc(2 * PATH_MAX_LENGTH);
-   char *ref_path;
+   char *paths, *abs_path, *ref_path;
 
-   if (!abs_path)
+   /* Nearby absolute paths need no working buffers. Check
+    * both separators since the slow path normalizes them below. */
+#ifdef _WIN32
+   bool absolute = ((in_path[0] >= 'A' && in_path[0] <= 'Z')
+                 || (in_path[0] >= 'a' && in_path[0] <= 'z'))
+                && in_path[1] == ':' && PATH_CHAR_IS_SLASH(in_path[2]);
+#else
+   bool absolute = in_path[0] == '/';
+#endif
+   if (absolute
+         && path_relative_split(in_path, in_refpath, &trimmed_path, &trimmed_base)
+         && !strpbrk(trimmed_base, "/\\"))
    {
-      if (len)
-         *s = '\0';
-      return 0;
+      size_t name_len = strcspn(trimmed_path, "/\\");
+      if (!trimmed_path[name_len]
+            && (size_t)(trimmed_path - in_path) + name_len < PATH_MAX_LENGTH)
+      {
+         return path_copy_reference_name(s, len, trimmed_path, name_len);
+      }
+      /* A child path also wins ties if the output can hold the
+       * first slash of an absolute or abbreviated path, including
+       * the drive prefix on Windows. */
+      if (PATH_CHAR_IS_SLASH(trimmed_path[name_len]) && len >= 4)
+      {
+         const char *leaf = trimmed_path + name_len + 1;
+         size_t leaf_len = strcspn(leaf, "/\\");
+         if (!leaf[leaf_len]
+               && (size_t)(leaf - in_path) + leaf_len < PATH_MAX_LENGTH)
+         {
+            size_t path_len = name_len + 1 + leaf_len;
+            path_copy_reference_name(s, len, trimmed_path, path_len);
+            if (name_len + 1 < len)
+               s[name_len] = PATH_DEFAULT_SLASH_C();
+            return path_len;
+         }
+      }
    }
-   ref_path = abs_path + PATH_MAX_LENGTH;
 
-   /* Expand paths which start with :\ to an absolute path */
-   fill_pathname_expand_special(abs_path, in_path, PATH_MAX_LENGTH);
-   pathname_conform_slashes_to_os(abs_path);
+#if !defined(_WIN32) && !defined(RARCH_CONSOLE) && defined(RARCH_INTERNAL)
+   /* A plain name under a normalized absolute directory resolves
+    * to itself. Leave special prefixes and ambiguous joins to the resolver. */
+   if (!absolute && *in_path != '~' && !strpbrk(in_path, ":\\"))
+      relative = in_path;
+   if (relative && *in_refpath == '/' && *in_path)
+   {
+      const char *name = in_path;
+      size_t name_len;
+      if (name[0] == '.' && name[1] == '/')
+         name += 2;
+      name_len = strcspn(name, "/");
+      /* A single subdirectory also wins ties. Both the absolute
+       * path and the :/ or ~/ abbreviation contain at least one
+       * slash when the output holds two characters. */
+      if (name_len && name[name_len] && len >= 3)
+      {
+         const char *leaf = name + name_len + 1;
+         if (*leaf && *leaf != '.')
+            name_len += 1 + strcspn(leaf, "/");
+      }
+      if (name_len && !name[name_len] && name[0] != '.'
+            && name_len < PATH_MAX_LENGTH)
+      {
+         size_t i, dir_len = 0;
+         for (i = 0; i < PATH_MAX_LENGTH && in_refpath[i]; i++)
+         {
+            if (in_refpath[i] == '\\')
+               break;
+            if (in_refpath[i] == '/')
+            {
+               if (in_refpath[i + 1] == '/' || in_refpath[i + 1] == '.')
+                  break;
+               dir_len = i + 1;
+            }
+         }
+         if (i < PATH_MAX_LENGTH && !in_refpath[i]
+               && dir_len + (size_t)(name - in_path) + name_len < PATH_MAX_LENGTH)
+            return path_copy_reference_name(s, len, name, name_len);
+      }
+   }
+#endif
 
-   strlcpy(ref_path, in_refpath, PATH_MAX_LENGTH);
+   /* Absolute inputs need only their clipped lengths. Relative
+    * joins and special path expansion need two full work areas. */
+   if (absolute)
+   {
+      size_t n = strlen(in_path);
+      size_t m = strlen(in_refpath);
+#ifdef UINTPTR_MAX
+#ifdef _WIN32
+      const char other = '/';
+#else
+      const char other = '\\';
+#endif
+      /* Borrow native paths when neither can be overwritten by the
+       * intermediate abbreviation or the final relative path. */
+      if (n < PATH_MAX_LENGTH && m < PATH_MAX_LENGTH
+            && path_reference_disjoint(s, len, in_path, n)
+            && path_reference_disjoint(s, len, in_refpath, m)
+            && !strchr(in_path, other) && !strchr(in_refpath, other))
+         return path_choose_reference(s, len, in_path, in_refpath);
+#endif
+      if (n >= PATH_MAX_LENGTH)
+         n = PATH_MAX_LENGTH - 1;
+      if (m >= PATH_MAX_LENGTH)
+         m = PATH_MAX_LENGTH - 1;
+      paths = (char*)malloc(n + m + 2);
+      if (!paths)
+         goto error;
+      abs_path = paths;
+      ref_path = paths + n + 1;
+      memcpy(abs_path, in_path, n);
+      abs_path[n] = '\0';
+      memcpy(ref_path, in_refpath, m);
+      ref_path[m] = '\0';
+      pathname_conform_slashes_to_os(abs_path);
+   }
+   else
+   {
+      paths = (char*)malloc(2 * PATH_MAX_LENGTH);
+      if (!paths)
+         goto error;
+      abs_path = paths;
+      ref_path = paths + PATH_MAX_LENGTH;
+      /* Plain relative paths can be joined directly from the input. */
+      if (!relative)
+      {
+         fill_pathname_expand_special(abs_path, in_path, PATH_MAX_LENGTH);
+         pathname_conform_slashes_to_os(abs_path);
+         if (!path_is_absolute(abs_path))
+            relative = abs_path;
+      }
+      strlcpy(ref_path, in_refpath, PATH_MAX_LENGTH);
+   }
    pathname_conform_slashes_to_os(ref_path);
 
    /* Resolve a relative path against the referencing file's directory.
     * The join still carries its '..' segments and can be far longer
     * than the result, so it is built at full path size in ref_path
     * (only its directory is needed for the join) and never in @s. */
-   if (!path_is_absolute(abs_path))
+   if (relative)
    {
       _len = fill_pathname_basedir(ref_path, ref_path, PATH_MAX_LENGTH);
-      strlcpy(ref_path + _len, abs_path, PATH_MAX_LENGTH - _len);
+      strlcpy(ref_path + _len, relative, PATH_MAX_LENGTH - _len);
+#if !defined(RARCH_CONSOLE) && defined(RARCH_INTERNAL) && !defined(_WIN32)
+      /* The join consumed abs_path. Resolve directly into its space,
+       * keeping the original join if resolution fails. */
+      if (!path_resolve_lexical_into(ref_path, abs_path))
+#else
       path_resolve_realpath(ref_path, PATH_MAX_LENGTH, false);
-      strlcpy(abs_path, ref_path, PATH_MAX_LENGTH);
+#endif
+      {
+         abs_path = ref_path;
+         ref_path = paths;
+      }
       pathname_conform_slashes_to_os(abs_path);
       strlcpy(ref_path, in_refpath, PATH_MAX_LENGTH);
       pathname_conform_slashes_to_os(ref_path);
    }
 
-   /* Depth of the relative form: one '..' per directory left in the
-    * base past the common prefix, plus what remains of the path */
-   if (path_relative_split(abs_path, ref_path, &trimmed_path, &trimmed_base))
-      rel_slashes = get_pathname_num_slashes(trimmed_base)
-                  + get_pathname_num_slashes(trimmed_path);
-   else
-      rel_slashes = get_pathname_num_slashes(abs_path);
-
-   _len = fill_pathname_abbreviate_special(s, abs_path, len);
-
-   /* Use the shortest path, preferring the relative path */
-   if (rel_slashes <= get_pathname_num_slashes(s))
-      _len = path_relative_to(s, abs_path, ref_path, len);
-   free(abs_path);
+   _len = path_choose_reference(s, len, abs_path, ref_path);
+   free(paths);
    return _len;
+
+error:
+   if (len)
+      *s = '\0';
+   return 0;
 }
 
 /**

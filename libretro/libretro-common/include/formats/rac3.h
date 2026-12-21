@@ -118,7 +118,12 @@ bool rac3_frame_crc_ok(const uint8_t *src, size_t frame_bytes);
 
 /* ---- the decoder -------------------------------------------------- */
 
-/* A decoder for AC-3 (bsid <= 8). Frames go in one at a time and
+/* A decoder for AC-3 (bsid <= 8) and independent E-AC-3 at
+ * 32, 44.1 and 48 kHz, including spectral extension and ETSI TS 102 366
+ * V1.4.1 enhanced coupling (amplitude scaling; reserved fields ignored).
+ * Adaptive hybrid transforms and dependent substreams are unsupported.
+ * The older ATSC phase/chaos synthesis model is not used.
+ * Frames go in one at a time and
  * come out as interleaved float, one value per channel per sample in
  * the frame's layout, the mask's ascending-bit order - so a 3/2
  * stream comes out FL FR FC [LFE] SL SR. Output is nominal full
@@ -138,14 +143,18 @@ void            rac3_decoder_reset(rac3_decoder_t *d);
 /* Apply the stream's dynamic range control words (default on). */
 void rac3_decoder_set_drc(rac3_decoder_t *d, bool on);
 
-/* Decodes one frame. src must hold the whole frame. out must have
- * room for info->samples * info->channels floats. Returns the frames
- * (samples per channel) written, 0 on a frame the decoder refuses
- * (bad header, a CRC that does not hold, an E-AC-3 frame, a syntax
+/* Decodes one frame. src must hold the whole frame. Pass NULL for out to
+ * update decoder history only, or provide info->samples * info->channels
+ * floats. Returns the frames (samples per channel) decoded, 0 on a frame the decoder refuses
+ * (bad header, a CRC that does not hold, an unsupported E-AC-3 tool, a syntax
  * element the standard reserves), in which case info is still filled
  * where the header parsed. */
 size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
       float *out, rac3_frame_info_t *info);
+
+/* Same channel order and frame count, written as interleaved S16 PCM. */
+size_t rac3_decode_frame_s16(rac3_decoder_t *d, const uint8_t *src, size_t len,
+      int16_t *out, rac3_frame_info_t *info);
 
 /* ---- the encoder -------------------------------------------------- */
 
@@ -172,11 +181,19 @@ int rac3_layout_acmod(uint32_t layout);
  * sides; each with or without the LFE). kbps: one of the standard's
  * nineteen rates, 32 to 640. NULL if any is not. */
 rac3_encoder_t *rac3_encoder_new(unsigned rate, uint32_t layout, unsigned kbps);
+
+/* Start a new stream with the same format, clearing the transform
+ * history and restarting the 44.1 kHz frame-size sequence. */
+void rac3_encoder_reset(rac3_encoder_t *e);
 void            rac3_encoder_free(rac3_encoder_t *e);
 
 /* The bytes one frame of this encoder takes (at 44.1 kHz the two
  * sizes alternate, so this is the larger). */
 size_t rac3_encoder_frame_bytes(const rac3_encoder_t *e);
+
+/* Emit a silent first frame for container setup without changing stream
+ * history or the frame-size sequence. Return zero if it cannot fit. */
+size_t rac3_encoder_probe(rac3_encoder_t *e, uint8_t *out, size_t cap);
 
 /* 1536 frames of in, interleaved at the layout's channel count, to
  * one AC-3 frame in out (cap bytes). Returns the bytes written, 0 if

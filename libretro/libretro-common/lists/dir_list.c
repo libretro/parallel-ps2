@@ -23,6 +23,7 @@
 #include <retro_posix_source.h>
 
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -33,6 +34,7 @@
 #endif
 
 #include <lists/dir_list.h>
+#include <string/stdstring.h>
 #include <lists/string_list.h>
 #include <file/file_path.h>
 
@@ -40,6 +42,7 @@
 #include <retro_dirent.h>
 
 #include <retro_miscellaneous.h>
+#include <retro_endianness.h>
 #ifdef __MACH__
 #include <TargetConditionals.h>
 #endif
@@ -71,56 +74,98 @@ static int dir_list_casecmp(const char *s1, const char *s2, size_t n)
    return 0;
 }
 
-static int qstrcmp_plain(const void *a_, const void *b_)
+int dir_list_compare_name(const void *a_, const void *b_)
 {
    const struct string_list_elem *a = (const struct string_list_elem*)a_;
    const struct string_list_elem *b = (const struct string_list_elem*)b_;
    return dir_list_casecmp(a->data, b->data, (size_t)-1);
 }
 
-/**
- * find_ext_dot:
- * @path : file path
- *
- * Finds the '.' that begins the file extension, considering only
- * dots after the last directory separator. This avoids treating
- * dots in directory names (e.g. ".config") as extension separators.
- *
- * @return pointer to the extension '.', or to the trailing '\0'
- * if no extension is found.
- **/
-static const char *find_ext_dot(const char *path)
+static bool dir_list_is_separator(char c)
 {
-   const char *last_slash = strrchr(path, '/');
 #ifdef _WIN32
-   {
-      const char *last_bslash = strrchr(path, '\\');
-      if (last_bslash && (!last_slash || last_bslash > last_slash))
-         last_slash = last_bslash;
-   }
+   return c == '/' || c == '\\';
+#else
+   return c == '/';
 #endif
+}
+
+/* Only dots in the final component can start an extension. */
+static size_t dir_list_stem_len(const char *path, size_t len)
+{
+   size_t i = len;
+   while (i)
    {
-      const char *start = last_slash ? last_slash + 1 : path;
-      const char *dot   = strrchr(start, '.');
-      return dot ? dot : path + strlen(path);
+      char c = path[--i];
+      if (c == '.')
+         return i;
+      if (dir_list_is_separator(c))
+         break;
    }
+   return len;
+}
+
+/* A dot ends the stem only if no later dot or separator follows. */
+static bool dir_list_extension_tail(const char *s)
+{
+   for (; *s; s++)
+      if (*s == '.' || dir_list_is_separator(*s))
+         return false;
+   return true;
 }
 
 static int qstrcmp_plain_noext(const void *a_, const void *b_)
 {
    const struct string_list_elem *a = (const struct string_list_elem*)a_;
    const struct string_list_elem *b = (const struct string_list_elem*)b_;
-   const char *ea = find_ext_dot(a->data);
-   const char *eb = find_ext_dot(b->data);
-   size_t la      = (size_t)(ea - a->data);
-   size_t lb      = (size_t)(eb - b->data);
-   size_t len     = la < lb ? la : lb;
-   int rv         = dir_list_casecmp(a->data, b->data, len);
-   if (rv != 0)
-      return rv;
-   if (la != lb)
-      return (la < lb) ? -1 : 1;
-   return 0;
+   const char *x = a->data;
+   const char *y = b->data;
+   size_t i = 0, start = 0;
+   int rv;
+
+   /* A mismatch before the first dot in a component decides the
+    * order immediately. Otherwise the last shared dot might end
+    * either stem, so check for later dots or separators. */
+   for (;; i++)
+   {
+      int cx = (unsigned char)x[i];
+      int cy = (unsigned char)y[i];
+      if (cx != cy)
+      {
+         if (cx == '.' || cy == '.')
+            break;
+         /* Both bytes below 0x40 (e.g. digits) need no case folding. */
+         if (!start && (cx | cy) < 0x40)
+            return cx - cy;
+         rv = tolower(cx) - tolower(cy);
+         if (rv)
+         {
+            if (!start)
+               return rv;
+            break;
+         }
+      }
+      else if (!cx)
+         return 0;
+      else if (cx == '.')
+         start = i + 1;
+      else if (dir_list_is_separator(cx))
+         start = 0;
+   }
+   x += i;
+   y += i;
+   if (start)
+   {
+      bool end_x = dir_list_extension_tail(x);
+      bool end_y = dir_list_extension_tail(y);
+      if (end_x || end_y)
+         return (int)end_y - (int)end_x;
+   }
+   if (*x == '.' && dir_list_extension_tail(x + 1))
+      return *y ? -1 : 0;
+   if (*y == '.' && dir_list_extension_tail(y + 1))
+      return *x ? 1 : 0;
+   return tolower((unsigned char)*x) - tolower((unsigned char)*y);
 }
 
 static int qstrcmp_dir(const void *a_, const void *b_)
@@ -133,7 +178,7 @@ static int qstrcmp_dir(const void *a_, const void *b_)
    /* Sort directories before files. */
    if (a_type != b_type)
       return b_type - a_type;
-   return qstrcmp_plain(a, b);
+   return dir_list_compare_name(a, b);
 }
 
 static int qstrcmp_dir_noext(const void *a_, const void *b_)
@@ -164,16 +209,7 @@ dir_list_sort_cmp_t dir_list_sort_cmp(bool dir_first, bool ignore_ext)
 {
    if (ignore_ext)
       return dir_first ? qstrcmp_dir_noext : qstrcmp_plain_noext;
-   return dir_first ? qstrcmp_dir : qstrcmp_plain;
-}
-
-static bool dir_list_is_separator(char c)
-{
-#ifdef _WIN32
-   return c == '/' || c == '\\';
-#else
-   return c == '/';
-#endif
+   return dir_first ? qstrcmp_dir : dir_list_compare_name;
 }
 
 size_t dir_list_sort_shift(struct string_list *list)
@@ -184,7 +220,7 @@ size_t dir_list_sort_shift(struct string_list *list)
    if (!list || list->size < 2 || !(first = list->elems[0].data))
       return 0;
    /* The first entry's folder, up to and including its last
-    * separator (the one find_ext_dot() starts after) */
+    * separator */
    for (i = 0; first[i]; i++)
       if (dir_list_is_separator(first[i]))
          len = i + 1;
@@ -194,15 +230,15 @@ size_t dir_list_sort_shift(struct string_list *list)
       size_t j      = 0;
       if (!s)
          return 0;
+      /* Most entries share the entire folder prefix. */
+      if (!strncmp(s, first, len))
+         continue;
       while (j < len && s[j] == first[j])
          j++;
-      if (j < len)
-      {
-         /* Back to the last separator both share */
-         while (j && !dir_list_is_separator(first[j - 1]))
-            j--;
-         len = j;
-      }
+      /* Back to the last separator both share. */
+      while (j && !dir_list_is_separator(first[j - 1]))
+         j--;
+      len = j;
    }
    if (len)
       for (i = 0; i < list->size; i++)
@@ -218,57 +254,61 @@ void dir_list_sort_unshift(struct string_list *list, size_t shift)
          list->elems[i].data -= shift;
 }
 
-/* What a sort key carries in front of it: the string it stands for
- * and where that string's extension starts. A record is this, then
- * the key, padded to the next record. */
-typedef struct dir_list_sort_key_head
+/* Store the original pointer immediately before each folded string.
+ * Only dual-purpose keys need a stem length before the pointer.
+ * Round each record to pointer width for aligned key comparisons. */
+static size_t dir_list_sort_key_stem(const char *key)
 {
-   char *data;
-   size_t ext;
-} dir_list_sort_key_head_t;
+   size_t len;
+   memcpy(&len, key - sizeof(char*) - sizeof(len), sizeof(len));
+   return len;
+}
+
+enum dir_list_key_mode
+{
+   DIR_LIST_KEY_BOTH,
+   DIR_LIST_KEY_FULL,
+   DIR_LIST_KEY_STEM
+};
 
 struct dir_list_sort_keys
 {
-   char *mem;
    char *rec;                /* where the next key goes */
    size_t filled;            /* entries keyed, from the first */
+   enum dir_list_key_mode mode;
    unsigned char fold[256];
 };
 
-#define DIR_LIST_SORT_KEY_HEAD(key) \
-   ((dir_list_sort_key_head_t*)((key) - sizeof(dir_list_sort_key_head_t)))
-#define DIR_LIST_SORT_KEY_RECORD(len) \
-   ((sizeof(dir_list_sort_key_head_t) + (len) + 1 \
-     + sizeof(dir_list_sort_key_head_t) - 1) \
-     / sizeof(dir_list_sort_key_head_t) * sizeof(dir_list_sort_key_head_t))
+#define DIR_LIST_KEY_BYTES(len) (((len) / sizeof(char*) + 1) * sizeof(char*))
 /* Entries keyed between budget checks */
 #define DIR_LIST_SORT_KEY_BATCH 64
 
-dir_list_sort_keys_t *dir_list_sort_keys_new(struct string_list *list)
+static dir_list_sort_keys_t *dir_list_sort_keys_alloc(struct string_list *list,
+      enum dir_list_key_mode mode, size_t skip)
 {
-   size_t i, total = 0;
+   size_t header = sizeof(char*) + (mode == DIR_LIST_KEY_BOTH ? sizeof(size_t) : 0);
+   size_t i, total;
    dir_list_sort_keys_t *keys;
 
-   if (!list || list->size < 2)
+   if (!list || list->size < 2 || list->size > (size_t)-1 / header)
       return NULL;
+   total = list->size * header;
    for (i = 0; i < list->size; i++)
    {
       size_t rlen;
       if (!list->elems[i].data)
          return NULL;
-      rlen = DIR_LIST_SORT_KEY_RECORD(strlen(list->elems[i].data));
+      rlen = DIR_LIST_KEY_BYTES(strlen(list->elems[i].data + skip));
       if (total > (size_t)-1 - rlen)
          return NULL;
       total += rlen;
    }
-   if (!(keys = (dir_list_sort_keys_t*)malloc(sizeof(*keys))))
+   if (total > (size_t)-1 - sizeof(*keys))
       return NULL;
-   if (!(keys->mem = (char*)malloc(total)))
-   {
-      free(keys);
+   if (!(keys = (dir_list_sort_keys_t*)malloc(sizeof(*keys) + total)))
       return NULL;
-   }
-   keys->rec    = keys->mem;
+   keys->mode   = mode;
+   keys->rec    = (char*)(keys + 1);
    keys->filled = 0;
    /* Folded as dir_list_casecmp() folds a differing byte */
    for (i = 0; i < 256; i++)
@@ -276,17 +316,30 @@ dir_list_sort_keys_t *dir_list_sort_keys_new(struct string_list *list)
    return keys;
 }
 
-bool dir_list_sort_keys_fill(struct string_list *list,
-      dir_list_sort_keys_t *keys, bool (*budget_cb)(void *ud), void *ud)
+dir_list_sort_keys_t *dir_list_sort_keys_new(struct string_list *list)
+{
+   return dir_list_sort_keys_alloc(list, DIR_LIST_KEY_BOTH, 0);
+}
+
+dir_list_sort_keys_t *dir_list_sort_keys_new_for_sort(struct string_list *list,
+      bool ignore_ext)
+{
+   return dir_list_sort_keys_alloc(list,
+         ignore_ext ? DIR_LIST_KEY_STEM : DIR_LIST_KEY_FULL, 0);
+}
+
+static bool dir_list_sort_keys_fill_internal(struct string_list *list,
+      dir_list_sort_keys_t *keys, bool (*budget_cb)(void *ud), void *ud,
+      enum dir_list_key_mode mode, size_t skip)
 {
    size_t i;
    if (!list || !keys)
       return true;
    for (i = keys->filled; i < list->size; i++)
    {
-      char *data                     = list->elems[i].data;
-      dir_list_sort_key_head_t *head = (dir_list_sort_key_head_t*)keys->rec;
-      char *key                      = keys->rec + sizeof(*head);
+      char *data = list->elems[i].data + skip;
+      char *key  = keys->rec + sizeof(data)
+            + (mode == DIR_LIST_KEY_BOTH ? sizeof(size_t) : 0);
       size_t j;
       if (     budget_cb
             && i > keys->filled
@@ -296,16 +349,36 @@ bool dir_list_sort_keys_fill(struct string_list *list,
          keys->filled = i;
          return false;
       }
+      memset(key, 0, sizeof(uint32_t));
       for (j = 0; data[j]; j++)
          key[j] = (char)keys->fold[(unsigned char)data[j]];
       key[j]     = '\0';
-      head->data = data;
-      head->ext  = (size_t)(find_ext_dot(data) - data);
+      memcpy(key - sizeof(data), &list->elems[i].data, sizeof(data));
+      if (mode == DIR_LIST_KEY_BOTH)
+      {
+         size_t stem = dir_list_stem_len(data, j);
+         memcpy(keys->rec, &stem, sizeof(stem));
+      }
+      else if (mode == DIR_LIST_KEY_STEM)
+      {
+         size_t stem = dir_list_stem_len(data, j);
+         if (stem < sizeof(uint32_t))
+            memset(key + stem, 0, sizeof(uint32_t) - stem);
+         else
+            key[stem] = 0;
+      }
       list->elems[i].data = key;
-      keys->rec += DIR_LIST_SORT_KEY_RECORD(j);
+      keys->rec = key + DIR_LIST_KEY_BYTES(j);
    }
    keys->filled = list->size;
    return true;
+}
+
+bool dir_list_sort_keys_fill(struct string_list *list,
+      dir_list_sort_keys_t *keys, bool (*budget_cb)(void *ud), void *ud)
+{
+   return dir_list_sort_keys_fill_internal(list, keys, budget_cb, ud,
+         keys ? keys->mode : DIR_LIST_KEY_BOTH, 0);
 }
 
 void dir_list_sort_keys_free(struct string_list *list,
@@ -318,25 +391,40 @@ void dir_list_sort_keys_free(struct string_list *list,
     * whole: all, in whatever order the sort has left them. */
    if (list)
       for (i = 0; i < keys->filled && i < list->size; i++)
-         list->elems[i].data = DIR_LIST_SORT_KEY_HEAD(
-               list->elems[i].data)->data;
-   free(keys->mem);
+      {
+         const char *key = list->elems[i].data;
+         memcpy(&list->elems[i].data, key - sizeof(char*), sizeof(char*));
+      }
    free(keys);
 }
 
-static int qstrcmp_key(const void *a_, const void *b_)
+/* Keys shorter than four bytes are zero-padded during folding.
+ * Big-endian order compares the leading bytes just like strcmp. */
+static INLINE int dir_list_key_compare(const char *a, const char *b)
+{
+   uint32_t x, y;
+   memcpy(&x, a, sizeof(x));
+   memcpy(&y, b, sizeof(y));
+   x = swap_if_little32(x);
+   y = swap_if_little32(y);
+   if (x != y)
+      return x < y ? -1 : 1;
+   return a[3] ? strcmp(a + 4, b + 4) : 0;
+}
+
+static int qstrcmp_key_short(const void *a_, const void *b_)
 {
    const struct string_list_elem *a = (const struct string_list_elem*)a_;
    const struct string_list_elem *b = (const struct string_list_elem*)b_;
-   return strcmp(a->data, b->data);
+   return dir_list_key_compare(a->data, b->data);
 }
 
 static int qstrcmp_key_noext(const void *a_, const void *b_)
 {
    const struct string_list_elem *a = (const struct string_list_elem*)a_;
    const struct string_list_elem *b = (const struct string_list_elem*)b_;
-   size_t la = DIR_LIST_SORT_KEY_HEAD(a->data)->ext;
-   size_t lb = DIR_LIST_SORT_KEY_HEAD(b->data)->ext;
+   size_t la = dir_list_sort_key_stem(a->data);
+   size_t lb = dir_list_sort_key_stem(b->data);
    int rv    = memcmp(a->data, b->data, la < lb ? la : lb);
    if (rv != 0)
       return rv;
@@ -345,13 +433,13 @@ static int qstrcmp_key_noext(const void *a_, const void *b_)
    return 0;
 }
 
-static int qstrcmp_key_dir(const void *a_, const void *b_)
+static int qstrcmp_key_dir_short(const void *a_, const void *b_)
 {
    const struct string_list_elem *a = (const struct string_list_elem*)a_;
    const struct string_list_elem *b = (const struct string_list_elem*)b_;
    if (a->attr.i != b->attr.i)
       return b->attr.i - a->attr.i;
-   return strcmp(a->data, b->data);
+   return dir_list_key_compare(a->data, b->data);
 }
 
 static int qstrcmp_key_dir_noext(const void *a_, const void *b_)
@@ -361,6 +449,24 @@ static int qstrcmp_key_dir_noext(const void *a_, const void *b_)
    if (a->attr.i != b->attr.i)
       return b->attr.i - a->attr.i;
    return qstrcmp_key_noext(a, b);
+}
+
+/* Incremental keys retain the complete name, including any shared
+ * title prefix, so let strcmp handle long equal runs directly. */
+static int qstrcmp_key(const void *a_, const void *b_)
+{
+   const struct string_list_elem *a = (const struct string_list_elem*)a_;
+   const struct string_list_elem *b = (const struct string_list_elem*)b_;
+   return strcmp(a->data, b->data);
+}
+
+static int qstrcmp_key_dir(const void *a_, const void *b_)
+{
+   const struct string_list_elem *a = (const struct string_list_elem*)a_;
+   const struct string_list_elem *b = (const struct string_list_elem*)b_;
+   if (a->attr.i != b->attr.i)
+      return b->attr.i - a->attr.i;
+   return strcmp(a->data, b->data);
 }
 
 dir_list_sort_cmp_t dir_list_sort_keys_cmp(bool dir_first, bool ignore_ext)
@@ -375,11 +481,61 @@ static void dir_list_sort_by(struct string_list *list, bool dir_first,
       bool ignore_ext)
 {
    size_t shift = dir_list_sort_shift(list);
-   dir_list_sort_keys_t *keys = dir_list_sort_keys_new(list);
-   dir_list_sort_keys_fill(list, keys, NULL, NULL);
+   size_t skip = 0;
+   const char *first;
+   dir_list_sort_cmp_t cmp = dir_list_sort_cmp(dir_first, ignore_ext);
+   dir_list_sort_keys_t *keys;
+   size_t i;
+
+   /* Avoid allocating folded keys for strictly ordered listings.
+    * Keep qsort's handling of ties, including equal stems. */
+   for (i = 1; i < list->size; i++)
+      if (cmp(&list->elems[i - 1], &list->elems[i]) >= 0)
+         break;
+   if (i >= list->size)
+   {
+      dir_list_sort_unshift(list, shift);
+      return;
+   }
+
+   /* Never skip a dot: removing it could change the stem boundary. */
+   first = list->elems[0].data;
+   while (first[skip] && first[skip] != '.'
+         && first[skip] == list->elems[1].data[skip])
+      skip++;
+   for (i = 2; i < list->size && skip >= 4; i++)
+      if (strncmp(first, list->elems[i].data, skip))
+      {
+         size_t j = 0;
+         while (j < skip && first[j] == list->elems[i].data[j])
+            j++;
+         skip = j;
+      }
+   if (skip < 4)
+      skip = 0;
+   /* Small lists can use the original names without building keys.
+    * Omit the same shared prefix so comparisons stay short. When
+    * ignoring extensions, repeated stem lookups cost more, so
+    * switch to keys sooner. */
+   if (list->size <= (ignore_ext ? 4u : 6u))
+   {
+      if (skip)
+      {
+         for (i = 0; i < list->size; i++)
+            list->elems[i].data += skip;
+         shift += skip;
+      }
+      keys = NULL;
+      goto sort;
+   }
+   keys = dir_list_sort_keys_alloc(list,
+         ignore_ext ? DIR_LIST_KEY_STEM : DIR_LIST_KEY_FULL, skip);
+   dir_list_sort_keys_fill_internal(list, keys, NULL, NULL,
+         ignore_ext ? DIR_LIST_KEY_STEM : DIR_LIST_KEY_FULL, skip);
+sort:
    qsort(list->elems, list->size, sizeof(struct string_list_elem),
-         keys ? dir_list_sort_keys_cmp(dir_first, ignore_ext)
-              : dir_list_sort_cmp(dir_first, ignore_ext));
+         keys ? (dir_first ? qstrcmp_key_dir_short : qstrcmp_key_short)
+              : cmp);
    dir_list_sort_keys_free(list, keys);
    dir_list_sort_unshift(list, shift);
 }
@@ -428,11 +584,117 @@ bool dir_list_deinitialize(struct string_list *list)
    return string_list_deinitialize(list);
 }
 
+/* Keep the original filter and index its pipe-separated tokens with
+ * one byte each plus a shared length mask. A single short extension
+ * needs no index. */
+static size_t dir_list_filter_size(const char *ext, size_t *bytes)
+{
+   const char *p;
+   size_t count = 2; /* Mask and first token. */
+   *bytes = 0;
+   if (!ext)
+      return 0;
+   p = ext;
+   for (;;)
+   {
+      const char *sep = strchr(p, '|');
+      if (!sep)
+         break;
+      p = sep + 1;
+      count++;
+   }
+   *bytes = (p - ext) + strlen(p) + 1;
+   return count == 2 && *ext && *bytes <= 16 ? 0 : count;
+}
+
+static void dir_list_filter_index(const char *ext, unsigned char *lengths)
+{
+   const char *start = ext;
+   unsigned char *mask = lengths++;
+   *mask = 0;
+   for (;; ext++)
+   {
+      size_t len;
+      if (*ext && *ext != '|')
+         continue;
+      len = ext - start;
+      /* Store the raw length and a leading-dot bit. Reserve 255
+       * for long tokens whose length must be measured on demand. */
+      *lengths++ = len < 127
+            ? (unsigned char)((len << 1) | (*start == '.')) : 255;
+      /* A leading dot is optional. All lengths >= 7 share a bit. */
+      if (len)
+      {
+         len -= *start == '.';
+         *mask |= 1u << (len < 7 ? len : 7);
+      }
+      if (!*ext)
+         return;
+      start = ext + 1;
+   }
+}
+
+static bool dir_list_filter_matches(const char *ext,
+      const unsigned char *lengths, const char *candidate)
+{
+   size_t len;
+   if (!lengths)
+      return string_is_equal_noncase(ext + (*ext == '.'), candidate);
+
+   {
+      unsigned mask = *lengths++;
+      /* Bit 7 covers all longer tokens. Otherwise the mask runs out
+       * as soon as the candidate exceeds the longest extension. */
+      if (mask & (1u << 7))
+      {
+         len = strlen(candidate);
+         if (!(mask & (1u << (len < 7 ? len : 7))))
+            return false;
+      }
+      else
+      {
+         for (len = 0; candidate[len]; len++)
+            if (!(mask >>= 1))
+               return false;
+         if (!(mask & 1))
+            return false;
+      }
+   }
+   while (*ext)
+   {
+      unsigned token = *lengths++;
+      size_t n = token >> 1;
+      size_t dot = token & 1;
+      if (token == 255)
+      {
+         const char *end = strchr(ext, '|');
+         n = end ? (size_t)(end - ext) : strlen(ext);
+         dot = *ext == '.';
+      }
+      /* The old dotted comparison used a 255-byte buffer. */
+      if (n && n - dot == (dot && len > 253 ? 253 : len))
+      {
+         size_t i;
+         for (i = 0; i < n - dot; i++)
+            if (tolower((unsigned char)ext[i + dot]) !=
+                tolower((unsigned char)candidate[i]))
+               break;
+         if (i == n - dot)
+            return true;
+      }
+      ext += n;
+      if (!*ext)
+         break;
+      ext++;
+   }
+   return false;
+}
+
 /**
  * dir_list_read:
  * @dir                : directory path.
  * @list               : the string list to add files to
- * @ext_list           : the string list of extensions to include
+ * @ext                : pipe-separated extensions to include
  * @include_dirs       : include directories as part of the finished directory listing?
  * @include_hidden     : include hidden files and directories as part of the finished directory listing?
  * @include_compressed : Only include files which match ext. Do not try to match compressed files, etc.
@@ -445,7 +707,8 @@ bool dir_list_deinitialize(struct string_list *list)
 struct dir_list_ctx
 {
    struct string_list *list;
-   struct string_list *ext_list;
+   const char         *ext; /* borrowed for the synchronous walk */
+   unsigned char      *lengths;
    char               *path;  /* single buffer, used as a prefix stack */
    bool                include_dirs;
    bool                include_hidden;
@@ -453,16 +716,102 @@ struct dir_list_ctx
    bool                recursive;
 };
 
-/* @dir_len : length of the current directory prefix already sitting
- * in ctx->path. The buffer is shared across recursion levels: each
- * level only ever writes at [dir_len, ...) and restores the NUL on
- * the way back out, so no level can clobber its parent's prefix. */
-static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
+/* Return the stored length, or PATH_MAX_LENGTH if the child cannot
+ * fit. Never descend into or publish a truncated path. */
+static size_t dir_list_child_path(char *path, size_t len, const char *name)
+{
+   size_t room;
+   size_t copied;
+   if (len && path[len - 1] != '/' && path[len - 1] != '\\')
+   {
+      if (len == PATH_MAX_LENGTH - 1)
+         return PATH_MAX_LENGTH;
+      path[len++] = '/';
+   }
+   room   = PATH_MAX_LENGTH - len;
+   copied = strlcpy(path + len, name, room);
+   return copied < room ? len + copied : PATH_MAX_LENGTH;
+}
+
+/* A borrowed prefix may need a separator. Skip overlong paths just as
+ * dir_list_child_path does, without publishing a truncated name. */
+static bool dir_list_append_match(struct string_list *list,
+      const char *path, size_t prefix, const char *name, bool add_slash)
+{
+   union string_list_elem_attr attr;
+   size_t len = strlen(name);
+   char *stored;
+   if (len + add_slash >= PATH_MAX_LENGTH - prefix)
+      return true;
+   attr.i = RARCH_PLAIN_FILE;
+   stored = string_list_append_alloc(list, prefix + add_slash + len, attr);
+   if (!stored)
+      return false;
+   memcpy(stored, path, prefix);
+   if (add_slash)
+      stored[prefix++] = '/';
+   memcpy(stored + prefix, name, len);
+   return true;
+}
+
+bool dir_list_has_visible_entry(const char *dir)
+{
+   struct RDIR *entry;
+   size_t len;
+   bool found = false;
+   if (!dir || !*dir)
+      return false;
+   len = strlen(dir);
+   if (dir[len - 1] != '/' && dir[len - 1] != '\\')
+      len++;
+   if (len >= PATH_MAX_LENGTH || !(entry = retro_opendir_include_hidden(dir, false)))
+      return false;
+
+   /* Match dir_list_read_ctx without constructing paths or classifying
+    * files. The name belongs to the directory until the next read. */
+   if (!retro_dirent_error(entry))
+      while (retro_readdir(entry))
+      {
+         const char *name = retro_dirent_get_name(entry);
+         if (!name || !*name || *name == '.' || *name == '$')
+            continue;
+         if (strlen(name) >= PATH_MAX_LENGTH - len)
+            continue;
+         if (!strcmp(name, "System Volume Information")
+               && retro_dirent_is_dir(entry, NULL))
+            continue;
+         found = true;
+         break;
+      }
+   retro_closedir(entry);
+   return found;
+}
+
+/* Flat file-only filters can reject a name without asking the VFS
+ * for its type (which can require stat). Apple framework directories
+ * are always candidates, even when their names fail the filter. */
+static INLINE bool dir_list_filter_first(bool include_dirs,
+      bool recursive, bool include_compressed)
+{
+#if TARGET_OS_IPHONE || TARGET_OS_OSX
+   return false;
+#else
+   return !include_dirs && !recursive && !include_compressed;
+#endif
+}
+
+/* Flat filtered walks borrow dir and leave ctx->path NULL. Otherwise
+ * dir points to the shared path buffer. Each recursive level writes
+ * after its prefix and restores the terminator on the way back out. */
+static int dir_list_read_ctx(const char *dir, size_t dir_len,
+      struct dir_list_ctx *ctx)
 {
    char *path         = ctx->path;
-   struct RDIR *entry = retro_opendir_include_hidden(path,
-         ctx->include_hidden);
-
+   struct RDIR *entry;
+   bool add_slash = false;
+   if (dir_len >= PATH_MAX_LENGTH)
+      return -1;
+   entry = retro_opendir_include_hidden(dir, ctx->include_hidden);
    if (!entry)
       return -1;
    if (retro_dirent_error(entry))
@@ -471,8 +820,24 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
       return -1;
    }
 
+   /* All children share this prefix. The caller restores the terminator
+    * when returning from a recursive walk. */
+   if (dir_len && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\')
+   {
+      if (dir_len == PATH_MAX_LENGTH - 1)
+      {
+         retro_closedir(entry);
+         return 0;
+      }
+      if (path)
+         path[dir_len++] = '/';
+      else
+         add_slash = true;
+   }
+
    while (retro_readdir(entry))
    {
+      bool is_dir;
       size_t _len;
       union string_list_elem_attr attr;
       const char *name = retro_dirent_get_name(entry);
@@ -491,14 +856,45 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
             continue;
       }
 
-      /* Append @name to the prefix instead of rebuilding the whole
-       * path: the prefix is already in place from the parent level. */
-      _len = dir_len;
-      if (_len && path[_len - 1] != '/' && path[_len - 1] != '\\')
-         path[_len++] = '/';
-      _len += strlcpy(path + _len, name, PATH_MAX_LENGTH - _len);
+      if (!path)
+      {
+         if (dir_list_filter_matches(ctx->ext, ctx->lengths,
+                  path_get_extension(name))
+               && !retro_dirent_is_dir(entry, NULL)
+               && !dir_list_append_match(ctx->list, dir, dir_len, name, add_slash))
+         {
+            retro_closedir(entry);
+            return -1;
+         }
+         continue;
+      }
 
-      if (retro_dirent_is_dir(entry, NULL))
+      is_dir = retro_dirent_is_dir(entry, NULL);
+      /* A plain extension filter only needs the borrowed name. Build
+       * matching paths directly in the list before readdir advances. */
+      if (!is_dir && ctx->ext)
+      {
+         if (dir_list_filter_matches(ctx->ext, ctx->lengths,
+                  path_get_extension(name)))
+         {
+            if (!dir_list_append_match(ctx->list, path, dir_len, name, false))
+            {
+               retro_closedir(entry);
+               return -1;
+            }
+            continue;
+         }
+         if (!ctx->include_compressed)
+            continue;
+      }
+
+      /* Archive classification still needs the complete path. */
+      _len = strlcpy(path + dir_len, name, PATH_MAX_LENGTH - dir_len);
+      if (_len >= PATH_MAX_LENGTH - dir_len)
+         continue;
+      _len += dir_len;
+
+      if (is_dir)
       {
          /* Exclude this frequent hidden dir on platforms which can not handle hidden attribute */
          if (!ctx->include_hidden && strcmp(name, "System Volume Information") == 0)
@@ -511,7 +907,7 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
                   && !memcmp(name + name_len - 10, ".framework", 10))
             {
                attr.i = RARCH_PLAIN_FILE;
-               if (!string_list_append(ctx->list, path, attr))
+               if (!string_list_append_n(ctx->list, path, _len, attr))
                {
                   retro_closedir(entry);
                   return -1;
@@ -522,7 +918,7 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
 #endif
          if (ctx->recursive)
          {
-            dir_list_read_ctx(_len, ctx);
+            dir_list_read_ctx(path, _len, ctx);
             path[_len] = '\0';
          }
 
@@ -530,28 +926,14 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
             continue;
          attr.i = RARCH_DIRECTORY;
       }
+      else if (path_extension_is_compressed(path_get_extension(path)))
+         attr.i = RARCH_COMPRESSED_ARCHIVE;
+      else if (ctx->ext)
+         continue;
       else
-      {
-         attr.i                  = RARCH_FILETYPE_UNSET;
+         attr.i = RARCH_FILETYPE_UNSET;
 
-         /* No list, no match: the extension is not needed */
-         if (     ctx->ext_list
-               && string_list_find_elem_prefix(ctx->ext_list, ".",
-                     path_get_extension(name)))
-            attr.i            = RARCH_PLAIN_FILE;
-         else
-         {
-            bool is_compressed_file;
-            if ((is_compressed_file = path_is_compressed_file(path)))
-               attr.i               = RARCH_COMPRESSED_ARCHIVE;
-
-            if (ctx->ext_list &&
-                  (!is_compressed_file || !ctx->include_compressed))
-               continue;
-         }
-      }
-
-      if (!string_list_append(ctx->list, path, attr))
+      if (!string_list_append_n(ctx->list, path, _len, attr))
       {
          retro_closedir(entry);
          return -1;
@@ -586,92 +968,129 @@ static int dir_list_read_ctx(size_t dir_len, struct dir_list_ctx *ctx)
 struct dir_list_iter_frame
 {
    struct RDIR *entry;    /* open directory handle for this level    */
-   size_t       dir_len;  /* prefix length children append at        */
-   size_t       pend_len; /* path length of the dir itself, for the  *
-                           * post-order append on pop (root: unused) */
-   bool         pend_append; /* append this dir on pop?              */
+   size_t       dir_len;  /* prefix length, also restored on pop    */
 };
+
+enum { DIR_LIST_INLINE_FRAMES = 4 };
 
 struct dir_list_iter
 {
+   dir_list_emit_t emit;
+   void *emit_ctx;
+   char *ext;
+   unsigned char *lengths;
    struct string_list *list;             /* borrowed                 */
-   struct string_list  ext_list;         /* owned storage...         */
-   struct string_list *ext_list_ptr;     /* ...NULL when no filter   */
    char               *path;             /* shared prefix buffer     */
-   struct dir_list_iter_frame *stack;
+   struct dir_list_iter_frame *overflow;
    size_t              depth;            /* frames in use            */
-   size_t              cap;              /* frames allocated         */
+   size_t              cap;              /* total frame capacity     */
    bool                include_dirs;
    bool                include_hidden;
    bool                include_compressed;
    bool                recursive;
    bool                done;
+   bool                collect_stat;
+   bool                collect_mtime;
+   bool                name_stat;
    bool                failed;
+   bool                prefix_only;
 };
 
+/* Flat walks only access frame zero. Recursive walks keep their first
+ * frames in the iterator allocation even after the stack grows. */
+static struct dir_list_iter_frame *dir_list_iter_frame_at(
+      dir_list_iter_t *iter, size_t index)
+{
+   if (index < DIR_LIST_INLINE_FRAMES)
+      return (struct dir_list_iter_frame*)(iter + 1) + index;
+   return iter->overflow + (index - DIR_LIST_INLINE_FRAMES);
+}
+
 static bool dir_list_iter_push(dir_list_iter_t *iter,
-      struct RDIR *entry, size_t dir_len, size_t pend_len,
-      bool pend_append)
+      struct RDIR *entry, size_t dir_len)
 {
    struct dir_list_iter_frame *frame;
    if (iter->depth == iter->cap)
    {
-      size_t new_cap = iter->cap ? (iter->cap * 2) : 8;
-      struct dir_list_iter_frame *new_stack =
-            (struct dir_list_iter_frame*)realloc(iter->stack,
-                  new_cap * sizeof(*new_stack));
-      if (!new_stack)
+      size_t new_cap = iter->cap * 2;
+      struct dir_list_iter_frame *overflow = (struct dir_list_iter_frame*)
+            realloc(iter->overflow,
+                  (new_cap - DIR_LIST_INLINE_FRAMES) * sizeof(*overflow));
+      if (!overflow)
          return false;
-      iter->stack = new_stack;
-      iter->cap   = new_cap;
+      iter->overflow = overflow;
+      iter->cap      = new_cap;
    }
-   frame              = &iter->stack[iter->depth++];
+   frame              = dir_list_iter_frame_at(iter, iter->depth++);
    frame->entry       = entry;
    frame->dir_len     = dir_len;
-   frame->pend_len    = pend_len;
-   frame->pend_append = pend_append;
    return true;
 }
 
-dir_list_iter_t *dir_list_iter_new(const char *dir, const char *ext,
+static dir_list_iter_t *dir_list_iter_init(const char *dir, const char *ext,
       bool include_dirs, bool include_hidden, bool include_compressed,
-      bool recursive, struct string_list *list)
+      bool recursive, struct string_list *list, dir_list_emit_t emit, void *ctx,
+      bool names_only)
 {
    dir_list_iter_t *iter;
    struct RDIR *entry;
-   size_t dir_len;
+   size_t dir_len, ext_bytes, count, base;
+   bool prefix_only = !emit && !names_only && ext
+         && !recursive && !include_compressed;
+   size_t frames = recursive ? DIR_LIST_INLINE_FRAMES : 1;
+   char *storage;
 
-   if (!dir || !list)
+   if (!dir || (!list && !emit))
       return NULL;
 
-   if (!(iter = (dir_list_iter_t*)calloc(1, sizeof(*iter))))
+   /* Filtered flat walks never inspect a joined path. Keep just the
+    * root and room for a separator across yields. */
+   dir_len = emit ? 0 : strlen(dir);
+   if (dir_len >= PATH_MAX_LENGTH)
       return NULL;
 
-   if (!(iter->path = (char*)malloc(PATH_MAX_LENGTH)))
+   /* Only deeper recursion needs a second allocation. */
+   base = sizeof(*iter) + frames * sizeof(struct dir_list_iter_frame)
+         + (emit || names_only ? 0 : prefix_only ? dir_len + 2 : PATH_MAX_LENGTH);
+   count = dir_list_filter_size(ext, &ext_bytes);
+   if (ext_bytes > (size_t)-1 - base || count > (size_t)-1 - base - ext_bytes)
+      return NULL;
+   if (!(iter = (dir_list_iter_t*)malloc(base + ext_bytes + count)))
+      return NULL;
+   memset(iter, 0, sizeof(*iter));
+   iter->cap         = frames;
+   iter->prefix_only = prefix_only;
+   storage     = (char*)((struct dir_list_iter_frame*)(iter + 1) + frames);
+   if (!emit && !names_only)
    {
-      free(iter);
-      return NULL;
+      iter->path = storage + ext_bytes + count;
+      memcpy(iter->path, dir, dir_len + 1);
    }
 
+   /* The caller can reuse its filter buffer between steps. */
    if (ext)
    {
-      string_list_initialize(&iter->ext_list);
-      string_split_noalloc(&iter->ext_list, ext, "|");
-      iter->ext_list_ptr    = &iter->ext_list;
+      iter->ext = storage;
+      memcpy(iter->ext, ext, ext_bytes);
+      if (count)
+      {
+         iter->lengths = (unsigned char*)iter->ext + ext_bytes;
+         dir_list_filter_index(ext, iter->lengths);
+      }
    }
 
+   iter->emit               = emit;
+   iter->emit_ctx           = ctx;
    iter->list               = list;
    iter->include_dirs       = include_dirs;
    iter->include_hidden     = include_hidden;
    iter->include_compressed = include_compressed;
    iter->recursive          = recursive;
 
-   dir_len = strlcpy(iter->path, dir, PATH_MAX_LENGTH);
-
    /* A root that cannot be opened is the condition under which
     * dir_list_new() fails outright - unlike a child, which is
     * skipped. */
-   entry   = retro_opendir_include_hidden(iter->path, include_hidden);
+   entry   = retro_opendir_include_hidden(iter->path ? iter->path : dir, include_hidden);
    if (!entry)
       goto error;
    if (retro_dirent_error(entry))
@@ -679,7 +1098,19 @@ dir_list_iter_t *dir_list_iter_new(const char *dir, const char *ext,
       retro_closedir(entry);
       goto error;
    }
-   if (!dir_list_iter_push(iter, entry, dir_len, 0, false))
+   /* Open the original root before adding the separator. The frame
+    * length includes it for both names-only and prefixed results. */
+   if ((names_only || prefix_only) && dir_len
+         && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\')
+   {
+      if (prefix_only)
+      {
+         iter->path[dir_len] = '/';
+         iter->path[dir_len + 1] = '\0';
+      }
+      dir_len++;
+   }
+   if (!dir_list_iter_push(iter, entry, dir_len))
    {
       retro_closedir(entry);
       goto error;
@@ -691,25 +1122,90 @@ error:
    return NULL;
 }
 
+dir_list_iter_t *dir_list_iter_new(const char *dir, const char *ext,
+      bool include_dirs, bool include_hidden, bool include_compressed,
+      bool recursive, struct string_list *list)
+{
+   return dir_list_iter_init(dir, ext, include_dirs, include_hidden,
+         include_compressed, recursive, list, NULL, NULL, false);
+}
+
+dir_list_iter_t *dir_list_iter_new_names(const char *dir, const char *ext,
+      bool include_dirs, bool include_hidden, bool include_compressed,
+      struct string_list *list)
+{
+   return dir_list_iter_init(dir, ext, include_dirs, include_hidden,
+         include_compressed, false, list, NULL, NULL, true);
+}
+
+dir_list_iter_t *dir_list_iter_new_sink(const char *dir, const char *ext,
+      bool include_dirs, bool include_hidden, bool include_compressed,
+      dir_list_emit_t emit, void *ctx)
+{
+   return dir_list_iter_init(dir, ext, include_dirs, include_hidden,
+         include_compressed, false, NULL, emit, ctx, false);
+}
+
+static bool dir_list_iter_emit(dir_list_iter_t *iter, const char *path, size_t len,
+      union string_list_elem_attr attr)
+{
+   if (iter->emit)
+      return iter->emit(iter->emit_ctx, path, attr.i);
+   if (iter->prefix_only)
+   {
+      size_t prefix = dir_list_iter_frame_at(iter, 0)->dir_len;
+      char *stored = string_list_append_alloc(iter->list, prefix + len, attr);
+      if (!stored)
+         return false;
+      memcpy(stored, iter->path, prefix);
+      memcpy(stored + prefix, path, len);
+      return true;
+   }
+   return string_list_append_n(iter->list, path, len, attr);
+}
+
+void dir_list_iter_collect_stat(dir_list_iter_t *iter, bool mtime)
+{
+   if (!iter->list)
+      return;
+   iter->collect_stat = true;
+   iter->collect_mtime = mtime;
+}
+
+void dir_list_iter_collect_name_stat(dir_list_iter_t *iter, bool mtime)
+{
+   if (iter->path || !iter->list)
+      return;
+   dir_list_iter_collect_stat(iter, mtime);
+   iter->name_stat = true;
+}
+
 int dir_list_iter_step(dir_list_iter_t *iter,
       bool (*within_budget)(void *userdata), void *userdata)
 {
    char *path;
    bool first = true;
+   bool filter_first;
 
    if (!iter || iter->failed)
       return -1;
    if (iter->done)
       return 1;
 
-   path = iter->path;
+   path = iter->prefix_only ? NULL : iter->path;
+   filter_first = iter->ext && dir_list_filter_first(iter->include_dirs,
+         iter->recursive, iter->include_compressed);
 
    while (iter->depth)
    {
-      struct dir_list_iter_frame *frame = &iter->stack[iter->depth - 1];
+      struct dir_list_iter_frame *frame = dir_list_iter_frame_at(iter, iter->depth - 1);
       struct RDIR *entry                = frame->entry;
       size_t dir_len                    = frame->dir_len;
       const char *name;
+      const char *ext = NULL;
+      bool is_dir;
+      bool matched = false;
+      const char *candidate;
       size_t _len;
       union string_list_elem_attr attr;
 
@@ -725,17 +1221,15 @@ int dir_list_iter_step(dir_list_iter_t *iter,
          /* Level exhausted: close, pop, and perform the parent's
           * pending post-order append of the directory itself (the
           * code after the recursive call in dir_list_read_ctx). */
-         bool pend_append = frame->pend_append;
-         size_t pend_len  = frame->pend_len;
-
          retro_closedir(entry);
          iter->depth--;
 
-         if (pend_append)
+         /* Only child directories have a parent row to append. */
+         if (iter->depth && iter->include_dirs)
          {
-            path[pend_len] = '\0';
+            path[dir_len] = '\0';
             attr.i         = RARCH_DIRECTORY;
-            if (!string_list_append(iter->list, path, attr))
+            if (!string_list_append_n(iter->list, path, dir_len, attr))
                goto fail;
          }
          continue;
@@ -757,14 +1251,54 @@ int dir_list_iter_step(dir_list_iter_t *iter,
             continue;
       }
 
-      /* Append @name to the prefix instead of rebuilding the whole
-       * path: the prefix is already in place from the parent level. */
-      _len = dir_len;
-      if (_len && path[_len - 1] != '/' && path[_len - 1] != '\\')
-         path[_len++] = '/';
-      _len += strlcpy(path + _len, name, PATH_MAX_LENGTH - _len);
+      /* Reject unmatched files before copying a path or measuring a
+       * list name. Directories still participate in recursive walks. */
+      if (filter_first)
+      {
+         if (!dir_list_filter_matches(iter->ext, iter->lengths,
+                  path_get_extension(name)) || retro_dirent_is_dir(entry, NULL))
+            continue;
+         matched = true;
+         is_dir  = false;
+      }
+      else
+      {
+         is_dir = retro_dirent_is_dir(entry, NULL);
+         if (!is_dir && iter->ext)
+         {
+            ext = path_get_extension(name);
+            matched = dir_list_filter_matches(iter->ext, iter->lengths, ext);
+            if (!matched && !iter->include_compressed)
+               continue;
+         }
+      }
+      if (matched && path && !iter->collect_stat)
+      {
+         bool add_slash = dir_len && path[dir_len - 1] != '/'
+               && path[dir_len - 1] != '\\';
+         if (!dir_list_append_match(iter->list, path, dir_len, name, add_slash))
+            goto fail;
+         continue;
+      }
 
-      if (retro_dirent_is_dir(entry, NULL))
+      /* A flat sink consumes the dirent name before the next read.
+       * Only full-path lists need the mutable prefix buffer. */
+      candidate = name;
+      _len = dir_len;
+      if (path)
+      {
+         if ((_len = dir_list_child_path(path, dir_len, name)) >= PATH_MAX_LENGTH)
+            continue;
+         candidate = path;
+      }
+      else if (iter->list)
+      {
+         _len = strlen(name);
+         if (_len >= PATH_MAX_LENGTH - dir_len)
+            continue;
+      }
+
+      if (is_dir)
       {
          /* Exclude this frequent hidden dir on platforms which can not handle hidden attribute */
          if (!iter->include_hidden && strcmp(name, "System Volume Information") == 0)
@@ -777,7 +1311,7 @@ int dir_list_iter_step(dir_list_iter_t *iter,
                   && !memcmp(name + name_len - 10, ".framework", 10))
             {
                attr.i = RARCH_PLAIN_FILE;
-               if (!string_list_append(iter->list, path, attr))
+               if (!dir_list_iter_emit(iter, candidate, _len, attr))
                   goto fail;
                continue;
             }
@@ -800,8 +1334,7 @@ int dir_list_iter_step(dir_list_iter_t *iter,
 
             if (child)
             {
-               if (!dir_list_iter_push(iter, child, _len, _len,
-                        iter->include_dirs))
+               if (!dir_list_iter_push(iter, child, _len))
                {
                   retro_closedir(child);
                   goto fail;
@@ -816,28 +1349,57 @@ int dir_list_iter_step(dir_list_iter_t *iter,
             continue;
          attr.i = RARCH_DIRECTORY;
       }
+      else if (matched)
+         attr.i = RARCH_PLAIN_FILE;
       else
       {
-         attr.i                  = RARCH_FILETYPE_UNSET;
-
-         /* No list, no match: the extension is not needed */
-         if (     iter->ext_list_ptr
-               && string_list_find_elem_prefix(iter->ext_list_ptr, ".",
-                     path_get_extension(name)))
-            attr.i            = RARCH_PLAIN_FILE;
+         /* A joined path may contain an archive delimiter. Only flat
+          * listings can reuse the extension of the borrowed name. */
+         if (!ext || path)
+            ext = path_get_extension(candidate);
+         if (path_extension_is_compressed(ext))
+            attr.i = RARCH_COMPRESSED_ARCHIVE;
+         else if (iter->ext)
+            continue;
          else
-         {
-            bool is_compressed_file;
-            if ((is_compressed_file = path_is_compressed_file(path)))
-               attr.i               = RARCH_COMPRESSED_ARCHIVE;
-
-            if (iter->ext_list_ptr &&
-                  (!is_compressed_file || !iter->include_compressed))
-               continue;
-         }
+            attr.i = RARCH_FILETYPE_UNSET;
       }
 
-      if (!string_list_append(iter->list, path, attr))
+      if (iter->collect_stat && (iter->collect_mtime || attr.i != RARCH_DIRECTORY))
+      {
+         /* SMB share listings can succeed without supplying a timestamp.
+          * Request only the sort key to skip unused backend conversions. */
+         int64_t key = 0;
+         if (retro_dirent_stat(entry, iter->collect_mtime ? NULL : &key,
+                  iter->collect_mtime ? &key : NULL))
+         {
+            /* Three low bits hold the file type. Fall back to the
+             * ordinary owned key if the offset or type cannot fit. */
+            if (iter->name_stat && _len < (INT_MAX >> 3) && (unsigned)attr.i < 8)
+            {
+               char *stored;
+               attr.i = -1 - (int)(((_len + 1) << 3) | attr.i);
+               stored = string_list_append_alloc(iter->list, _len + sizeof(key), attr);
+               if (!stored)
+                  goto fail;
+               memcpy(stored, name, _len + 1);
+               memcpy(stored + _len + 1, &key, sizeof(key));
+               continue;
+            }
+            if (!dir_list_iter_emit(iter, candidate, _len, attr))
+               goto fail;
+            {
+               int64_t *owned = (int64_t*)malloc(sizeof(*owned));
+               if (owned)
+               {
+                  *owned = key;
+                  iter->list->elems[iter->list->size - 1].userdata = owned;
+               }
+            }
+            continue;
+         }
+      }
+      if (!dir_list_iter_emit(iter, candidate, _len, attr))
          goto fail;
    }
 
@@ -855,10 +1417,9 @@ void dir_list_iter_free(dir_list_iter_t *iter)
    if (!iter)
       return;
    for (i = 0; i < iter->depth; i++)
-      retro_closedir(iter->stack[i].entry);
-   free(iter->stack);
-   free(iter->path);
-   string_list_deinitialize(&iter->ext_list);
+      retro_closedir(dir_list_iter_frame_at(iter, i)->entry);
+   if (iter->overflow)
+      free(iter->overflow);
    free(iter);
 }
 
@@ -882,35 +1443,41 @@ bool dir_list_append(struct string_list *list,
       bool include_hidden, bool include_compressed,
       bool recursive)
 {
-   bool ret                         = false;
-   struct string_list ext_list      = {0};
-   struct string_list *ext_list_ptr = NULL;
+   struct dir_list_ctx ctx;
+   char *storage = NULL;
+   size_t ext_bytes;
+   size_t count = dir_list_filter_size(ext, &ext_bytes);
+   bool ret;
 
-   if (ext)
+   /* Flat filtered walks write matches directly into list storage.
+    * Only the other walks need a mutable path for child entries. */
+   size_t path_size = ext && dir_list_filter_first(include_dirs,
+         recursive, include_compressed) ? 0 : PATH_MAX_LENGTH;
+   if (count > (size_t)-1 - path_size)
+      return false;
+   if (path_size + count && !(storage = (char*)malloc(path_size + count)))
+      return false;
+   ctx.path               = path_size ? storage + count : NULL;
+   ctx.ext                = ext;
+   ctx.lengths            = NULL;
+   if (count)
    {
-      string_list_initialize(&ext_list);
-      string_split_noalloc(&ext_list, ext, "|");
-      ext_list_ptr                  = &ext_list;
+      ctx.lengths = (unsigned char*)storage;
+      dir_list_filter_index(ext, ctx.lengths);
    }
+   ctx.list               = list;
+   ctx.include_dirs       = include_dirs;
+   ctx.include_hidden     = include_hidden;
+   ctx.include_compressed = include_compressed;
+   ctx.recursive          = recursive;
+   if (ctx.path)
    {
-      struct dir_list_ctx ctx;
-      char *path = (char*)malloc(PATH_MAX_LENGTH);
-      if (!path)
-      {
-         string_list_deinitialize(&ext_list);
-         return false;
-      }
-      ctx.list               = list;
-      ctx.ext_list           = ext_list_ptr;
-      ctx.path               = path;
-      ctx.include_dirs       = include_dirs;
-      ctx.include_hidden     = include_hidden;
-      ctx.include_compressed = include_compressed;
-      ctx.recursive          = recursive;
-      ret = dir_list_read_ctx(strlcpy(path, dir, PATH_MAX_LENGTH), &ctx) != -1;
-      free(path);
+      size_t len = strlcpy(ctx.path, dir, PATH_MAX_LENGTH);
+      ret = dir_list_read_ctx(ctx.path, len, &ctx) != -1;
    }
-   string_list_deinitialize(&ext_list);
+   else
+      ret = dir_list_read_ctx(dir, strlen(dir), &ctx) != -1;
+   free(storage);
    return ret;
 }
 

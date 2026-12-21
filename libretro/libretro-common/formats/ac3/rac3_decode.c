@@ -17,8 +17,8 @@
  * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-/* An AC-3 decoder, from ATSC A/52:2018 sections 5, 6 and 7 and
- * nothing else: the syntax of section 5.3, exponent decoding of
+/* An AC-3 decoder from ATSC A/52:2018 sections 5, 6 and 7, with
+ * E-AC-3 enhanced coupling from ETSI TS 102 366 V1.4.1 E.2.5: the syntax of section 5.3, exponent decoding of
  * 7.1.3, the parametric bit allocation of 7.2.2 in its seven steps,
  * the mantissas of 7.3, coupling of 7.4, rematrixing of 7.5, dynamic
  * range of 7.7.1, and the transforms of 7.9.4 with the window of
@@ -26,11 +26,13 @@
 
 /*
  * What it implements: AC-3 decoding and independent E-AC-3 decoding at
- * 32, 44.1 and 48 kHz, with coupling, rematrixing and PCM output.
+ * 32, 44.1 and 48 kHz, with coupling, rematrixing, spectral extension
+ * (including attenuation and reusable band coordinates), enhanced coupling
+ * (ETSI amplitude scaling), and PCM output.
  *
  * What it does not implement: E-AC-3 dependent-substream assembly,
- * spectral extension, enhanced coupling, adaptive hybrid transforms
- * or reduced-rate decoding.
+ * adaptive hybrid transforms or reduced-rate decoding. ECPL follows ETSI TS 102 366 V1.4.1; the
+ * ATSC-only phase/chaos synthesis model is not used.
  */
 
 #include <stddef.h>
@@ -38,7 +40,8 @@
 #include <string.h>
 #include <math.h>
 
-#include <formats/rac3.h>
+#include "rac3_output.h"
+#include "../audio_pcm.h"
 #include "rac3_tables.h"
 
 #define RAC3_PI 3.14159265358979323846
@@ -90,7 +93,8 @@ typedef struct
    unsigned cplinu;
    unsigned chincpl[RAC3_NCH_MAX];
    unsigned phsflginu;
-   unsigned cplbegf, cplendf;
+   unsigned cplbegf;
+   int      cplendf;       /* SPX may place the end below code zero */
    unsigned ncplsubnd, ncplbnd;
    unsigned cplbndstrc[18];
    float    cplco[RAC3_NCH_MAX][18];   /* per sub-band after expansion */
@@ -129,6 +133,7 @@ struct rac3_decoder
    /* transform twiddles and the IFFT tables, made once */
    float    xcos1[128], xsin1[128], xcos2[64], xsin2[64];
    float    fft_cos[128], fft_sin[128];
+   float    spx_atten[32][3];
    unsigned acmod, nfchans, lfeon, fscod;
    unsigned cmixlev, surmixlev;
    /* the transform coefficients of the block, per channel, and the LFE */
@@ -154,6 +159,14 @@ struct rac3_decoder
       unsigned cplstre[6], cplinu[6];
       unsigned cplexpstr[6], chexpstr[6][RAC3_NCH_MAX], lfeexpstr[6];
       unsigned firstcplcos[RAC3_NCH_MAX], firstcplleak;
+      unsigned spxinu, chinspx[RAC3_NCH_MAX], firstspxcos[RAC3_NCH_MAX];
+      unsigned spxcopy, spxbegin, spxend, spxbegf, nspxbands;
+      unsigned spxjoin[17], spxsize[17];
+      int      spxattencod[RAC3_NCH_MAX];
+      float    spxsignal[RAC3_NCH_MAX][17], spxnoise[RAC3_NCH_MAX][17];
+      unsigned ecplinu, ecplbands;
+      unsigned ecpljoin[22], ecplsize[22];
+      uint8_t ecplamp[RAC3_NCH_MAX][22];
       unsigned cplbndstrc_set;   /* a banding read or defaulted this frame */
       bool     ahte;
       unsigned chahtinu[RAC3_NCH_MAX], cplahtinu, lfeahtinu;
@@ -189,6 +202,12 @@ rac3_decoder_t *rac3_decoder_new(void)
    {
       d->xcos2[k] = (float)-cos(2.0 * RAC3_PI * (8.0 * k + 1.0) / (4.0 * 512.0));
       d->xsin2[k] = (float)-sin(2.0 * RAC3_PI * (8.0 * k + 1.0) / (4.0 * 512.0));
+   }
+   /* Annex E Table E3.14; retained with the transform tables at reset. */
+   for (k = 0; k < 32; k++)
+   {
+      unsigned j;
+      for (j = 0; j < 3; j++) d->spx_atten[k][j] = (float)pow(2.0, -(double)((k + 1) * (j + 1)) / 15.0);
    }
    return d;
 }
@@ -326,7 +345,7 @@ static void bit_allocation(rac3_decoder_t *d, const rac3_block_t *k,
    do
    {
       unsigned i;
-      lastbin = rac3_bndtab[kk] + rac3_bndsz[kk];
+      lastbin = rac3_bndtab[kk + 1];
       if (lastbin > end) lastbin = end;
       bndpsd[kk] = psd[j];
       j++;
@@ -426,7 +445,7 @@ static void bit_allocation(rac3_decoder_t *d, const rac3_block_t *k,
       do
       {
          unsigned c;
-         lastbin = rac3_bndtab[j] + rac3_bndsz[j];
+         lastbin = rac3_bndtab[j + 1];
          if (lastbin > end) lastbin = end;
          mask[j] -= snroffset;
          mask[j] -= floor_;
@@ -657,12 +676,48 @@ static void imdct256(rac3_decoder_t *d, const float *X, float *x)
  * all below 256. */
 
 /* Overlap-add of 7.9.4.1 step 6, into out (stride, one channel). */
-static void overlap_add(float *delay, const float *x, float *out, unsigned stride)
+static void overlap_add(float *delay, const float *x, float *out,
+      int16_t *out16, unsigned blk, unsigned slot, unsigned stride,
+      const struct rac3_output_map *map)
 {
-   unsigned n;
+   unsigned n, offset;
+   if (map)
+   {
+      unsigned c;
+      /* All destinations of a split surround channel need the same
+       * previous overlap. Advance it once, even for an omitted LFE. */
+      for (c = 0; c < map->channels; c++)
+      {
+         if ((unsigned)map->source[c] != slot)
+            continue;
+         offset = blk * 256 * map->channels + c;
+         for (n = 0; n < 256; n++, offset += map->channels)
+         {
+            float value = 2.0f * (x[n] + delay[n]);
+            value *= map->gain[c];
+            if (out16)
+               out16[offset] = audio_transfer_unit_to_s16(value);
+            else
+               out[offset] = value;
+         }
+      }
+      memcpy(delay, x + 256, 256 * sizeof(*delay));
+      return;
+   }
+   offset = blk * 256 * stride + slot;
+   if (!out && !out16)
+   {
+      /* Seek preroll only needs the next block's overlap history. */
+      memcpy(delay, x + 256, 256 * sizeof(*delay));
+      return;
+   }
    for (n = 0; n < 256; n++)
    {
-      out[n * stride] = 2.0f * (x[n] + delay[n]);
+      float value = 2.0f * (x[n] + delay[n]);
+      if (out16)
+         out16[offset + n * stride] = audio_transfer_unit_to_s16(value);
+      else
+         out[offset + n * stride] = value;
       delay[n] = x[256 + n];
    }
 }
@@ -685,7 +740,210 @@ static float dynrng_gain(unsigned dynrng)
 
 /* Coupling sub-band k spans bins 37 + 12k .. 48 + 12k (Table 7.24). */
 
-static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *out, unsigned nchans_out)
+/* Annex E 2.2.4 and 3.6: band strategy and reusable coordinates. */
+static bool rac3_spx_parse(rac3_decoder_t *d, rac3_br_t *b, unsigned blk)
+{
+   unsigned ch, band, sb;
+   if (blk == 0 || br_get(b, 1))
+   {
+      d->e.spxinu = br_get(b, 1);
+      if (d->e.spxinu)
+      {
+         unsigned begin, end;
+         for (ch = 0; ch < d->nfchans; ch++)
+            d->e.chinspx[ch] = d->acmod == 1 ? 1 : br_get(b, 1);
+         d->e.spxcopy = 25 + 12 * br_get(b, 2);
+         d->e.spxbegf = br_get(b, 3);
+         begin = d->e.spxbegf < 6 ? d->e.spxbegf + 2 : d->e.spxbegf * 2 - 3;
+         end = br_get(b, 3);
+         end = end < 3 ? end + 5 : end * 2 + 3;
+         d->e.spxbegin = 25 + 12 * begin;
+         d->e.spxend = 25 + 12 * end;
+         if (begin >= end || end > 17 || d->e.spxcopy >= d->e.spxbegin) return false;
+         if (br_get(b, 1))
+            for (sb = begin + 1; sb < end; sb++) d->e.spxjoin[sb] = br_get(b, 1);
+         d->e.nspxbands = 1; d->e.spxsize[0] = 12;
+         for (sb = begin + 1; sb < end; sb++)
+         {
+            if (!d->e.spxjoin[sb]) d->e.spxsize[d->e.nspxbands++] = 12;
+            else d->e.spxsize[d->e.nspxbands - 1] += 12;
+         }
+      }
+      else
+         for (ch = 0; ch < d->nfchans; ch++)
+         { d->e.chinspx[ch] = 0; d->e.firstspxcos[ch] = 1; }
+   }
+   if (!d->e.spxinu) return !b->over;
+   for (ch = 0; ch < d->nfchans; ch++)
+   {
+      if (!d->e.chinspx[ch]) { d->e.firstspxcos[ch] = 1; continue; }
+      if (d->e.firstspxcos[ch] || br_get(b, 1))
+      {
+         unsigned blend = br_get(b, 5), master = br_get(b, 2), bin = d->e.spxbegin;
+         d->e.firstspxcos[ch] = 0;
+         for (band = 0; band < d->e.nspxbands; band++)
+         {
+            unsigned exponent = br_get(b, 4), mantissa = br_get(b, 2);
+            double ratio = ((double)bin + d->e.spxsize[band] * 0.5) / d->e.spxend - blend / 32.0;
+            double coord = ldexp(exponent == 15 ? mantissa / 4.0 : (mantissa + 4) / 8.0,
+                  -(int)(exponent + 3 * master)) * 32.0;
+            if (ratio < 0.0) ratio = 0.0;
+            if (ratio > 1.0) ratio = 1.0;
+            d->e.spxsignal[ch][band] = (float)(coord * sqrt(1.0 - ratio));
+            d->e.spxnoise[ch][band] = (float)(coord * sqrt(3.0 * ratio));
+            bin += d->e.spxsize[band];
+         }
+      }
+   }
+   return !b->over;
+}
+
+static void rac3_spx_apply(rac3_decoder_t *d)
+{
+   unsigned start[17], copy[17], wrap[17];
+   unsigned ch, band, bin = d->e.spxbegin, index = d->e.spxcopy;
+   for (band = 0; band < d->e.nspxbands; band++)
+   {
+      unsigned size = d->e.spxsize[band], i;
+      wrap[band] = index + size > d->e.spxbegin;
+      if (wrap[band]) index = d->e.spxcopy;
+      start[band] = bin; copy[band] = index;
+      for (i = 0; i < size; i++)
+      { if (index == d->e.spxbegin) index = d->e.spxcopy; index++; }
+      bin += size;
+   }
+   for (ch = 0; ch < d->nfchans; ch++)
+   {
+      int attenuation = d->e.spxattencod[ch];
+      if (!d->e.chinspx[ch]) continue;
+      for (band = 0; band < d->e.nspxbands; band++)
+      {
+         unsigned i, size = d->e.spxsize[band];
+         double energy = 0.0;
+         float rms;
+         index = copy[band];
+         for (i = 0; i < size; i++)
+         {
+            float value;
+            if (index == d->e.spxbegin) index = d->e.spxcopy;
+            value = d->coef[ch][index++]; energy += (double)value * value;
+         }
+         rms = (float)sqrt(energy / size);
+         index = copy[band];
+         /* Synthesize directly from the unmodified copy region: no intermediate
+          * high-band copy. Baseband notch taps are applied after synthesis. */
+         for (i = 0; i < size; i++)
+         {
+            unsigned boundary;
+            float value, noise;
+            bin = start[band] + i;
+            if (index == d->e.spxbegin) index = d->e.spxcopy;
+            value = d->coef[ch][index++];
+            if (attenuation >= 0)
+               for (boundary = 0; boundary < d->e.nspxbands; boundary++)
+                  if (!boundary || wrap[boundary])
+                  {
+                     int distance = (int)bin - (int)start[boundary];
+                     if (distance < 0) distance = -distance;
+                     if (distance <= 2) value *= d->spx_atten[attenuation][2 - distance];
+                  }
+            d->dither = d->dither * 1664525u + 1013904223u;
+            noise = (float)((double)d->dither / 2147483648.0 - 1.0);
+            d->coef[ch][bin] = value * d->e.spxsignal[ch][band] + noise * rms * d->e.spxnoise[ch][band];
+         }
+      }
+      if (attenuation >= 0)
+      {
+         d->coef[ch][d->e.spxbegin - 2] *= d->spx_atten[attenuation][0];
+         d->coef[ch][d->e.spxbegin - 1] *= d->spx_atten[attenuation][1];
+      }
+   }
+}
+
+/* ETSI TS 102 366 V1.4.1 E.1.3.3 and E.2.5. */
+static const unsigned rac3_ecpl_bins[23] =
+   {13,19,25,31,37,49,61,73,85,97,109,121,133,145,157,169,181,193,205,217,229,241,253};
+
+static bool rac3_ecpl_strategy(rac3_decoder_t *d, rac3_br_t *b)
+{
+   unsigned code = br_get(b, 4), begin, end, sb, band;
+   begin = code < 3 ? code * 2 : code < 13 ? code + 2 : code * 2 - 10;
+   end = d->e.spxinu ? (d->e.spxbegf < 6 ? d->e.spxbegf + 5 : d->e.spxbegf * 2) : br_get(b, 4) + 7;
+   if (begin >= end || end > 22) return false;
+   for (sb = 0; sb <= begin || sb <= 8; sb++) d->e.ecpljoin[sb] = 0;
+   if (br_get(b, 1))
+      for (sb = begin + 1 > 9 ? begin + 1 : 9; sb < end; sb++)
+         d->e.ecpljoin[sb] = br_get(b, 1);
+   band = 0;
+   d->e.ecplsize[0] = rac3_ecpl_bins[begin + 1] - rac3_ecpl_bins[begin];
+   for (sb = begin + 1; sb < end; sb++)
+   {
+      unsigned size = rac3_ecpl_bins[sb + 1] - rac3_ecpl_bins[sb];
+      if (sb <= 8 || !d->e.ecpljoin[sb]) d->e.ecplsize[++band] = size;
+      else d->e.ecplsize[band] += size;
+   }
+   d->e.ecplbands = band + 1;
+   d->blk.cplstrtmant = rac3_ecpl_bins[begin];
+   d->blk.cplendmant = rac3_ecpl_bins[end];
+   d->blk.phsflginu = 0;
+   return !b->over;
+}
+
+static bool rac3_ecpl_coordinates(rac3_decoder_t *d, rac3_br_t *b)
+{
+   unsigned ch, band, first = RAC3_NCH_MAX;
+   br_get(b, 1); /* rsvdbit */
+   for (ch = 0; ch < d->nfchans; ch++)
+   {
+      unsigned amplitude, reserved;
+      if (!d->blk.chincpl[ch]) { d->e.firstcplcos[ch] = 1; continue; }
+      if (first == RAC3_NCH_MAX) first = ch;
+      amplitude = d->e.firstcplcos[ch] ? 1 : br_get(b, 1);
+      reserved = ch == first ? 0 : d->e.firstcplcos[ch] ? 1 : br_get(b, 1);
+      d->e.firstcplcos[ch] = 0;
+      if (amplitude)
+         for (band = 0; band < d->e.ecplbands; band++) d->e.ecplamp[ch][band] = br_get(b, 5);
+      if (reserved)
+         for (band = 0; band < d->e.ecplbands; band++)
+         {
+            br_get(b, 9); /* reserved field */
+         }
+      if (ch != first) br_get(b, 1); /* reserved bit */
+   }
+   return first != RAC3_NCH_MAX && !b->over;
+}
+
+/* ETSI TS 102 366 V1.4.1 E.2.5.5 defines amplitude-only decoding.
+ * ATSC A/52:2018 retains an older phase/chaos synthesis description;
+ * those bit positions are reserved in ETSI E.1.3.3.22 and are consumed
+ * above, without affecting PCM. No adjacent-frame lookahead is needed. */
+static void rac3_ecpl_apply(rac3_decoder_t *d)
+{
+   unsigned ch, band;
+   for (ch = 0; ch < d->nfchans; ch++)
+   {
+      unsigned bin = d->blk.cplstrtmant;
+      if (!d->blk.chincpl[ch]) continue;
+      for (band = 0; band < d->e.ecplbands; band++)
+      {
+         static const unsigned mantissa[4] = {27,23,19,16};
+         unsigned code = d->e.ecplamp[ch][band], end = bin + d->e.ecplsize[band];
+         float amplitude = code == 31 ? 0 : code == 0 ? 1.0f :
+            (float)ldexp(mantissa[(code - 1) % 4] / 32.0, -(int)((code - 1) / 4));
+         for (; bin < end; bin++)
+         {
+            float value = d->cplcoef[bin];
+            if (!d->blk.cplbap[bin] && d->blk.dithflag[ch])
+               value = (float)ldexp((double)next_dither(d), -(int)d->blk.cplexps[bin]);
+            d->coef[ch][bin] = value * amplitude;
+         }
+      }
+   }
+}
+
+static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk,
+      float *out, int16_t *out16, unsigned nchans_out,
+      const struct rac3_output_map *map)
 {
    rac3_block_t *k = &d->blk;
    unsigned ch, bnd, i;
@@ -712,56 +970,55 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
       if (br_get(b, 1)) k->dynrng2 = br_get(b, 8);
       else if (blk == 0) k->dynrng2 = 0;
    }
-   /* E-AC-3 spectral extension: a strategy in block 0 always, else
-    * when its flag says; a stream that uses it is not decoded here */
-   if (eac3)
-   {
-      unsigned spxstre = (blk == 0) ? 1 : br_get(b, 1);
-      if (spxstre && br_get(b, 1))
-         return false;      /* spxinu: spectral extension, not implemented */
-   }
+   if (eac3 && !rac3_spx_parse(d, b, blk)) return false;
    /* coupling strategy: the E-AC-3 frame says which blocks carry one */
    if (eac3 ? d->e.cplstre[blk] : br_get(b, 1))
    {
       k->cplinu = eac3 ? d->e.cplinu[blk] : br_get(b, 1);
       if (k->cplinu)
       {
-         if (eac3 && br_get(b, 1))
-            return false;   /* ecplinu: enhanced coupling, not implemented */
+         d->e.ecplinu = eac3 ? br_get(b, 1) : 0;
          if (eac3 && d->acmod == 2)
             k->chincpl[0] = k->chincpl[1] = 1;
          else
             for (ch = 0; ch < nfchans; ch++) k->chincpl[ch] = br_get(b, 1);
-         k->phsflginu = (d->acmod == 2) ? br_get(b, 1) : 0;
-         k->cplbegf = br_get(b, 4);
-         k->cplendf = br_get(b, 4);
-         if (3 + k->cplendf < k->cplbegf)
-            return false;
-         k->ncplsubnd = 3 + k->cplendf - k->cplbegf;
-         k->cplbndstrc[0] = 0;
-         k->ncplbnd = k->ncplsubnd;
-         if (!eac3 || br_get(b, 1))   /* cplbndstrce */
-            for (bnd = 1; bnd < k->ncplsubnd; bnd++)
-            {
-               k->cplbndstrc[bnd] = br_get(b, 1);
-               k->ncplbnd -= k->cplbndstrc[bnd];
-            }
+         if (d->e.ecplinu)
+         {
+            if (!rac3_ecpl_strategy(d, b)) return false;
+         }
          else
          {
-            /* E-AC-3 Table E2.12: the default banding, by the
-             * sub-band's absolute index, in a frame's first coupled
-             * block; a later block reuses the block before */
-            static const uint8_t defcplbndstrc[18] =
-               { 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1 };
-            if (blk == 0 || !d->e.cplbndstrc_set)
+            k->phsflginu = (d->acmod == 2) ? br_get(b, 1) : 0;
+            k->cplbegf = br_get(b, 4);
+            k->cplendf = eac3 && d->e.spxinu ? (int)((d->e.spxbegin - 37) / 12) - 3 : (int)br_get(b, 4);
+            if (3 + k->cplendf < (int)k->cplbegf)
+               return false;
+            k->ncplsubnd = 3 + k->cplendf - k->cplbegf;
+            k->cplbndstrc[0] = 0;
+            k->ncplbnd = k->ncplsubnd;
+            if (!eac3 || br_get(b, 1))   /* cplbndstrce */
                for (bnd = 1; bnd < k->ncplsubnd; bnd++)
-                  k->cplbndstrc[bnd] = defcplbndstrc[bnd + k->cplbegf];
-            for (bnd = 1; bnd < k->ncplsubnd; bnd++)
-               k->ncplbnd -= k->cplbndstrc[bnd];
+               {
+                  k->cplbndstrc[bnd] = br_get(b, 1);
+                  k->ncplbnd -= k->cplbndstrc[bnd];
+               }
+            else
+            {
+               /* E-AC-3 Table E2.12: the default banding, by the
+                * sub-band's absolute index, in a frame's first coupled
+                * block; a later block reuses the block before */
+               static const uint8_t defcplbndstrc[18] =
+                  { 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1 };
+               if (blk == 0 || !d->e.cplbndstrc_set)
+                  for (bnd = 1; bnd < k->ncplsubnd; bnd++)
+                     k->cplbndstrc[bnd] = defcplbndstrc[bnd + k->cplbegf];
+               for (bnd = 1; bnd < k->ncplsubnd; bnd++)
+                  k->ncplbnd -= k->cplbndstrc[bnd];
+            }
+            d->e.cplbndstrc_set = 1;
+            k->cplstrtmant = 37 + 12 * k->cplbegf;
+            k->cplendmant  = 37 + 12 * (k->cplendf + 3);
          }
-         d->e.cplbndstrc_set = 1;
-         k->cplstrtmant = 37 + 12 * k->cplbegf;
-         k->cplendmant  = 37 + 12 * (k->cplendf + 3);
       }
       else
       {
@@ -772,13 +1029,18 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
          }
          d->e.firstcplleak = 1;
          k->phsflginu      = 0;
+         d->e.ecplinu = 0;
       }
    }
    else if (blk == 0 && !eac3)
       return false;
    /* coupling coordinates and phase flags: E-AC-3 sends a channel's
     * first set without a flag */
-   if (k->cplinu)
+   if (k->cplinu && d->e.ecplinu)
+   {
+      if (!rac3_ecpl_coordinates(d, b)) return false;
+   }
+   else if (k->cplinu)
    {
       unsigned cplcoe[RAC3_NCH_MAX] = {0};
       for (ch = 0; ch < nfchans; ch++)
@@ -834,11 +1096,12 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
       if ((eac3 && blk == 0) || br_get(b, 1))
       {
          unsigned nremat = 4;
-         if (k->cplinu)
+         if (k->cplinu || (eac3 && d->e.spxinu))
          {
-            if (k->cplbegf > 2)       nremat = 4;
-            else if (k->cplbegf > 0)  nremat = 3;
-            else                      nremat = 2;
+            unsigned limit = k->cplinu ? k->cplstrtmant : d->e.spxbegin;
+            static const unsigned lows[4] = {13,25,37,61};
+            nremat = 0;
+            while (nremat < 4 && lows[nremat] < limit) nremat++;
          }
          for (bnd = 0; bnd < nremat; bnd++) k->rematflg[bnd] = br_get(b, 1);
       }
@@ -860,7 +1123,7 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
    }
    for (ch = 0; ch < nfchans; ch++)
    {
-      if (k->chexpstr[ch] != 0 && !k->chincpl[ch])
+      if (k->chexpstr[ch] != 0 && !k->chincpl[ch] && !(eac3 && d->e.chinspx[ch]))
       {
          k->chbwcod[ch] = br_get(b, 6);
          if (k->chbwcod[ch] > 60)
@@ -869,7 +1132,7 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
    }
    /* end mantissas */
    for (ch = 0; ch < nfchans; ch++)
-      k->endmant[ch] = k->chincpl[ch] ? k->cplstrtmant : ((k->chbwcod[ch] + 12) * 3) + 37;
+      k->endmant[ch] = k->chincpl[ch] ? k->cplstrtmant : (eac3 && d->e.chinspx[ch] ? d->e.spxbegin : ((k->chbwcod[ch] + 12) * 3) + 37);
    /* exponents */
    if (k->cplinu && k->cplexpstr != 0)
    {
@@ -1090,8 +1353,10 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
    if (b->over)
       return false;
 
-   /* 7.4: decoupling */
-   if (k->cplinu)
+   /* ETSI E.2.5, or ordinary A/52 7.4 decoupling. */
+   if (k->cplinu && d->e.ecplinu)
+      rac3_ecpl_apply(d);
+   else if (k->cplinu)
    {
       for (ch = 0; ch < nfchans; ch++)
       {
@@ -1124,9 +1389,9 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
       unsigned nremat = 4, end = k->endmant[0] < k->endmant[1] ? k->endmant[0] : k->endmant[1];
       if (k->cplinu)
       {
-         if (k->cplbegf > 2)      { nremat = 4; bandhi[3] = k->cplstrtmant; }
-         else if (k->cplbegf > 0) { nremat = 3; bandhi[2] = k->cplstrtmant; }
-         else                     { nremat = 2; bandhi[1] = k->cplstrtmant; }
+         nremat = 0;
+         while (nremat < 4 && bandlo[nremat] < k->cplstrtmant) nremat++;
+         if (nremat) bandhi[nremat - 1] = k->cplstrtmant;
       }
       else
          bandhi[3] = end;
@@ -1141,6 +1406,8 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
          }
       }
    }
+
+   if (eac3 && d->e.spxinu) rac3_spx_apply(d);
 
    /* 7.7.1: dynamic range */
    if (d->drc)
@@ -1188,12 +1455,14 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
          if (d->lfeon && slot >= lfe_slot) slot++;
          if (k->blksw[ch]) imdct256(d, d->coef[ch], x);
          else              imdct512(d, d->coef[ch], x);
-         overlap_add(d->delay[ch], x, out + blk * 256 * nchans_out + slot, nchans_out);
+         overlap_add(d->delay[ch], x, out, out16,
+               blk, slot, nchans_out, map);
       }
       if (d->lfeon)
       {
          imdct512(d, d->lfecoef, x);
-         overlap_add(d->delay[RAC3_NCH_MAX], x, out + blk * 256 * nchans_out + lfe_slot, nchans_out);
+         overlap_add(d->delay[RAC3_NCH_MAX], x, out, out16,
+               blk, lfe_slot, nchans_out, map);
       }
    }
    return true;
@@ -1201,8 +1470,8 @@ static bool decode_block(rac3_decoder_t *d, rac3_br_t *b, unsigned blk, float *o
 
 /* E-AC-3 (Annex E): the bsi and the audio frame header, to the first
  * audio block. Independent streams (and dependent ones' syntax, which
- * only differs in bsi) without spectral extension, enhanced coupling
- * or the adaptive hybrid transform: what the frame header says of
+ * only differs in bsi), with spectral extension and enhanced coupling but
+ * without the adaptive hybrid transform: what the frame header says of
  * those is read and, where the stream uses them, refused. Returns
  * false on a stream this decoder does not decode. */
 static bool decode_eac3_header(rac3_decoder_t *d, rac3_br_t *b, const rac3_frame_info_t *info)
@@ -1212,6 +1481,13 @@ static bool decode_eac3_header(rac3_decoder_t *d, rac3_br_t *b, const rac3_frame
    static const uint8_t blocks_of[4] = { 1, 2, 3, 6 };
 
    memset(&d->e, 0, sizeof(d->e));
+   for (ch = 0; ch < nfchans; ch++) { d->e.firstspxcos[ch] = 1; d->e.spxattencod[ch] = -1; }
+   {
+      static const uint8_t defaults[22] =
+         {0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,1,1,1,0,1,1,1};
+      for (ch = 0; ch < 22; ch++) d->e.ecpljoin[ch] = defaults[ch];
+   }
+   for (ch = 8; ch < 17; ch += 2) d->e.spxjoin[ch] = 1;
    d->e.on = true;
    b->bit  = 16;
    strmtyp = br_get(b, 2);
@@ -1402,7 +1678,7 @@ static bool decode_eac3_header(rac3_decoder_t *d, rac3_br_t *b, const rac3_frame
                   if (br_get(b, 1)) br_get(b, 18);   /* transprocloc, transproclen */
             if (spxattene)
                for (ch = 0; ch < nfchans; ch++)
-                  if (br_get(b, 1)) br_get(b, 5);    /* spxattencod */
+                  if (br_get(b, 1)) d->e.spxattencod[ch] = (int)br_get(b, 5);
             /* block start information: (nblocks-1) * (4 + ceil(log2(words))) bits */
             if (numblkscod != 0 && br_get(b, 1))
             {
@@ -1419,8 +1695,9 @@ static bool decode_eac3_header(rac3_decoder_t *d, rac3_br_t *b, const rac3_frame
    return !b->over;
 }
 
-size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
-      float *out, rac3_frame_info_t *info)
+static size_t rac3_decode_pcm(rac3_decoder_t *d, const uint8_t *src, size_t len,
+      float *out, int16_t *out16, rac3_frame_info_t *info,
+      const struct rac3_output_map *map)
 {
    rac3_br_t b;
    unsigned blk, acmod;
@@ -1433,6 +1710,14 @@ size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
       return 0;
    if (!rac3_frame_crc_ok(src, info->frame_bytes))
       return 0;
+
+   if (map)
+   {
+      unsigned c;
+      for (c = 0; c < map->channels; c++)
+         if ((unsigned)map->source[c] >= info->channels)
+            return 0;
+   }
 
    /* A change of configuration resets the overlap. */
    if (d->acmod != info->acmod || d->lfeon != (unsigned)info->lfe || d->fscod != (info->sample_rate == 48000 ? 0 : info->sample_rate == 44100 ? 1 : 2))
@@ -1456,7 +1741,7 @@ size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
       if (!decode_eac3_header(d, &b, info))
          return 0;
       for (blk = 0; blk < d->e.nblocks; blk++)
-         if (!decode_block(d, &b, blk, out, info->channels))
+         if (!decode_block(d, &b, blk, out, out16, info->channels, map))
             return 0;
       return d->e.nblocks * 256;
    }
@@ -1493,7 +1778,29 @@ size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
       return 0;
 
    for (blk = 0; blk < 6; blk++)
-      if (!decode_block(d, &b, blk, out, info->channels))
+      if (!decode_block(d, &b, blk, out, out16, info->channels, map))
          return 0;
    return 1536;
+}
+
+size_t rac3_decode_frame(rac3_decoder_t *d, const uint8_t *src, size_t len,
+      float *out, rac3_frame_info_t *info)
+{
+   return rac3_decode_pcm(d, src, len, out, NULL, info, NULL);
+}
+
+size_t rac3_decode_frame_s16(rac3_decoder_t *d, const uint8_t *src, size_t len,
+      int16_t *out, rac3_frame_info_t *info)
+{
+   return rac3_decode_pcm(d, src, len, NULL, out, info, NULL);
+}
+
+size_t rac3_decode_mapped(rac3_decoder_t *d, const uint8_t *src, size_t len,
+      float *out, int16_t *out16, const struct rac3_output_map *map,
+      rac3_frame_info_t *info)
+{
+   if (!map || !map->channels || map->channels > 6
+         || (out == NULL) == (out16 == NULL))
+      return 0;
+   return rac3_decode_pcm(d, src, len, out, out16, info, map);
 }

@@ -64,6 +64,12 @@ rmpeg1_video_t *rmpeg1_video_init(void);
 void            rmpeg1_video_free(rmpeg1_video_t *v);
 void            rmpeg1_video_reset(rmpeg1_video_t *v);
 
+/* How many pictures a caller may keep with rmpeg1_video_hold() at once, at
+ * most RMPEG1_VIDEO_MAX_HOLDS; the decoder keeps one picture's planes more
+ * for each. Before the first sequence header only, false after it. */
+#define RMPEG1_VIDEO_MAX_HOLDS 4
+bool rmpeg1_video_set_holds(rmpeg1_video_t *v, unsigned n);
+
 /* Append elementary stream bytes. Returns bytes consumed; short only when
  * the internal window is full, in which case drain with _decode() first. */
 size_t rmpeg1_video_write(rmpeg1_video_t *v, const uint8_t *data, size_t len);
@@ -83,6 +89,25 @@ bool rmpeg1_video_try_set_tag(rmpeg1_video_t *v, uint64_t tag);
 /* Decode one picture. Returns 1 and fills *out when a frame is ready, 0 when
  * more input is needed. The frame's planes stay valid until the next call. */
 int rmpeg1_video_decode(rmpeg1_video_t *v, rmpeg1_video_frame_t *out);
+
+/* Decode one picture from bytes lent where they lie rather than written
+ * in. What was written and not yet decoded comes first, completed from
+ * @data where it ends part way into a unit. *used is set to how many
+ * bytes of @data are done with; the caller keeps the rest and lends it
+ * again with what follows it appended, so nothing is copied. With @ends,
+ * nothing follows @data in its buffer: the unit it ends part way into is
+ * copied in, to be completed by what is lent or written next, and *used
+ * covers it. @data need stay valid only for the call. Returns as
+ * _decode(); tags count lent bytes as they are used. */
+int rmpeg1_video_decode_lent(rmpeg1_video_t *v, const uint8_t *data,
+      size_t len, bool ends, size_t *used, rmpeg1_video_frame_t *out);
+
+/* Keep the frame the last _decode() gave out: its planes stay as they are,
+ * and where they are, until rmpeg1_video_release(), through decoding,
+ * resets and changes of picture size alike. Returns a handle, or -1 when
+ * every hold set is in use. */
+int  rmpeg1_video_hold(rmpeg1_video_t *v, const rmpeg1_video_frame_t *f);
+void rmpeg1_video_release(rmpeg1_video_t *v, int handle);
 
 /* Signal that no more input is coming. A picture is normally known to be
  * complete only when the following start code arrives, so without this the

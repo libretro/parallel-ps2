@@ -78,6 +78,10 @@ extern "C" {
 #  else
 #      if defined(__GNUC__) && __GNUC__ >= 4
 #        define RETRO_API RETRO_CALLCONV __attribute__((__visibility__("default")))
+#      elif defined(__GNUC__) && __GNUC__ == 2 && __GNUC_MINOR__ < 8 && defined(__i386__)
+         /* GCC 2.7 cannot parse a leading attribute before the return
+          * type. The default i386 calling convention is already cdecl. */
+#        define RETRO_API
 #      else
 #        define RETRO_API RETRO_CALLCONV
 #      endif
@@ -4435,11 +4439,12 @@ struct retro_memory_status
  *   frame edge or, if its core set #RETRO_LINK_SAVE_IN_ADVANCE, inside an
  *   advance. Beside the cores' states it saves the contents of the bus, which
  *   are the messages in flight, each port's published ticks, the span each
- *   port showed (see \c retro_link_advance_t) and the reports pending for each
- *   port, and, for a console inside an advance, that advance and the start of
- *   its frame. It restores them together, matching ports to the restored bus
- *   by console and port number. A \c retro_run that finishes a frame saved
- *   inside an advance gets that frame's input.
+ *   port showed (see \c retro_link_advance_t), the reports pending for each
+ *   port and the messages each port that sets #RETRO_LINK_PORT_REPLY_ONLY has
+ *   not answered, and, for a console inside an advance, that advance and the
+ *   start of its frame. It restores them together, matching ports to the
+ *   restored bus by console and port number. A \c retro_run that finishes a
+ *   frame saved inside an advance gets that frame's input.
  * - It loads the state of a session only when every console in it is at a
  *   frame edge. To get there it may abandon the frames in progress: it
  *   releases the session (below), each core finishes its frame, and the
@@ -4521,6 +4526,26 @@ struct retro_memory_status
  * @see retro_link_interface
  */
 #define RETRO_ENVIRONMENT_GET_LINK_INTERFACE (109 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+
+/**
+ * Gets version 2 of the camera interface: everything
+ * #RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE gives, and the camera's status
+ * (why it gives no frames, when it does not) and each frame's time and
+ * sequence number.
+ *
+ * A frontend that does not know this call returns \c false; the core can
+ * then ask for #RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE as before. The two
+ * are alternatives: a core uses one of them.
+ *
+ * @param[in,out] data <tt>struct retro_camera_callback_v2 *</tt>.
+ * The core sets \c interface_version and the fields it owns, as in
+ * \c retro_camera_callback; the frontend fills in the rest.
+ * Behavior is undefined if \c NULL.
+ * @returns \c true if the frontend provides this interface, even if no
+ * camera is available or allowed: \c get_status says which.
+ * @see retro_camera_callback_v2
+ */
+#define RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2 (110 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 
 /**
  * The version of the link interface that this header describes. A core sets
@@ -4622,6 +4647,43 @@ struct retro_memory_status
  * switched off detaches its port (see \c retro_link_detach_t).
  */
 #define RETRO_LINK_PORT_SHARED_MEDIUM (1u << 0)
+
+/**
+ * Flag of \c retro_link_port_info for a port that sends only to answer.
+ * Each message it sends answers one message the port received, and goes to
+ * that message's sender alone: \c to names the sender, or is
+ * #RETRO_LINK_BROADCAST on a bus where the sender is the only other port.
+ * It answers the earliest message from that sender the port has received
+ * and not answered, and its stamp, after any raise to the promise, is at or
+ * after that message's landing tick. A message is answered once at most,
+ * and may be left unanswered. The port keeps its promise as any port does.
+ *
+ * Such a port holds a peer back only while it has a message from that peer
+ * it has not answered, and then to the later of the bound any port sets (see
+ * \c retro_link_advance_t) and the instant the earliest such message was
+ * stamped at. A message the port leaves unanswered keeps holding that peer
+ * back, as a port without the flag would, until the peer leaves the port's
+ * bus. The frontend refuses a send from the port that would reach a port
+ * other than the sender, or that answers no message the core has been
+ * handed (see \c retro_link_recv_t and \c retro_link_peek_t):
+ * \c retro_link_send_t returns \c false. The messages a port has not
+ * answered are part of the bus contents a session state holds. A port
+ * forgets those from a peer when it sees that peer leave its bus, including
+ * one that left and joined again since the port's last frame edge (it
+ * forgets those sent before the peer left), and all of them when it leaves;
+ * a send that would answer only forgotten messages is refused as one that
+ * answers none.
+ *
+ * A frontend may decline the flag for a port, but only as it attaches the
+ * port: it then holds peers back by the port's promise and refuses none of
+ * its sends, as for a port without the flag. Once it honours the flag for a
+ * port it does so until the port is detached, however many messages the
+ * port leaves unanswered, and a session state holds whether it does. The
+ * flag changes when consoles run, never what they compute, so ports that set
+ * it and ports that do not join under the same protocol id. A frontend that
+ * does not know the flag holds peers back by the port's promise.
+ */
+#define RETRO_LINK_PORT_REPLY_ONLY (1u << 1)
 
 /**
  * Flag of the \c flags member of \c retro_link_interface, set by a core whose
@@ -4775,9 +4837,10 @@ typedef int (RETRO_CALLCONV *retro_link_peers_t)(retro_link_port_t *handle, unsi
  * the port's cabling; otherwise \c true on a port that is cabled to nothing or
  * has been released, whatever index \c to names, and the message is dropped, as
  * on a cable with nothing at its other end; otherwise \c false if \c to is an
- * index that names no other port on the bus. The call may also return \c false
- * when the frontend is out of memory. Nothing is queued when the call returns
- * \c false.
+ * index that names no other port on the bus, or if the port sets
+ * #RETRO_LINK_PORT_REPLY_ONLY and the message answers none as that flag says.
+ * The call may also return \c false when the frontend is out of memory. Nothing
+ * is queued when the call returns \c false.
  */
 typedef bool (RETRO_CALLCONV *retro_link_send_t)(retro_link_port_t *handle, uint64_t tick,
       unsigned to, const void *buf, size_t len);
@@ -4896,24 +4959,27 @@ typedef bool (RETRO_CALLCONV *retro_link_recv_t)(retro_link_port_t *handle, uint
  * #RETRO_LINK_SAVE_IN_ADVANCE, on the thread that runs its entry points while
  * the advance waits; those make no link call.
  *
- * The grant depends only on the ticks the running consoles have published and
- * on which consoles are held, with no wall-clock input and no timeout.
- * Consoles that are running are always in step: whether or not the bus is idle
- * (see \c idle_ticks of \c retro_link_port_info), a port's grant never passes
- * the promise of a peer whose console is running, except a peer whose core has
- * detached it. A held console counts as silent, so a running console's advance
- * waits only for the other running consoles (see \c retro_link_detach_t for a
- * port whose peers are all silent). Ticks of different clock rates compare as
- * instants on the session's timeline (see
+ * The grant depends only on the ticks the running consoles have published, on
+ * which consoles are held and on the messages that ports setting
+ * #RETRO_LINK_PORT_REPLY_ONLY have not answered, with no wall-clock input and
+ * no timeout. Consoles that are running are always in step: whether or not the
+ * bus is idle (see \c idle_ticks of \c retro_link_port_info), a port's grant
+ * never passes the promise of a peer whose console is running, except a peer
+ * whose core has detached it or that sets #RETRO_LINK_PORT_REPLY_ONLY, which
+ * holds it back only as that flag says. A held console counts as silent, so a
+ * running console's advance waits only for the other running consoles (see
+ * \c retro_link_detach_t for a port whose peers are all silent). Ticks of
+ * different clock rates compare as instants on the session's timeline (see
  * #RETRO_ENVIRONMENT_GET_LINK_INTERFACE); a bound taken onto another clock
  * rounds down, so no grant passes it, and a landing tick rounds up, so no
  * message lands before its instant. A port whose tick at its console's current
  * frame edge the frontend does not know (in the first \c retro_run after an
  * attach, after \c retro_unserialize, \c retro_reset or a hold, or after a
  * \c retro_run with no frame-end publish) bounds every peer's grant at that
- * edge's instant until its frame-start advance gives the tick. The tick is
- * known in a \c retro_run that finishes a frame saved inside an advance: the
- * session state holds it.
+ * edge's instant until its frame-start advance gives the tick; one that sets
+ * #RETRO_LINK_PORT_REPLY_ONLY does so only as that flag says. The tick is known
+ * in a \c retro_run that finishes a frame saved inside an advance: the session
+ * state holds it.
  *
  * @param handle The handle returned by \c retro_link_attach_t.
  * @param local_tick Where the core is now on this port's clock, counted as
@@ -8134,6 +8200,140 @@ struct retro_camera_callback
    retro_camera_frame_planar_t frame_planar;
 };
 
+/**
+ * The state of a capture device, a camera or a microphone, and so why it
+ * delivers nothing when it does not.
+ */
+enum retro_capture_status
+{
+   /** The frontend cannot tell. */
+   RETRO_CAPTURE_STATUS_UNKNOWN = 0,
+
+   /** Capturing: frames or samples are coming. */
+   RETRO_CAPTURE_STATUS_ACTIVE,
+
+   /** Available, and not capturing: not started yet, stopped, or paused. */
+   RETRO_CAPTURE_STATUS_STOPPED,
+
+   /**
+    * The user has not allowed it: a setting of the frontend's, or the
+    * system's permission for the device. Worth telling the player.
+    */
+   RETRO_CAPTURE_STATUS_DENIED,
+
+   /** There is no such device, or no driver for one. */
+   RETRO_CAPTURE_STATUS_NO_DEVICE,
+
+   /** The device is there, and could not be opened or started. */
+   RETRO_CAPTURE_STATUS_FAILED,
+
+   /** @private Defined to ensure <tt>sizeof(enum retro_capture_status) == sizeof(int)</tt>. Do not use. */
+   RETRO_CAPTURE_STATUS_DUMMY = INT_MAX
+};
+
+/** The version of \c retro_camera_callback_v2 this header describes. */
+#define RETRO_CAMERA_INTERFACE_VERSION 2
+
+/**
+ * The frame being delivered.
+ * @see retro_camera_callback_v2::get_frame_info
+ */
+struct retro_camera_frame_info
+{
+   /**
+    * When the frame was captured, in microseconds, on the clock of
+    * \c retro_perf_callback::get_time_usec. Where the driver cannot tell
+    * capture time, when the frontend received the frame. 0 if unknown.
+    */
+   int64_t timestamp_usec;
+
+   /**
+    * Increases by at least one with every frame. A step of more than one
+    * means frames were dropped between the two, where the driver can tell.
+    */
+   uint64_t sequence;
+};
+
+/**
+ * The camera's state.
+ * @return Its \c retro_capture_status.
+ * @see retro_camera_callback_v2
+ */
+typedef enum retro_capture_status (RETRO_CALLCONV *retro_camera_get_status_t)(void);
+
+/**
+ * Describes the frame being delivered. Valid only inside one of the
+ * frame callbacks, about that frame.
+ * @param[out] info Filled in. Behavior is undefined if \c NULL.
+ * @return \c true if \c info was filled in; \c false outside a frame
+ * callback.
+ * @see retro_camera_callback_v2
+ */
+typedef bool (RETRO_CALLCONV *retro_camera_get_frame_info_t)(struct retro_camera_frame_info *info);
+
+/**
+ * Version 2 of the camera interface: \c retro_camera_callback's members,
+ * the same in meaning, and the status and per-frame information.
+ *
+ * @see RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2
+ */
+struct retro_camera_callback_v2
+{
+   /**
+    * Set by the core to #RETRO_CAMERA_INTERFACE_VERSION, the version it
+    * was built for; set by the frontend to the version it filled in, which
+    * is never more than the core's. A frontend fills in no field a version
+    * above the one it returns adds. Fields marked with a version need at
+    * least that.
+    */
+   unsigned interface_version;
+
+   /** @copydoc retro_camera_callback::caps */
+   uint64_t caps;
+
+   /** @copydoc retro_camera_callback::width */
+   unsigned width;
+
+   /** @copydoc retro_camera_callback::height */
+   unsigned height;
+
+   /** @copydoc retro_camera_callback::frame_raw_framebuffer */
+   retro_camera_frame_raw_framebuffer_t frame_raw_framebuffer;
+
+   /** @copydoc retro_camera_callback::frame_opengl_texture */
+   retro_camera_frame_opengl_texture_t frame_opengl_texture;
+
+   /**
+    * @copydoc retro_camera_callback::frame_planar
+    * Read whatever \c caps says.
+    */
+   retro_camera_frame_planar_t frame_planar;
+
+   /** @copydoc retro_camera_callback::initialized */
+   retro_camera_lifetime_status_t initialized;
+
+   /** @copydoc retro_camera_callback::deinitialized */
+   retro_camera_lifetime_status_t deinitialized;
+
+   /** @copydoc retro_camera_callback::start */
+   retro_camera_start_t start;
+
+   /** @copydoc retro_camera_callback::stop */
+   retro_camera_stop_t stop;
+
+   /**
+    * Version 2. Set by the frontend.
+    * @copydoc retro_camera_get_status_t
+    */
+   retro_camera_get_status_t get_status;
+
+   /**
+    * Version 2. Set by the frontend.
+    * @copydoc retro_camera_get_frame_info_t
+    */
+   retro_camera_get_frame_info_t get_frame_info;
+};
+
 /** @} */
 
 /** @defgroup GET_LOCATION_INTERFACE Location Interface
@@ -10681,6 +10881,11 @@ typedef bool (RETRO_CALLCONV *retro_get_mic_state_t)(const retro_microphone_t *m
 typedef int (RETRO_CALLCONV *retro_read_mic_t)(retro_microphone_t *microphone, int16_t* samples, size_t num_samples);
 
 /**
+ * @copydoc retro_microphone_interface::get_mic_status
+ */
+typedef enum retro_capture_status (RETRO_CALLCONV *retro_get_mic_status_t)(const retro_microphone_t *microphone);
+
+/**
  * The current version of the microphone interface.
  * Will be incremented whenever \c retro_microphone_interface or \c retro_microphone_params_t
  * receive new fields.
@@ -10689,6 +10894,21 @@ typedef int (RETRO_CALLCONV *retro_read_mic_t)(retro_microphone_t *microphone, i
  * should not access fields introduced in newer versions.
  */
 #define RETRO_MICROPHONE_INTERFACE_VERSION 1
+
+/**
+ * Version 2 of the microphone interface: \c get_mic_status, and the
+ * interface given even when the frontend will not capture, so the core can
+ * learn why.
+ *
+ * A core asks for it by setting \c interface_version to this. A frontend
+ * that only knows version 1 refuses that request; the core can ask again
+ * with #RETRO_MICROPHONE_INTERFACE_VERSION. A frontend answering a
+ * version 1 request writes no field past \c read_mic, so a core built
+ * against an older header, whose struct ends there, is never written past.
+ * \c RETRO_MICROPHONE_INTERFACE_VERSION stays 1, so that a core rebuilt
+ * against this header keeps asking for what it asked for before.
+ */
+#define RETRO_MICROPHONE_INTERFACE_VERSION_2 2
 
 /**
  * An interface for querying the microphone and accessing data read from it.
@@ -10825,6 +11045,26 @@ struct retro_microphone_interface
     * or there was an error.
     */
    retro_read_mic_t read_mic;
+
+   /**
+    * Version 2 and later: the state of a microphone, or with \c NULL of
+    * microphone support itself, so a core can tell the player why it
+    * hears nothing.
+    *
+    * Answering a version 2 request, the frontend fills this in even when
+    * it will not capture (support turned off, no driver); the functions
+    * above are then \c NULL, and this says why.
+    *
+    * @param microphone An open microphone, or \c NULL.
+    * @return \c RETRO_CAPTURE_STATUS_ACTIVE for a microphone that is
+    * capturing, \c RETRO_CAPTURE_STATUS_STOPPED for one that is open and
+    * off or waiting for the driver (or, with \c NULL, support that is
+    * there), \c RETRO_CAPTURE_STATUS_DENIED when the user has turned it off,
+    * \c RETRO_CAPTURE_STATUS_NO_DEVICE without a driver or device,
+    * \c RETRO_CAPTURE_STATUS_FAILED for one that could not be opened.
+    * @see retro_capture_status
+    */
+   retro_get_mic_status_t get_mic_status;
 };
 
 /** @} */

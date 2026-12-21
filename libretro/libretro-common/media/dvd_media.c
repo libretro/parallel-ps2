@@ -18,24 +18,34 @@
 #define DVD_COMMAND_SLOTS 32
 #define DVD_PCI_SLOTS 8
 #define DVD_NAV_VIDEO_SLOTS 2
+#ifdef HAVE_RDTS_DECODER
+#define DVD_AUDIO_FRAMES 4096
+#else
+#define DVD_AUDIO_FRAMES 1536
+#endif
 #define DVD_CMD_POINTER (1u << 16)
+#define DVD_CMD_SEEK (1u << 17)
 #define DVD_PTS_MASK (((uint64_t)1 << 33) - 1)
 
 typedef struct dvd_navigation_worker dvd_navigation_worker_t;
 typedef struct dvd_command
 {
+   uint64_t target;
    unsigned epoch, route, buttons, x, y;
 } dvd_command_t;
 typedef struct dvd_pci_slot
 {
    uint8_t bytes[RDVD_PCI_BYTES - 1];
    uint64_t pts;
+   uint64_t position, duration;
 } dvd_pci_slot_t;
 typedef struct dvd_video_slot
 {
    uint32_t *pixels;
    uint64_t pts;
+   uint64_t position, duration;
    unsigned width, height, aspect;
+   unsigned rate_num, rate_den;
    unsigned epoch;
    unsigned chapter;
    unsigned title, domain, route;
@@ -43,7 +53,7 @@ typedef struct dvd_video_slot
 } dvd_video_slot_t;
 typedef struct dvd_audio_slot
 {
-   int16_t pcm[1536 * 2];
+   int16_t pcm[DVD_AUDIO_FRAMES * 2];
    uint64_t pts;
    size_t frames;
    unsigned epoch, rate;
@@ -66,14 +76,17 @@ typedef struct dvd_media
    retro_atomic_int_t navigation, generation, still, media_epoch, media_valid,
        media_sequence;
    retro_atomic_int_t audio_generation;
+   retro_atomic_int_t seek_complete;
    dvd_command_t commands[DVD_COMMAND_SLOTS];
    dvd_navigation_worker_t *navigation_worker;
    retro_eventcount_t wake;
    retro_environment_t environment;
    /* Everything below is owned by the frontend. */
    uint64_t clock, audio_ticks;
+   uint64_t presented_position, presented_duration, presented_pts;
    size_t audio_offset;
    unsigned width, height, aspect, buttons;
+   unsigned presented_rate_num, presented_rate_den;
    unsigned requested_title, requested_chapter;
    unsigned epoch, sample_rate;
    unsigned presented_chapter;
@@ -82,6 +95,9 @@ typedef struct dvd_media
    int pointer_x, pointer_y;
    unsigned pointer_buttons;
    uint64_t session_ticks;
+   uint64_t seek_target;
+   unsigned seek_start_epoch;
+   bool seeking, seek_failed;
    bool clock_valid, audio_seen, paused, reported;
    bool av_published;
 } dvd_media_t;
@@ -96,8 +112,10 @@ struct dvd_navigation_worker
    dvd_pci_slot_t pci[DVD_PCI_SLOTS];
    rdvd_nav_action_t action;
    uint64_t now, media_now, overlay_now, last_video, duration, remainder;
+   uint64_t timeline_position, timeline_duration, timeline_pts;
    size_t vw, aw, pr, pw;
    unsigned tick_low, media_low, epoch, width, height, aspect;
+   unsigned rate_num, rate_den;
    unsigned audio_kind, audio_index, subpicture_index;
    unsigned overlay_revision;
    unsigned audio_generation;
@@ -171,7 +189,7 @@ static bool dvd_audio(dvd_media_t *p, const rdvd_decoded_t *out, size_t *write,
    unsigned generation =
        p->navigation_worker ? p->navigation_worker->audio_generation : 0;
    if ((out->sample_rate != 48000 && out->sample_rate != 96000) ||
-       out->frames > 1536 || !out->channels || out->channels > 8)
+       out->frames > DVD_AUDIO_FRAMES || !out->channels || out->channels > 8)
       return false;
    if (!dvd_wait(p, &p->ar, *write, DVD_AUDIO_SLOTS))
       return false;
@@ -358,7 +376,36 @@ static bool dvd_navigation_command(dvd_navigation_worker_t *w,
    unsigned selected = rdvd_overlay_selected(w->overlay);
    if (command->epoch != view->location.epoch ||
        command->route != view->location.route_id)
+   {
+      if (buttons & DVD_CMD_SEEK)
+         retro_atomic_store_release_int(&w->p->seek_complete, -1);
       return true;
+   }
+   if (buttons & DVD_CMD_SEEK)
+   {
+      unsigned cell;
+      bool success = false;
+      uint64_t start, total, length;
+      uint32_t sector;
+      rdvd_cell_t entry;
+      for (cell = 1; cell <= view->pgc.cells; cell++)
+      {
+         if (!rdvd_pgc_timing(&view->pgc, cell, &start, &total) ||
+             !rdvd_time_read(view->pgc.data + view->pgc.offsets[2] +
+                (cell - 1) * 24 + 4, &length)) break;
+         if (command->target < start || command->target >= start + length)
+            continue;
+         if (view->location.domain == RDVD_NAV_TITLE &&
+             !(view->prohibited & (1u << 5)) &&
+             rdvd_pgc_cell_read(&view->pgc, cell, &entry) &&
+             rdvd_disc_time_target(w->disc, &entry, command->target - start, &sector))
+            success = rdvd_nav_seek(w->nav, cell, sector);
+         break;
+      }
+      retro_atomic_store_release_int(&w->p->seek_complete, success ?
+            (int)rdvd_nav_view(w->nav)->location.epoch : -1);
+      return true;
+   }
    if (buttons & (1u << RETRO_DEVICE_ID_JOYPAD_SELECT))
       rdvd_nav_control(w->nav, RDVD_NAV_TITLE_MENU, 0, w->now);
    else if (buttons & (1u << RETRO_DEVICE_ID_JOYPAD_Y))
@@ -385,7 +432,11 @@ static bool dvd_navigation_command(dvd_navigation_worker_t *w,
          unsigned next = (current + step) % count;
          unsigned format = view->ifo.data[base + 4 + 8 * next] >> 5;
          if ((view->pgc.data[12 + 2 * next] & 128) &&
-             (format == 0 || format == 4))
+             (format == 0 || format == 4
+#ifdef HAVE_RDTS_DECODER
+              || format == 6
+#endif
+              ))
          {
             rdvd_nav_control(w->nav, RDVD_NAV_AUDIO, next, w->now);
             break;
@@ -480,6 +531,9 @@ static bool dvd_navigation_pump(dvd_navigation_worker_t *w)
                                      ((uint32_t)slot->bytes[10] << 8) |
                                      slot->bytes[11]);
       rdvd_nav_position(w->nav, nav_packet.sector);
+      w->timeline_position = slot->position;
+      w->timeline_duration = slot->duration;
+      w->timeline_pts = slot->pts;
       w->dirty = true;
       view = rdvd_nav_view(w->nav);
       if (view->button && view->button != rdvd_overlay_selected(w->overlay))
@@ -605,6 +659,8 @@ static void dvd_linear_worker(void *arg)
          slot->width = out.video.width;
          slot->height = out.video.height;
          slot->aspect = out.aspect_code;
+         slot->rate_num = out.rate_num;
+         slot->rate_den = out.rate_den;
          slot->epoch = epoch;
          slot->chapter = rdvd_disc_info(disc)->chapter;
          image_yuv_420_to_rgb32(
@@ -673,6 +729,7 @@ static bool dvd_navigation_route(dvd_navigation_worker_t *w)
       w->pr = w->pw = 0;
       w->audio_kind = w->audio_index = w->subpicture_index = (unsigned)-1;
       w->subpicture_available = false;
+      w->timeline_position = w->timeline_duration = w->timeline_pts = 0;
       retro_atomic_store_release_int(&w->p->generation, w->epoch);
    }
    w->transfer = false;
@@ -699,9 +756,16 @@ static bool dvd_navigation_picture(dvd_navigation_worker_t *w, uint64_t pts)
       return false;
    slot = &w->p->video[w->vw % DVD_VIDEO_SLOTS];
    slot->pts = pts;
+   slot->position = w->timeline_position;
+   slot->duration = w->timeline_duration;
+   if (pts >= w->timeline_pts && pts - w->timeline_pts < 90000)
+      slot->position += pts - w->timeline_pts;
+   if (slot->position > slot->duration) slot->position = slot->duration;
    slot->width = w->width;
    slot->height = w->height;
    slot->aspect = w->aspect;
+   slot->rate_num = w->rate_num;
+   slot->rate_den = w->rate_den;
    slot->epoch = w->epoch;
    slot->domain = location->domain;
    slot->title = location->title;
@@ -739,6 +803,18 @@ static bool dvd_navigation_pci(dvd_navigation_worker_t *w,
    slot = &w->pci[w->pw % DVD_PCI_SLOTS];
    slot->pts = dvd_pts_near(w->have_video ? w->last_video : w->overlay_now,
                             nav_packet.start_pts, 32);
+   {
+      const rdvd_nav_view_t *view = rdvd_nav_view(w->nav);
+      uint64_t offset, total, elapsed;
+      slot->position = slot->duration = 0;
+      if (rdvd_pgc_timing(&view->pgc, view->location.cell, &offset, &total)
+            && rdvd_time_read(packet->data + 24, &elapsed)
+            && elapsed <= total && offset <= total - elapsed)
+      {
+         slot->position = offset + elapsed;
+         slot->duration = total;
+      }
+   }
    /* PES storage expires at the next decoder poll; retain only pending
     * PCI records until their presentation time makes them interactive. */
    memcpy(slot->bytes, packet->data, sizeof(slot->bytes));
@@ -961,6 +1037,8 @@ static void dvd_worker(void *arg)
          w->width = out.video.width;
          w->height = out.video.height;
          w->aspect = out.aspect_code;
+         w->rate_num = out.rate_num;
+         w->rate_den = out.rate_den;
          image_yuv_420_to_rgb32(w->base, w->width, out.video.y,
                                 out.video.y_stride, out.video.cb,
                                 out.video.c_stride, out.video.cr,
@@ -1185,6 +1263,87 @@ static void dvd_frontend_clock(dvd_media_t *p)
    retro_eventcount_notify(&p->wake);
 }
 
+bool dvd_media_command(unsigned buttons)
+{
+   dvd_command_t command;
+   dvd_media_t *p = dvd_current;
+   if (!p || !retro_atomic_load_acquire_int(&p->navigation)) return false;
+   memset(&command, 0, sizeof(command));
+   command.epoch = p->presented_epoch;
+   command.route = p->presented_route;
+   command.buttons = buttons & 0xffffu;
+   return command.buttons && dvd_command_push(p, &command);
+}
+
+bool dvd_media_pause(bool paused)
+{
+   if (!dvd_current || (paused && (dvd_current->presented_uops & (1u << 19))))
+      return false;
+   dvd_current->paused = paused;
+   return true;
+}
+
+bool dvd_media_seek(uint64_t ticks)
+{
+   dvd_command_t command;
+   dvd_media_t *p = dvd_current;
+   if (!p || p->seeking || p->presented_domain != RDVD_NAV_TITLE ||
+       !p->presented_duration || (p->presented_uops & (1u << 5)) ||
+       !retro_atomic_load_acquire_int(&p->navigation)) return false;
+   memset(&command, 0, sizeof(command));
+   command.epoch = p->presented_epoch;
+   command.route = p->presented_route;
+   command.buttons = DVD_CMD_SEEK;
+   command.target = ticks < p->presented_duration ? ticks : p->presented_duration - 1;
+   retro_atomic_store_relaxed_int(&p->seek_complete, 0);
+   if (!dvd_command_push(p, &command)) return false;
+   p->seek_target = command.target;
+   p->seek_start_epoch = p->epoch;
+   p->seeking = true;
+   p->seek_failed = false;
+   return true;
+}
+
+bool dvd_media_state(dvd_media_state_t *state)
+{
+   dvd_media_t *p = dvd_current;
+   if (!p || !state) return false;
+   if (p->seeking)
+   {
+      int completed = retro_atomic_load_acquire_int(&p->seek_complete);
+      if (completed < 0 || (completed > 0 &&
+            p->presented_epoch != p->seek_start_epoch &&
+            p->presented_epoch == p->epoch))
+      {
+         p->seeking = false;
+         p->seek_failed = completed < 0;
+      }
+   }
+   state->position_ticks = p->presented_position;
+   state->duration_ticks = p->presented_duration;
+   state->seek_target_ticks = p->seek_target;
+   state->seeking = p->seeking;
+   state->seek_failed = p->seek_failed;
+   state->seekable = p->presented_domain == RDVD_NAV_TITLE &&
+      p->presented_duration && !(p->presented_uops & (1u << 5));
+   if (p->clock_valid && p->clock >= p->presented_pts
+         && p->clock - p->presented_pts < 90000)
+      state->position_ticks += p->clock - p->presented_pts;
+   if (state->position_ticks > state->duration_ticks)
+      state->position_ticks = state->duration_ticks;
+   state->width = p->width;
+   state->height = p->height;
+   state->sample_rate = p->sample_rate;
+   state->rate_num = p->presented_rate_num;
+   state->rate_den = p->presented_rate_den;
+   state->title = p->presented_title;
+   state->chapter = p->presented_chapter;
+   state->domain = p->presented_domain;
+   state->paused = p->paused;
+   state->result = retro_atomic_load_acquire_int(&p->result);
+   return true;
+}
+
 static void dvd_frontend_commands(dvd_media_t *p, retro_input_state_t input)
 {
    dvd_command_t command;
@@ -1355,9 +1514,10 @@ void dvd_media_run(retro_environment_t environment, retro_video_refresh_t video,
          }
       }
    }
-   if (!p->paused)
+   if (!p->paused || p->seeking)
    {
-      while (budget && ar != retro_atomic_load_acquire_size(&p->aw))
+      while (!p->paused && (!p->seeking || p->epoch != p->seek_start_epoch) &&
+             budget && ar != retro_atomic_load_acquire_size(&p->aw))
       {
          dvd_audio_slot_t *slot = &p->audio[ar % DVD_AUDIO_SLOTS];
          size_t n = slot->frames - p->audio_offset;
@@ -1442,6 +1602,11 @@ void dvd_media_run(retro_environment_t environment, retro_video_refresh_t video,
             p->presented_title = slot->title;
             p->presented_route = slot->route;
             p->presented_epoch = slot->epoch;
+            p->presented_position = slot->position;
+            p->presented_duration = slot->duration;
+            p->presented_pts = slot->pts;
+            p->presented_rate_num = slot->rate_num;
+            p->presented_rate_den = slot->rate_den;
             p->presented_uops = slot->prohibited;
             retro_atomic_store_release_size(&p->vr, ++vr);
             retro_eventcount_notify(&p->wake);
@@ -1458,7 +1623,12 @@ void dvd_media_run(retro_environment_t environment, retro_video_refresh_t video,
       message.msg =
           result == -2 ? "DVD CSS key could not be established for this title."
           : result == -3 ? "DVD audio format is unsupported; native playback "
-                           "accepts AC-3 or LPCM."
+                           "accepts AC-3, LPCM"
+#ifdef HAVE_RDTS_DECODER
+                           " or DTS core."
+#else
+                           "."
+#endif
           : result == -4 ? "DVD interleaved-angle playback is unsupported."
                          : "DVD playback failed: unsupported or damaged title.";
       message.frames = 600;
