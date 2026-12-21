@@ -43,6 +43,10 @@ u32 g_psxHasConstReg, g_psxFlushedConstReg;
 static EEINST s_inst[2];
 #include "../eeisa.h"
 retro_log_printf_t log_cb;
+/* The exact-FPU thunk's state lives in iFPUd.c, which is not linked here;
+ * NEG.S and MFC1 never reach it. */
+PCSX2_ALIGN(16) u32 fpu_exact_buf[8];
+const void* fpu_exact_stub;
 
 void mVUFreeCOP2GPR(int hostreg) { (void)hostreg; }
 void mVUFreeCOP2XMMreg(int hostreg) { (void)hostreg; }
