@@ -17,7 +17,7 @@
  *
  * rchd does no I/O of its own: every byte it needs is asked of this
  * reader, which hands it over from the mapped image in place, or reads it
- * into a feed buffer when the image is not mapped. A hunk is a chunk.
+ * through a read window when the image is not mapped. A hunk is a chunk.
  * Parent images difference-chain the same way. */
 #include <stdlib.h>
 #include <string.h>
@@ -31,9 +31,17 @@
 
 #include "cdvd_reader.h"
 
-/* Feed size for unmapped images. Requests are re-issued on short supply,
- * so a fixed chunk does. */
-#define CHD_FEED_CHUNK (64u * 1024u)
+/* An unmapped image is read a window at a time: a hunk's compressed
+ * bytes are a few KB, and the hunks of a run of sectors lie one after
+ * another in the file, so one read serves the run's next requests too
+ * instead of a seek and a small read each -- which on storage behind an
+ * IPC per call (the Switch's) cost more than the decode. The window
+ * starts at CHD_WINDOW_MIN and doubles while reads go on forward from
+ * it, up to CHD_WINDOW; a jump elsewhere starts it small again, so a
+ * seek reads little. A request longer than the window is fed in parts;
+ * rchd asks again for the rest. */
+#define CHD_WINDOW_MIN (32u * 1024u)
+#define CHD_WINDOW     (256u * 1024u)
 /* Fetches gathered per decode step. */
 #define CHD_PIPELINE_DEPTH 4
 /* index 0 the image, 1.. its parents outward */
@@ -45,6 +53,12 @@ typedef struct chd_source
 	const u8*        base; /* non-NULL when mapped */
 	int64_t          len;
 	cdvd_readahead_t ra;
+	/* unmapped: CHD_WINDOW bytes, made when first needed, holding
+	 * win_len bytes of the file from win_off; the next read win_size */
+	u8*              win;
+	u64              win_off;
+	u32              win_len;
+	u32              win_size;
 } chd_source_t;
 
 typedef struct cdvd_chd
@@ -52,20 +66,62 @@ typedef struct cdvd_chd
 	cdvd_reader_t base;
 	rchd_t*       chds[CHD_MAX_CHAIN];
 	chd_source_t  srcs[CHD_MAX_CHAIN];
-	u8*           feed; /* CHD_FEED_CHUNK, made when first needed */
 	u64           file_size;
 	u32           hunk_size;
 	u32           count;
 } cdvd_chd_t;
 
-static bool chd_feed_ensure(cdvd_chd_t* c)
+/* The bytes from offset that src can hand over at once, up to want: where
+ * they lie in the mapping, or in the window, read anew when they are not
+ * all in it already. Returns their count, 0 at the end, -1 on failure. */
+static int64_t chd_source_bytes(chd_source_t* src, u64 offset, u64 want, const u8** out)
 {
-	return c->feed || (c->feed = (u8*)malloc(CHD_FEED_CHUNK)) != NULL;
+	u64 avail;
+	if (src->base)
+	{
+		if (offset >= (u64)src->len)
+			return 0;
+		avail = (u64)src->len - offset;
+		*out  = src->base + offset;
+		return (int64_t)(want < avail ? want : avail);
+	}
+	if (!src->fp)
+		return -1;
+	if (!(offset >= src->win_off && offset + want <= src->win_off + src->win_len))
+	{
+		int64_t got;
+		if (!src->win && !(src->win = (u8*)malloc(CHD_WINDOW)))
+			return -1;
+		/* on forward from the window (within its own length again): a
+		 * run, read further ahead; anywhere else, a seek */
+		if (src->win_len && offset >= src->win_off && offset - src->win_off <= 2 * (u64)src->win_len)
+			src->win_size = src->win_size >= CHD_WINDOW / 2 ? CHD_WINDOW : src->win_size * 2;
+		else
+			src->win_size = CHD_WINDOW_MIN;
+		src->win_len = 0;
+		if (filestream_seek(src->fp, (int64_t)offset, RETRO_VFS_SEEK_POSITION_START) != 0)
+			return -1;
+		if ((got = filestream_read(src->fp, src->win, (int64_t)src->win_size)) < 0)
+			return -1;
+		src->win_off = offset;
+		src->win_len = (u32)got;
+	}
+	avail = src->win_off + src->win_len - offset;
+	*out  = src->win + (offset - src->win_off);
+	return (int64_t)(want < avail ? want : avail);
+}
+
+static void chd_source_close(chd_source_t* src)
+{
+	if (src->fp)
+		filestream_close(src->fp);
+	free(src->win);
+	memset(src, 0, sizeof(*src));
 }
 
 /* Satisfies every fetch the read can use, then decodes, until the read is
  * complete. Mapped sources hand their bytes over in place; unmapped ones
- * are read into the feed buffer, and a short feed is legal - rchd asks
+ * come out of their window, and a short feed is legal - rchd asks
  * again for the rest. */
 static bool chd_drive_read(cdvd_chd_t* c)
 {
@@ -89,30 +145,16 @@ static bool chd_drive_read(cdvd_chd_t* c)
 			}
 			else
 				src = &c->srcs[0];
-			if (src->base)
 			{
-				u64    avail;
-				size_t len;
-				if (reqs[i].offset >= (u64)src->len)
+				const u8*     p;
+				const int64_t n = chd_source_bytes(src, reqs[i].offset, reqs[i].length, &p);
+				if (n <= 0)
 					return false;
-				avail = (u64)src->len - reqs[i].offset;
-				len   = (size_t)(reqs[i].length < avail ? reqs[i].length : avail);
-				cdvd_readahead_note(&src->ra, src->fp, reqs[i].offset, len);
-				if (rchd_feed_at(chd, reqs[i].offset, reqs[i].source, src->base + reqs[i].offset, len) < 0)
-					return false;
-			}
-			else
-			{
-				size_t  want;
-				int64_t got;
-				if (!src->fp || !chd_feed_ensure(c))
-					return false;
-				if (filestream_seek(src->fp, (int64_t)reqs[i].offset, RETRO_VFS_SEEK_POSITION_START) != 0)
-					return false;
-				want = (size_t)(reqs[i].length < CHD_FEED_CHUNK ? reqs[i].length : CHD_FEED_CHUNK);
-				if ((got = filestream_read(src->fp, c->feed, (int64_t)want)) <= 0)
-					return false;
-				if (rchd_feed_at(chd, reqs[i].offset, reqs[i].source, c->feed, (size_t)got) < 0)
+				if (src->base)
+					cdvd_readahead_note(&src->ra, src->fp, reqs[i].offset, (u64)n);
+				/* (rchd_feed_at copies: the window may be refilled for
+				 * the next request) */
+				if (rchd_feed_at(chd, reqs[i].offset, reqs[i].source, p, (size_t)n) < 0)
 					return false;
 			}
 		}
@@ -152,32 +194,17 @@ static rchd_t* chd_open_one(cdvd_chd_t* c, const char* path, chd_source_t* src)
 			return chd;
 		if (err != RCHD_PENDING)
 			break;
-		if (src->base)
 		{
-			u64 avail;
-			if (req.offset >= (u64)src->len)
+			const u8*     p;
+			const int64_t n = chd_source_bytes(src, req.offset, req.length, &p);
+			if (n <= 0)
 				break;
-			avail = (u64)src->len - req.offset;
-			rchd_feed(chd, src->base + req.offset,
-					(size_t)(req.length < avail ? req.length : avail));
-		}
-		else
-		{
-			size_t  want;
-			int64_t got;
-			if (filestream_seek(src->fp, (int64_t)req.offset, RETRO_VFS_SEEK_POSITION_START) != 0
-					|| !chd_feed_ensure(c))
-				break;
-			want = (size_t)(req.length < CHD_FEED_CHUNK ? req.length : CHD_FEED_CHUNK);
-			if ((got = filestream_read(src->fp, c->feed, (int64_t)want)) <= 0)
-				break;
-			rchd_feed(chd, c->feed, (size_t)got);
+			rchd_feed(chd, p, (size_t)n);
 		}
 	}
 	rchd_free(chd);
 fail:
-	filestream_close(src->fp);
-	memset(src, 0, sizeof(*src));
+	chd_source_close(src);
 	return NULL;
 }
 
@@ -222,7 +249,7 @@ static bool chd_find_parent(cdvd_chd_t* c)
 		else
 		{
 			rchd_free(cand);
-			filestream_close(src.fp);
+			chd_source_close(&src);
 		}
 	}
 	retro_closedir(rdir);
@@ -238,13 +265,9 @@ static void chd_close(cdvd_reader_t* r)
 	for (i = 0; i < c->count; i++)
 		rchd_free(c->chds[i]);
 	for (i = 0; i < c->count; i++)
-		if (c->srcs[i].fp)
-			filestream_close(c->srcs[i].fp);
+		chd_source_close(&c->srcs[i]);
 	memset(c->chds, 0, sizeof(c->chds));
-	memset(c->srcs, 0, sizeof(c->srcs));
 	c->count = 0;
-	free(c->feed);
-	c->feed      = NULL;
 	c->file_size = 0;
 	c->hunk_size = 0;
 }

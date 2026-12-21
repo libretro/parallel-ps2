@@ -108,8 +108,11 @@ static int64_t RETRO_CALLCONV vfs_seek(struct retro_vfs_file_handle *f, int64_t 
 {
 	return retro_vfs_file_seek_impl((vfs_file *)f, offset, whence);
 }
+/* reads the frontend's VFS was asked for */
+static unsigned s_vfs_reads;
 static int64_t RETRO_CALLCONV vfs_read(struct retro_vfs_file_handle *f, void *s, uint64_t len)
 {
+	s_vfs_reads++;
 	return retro_vfs_file_read_impl((vfs_file *)f, s, len);
 }
 
@@ -400,6 +403,37 @@ static void check_backwards_cso(const char *path)
 
 /* The mapped readers hint ahead of a reader that goes on in order; jumps
  * hint nothing. */
+/* An unmapped CHD read in order goes through its read window: the run's
+ * hunks come out of a few large reads, not a seek and a read each. */
+static void check_chd_window(const char *path, const u8 *image)
+{
+	cdvd_reader_t *r;
+	u8             sector[2048];
+	unsigned       lsn, hunks, reads;
+	int            same = 1;
+	set_unmapped_vfs(1);
+	if (!(r = cdvd_reader_open(path, NULL, NULL)))
+	{
+		set_unmapped_vfs(0);
+		report(0, "CHD, not mapped, read in order", "does not open");
+		return;
+	}
+	hunks       = (unsigned)(((u64)SECTORS * 2048 + r->ops->chunk_for_offset(r, 0).length - 1)
+			/ r->ops->chunk_for_offset(r, 0).length);
+	s_vfs_reads = 0;
+	for (lsn = 0; lsn < SECTORS; lsn++)
+		if (cdvd_reader_read(r, sector, lsn, 1) != 2048 || memcmp(sector, image + (size_t)lsn * 2048, 2048))
+			same = 0;
+	reads = s_vfs_reads;
+	cdvd_reader_free(r);
+	set_unmapped_vfs(0);
+	{
+		char what[160];
+		sprintf(what, "CHD, not mapped, read in order -- %u hunks in %u reads", hunks, reads);
+		report(same && hunks >= 8 && reads * 4 <= hunks, what, "far fewer reads than hunks");
+	}
+}
+
 static void check_readahead(void)
 {
 	const u64 A = CDVD_RA_AHEAD;
@@ -613,10 +647,11 @@ int main(int argc, char **argv)
 	if (system(cmd) == 0)
 	{
 		check_image(chd, image, "CHD, a DVD");
-		/* not mapped: read through the feed */
+		/* not mapped: read through the read window */
 		set_unmapped_vfs(1);
 		check_image(chd, image, "CHD, a DVD, not mapped");
 		set_unmapped_vfs(0);
+		check_chd_window(chd, image);
 		remove(chd);
 		if (write_cd(cdbin, cdcue, image))
 		{
