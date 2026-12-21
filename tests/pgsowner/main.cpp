@@ -1,11 +1,13 @@
-/* Granite's ownership check (util/owned.hpp), the thing that proves the
+/* Granite's ownership check (util/owned.h), the thing that proves the
  * device's state has one owner at a time:
  *   - the owner's nested entries pass;
  *   - a handoff to another thread, after the first has left, passes;
  *   - a second thread entering while the first is inside aborts
  *     (run as "overlap"; the build script expects it to fail). */
 #define GRANITE_OWNERSHIP_CHECK 1
-#include "owned.hpp"
+#include "owned.h"
+
+granite_owned_state granite_owned;
 #include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 #include <stdio.h>
@@ -15,17 +17,19 @@ static retro_atomic_int_t s_inside, s_go;
 
 static void nested(int n)
 {
-	OWNED();
+	GRANITE_OWNED_ENTER();
 	if (n)
 		nested(n - 1);
+	GRANITE_OWNED_LEAVE();
 }
 
 static void enter_and_hold(void *)
 {
-	OWNED();
+	GRANITE_OWNED_ENTER();
 	retro_atomic_store_release_int(&s_inside, 1);
 	while (!retro_atomic_load_acquire_int(&s_go))
 		sthread_yield();
+	GRANITE_OWNED_LEAVE();
 }
 
 static void enter_once(void *)

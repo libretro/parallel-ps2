@@ -85,7 +85,7 @@ jobs:
 
   # The renderer suites run the built core on lavapipe, and the suites job
   # has no core, so they used to skip in CI. This builds one with
-  # Granite's ownership check on (util/owned.hpp: the device takes no
+  # Granite's ownership check on (util/owned.h: the device takes no
   # lock, and the check aborts if two threads are ever in it at once) and
   # runs them on it.
   renderer:
@@ -103,7 +103,7 @@ jobs:
           sudo apt-get install -y build-essential python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 vulkan-validationlayers glslc
 
       - name: Build the core with the ownership check
-        run: CXXFLAGS=-DGRANITE_OWNERSHIP_CHECK make -j"$(nproc)"
+        run: CFLAGS=-DGRANITE_OWNERSHIP_CHECK CXXFLAGS=-DGRANITE_OWNERSHIP_CHECK make -j"$(nproc)"
 
       - name: Run the renderer suites on it
         env:

@@ -24,7 +24,7 @@ trap 'rm -rf "$TMP"' EXIT
 G=$ROOT/pcsx2/GS/parallel-gs/Granite
 # (allocator_ref first: its memory_allocator.hpp and device.hpp are the
 # reference's)
-INC="-I$DIR/allocator_ref -I$G/vulkan -I$G/util -I$ROOT/pcsx2/GS/Renderers/Vulkan \
+INC="-I$DIR/allocator_ref -I$G/vulkan -I$G/util -I$ROOT/pcsx2/GS/parallel-gs/gs -I$ROOT/tests/ref_granite_cxx -I$ROOT/pcsx2/GS/Renderers/Vulkan \
 	-I$ROOT/libretro/libretro-common/include -isystem $ROOT/3rdparty/vulkan-headers/include"
 "$CC" -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 $INC -c "$G/vulkan/memory_allocator.c" -o "$TMP/c.o"
 "$CC" -O2 $INC -c "$ROOT/pcsx2/GS/Renderers/Vulkan/GSVulkanHeap.c" -o "$TMP/heap.o"

@@ -7,7 +7,7 @@
 #include "SaveState.h"
 #include "Config.h"
 #include "gs_interface.hpp"
-#include "device.hpp"
+#include "granite_device.hpp"
 
 #include <libretro_vulkan.h>
 

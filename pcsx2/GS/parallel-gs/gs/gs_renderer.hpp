@@ -10,8 +10,10 @@
 #include <rthreads/retro_eventcount.h>
 #include <retro_spsc.h>
 #include "gs_registers.hpp"
-#include "device.hpp"
-#include "image.hpp"
+#include "granite_device.hpp"
+#include <vector>
+#include <stdio.h>
+#include "granite_device.hpp"
 #include "page_tracker.hpp"
 #include "pgs_scanout_images.h"
 #include "pgs_upload_ring.h"

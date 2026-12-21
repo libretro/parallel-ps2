@@ -20,7 +20,9 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#pragma once
+
+#ifndef GRANITE_OWNED_H
+#define GRANITE_OWNED_H
 
 /* State with one owner at a time, and no lock.
  *
@@ -33,65 +35,67 @@
  * lock-free already: the caches, the object pools, the deletion inbox,
  * and timeline waits.
  *
- * OWNED() marks a scope that relies on that. It is nothing in a normal
- * build. Built with GRANITE_OWNERSHIP_CHECK, it records the thread inside
- * and aborts when a second thread enters while the first is still there;
- * the owner's own nested entries are counted. tests/pgsowner builds the
- * core that way and runs the renderer suites. */
+ * GRANITE_OWNED_ENTER / GRANITE_OWNED_LEAVE bracket a scope that relies on
+ * that. They are nothing in a normal build. Built with
+ * GRANITE_OWNERSHIP_CHECK, the first records the thread inside and aborts
+ * when a second thread enters while the first is still there; the
+ * owner's own nested entries are counted (by the owner alone, so a plain
+ * count). tests/pgsowner builds the core that way and runs the renderer
+ * suites. MSVC C89. */
 
 #ifndef GRANITE_OWNERSHIP_CHECK
 
-#define OWNED() ((void)0)
+#define GRANITE_OWNED_ENTER() ((void)0)
+#define GRANITE_OWNED_LEAVE() ((void)0)
 
 #else
 
-#include <retro_atomic.h>
-#include <rthreads/rthreads.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <retro_atomic.h>
+#include <retro_inline.h>
+#include <rthreads/rthreads.h>
 
-namespace Util
+typedef struct granite_owned_state
 {
-struct OwnedScope
+	retro_atomic_ptr_t owner;
+	unsigned depth; /* the owner's own */
+} granite_owned_state;
+
+/* (one for the process; zero is no owner) */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern granite_owned_state granite_owned;
+#ifdef __cplusplus
+}
+#endif
+
+static INLINE void granite_owned_enter(const char *where)
 {
-	static retro_atomic_ptr_t &owner()
+	void *self = (void *)(uintptr_t)sthread_get_current_thread_id();
+	if (retro_atomic_load_acquire_ptr(&granite_owned.owner) == self)
 	{
-		static retro_atomic_ptr_t o;
-		return o;
+		granite_owned.depth++;
+		return;
 	}
-
-	static unsigned &depth()
+	if (!retro_atomic_cas_ptr(&granite_owned.owner, NULL, self))
 	{
-		static thread_local unsigned d;
-		return d;
+		fprintf(stderr, "GRANITE_OWNERSHIP_CHECK: two threads in the device at once (%s)\n", where);
+		abort();
 	}
-
-	const char *where;
-
-	explicit OwnedScope(const char *where_) : where(where_)
-	{
-		void *self = (void *)sthread_get_current_thread_id();
-		if (depth()++ == 0)
-		{
-			void *prev = retro_atomic_exchange_ptr(&owner(), self);
-			if (prev && prev != self)
-			{
-				fprintf(stderr, "GRANITE_OWNERSHIP_CHECK: two threads in the device at once (%s)\n", where);
-				abort();
-			}
-		}
-	}
-
-	~OwnedScope()
-	{
-		if (--depth() == 0)
-			retro_atomic_store_release_ptr(&owner(), nullptr);
-	}
-};
+	granite_owned.depth = 1;
 }
 
-#define OWNED_CAT2(a, b) a##b
-#define OWNED_CAT(a, b) OWNED_CAT2(a, b)
-#define OWNED() ::Util::OwnedScope OWNED_CAT(owned_scope_, __LINE__)(__func__)
+static INLINE void granite_owned_leave(void)
+{
+	if (--granite_owned.depth == 0)
+		retro_atomic_store_release_ptr(&granite_owned.owner, NULL);
+}
+
+#define GRANITE_OWNED_ENTER() granite_owned_enter(__FILE__)
+#define GRANITE_OWNED_LEAVE() granite_owned_leave()
+
+#endif
 
 #endif

@@ -693,22 +693,8 @@ SOURCES_C += \
 	$(GRANITE_DIR)/vulkan/pipeline_compile.c \
 	$(GRANITE_DIR)/vulkan/cmdbuf.c \
 	$(GRANITE_DIR)/vulkan/context.c \
-	$(GRANITE_DIR)/vulkan/draw_state.c
-
-# Granite vulkan
-# wsi.cpp and wsi_dxgi.cpp are excluded: the libretro core integrates with the
-# frontend's swapchain via retro_vulkan_* callbacks (pgs_create_device etc.)
-# and does not call any Vulkan::WSI methods. Excluding wsi.cpp also avoids the
-# vkAcquireFullScreenExclusiveModeEXT / vkGetPhysicalDeviceSurfacePresentModes2EXT
-# undefineds it pulls in.
-# pipeline_event and event_manager are gone rather than merely excluded: the
-# comment here used to claim pipeline_event was excluded while line 597 built
-# it anyway. paraLLEl-GS does not use Vulkan events for inter-pass
-# synchronisation, and every signal_event / wait_events / begin_signal_event /
-# request_pipeline_event occurrence in the subtree was a definition, never a
-# call, so the whole mechanism and its two source files were removed.
-SOURCES_CXX += \
-	$(GRANITE_DIR)/vulkan/device.cpp
+	$(GRANITE_DIR)/vulkan/draw_state.c \
+	$(GRANITE_DIR)/vulkan/device.c
 endif
 
 # ============================================================================

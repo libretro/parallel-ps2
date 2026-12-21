@@ -6,7 +6,7 @@
 #pragma once
 #include <stddef.h>
 #include "hash.h"
-#include "image.hpp"
+#include "granite_device.hpp"
 #include "pgs_util.h"
 #include "pgs_page_tracker.h"
 

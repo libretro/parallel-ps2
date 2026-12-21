@@ -24,10 +24,19 @@
 
 #include "intrusive.hpp"
 #include "intrusive_hash_map.hpp"
+#include "granite_limits.h"
 #include "vulkan_headers.h"
 
 namespace Vulkan
 {
+/* (what granite_limits.h held for C++) */
+constexpr unsigned VULKAN_NUM_DESCRIPTOR_SETS = GRANITE_NUM_DESCRIPTOR_SETS;
+constexpr unsigned VULKAN_NUM_BINDINGS = GRANITE_NUM_BINDINGS;
+constexpr unsigned VULKAN_NUM_BINDINGS_BINDLESS_VARYING = GRANITE_NUM_BINDINGS_BINDLESS_VARYING;
+constexpr unsigned VULKAN_NUM_ATTACHMENTS = GRANITE_NUM_ATTACHMENTS;
+constexpr unsigned VULKAN_PUSH_CONSTANT_SIZE = GRANITE_PUSH_CONSTANT_SIZE;
+constexpr unsigned VULKAN_MAX_UBO_SIZE = GRANITE_MAX_UBO_SIZE;
+constexpr unsigned VULKAN_NUM_USER_SPEC_CONSTANTS = GRANITE_NUM_USER_SPEC_CONSTANTS;
 using HandleCounter = Util::MultiThreadCounter;
 
 enum QueueIndices

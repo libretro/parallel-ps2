@@ -1,7 +1,7 @@
 #!/bin/sh
-# Granite's ownership check (util/owned.hpp). The device's queues, blocks,
+# Granite's ownership check (util/owned.h). The device's queues, blocks,
 # memory heaps, descriptor arenas and framebuffer cache take no lock: one
-# thread drives the renderer at a time, and OWNED() marks the scopes that
+# thread drives the renderer at a time, and GRANITE_OWNED_ENTER/LEAVE mark the scopes that
 # rely on it. Here: the check passes nested entries and a handoff and
 # aborts on two threads at once.
 #

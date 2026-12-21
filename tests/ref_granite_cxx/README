@@ -1,0 +1,3 @@
+Granite's C++ headers as they were before the device went to C (from
+git): the tests' reference copies of the old code include them. Nothing
+in the core does.

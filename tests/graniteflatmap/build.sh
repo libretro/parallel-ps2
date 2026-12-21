@@ -21,7 +21,7 @@ mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
 G=$ROOT/pcsx2/GS/parallel-gs/Granite
-INC="-I$DIR -I$G/vulkan -I$G/util -I$ROOT/pcsx2/GS/Renderers/Vulkan -I$ROOT/libretro/libretro-common/include \
+INC="-I$DIR -I$G/vulkan -I$G/util -I$ROOT/pcsx2/GS/parallel-gs/gs -I$ROOT/tests/ref_granite_cxx -I$ROOT/pcsx2/GS/Renderers/Vulkan -I$ROOT/libretro/libretro-common/include \
 	-isystem $ROOT/3rdparty/vulkan-headers/include"
 "$CC" -std=c89 -pedantic -Wall -Wextra -O2 $INC -c "$G/util/flat_map.c" -o "$TMP/c.o"
 "$CXX" -std=c++17 -O2 -Wall -pthread $INC -c "$DIR/main.cpp" -o "$TMP/t.o"

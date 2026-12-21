@@ -24,7 +24,7 @@
 #ifndef GRANITE_LIMITS_H
 #define GRANITE_LIMITS_H
 
-/* Granite's fixed limits, one copy for the C and the C++ alike. */
+/* Granite's fixed limits. */
 #define GRANITE_NUM_DESCRIPTOR_SETS 4
 #define GRANITE_NUM_BINDINGS 32
 #define GRANITE_NUM_BINDINGS_BINDLESS_VARYING (16 * 1024)
@@ -33,17 +33,5 @@
 #define GRANITE_MAX_UBO_SIZE (64 * 1024)
 #define GRANITE_NUM_USER_SPEC_CONSTANTS 8
 
-#ifdef __cplusplus
-namespace Vulkan
-{
-constexpr unsigned VULKAN_NUM_DESCRIPTOR_SETS = GRANITE_NUM_DESCRIPTOR_SETS;
-constexpr unsigned VULKAN_NUM_BINDINGS = GRANITE_NUM_BINDINGS;
-constexpr unsigned VULKAN_NUM_BINDINGS_BINDLESS_VARYING = GRANITE_NUM_BINDINGS_BINDLESS_VARYING;
-constexpr unsigned VULKAN_NUM_ATTACHMENTS = GRANITE_NUM_ATTACHMENTS;
-constexpr unsigned VULKAN_PUSH_CONSTANT_SIZE = GRANITE_PUSH_CONSTANT_SIZE;
-constexpr unsigned VULKAN_MAX_UBO_SIZE = GRANITE_MAX_UBO_SIZE;
-constexpr unsigned VULKAN_NUM_USER_SPEC_CONSTANTS = GRANITE_NUM_USER_SPEC_CONSTANTS;
-}
-#endif
 
 #endif

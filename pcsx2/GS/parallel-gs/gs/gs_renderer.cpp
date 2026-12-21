@@ -770,7 +770,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 		pass = device->recreate_render_pass(sig);
 		/* The passes the scanout begins: storing, and clearing first */
 		{
-			Vulkan::RenderPassInfo ops;
+			Vulkan::RenderPassInfo ops = {};
 			ops.store_attachments = 1u << 0;
 			device->recreate_render_pass(sig, &ops);
 			ops.clear_attachments = 1u << 0;

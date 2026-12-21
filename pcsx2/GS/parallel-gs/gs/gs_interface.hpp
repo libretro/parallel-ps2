@@ -10,7 +10,7 @@
 #include "gs_registers.hpp"
 #include "pgs_feedback.h"
 #include "pgs_palette_memo.h"
-#include "device.hpp"
+#include "granite_device.hpp"
 #include "intrusive_hash_map.hpp"
 #include "pgs_util.h"
 #include <stddef.h>
