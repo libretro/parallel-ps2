@@ -389,10 +389,20 @@ static INLINE void zstate_free(zstate* state)
  * failure. */
 static INLINE int zstate_prepare(zstate* state)
 {
+	static const unsigned char zstate_one_byte = 0;
 	if (!state->work && !(state->work = (unsigned char*)malloc(CHUNK + WINSIZE)))
 		return 0;
-	if (!state->strm && !(state->strm = rinflate_new(-15))) /* raw inflate */
-		return 0;
+	if (!state->strm)
+	{
+		if (!(state->strm = rinflate_new(-15))) /* raw inflate */
+			return 0;
+		/* The inflater makes its 32 KB back-reference window when a
+		 * dictionary first goes in, which extract does at every access
+		 * point: make it now, so no read allocates. A reset keeps the
+		 * window and leaves none of its bytes reachable. */
+		rinflate_set_dictionary(state->strm, &zstate_one_byte, 1);
+		rinflate_reset(state->strm, -15);
+	}
 	return 1;
 }
 
