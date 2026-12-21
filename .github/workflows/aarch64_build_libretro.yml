@@ -43,7 +43,7 @@ jobs:
         if: matrix.name == 'linux-aarch64-gles'
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-aarch64-linux-gnu ninja-build qemu-user
+          sudo apt-get install -y gcc-aarch64-linux-gnu ninja-build qemu-user
 
       - name: Install ninja
         if: matrix.abi
@@ -53,7 +53,7 @@ jobs:
         if: matrix.abi
         run: |
           cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.18 \
-            -DANDROID_PLATFORM=android-21 -DANDROID_STL=c++_static -DANDROID_ABI=${{ matrix.abi }} \
+            -DANDROID_PLATFORM=android-21 -DANDROID_STL=none -DANDROID_ABI=${{ matrix.abi }} \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -B build
 
@@ -65,7 +65,6 @@ jobs:
           set(CMAKE_SYSTEM_NAME Linux)
           set(CMAKE_SYSTEM_PROCESSOR aarch64)
           set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
-          set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
           set(CMAKE_FIND_ROOT_PATH /usr/aarch64-linux-gnu)
           set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
           set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

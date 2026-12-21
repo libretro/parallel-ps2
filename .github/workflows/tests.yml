@@ -103,7 +103,7 @@ jobs:
           sudo apt-get install -y build-essential python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 vulkan-validationlayers glslc
 
       - name: Build the core with the ownership check
-        run: CFLAGS=-DGRANITE_OWNERSHIP_CHECK CXXFLAGS=-DGRANITE_OWNERSHIP_CHECK make -j"$(nproc)"
+        run: CFLAGS=-DGRANITE_OWNERSHIP_CHECK make -j"$(nproc)"
 
       - name: Run the renderer suites on it
         env:

@@ -38,6 +38,11 @@ if(USE_OPENGL)
 	add_subdirectory(3rdparty/glad EXCLUDE_FROM_ALL)
 endif()
 
+# Only the Vulkan headers are needed. Their own CMake project also sets up
+# the C++ Vulkan-Hpp module and so asks for a C++ compiler, which this C
+# core has no use for: the target it gives is just the include path.
 if(USE_VULKAN)
-	add_subdirectory(3rdparty/vulkan-headers EXCLUDE_FROM_ALL)
+	add_library(Vulkan-Headers INTERFACE)
+	add_library(Vulkan::Headers ALIAS Vulkan-Headers)
+	target_include_directories(Vulkan-Headers INTERFACE ${CMAKE_SOURCE_DIR}/3rdparty/vulkan-headers/include)
 endif()

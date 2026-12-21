@@ -24,7 +24,7 @@ else()
 endif()
 target_link_libraries(PCSX2 PRIVATE PCSX2_FLAGS)
 
-target_compile_features(PCSX2_FLAGS INTERFACE cxx_std_17)
+target_compile_features(PCSX2_FLAGS INTERFACE c_std_99)
 target_compile_definitions(PCSX2_FLAGS INTERFACE "${PCSX2_DEFS}")
 target_compile_options(PCSX2_FLAGS INTERFACE "${PCSX2_WARNINGS}")
 
@@ -56,11 +56,8 @@ if(CCACHE_FOUND)
 endif()
 
 if(GCC_VERSION VERSION_EQUAL "8.0" OR GCC_VERSION VERSION_GREATER "8.0")
-	# gs is pretty bad at this. -Wno-class-memaccess is C++-only; GCC's cc1
-	# warns per C TU when it arrives unscoped (the aarch64 log spam), so
-	# gate it by language.
-	target_compile_options(PCSX2_FLAGS INTERFACE -Wno-packed-not-aligned
-		"$<$<COMPILE_LANGUAGE:CXX>:-Wno-class-memaccess>")
+	# gs is pretty bad at this.
+	target_compile_options(PCSX2_FLAGS INTERFACE -Wno-packed-not-aligned)
 endif()
 
 if ("${PGO}" STREQUAL "generate")
@@ -724,7 +721,7 @@ set(pcsx2IPUHeaders
 if(NOT MSVC)
 	set(pcsx2GSNoContractSources ${pcsx2GSSources} ${pcsx2GSSourcesUnshared})
 	list(FILTER pcsx2GSNoContractSources INCLUDE REGEX
-		"^GS/Renderers/(SW|HW)/.*\\.(c|cpp)$|^GS/Renderers/Common/GSVertexTrace.*\\.c$")
+		"^GS/Renderers/(SW|HW)/.*\\.c$|^GS/Renderers/Common/GSVertexTrace.*\\.c$")
 	set_source_files_properties(${pcsx2GSNoContractSources} PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 
@@ -761,9 +758,9 @@ if(DISABLE_ADVANCE_SIMD AND _M_X86)
 		set(compile_options_sse4 -msse4.1 -mtune=nehalem)
 		set(compile_options_sse2 -mno-sse3)
 	endif()
-	# ODR violation time!
-	# Everything would be fine if we only defined things in cpp files, but C++ tends to like inline functions (STL anyone?)
-	# Each ISA will bring with it its own copies of these inline header functions, and the linker gets to choose whichever one it wants!  Not fun if the linker chooses the avx2 version and uses it with everything
+	# Each ISA brings its own copy of any shared header inline the compiler
+	# emits out of line, and the linker keeps whichever one it sees first. Not
+	# fun if it keeps the avx2 one and uses it with everything.
 	# Thankfully, most linkers don't choose at random.  When presented with a bunch of .o files, most linkers seem to choose the first implementation they see, so make sure you order these from oldest to newest
 	# Note: ld64 (macOS's linker) does not act the same way when presented with .a files, unless linked with `-force_load` (cmake WHOLE_ARCHIVE).
 	set(is_first_isa "1")

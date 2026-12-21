@@ -13,10 +13,9 @@ add_library(parallel-gs STATIC
         pgs_page_tracker.c pgs_page_tracker.h
         pgs_phase_lut.c pgs_phase_lut.h
         pgs_renderer.c pgs_renderer_build.c pgs_renderer_scanout.c pgs_renderer.h)
-target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_CXX_FLAGS})
-# No multiply-adds fused behind the code's back: the C here (where GCC and
-# clang fuse by default) rounds as the ISO C++ it replaced did, as in the
-# static Makefile.
+target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_C_FLAGS})
+# No multiply-adds fused behind the code's back (GCC and clang fuse by
+# default in C), so it rounds the same everywhere, as in the static Makefile.
 if(NOT MSVC)
 	target_compile_options(parallel-gs PRIVATE -ffp-contract=off)
 endif()

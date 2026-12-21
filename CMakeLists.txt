@@ -11,7 +11,7 @@ if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR})
 endif()
 
 # Project Name
-project(Pcsx2)
+project(Pcsx2 LANGUAGES C)
 option(PCAP "Build the libpcap ethernet backend for DEV9 (hard-links libpcap on POSIX)" OFF)
 option(PROFILER "Build the per-subsystem wall-time profiler; prints a breakdown every 60 frames. Off by default: no sources, no symbols, no overhead" OFF)
 

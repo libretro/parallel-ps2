@@ -65,7 +65,7 @@ def main():
 	target = os.path.normpath(os.path.join(root, "pcsx2/GS/gs_vector.h"))
 	shared = sorted(set(re.findall(r"\$\(LRPS2_DIR\)/([\w/.-]+\.c)",
 		read(os.path.join(root, "Makefile.common")))))
-	tiers = make_list("MULTI_ISA_UNSHARED_SRC_C")
+	tiers = make_list("MULTI_ISA_UNSHARED_SRC")
 	files = []
 	for rel in shared:
 		rel = "pcsx2/" + rel

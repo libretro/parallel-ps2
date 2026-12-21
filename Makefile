@@ -104,9 +104,6 @@ ifneq (,$(findstring unix,$(platform)))
       GREP = grep
       SHARED := -shared -Wl,--no-undefined -Wl,--version-script=link.T
    endif
-   ifeq ($(LINK_STATIC_LIBCPLUSPLUS),1)
-      LDFLAGS += -static-libgcc -static-libstdc++
-   endif
    ifneq ($(shell uname -p | $(GREP) -E '((i.|x)86|amd64)'),)
       IS_X86 = 1
    endif
@@ -151,7 +148,6 @@ else ifeq ($(platform), osx)
 	TARGET_RULE   = -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
 	CFLAGS   += $(TARGET_RULE)
 	CPPFLAGS += $(TARGET_RULE)
-	CXXFLAGS += $(TARGET_RULE)
 	LDFLAGS  += $(TARGET_RULE)
    endif
 
@@ -177,7 +173,6 @@ else ifneq (,$(findstring ios,$(platform)))
    endif
 
    CC = cc -arch $(iarch) -isysroot $(IOSSDK)
-   CXX = c++ -arch $(iarch) -isysroot $(IOSSDK)
    IPHONEMINVER :=
    ifeq ($(platform),$(filter $(platform),ios9 ios-arm64))
       IPHONEMINVER = -miphoneos-version-min=8.0
@@ -187,7 +182,6 @@ else ifneq (,$(findstring ios,$(platform)))
    LDFLAGS += $(IPHONEMINVER)
    FLAGS   += $(IPHONEMINVER) -DHAVE_UNISTD_H -DIOS=1
    CC      += $(IPHONEMINVER)
-   CXX     += $(IPHONEMINVER)
 
 # tvOS
 else ifeq ($(platform), tvos-arm64)
@@ -206,12 +200,10 @@ else ifeq ($(platform), tvos-arm64)
    endif
 
    CC = cc -arch arm64 -isysroot $(IOSSDK)
-   CXX = c++ -arch arm64 -isysroot $(IOSSDK)
    MINVER = -mappletvos-version-min=11.0
    LDFLAGS += $(MINVER)
    FLAGS += $(MINVER)
    CC += $(MINVER)
-   CXX += $(MINVER)
 
 # QNX
 else ifeq ($(platform), qnx)
@@ -220,7 +212,6 @@ else ifeq ($(platform), qnx)
    SHARED := -lcpp -lm -shared -Wl,--no-undefined -Wl,--version-script=link.T
    #LDFLAGS += $(PTHREAD_FLAGS)
    CC     = qcc -Vgcc_ntoarmv7le
-   CXX    = QCC -Vgcc_ntoarmv7le_cpp
    AR     = QCC -Vgcc_ntoarmv7le
    FLAGS += -D__BLACKBERRY_QNX__ -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=softfp
    ifeq ($(HAVE_OPENGL),1)
@@ -231,7 +222,6 @@ else ifeq ($(platform), qnx)
 else ifeq ($(platform), ps3)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC      = $(CELL_SDK)/host-win32/ppu/bin/ppu-lv2-gcc.exe
-   CXX     = $(CELL_SDK)/host-win32/ppu/bin/ppu-lv2-g++.exe
    AR      = $(CELL_SDK)/host-win32/ppu/bin/ppu-lv2-ar.exe
    ENDIANNESS_DEFINES := -DMSB_FIRST
    OLD_GCC := 1
@@ -243,10 +233,8 @@ else ifeq ($(platform), ps3)
 else ifeq ($(platform), sncps3)
    TARGET := $(TARGET_NAME)_libretro_ps3.a
    CC      = $(CELL_SDK)/host-win32/sn/bin/ps3ppusnc.exe
-   CXX     = $(CELL_SDK)/host-win32/sn/bin/ps3ppusnc.exe
    AR      = $(CELL_SDK)/host-win32/sn/bin/ps3snarl.exe
    ENDIANNESS_DEFINES := -DMSB_FIRST
-   CXXFLAGS += -Xc+=exceptions
    OLD_GCC  := 1
    NO_GCC   := 1
    FLAGS    += -DARCH_POWERPC_ALTIVEC
@@ -257,7 +245,6 @@ else ifeq ($(platform), sncps3)
 else ifeq ($(platform), psl1ght)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC      = $(PS3DEV)/ppu/bin/ppu-gcc$(EXE_EXT)
-   CXX     = $(PS3DEV)/ppu/bin/ppu-g++$(EXE_EXT)
    AR      = $(PS3DEV)/ppu/bin/ppu-ar$(EXE_EXT)
    ENDIANNESS_DEFINES := -DMSB_FIRST
    STATIC_LINKING = 1
@@ -267,7 +254,6 @@ else ifeq ($(platform), psl1ght)
 else ifeq ($(platform), psp1)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC      = psp-gcc$(EXE_EXT)
-   CXX     = psp-g++$(EXE_EXT)
    AR      = psp-ar$(EXE_EXT)
    FLAGS  += -DPSP -G0
    STATIC_LINKING = 1
@@ -278,7 +264,6 @@ else ifeq ($(platform), psp1)
 else ifeq ($(platform), vita)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC      = arm-vita-eabi-gcc$(EXE_EXT)
-   CXX     = arm-vita-eabi-g++$(EXE_EXT)
    AR      = arm-vita-eabi-ar$(EXE_EXT)
    FLAGS  += -DVITA
    STATIC_LINKING = 1
@@ -288,7 +273,6 @@ else ifeq ($(platform), vita)
 else ifeq ($(platform), xenon)
    TARGET := $(TARGET_NAME)_libretro_xenon360.a
    CC      = xenon-gcc$(EXE_EXT)
-   CXX     = xenon-g++$(EXE_EXT)
    AR      = xenon-ar$(EXE_EXT)
    ENDIANNESS_DEFINES += -D__LIBXENON__ -m32 -D__ppc__ -DMSB_FIRST
    LIBS := $(PTHREAD_FLAGS)
@@ -306,7 +290,6 @@ else ifneq (,$(filter $(platform),ngc wii))
    endif
    ENDIANNESS_DEFINES += -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -DMSB_FIRST
    CC  = $(DEVKITPPC)/bin/powerpc-eabi-gcc$(EXE_EXT)
-   CXX = $(DEVKITPPC)/bin/powerpc-eabi-g++$(EXE_EXT)
    AR  = $(DEVKITPPC)/bin/powerpc-eabi-ar$(EXE_EXT)
    EXTRA_INCLUDES := -I$(DEVKITPRO)/libogc/include
    STATIC_LINKING = 1
@@ -316,7 +299,6 @@ else ifneq (,$(filter $(platform),ngc wii))
 else ifeq ($(platform), wiiu)
    TARGET := $(TARGET_NAME)_libretro_$(platform).a
    CC      = $(DEVKITPPC)/bin/powerpc-eabi-gcc$(EXE_EXT)
-   CXX     = $(DEVKITPPC)/bin/powerpc-eabi-g++$(EXE_EXT)
    AR      = $(DEVKITPPC)/bin/powerpc-eabi-ar$(EXE_EXT)
    FLAGS  += -DGEKKO -D__wiiu__ -mcpu=750 -meabi -mhard-float
    FLAGS  += -U__INT32_TYPE__ -U __UINT32_TYPE__ -D__INT32_TYPE__=int
@@ -330,7 +312,6 @@ else ifeq ($(platform), wiiu)
 else ifeq ($(platform), gcw0)
    TARGET  := $(TARGET_NAME)_libretro.so
    CC       = /opt/gcw0-toolchain/usr/bin/mipsel-linux-gcc
-   CXX      = /opt/gcw0-toolchain/usr/bin/mipsel-linux-g++
    AR       = /opt/gcw0-toolchain/usr/bin/mipsel-linux-ar
    fpic    := -fPIC
    SHARED  := -shared -Wl,--no-undefined -Wl,--version-script=link.T
@@ -364,7 +345,6 @@ else ifeq ($(platform), rpi4_64)
    GREP = grep
    SHARED := -shared -Wl,--no-undefined -Wl,--version-script=link.T
    CFLAGS   += -O3 -DNDEBUG -march=armv8-a+crc+simd -mtune=cortex-a72 -fsigned-char 
-   CXXFLAGS += -O3 -DNDEBUG -march=armv8-a+crc+simd -mtune=cortex-a72 -fsigned-char
    LDFLAGS += $(PTHREAD_FLAGS) -ldl -lrt
    FLAGS += -DHAVE_SHM
    GLES = 1
@@ -386,18 +366,16 @@ else ifneq (,$(findstring windows_msvc2017,$(platform)))
       HAVE_CDROM = 1
    else ifneq (,$(findstring uwp,$(PlatformSuffix)))
       WinPartition = uwp
-      MSVC2017CompileFlags = -DWINAPI_FAMILY=WINAPI_FAMILY_APP -D_WINDLL -D_UNICODE -DUNICODE -D__WRL_NO_DEFAULT_LIB__ -EHsc -FS
+      MSVC2017CompileFlags = -DWINAPI_FAMILY=WINAPI_FAMILY_APP -D_WINDLL -D_UNICODE -DUNICODE -D__WRL_NO_DEFAULT_LIB__ -FS
       LDFLAGS += -APPCONTAINER -NXCOMPAT -DYNAMICBASE -MANIFEST:NO -LTCG -OPT:REF -SUBSYSTEM:CONSOLE -MANIFESTUAC:NO -OPT:ICF -ERRORREPORT:PROMPT -NOLOGO -TLBID:1 -DEBUG:FULL -WINMD:NO
       LIBS += WindowsApp.lib
    endif
 
    CFLAGS += $(MSVC2017CompileFlags)
-   CXXFLAGS += $(MSVC2017CompileFlags)
 
    TargetArchMoniker = $(subst $(WinPartition)_,,$(PlatformSuffix))
 
    CC  = cl.exe
-   CXX = cl.exe
    LD = link.exe
 
    reg_query = $(call filter_out2,$(subst $2,,$(shell reg query "$2" -v "$1" 2>nul)))
@@ -473,7 +451,6 @@ else ifneq (,$(findstring windows_msvc2017,$(platform)))
 else
    TARGET    := $(TARGET_NAME)_libretro.dll
    CC        ?= gcc
-   CXX       ?= g++
    IS_X86     = 1
    IS_WINDOWS = 1
    IS_WIN_MINGW = 1
@@ -488,9 +465,6 @@ else
             -DWIN32_LEAN_AND_MEAN= \
             -DNOMINMAX= \
             -DUNICODE -D_UNICODE \
-            -D_HAS_EXCEPTIONS=0 \
-            -D_ITERATOR_DEBUG_LEVEL=0 \
-            -D_SCL_SECURE_NO_WARNINGS \
             -DHAVE_D3D11 -DHAVE_D3D12 \
             -DCPUINFO_SUPPORTED_PLATFORM=1
    # MinGW chokes on the very large object files generated by some of the
@@ -498,9 +472,8 @@ else
    # this globally for the libretro target on Windows.
    FLAGS += -Wa,-mbig-obj
 
-   # Static C++ runtime - matches cmake's static-libgcc/static-libstdc++ on
-   # Linux and the /MT runtime on MSVC.
-   LDFLAGS += -static-libgcc -static-libstdc++ -static -lwinpthread
+   # Static runtime, as the /MT runtime on MSVC.
+   LDFLAGS += -static-libgcc -static -lwinpthread
 
    # System libraries used by the libretro core; mirrors cmake's
    # PCSX2_FLAGS Windows interface link list.
@@ -546,7 +519,7 @@ ifneq (,$(findstring unix,$(platform)))
 endif
 
 # IS_X86 is set from the HOST (uname -p) in the unix branch above, so a cross
-# build -- make arch=aarch64 CXX=aarch64-linux-gnu-g++ -- would otherwise keep
+# build -- make arch=aarch64 CC=aarch64-linux-gnu-gcc -- would otherwise keep
 # the x86 SIMD baseline and hand -msse to an aarch64 compiler. The target
 # architecture wins.
 ifeq ($(IS_ARM64), 1)
@@ -628,21 +601,17 @@ endif
 # ---------------------------------------------------------------------------
 # Multi-ISA object generation (only when ENABLE_MULTI_ISA=1 on x86).
 #
-# The "unshared" GS/IPU sources contain the SIMD-templated code that
-# MultiISA.h splits into per-ISA namespaces. When multi-ISA is enabled they
-# must be compiled once per tier (sse2/sse4/avx/avx2) with that tier's feature
+# The "unshared" GS/IPU/SPU2 sources hold the SIMD code, each per-ISA
+# function named after its tier. When multi-ISA is enabled they are
+# compiled once per tier (sse2/sse4/avx/avx2) with that tier's feature
 # flags and MULTI_ISA_UNSHARED_COMPILATION=isa_<tier>, producing distinct
 # objects (e.g. GSRasterizer.sse4.o). Every other TU is compiled once as the
 # "shared" build with MULTI_ISA_SHARED_COMPILATION defined.
 #
 # When the switch is OFF this whole block is skipped: the unshared files stay
-# in SOURCES_CXX and are built once at the SSE4.1 baseline (CURRENT_ISA ==
+# in SOURCES_C and are built once at the SSE4.1 baseline (CURRENT_ISA ==
 # isa_native), exactly as before.
-MULTI_ISA_UNSHARED_SRC :=
-
-# The C ones, which name their per-ISA functions after the tier rather
-# than taking a namespace.
-MULTI_ISA_UNSHARED_SRC_C := \
+MULTI_ISA_UNSHARED_SRC := \
 	$(LRPS2_DIR)/GS/GSLocalMemoryMultiISA.c \
 	$(LRPS2_DIR)/GS/GSStateKickMultiISA.c \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTraceFMM.c \
@@ -660,15 +629,13 @@ MULTI_ISA_UNSHARED_SRC_C := \
 
 ifeq ($(IS_X86),1)
 ifeq ($(ENABLE_MULTI_ISA),1)
-   # The shared build (everything that stays in SOURCES_CXX and SOURCES_C)
-   # needs to know it is the shared half of a multi-isa build.
-   CXXFLAGS += -DMULTI_ISA_SHARED_COMPILATION
+   # The shared build (everything that stays in SOURCES_C) needs to know
+   # it is the shared half of a multi-isa build.
    CFLAGS   += -DMULTI_ISA_SHARED_COMPILATION
 
    # Pull the unshared files out of the normal (single-compile) source list;
    # they are built per-tier below instead.
-   SOURCES_CXX := $(filter-out $(MULTI_ISA_UNSHARED_SRC),$(SOURCES_CXX))
-   SOURCES_C   := $(filter-out $(MULTI_ISA_UNSHARED_SRC_C),$(SOURCES_C))
+   SOURCES_C   := $(filter-out $(MULTI_ISA_UNSHARED_SRC),$(SOURCES_C))
 
    # First tier in MULTI_ISA_TIERS is the "is-first" one (drives
    # MULTI_ISA_IS_FIRST / MULTI_ISA_COMPILE_ONCE so compile-once globals are
@@ -680,23 +647,16 @@ endif
 endif
 
 # For each (source, tier) pair, define an explicit object + rule:
-#   <src-without-.cpp>.<tier>.o : <src>
+#   <src-without-.c>.<tier>.o : <src>
 # compiled with the tier flags and the unshared-compilation defines.
 #
 # The tier objects are the UNSHARED half of the multi-isa build, so they must
-# NOT see -DMULTI_ISA_SHARED_COMPILATION (it lives in the global CXXFLAGS for
+# NOT see -DMULTI_ISA_SHARED_COMPILATION (it lives in the global CFLAGS for
 # the shared TUs). MultiISA.h treats the two defines as mutually exclusive;
 # having both poisons MULTI_ISA_UNSHARED_START with a static_assert. Strip the
-# shared define from CXXFLAGS for the per-tier compile.
+# shared define from CFLAGS for the per-tier compile.
 # NOTE: define-block bodies must start at column 0; the recipe line is a TAB.
 define MULTI_ISA_template
-$(1:.cpp=.$(2).o): MULTI_ISA_OBJ_FLAGS := $(MULTI_ISA_FLAGS_$(2)) -DMULTI_ISA_UNSHARED_COMPILATION=isa_$(2) -DMULTI_ISA_IS_FIRST=$(if $(filter $(2),$(MULTI_ISA_FIRST_TIER)),1,0)
-$(1:.cpp=.$(2).o): $(1)
-	$$(CXX) -c $$(OBJOUT)$$@ $$< $$(filter-out -DMULTI_ISA_SHARED_COMPILATION,$$(CXXFLAGS)) $$(MULTI_ISA_OBJ_FLAGS)
-MULTI_ISA_OBJECTS += $(1:.cpp=.$(2).o)
-endef
-
-define MULTI_ISA_template_c
 $(1:.c=.$(2).o): MULTI_ISA_OBJ_FLAGS := $(MULTI_ISA_FLAGS_$(2)) -DMULTI_ISA_UNSHARED_COMPILATION=isa_$(2) -DMULTI_ISA_IS_FIRST=$(if $(filter $(2),$(MULTI_ISA_FIRST_TIER)),1,0)
 $(1:.c=.$(2).o): $(1)
 	$$(CC) -c $$(OBJOUT)$$@ $$< $$(filter-out -DMULTI_ISA_SHARED_COMPILATION,$$(CFLAGS)) $$(MULTI_ISA_OBJ_FLAGS)
@@ -709,8 +669,8 @@ ifeq ($(ENABLE_MULTI_ISA),1)
    # hosts):
    #
    # Each tier object is compiled with a different -m flag, so any inline
-   # function pulled in from a shared header (STL helpers, etc.) is emitted as
-   # a weak/COMDAT symbol with the SAME mangled name in every tier object, but
+   # function pulled in from a shared header that the compiler emits out of
+   # line is a weak/COMDAT symbol with the SAME name in every tier object, but
    # with potentially tier-specific instructions in its body. The linker keeps
    # the FIRST such weak symbol it sees and discards the rest. If an AVX2-built
    # copy were kept and then executed on an SSE4 CPU (which happens because the
@@ -725,9 +685,7 @@ ifeq ($(ENABLE_MULTI_ISA),1)
    # linked oldest-first.
    $(foreach tier,$(MULTI_ISA_TIERS),\
      $(foreach src,$(MULTI_ISA_UNSHARED_SRC),\
-       $(eval $(call MULTI_ISA_template,$(src),$(tier))))\
-     $(foreach src,$(MULTI_ISA_UNSHARED_SRC_C),\
-       $(eval $(call MULTI_ISA_template_c,$(src),$(tier)))))
+       $(eval $(call MULTI_ISA_template,$(src),$(tier)))))
 endif
 endif
 
@@ -755,47 +713,30 @@ ifeq ($(IS_WIN_MINGW),1)
                -Wno-missing-braces \
                -Wno-unknown-pragmas \
                -Wno-packed-not-aligned
-   # -Wno-class-memaccess is a C++-only diagnostic.  Putting it in the
-   # shared WARNINGS makes gcc emit a noisy 'valid for C++/ObjC++ but
-   # not for C' warning on every C TU, so keep it CXX-only.
-   CXX_WARNINGS += -Wno-class-memaccess
 endif
 
 ifeq ($(NO_GCC),1)
    WARNINGS :=
 endif
 
-OBJECTS := $(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o) $(SOURCES_ASM:.S=.o) $(MULTI_ISA_OBJECTS)
-DEPS    := $(SOURCES_CXX:.cpp=.d) $(SOURCES_C:.c=.d)
+OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_ASM:.S=.o) $(MULTI_ISA_OBJECTS)
+DEPS    := $(SOURCES_C:.c=.d)
 # Each per-tier object writes its own dependency file beside it (-MMD), and a
 # header it includes has to rebuild it like any other object.
 DEPS    += $(MULTI_ISA_OBJECTS:.o=.d)
 
 # The renderers draw the same picture on every instruction set: their
 # objects, and the vertex trace they draw by, get no multiply-adds fused
-# behind the code's back (the avx2 tier's -mfma, aarch64). The hardware
-# renderer's tests hold its C to the C++ with none fused either. So do
-# paraLLEl-GS's gs/ objects: their C (gnu99, where GCC fuses by default)
-# rounds as the ISO C++ it replaced did.
+# behind the code's back (the avx2 tier's -mfma, aarch64), and neither do
+# paraLLEl-GS's gs/ objects: gnu99, where GCC fuses by default, would
+# round them differently on each.
 GS_NO_CONTRACT_OBJECTS := $(filter $(LRPS2_DIR)/GS/Renderers/SW/%.o $(LRPS2_DIR)/GS/Renderers/HW/%.o \
 	$(LRPS2_DIR)/GS/Renderers/Common/GSVertexTrace%.o $(PGS_DIR)/gs/%.o,$(OBJECTS))
 ifeq (,$(findstring msvc,$(platform)))
-   $(GS_NO_CONTRACT_OBJECTS): CXXFLAGS += -ffp-contract=off
    $(GS_NO_CONTRACT_OBJECTS): CFLAGS += -ffp-contract=off
 endif
 
 all: $(TARGET)
-
-# A source renamed from C++ to C (HostFS.cpp to HostFS.c) keeps its
-# object's name, and the depfile from before still makes the object out of
-# the .cpp, which no longer exists: "No rule to make target". The object in
-# the tree is the C++ one, so it goes too. Done here, before the depfiles
-# are read. A C source's depfile names no .cpp anywhere, on the target's
-# line or on the next one, where GCC puts it once the line is too long.
-RENAMED_TO_C := $(shell grep -l -E '\.cpp( |\\|$$)' /dev/null $(wildcard $(SOURCES_C:.c=.d)) 2>/dev/null)
-ifneq ($(strip $(RENAMED_TO_C)),)
-   RENAMED_TO_C_STATUS := $(shell rm -f $(RENAMED_TO_C) $(RENAMED_TO_C:.d=.o))
-endif
 
 -include $(DEPS)
 
@@ -803,30 +744,23 @@ ifeq ($(DEBUG), 1)
    ifneq (,$(findstring msvc,$(platform)))
       ifeq ($(STATIC_LINKING),1)
          CFLAGS   += -MTd
-         CXXFLAGS += -MTd
       else
          CFLAGS   += -MDd
-         CXXFLAGS += -MDd
       endif
 
       CFLAGS   += -Od -Zi -DDEBUG -D_DEBUG
-      CXXFLAGS += -Od -Zi -DDEBUG -D_DEBUG
    else
       CFLAGS   += -O0 -g -DDEBUG -MMD -MP -fno-strict-aliasing
-      CXXFLAGS += -O0 -g -DDEBUG -MMD -MP -fno-strict-aliasing
    endif
 else
    ifneq (,$(findstring msvc,$(platform)))
       ifeq ($(STATIC_LINKING),1)
          CFLAGS   += -MT
-         CXXFLAGS += -MT
       else
          CFLAGS   += -MD
-         CXXFLAGS += -MD
       endif
 
       CFLAGS   += -O2 -DNDEBUG
-      CXXFLAGS += -O2 -DNDEBUG
    else
       # The emulator aliases hardware memory through casts on nearly every
       # page; cmake has always built it with -fno-strict-aliasing
@@ -835,7 +769,6 @@ else
       # Makefile builds broke launch-era CDVD boots that the cmake builds
       # of the very same commit ran fine.
       CFLAGS   += -O3 -DNDEBUG -MMD -MP -fno-strict-aliasing
-      CXXFLAGS += -O3 -DNDEBUG -MMD -MP -fno-strict-aliasing
    endif
 endif
 
@@ -853,13 +786,11 @@ endif
 GC_SECTIONS ?= 1
 ifeq ($(GCSCAN),1)
    CFLAGS   += -ffunction-sections -fdata-sections
-   CXXFLAGS += -ffunction-sections -fdata-sections
    SHARED   += -Wl,--gc-sections -Wl,--print-gc-sections -Wl,-Map=gcscan.map
 else ifeq ($(GC_SECTIONS),1)
    ifneq (,$(findstring unix,$(platform)))
       ifeq (,$(findstring SunOS,$(shell uname -a)))
          CFLAGS   += -ffunction-sections -fdata-sections
-         CXXFLAGS += -ffunction-sections -fdata-sections
          SHARED   += -Wl,--gc-sections
       endif
    else ifneq (,$(filter osx,$(platform))$(findstring ios,$(platform))$(findstring tvos,$(platform)))
@@ -869,17 +800,14 @@ endif
 
 # Architecture / SIMD baseline: plain SSE2, the x86_64 baseline, so the core
 # loads on any x86_64 CPU. Code that gains from SSE4.1, AVX or AVX2 is built
-# once per tier above and picked at run time.  parallel-gs + Granite need at
-# least SSE3 (cmake hardcodes -msse3 for granite-vulkan and parallel-gs);
-# enable it for C++ rather than per-target.
+# once per tier above and picked at run time.
 ifeq ($(IS_X86),1)
    CFLAGS   += -msse -msse2 -mfxsr
-   CXXFLAGS += -msse -msse2 -mfxsr -msse3
 endif
 
 # GCC >= 12 refuses always_inline on exported (non-hidden) functions when
 # building PIC, because ELF semantic interposition could replace the body at
-# link time; vtlb.cpp (vtlb_ReassignHandler) and Counters.cpp (rcntRcount)
+# link time; vtlb.c (vtlb_ReassignHandler) and Counters.c (rcntRcount)
 # fail to build with GCC 13 as a result. A libretro core never relies on
 # symbol interposition, so disable interposition semantics whenever we build
 # PIC with gcc/clang. MSVC platforms never set fpic, so no gating is needed
@@ -895,9 +823,9 @@ ifneq (,$(fpic))
    # extra load before every access. Counted as GOTPCREL relocations in the
    # helpers that emitted code calls into constantly:
    #
-   #     Counters.cpp   127 -> 67
-   #     vtlb.cpp       144 -> 97
-   #     IopMem.cpp      49 -> 31
+   #     Counters       127 -> 67
+   #     vtlb           144 -> 97
+   #     IopMem          49 -> 31
    #
    # It also drops the dynamic symbol table from 450 exported symbols to the
    # libretro entry points alone, which is a smaller relocation pass at load.
@@ -905,8 +833,6 @@ ifneq (,$(fpic))
    # The cmake build has had -fvisibility=hidden all along; this brings the
    # Makefile build in line.
    fpic += -fvisibility=hidden
-   # (C++ only: given to the C sources too it is a warning on every one)
-   CXX_VISIBILITY := -fvisibility-inlines-hidden
 endif
 
 LDFLAGS += $(fpic) $(SHARED)
@@ -928,11 +854,9 @@ FLAGS += $(ENDIANNESS_DEFINES) \
          $(WARNINGS) \
          $(CORE_DEFINE) \
          -DSTDC_HEADERS \
-         -D__STDC_LIMIT_MACROS \
          -D__LIBRETRO__ \
          $(EXTRA_INCLUDES) \
-         -D_FILE_OFFSET_BITS=64 \
-         -D__STDC_CONSTANT_MACROS
+         -D_FILE_OFFSET_BITS=64
 
 ifneq (,$(findstring windows_msvc2017,$(platform)))
    FLAGS += -D_CRT_SECURE_NO_WARNINGS \
@@ -940,24 +864,17 @@ ifneq (,$(findstring windows_msvc2017,$(platform)))
             -D__ORDER_LITTLE_ENDIAN__ \
             -D__BYTE_ORDER__=__ORDER_LITTLE_ENDIAN__ \
             -DNOMINMAX= \
-            //utf-8 \
-            //std:c++17
+            //utf-8
             ifeq (,$(findstring windows_msvc2017_uwp,$(platform)))
                LDFLAGS += opengl32.lib
             endif
 endif
 
-# C++17 for everything (cmake sets cxx_std_17 on PCSX2_FLAGS / common). Note
-# parallel-gs and Granite are written against C++14; -std=c++17 is a strict
-# superset, so the same flag works.  We disable RTTI/exceptions to match cmake.
-CXXFLAGS += -std=c++17 -fno-rtti -fno-exceptions
 CFLAGS   += -std=gnu99
-CXXFLAGS += $(FLAGS) $(CXX_VISIBILITY) $(CXX_WARNINGS)
 CFLAGS   += $(FLAGS)
 
 ifneq ($(SANITIZER),)
    CFLAGS   := -fsanitize=$(SANITIZER) $(CFLAGS)
-   CXXFLAGS := -fsanitize=$(SANITIZER) $(CXXFLAGS)
    LDFLAGS  := -fsanitize=$(SANITIZER) $(LDFLAGS)
 endif
 
@@ -974,7 +891,9 @@ else
    LD = link.exe
 endif
 else
-   LD = $(CXX)
+   LD = $(CC)
+   # The C maths library, which a C link names itself
+   LIBS += -lm
 endif
 
 # Objects are built in the source tree, and nothing in their names records
@@ -994,7 +913,9 @@ endif
 # its own, so a header that is deleted later is simply out of date rather
 # than a target nothing can make. Depfiles from before -MP have no such
 # targets: "deps-mp" in the tag makes a tree built before it clean once.
-BUILD_TAG := $(CC)|$(CXX)|$(platform)|$(arch)|$(IS_ARM64)|$(IS_X86)|$(HAVE_VULKAN)|$(HAVE_OPENGL)|deps-mp
+# "c-only" does the same for a tree that still holds objects and depfiles
+# from the C++ sources, whose depfiles name .cpp files that are gone.
+BUILD_TAG := $(CC)|$(platform)|$(arch)|$(IS_ARM64)|$(IS_X86)|$(HAVE_VULKAN)|$(HAVE_OPENGL)|deps-mp|c-only
 
 #
 # Not in a make that only prints or asks (-n, -q, -p: the suites' dry runs
@@ -1026,10 +947,6 @@ ifeq ($(STATIC_LINKING), 1)
 else
 	@$(LD) $(LINKOUT)$@ $^ $(LDFLAGS) $(GL_LIB) $(LIBS)
 endif
-
-%.o: %.cpp
-	@$(if $(E), $(shell echo echo CXX $<),)
-	$(CXX) -c $(OBJOUT)$@ $< $(CXXFLAGS)
 
 %.o: %.c
 	@$(if $(E), $(shell echo echo CC $<),)

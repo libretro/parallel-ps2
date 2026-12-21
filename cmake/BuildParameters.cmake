@@ -33,7 +33,7 @@ endif()
 # and nothing linked against libGL. The SDK's compiler triple
 # (aarch64-webos-linux-gnu) is what gives it away; -DWEBOS=ON also works for
 # anyone driving the build by hand.
-if(NOT WEBOS AND CMAKE_CXX_COMPILER MATCHES "webos")
+if(NOT WEBOS AND CMAKE_C_COMPILER MATCHES "webos")
 	set(WEBOS TRUE)
 endif()
 
@@ -56,19 +56,19 @@ endif()
 #-------------------------------------------------------------------------------
 option(USE_ASAN "Enable address sanitizer")
 
-if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 	set(USE_CLANG_CL TRUE)
 	message(STATUS "Building with Clang-CL.")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
 	set(USE_CLANG TRUE)
 	message(STATUS "Building with Clang/LLVM.")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+elseif(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 	set(USE_GCC TRUE)
 	message(STATUS "Building with GNU GCC")
 elseif(MSVC)
 	message(STATUS "Building with MSVC")
 else()
-	message(FATAL_ERROR "Unknown compiler: ${CMAKE_CXX_COMPILER_ID}")
+	message(FATAL_ERROR "Unknown compiler: ${CMAKE_C_COMPILER_ID}")
 endif()
 
 #-------------------------------------------------------------------------------
@@ -83,8 +83,6 @@ endif()
 # Add Devel build type
 set(CMAKE_C_FLAGS_DEVEL "${CMAKE_C_FLAGS_RELWITHDEBINFO}"
 	CACHE STRING "Flags used by the C compiler during development builds" FORCE)
-set(CMAKE_CXX_FLAGS_DEVEL "${CMAKE_CXX_FLAGS_RELWITHDEBINFO}"
-	CACHE STRING "Flags used by the C++ compiler during development builds" FORCE)
 set(CMAKE_LINKER_FLAGS_DEVEL "${CMAKE_LINKER_FLAGS_RELWITHDEBINFO}"
 	CACHE STRING "Flags used for linking binaries during development builds" FORCE)
 set(CMAKE_MODULE_LINKER_FLAGS_DEVEL "${CMAKE_LINKER_FLAGS_RELWITHDEBINFO}"
@@ -96,7 +94,7 @@ set(CMAKE_EXE_LINKER_FLAGS_DEVEL "${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO}"
 if(CMAKE_CONFIGURATION_TYPES)
 	list(INSERT CMAKE_CONFIGURATION_TYPES 0 Devel)
 endif()
-mark_as_advanced(CMAKE_C_FLAGS_DEVEL CMAKE_CXX_FLAGS_DEVEL CMAKE_LINKER_FLAGS_DEVEL CMAKE_MODULE_LINKER_FLAGS_DEVEL CMAKE_SHARED_LINKER_FLAGS_DEVEL CMAKE_EXE_LINKER_FLAGS_DEVEL)
+mark_as_advanced(CMAKE_C_FLAGS_DEVEL CMAKE_LINKER_FLAGS_DEVEL CMAKE_MODULE_LINKER_FLAGS_DEVEL CMAKE_SHARED_LINKER_FLAGS_DEVEL CMAKE_EXE_LINKER_FLAGS_DEVEL)
 
 #-------------------------------------------------------------------------------
 # Select the architecture
@@ -166,22 +164,8 @@ add_compile_options("${ARCH_FLAG_LIST}")
 option(USE_PGO_GENERATE "Enable PGO optimization (generate profile)")
 option(USE_PGO_OPTIMIZE "Enable PGO optimization (use profile)")
 
-if(MSVC AND NOT USE_CLANG_CL)
-	add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/Zc:externConstexpr>")
-endif()
-
-if(MSVC)
-	# Disable RTTI
-	string(REPLACE "/GR" "" CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS})
-
-	# Disable Exceptions
-	string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS})
-else()
+if(NOT MSVC)
 	add_compile_options(-pipe -fvisibility=hidden -pthread)
-	# -fvisibility-inlines-hidden is a C++-only option: passed to C files it
-	# is a per-TU cc1 warning on GCC, so scope it by language instead of
-	# letting add_compile_options spray it at everything.
-	add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fvisibility-inlines-hidden>")
 	if(NOT APPLE)
 		# -fno-semantic-interposition matches the Makefile build: the core is
 		# a shared object that never relies on symbol interposition, and
@@ -192,10 +176,6 @@ else()
 		# every single compile -- once per TU across the whole macOS log.
 		add_compile_options(-fno-semantic-interposition)
 	endif()
-	add_compile_options(
-		"$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>"
-		"$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>"
-	)
 	if(NOT APPLE AND NOT WIN32)
 		# Unreferenced code and data stay out of the core, as in the
 		# Makefile build: one section per function and data item, and the
@@ -211,13 +191,7 @@ set(CONFIG_REL_NO_DEB $<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>)
 set(CONFIG_ANY_REL $<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>,$<CONFIG:RelWithDebInfo>>)
 
 if(WIN32)
-	add_compile_definitions(
-		$<$<CONFIG:Debug>:_ITERATOR_DEBUG_LEVEL=2>
-		$<$<CONFIG:Devel>:_ITERATOR_DEBUG_LEVEL=1>
-		$<${CONFIG_ANY_REL}:_ITERATOR_DEBUG_LEVEL=0>
-		_HAS_EXCEPTIONS=0
-	)
-	list(APPEND PCSX2_DEFS _SCL_SECURE_NO_WARNINGS _UNICODE UNICODE)
+	list(APPEND PCSX2_DEFS _UNICODE UNICODE)
 endif()
 
 # Enable debug information in release builds for Linux.
@@ -324,13 +298,6 @@ if(NOT CMAKE_GENERATOR MATCHES "Xcode" AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" A
 	# Helpful because Xcode builds don't build multiple metallibs for different macOS versions
 	# Also helpful because Xcode's interactive shader debugger requires apps be built for the latest macOS
 	set(CMAKE_OSX_DEPLOYMENT_TARGET 10.13)
-endif()
-
-if (APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET AND "${CMAKE_OSX_DEPLOYMENT_TARGET}" VERSION_LESS 10.14 AND NOT ${CMAKE_CXX_COMPILER_VERSION} VERSION_LESS 9)
-	# Older versions of the macOS stdlib don't have operator new(size_t, align_val_t)
-	# Disable use of them with this flag
-	# Not great, but also no worse that what we were getting before we turned on C++17
-	add_compile_options(-fno-aligned-allocation)
 endif()
 
 # CMake defaults the suffix for modules to .so on macOS but wx tells us that the

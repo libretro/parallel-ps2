@@ -36,7 +36,7 @@ target_link_libraries(common INTERFACE
 )
 
 fixup_file_properties(common)
-target_compile_features(common INTERFACE cxx_std_17)
+target_compile_features(common INTERFACE c_std_99)
 # ../pcsx2: common/ is being folded into it and includes its headers
 # (SLockGuard.h, HostMem.h); the Makefile build has always had it on
 # the include path, the CMake build had not.

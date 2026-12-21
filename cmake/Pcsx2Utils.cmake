@@ -37,7 +37,7 @@ function(detectOperatingSystem)
 endfunction()
 
 function(check_compiler_version version_warn version_err)
-	if(CMAKE_COMPILER_IS_GNUCXX)
+	if(CMAKE_COMPILER_IS_GNUCC)
 		execute_process(COMMAND ${CMAKE_C_COMPILER} -dumpversion OUTPUT_VARIABLE GCC_VERSION)
 		string(STRIP "${GCC_VERSION}" GCC_VERSION)
 		if(GCC_VERSION VERSION_LESS ${version_err})
@@ -120,12 +120,7 @@ function(fixup_file_properties target)
 		foreach(source IN LISTS SOURCES)
 			# Set the right file types for .inl files in Xcode
 			if("${source}" MATCHES "\\.(inl|h)$")
-				set_source_files_properties("${source}" PROPERTIES XCODE_EXPLICIT_FILE_TYPE sourcecode.cpp.h)
-			endif()
-			# CMake makefile and ninja generators will attempt to share one PCH for both cpp and mm files
-			# That's not actually OK
-			if("${source}" MATCHES "\\.mm$")
-				set_source_files_properties("${source}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+				set_source_files_properties("${source}" PROPERTIES XCODE_EXPLICIT_FILE_TYPE sourcecode.c.h)
 			endif()
 		endforeach()
 	endif()
