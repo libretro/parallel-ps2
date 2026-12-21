@@ -143,6 +143,66 @@ static void mVUdivRound(mV, int Fs, int Ft, int t1)
 	mVUra_clearNeededXMM(mVU->regAlloc, D);
 }
 
+/* SQRT's root comes from the same kind of chain, 25 steps with the last
+ * digit uncorrected, and with the same shape: the truncated root or one
+ * ulp more, mostly by the remainder fraction. SQRTSS under chop
+ * truncates, matching the console on 76 % of random operands; adding
+ * the ulp when the fraction reaches the point where the console's +1
+ * rate crosses one half matches it on 94 %. That point depends on the
+ * exponent's parity, which decides whether the chain starts from the
+ * mantissa or twice it: 732/1024 for an odd exponent field, 831/1024
+ * for an even one (40 million random roots against the model). RSQRT
+ * is the model's root then its divider, so it takes both rules: 55 % to
+ * 85 %. */
+static PCSX2_ALIGN(16) const u32 s_vuSqrtExpLsb[4]     = { 0x00800000u, 0x00800000u, 0x00800000u, 0x00800000u };
+static PCSX2_ALIGN(16) const u32 s_vuSqrtPointEven[4]  = { 0u, 0x3FE9F800u, 0u, 0x3FE9F800u }; /* 831/1024 */
+static PCSX2_ALIGN(16) const u32 s_vuSqrtPointDelta[4] = { 0u, 0x3FE9F800u ^ 0x3FE6E000u, 0u, 0x3FE9F800u ^ 0x3FE6E000u }; /* to 732/1024 */
+
+/* Ft = sqrt(Ft) (lane 0, Ft non-negative) with the console's likelier
+ * last digit */
+static void mVUsqrtRound(mV, int Ft)
+{
+	const int A  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int B  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int C  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+
+	/* A = the point for this exponent's parity, in double */
+	xe_movaps_xx(A, Ft);
+	xe_pand_xm(A, s_vuSqrtExpLsb);
+	xe_pcmpeqd_xm(A, s_vuSqrtExpLsb);
+	xe_pshufd_xxi(A, A, 0x00);
+	xe_pand_xm(A, s_vuSqrtPointDelta);
+	xe_pxor_xm(A, s_vuSqrtPointEven);
+	xe_movaps_xx(B, Ft);
+
+	xe_sqrtss_xx(Ft, Ft);
+
+	/* B = the root in double: 29 bits past the single one */
+	xe_cvtss2sd_xx(B, B);
+	xe_sqrtsd_xx(B, B);
+	/* C = r, t1 = r + 1 ulp */
+	xe_movaps_xx(C, Ft);
+	xe_movaps_xx(t1, Ft);
+	xe_paddd_xm(t1, s_vuDivUlpLane0);
+	xe_cvtss2sd_xx(C, C);
+	xe_cvtss2sd_xx(t1, t1);
+	xe_subsd_xx(B, C);              /* d: how far past r, exact */
+	xe_subsd_xx(t1, C);             /* u: one ulp, exact */
+	xe_movaps_xx(C, B);
+	xe_cmpltsd_xx(C, t1);           /* d < u: a finite fraction */
+	xe_mulsd_xx(t1, A);
+	xe_cmplesd_xx(t1, B);           /* T u <= d */
+	xe_pand_xx(t1, C);
+	xe_pand_xm(t1, s_vuDivUlpLane0);
+	xe_paddd_xx(Ft, t1);
+
+	mVUra_clearNeededXMM(mVU->regAlloc, A);
+	mVUra_clearNeededXMM(mVU->regAlloc, B);
+	mVUra_clearNeededXMM(mVU->regAlloc, C);
+	mVUra_clearNeededXMM(mVU->regAlloc, t1);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -260,7 +320,8 @@ mVUop(mVU_SQRT)
 		/* Clamp infinities (only need to do positive clamp since xmmFt is positive) */
 		if (CHECK_VU_OVERFLOW(mVU->index)) 
 			xe_minss_xm(Ft, mVUglob.maxvals);
-		xe_sqrtss_xx(Ft, Ft);
+		if (mVUdivRoundOk(mVU)) mVUsqrtRound(mVU, Ft);
+		else                    xe_sqrtss_xx(Ft, Ft);
 
 sqrt_write:
 
@@ -288,6 +349,7 @@ mVUop(mVU_RSQRT)
 		uint8_t* bjmp;
 		uint8_t* cjmp;
 		uint8_t* djmp;
+		const int round = mVUdivRoundOk(mVU);
 
 		if (CHECK_VU_EXACTDIV)
 		{
@@ -307,7 +369,8 @@ mVUop(mVU_RSQRT)
 		xe_mov32_mi(&mVU->divFlag, 0); /* Clear I/D flags */
 		testNeg(mVU, Ft, gprT1); /* Check for negative sqrt */
 
-		xe_sqrtss_xx(Ft, Ft);
+		if (round) mVUsqrtRound(mVU, Ft);
+		else       xe_sqrtss_xx(Ft, Ft);
 		testZero(Ft, t1, gprT1); /* Test if Ft is zero */
 		 xe_fwd_jcc8(Jcc_Zero, ajmp); /* Skip if not zero */
 
@@ -322,14 +385,16 @@ mVUop(mVU_RSQRT)
 			xe_andps_xm(Fs, mVUglob.signbit);
 			xe_orps_xm(Fs, mVUglob.maxvals); /* xmmFs = +/-Max */
 
-			/* SSE2's operand clamps in SSE_DIVSS outgrow a rel8 */
-			if (CPU_HAS_SSE41) xe_fwd_jcc8(Jcc_Unconditional, djmp);
-			else               xe_fwd_jcc32(Jcc_Unconditional, djmp);
+			/* SSE2's operand clamps in SSE_DIVSS, and the last digit's
+			 * rounding, outgrow a rel8 */
+			if (CPU_HAS_SSE41 && !round) xe_fwd_jcc8(Jcc_Unconditional, djmp);
+			else                         xe_fwd_jcc32(Jcc_Unconditional, djmp);
 		xe_fwd_set8(ajmp);
-			SSE_DIVSS(mVU, Fs, Ft, -1, -1);
+			if (round) mVUdivRound(mVU, Fs, Ft, t1);
+			else       SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 			mVUclamp1(mVU, Fs, t1, 8, 1);
-		if (CPU_HAS_SSE41) xe_fwd_set8(djmp);
-		else               xe_fwd_set32(djmp);
+		if (CPU_HAS_SSE41 && !round) xe_fwd_set8(djmp);
+		else                         xe_fwd_set32(djmp);
 
 div_write:
 		writeQreg(Fs, mVUinfo.writeQ);

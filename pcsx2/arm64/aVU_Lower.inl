@@ -307,6 +307,57 @@ static void mVUdivRound(mV, a64r Fs, a64r Ft, a64r t1)
 	mVUra_clearNeeded(mVU->regAlloc, C);
 }
 
+/* SQRT's last digit without VU Exact Divide: the x86 recompiler's
+ * mVUsqrtRound (microVU_Lower.inl) explains the rule. FSQRT under round
+ * toward zero truncates; the ulp is added when the remainder fraction
+ * reaches 732/1024 (odd exponent field) or 831/1024 (even). */
+PCSX2_ALIGN(16) static const u32 s_aVUsqrtExpLsb[4]     = { 0x00800000u, 0x00800000u, 0x00800000u, 0x00800000u };
+PCSX2_ALIGN(16) static const u32 s_aVUsqrtPointEven[4]  = { 0u, 0x3FE9F800u, 0u, 0x3FE9F800u }; /* 831/1024 */
+PCSX2_ALIGN(16) static const u32 s_aVUsqrtPointDelta[4] = { 0u, 0x3FE9F800u ^ 0x3FE6E000u, 0u, 0x3FE9F800u ^ 0x3FE6E000u }; /* to 732/1024 */
+
+/* Ft = sqrt(Ft) (lane 0, Ft non-negative) with the console's likelier
+ * last digit */
+static void mVUsqrtRound(mV, a64r Ft)
+{
+	const a64r A  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r B  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r C  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r t1 = RQSCRATCH3;
+
+	/* A = the point for this exponent's parity, in double */
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUsqrtExpLsb);
+	a64_and(armAsm, a64_as(A, A64K_16B), a64_as(Ft, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_cmeq(armAsm, a64_as(A, A64K_4S), a64_as(A, A64K_4S), a64_as(RQSCRATCH2, A64K_4S));
+	a64_dup_elem(armAsm, a64_as(A, A64K_4S), a64_as(A, A64K_4S), 0);
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUsqrtPointDelta);
+	a64_and(armAsm, a64_as(A, A64K_16B), a64_as(A, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUsqrtPointEven);
+	a64_eor(armAsm, a64_as(A, A64K_16B), a64_as(A, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	mVUfcvtDS(B, Ft);
+
+	a64_fsqrt(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S));
+
+	/* B = the root in double: 29 bits past the single one */
+	a64_fsqrt(armAsm, a64_as(B, A64K_D), a64_as(B, A64K_D));
+	/* C = r, t1 = r + 1 ulp */
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUdivUlpLane0);
+	a64_add(armAsm, a64_as(t1, A64K_4S), a64_as(Ft, A64K_4S), a64_as(RQSCRATCH2, A64K_4S));
+	mVUfcvtDS(C, Ft);
+	mVUfcvtDS(t1, t1);
+	a64_fsub(armAsm, a64_as(B, A64K_D), a64_as(B, A64K_D), a64_as(C, A64K_D));    /* d: how far past r, exact */
+	a64_fsub(armAsm, a64_as(t1, A64K_D), a64_as(t1, A64K_D), a64_as(C, A64K_D));  /* u: one ulp, exact */
+	a64_fcmge(armAsm, a64_as(C, A64K_2D), a64_as(B, A64K_2D), a64_as(t1, A64K_2D)); /* d >= u: no finite fraction */
+	a64_fmul(armAsm, a64_as(t1, A64K_D), a64_as(t1, A64K_D), a64_as(A, A64K_D));
+	a64_fcmge(armAsm, a64_as(t1, A64K_2D), a64_as(B, A64K_2D), a64_as(t1, A64K_2D)); /* d >= T u */
+	a64_bic(armAsm, a64_as(t1, A64K_16B), a64_as(t1, A64K_16B), a64_as(C, A64K_16B));
+	a64_and(armAsm, a64_as(t1, A64K_16B), a64_as(t1, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_add(armAsm, a64_as(Ft, A64K_4S), a64_as(Ft, A64K_4S), a64_as(t1, A64K_4S));
+
+	mVUra_clearNeeded(mVU->regAlloc, A);
+	mVUra_clearNeeded(mVU->regAlloc, B);
+	mVUra_clearNeeded(mVU->regAlloc, C);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -397,7 +448,8 @@ mVUop(mVU_SQRT)
 			mvuLdrSS(mVU, RQSCRATCH, mVU->glob.maxvals);
 			a64_fminnm(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S), a64_as(RQSCRATCH, A64K_S));
 		}
-		a64_fsqrt(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S));
+		if (mVUdivRoundOk(mVU)) mVUsqrtRound(mVU, Ft);
+		else                    a64_fsqrt(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S));
 
 sqrt_write:
 		writeQreg(Ft, mVUinfo.writeQ);
@@ -432,7 +484,8 @@ mVUop(mVU_RSQRT)
 		mvuStrImm32(mVU, &mVU->divFlag, 0, gprT1); /* Clear I/D flags */
 		testNeg(mVU, Ft, gprT1); /* Check for negative sqrt */
 
-		a64_fsqrt(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S));
+		if (mVUdivRoundOk(mVU)) mVUsqrtRound(mVU, Ft);
+		else                    a64_fsqrt(armAsm, a64_as(Ft, A64K_S), a64_as(Ft, A64K_S));
 
 		{
 		a64_label ajmp = A64_LABEL_INIT, bjmp = A64_LABEL_INIT, cjmp = A64_LABEL_INIT, djmp = A64_LABEL_INIT;
@@ -454,7 +507,8 @@ mVUop(mVU_RSQRT)
 
 			a64_b(armAsm, &djmp);
 		a64_bind(armAsm, &ajmp);
-			SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+			if (mVUdivRoundOk(mVU)) mVUdivRound(mVU, Fs, Ft, t1);
+			else                    SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
 			mVUclamp1(mVU, Fs, t1, 8, true);
 		a64_bind(armAsm, &djmp);
 		}

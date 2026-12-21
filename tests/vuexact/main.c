@@ -14,10 +14,11 @@
  * saturating sums through the host adder, and the fused-overflow
  * saturation of x86 single-lane MADDA/MSUBA landed on ACC's other lanes.
  * The div pass runs DIV, SQRT and RSQRT, and the EFU square roots and
- * reciprocal, with exact divide on. The div rows run DIV with it off, in
- * VU0 and VU1 micro mode and in COP2, on four console rows and eight of
- * the divider model's where its last digit is the likelier one, which
- * the recompilers' own last-digit rule (mVUdivRound) gets right. OPMULA and OPMSUB are defined for
+ * reciprocal, with exact divide on. The div rows run DIV, SQRT and RSQRT
+ * with it off, in VU0 and VU1 micro mode and in COP2, on four console
+ * rows and 24 of the model's where its last digit is the likelier one,
+ * which the recompilers' own last-digit rules (mVUdivRound,
+ * mVUsqrtRound) get right. OPMULA and OPMSUB are defined for
  * .xyz only and run with that mask.
  *
  * Usage: vuexact <path-to-core> <scratch-dir> [micro]
@@ -541,44 +542,67 @@ static void xp_case(int where, int oi, unsigned mask, const unsigned* sh, int ca
 
 static const char* const s_onoff[] = {"disabled", "enabled"};
 
-/* VDIV without VU Exact Divide: four console rows (TechBlackouTT's
- * VU1DIVR captures on a retail SCPH-90001 Slim, issue #197), then eight
- * of the divider model where its last digit is the likelier one,
- * truncated and one ulp up, in both quotient widths and every sign */
-static const unsigned s_divrows[12][3] = {
-	{ 0x3F800000u, 0x42800000u, 0x3C800000u }, { 0x3F800000u, 0x426C0000u, 0x3C8AD8F3u },
-	{ 0x3F800000u, 0x42380000u, 0x3CB21643u }, { 0x3F800000u, 0x42740000u, 0x3C864B8Bu },
-	{ 0xC227C491u, 0x405A021Bu, 0xC145011Cu }, /* 24-bit, truncated */
-	{ 0xB8C1E9B2u, 0xB8E385E6u, 0x3F5A2EE3u }, /* 24-bit, truncated */
-	{ 0x399E2F28u, 0xC0F6F356u, 0xB823FB19u }, /* 24-bit, +1 */
-	{ 0xB938ED46u, 0xB87F483Fu, 0x40397263u }, /* 24-bit, +1 */
-	{ 0xB954424Eu, 0xBD41EEF0u, 0x3B8C1866u }, /* 25-bit, truncated */
-	{ 0x3AC2F094u, 0xC4BD98FFu, 0xB5839B46u }, /* 25-bit, truncated */
-	{ 0xB8DF021Du, 0xBA104F3Eu, 0x3E45CDEBu }, /* 25-bit, +1 */
-	{ 0x3F94A12Eu, 0xBF935298u, 0xBF8122B4u }, /* 25-bit, +1 */
+/* DIV, SQRT and RSQRT without VU Exact Divide. DIV: four console rows
+ * (TechBlackouTT's VU1DIVR captures on a retail SCPH-90001 Slim, issue
+ * #197), then eight of the divider model where its last digit is the
+ * likelier one, truncated and one ulp up, in both quotient widths and
+ * every sign. SQRT: eight of the model's roots, both exponent parities,
+ * truncated and +1. RSQRT: eight of the model's, its root and its
+ * quotient each truncated and +1. */
+static const unsigned s_divrows[28][4] = {
+	{ 0, 0x3F800000u, 0x42800000u, 0x3C800000u }, { 0, 0x3F800000u, 0x426C0000u, 0x3C8AD8F3u },
+	{ 0, 0x3F800000u, 0x42380000u, 0x3CB21643u }, { 0, 0x3F800000u, 0x42740000u, 0x3C864B8Bu },
+	{ 0, 0xC227C491u, 0x405A021Bu, 0xC145011Cu }, /* 24-bit, truncated */
+	{ 0, 0xB8C1E9B2u, 0xB8E385E6u, 0x3F5A2EE3u }, /* 24-bit, truncated */
+	{ 0, 0x399E2F28u, 0xC0F6F356u, 0xB823FB19u }, /* 24-bit, +1 */
+	{ 0, 0xB938ED46u, 0xB87F483Fu, 0x40397263u }, /* 24-bit, +1 */
+	{ 0, 0xB954424Eu, 0xBD41EEF0u, 0x3B8C1866u }, /* 25-bit, truncated */
+	{ 0, 0x3AC2F094u, 0xC4BD98FFu, 0xB5839B46u }, /* 25-bit, truncated */
+	{ 0, 0xB8DF021Du, 0xBA104F3Eu, 0x3E45CDEBu }, /* 25-bit, +1 */
+	{ 0, 0x3F94A12Eu, 0xBF935298u, 0xBF8122B4u }, /* 25-bit, +1 */
+	{ 1, 0, 0x3DDCD3B0u, 0x3EA81FDEu }, /* odd exponent, truncated */
+	{ 1, 0, 0x41D0D408u, 0x40A37E40u }, /* odd exponent, truncated */
+	{ 1, 0, 0x3DDFA981u, 0x3EA93349u }, /* odd exponent, +1 */
+	{ 1, 0, 0x439E4598u, 0x418E555Au }, /* odd exponent, +1 */
+	{ 1, 0, 0x3B6D29B2u, 0x3D7666C8u }, /* even exponent, truncated */
+	{ 1, 0, 0x391901C1u, 0x3C45E9DBu }, /* even exponent, truncated */
+	{ 1, 0, 0x390270D8u, 0x3C36BCB2u }, /* even exponent, +1 */
+	{ 1, 0, 0x3E4210A7u, 0x3EDEE43Eu }, /* even exponent, +1 */
+	{ 2, 0xBB280062u, 0x3DDCD3B0u, 0xBBFFD00Fu }, /* root truncated, quotient truncated */
+	{ 2, 0x3F18B007u, 0x3B6D29B2u, 0x411EA2B1u }, /* root truncated, quotient truncated */
+	{ 2, 0x37929F8Fu, 0x41D0D408u, 0x366595BBu }, /* root truncated, quotient +1 */
+	{ 2, 0x40C26748u, 0x37B4CFE8u, 0x44A3911Au }, /* root truncated, quotient +1 */
+	{ 2, 0x3EC370E1u, 0x3DDFA981u, 0x3F93D9DBu }, /* root +1, quotient truncated */
+	{ 2, 0x3A39262Cu, 0x390270D8u, 0x3D81B084u }, /* root +1, quotient truncated */
+	{ 2, 0x3BAEACF6u, 0x439E4598u, 0x399D15D4u }, /* root +1, quotient +1 */
+	{ 2, 0x3E175756u, 0x3E4210A7u, 0x3EADD24Bu }, /* root +1, quotient +1 */
 };
+static const unsigned s_ndivrows = 28;
 
 static void xp_divrows(int nwhere)
 {
+	static const char* const names[3] = { "L.DIV", "L.SQRT", "L.RSQRT" };
 	static const unsigned sh[3] = { 2, 1, 0 }; /* ft vf2, fs vf1 */
-	int where, oi, k;
-	for (oi = 0; oi < s_nops; oi++)
-		if (!strcmp(s_ops[oi].name, "L.DIV"))
-			break;
+	int where, oi[3], k, j;
+	for (j = 0; j < 3; j++)
+		for (oi[j] = 0; oi[j] < s_nops; oi[j]++)
+			if (!strcmp(s_ops[oi[j]].name, names[j]))
+				break;
 	for (where = 0; where < nwhere; where++)
-		for (k = 0; k < 12; k++)
+		for (k = 0; k < (int)s_ndivrows; k++)
 		{
+			const unsigned* row = s_divrows[k];
 			state_t rec;
 			memset(s_seed, 0, sizeof(s_seed));
-			s_seed[1][0] = s_divrows[k][0];
-			s_seed[2][0] = s_divrows[k][1];
-			xp_run(where, 0, &s_ops[oi], 0, sh, 0, 1, &rec);
+			s_seed[1][0] = row[1];
+			s_seed[2][0] = row[2];
+			xp_run(where, 0, &s_ops[oi[row[0]]], 0, sh, 0, 1, &rec);
 			s_cases++;
-			if (rec.q != s_divrows[k][2])
+			if (rec.q != row[3])
 			{
 				s_fail[0]++;
-				printf("  FAIL div rows %s DIV %08x/%08x: %s %08x, rec %08x\n", s_where[where],
-					s_divrows[k][0], s_divrows[k][1], k < 4 ? "console" : "model", s_divrows[k][2], rec.q);
+				printf("  FAIL div rows %s %s %08x %08x: %s %08x, rec %08x\n", s_where[where], names[row[0]] + 2,
+					row[1], row[2], k < 4 ? "console" : "model", row[3], rec.q);
 			}
 		}
 }
