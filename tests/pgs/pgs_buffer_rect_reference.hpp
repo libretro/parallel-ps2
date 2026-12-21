@@ -7,7 +7,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 #include "pgs_util.h"
 
 namespace RefBufferRect

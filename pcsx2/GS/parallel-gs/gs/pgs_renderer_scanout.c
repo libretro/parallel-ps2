@@ -25,7 +25,7 @@
 #define PROFILE_ZONE_END(z, prev) do { (void)(prev); } while (0)
 #endif
 
-/* The privileged registers' fields the scanout reads (gs_registers.hpp) */
+/* The privileged registers' fields the scanout reads (gs_registers.h) */
 #define SMODE1_LC(p) PGS_REG_FIELD((p)->smode1, 3, 7)
 #define SMODE1_CMOD(p) PGS_REG_FIELD((p)->smode1, 13, 2)
 #define SMODE1_CMOD_PROGRESSIVE 0u

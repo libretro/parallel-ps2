@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <vector>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 #include "shaders/data_structures.h"
 
 namespace RefCopyItems

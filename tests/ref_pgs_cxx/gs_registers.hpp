@@ -7,7 +7,7 @@
 
 #include <stdint.h>
 #include <string.h>
-#include "../../GSDepthAddress.h"
+#include "../../pcsx2/GS/GSDepthAddress.h"
 #include "pgs_copy.h"
 
 namespace ParallelGS

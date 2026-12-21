@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <algorithm>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 #include "pgs_util.h"
 #include "shaders/swizzle_utils.h"
 

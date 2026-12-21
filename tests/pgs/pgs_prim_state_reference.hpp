@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 
 namespace RefPrimState
 {

@@ -19,7 +19,7 @@
 #include <climits>
 #include <cassert>
 #include <vector>
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 #include "pgs_util.h"
 #include "pgs_scanout.h"
 #include "pgs_render_pass.h"

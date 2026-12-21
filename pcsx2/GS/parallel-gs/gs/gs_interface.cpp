@@ -182,7 +182,7 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 		field_context_cache = rr5_render_cache_create(field_display_width, field_display_mode);
 		if (!field_context_cache)
 			return false;
-		field_context_views.reset(new (std::nothrow) ContextState[2]);
+		field_context_views.reset(new (std::nothrow) ContextState[2]());
 		if (!field_context_views)
 			return false;
 		field_context_cache->view[0] = &field_context_views[0];
@@ -355,7 +355,7 @@ void GSInterface::flush_render_pass(pgs_flush_reason reason)
 			pgs_instance_sampling_rate(render_pass.field_aware_rendering ||
 			                           (super_sampled_textures && render_pass.tex_infos_has_super_samples),
 			                           pass.channel_shuffle, inst.z_feedback,
-			                           inst.z_write && inst.zbuf.desc.page(vram_size) == inst.frame.desc.page(vram_size),
+			                           inst.z_write && pgs_zbuf_bits_page(&inst.zbuf.desc, vram_size) == pgs_frame_bits_page(&inst.frame.desc, vram_size),
 			                           &pass.sampling_rate_x_log2, &pass.sampling_rate_y_log2);
 
 			pass.z_sensitive = inst.z_sensitive;
@@ -541,11 +541,13 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	rewrite_forwarded_clut_upload(ctx, upload, palette_width, palette_height);
 
 	PaletteUploadDescriptor &palette_desc = upload;
-	const Reg64<TEX0Bits> palette_tex0(palette_desc.tex0);
-	const Reg64<TEXCLUTBits> palette_texclut(palette_desc.texclut);
+	TEX0Reg palette_tex0;
+	palette_tex0.bits = palette_desc.tex0;
+	TEXCLUTReg palette_texclut;
+	palette_texclut.bits = palette_desc.texclut;
 	const uint32_t cpsm = uint32_t(palette_tex0.desc.CPSM);
-	bool csm2 = palette_tex0.desc.CSM == TEX0Bits::CSM_LAYOUT_LINE;
-	uint32_t x_offset = csm2 ? palette_texclut.desc.COU * TEX0Bits::COU_SCALE : 0;
+	bool csm2 = palette_tex0.desc.CSM == PGS_TEX0_CSM_LAYOUT_LINE;
+	uint32_t x_offset = csm2 ? palette_texclut.desc.COU * PGS_TEX0_COU_SCALE : 0;
 	uint32_t y_offset = csm2 ? palette_texclut.desc.COV : 0;
 	x_offset += palette_desc.csm2_x_bias;
 
@@ -640,7 +642,7 @@ void GSInterface::gather_kick_regs(pgs_kick_regs &g) const
 	g.ofy = render_pass.ofy;
 }
 
-void GSInterface::vertex_kick_xyz(Reg64<XYZBits> xyz)
+void GSInterface::vertex_kick_xyz(XYZReg xyz)
 {
 	pgs_kick_regs g;
 
@@ -655,7 +657,7 @@ void GSInterface::vertex_kick_xyz(Reg64<XYZBits> xyz)
 	vertex_queue.count++;
 }
 
-void GSInterface::vertex_kick_xyzf(Reg64<XYZFBits> xyzf, uint32_t packed_z, bool packed_ftoi4)
+void GSInterface::vertex_kick_xyzf(XYZFReg xyzf, uint32_t packed_z, bool packed_ftoi4)
 {
 	pgs_kick_regs g;
 
@@ -739,19 +741,19 @@ void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, pg
 
 void GSInterface::check_frame_buffer_state()
 {
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_FB_BIT))
 	{
-		assert(render_pass.instances[render_pass.current_instance].frame.desc.compat_for_memory(ctx.frame.desc, vram_size));
-		assert(render_pass.instances[render_pass.current_instance].zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
+		assert(pgs_frame_bits_compatible(&render_pass.instances[render_pass.current_instance].frame.desc, &ctx.frame.desc, vram_size));
+		assert(pgs_zbuf_bits_compatible(&render_pass.instances[render_pass.current_instance].zbuf.desc, &ctx.zbuf.desc, vram_size));
 		return;
 	}
 
 	RenderPassState::Instance *inst = &render_pass.instances[render_pass.current_instance];
-	bool fb_delta = !inst->frame.desc.compat_for_memory(ctx.frame.desc, vram_size);
-	bool z_delta = !inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size);
+	bool fb_delta = !pgs_frame_bits_compatible(&inst->frame.desc, &ctx.frame.desc, vram_size);
+	bool z_delta = !pgs_zbuf_bits_compatible(&inst->zbuf.desc, &ctx.zbuf.desc, vram_size);
 
 	if (render_pass.primitive_count && (fb_delta || (z_delta && inst->z_sensitive)))
 	{
@@ -767,8 +769,8 @@ void GSInterface::check_frame_buffer_state()
 			for (uint32_t instance = 0; instance < render_pass.num_instances; instance++)
 			{
 				RenderPassState::Instance &test_inst = render_pass.instances[instance];
-				if (test_inst.frame.desc.compat_for_memory(ctx.frame.desc, vram_size) &&
-				    (!test_inst.z_sensitive || test_inst.zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size)))
+				if (pgs_frame_bits_compatible(&test_inst.frame.desc, &ctx.frame.desc, vram_size) &&
+				    (!test_inst.z_sensitive || pgs_zbuf_bits_compatible(&test_inst.zbuf.desc, &ctx.zbuf.desc, vram_size)))
 				{
 					render_pass.current_instance = instance;
 					break;
@@ -826,8 +828,8 @@ void GSInterface::check_frame_buffer_state()
 	if (fb_delta || z_delta)
 		state_tracker.texflush_counter++;
 
-	assert(inst->frame.desc.compat_for_memory(ctx.frame.desc, vram_size));
-	assert(inst->zbuf.desc.compat_for_memory(ctx.zbuf.desc, vram_size));
+	assert(pgs_frame_bits_compatible(&inst->frame.desc, &ctx.frame.desc, vram_size));
+	assert(pgs_zbuf_bits_compatible(&inst->zbuf.desc, &ctx.zbuf.desc, vram_size));
 }
 
 uint32_t GSInterface::find_or_place_unique_state_vector(const StateVector &state)
@@ -904,7 +906,7 @@ uint32_t GSInterface::drawing_kick_update_state_vector()
 
 void GSInterface::update_texture_page_rects()
 {
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	StateTracker::StateTrackerTexture &tex = state_tracker.tex;
 	const uint32_t rect[4] = { tex.rect.x, tex.rect.y, tex.rect.width, tex.rect.height };
@@ -928,7 +930,7 @@ void GSInterface::texture_page_rects_read_safe_region()
 
 void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 {
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	pgs_page_rect rect;
 
@@ -947,7 +949,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 // render pass: the pass ends only if one of them was written in it.
 void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 {
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 	pgs_page_rect rect;
 
@@ -1068,7 +1070,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		return state_tracker.last_texture_index;
 	}
 
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
 
 	if (feedback_mode == FBFeedbackMode::Pixel)
@@ -1155,7 +1157,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	// - Preserving per sample data during blit passes, etc.
 	if (desc.rect.levels == 1 && (super_sampled_textures || super_sampled_copies) &&
 	    get_bits_per_pixel(desc.tex0.desc.PSM) >= 8 &&
-	    PRIMType(prim.desc.PRIM) == PRIMType::Sprite &&
+	    PRIMType(prim.desc.PRIM) == PGS_PRIMTYPE_SPRITE &&
 	    pgs_page_tracker_texture_may_super_sample(&tracker.t, &state_tracker.tex.page_rects[0]))
 	{
 		desc.samples = 1u << (sampling_rate_x_log2 + sampling_rate_y_log2);
@@ -1335,23 +1337,23 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 		                        1.0f / float(granite_image_width(info.texture_image, 0)),
 		                        1.0f / float(granite_image_height(info.texture_image, 0)) };
 
-		if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::CLAMP)
+		if (uint32_t(desc.clamp.desc.WMS) == PGS_CLAMP_CLAMP)
 		{
 			info.info.region.x = 0.0f;
 			info.info.region.z = float(granite_image_width(info.texture_image, 0)) - 1.0f;
 		}
-		else if (uint32_t(desc.clamp.desc.WMS) == CLAMPBits::REGION_CLAMP)
+		else if (uint32_t(desc.clamp.desc.WMS) == PGS_CLAMP_REGION_CLAMP)
 		{
 			info.info.region.x = float(uint32_t(desc.clamp.desc.MINU));
 			info.info.region.z = float(uint32_t(desc.clamp.desc.MAXU));
 		}
 
-		if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::CLAMP)
+		if (uint32_t(desc.clamp.desc.WMT) == PGS_CLAMP_CLAMP)
 		{
 			info.info.region.y = 0.0f;
 			info.info.region.w = float(granite_image_height(info.texture_image, 0)) - 1.0f;
 		}
-		else if (uint32_t(desc.clamp.desc.WMT) == CLAMPBits::REGION_CLAMP)
+		else if (uint32_t(desc.clamp.desc.WMT) == PGS_CLAMP_REGION_CLAMP)
 		{
 			info.info.region.y = float(uint32_t(desc.clamp.desc.MINV));
 			info.info.region.w = float(uint32_t(desc.clamp.desc.MAXV));
@@ -1456,7 +1458,7 @@ pgs_page_rect GSInterface::compute_fb_rect() const
 	assert(inst.bb.x <= inst.bb.z);
 	assert(inst.bb.y <= inst.bb.w);
 	/* (pgs_util.c) */
-	return pgs_compute_buffer_page_rect(inst.frame.desc.page(vram_size), &inst.bb, inst.fb_page_width_log2,
+	return pgs_compute_buffer_page_rect(pgs_frame_bits_page(&inst.frame.desc, vram_size), &inst.bb, inst.fb_page_width_log2,
 	                                    inst.fb_page_height_log2, inst.frame.desc.FBW, inst.frame.desc.PSM,
 	                                    inst.frame.desc.PSM);
 }
@@ -1468,9 +1470,9 @@ pgs_page_rect GSInterface::compute_z_rect() const
 	assert(inst.bb.x <= inst.bb.z);
 	assert(inst.bb.y <= inst.bb.w);
 	/* (pgs_util.c; the frame's FBW, as the depth buffer shares it) */
-	return pgs_compute_buffer_page_rect(inst.zbuf.desc.page(vram_size), &inst.bb, inst.z_page_width_log2,
+	return pgs_compute_buffer_page_rect(pgs_zbuf_bits_page(&inst.zbuf.desc, vram_size), &inst.bb, inst.z_page_width_log2,
 	                                    inst.z_page_height_log2, inst.frame.desc.FBW,
-	                                    inst.zbuf.desc.PSM | ZBUFBits::PSM_MSB, inst.zbuf.desc.PSM);
+	                                    inst.zbuf.desc.PSM | PGS_ZBUF_PSM_MSB, inst.zbuf.desc.PSM);
 }
 
 bool GSInterface::draw_is_degenerate()
@@ -1478,7 +1480,7 @@ bool GSInterface::draw_is_degenerate()
 	if (!get_and_clear_dirty_flag(STATE_DIRTY_DEGENERATE_BIT))
 		return state_tracker.degenerate_draw;
 
-	const Reg64<PRIMBits> &prim = registers.prim;
+	const PRIMReg &prim = registers.prim;
 	const ContextState &ctx = rendering_context(prim.desc.CTXT);
 	state_tracker.degenerate_draw = pgs_draw_is_degenerate(prim.bits, ctx.scissor.bits, ctx.test.bits,
 	                                                       ctx.frame.bits, ctx.zbuf.bits, ctx.alpha.bits) != 0;
@@ -1487,7 +1489,7 @@ bool GSInterface::draw_is_degenerate()
 
 bool GSInterface::state_is_z_sensitive() const
 {
-	const Reg64<PRIMBits> &prim = registers.prim;
+	const PRIMReg &prim = registers.prim;
 	const ContextState &ctx = rendering_context(prim.desc.CTXT);
 	/* (pgs_util.c) */
 	return pgs_state_is_z_sensitive(ctx.test.bits, ctx.zbuf.bits) != 0;
@@ -1505,7 +1507,7 @@ void GSInterface::update_color_feedback_state()
 	}
 
 	/* (pgs_feedback.c) */
-	const Reg64<PRIMBits> &prim = registers.prim;
+	const PRIMReg &prim = registers.prim;
 	const ContextState &ctx = rendering_context(prim.desc.CTXT);
 	const RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
 	pgs_feedback_input in;
@@ -1598,13 +1600,13 @@ extern "C" int lrps2_rrv_backdrop_pal(void);
 template <bool list_primitive, bool fan_primitive, bool quad, unsigned num_vertices>
 void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const VertexAttribute *derived_attr)
 {
-	Reg64<PRIMBits> &prim = registers.prim;
+	PRIMReg &prim = registers.prim;
 	if (field_display_width)
 	{
 		const ContextState &guest = registers.ctx[prim.desc.CTXT];
 		if (field_depth_spilled && (rr5_render_depth_target(guest.frame.bits) ||
 			(rr5_render_main(guest.frame.bits) && guest.test.desc.ZTE &&
-			(!guest.zbuf.desc.ZMSK || guest.test.desc.has_z_test()))))
+			(!guest.zbuf.desc.ZMSK || pgs_test_has_z_test(&guest.test.desc)))))
 			restore_rr5_wrapped_depth();
 		prepare_rr5_native_depth(0);
 	}
@@ -1754,7 +1756,7 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 			}
 		}
 		const uint64_t native_scissor = registers.ctx[prim.desc.CTXT].scissor.bits;
-		bool linear = ctx.tex1.desc.MMAG == TEX1Bits::LINEAR;
+		bool linear = ctx.tex1.desc.MMAG == PGS_TEX1_LINEAR;
 		if (rr5_render_sprite_axis_clipped(pos[0].pos.x, pos[1].pos.x, attr[0].uv.x, attr[1].uv.x,
 			1u << unsigned(ctx.tex0.desc.TW), linear, unsigned(native_scissor & 2047u),
 			unsigned((native_scissor >> 16) & 2047u), &x0, &x1) &&
@@ -1828,7 +1830,7 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 	const int32_t snap = render_pass.field_aware_rendering ? 0 :
 	                     (1 << int(PGS_SUBPIXEL_BITS - sampling_rate_y_log2)) - 1;
 	if (!pgs_prim_bb(&pos[0].pos, &pos[1].pos, &pos[2].pos, num_vertices == 3 ? 1 : 0, snap,
-	                 is_line || registers.prim.desc.enables_aa1(), &render_pass.scissor_lo.x,
+	                 is_line || pgs_prim_enables_aa1(&registers.prim.desc), &render_pass.scissor_lo.x,
 	                 &render_pass.scissor_hi.x, &pre_snap_lo.x, &pre_snap_hi.x, &bb.x))
 	{
 		rr5_render_restore_texture_state(&ctx.clamp.bits, saved_clamp, &ctx.tex1.bits, saved_tex1, &state_tracker.dirty_flags, STATE_DIRTY_TEX_BIT | STATE_DIRTY_PRIM_TEMPLATE_BIT | STATE_DIRTY_FEEDBACK_BIT, atlas_changed);
@@ -2110,31 +2112,31 @@ void GSInterface::drawing_kick(bool adc)
 	// constexpr dispatch
 	switch (PRIM)
 	{
-	case PRIMType::Point:
+	case PGS_PRIMTYPE_POINT:
 		drawing_kick_primitive<true, false, true, 1>(adc);
 		break;
 
-	case PRIMType::LineList:
+	case PGS_PRIMTYPE_LINE_LIST:
 		drawing_kick_primitive<true, false, false, 2>(adc);
 		break;
 
-	case PRIMType::LineStrip:
+	case PGS_PRIMTYPE_LINE_STRIP:
 		drawing_kick_primitive<false, false, false, 2>(adc);
 		break;
 
-	case PRIMType::TriangleList:
+	case PGS_PRIMTYPE_TRIANGLE_LIST:
 		drawing_kick_primitive<true, false, false, 3>(adc);
 		break;
 
-	case PRIMType::TriangleStrip:
+	case PGS_PRIMTYPE_TRIANGLE_STRIP:
 		drawing_kick_primitive<false, false, false, 3>(adc);
 		break;
 
-	case PRIMType::TriangleFan:
+	case PGS_PRIMTYPE_TRIANGLE_FAN:
 		drawing_kick_primitive<false, true, false, 3>(adc);
 		break;
 
-	case PRIMType::Sprite:
+	case PGS_PRIMTYPE_SPRITE:
 		drawing_kick_primitive<true, false, true, 2>(adc);
 		break;
 
@@ -2172,7 +2174,8 @@ void GSInterface::a_d_TEX2(uint64_t payload)
 	ContextState &ctx = registers.ctx[CTX];
 	TEX0Bits &preserve = ctx.tex0.desc;
 
-	Reg64<TEX0Bits> tex0{payload};
+	TEX0Reg tex0;
+	tex0.bits = payload;
 	tex0.desc.TBP0 = preserve.TBP0;
 	tex0.desc.TBW = preserve.TBW;
 	tex0.desc.TW = preserve.TW;
@@ -2508,35 +2511,35 @@ void GSInterface::update_draw_handler()
 {
 	switch (PRIMType(registers.prim.desc.PRIM))
 	{
-	case PRIMType::Point:
+	case PGS_PRIMTYPE_POINT:
 		draw_handler = &GSInterface::drawing_kick_primitive<true, false, true, 1>;
 		break;
 
-	case PRIMType::LineList:
+	case PGS_PRIMTYPE_LINE_LIST:
 		draw_handler = &GSInterface::drawing_kick_primitive<true, false, false, 2>;
 		break;
 
-	case PRIMType::LineStrip:
+	case PGS_PRIMTYPE_LINE_STRIP:
 		draw_handler = &GSInterface::drawing_kick_primitive<false, false, false, 2>;
 		break;
 
-	case PRIMType::TriangleList:
+	case PGS_PRIMTYPE_TRIANGLE_LIST:
 		draw_handler = &GSInterface::drawing_kick_primitive<true, false, false, 3>;
 		break;
 
-	case PRIMType::TriangleStrip:
+	case PGS_PRIMTYPE_TRIANGLE_STRIP:
 		draw_handler = &GSInterface::drawing_kick_primitive<false, false, false, 3>;
 		break;
 
-	case PRIMType::TriangleFan:
+	case PGS_PRIMTYPE_TRIANGLE_FAN:
 		draw_handler = &GSInterface::drawing_kick_primitive<false, true, false, 3>;
 		break;
 
-	case PRIMType::Sprite:
+	case PGS_PRIMTYPE_SPRITE:
 		draw_handler = &GSInterface::drawing_kick_primitive<true, false, true, 2>;
 		break;
 
-	case PRIMType::Invalid:
+	case PGS_PRIMTYPE_INVALID:
 		draw_handler = &GSInterface::drawing_kick_invalid;
 		break;
 	}
@@ -2581,10 +2584,10 @@ void GSInterface::update_optimized_gif_handler(uint32_t path)
 		&GSInterface::packed_UVRGBAXYZ<true, PRIMType(7), 1>,
 		&GSInterface::packed_STXYZSTRGBAXYZ_sprite<true>,
 		&GSInterface::packed_STXYZSTRGBAXYZ_sprite<false>,
-		&GSInterface::packed_STQRGBAXYZ<false, PRIMType::LineList, 2>,
-		&GSInterface::packed_STQRGBAXYZ<true, PRIMType::LineList, 2>,
-		&GSInterface::packed_STQRGBAXYZ<false, PRIMType::TriangleList, 3>,
-		&GSInterface::packed_STQRGBAXYZ<true, PRIMType::TriangleList, 3>,
+		&GSInterface::packed_STQRGBAXYZ<false, PGS_PRIMTYPE_LINE_LIST, 2>,
+		&GSInterface::packed_STQRGBAXYZ<true, PGS_PRIMTYPE_LINE_LIST, 2>,
+		&GSInterface::packed_STQRGBAXYZ<false, PGS_PRIMTYPE_TRIANGLE_LIST, 3>,
+		&GSInterface::packed_STQRGBAXYZ<true, PGS_PRIMTYPE_TRIANGLE_LIST, 3>,
 		&GSInterface::packed_ADONLY<16>,
 		&GSInterface::packed_ADONLY<1>,
 		&GSInterface::packed_ADONLY<2>,
@@ -2612,7 +2615,8 @@ void GSInterface::update_optimized_gif_handler(uint32_t path)
 
 void GSInterface::a_d_PRIM(uint64_t payload)
 {
-	Reg64<PRIMBits> prim(payload);
+	PRIMReg prim;
+	prim.bits = payload;
 	bool prim_delta = registers.prim.desc.PRIM != prim.desc.PRIM;
 
 	if (registers.prmodecont.desc.AC)
@@ -2683,13 +2687,17 @@ void GSInterface::a_d_UV(uint64_t payload)
 
 void GSInterface::a_d_XYZF2(uint64_t payload)
 {
-	vertex_kick_xyzf(payload);
+	XYZFReg xyzf;
+	xyzf.bits = payload;
+	vertex_kick_xyzf(xyzf);
 	drawing_kick(false);
 }
 
 void GSInterface::a_d_XYZ2(uint64_t payload)
 {
-	vertex_kick_xyz(payload);
+	XYZReg xyz;
+	xyz.bits = payload;
+	vertex_kick_xyz(xyz);
 	drawing_kick(false);
 }
 
@@ -2730,13 +2738,17 @@ void GSInterface::a_d_FOG(uint64_t payload)
 
 void GSInterface::a_d_XYZF3(uint64_t payload)
 {
-	vertex_kick_xyzf(payload);
+	XYZFReg xyzf;
+	xyzf.bits = payload;
+	vertex_kick_xyzf(xyzf);
 	drawing_kick(true);
 }
 
 void GSInterface::a_d_XYZ3(uint64_t payload)
 {
-	vertex_kick_xyz(payload);
+	XYZReg xyz;
+	xyz.bits = payload;
+	vertex_kick_xyz(xyz);
 	drawing_kick(true);
 }
 
@@ -2785,7 +2797,8 @@ void GSInterface::a_d_PRMODE(uint64_t payload)
 {
 	if (!registers.prmodecont.desc.AC)
 	{
-		Reg64<PRIMBits> prim{payload};
+		PRIMReg prim;
+		prim.bits = payload;
 		prim.desc.PRIM = registers.prim.desc.PRIM;
 
 		if (registers.prim.desc.CTXT != prim.desc.CTXT)
@@ -3112,7 +3125,7 @@ void GSInterface::packed_XYZF(const void *words)
 	const PackedXYZFBits &xyzf = *static_cast<const PackedXYZFBits *>(words);
 	bool adc = ADC || xyzf.ADC;
 
-	Reg64<XYZFBits> bits = {};
+	XYZFReg bits = {};
 	bits.desc.X = xyzf.X;
 	bits.desc.Y = xyzf.Y;
 	bits.desc.Z = xyzf.Z;
@@ -3130,7 +3143,7 @@ void GSInterface::packed_XYZ(const void *words)
 	const PackedXYZBits &xyz = *static_cast<const PackedXYZBits *>(words);
 	bool adc = ADC || xyz.ADC;
 
-	Reg64<XYZBits> bits = {};
+	XYZReg bits = {};
 	bits.desc.X = xyz.X;
 	bits.desc.Y = xyz.Y;
 	bits.desc.Z = xyz.Z;
@@ -3147,7 +3160,7 @@ void GSInterface::packed_XYZ(const void *words)
 	if (FOG)
 	{
 		const PackedXYZFBits &xyzf = *static_cast<const PackedXYZFBits *>(words);
-		Reg64<XYZFBits> bits = {};
+		XYZFReg bits = {};
 		bits.desc.X = xyzf.X;
 		bits.desc.Y = xyzf.Y;
 		bits.desc.Z = xyzf.Z;
@@ -3160,7 +3173,7 @@ void GSInterface::packed_XYZ(const void *words)
 	else
 	{
 		const PackedXYZBits &xyz = *static_cast<const PackedXYZBits *>(words);
-		Reg64<XYZBits> bits = {};
+		XYZReg bits = {};
 		bits.desc.X = xyz.X;
 		bits.desc.Y = xyz.Y;
 		bits.desc.Z = xyz.Z;
@@ -3206,10 +3219,10 @@ void GSInterface::packed_STXYZSTRGBAXYZ_sprite(const void *words_, uint32_t num_
 	for (uint32_t i = 0; i < num_sprites; i++, words += 80)
 	{
 		packed_ST(words + 0);
-		packed_XYZ<false, FOG, PRIMType::Sprite>(words + 16);
+		packed_XYZ<false, FOG, PGS_PRIMTYPE_SPRITE>(words + 16);
 		packed_ST(words + 32);
 		packed_RGBAQ(words + 48);
-		packed_XYZ<false, FOG, PRIMType::Sprite>(words + 64);
+		packed_XYZ<false, FOG, PGS_PRIMTYPE_SPRITE>(words + 64);
 	}
 }
 
@@ -3234,33 +3247,33 @@ void GSInterface::setup_handlers()
 #include "gs_register_addr.h"
 #undef DECL_REG
 
-	reglist_handlers[int(GIFAddr::PRIM)] = &GSInterface::a_d_PRIM;
-	reglist_handlers[int(GIFAddr::RGBAQ)] = &GSInterface::a_d_RGBAQ;
-	reglist_handlers[int(GIFAddr::ST)] = &GSInterface::a_d_ST;
-	reglist_handlers[int(GIFAddr::UV)] = &GSInterface::a_d_UV;
-	reglist_handlers[int(GIFAddr::XYZF2)] = &GSInterface::a_d_XYZF2;
-	reglist_handlers[int(GIFAddr::XYZ2)] = &GSInterface::a_d_XYZ2;
-	reglist_handlers[int(GIFAddr::TEX0_1)] = &GSInterface::a_d_TEX0_1;
-	reglist_handlers[int(GIFAddr::TEX0_2)] = &GSInterface::a_d_TEX0_2;
-	reglist_handlers[int(GIFAddr::CLAMP_1)] = &GSInterface::a_d_CLAMP_1;
-	reglist_handlers[int(GIFAddr::CLAMP_2)] = &GSInterface::a_d_CLAMP_2;
-	reglist_handlers[int(GIFAddr::FOG)] = &GSInterface::a_d_FOG;
-	reglist_handlers[int(GIFAddr::XYZF3)] = &GSInterface::a_d_XYZF3;
-	reglist_handlers[int(GIFAddr::XYZ3)] = &GSInterface::a_d_XYZ3;
+	reglist_handlers[int(PGS_GIFADDR_PRIM)] = &GSInterface::a_d_PRIM;
+	reglist_handlers[int(PGS_GIFADDR_RGBAQ)] = &GSInterface::a_d_RGBAQ;
+	reglist_handlers[int(PGS_GIFADDR_ST)] = &GSInterface::a_d_ST;
+	reglist_handlers[int(PGS_GIFADDR_UV)] = &GSInterface::a_d_UV;
+	reglist_handlers[int(PGS_GIFADDR_XYZF2)] = &GSInterface::a_d_XYZF2;
+	reglist_handlers[int(PGS_GIFADDR_XYZ2)] = &GSInterface::a_d_XYZ2;
+	reglist_handlers[int(PGS_GIFADDR_TEX0_1)] = &GSInterface::a_d_TEX0_1;
+	reglist_handlers[int(PGS_GIFADDR_TEX0_2)] = &GSInterface::a_d_TEX0_2;
+	reglist_handlers[int(PGS_GIFADDR_CLAMP_1)] = &GSInterface::a_d_CLAMP_1;
+	reglist_handlers[int(PGS_GIFADDR_CLAMP_2)] = &GSInterface::a_d_CLAMP_2;
+	reglist_handlers[int(PGS_GIFADDR_FOG)] = &GSInterface::a_d_FOG;
+	reglist_handlers[int(PGS_GIFADDR_XYZF3)] = &GSInterface::a_d_XYZF3;
+	reglist_handlers[int(PGS_GIFADDR_XYZ3)] = &GSInterface::a_d_XYZ3;
 
-	packed_handlers[int(GIFAddr::PRIM)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_PRIM>;
-	packed_handlers[int(GIFAddr::RGBAQ)] = &GSInterface::packed_RGBAQ;
-	packed_handlers[int(GIFAddr::ST)] = &GSInterface::packed_ST;
-	packed_handlers[int(GIFAddr::UV)] = &GSInterface::packed_UV;
-	packed_handlers[int(GIFAddr::TEX0_1)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_TEX0_1>;
-	packed_handlers[int(GIFAddr::TEX0_2)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_TEX0_2>;
-	packed_handlers[int(GIFAddr::CLAMP_1)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_CLAMP_1>;
-	packed_handlers[int(GIFAddr::CLAMP_2)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_CLAMP_2>;
-	packed_handlers[int(GIFAddr::FOG)] = &GSInterface::packed_FOG;
-	packed_handlers[int(GIFAddr::XYZF2)] = &GSInterface::packed_XYZF<false>;
-	packed_handlers[int(GIFAddr::XYZ2)] = &GSInterface::packed_XYZ<false>;
-	packed_handlers[int(GIFAddr::XYZF3)] = &GSInterface::packed_XYZF<true>;
-	packed_handlers[int(GIFAddr::XYZ3)] = &GSInterface::packed_XYZ<true>;
+	packed_handlers[int(PGS_GIFADDR_PRIM)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_PRIM>;
+	packed_handlers[int(PGS_GIFADDR_RGBAQ)] = &GSInterface::packed_RGBAQ;
+	packed_handlers[int(PGS_GIFADDR_ST)] = &GSInterface::packed_ST;
+	packed_handlers[int(PGS_GIFADDR_UV)] = &GSInterface::packed_UV;
+	packed_handlers[int(PGS_GIFADDR_TEX0_1)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_TEX0_1>;
+	packed_handlers[int(PGS_GIFADDR_TEX0_2)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_TEX0_2>;
+	packed_handlers[int(PGS_GIFADDR_CLAMP_1)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_CLAMP_1>;
+	packed_handlers[int(PGS_GIFADDR_CLAMP_2)] = &GSInterface::packed_a_d_forward<&GSInterface::a_d_CLAMP_2>;
+	packed_handlers[int(PGS_GIFADDR_FOG)] = &GSInterface::packed_FOG;
+	packed_handlers[int(PGS_GIFADDR_XYZF2)] = &GSInterface::packed_XYZF<false>;
+	packed_handlers[int(PGS_GIFADDR_XYZ2)] = &GSInterface::packed_XYZ<false>;
+	packed_handlers[int(PGS_GIFADDR_XYZF3)] = &GSInterface::packed_XYZF<true>;
+	packed_handlers[int(PGS_GIFADDR_XYZ3)] = &GSInterface::packed_XYZ<true>;
 }
 
 void *GSInterface::map_vram_write(size_t offset, size_t size)
@@ -3378,7 +3391,7 @@ void GSInterface::write_register(RegisterAddr addr, uint64_t payload)
 template <int count>
 void GSInterface::packed_ADONLY(const void *words, uint32_t num_loops)
 {
-	const Reg128<PackedADBits> *ad = static_cast<const Reg128<PackedADBits> *>(words);
+	const PackedADReg *ad = static_cast<const PackedADReg *>(words);
 	for (uint32_t i = 0; i < num_loops; i++)
 		for (int j = 0; j < count; j++, ad++)
 			write_register(RegisterAddr(ad->desc.ADDR), ad->desc.data);
@@ -3408,7 +3421,7 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
 		if (needs_gif_tag)
 		{
 			path.tag = qwords[i];
-			if (path.tag.FLG == GIFTagBits::PACKED && path.tag.PRE != 0 && path.tag.NLOOP)
+			if (path.tag.FLG == PGS_GIFTAG_PACKED && path.tag.PRE != 0 && path.tag.NLOOP)
 			{
 				// Set PRIM register.
 				a_d_PRIM(path.tag.PRIM);
@@ -3437,15 +3450,15 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
 				i += nloops_to_run * nreg;
 				path.loop += nloops_to_run;
 			}
-			else if (path.tag.FLG == GIFTagBits::PACKED)
+			else if (path.tag.FLG == PGS_GIFTAG_PACKED)
 			{
 				uint32_t addr = uint32_t(path.tag.REGS >> (4 * path.reg)) & 0xf;
 				path.reg++;
 
-				if (GIFAddr(addr) == GIFAddr::A_D)
+				if (GIFAddr(addr) == PGS_GIFADDR_A_D)
 				{
 					PROFILE_SCOPE(ZONE_GS_REGWRITE);
-					const Reg128<PackedADBits> *ad = reinterpret_cast<const Reg128<PackedADBits> *>(&qwords[i]);
+					const PackedADReg *ad = reinterpret_cast<const PackedADReg *>(&qwords[i]);
 					write_register(RegisterAddr(ad->desc.ADDR), ad->desc.data);
 				}
 				else
@@ -3460,7 +3473,7 @@ void GSInterface::gif_transfer(uint32_t path_index, const void *data, size_t siz
 					path.reg = 0;
 				}
 			}
-			else if (path.tag.FLG == GIFTagBits::REGLIST)
+			else if (path.tag.FLG == PGS_GIFTAG_REGLIST)
 			{
 				// Number of 128-bit words is ceil(NLOOP * NREG / 2).
 				// Loops can be tightly packed if NREG is odd.
@@ -3637,13 +3650,13 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	const Vulkan::Image *promoted2 = nullptr;
 	if (priv_registers.pmode.EN1)
 	{
-		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb1.page(vram_size));
+		PromotedBackbuffer *promoted = find_promoted_backbuffer(pgs_dispfb_bits_page(&priv_registers.dispfb1, vram_size));
 		promoted1 = promoted ? promoted->img.get() : nullptr;
 	}
 
 	if (priv_registers.pmode.EN2)
 	{
-		PromotedBackbuffer *promoted = find_promoted_backbuffer(priv_registers.dispfb2.page(vram_size));
+		PromotedBackbuffer *promoted = find_promoted_backbuffer(pgs_dispfb_bits_page(&priv_registers.dispfb2, vram_size));
 		promoted2 = promoted ? promoted->img.get() : nullptr;
 	}
 
@@ -3664,7 +3677,7 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	                                    sampling_rate_y_log2 &&
 	                                    priv_registers.smode2.FFMD &&
 	                                    priv_registers.smode2.INT &&
-	                                    priv_registers.smode1.CMOD != SMODE1Bits::CMOD_PROGRESSIVE;
+	                                    priv_registers.smode1.CMOD != PGS_SMODE1_CMOD_PROGRESSIVE;
 	if (info.fields_shown_whole && sampling_rate_y_log2 && !priv_registers.smode2.INT)
 		render_pass.field_aware_rendering = true;
 
@@ -3723,9 +3736,9 @@ ScanoutResult GSInterface::vsync(const VSyncInfo &info_)
 	if (hacks.backbuffer_promotion && result.image)
 	{
 		if (priv_registers.pmode.EN1)
-			register_backbuffer_promotion_fbp(priv_registers.dispfb1.page(vram_size));
+			register_backbuffer_promotion_fbp(pgs_dispfb_bits_page(&priv_registers.dispfb1, vram_size));
 		if (priv_registers.pmode.EN2)
-			register_backbuffer_promotion_fbp(priv_registers.dispfb2.page(vram_size));
+			register_backbuffer_promotion_fbp(pgs_dispfb_bits_page(&priv_registers.dispfb2, vram_size));
 	}
 
 	// Restore FFMD state.

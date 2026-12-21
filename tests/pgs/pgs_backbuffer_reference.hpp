@@ -12,7 +12,7 @@
 #include <vector>
 #include <algorithm>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 #include "shaders/data_structures.h"
 #include "pgs_vertex_kernels.h"
 

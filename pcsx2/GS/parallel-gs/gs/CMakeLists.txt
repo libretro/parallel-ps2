@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: LGPL-3.0+
 
 add_library(parallel-gs STATIC
-        gs_registers.hpp
+        gs_registers.h
         gs_register_addr.h
         gs_interface.cpp gs_interface.hpp
         pgs_util.c pgs_util.h pgs_feedback.c pgs_feedback.h pgs_palette_memo.c pgs_palette_memo.h pgs_clut.c pgs_clut.h pgs_prim_state.c pgs_prim_state.h pgs_texture_policy.c pgs_texture_policy.h pgs_prim_raster.h pgs_rr5_backdrop.c pgs_rr5_backdrop.h pgs_backbuffer.c pgs_backbuffer.h pgs_scanout.c pgs_scanout.h pgs_dispatch.c pgs_dispatch.h pgs_bind.c pgs_bind.h pgs_scratch.c pgs_scratch.h pgs_upload_queue.c pgs_upload_queue.h

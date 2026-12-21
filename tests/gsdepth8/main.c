@@ -6,9 +6,7 @@
 #include "GS/GSDrawQuery.h"
 #include "GS/GSUtil.h"
 #include "GS/GSTransfer.h"
-#ifdef __cplusplus
-#include "GS/parallel-gs/gs/gs_registers.hpp"
-#endif
+#include "GS/parallel-gs/gs/gs_registers.h"
 static unsigned checks, failures;
 static GSPixelOffset4 entries[GS_PO4_POOL];
 #define CHECK(c) do { checks++; if (!(c)) { failures++; if (failures < 10) \
@@ -233,18 +231,21 @@ int main(void)
   CHECK(gs_depth_compatible_decode(z.U32[0], z.U32[0] ^ 512u, VM_SIZE));
   CHECK(!gs_depth_compatible_decode(z.U32[0], z.U32[0] ^ 512u, 2u * VM_SIZE));
   CHECK(!gs_depth_compatible_decode(z.U32[0], z.U32[0] ^ 0x01000000u, VM_SIZE));
-#ifdef __cplusplus
   {
-   ParallelGS::Reg64<ParallelGS::ZBUFBits> a(z.U64), b(z.U64 ^ 512u);
+#ifdef __cplusplus
+   using namespace ParallelGS;
+#endif
+   ZBUFReg a, b;
+   a.bits = z.U64;
+   b.bits = z.U64 ^ 512u;
    CHECK(sizeof(a) == 8 && a.desc.ZBP == p);
-   CHECK(a.desc.page(VM_SIZE) == p && a.desc.page(2u * VM_SIZE) == p + 512);
-   CHECK(a.desc.compat_for_memory(b.desc, VM_SIZE));
-   CHECK(!a.desc.compat_for_memory(b.desc, 2u * VM_SIZE));
+   CHECK(pgs_zbuf_bits_page(&a.desc, VM_SIZE) == p && pgs_zbuf_bits_page(&a.desc, 2u * VM_SIZE) == p + 512);
+   CHECK(pgs_zbuf_bits_compatible(&a.desc, &b.desc, VM_SIZE));
+   CHECK(!pgs_zbuf_bits_compatible(&a.desc, &b.desc, 2u * VM_SIZE));
    b.bits = a.bits ^ ((u64)1 << 32);
-   CHECK(a.desc.compat_for_memory(b.desc, 2u * VM_SIZE));
+   CHECK(pgs_zbuf_bits_compatible(&a.desc, &b.desc, 2u * VM_SIZE));
    CHECK(a.bits == z.U64);
   }
-#endif
  }
  register_writes();
  tables(PSMZ32, 10); tables(PSMZ32, 32);

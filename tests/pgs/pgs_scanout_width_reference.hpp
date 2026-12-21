@@ -10,7 +10,7 @@
 #include <math.h>
 #include <cmath>
 #include "common.h"
-#include "gs_registers.hpp"
+#include "../ref_pgs_cxx/gs_registers.hpp"
 
 namespace RefScanoutWidth
 {

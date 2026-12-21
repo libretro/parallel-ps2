@@ -5,7 +5,7 @@
 
 /* A VRAM transfer as the renderer queues it: BITBLTBUF, TRXPOS, TRXREG
  * and TRXDIR (their fields as the GS lays them out, and their 64 bits)
- * and the host's data for a host transfer. gs_registers.hpp's
+ * and the host's data for a host transfer. gs_registers.h's
  * BITBLTBUFBits, TRXPOSBits, TRXREGBits and TRXDIRBits are these, and
  * the renderer's CopyDescriptor is pgs_copy_descriptor. MSVC C89. */
 

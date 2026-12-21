@@ -7,7 +7,7 @@
 
 #include "pgs_page_tracker.h"
 #include "pgs_renderer.h"
-#include "gs_registers.hpp"
+#include "gs_registers.h"
 #include "pgs_feedback.h"
 #include "pgs_palette_memo.h"
 #include "granite_device.hpp"
@@ -24,6 +24,16 @@
 
 namespace ParallelGS
 {
+/* A register as its 64 bits, for the C (pgs_util.c and friends) */
+template <typename T>
+static inline uint64_t pgs_reg_bits(const T &reg)
+{
+	static_assert(sizeof(T) == sizeof(uint64_t) && std::is_trivially_copyable<T>::value, "a register is 64 bits");
+	uint64_t bits;
+	memcpy(&bits, &reg, sizeof(bits));
+	return bits;
+}
+
 /* A vsync's picture, its image a handle (pgs_scanout_result's otherwise). */
 struct ScanoutResult
 {
@@ -62,12 +72,12 @@ typedef pgs_texture_rect TexRect;
 /* pgs_texture_descriptor, its registers typed */
 struct TextureDescriptor
 {
-	Reg64<TEX0Bits> tex0;
-	Reg64<TEX1Bits> tex1;
-	Reg64<MIPTBPBits> miptbp1_3;
-	Reg64<MIPTBPBits> miptbp4_6;
-	Reg64<TEXABits> texa;
-	Reg64<CLAMPBits> clamp;
+	TEX0Reg tex0;
+	TEX1Reg tex1;
+	MIPTBPReg miptbp1_3;
+	MIPTBPReg miptbp4_6;
+	TEXAReg texa;
+	CLAMPReg clamp;
 	uint32_t palette_bank;
 	uint32_t samples;
 	uint32_t latest_palette_bank; // Purely for debug, so we can observe CLUT memoization.
@@ -127,18 +137,18 @@ enum class SuperSampling
 
 struct ContextState
 {
-	Reg64<TEX0Bits> tex0;
-	Reg64<TEX1Bits> tex1;
-	Reg64<CLAMPBits> clamp;
-	Reg64<XYOFFSETBits> xyoffset;
-	Reg64<MIPTBPBits> miptbl_1_3;
-	Reg64<MIPTBPBits> miptbl_4_6;
-	Reg64<SCISSORBits> scissor;
-	Reg64<ALPHABits> alpha;
-	Reg64<TESTBits> test;
-	Reg64<FBABits> fba;
-	Reg64<FRAMEBits> frame;
-	Reg64<ZBUFBits> zbuf;
+	TEX0Reg tex0;
+	TEX1Reg tex1;
+	CLAMPReg clamp;
+	XYOFFSETReg xyoffset;
+	MIPTBPReg miptbl_1_3;
+	MIPTBPReg miptbl_4_6;
+	SCISSORReg scissor;
+	ALPHAReg alpha;
+	TESTReg test;
+	FBAReg fba;
+	FRAMEReg frame;
+	ZBUFReg zbuf;
 };
 static_assert(sizeof(ContextState) == 96 && offsetof(ContextState, tex0) == 0 &&
               offsetof(ContextState, clamp) == 16 && offsetof(ContextState, xyoffset) == 24 &&
@@ -148,24 +158,24 @@ static_assert(sizeof(ContextState) == 96 && offsetof(ContextState, tex0) == 0 &&
 struct RegisterState
 {
 	ContextState ctx[2];
-	Reg64<PRIMBits> prim;
-	Reg64<RGBAQBits> rgbaq;
-	Reg64<STBits> st;
-	Reg64<UVBits> uv;
-	Reg64<FOGBits> fog;
-	Reg64<PRMODECONTBits> prmodecont;
-	Reg64<TEXCLUTBits> texclut;
-	Reg64<TEXABits> texa;
-	Reg64<FOGCOLBits> fogcol;
-	Reg64<DIMXBits> dimx;
-	Reg64<DTHEBits> dthe;
-	Reg64<COLCLAMPBits> colclamp;
-	Reg64<PABEBits> pabe;
-	Reg64<BITBLTBUFBits> bitbltbuf;
-	Reg64<TRXPOSBits> trxpos;
-	Reg64<TRXREGBits> trxreg;
-	Reg64<TRXDIRBits> trxdir;
-	Reg64<SCANMSKBits> scanmsk;
+	PRIMReg prim;
+	RGBAQReg rgbaq;
+	STReg st;
+	UVReg uv;
+	FOGReg fog;
+	PRMODECONTReg prmodecont;
+	TEXCLUTReg texclut;
+	TEXAReg texa;
+	FOGCOLReg fogcol;
+	DIMXReg dimx;
+	DTHEReg dthe;
+	COLCLAMPReg colclamp;
+	PABEReg pabe;
+	BITBLTBUFReg bitbltbuf;
+	TRXPOSReg trxpos;
+	TRXREGReg trxreg;
+	TRXDIRReg trxdir;
+	SCANMSKReg scanmsk;
 	// XYZ and XYZF are consumed inline in vertex kick.
 
 	float internal_q = 1.0f;
@@ -402,11 +412,7 @@ public:
 	template <typename T>
 	void write_register(RegisterAddr addr, const T &t)
 	{
-		static_assert(std::is_pod<T>::value &&
-		              sizeof(T) == sizeof(uint64_t), "Type is not 64-bit POD union");
-
-		Reg64<T> reg{t};
-		write_register(addr, reg.bits);
+		write_register(addr, pgs_reg_bits(t));
 	}
 
 	void *map_vram_write(size_t offset, size_t size);
@@ -596,8 +602,8 @@ private:
 		struct Instance
 		{
 			ivec4 bb = { INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN };
-			Reg64<FRAMEBits> frame = {};
-			Reg64<ZBUFBits> zbuf = {};
+			FRAMEReg frame = {};
+			ZBUFReg zbuf = {};
 			uint32_t color_write_mask = 0;
 			bool z_sensitive = false;
 			bool z_write = false;
@@ -673,8 +679,8 @@ private:
 
 	void shift_vertex_queue();
 	void gather_kick_regs(::pgs_kick_regs &g) const;
-	void vertex_kick_xyz(Reg64<XYZBits> xyz);
-	void vertex_kick_xyzf(Reg64<XYZFBits> xyzf, uint32_t packed_z = 0, bool packed_ftoi4 = false);
+	void vertex_kick_xyz(XYZReg xyz);
+	void vertex_kick_xyzf(XYZFReg xyzf, uint32_t packed_z = 0, bool packed_ftoi4 = false);
 	template <bool ADC> void packed_XYZF(const void *words);
 	template <bool ADC> void packed_XYZ(const void *words);
 	template <bool ADC, bool FOG, PRIMType PRIM> void packed_XYZ(const void *words);
