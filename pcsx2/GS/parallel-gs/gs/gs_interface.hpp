@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "page_tracker.hpp"
+#include "pgs_page_tracker.h"
 #include "gs_renderer.hpp"
 #include "gs_registers.hpp"
 #include "pgs_feedback.h"
@@ -329,7 +329,7 @@ public:
 
 private:
 	friend struct PageTrackerHostGlue;
-	void flush(PageTrackerFlushFlags flags, FlushReason reason);
+	void flush(uint32_t flags, pgs_flush_reason reason);
 	void sync_host_vram_page(uint32_t page_index, uint32_t block_mask);
 	void sync_vram_host_page(uint32_t page_index);
 	void sync_shadow_page(uint32_t page_index);
@@ -337,13 +337,21 @@ private:
 	void forget_in_render_pass_memoization();
 	void recycle_image_handle(Vulkan::ImageHandle image);
 	void forget_short_term_textures();
-	void flush_render_pass(FlushReason reason);
+	void flush_render_pass(pgs_flush_reason reason);
 	uint64_t query_timeline();
 
 	void mark_texture_state_dirty();
 	void mark_texture_state_dirty_with_flush();
 
-	PageTracker tracker;
+	/* (the page tracker, let go after the renderer: pgs_page_tracker.c) */
+	struct Tracker
+	{
+		explicit Tracker(GSInterface &cb);
+		~Tracker();
+		Tracker(const Tracker &) = delete;
+		void operator=(const Tracker &) = delete;
+		pgs_page_tracker t;
+	} tracker;
 	GSRenderer renderer;
 	uint32_t vram_size = 0;
 	uint32_t field_display_width = 0;
@@ -626,7 +634,7 @@ private:
 
 		struct StateTrackerTexture
 		{
-			PageRect page_rects[7];
+			pgs_page_rect page_rects[7];
 			TexRect rect;
 			pgs_texture_level levels[7];
 		} tex = {};
@@ -698,8 +706,8 @@ private:
 	void rewrite_forwarded_clut_upload(const ContextState &ctx, pgs_palette_upload &upload,
 	                                   uint32_t &palette_width, uint32_t &palette_height);
 
-	PageRect compute_fb_rect() const;
-	PageRect compute_z_rect() const;
+	pgs_page_rect compute_fb_rect() const;
+	pgs_page_rect compute_z_rect() const;
 
 	GIFPath paths[4] = {};
 	void a_d_HWREG_multi(const uint64_t *payload, size_t count);

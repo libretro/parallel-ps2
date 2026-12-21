@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Granite's reflection of a paraLLEl-GS SPIR-V module: the 348-byte
-# ResourceLayout record shaders/slangmosh.hpp keeps beside each module
+# ResourceLayout record shaders/slangmosh.c keeps beside each module
 # (magic "GRA" and version 7, then four DescriptorSetLayouts and the
 # input, output, push constant, spec constant and bindless masks).
 #
@@ -187,9 +187,9 @@ def bank_modules(path):
     import re
     text = open(path).read()
     words = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{8})u", text[:text.index("reflection_bank")])]
-    rbytes = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2}),", text[text.index("reflection_bank"):text.index("template <typename Program")]))
+    rbytes = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2}),", text[text.index("reflection_bank"):text.index("static int pgs_bank_usable")]))
     mods = []
-    for m in re.finditer(r"layout\.unserialize\(reflection_bank \+ (\d+), (\d+)\);\s*this->(\S+) = device\.request_\w+\(spirv_bank \+ (\d+), (\d+),", text):
+    for m in re.finditer(r"pgs_bank_layout\(&layout, reflection_bank \+ (\d+), (\d+)\);\s*s->(\S+) = pgs_bank_\w+\(spirv_bank \+ (\d+), (\d+),", text):
         roff, rsize, name, off, size = int(m.group(1)), int(m.group(2)), m.group(3), int(m.group(4)), int(m.group(5))
         mods.append((name, words[off:off + size // 4], rbytes[roff:roff + rsize]))
     return mods

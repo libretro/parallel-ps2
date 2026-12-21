@@ -20,10 +20,10 @@
  * with _no16 or _nobda_no16 in place of any _nobda/_no8 (and before any
  * _noindex or index) that declares none of the four.
  *
- * Reads slangmosh.hpp, finds each module from its spirv_bank + N offset
+ * Reads slangmosh.c, finds each module from its spirv_bank + N offset
  * and walks the capabilities at its head.
  *
- * Usage: pgs_bank_caps slangmosh.hpp
+ * Usage: pgs_bank_caps slangmosh.c
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,7 +92,7 @@ int main(int argc, char **argv)
 
    if (argc < 2 || !(text = read_file(argv[1])))
    {
-      fprintf(stderr, "usage: %s slangmosh.hpp\n", argv[0]);
+      fprintf(stderr, "usage: %s slangmosh.c\n", argv[0]);
       return 2;
    }
 
@@ -120,16 +120,16 @@ int main(int argc, char **argv)
    if (!words)
       return 2;
 
-   for (p = end; (p = strstr(p, "this->")); )
+   for (p = end; (p = strstr(p, "\ts->")); )
    {
       unsigned long off;
       char *call = strstr(p, "spirv_bank + ");
-      size_t i, len = strcspn(p + 6, " =");
+      size_t i, len = strcspn(p + 4, " =");
       int needs_bda = 0, needs_8 = 0, needs_rda = 0, needs_16 = 0;
 
       if (!call || modules == MAX_MODULES || len >= MAX_NAME)
          break;
-      memcpy(names[modules], p + 6, len);
+      memcpy(names[modules], p + 4, len);
       names[modules][len] = '\0';
       off = strtoul(call + 13, &p, 10);
       if (off + 5 >= nwords || words[off] != SPV_MAGIC)

@@ -178,7 +178,7 @@ for CC in gcc clang; do
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_field_scanout" "$DIR/pgs_field_scanout.c"
 	"$DIR/pgs_field_scanout"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_ss_copies" "$DIR/pgs_ss_copies.c"
-	"$DIR/pgs_ss_copies" "$PGS/gs/shaders/slangmosh.hpp"
+	"$DIR/pgs_ss_copies" "$PGS/gs/shaders/slangmosh.c"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_empty_instance" "$DIR/pgs_empty_instance.c"
 	"$DIR/pgs_empty_instance"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_palette_samples" "$DIR/pgs_palette_samples.c"
@@ -191,11 +191,11 @@ for CC in gcc clang; do
 	# back byte for byte.
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_bank_splice" "$DIR/pgs_bank_splice.c"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_spv_canon" "$DIR/pgs_spv_canon.c"
-	"$DIR/pgs_bank_splice" "$PGS/gs/shaders/slangmosh.hpp" "$DIR/bank_roundtrip.hpp" > /dev/null
-	cmp "$PGS/gs/shaders/slangmosh.hpp" "$DIR/bank_roundtrip.hpp" && echo "bank round trip: ok"
-	rm -f "$DIR/bank_roundtrip.hpp"
+	"$DIR/pgs_bank_splice" "$PGS/gs/shaders/slangmosh.c" "$DIR/bank_roundtrip.c" > /dev/null
+	cmp "$PGS/gs/shaders/slangmosh.c" "$DIR/bank_roundtrip.c" && echo "bank round trip: ok"
+	rm -f "$DIR/bank_roundtrip.c"
 	$CC -std=c89 -pedantic -Wall -Wextra -O2 $SANFLAGS -o "$DIR/pgs_bank_caps" "$DIR/pgs_bank_caps.c"
-	"$DIR/pgs_bank_caps" "$PGS/gs/shaders/slangmosh.hpp"
+	"$DIR/pgs_bank_caps" "$PGS/gs/shaders/slangmosh.c"
 done
 
 # A shader change must leave the grids it does not touch folding to the
@@ -215,7 +215,7 @@ fi
 # _nobda variants included, and the BDA modules the same source makes.
 if command -v python3 >/dev/null 2>&1; then
 	echo "=== shader bank records ==="
-	python3 -B "$DIR/shaderbank_reflect.py" --check "$PGS/gs/shaders/slangmosh.hpp"
+	python3 -B "$DIR/shaderbank_reflect.py" --check "$PGS/gs/shaders/slangmosh.c"
 fi
 # Every module a device without scalar block layout is given (all but
 # those declaring PhysicalStorageBufferAddresses, which need it there too)
@@ -255,7 +255,7 @@ if command -v glslangValidator >/dev/null 2>&1 &&
    cc -x c -std=c99 -I"$ROOT/3rdparty/vulkan-headers/include" - -o "$DIR/vk_probe" -lvulkan 2>/dev/null; then
 	rm -f "$DIR/vk_probe"
 	echo "=== scanout circuit on a Vulkan device ==="
-	"$DIR/pgs_bank_splice" -x "$PGS/gs/shaders/slangmosh.hpp" "sample_circuit[0]=$DIR/sample_circuit_0.spv" > /dev/null
+	"$DIR/pgs_bank_splice" -x "$PGS/gs/shaders/slangmosh.c" "sample_circuit[0]=$DIR/sample_circuit_0.spv" > /dev/null
 	glslangValidator -V --target-env vulkan1.1 "$DIR/pgs_fullscreen.vert" -o "$DIR/pgs_fullscreen.spv" > /dev/null
 	cc -std=c99 -pedantic -Wall -Wextra -O2 -I"$ROOT/3rdparty/vulkan-headers/include" \
 	   -o "$DIR/pgs_scanout_exec" "$DIR/pgs_scanout_exec.c" -lvulkan

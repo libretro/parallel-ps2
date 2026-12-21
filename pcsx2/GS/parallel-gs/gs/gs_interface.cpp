@@ -8,7 +8,6 @@
 // SPDX-FileContributor: Runar Heyer
 // SPDX-License-Identifier: LGPL-3.0+
 
-#include "page_tracker.hpp"
 /* See gs_renderer.cpp: only reach into the emulator tree when profiling. */
 #ifdef ENABLE_PCSX2_PROFILER
 #include "pcsx2/Profiler.h"
@@ -37,7 +36,7 @@ struct PageTrackerHostGlue
 	static GSInterface &of(void *ctx) { return *static_cast<GSInterface *>(ctx); }
 	static void flush(void *ctx, uint32_t flags, pgs_flush_reason reason)
 	{
-		of(ctx).flush(flags, static_cast<FlushReason>(reason));
+		of(ctx).flush(flags, static_cast<pgs_flush_reason>(reason));
 	}
 	static void sync_host_vram_page(void *ctx, uint32_t page, uint32_t block_mask)
 	{
@@ -64,7 +63,7 @@ struct PageTrackerHostGlue
 	static void mark_texture_state_dirty_with_flush(void *ctx) { of(ctx).mark_texture_state_dirty_with_flush(); }
 };
 
-pgs_page_tracker_host gs_interface_page_tracker_host(GSInterface &cb)
+static pgs_page_tracker_host gs_interface_page_tracker_host(GSInterface &cb)
 {
 	pgs_page_tracker_host h;
 	h.ctx = &cb;
@@ -84,8 +83,19 @@ pgs_page_tracker_host gs_interface_page_tracker_host(GSInterface &cb)
 
 
 
+GSInterface::Tracker::Tracker(GSInterface &cb)
+{
+	const pgs_page_tracker_host host = gs_interface_page_tracker_host(cb);
+	pgs_page_tracker_init(&t, &host);
+}
+
+GSInterface::Tracker::~Tracker()
+{
+	pgs_page_tracker_free(&t);
+}
+
 GSInterface::GSInterface()
-	: tracker(*this), renderer(tracker)
+	: tracker(*this), renderer(tracker.t)
 {
 	pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	setup_handlers();
@@ -154,7 +164,7 @@ bool GSInterface::init(Vulkan::Device *device, const GSOptions &options)
 		field_context_cache->view[1] = &field_context_views[1];
 	}
 	uint32_t num_pages = vram_size / PageSize;
-	if (!tracker.set_num_pages(num_pages, MaxTextures))
+	if (!pgs_page_tracker_set_num_pages(&tracker.t, num_pages, MaxTextures))
 		return false;
 	uint32_t num_pages_u32 = (num_pages + 31) / 32;
 	sync_host_vram_blocks.resize(num_pages * PGS_BLOCKS_PER_PAGE / 32);
@@ -259,7 +269,7 @@ void GSInterface::set_super_sampling_rate(SuperSampling super_sampling,
 	renderer.kick_compilation_tasks(nullptr, sampling_rate_x_log2, sampling_rate_y_log2);
 }
 
-void GSInterface::flush_render_pass(FlushReason reason)
+void GSInterface::flush_render_pass(pgs_flush_reason reason)
 {
 	ParallelGS::RenderPass rp = {};
 
@@ -389,17 +399,17 @@ void GSInterface::flush_render_pass(FlushReason reason)
 	render_pass.prim = renderer.get_reserved_primitive_attributes();
 }
 
-void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
+void GSInterface::flush(uint32_t flags, pgs_flush_reason reason)
 {
-	if ((flags & PAGE_TRACKER_FLUSH_HOST_VRAM_SYNC_BIT) != 0)
+	if ((flags & PGS_TRACKER_FLUSH_HOST_VRAM_SYNC_BIT) != 0)
 	{
 		/* (lent to the renderer, which walks the blocks set and clears them) */
 		renderer.flush_host_vram_copy(sync_host_vram_blocks.data(), sync_host_vram_blocks.size());
 	}
 
-	if ((flags & PAGE_TRACKER_FLUSH_COPY_BIT) != 0)
+	if ((flags & PGS_TRACKER_FLUSH_COPY_BIT) != 0)
 	{
-		if ((flags & (PAGE_TRACKER_FLUSH_CACHE_BIT | PAGE_TRACKER_FLUSH_FB_BIT | PAGE_TRACKER_FLUSH_WRITE_BACK_BIT)) != 0)
+		if ((flags & (PGS_TRACKER_FLUSH_CACHE_BIT | PGS_TRACKER_FLUSH_FB_BIT | PGS_TRACKER_FLUSH_WRITE_BACK_BIT)) != 0)
 		{
 			renderer.flush_transfer();
 		}
@@ -410,25 +420,25 @@ void GSInterface::flush(PageTrackerFlushFlags flags, FlushReason reason)
 		}
 	}
 
-	if ((flags & PAGE_TRACKER_FLUSH_CACHE_BIT) != 0)
+	if ((flags & PGS_TRACKER_FLUSH_CACHE_BIT) != 0)
 	{
 		renderer.flush_cache_upload();
 		// VRAM may have changed, so need to reset memoization state.
 		pgs_palette_memo_reset(&render_pass.memoized_palettes);
 	}
 
-	if ((flags & PAGE_TRACKER_FLUSH_FB_BIT) != 0)
+	if ((flags & PGS_TRACKER_FLUSH_FB_BIT) != 0)
 		flush_render_pass(reason);
 
-	if ((flags & PAGE_TRACKER_FLUSH_WRITE_BACK_BIT) != 0)
+	if ((flags & PGS_TRACKER_FLUSH_WRITE_BACK_BIT) != 0)
 	{
 		renderer.flush_readback(sync_vram_host_pages.data(), sync_vram_host_pages.size());
 	}
 
 	// For pressure flushes, we need to ensure GPU is kicked.
-	if (reason == FlushReason::PressureFlush)
+	if (reason == PGS_FLUSH_REASON_PRESSURE_FLUSH)
 	{
-		uint64_t value = tracker.mark_submission_timeline();
+		uint64_t value = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_SUBMISSION_FLUSH);
 		renderer.flush_submit(value);
 	}
 }
@@ -493,7 +503,7 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 		flush_pending_transfer(true);
 	}
 
-	PageRectCLUT page = {};
+	pgs_page_rect_clut page = {};
 	uint32_t palette_width = load.width, palette_height = load.height;
 	page.csa_mask = load.csa_mask;
 
@@ -513,20 +523,20 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	uint32_t y_offset = csm2 ? palette_texclut.desc.COV : 0;
 	x_offset += palette_desc.csm2_x_bias;
 
-	PageRect clut_page = pgs_compute_page_rect(uint32_t(palette_tex0.desc.CBP), x_offset, y_offset,
+	pgs_page_rect clut_page = pgs_compute_page_rect(uint32_t(palette_tex0.desc.CBP), x_offset, y_offset,
 	                                   palette_width, palette_height,
 	                                   palette_texclut.desc.CBW,
 	                                   cpsm);
 
-	page.base_page = clut_page.base_page;
-	page.page_width = clut_page.page_width;
-	page.page_height = clut_page.page_height;
-	page.page_stride = clut_page.page_stride;
-	page.block_mask = clut_page.block_mask;
-	page.write_mask = clut_page.write_mask;
+	page.rect.base_page = clut_page.base_page;
+	page.rect.page_width = clut_page.page_width;
+	page.rect.page_height = clut_page.page_height;
+	page.rect.page_stride = clut_page.page_stride;
+	page.rect.block_mask = clut_page.block_mask;
+	page.rect.write_mask = clut_page.write_mask;
 
-	tracker.mark_texture_read(page);
-	tracker.register_cached_clut_clobber(page);
+	pgs_page_tracker_mark_texture_read(&tracker.t, &page.rect);
+	pgs_page_tracker_register_cached_clut_clobber(&tracker.t, &page);
 
 	// Try to find a memoized palette. In case game constantly uploads CLUT redundantly.
 	// This is very common, and this optimization is extremely important.
@@ -553,14 +563,14 @@ void GSInterface::handle_clut_upload(uint32_t ctx_index)
 	{
 		render_pass.pending_palette_updates++;
 		if (render_pass.pending_palette_updates >= CLUTInstances)
-			tracker.flush_render_pass(FlushReason::Overflow);
+			pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_OVERFLOW);
 	}
 }
 
 void GSInterface::handle_tex0_write(uint32_t ctx_index)
 {
 	handle_clut_upload(ctx_index);
-	tracker.flush_if_memory_pressure();
+	pgs_page_tracker_flush_if_memory_pressure(&tracker.t);
 }
 
 void GSInterface::handle_miptbl_gen(uint32_t ctx_index)
@@ -678,7 +688,7 @@ bool GSInterface::get_and_clear_dirty_flag(StateDirtyFlags flags)
 void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, pgs_render_pass_feedback mode)
 {
 	if (render_pass.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE && mode != render_pass.feedback_mode)
-		tracker.flush_render_pass(FlushReason::TextureHazard);
+		pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_TEXTURE_HAZARD);
 
 	if (render_pass.feedback_mode != PGS_RENDER_PASS_FEEDBACK_NONE)
 	{
@@ -686,7 +696,7 @@ void GSInterface::mark_render_pass_has_texture_feedback(const TEX0Bits &tex0, pg
 		    (is_palette_format(render_pass.feedback_psm) &&
 		     render_pass.feedback_cpsm != uint32_t(tex0.CPSM)))
 		{
-			tracker.flush_render_pass(FlushReason::TextureHazard);
+			pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_TEXTURE_HAZARD);
 		}
 	}
 
@@ -747,9 +757,9 @@ void GSInterface::check_frame_buffer_state()
 			{
 				render_pass.instances[render_pass.current_instance] = {};
 				render_pass.num_instances++;
-				tracker.invalidate_texture_cache(render_pass.clut_instance);
+				pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 				if (render_pass.has_optimized_short_term_texture_caching)
-					tracker.invalidate_fb_write_short_term_references();
+					pgs_page_tracker_invalidate_fb_write_short_term_references(&tracker.t);
 			}
 			else
 			{
@@ -757,7 +767,7 @@ void GSInterface::check_frame_buffer_state()
 				// and Z set below replace what that held.
 				render_pass.current_instance = render_pass.num_instances - 1;
 				flush_pending_transfer(true);
-				tracker.flush_render_pass(FlushReason::FBPointer);
+				pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_FB_POINTER);
 			}
 		}
 
@@ -879,7 +889,7 @@ void GSInterface::update_texture_page_rects()
 
 void GSInterface::texture_page_rects_read_safe_region()
 {
-	PageRect rect = {};
+	pgs_page_rect rect = {};
 	rect.base_page = render_pass.potential_feedback.base_page;
 	rect.page_width = render_pass.potential_feedback.max_safe_page + 1;
 	rect.page_height = 1;
@@ -887,14 +897,14 @@ void GSInterface::texture_page_rects_read_safe_region()
 	rect.block_mask = UINT32_MAX;
 	rect.write_mask = UINT32_MAX;
 
-	tracker.mark_texture_read(rect);
+	pgs_page_tracker_mark_texture_read(&tracker.t, &rect);
 }
 
 void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
-	PageRect rect;
+	pgs_page_rect rect;
 
 	assert(render_pass.is_potential_feedback);
 	assert(state_tracker.tex.rect.levels == 1);
@@ -904,7 +914,7 @@ void GSInterface::texture_page_rects_read_region(const ivec4 &uv_bb)
 	const bool checked = !get_and_clear_dirty_flag(STATE_DIRTY_POTENTIAL_FEEDBACK_REGION_BIT);
 	if (pgs_texture_region_page_rect(rr5_render_texture_base(ctx.tex0.bits, field_display_width), &uv_bb,
 	                                 &render_pass.potential_feedback, checked, &rect))
-		tracker.mark_texture_read(rect);
+		pgs_page_tracker_mark_texture_read(&tracker.t, &rect);
 }
 
 // The pages a draw samples, uv_bb, against the frame buffer writes of this
@@ -913,7 +923,7 @@ void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 {
 	Reg64<PRIMBits> &prim = registers.prim;
 	ContextState &ctx = rendering_context(prim.desc.CTXT);
-	PageRect rect;
+	pgs_page_rect rect;
 
 	/* (pgs_util.c) */
 	if (!pgs_texture_uv_page_rect(rr5_render_texture_base(ctx.tex0.bits, field_display_width), ctx.tex0.bits, &uv_bb,
@@ -922,14 +932,14 @@ void GSInterface::texture_page_rects_read_uv(const ivec4 &uv_bb)
 		texture_page_rects_read_full();
 		return;
 	}
-	tracker.mark_texture_read(rect);
+	pgs_page_tracker_mark_texture_read(&tracker.t, &rect);
 }
 
 void GSInterface::texture_page_rects_read_full()
 {
 	StateTracker::StateTrackerTexture &tex = state_tracker.tex;
 	for (uint32_t level = 0; level < tex.rect.levels; level++)
-		tracker.mark_texture_read(state_tracker.tex.page_rects[level]);
+		pgs_page_tracker_mark_texture_read(&tracker.t, &state_tracker.tex.page_rects[level]);
 }
 
 void GSInterface::invalidate_texture_hash(granite_hash hash, bool clut)
@@ -1003,11 +1013,11 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				if (field_display_width == 720 && native_page == 0 && !field_depth_spilled)
 				{
 					prepare_rr5_native_depth(1);
-					tracker.flush_render_pass(FlushReason::TextureHazard);
+					pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_TEXTURE_HAZARD);
 					renderer.copy_rr5_wrapped_depth(1);
 					field_depth_spilled = true;
 				}
-				PageRect source = {}, destination = {};
+				pgs_page_rect source = {}, destination = {};
 				source.base_page = rr5_render_colour_page(native_page, field_display_width);
 				source.page_width = rr5_render_pages(field_display_width);
 				source.page_height = 1;
@@ -1016,8 +1026,8 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 				destination.page_width = 70;
 				destination.page_height = 1;
 				destination.block_mask = destination.write_mask = UINT32_MAX;
-				(void)tracker.mark_transfer_copy(destination, source);
-				tracker.invalidate_texture_cache(render_pass.clut_instance);
+				(void)pgs_page_tracker_mark_transfer_copy(&tracker.t, &destination, &source);
+				pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 				renderer.materialize_rr5_native_view(source.base_page, native_page, field_display_width, 0);
 				field_mirror_epoch[index] = field_colour_epoch[index];
 			}
@@ -1119,7 +1129,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 	if (desc.rect.levels == 1 && (super_sampled_textures || super_sampled_copies) &&
 	    get_bits_per_pixel(desc.tex0.desc.PSM) >= 8 &&
 	    PRIMType(prim.desc.PRIM) == PRIMType::Sprite &&
-	    tracker.texture_may_super_sample(state_tracker.tex.page_rects[0]))
+	    pgs_page_tracker_texture_may_super_sample(&tracker.t, &state_tracker.tex.page_rects[0]))
 	{
 		desc.samples = 1u << (sampling_rate_x_log2 + sampling_rate_y_log2);
 	}
@@ -1211,7 +1221,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 			// Update long_term_cache_texture after setting hazardous_short_term, since this
 			// is purely done for optimization purposes, and not due to potential feedback.
 			uint32_t pixel_count = desc.rect.width * desc.rect.height;
-			const uint32_t pixel_threshold = tracker.texture_may_super_sample(state_tracker.tex.page_rects[0]) ?
+			const uint32_t pixel_threshold = pgs_page_tracker_texture_may_super_sample(&tracker.t, &state_tracker.tex.page_rects[0]) ?
 			                                 128 * 128 : 512 * 512;
 
 			// If width/height is larger than the stride, and the stride matters,
@@ -1225,7 +1235,13 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 			}
 		}
 
-		Vulkan::ImageHandle image = tracker.find_cached_texture(texture_hash);
+		/* (the tracker keeps its reference: one of our own) */
+		Vulkan::ImageHandle image;
+		if (Vulkan::Image *cached = static_cast<Vulkan::Image *>(pgs_page_tracker_find_cached_texture(&tracker.t, texture_hash)))
+		{
+			granite_image_retain(cached);
+			image = Vulkan::ImageHandle(cached);
+		}
 		if (!image)
 		{
 			desc.hash = texture_hash;
@@ -1246,9 +1262,12 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 
 				// Super-sampled textures also need cache invalidation and WAR tracking.
 				// The tracker only promotes single-sampled images to CPU uploads.
-				if (tracker.register_cached_texture(state_tracker.tex.page_rects, desc.rect.levels,
-				                                   csa_mask, render_pass.clut_instance,
-				                                   texture_hash, image) == PageTracker::UploadStrategy::CPU)
+				/* (a reference handed to the tracker) */
+				Vulkan::ImageHandle kept = image;
+				const uint32_t layers = kept->state.info.layers;
+				if (pgs_page_tracker_register_cached_texture(&tracker.t, state_tracker.tex.page_rects, desc.rect.levels,
+				                                             csa_mask, render_pass.clut_instance, texture_hash,
+				                                             kept.release(), layers) == PGS_UPLOAD_CPU)
 				{
 					renderer.promote_cached_texture_upload_cpu(state_tracker.tex.page_rects[0]);
 				}
@@ -1257,7 +1276,7 @@ uint32_t GSInterface::drawing_kick_update_texture(FBFeedbackMode feedback_mode, 
 			{
 				// Potential feedback textures are handled explicitly w.r.t. FB hazards,
 				// but we still need to consider potential copy hazards.
-				tracker.register_short_term_cached_texture(state_tracker.tex.page_rects, desc.rect.levels, texture_hash);
+				pgs_page_tracker_register_short_term_cached_texture(&tracker.t, state_tracker.tex.page_rects, desc.rect.levels, texture_hash);
 				recycle_image_handle(image);
 			}
 
@@ -1402,7 +1421,7 @@ void GSInterface::drawing_kick_update_state(FBFeedbackMode feedback_mode, const 
 	pgs_prim_attribute_base(&regs, p.tex, p.tex2, p.state, &state_tracker.prim_attr_base);
 }
 
-PageRect GSInterface::compute_fb_rect() const
+pgs_page_rect GSInterface::compute_fb_rect() const
 {
 	const RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
 	// We know this BB is not degenerate already.
@@ -1414,7 +1433,7 @@ PageRect GSInterface::compute_fb_rect() const
 	                                    inst.frame.desc.PSM);
 }
 
-PageRect GSInterface::compute_z_rect() const
+pgs_page_rect GSInterface::compute_z_rect() const
 {
 	const RenderPassState::Instance &inst = render_pass.instances[render_pass.current_instance];
 	// We know this BB is not degenerate already.
@@ -1512,12 +1531,12 @@ void GSInterface::restore_rr5_wrapped_depth()
 {
 	if (!field_depth_spilled)
 		return;
-	PageRect destination = {};
+	pgs_page_rect destination = {};
 	destination.page_width = 28;
 	destination.page_height = 1;
 	destination.block_mask = destination.write_mask = UINT32_MAX;
-	tracker.mark_transfer_write(destination);
-	tracker.invalidate_texture_cache(render_pass.clut_instance);
+	pgs_page_tracker_mark_transfer_write(&tracker.t, &destination);
+	pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 	renderer.copy_rr5_wrapped_depth(0);
 	field_depth_spilled = false;
 	field_mirror_epoch[0] = UINT64_MAX;
@@ -1530,7 +1549,7 @@ void GSInterface::prepare_rr5_native_depth(unsigned force)
 		((unsigned)guest.zbuf.bits & 511u) != 140)) ||
 		field_native_depth_epoch == field_depth_epoch)
 		return;
-	PageRect source = {}, destination = {};
+	pgs_page_rect source = {}, destination = {};
 	source.base_page = 512u + 2u * rr5_render_pages(field_display_width);
 	source.page_width = rr5_render_pages(field_display_width);
 	source.page_height = 1;
@@ -1540,8 +1559,8 @@ void GSInterface::prepare_rr5_native_depth(unsigned force)
 	destination.page_height = 1;
 	destination.block_mask = UINT32_MAX;
 	destination.write_mask = 0x00ffffffu;
-	(void)tracker.mark_transfer_copy(destination, source);
-	tracker.invalidate_texture_cache(render_pass.clut_instance);
+	(void)pgs_page_tracker_mark_transfer_copy(&tracker.t, &destination, &source);
+	pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 	renderer.materialize_rr5_native_view(source.base_page, 140, field_display_width, field_display_mode);
 	field_native_depth_epoch = field_depth_epoch;
 }
@@ -1965,17 +1984,17 @@ void GSInterface::drawing_kick_append(const VertexPosition *derived_pos, const V
 		// Damage pages.
 		// This is very conservative, and potentially can trigger hazards which should not exist,
 		// but this seems unlikely without solid proof that games care.
-		PageRect fb_rect = compute_fb_rect();
+		pgs_page_rect fb_rect = compute_fb_rect();
 		fb_rect.write_mask &= fb_instance.color_write_mask;
-		tracker.mark_fb_write(fb_rect);
+		pgs_page_tracker_mark_fb_write(&tracker.t, &fb_rect);
 
 		if (fb_instance.z_sensitive)
 		{
-			PageRect z_rect = compute_z_rect();
+			pgs_page_rect z_rect = compute_z_rect();
 			if (fb_instance.z_write)
-				tracker.mark_fb_write(z_rect);
+				pgs_page_tracker_mark_fb_write(&tracker.t, &z_rect);
 			else
-				tracker.mark_fb_read(z_rect);
+				pgs_page_tracker_mark_fb_read(&tracker.t, &z_rect);
 		}
 	}
 
@@ -2107,10 +2126,10 @@ void GSInterface::post_draw_kick_handler()
 		render_pass.state_vectors.size() >= MaxStateVectors)
 	{
 		flush_pending_transfer(true);
-		tracker.flush_render_pass(FlushReason::Overflow);
+		pgs_page_tracker_flush_render_pass(&tracker.t, PGS_FLUSH_REASON_OVERFLOW);
 	}
 
-	tracker.flush_if_memory_pressure();
+	pgs_page_tracker_flush_if_memory_pressure(&tracker.t);
 }
 
 void GSInterface::reset_vertex_queue()
@@ -2159,7 +2178,7 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 	    payload_qwords > transfer_state.last_flushed_qwords)
 	{
 
-		PageRect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
+		pgs_page_rect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
 										  transfer_state.copy.trxpos.desc.DSAX,
 										  transfer_state.copy.trxpos.desc.DSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2190,14 +2209,14 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 		if (cpu_candidate)
 		{
 			// Attempt a non-blocking write.
-			copy_cpu = tracker.acquire_host_write(dst_rect, renderer.query_timeline());
+			copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, renderer.query_timeline());
 
 			if (!copy_cpu && (hazard & PGS_COPY_CACHE_HAZARD_FORCE_WAIT) != 0)
 			{
-				if (!tracker.page_is_copy_cached_sensitive(dst_rect))
+				if (!pgs_page_tracker_page_is_copy_cached_sensitive(&tracker.t, &dst_rect))
 				{
 					// We want to avoid real race conditions. We'll just end up doing work out of order.
-					uint64_t host_timeline = tracker.get_submitted_host_write_timeline(dst_rect);
+					uint64_t host_timeline = pgs_page_tracker_get_submitted_host_write_timeline(&tracker.t, &dst_rect);
 					renderer.wait_timeline(host_timeline);
 
 					// Highly speculative, but if the only concern is a stray FB write, we assume that the ordering
@@ -2206,20 +2225,20 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 					copy_cpu = true;
 
 					// This is unsynced, but forward to the promotion algorithms that we can ignore hazards.
-					tracker.commit_punchthrough_host_write(dst_rect);
+					pgs_page_tracker_commit_punchthrough_host_write(&tracker.t, &dst_rect);
 				}
 				else
 				{
 					// If we've observed the same upload -> cache pattern over and over again,
 					// we assume it's best to stall and do CPU forwarded uploads instead.
-					uint64_t host_timeline = tracker.get_host_write_timeline(dst_rect);
+					uint64_t host_timeline = pgs_page_tracker_get_host_write_timeline(&tracker.t, &dst_rect);
 					if (host_timeline == UINT64_MAX)
 					{
-						host_timeline = tracker.mark_submission_timeline(FlushReason::HostAccess);
+						host_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
 						renderer.flush_submit(host_timeline);
 					}
 					renderer.wait_timeline(host_timeline);
-					copy_cpu = tracker.acquire_host_write(dst_rect, renderer.query_timeline());
+					copy_cpu = pgs_page_tracker_acquire_host_write(&tracker.t, &dst_rect, renderer.query_timeline());
 				}
 
 				assert(copy_cpu);
@@ -2236,19 +2255,19 @@ void GSInterface::flush_pending_transfer(bool keep_alive)
 			                           vram_size - 1) != 0;
 
 			if (copy_cpu)
-				tracker.commit_host_write(dst_rect);
+				pgs_page_tracker_commit_host_write(&tracker.t, &dst_rect);
 		}
 
 		if (!copy_cpu)
 		{
-			tracker.mark_transfer_write(dst_rect);
+			pgs_page_tracker_mark_transfer_write(&tracker.t, &dst_rect);
 			renderer.copy_vram(transfer_state.copy, dst_rect);
 		}
 
 		// Very possible we just have to flush early and we never receive more image data until
 		// game kicks a new transfer.
 		transfer_state.last_flushed_qwords = uint32_t(payload_qwords);
-		tracker.invalidate_texture_cache(render_pass.clut_instance);
+		pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 		invalidate_promoted_backbuffer(transfer_state.copy.bitbltbuf.desc.DBP / PGS_BLOCKS_PER_PAGE);
 	}
 
@@ -2360,7 +2379,7 @@ void GSInterface::init_transfer()
 
 	if (XDIR == LOCAL_TO_LOCAL)
 	{
-		PageRect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
+		pgs_page_rect dst_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.DBP,
 		                                  transfer_state.copy.trxpos.desc.DSAX,
 		                                  transfer_state.copy.trxpos.desc.DSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2368,7 +2387,7 @@ void GSInterface::init_transfer()
 		                                  transfer_state.copy.bitbltbuf.desc.DBW,
 		                                  transfer_state.copy.bitbltbuf.desc.DPSM);
 
-		PageRect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
+		pgs_page_rect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
 		                                  transfer_state.copy.trxpos.desc.SSAX,
 		                                  transfer_state.copy.trxpos.desc.SSAY,
 		                                  transfer_state.copy.trxreg.desc.RRW,
@@ -2376,8 +2395,8 @@ void GSInterface::init_transfer()
 		                                  transfer_state.copy.bitbltbuf.desc.SBW,
 		                                  transfer_state.copy.bitbltbuf.desc.SPSM);
 
-		transfer_state.copy.needs_shadow_vram = tracker.mark_transfer_copy(dst_rect, src_rect);
-		tracker.invalidate_texture_cache(render_pass.clut_instance);
+		transfer_state.copy.needs_shadow_vram = pgs_page_tracker_mark_transfer_copy(&tracker.t, &dst_rect, &src_rect);
+		pgs_page_tracker_invalidate_texture_cache(&tracker.t, render_pass.clut_instance);
 		renderer.copy_vram(transfer_state.copy, dst_rect);
 		invalidate_promoted_backbuffer(transfer_state.copy.bitbltbuf.desc.DBP / PGS_BLOCKS_PER_PAGE);
 	}
@@ -2410,7 +2429,7 @@ void GSInterface::init_transfer()
  * once the GPU has written what they cover. */
 void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 {
-	PageRect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
+	pgs_page_rect src_rect = pgs_compute_page_rect(transfer_state.copy.bitbltbuf.desc.SBP,
 									  transfer_state.copy.trxpos.desc.SSAX,
 									  transfer_state.copy.trxpos.desc.SSAY,
 									  transfer_state.copy.trxreg.desc.RRW,
@@ -2418,7 +2437,7 @@ void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 									  transfer_state.copy.bitbltbuf.desc.SBW,
 									  transfer_state.copy.bitbltbuf.desc.SPSM);
 
-	uint64_t host_timeline = tracker.get_host_read_timeline(src_rect);
+	uint64_t host_timeline = pgs_page_tracker_get_host_read_timeline(&tracker.t, &src_rect);
 
 	if (hacks.unsynced_readbacks && renderer.query_timeline() < host_timeline)
 	{
@@ -2428,7 +2447,7 @@ void GSInterface::fifo_readback_into(uint8_t *dst, uint32_t bytes)
 
 	if (host_timeline == UINT64_MAX)
 	{
-		host_timeline = tracker.mark_submission_timeline(FlushReason::HostAccess);
+		host_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
 		renderer.flush_submit(host_timeline);
 	}
 	renderer.wait_timeline(host_timeline);
@@ -3225,17 +3244,17 @@ void *GSInterface::map_vram_write(size_t offset, size_t size)
 	size_t begin_page = offset / PageSize;
 	size_t end_page = (offset + size - 1) / PageSize;
 
-	PageRect page_rect = {};
+	pgs_page_rect page_rect = {};
 	page_rect.base_page = begin_page;
 	page_rect.page_width = end_page - begin_page + 1;
 	page_rect.page_height = 1;
 	page_rect.block_mask = UINT32_MAX;
 	page_rect.write_mask = UINT32_MAX;
 
-	uint64_t host_write_timeline = tracker.get_host_write_timeline(page_rect);
+	uint64_t host_write_timeline = pgs_page_tracker_get_host_write_timeline(&tracker.t, &page_rect);
 	if (host_write_timeline == UINT64_MAX)
 	{
-		host_write_timeline = tracker.mark_submission_timeline(FlushReason::HostAccess);
+		host_write_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
 		renderer.flush_submit(host_write_timeline);
 	}
 
@@ -3252,7 +3271,7 @@ void GSInterface::end_vram_write(size_t offset, size_t size)
 	size_t begin_page = offset / PageSize;
 	size_t end_page = (offset + size - 1) / PageSize;
 
-	PageRect page_rect = {};
+	pgs_page_rect page_rect = {};
 	page_rect.base_page = begin_page;
 	page_rect.page_width = end_page - begin_page + 1;
 	page_rect.page_height = 1;
@@ -3260,7 +3279,7 @@ void GSInterface::end_vram_write(size_t offset, size_t size)
 	page_rect.write_mask = UINT32_MAX;
 
 	renderer.end_host_write_vram_access();
-	tracker.commit_host_write(page_rect);
+	pgs_page_tracker_commit_host_write(&tracker.t, &page_rect);
 }
 
 const void *GSInterface::map_vram_read(size_t offset, size_t size)
@@ -3272,17 +3291,17 @@ const void *GSInterface::map_vram_read(size_t offset, size_t size)
 	size_t begin_page = offset / PageSize;
 	size_t end_page = (offset + size - 1) / PageSize;
 
-	PageRect page_rect = {};
+	pgs_page_rect page_rect = {};
 	page_rect.base_page = begin_page;
 	page_rect.page_width = end_page - begin_page + 1;
 	page_rect.page_height = 1;
 	page_rect.block_mask = UINT32_MAX;
 	page_rect.write_mask = UINT32_MAX;
 
-	uint64_t host_read_timeline = tracker.get_host_read_timeline(page_rect);
+	uint64_t host_read_timeline = pgs_page_tracker_get_host_read_timeline(&tracker.t, &page_rect);
 	if (host_read_timeline == UINT64_MAX)
 	{
-		host_read_timeline = tracker.mark_submission_timeline(FlushReason::HostAccess);
+		host_read_timeline = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_HOST_ACCESS);
 		renderer.flush_submit(host_read_timeline);
 	}
 
@@ -3295,7 +3314,7 @@ void GSInterface::flush()
 {
 	restore_rr5_wrapped_depth();
 	flush_pending_transfer(true);
-	uint64_t value = tracker.mark_submission_timeline();
+	uint64_t value = pgs_page_tracker_mark_submission_timeline(&tracker.t, PGS_FLUSH_REASON_SUBMISSION_FLUSH);
 	renderer.flush_submit(value);
 }
 

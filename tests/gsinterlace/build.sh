@@ -9,4 +9,4 @@ done
 "$DIR/line_weave"
 "$DIR/field_mad"
 "$DIR/sw_fields"
-"$DIR/fastmad_rule" "$DIR/../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.hpp"
+"$DIR/fastmad_rule" "$DIR/../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.c"

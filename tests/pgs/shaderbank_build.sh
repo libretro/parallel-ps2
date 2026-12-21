@@ -6,7 +6,7 @@
 #   shaderbank_build.sh build NAME ...     rebuild and splice into the bank
 #
 # NAME is the bank's table field: clut_write, upload[1], ubershader[0][0].
-# The bank is pcsx2/GS/parallel-gs/gs/shaders/slangmosh.hpp; the sources
+# The bank is pcsx2/GS/parallel-gs/gs/shaders/slangmosh.c; the sources
 # sit beside it. Each module records the toolchain its shipped blob was
 # built with, and is only ever rebuilt with that one, so a rebuild of an
 # unchanged source gives the shipped bytes back:
@@ -41,7 +41,7 @@ set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 SHADERS="$ROOT/pcsx2/GS/parallel-gs/gs/shaders"
-BANK="$SHADERS/slangmosh.hpp"
+BANK="$SHADERS/slangmosh.c"
 GLSLC=${GLSLC:-glslc}
 MODE=$1
 [ $# -gt 0 ] && shift
@@ -157,8 +157,8 @@ EOF
 		args="$args $NAME=$TMP/$n.spv"
 		echo "built $NAME ($TC)"
 	done
-	"$TMP/splice" "$BANK" "$TMP/bank.hpp" $args > /dev/null
-	mv "$TMP/bank.hpp" "$BANK"
+	"$TMP/splice" "$BANK" "$TMP/bank.c" $args > /dev/null
+	mv "$TMP/bank.c" "$BANK"
 	echo "spliced into $BANK"
 	exit 0
 fi

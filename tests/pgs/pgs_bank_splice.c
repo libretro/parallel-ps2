@@ -1,6 +1,6 @@
 /* paraLLEl-GS shader bank splice.
  *
- * shaders/slangmosh.hpp holds the renderer's SPIR-V modules end to end in
+ * shaders/slangmosh.c holds the renderer's SPIR-V modules end to end in
  * one uint32 array, and a table that hands each program its module by word
  * offset and byte size. A module rebuilt from its source (shaderbank_build.sh
  * does both, with the toolchain each module is built with) is put back into
@@ -88,11 +88,11 @@ static int parse_table(const char *text, struct entry *entries, int max)
       const char *call, *name_start, *name_end;
       unsigned long off, bytes;
 
-      p = strstr(p, "this->");
+      p = strstr(p, "\ts->");
       if (!p)
          break;
-      name_start = p + 6;
-      name_end = strstr(name_start, " = device.request_");
+      name_start = p + 4;
+      name_end = strstr(name_start, " = pgs_bank_");
       if (!name_end)
          break;
       call = strstr(name_end, "(spirv_bank + ");
@@ -380,7 +380,7 @@ int main(int argc, char **argv)
       for (k = 0; k < (unsigned long)num_modules; k++)
          if (modules[k].off == entries[i].off)
             break;
-      fprintf(out, "(spirv_bank + %lu, %lu, &layout", modules[k].new_off, modules[k].new_bytes);
+      fprintf(out, "(spirv_bank + %lu, %lu, &layout, d", modules[k].new_off, modules[k].new_bytes);
       p = after;
    }
    fwrite(p, 1, strlen(p), out);

@@ -11,12 +11,12 @@
  *
  * Pinned here: the decision for an edge crossing only the line above, only
  * the line below, both, the line itself, and a still picture; and the
- * shader embedded in slangmosh.hpp combining the three differences with
+ * shader embedded in slangmosh.c combining the three differences with
  * two maxima and no minimum (GLSL.std.450 FMax 40, FMin 37).
  *
  * Build and run, from tests/gsinterlace:
  *   cc -O2 -std=c89 -pedantic -Wall fastmad_rule.c -o fastmad_rule -lm
- *   ./fastmad_rule ../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.hpp
+ *   ./fastmad_rule ../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.c
  */
 #include <math.h>
 #include <stdio.h>
@@ -68,8 +68,8 @@ static int check_rule(void)
    return fail;
 }
 
-/* The weave shader's words, out of slangmosh.hpp's spirv_bank at the
- * offset and size its request_shader call gives. */
+/* The weave shader's words, out of slangmosh.c's spirv_bank at the
+ * offset and size its pgs_bank_shader call gives. */
 static unsigned long *load_weave(const char *path, size_t *count)
 {
    FILE *f = fopen(path, "rb");
@@ -92,8 +92,8 @@ static unsigned long *load_weave(const char *path, size_t *count)
    fclose(f);
    text[len] = '\0';
    bank = strstr(text, "spirv_bank[] =");
-   call = strstr(text, "this->weave = device.request_shader(spirv_bank + ");
-   if (!bank || !call || sscanf(call + strlen("this->weave = device.request_shader(spirv_bank + "), "%lu, %lu", &offset, &bytes) != 2)
+   call = strstr(text, "s->weave = pgs_bank_shader(spirv_bank + ");
+   if (!bank || !call || sscanf(call + strlen("s->weave = pgs_bank_shader(spirv_bank + "), "%lu, %lu", &offset, &bytes) != 2)
    {
       free(text);
       return NULL;

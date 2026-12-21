@@ -14,7 +14,7 @@
 #include <vector>
 #include <stdio.h>
 #include "granite_device.hpp"
-#include "page_tracker.hpp"
+#include "pgs_page_tracker.h"
 #include "pgs_scanout_images.h"
 #include "pgs_upload_ring.h"
 #include "pgs_scratch_pool.h"
@@ -25,7 +25,7 @@
 #include "pgs_scratch.h"
 #include "pgs_upload_queue.h"
 #include "../Granite/vulkan/cmdbuf_handles.h"
-#include "shaders/slangmosh_iface.hpp"
+#include "shaders/slangmosh.h"
 #include <memory>
 #include "pgs_image_slab.h"
 
@@ -155,12 +155,11 @@ enum class SuperSampling
 };
 
 struct GSOptions;
-class PageTracker;
 
 class GSRenderer
 {
 public:
-	explicit GSRenderer(PageTracker &tracker);
+	explicit GSRenderer(pgs_page_tracker &tracker);
 	bool init(Vulkan::Device *device, const GSOptions &options);
 	~GSRenderer();
 	/* Stops the threads that build pipelines ahead and joins them. */
@@ -187,7 +186,7 @@ public:
 	// Should always be called after create_cached_texture().
 	// We'll be able to do some last minute modifications to the upload descriptor
 	// depending on the page tracker state, e.g. to enable shadow copy strategy.
-	void promote_cached_texture_upload_cpu(const PageRect &rect);
+	void promote_cached_texture_upload_cpu(const pgs_page_rect &rect);
 	void commit_cached_texture(uint32_t tex_info_index, bool sampler_feedback);
 
 	/* A copy of @rect of @img, made into @previous (the last frame's) when
@@ -210,7 +209,7 @@ public:
 	 * over, its room back when the submission copying from it is done. */
 	uint8_t *upload_ring_begin(size_t bytes);
 	void upload_ring_end();
-	void copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect);
+	void copy_vram(const CopyDescriptor &desc, const pgs_page_rect &damage_rect);
 	void flush_transfer();
 	void transfer_overlap_barrier();
 
@@ -263,7 +262,7 @@ public:
 	void copy_rr5_wrapped_depth(unsigned preserve);
 
 private:
-	PageTracker &tracker;
+	pgs_page_tracker &tracker;
 	Vulkan::Device *device = nullptr;
 	granite_cmdbuf *direct_cmd = nullptr;
 	granite_cmdbuf *async_transfer_cmd = nullptr;
@@ -531,7 +530,7 @@ private:
 	Vulkan::ImageHandle fastmad_deinterlace(granite_cmdbuf *cmd, const VSyncInfo &vsync);
 
 	// Slangmosh
-	Shaders<> shaders;
+	pgs_shaders shaders = {};
 	Vulkan::Program *blit_quad = nullptr;
 	Vulkan::Program *sample_quad[2] = {};
 	Vulkan::Program *weave_quad = nullptr;

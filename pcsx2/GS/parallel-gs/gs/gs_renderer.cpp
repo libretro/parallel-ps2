@@ -29,7 +29,6 @@
 #include "logging.h"
 #include "gs_interface.hpp"
 #include <compat/intrinsics.h>
-#include "shaders/slangmosh.hpp"
 #include <retro_spsc.h>
 #include "shaders/swizzle_utils.h"
 #include "thread_id.h"
@@ -1022,7 +1021,7 @@ void GSRenderer::kick_compilation_tasks(const GSOptions *options,
 	}
 }
 
-GSRenderer::GSRenderer(PageTracker &tracker_)
+GSRenderer::GSRenderer(pgs_page_tracker &tracker_)
 	: tracker(tracker_)
 {
 	retro_atomic_int_init(&compilation_tasks_active, 0);
@@ -1088,41 +1087,6 @@ void GSRenderer::timeline_waiter_loop()
  * without descriptor indexing, or StorageBuffer16BitAccess or Int16 without
  * both 16-bit features: such a module cannot be made there, and its
  * _nobda, _no8, _noindex or _no16 variant is used. */
-struct BankDevice
-{
-	Vulkan::Device &device;
-	bool bda;
-	bool storage8;
-	bool indexing;
-	bool storage16;
-
-	bool usable(const uint32_t *code, size_t size) const
-	{
-		size_t i, n = size / sizeof(uint32_t);
-		for (i = 5; !(bda && storage8 && indexing && storage16) && i + 1 < n; i += code[i] >> 16)
-		{
-			uint32_t op = code[i] & 0xffffu;
-			if ((code[i] >> 16) == 0 || (op != 17 && op != 10))
-				break;
-			if (op == 17 && ((!bda && code[i + 1] == 5347) || (!storage8 && code[i + 1] == 4448) ||
-			                 (!indexing && code[i + 1] == 5302) ||
-			                 (!storage16 && (code[i + 1] == 4433 || code[i + 1] == 22))))
-				return false;
-		}
-		return true;
-	}
-
-	Vulkan::Program *request_program(const uint32_t *code, size_t size, const granite_resource_layout *layout)
-	{
-		return usable(code, size) ? device.request_program(code, size, layout) : nullptr;
-	}
-
-	Vulkan::Shader *request_shader(const uint32_t *code, size_t size, const granite_resource_layout *layout)
-	{
-		return usable(code, size) ? device.request_shader(code, size, layout) : nullptr;
-	}
-};
-
 bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 {
 	drain_compilation_tasks();
@@ -1138,10 +1102,9 @@ bool GSRenderer::init(Vulkan::Device *device_, const GSOptions &options)
 	has_8bit = has_16bit && device_->get_device_features().vk12_features.storageBuffer8BitAccess != VK_FALSE;
 	use_bda = device_->get_device_features().vk12_features.bufferDeviceAddress &&
 	          device_->get_device_features().vk12_features.scalarBlockLayout && has_8bit;
-	Vulkan::ResourceLayout layout;
 	has_indexing = device_->get_device_features().vk12_features.descriptorIndexing != VK_FALSE;
-	BankDevice bank_device = { *device_, use_bda, has_8bit, has_indexing, has_16bit };
-	shaders = Shaders<>(bank_device, layout, 0);
+	pgs_bank_device bank_device = { device_, use_bda, has_8bit, has_indexing, has_16bit };
+	pgs_shaders_load(&shaders, &bank_device);
 	vram_copy_program = !has_16bit ? shaders.vram_copy_nobda_no16 : !has_8bit ? shaders.vram_copy_nobda_no8 :
 	                    use_bda ? shaders.vram_copy : shaders.vram_copy_nobda;
 	if (!has_16bit)
@@ -1336,7 +1299,7 @@ void GSRenderer::check_flush_stats()
 	    stats.num_copies >= MaxPendingCopies ||
 	    stats.num_palette_updates >= MaxPendingPaletteUploads)
 	{
-		tracker.mark_memory_pressure();
+		pgs_page_tracker_mark_memory_pressure(&tracker);
 	}
 
 	// The copy limits hold under pressure too: the flush pressure asks for
@@ -1883,7 +1846,7 @@ void GSRenderer::commit_cached_texture(uint32_t tex_info_index, bool sampler_fee
 	check_flush_stats();
 }
 
-void GSRenderer::promote_cached_texture_upload_cpu(const PageRect &rect)
+void GSRenderer::promote_cached_texture_upload_cpu(const pgs_page_rect &rect)
 {
 	// Assert that there were no stray flushed between create_cached_texture() and commit_cached_texture().
 	assert(texture_uploads.count);
@@ -2243,7 +2206,7 @@ void GSRenderer::copy_rr5_wrapped_depth(unsigned preserve)
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
 		VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 }
-void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_rect)
+void GSRenderer::copy_vram(const CopyDescriptor &desc, const pgs_page_rect &damage_rect)
 {
 	Vulkan::BufferBlockAllocation alloc = {};
 	size_t host_base = 0;
@@ -2310,21 +2273,21 @@ void GSRenderer::copy_vram(const CopyDescriptor &desc, const PageRect &damage_re
 	check_flush_stats();
 }
 
-static const char *reason_to_str(FlushReason reason)
+static const char *reason_to_str(pgs_flush_reason reason)
 {
 	switch (reason)
 	{
-	case FlushReason::SubmissionFlush:
+	case PGS_FLUSH_REASON_SUBMISSION_FLUSH:
 		return "Submission";
-	case FlushReason::TextureHazard:
+	case PGS_FLUSH_REASON_TEXTURE_HAZARD:
 		return "TextureHazard";
-	case FlushReason::CopyHazard:
+	case PGS_FLUSH_REASON_COPY_HAZARD:
 		return "CopyHazard";
-	case FlushReason::Overflow:
+	case PGS_FLUSH_REASON_OVERFLOW:
 		return "Overflow";
-	case FlushReason::FBPointer:
+	case PGS_FLUSH_REASON_FB_POINTER:
 		return "FBPointer";
-	case FlushReason::HostAccess:
+	case PGS_FLUSH_REASON_HOST_ACCESS:
 		return "HostAccess";
 	default:
 		return "";
@@ -2373,7 +2336,7 @@ void GSRenderer::flush_rendering(const RenderPass &rp, uint32_t instance,
 		             pgs_psm_name(pgs_frame_psm(inst.fb.frame)),
 		             (inst.z_sensitive ? pgs_zbuf_page(inst.fb.zbuf, vram_size) * PGS_PAGE_ALIGNMENT_BYTES : ~0u),
 		             pgs_psm_name(depth_psm),
-		             reason_to_str(FlushReason(rp.flush_reason)));
+		             reason_to_str(pgs_flush_reason(rp.flush_reason)));
 
 		for (uint32_t i = 0; i < rp.num_states && instance == 0; i++)
 		{
@@ -2427,8 +2390,8 @@ static bool compute_instance_hazard_mask(uint8_t (&mask)[MaxRenderPassInstances]
                                          const pgs_render_pass_instance *instance,
                                          uint32_t num_instances, uint32_t coarse_tile_size_log2, uint32_t vram_size)
 {
-	PageRect fb_rects[MaxRenderPassInstances];
-	PageRect z_rects[MaxRenderPassInstances];
+	pgs_page_rect fb_rects[MaxRenderPassInstances];
+	pgs_page_rect z_rects[MaxRenderPassInstances];
 	uint8_t z_flags[MaxRenderPassInstances];
 
 	for (uint32_t i = 0; i < num_instances; i++)
@@ -2722,10 +2685,10 @@ void GSRenderer::rewind_clut_instance(uint32_t index)
 
 	if (index != next_clut_instance)
 	{
-		PageRectCLUT clut = {};
+		pgs_page_rect_clut clut = {};
 		clut.csa_mask = UINT32_MAX;
-		tracker.register_cached_clut_clobber(clut);
-		tracker.invalidate_texture_cache(index);
+		pgs_page_tracker_register_cached_clut_clobber(&tracker, &clut);
+		pgs_page_tracker_invalidate_texture_cache(&tracker, index);
 	}
 
 	base_clut_instance = index;
@@ -2844,7 +2807,7 @@ void GSRenderer::flush_palette_upload()
 
 void GSRenderer::flush_cache_upload()
 {
-	tracker.clear_cache_pages();
+	pgs_page_tracker_clear_cache_pages(&tracker);
 
 	ensure_command_buffer(direct_cmd, Vulkan::QUEUE_INDEX_GRAPHICS);
 	flush_palette_upload();
@@ -2859,7 +2822,7 @@ void GSRenderer::mark_shadow_page_sync(uint32_t page_index)
 
 void GSRenderer::flush_transfer()
 {
-	tracker.clear_copy_pages();
+	pgs_page_tracker_clear_copy_pages(&tracker);
 	stats.num_copy_threads = 0;
 
 	if (pending_copies.empty())
@@ -3543,10 +3506,10 @@ ScanoutResult GSRenderer::vsync(const PrivRegisterState &priv, const VSyncInfo &
 			pgs_extwrite_setup(pgs_reg_bits(priv.extbuf), pgs_reg_bits(priv.extdata), scanout_width, scanout_height,
 			                   clock_divider, &push);
 
-			PageRect write_rect = pgs_compute_page_rect(priv.extbuf.EXBP, priv.extbuf.WDX, priv.extbuf.WDY,
+			pgs_page_rect write_rect = pgs_compute_page_rect(priv.extbuf.EXBP, priv.extbuf.WDX, priv.extbuf.WDY,
 			                                    push.resolution[0], push.resolution[1],
 			                                    priv.extbuf.EXBW, PSMCT32);
-			tracker.mark_external_write(write_rect);
+			pgs_page_tracker_mark_external_write(&tracker, &write_rect);
 			granite_cmdbuf_push_constants(cmd, &push, 0, sizeof(push));
 
 			// Is the write-back filtered at all? Probably not, but whatever.

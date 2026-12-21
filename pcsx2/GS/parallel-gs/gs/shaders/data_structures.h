@@ -37,7 +37,7 @@ struct u16vec2 { uint16_t x, y; };
 struct i16vec4 { int16_t x, y, z, w; };
 #define PGS_U16VEC2 u16vec2
 #define PGS_I16VEC4 i16vec4
-#define PGS_DEVICE_ADDRESS VkDeviceAddress
+#define PGS_DEVICE_ADDRESS uint64_t /* (VkDeviceAddress) */
 
 #elif defined(__STDC__) || defined(_MSC_VER)
 /* The same, for the core's C: the vector types as the C++ half has them,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Adds a module to paraLLEl-GS's shader bank: its SPIR-V goes to the end
 # of spirv_bank, its reflection record (shaderbank_reflect.py) to the end
-# of reflection_bank, and a member and loader line to the Shaders struct.
+# of reflection_bank, and a member and loader line to pgs_shaders (slangmosh.h).
 #
 #   shaderbank_add.py SHADERS_DIR NAME program|shader module.spv
 #
@@ -27,12 +27,12 @@ def main():
     if len(sys.argv) != 5 or sys.argv[3] not in ("program", "shader"):
         sys.exit(__doc__ if __doc__ else "usage: shaderbank_add.py SHADERS_DIR NAME program|shader module.spv")
     shaders, name, kind, spv = sys.argv[1:]
-    bank_path = os.path.join(shaders, "slangmosh.hpp")
-    iface_path = os.path.join(shaders, "slangmosh_iface.hpp")
+    bank_path = os.path.join(shaders, "slangmosh.c")
+    iface_path = os.path.join(shaders, "slangmosh.h")
     bank = open(bank_path).read()
     iface = open(iface_path).read()
 
-    if re.search(r"this->%s = " % re.escape(name), bank):
+    if re.search(r"\ts->%s = " % re.escape(name), bank):
         sys.exit("%s is in the bank already" % name)
 
     data = open(spv, "rb").read()
@@ -49,10 +49,10 @@ def main():
     r1 = bank.index("};\n", r0)
     rbytes = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2}),", bank[r0:r1])]
 
-    loader = "\tlayout.unserialize(reflection_bank + %d, %d);\n\tthis->%s = device.request_%s(spirv_bank + %d, %d, &layout);\n" % (
+    loader = "\tpgs_bank_layout(&layout, reflection_bank + %d, %d);\n\ts->%s = pgs_bank_%s(spirv_bank + %d, %d, &layout, d);\n" % (
         len(rbytes), len(record), name, kind, len(bank_words), len(data))
 
-    end = bank.index("}\n}\n", bank.index("Shaders<Program, Shader>::Shaders("))
+    end = bank.index("}\n", bank.index("void pgs_shaders_load("))
     bank = (bank[:s0] + emit(bank_words + words, 8, "0x%08xu") + bank[s1:r0] +
             emit(rbytes + list(record), 32, "0x%02x") + bank[r1:end] + loader + bank[end:])
 
@@ -60,14 +60,14 @@ def main():
     # declared, or grown, to hold it.
     m = re.match(r"(\w+)((?:\[\d+\])*)$", name)
     base, index = m.group(1), [int(x) for x in re.findall(r"\d+", m.group(2))]
-    typ = "Program" if kind == "program" else "Shader"
-    decl = re.search(r"\t%s %s((?:\[\d+\])*) = \{\};\n" % (typ, base), iface)
+    typ = "struct granite_program" if kind == "program" else "struct granite_shader"
+    decl = re.search(r"\t%s \*%s((?:\[\d+\])*);\n" % (typ, base), iface)
     if decl:
         dims = [max(int(x), i + 1) for x, i in zip(re.findall(r"\d+", decl.group(1)), index)]
-        iface = iface.replace(decl.group(0), "\t%s %s%s = {};\n" % (typ, base, "".join("[%d]" % d for d in dims)), 1)
+        iface = iface.replace(decl.group(0), "\t%s *%s%s;\n" % (typ, base, "".join("[%d]" % d for d in dims)), 1)
     else:
-        anchor = "\tShaders() = default;\n"
-        member = "\t%s %s%s = {};\n" % (typ, base, "".join("[%d]" % (i + 1) for i in index))
+        anchor = "} pgs_shaders;\n"
+        member = "\t%s *%s%s;\n" % (typ, base, "".join("[%d]" % (i + 1) for i in index))
         iface = iface.replace(anchor, member + anchor, 1)
 
     open(bank_path, "w").write(bank)

@@ -13,12 +13,12 @@
  * Pinned here: the copy rule (triangle_setup.comp, SUPER_SAMPLED_COPIES_ONLY)
  * on copies at an offset, within a subpixel of rounding, mirrored, scaled,
  * filtered, in perspective and on triangles; and, read out of
- * slangmosh.hpp, the embedded triangle_setup declaring specialization
+ * slangmosh.c, the embedded triangle_setup declaring specialization
  * constant 4 and its reflection's specialization mask including it.
  *
  * Build and run, from tests/pgs:
  *   cc -O2 -std=c89 -pedantic -Wall pgs_ss_copies.c -o pgs_ss_copies
- *   ./pgs_ss_copies ../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.hpp
+ *   ./pgs_ss_copies ../../pcsx2/GS/parallel-gs/gs/shaders/slangmosh.c
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -148,9 +148,9 @@ static int check_bank(const char *path)
    }
    bank = strstr(text, "spirv_bank[] =");
    refl = strstr(text, "reflection_bank[] =");
-   call = strstr(text, "this->triangle_setup = device.request_program(spirv_bank + ");
+   call = strstr(text, "s->triangle_setup = pgs_bank_program(spirv_bank + ");
    if (!bank || !refl || !call ||
-       sscanf(call + strlen("this->triangle_setup = device.request_program(spirv_bank + "), "%lu, %lu", &off, &bytes) != 2)
+       sscanf(call + strlen("s->triangle_setup = pgs_bank_program(spirv_bank + "), "%lu, %lu", &off, &bytes) != 2)
    {
       printf("  no triangle_setup in %s\n", path);
       free(text);
@@ -160,9 +160,9 @@ static int check_bank(const char *path)
    refl_end = strstr(refl, "};");
    /* the layout unserialized for it is the one on the line before */
    layout = call;
-   while (layout > text && strncmp(layout, "layout.unserialize(reflection_bank + ", 37) != 0)
+   while (layout > text && strncmp(layout, "pgs_bank_layout(&layout, reflection_bank + ", 42) != 0)
       layout--;
-   if (sscanf(layout + 37, "%lu", &refl_off) != 1)
+   if (sscanf(layout + 42, "%lu", &refl_off) != 1)
    {
       printf("  no reflection for triangle_setup\n");
       free(text);
