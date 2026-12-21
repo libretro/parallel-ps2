@@ -6,6 +6,7 @@
 #include "videodev.h"
 #include "jo_mpeg.h"
 #include "cam-jpeg.h"
+#include "cam-ycc.h"
 
 #include <retro_atomic.h>
 
@@ -22,12 +23,14 @@ extern "C" {
 void eyetoy_xrgb_to_rgb(const u32* src, int src_w, int src_h, size_t src_pitch, u8* dst, int dst_w, int dst_h, bool mirror);
 
 /* What an encode needs, kept by whoever encodes rather than on the stack:
- * the MPEG writer's scratch, the JPEG Huffman tables, and a picture's RGB. */
+ * the MPEG writer's scratch, the JPEG Huffman tables, a picture's RGB, and
+ * the sampling of a YCbCr frame. */
 typedef struct eyetoy_frame_encoder
 {
 	float mpeg_work[JO_MPEG_WORK_FLOATS];
 	eyetoy_jpeg_tables jpeg;
 	u8 rgb[EYETOY_MAX_FRAME_SIZE];
+	eyetoy_ycc_picture ycc;
 } eyetoy_frame_encoder;
 
 /* Allocated with its tables built, when a device is created; NULL when
@@ -38,6 +41,10 @@ void eyetoy_encoder_free(eyetoy_frame_encoder* enc);
 /* rgb is width x height RGB24; returns the encoded size in out, which
  * holds EYETOY_MAX_FRAME_SIZE. */
 u32 eyetoy_encode_frame(eyetoy_frame_encoder* enc, u8* out, const u8* rgb, int width, int height, enum eyetoy_frame_format format);
+
+/* The same from enc->ycc, set up by eyetoy_ycc_setup for width x height:
+ * the camera's planes go straight into the encoder, with no RGB between. */
+u32 eyetoy_encode_ycc(eyetoy_frame_encoder* enc, u8* out, int width, int height, enum eyetoy_frame_format format);
 
 /* A gradient, for when no camera delivers a picture; drawn in enc's rgb. */
 u32 eyetoy_encode_test_pattern(eyetoy_frame_encoder* enc, u8* out, int width, int height, enum eyetoy_frame_format format);

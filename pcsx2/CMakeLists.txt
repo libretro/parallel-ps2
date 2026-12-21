@@ -1014,6 +1014,7 @@ set(pcsx2USBHeaders
 	FireWire/py1desc.h
 	USB/usb-eyetoy/cam-frame.h
 	USB/usb-eyetoy/cam-jpeg.h
+	USB/usb-eyetoy/cam-ycc.h
 	USB/usb-eyetoy/eyetoy-frontend.h
 	USB/usb-eyetoy/jo_mpeg.h
 	USB/usb-eyetoy/ov519.h

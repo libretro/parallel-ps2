@@ -11,12 +11,16 @@
 /* The encoders are checked by parsing what they emit: a JFIF the game's */
 /* decoder would accept, with the component layout the EyeToy sends; an IPU */
 /* stream with its header and end-of-sequence; the Capture Eye's 80x64 block */
-/* layout, sampled every fourth pixel. */
+/* layout, sampled every fourth pixel. The camera's planar YCbCr is read in */
+/* place: its sampling must land on the same pixels as the RGB path for every */
+/* rotation and with mirroring, and its colours must come back as the RGB's */
+/* for each range and matrix. */
 
 #include "cam-frame.h"
 #include "cam-jpeg.h"
 #include "jo_mpeg.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -343,6 +347,197 @@ static void test_yuv400(void)
 	free(rgb);
 }
 
+/* ---- the camera's planar YCbCr ---- */
+
+/* Upright luma, unique enough per pixel to tell a wrong sample */
+static u8 upright_luma(int u, int v)
+{
+	return (u8)((u * 7 + v * 13 + (u * v) / 5) & 0xFF);
+}
+
+/* An I420 frame stored so that turning it `rot` degrees clockwise gives the
+ * upright uw x uh picture above, with flat chroma */
+static void make_rotated(u8* y, u8* c, int uw, int uh, unsigned rot, int* sw, int* sh)
+{
+	const int w = (rot == 90 || rot == 270) ? uh : uw;
+	const int h = (rot == 90 || rot == 270) ? uw : uh;
+	for (int r = 0; r < h; r++)
+		for (int col = 0; col < w; col++)
+		{
+			int u, v;
+			switch (rot)
+			{
+				case 0:   u = col;          v = r;             break;
+				case 90:  u = h - 1 - r;    v = col;           break;
+				case 180: u = w - 1 - col;  v = h - 1 - r;     break;
+				default:  u = r;            v = w - 1 - col;   break;
+			}
+			y[r * w + col] = upright_luma(u, v);
+		}
+	memset(c, 128, (size_t)(w / 2) * (h / 2));
+	*sw = w;
+	*sh = h;
+}
+
+static void test_planar_geometry(void)
+{
+	const int uw = 64, uh = 48;
+	static u8 y[64 * 48], c[32 * 24];
+	static eyetoy_ycc_picture pic;
+	static const unsigned rots[4] = {0, 90, 180, 270};
+	for (int ri = 0; ri < 4; ri++)
+		for (int mirror = 0; mirror < 2; mirror++)
+		{
+			int sw, sh;
+			const u8* planes[3];
+			size_t strides[3];
+			bool same = true;
+			char what[96];
+			make_rotated(y, c, uw, uh, rots[ri], &sw, &sh);
+			planes[0] = y; planes[1] = c; planes[2] = c;
+			strides[0] = (size_t)sw; strides[1] = strides[2] = (size_t)(sw / 2);
+			/* Full size: every pixel; half size: every other */
+			for (int half = 0; half < 2; half++)
+			{
+				const int dw = half ? uw / 2 : uw, dh = half ? uh / 2 : uh;
+				if (!eyetoy_ycc_setup(&pic, planes, strides, 1, sw, sh, rots[ri], true, false, dw, dh, mirror != 0))
+				{
+					same = false;
+					break;
+				}
+				for (int v = 0; v < dh; v++)
+					for (int u = 0; u < dw; u++)
+					{
+						float l, cb, cr;
+						const int su = (mirror ? dw - 1 - u : u) * uw / dw, sv = v * uh / dh;
+						eyetoy_ycc_sample(&pic, u, v, &l, &cb, &cr);
+						if ((int)l != upright_luma(su, sv) || cb != 0.0f || cr != 0.0f)
+							same = false;
+					}
+			}
+			snprintf(what, sizeof(what), "planar: rotation %u%s samples the upright picture", rots[ri], mirror ? ", mirrored," : "");
+			check(same, what);
+		}
+}
+
+/* RGB to YCbCr with the given luma weights, at the given range: what a
+ * camera would hand over for that colour */
+static void encode_ycc(int r, int g, int b, bool bt709, bool full, u8* yo, u8* cbo, u8* cro)
+{
+	const double kr = bt709 ? 0.2126 : 0.299, kb = bt709 ? 0.0722 : 0.114, kg = 1.0 - kr - kb;
+	const double yy = kr * r + kg * g + kb * b;
+	const double cb = (b - yy) / (2.0 * (1.0 - kb)), cr = (r - yy) / (2.0 * (1.0 - kr));
+	const double y8 = full ? yy : 16.0 + yy * 219.0 / 255.0;
+	const double cb8 = 128.0 + (full ? cb : cb * 224.0 / 255.0);
+	const double cr8 = 128.0 + (full ? cr : cr * 224.0 / 255.0);
+	*yo = (u8)(y8 + 0.5 > 255.0 ? 255.0 : y8 + 0.5);
+	*cbo = (u8)(cb8 + 0.5 > 255.0 ? 255.0 : cb8 + 0.5);
+	*cro = (u8)(cr8 + 0.5 > 255.0 ? 255.0 : cr8 + 0.5);
+}
+
+static void test_planar_colour(void)
+{
+	/* An NV12 frame of 2x2 colour patches, for each range and matrix: the
+	 * sample must come back as the full range BT.601 of the colour, within
+	 * the rounding of 8-bit storage */
+	static const int colours[][3] = {{0, 0, 0}, {255, 255, 255}, {255, 0, 0}, {0, 255, 0}, {0, 0, 255},
+		{200, 120, 40}, {30, 200, 220}, {128, 128, 128}};
+	const int n = (int)(sizeof(colours) / sizeof(colours[0]));
+	static u8 y[16 * 2], uv[16];
+	static eyetoy_ycc_picture pic;
+	for (int mode = 0; mode < 4; mode++)
+	{
+		const bool full = (mode & 1) != 0, bt709 = (mode & 2) != 0;
+		const u8* planes[3];
+		size_t strides[3];
+		float worst = 0.0f;
+		char what[96];
+		for (int i = 0; i < n; i++)
+		{
+			u8 yy, cb, cr;
+			encode_ycc(colours[i][0], colours[i][1], colours[i][2], bt709, full, &yy, &cb, &cr);
+			y[2 * i] = y[2 * i + 1] = y[16 + 2 * i] = y[16 + 2 * i + 1] = yy;
+			uv[2 * i] = cb;
+			uv[2 * i + 1] = cr;
+		}
+		planes[0] = y; planes[1] = uv; planes[2] = uv + 1;
+		strides[0] = 16; strides[1] = strides[2] = 16;
+		check(eyetoy_ycc_setup(&pic, planes, strides, 2, 16, 2, 0, full, bt709, 16, 2, false), "planar: NV12 set up");
+		for (int i = 0; i < n; i++)
+		{
+			const float r = (float)colours[i][0], g = (float)colours[i][1], b = (float)colours[i][2];
+			const float el = 0.299f * r + 0.587f * g + 0.114f * b;
+			const float eu = -0.168736f * r - 0.331264f * g + 0.5f * b;
+			const float ev = 0.5f * r - 0.418688f * g - 0.081312f * b;
+			float l, u, v, d;
+			eyetoy_ycc_sample(&pic, 2 * i + 1, 1, &l, &u, &v);
+			d = fabsf(l - el);
+			if (fabsf(u - eu) > d) d = fabsf(u - eu);
+			if (fabsf(v - ev) > d) d = fabsf(v - ev);
+			if (d > worst) worst = d;
+		}
+		snprintf(what, sizeof(what), "planar: %s range %s comes back as the RGB's colour (off by %.2f)",
+			full ? "full" : "limited", bt709 ? "BT.709" : "BT.601", worst);
+		check(worst < 1.6f, what);
+	}
+}
+
+static void test_planar_encode(void)
+{
+	/* The same grey picture through the RGB path and the planar one: the
+	 * Capture Eye's greyscale matches within the float rounding, and the
+	 * MPEG and JPEG streams are whole */
+	const int w = 320, h = 240;
+	u8* rgb = (u8*)malloc((size_t)w * h * 3);
+	u8* yp = (u8*)malloc((size_t)w * h);
+	u8* cp = (u8*)malloc((size_t)(w / 2) * (h / 2));
+	u8* out = (u8*)malloc(EYETOY_MAX_FRAME_SIZE);
+	u8* out2 = (u8*)malloc(EYETOY_MAX_FRAME_SIZE);
+	eyetoy_frame_encoder* enc = eyetoy_encoder_create();
+	const u8* planes[3];
+	size_t strides[3];
+	u32 n, n2, i;
+	bool close = true;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+		{
+			const u8 g = (u8)((x / 4 + (y / 4) * 80) & 0xFF);
+			u8* p = rgb + (y * w + x) * 3;
+			p[0] = p[1] = p[2] = g;
+			yp[y * w + x] = g;
+		}
+	memset(cp, 128, (size_t)(w / 2) * (h / 2));
+	planes[0] = yp; planes[1] = cp; planes[2] = cp;
+	strides[0] = (size_t)w; strides[1] = strides[2] = (size_t)(w / 2);
+
+	n = eyetoy_encode_frame(enc, out, rgb, w, h, EYETOY_FORMAT_YUV400);
+	check(eyetoy_ycc_setup(&enc->ycc, planes, strides, 1, w, h, 0, true, false, w, h, false), "planar: I420 set up");
+	n2 = eyetoy_encode_ycc(enc, out2, w, h, EYETOY_FORMAT_YUV400);
+	for (i = 0; i < n && i < n2; i++)
+		if (out[i] - out2[i] > 1 || out2[i] - out[i] > 1)
+			close = false;
+	check(n == n2 && close, "planar: YUV400 matches the RGB path");
+
+	n = eyetoy_encode_ycc(enc, out, w, h, EYETOY_FORMAT_MPEG);
+	check(n > 16 && !memcmp(out, "ipum", 4) && out[n - 1] == 0xB0 && out[n - 2] == 0x01, "planar: MPEG is whole");
+	n2 = eyetoy_encode_ycc(enc, out2, w, h, EYETOY_FORMAT_MPEG);
+	check(n2 == n && !memcmp(out, out2, n), "planar: MPEG deterministic");
+	n = eyetoy_encode_ycc(enc, out, w, h, EYETOY_FORMAT_JPEG);
+	check(n > 4 && out[0] == 0xFF && out[1] == 0xD8 && out[n - 2] == 0xFF && out[n - 1] == 0xD9, "planar: JPEG is whole");
+
+	/* A frame it cannot read is refused, not sampled */
+	check(!eyetoy_ycc_setup(&enc->ycc, planes, strides, 1, w, h, 45, true, false, w, h, false), "planar: odd rotation refused");
+	check(!eyetoy_ycc_setup(&enc->ycc, planes, strides, 3, w, h, 0, true, false, w, h, false), "planar: odd chroma step refused");
+	check(!eyetoy_ycc_setup(&enc->ycc, planes, strides, 1, w, h, 0, true, false, 1280, h, false), "planar: oversize refused");
+
+	eyetoy_encoder_free(enc);
+	free(out2);
+	free(out);
+	free(cp);
+	free(yp);
+	free(rgb);
+}
+
 int main(void)
 {
 	printf("== FrameMailbox ==\n");
@@ -354,6 +549,10 @@ int main(void)
 	test_jpeg(100, 60);
 	test_mpeg();
 	test_yuv400();
+	printf("== planar YCbCr ==\n");
+	test_planar_geometry();
+	test_planar_colour();
+	test_planar_encode();
 	printf(s_bad ? "FAIL\n" : "PASS\n");
 	return s_bad ? 1 : 0;
 }

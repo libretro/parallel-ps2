@@ -248,7 +248,8 @@ static void put_bytes(jpeg_writer* w, const u8* b, size_t n)
 		put_byte(w, b[i]);
 }
 
-u32 eyetoy_compress_jpeg(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const u8* rgb, int width, int height, int quality)
+static u32 compress(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const u8* rgb, const eyetoy_ycc_picture* ycc,
+	int width, int height, int quality)
 {
 	static const float aasf[8] = {
 		1.0f * 2.828427125f, 1.387039845f * 2.828427125f, 1.306562965f * 2.828427125f, 1.175875602f * 2.828427125f,
@@ -317,11 +318,18 @@ u32 eyetoy_compress_jpeg(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, 
 				for (col = 0; col < 16; col++)
 				{
 					const int sx = mx + col < width ? mx + col : width - 1;
-					const u8* p = rgb + (sy * width + sx) * 3;
-					const float r = p[0], g = p[1], b = p[2];
-					const float u = -0.168736f * r - 0.331264f * g + 0.5f * b;
-					const float v = 0.5f * r - 0.418688f * g - 0.081312f * b;
-					y[col >> 3][row * 8 + (col & 7)] = 0.299f * r + 0.587f * g + 0.114f * b - 128.0f;
+					float l, u, v;
+					if (ycc)
+						eyetoy_ycc_sample(ycc, sx, sy, &l, &u, &v);
+					else
+					{
+						const u8* p = rgb + (sy * width + sx) * 3;
+						const float r = p[0], g = p[1], b = p[2];
+						l = 0.299f * r + 0.587f * g + 0.114f * b;
+						u = -0.168736f * r - 0.331264f * g + 0.5f * b;
+						v = 0.5f * r - 0.418688f * g - 0.081312f * b;
+					}
+					y[col >> 3][row * 8 + (col & 7)] = l - 128.0f;
 					if (col & 1)
 					{
 						cb[row * 8 + (col >> 1)] = (cb[row * 8 + (col >> 1)] + u) * 0.5f;
@@ -343,4 +351,14 @@ u32 eyetoy_compress_jpeg(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, 
 	flush_bits(&w);
 	put_word(&w, 0xFFD9);
 	return w.overflow ? 0 : w.pos;
+}
+
+u32 eyetoy_compress_jpeg(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const u8* rgb, int width, int height, int quality)
+{
+	return compress(huff, out, out_size, rgb, NULL, width, height, quality);
+}
+
+u32 eyetoy_compress_jpeg_ycc(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const eyetoy_ycc_picture* ycc, int width, int height, int quality)
+{
+	return compress(huff, out, out_size, NULL, ycc, width, height, quality);
 }

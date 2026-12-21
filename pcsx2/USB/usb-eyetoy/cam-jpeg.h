@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/Pcsx2Defs.h"
+#include "cam-ycc.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,9 @@ void eyetoy_jpeg_tables_init(eyetoy_jpeg_tables* t);
  * mode sends. rgb is width x height RGB24. Returns the size written, or 0
  * if out_size was too small. */
 u32 eyetoy_compress_jpeg(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const u8* rgb, int width, int height, int quality);
+
+/* The same, sampled from the camera's own YCbCr */
+u32 eyetoy_compress_jpeg_ycc(const eyetoy_jpeg_tables* huff, u8* out, u32 out_size, const eyetoy_ycc_picture* ycc, int width, int height, int quality);
 
 #ifdef __cplusplus
 }

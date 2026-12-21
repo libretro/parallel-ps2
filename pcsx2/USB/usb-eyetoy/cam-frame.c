@@ -24,9 +24,59 @@ void eyetoy_xrgb_to_rgb(const u32* src, int src_w, int src_h, size_t src_pitch, 
 	}
 }
 
+bool eyetoy_ycc_setup(eyetoy_ycc_picture* p, const u8* const planes[3], const size_t strides[3], size_t chroma_step,
+	int src_w, int src_h, unsigned rotation, bool full_range, bool bt709, int dst_w, int dst_h, bool mirror)
+{
+	int i, up_w, up_h;
+	if (!planes[0] || !planes[1] || !planes[2] || src_w < 2 || src_h < 2 || dst_w < 1 || dst_h < 1 ||
+		dst_w > EYETOY_YCC_MAX_DIM || dst_h > EYETOY_YCC_MAX_DIM || (chroma_step != 1 && chroma_step != 2))
+		return false;
+	if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270)
+		return false;
+
+	for (i = 0; i < 3; i++)
+	{
+		p->planes[i] = planes[i];
+		p->strides[i] = strides[i];
+	}
+	p->chroma_step = chroma_step;
+	p->ky = full_range ? 1.0f : 255.0f / 219.0f;
+	p->y0 = full_range ? 0.0f : 16.0f;
+	p->kc = full_range ? 1.0f : 255.0f / 224.0f;
+	p->bt709 = bt709 ? 1 : 0;
+
+	/* The upright picture's size; (u, v) in it comes from (col, row) of the
+	 * frame as the rotation says */
+	up_w = (rotation == 90 || rotation == 270) ? src_h : src_w;
+	up_h = (rotation == 90 || rotation == 270) ? src_w : src_h;
+	for (i = 0; i < dst_w; i++)
+	{
+		const int u = (mirror ? dst_w - 1 - i : i) * up_w / dst_w;
+		switch (rotation)
+		{
+			case 0:   p->col_x[i] = u;             p->row_x[i] = 0;             break;
+			case 90:  p->col_x[i] = 0;             p->row_x[i] = src_h - 1 - u; break;
+			case 180: p->col_x[i] = src_w - 1 - u; p->row_x[i] = 0;             break;
+			default:  p->col_x[i] = 0;             p->row_x[i] = u;             break;
+		}
+	}
+	for (i = 0; i < dst_h; i++)
+	{
+		const int v = i * up_h / dst_h;
+		switch (rotation)
+		{
+			case 0:   p->col_y[i] = 0;             p->row_y[i] = v;             break;
+			case 90:  p->col_y[i] = v;             p->row_y[i] = 0;             break;
+			case 180: p->col_y[i] = 0;             p->row_y[i] = src_h - 1 - v; break;
+			default:  p->col_y[i] = src_w - 1 - v; p->row_y[i] = 0;             break;
+		}
+	}
+	return true;
+}
+
 /* The Capture Eye's 80x64 greyscale, sampled every fourth pixel and laid
- * out in 8x8 blocks. */
-static u32 encode_yuv400(u8* out, const u8* rgb, int width, int height)
+ * out in 8x8 blocks; from RGB, or the camera's luma when ycc is given. */
+static u32 encode_yuv400(u8* out, const u8* rgb, const eyetoy_ycc_picture* ycc, int width, int height)
 {
 	u32 pos = 0;
 	int mx, my, x, y;
@@ -41,6 +91,13 @@ static u32 encode_yuv400(u8* out, const u8* rgb, int width, int height)
 					if (sx >= width || sy >= height)
 					{
 						out[pos++] = 0x01;
+						continue;
+					}
+					if (ycc)
+					{
+						float l, u, v;
+						eyetoy_ycc_sample(ycc, sx, sy, &l, &u, &v);
+						out[pos++] = (u8)(l <= 0.0f ? 0.0f : l >= 255.0f ? 255.0f : l);
 						continue;
 					}
 					p = rgb + (sy * width + sx) * 3;
@@ -71,7 +128,21 @@ u32 eyetoy_encode_frame(eyetoy_frame_encoder* enc, u8* out, const u8* rgb, int w
 		case EYETOY_FORMAT_JPEG:
 			return eyetoy_compress_jpeg(&enc->jpeg, out, EYETOY_MAX_FRAME_SIZE, rgb, width, height, 80);
 		case EYETOY_FORMAT_YUV400:
-			return encode_yuv400(out, rgb, width, height);
+			return encode_yuv400(out, rgb, NULL, width, height);
+	}
+	return 0;
+}
+
+u32 eyetoy_encode_ycc(eyetoy_frame_encoder* enc, u8* out, int width, int height, enum eyetoy_frame_format format)
+{
+	switch (format)
+	{
+		case EYETOY_FORMAT_MPEG:
+			return (u32)jo_write_mpeg(out, (const unsigned char*)&enc->ycc, width, height, JO_YCC, JO_NONE, JO_NONE, enc->mpeg_work);
+		case EYETOY_FORMAT_JPEG:
+			return eyetoy_compress_jpeg_ycc(&enc->jpeg, out, EYETOY_MAX_FRAME_SIZE, &enc->ycc, width, height, 80);
+		case EYETOY_FORMAT_YUV400:
+			return encode_yuv400(out, NULL, &enc->ycc, width, height);
 	}
 	return 0;
 }

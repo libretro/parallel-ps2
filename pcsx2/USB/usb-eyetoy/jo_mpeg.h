@@ -11,7 +11,9 @@ typedef enum {
 	JO_RGBX,
 	JO_RGB24,
 	JO_BGR24,
-	JO_YUYV
+	JO_YUYV,
+	/* raw is an eyetoy_ycc_picture, read in place */
+	JO_YCC
 } jo_mpeg_format_t;
 
 typedef enum {

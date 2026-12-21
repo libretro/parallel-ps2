@@ -97,6 +97,30 @@ static void RETRO_CALLCONV on_camera_frame(const uint32_t* buffer, unsigned widt
 	eyetoy_mailbox_publish(&s_frames, size, generation);
 }
 
+/* The camera's own planar YCbCr, read where it lies: no RGB is made of
+ * it, so the frontend does not convert and neither does the core */
+static void RETRO_CALLCONV on_camera_planar(const struct retro_camera_planar_frame* frame)
+{
+	const int config = retro_atomic_load_acquire_int(&s_cam_config);
+	int w, h;
+	enum eyetoy_frame_format format;
+	u32 generation, size;
+	if (!(config & CAM_WANTED) || !frame)
+		return;
+
+	w = ((config >> CAM_W_SHIFT) & 0x3F) * 16;
+	h = ((config >> CAM_H_SHIFT) & 0x3F) * 8;
+	format = (enum eyetoy_frame_format)((config >> CAM_FORMAT_SHIFT) & 3);
+	generation = (u32)(config >> CAM_GEN_SHIFT) & CAM_GEN_MASK;
+
+	if (!eyetoy_ycc_setup(&s_encoder->ycc, frame->planes, frame->strides, frame->chroma_step, (int)frame->width,
+			(int)frame->height, frame->rotation, (frame->flags & RETRO_CAMERA_PLANAR_FULL_RANGE) != 0,
+			(frame->flags & RETRO_CAMERA_PLANAR_BT709) != 0, w, h, (config & CAM_MIRROR) != 0))
+		return;
+	size = eyetoy_encode_ycc(s_encoder, eyetoy_mailbox_work(&s_frames), w, h, format);
+	eyetoy_mailbox_publish(&s_frames, size, generation);
+}
+
 /* ---- the frontend's camera ---- */
 
 typedef struct frontend_video
@@ -454,10 +478,11 @@ void eyetoy_frontend_load(retro_environment_t env_cb)
 	s_cam_reason = RETRO_CAPTURE_STATUS_UNKNOWN;
 	memset(&s_cam2, 0, sizeof(s_cam2));
 	s_cam2.interface_version = RETRO_CAMERA_INTERFACE_VERSION;
-	s_cam2.caps = 1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER;
+	s_cam2.caps = (1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER) | (1 << RETRO_CAMERA_BUFFER_PLANAR);
 	s_cam2.width = 640;
 	s_cam2.height = 480;
 	s_cam2.frame_raw_framebuffer = on_camera_frame;
+	s_cam2.frame_planar = on_camera_planar;
 	if (encoder_ok && env_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE_V2, &s_cam2) && s_cam2.interface_version >= 2 &&
 		s_cam2.start)
 	{
@@ -471,10 +496,11 @@ void eyetoy_frontend_load(retro_environment_t env_cb)
 	else
 	{
 		memset(&s_cam, 0, sizeof(s_cam));
-		s_cam.caps = 1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER;
+		s_cam.caps = (1 << RETRO_CAMERA_BUFFER_RAW_FRAMEBUFFER) | (1 << RETRO_CAMERA_BUFFER_PLANAR);
 		s_cam.width = 640;
 		s_cam.height = 480;
 		s_cam.frame_raw_framebuffer = on_camera_frame;
+		s_cam.frame_planar = on_camera_planar;
 		if (encoder_ok && env_cb(RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE, &s_cam) && s_cam.start)
 		{
 			s_cam_start = s_cam.start;

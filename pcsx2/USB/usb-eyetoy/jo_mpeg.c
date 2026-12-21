@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "jo_mpeg.h"
+#include "cam-ycc.h"
 
 /* Huffman tables */
 static const unsigned char s_jo_HTDC_Y[9][2] = {{4,3}, {0,2}, {1,2}, {5,3}, {6,3}, {14,4}, {30,5}, {62,6}, {126,7}};
@@ -270,6 +271,28 @@ unsigned long jo_write_mpeg(unsigned char *mpeg_buf, const unsigned char *raw, i
 					Y[i] = (0.299f*r + 0.587f*g + 0.114f*b) * (219.f/255) + 16;
 					CBx[i] = (-0.168736f*r - 0.331264f*g + 0.5f*b) * (224.f/255) + 128;
 					CRx[i] = (0.5f*r - 0.418688f*g - 0.081312f*b) * (224.f/255) + 128;
+				}
+				/* Downsample Cb,Cr (420 format) */
+				for (i=0; i<64; ++i) {
+					int j =(i&7)*2 + (i&56)*4;
+					CB[i] = (CBx[j] + CBx[j+1] + CBx[j+16] + CBx[j+17]) * 0.25f;
+					CR[i] = (CRx[j] + CRx[j+1] + CRx[j+16] + CRx[j+17]) * 0.25f;
+				}
+			} else
+			if (format == JO_YCC) {
+				const eyetoy_ycc_picture *pic = (const eyetoy_ycc_picture *)raw;
+				for (i=0; i<256; ++i) {
+					int y = vblock*16+(i/16);
+					int x = hblock*16+(i&15);
+					float l, u, v;
+					x = x >= width ? width-1 : x;
+					y = y >= height ? height-1 : y;
+					if (flipx) x = width - 1 - x;
+					if (flipy) y = height - 1 - y;
+					eyetoy_ycc_sample(pic, x, y, &l, &u, &v);
+					Y[i] = l * (219.f/255) + 16;
+					CBx[i] = u * (224.f/255) + 128;
+					CRx[i] = v * (224.f/255) + 128;
 				}
 				/* Downsample Cb,Cr (420 format) */
 				for (i=0; i<64; ++i) {

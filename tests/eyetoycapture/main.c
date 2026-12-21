@@ -41,6 +41,9 @@ static int s_cam_v2_asks, s_cam_v1_asks, s_mic_v2_asks, s_mic_v1_asks;
 static int s_messages, s_cam_starts, s_mic_opens;
 static char s_last_message[256];
 static int s_dummy_mic;
+/* What the core asked of the camera */
+static uint64_t s_cam_caps;
+static retro_camera_frame_planar_t s_cam_planar;
 
 static bool RETRO_CALLCONV cam_start(void) { s_cam_starts++; return true; }
 static void RETRO_CALLCONV cam_stop(void) { }
@@ -95,6 +98,8 @@ static bool RETRO_CALLCONV test_env(unsigned cmd, void* data)
 			if (s_mode == MODE_V1 || cb->interface_version < 2)
 				return false;
 			cb->interface_version = 2;
+			s_cam_caps = cb->caps;
+			s_cam_planar = cb->frame_planar;
 			cb->start = cam_start;
 			cb->stop = cam_stop;
 			cb->get_status = cam_status;
@@ -190,6 +195,31 @@ static void run_mode(int mode, const char* name)
 			CHECK(name, mic != NULL);
 			CHECK(name, s_cam_starts == 1 && s_mic_opens == 1);
 			CHECK(name, s_messages == 0);
+			/* The camera's own planar frames are asked for, and one becomes
+			 * the game's picture with nothing converted on the way */
+			CHECK(name, (s_cam_caps & (1u << RETRO_CAMERA_BUFFER_PLANAR)) != 0 && s_cam_planar != NULL);
+			if (cam && s_cam_planar)
+			{
+				static u8 y[640 * 480], c[320 * 240], img[640 * 480 * 3];
+				struct retro_camera_planar_frame f;
+				int got;
+				memset(y, 90, sizeof(y));
+				memset(c, 128, sizeof(c));
+				memset(&f, 0, sizeof(f));
+				f.planes[0] = y;
+				f.planes[1] = f.planes[2] = c;
+				f.strides[0] = 640;
+				f.strides[1] = f.strides[2] = 320;
+				f.chroma_step = 1;
+				f.width = 640;
+				f.height = 480;
+				/* (the test pattern the open left, then the frame) */
+				cam->ops->get_image(cam, img, sizeof(img));
+				s_cam_planar(&f);
+				got = cam->ops->get_image(cam, img, sizeof(img));
+				CHECK(name, got > 4 && img[0] == 0xFF && img[1] == 0xD8 && img[got - 1] == 0xD9);
+				CHECK(name, cam->ops->get_image(cam, img, sizeof(img)) == 0);
+			}
 			break;
 	}
 
