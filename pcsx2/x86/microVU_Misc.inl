@@ -1314,21 +1314,38 @@ static void mVUexactMulPS_chop(mV, int dst, int to, int from)
 	uint8_t *jSlow, *jDone, *jDone2;
 
 	/* the correction guard, on the low words of the mantissa products */
-	xe_movaps_xx(T1, to);
-	xe_pand_xm(T1, mVUglob.mulman);
-	xe_por_xm(T1, mVUglob.mulimp);
-	xe_movaps_xx(T2, from);
-	xe_pand_xm(T2, mVUglob.mulman);
-	xe_por_xm(T2, mVUglob.mulimp);
-	xe_movaps_xx(T3, T1);
-	xe_pmuludq_xx(T3, T2);         /* lanes 0, 2 */
-	xe_psrlq_xi(T1, 32);
-	xe_psrlq_xi(T2, 32);
-	xe_pmuludq_xx(T1, T2);         /* lanes 1, 3 */
-	xe_pand_xm(T3, mVUglob.mulg);
-	xe_pand_xm(T1, mVUglob.mulg);
-	xe_psllq_xi(T1, 32);
-	xe_por_xx(T3, T1);
+	if (CPU_HAS_SSE41)
+	{
+		/* one PMULLD gives all four low words; T6 keeps them for the
+		 * second stage, which would otherwise multiply again */
+		xe_movaps_xx(T1, to);
+		xe_pand_xm(T1, mVUglob.mulman);
+		xe_por_xm(T1, mVUglob.mulimp);
+		xe_movaps_xx(T6, from);
+		xe_pand_xm(T6, mVUglob.mulman);
+		xe_por_xm(T6, mVUglob.mulimp);
+		xe_pmulld_xx(T6, T1);
+		xe_movaps_xx(T3, T6);
+		xe_pand_xm(T3, s_vuMulBits15to22);
+	}
+	else
+	{
+		xe_movaps_xx(T1, to);
+		xe_pand_xm(T1, mVUglob.mulman);
+		xe_por_xm(T1, mVUglob.mulimp);
+		xe_movaps_xx(T2, from);
+		xe_pand_xm(T2, mVUglob.mulman);
+		xe_por_xm(T2, mVUglob.mulimp);
+		xe_movaps_xx(T3, T1);
+		xe_pmuludq_xx(T3, T2);         /* lanes 0, 2 */
+		xe_psrlq_xi(T1, 32);
+		xe_psrlq_xi(T2, 32);
+		xe_pmuludq_xx(T1, T2);         /* lanes 1, 3 */
+		xe_pand_xm(T3, mVUglob.mulg);
+		xe_pand_xm(T1, mVUglob.mulg);
+		xe_psllq_xi(T1, 32);
+		xe_por_xx(T3, T1);
+	}
 	xe_pxor_xx(T1, T1);
 	xe_pcmpeqd_xx(T3, T1);         /* bits 15..22 clear */
 	xe_movaps_xx(T2, from);
@@ -1386,21 +1403,24 @@ static void mVUexactMulPS_chop(mV, int dst, int to, int from)
 		xe_pand_xm(T3, s_vuMulLow16);
 		xe_pcmpeqd_xx(T3, T5);         /* T3: to's low half clear */
 		xe_pandn_xx(T1, T3);           /* T1: corrected, low half clear */
-		/* T6 = the products' low words */
-		xe_movaps_xx(T2, to);
-		xe_pand_xm(T2, mVUglob.mulman);
-		xe_por_xm(T2, mVUglob.mulimp);
-		xe_movaps_xx(T5, from);
-		xe_pand_xm(T5, mVUglob.mulman);
-		xe_por_xm(T5, mVUglob.mulimp);
-		xe_movaps_xx(T6, T2);
-		xe_pmuludq_xx(T6, T5);
-		xe_psrlq_xi(T2, 32);
-		xe_psrlq_xi(T5, 32);
-		xe_pmuludq_xx(T2, T5);
-		xe_psllq_xi(T2, 32);
-		xe_pand_xm(T6, mVUglob.mullo);
-		xe_por_xx(T6, T2);
+		/* T6 = the products' low words (the guard's, on SSE4.1) */
+		if (!CPU_HAS_SSE41)
+		{
+			xe_movaps_xx(T2, to);
+			xe_pand_xm(T2, mVUglob.mulman);
+			xe_por_xm(T2, mVUglob.mulimp);
+			xe_movaps_xx(T5, from);
+			xe_pand_xm(T5, mVUglob.mulman);
+			xe_por_xm(T5, mVUglob.mulimp);
+			xe_movaps_xx(T6, T2);
+			xe_pmuludq_xx(T6, T5);
+			xe_psrlq_xi(T2, 32);
+			xe_psrlq_xi(T5, 32);
+			xe_pmuludq_xx(T2, T5);
+			xe_psllq_xi(T2, 32);
+			xe_pand_xm(T6, mVUglob.mullo);
+			xe_por_xx(T6, T2);
+		}
 		xe_movaps_xx(T2, T6);
 		xe_pand_xm(T2, s_vuMulBits15to22);
 		xe_pxor_xx(T5, T5);
