@@ -233,6 +233,80 @@ static void mVUexactEfuVecCall(microVU* mVU, a64r fs, int efuop, int lane0only)
 	mVUshufflePS(mVU_xmmPQ, mVU_xmmPQ, mVUinfo.writeP ? 0x27 : 0xC6);
 }
 
+/* VDIV's last digit without VU Exact Divide: the x86 recompiler's
+ * mVUdivRound (microVU_Lower.inl) explains the rule. FDIV under round
+ * toward zero truncates; the ulp is added when the remainder fraction,
+ * at the divider's own resolution, reaches 61/128. */
+PCSX2_ALIGN(16) static const u32 s_aVUdivMant[4] = { 0x007FFFFFu, 0x007FFFFFu, 0x007FFFFFu, 0x007FFFFFu };
+PCSX2_ALIGN(16) static const u32 s_aVUdivUlpLane0[4] = { 1u, 0u, 0u, 0u };
+PCSX2_ALIGN(16) static const u32 s_aVUdivPoint[4] = { 0u, 0x3FDE8000u, 0u, 0x3FDE8000u }; /* 61/128 */
+
+static int mVUdivRoundOk(mV)
+{
+	const FPControlRegister r = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR
+		: (isVU0 ? EmuConfig.Cpu.VU0FPCR : EmuConfig.Cpu.VU1FPCR);
+	return !CHECK_VU_EXACTDIV && fpcr_round_mode(r) == FPROUND_CHOP
+		&& (r.bitmask & FPCR_FZ_BIT);
+}
+
+/* FCVT Dd, Sn: the emitter has no single-to-double form */
+static void mVUfcvtDS(a64r vd, a64r vn)
+{
+	a64_word(armAsm, 0x1E22C000u | ((u32)A64_CODE(vn) << 5) | (u32)A64_CODE(vd));
+}
+
+/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
+static void mVUdivRound(mV, a64r Fs, a64r Ft, a64r t1)
+{
+	const a64r A = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r B = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r C = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	const a64r D = RQSCRATCH3;
+
+	/* A = the 25-bit case (dividend mantissa above the divisor's), as a
+	 * mask over the double's lane */
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUdivMant);
+	a64_and(armAsm, a64_as(A, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_and(armAsm, a64_as(B, A64K_16B), a64_as(Ft, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_cmgt(armAsm, a64_as(A, A64K_4S), a64_as(A, A64K_4S), a64_as(B, A64K_4S));
+	a64_dup_elem(armAsm, a64_as(A, A64K_4S), a64_as(A, A64K_4S), 0);
+	a64_mov(armAsm, a64_as(B, A64K_16B), a64_as(Fs, A64K_16B));
+
+	SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+
+	/* B = |a| / |b| in double: 29 bits past the single result */
+	mvuLdrQ(mVU, RQSCRATCH2, mVU->glob.absclip);
+	a64_and(armAsm, a64_as(B, A64K_16B), a64_as(B, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	mVUfcvtDS(B, B);
+	a64_and(armAsm, a64_as(C, A64K_16B), a64_as(Ft, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	mVUfcvtDS(C, C);
+	a64_fdiv(armAsm, a64_as(B, A64K_D), a64_as(B, A64K_D), a64_as(C, A64K_D));
+	/* C = |q|, t1 = |q| + 1 ulp */
+	a64_and(armAsm, a64_as(C, A64K_16B), a64_as(Fs, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUdivUlpLane0);
+	a64_add(armAsm, a64_as(t1, A64K_4S), a64_as(C, A64K_4S), a64_as(RQSCRATCH2, A64K_4S));
+	mVUfcvtDS(C, C);
+	mVUfcvtDS(t1, t1);
+	a64_fsub(armAsm, a64_as(B, A64K_D), a64_as(B, A64K_D), a64_as(C, A64K_D));    /* d: how far past q, exact */
+	a64_fsub(armAsm, a64_as(t1, A64K_D), a64_as(t1, A64K_D), a64_as(C, A64K_D));  /* u: one ulp, exact */
+	a64_fcmge(armAsm, a64_as(C, A64K_2D), a64_as(B, A64K_2D), a64_as(t1, A64K_2D)); /* d >= u: no finite fraction */
+	/* the 25-bit case compares 2d - u */
+	a64_fsub(armAsm, a64_as(D, A64K_D), a64_as(B, A64K_D), a64_as(t1, A64K_D));
+	a64_and(armAsm, a64_as(D, A64K_16B), a64_as(D, A64K_16B), a64_as(A, A64K_16B));
+	a64_fadd(armAsm, a64_as(B, A64K_D), a64_as(B, A64K_D), a64_as(D, A64K_D));
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUdivPoint);
+	a64_fmul(armAsm, a64_as(t1, A64K_D), a64_as(t1, A64K_D), a64_as(RQSCRATCH2, A64K_D));
+	a64_fcmge(armAsm, a64_as(t1, A64K_2D), a64_as(B, A64K_2D), a64_as(t1, A64K_2D)); /* d >= T u */
+	a64_bic(armAsm, a64_as(t1, A64K_16B), a64_as(t1, A64K_16B), a64_as(C, A64K_16B));
+	mvuLdrQ(mVU, RQSCRATCH2, s_aVUdivUlpLane0);
+	a64_and(armAsm, a64_as(t1, A64K_16B), a64_as(t1, A64K_16B), a64_as(RQSCRATCH2, A64K_16B));
+	a64_add(armAsm, a64_as(Fs, A64K_4S), a64_as(Fs, A64K_4S), a64_as(t1, A64K_4S)); /* the magnitude's last digit, either sign */
+
+	mVUra_clearNeeded(mVU->regAlloc, A);
+	mVUra_clearNeeded(mVU->regAlloc, B);
+	mVUra_clearNeeded(mVU->regAlloc, C);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -276,7 +350,8 @@ mVUop(mVU_DIV)
 			a64_b(armAsm, &djmp);
 		a64_bind(armAsm, &cjmp);
 			mvuStrImm32(mVU, &mVU->divFlag, 0, gprT1); /* Clear I/D flags */
-			SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+			if (mVUdivRoundOk(mVU)) mVUdivRound(mVU, Fs, Ft, t1);
+			else                    SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
 			mVUclamp1(mVU, Fs, t1, 8, true);
 		a64_bind(armAsm, &djmp);
 		}

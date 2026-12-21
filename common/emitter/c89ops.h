@@ -791,6 +791,9 @@ static uintptr_t xe_opaque_uptr(const void *p)
 	{ if ((d) != (s)) E_SSE_RR(xep, 0xf3, 0x10, (d), (s)); }; XE_CLOSE(); } while (0)
 /* cmpeq.ss = CMPSS with imm 0 appended */
 #define xe_cmpeqss_xx(d, s) do { XE_OPEN(); E_SSE_RRI(xep, 0xf3, 0xc2, (d), (s), 0); XE_CLOSE(); } while (0)
+/* cmplt.sd / cmple.sd = CMPSD with imm 1 / 2 */
+#define xe_cmpltsd_xx(d, s) do { XE_OPEN(); E_SSE_RRI(xep, 0xf2, 0xc2, (d), (s), 1); XE_CLOSE(); } while (0)
+#define xe_cmplesd_xx(d, s) do { XE_OPEN(); E_SSE_RRI(xep, 0xf2, 0xc2, (d), (s), 2); XE_CLOSE(); } while (0)
 #define xe_movsszx_xm(xmm, addr) xe_movss_xm(xmm, addr)
 #define xe_movdzx_xr(xmm, gpr) do { XE_OPEN(); E_SSE_RR_W(xep, 0x66, 0x6e, (xmm), (gpr), 0); XE_CLOSE(); } while (0)
 #define xe_movd_mx(addr, xmm) do { XE_OPEN();  \

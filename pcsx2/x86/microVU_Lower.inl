@@ -51,6 +51,98 @@ static __fi void testNeg(mV, int xmmReg, int gprTemp)
 	xe_fwd_set8(skip);
 }
 
+/* The console's divider is a 25-step SRT chain whose last quotient
+ * digit is left uncorrected: its answer is the truncated quotient or one
+ * ulp more. Which one depends on the whole digit chain (VU Exact Divide
+ * runs it), but mostly on how far the true quotient sits past the
+ * truncated one, its remainder fraction: below about a tenth the
+ * console almost never adds the ulp, past nine tenths it nearly always
+ * does. DIVSS under chop always truncates, matching the console on 62 %
+ * of random operands. Adding the ulp when the fraction passes the point
+ * where the console starts doing so more often than not matches it on
+ * 90 %, at the price of a double divide: no table, no call.
+ *
+ * The fraction is measured at the divider's own resolution. It works
+ * with 25 quotient bits when the dividend's mantissa is at least the
+ * divisor's and drops the last, so there the ulp shows only when the
+ * dropped bit was 1 and the fraction past it crosses the same point:
+ * 2f - 1 >= T instead of f >= T. The point, T = 61/128, is where the
+ * console's +1 rate crosses one half over 60 million random divides
+ * (tests/vuexact and tests/vu0sweep hold the console's VU1DIVR rows, which
+ * it gets right, and eight of the model's).
+ *
+ * Runs only under the console's own rounding (chop, DAZ, FTZ); exact
+ * quotients have fraction 0 and stay put; a zero, denormal, overflowing
+ * or out-of-range result fails d < u and stays put too. */
+static PCSX2_ALIGN(16) const u32 s_vuDivUlpLane0[4] = { 1u, 0u, 0u, 0u };
+static PCSX2_ALIGN(16) const u32 s_vuDivPoint[4]    = { 0u, 0x3FDE8000u, 0u, 0x3FDE8000u }; /* 61/128 */
+
+static int mVUdivRoundOk(mV)
+{
+	const u32 m = mVU->cop2 ? EmuConfig.Cpu.FPUFPCR.bitmask
+		: (isVU0 ? EmuConfig.Cpu.VU0FPCR.bitmask : EmuConfig.Cpu.VU1FPCR.bitmask);
+	FPControlRegister r;
+	r.bitmask = m;
+	return !CHECK_VU_EXACTDIV && fpcr_round_mode(r) == FPROUND_CHOP
+		&& (m & FPCR_DENORMALS_ZERO) && (m & FPCR_FLUSH_TO_ZERO);
+}
+
+/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
+static void mVUdivRound(mV, int Fs, int Ft, int t1)
+{
+	const int A = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int B = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int C = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	const int D = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+
+	/* A = the 25-bit case (dividend mantissa above the divisor's; equal
+	 * ones divide exactly), as a 64-bit lane mask */
+	xe_movaps_xx(A, Fs);
+	xe_movaps_xx(B, Ft);
+	xe_pand_xm(A, mVUglob.mulman);
+	xe_pand_xm(B, mVUglob.mulman);
+	xe_pcmpgtd_xx(A, B);
+	xe_pshufd_xxi(A, A, 0x00);
+	xe_movaps_xx(B, Fs);
+
+	SSE_DIVSS(mVU, Fs, Ft, -1, -1);
+
+	/* B = |a| / |b| in double: 29 bits past the single result */
+	xe_andps_xm(B, mVUglob.absclip);
+	xe_cvtss2sd_xx(B, B);
+	xe_movaps_xx(C, Ft);
+	xe_andps_xm(C, mVUglob.absclip);
+	xe_cvtss2sd_xx(C, C);
+	xe_divsd_xx(B, C);
+	/* C = |q|, t1 = |q| + 1 ulp */
+	xe_movaps_xx(C, Fs);
+	xe_andps_xm(C, mVUglob.absclip);
+	xe_movaps_xx(t1, C);
+	xe_paddd_xm(t1, s_vuDivUlpLane0);
+	xe_cvtss2sd_xx(C, C);
+	xe_cvtss2sd_xx(t1, t1);
+	xe_subsd_xx(B, C);              /* d: how far past q, exact */
+	xe_subsd_xx(t1, C);             /* u: one ulp, exact */
+	xe_movaps_xx(C, B);
+	xe_cmpltsd_xx(C, t1);           /* d < u: a finite fraction */
+	/* the 25-bit case compares 2d - u */
+	xe_movaps_xx(D, B);
+	xe_subsd_xx(D, t1);
+	xe_pand_xx(D, A);
+	xe_addsd_xx(B, D);
+	xe_movaps_xm(D, s_vuDivPoint);
+	xe_mulsd_xx(t1, D);
+	xe_cmplesd_xx(t1, B);           /* T u <= d */
+	xe_pand_xx(t1, C);
+	xe_pand_xm(t1, s_vuDivUlpLane0);
+	xe_paddd_xx(Fs, t1);            /* the magnitude's last digit, either sign */
+
+	mVUra_clearNeededXMM(mVU->regAlloc, A);
+	mVUra_clearNeededXMM(mVU->regAlloc, B);
+	mVUra_clearNeededXMM(mVU->regAlloc, C);
+	mVUra_clearNeededXMM(mVU->regAlloc, D);
+}
+
 mVUop(mVU_DIV)
 {
 	pass1 { mVUanalyzeFDIV(mVU, _Fs_, _Fsf_, _Ft_, _Ftf_, 7); }
@@ -63,6 +155,7 @@ mVUop(mVU_DIV)
 		uint8_t* ajmp;
 		uint8_t* bjmp;
 		uint8_t* djmp;
+		const int round = mVUdivRoundOk(mVU);
 		/* Ft.x is used in place unless the divide's operand clamp will run
 		 * on it: then a copy, so the guest Ft keeps its bits */
 		if (_Ftf_ || (clampE && !CHECK_VU_EXACTDIV)) Ft = mVUra_allocReg(mVU->regAlloc, _Ft_, 0, (1 << (3 - _Ftf_)), 1);
@@ -110,18 +203,20 @@ mVUop(mVU_DIV)
 		xe_andps_xm(Fs, mVUglob.signbit);
 		xe_orps_xm(Fs, mVUglob.maxvals); /* If division by zero, then xmmFs = +/- fmax */
 
-		/* SSE2's operand clamps in SSE_DIVSS outgrow a rel8 */
-		if (CPU_HAS_SSE41) xe_fwd_jcc8(Jcc_Unconditional, djmp);
-		else               xe_fwd_jcc32(Jcc_Unconditional, djmp);
+		/* SSE2's operand clamps in SSE_DIVSS, and the last digit's
+		 * rounding, outgrow a rel8 */
+		if (CPU_HAS_SSE41 && !round) xe_fwd_jcc8(Jcc_Unconditional, djmp);
+		else                         xe_fwd_jcc32(Jcc_Unconditional, djmp);
 
 		xe_fwd_set8(cjmp);
 
 		xe_mov32_mi(&mVU->divFlag, 0); /* Clear I/D flags */
-		SSE_DIVSS(mVU, Fs, Ft, -1, -1);
+		if (round) mVUdivRound(mVU, Fs, Ft, t1);
+		else       SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 		mVUclamp1(mVU, Fs, t1, 8, 1);
 
-		if (CPU_HAS_SSE41) xe_fwd_set8(djmp);
-		else               xe_fwd_set32(djmp);
+		if (CPU_HAS_SSE41 && !round) xe_fwd_set8(djmp);
+		else                         xe_fwd_set32(djmp);
 
 div_write:
 		writeQreg(Fs, mVUinfo.writeQ);

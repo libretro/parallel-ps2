@@ -18,7 +18,9 @@
  *
  * Both passes also hold VDIV to four console rows (VU1DIVR, issue #197)
  * and VMULx to five (ACC649, RDM819, BCN614): the interpreter always,
- * the recompiler with VU Exact Divide and Exact Multiply on.
+ * the recompiler for VDIV always (off, it picks the divider's likelier
+ * last digit, which these rows and eight more held here get right) and
+ * for VMULx with Exact Multiply on.
  *
  * Operands mix ordinary values with zeros, denormals, exponent 255 and
  * the mantissa ends, and in two pairs of three one operand's low mantissa
@@ -568,23 +570,33 @@ int main(int argc, char** argv)
 		/* Console rows: TechBlackouTT's VU1DIVR captures on a retail
 		 * SCPH-90001 Slim (issue #197), 1.0 / Ft in VU1 micro mode; the
 		 * divider is VU0's too. The last one is the row that tells the
-		 * model from round-to-nearest (3C864B8A). The interpreter
-		 * always; the recompiler with VU Exact Divide on. */
+		 * model from round-to-nearest (3C864B8A). Then eight rows of
+		 * the divider model where its last digit is the likelier one,
+		 * truncated and one ulp up, in both of its quotient widths and
+		 * with every sign: what VDIV without VU Exact Divide gets right
+		 * (microVU_Lower.inl mVUdivRound). Both, every pass. */
 		{
-			static const unsigned divr[4][2] = {
-				{ 0x42800000u, 0x3C800000u }, { 0x426C0000u, 0x3C8AD8F3u },
-				{ 0x42380000u, 0x3CB21643u }, { 0x42740000u, 0x3C864B8Bu },
+			static const unsigned divr[12][3] = {
+				{ 0x3F800000u, 0x42800000u, 0x3C800000u }, { 0x3F800000u, 0x426C0000u, 0x3C8AD8F3u },
+				{ 0x3F800000u, 0x42380000u, 0x3CB21643u }, { 0x3F800000u, 0x42740000u, 0x3C864B8Bu },
+				{ 0xC227C491u, 0x405A021Bu, 0xC145011Cu }, /* 24-bit, truncated */
+				{ 0xB8C1E9B2u, 0xB8E385E6u, 0x3F5A2EE3u }, /* 24-bit, truncated */
+				{ 0x399E2F28u, 0xC0F6F356u, 0xB823FB19u }, /* 24-bit, +1 */
+				{ 0xB938ED46u, 0xB87F483Fu, 0x40397263u }, /* 24-bit, +1 */
+				{ 0xB954424Eu, 0xBD41EEF0u, 0x3B8C1866u }, /* 25-bit, truncated */
+				{ 0x3AC2F094u, 0xC4BD98FFu, 0xB5839B46u }, /* 25-bit, truncated */
+				{ 0xB8DF021Du, 0xBA104F3Eu, 0x3E45CDEBu }, /* 25-bit, +1 */
+				{ 0x3F94A12Eu, 0xBF935298u, 0xBF8122B4u }, /* 25-bit, +1 */
 			};
-			for (k = 0; k < 4; k++)
+			for (k = 0; k < 12; k++)
 			{
-				const unsigned rq = xp_vdiv(ee_prep, ee_exec, 0, 0x3F800000u, divr[k][0]);
-				const unsigned iq = xp_vdiv(ee_prep, ee_exec, 1, 0x3F800000u, divr[k][0]);
-				/* the recompiler is held only with VU Exact Divide on:
-				 * off, it divides on the host, chopped, by design */
-				if ((pass && rq != divr[k][1]) || iq != divr[k][1])
+				const unsigned rq = xp_vdiv(ee_prep, ee_exec, 0, divr[k][0], divr[k][1]);
+				const unsigned iq = xp_vdiv(ee_prep, ee_exec, 1, divr[k][0], divr[k][1]);
+				if (rq != divr[k][2] || iq != divr[k][2])
 				{
-					printf("  FAIL VDIV 1/%08x%s: console %08x, recompiler %08x, interpreter %08x\n", divr[k][0],
-						pass ? " (exact options)" : "", divr[k][1], rq, iq);
+					printf("  FAIL VDIV %08x/%08x%s: %s %08x, recompiler %08x, interpreter %08x\n",
+						divr[k][0], divr[k][1], pass ? " (exact options)" : "",
+						k < 4 ? "console" : "model", divr[k][2], rq, iq);
 					s_failures++;
 				}
 			}
@@ -630,7 +642,7 @@ int main(int argc, char** argv)
 		}
 		unload_game();
 	}
-	printf("vu0sweep: %u op sweeps, 8 console divides and 10 console multiplies, %d failures\n", n_ops, s_failures);
+	printf("vu0sweep: %u op sweeps, 12 divides and 10 console multiplies, %d failures\n", n_ops, s_failures);
 	fflush(stdout);
 	deinit_fn();
 	return s_failures ? 1 : 0;
