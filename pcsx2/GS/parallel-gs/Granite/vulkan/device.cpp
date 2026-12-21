@@ -58,9 +58,7 @@ extern "C" void pcsx2_profile_pipeline_handover(void);
 /* The device's state has one owner at a time and no lock (owned.hpp). */
 #define LOCK() OWNED()
 #define LOCK_MEMORY() OWNED()
-#define DRAIN_FRAME_LOCK() \
-	OWNED(); \
-	wait_drained()
+#define DRAIN_FRAME_LOCK() OWNED()
 
 using namespace Util;
 
@@ -86,81 +84,40 @@ Device::Device()
 	handle_owner.device = this;
 	handle_owner.retire_buffer = retire_buffer;
 	handle_owner.retire_image = retire_image;
-	granite_submitter_init(&submitter);
 	retro_atomic_64_init(&cookie, 0);
-	retro_atomic_int_init(&lock.counter, 0);
-	lock.drained_ok = retro_eventcount_init(&lock.drained);
+	if (!granite_frames_init(&frames))
+		LOGE("No room for the frame contexts' state.\n");
+	/* (what wait_idle empties and the caches told of each frame: the
+	 * device's own, set up later) */
+	frames.memory = &managers.memory;
+	frames.ubo = &managers.ubo;
+	frames.staging = &managers.staging;
+	frames.caches = &caches;
+	frames.builder = &pipeline_builder;
+	frames.hooks = &cmdbuf_hooks;
+	frames.stock_samplers = stock_samplers;
+	frames.submitter.sync = &managers.sync;
 }
 
 Semaphore Device::request_semaphore(VkSemaphoreType type, VkSemaphore vk_semaphore, bool transfer_ownership)
 {
-	Semaphore ret = {};
-	if (type == VK_SEMAPHORE_TYPE_TIMELINE && !ext.vk12_features.timelineSemaphore)
-	{
-		LOGE("Timeline semaphores not supported.\n");
-		return ret;
-	}
-
-	if (vk_semaphore == VK_NULL_HANDLE)
-	{
-		if (type == VK_SEMAPHORE_TYPE_BINARY)
-		{
-			LOCK();
-			vk_semaphore = granite_sync_pool_semaphore(&managers.sync);
-		}
-		else
-		{
-			VkSemaphoreTypeCreateInfo type_info = { VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO };
-			VkSemaphoreCreateInfo info = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-			info.pNext = &type_info;
-			type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-			type_info.initialValue = 0;
-			if (table->vkCreateSemaphore(device, &info, nullptr, &vk_semaphore) != VK_SUCCESS)
-			{
-				LOGE("Failed to create semaphore.\n");
-				return ret;
-			}
-		}
-		transfer_ownership = true;
-	}
-
-	ret.semaphore = vk_semaphore;
-	ret.timeline = type == VK_SEMAPHORE_TYPE_TIMELINE;
-	ret.owned = transfer_ownership;
-	return ret;
+	LOCK();
+	return granite_frames_request_semaphore(&frames, type, vk_semaphore, transfer_ownership);
 }
 
 void Device::release_semaphore(Semaphore &semaphore)
 {
-	if (semaphore.owned)
-	{
-		/* A binary one signalled and never waited for cannot be reused */
-		if (semaphore.timeline || semaphore.signalled)
-			destroy_semaphore(semaphore.semaphore);
-		else
-			recycle_semaphore(semaphore.semaphore);
-	}
-	semaphore = Semaphore{};
+	granite_frames_release_semaphore(&frames, &semaphore);
 }
 
 Semaphore Device::request_timeline_semaphore_as_binary(const Semaphore &timeline, uint64_t value)
 {
-	Semaphore ret = {};
-	VK_ASSERT(timeline.timeline && !timeline.value);
-	ret.semaphore = timeline.semaphore;
-	ret.value = value;
-	ret.timeline = true;
-	return ret;
+	return granite_frames_timeline_value(&timeline, value);
 }
 
 void Device::wait_timeline(const Semaphore &timeline, uint64_t value)
 {
-	VkSemaphoreWaitInfo wait_info = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
-	VK_ASSERT(timeline.timeline);
-	wait_info.pSemaphores = &timeline.semaphore;
-	wait_info.semaphoreCount = 1;
-	wait_info.pValues = &value;
-	table->vkWaitSemaphores(device, &wait_info, UINT64_MAX);
+	granite_frames_wait_timeline(&frames, &timeline, value);
 }
 
 void Device::add_wait_semaphore(QueueIndices type, Semaphore semaphore, VkPipelineStageFlags2 stages, bool flush)
@@ -168,19 +125,7 @@ void Device::add_wait_semaphore(QueueIndices type, Semaphore semaphore, VkPipeli
 	VK_ASSERT(semaphore.signalled);
 
 	LOCK();
-	add_wait_semaphore_nolock(type, semaphore, stages, flush);
-}
-
-void Device::add_wait_semaphore_nolock(QueueIndices physical_type, Semaphore semaphore,
-                                       VkPipelineStageFlags2 stages, bool flush)
-{
-	if (flush)
-		flush_frame_nolock(physical_type);
-	granite_submitter_add_wait(&submitter, physical_type, &semaphore, stages);
-	submitter.queue[physical_type].need_fence = 1;
-
-	// Sanity check.
-	VK_ASSERT(submitter.queue[physical_type].waits.count < 16 * 1024);
+	granite_frames_add_wait(&frames, type, &semaphore, stages, flush);
 }
 
 void *Device::map_host_buffer(const Buffer &buffer, MemoryAccessFlags access)
@@ -237,8 +182,11 @@ void Device::stage_pipeline(Program &program, granite_hash hash, const Pipeline 
 /* The pipeline cache on disk: pipeline_cache.c. */
 bool Device::init_pipeline_cache(const uint8_t *data, size_t size)
 {
-	return granite_pipeline_cache_create(device, table, data, size, gpu_props.pipelineCacheUUID,
-	                                     &legacy_pipeline_cache) != 0;
+	const bool ok = granite_pipeline_cache_create(device, table, data, size, gpu_props.pipelineCacheUUID,
+	                                              &legacy_pipeline_cache) != 0;
+	/* (the cache command buffers build their pipelines with) */
+	frames.cache = legacy_pipeline_cache;
+	return ok;
 }
 
 void Device::record_compute_pipeline(const DeferredPipelineCompile &compile)
@@ -547,11 +495,15 @@ void Device::set_context(const granite_context &context)
 void Device::init_timeline_semaphores()
 {
 	/* (what the submissions go through, the device's) */
-	submitter.table = table;
+	frames.submitter.table = table;
 	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-		submitter.queues[i] = queue_info.queues[i];
-	submitter.sync = &managers.sync;
-	submitter.timeline = ext.vk12_features.timelineSemaphore;
+		frames.submitter.queues[i] = queue_info.queues[i];
+	frames.submitter.timeline = ext.vk12_features.timelineSemaphore;
+	/* (how command buffers record: the device's subgroup size range, as
+	 * pipeline creation depends on it implicitly and so it is in the
+	 * key, and whether a tool reads debug markers) */
+	frames.subgroup_tag = (ext.vk13_props.minSubgroupSize << 0) | (ext.vk13_props.maxSubgroupSize << 8);
+	frames.debug_markers = consumes_debug_markers();
 
 	if (!ext.vk12_features.timelineSemaphore)
 		return;
@@ -563,7 +515,7 @@ void Device::init_timeline_semaphores()
 	type_info.initialValue = 0;
 
 	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-		if (table->vkCreateSemaphore(device, &info, nullptr, &submitter.queue[i].timeline_semaphore) != VK_SUCCESS)
+		if (table->vkCreateSemaphore(device, &info, nullptr, &frames.submitter.queue[i].timeline_semaphore) != VK_SUCCESS)
 			LOGE("Failed to create timeline semaphore.\n");
 }
 
@@ -590,67 +542,33 @@ void Device::init_stock_samplers()
 void Device::request_block(granite_buffer_block &block, VkDeviceSize size, bool staging)
 {
 	if (!granite_buffer_block_request(&block_host, &block, size, staging ? &managers.staging : &managers.ubo,
-	                                  staging ? &frame().state.staging_blocks : &frame().state.ubo_blocks))
+	                                  staging ? &frame().staging_blocks : &frame().ubo_blocks))
 		LOGE("No room to keep a used upload block: let go early.\n");
 }
 
 void Device::submit(granite_cmdbuf *&cmd, unsigned semaphore_count, Semaphore *semaphores)
 {
 	LOCK();
-	submit_nolock(cmd, semaphore_count, semaphores);
+	granite_frames_submit(&frames, &cmd, semaphore_count, semaphores);
 }
 
 void Device::submit_and_sync_to_queues(granite_cmdbuf *&cmd, uint32_t sync_to_queues)
 {
 	LOCK();
-
-	const unsigned physical_type = cmd->type;
-	granite_submitter_resolve_cycles(&submitter, &frame().state, physical_type, sync_to_queues);
-	submit_nolock(cmd, 0, nullptr);
-	granite_submitter_mark_sync(&submitter, physical_type, sync_to_queues);
-}
-
-void Device::submit_discard_nolock(granite_cmdbuf *&cmd)
-{
-	granite_cmdbuf_end(cmd);
-	granite_slot_pool_give(&handle_pool.command_buffers, cmd);
-	cmd = nullptr;
-	decrement_frame_counter_nolock();
+	granite_frames_submit_and_sync(&frames, &cmd, sync_to_queues);
 }
 
 void Device::submit_discard(granite_cmdbuf *&cmd)
 {
 	LOCK();
-	submit_discard_nolock(cmd);
-}
-
-void Device::submit_nolock(granite_cmdbuf *&cmd, unsigned semaphore_count, Semaphore *semaphores)
-{
-	const unsigned physical_type = cmd->type;
-
-	/* (ended: only its VkCommandBuffer is needed to submit it, and the
-	 * slot goes back to the pool) */
-	granite_cmdbuf_end(cmd);
-	granite_frame_push_submission(&frame().state, physical_type, cmd->cmd);
-	granite_slot_pool_give(&handle_pool.command_buffers, cmd);
-	cmd = nullptr;
-
-	if (semaphore_count)
-		submit_queue(QueueIndices(physical_type), nullptr, nullptr, semaphore_count, semaphores);
-
-	decrement_frame_counter_nolock();
+	granite_frames_discard(&frames, &cmd);
 }
 
 void Device::submit_empty(QueueIndices type, Semaphore *semaphore)
 {
 	VK_ASSERT(!semaphore || !semaphore->timeline || semaphore->value);
 	LOCK();
-	submit_empty_nolock(type, semaphore);
-}
-
-void Device::submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore)
-{
-	submit_queue(physical_type, nullptr, semaphore, 0, nullptr);
+	submit_queue(type, nullptr, semaphore, 0, nullptr);
 }
 
 void Device::submit_empty_signal(QueueIndices type, VkFence fence)
@@ -662,56 +580,16 @@ void Device::submit_empty_signal(QueueIndices type, VkFence fence)
 	submit_queue(type, &signalled_fence, nullptr, 0, nullptr);
 }
 
-void Device::flush_frame_nolock(QueueIndices physical_type)
-{
-	granite_submitter_flush(&submitter, &frame().state, physical_type);
-}
-
-void Device::end_frame_nolock()
-{
-	granite_submitter_end_frame(&submitter, &frame().state);
-}
-
 void Device::flush_frame()
 {
 	LOCK();
-	flush_frame_nolock();
-}
-
-void Device::flush_frame_nolock()
-{
-	granite_submitter_flush_all(&submitter, &frame().state);
+	granite_submitter_flush_all(&frames.submitter, &frame());
 }
 
 granite_cmdbuf *Device::request_command_buffer(QueueIndices type)
 {
 	LOCK();
-	return request_command_buffer_nolock(granite_thread_index(), type);
-}
-
-granite_cmdbuf *Device::request_command_buffer_nolock(unsigned thread_index, QueueIndices type)
-{
-	granite_cmdbuf *state = static_cast<granite_cmdbuf *>(granite_slot_pool_take(&handle_pool.command_buffers));
-	if (!state)
-	{
-		LOGE("No room for a command buffer.\n");
-		return nullptr;
-	}
-	VkCommandBuffer cmd = granite_command_pool_request(&frame().state.cmd_pools[type][thread_index]);
-
-	VkCommandBufferBeginInfo info = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-	info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	table->vkBeginCommandBuffer(cmd, &info);
-	add_frame_counter_nolock();
-
-	/* (the device's subgroup size range: pipeline creation depends on
-	 * it implicitly, so it is in the key) */
-	granite_cmdbuf_init(state, table, device, cmd, int(type), legacy_pipeline_cache,
-	                    (ext.vk13_props.minSubgroupSize << 0) | (ext.vk13_props.maxSubgroupSize << 8),
-	                    &pipeline_builder, &cmdbuf_hooks, stock_samplers, &frame_context_index,
-	                    consumes_debug_markers());
-	state->draw_state.thread_index = thread_index;
-	return state;
+	return granite_frames_request(&frames, granite_thread_index(), type);
 }
 
 BufferBlockAllocation request_scratch_buffer_memory(granite_cmdbuf *cmd, VkDeviceSize size)
@@ -739,13 +617,10 @@ Device::~Device()
 		table->vkDestroyPipelineCache(device, legacy_pipeline_cache, nullptr);
 	granite_pipeline_records_free(records);
 	records = nullptr;
-	granite_submitter_free(&submitter);
-
 
 	deinit_timeline_semaphores();
-	if (lock.drained_ok)
-		retro_eventcount_free(&lock.drained);
-	lock.drained_ok = false;
+	/* (the frames reach the managers, let go after this) */
+	granite_frames_free(&frames);
 
 	/* (last, as the cache members went after the destructor did) */
 	granite_object_caches_deinit(&caches);
@@ -753,7 +628,7 @@ Device::~Device()
 
 void Device::deinit_timeline_semaphores()
 {
-	for (auto &data : submitter.queue)
+	for (auto &data : frames.submitter.queue)
 	{
 		if (data.timeline_semaphore != VK_NULL_HANDLE)
 			table->vkDestroySemaphore(device, data.timeline_semaphore, nullptr);
@@ -761,11 +636,11 @@ void Device::deinit_timeline_semaphores()
 	}
 
 	// Make sure we don't accidentally try to wait for these after we destroy the semaphores.
-	for (auto &frame : per_frame)
+	for (unsigned i = 0; i < frames.num_frames; i++)
 	{
-		for (auto &fence : frame->state.timeline_fences)
+		for (auto &fence : frames.frames[i].timeline_fences)
 			fence = 0;
-		for (auto &timeline : frame->state.timeline_semaphores)
+		for (auto &timeline : frames.frames[i].timeline_semaphores)
 			timeline = VK_NULL_HANDLE;
 	}
 }
@@ -778,206 +653,68 @@ bool Device::reserve_image_handles(size_t n)
 void Device::init_frame_contexts(unsigned count)
 {
 	DRAIN_FRAME_LOCK();
-	wait_idle_nolock();
-
-	// Clear out caches which might contain stale data from now on.
-	per_frame.clear();
-
-	frame_device.device = device;
-	frame_device.table = table;
-	frame_device.sync = &managers.sync;
-	frame_device.memory = &managers.memory;
-	frame_device.ubo = &managers.ubo;
-	frame_device.staging = &managers.staging;
-	frame_device.handed_back = &deferred.lists;
-	frame_device.timeline = ext.vk12_features.timelineSemaphore;
-
-	for (unsigned i = 0; i < count; i++)
-	{
-		auto frame = std::unique_ptr<PerFrame>(new PerFrame(this, i));
-		per_frame.emplace_back(std::move(frame));
-	}
-	/* (set allocators made from now on keep a state per frame) */
-	caches.num_frames = count;
-}
-
-Device::PerFrame::PerFrame(Device *device_, unsigned frame_index_)
-{
-	uint32_t families[QUEUE_INDEX_COUNT];
-	VkSemaphore timelines[QUEUE_INDEX_COUNT];
+	frames.device = device;
+	frames.table = table;
+	frames.num_threads = num_thread_indices;
 	for (int i = 0; i < QUEUE_INDEX_COUNT; i++)
-	{
-		families[i] = device_->queue_info.family_indices[i];
-		timelines[i] = device_->submitter.queue[i].timeline_semaphore;
-	}
-	granite_frame_init(&state, &device_->frame_device, frame_index_, device_->num_thread_indices, families, timelines);
+		frames.families[i] = queue_info.family_indices[i];
+	if (!granite_frames_make(&frames, count))
+		LOGE("Failed to make the frame contexts.\n");
 }
 
-Device::PerFrame::~PerFrame()
-{
-	granite_frame_deinit(&state);
-}
-
-/* Handed back without a lock (Device::deferred), from any thread. */
+/* Handed back without a lock (frames.handed_back), from any thread. */
 void Device::destroy_image_view(VkImageView view)
 {
 	if (view != VK_NULL_HANDLE)
-		granite_deferred_list_push(&deferred.lists.image_views, &view);
+		granite_deferred_list_push(&frames.handed_back.image_views, &view);
 }
 
 void Device::destroy_buffer_view(granite_buffer_view &view)
 {
 	if (view.view != VK_NULL_HANDLE)
-		granite_deferred_list_push(&deferred.lists.buffer_views, &view.view);
+		granite_deferred_list_push(&frames.handed_back.buffer_views, &view.view);
 	view.view = VK_NULL_HANDLE;
 	view.cookie = 0;
-}
-
-void Device::destroy_semaphore(VkSemaphore semaphore)
-{
-	granite_deferred_list_push(&deferred.lists.semaphores, &semaphore);
-}
-
-void Device::recycle_semaphore(VkSemaphore semaphore)
-{
-	granite_deferred_list_push(&deferred.lists.recycled_semaphores, &semaphore);
 }
 
 /* One push each: the object and its memory go together. */
 void Device::destroy_image(VkImage image, const gs_vk_alloc_t &alloc)
 {
 	const granite_retired_image retired = { image, alloc };
-	granite_deferred_list_push(&deferred.lists.images, &retired);
+	granite_deferred_list_push(&frames.handed_back.images, &retired);
 }
 
 void Device::destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc)
 {
 	const granite_retired_buffer retired = { buffer, alloc };
-	granite_deferred_list_push(&deferred.lists.buffers, &retired);
+	granite_deferred_list_push(&frames.handed_back.buffers, &retired);
 }
 
 void Device::destroy_descriptor_pool(VkDescriptorPool desc_pool)
 {
-	granite_deferred_list_push(&deferred.lists.descriptor_pools, &desc_pool);
+	granite_deferred_list_push(&frames.handed_back.descriptor_pools, &desc_pool);
 }
 
 void Device::destroy_framebuffer(VkFramebuffer framebuffer)
 {
-	granite_deferred_list_push(&deferred.lists.framebuffers, &framebuffer);
+	granite_deferred_list_push(&frames.handed_back.framebuffers, &framebuffer);
 }
 
 void Device::wait_idle()
 {
 	DRAIN_FRAME_LOCK();
-	wait_idle_nolock();
-}
-
-void Device::wait_idle_nolock()
-{
-	if (!per_frame.empty())
-	{
-		granite_frame_drain(&frame().state);
-		end_frame_nolock();
-	}
-
-	if (device != VK_NULL_HANDLE)
-	{
-		if (queue_lock_callback)
-			queue_lock_callback(queue_lock_user);
-		auto result = table->vkDeviceWaitIdle(device);
-		if (result != VK_SUCCESS)
-			LOGE("vkDeviceWaitIdle failed with code: %d\n", result);
-		if (queue_unlock_callback)
-			queue_unlock_callback(queue_lock_user);
-	}
-
-	// Free memory for buffer pools.
-	clear_pool(managers.ubo);
-	clear_pool(managers.staging);
-	for (auto &frame : per_frame)
-	{
-		granite_block_list_clear(&frame->state.ubo_blocks);
-		granite_block_list_clear(&frame->state.staging_blocks);
-	}
-
-
-	// (the descriptor set allocators keep their pools: the frames after
-	// take their sets from them, rather than making them again)
-
-	for (auto &frame : per_frame)
-	{
-		granite_frame_begin(&frame->state);
-		granite_frame_trim(&frame->state);
-	}
-
-	{
-		LOCK_MEMORY();
-		granite_device_allocator_garbage_collect(&managers.memory);
-	}
+	granite_frames_wait_idle(&frames);
 }
 
 /* The device's caches (pipeline layouts, descriptor set allocators,
  * shaders, programs and their pipelines, render passes, immutable
  * samplers and conversions) are insert-only maps that lookups read
- * without a lock (object_cache.c, over insert_map.c): there is nothing to promote
- * and no lock for a reader to hold. */
-void Device::promote_read_write_caches_to_read_only()
-{
-}
-
+ * without a lock (object_cache.c, over insert_map.c): nothing is
+ * promoted as the frame moves on. */
 void Device::next_frame_context()
 {
 	DRAIN_FRAME_LOCK();
-
-	granite_frame_drain(&frame().state);
-	// Flush the frame here as we might have pending staging command buffers from init stage.
-	end_frame_nolock();
-
-
-	/* (with the frame index as it stands, before it moves on) */
-	granite_caches_begin_frame(&caches, frame_context_index);
-
-	VK_ASSERT(!per_frame.empty());
-	frame_context_index++;
-	if (frame_context_index >= per_frame.size())
-		frame_context_index = 0;
-
-	promote_read_write_caches_to_read_only();
-
-	granite_frame_begin(&frame().state);
-}
-
-void Device::add_frame_counter_nolock()
-{
-	retro_atomic_inc_int(&lock.counter);
-}
-
-void Device::decrement_frame_counter_nolock()
-{
-	VK_ASSERT(retro_atomic_load_acquire_int(&lock.counter) > 0);
-	if (retro_atomic_fetch_sub_int(&lock.counter, 1) == 1 && lock.drained_ok)
-		retro_eventcount_notify(&lock.drained);
-}
-
-/* The frame advances (and wait_idle drains) only with every command
- * buffer requested in it submitted. The owner requests and submits its
- * own, so this is normally zero already; otherwise it sleeps until the
- * count comes down. */
-void Device::wait_drained()
-{
-	for (;;)
-	{
-		int key;
-		if (retro_atomic_load_acquire_int(&lock.counter) == 0 || !lock.drained_ok)
-			return;
-		key = retro_eventcount_prepare_wait(&lock.drained);
-		if (retro_atomic_load_acquire_int(&lock.counter) == 0)
-		{
-			retro_eventcount_cancel_wait(&lock.drained);
-			return;
-		}
-		retro_eventcount_commit_wait(&lock.drained, key);
-	}
+	granite_frames_next(&frames);
 }
 
 bool Device::create_buffer_view(const Buffer &buffer, VkFormat format, VkDeviceSize offset, VkDeviceSize range,
@@ -1426,9 +1163,9 @@ void Device::set_queue_lock(void (*lock)(void *user), void (*unlock)(void *user)
 	queue_lock_callback = lock;
 	queue_unlock_callback = unlock;
 	queue_lock_user = user;
-	submitter.lock = lock;
-	submitter.unlock = unlock;
-	submitter.lock_user = user;
+	frames.submitter.lock = lock;
+	frames.submitter.unlock = unlock;
+	frames.submitter.lock_user = user;
 }
 
 void Device::set_name(uint64_t object, VkObjectType type, const char *name)

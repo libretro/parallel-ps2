@@ -2,7 +2,7 @@ add_granite_internal_lib(granite-vulkan
         context.c context.h
         vulkan_headers.h
         device.cpp device.hpp
-        buffer_pool.c buffer_pool.h buffer_pool.hpp buffer_block.c buffer_block.h cmdbuf_handles.h frame.c frame.h queue_submit.c queue_submit.h
+        buffer_pool.c buffer_pool.h buffer_pool.hpp buffer_block.c buffer_block.h cmdbuf_handles.h frame.c frame.h queue_submit.c queue_submit.h device_frames.c device_frames.h
         image.hpp
         cmd_pool.c cmd_pool.h
         sync_pool.c sync_pool.h

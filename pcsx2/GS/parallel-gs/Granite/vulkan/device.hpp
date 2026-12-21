@@ -41,6 +41,7 @@
 #include "buffer_block.h"
 #include "frame.h"
 #include "queue_submit.h"
+#include "device_frames.h"
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -104,19 +105,17 @@ typedef granite_pipeline_compile DeferredPipelineCompile;
  * without a lock, let go with the device, last. */
 struct HandlePool
 {
-	granite_slot_pool buffers, images, command_buffers, bindless_pools;
+	granite_slot_pool buffers, images, bindless_pools;
 	HandlePool()
 	{
 		granite_slot_pool_init(&buffers, sizeof(granite_buffer_handle), alignof(granite_buffer_handle));
 		granite_slot_pool_init(&images, sizeof(granite_image_handle), alignof(granite_image_handle));
-		granite_slot_pool_init(&command_buffers, sizeof(granite_cmdbuf), alignof(granite_cmdbuf));
 		granite_slot_pool_init(&bindless_pools, sizeof(granite_bindless_pool), alignof(granite_bindless_pool));
 	}
 	~HandlePool()
 	{
 		granite_slot_pool_clear(&buffers);
 		granite_slot_pool_clear(&images);
-		granite_slot_pool_clear(&command_buffers);
 		granite_slot_pool_clear(&bindless_pools);
 	}
 	HandlePool(const HandlePool &) = delete;
@@ -450,76 +449,24 @@ private:
 
 	Managers managers;
 
-	struct
-	{
-		/* Command buffers requested and not yet submitted. The frame
-		 * advances only at zero; it sleeps on drained until then. */
-		retro_atomic_int_t counter;
-		retro_eventcount_t drained;
-		bool drained_ok = false;
-		bool async_frame_context = false;
-	} lock;
-	/* Until no command buffer is outstanding. */
-	void wait_drained();
-
-	/* A frame context (frame.c), with the command buffers submitted in it
-	 * that wait for their queue's next flush. */
-	struct PerFrame
-	{
-		PerFrame(Device *device, unsigned index);
-		~PerFrame();
-		void operator=(const PerFrame &) = delete;
-		PerFrame(const PerFrame &) = delete;
-
-		granite_frame state;
-	};
-	/* What any thread hands back for deletion or recycling: pushed
-	 * without a lock, and filed into the frame that is current when the
-	 * frame advances (granite_frame_drain). An item filed a frame late is
-	 * deleted a frame late, which is always safe. Declared before
-	 * per_frame, so it outlives the frames that drain it as they go. */
-	struct HandedBack
-	{
-		granite_handed_back lists;
-		HandedBack()
-		{
-			granite_handed_back_init(&lists);
-		}
-		~HandedBack()
-		{
-			granite_handed_back_free(&lists);
-		}
-		HandedBack(const HandedBack &) = delete;
-		void operator=(const HandedBack &) = delete;
-	} deferred;
-	/* (what the frames work with: filled as they are made) */
-	granite_frame_device frame_device = {};
-
-	// The per frame structure must be destroyed after
-	// the hashmap data structures below, so it must be declared before.
-	std::vector<std::unique_ptr<PerFrame>> per_frame;
-
-	/* each queue's waits, timeline and dependencies, and its
-	 * submissions (queue_submit.c) */
-	granite_submitter submitter;
+	/* The frame contexts, the command buffers handed out and the queues'
+	 * submissions (device_frames.c). Let go in the destructor, after the
+	 * device is idle and before the managers the frames reach. */
+	granite_frames frames;
 	typedef granite_fence_signal InternalFence;
 	void submit_queue(QueueIndices physical_type, InternalFence *fence,
 	                  Semaphore *external_semaphore = nullptr,
 	                  unsigned semaphore_count = 0,
 	                  Semaphore *semaphore = nullptr)
 	{
-		granite_submitter_submit(&submitter, &frame().state, physical_type, fence, external_semaphore,
-		                         semaphore_count, semaphore);
+		granite_submitter_submit(&frames.submitter, granite_frames_current(&frames), physical_type, fence,
+		                         external_semaphore, semaphore_count, semaphore);
 	}
-
-	PerFrame &frame()
+	granite_frame &frame()
 	{
-		VK_ASSERT(frame_context_index < per_frame.size());
-		VK_ASSERT(per_frame[frame_context_index]);
-		return *per_frame[frame_context_index];
+		VK_ASSERT(frames.index < frames.num_frames);
+		return *granite_frames_current(&frames);
 	}
-
-	unsigned frame_context_index = 0;
 
 
 	/* made with the device, kept until it goes */
@@ -538,7 +485,6 @@ private:
 	void (*queue_lock_callback)(void *user) = nullptr;
 	void (*queue_unlock_callback)(void *user) = nullptr;
 	void *queue_lock_user = nullptr;
-	void flush_frame_nolock(QueueIndices physical_type);
 
 	void destroy_buffer(VkBuffer buffer, const gs_vk_alloc_t &alloc);
 	void destroy_image(VkImage image, const gs_vk_alloc_t &alloc);
@@ -548,32 +494,15 @@ public:
 	void destroy_buffer_view(granite_buffer_view &view);
 private:
 	void destroy_framebuffer(VkFramebuffer framebuffer);
-	void destroy_semaphore(VkSemaphore semaphore);
-	void recycle_semaphore(VkSemaphore semaphore);
 	void destroy_descriptor_pool(VkDescriptorPool desc_pool);
 
-	void flush_frame_nolock();
-	granite_cmdbuf *request_command_buffer_nolock(unsigned thread_index, QueueIndices type);
-	void submit_discard_nolock(granite_cmdbuf *&cmd);
 	void submit_and_sync_to_queues(granite_cmdbuf *&cmd, uint32_t sync_to_queues);
-	void submit_nolock(granite_cmdbuf *&cmd,
-	                   unsigned semaphore_count, Semaphore *semaphore);
-	void submit_empty_nolock(QueueIndices physical_type, Semaphore *semaphore);
-	void add_wait_semaphore_nolock(QueueIndices type, Semaphore semaphore,
-	                               VkPipelineStageFlags2 stages, bool flush);
-
-
-	void add_frame_counter_nolock();
-	void decrement_frame_counter_nolock();
-	void wait_idle_nolock();
-	void end_frame_nolock();
 
 	ImplementationWorkarounds workarounds;
 	void init_workarounds();
 
 
 
-	void promote_read_write_caches_to_read_only();
 };
 
 using DeviceHandle = Util::IntrusivePtr<Device>;
