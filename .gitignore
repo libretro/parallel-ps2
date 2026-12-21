@@ -152,6 +152,7 @@ build*/
 /tests/tlbexc/tlbexc
 /tests/smcprot/smcprot
 /tests/eeshiftrec/eeshiftrec
+/tests/eeunalignrec/eeunalignrec
 /tests/eyetoycapture/eyetoycapture
 /tests/gsalign/gsalign_test
 /tests/gs/gs_vertex_oracle

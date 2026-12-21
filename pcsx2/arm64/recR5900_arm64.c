@@ -2997,8 +2997,9 @@ static void Cop2AnalyzeRun(u32 pc)
  * two-access guest-order semantics). Only the canonical left-then-right
  * order fuses; loads additionally require rt != rs (the left op would
  * clobber the base mid-pair) and rt != 0 (the helpers' discard semantics).
- * The vmap path never fuses: its one-page lookup cannot vouch for host
- * contiguity across a guest page boundary. */
+ * Without fastmem a pair fuses through one page's vmap lookup when both
+ * of its ends fall on that page, checked as it runs; one that crosses
+ * takes the wrapper. */
 typedef struct UPair { bool load, is64; u32 rt, rs; s32 off; } UPair;
 static INLINE bool UnalignedPair(u32 a, u32 b, UPair* out)
 {
@@ -3020,6 +3021,17 @@ static INLINE bool UnalignedPair(u32 a, u32 b, UPair* out)
 	return true;
 }
 
+/* Without fastmem a pair goes inline through one page's vmap lookup, so
+ * both of its ends must be on that page: one reaching into the next goes
+ * to the wrapper, which does the two accesses in guest order. (The host
+ * access itself may be unaligned: the page is normal memory.) */
+static INLINE void EmitUnalignedSamePage(a64_emit* m, const UPair* u, a64_label* slow)
+{
+	a64_and_imm(m, A64_W(11), A64_W(0), 0xfff);
+	a64_cmp_imm(m, A64_W(11), u->is64 ? 0x1000 - 8 : 0x1000 - 4);
+	a64_b_cond(m, slow, A64_HI);
+}
+
 static void EmitUnalignedPair(a64_emit* m, a64r gpr, const UPair* u)
 {
 	{ const a64r a = SrcGpr(m, gpr, u->rs, A64_X(0)); a64_add_imm(m, A64_W(0), a64_asw(a), u->off); }
@@ -3036,6 +3048,15 @@ static void EmitUnalignedPair(a64_emit* m, a64r gpr, const UPair* u)
 				FmSiteEnd(fm_site);
 			}
 			DeferFastmemStub(m, fn, 0, 0);
+		}
+		else if (InlineVmapEnabled())
+		{
+			VmSlow* v = VmSlowBegin();
+			EmitUnalignedSamePage(m, u, &v->slow);
+			EmitVmapLookup(m, &v->slow);
+			if (u->is64) a64_ldr(m, A64_X(0), a64_mem_off(A64_X(10), 0));
+			else        a64_ldr(m, A64_W(0), a64_mem_off(A64_X(10), 0));
+			VmSlowEnd(m, v, fn, 0, 0);
 		}
 		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 		if (!u->is64)
@@ -3057,6 +3078,15 @@ static void EmitUnalignedPair(a64_emit* m, a64r gpr, const UPair* u)
 				FmSiteEnd(fm_site);
 			}
 			DeferFastmemStub(m, fn, 0, 0);
+		}
+		else if (InlineVmapEnabled())
+		{
+			VmSlow* v = VmSlowBegin();
+			EmitUnalignedSamePage(m, u, &v->slow);
+			EmitVmapLookupStore(m, &v->slow);
+			if (u->is64) a64_str(m, A64_X(1), a64_mem_off(A64_X(10), 0));
+			else        a64_str(m, A64_W(1), a64_mem_off(A64_X(10), 0));
+			VmSlowEnd(m, v, fn, 0, 0);
 		}
 		else { a64_mov_imm(m, A64_X(16), fn); a64_blr(m, A64_X(16)); EmitTlbCheck(m); }
 	}

@@ -111,6 +111,18 @@ jobs:
           LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
         run: sh tests/eeshiftrec/build.sh
 
+      # The EE's unaligned load and store pairs on the arm64 EE
+      # recompiler, which fuses each into one host access: without
+      # fastmem, through one page's lookup only when both ends are on that
+      # page. Offsets across a page boundary, in RAM and through a TLB
+      # mapping whose host pages are not neighbours.
+      - name: Run the unaligned pair suite on the arm64 core
+        if: matrix.name == 'linux-aarch64-gles'
+        env:
+          CC: aarch64-linux-gnu-gcc
+          LRPS2_CORE: ${{ github.workspace }}/build/bin/pcsx2_libretro.so
+        run: sh tests/eeunalignrec/build.sh
+
       # The arm64 VU recompiler: ops leave alone the registers they only
       # read, in every clamp mode (an emitter once borrowed v0-v2, where
       # the allocator caches guest VFs first, as scratch). Micro mode: the
