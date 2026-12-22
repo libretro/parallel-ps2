@@ -335,6 +335,14 @@ remove, most-played first:
   pipeline is keyed on (subgroup size, specialization constants, an
   upload's CLUT format as only 16-bit or not), so what is built ahead is
   what it binds.
+  On D3D12 (`parallel-gs/d3d12/pgs_vk_d3d12.c`, which answers the Vulkan
+  calls the renderer and Granite make with the frontend's device) the
+  same threads build the same lists, of the DXIL bank's shaders
+  (`gs/shaders/pgs_dxil_bank.c`, made from the SPIR-V by
+  `tests/pgs/dxilbank.sh`: run it again whenever a shader or a variant
+  table changes). The bank has not got the super-sampled variants: those
+  draw with the dynamic ubershader. `tests/pgsd3d12` holds D3D12's
+  pictures to Vulkan's.
 - The software renderer (and the hardware renderers' sprites it draws):
   the setup and scanline functions of the keys a session drew with are
   kept in the cache folder (`sw_draw_keys_<tier>.bin`, the build's and

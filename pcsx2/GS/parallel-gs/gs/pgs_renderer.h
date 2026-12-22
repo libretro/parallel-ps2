@@ -142,6 +142,9 @@ typedef struct pgs_renderer_options
 #define PGS_EXHAUSTED_POOLS 16u
 #define PGS_SPARE_POOLS 3u
 #define PGS_VARIANT_JOBS 32u
+#define PGS_VARIANT_REFUSED_WORDS 2048u
+#define PGS_VARIANT_REFUSED_WORD(hash) ((uint32_t)((hash) >> 5) % PGS_VARIANT_REFUSED_WORDS)
+#define PGS_VARIANT_REFUSED_BIT(hash) (1u << ((uint32_t)(hash) & 31u))
 #define PGS_MAX_PENDING_COPIES_WITHOUT_FLUSH 1023u
 #define PGS_RECYCLED_IMAGE_BUCKET_ROOM (PGS_IMAGE_SLAB_SLOTS / PGS_IMAGE_SLAB_BUCKETS)
 
@@ -272,7 +275,8 @@ typedef struct pgs_renderer
 	struct
 	{
 		granite_buffer_handle *clut, *gpu, *cpu, *vram_copy_atomics, *vram_copy_payloads;
-		pgs_scratch_arena device_scratch, rebar_scratch;
+		/* (@indirect: what is dispatched from, pgs_bind.h) */
+		pgs_scratch_arena device_scratch, indirect_scratch, rebar_scratch;
 		VkDeviceSize ssbo_alignment;
 		granite_buffer_handle *fixed_rcp_lut;
 		struct granite_buffer_view fixed_rcp_lut_view;
@@ -342,6 +346,11 @@ typedef struct pgs_renderer
 	int variant_running;
 	granite_hash variant_pending[PGS_VARIANT_JOBS];
 	unsigned variant_in_flight;
+	/* Variants that did not build (on D3D12 the ones the shader bank has
+	 * not got), a bit each by hash: not asked for again, and drawn with the
+	 * dynamic ubershader. One that shares a bit with another draws the same
+	 * picture that way. */
+	uint32_t variant_refused[PGS_VARIANT_REFUSED_WORDS];
 	int test_dynamic; /* LRPS2_TEST_PGS_DYNAMIC */
 	uint64_t dynamic_dispatches, dynamic_copies, variants_asked;
 

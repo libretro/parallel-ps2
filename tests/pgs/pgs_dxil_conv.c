@@ -15,6 +15,20 @@
  *    on one register, and the root signature points both ranges at the
  *    same descriptors.
  *
+ *  - No buffer is declared read only: a storage buffer is then a UAV
+ *    (register u) in every shader, whether it writes it or not, so a
+ *    binding is one kind of descriptor and a buffer one resource state
+ *    from dispatch to dispatch, as it is in Vulkan. Those of
+ *    pgs_dxil_read_only.h are SRVs (t): they are indirect arguments too.
+ *
+ *  - A vertex shader's y is negated: D3D12's clip space has y up,
+ *    Vulkan's down.
+ *
+ *  - quad_position is the scanout's quad with its position its only
+ *    output, for the pixel shaders that read nothing else: D3D12 wants
+ *    what a pixel shader reads in the registers the vertex shader has it
+ *    in, where Vulkan goes by location.
+ *
  *  - With -w N the shader is compiled for waves of N lanes, as the Vulkan
  *    renderer asks for with subgroup size control: the DXIL carries
  *    WaveSize(N) (Shader Model 6.6) unless -W, where it carries nothing
@@ -40,6 +54,7 @@
 #include "nir_to_dxil.h"
 #include "glsl_types.h"
 #include "util/blob.h"
+#include "pgs_dxil_read_only.h"
 
 #define PGS_DXIL_BINDLESS_SIZE 16384u
 #define PGS_DXIL_ARRAY_ALIAS_SET 8u
@@ -61,6 +76,9 @@ enum
 	OP_CONSTANT = 43,
 	OP_VARIABLE = 59,
 	OP_DECORATE = 71,
+	OP_MEMBER_DECORATE = 72,
+	DECORATION_NON_WRITABLE = 24,
+	DECORATION_BINDING = 33,
 	DECORATION_DESCRIPTOR_SET = 34
 };
 
@@ -146,6 +164,47 @@ static uint32_t *pgs_dxil_size_arrays(uint32_t *w, size_t *count)
 	return out;
 }
 
+/* The module with no buffer, or member of one, declared read only, but for
+ * the one at @set, @binding with @keep (see the head of the file); in
+ * place. No module here has a read-only storage image, which the
+ * decoration would be kept on. */
+static void pgs_dxil_writable(uint32_t *w, size_t *count, int keep, unsigned set, unsigned binding)
+{
+	const size_t n = *count;
+	const uint32_t bound = w[3];
+	uint32_t *pointee = calloc(bound, sizeof(uint32_t)), *type = calloc(bound, sizeof(uint32_t));
+	uint8_t *in_set = calloc(bound, 1), *at_binding = calloc(bound, 1), *kept = calloc(bound, 1);
+	size_t i, len, o = 5;
+	for (i = 5; i < n && (w[i] >> 16); i += w[i] >> 16)
+	{
+		const uint32_t op = w[i] & 0xffffu;
+		if (op == OP_TYPE_POINTER)
+			pointee[w[i + 1]] = w[i + 3];
+		else if (op == OP_VARIABLE)
+			type[w[i + 2]] = w[i + 1];
+		else if (op == OP_DECORATE && w[i + 2] == DECORATION_DESCRIPTOR_SET)
+			in_set[w[i + 1]] = w[i + 3] == set;
+		else if (op == OP_DECORATE && w[i + 2] == DECORATION_BINDING)
+			at_binding[w[i + 1]] = w[i + 3] == binding;
+	}
+	/* (the variable, and the block it is of) */
+	for (i = 0; keep && i < bound; i++)
+		if (type[i] && in_set[i] && at_binding[i])
+			kept[i] = kept[pointee[type[i]]] = 1;
+	for (i = 5; i < n && (w[i] >> 16); i += len)
+	{
+		const uint32_t op = w[i] & 0xffffu;
+		len = w[i] >> 16;
+		if (((op == OP_DECORATE && w[i + 2] == DECORATION_NON_WRITABLE) ||
+			(op == OP_MEMBER_DECORATE && w[i + 3] == DECORATION_NON_WRITABLE)) && !kept[w[i + 1]])
+			continue;
+		memmove(w + o, w + i, len * sizeof(uint32_t));
+		o += len;
+	}
+	*count = o;
+	free(pointee), free(type), free(in_set), free(at_binding), free(kept);
+}
+
 int main(int argc, char **argv)
 {
 	const char *in = NULL, *out_path = NULL;
@@ -209,6 +268,12 @@ int main(int argc, char **argv)
 	fclose(f);
 	count = (size_t)bytes / 4;
 	words = pgs_dxil_size_arrays(words, &count);
+	{
+		const char *name = strrchr(in, '/');
+		unsigned set = 0, binding = 0;
+		const int keep = pgs_dxil_read_only(name ? name + 1 : in, &set, &binding);
+		pgs_dxil_writable(words, &count, keep, set, binding);
+	}
 
 	stage = stage_ch == 'v' ? MESA_SHADER_VERTEX : stage_ch == 'f' ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE;
 	memset(&conf, 0, sizeof(conf));
@@ -218,8 +283,15 @@ int main(int argc, char **argv)
 	 * (vkCmdDispatchBase), and the shader then reads no runtime data */
 	conf.workgroup_id_mode = DXIL_SPIRV_SYSVAL_TYPE_ZERO;
 	conf.first_vertex_and_base_instance_mode = DXIL_SPIRV_SYSVAL_TYPE_ZERO;
+	/* D3D12's clip space has y up where Vulkan's has it down */
+	if (stage == MESA_SHADER_VERTEX)
+	{
+		conf.yz_flip.mode = DXIL_SPIRV_Y_FLIP_UNCONDITIONAL;
+		conf.yz_flip.y_mask = 1;
+	}
 	conf.declared_read_only_images_as_srvs = true;
-	conf.inferred_read_only_images_as_srvs = true;
+	/* (the pass this runs marks buffers no shader writes read only again) */
+	conf.inferred_read_only_images_as_srvs = false;
 	conf.shader_model_max = (enum dxil_shader_model)(SHADER_MODEL_6_0 + sm_minor);
 
 	glsl_type_singleton_init_or_ref();
@@ -248,6 +320,13 @@ int main(int argc, char **argv)
 		nir->info.api_subgroup_size = wave;
 		nir->info.min_subgroup_size = no_attribute ? 0 : wave;
 		nir->info.max_subgroup_size = no_attribute ? 0 : wave;
+	}
+	if (strstr(in, "quad_position"))
+	{
+		nir_foreach_shader_out_variable_safe(var, nir)
+			if (var->data.location != VARYING_SLOT_POS)
+				var->data.mode = nir_var_shader_temp;
+		nir_fixup_deref_modes(nir);
 	}
 	nir_validate_shader(nir, "pgs_dxil_conv");
 	dxil_spirv_nir_prep(nir);

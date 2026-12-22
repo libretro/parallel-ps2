@@ -18,6 +18,10 @@
  * texture array alias of space 8 set 1 (DESCRIPTOR_SET_IMAGES) again,
  * cb0 of space 30 the push constants.
  *
+ * The bank's vertex shader has D3D12's y, up: every viewport is set upside
+ * down (a negative height), and a graphics pipeline the bank has not got
+ * is a failure.
+ *
  * VN_DXIL_SPIRV_LIB: dxil-spirv's C library (libdxil-spirv-c-shared.so).
  * A conversion dxil-spirv fails aborts: the test must not go on with the
  * original. Pipelines are made from several threads; a test tool, this
@@ -44,6 +48,7 @@ static PFN_vkCreateShaderModule rt_real_create_module;
 static PFN_vkDestroyShaderModule rt_real_destroy_module;
 static PFN_vkCreateComputePipelines rt_real_create_compute;
 static PFN_vkCreateGraphicsPipelines rt_real_create_graphics;
+static PFN_vkCmdSetViewport rt_real_set_viewport;
 
 static pthread_mutex_t rt_lock = PTHREAD_MUTEX_INITIALIZER;
 static VkShaderModule rt_handles[RT_MAX_MODULES];
@@ -349,8 +354,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_create_graphics(VkDevice device, VkPipe
 				banked = 0;
 		/* both stages from the bank, or neither: their interfaces are the
 		 * DXIL's or the SPIR-V's */
-		if (banked)
-			info.pStages = stages;
+		if (!banked)
+			rt_die("a graphics pipeline that is not in the bank");
+		info.pStages = stages;
 		res = rt_real_create_graphics(device, cache, 1, &info, alloc, &out[i]);
 		for (s = 0; s < 4; s++)
 			if (made[s])
@@ -364,6 +370,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_create_graphics(VkDevice device, VkPipe
 		pthread_mutex_unlock(&rt_lock);
 	}
 	return res;
+}
+
+static VKAPI_ATTR void VKAPI_CALL rt_set_viewport(VkCommandBuffer cmd, uint32_t first, uint32_t count,
+	const VkViewport *viewports)
+{
+	uint32_t i;
+	for (i = 0; i < count; i++)
+	{
+		VkViewport v = viewports[i];
+		v.y += v.height;
+		v.height = -v.height;
+		rt_real_set_viewport(cmd, first + i, 1, &v);
+	}
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_gdpa(VkDevice device, const char *name)
@@ -385,6 +404,11 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_gdpa(VkDevice device, const c
 	{
 		rt_real_create_compute = (PFN_vkCreateComputePipelines)real;
 		return (PFN_vkVoidFunction)rt_create_compute;
+	}
+	if (!strcmp(name, "vkCmdSetViewport"))
+	{
+		rt_real_set_viewport = (PFN_vkCmdSetViewport)real;
+		return (PFN_vkVoidFunction)rt_set_viewport;
 	}
 	if (!strcmp(name, "vkCreateGraphicsPipelines"))
 	{
@@ -418,6 +442,11 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_gipa(VkInstance instance, con
 	{
 		rt_real_create_compute = (PFN_vkCreateComputePipelines)real;
 		return (PFN_vkVoidFunction)rt_create_compute;
+	}
+	if (real && !strcmp(name, "vkCmdSetViewport"))
+	{
+		rt_real_set_viewport = (PFN_vkCmdSetViewport)real;
+		return (PFN_vkVoidFunction)rt_set_viewport;
 	}
 	if (real && !strcmp(name, "vkCreateGraphicsPipelines"))
 	{

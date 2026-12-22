@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: LGPL-3.0+
+// The D3D12 renderer's buffer fills, and its copies within one buffer:
+// D3D12 fills no buffer, and copies none onto itself (a buffer is a copy's
+// source or its destination, not both). A word an invocation; nothing but
+// the buffer's one UAV, so it stays in the state the dispatches around
+// these want. Only in the DXIL bank (tests/pgs/dxilbank.sh); the Vulkan
+// renderer has vkCmdFillBuffer and vkCmdCopyBuffer.
+#version 450
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0, std430) buffer Words
+{
+	uint words[];
+};
+
+layout(push_constant, std430) uniform Registers
+{
+	uint destination; // in words, as the rest
+	uint source;      // 0xffffffff: a fill
+	uint count;
+	uint value;
+};
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x;
+	if (i < count)
+		words[destination + i] = source == 0xffffffffu ? value : words[source + i];
+}

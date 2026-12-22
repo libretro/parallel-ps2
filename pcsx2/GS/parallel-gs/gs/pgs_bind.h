@@ -41,6 +41,10 @@ typedef struct pgs_bind_ctx
 	/* @size bytes of the renderer's device scratch: their offset, the
 	 * buffer in *@buffer */
 	VkDeviceSize (*scratch_alloc)(void *user, VkDeviceSize size, const struct granite_buffer_handle **buffer);
+	/* The same of a buffer that holds nothing but what is dispatched
+	 * from, and read by those dispatches: no buffer they write, which
+	 * D3D12 asks of indirect arguments. */
+	VkDeviceSize (*indirect_alloc)(void *user, VkDeviceSize size, const struct granite_buffer_handle **buffer);
 	/* the 16 bytes at @offset of @buffer cleared before the frame's work */
 	void (*qword_clear)(void *user, const struct granite_buffer_handle *buffer, VkDeviceSize offset);
 	/* The bindless pool: the current one (one taken if there is none),

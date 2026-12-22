@@ -122,7 +122,7 @@ Compiled pages are write-protected; faults invalidate stale blocks (vtlb `mmap_M
 
 ### GS renderer
 
-Standard **Vulkan** renderer (`pcsx2_renderer = "Vulkan"`). paraLLEl-GS requires GPU features (8/16-bit storage, small subgroups) that e.g. Adreno 618 lacks
+Standard **Vulkan** renderer (`pcsx2_renderer = "Vulkan"`). paraLLEl-GS runs on Vulkan and, on Windows, on D3D12 (the frontend's driver decides; no HLSL, the shaders are DXIL made from the Vulkan ones). It requires GPU features (8/16-bit storage, small subgroups) that e.g. Adreno 618 lacks
 
 ### MTGS
 

@@ -250,8 +250,13 @@ int main(void)
 	}
 	memset(spec, 0, sizeof(spec));
 	pgs_dxil_line("quad", "", "v", "-", "6.0", spec, 0);
+	pgs_dxil_line("quad_position", "", "v", "-", "6.0", spec, 0);
 	pgs_dxil_line("blit_circuit", "", "f", "-", "6.0", spec, 0);
 	pgs_dxil_line("weave", "", "f", "-", "6.0", spec, 0);
+	/* Ridge Racer V's mirror (patch_manager), and the D3D12 renderer's
+	 * buffer fills and copies */
+	pgs_dxil_line("rr5_mirror", "", "c", "-", "6.0", spec, 0);
+	pgs_dxil_line("buffer_ops", "", "c", "-", "6.0", spec, 0);
 	free(uber);
 	return 0;
 }

@@ -902,6 +902,7 @@ int main()
 					bc.has_16bit = o.has_16bit;
 					bc.has_indexing = o.has_indexing;
 					bc.scratch_alloc = ctx_scratch;
+					bc.indirect_alloc = ctx_scratch;
 					bc.qword_clear = ctx_clear;
 					bc.bindless_pool = ctx_pool;
 					bc.user = nullptr;

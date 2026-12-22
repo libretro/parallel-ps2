@@ -2285,6 +2285,13 @@ static void libretro_context_reset(void)
 		pgs_set_hwrender_interface(vulkan);
 #endif
 	}
+#if defined(_WIN32) && defined(HAVE_PARALLEL_GS)
+	if (hw_render.context_type == RETRO_HW_CONTEXT_D3D12 && renderer_is("paraLLEl-GS") && !pgs_open_d3d12_device())
+	{
+		hw_interface_missing = true;
+		return;
+	}
+#endif
 #endif
 	if (!mtgs_is_open())
 		mtgs_try_open_gs();
@@ -2447,6 +2454,20 @@ static bool libretro_select_hw_render(void)
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_D3D12);
 #endif
 #ifdef ENABLE_VULKAN
+#if defined(_WIN32) && defined(HAVE_PARALLEL_GS)
+	/* paraLLEl-GS draws with either: on the driver the frontend has, and
+	 * where it has another, with Vulkan if it can be had. */
+	if (renderer_is("paraLLEl-GS"))
+	{
+		enum retro_hw_context_type context_type = RETRO_HW_CONTEXT_NONE;
+		environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &context_type);
+		if (context_type == RETRO_HW_CONTEXT_D3D12 && libretro_set_hw_render(RETRO_HW_CONTEXT_D3D12))
+			return true;
+		if (libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN))
+			return true;
+		return libretro_set_hw_render(RETRO_HW_CONTEXT_D3D12);
+	}
+#endif
 	if (               renderer_is("Vulkan") 
 			|| renderer_is("paraLLEl-GS"))
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN);
@@ -3060,6 +3081,11 @@ bool retro_load_game(const struct retro_game_info* game)
 	switch (hw_render.context_type)
 	{
 		case RETRO_HW_CONTEXT_D3D12:
+#ifdef HAVE_PARALLEL_GS
+			if (renderer_is("paraLLEl-GS"))
+				s_option_config.GS.Renderer = ((int)GS_RENDERER_PARALLEL_GS);
+			else
+#endif
 			if (!is_software_setting(setting_renderer))
 				s_option_config.GS.Renderer = ((int)GS_RENDERER_DX12);
 #ifdef _WIN32

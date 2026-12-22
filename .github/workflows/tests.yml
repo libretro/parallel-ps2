@@ -197,6 +197,63 @@ jobs:
           GN_REQUIRE_GL: 1
         run: sh tests/glnegotiate/build.sh
 
+  # paraLLEl-GS on a D3D12 frontend, against the pictures Vulkan draws:
+  # the core built for Windows, under Wine, with D3D12 through
+  # vkd3d-proton (2.13, which Ubuntu 24.04's Wine 9 runs; built once and
+  # cached) on lavapipe.
+  pgsd3d12:
+    name: paraLLEl-GS on D3D12
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VKD3D_TAG: v2.13
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install mingw-w64, wine and lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential mingw-w64 mingw-w64-tools wine64 libwine-dev xvfb mesa-vulkan-drivers libvulkan1 meson ninja-build glslang-tools
+
+      - name: vkd3d-proton (cached)
+        id: vkd3d
+        uses: actions/cache@v4
+        with:
+          path: vkd3d-dlls
+          key: vkd3d-dlls-${{ env.VKD3D_TAG }}
+
+      - name: Build vkd3d-proton
+        if: steps.vkd3d.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "$VKD3D_TAG" https://github.com/HansKristian-Work/vkd3d-proton.git "$RUNNER_TEMP/vkd3d"
+          cd "$RUNNER_TEMP/vkd3d"
+          git submodule update -q --init --recursive --depth 1
+          meson setup --cross-file build-win64.txt --buildtype release -Denable_tests=false -Denable_extras=false build
+          ninja -C build -j"$(nproc)"
+          mkdir -p "$GITHUB_WORKSPACE/vkd3d-dlls"
+          cp build/libs/d3d12/d3d12.dll build/libs/d3d12core/d3d12core.dll "$GITHUB_WORKSPACE/vkd3d-dlls/"
+
+      # Ubuntu's mingw-w64 has neither the D3D12 headers the D3D12 renderer
+      # is written to (wine's are, in front) nor onecore's import library
+      # (mincore's names are the same)
+      - name: Build the core for Windows
+        run: |
+          mkdir -p "$RUNNER_TEMP/wininc"
+          cp /usr/include/wine/wine/windows/d3d12.h /usr/include/wine/wine/windows/d3d12sdklayers.h /usr/include/wine/wine/windows/d3dcommon.h "$RUNNER_TEMP/wininc/"
+          sudo cp /usr/x86_64-w64-mingw32/lib/libmincore.a /usr/x86_64-w64-mingw32/lib/libonecore.a
+          CPATH="$RUNNER_TEMP/wininc" make platform=win CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ AR=x86_64-w64-mingw32-ar -j"$(nproc)"
+
+      - name: Draw every picture on D3D12
+        env:
+          PGSD3D12_VKD3D: ${{ github.workspace }}/vkd3d-dlls
+        run: |
+          Xvfb :99 -screen 0 1024x768x24 &
+          DISPLAY=:99 sh tests/pgsd3d12/build.sh
+          PGSD3D12_CASES=sw_clamp PGSD3D12_ENV=PD_VERSION=1 DISPLAY=:99 sh tests/pgsd3d12/build.sh
+          PGSD3D12_CASES=sw_clamp PGSD3D12_ENV=PD_RUNAHEAD=1 DISPLAY=:99 sh tests/pgsd3d12/build.sh
+
   # The suites that link a converted C unit, built with mingw-w64 and run
   # under wine. Built from Linux, mingw writes name.exe whatever -o says;
   # a script that then ran "name" ran the last Linux build instead, and

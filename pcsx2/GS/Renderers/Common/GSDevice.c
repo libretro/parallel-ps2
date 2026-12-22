@@ -146,7 +146,8 @@ bool gs_device_open(enum retro_hw_context_type context, GSRendererType renderer)
 			break;
 		case RETRO_HW_CONTEXT_D3D12:
 #ifdef _WIN32
-			if (!dev_open(gs_device_new_d3d12()))
+			/* (paraLLEl-GS fuses device and renderer together) */
+			if (renderer != GS_RENDERER_PARALLEL_GS && !dev_open(gs_device_new_d3d12()))
 				return false;
 #endif
 			break;

@@ -644,6 +644,9 @@ target_compile_options(PCSX2_FLAGS INTERFACE "-DHAVE_D3D12")
 		GS/Renderers/DX12/D3D12StreamBuffer.c
 		GS/Renderers/DX12/GSD3D12Heap.c
 		GS/Renderers/DX12/GSD3D12Warm.c
+		GS/Renderers/parallel-gs/PGSFrontendD3D12.c
+		GS/parallel-gs/d3d12/pgs_vk_d3d12.c
+		GS/parallel-gs/gs/shaders/pgs_dxil_bank.c
 	)
 	list(APPEND pcsx2GSHeaders
 		GS/Renderers/DX11/D3D.h
@@ -655,6 +658,10 @@ target_compile_options(PCSX2_FLAGS INTERFACE "-DHAVE_D3D12")
 		GS/Renderers/DX12/GSTexture12.h
 		GS/Renderers/DX12/GSD3D12Heap.h
 		GS/Renderers/DX12/GSD3D12Warm.h
+		GS/Renderers/parallel-gs/PGSFrontendD3D12.h
+		GS/parallel-gs/d3d12/pgs_vk_d3d12.h
+		GS/parallel-gs/gs/shaders/pgs_dxil_bank.h
+		GS/parallel-gs/gs/shaders/pgs_dxil_read_only.h
 		GS/Renderers/DX12/D3D12Builders.h
 		GS/Renderers/DX12/D3D12DescriptorHeapManager.h
 		GS/Renderers/DX12/D3D12ShaderCache.h

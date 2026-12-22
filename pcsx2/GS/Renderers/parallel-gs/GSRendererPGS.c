@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: LGPL-3.0+ */
 
 /* paraLLEl-GS as the core's GS renderer (gs_pgs_open, GSBackend.h): the
- * frontend's Vulkan context, the GS (pgs_gs.h) over it, the scanout
+ * frontend's Vulkan context (or D3D12 device, through
+ * PGSFrontendD3D12.c), the GS (pgs_gs.h) over it, the scanout
  * handed to the frontend, save states, and the pipelines kept across
  * sessions. MSVC C89. */
 
@@ -25,6 +26,8 @@
 #include "logging.h"
 #include "PGSPipelineList.h"
 #include "PGSHandover.h"
+#include "PGSFrontendD3D12.h"
+#include "../../parallel-gs/d3d12/pgs_vk_d3d12.h"
 #include "PGSState.h"
 #include "PGSStateVRAM.h"
 #include "../../GSLibretroHooks.h"
@@ -46,6 +49,7 @@ int gs_state_validate_for_memory(const u8 *data, size_t size, u32 bytes);
 #define PROFILE_ZONE_END(z, prev) do { (void)(prev); } while (0)
 #endif
 
+/* (NULL on a D3D12 frontend: PGSFrontendD3D12.h) */
 static struct retro_hw_render_interface_vulkan *hw_render_iface;
 /* The instance and the device (context.c), held here: made by
  * pgs_create_instance, freed by vulkan_ctx_free; NULL when there is none. */
@@ -131,6 +135,7 @@ void pgs_destroy_device(void)
 {
 	pgs_release_vsync_images();
 	vulkan_ctx_free();
+	pgs_d3d12_close();
 	hw_render_iface = NULL;
 }
 
@@ -196,6 +201,29 @@ bool pgs_create_device2(struct retro_vulkan_context *context, VkInstance instanc
 	return true;
 }
 
+/* --- the frontend's D3D12 context (GSLibretroHooks.h) --------------------- */
+
+#if defined(_WIN32) && defined(HAVE_D3D12)
+/* The context as Vulkan's negotiation makes it, of the functions that
+ * answer with the frontend's D3D12 device (pgs_vk_d3d12.h). */
+bool pgs_open_d3d12_device(void)
+{
+	hw_render_iface = NULL;
+	vulkan_ctx_free();
+	if (!pgs_d3d12_open())
+		return false;
+	if (pgs_create_instance(pgs12_get_instance_proc_addr, pgs_get_application_info(), NULL, NULL) != VK_NULL_HANDLE &&
+	    granite_context_init_device(vulkan_ctx, VK_NULL_HANDLE, VK_NULL_HANDLE, NULL, NULL))
+	{
+		vulkan_ctx->owned_device = 0;
+		return true;
+	}
+	vulkan_ctx_free();
+	pgs_d3d12_close();
+	return false;
+}
+#endif
+
 /* --- the renderer ------------------------------------------------------------ */
 
 typedef struct pgs_backend
@@ -251,6 +279,9 @@ typedef char pgs_list_alignment[(PGS_LIST_HEADER % PGS_ALIGNOF(granite_compute_p
                                  PGS_REC_COMPUTE % PGS_ALIGNOF(granite_graphics_pipeline_record) == 0 &&
                                  PGS_LIST_HEADER % PGS_ALIGNOF(granite_graphics_pipeline_record) == 0) ? 1 : -1];
 
+/* (a device's cache on Vulkan is nothing to one on D3D12) */
+#define PGS_PIPELINES_FILE (pgs_d3d12_is_open() ? "pgs_pipelines_d3d12.bin" : "pgs_pipelines.bin")
+
 static int pgs_pipeline_path(char *out, size_t size, const char *name)
 {
 	if (!EmuFolders.Cache[0])
@@ -270,7 +301,7 @@ static void pgs_load_pipelines(pgs_backend *b)
 	size_t cache_size = 0;
 	void *old_cache = NULL;
 
-	if (pgs_pipeline_path(path, sizeof(path), "pgs_pipelines.bin") && filestream_read_file(path, &data, &len))
+	if (pgs_pipeline_path(path, sizeof(path), PGS_PIPELINES_FILE) && filestream_read_file(path, &data, &len))
 	{
 		if (!pgs_pipeline_list_parse((const uint8_t *)data, len, PGS_REC_COMPUTE, PGS_REC_GRAPHICS, PGS_LIST_MAX,
 		                             PGS_LIST_MAX_GFX, &compute, &b->pipeline_list_count, &graphics,
@@ -281,7 +312,7 @@ static void pgs_load_pipelines(pgs_backend *b)
 			data = NULL;
 		}
 	}
-	else if (pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
+	else if (!pgs_d3d12_is_open() && pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
 	{
 		int64_t old_len = 0;
 		free(data);
@@ -335,7 +366,7 @@ static void pgs_save_pipelines(pgs_backend *b)
 	unsigned num_session, num_session_graphics, nc, ng;
 	uint8_t *out;
 
-	if (!pgs_pipeline_path(path, sizeof(path), "pgs_pipelines.bin"))
+	if (!pgs_pipeline_path(path, sizeof(path), PGS_PIPELINES_FILE))
 		return;
 	cache_size = granite_device_pipeline_cache_size(&b->dev);
 	if (cache_size > UINT32_MAX)
@@ -630,18 +661,24 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	/* The frontend's slot for this frame, and the wait that says it is
 	 * done with what the slot held before. Its mask is a contiguous run of
 	 * bits; the ring has room for every one (pgs_scanout_images.c). */
-	uint32_t sync_index = hw_render_iface->get_sync_index(hw_render_iface->handle);
+	const int vulkan = hw_render_iface != NULL;
+	uint32_t sync_mask;
+	uint32_t sync_index = vulkan ? hw_render_iface->get_sync_index(hw_render_iface->handle) :
+	                               pgs_d3d12_sync_index(&sync_mask);
 	/* A mask, not a count: bit i set means index i can be returned, so
 	 * the slots needed are one past the highest set bit. Adding one to the
 	 * mask asked for eight where the usual 0b111 needs three. Same as
 	 * GSDeviceVK (2005b82dc). */
-	const uint32_t sync_slots =
-		pgs_handover_sync_slots(hw_render_iface->get_sync_index_mask(hw_render_iface->handle), &sync_index);
+	const uint32_t sync_slots = pgs_handover_sync_slots(
+		vulkan ? hw_render_iface->get_sync_index_mask(hw_render_iface->handle) : sync_mask, &sync_index);
 	/* The slots the frontend went through since the last image was handed
 	 * over showed that image again - a frame it repeated on its own, or a
 	 * dupe - and hold it until they come round, as its own slot does. */
 	pgs_sync_ring_repeat(&vsync_ring, sync_slots, sync_index, &granite_image_ops);
-	hw_render_iface->wait_sync_index(hw_render_iface->handle);
+	if (vulkan)
+		hw_render_iface->wait_sync_index(hw_render_iface->handle);
+	else
+		pgs_d3d12_wait_sync_index();
 
 	granite_device_flush_frame(&b->dev);
 
@@ -679,7 +716,10 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	if (geom_changed)
 		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &b->geom);
 
-	hw_render_iface->set_image(hw_render_iface->handle, vkimage, 0, NULL, hw_render_iface->queue_index);
+	if (vulkan)
+		hw_render_iface->set_image(hw_render_iface->handle, vkimage, 0, NULL, hw_render_iface->queue_index);
+	else
+		pgs_d3d12_set_image((uint64_t)(uintptr_t)vsync->image->state.image);
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, new_base_width, new_base_height, 0);
 	/* The image this slot held is offered back here, after the wait above
 	 * said the frontend is done with it; the one just handed over stays
@@ -734,7 +774,8 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	info.crtc_offsets = GSConfig.PCRTCOffsets;
 	info.dst_access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
 	info.dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-	info.dst_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	/* (on D3D12, the state the frontend asks for it in) */
+	info.dst_layout = pgs_d3d12_is_open() ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 	/* (the scaling blur is technically a blur) */
 	info.adapt_to_internal_horizontal_resolution = GSConfig.PCRTCAntiBlur;
 	info.raw_circuit_scanout = 1;
@@ -744,7 +785,7 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	info.high_res_scanout_full_field = options.high_res_full_field != 0;
 	vsync = pgs_gs_vsync(&b->iface, &info);
 
-	if (hw_render_iface)
+	if (hw_render_iface || pgs_d3d12_is_open())
 	{
 		if (vsync.image)
 			pgs_hand_over(b, &vsync);

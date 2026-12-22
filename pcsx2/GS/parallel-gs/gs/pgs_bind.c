@@ -197,7 +197,6 @@ static VkDeviceSize pgs_bind_scratch_range(const pgs_bind_ctx *ctx, VkDeviceSize
 void pgs_bind_scratch(const pgs_bind_ctx *ctx, const pgs_render_pass *rp, pgs_buffer_range *heuristic)
 {
 	granite_cmdbuf *all[4];
-	granite_cmdbuf *setup[2];
 	const struct granite_buffer_handle *buffer;
 	VkDeviceSize offset, q;
 	uint32_t i;
@@ -211,10 +210,9 @@ void pgs_bind_scratch(const pgs_bind_ctx *ctx, const pgs_render_pass *rp, pgs_bu
 	pgs_bind_scratch_range(ctx, sizeof(TransformedAttributes) * (VkDeviceSize)rp->num_primitives,
 	                       BINDING_TRANSFORMED_ATTRIBUTES, all, &buffer);
 
-	setup[0] = ctx->triangle_setup;
-	setup[1] = NULL;
-	offset = pgs_bind_scratch_range(ctx, sizeof(SingleSampleHeuristic), BINDING_SINGLE_SAMPLE_HEURISTIC, setup,
-	                                &buffer);
+	offset = ctx->indirect_alloc(ctx->user, sizeof(SingleSampleHeuristic), &buffer);
+	pgs_bind_range(ctx->triangle_setup, 0, BINDING_SINGLE_SAMPLE_HEURISTIC, buffer, offset,
+	               sizeof(SingleSampleHeuristic));
 
 	for (i = 0; i < rp->num_instances; i++)
 	{
@@ -255,7 +253,7 @@ void pgs_bind_scratch_instanced(const pgs_bind_ctx *ctx, const pgs_render_pass *
 	pgs_bind_scratch_range(ctx, num_coarse_tiles * sizeof(uint32_t), BINDING_COARSE_PRIMITIVE_COUNT, both, &buffer);
 	pgs_bind_scratch_range(ctx, list_size, BINDING_COARSE_TILE_LIST, both, &buffer);
 
-	work_list = ctx->scratch_alloc(ctx->user, work_list_size, &buffer);
+	work_list = ctx->indirect_alloc(ctx->user, work_list_size, &buffer);
 	ctx->qword_clear(ctx->user, buffer, work_list);
 	pgs_bind_range(ctx->binning, 1, 0, buffer, work_list, work_list_size);
 	single_sample->buffer = buffer;
@@ -264,7 +262,7 @@ void pgs_bind_scratch_instanced(const pgs_bind_ctx *ctx, const pgs_render_pass *
 
 	if (inst->sampling_rate_y_log2 != 0)
 	{
-		work_list = ctx->scratch_alloc(ctx->user, work_list_size, &buffer);
+		work_list = ctx->indirect_alloc(ctx->user, work_list_size, &buffer);
 		ctx->qword_clear(ctx->user, buffer, work_list);
 		super_sample->buffer = buffer;
 		super_sample->offset = work_list;

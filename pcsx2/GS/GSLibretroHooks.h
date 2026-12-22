@@ -72,6 +72,12 @@ bool pgs_create_device2(struct retro_vulkan_context *context,
 	PFN_vkGetInstanceProcAddr get_instance_proc_addr,
 	retro_vulkan_create_device_wrapper_t create_device_wrapper,
 	void *opaque);
+#ifdef _WIN32
+/* paraLLEl-GS on the frontend's D3D12 device, in a context_reset: false
+ * when the device is not one it runs on (logged). pgs_destroy_device
+ * closes it. */
+bool pgs_open_d3d12_device(void);
+#endif
 #endif
 
 #ifdef __cplusplus

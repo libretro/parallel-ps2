@@ -560,6 +560,7 @@ static void pgs_renderer_release_bindless_pools(pgs_renderer *r)
 static void pgs_renderer_release_scratch_arenas(pgs_renderer *r)
 {
 	pgs_scratch_arena_release(&r->buffers.device_scratch);
+	pgs_scratch_arena_release(&r->buffers.indirect_scratch);
 	pgs_scratch_arena_release(&r->buffers.rebar_scratch);
 	pgs_attribute_scratch_release(&r->buffers.pos_scratch);
 	pgs_attribute_scratch_release(&r->buffers.attr_scratch);
@@ -1688,13 +1689,22 @@ static VkDeviceSize pgs_bind_scratch_alloc(void *self, VkDeviceSize size, const 
 	return offset;
 }
 
+static VkDeviceSize pgs_bind_indirect_alloc(void *self, VkDeviceSize size, const granite_buffer_handle **buffer)
+{
+	pgs_renderer *r = (pgs_renderer *)self;
+	const VkDeviceSize offset =
+		pgs_renderer_allocate_device_scratch(r, size, &r->buffers.indirect_scratch, NULL);
+	*buffer = r->buffers.indirect_scratch.buffer;
+	return offset;
+}
+
 static void pgs_bind_qword_clear(void *self, const granite_buffer_handle *buffer, VkDeviceSize offset)
 {
 	pgs_renderer *r = (pgs_renderer *)self;
-	/* (scratch_alloc's: the device scratch) */
-	VK_ASSERT(buffer == r->buffers.device_scratch.buffer);
+	/* (indirect_alloc's) */
+	VK_ASSERT(buffer == r->buffers.indirect_scratch.buffer);
 	(void)buffer;
-	pgs_renderer_push_qword_clear(r, r->buffers.device_scratch.buffer, offset);
+	pgs_renderer_push_qword_clear(r, r->buffers.indirect_scratch.buffer, offset);
 }
 
 static granite_bindless_pool *pgs_bind_bindless_pool(void *self, int fresh)
@@ -1740,6 +1750,7 @@ static pgs_bind_ctx pgs_renderer_bind_ctx(pgs_renderer *r, const pgs_dispatch_ct
 	ctx.has_16bit = r->has_16bit;
 	ctx.has_indexing = r->has_indexing;
 	ctx.scratch_alloc = pgs_bind_scratch_alloc;
+	ctx.indirect_alloc = pgs_bind_indirect_alloc;
 	ctx.qword_clear = pgs_bind_qword_clear;
 	ctx.bindless_pool = pgs_bind_bindless_pool;
 	ctx.user = r;

@@ -212,6 +212,8 @@ static void pgs_renderer_take_built_variants(pgs_renderer *r)
 			}
 		if (built.pipeline.pipeline != VK_NULL_HANDLE)
 			granite_device_stage_pipeline(r->device, built.program, built.hash, built.pipeline);
+		else
+			r->variant_refused[PGS_VARIANT_REFUSED_WORD(built.hash)] |= PGS_VARIANT_REFUSED_BIT(built.hash);
 	}
 }
 
@@ -248,6 +250,8 @@ int pgs_renderer_variant_missing(void *self, granite_cmdbuf *cmd, int record)
 	granite_cmdbuf_extract_pipeline_state(cmd, &job);
 	if (granite_program_pipelines_has(&job.program->pipelines, job.hash))
 		return 0;
+	if (r->variant_refused[PGS_VARIANT_REFUSED_WORD(job.hash)] & PGS_VARIANT_REFUSED_BIT(job.hash))
+		return 1;
 	granite_device_collect_built_pipelines(r->device);
 	if (granite_program_pipelines_has(&job.program->pipelines, job.hash))
 		return 0;

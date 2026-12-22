@@ -12,7 +12,7 @@
 #   MESA_BUILD  a Mesa build tree with spirv-to-dxil (meson -Dspirv-to-dxil=true;
 #               its compile_commands.json gives the flags pgs_dxil_conv builds with)
 #   DXC         an unpacked DXC Linux release (bin/dxv, lib/libdxil.so)
-#   zstd
+#   zstd, glslangValidator
 #
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh [outdir]
 #
@@ -52,7 +52,7 @@ for e in json.load(open(build + '/compile_commands.json')):
         print(' '.join(out)); break
 EOF
 )
-(cd "$MESA_BUILD" && cc $FLAGS -I"$MESA_SRC/src/compiler" -w -c "$DIR/pgs_dxil_conv.c" -o "$WORK/conv.o")
+(cd "$MESA_BUILD" && cc $FLAGS -I"$MESA_SRC/src/compiler" -I"$GS/shaders" -w -c "$DIR/pgs_dxil_conv.c" -o "$WORK/conv.o")
 B=$MESA_BUILD
 c++ "$WORK/conv.o" -o "$WORK/pgs_dxil_conv" -Wl,--start-group \
 	"$B/src/microsoft/spirv_to_dxil/libspirv_to_dxil.a" "$B/src/microsoft/compiler/libdxil_compiler.a" \
@@ -65,21 +65,33 @@ c++ "$WORK/conv.o" -o "$WORK/pgs_dxil_conv" -Wl,--start-group \
 "$WORK/pgs_dxil_variants" | awk '!seen[$0]++' > "$WORK/variants.txt"
 mkdir -p "$WORK/spv"
 set --
-for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic'); do
+for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic\|^rr5_mirror\|^buffer_ops\|^quad_position'); do
 	file=$(echo "$name" | tr -d ']' | tr '[' '_')
 	set -- "$@" "$name=$WORK/spv/$file.spv"
 done
 "$WORK/pgs_bank_splice" -x "$GS/shaders/slangmosh.c" "$@" > /dev/null
 set --
-# the dynamic ubershader from ubershader_dynamic.inc
-python3 - "$GS/shaders/ubershader_dynamic.inc" "$WORK/spv" <<'DYN'
+# the dynamic ubershader from ubershader_dynamic.inc, Ridge Racer V's mirror
+# from the patch manager's
+python3 - "$GS/shaders/ubershader_dynamic.inc" "$ROOT/patch_manager/ridge_racer_v/mirror/generated.h" "$WORK/spv" <<'DYN'
 import re, struct, sys
-text = open(sys.argv[1]).read()
-for name in ('ubershader_dynamic', 'ubershader_dynamic_no16'):
-    m = re.search(r'static const uint32_t pgs_%s\[\] =\s*\{(.*?)\};' % name, text, re.S)
+for path, array, name in ((sys.argv[1], 'pgs_ubershader_dynamic', 'ubershader_dynamic'),
+                          (sys.argv[1], 'pgs_ubershader_dynamic_no16', 'ubershader_dynamic_no16'),
+                          (sys.argv[2], 'rr5_mirror_spirv', 'rr5_mirror')):
+    m = re.search(r'static const uint32_t %s\[\] =\s*\{(.*?)\};' % array, open(path).read(), re.S)
     w = [int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]+)u', m.group(1))]
-    open('%s/%s.spv' % (sys.argv[2], name), 'wb').write(struct.pack('<%dI' % len(w), *w))
+    open('%s/%s.spv' % (sys.argv[3], name), 'wb').write(struct.pack('<%dI' % len(w), *w))
 DYN
+# the D3D12 renderer's own, which the Vulkan bank has not got: the quad with
+# nothing but a position (pgs_dxil_conv.c; its generator word changed, so
+# that the two modules hash apart), and the buffer operations
+python3 - "$WORK/spv" <<'QUAD'
+import sys
+b = bytearray(open(sys.argv[1] + '/quad.spv', 'rb').read())
+b[8] ^= 1
+open(sys.argv[1] + '/quad_position.spv', 'wb').write(b)
+QUAD
+glslangValidator -V --target-env vulkan1.1 -o "$WORK/spv/buffer_ops.spv" "$GS/shaders/buffer_ops.comp" > /dev/null
 
 # --- convert, check and sign each ------------------------------------------
 mkdir -p "$WORK/dxil"
