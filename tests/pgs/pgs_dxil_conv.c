@@ -214,7 +214,9 @@ int main(int argc, char **argv)
 	memset(&conf, 0, sizeof(conf));
 	conf.runtime_data_cbv.register_space = 31;
 	conf.push_constant_cbv.register_space = 30;
-	conf.workgroup_id_mode = DXIL_SPIRV_SYSVAL_TYPE_NATIVE;
+	/* the base workgroup is always 0: Granite never dispatches with one
+	 * (vkCmdDispatchBase), and the shader then reads no runtime data */
+	conf.workgroup_id_mode = DXIL_SPIRV_SYSVAL_TYPE_ZERO;
 	conf.first_vertex_and_base_instance_mode = DXIL_SPIRV_SYSVAL_TYPE_ZERO;
 	conf.declared_read_only_images_as_srvs = true;
 	conf.inferred_read_only_images_as_srvs = true;

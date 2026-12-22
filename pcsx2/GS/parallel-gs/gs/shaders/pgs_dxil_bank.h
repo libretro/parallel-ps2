@@ -41,14 +41,16 @@ enum pgs_dxil_module
 
 /* How a module's waves are pinned: not at all; WaveSize(64) or (32)
  * (Shader Model 6.6, for hardware whose waves can be several sizes);
- * nothing, for hardware whose waves are always 32 or 64 lanes. */
+ * nothing, for hardware whose waves are always 32, 64, 8 or 16 lanes. */
 enum pgs_dxil_wave
 {
 	PGS_DXIL_WAVE_ANY = 0,
 	PGS_DXIL_WAVE_SIZE_64 = 1,
 	PGS_DXIL_WAVE_SIZE_32 = 2,
 	PGS_DXIL_WAVE_FIXED_32 = 3,
-	PGS_DXIL_WAVE_FIXED_64 = 4
+	PGS_DXIL_WAVE_FIXED_64 = 4,
+	PGS_DXIL_WAVE_FIXED_8 = 5,
+	PGS_DXIL_WAVE_FIXED_16 = 6
 };
 
 /* (the module reads the compiler's runtime data: dispatch group
@@ -70,14 +72,17 @@ typedef struct pgs_dxil_entry
 	uint32_t size;
 } pgs_dxil_entry;
 
-#define PGS_DXIL_BANK_ENTRIES 1973
-#define PGS_DXIL_BANK_RAW_SIZE 15133152u
+#define PGS_DXIL_BANK_ENTRIES 2434
+#define PGS_DXIL_BANK_RAW_SIZE 20880452u
 
 /* The table, and the bank as one zstd frame (*@size bytes) that
  * decodes to PGS_DXIL_BANK_RAW_SIZE. */
 const pgs_dxil_entry *pgs_dxil_bank_entries(void);
 /* The bank's name of a module: ubershader_no16[0][0], binning... */
 const char *pgs_dxil_bank_module_name(unsigned module);
+/* The module whose SPIR-V hashes to @hash (FNV-1a 64 of its bytes),
+ * or PGS_DXIL_MODULE_COUNT */
+unsigned pgs_dxil_bank_module_by_hash(uint64_t hash);
 const uint8_t *pgs_dxil_bank_frame(size_t *size);
 
 #endif

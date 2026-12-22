@@ -17,8 +17,9 @@
  * <wave> is how the module's waves are pinned. Only the ubershader and
  * binning ask Vulkan for a subgroup size, so only they have more than
  * one: w64 and w32 carry WaveSize (Shader Model 6.6), for hardware whose
- * waves can be either size; f32 and f64 carry nothing, for hardware whose
- * waves are always that size; - for a module that does not care. The
+ * waves can be either size; f8, f16, f32 and f64 carry nothing, for
+ * hardware whose waves are always that size (8 is llvmpipe's, so the
+ * tests run the bank on it); - for a module that does not care. The
  * constants that follow the wave (binning's workgroup size) are worked
  * out from it as pgs_dispatch_binning_subgroup_config does.
  *
@@ -63,11 +64,14 @@ typedef struct pgs_dxil_wave
 	unsigned min_log2, max_log2, control;
 } pgs_dxil_wave;
 
-static const pgs_dxil_wave pgs_dxil_waves[4] = {
+#define PGS_DXIL_WAVES 6
+static const pgs_dxil_wave pgs_dxil_waves[PGS_DXIL_WAVES] = {
 	{ "w64", 5, 6, 1 }, /* 32 or 64 lanes (RDNA) */
 	{ "w32", 3, 5, 1 }, /* 8 to 32 lanes (Intel) */
 	{ "f32", 5, 5, 0 }, /* always 32 (NVIDIA) */
-	{ "f64", 6, 6, 0 }  /* always 64 (GCN) */
+	{ "f64", 6, 6, 0 }, /* always 64 (GCN) */
+	{ "f8", 3, 3, 0 },  /* always 8 (llvmpipe: Mesa's software rasterizer, */
+	{ "f16", 4, 4, 0 }  /* under vkd3d-proton; 16 its AVX-512 build) */
 };
 
 /* As granite_subgroup_size_supported: whether a subgroup size from
@@ -123,7 +127,7 @@ int main(void)
 			 * (with super-sampling possible and not), and the dynamic one at
 			 * every rate, and at the native rate a super-sampled pass drops
 			 * to */
-			for (w = 0; w < 4; w++)
+			for (w = 0; w < PGS_DXIL_WAVES; w++)
 			{
 				const pgs_dxil_wave *wave = &pgs_dxil_waves[w];
 				const char *wsm = wave->control ? "6.6" : sm;
@@ -203,9 +207,11 @@ int main(void)
 						spec[2] = super_samples[s];
 						sprintf(module, "sample_circuit[%u]", a);
 						/* only the first has a no16 build: the second's one
-						 * build runs everywhere */
+						 * build runs everywhere, and reads a promoted image,
+						 * so declares only the super-sample count (Granite
+						 * passes a module only the constants it declares) */
 						if (a)
-							pgs_dxil_line(module, "", "f", "-", "6.0", spec, 0x7);
+							pgs_dxil_line(module, "", "f", "-", "6.0", spec, 0x4);
 						else
 							pgs_dxil_line(module, sx, "f", "-", sm, spec, 0x7);
 					}

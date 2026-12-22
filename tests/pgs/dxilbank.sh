@@ -95,6 +95,8 @@ w64) waveargs="-w 64" ;;
 w32) waveargs="-w 32" ;;
 f32) waveargs="-w 32 -W" ;;
 f64) waveargs="-w 64 -W" ;;
+f8) waveargs="-w 8 -W" ;;
+f16) waveargs="-w 16 -W" ;;
 *) waveargs="" ;;
 esac
 rc=0
@@ -127,7 +129,23 @@ while [ "$i" -lt "$n" ]; do
 	i=$((i + 1))
 done
 zstd -q -19 --long=27 -f "$WORK/blobs.bin" -o "$WORK/blobs.bin.zst"
-"$WORK/pgs_dxil_pack" "$WORK/variants.txt" "$WORK/sizes.txt" "$WORK/flags.txt" "$WORK/blobs.bin.zst" \
+# each SPIR-V module's FNV-1a 64 hash, what a renderer's module is known by
+python3 - "$WORK/spv" > "$WORK/hashes.txt" <<'HASH'
+import os, sys
+for f in sorted(os.listdir(sys.argv[1])):
+    h = 0xcbf29ce484222325
+    for b in open(os.path.join(sys.argv[1], f), 'rb').read():
+        h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+    stem = f[:-4]
+    # the bank's name back from the file's: upload_1 is upload[1],
+    # ubershader_no16_0_0 is ubershader_no16[0][0]
+    parts = stem.split('_')
+    idx = []
+    while parts and parts[-1].isdigit():
+        idx.insert(0, parts.pop())
+    print('%s%s %016x' % ('_'.join(parts), ''.join('[%s]' % i for i in idx), h))
+HASH
+"$WORK/pgs_dxil_pack" "$WORK/variants.txt" "$WORK/sizes.txt" "$WORK/flags.txt" "$WORK/hashes.txt" "$WORK/blobs.bin.zst" \
 	"$(wc -c < "$WORK/blobs.bin")" "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"
 # which compiler and validator made it
 MESA_REV=$(git -C "$MESA_SRC" rev-parse HEAD 2>/dev/null || echo unknown)

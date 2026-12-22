@@ -14,7 +14,7 @@
 #include <encodings/rzstd.h>
 #include "pgs_dxil_bank.h"
 
-static const char *pgs_dxil_test_waves[5] = { "-", "w64", "w32", "f32", "f64" };
+static const char *pgs_dxil_test_waves[7] = { "-", "w64", "w32", "f32", "f64", "f8", "f16" };
 
 static int pgs_dxil_test_compare(const void *a, const void *b)
 {
@@ -95,7 +95,7 @@ int main(void)
 		for (k = 0; k < PGS_DXIL_MODULE_COUNT && strcmp(pgs_dxil_bank_module_name(k), name); k++)
 			;
 		key.module = (uint8_t)k;
-		for (k = 0; k < 5 && strcmp(pgs_dxil_test_waves[k], wave); k++)
+		for (k = 0; k < 7 && strcmp(pgs_dxil_test_waves[k], wave); k++)
 			;
 		key.wave = (uint8_t)k;
 		for (p = line + used;;)

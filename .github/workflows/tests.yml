@@ -100,7 +100,7 @@ jobs:
       - name: Install the build and lavapipe
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 vulkan-validationlayers glslc
+          sudo apt-get install -y build-essential python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 vulkan-validationlayers glslc cmake ninja-build
 
       - name: Build the core with the ownership check
         run: CFLAGS=-DGRANITE_OWNERSHIP_CHECK make -j"$(nproc)"
@@ -142,6 +142,20 @@ jobs:
       # variant tables list is in it (tests/pgs/dxilbank.sh makes it again)
       - name: Check the paraLLEl-GS DXIL bank
         run: sh tests/pgsdxilbank/build.sh
+
+      # The same bank drawing: every swdraw case on Vulkan with the
+      # pipelines made from the bank's DXIL (turned back into SPIR-V by
+      # dxil-spirv, as vkd3d-proton reads D3D12 shaders), against the
+      # golden pictures. Native only here; PGSDXILRT_SSAA=1 adds 4x and 16x.
+      - name: Build dxil-spirv for the DXIL bank run
+        run: |
+          git clone -q --recursive https://github.com/HansKristian-Work/dxil-spirv.git "$RUNNER_TEMP/dxil-spirv"
+          git -C "$RUNNER_TEMP/dxil-spirv" checkout -q 5544e408
+          git -C "$RUNNER_TEMP/dxil-spirv" submodule update -q --init --recursive
+          cmake -S "$RUNNER_TEMP/dxil-spirv" -B "$RUNNER_TEMP/dxil-spirv/build" -G Ninja -DCMAKE_BUILD_TYPE=Release > /dev/null
+          ninja -C "$RUNNER_TEMP/dxil-spirv/build" dxil-spirv-c-shared > /dev/null
+      - name: Run the paraLLEl-GS pictures with the DXIL bank's shaders
+        run: DXIL_SPIRV="$RUNNER_TEMP/dxil-spirv" PGSDXILRT_SSAA=0 sh tests/pgsdxilrt/build.sh
 
       # retro_serialize into buffers smaller than the state: nothing past
       # the size given may change. It needs the core, so the suites job

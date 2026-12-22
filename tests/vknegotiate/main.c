@@ -1929,6 +1929,18 @@ int main(int argc, char** argv)
 		vn_no16_base = core_gipa;
 		core_gipa = vn_no16_gipa;
 	}
+	/* VN_GIPA_HOOK: a library whose vn_hook_wrap takes the core's
+	 * vkGetInstanceProcAddr and gives back its own, for a test to stand
+	 * between the core and the driver (tests/pgsdxilrt) */
+	if (getenv("VN_GIPA_HOOK"))
+	{
+		typedef PFN_vkGetInstanceProcAddr (*vn_hook_wrap_fn)(PFN_vkGetInstanceProcAddr real);
+		VN_HANDLE hook = vn_dlopen(getenv("VN_GIPA_HOOK"));
+		vn_hook_wrap_fn wrap = hook ? (vn_hook_wrap_fn)vn_sym(hook, "vn_hook_wrap") : NULL;
+		if (!wrap)
+			VN_FAIL("VN_GIPA_HOOK: no vn_hook_wrap");
+		core_gipa = wrap(core_gipa);
+	}
 
 	strcpy(s_system_dir, argv[2]);
 	sprintf(path, "%s/pcsx2", s_system_dir);
