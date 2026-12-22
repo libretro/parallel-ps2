@@ -3,7 +3,7 @@
 # ubershader.comp built with DYNAMIC_VARIANT: written again by
 # ubershader_dynamic.sh, it must be the file in the tree. And
 # ubershader.comp built without it must still be the ubershader slangmosh
-# put in slangmosh.hpp, word for word: what makes the dynamic one leaves
+# put in slangmosh.c, word for word: what makes the dynamic one leaves
 # the specialised one as it was. Needs glslc (the Vulkan SDK's, or
 # shaderc's package); without it, skipped. Runnable from ANY directory.
 set -e
@@ -32,10 +32,10 @@ cmp -s "$SCRATCH/dynamic.inc" "$SH/ubershader_dynamic.inc" \
 
 # the bank's ubershader[0][0]: its offset and size (in bytes) from the
 # line that makes it, its words from the bank
-line=$(grep 'this->ubershader\[0\]\[0\] = device.request_program' "$SH/slangmosh.hpp")
+line=$(grep 's->ubershader\[0\]\[0\] = pgs_bank_program' "$SH/slangmosh.c")
 off=$(echo "$line" | sed 's/.*spirv_bank + \([0-9]*\), \([0-9]*\).*/\1/')
 size=$(echo "$line" | sed 's/.*spirv_bank + \([0-9]*\), \([0-9]*\).*/\2/')
-sed -n '/spirv_bank\[\] =/,/^};/p' "$SH/slangmosh.hpp" | tr -c '0-9a-fx\n' ' ' | tr ' ' '\n' \
+sed -n '/spirv_bank\[\] =/,/^};/p' "$SH/slangmosh.c" | tr -c '0-9a-fx\n' ' ' | tr ' ' '\n' \
 	| grep '^0x' | sed -n "$((off + 1)),$((off + size / 4))p" > "$SCRATCH/bank.words"
 "${GLSLC:-glslc}" -fshader-stage=compute --target-env=vulkan1.1 -O -I"$SH" "$SH/ubershader.comp" -o "$SCRATCH/spec.spv"
 od -An -v -tx4 "$SCRATCH/spec.spv" | tr ' ' '\n' | grep . | sed 's/^/0x/' > "$SCRATCH/spec.words"

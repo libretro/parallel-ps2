@@ -121,6 +121,8 @@ layout(std430, set = DESCRIPTOR_SET_WORKGROUP_LIST, binding = 0) readonly buffer
 };
 
 layout(set = 0, binding = BINDING_PHASE_LUT) uniform usampler2D uPhaseLUT;
+// (PGS_PHASE_LUT_GRID: level 0's size; level 1 is half)
+#define PHASE_LUT_GRID 64
 
 
 
@@ -1121,7 +1123,13 @@ vec4 sample_texture(uint tex_word, uint filtering, vec2 uv, float q, bool perspe
 			// We already spread out i/j accordingly and for 1:1 scaling, we expect a match.
 			precise vec2 shift_uv = uv - (0.5 - get_average_sampling_offset(NUM_SAMPLES_X_LOG2, NUM_SAMPLES_Y_LOG2));
 			vec2 floored_uv = floor(shift_uv);
-			uvec2 lut = textureLod(uPhaseLUT, shift_uv - floored_uv, mag_linear ? 0.0 : 1.0).xy;
+			// A nearest look-up at a known level is a fetch: level 0 is the
+			// PHASE_LUT_GRID-square table, level 1 the half-size nearest one,
+			// and the phase is in [0, 1). No sampler (an integer texture
+			// cannot be sampled on D3D12) and no filtering hardware.
+			int lut_level = mag_linear ? 0 : 1;
+			ivec2 lut_coord = ivec2((shift_uv - floored_uv) * float(PHASE_LUT_GRID >> lut_level));
+			uvec2 lut = texelFetch(uPhaseLUT, lut_coord, lut_level).xy;
 			vec4 weights = unpackUnorm4x8(lut.y);
 
 			color_1 = vec4(0.0);
