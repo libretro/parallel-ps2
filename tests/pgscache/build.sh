@@ -15,7 +15,7 @@ case "$(uname -s 2>/dev/null)" in
   *)                    WINDOWS=0; EXE="";   LIBS="-lpthread" ;;
 esac
 
-INC="-I $G/util -I $LC/include"
+INC="-I $G/util -I $LC/include -I $ROOT/tests/graniteinsertmap"
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 
