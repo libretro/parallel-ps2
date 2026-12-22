@@ -420,6 +420,22 @@ static void check_chd_window(const char *path, const u8 *image)
 	}
 	hunks       = (unsigned)(((u64)SECTORS * 2048 + r->ops->chunk_for_offset(r, 0).length - 1)
 			/ r->ops->chunk_for_offset(r, 0).length);
+#ifdef HAVE_THREADS
+	/* With threads the image reads ahead: after the first sector, the
+	 * next chunks are asked for already, made or being made. */
+	{
+		const u32 len = r->ops->chunk_for_offset(r, 0).length;
+		unsigned  i, ahead = 0;
+		int       ok = r->ahead != NULL && cdvd_reader_read(r, sector, 0, 1) == 2048
+				&& !memcmp(sector, image, 2048);
+		for (i = 0; ok && i < CDVD_CACHE_SLOTS; i++)
+			if (retro_atomic_load_acquire_int(&r->cache[i].state) != CDVD_SLOT_FREE
+					&& r->cache[i].offset >= len && r->cache[i].offset <= 2u * len)
+				ahead++;
+		report(ok && ahead == 2, "CHD, not mapped, read in order -- the next chunks asked for ahead",
+				"the read-ahead thread makes them");
+	}
+#endif
 	s_vfs_reads = 0;
 	for (lsn = 0; lsn < SECTORS; lsn++)
 		if (cdvd_reader_read(r, sector, lsn, 1) != 2048 || memcmp(sector, image + (size_t)lsn * 2048, 2048))

@@ -19,9 +19,15 @@ DEFS="-D__LIBRETRO__ -DHAVE_RCHD_DEFLATE -DHAVE_RCHD_LZMA -DHAVE_RCHD_FLAC -DHAV
 # MSVC's C89: gnu89 takes the // comments common/ carries, as MSVC does,
 # and the errors are what MSVC rejects.
 C89="-std=gnu89 -Wall -Werror=declaration-after-statement -Werror=implicit-function-declaration"
+# Twice: the readers making every chunk on the reading thread, and with
+# the read-ahead thread a CHD or CSO image starts (HAVE_THREADS).
+run_mode() {
+MODE=$1
+EXTRA=
+[ -n "$MODE" ] && EXTRA="rthreads/rthreads rthreads/retro_eventcount"
 rm -rf "$OBJ" && mkdir -p "$OBJ"
 
-for c in streams/file_stream vfs/vfs_implementation compat/fopen_utf8 \
+for c in $EXTRA streams/file_stream vfs/vfs_implementation compat/fopen_utf8 \
          encodings/encoding_utf compat/compat_strl file/file_path \
          file/file_path_io file/retro_dirent time/rtime string/stdstring \
          string/rstrtod formats/chd/rchd formats/flac/rflac formats/yaml/ryaml \
@@ -30,10 +36,10 @@ for c in streams/file_stream vfs/vfs_implementation compat/fopen_utf8 \
          encodings/encoding_crc32 encodings/encoding_rlz4 \
          streams/trans_stream streams/trans_stream_deflate \
          streams/trans_stream_pipe features/features_cpu; do
-	"$CC" -O1 -g -w $SANFLAGS $DEFS $INC -c "$LC/$c.c" -o "$OBJ/$(echo $c | tr / _).o"
+	"$CC" -O1 -g -w $SANFLAGS $DEFS $MODE $INC -c "$LC/$c.c" -o "$OBJ/$(echo $c | tr / _).o"
 done
 for c in cdvd_reader cdvd_flat cdvd_cso cdvd_chd cdvd_gz cdvd_iso CDVDisoReader; do
-	"$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC \
+	"$CC" $C89 -O1 -g $SANFLAGS $DEFS $MODE $INC \
 		-c "$ROOT/pcsx2/CDVD/$c.c" -o "$OBJ/$c.o"
 done
 # Where the linker wraps malloc (GNU ld: Linux, MinGW), the reads are
@@ -43,7 +49,10 @@ case "$(uname -s 2>/dev/null)" in
 	Linux*|MINGW*|MSYS*)
 		[ -z "$SANFLAGS" ] && COUNT="-DCDVD_COUNT_ALLOCS -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
 esac
-"$CC" $C89 -O1 -g $SANFLAGS $DEFS $INC $COUNT \
+"$CC" $C89 -O1 -g $SANFLAGS $DEFS $MODE $INC $COUNT \
 	-o "$TARGET" "$DIR/main.c" "$OBJ"/*.o -lpthread
 rm -rf "$OBJ"
 "$TARGET" "$DIR"
+}
+run_mode ""
+run_mode "-DHAVE_THREADS"

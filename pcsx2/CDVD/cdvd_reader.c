@@ -19,6 +19,10 @@
 
 #include <file/file_path.h>
 #include <string/stdstring.h>
+#ifdef HAVE_THREADS
+#include <rthreads/rthreads.h>
+#include <rthreads/retro_eventcount.h>
+#endif
 
 #include "cdvd_reader.h"
 
@@ -45,11 +49,219 @@ void cdvd_readahead_note(cdvd_readahead_t* ra, RFILE* fp, u64 pos, u64 len)
 }
 #endif
 
+/* --------------------------------------------------------------------------
+ *  Read-ahead thread
+ * --------------------------------------------------------------------------
+ * A chunked image's chunks cost a read and a decode each (a CHD hunk, a
+ * CSO frame): done by the reading thread, the emulator's, a game that
+ * streams from the disc waits on every one. With a thread of its own the
+ * image decodes the next few chunks past where the reads go while the
+ * game runs, and a read in order finds its chunk made.
+ *
+ * The cache's slots are the only thing shared. A FREE or READY slot is
+ * the reading thread's; it fills in a slot's chunk, id and order and
+ * publishes it QUEUED (release), and from then on the slot is the read-
+ * ahead thread's, which produces it and publishes it READY (release),
+ * handing it back. Neither side takes a lock, sleeps or spins: each parks
+ * on an eventcount -- the read-ahead thread for work, the reading thread
+ * only for a chunk it needs that is still being made. The read-ahead
+ * thread produces the oldest request first, so a demand read queued
+ * behind read-ahead waits for no more than what was asked before it.
+ * Only it calls the format's read_chunk and lend_chunk once it runs. */
+
+/* How far ahead: this many bytes of chunks, at least 2 and at most
+ * CDVD_AHEAD_MAX of them -- the rest of the cache stays for other
+ * streams. */
+#define CDVD_AHEAD_BYTES (128u * 1024u)
+#define CDVD_AHEAD_MAX   6
+
+struct cdvd_read_ahead
+{
+#ifdef HAVE_THREADS
+	sthread_t*         thread;
+	retro_eventcount_t work_ec; /* a slot was queued, or stop was set */
+	retro_eventcount_t done_ec; /* a slot came READY */
+	retro_atomic_int_t stop;
+#endif
+	s64                from; /* the chunk the last read-ahead went from */
+};
+
+/* Makes a QUEUED slot's chunk: on the read-ahead thread, or on the
+ * reading thread where there is none. */
+static void slot_produce(cdvd_reader_t* r, cdvd_cache_slot_t* s)
+{
+	const u8* lent;
+	int       amt;
+	if (r->ops->lend_chunk && (amt = r->ops->lend_chunk(r, s->id, &lent)) > 0)
+		s->data = lent;
+	else
+	{
+		amt = 0;
+		if (s->cap < s->length)
+		{
+			u8* p = (u8*)realloc(s->buf, s->length);
+			if (p)
+			{
+				s->buf = p;
+				s->cap = s->length;
+			}
+		}
+		if (s->cap >= s->length)
+			amt = r->ops->read_chunk(r, s->buf, s->id);
+		s->data = s->buf;
+	}
+	s->size = amt > 0 ? (u32)amt : 0;
+}
+
+/* The oldest QUEUED slot, or NULL */
+static cdvd_cache_slot_t* read_ahead_next(cdvd_reader_t* r)
+{
+	cdvd_cache_slot_t* best = NULL;
+	unsigned           i;
+	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+	{
+		cdvd_cache_slot_t* s = &r->cache[i];
+		if (retro_atomic_load_acquire_int(&s->state) == CDVD_SLOT_QUEUED
+				&& (!best || (s32)(s->seq - best->seq) < 0))
+			best = s;
+	}
+	return best;
+}
+
+#ifdef HAVE_THREADS
+static void read_ahead_thread(void* data)
+{
+	cdvd_reader_t*          r = (cdvd_reader_t*)data;
+	struct cdvd_read_ahead* a = r->ahead;
+	for (;;)
+	{
+		cdvd_cache_slot_t* s = read_ahead_next(r);
+		int                key;
+		if (s)
+		{
+			slot_produce(r, s);
+			retro_atomic_store_release_int(&s->state, CDVD_SLOT_READY);
+			retro_eventcount_notify(&a->done_ec);
+			continue;
+		}
+		if (retro_atomic_load_acquire_int(&a->stop))
+			break;
+		key = retro_eventcount_prepare_wait(&a->work_ec);
+		if (read_ahead_next(r) || retro_atomic_load_acquire_int(&a->stop))
+		{
+			retro_eventcount_cancel_wait(&a->work_ec);
+			continue;
+		}
+		retro_eventcount_commit_wait(&a->work_ec, key);
+	}
+	retro_eventcount_thread_cleanup();
+}
+#endif
+
+/* Starts the read-ahead thread; where it cannot (no threads, or no
+ * lock-free parking here), the reading thread goes on making chunks
+ * itself. */
+static void read_ahead_start(cdvd_reader_t* r)
+{
+#ifdef HAVE_THREADS
+	struct cdvd_read_ahead* a = (struct cdvd_read_ahead*)calloc(1, sizeof(*a));
+	if (!a)
+		return;
+	a->from = -1;
+	retro_atomic_int_init(&a->stop, 0);
+	if (!retro_eventcount_init_lock_free(&a->work_ec))
+	{
+		free(a);
+		return;
+	}
+	if (!retro_eventcount_init_lock_free(&a->done_ec))
+	{
+		retro_eventcount_free(&a->work_ec);
+		free(a);
+		return;
+	}
+	r->ahead = a;
+	if (!(a->thread = sthread_create(read_ahead_thread, r)))
+	{
+		r->ahead = NULL;
+		retro_eventcount_free(&a->done_ec);
+		retro_eventcount_free(&a->work_ec);
+		free(a);
+	}
+#else
+	(void)r;
+#endif
+}
+
+/* Waits for a QUEUED slot to come READY */
+static void slot_wait(cdvd_reader_t* r, cdvd_cache_slot_t* s)
+{
+#ifdef HAVE_THREADS
+	while (retro_atomic_load_acquire_int(&s->state) == CDVD_SLOT_QUEUED)
+	{
+		const int key = retro_eventcount_prepare_wait(&r->ahead->done_ec);
+		if (retro_atomic_load_acquire_int(&s->state) != CDVD_SLOT_QUEUED)
+		{
+			retro_eventcount_cancel_wait(&r->ahead->done_ec);
+			break;
+		}
+		retro_eventcount_commit_wait(&r->ahead->done_ec, key);
+	}
+#else
+	(void)r;
+	(void)s;
+#endif
+}
+
+/* Stops the read-ahead thread once what is queued is made; the reading
+ * thread makes chunks itself after. */
+static void read_ahead_stop(cdvd_reader_t* r)
+{
+#ifdef HAVE_THREADS
+	struct cdvd_read_ahead* a = r->ahead;
+	if (!a)
+		return;
+	retro_atomic_store_release_int(&a->stop, 1);
+	retro_eventcount_notify(&a->work_ec);
+	sthread_join(a->thread);
+	r->ahead = NULL;
+	retro_eventcount_free(&a->done_ec);
+	retro_eventcount_free(&a->work_ec);
+	free(a);
+#else
+	(void)r;
+#endif
+}
+
+/* Asks for chunk in slot s, a FREE or READY slot of the reading thread's;
+ * where there is no read-ahead thread, makes it now. */
+static void slot_queue(cdvd_reader_t* r, cdvd_cache_slot_t* s, const cdvd_chunk_t* chunk)
+{
+	s->id     = chunk->id;
+	s->offset = chunk->offset;
+	s->length = chunk->length;
+	s->seq    = ++r->req_seq;
+	s->size   = 0;
+#ifdef HAVE_THREADS
+	if (r->ahead)
+	{
+		retro_atomic_store_release_int(&s->state, CDVD_SLOT_QUEUED);
+		retro_eventcount_notify(&r->ahead->work_ec);
+		return;
+	}
+#endif
+	slot_produce(r, s);
+	retro_atomic_store_release_int(&s->state, CDVD_SLOT_READY);
+}
+
 void cdvd_reader_init(cdvd_reader_t* r, const cdvd_reader_ops_t* ops)
 {
+	unsigned i;
 	memset(r, 0, sizeof(*r));
 	r->ops       = ops;
 	r->blocksize = 2048;
+	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+		retro_atomic_int_init(&r->cache[i].state, CDVD_SLOT_FREE);
 }
 
 void cdvd_reader_drop_cache(cdvd_reader_t* r)
@@ -57,92 +269,125 @@ void cdvd_reader_drop_cache(cdvd_reader_t* r)
 	unsigned i;
 	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
 	{
-		free(r->cache[i].buf);
-		r->cache[i].buf  = NULL;
-		r->cache[i].data = NULL;
-		r->cache[i].size = 0;
-		r->cache[i].cap  = 0;
+		cdvd_cache_slot_t* s = &r->cache[i];
+		/* (the read-ahead thread is done with a slot once it is READY) */
+		if (r->ahead)
+			slot_wait(r, s);
+		free(s->buf);
+		s->buf  = NULL;
+		s->data = NULL;
+		s->size = 0;
+		s->cap  = 0;
+		retro_atomic_store_release_int(&s->state, CDVD_SLOT_FREE);
 	}
 }
 
-/* The slot holding [offset, offset + len), or NULL. */
-static cdvd_cache_slot_t* cache_find(cdvd_reader_t* r, u64 offset, u32 len)
+/* The slot asked for the chunk offset lies in, made or being made; NULL
+ * if none was. */
+static cdvd_cache_slot_t* cache_lookup(cdvd_reader_t* r, u64 offset)
 {
 	unsigned i;
 	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
 	{
 		cdvd_cache_slot_t* s = &r->cache[i];
-		if (s->size && offset >= s->offset && offset + len <= s->offset + s->size)
-		{
-			s->used = ++r->clock;
+		if (retro_atomic_load_acquire_int(&s->state) != CDVD_SLOT_FREE
+				&& offset >= s->offset && offset - s->offset < s->length)
 			return s;
-		}
 	}
 	return NULL;
 }
 
-/* The chunk, produced into the least recently used slot; NULL when the
- * format cannot produce it. */
-static cdvd_cache_slot_t* cache_load(cdvd_reader_t* r, const cdvd_chunk_t* chunk)
+/* A slot of the reading thread's to put a chunk in: an empty one, else
+ * the least recently used, never keep; NULL when every other one is
+ * being made. */
+static cdvd_cache_slot_t* cache_victim(cdvd_reader_t* r, const cdvd_cache_slot_t* keep)
 {
-	cdvd_cache_slot_t* s = NULL;
-	const u8*          lent;
+	cdvd_cache_slot_t* best = NULL;
 	unsigned           i;
-	int                amt;
-
-	/* An empty slot, else the least recently used. */
 	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
 	{
-		if (!r->cache[i].size)
-		{
-			s = &r->cache[i];
-			break;
-		}
+		cdvd_cache_slot_t* s  = &r->cache[i];
+		const int          st = retro_atomic_load_acquire_int(&s->state);
+		if (st == CDVD_SLOT_QUEUED || s == keep)
+			continue;
+		if (st == CDVD_SLOT_FREE)
+			return s;
+		if (!best || (s32)(s->used - best->used) < 0)
+			best = s;
 	}
+	return best;
+}
+
+/* The chunk's slot, made: found, or asked for and waited on. NULL when
+ * the format could not make it (the slot is let go: the next read tries
+ * again). */
+static cdvd_cache_slot_t* cache_get(cdvd_reader_t* r, const cdvd_chunk_t* chunk)
+{
+	cdvd_cache_slot_t* s = cache_lookup(r, chunk->offset);
 	if (!s)
 	{
-		s = &r->cache[0];
-		for (i = 1; i < CDVD_CACHE_SLOTS; i++)
-			if (r->cache[i].used < s->used)
-				s = &r->cache[i];
-	}
-	s->size = 0;
-
-	if (r->ops->lend_chunk && (amt = r->ops->lend_chunk(r, chunk->id, &lent)) > 0)
-		s->data = lent;
-	else
-	{
-		if (s->cap < chunk->length)
+		/* (every slot being made ahead: wait for the oldest) */
+		while (!(s = cache_victim(r, NULL)))
 		{
-			u8* p = (u8*)realloc(s->buf, chunk->length);
-			if (!p)
+			cdvd_cache_slot_t* q = read_ahead_next(r);
+			if (!q)
 				return NULL;
-			s->buf = p;
-			s->cap = chunk->length;
+			slot_wait(r, q);
 		}
-		amt = r->ops->read_chunk(r, s->buf, chunk->id);
-		if (amt <= 0)
-			return NULL;
-		s->data = s->buf;
+		slot_queue(r, s, chunk);
 	}
-	s->offset = chunk->offset;
-	s->size   = (u32)amt;
-	s->used   = ++r->clock;
+	slot_wait(r, s);
+	if (!s->size)
+	{
+		retro_atomic_store_release_int(&s->state, CDVD_SLOT_FREE);
+		return NULL;
+	}
+	s->used = ++r->clock;
 	return s;
+}
+
+/* With a read-ahead thread, the chunks after cur asked for -- once per
+ * chunk the reads move into. */
+static void cache_read_ahead(cdvd_reader_t* r, const cdvd_cache_slot_t* cur)
+{
+	u64      next;
+	unsigned k, depth;
+	if (!r->ahead || r->ahead->from == cur->id || !cur->length)
+		return;
+	r->ahead->from = cur->id;
+	depth = CDVD_AHEAD_BYTES / cur->length;
+	if (depth < 2)
+		depth = 2;
+	if (depth > CDVD_AHEAD_MAX)
+		depth = CDVD_AHEAD_MAX;
+	next = cur->offset + cur->length;
+	for (k = 0; k < depth; k++)
+	{
+		const cdvd_chunk_t chunk = r->ops->chunk_for_offset(r, next);
+		cdvd_cache_slot_t* v;
+		if (chunk.id < 0 || !chunk.length)
+			break;
+		next = chunk.offset + chunk.length;
+		if (cache_lookup(r, chunk.offset))
+			continue;
+		if (!(v = cache_victim(r, cur)))
+			break;
+		slot_queue(r, v, &chunk);
+		/* as recent as cur: not the next victim of its own run */
+		v->used = r->clock;
+	}
 }
 
 /* len bytes from offset, where they lie in one chunk; NULL otherwise. */
 static const u8* chunked_span(cdvd_reader_t* r, u64 offset, u32 len)
 {
-	cdvd_cache_slot_t* s = cache_find(r, offset, len);
-	if (!s)
-	{
-		const cdvd_chunk_t chunk = r->ops->chunk_for_offset(r, offset);
-		if (chunk.id < 0 || offset + len > chunk.offset + chunk.length)
-			return NULL;
-		if (!(s = cache_load(r, &chunk)) || offset + len > s->offset + s->size)
-			return NULL;
-	}
+	const cdvd_chunk_t chunk = r->ops->chunk_for_offset(r, offset);
+	cdvd_cache_slot_t* s;
+	if (chunk.id < 0 || offset + len > chunk.offset + chunk.length)
+		return NULL;
+	if (!(s = cache_get(r, &chunk)) || offset + len > s->offset + s->size)
+		return NULL;
+	cache_read_ahead(r, s);
 	return s->data + (u32)(offset - s->offset);
 }
 
@@ -158,8 +403,9 @@ static int chunked_copy(cdvd_reader_t* r, u8* dst, u64 offset, u32 len)
 		u32                at, n;
 		if (chunk.id < 0)
 			break;
-		if (!(s = cache_find(r, offset, 1)) && !(s = cache_load(r, &chunk)))
+		if (!(s = cache_get(r, &chunk)))
 			return -1;
+		cache_read_ahead(r, s);
 		at = (u32)(offset - s->offset);
 		if (at >= s->size)
 			break;
@@ -259,6 +505,11 @@ cdvd_reader_t* cdvd_reader_open(const char* path,
 			}
 			r->cache[i].cap = first.length;
 		}
+		/* The formats whose chunks cost a decode, and whose chunk map is
+		 * fixed once open (read from any thread): CHD and CSO/ZSO. */
+		if (first.id >= 0 && (string_is_equal_noncase(ext, "chd")
+				|| string_is_equal_noncase(ext, "cso") || string_is_equal_noncase(ext, "zso")))
+			read_ahead_start(r);
 	}
 	return r;
 }
@@ -267,6 +518,8 @@ void cdvd_reader_free(cdvd_reader_t* r)
 {
 	if (!r)
 		return;
+	/* (the format is the read-ahead thread's until it stops) */
+	read_ahead_stop(r);
 	r->ops->close(r);
 	cdvd_reader_drop_cache(r);
 	free(r);

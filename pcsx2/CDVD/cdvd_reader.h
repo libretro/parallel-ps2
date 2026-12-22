@@ -29,6 +29,7 @@
 #define PCSX2_CDVD_READER_H
 
 #include <boolean.h>
+#include <retro_atomic.h>
 #include <streams/file_stream.h>
 
 #include "../../common/Pcsx2Defs.h"
@@ -89,18 +90,33 @@ typedef struct cdvd_reader_ops
 	u32 (*block_count)(const cdvd_reader_t* r);
 } cdvd_reader_ops_t;
 
-/* Chunks kept: enough that a few interleaved streams each keep theirs. */
-#define CDVD_CACHE_SLOTS 8
+/* Chunks kept: enough that a few interleaved streams each keep theirs,
+ * and the chunks decoded ahead of a stream besides. */
+#define CDVD_CACHE_SLOTS 16
+
+/* A slot's state. FREE and READY slots belong to the reading thread; a
+ * QUEUED one to whoever produces it (the read-ahead thread, where there
+ * is one), until it is READY. */
+#define CDVD_SLOT_FREE   0
+#define CDVD_SLOT_QUEUED 1
+#define CDVD_SLOT_READY  2
 
 typedef struct cdvd_cache_slot
 {
 	u64       offset;
 	const u8* data;  /* buf, or the format's own bytes */
 	u8*       buf;   /* owned */
-	u32       size;  /* bytes valid at data; 0 empty */
+	u32       size;  /* bytes valid at data once READY; 0 a failed read */
 	u32       cap;
 	u32       used;  /* stamp of the last hit, for eviction */
+	/* the chunk asked for, its length, and the order it was asked in */
+	s64       id;
+	u32       length;
+	u32       seq;
+	retro_atomic_int_t state;
 } cdvd_cache_slot_t;
+
+struct cdvd_read_ahead;
 
 struct cdvd_reader
 {
@@ -112,6 +128,11 @@ struct cdvd_reader
 	cdvd_readahead_t         direct_ra;
 	cdvd_cache_slot_t        cache[CDVD_CACHE_SLOTS];
 	u32                      clock;
+	u32                      req_seq;
+	/* A chunked image whose chunks a thread of its own decodes, the next
+	 * few ahead of where the reads go; NULL where the reading thread
+	 * decodes them itself. */
+	struct cdvd_read_ahead*  ahead;
 	u32                      dataoffset;
 	/* The sector size the caller reads. */
 	u32                      blocksize;
