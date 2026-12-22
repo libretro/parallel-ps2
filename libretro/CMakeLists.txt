@@ -56,10 +56,6 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_crc32.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_xxh3.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_rlz4.c
-   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/png/rpng.c
-   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream.c
-   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_deflate.c
-   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/streams/trans_stream_pipe.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_css.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/dvd/rdvd_keycheck.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/mpeg1/rmpeg1_ps.c

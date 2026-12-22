@@ -34,8 +34,7 @@ for c in $EXTRA streams/file_stream vfs/vfs_implementation compat/fopen_utf8 \
          formats/7z/r7z_lzma encodings/encoding_rzstd encodings/encoding_xxh64 \
          encodings/encoding_huffman encodings/encoding_deflate \
          encodings/encoding_crc32 encodings/encoding_rlz4 \
-         streams/trans_stream streams/trans_stream_deflate \
-         streams/trans_stream_pipe features/features_cpu; do
+         features/features_cpu; do
 	"$CC" -O1 -g -w $SANFLAGS $DEFS $MODE $INC -c "$LC/$c.c" -o "$OBJ/$(echo $c | tr / _).o"
 done
 for c in cdvd_reader cdvd_flat cdvd_cso cdvd_chd cdvd_gz cdvd_iso CDVDisoReader; do

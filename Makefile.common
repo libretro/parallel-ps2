@@ -696,15 +696,8 @@ endif
 
 # zlib: gone.  Every former consumer runs on libretro-common's clean-room
 # codecs - CHD hunks through rchd, CSO frames and indexed .gz through
-# rinflate (with the zran primitives), rpng through trans_stream_deflate.
-
-# PNG: libretro-common's rpng (rinflate-native via trans_stream),
-# replacing vendored libpng for the read-only texture loader.
-SOURCES_C += \
-	$(LIBRETRO_COMM_DIR)/formats/png/rpng.c \
-	$(LIBRETRO_COMM_DIR)/streams/trans_stream.c \
-	$(LIBRETRO_COMM_DIR)/streams/trans_stream_deflate.c \
-	$(LIBRETRO_COMM_DIR)/streams/trans_stream_pipe.c
+# rinflate (with the zran primitives).  (No PNG is read: rpng and the
+# trans_stream layer it decoded through are not built.)
 
 # lz4: gone.  ZSO frames decode through libretro-common's clean-room
 # rlz4 block decoder.
