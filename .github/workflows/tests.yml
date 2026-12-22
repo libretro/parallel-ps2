@@ -137,6 +137,12 @@ jobs:
       - name: Run the paraLLEl-GS picture suite on it
         run: sh tests/pgsgolden/build.sh
 
+      # The DXIL bank the D3D12 renderer builds its pipelines from: it
+      # decodes, every module is signed DXIL, and every pipeline today's
+      # variant tables list is in it (tests/pgs/dxilbank.sh makes it again)
+      - name: Check the paraLLEl-GS DXIL bank
+        run: sh tests/pgsdxilbank/build.sh
+
       # retro_serialize into buffers smaller than the state: nothing past
       # the size given may change. It needs the core, so the suites job
       # skips it.

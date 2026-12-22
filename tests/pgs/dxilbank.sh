@@ -1,0 +1,137 @@
+#!/bin/sh
+# Writes the paraLLEl-GS DXIL bank (pcsx2/GS/parallel-gs/gs/shaders/
+# pgs_dxil_bank.c and .h): every pipeline the D3D12 renderer builds, as
+# DXIL made from the SPIR-V bank's own modules. There is no HLSL: the
+# GLSL is built to SPIR-V as before (slangmosh.c, ubershader_dynamic.inc)
+# and each module is converted, once per specialization the renderer
+# builds, by Mesa's SPIR-V to DXIL compiler, then checked and signed by
+# Microsoft's DXIL validator, so the D3D12 runtime takes it on any
+# Windows without the shader hash bypass.
+#
+# Needs:
+#   MESA_BUILD  a Mesa build tree with spirv-to-dxil (meson -Dspirv-to-dxil=true;
+#               its compile_commands.json gives the flags pgs_dxil_conv builds with)
+#   DXC         an unpacked DXC Linux release (bin/dxv, lib/libdxil.so)
+#   zstd
+#
+#   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh [outdir]
+#
+# Run it again whenever a shader, slangmosh.c or ubershader_dynamic.inc
+# changes. The list of what is built comes from pgs_dxil_variants.c,
+# which follows pgs_renderer_build.c: change both together.
+set -e
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
+GS=$ROOT/pcsx2/GS/parallel-gs/gs
+OUT=${1:-$GS/shaders}
+: "${MESA_BUILD:?set MESA_BUILD to a Mesa build tree}"
+: "${DXC:?set DXC to an unpacked DXC release}"
+MESA_SRC=$(CDPATH= cd -- "$MESA_BUILD/.." && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+JOBS=$(nproc 2>/dev/null || echo 2)
+
+# --- the tools -------------------------------------------------------------
+cc -O2 -std=c89 -pedantic -Wall -I"$GS" -I"$ROOT/libretro/libretro-common/include" \
+	"$DIR/pgs_dxil_variants.c" "$GS/pgs_prebuild.c" -o "$WORK/pgs_dxil_variants"
+cc -O2 -std=c89 -pedantic -Wall "$DIR/pgs_dxil_pack.c" -o "$WORK/pgs_dxil_pack"
+cc -O2 -std=c89 -pedantic -Wall "$DIR/pgs_bank_splice.c" -o "$WORK/pgs_bank_splice"
+# pgs_dxil_conv with the flags Mesa built its own spirv_to_dxil.c with
+FLAGS=$(python3 - "$MESA_BUILD" <<'EOF'
+import json, shlex, sys
+build = sys.argv[1]
+for e in json.load(open(build + '/compile_commands.json')):
+    if e['file'].endswith('spirv_to_dxil/spirv_to_dxil.c'):
+        a = shlex.split(e['command']); out = []; skip = False
+        for x in a[1:]:
+            if skip: skip = False; continue
+            if x in ('-o', '-c', '-MF', '-MQ'): skip = True; continue
+            if x.endswith('.c') or x.startswith('-MD'): continue
+            if x.startswith('-I') and not x.startswith('-I/'): x = '-I' + build + '/' + x[2:]
+            out.append(x)
+        print(' '.join(out)); break
+EOF
+)
+(cd "$MESA_BUILD" && cc $FLAGS -I"$MESA_SRC/src/compiler" -w -c "$DIR/pgs_dxil_conv.c" -o "$WORK/conv.o")
+B=$MESA_BUILD
+c++ "$WORK/conv.o" -o "$WORK/pgs_dxil_conv" -Wl,--start-group \
+	"$B/src/microsoft/spirv_to_dxil/libspirv_to_dxil.a" "$B/src/microsoft/compiler/libdxil_compiler.a" \
+	"$B/src/compiler/nir/libnir.a" "$B/src/compiler/libcompiler.a" $(ls "$B"/src/compiler/spirv/*.a 2>/dev/null) \
+	"$B/src/util/libmesa_util.a" "$B/src/util/libmesa_util_clflush.a" "$B/src/util/libmesa_util_clflushopt.a" \
+	"$B/src/util/libmesa_util_simd.a" "$B/src/util/blake3/libblake3.a" "$B/src/c11/impl/libmesa_util_c11.a" \
+	-Wl,--end-group -lz -lpthread -lm -lSPIRV-Tools-opt -lSPIRV-Tools
+
+# --- the SPIR-V modules ----------------------------------------------------
+"$WORK/pgs_dxil_variants" | awk '!seen[$0]++' > "$WORK/variants.txt"
+mkdir -p "$WORK/spv"
+set --
+for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic'); do
+	file=$(echo "$name" | tr -d ']' | tr '[' '_')
+	set -- "$@" "$name=$WORK/spv/$file.spv"
+done
+"$WORK/pgs_bank_splice" -x "$GS/shaders/slangmosh.c" "$@" > /dev/null
+set --
+# the dynamic ubershader from ubershader_dynamic.inc
+python3 - "$GS/shaders/ubershader_dynamic.inc" "$WORK/spv" <<'DYN'
+import re, struct, sys
+text = open(sys.argv[1]).read()
+for name in ('ubershader_dynamic', 'ubershader_dynamic_no16'):
+    m = re.search(r'static const uint32_t pgs_%s\[\] =\s*\{(.*?)\};' % name, text, re.S)
+    w = [int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]+)u', m.group(1))]
+    open('%s/%s.spv' % (sys.argv[2], name), 'wb').write(struct.pack('<%dI' % len(w), *w))
+DYN
+
+# --- convert, check and sign each ------------------------------------------
+mkdir -p "$WORK/dxil"
+awk '{ print NR - 1 " " $0 }' "$WORK/variants.txt" > "$WORK/numbered.txt"
+# one variant: its number, then the variants.txt line
+cat > "$WORK/convert_one.sh" <<'ONE'
+set -e
+idx=$1 name=$2 stage=$3 wave=$4 sm=$5
+shift 5
+file=$(echo "$name" | tr -d ']' | tr '[' '_')
+case $wave in
+w64) waveargs="-w 64" ;;
+w32) waveargs="-w 32" ;;
+f32) waveargs="-w 32 -W" ;;
+f64) waveargs="-w 64 -W" ;;
+*) waveargs="" ;;
+esac
+rc=0
+"$WORK/pgs_dxil_conv" $waveargs -m "$sm" "$WORK/spv/$file.spv" "$stage" "$WORK/dxil/$idx.raw" "$@" \
+	2> "$WORK/dxil/$idx.log" || rc=$?
+case $rc in
+0) echo 0 > "$WORK/dxil/$idx.flag" ;;
+3) echo 1 > "$WORK/dxil/$idx.flag" ;;
+*) echo "conversion failed: $name $stage $wave $*" >&2; cat "$WORK/dxil/$idx.log" >&2; exit 255 ;;
+esac
+LD_LIBRARY_PATH="$DXC/lib" "$DXC/bin/dxv" "$WORK/dxil/$idx.raw" -o "$WORK/dxil/$idx.dxil" \
+	> "$WORK/dxil/$idx.val" 2>&1 || true
+grep -q "Validation succeeded" "$WORK/dxil/$idx.val" || {
+	echo "validation failed: $name $stage $wave $*" >&2; cat "$WORK/dxil/$idx.val" >&2; exit 255; }
+rm -f "$WORK/dxil/$idx.raw" "$WORK/dxil/$idx.log" "$WORK/dxil/$idx.val"
+ONE
+export WORK DXC
+xargs -P "$JOBS" -L 1 sh "$WORK/convert_one.sh" < "$WORK/numbered.txt"
+
+# --- pack ------------------------------------------------------------------
+: > "$WORK/blobs.bin"
+: > "$WORK/sizes.txt"
+: > "$WORK/flags.txt"
+i=0
+n=$(wc -l < "$WORK/variants.txt")
+while [ "$i" -lt "$n" ]; do
+	cat "$WORK/dxil/$i.dxil" >> "$WORK/blobs.bin"
+	wc -c < "$WORK/dxil/$i.dxil" >> "$WORK/sizes.txt"
+	cat "$WORK/dxil/$i.flag" >> "$WORK/flags.txt"
+	i=$((i + 1))
+done
+zstd -q -19 --long=27 -f "$WORK/blobs.bin" -o "$WORK/blobs.bin.zst"
+"$WORK/pgs_dxil_pack" "$WORK/variants.txt" "$WORK/sizes.txt" "$WORK/flags.txt" "$WORK/blobs.bin.zst" \
+	"$(wc -c < "$WORK/blobs.bin")" "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"
+# which compiler and validator made it
+MESA_REV=$(git -C "$MESA_SRC" rev-parse HEAD 2>/dev/null || echo unknown)
+DXV_VER=$(LD_LIBRARY_PATH="$DXC/lib" "$DXC/bin/dxc" --version 2>/dev/null | head -n 1 || echo unknown)
+for f in "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"; do
+	sed -i "1a /* Mesa spirv_to_dxil $MESA_REV; validated and signed by $DXV_VER */" "$f"
+done
