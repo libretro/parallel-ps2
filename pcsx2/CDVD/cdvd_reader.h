@@ -90,8 +90,9 @@ typedef struct cdvd_reader_ops
 	u32 (*block_count)(const cdvd_reader_t* r);
 } cdvd_reader_ops_t;
 
-/* Chunks kept: enough that a few interleaved streams each keep theirs,
- * and the chunks decoded ahead of a stream besides. */
+/* Chunks kept where the reading thread makes them: enough that a few
+ * interleaved streams each keep theirs. An image read ahead on a thread
+ * of its own keeps more (cache_count), sized to its chunks. */
 #define CDVD_CACHE_SLOTS 16
 
 /* A slot's state. FREE and READY slots belong to the reading thread; a
@@ -109,10 +110,11 @@ typedef struct cdvd_cache_slot
 	u32       size;  /* bytes valid at data once READY; 0 a failed read */
 	u32       cap;
 	u32       used;  /* stamp of the last hit, for eviction */
-	/* the chunk asked for, its length, and the order it was asked in */
+	/* the chunk asked for, its length, and the read-ahead generation it
+	 * was asked in (one that a seek has left behind is not made) */
 	s64       id;
 	u32       length;
-	u32       seq;
+	u32       gen;
 	retro_atomic_int_t state;
 } cdvd_cache_slot_t;
 
@@ -126,9 +128,14 @@ struct cdvd_reader
 	u64                      direct_size;
 	RFILE*                   direct_file;
 	cdvd_readahead_t         direct_ra;
-	cdvd_cache_slot_t        cache[CDVD_CACHE_SLOTS];
+	/* cache_count slots: cache_inline, or, read ahead, cache_count (a
+	 * power of two) slots indexed by chunk id whose buffers are all in
+	 * cache_block. */
+	cdvd_cache_slot_t*       cache;
+	u32                      cache_count;
+	u8*                      cache_block;
+	cdvd_cache_slot_t        cache_inline[CDVD_CACHE_SLOTS];
 	u32                      clock;
-	u32                      req_seq;
 	/* A chunked image whose chunks a thread of its own decodes, the next
 	 * few ahead of where the reads go; NULL where the reading thread
 	 * decodes them itself. */

@@ -422,18 +422,21 @@ static void check_chd_window(const char *path, const u8 *image)
 			/ r->ops->chunk_for_offset(r, 0).length);
 #ifdef HAVE_THREADS
 	/* With threads the image reads ahead: after the first sector, the
-	 * next chunks are asked for already, made or being made. */
+	 * next megabyte of chunks (the whole image here) is asked for
+	 * already, made or being made, each in its own slot. */
 	{
-		const u32 len = r->ops->chunk_for_offset(r, 0).length;
-		unsigned  i, ahead = 0;
-		int       ok = r->ahead != NULL && cdvd_reader_read(r, sector, 0, 1) == 2048
-				&& !memcmp(sector, image, 2048);
-		for (i = 0; ok && i < CDVD_CACHE_SLOTS; i++)
+		const u32 len  = r->ops->chunk_for_offset(r, 0).length;
+		unsigned  want = (1024u * 1024u) / len, i, ahead = 0;
+		int       ok   = r->ahead != NULL && r->cache_count >= 2 * want
+				&& cdvd_reader_read(r, sector, 0, 1) == 2048 && !memcmp(sector, image, 2048);
+		if (want > hunks - 1)
+			want = hunks - 1;
+		for (i = 0; ok && i < r->cache_count; i++)
 			if (retro_atomic_load_acquire_int(&r->cache[i].state) != CDVD_SLOT_FREE
-					&& r->cache[i].offset >= len && r->cache[i].offset <= 2u * len)
+					&& r->cache[i].offset >= len)
 				ahead++;
-		report(ok && ahead == 2, "CHD, not mapped, read in order -- the next chunks asked for ahead",
-				"the read-ahead thread makes them");
+		report(ok && ahead == want, "CHD, not mapped, read in order -- the next megabyte asked for ahead",
+				"the read-ahead thread makes it");
 	}
 #endif
 	s_vfs_reads = 0;
@@ -448,6 +451,76 @@ static void check_chd_window(const char *path, const u8 *image)
 		sprintf(what, "CHD, not mapped, read in order -- %u hunks in %u reads", hunks, reads);
 		report(same && hunks >= 8 && reads * 4 <= hunks, what, "far fewer reads than hunks");
 	}
+}
+
+/* A CHD of one-sector hunks, as most PS2 CHDs are made, read the way a
+ * game streams: runs in order, each starting somewhere new, and now and
+ * then the cache emptied under it. With threads, read-ahead is queued
+ * a megabyte past each run and a seek leaves it behind; every sector
+ * must still be the image's, whether it was made ahead, waited on, or
+ * asked for again after a seek let it go. */
+#define SEEK_SECTORS 8192u
+static void check_chd_seeks(const char *dir)
+{
+	const char    *iso = "cdvdread_seeks.iso", *chd = "cdvdread_seeks.chd";
+	cdvd_reader_t *r   = NULL;
+	u8            *image, buf[4 * SECTOR];
+	char           cmd[1024];
+	unsigned       lsn, run, k;
+	u32            seed = 12345u;
+	int            good = 1;
+	FILE          *f;
+	(void)dir;
+	if (!(image = (u8 *)malloc((size_t)SEEK_SECTORS * SECTOR)))
+		return;
+	for (lsn = 0; lsn < SEEK_SECTORS; lsn++)
+		fill(image + (size_t)lsn * SECTOR, lsn * 7u + 3u);
+	if (!(f = fopen(iso, "wb")) || fwrite(image, SECTOR, SEEK_SECTORS, f) != SEEK_SECTORS)
+		good = 0;
+	if (f)
+		fclose(f);
+	sprintf(cmd, "chdman createdvd -f -hs 2048 -i '%s' -o '%s' > /dev/null 2>&1", iso, chd);
+	if (!good || system(cmd) != 0)
+	{
+		printf("  note: no chdman, so CHD seeks are not covered here\n");
+		remove(iso);
+		free(image);
+		return;
+	}
+	set_unmapped_vfs(1);
+	if (!(r = cdvd_reader_open(chd, NULL, NULL)))
+		good = 0;
+	for (run = 0; good && run < 600; run++)
+	{
+		unsigned len;
+		seed = seed * 1664525u + 1013904223u;
+		lsn  = (seed >> 8) % SEEK_SECTORS;
+		seed = seed * 1664525u + 1013904223u;
+		len  = 1 + ((seed >> 8) % 300);
+		if (run % 97 == 96)
+			cdvd_reader_drop_cache(r);
+		while (len && lsn < SEEK_SECTORS && good)
+		{
+			unsigned n = 1 + (len & 3);
+			if (n > len)
+				n = len;
+			if (lsn + n > SEEK_SECTORS)
+				n = SEEK_SECTORS - lsn;
+			if (cdvd_reader_read(r, buf, lsn, n) != (int)(n * SECTOR))
+				good = 0;
+			for (k = 0; good && k < n; k++)
+				good = !memcmp(buf + k * SECTOR, image + (size_t)(lsn + k) * SECTOR, SECTOR);
+			lsn += n;
+			len -= n;
+		}
+	}
+	cdvd_reader_free(r);
+	set_unmapped_vfs(0);
+	report(good, "CHD of one-sector hunks, runs from 600 places with the cache emptied now and then",
+			"every sector the image's");
+	remove(chd);
+	remove(iso);
+	free(image);
 }
 
 static void check_readahead(void)
@@ -683,6 +756,7 @@ int main(int argc, char **argv)
 	}
 	else
 		printf("  note: no chdman, so CHD is not covered here\n");
+	check_chd_seeks(dir);
 
 	check_backwards_cso("cdvdread_backwards.cso");
 	check_readahead();

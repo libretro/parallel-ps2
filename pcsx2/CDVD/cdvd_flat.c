@@ -169,9 +169,9 @@ bool cdvd_flat_set_transform(cdvd_reader_t* r,
 	capacity = (u32)(f->file_size < FLAT_CHUNK_SIZE ? f->file_size : FLAT_CHUNK_SIZE);
 	/* A formerly mapped file needs owned writable cache storage. Reserve
 	 * it before emulation, and retire any preflight reads of raw sectors. */
-	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+	for (i = 0; i < r->cache_count; i++)
 		r->cache[i].size = 0;
-	for (i = 0; i < CDVD_CACHE_SLOTS; i++)
+	for (i = 0; i < r->cache_count; i++)
 		if (r->cache[i].cap < capacity)
 		{
 			u8* buffer = (u8*)realloc(r->cache[i].buf, capacity);
