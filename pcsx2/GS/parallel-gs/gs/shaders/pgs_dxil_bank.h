@@ -39,7 +39,10 @@ enum pgs_dxil_module
 	PGS_DXIL_WEAVE = 25,
 	PGS_DXIL_RR5_MIRROR = 26,
 	PGS_DXIL_BUFFER_OPS = 27,
-	PGS_DXIL_MODULE_COUNT = 28
+	PGS_DXIL_UPSCALER_MOTION_VERT = 28,
+	PGS_DXIL_UPSCALER_DEPTH_FRAG = 29,
+	PGS_DXIL_UPSCALER_MOTION_FRAG = 30,
+	PGS_DXIL_MODULE_COUNT = 31
 };
 
 /* How a module's waves are pinned: not at all; WaveSize(64) or (32)
@@ -75,8 +78,8 @@ typedef struct pgs_dxil_entry
 	uint32_t size;
 } pgs_dxil_entry;
 
-#define PGS_DXIL_BANK_ENTRIES 2437
-#define PGS_DXIL_BANK_RAW_SIZE 20831704u
+#define PGS_DXIL_BANK_ENTRIES 2440
+#define PGS_DXIL_BANK_RAW_SIZE 20838604u
 
 /* The table, and the bank as one zstd frame (*@size bytes) that
  * decodes to PGS_DXIL_BANK_RAW_SIZE. */

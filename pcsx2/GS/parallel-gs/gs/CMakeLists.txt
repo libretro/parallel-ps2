@@ -12,7 +12,8 @@ add_library(parallel-gs STATIC
         shaders/slangmosh.h shaders/slangmosh.c
         pgs_page_tracker.c pgs_page_tracker.h
         pgs_phase_lut.c pgs_phase_lut.h
-        pgs_renderer.c pgs_renderer_build.c pgs_renderer_scanout.c pgs_renderer.h)
+        pgs_renderer.c pgs_renderer_build.c pgs_renderer_scanout.c
+        pgs_renderer_upscaler.c pgs_upscaler.c pgs_upscaler.h pgs_renderer.h)
 target_compile_options(parallel-gs PRIVATE ${PARALLEL_GS_C_FLAGS})
 # No multiply-adds fused behind the code's back (GCC and clang fuse by
 # default in C), so it rounds the same everywhere, as in the static Makefile.

@@ -27,6 +27,9 @@ void pgs_d3d12_wait_sync_index(void);
 /* @image (a VkImage), everything that draws it submitted, for the video
  * callback that follows */
 void pgs_d3d12_set_image(uint64_t image);
+/* @image as the frontend takes it: the ID3D12Resource, its DXGI format,
+ * and the state VK_IMAGE_LAYOUT_PRESENT_SRC_KHR leaves it in */
+uint64_t pgs_d3d12_resource(uint64_t image, unsigned *format, unsigned *state);
 
 #else
 
@@ -36,6 +39,7 @@ void pgs_d3d12_set_image(uint64_t image);
 #define pgs_d3d12_sync_index(mask) (*(mask) = 1u, 0u)
 #define pgs_d3d12_wait_sync_index() ((void)0)
 #define pgs_d3d12_set_image(image) ((void)(image))
+#define pgs_d3d12_resource(image, format, state) (*(format) = *(state) = 0u, (void)(image), (uint64_t)0)
 
 #endif
 

@@ -689,6 +689,15 @@ static DXGI_FORMAT pgs12_format(VkFormat format, unsigned *bytes)
 	case VK_FORMAT_R32G32_UINT:
 		*bytes = 8;
 		return DXGI_FORMAT_R32G32_UINT;
+	case VK_FORMAT_R16G16_SFLOAT:
+		*bytes = 4;
+		return DXGI_FORMAT_R16G16_FLOAT;
+	case VK_FORMAT_R32_SFLOAT:
+		*bytes = 4;
+		return DXGI_FORMAT_R32_FLOAT;
+	case VK_FORMAT_R8_UNORM:
+		*bytes = 1;
+		return DXGI_FORMAT_R8_UNORM;
 	default:
 		*bytes = 0;
 		return DXGI_FORMAT_UNKNOWN;
@@ -2966,6 +2975,10 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_GetPhysicalDeviceFormatProperties(VkPhys
 	if (format == VK_FORMAT_R8G8B8A8_UNORM)
 		props->optimalTilingFeatures |= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
 			VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+	/* (render targets D3D12 has everywhere, blending included) */
+	else if (format != VK_FORMAT_R32G32_UINT)
+		props->optimalTilingFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+			VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
 }
 
 static VKAPI_ATTR void VKAPI_CALL pgs12_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice gpu, VkFormat format,

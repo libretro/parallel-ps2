@@ -586,6 +586,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSLog.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSPipelineList.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSHandover.c \
+	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSFrontendUpscaler.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSState.c
 endif
 
@@ -622,6 +623,8 @@ SOURCES_C += \
 	$(PGS_DIR)/gs/pgs_renderer.c \
 	$(PGS_DIR)/gs/pgs_renderer_build.c \
 	$(PGS_DIR)/gs/pgs_renderer_scanout.c \
+	$(PGS_DIR)/gs/pgs_renderer_upscaler.c \
+	$(PGS_DIR)/gs/pgs_upscaler.c \
 	$(PGS_DIR)/gs/shaders/slangmosh.c \
 	$(PGS_DIR)/gs/pgs_page_tracker.c \
 	$(PGS_DIR)/gs/pgs_phase_lut.c \

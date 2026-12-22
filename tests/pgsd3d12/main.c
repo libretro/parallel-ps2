@@ -30,6 +30,7 @@
 
 #include <libretro.h>
 #include <libretro_d3d12.h>
+#include "../pgsupscaler/upscaler_host.h"
 
 static const GUID pd_iid_device = { 0x189819f1, 0x1db6, 0x4b57, { 0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7 } };
 static const GUID pd_iid_queue = { 0x0ec870a6, 0x5d7e, 0x4c22, { 0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed } };
@@ -87,9 +88,12 @@ static void pd_idle(void)
 
 /* @slot's picture, copied to a buffer and hashed (FNV-1a, the colour of
  * its rows); its texels in pd_pixels. */
+static uint8_t *pd_raw; /* (or its texels as they are, pd_texel bytes each, here) */
+static unsigned pd_texel = 4;
+static DXGI_FORMAT pd_format = DXGI_FORMAT_R8G8B8A8_UNORM;
 static unsigned long long pd_read(const pd_slot *slot)
 {
-	const unsigned pitch = (slot->width * 4 + 255u) & ~255u;
+	const unsigned pitch = (slot->width * pd_texel + 255u) & ~255u;
 	unsigned long long h = 14695981039346656037ull;
 	D3D12_HEAP_PROPERTIES heap;
 	D3D12_RESOURCE_DESC desc;
@@ -130,7 +134,7 @@ static unsigned long long pd_read(const pd_slot *slot)
 	from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 	to.pResource = buffer;
 	to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-	to.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	to.PlacedFootprint.Footprint.Format = pd_format;
 	to.PlacedFootprint.Footprint.Width = slot->width;
 	to.PlacedFootprint.Footprint.Height = slot->height;
 	to.PlacedFootprint.Footprint.Depth = 1;
@@ -149,6 +153,14 @@ static unsigned long long pd_read(const pd_slot *slot)
 	pd_idle();
 	if (FAILED(ID3D12Resource_Map(buffer, 0, NULL, (void **)&at)))
 		pd_fail("a frame could not be read back");
+	if (pd_raw)
+	{
+		for (y = 0; y < slot->height; y++)
+			memcpy(pd_raw + (size_t)y * slot->width * pd_texel, at + (size_t)y * pitch, (size_t)slot->width * pd_texel);
+		ID3D12Resource_Unmap(buffer, 0, NULL);
+		ID3D12Resource_Release(buffer);
+		return 0;
+	}
 	pd_pixels = (uint8_t *)realloc(pd_pixels, (size_t)slot->width * slot->height * 3);
 	for (y = 0; y < slot->height; y++)
 		for (x = 0; x < slot->width; x++)
@@ -161,6 +173,28 @@ static unsigned long long pd_read(const pd_slot *slot)
 	ID3D12Resource_Unmap(buffer, 0, NULL);
 	ID3D12Resource_Release(buffer);
 	return h;
+}
+
+/* PD_UPSCALER, PD_UPSCALER_AT: as tests/vknegotiate's VN_UPSCALER */
+static const uint8_t *uh_read(const struct retro_hw_upscaler_image *image, unsigned bytes)
+{
+	static uint8_t *texels;
+	pd_slot slot;
+	texels = (uint8_t *)realloc(texels, (size_t)image->width * image->height * bytes);
+	memset(&slot, 0, sizeof(slot));
+	slot.texture = (ID3D12Resource *)(uintptr_t)image->image;
+	slot.width = image->width;
+	slot.height = image->height;
+	if (image->state != (unsigned)pd_iface.required_state)
+		pd_fail("an upscaler's image in another state than the frame's");
+	pd_raw = texels;
+	pd_texel = bytes;
+	pd_format = (DXGI_FORMAT)image->format;
+	pd_read(&slot);
+	pd_raw = NULL;
+	pd_texel = 4;
+	pd_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	return texels;
 }
 
 static void pd_let_go(pd_slot *slot)
@@ -241,6 +275,7 @@ static void pd_video(const void *data, unsigned width, unsigned height, size_t p
 	pd_slots[pd_index].height = height;
 	pd_slots[pd_index].hash = pd_read(&pd_slots[pd_index]);
 	pd_last = pd_slots[pd_index];
+	uh_report(width, height, pd_pixels, 3);
 	if (pd_iface.interface_version >= 2)
 		pd_index = (pd_index + 1) % PD_INDICES;
 	else
@@ -314,6 +349,8 @@ static bool pd_environment(unsigned cmd, void *data)
 		pd_wanted =
 			((const struct retro_hw_render_context_negotiation_interface_d3d12 *)data)->max_render_interface_version;
 		return true;
+	case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE:
+		return uh_get_interface(data, getenv("PD_UPSCALER"), getenv("PD_UPSCALER_AT"));
 	case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
 		*(const struct retro_hw_render_interface_d3d12 **)data = &pd_iface;
 		return true;
@@ -502,6 +539,7 @@ int main(int argc, char **argv)
 	pd_iface.get_sync_index_mask = pd_get_sync_index_mask;
 	pd_iface.wait_sync_index = pd_wait_sync_index;
 	pd_iface.set_texture_fenced = pd_set_texture_fenced;
+	uh_loading = 0;
 	pd_hw.context_reset();
 	for (i = 0; i < frames; i++)
 	{

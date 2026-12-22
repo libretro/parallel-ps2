@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "pgs_renderer.h"
+#include "pgs_upscaler.h"
 #include "pgs_crtc_mode.h"
 #include "pgs_scanout.h"
 #include "../Granite/vulkan/cmdbuf_handles.h"
@@ -192,6 +193,12 @@ static int pgs_renderer_blit_circuit(pgs_renderer *r, granite_cmdbuf *cmd, const
 	                            shift_half_line, &vp->x);
 }
 
+/* The frame buffer a circuit shows, as FRAME's FBP has it */
+static uint32_t pgs_upscaler_fbp(const pgs_renderer *r, uint64_t dispfb)
+{
+	return gs_display_page_decode((uint32_t)dispfb, r->vram_size) & 511u;
+}
+
 pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv, const pgs_vsync_info *info,
 	uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2, const granite_image_handle *promoted1,
 	const granite_image_handle *promoted2)
@@ -208,6 +215,8 @@ pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv
 	uint64_t dispfb_bits[2], display_bits[2];
 	uint32_t phase_offset[2];
 	int enabled[2];
+	/* what of each circuit's frame buffer its image is, for an upscaler */
+	uint32_t circuit_stride[2] = { 1, 1 };
 	VkRect2D crtc_rects[2];
 	uint32_t high_resolution_scanout, scanout_scale_x_log2, scanout_scale_y_log2, super_samples;
 	uint32_t phase = 0, clock_divider, mode_width, mode_height, real_mode_width;
@@ -388,6 +397,7 @@ pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv
 		                 promoted[c] ? granite_image_width(promoted[c], 0) : 0,
 		                 promoted[c] ? granite_image_height(promoted[c], 0) : 0, &rect);
 		phase_offset[c] = rect.phase_offset;
+		circuit_stride[c] = rect.phase_stride;
 		image_info.width = rect.image_width;
 		image_info.height = rect.image_height;
 
@@ -475,6 +485,19 @@ pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv
 			result.internal_width = granite_image_width(result.image, 0) >> scanout_scale_x_log2;
 			result.internal_height = granite_image_height(result.image, 0) >> scanout_scale_y_log2;
 			result.double_strike = double_strike;
+
+			if (info->upscaler && r->upscaler_programs[0])
+			{
+				pgs_upscaler_map map;
+				map.fbp = pgs_upscaler_fbp(r, dispfb_bits[raw - 1]);
+				map.scale_x = high_resolution_scanout ? (float)(1u << scanout_scale_x_log2) : 1.0f;
+				map.scale_y = high_resolution_scanout ? (float)(1u << scanout_scale_y_log2) : 1.0f;
+				map.offset_x = -(float)DISPFB_DBX(dispfb_bits[raw - 1]) * map.scale_x;
+				map.offset_y = -(float)DISPFB_DBY(dispfb_bits[raw - 1]) * map.scale_y;
+				map.width = granite_image_width(result.image, 0);
+				map.height = granite_image_height(result.image, 0);
+				pgs_renderer_upscaler_pass(r, cmd, &map, 1, info, &result);
+			}
 
 			zone = PROFILE_ZONE_BEGIN(ZONE_GS_VS_FLUSH);
 			pgs_renderer_flush_submit(r, 0);
@@ -689,6 +712,39 @@ pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv
 		pgs_field_ring_release(&r->vsync_fields, &granite_image_ops);
 
 	granite_cmdbuf_end_region(cmd);
+
+	/* (a picture put together from fields has the motion of none) */
+	if (info->upscaler && r->upscaler_programs[0] && !will_deinterlace)
+	{
+		pgs_upscaler_map maps[2];
+		unsigned count = 0;
+		for (c = 0; c < 2; c++)
+		{
+			pgs_upscaler_map *map = &maps[count];
+			VkViewport vp;
+			float texel_x, texel_y;
+			const float scale_x = high_resolution_scanout ? (float)(1u << scanout_scale_x_log2) : 1.0f;
+			const float scale_y = high_resolution_scanout ? (float)(1u << scanout_scale_y_log2) : 1.0f;
+			if (!circuit[c] || circuit_stride[c] != 1 ||
+			    !pgs_scanout_viewport((const pgs_crtc_rect *)&crtc_rects[c], high_resolution_scanout,
+			                          scanout_scale_x_log2, scanout_scale_y_log2,
+			                          field_aware_rendering && !info->phase, &vp.x))
+				continue;
+			/* a circuit's pixel in the picture */
+			texel_x = vp.width / (float)granite_image_width(circuit[c], 0);
+			texel_y = vp.height / (float)granite_image_height(circuit[c], 0);
+			map->fbp = pgs_upscaler_fbp(r, dispfb_bits[c]);
+			map->scale_x = scale_x * texel_x;
+			map->scale_y = scale_y * texel_y;
+			map->offset_x = vp.x - (float)DISPFB_DBX(dispfb_bits[c]) * map->scale_x;
+			map->offset_y = vp.y - (float)DISPFB_DBY(dispfb_bits[c]) * map->scale_y;
+			map->width = granite_image_width(merged, 0);
+			map->height = granite_image_height(merged, 0);
+			count++;
+		}
+		if (count)
+			pgs_renderer_upscaler_pass(r, cmd, maps, count, info, &result);
+	}
 
 	result.image = merged;
 	result.interlaced = should_deinterlace;

@@ -65,19 +65,22 @@ c++ "$WORK/conv.o" -o "$WORK/pgs_dxil_conv" -Wl,--start-group \
 "$WORK/pgs_dxil_variants" | awk '!seen[$0]++' > "$WORK/variants.txt"
 mkdir -p "$WORK/spv"
 set --
-for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic\|^rr5_mirror\|^buffer_ops\|^quad_position'); do
+for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic\|^rr5_mirror\|^buffer_ops\|^quad_position\|^upscaler_'); do
 	file=$(echo "$name" | tr -d ']' | tr '[' '_')
 	set -- "$@" "$name=$WORK/spv/$file.spv"
 done
 "$WORK/pgs_bank_splice" -x "$GS/shaders/slangmosh.c" "$@" > /dev/null
 set --
 # the dynamic ubershader from ubershader_dynamic.inc, Ridge Racer V's mirror
-# from the patch manager's
-python3 - "$GS/shaders/ubershader_dynamic.inc" "$ROOT/patch_manager/ridge_racer_v/mirror/generated.h" "$WORK/spv" <<'DYN'
+# from the patch manager's, the upscaler's pass from upscaler_motion.inc
+python3 - "$GS/shaders/ubershader_dynamic.inc" "$ROOT/patch_manager/ridge_racer_v/mirror/generated.h" "$WORK/spv" "$GS/shaders/upscaler_motion.inc" <<'DYN'
 import re, struct, sys
 for path, array, name in ((sys.argv[1], 'pgs_ubershader_dynamic', 'ubershader_dynamic'),
                           (sys.argv[1], 'pgs_ubershader_dynamic_no16', 'ubershader_dynamic_no16'),
-                          (sys.argv[2], 'rr5_mirror_spirv', 'rr5_mirror')):
+                          (sys.argv[2], 'rr5_mirror_spirv', 'rr5_mirror'),
+                          (sys.argv[4], 'pgs_upscaler_motion_vert', 'upscaler_motion_vert'),
+                          (sys.argv[4], 'pgs_upscaler_depth_frag', 'upscaler_depth_frag'),
+                          (sys.argv[4], 'pgs_upscaler_motion_frag', 'upscaler_motion_frag')):
     m = re.search(r'static const uint32_t %s\[\] =\s*\{(.*?)\};' % array, open(path).read(), re.S)
     w = [int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]+)u', m.group(1))]
     open('%s/%s.spv' % (sys.argv[3], name), 'wb').write(struct.pack('<%dI' % len(w), *w))

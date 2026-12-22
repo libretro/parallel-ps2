@@ -2924,6 +2924,88 @@ static void case_many_frames(void)
 	s_run_frames = 30;
 }
 
+static unsigned float_bits(float f)
+{
+	unsigned b;
+	memcpy(&b, &f, 4);
+	return b;
+}
+
+/* A game's frame, eight of them over and over, one a vsync: a buffer and
+ * its depth cleared, a textured mesh that moves, turns and comes nearer
+ * in perspective, a still triangle partly in front of it and a blended
+ * one that writes no depth, copied to the display in two halves, and a
+ * sprite over that (tests/pgsupscaler). */
+static void case_moving_mesh(void)
+{
+	static const unsigned char corners[6][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	unsigned f;
+	for (f = 0; f < 8; f++)
+	{
+		const unsigned first = s_qw_count, tag = s_qw_count;
+		unsigned i, j, k;
+		qw(0, 0x10000000u, 0xEu, 0);                           /* A+D, EOP: NLOOP below */
+		qw(1, 0, GS_PRMODECONT, 0);
+		qw(140u | (10u << 16), 0, GS_FRAME_1, 0);
+		qw(280u | (1u << 24), 0, GS_ZBUF_1, 0);                /* 24-bit */
+		qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);          /* ZTST always */
+		qw(0, 0, GS_XYOFFSET, 0);
+		qw(639u << 16, 447u << 16, GS_SCISSOR, 0);
+		qw(0x44, 0, GS_ALPHA_1, 0);                            /* (Cs - Cd) As + Cd */
+		qw(6, 0, GS_PRIM, 0);
+		qw(0x80502010u, 0x3f800000u, GS_RGBAQ, 0);
+		qw(0, 0, GS_XYZ2, 0);
+		qw((unsigned)XY(640, 448), 0, GS_XYZ2, 0);
+		qw((1u << 16) | (2u << 17), 0, GS_TEST_1, 0);          /* ZTST at least */
+		qw((430u * 32u) | (1u << 14) | (6u << 26) | (6u << 30), (6u >> 2) | (1u << 2) | (1u << 3), GS_TEX0_1, 0); /* 64x64, DECAL */
+		qw(3 | (1u << 3) | (1u << 4), 0, GS_PRIM, 0);
+		for (j = 0; j < 3; j++)
+			for (i = 0; i < 3; i++)
+				for (k = 0; k < 6; k++)
+				{
+					const float mx = (float)(i + corners[k][0]) - 1.5f, my = (float)(j + corners[k][1]) - 1.5f;
+					const float q = 1.0f / (6.0f - 0.2f * (float)f + mx * 0.08f * (float)f);
+					const float x = 320.0f + 640.0f * (mx + 0.05f * (float)f) * q, y = 224.0f + 640.0f * my * q;
+					qw(float_bits((float)(i + corners[k][0]) * 0.25f * q), float_bits((float)(j + corners[k][1]) * 0.25f * q),
+						GS_ST, 0);
+					qw(0x80000000u | ((i * 60u + 60u) << 16) | ((j * 60u + 60u) << 8) | 0x40u, float_bits(q), GS_RGBAQ, 0);
+					qw((unsigned)(x * 16.0f + 0.5f) | ((unsigned)(y * 16.0f + 0.5f) << 16), (unsigned)(q * 16000000.0f),
+						GS_XYZ2, 0);
+				}
+		qw(3, 0, GS_PRIM, 0);                                  /* in front of its left half */
+		qw(0x80ffffffu, 0x3f800000u, GS_RGBAQ, 0);
+		qw((unsigned)XY(200, 100), 8000000u, GS_XYZ2, 0);
+		qw((unsigned)XY(300, 224), 8000000u, GS_XYZ2, 0);
+		qw((unsigned)XY(200, 340), 8000000u, GS_XYZ2, 0);
+		qw(280u | (1u << 24), 1, GS_ZBUF_1, 0);                /* ZMSK */
+		qw(3 | (1u << 6), 0, GS_PRIM, 0);
+		qw(0x4000ff00u, 0x3f800000u, GS_RGBAQ, 0);
+		qw((unsigned)XY(400, 120), 9000000u, GS_XYZ2, 0);
+		qw((unsigned)XY(440, 160), 9000000u, GS_XYZ2, 0);
+		qw((unsigned)XY(400, 200), 9000000u, GS_XYZ2, 0);
+		qw((10u << 16), 0, GS_FRAME_1, 0);                     /* the display */
+		qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);
+		qw((140u * 32u) | (10u << 14) | (10u << 26) | (9u << 30), (9u >> 2) | (1u << 2) | (1u << 3), GS_TEX0_1, 0);
+		qw(6 | (1u << 4) | (1u << 8), 0, GS_PRIM, 0);
+		for (i = 0; i < 2; i++)
+		{
+			qw((unsigned)XY(320 * i, 0) + 0x80008u, 0, GS_UV, 0);
+			qw((unsigned)XY(320 * i, 0), 0, GS_XYZ2, 0);
+			qw((unsigned)XY(320 * i + 320, 448) + 0x80008u, 0, GS_UV, 0);
+			qw((unsigned)XY(320 * i + 320, 448), 0, GS_XYZ2, 0);
+		}
+		qw(6, 0, GS_PRIM, 0);
+		qw(0x800000ffu, 0x3f800000u, GS_RGBAQ, 0);
+		qw((unsigned)XY(20, 20), 0, GS_XYZ2, 0);
+		qw((unsigned)XY(120, 40), 0, GS_XYZ2, 0);
+		s_qw[tag][0] = (s_qw_count - first - 1) | 0x8000u;
+		kick(first, s_qw_count - first, 1);
+	}
+	s_loop = 1;
+	s_loop_kick = 0;
+	s_run_frames = 60;
+}
+
 /* Destination alpha with depth masked, so the stencil it is tested
  * through is a depth target made for the draw, after a frame that has
  * read the target back and read 72 different 1024x512 32-bit textures:
@@ -4302,6 +4384,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "culled_fan",      case_culled_fan,   "1" },
 	{ "many_sprites",    case_many_sprites, "1" },
 	{ "present",         case_present,       "1" },
+	{ "moving_mesh",     case_moving_mesh,   "1" },
 	{ "points",          case_points,        "1" },
  { "depth_bank32", case_depth_bank32, "1" },
  { "depth_bank24", case_depth_bank24, "1" },

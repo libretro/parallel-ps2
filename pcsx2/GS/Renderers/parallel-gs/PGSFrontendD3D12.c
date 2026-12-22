@@ -85,6 +85,12 @@ void pgs_d3d12_wait_sync_index(void)
 		pgs_d3d12_iface->wait_sync_index(pgs_d3d12_iface->handle);
 }
 
+uint64_t pgs_d3d12_resource(uint64_t image, unsigned *format, unsigned *state)
+{
+	*state = (unsigned)pgs_d3d12_iface->required_state;
+	return (uint64_t)(uintptr_t)pgs12_image_resource((VkImage)(uintptr_t)image, format);
+}
+
 void pgs_d3d12_set_image(uint64_t image)
 {
 	unsigned format;

@@ -257,6 +257,10 @@ int main(void)
 	 * buffer fills and copies */
 	pgs_dxil_line("rr5_mirror", "", "c", "-", "6.0", spec, 0);
 	pgs_dxil_line("buffer_ops", "", "c", "-", "6.0", spec, 0);
+	/* the temporal upscaler's motion pass (pgs_renderer_upscaler.c) */
+	pgs_dxil_line("upscaler_motion_vert", "", "v", "-", "6.0", spec, 0);
+	pgs_dxil_line("upscaler_depth_frag", "", "f", "-", "6.0", spec, 0);
+	pgs_dxil_line("upscaler_motion_frag", "", "f", "-", "6.0", spec, 0);
 	free(uber);
 	return 0;
 }

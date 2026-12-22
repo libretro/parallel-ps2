@@ -343,6 +343,15 @@ remove, most-played first:
   table changes). The bank has not got the super-sampled variants: those
   draw with the dynamic ubershader. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
+- paraLLEl-GS feeds a frontend's temporal upscaler (DLSS, FSR, XeSS)
+  on both: `parallel-gs/gs/pgs_upscaler.c` keeps and matches what is
+  drawn and gives the jitter, `pgs_renderer_upscaler.c` draws the motion,
+  depth and translucency images, `PGSFrontendUpscaler.c` talks to the
+  frontend. It is a draw handler of its own in front of the others, so a
+  session without an upscaler runs none of it. After a change to
+  `shaders/upscaler_*`, run `shaders/upscaler_motion.sh`, then
+  `tests/pgs/dxilbank.sh`; `tests/pgsupscaler` and `tests/pgsd3d12` check
+  what the frontend is told.
 - The software renderer (and the hardware renderers' sprites it draws):
   the setup and scanline functions of the keys a session drew with are
   kept in the cache folder (`sw_draw_keys_<tier>.bin`, the build's and

@@ -179,6 +179,7 @@ static PFN_vkGetDeviceProcAddr       vn_real_gdpa;
 /* VN_COUNT_ALLOCS (corealloc.h) */
 #include "corealloc.h"
 #include "pipeline_threads.h"
+#include "../pgsupscaler/upscaler_host.h"
 
 static PFN_vkCreateComputePipelines  vn_real_ccp;
 static PFN_vkCreateGraphicsPipelines vn_real_cgp;
@@ -878,6 +879,7 @@ static void vn_content_frame(const void* d);
  * a frontend shows one frame a retro_run. */
 static int s_in_run;
 static unsigned s_run_calls, s_extra_calls;
+static void vn_upscaler_frame(unsigned w, unsigned h);
 static void vn_video(const void* d, unsigned w, unsigned h, size_t p)
 {
 	(void)p;
@@ -899,6 +901,8 @@ static void vn_video(const void* d, unsigned w, unsigned h, size_t p)
 		s_dupes++;
 	if (d == RETRO_HW_FRAME_BUFFER_VALID && s_images_set)
 		s_images++;
+	if (d == RETRO_HW_FRAME_BUFFER_VALID && getenv("VN_UPSCALER"))
+		vn_upscaler_frame(w, h);
 }
 static void vn_audio(int16_t l, int16_t r) { (void)l; (void)r; }
 static size_t vn_audio_batch(const int16_t* d, size_t f) { (void)d; return f; }
@@ -1045,6 +1049,8 @@ static const char* vn_option(const char* key)
  * can read and hashed (FNV-1a over its rows); left in the layout it came
  * in. 0 when it cannot be read back. */
 static unsigned char* s_rgb_out; /* (vn_hash_image: w * h * 3 RGB, top row first, when set) */
+static unsigned char* s_raw_out; /* (and its texels as they are, s_texel bytes each, instead of the rest) */
+static unsigned s_texel = 4;
 static int vn_hash_image(VkInstance inst, VkPhysicalDevice gpu, VkDevice dev, VkQueue queue,
 	uint32_t family, const struct retro_vulkan_image* img, unsigned w, unsigned ht,
 	unsigned long long* hash, unsigned* mid)
@@ -1059,7 +1065,7 @@ static int vn_hash_image(VkInstance inst, VkPhysicalDevice gpu, VkDevice dev, Vk
 #undef VN_DEV
 	PFN_vkGetPhysicalDeviceMemoryProperties pmp =
 		(PFN_vkGetPhysicalDeviceMemoryProperties)gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
-	const VkDeviceSize size = (VkDeviceSize)w * ht * 4;
+	const VkDeviceSize size = (VkDeviceSize)w * ht * s_texel;
 	/* VN_HASH_ROWS: only the first rows */
 	const unsigned rows = (getenv("VN_HASH_ROWS") && (unsigned)atoi(getenv("VN_HASH_ROWS")) < ht) ?
 		(unsigned)atoi(getenv("VN_HASH_ROWS")) : ht;
@@ -1164,6 +1170,13 @@ static int vn_hash_image(VkInstance inst, VkPhysicalDevice gpu, VkDevice dev, Vk
 	if (pvkEndCommandBuffer(cb) != VK_SUCCESS || pvkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS
 		|| pvkQueueWaitIdle(queue) != VK_SUCCESS || pvkMapMemory(dev, mem, 0, size, 0, (void**)&p) != VK_SUCCESS)
 		goto out;
+	if (s_raw_out)
+	{
+		memcpy(s_raw_out, p, (size_t)size);
+		pvkUnmapMemory(dev, mem);
+		ok = 1;
+		goto out;
+	}
 	for (i = 0; i < (VkDeviceSize)w * rows * 4; i++)
 		if (!rgb_only || (i & 3) != 3)
 			h = (h ^ p[i]) * 1099511628211ULL;
@@ -1345,6 +1358,50 @@ static void vn_late_finish(void)
 	}
 }
 
+/* VN_UPSCALER: the frontend has a temporal upscaler that wants frames of
+ * this width; what each brings it is told, with the motion at the pixels
+ * of VN_UPSCALER_AT ("x,y;x,y..."). */
+static VkInstance s_up_inst;
+static VkPhysicalDevice s_up_gpu;
+static VkDevice s_up_dev;
+static VkQueue s_up_queue;
+static uint32_t s_up_family;
+static const uint8_t* uh_read(const struct retro_hw_upscaler_image* image, unsigned bytes)
+{
+	static unsigned char* texels;
+	struct retro_vulkan_image img;
+	unsigned long long h;
+	texels = (unsigned char*)realloc(texels, (size_t)image->width * image->height * bytes);
+	memset(&img, 0, sizeof(img));
+	img.image_view   = (VkImageView)(uintptr_t)image->view;
+	img.image_layout = (VkImageLayout)image->state;
+	img.create_info.image  = (VkImage)(uintptr_t)image->image;
+	img.create_info.format = (VkFormat)image->format;
+	img.create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	img.create_info.subresourceRange.levelCount = 1;
+	img.create_info.subresourceRange.layerCount = 1;
+	s_raw_out = texels;
+	s_texel   = bytes;
+	if (!vn_hash_image(s_up_inst, s_up_gpu, s_up_dev, s_up_queue, s_up_family, &img, image->width, image->height, &h, NULL))
+		memset(texels, 0, (size_t)image->width * image->height * bytes);
+	s_raw_out = NULL;
+	s_texel   = 4;
+	return texels;
+}
+
+/* The frame just handed over: its picture, then what came with it */
+static void vn_upscaler_frame(unsigned w, unsigned h)
+{
+	static unsigned char* colour;
+	unsigned long long hash;
+	colour = (unsigned char*)realloc(colour, (size_t)w * h * 4);
+	s_raw_out = colour;
+	if (!s_images_set || !vn_hash_image(s_up_inst, s_up_gpu, s_up_dev, s_up_queue, s_up_family, s_last_image, w, h, &hash, NULL))
+		memset(colour, 0, (size_t)w * h * 4);
+	s_raw_out = NULL;
+	uh_report(w, h, colour, 4);
+}
+
 static bool vn_environment(unsigned cmd, void* data)
 {
 	struct retro_variable* var;
@@ -1387,6 +1444,8 @@ static bool vn_environment(unsigned cmd, void* data)
 			((struct retro_hw_render_context_negotiation_interface*)data)->interface_version =
 				RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION;
 			return true;
+		case RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE:
+			return uh_get_interface(data, getenv("VN_UPSCALER"), getenv("VN_UPSCALER_AT"));
 		case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
 			*(const struct retro_hw_render_interface**)data =
 				(const struct retro_hw_render_interface*)&s_vk;
@@ -2175,6 +2234,12 @@ int main(int argc, char** argv)
 		s_late_queue  = ctx.queue;
 		s_late_family = ctx.queue_family_index;
 	}
+	s_up_inst   = instance;
+	s_up_gpu    = ctx.gpu;
+	s_up_dev    = ctx.device;
+	s_up_queue  = ctx.queue;
+	s_up_family = ctx.queue_family_index;
+	uh_loading  = 0;
 	if (s_hw.context_reset)
 		s_hw.context_reset();
 	if (getenv("VN_LOAD_PAUSE_MS"))

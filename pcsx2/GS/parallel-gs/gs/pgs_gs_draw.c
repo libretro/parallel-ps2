@@ -14,6 +14,7 @@
 #include "pgs_texture_policy.h"
 #include "pgs_prim_raster.h"
 #include "pgs_rr5_backdrop.h"
+#include "pgs_upscaler.h"
 #include "pgs_vertex_kernels.h"
 #include "shaders/swizzle_utils.h"
 
@@ -1072,6 +1073,98 @@ PGS_GS_KICK(triangle_strip, pgs_gs_append_triangle, 0, 0, 3)
 PGS_GS_KICK(triangle_fan, pgs_gs_append_triangle, 0, 1, 3)
 PGS_GS_KICK(sprite, pgs_gs_append_sprite, 1, 0, 2)
 
+/* --- for a frontend's temporal upscaler (pgs_upscaler.h) ------------------------ */
+
+/* A vertex of the queue as pgs_upscaler.h takes them */
+static void pgs_gs_upscaler_vertex(const pgs_gs *gs, unsigned index, float width, float height,
+	pgs_upscaler_vertex *v)
+{
+	const unsigned slot = PGS_GS_VQ_SLOT(gs, index);
+	const VertexPosition *pos = &gs->vertex_queue.pos[slot];
+	const VertexAttribute *attr = &gs->vertex_queue.attr[slot];
+	v->x = pos->pos.x;
+	v->y = pos->pos.y;
+	v->z = pos->z;
+	v->q = 1.0f;
+	v->u = v->v = 0.0f;
+	if (!gs->registers.prim.desc.TME)
+		return;
+	if (gs->registers.prim.desc.FST)
+	{
+		v->u = (float)attr->uv.x * (1.0f / 16.0f);
+		v->v = (float)attr->uv.y * (1.0f / 16.0f);
+	}
+	else
+	{
+		const float w = attr->q != 0.0f ? 1.0f / attr->q : 0.0f;
+		v->u = attr->st.x * w * width;
+		v->v = attr->st.y * w * height;
+		v->q = attr->q;
+	}
+}
+
+/* The handler in front of a primitive's own while there is an upscaler:
+ * tells it of the primitive, and moves the queued vertices by the jitter
+ * it gives for as long as the primitive is drawn (a strip's next ones
+ * may go to another buffer). */
+void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc)
+{
+	static const uint8_t vertices[8] = { 1, 2, 2, 3, 3, 3, 2, 0 };
+	const unsigned prim = (unsigned)gs->registers.prim.desc.PRIM;
+	const unsigned count = gs->vertex_queue.count, needed = vertices[prim & 7u];
+	int32_t jitter[2] = { 0, 0 };
+	unsigned i;
+
+	if (!adc && needed >= 2 && count >= needed && !pgs_gs_draw_is_degenerate(gs))
+	{
+		const ContextState *ctx = &gs->registers.ctx[gs->registers.prim.desc.CTXT];
+		const float width = (float)(1u << (unsigned)ctx->tex0.desc.TW), height = (float)(1u << (unsigned)ctx->tex0.desc.TH);
+		pgs_upscaler_state state;
+		pgs_upscaler_vertex v[3];
+		state.frame = ctx->frame.bits;
+		state.zbuf = ctx->zbuf.bits;
+		state.test = ctx->test.bits;
+		state.alpha = ctx->alpha.bits;
+		state.tex0 = ctx->tex0.bits;
+		state.scissor = ctx->scissor.bits;
+		state.prim = (uint32_t)gs->registers.prim.bits;
+		for (i = 0; i < needed; i++)
+			pgs_gs_upscaler_vertex(gs, count - needed + i, width, height, &v[i]);
+		pgs_upscaler_draw(gs->upscaler, &state, v,
+		                  prim == PGS_PRIMTYPE_SPRITE ? PGS_UPSCALER_SPRITE :
+		                  needed == 3 ? PGS_UPSCALER_TRIANGLE : PGS_UPSCALER_LINE, jitter);
+	}
+
+	if (!(jitter[0] | jitter[1]))
+	{
+		gs->upscaler_draw_handler(gs, adc);
+		return;
+	}
+	for (i = 0; i < PGS_GS_VERTEX_QUEUE; i++)
+	{
+		gs->vertex_queue.pos[i].pos.x += jitter[0];
+		gs->vertex_queue.pos[i].pos.y += jitter[1];
+	}
+	gs->upscaler_draw_handler(gs, adc);
+	for (i = 0; i < PGS_GS_VERTEX_QUEUE; i++)
+	{
+		gs->vertex_queue.pos[i].pos.x -= jitter[0];
+		gs->vertex_queue.pos[i].pos.y -= jitter[1];
+	}
+}
+
+void pgs_gs_set_upscaler(pgs_gs *gs, pgs_upscaler *upscaler)
+{
+	unsigned path;
+	if (gs->upscaler == upscaler)
+		return;
+	gs->upscaler = upscaler;
+	pgs_gs_update_draw_handler(gs);
+	/* (a tag may be half way) */
+	for (path = 0; path < 4; path++)
+		pgs_gs_update_optimized_gif_handler(gs, path);
+}
+
 void pgs_gs_drawing_kick_invalid(pgs_gs *gs, int adc)
 {
 	/* the queue flushed, nothing else */
@@ -1113,5 +1206,10 @@ void pgs_gs_update_draw_handler(pgs_gs *gs)
 	default:
 		gs->draw_handler = pgs_gs_drawing_kick_invalid;
 		break;
+	}
+	if (gs->upscaler)
+	{
+		gs->upscaler_draw_handler = gs->draw_handler;
+		gs->draw_handler = pgs_gs_drawing_kick_upscaler;
 	}
 }

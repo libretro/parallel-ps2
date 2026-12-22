@@ -295,6 +295,7 @@ int pgs_gs_init(pgs_gs *gs, granite_device *device, const pgs_gs_options *option
 	renderer_options.vram_size = options->vram_size;
 	renderer_options.field_display_width = options->field_display_width;
 	renderer_options.dynamic_super_sampling = options->dynamic_super_sampling;
+	renderer_options.temporal_upscaler = options->temporal_upscaler;
 	renderer_options.prebuild = options->prebuild;
 	renderer_options.num_prebuild = options->num_prebuild;
 	renderer_options.prebuild_graphics = options->prebuild_graphics;
@@ -1254,6 +1255,9 @@ pgs_scanout_result pgs_gs_vsync(pgs_gs *gs, const pgs_vsync_info *info_)
 
 	result = pgs_renderer_vsync(&gs->renderer, &priv, &info, gs->sampling_rate_x_log2, gs->sampling_rate_y_log2,
 	                            promoted1, promoted2);
+	/* (its triangles went where the next pass's vertices were to) */
+	if (info.upscaler)
+		pgs_gs_take_primitive_buffers(gs);
 
 	if (gs->hacks.backbuffer_promotion && result.image)
 	{

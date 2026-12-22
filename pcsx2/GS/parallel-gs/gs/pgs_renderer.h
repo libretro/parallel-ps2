@@ -70,6 +70,17 @@ typedef struct pgs_priv_regs
 #define PGS_REG_FIELD(reg, shift, bits) ((uint32_t)(((reg) >> (shift)) & ((1ull << (bits)) - 1u)))
 
 /* What the frontend asks of a vsync (pgs_gs_vsync's). */
+/* What a temporal upscaler is told of a picture, an image of its size
+ * each: how far each pixel's surface moved since the picture before, in
+ * pixels, its depth (1 near), and where it is translucent */
+enum
+{
+	PGS_UPSCALER_MOTION = 0,
+	PGS_UPSCALER_DEPTH,
+	PGS_UPSCALER_MASK,
+	PGS_UPSCALER_IMAGES
+};
+
 typedef struct pgs_vsync_info
 {
 	uint32_t phase;
@@ -89,6 +100,11 @@ typedef struct pgs_vsync_info
 	int high_res_scanout_full_field;
 	int skip_deinterlace;
 	uint32_t deinterlace;
+	/* The frontend's temporal upscaler takes the picture: what was drawn
+	 * (pgs_upscaler.h), NULL otherwise, and spare images for each of what
+	 * it is told */
+	struct pgs_upscaler *upscaler;
+	pgs_image_spares *upscaler_recycle[PGS_UPSCALER_IMAGES];
 } pgs_vsync_info;
 
 /* A vsync's picture: @image a reference of the caller's (NULL for none),
@@ -108,6 +124,12 @@ typedef struct pgs_scanout_result
 	int double_strike;
 	uint32_t interlace_phase;
 	float sampling_rate_mhz;
+	/* For a temporal upscaler, references of the caller's: NULL where
+	 * what the picture shows is not known, and the mask where nothing is
+	 * translucent. The jitter the picture was drawn with is in pixels. */
+	granite_image_handle *upscaler_images[PGS_UPSCALER_IMAGES];
+	float upscaler_jitter_x, upscaler_jitter_y;
+	int upscaler_reset;
 } pgs_scanout_result;
 
 /* A texture to cache: its registers as their bits, the palette bank, the
@@ -130,6 +152,7 @@ typedef struct pgs_renderer_options
 	uint32_t vram_size;
 	uint32_t field_display_width;
 	int dynamic_super_sampling;
+	int temporal_upscaler; /* the frontend may have one: its motion pass made ready */
 	const granite_compute_pipeline_record *prebuild;
 	unsigned num_prebuild;
 	const granite_graphics_pipeline_record *prebuild_graphics;
@@ -320,6 +343,7 @@ typedef struct pgs_renderer
 
 	pgs_shaders shaders;
 	granite_program *blit_quad, *sample_quad[2], *weave_quad;
+	granite_program *upscaler_programs[2]; /* (none: no temporal upscaler, or not on this device) */
 
 	/* building ahead: the rate built for (x | y << 4), the threads, the
 	 * small passes taken one at a time by whichever gets there first */
@@ -428,6 +452,24 @@ void pgs_renderer_end_host_write_vram_access(pgs_renderer *r);
 pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv, const pgs_vsync_info *info,
 	uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2, const granite_image_handle *promoted1,
 	const granite_image_handle *promoted2);
+
+/* The motion pass for a frontend's temporal upscaler
+ * (pgs_renderer_upscaler.c): its programs made (0: not on this device),
+ * its pipelines to build ahead (PGS_UPSCALER_IMAGES of them), and the
+ * images' formats. */
+int pgs_renderer_upscaler_init(pgs_renderer *r, granite_device *device);
+void pgs_renderer_upscaler_pipelines(pgs_renderer *r, granite_pipeline_compile *compiles);
+VkFormat pgs_renderer_upscaler_format(unsigned image);
+/* What was drawn in the @count circuits of @maps, nearest first, into
+ * @result's images, recorded into @cmd. */
+struct pgs_upscaler_map;
+void pgs_renderer_upscaler_pass(pgs_renderer *r, granite_cmdbuf *cmd, const struct pgs_upscaler_map *maps,
+	unsigned count, const pgs_vsync_info *info, pgs_scanout_result *result);
+/* Room for @size bytes of triangles in the frame's vertex scratch, and
+ * how many were written: their offset in it. (The primitive buffers are
+ * to be reserved again after.) */
+void *pgs_renderer_upscaler_begin(pgs_renderer *r, VkDeviceSize size);
+VkDeviceSize pgs_renderer_upscaler_end(pgs_renderer *r, VkDeviceSize size);
 
 void pgs_renderer_invalidate_super_sampling_state(pgs_renderer *r, uint32_t sampling_rate_x_log2,
 	uint32_t sampling_rate_y_log2, int copies_only);

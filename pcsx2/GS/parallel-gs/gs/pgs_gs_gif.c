@@ -650,9 +650,12 @@ typedef char pgs_gs_loop_handlers_count[sizeof(pgs_gs_loop_handlers) / sizeof(pg
 void pgs_gs_update_optimized_gif_handler(pgs_gs *gs, uint32_t path)
 {
 	const GIFTagBits *tag = &gs->paths[path].tag;
-	gs->optimized_draw_handler[path] =
-		pgs_gs_loop_handlers[pgs_gif_packed_handler((uint32_t)tag->FLG, (uint32_t)tag->NLOOP, (uint32_t)tag->NREG,
-		                                            tag->REGS, (uint32_t)gs->registers.prim.desc.PRIM)];
+	unsigned handler = pgs_gif_packed_handler((uint32_t)tag->FLG, (uint32_t)tag->NLOOP, (uint32_t)tag->NREG,
+	                                          tag->REGS, (uint32_t)gs->registers.prim.desc.PRIM);
+	/* (the loops that kick a shape straight pass the upscaler's handler by) */
+	if (gs->upscaler && handler < PGS_GIF_HANDLER_AD_ONLY)
+		handler = 0;
+	gs->optimized_draw_handler[path] = pgs_gs_loop_handlers[handler];
 }
 
 void pgs_gs_setup_handlers(pgs_gs *gs)

@@ -85,4 +85,18 @@ for c in $CASES; do
 	fi
 done
 [ $failed = 0 ] || { echo "pgsd3d12: FAIL: $failed of $n pictures"; exit 1; }
+
+# a frontend's temporal upscaler: a moving mesh at 1x and at 2x, and what
+# comes with it (tests/pgsupscaler)
+for width in ${PGSD3D12_UPSCALER:-640 1280}; do
+	PGSD3D12_ENV="PD_UPSCALER=$width PD_UPSCALER_AT=$(sh "$ROOT/tests/pgsupscaler/check.sh" --at "$width")" \
+		PGSD3D12_OPTIONS= sh "$DIR/build.sh" --one moving_mesh
+	if [ "$(cat "$SCRATCH/moving_mesh.hash")" = none ] ||
+			! sh "$ROOT/tests/pgsupscaler/check.sh" "$SCRATCH/moving_mesh.log" "$width"; then
+		grep -v "$USUAL" "$SCRATCH/moving_mesh.log" | tail -n 5
+		echo "pgsd3d12: FAIL: a temporal upscaler, $width across"
+		exit 1
+	fi
+done
+echo "pgsd3d12: ok: a temporal upscaler's motion, depth and jitter"
 echo "pgsd3d12: ok: $n pictures on D3D12 as on Vulkan"

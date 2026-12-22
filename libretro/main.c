@@ -2293,6 +2293,9 @@ static void libretro_context_reset(void)
 	}
 #endif
 #endif
+#ifdef HAVE_PARALLEL_GS
+	pgs_frontend_upscaler_attach(renderer_is("paraLLEl-GS") ? environ_cb : NULL);
+#endif
 	if (!mtgs_is_open())
 		mtgs_try_open_gs();
 	if (mtgs_is_open())
@@ -2407,6 +2410,16 @@ static bool libretro_set_hw_render(enum retro_hw_context_type type)
 			return false;
 	}
 
+#ifdef HAVE_PARALLEL_GS
+	/* paraLLEl-GS can feed a temporal upscaler of the frontend's (DLSS and
+	 * the like): asked for beside SET_HW_RENDER, the frontend makes the
+	 * context for one. There is none to have before context_reset. */
+	if (renderer_is("paraLLEl-GS") && (type == RETRO_HW_CONTEXT_VULKAN || type == RETRO_HW_CONTEXT_D3D12))
+	{
+		const struct retro_hw_render_upscaler_interface *upscaler = NULL;
+		environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_UPSCALER_INTERFACE, (void *)&upscaler);
+	}
+#endif
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
 		return false;
 

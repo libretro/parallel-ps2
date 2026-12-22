@@ -27,6 +27,7 @@
 #include "PGSPipelineList.h"
 #include "PGSHandover.h"
 #include "PGSFrontendD3D12.h"
+#include "PGSFrontendUpscaler.h"
 #include "../../parallel-gs/d3d12/pgs_vk_d3d12.h"
 #include "PGSState.h"
 #include "PGSStateVRAM.h"
@@ -41,6 +42,8 @@ u32 gs_state_size_for_memory(u32 bytes);
 u32 gs_state_wire_version_for_memory(u32 bytes);
 u32 gs_state_header_size_for_memory(u32 bytes);
 int gs_state_validate_for_memory(const u8 *data, size_t size, u32 bytes);
+/* GS.h's: a load of a state run-ahead saved in this instance */
+extern bool GSSnapshotLoad;
 
 #ifdef ENABLE_PCSX2_PROFILER
 #include "Profiler.h"
@@ -89,6 +92,7 @@ static struct retro_vulkan_image vsync_descs[PGS_SYNC_SLOTS_MAX];
 static void pgs_release_vsync_images(void)
 {
 	pgs_sync_ring_release(&vsync_ring, &granite_image_ops);
+	pgs_frontend_upscaler_release_images();
 	memset(vsync_descs, 0, sizeof(vsync_descs));
 }
 
@@ -449,6 +453,26 @@ static void pgs_unlock_frontend_queue(void *user)
 		hw_render_iface->unlock_queue(hw_render_iface->handle);
 }
 
+/* The super-sampling frames are drawn with from here on: what the
+ * frontend's temporal upscaler asks for, else the option's */
+static void pgs_update_sampling(pgs_backend *b)
+{
+	int ordered;
+	uint32_t super_sampling = pgs_super_sampling_option(&ordered);
+	const int textures = GSConfig.PGSSuperSampleTextures != 0;
+	if (pgs_frontend_upscaler_begin(&b->iface, &super_sampling))
+		ordered = 1;
+
+	if (super_sampling != b->current_super_sampling || ordered != b->current_ordered_super_sampling ||
+	    textures != b->current_super_sample_textures)
+	{
+		pgs_gs_set_super_sampling_rate(&b->iface, super_sampling, ordered, textures);
+		b->current_super_sampling = super_sampling;
+		b->current_ordered_super_sampling = ordered;
+		b->current_super_sample_textures = textures;
+	}
+}
+
 static int pgs_backend_init(pgs_backend *b)
 {
 	pgs_gs_options opts;
@@ -480,6 +504,7 @@ static int pgs_backend_init(pgs_backend *b)
 	opts.ordered_super_sampling = ordered;
 	opts.dynamic_super_sampling = 1;
 	opts.super_sampled_textures = GSConfig.PGSSuperSampleTextures != 0;
+	opts.temporal_upscaler = pgs_frontend_upscaler_possible();
 	opts.prebuild = b->pipeline_list;
 	opts.num_prebuild = b->pipeline_list_count;
 	opts.prebuild_graphics = b->pipeline_list_graphics;
@@ -495,6 +520,7 @@ static int pgs_backend_init(pgs_backend *b)
 	b->current_super_sample_textures = opts.super_sampled_textures;
 
 	pgs_apply_hacks(b);
+	pgs_update_sampling(b);
 	return 1;
 }
 
@@ -508,6 +534,7 @@ static void pgs_backend_free(pgs_backend *b)
 	}
 	free(b->pipeline_list_file);
 	pgs_release_vsync_images();
+	pgs_frontend_upscaler_close(&b->iface);
 	pgs_gs_destroy(&b->iface);
 	granite_device_free(&b->dev);
 }
@@ -615,24 +642,15 @@ static int pgs_defrost(pgs_backend *b, freezeData *data)
 	pgs_state_read_tail(ptr, &b->iface.paths[0], &b->iface.registers.internal_q);
 
 	pgs_gs_clobber_register_state(&b->iface);
+	/* (run-ahead goes back a frame, to draw the same one) */
+	if (!GSSnapshotLoad)
+		pgs_frontend_upscaler_reset();
 	return 0;
 }
 
 static void pgs_update_config(pgs_backend *b)
 {
-	int ordered;
-	const uint32_t super_sampling = pgs_super_sampling_option(&ordered);
-	const int textures = GSConfig.PGSSuperSampleTextures != 0;
-
-	if (super_sampling != b->current_super_sampling || ordered != b->current_ordered_super_sampling ||
-	    textures != b->current_super_sample_textures)
-	{
-		pgs_gs_set_super_sampling_rate(&b->iface, super_sampling, ordered, textures);
-		b->current_super_sampling = super_sampling;
-		b->current_ordered_super_sampling = ordered;
-		b->current_super_sample_textures = textures;
-	}
-
+	pgs_update_sampling(b);
 	pgs_apply_hacks(b);
 }
 
@@ -675,6 +693,7 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	 * over showed that image again - a frame it repeated on its own, or a
 	 * dupe - and hold it until they come round, as its own slot does. */
 	pgs_sync_ring_repeat(&vsync_ring, sync_slots, sync_index, &granite_image_ops);
+	pgs_frontend_upscaler_repeat(sync_slots, sync_index);
 	if (vulkan)
 		hw_render_iface->wait_sync_index(hw_render_iface->handle);
 	else
@@ -716,6 +735,7 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	if (geom_changed)
 		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &b->geom);
 
+	pgs_frontend_upscaler_inputs(vsync);
 	if (vulkan)
 		hw_render_iface->set_image(hw_render_iface->handle, vkimage, 0, NULL, hw_render_iface->queue_index);
 	else
@@ -729,6 +749,7 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	handed.height = new_base_height;
 	vsync->image = NULL;
 	pgs_sync_ring_hand_over(&vsync_ring, sync_slots, sync_index, handed, &granite_image_ops);
+	pgs_frontend_upscaler_hand_over(sync_slots, sync_index, vsync);
 	b->last_base_width = new_base_width;
 	b->last_base_height = new_base_height;
 	b->last_aspect = b->geom.aspect_ratio;
@@ -740,6 +761,7 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	pgs_vsync_info info;
 	pgs_scanout_options options;
 	pgs_scanout_result vsync;
+	unsigned i;
 	(void)registers_written;
 
 	pgs_gs_flush(&b->iface);
@@ -783,7 +805,9 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	info.high_resolution_scanout = options.high_resolution;
 	info.high_res_scanout_filtered = options.high_res_filtered != 0;
 	info.high_res_scanout_full_field = options.high_res_full_field != 0;
+	pgs_frontend_upscaler_scanout(&info);
 	vsync = pgs_gs_vsync(&b->iface, &info);
+	pgs_frontend_upscaler_shown(&vsync);
 
 	if (hw_render_iface || pgs_d3d12_is_open())
 	{
@@ -799,6 +823,13 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	/* (an image not handed over is let go) */
 	if (vsync.image)
 		granite_image_release(vsync.image);
+	for (i = 0; i < PGS_UPSCALER_IMAGES; i++)
+		if (vsync.upscaler_images[i])
+			granite_image_release(vsync.upscaler_images[i]);
+	/* (the frontend may turn its upscaler on or off, or ask for another
+	 * size, at any frame) */
+	if (pgs_frontend_upscaler_possible())
+		pgs_update_sampling(b);
 	/* pgs_gs_vsync ended with a flush that already moved the device to its
 	 * next frame context; nothing was submitted since. */
 }

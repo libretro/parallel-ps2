@@ -502,6 +502,14 @@ static void pgs_enumerate_scanout(pgs_renderer *r, pgs_compile_list *scanout_tas
 	granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, pass);
 	pgs_compile_list_push(scanout_tasks, &deferred);
 	granite_device_submit_discard(r->device, &cmd);
+
+	if (r->upscaler_programs[0])
+	{
+		granite_pipeline_compile upscaler[PGS_UPSCALER_IMAGES];
+		pgs_renderer_upscaler_pipelines(r, upscaler);
+		for (s = 0; s < PGS_UPSCALER_IMAGES; s++)
+			pgs_compile_list_push(scanout_tasks, &upscaler[s]);
+	}
 }
 
 /* The small passes every frame dispatches, each with all the state it is

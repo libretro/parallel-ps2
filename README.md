@@ -122,7 +122,7 @@ Compiled pages are write-protected; faults invalidate stale blocks (vtlb `mmap_M
 
 ### GS renderer
 
-Standard **Vulkan** renderer (`pcsx2_renderer = "Vulkan"`). paraLLEl-GS runs on Vulkan and, on Windows, on D3D12 (the frontend's driver decides; no HLSL, the shaders are DXIL made from the Vulkan ones). It requires GPU features (8/16-bit storage, small subgroups) that e.g. Adreno 618 lacks
+Standard **Vulkan** renderer (`pcsx2_renderer = "Vulkan"`). paraLLEl-GS runs on Vulkan and, on Windows, on D3D12 (the frontend's driver decides; no HLSL, the shaders are DXIL made from the Vulkan ones). When the frontend has a temporal upscaler on (DLSS, FSR or XeSS), paraLLEl-GS draws at the size it asks for, 1x, 2x or 4x native, instead of the super-sampling option, and hands it each frame's jitter, motion vectors, depth and translucency, on Vulkan and D3D12. It requires GPU features (8/16-bit storage, small subgroups) that e.g. Adreno 618 lacks
 
 ### MTGS
 

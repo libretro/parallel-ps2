@@ -767,6 +767,8 @@ int pgs_renderer_init(pgs_renderer *r, granite_device *device, const pgs_rendere
 		r->has_16bit ? r->shaders.sample_circuit[0] : r->shaders.sample_circuit_no16[0]);
 	r->sample_quad[1] = granite_device_request_program(device, r->shaders.quad, r->shaders.sample_circuit[1]);
 	r->weave_quad = granite_device_request_program(device, r->shaders.quad, r->shaders.weave);
+	if (options->temporal_upscaler && !pgs_renderer_upscaler_init(r, device))
+		r->upscaler_programs[0] = r->upscaler_programs[1] = NULL;
 
 	pgs_renderer_flush_submit(r, 0);
 
@@ -1152,7 +1154,8 @@ void pgs_renderer_flush_submit(pgs_renderer *r, uint64_t value)
 		granite_cmdbuf_end_region(r->async_transfer_cmd);
 		granite_device_submit(r->device, &r->async_transfer_cmd, 1, &sem);
 		granite_device_add_wait_semaphore(r->device, GRANITE_QUEUE_GRAPHICS, sem,
-		                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+		                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+		                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 		                                  1);
 	}
 
@@ -2361,6 +2364,24 @@ static int pgs_compute_instance_hazard_mask(uint8_t *mask, const pgs_render_pass
 			                                   pgs_frame_fbw(inst->fb.frame), pgs_zbuf_psm(inst->fb.zbuf));
 	}
 	return pgs_instance_hazard_mask(fb_rects, z_rects, z_flags, num_instances, mask) != 0;
+}
+
+void *pgs_renderer_upscaler_begin(pgs_renderer *r, VkDeviceSize size)
+{
+	uint8_t *mapped;
+	pgs_renderer_reserve_attribute_scratch(r, size, &r->buffers.pos_scratch);
+	mapped = (uint8_t *)granite_device_map_buffer(r->device, r->buffers.pos_scratch.host.buffer,
+	                                              GRANITE_MEMORY_ACCESS_WRITE_BIT);
+	return mapped ? mapped + r->buffers.pos_scratch.host.offset : NULL;
+}
+
+VkDeviceSize pgs_renderer_upscaler_end(pgs_renderer *r, VkDeviceSize size)
+{
+	/* (on a storage buffer's alignment, as the passes' are) */
+	const VkDeviceSize offset = r->buffers.pos_scratch.host.offset;
+	const VkDeviceSize alignment = r->buffers.ssbo_alignment ? r->buffers.ssbo_alignment : 1;
+	pgs_renderer_commit_attribute_scratch(r, (size + alignment - 1) / alignment * alignment, &r->buffers.pos_scratch);
+	return offset;
 }
 
 void pgs_renderer_reserve_primitive_buffers(pgs_renderer *r, uint32_t num_primitives)

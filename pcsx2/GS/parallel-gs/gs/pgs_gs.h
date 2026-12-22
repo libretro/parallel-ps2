@@ -137,6 +137,7 @@ typedef struct pgs_gs_options
 	int dynamic_super_sampling; /* the rate can change in flight */
 	int ordered_super_sampling; /* the ordered grid: aids debugging */
 	int super_sampled_textures;
+	int temporal_upscaler; /* the frontend may have one (pgs_gs_set_upscaler) */
 	/* Compute pipelines a device recorded before, built ahead of every
 	 * other variant, and the graphics ones, whose render passes are made
 	 * again during init; read during init only. */
@@ -431,6 +432,10 @@ typedef struct pgs_gs
 	pgs_gs_reg_handler reglist_handlers[16];
 	pgs_gs_packed_handler packed_handlers[16];
 	pgs_gs_draw_handler draw_handler;
+	/* What is drawn, for a frontend's temporal upscaler (pgs_upscaler.h),
+	 * and the handler its own stands before; NULL: none */
+	struct pgs_upscaler *upscaler;
+	pgs_gs_draw_handler upscaler_draw_handler;
 	/* one per GIF path */
 	pgs_gs_loop_handler optimized_draw_handler[4];
 
@@ -495,6 +500,10 @@ void pgs_gs_read_transfer_fifo(pgs_gs *gs, void *data, uint32_t num_128b_words);
 
 void pgs_gs_setup_handlers(pgs_gs *gs);
 void pgs_gs_update_draw_handler(pgs_gs *gs);
+void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc);
+/* What is drawn from here on is told to @upscaler and jittered as it
+ * says (NULL: neither); the caller's, set between frames. */
+void pgs_gs_set_upscaler(pgs_gs *gs, struct pgs_upscaler *upscaler);
 void pgs_gs_update_optimized_gif_handler(pgs_gs *gs, uint32_t path);
 void pgs_gs_reset_vertex_queue(pgs_gs *gs);
 void pgs_gs_init_transfer(pgs_gs *gs);
