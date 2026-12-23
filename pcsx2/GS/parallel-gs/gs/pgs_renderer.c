@@ -2053,11 +2053,13 @@ void pgs_renderer_flush_transfer(pgs_renderer *r)
 	{
 		const VkDeviceSize read_only_offset = r->buffers.gpu->state.info.size / 2;
 		pgs_range_merger merger;
+		granite_copy_batch copies;
 		VkDeviceSize offset, range;
 		uint32_t bits;
 		unsigned bit = 0, run = 0;
 		size_t w;
 
+		granite_copy_batch_init(&copies, r->buffers.gpu->state.buffer, r->buffers.gpu->state.buffer);
 		pgs_range_merger_init(&merger);
 		granite_cmdbuf_begin_region(cmd, "shadow-vram-cache", NULL);
 		for (w = 0; w < r->num_page_words; w++)
@@ -2068,13 +2070,13 @@ void pgs_renderer_flush_transfer(pgs_renderer *r)
 				run = pgs_bits_lowest_run(bits, &bit);
 				if (pgs_range_merger_push(&merger, (VkDeviceSize)(w * 32 + bit) * PGS_PAGE_SIZE,
 				                          (VkDeviceSize)run * PGS_PAGE_SIZE, &offset, &range))
-					granite_cmdbuf_copy_buffer(cmd, r->buffers.gpu, offset + read_only_offset, r->buffers.gpu, offset,
-					                           range);
+					granite_cmd_copy_batch_push(cmd->table, cmd->cmd, &copies, offset + read_only_offset, offset, range);
 			}
 			r->sync_vram_shadow_pages[w] = 0;
 		}
 		if (pgs_range_merger_flush(&merger, &offset, &range))
-			granite_cmdbuf_copy_buffer(cmd, r->buffers.gpu, offset + read_only_offset, r->buffers.gpu, offset, range);
+			granite_cmd_copy_batch_push(cmd->table, cmd->cmd, &copies, offset + read_only_offset, offset, range);
+		granite_cmd_copy_batch_flush(cmd->table, cmd->cmd, &copies);
 		granite_cmdbuf_end_region(cmd);
 	}
 

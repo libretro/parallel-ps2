@@ -71,10 +71,14 @@ void granite_cmdbuf_dispatch_indirect(granite_cmdbuf *c, VkBuffer b, VkDeviceSiz
 {
 	put(4); put(uint64_t(uintptr_t(b))); put(o); snapshot(c);
 }
+/* Copies gathered that no command has yet, and whether one was left so
+ * when what waits for it was recorded */
+static unsigned s_gathered, s_left_behind;
 void granite_cmdbuf_barrier(granite_cmdbuf *, VkPipelineStageFlags2 a, VkAccessFlags2 b, VkPipelineStageFlags2 cc,
                             VkAccessFlags2 d)
 {
 	put(5); put(a); put(b); put(cc); put(d);
+	s_left_behind += s_gathered;
 }
 void granite_cmdbuf_begin_region(granite_cmdbuf *, const char *n, const float *col)
 {
@@ -198,6 +202,15 @@ void granite_cmdbuf_set_opaque_sprite_state(granite_cmdbuf *c)
 	memset(&c->pipeline_state.static_state.state, 0, sizeof(c->pipeline_state.static_state.state));
 	c->pipeline_state.static_state.state.write_mask = ~0u;
 }
+/* (a gathered copy is told where it is gathered) */
+void granite_copy_batch_init(granite_copy_batch *b, VkBuffer dst, VkBuffer src) { b->dst = dst; b->src = src; b->count = 0; }
+void granite_cmd_copy_batch_push(const struct VulkanDeviceTable *, VkCommandBuffer, granite_copy_batch *b,
+                                 VkDeviceSize doff, VkDeviceSize soff, VkDeviceSize size)
+{
+	put(9); put(uint64_t(uintptr_t(b->dst))); put(doff); put(uint64_t(uintptr_t(b->src))); put(soff); put(size);
+	s_gathered++;
+}
+void granite_cmd_copy_batch_flush(const struct VulkanDeviceTable *, VkCommandBuffer, granite_copy_batch *) { s_gathered = 0; }
 void granite_cmd_copy_buffer(const struct VulkanDeviceTable *, VkCommandBuffer, VkBuffer dst, VkDeviceSize doff,
                              VkBuffer src, VkDeviceSize soff, VkDeviceSize size)
 {
@@ -843,6 +856,7 @@ int main()
 				case 6:
 					pgs_dispatch_copy_blocks(&ctx, &handles[0], &handles[1], masks_new, first_word, num_words,
 					                         invalidate_ss, block_size);
+					s_left_behind += s_gathered;
 					break;
 				case 7:
 				{
@@ -997,6 +1011,7 @@ int main()
 		cases++;
 		per_pass[which]++;
 	}
+	CHECK(!s_left_behind, "%u gathered copies not recorded before what waits for them", s_left_behind);
 	CHECK(dynamic_seen != 0, "no dynamic shading or copy taken");
 	CHECK(!hold_fails, "%u work list holds wrong", hold_fails);
 	CHECK(hold_split != 0, "no work lists split across two arenas");

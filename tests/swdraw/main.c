@@ -2924,6 +2924,33 @@ static void case_many_frames(void)
 	s_run_frames = 30;
 }
 
+/* Sixteen sprites, each over the one before, tested against a depth
+ * buffer that is the frame itself and is not written: each is tested
+ * against what the ones before it drew, so a renderer that reads depth
+ * from a copy makes one for every sprite. */
+static void case_depth_is_frame(void)
+{
+	unsigned i, first = s_qw_count;
+	stream_draw_setup(8 + 16 * 3, 0);
+	qw(6, 0, GS_PRIM, 0);
+	qw(0x80004000u, 0x3f800000u, GS_RGBAQ, 0);
+	qw(0, 0, GS_XYZ2, 0);
+	qw((unsigned)XY(640, 448), 0, GS_XYZ2, 0);
+	qw(1u << 24, 1, GS_ZBUF_1, 0);                         /* ZBP 0, 24-bit, ZMSK */
+	qw((1u << 16) | (2u << 17), 0, GS_TEST_1, 0);          /* ZTST at least */
+	qw(0x80000000u, 0x3f800000u, GS_RGBAQ, 0);
+	qw(6, 0, GS_PRIM, 0);
+	for (i = 0; i < 16; i++)
+	{
+		/* (every other one fails over the brighter of what it covers) */
+		const unsigned c = 0x101008u * (i + 1);
+		qw(0x80000000u | c, 0x3f800000u, GS_RGBAQ, 0);
+		qw((unsigned)XY(20 + 6 * i, 30 + 14 * i), (i & 1) ? c - 0x180000u * (i > 3) : 0xffffffu, GS_XYZ2, 0);
+		qw((unsigned)XY(120 + 6 * i, 160 + 14 * i), (i & 1) ? c - 0x180000u * (i > 3) : 0xffffffu, GS_XYZ2, 0);
+	}
+	kick(first, s_qw_count - first, 0);
+}
+
 static unsigned float_bits(float f)
 {
 	unsigned b;
@@ -4385,6 +4412,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "many_sprites",    case_many_sprites, "1" },
 	{ "present",         case_present,       "1" },
 	{ "moving_mesh",     case_moving_mesh,   "1" },
+	{ "depth_is_frame",  case_depth_is_frame, "1" },
 	{ "points",          case_points,        "1" },
  { "depth_bank32", case_depth_bank32, "1" },
  { "depth_bank24", case_depth_bank24, "1" },

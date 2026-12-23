@@ -48,6 +48,23 @@ void granite_cmd_image_barriers(const struct VulkanDeviceTable *table, VkCommand
 void granite_cmd_copy_buffer(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkBuffer dst,
 	VkDeviceSize dst_offset, VkBuffer src, VkDeviceSize src_offset, VkDeviceSize size);
 
+/* Copies from one buffer to another (or within one: no part copied from
+ * is copied to) gathered into one command: up to so many regions, then
+ * another. To be flushed before what waits for them is recorded. */
+#define GRANITE_COPY_BATCH_REGIONS 64
+
+typedef struct granite_copy_batch
+{
+	VkBuffer dst, src;
+	uint32_t count;
+	VkBufferCopy regions[GRANITE_COPY_BATCH_REGIONS];
+} granite_copy_batch;
+
+void granite_copy_batch_init(granite_copy_batch *batch, VkBuffer dst, VkBuffer src);
+void granite_cmd_copy_batch_push(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, granite_copy_batch *batch,
+	VkDeviceSize dst_offset, VkDeviceSize src_offset, VkDeviceSize size);
+void granite_cmd_copy_batch_flush(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, granite_copy_batch *batch);
+
 void granite_cmd_fill_buffer(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkBuffer dst,
 	VkDeviceSize offset, VkDeviceSize size, uint32_t value);
 

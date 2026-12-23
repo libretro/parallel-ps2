@@ -262,6 +262,9 @@ typedef struct pgs12_command_buffer
 	D3D12_RESOURCE_BARRIER barriers[PGS12_MAX_BARRIERS];
 	unsigned num_barriers;
 	int uav_barrier;
+	/* the buffer pgs12_buffer_op's state is set for, until a draw or a
+	 * dispatch sets its own */
+	const pgs12_buffer *ops_buffer;
 	/* counts up when a buffer changes state for anything but a draw or a
 	 * dispatch's sets */
 	uint32_t serial;
@@ -2017,6 +2020,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_BeginCommandBuffer(VkCommandBuffer b
 	memset(cb->bound, 0, sizeof(cb->bound));
 	cb->num_barriers = 0;
 	cb->uav_barrier = 0;
+	cb->ops_buffer = NULL;
 	cb->serial = 1;
 	cb->command = 0;
 	cb->num_tracked = 0;
@@ -2188,6 +2192,7 @@ static int pgs12_flush(pgs12_command_buffer *cb, unsigned point)
 	unsigned set;
 	if (!p)
 		return 0;
+	cb->ops_buffer = NULL;
 	l = p->layout;
 	if (cb->bound[point].root_set != l)
 	{
@@ -2287,9 +2292,17 @@ static void pgs12_buffer_op(pgs12_command_buffer *cb, pgs12_buffer *b, UINT64 de
 	cb->command++;
 	pgs12_need(cb, b, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	pgs12_flush_barriers(cb);
-	ID3D12GraphicsCommandList_SetComputeRootSignature(cb->list, pgs12_dev->ops_root);
-	ID3D12GraphicsCommandList_SetPipelineState(cb->list, pgs12_dev->ops_pipeline);
-	ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(cb->list, 1, b->va);
+	if (!cb->ops_buffer)
+	{
+		ID3D12GraphicsCommandList_SetComputeRootSignature(cb->list, pgs12_dev->ops_root);
+		ID3D12GraphicsCommandList_SetPipelineState(cb->list, pgs12_dev->ops_pipeline);
+		/* what the renderer had bound is to be set again */
+		cb->bound[1].root_set = NULL;
+		cb->bound[0].pipeline_dirty = cb->bound[1].pipeline_dirty = 1;
+	}
+	if (cb->ops_buffer != b)
+		ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(cb->list, 1, b->va);
+	cb->ops_buffer = b;
 	push[0] = (uint32_t)(destination / 4);
 	push[1] = source == ~(UINT64)0 ? 0xffffffffu : (uint32_t)(source / 4);
 	push[3] = value;
@@ -2303,9 +2316,6 @@ static void pgs12_buffer_op(pgs12_command_buffer *cb, pgs12_buffer *b, UINT64 de
 		if (push[1] != 0xffffffffu)
 			push[1] += push[2];
 	}
-	/* what the renderer had bound is to be set again */
-	cb->bound[1].root_set = NULL;
-	cb->bound[0].pipeline_dirty = cb->bound[1].pipeline_dirty = 1;
 }
 
 static VKAPI_ATTR void VKAPI_CALL pgs12_CmdCopyBuffer(VkCommandBuffer buffer, VkBuffer source, VkBuffer destination,

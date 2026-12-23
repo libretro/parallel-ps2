@@ -135,3 +135,4 @@ step_gradients 640x448:cea4460d1268470c
 step_gradients_2x 640x448:cea4460d1268470c
 step_depth 640x448:2a35df7a6ca7af47
 step_lines 640x448:9b8ccd9dd95a4ce6
+depth_is_frame 640x448:111cce5b0f0233ad

@@ -89,6 +89,47 @@ static void label(VkCommandBuffer cmd, const VkDebugUtilsLabelEXT *l, uint64_t t
 static VKAPI_ATTR void VKAPI_CALL f_insert(VkCommandBuffer cmd, const VkDebugUtilsLabelEXT *l) { label(cmd, l, 0x1A); }
 static VKAPI_ATTR void VKAPI_CALL f_begin(VkCommandBuffer cmd, const VkDebugUtilsLabelEXT *l) { label(cmd, l, 0x1B); }
 
+/* Gathered copies: the regions pushed, in order, in as few commands as
+ * hold them, each of the two buffers, and none left after a flush */
+static std::vector<VkBufferCopy> s_regions;
+static unsigned s_commands, s_batch_wrong;
+static VKAPI_ATTR void VKAPI_CALL f_copy_batch(VkCommandBuffer, VkBuffer src, VkBuffer dst, uint32_t n, const VkBufferCopy *r)
+{
+	s_commands++;
+	s_batch_wrong += !n || n > GRANITE_COPY_BATCH_REGIONS || src != (VkBuffer)(uintptr_t)0x300 ||
+	                 dst != (VkBuffer)(uintptr_t)0x400;
+	s_regions.insert(s_regions.end(), r, r + n);
+}
+static unsigned check_batches(void)
+{
+	static VulkanDeviceTable table;
+	unsigned n, i, wrong = 0;
+	memset(&table, 0, sizeof(table));
+	table.vkCmdCopyBuffer = f_copy_batch;
+	for (n = 0; n <= 3 * GRANITE_COPY_BATCH_REGIONS; n++)
+	{
+		std::vector<VkBufferCopy> want;
+		granite_copy_batch batch;
+		s_regions.clear();
+		s_commands = 0;
+		granite_copy_batch_init(&batch, (VkBuffer)(uintptr_t)0x400, (VkBuffer)(uintptr_t)0x300);
+		for (i = 0; i < n; i++)
+		{
+			VkBufferCopy r;
+			r.srcOffset = rnd64();
+			r.dstOffset = rnd64();
+			r.size = rnd64();
+			want.push_back(r);
+			granite_cmd_copy_batch_push(&table, NULL, &batch, r.dstOffset, r.srcOffset, r.size);
+		}
+		granite_cmd_copy_batch_flush(&table, NULL, &batch);
+		granite_cmd_copy_batch_flush(&table, NULL, &batch);
+		wrong += s_regions.size() != want.size() || (n && memcmp(s_regions.data(), want.data(), n * sizeof(want[0]))) ||
+		         s_commands != (n + GRANITE_COPY_BATCH_REGIONS - 1) / GRANITE_COPY_BATCH_REGIONS;
+	}
+	return wrong + s_batch_wrong;
+}
+
 int main(int argc, char **argv)
 {
 	const unsigned n = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 200000;
@@ -229,6 +270,12 @@ int main(int argc, char **argv)
 			printf("FAIL %u (op %u): calls differ (%zu/%zu words)\n", i, op, s_log[0].size(), s_log[1].size());
 	}
 
+	{
+		const unsigned wrong = check_batches();
+		if (wrong)
+			printf("FAIL: %u batches of copies not what was pushed\n", wrong);
+		fails += wrong;
+	}
 	printf("%s: granite recorded commands, %u commands, %u recorded, %u differ\n", fails ? "FAIL" : "PASS", n, calls,
 	       fails);
 	return fails != 0;

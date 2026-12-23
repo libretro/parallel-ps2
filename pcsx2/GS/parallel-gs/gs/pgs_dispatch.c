@@ -293,12 +293,15 @@ void pgs_dispatch_cache_read_only_depth(const pgs_dispatch_ctx *ctx, const pgs_r
 	const VkDeviceSize read_only_offset = ctx->vram->state.info.size / 2;
 	const uint32_t pages = z_rect.page_width * z_rect.page_height;
 	pgs_range_merger merger;
+	granite_copy_batch copies;
 	uint32_t p;
 
 	granite_cmdbuf_begin_region(cmd, "depth-read-only-cache", NULL);
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
 	                       VK_ACCESS_TRANSFER_READ_BIT);
 
+	/* (a range of each slice, every one of them in as few commands) */
+	granite_copy_batch_init(&copies, vram, vram);
 	pgs_range_merger_init(&merger);
 	for (p = 0; p <= pages; p++)
 	{
@@ -318,9 +321,11 @@ void pgs_dispatch_cache_read_only_depth(const pgs_dispatch_ctx *ctx, const pgs_r
 		if (!more)
 			continue;
 		for (slice = 0; slice < num_vram_slices; slice++)
-			granite_cmd_copy_buffer(cmd->table, cmd->cmd, vram, (VkDeviceSize)vram_size * slice + offset + read_only_offset,
-			                        vram, (VkDeviceSize)vram_size * slice + offset, range);
+			granite_cmd_copy_batch_push(cmd->table, cmd->cmd, &copies,
+			                            (VkDeviceSize)vram_size * slice + offset + read_only_offset,
+			                            (VkDeviceSize)vram_size * slice + offset, range);
 	}
+	granite_cmd_copy_batch_flush(cmd->table, cmd->cmd, &copies);
 
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -784,12 +789,13 @@ int pgs_dispatch_copy_vram(const pgs_dispatch_ctx *ctx, struct granite_program *
 	return dynamic;
 }
 
-static void pgs_dispatch_copy_block_range(granite_cmdbuf *cmd, const struct granite_buffer_handle *dst,
-	const struct granite_buffer_handle *src, uint64_t offset, uint64_t range, VkDeviceSize super_sampling_offset)
+/* (the fills are of what no copy writes: before or after them is one) */
+static void pgs_dispatch_copy_block_range(granite_cmdbuf *cmd, granite_copy_batch *copies, uint64_t offset,
+	uint64_t range, VkDeviceSize super_sampling_offset)
 {
-	granite_cmd_copy_buffer(cmd->table, cmd->cmd, dst->state.buffer, offset, src->state.buffer, offset, range);
+	granite_cmd_copy_batch_push(cmd->table, cmd->cmd, copies, offset, offset, range);
 	if (super_sampling_offset)
-		granite_cmd_fill_buffer(cmd->table, cmd->cmd, dst->state.buffer, offset + super_sampling_offset, range, 0);
+		granite_cmd_fill_buffer(cmd->table, cmd->cmd, copies->dst, offset + super_sampling_offset, range, 0);
 }
 
 void pgs_dispatch_copy_blocks(const pgs_dispatch_ctx *ctx, const struct granite_buffer_handle *dst,
@@ -799,11 +805,13 @@ void pgs_dispatch_copy_blocks(const pgs_dispatch_ctx *ctx, const struct granite_
 	granite_cmdbuf *cmd = ctx->cmd;
 	const VkDeviceSize super_sampling_offset = invalidate_super_sampling ? ctx->vram_size : 0;
 	pgs_range_merger merger;
+	granite_copy_batch copies;
 	uint64_t offset, range;
 	uint32_t bits;
 	unsigned bit = 0, run = 0;
 	size_t i;
 
+	granite_copy_batch_init(&copies, dst->state.buffer, src->state.buffer);
 	/* The masks walked in order, run by run of set bits, so a linear
 	 * merger joins what touches; each word cleared once walked. A range
 	 * the merger hands out is copied, and its super-sampling state, which
@@ -818,11 +826,12 @@ void pgs_dispatch_copy_blocks(const pgs_dispatch_ctx *ctx, const struct granite_
 			run = pgs_bits_lowest_run(bits, &bit);
 			if (pgs_range_merger_push(&merger, (uint64_t)(i * 32 + bit) * block_size, (uint64_t)run * block_size,
 			                          &offset, &range))
-				pgs_dispatch_copy_block_range(cmd, dst, src, offset, range, super_sampling_offset);
+				pgs_dispatch_copy_block_range(cmd, &copies, offset, range, super_sampling_offset);
 		}
 	}
 	if (pgs_range_merger_flush(&merger, &offset, &range))
-		pgs_dispatch_copy_block_range(cmd, dst, src, offset, range, super_sampling_offset);
+		pgs_dispatch_copy_block_range(cmd, &copies, offset, range, super_sampling_offset);
+	granite_cmd_copy_batch_flush(cmd->table, cmd->cmd, &copies);
 }
 
 void pgs_dispatch_texture_analysis(const pgs_dispatch_ctx *ctx, const pgs_render_pass *rp,

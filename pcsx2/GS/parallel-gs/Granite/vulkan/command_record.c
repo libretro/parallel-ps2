@@ -95,6 +95,32 @@ void granite_cmd_copy_buffer(const struct VulkanDeviceTable *table, VkCommandBuf
 	table->vkCmdCopyBuffer(cmd, src, dst, 1, &region);
 }
 
+void granite_copy_batch_init(granite_copy_batch *batch, VkBuffer dst, VkBuffer src)
+{
+	batch->dst = dst;
+	batch->src = src;
+	batch->count = 0;
+}
+
+void granite_cmd_copy_batch_flush(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, granite_copy_batch *batch)
+{
+	if (batch->count)
+		table->vkCmdCopyBuffer(cmd, batch->src, batch->dst, batch->count, batch->regions);
+	batch->count = 0;
+}
+
+void granite_cmd_copy_batch_push(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, granite_copy_batch *batch,
+	VkDeviceSize dst_offset, VkDeviceSize src_offset, VkDeviceSize size)
+{
+	VkBufferCopy *region;
+	if (batch->count == GRANITE_COPY_BATCH_REGIONS)
+		granite_cmd_copy_batch_flush(table, cmd, batch);
+	region = &batch->regions[batch->count++];
+	region->srcOffset = src_offset;
+	region->dstOffset = dst_offset;
+	region->size = size;
+}
+
 void granite_cmd_copy_image(const struct VulkanDeviceTable *table, VkCommandBuffer cmd, VkImage dst, VkImage src,
 	const VkOffset3D *dst_offset, const VkOffset3D *src_offset, const VkExtent3D *extent,
 	const VkImageSubresourceLayers *dst_subresource, const VkImageSubresourceLayers *src_subresource)
