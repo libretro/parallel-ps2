@@ -48,6 +48,9 @@
 /* (the registers the bank's modules are built with, pgs_dxil_conv.c) */
 #define PGS12_PUSH_SPACE 30u
 #define PGS12_ARRAY_ALIAS_SPACE 8u
+/* (the bindings of the buffers read as SRVs, pgs_dxil_read_only.h) */
+#define PGS12_READ_ONLY_WORK_LIST 0u
+#define PGS12_READ_ONLY_HEURISTIC 20u
 
 enum
 {
@@ -1768,7 +1771,8 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 		view.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
 		ID3D12Device_CreateUnorderedAccessView(d->dev, buffer->res, NULL, &view, at);
 	}
-	if (buffer->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)
+	if ((buffer->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
+		(binding == PGS12_READ_ONLY_WORK_LIST || binding == PGS12_READ_ONLY_HEURISTIC))
 	{
 		/* (one a shader may read as indirect arguments lie in it) */
 		D3D12_SHADER_RESOURCE_VIEW_DESC view;
