@@ -227,7 +227,16 @@ typedef struct pgs_compilation_task
 	size_t num_small;
 	granite_pipeline_compile *dealt;
 	size_t num_dealt;
+	int joined;
 } pgs_compilation_task;
+
+/* A pipeline every frame at a sampling rate draws with. */
+typedef struct pgs_rate_pipeline
+{
+	uint32_t rate;
+	const granite_program *program;
+	granite_hash hash;
+} pgs_rate_pipeline;
 
 typedef struct pgs_exhausted_pool
 {
@@ -357,6 +366,9 @@ typedef struct pgs_renderer
 	granite_pipeline_compile *small_compile_tasks;
 	size_t num_small_compile_tasks;
 	retro_atomic_size_t small_compile_next;
+	/* what a rate is ready with (pgs_renderer_prepare_sampling_rate) */
+	pgs_rate_pipeline *rate_pipelines;
+	size_t num_rate_pipelines, rate_pipelines_capacity;
 
 	/* The variant builder: a shading dispatch (or a copy) whose variant
 	 * is not built draws with the dynamic one while a thread builds it;
@@ -474,10 +486,18 @@ VkDeviceSize pgs_renderer_upscaler_end(pgs_renderer *r, VkDeviceSize size);
 void pgs_renderer_invalidate_super_sampling_state(pgs_renderer *r, uint32_t sampling_rate_x_log2,
 	uint32_t sampling_rate_y_log2, int copies_only);
 /* The pipelines draws at this sampling rate and the native one look up
- * built ahead, the recorded ones of @options first; without @options,
- * again only once another rate is set. */
+ * built ahead, the recorded ones of @options first, and with an upscaler
+ * those of the rates it may ask for. Waits for the ones every frame
+ * draws with: at init only. */
 void pgs_renderer_kick_compilation_tasks(pgs_renderer *r, const pgs_renderer_options *options,
 	uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2);
+/* While frames are drawn: 1 once frames can be drawn at this rate with
+ * nothing built or waited for on this thread. 0: not yet, with its
+ * pipelines being built; draw on at the rate set and ask again. */
+int pgs_renderer_prepare_sampling_rate(pgs_renderer *r, uint32_t sampling_rate_x_log2,
+	uint32_t sampling_rate_y_log2);
+/* The same before the first frame: waited for. */
+void pgs_renderer_wait_sampling_rate(pgs_renderer *r, uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2);
 /* The largest sample count (1 to 32) the device can take. */
 uint32_t pgs_renderer_max_super_sampling(const pgs_renderer *r);
 uint32_t pgs_renderer_max_textures(const pgs_renderer *r);

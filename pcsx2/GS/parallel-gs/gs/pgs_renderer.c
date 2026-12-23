@@ -282,15 +282,17 @@ void pgs_renderer_invalidate_super_sampling_state(pgs_renderer *r, uint32_t samp
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
 	                       VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
 	granite_cmdbuf_fill_buffer(cmd, r->buffers.gpu, 0, r->vram_size, clear_size);
-	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+	/* (a fill is a clear; validation layers have it down as a copy) */
+	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 	granite_cmdbuf_end_region(cmd);
 	granite_device_submit(r->device, &cmd, 0, NULL);
 
 	pgs_renderer_init_phase_lut(r, sampling_rate_x_log2, sampling_rate_y_log2);
 
+	/* (nothing waited for: the barriers order it, and what it replaced
+	 * goes with the frames that used it) */
 	pgs_renderer_flush_slab_cache(r);
-	granite_device_wait_idle(r->device);
 }
 
 static int pgs_test_size(const char *name, VkDeviceSize *size)
@@ -689,6 +691,7 @@ void pgs_renderer_destroy(pgs_renderer *r)
 	free(r->vram_copy_write_pages);
 	free(r->compilation_tasks);
 	free(r->small_compile_tasks);
+	free(r->rate_pipelines);
 	memset(r, 0, sizeof(*r));
 }
 

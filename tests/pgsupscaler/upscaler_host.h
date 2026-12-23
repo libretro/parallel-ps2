@@ -23,7 +23,12 @@ static const uint8_t *uh_read(const struct retro_hw_upscaler_image *image, unsig
 
 static bool uh_get_request(void *handle, struct retro_hw_upscaler_request *request)
 {
+	/* (UH_FROM: off until it has been asked this often) */
+	static int asked;
+	const int from = getenv("UH_FROM") ? atoi(getenv("UH_FROM")) : 0;
 	(void)handle;
+	if (asked++ < from)
+		return false;
 	memset(request, 0, sizeof(*request));
 	request->output_width = uh_width * 2;
 	request->output_height = uh_width * 7 / 5;

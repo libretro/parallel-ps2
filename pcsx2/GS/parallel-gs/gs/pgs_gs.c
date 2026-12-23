@@ -312,40 +312,34 @@ int pgs_gs_init(pgs_gs *gs, granite_device *device, const pgs_gs_options *option
 	return 1;
 }
 
-void pgs_gs_set_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ordered_grid,
-	int super_sampled_textures)
+/* The grid of @super_sampling samples, no more than the device takes */
+static void pgs_gs_sampling_grid(const pgs_gs *gs, uint32_t super_sampling, int ordered_grid, uint32_t *x_log2,
+	uint32_t *y_log2)
 {
 	const uint32_t max_samples = pgs_renderer_max_super_sampling(&gs->renderer);
-	gs->super_sampled_textures = super_sampled_textures;
 	if (super_sampling > max_samples)
 		super_sampling = max_samples;
+	*x_log2 = *y_log2 = 0;
 
 	switch (super_sampling)
 	{
-	case 1:
-		gs->sampling_rate_x_log2 = 0;
-		gs->sampling_rate_y_log2 = 0;
-		gs->super_sampled_textures = 0;
-		break;
-
 	case 2:
-		gs->sampling_rate_x_log2 = 0;
-		gs->sampling_rate_y_log2 = 1;
+		*y_log2 = 1;
 		break;
 
 	case 4:
-		gs->sampling_rate_x_log2 = ordered_grid ? 1 : 0;
-		gs->sampling_rate_y_log2 = ordered_grid ? 1 : 2;
+		*x_log2 = ordered_grid ? 1 : 0;
+		*y_log2 = ordered_grid ? 1 : 2;
 		break;
 
 	case 8:
-		gs->sampling_rate_x_log2 = 1;
-		gs->sampling_rate_y_log2 = 2;
+		*x_log2 = 1;
+		*y_log2 = 2;
 		break;
 
 	case 16:
-		gs->sampling_rate_x_log2 = ordered_grid ? 2 : 1;
-		gs->sampling_rate_y_log2 = ordered_grid ? 2 : 3;
+		*x_log2 = ordered_grid ? 2 : 1;
+		*y_log2 = ordered_grid ? 2 : 3;
 		break;
 
 	case 32:
@@ -353,18 +347,33 @@ void pgs_gs_set_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ord
 		 * Feeds a 4x scanout of a field-rendered game at the full field
 		 * height, and a 4x scanout of a progressive one with two rows of
 		 * samples per output row. */
-		gs->sampling_rate_x_log2 = 2;
-		gs->sampling_rate_y_log2 = 3;
+		*x_log2 = 2;
+		*y_log2 = 3;
 		break;
 
 	default:
 		break;
 	}
+}
+
+int pgs_gs_prepare_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ordered_grid, int loading)
+{
+	uint32_t x_log2, y_log2;
+	pgs_gs_sampling_grid(gs, super_sampling, ordered_grid, &x_log2, &y_log2);
+	if (loading)
+		pgs_renderer_wait_sampling_rate(&gs->renderer, x_log2, y_log2);
+	return loading || pgs_renderer_prepare_sampling_rate(&gs->renderer, x_log2, y_log2);
+}
+
+void pgs_gs_set_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ordered_grid,
+	int super_sampled_textures)
+{
+	pgs_gs_sampling_grid(gs, super_sampling, ordered_grid, &gs->sampling_rate_x_log2, &gs->sampling_rate_y_log2);
+	gs->super_sampled_textures = super_sampled_textures && gs->sampling_rate_y_log2 != 0;
 
 	gs->super_sampled_copies = gs->sampling_rate_y_log2 != 0 && !gs->super_sampled_textures;
 	pgs_renderer_invalidate_super_sampling_state(&gs->renderer, gs->sampling_rate_x_log2, gs->sampling_rate_y_log2,
 	                                             gs->super_sampled_copies);
-	pgs_renderer_kick_compilation_tasks(&gs->renderer, NULL, gs->sampling_rate_x_log2, gs->sampling_rate_y_log2);
 }
 
 /* --- flushes ------------------------------------------------------------------ */

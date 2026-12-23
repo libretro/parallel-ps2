@@ -474,6 +474,10 @@ void pgs_gs_reset_context_state(pgs_gs *gs);
 /* Stops the threads that build pipelines ahead and joins them. */
 void pgs_gs_stop_compilation_tasks(pgs_gs *gs);
 
+/* While frames are drawn, before the rate is set: 1 once its pipelines are
+ * built. 0: they are being built; draw on at the rate set, ask again.
+ * @loading, before the first frame: waits for them. */
+int pgs_gs_prepare_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ordered_grid, int loading);
 void pgs_gs_set_super_sampling_rate(pgs_gs *gs, uint32_t super_sampling, int ordered_grid,
 	int super_sampled_textures);
 void pgs_gs_set_hacks(pgs_gs *gs, const pgs_gs_hacks *hacks);

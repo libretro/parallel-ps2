@@ -23,8 +23,10 @@ int pgs_frontend_upscaler_possible(void);
 
 /* Between two frames: what the upscaler wants of the next. 1 with the
  * samples to draw it with (always the ordered grid) while it takes
- * frames; 0 without one, when the options say. */
-int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples);
+ * frames; 0 without one, when the options say, or with *@samples 0 while
+ * the pipelines it needs are built: frames are drawn on as they are.
+ * (@loading, before the first frame: waits for them) */
+int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples, int loading);
 /* A vsync's @info for a frame drawn so, and what was shown of it */
 void pgs_frontend_upscaler_scanout(pgs_vsync_info *info);
 void pgs_frontend_upscaler_shown(const pgs_scanout_result *result);

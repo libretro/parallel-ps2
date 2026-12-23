@@ -97,6 +97,28 @@ if [ -z "$without" ] || [ "$without" != "$level" ] || [ -z "$sharper" ] || [ "$s
 	echo "pgsupscaler: FAIL: the LOD bias: $without without, $level with 0, $sharper with -3"
 	exit 1
 fi
+# The rate frames are drawn at changes while they are: the upscaler turned
+# on, and the option, from no cache. Nothing is built on the frame's
+# threads for it: frames go on at the rate they have until it is ready.
+changed() {
+	name=$1
+	shift
+	rm -rf "$SCRATCH/cold"
+	mkdir -p "$SCRATCH/cold"
+	env "$@" VN_COUNT_PIPELINES=1 VN_HASH_LOG=1 VN_FRAMES=300 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/case.bin" \
+		VN_RENDERER=paraLLEl-GS timeout 600 "$SCRATCH/vknegotiate" "$CORE" "$SCRATCH/cold" v2 > "$SCRATCH/$name.log" 2>&1 || {
+			echo "pgsupscaler: FAIL: $name"
+			exit 1
+		}
+	if ! grep -q "^  pipelines: 0 built on the frame's threads" "$SCRATCH/$name.log"; then
+		grep "pipelines:" "$SCRATCH/$name.log"
+		echo "pgsupscaler: FAIL: $name: pipelines built on the frame's threads"
+		exit 1
+	fi
+	echo "pgsupscaler: $name: none built on the frame's threads"
+}
+changed "upscaler turned on" VN_UPSCALER=1280 VN_UPSCALER_AT="0,0" UH_FROM=30
+changed "SSAA option changed" VN_OPTIONS_AT="30:pcsx2_pgs_ssaa=4x SSAA (ordered, can high-res)"
 if [ -n "$LAYER" ]; then
 	run validation 1280 VK_LOADER_LAYERS_ENABLE="$LAYER" VN_VERBOSE=1 \
 		VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT

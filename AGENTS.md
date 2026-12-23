@@ -335,6 +335,14 @@ remove, most-played first:
   pipeline is keyed on (subgroup size, specialization constants, an
   upload's CLUT format as only 16-bit or not), so what is built ahead is
   what it binds.
+  A sampling rate changes while a game runs: with the option, with a
+  frontend's upscaler and with the video mode it follows. It is never
+  waited for: `pgs_renderer_prepare_sampling_rate` says whether the
+  rate's pipelines are there and has them built if they are not, and
+  the frames go on at the rate they have until they are. With an
+  upscaler the rates it may ask for are built from the start.
+  `tests/pgsupscaler` holds both changes, from no cache, to none built
+  on the frame's threads.
   On D3D12 (`parallel-gs/d3d12/pgs_vk_d3d12.c`, which answers the Vulkan
   calls the renderer and Granite make with the frontend's device) the
   same threads build the same lists, of the DXIL bank's shaders

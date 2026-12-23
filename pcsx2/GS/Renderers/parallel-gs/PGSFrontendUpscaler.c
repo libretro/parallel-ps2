@@ -53,7 +53,7 @@ static uint32_t pgs_fu_samples(int factor, int field)
 	return 1u << (2 * factor + (field ? 1 : 0));
 }
 
-int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples)
+int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples, int loading)
 {
 	struct retro_hw_upscaler_request request;
 	const PrivRegisterState *priv = &gs->priv_registers;
@@ -85,6 +85,11 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples)
 		/* (a field at its own size is put together with the one before) */
 		if (field && factor == 0)
 			factor = max_factor && (width << 1) <= range.max_width && (height << 1) <= range.max_height ? 1 : -1;
+	}
+	if (factor > 0 && !pgs_gs_prepare_super_sampling_rate(gs, pgs_fu_samples(factor, field), 1, loading))
+	{
+		*samples = 0;
+		factor = -1;
 	}
 	if (factor >= 0 && !pgs_fu.upscaler)
 	{

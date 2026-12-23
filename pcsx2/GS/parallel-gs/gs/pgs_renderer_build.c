@@ -57,6 +57,7 @@ static void pgs_compilation_task_join(pgs_compilation_task *task)
 	free(task->dealt);
 	task->dealt = NULL;
 	task->num_dealt = 0;
+	task->joined = 1;
 }
 
 void pgs_renderer_drain_compilation_tasks(pgs_renderer *r)
@@ -81,18 +82,22 @@ void pgs_renderer_stop_compilation_tasks(pgs_renderer *r)
 
 void pgs_renderer_drain_compilation_tasks_nonblock(pgs_renderer *r)
 {
-	size_t i, n = 0;
+	size_t i, left = 0;
 	for (i = 0; i < r->num_compilation_tasks; i++)
 	{
+		/* (each stays where it is: its thread writes to it) */
 		pgs_compilation_task *task = &r->compilation_tasks[i];
+		if (task->joined)
+			continue;
 		/* The worker publishes done last: acquired, its writes are
 		 * visible and its join cannot block. */
 		if (retro_atomic_load_acquire_int(&task->done))
 			pgs_compilation_task_join(task);
 		else
-			r->compilation_tasks[n++] = *task;
+			left++;
 	}
-	r->num_compilation_tasks = n;
+	if (!left)
+		r->num_compilation_tasks = 0;
 	if (r->handoff_open && !r->num_compilation_tasks)
 	{
 		granite_device_close_pipeline_handoff(r->device);
@@ -129,9 +134,11 @@ static void pgs_compilation_task_entry(void *self)
 		built = pgs_build_one(r, task);
 		if (built.pipeline != VK_NULL_HANDLE)
 			granite_device_hand_over_pipeline(r->device, state->builder, task->program, task->hash, built);
+		retro_eventcount_notify(&r->small_built_event);
 	}
 	/* published last: the non-blocking drain joins on seeing this */
 	retro_atomic_store_release_int(&state->done, 1);
+	retro_eventcount_notify(&r->small_built_event);
 }
 
 /* --- shading variants built while a frame draws ----------------------------- */
@@ -586,6 +593,87 @@ static void pgs_enumerate_small(pgs_renderer *r, uint32_t rate, uint32_t samplin
 	granite_device_submit_discard(r->device, &cmd);
 }
 
+/* The ordered grids a temporal upscaler's frames are drawn on, x | y << 4
+ * (PGSFrontendUpscaler.c: 2 and 4 rows and columns, a field's with twice
+ * the rows, up to 16 samples) */
+static const uint32_t pgs_upscaler_rates[4] = { 0x10, 0x11, 0x21, 0x22 };
+
+/* @small from @start on: what frames at @rate draw with */
+static void pgs_renderer_list_rate(pgs_renderer *r, uint32_t rate, const pgs_compile_list *small_tasks, size_t start)
+{
+	size_t i;
+	if (r->num_rate_pipelines + small_tasks->count - start > r->rate_pipelines_capacity)
+	{
+		const size_t n = (r->num_rate_pipelines + small_tasks->count - start) * 2;
+		pgs_rate_pipeline *grown = (pgs_rate_pipeline *)realloc(r->rate_pipelines, n * sizeof(*grown));
+		if (!grown)
+			return;
+		r->rate_pipelines = grown;
+		r->rate_pipelines_capacity = n;
+	}
+	for (i = start; i < small_tasks->count; i++)
+	{
+		pgs_rate_pipeline *p = &r->rate_pipelines[r->num_rate_pipelines++];
+		p->rate = rate;
+		p->program = small_tasks->items[i].program;
+		p->hash = small_tasks->items[i].hash;
+	}
+}
+
+int pgs_renderer_prepare_sampling_rate(pgs_renderer *r, uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2)
+{
+	const uint32_t rate = sampling_rate_x_log2 | (sampling_rate_y_log2 << 4);
+	size_t i;
+	int listed = 0;
+
+	/* (nothing is built ahead yet: init's; the native rate's are what
+	 * init waited for) */
+	if (r->prebuilt_sampling_rate == UINT32_MAX || !rate)
+		return 1;
+	pgs_renderer_drain_compilation_tasks_nonblock(r);
+	if (r->handoff_open)
+		granite_device_collect_built_pipelines(r->device);
+
+	for (i = 0; i < r->num_rate_pipelines; i++)
+	{
+		const pgs_rate_pipeline *p = &r->rate_pipelines[i];
+		if (p->rate != rate)
+			continue;
+		listed = 1;
+		/* (with the builders done, one missing is one that cannot be
+		 * built: a D3D12 variant the bank has not got) */
+		if (r->num_compilation_tasks && !granite_program_pipelines_has(&p->program->pipelines, p->hash))
+			return 0;
+	}
+	if (listed)
+		return 1;
+
+	/* A rate nothing is being built for. The builders stop after the one
+	 * each is at, and start again on this rate once all have. */
+	if (r->num_compilation_tasks)
+	{
+		retro_atomic_store_release_int(&r->compilation_tasks_active, 0);
+		return 0;
+	}
+	pgs_renderer_kick_compilation_tasks(r, NULL, sampling_rate_x_log2, sampling_rate_y_log2);
+	/* (no thread could be started: nothing to wait for) */
+	return r->num_compilation_tasks == 0;
+}
+
+void pgs_renderer_wait_sampling_rate(pgs_renderer *r, uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2)
+{
+	for (;;)
+	{
+		const int key = retro_eventcount_prepare_wait(&r->small_built_event);
+		if (pgs_renderer_prepare_sampling_rate(r, sampling_rate_x_log2, sampling_rate_y_log2))
+		{
+			retro_eventcount_cancel_wait(&r->small_built_event);
+			return;
+		}
+		retro_eventcount_commit_wait(&r->small_built_event, key);
+	}
+}
+
 void pgs_renderer_kick_compilation_tasks(pgs_renderer *r, const pgs_renderer_options *options,
 	uint32_t sampling_rate_x_log2, uint32_t sampling_rate_y_log2)
 {
@@ -594,20 +682,20 @@ void pgs_renderer_kick_compilation_tasks(pgs_renderer *r, const pgs_renderer_opt
 	const granite_graphics_pipeline_record *prebuild_graphics = options ? options->prebuild_graphics : NULL;
 	const unsigned num_prebuild = options ? options->num_prebuild : 0;
 	const unsigned num_prebuild_graphics = options ? options->num_prebuild_graphics : 0;
-	pgs_compile_list tasks, small_tasks, ordered, scanout_tasks;
+	pgs_compile_list tasks, small_tasks, ordered, scanout_tasks, upscaler_tasks;
 	granite_hash *first = NULL;
 	size_t num_first = 0, i, num_small, num_tasks, num_dealt, target_threads, t;
 
-	if (!options && (r->prebuilt_sampling_rate == UINT32_MAX || r->prebuilt_sampling_rate == rate))
-		return;
 	/* what the builders have not reached yet is enumerated again below */
 	pgs_renderer_drain_compilation_tasks(r);
 	r->prebuilt_sampling_rate = rate;
+	r->num_rate_pipelines = 0;
 
 	memset(&tasks, 0, sizeof(tasks));
 	memset(&small_tasks, 0, sizeof(small_tasks));
 	memset(&ordered, 0, sizeof(ordered));
 	memset(&scanout_tasks, 0, sizeof(scanout_tasks));
+	memset(&upscaler_tasks, 0, sizeof(upscaler_tasks));
 	retro_atomic_store_release_int(&r->compilation_tasks_active, 1);
 
 	/* every potential variant, early; what every frame dispatches (the
@@ -656,9 +744,49 @@ void pgs_renderer_kick_compilation_tasks(pgs_renderer *r, const pgs_renderer_opt
 	/* built with the small passes, before the device is handed over */
 	pgs_enumerate_scanout(r, &scanout_tasks);
 	pgs_enumerate_small(r, rate, sampling_rate_x_log2, sampling_rate_y_log2, &small_tasks);
+	pgs_renderer_list_rate(r, rate, &small_tasks, 0);
+
+	/* The upscaler's rates change with the game's video mode and the
+	 * frontend's menu: what frames at each draw with, built after the
+	 * recorded ones and not waited for. */
+	if (r->upscaler_programs[0])
+	{
+		const uint32_t most = pgs_renderer_max_super_sampling(r) < 16 ? pgs_renderer_max_super_sampling(r) : 16;
+		pgs_compile_list others;
+		memset(&others, 0, sizeof(others));
+		for (i = 0; i < sizeof(pgs_upscaler_rates) / sizeof(pgs_upscaler_rates[0]); i++)
+		{
+			const uint32_t x = pgs_upscaler_rates[i] & 15u, y = pgs_upscaler_rates[i] >> 4;
+			const size_t start = upscaler_tasks.count;
+			if (pgs_upscaler_rates[i] == rate || (1u << (x + y)) > most)
+				continue;
+			others.count = 0;
+			pgs_enumerate_shading(r, pgs_upscaler_rates[i], x, y, &others, &upscaler_tasks);
+			pgs_enumerate_small(r, pgs_upscaler_rates[i], x, y, &upscaler_tasks);
+			pgs_renderer_list_rate(r, pgs_upscaler_rates[i], &upscaler_tasks, start);
+		}
+		free(others.items);
+	}
 
 	if (num_first)
 		qsort(first, num_first, sizeof(*first), pgs_compare_hash);
+	/* (each rate's hold the native one's: once each) */
+	for (i = 0; i < upscaler_tasks.count; i++)
+	{
+		const granite_pipeline_compile *task = &upscaler_tasks.items[i];
+		size_t k;
+		if ((num_first && bsearch(&task->hash, first, num_first, sizeof(*first), pgs_compare_hash)) ||
+		    granite_program_pipelines_has(&task->program->pipelines, task->hash))
+			continue;
+		for (k = 0; k < small_tasks.count && small_tasks.items[k].hash != task->hash; k++)
+			;
+		if (k < small_tasks.count)
+			continue;
+		for (k = 0; k < i && upscaler_tasks.items[k].hash != task->hash; k++)
+			;
+		if (k == i)
+			pgs_compile_list_push(&ordered, task);
+	}
 	for (i = 0; i < tasks.count; i++)
 		if ((!num_first || !bsearch(&tasks.items[i].hash, first, num_first, sizeof(*first), pgs_compare_hash)) &&
 		    !granite_program_pipelines_has(&tasks.items[i].program->pipelines, tasks.items[i].hash))
@@ -791,6 +919,10 @@ void pgs_renderer_kick_compilation_tasks(pgs_renderer *r, const pgs_renderer_opt
 			retro_atomic_store_release_int(&task->done, 1);
 	}
 
+	/* (the frames go on at the rate they are drawn at) */
+	if (!options)
+		goto done;
+
 	/* The small passes before any frame dispatches one: this thread builds
 	 * them too while it waits, into their programs' staged sets (it is the
 	 * recording thread), then waits only for those others still build. */
@@ -823,4 +955,5 @@ done:
 	free(small_tasks.items);
 	free(ordered.items);
 	free(scanout_tasks.items);
+	free(upscaler_tasks.items);
 }

@@ -251,6 +251,7 @@ typedef struct pgs_backend
 	uint32_t current_super_sampling;
 	int current_ordered_super_sampling;
 	int current_super_sample_textures;
+	int sampling_pending; /* the rate wanted is not ready yet */
 
 	/* The geometry last given to the frontend, this session's: a session
 	 * after it starts from the frontend's av_info, not from these. */
@@ -455,17 +456,26 @@ static void pgs_unlock_frontend_queue(void *user)
 
 /* The super-sampling frames are drawn with from here on: what the
  * frontend's temporal upscaler asks for, else the option's */
-static void pgs_update_sampling(pgs_backend *b)
+static void pgs_update_sampling(pgs_backend *b, int loading)
 {
 	int ordered;
 	uint32_t super_sampling = pgs_super_sampling_option(&ordered);
 	const int textures = GSConfig.PGSSuperSampleTextures != 0;
-	if (pgs_frontend_upscaler_begin(&b->iface, &super_sampling))
+	if (pgs_frontend_upscaler_begin(&b->iface, &super_sampling, loading))
 		ordered = 1;
+	b->sampling_pending = !super_sampling;
+	if (b->sampling_pending)
+		return;
 
 	if (super_sampling != b->current_super_sampling || ordered != b->current_ordered_super_sampling ||
 	    textures != b->current_super_sample_textures)
 	{
+		/* (never waited for here: the frames go on at the rate they have) */
+		if (!pgs_gs_prepare_super_sampling_rate(&b->iface, super_sampling, ordered, loading))
+		{
+			b->sampling_pending = 1;
+			return;
+		}
 		pgs_gs_set_super_sampling_rate(&b->iface, super_sampling, ordered, textures);
 		b->current_super_sampling = super_sampling;
 		b->current_ordered_super_sampling = ordered;
@@ -520,7 +530,7 @@ static int pgs_backend_init(pgs_backend *b)
 	b->current_super_sample_textures = opts.super_sampled_textures;
 
 	pgs_apply_hacks(b);
-	pgs_update_sampling(b);
+	pgs_update_sampling(b, 1);
 	return 1;
 }
 
@@ -650,7 +660,7 @@ static int pgs_defrost(pgs_backend *b, freezeData *data)
 
 static void pgs_update_config(pgs_backend *b)
 {
-	pgs_update_sampling(b);
+	pgs_update_sampling(b, 0);
 	pgs_apply_hacks(b);
 }
 
@@ -828,8 +838,8 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 			granite_image_release(vsync.upscaler_images[i]);
 	/* (the frontend may turn its upscaler on or off, or ask for another
 	 * size, at any frame) */
-	if (pgs_frontend_upscaler_possible())
-		pgs_update_sampling(b);
+	if (b->sampling_pending || pgs_frontend_upscaler_possible())
+		pgs_update_sampling(b, 0);
 	/* pgs_gs_vsync ended with a flush that already moved the device to its
 	 * next frame context; nothing was submitted since. */
 }
