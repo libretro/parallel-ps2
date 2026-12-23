@@ -78,8 +78,8 @@ typedef struct pgs_dxil_entry
 	uint32_t size;
 } pgs_dxil_entry;
 
-#define PGS_DXIL_BANK_ENTRIES 2440
-#define PGS_DXIL_BANK_RAW_SIZE 20838604u
+#define PGS_DXIL_BANK_ENTRIES 3844
+#define PGS_DXIL_BANK_RAW_SIZE 48669600u
 
 /* The table, and the bank as one zstd frame (*@size bytes) that
  * decodes to PGS_DXIL_BANK_RAW_SIZE. */

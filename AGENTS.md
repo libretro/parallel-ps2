@@ -348,8 +348,10 @@ remove, most-played first:
   same threads build the same lists, of the DXIL bank's shaders
   (`gs/shaders/pgs_dxil_bank.c`, made from the SPIR-V by
   `tests/pgs/dxilbank.sh`: run it again whenever a shader or a variant
-  table changes). The bank has not got the super-sampled variants: those
-  draw with the dynamic ubershader. `tests/pgsd3d12` holds D3D12's
+  table changes). The bank has the plain variants at every sampling
+  rate; the rest (AA1, SCANMSK, feedback, rarer formats), and every
+  super-sampled one without native 16-bit operations or on GCN, draw
+  with the dynamic ubershader. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
 - paraLLEl-GS feeds a frontend's temporal upscaler (DLSS, FSR, XeSS)
   on both: `parallel-gs/gs/pgs_upscaler.c` keeps and matches what is

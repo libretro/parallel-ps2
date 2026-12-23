@@ -99,4 +99,12 @@ for width in ${PGSD3D12_UPSCALER:-640 1280}; do
 	fi
 done
 echo "pgsd3d12: ok: a temporal upscaler's motion, depth and jitter"
+# the bank has the plain variants super-sampled: nothing here takes the
+# dynamic ubershader (the core says so when it closes)
+PGSD3D12_ENV="PD_VERBOSE=1" PGSD3D12_OPTIONS="pcsx2_pgs_ssaa=8x SSAA (can high-res)" sh "$DIR/build.sh" --one sw_clamp
+if ! grep -q "^pgsd3d12: ok" "$SCRATCH/sw_clamp.log" || grep "drawn with the dynamic ubershader" "$SCRATCH/sw_clamp.log"; then
+	echo "pgsd3d12: FAIL: plain draws at 8x SSAA without their own shaders"
+	exit 1
+fi
+echo "pgsd3d12: ok: plain draws at 8x SSAA with shaders of their own"
 echo "pgsd3d12: ok: $n pictures on D3D12 as on Vulkan"

@@ -27,9 +27,10 @@
  * address, and needs no 8-bit storage builds (the compiler lowers 8-bit
  * access): its modules are the plain ones, or the no16 ones on hardware
  * without native 16-bit operations. Of the ubershader's ~1000 variants
- * per sampling rate, the bank holds those every draw takes at the native
- * rate (the "small" ones) and the dynamic ubershader at every rate; the
- * rest draw with the dynamic one on D3D12.
+ * per sampling rate, the bank holds those nearly every draw takes (the
+ * "small" ones) and the dynamic ubershader at every rate; the rest draw
+ * with the dynamic one on D3D12, and hardware without native 16-bit
+ * operations or with waves always of 64 draws every super-sampled one so.
  *
  *   cc -O2 -std=c89 -pedantic -Wall -I../../pcsx2/GS/parallel-gs/gs \
  *      -I../../libretro/libretro-common/include \
@@ -123,10 +124,10 @@ int main(void)
 			const char *sx = pgs_dxil_sets[set], *sm = pgs_dxil_sm[set];
 			const uint32_t mask = pgs_dxil_vram_masks[vm];
 
-			/* the ubershader: at each wave, the native rate's plain variants
-			 * (with super-sampling possible and not), and the dynamic one at
-			 * every rate, and at the native rate a super-sampled pass drops
-			 * to */
+			/* the ubershader: at each wave, every rate's plain variants (the
+			 * native rate's with super-sampling possible and not, and as a
+			 * super-sampled pass drops to it), and the dynamic one at every
+			 * rate */
 			for (w = 0; w < PGS_DXIL_WAVES; w++)
 			{
 				const pgs_dxil_wave *wave = &pgs_dxil_waves[w];
@@ -138,6 +139,20 @@ int main(void)
 				for (ss = 0; ss < 2; ss++)
 				{
 					n = pgs_ubershader_variants(0, 0, mask, (int)ss, uber);
+					for (v = 0; v < n; v++)
+						if (uber[v].small)
+							pgs_dxil_line("ubershader[0][0]", sx, "c", wave->name, wsm, uber[v].spec, 0xff);
+				}
+				for (r = 1; r < 8; r++)
+				{
+					const unsigned x = pgs_dxil_rates[r][0], y = pgs_dxil_rates[r][1];
+					/* (not for the oldest: no native 16-bit operations, GCN.
+					 * llvmpipe has none either: the tests' are those) */
+					if (set != (wave->min_log2 == 3 && !wave->control) ||
+						(!wave->control && (wave->min_log2 == 6 || wave->min_log2 == 4)) ||
+						(!pgs_dxil_wave_supports(wave, 6, 6) && !pgs_dxil_wave_supports(wave, x + y, 6)))
+						continue;
+					n = pgs_ubershader_variants(x, y, mask, 1, uber);
 					for (v = 0; v < n; v++)
 						if (uber[v].small)
 							pgs_dxil_line("ubershader[0][0]", sx, "c", wave->name, wsm, uber[v].spec, 0xff);
