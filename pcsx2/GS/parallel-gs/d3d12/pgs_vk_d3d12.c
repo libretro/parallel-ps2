@@ -54,8 +54,18 @@ enum
 	PGS12_MEMORY_HOST,
 	PGS12_MEMORY_TEXTURES,
 	PGS12_MEMORY_TARGETS,
+	PGS12_MEMORY_UPLOAD, /* the last: only where there are GPU upload heaps */
 	PGS12_MEMORY_TYPES
 };
+
+/* (newer than the headers some build with) */
+#define PGS12_FEATURE_OPTIONS16 ((D3D12_FEATURE)45)
+#define PGS12_HEAP_TYPE_GPU_UPLOAD ((D3D12_HEAP_TYPE)5)
+typedef struct pgs12_options16
+{
+	BOOL dynamic_depth_bias;
+	BOOL gpu_upload_heap;
+} pgs12_options16;
 
 /* Both read states a work list is in (pgs_dxil_read_only.h) */
 #define PGS12_STATE_INDIRECT \
@@ -327,6 +337,7 @@ typedef struct pgs12_device
 	uint32_t wave_min, wave_max;
 	unsigned wave_class;
 	int native_16bit;
+	int upload_heap; /* the CPU writes the GPU's own memory (resizable BAR) */
 
 	ID3D12DescriptorHeap *heap;
 	SIZE_T heap_cpu;
@@ -415,8 +426,8 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_GetPhysicalDeviceMemoryProperties(VkPhys
 	const pgs12_device *d = PGS12_PTR(pgs12_device, gpu);
 	unsigned i;
 	memset(props, 0, sizeof(*props));
-	props->memoryTypeCount = PGS12_MEMORY_TYPES;
-	for (i = 0; i < PGS12_MEMORY_TYPES; i++)
+	props->memoryTypeCount = PGS12_MEMORY_TYPES - !d->upload_heap;
+	for (i = 0; i < props->memoryTypeCount; i++)
 		props->memoryTypes[i].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 	props->memoryTypes[PGS12_MEMORY_HOST].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
 		VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
@@ -425,6 +436,11 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_GetPhysicalDeviceMemoryProperties(VkPhys
 		props->memoryTypes[PGS12_MEMORY_HOST].propertyFlags |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 	else
 		props->memoryTypes[PGS12_MEMORY_HOST].heapIndex = 1;
+	/* (written in order and never read by the CPU, which is what is asked of
+	 * it: not cached) */
+	if (d->upload_heap)
+		props->memoryTypes[PGS12_MEMORY_UPLOAD].propertyFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+			VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	props->memoryHeapCount = d->uma ? 1 : 2;
 	props->memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
 	props->memoryHeaps[0].size = d->local_memory;
@@ -492,7 +508,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_AllocateMemory(VkDevice device, cons
 	pgs12_memory *m;
 	D3D12_HEAP_DESC heap;
 	(void)alloc;
-	if (info->memoryTypeIndex >= PGS12_MEMORY_TYPES)
+	if (info->memoryTypeIndex >= (uint32_t)PGS12_MEMORY_TYPES - !d->upload_heap)
 		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	m = (pgs12_memory *)calloc(1, sizeof(*m));
 	if (!m)
@@ -512,12 +528,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_AllocateMemory(VkDevice device, cons
 		heap.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK;
 		heap.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
 	}
+	else if (info->memoryTypeIndex == PGS12_MEMORY_UPLOAD)
+		heap.Properties.Type = PGS12_HEAP_TYPE_GPU_UPLOAD;
 	if (FAILED(ID3D12Device_CreateHeap(d->dev, &heap, &pgs12_iid_heap, (void **)&m->heap)))
 	{
 		free(m);
 		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	}
-	if (info->memoryTypeIndex == PGS12_MEMORY_HOST)
+	if (info->memoryTypeIndex == PGS12_MEMORY_HOST || info->memoryTypeIndex == PGS12_MEMORY_UPLOAD)
 	{
 		D3D12_RESOURCE_DESC desc;
 		void *at = NULL;
@@ -613,7 +631,8 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_GetBufferMemoryRequirements2(VkDevice de
 	(void)device;
 	req->memoryRequirements.size = b->width;
 	req->memoryRequirements.alignment = PGS12_PLACEMENT;
-	req->memoryRequirements.memoryTypeBits = (1u << PGS12_MEMORY_DEVICE) | (1u << PGS12_MEMORY_HOST);
+	req->memoryRequirements.memoryTypeBits = (1u << PGS12_MEMORY_DEVICE) | (1u << PGS12_MEMORY_HOST) |
+		(PGS12_PTR(pgs12_device, device)->upload_heap ? 1u << PGS12_MEMORY_UPLOAD : 0);
 	pgs12_no_dedicated(req->pNext);
 }
 
@@ -3062,6 +3081,32 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_EnumerateDeviceExtensionProperties(V
 	return VK_SUCCESS;
 }
 
+/* A buffer as the renderer's are, made in a GPU upload heap and mapped */
+static int pgs12_upload_heap_works(pgs12_device *d)
+{
+	D3D12_HEAP_DESC desc;
+	D3D12_RESOURCE_DESC buffer;
+	ID3D12Heap *heap = NULL;
+	ID3D12Resource *res = NULL;
+	void *at = NULL;
+	int works;
+	memset(&desc, 0, sizeof(desc));
+	desc.SizeInBytes = PGS12_PLACEMENT;
+	desc.Alignment = PGS12_PLACEMENT;
+	desc.Properties.Type = PGS12_HEAP_TYPE_GPU_UPLOAD;
+	desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+	pgs12_buffer_desc(&buffer, PGS12_PLACEMENT, 1);
+	works = SUCCEEDED(ID3D12Device_CreateHeap(d->dev, &desc, &pgs12_iid_heap, (void **)&heap)) &&
+		SUCCEEDED(ID3D12Device_CreatePlacedResource(d->dev, heap, 0, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL,
+			&pgs12_iid_resource, (void **)&res)) &&
+		SUCCEEDED(ID3D12Resource_Map(res, 0, NULL, &at)) && at;
+	if (at)
+		ID3D12Resource_Unmap(res, 0, NULL);
+	pgs12_release(res);
+	pgs12_release(heap);
+	return works;
+}
+
 /* The waves, 16-bit operations and resource binding the bank's shaders and
  * the renderer need. */
 static int pgs12_device_features(pgs12_device *d)
@@ -3071,6 +3116,7 @@ static int pgs12_device_features(pgs12_device *d)
 	D3D12_FEATURE_DATA_D3D12_OPTIONS4 options4;
 	D3D12_FEATURE_DATA_ARCHITECTURE architecture;
 	D3D12_FEATURE_DATA_SHADER_MODEL model;
+	pgs12_options16 options16;
 	static const unsigned models[4] = { 0x66, 0x65, 0x62, 0x60 };
 	unsigned i, highest = 0;
 
@@ -3090,6 +3136,10 @@ static int pgs12_device_features(pgs12_device *d)
 			highest = (unsigned)model.HighestShaderModel;
 	}
 	d->uma = architecture.UMA && architecture.CacheCoherentUMA;
+	memset(&options16, 0, sizeof(options16));
+	d->upload_heap = !d->uma &&
+		SUCCEEDED(ID3D12Device_CheckFeatureSupport(d->dev, PGS12_FEATURE_OPTIONS16, &options16, sizeof(options16))) &&
+		options16.gpu_upload_heap && pgs12_upload_heap_works(d);
 	d->native_16bit = options4.Native16BitShaderOpsSupported && highest >= 0x62;
 	d->wave_min = options1.WaveLaneCountMin;
 	d->wave_max = options1.WaveLaneCountMax;
@@ -3318,8 +3368,9 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 		pgs_log(3, "D3D12: the device refused what paraLLEl-GS starts with.\n");
 		goto refused;
 	}
-	pgs_log(1, "D3D12: %s, waves of %u to %u lanes, %s16-bit operations.\n", d->props.deviceName,
-	        (unsigned)d->wave_min, (unsigned)d->wave_max, d->native_16bit ? "" : "no ");
+	pgs_log(1, "D3D12: %s, waves of %u to %u lanes, %s16-bit operations, %s.\n", d->props.deviceName,
+	        (unsigned)d->wave_min, (unsigned)d->wave_max, d->native_16bit ? "" : "no ",
+	        d->uma ? "one memory" : d->upload_heap ? "GPU upload heaps" : "no GPU upload heaps");
 	return 1;
 
 refused:

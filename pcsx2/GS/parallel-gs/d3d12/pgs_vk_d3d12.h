@@ -14,11 +14,13 @@
  * ubershader.
  *
  * How Vulkan's objects are D3D12's:
- *  - VkDeviceMemory is a heap, of one of four memory types: the device's
+ *  - VkDeviceMemory is a heap, of one of five memory types: the device's
  *    for buffers, the host's for buffers (a custom heap the CPU reads and
  *    writes, mapped for as long as it lives), the device's for textures
  *    and the device's for render targets (resource heap tier 1 keeps the
- *    three apart).
+ *    three apart), and, with GPU upload heaps (resizable BAR), the
+ *    device's for buffers that the CPU writes: what shaders read of a
+ *    frame's constants is not across the bus then, as on Vulkan.
  *  - A VkBuffer and a VkImage are resources placed in their memory.
  *  - A descriptor set is a run of descriptors in one shader-visible heap,
  *    written when the set is updated; binding it sets a root table and
