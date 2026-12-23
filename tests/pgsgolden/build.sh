@@ -61,16 +61,21 @@ for c in $CASES; do echo "$c"; done | xargs -P "$JOBS" -I{} sh "$DIR/build.sh" -
 # lavapipe takes 16 samples with vectors of 512 bits, but binds 128 MiB at
 # most, and 16 samples' local memory is 144. The renderer has to settle for
 # fewer, and the case, drawn on pixel edges, comes out as it does at one.
+# (Not under tests/pgsdxilrt, whose DXIL is for waves of 8.)
 SWDRAW_NTSC=1 "$SCRATCH/swdraw" --bios "$SCRATCH/rate.bin" sw_clamp > /dev/null
 rate()
 {
 	LP_NATIVE_VECTOR_WIDTH=512 VN_OPTIONS="pcsx2_pgs_ssaa=$1" \
-		VN_HASH_RGB=1 VN_HASH_IMAGE=1 VN_FRAMES=12 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/rate.bin" VN_RENDERER=paraLLEl-GS \
+		VN_HASH_RGB=1 VN_HASH_IMAGE=1 VN_FRAMES=40 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/rate.bin" VN_RENDERER=paraLLEl-GS \
 		timeout 300 "$SCRATCH/vknegotiate" "$CORE" "$SCRATCH" v2 2> /dev/null |
 		sed -n 's/.*image: \([0-9x]*\), hash \([0-9a-f]*\).*/\1:\2/p'
 }
-one=$(rate Native)
-most=$(rate "16x SSAA (can high-res)")
+one=skipped
+most=skipped
+if [ -z "${VN_GIPA_HOOK:-}" ]; then
+	one=$(rate Native)
+	most=$(rate "16x SSAA (can high-res)")
+fi
 if [ -z "$one" ] || [ "$one" != "$most" ]; then
 	echo "FAIL: 16x SSAA past the driver's binding limit: ${most:-none}, not ${one:-none}"
 	exit 1
