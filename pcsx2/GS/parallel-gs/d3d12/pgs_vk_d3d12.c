@@ -41,14 +41,14 @@
 #define PGS12_SAMPLER_DESCRIPTORS 2048    /* a sampler heap's most */
 #define PGS12_SAMPLER_RUNS 128            /* different sets of samplers bound */
 #define PGS12_MAX_SET_SAMPLERS 4
-#define PGS12_MAX_SET_ROOTS 14            /* a set's buffers in the root signature */
+#define PGS12_MAX_SET_CBVS 4              /* a set's constant buffers in the root signature */
 #define PGS12_MAX_ROOT_WORDS 64           /* a root signature's most */
 #define PGS12_MAX_BARRIERS 64             /* gathered before they are recorded */
 #define PGS12_MAX_LISTS 32                /* in one ExecuteCommandLists call */
 #define PGS12_NAME_LOCKS 64
-/* a root signature's: the push constants, and each set's buffers, table and
- * samplers */
-#define PGS12_MAX_ROOT_PARAMS (1 + PGS12_MAX_SETS * (PGS12_MAX_SET_ROOTS + 2))
+/* a root signature's: the push constants, and each set's constant buffers,
+ * table and samplers */
+#define PGS12_MAX_ROOT_PARAMS (1 + PGS12_MAX_SETS * (PGS12_MAX_SET_CBVS + 2))
 
 /* (the registers the bank's modules are built with, pgs_dxil_conv.c) */
 #define PGS12_PUSH_SPACE 30u
@@ -195,9 +195,8 @@ typedef struct pgs12_set_binding
 	uint8_t type;          /* VkDescriptorType */
 	uint8_t has_sampler;
 	uint8_t sampler_slot;
-	int8_t root;           /* a buffer's place among the set's in the root
-	                        * signature, or -1: in the table */
-	int8_t root_srv;       /* a storage buffer's as an SRV, or -1 */
+	int8_t root_cbv;       /* a constant buffer's place among the set's in
+	                        * the root signature, or -1: in the table */
 	uint32_t count;
 	uint32_t slot;         /* its first descriptor in the table; a storage
 	                        * buffer's SRVs follow its UAVs */
@@ -208,9 +207,7 @@ typedef struct pgs12_set_layout
 	pgs12_set_binding bindings[PGS12_MAX_BINDINGS];
 	uint32_t table_count;
 	uint32_t sampler_count;
-	uint32_t root_count;
-	uint8_t root_types[PGS12_MAX_SET_ROOTS]; /* D3D12_ROOT_PARAMETER_TYPE */
-	uint8_t root_registers[PGS12_MAX_SET_ROOTS];
+	uint32_t root_cbv_count;
 } pgs12_set_layout;
 
 typedef struct pgs12_pipeline_layout
@@ -221,7 +218,7 @@ typedef struct pgs12_pipeline_layout
 	int8_t param_push;
 	int8_t param_table[PGS12_MAX_SETS];
 	int8_t param_samplers[PGS12_MAX_SETS];
-	int8_t param_roots[PGS12_MAX_SETS]; /* the set's first, the others after */
+	int8_t param_cbvs[PGS12_MAX_SETS]; /* the set's first, the others after */
 	uint64_t key; /* of the root signature, for the pipeline cache */
 } pgs12_pipeline_layout;
 
@@ -250,7 +247,7 @@ typedef struct pgs12_set
 	unsigned num_needs;
 	pgs12_set_need needs[PGS12_MAX_BINDINGS];
 	const pgs12_sampler *samplers[PGS12_MAX_SET_SAMPLERS];
-	D3D12_GPU_VIRTUAL_ADDRESS roots[PGS12_MAX_SET_ROOTS];
+	D3D12_GPU_VIRTUAL_ADDRESS root_cbvs[PGS12_MAX_SET_CBVS];
 } pgs12_set;
 
 typedef struct pgs12_pool
@@ -1038,16 +1035,6 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_DestroyShaderModule(VkDevice device, VkS
 
 /* --- layouts --------------------------------------------------------------- */
 
-/* A place among @l's buffers in the root signature, or -1: none left */
-static int8_t pgs12_add_root(pgs12_set_layout *l, D3D12_ROOT_PARAMETER_TYPE type, uint32_t binding)
-{
-	if (l->root_count == PGS12_MAX_SET_ROOTS)
-		return -1;
-	l->root_types[l->root_count] = (uint8_t)type;
-	l->root_registers[l->root_count] = (uint8_t)binding;
-	return (int8_t)l->root_count++;
-}
-
 static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorSetLayout(VkDevice device,
 	const VkDescriptorSetLayoutCreateInfo *info, const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *layout)
 {
@@ -1068,22 +1055,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorSetLayout(VkDevice d
 		b->type = (uint8_t)from->descriptorType;
 		b->count = from->descriptorCount;
 		b->slot = l->table_count;
-		b->root = b->root_srv = -1;
-		if (b->count == 1 && from->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-			b->root = pgs12_add_root(l, D3D12_ROOT_PARAMETER_TYPE_CBV, from->binding);
-		else if (b->count == 1 && from->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+		b->root_cbv = -1;
+		if (from->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && b->count == 1 &&
+			l->root_cbv_count < PGS12_MAX_SET_CBVS)
 		{
-			const int read_only = from->binding == PGS12_READ_ONLY_WORK_LIST ||
-				from->binding == PGS12_READ_ONLY_HEURISTIC;
-			if (l->root_count + 1 + read_only <= PGS12_MAX_SET_ROOTS)
-			{
-				b->root = pgs12_add_root(l, D3D12_ROOT_PARAMETER_TYPE_UAV, from->binding);
-				if (read_only)
-					b->root_srv = pgs12_add_root(l, D3D12_ROOT_PARAMETER_TYPE_SRV, from->binding);
-			}
-		}
-		if (b->root >= 0)
+			b->root_cbv = (int8_t)l->root_cbv_count++;
 			continue;
+		}
 		if (from->descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER ||
 			from->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
 		{
@@ -1145,7 +1123,7 @@ static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, i
 	for (binding = 0; binding < PGS12_MAX_BINDINGS; binding++)
 	{
 		const pgs12_set_binding *b = &layout->bindings[binding];
-		if (!b->used || b->root >= 0)
+		if (!b->used)
 			continue;
 		if (samplers)
 		{
@@ -1159,7 +1137,8 @@ static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, i
 		case VK_DESCRIPTOR_TYPE_SAMPLER:
 			break;
 		case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_CBV, PGS12_RANGE_VOLATILE, b->count, binding, set, b->slot);
+			if (b->root_cbv < 0)
+				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_CBV, PGS12_RANGE_VOLATILE, b->count, binding, set, b->slot);
 			break;
 		case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
 			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, PGS12_RANGE_KEPT, b->count, binding, set, b->slot);
@@ -1287,7 +1266,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 	D3D12_ROOT_PARAMETER1 params[PGS12_MAX_ROOT_PARAMS];
 	D3D12_DESCRIPTOR_RANGE1 *ranges;
 	D3D12_ROOT_SIGNATURE_DESC1 desc;
-	unsigned num_params = 0, num_ranges = 0, words, set, samplers;
+	unsigned num_params = 0, num_ranges = 0, words, binding, set, samplers;
 	uint32_t push_bytes = 0, i;
 	(void)alloc;
 
@@ -1310,7 +1289,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 	memset(params, 0, sizeof(params));
 	memset(l->param_table, -1, sizeof(l->param_table));
 	memset(l->param_samplers, -1, sizeof(l->param_samplers));
-	memset(l->param_roots, -1, sizeof(l->param_roots));
+	memset(l->param_cbvs, -1, sizeof(l->param_cbvs));
 	l->param_push = -1;
 	l->set_count = info->setLayoutCount;
 	if (push_bytes)
@@ -1322,28 +1301,34 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 		params[num_params++].Constants.Num32BitValues = l->push_words;
 	}
 	words = l->push_words;
-	/* The buffers' addresses right in the root signature. Drivers read
-	 * constants from there as from a buffer bound, NVIDIA's from its
-	 * constant cache's own slots, but one behind a table as any memory;
-	 * nothing writes one while a dispatch reads it. A storage buffer's
-	 * access is the address and an offset, no descriptor read and no size
-	 * checked, as on Vulkan, where robust access is not asked for. */
+	/* The constant buffers' addresses right in the root signature: drivers
+	 * read constants from there as from a buffer bound, NVIDIA's from its
+	 * constant cache's own slots, but one behind a table as any memory.
+	 * Nothing writes one while a dispatch reads it.
+	 *
+	 * Not the storage buffers': a root descriptor's address is only known
+	 * to be on 4 bytes, where a raw view's is on 16, so the driver cannot
+	 * tell that the vectors the shaders load lie on 16 and may load each
+	 * by the word. They were there once, and an RTX 5090 drew much slower. */
 	for (set = 0; set < info->setLayoutCount; set++)
 	{
 		const pgs12_set_layout *from = PGS12_PTR(pgs12_set_layout, info->pSetLayouts[set]);
-		if (!from || !from->root_count)
+		if (!from || !from->root_cbv_count)
 			continue;
-		l->param_roots[set] = (int8_t)num_params;
-		for (i = 0; i < from->root_count; i++)
+		l->param_cbvs[set] = (int8_t)num_params;
+		for (binding = 0; binding < PGS12_MAX_BINDINGS; binding++)
 		{
-			D3D12_ROOT_PARAMETER1 *param = &params[num_params++];
-			param->ParameterType = (D3D12_ROOT_PARAMETER_TYPE)from->root_types[i];
-			param->Descriptor.ShaderRegister = from->root_registers[i];
+			D3D12_ROOT_PARAMETER1 *param;
+			if (!from->bindings[binding].used || from->bindings[binding].root_cbv < 0)
+				continue;
+			param = &params[num_params + (unsigned)from->bindings[binding].root_cbv];
+			param->ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			param->Descriptor.ShaderRegister = binding;
 			param->Descriptor.RegisterSpace = set;
-			param->Descriptor.Flags = from->root_types[i] == D3D12_ROOT_PARAMETER_TYPE_CBV ?
-				D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE : D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			param->Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
 			words += 2;
 		}
+		num_params += from->root_cbv_count;
 	}
 	for (set = 0; set < info->setLayoutCount; set++)
 	{
@@ -1875,14 +1860,11 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 	const D3D12_CPU_DESCRIPTOR_HANDLE at = pgs12_cpu_at(d, set->base + b->slot);
 	pgs12_buffer *buffer = PGS12_PTR(pgs12_buffer, info->buffer);
 	UINT64 range;
-	if (b->root >= 0)
+	if (b->root_cbv >= 0)
 	{
-		set->roots[b->root] = buffer ? buffer->va + info->offset : 0;
-		if (b->root_srv >= 0)
-			set->roots[b->root_srv] = set->roots[b->root];
+		set->root_cbvs[b->root_cbv] = buffer ? buffer->va + info->offset : 0;
 		if (buffer)
-			pgs12_set_needs(set, buffer, b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ?
-				D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : D3D12_RESOURCE_STATE_UNORDERED_ACCESS, binding);
+			pgs12_set_needs(set, buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, binding);
 		return;
 	}
 	if (!buffer)
@@ -2423,33 +2405,6 @@ static void pgs12_flush_needs(pgs12_command_buffer *cb, unsigned point)
 	cb->bound[point].needs_serial = cb->serial;
 }
 
-/* A buffer's address, set for draws (@point 0) or dispatches (1) */
-static void pgs12_set_root(ID3D12GraphicsCommandList *list, unsigned point, unsigned type, UINT param,
-	D3D12_GPU_VIRTUAL_ADDRESS va)
-{
-	switch (type)
-	{
-	case D3D12_ROOT_PARAMETER_TYPE_CBV:
-		if (point)
-			ID3D12GraphicsCommandList_SetComputeRootConstantBufferView(list, param, va);
-		else
-			ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(list, param, va);
-		break;
-	case D3D12_ROOT_PARAMETER_TYPE_SRV:
-		if (point)
-			ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(list, param, va);
-		else
-			ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(list, param, va);
-		break;
-	default:
-		if (point)
-			ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(list, param, va);
-		else
-			ID3D12GraphicsCommandList_SetGraphicsRootUnorderedAccessView(list, param, va);
-		break;
-	}
-}
-
 /* What a draw (@point 0) or a dispatch (1) reads, set on the list: only
  * what changed since the last one. */
 static int pgs12_flush(pgs12_command_buffer *cb, unsigned point)
@@ -2488,8 +2443,13 @@ static int pgs12_flush(pgs12_command_buffer *cb, unsigned point)
 		uint32_t k;
 		if (!s || !(cb->bound[point].dirty_sets & (1u << set)))
 			continue;
-		for (k = 0; l->param_roots[set] >= 0 && k < s->layout->root_count; k++)
-			pgs12_set_root(cb->list, point, s->layout->root_types[k], (UINT)l->param_roots[set] + k, s->roots[k]);
+		for (k = 0; l->param_cbvs[set] >= 0 && k < s->layout->root_cbv_count; k++)
+			if (point)
+				ID3D12GraphicsCommandList_SetComputeRootConstantBufferView(cb->list, (UINT)l->param_cbvs[set] + k,
+					s->root_cbvs[k]);
+			else
+				ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cb->list, (UINT)l->param_cbvs[set] + k,
+					s->root_cbvs[k]);
 		if (l->param_table[set] >= 0)
 		{
 			h.ptr = d->heap_gpu + (UINT64)s->base * d->heap_step;
