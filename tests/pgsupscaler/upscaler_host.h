@@ -33,7 +33,8 @@ static bool uh_get_request(void *handle, struct retro_hw_upscaler_request *reque
 	request->min_render_height = 1;
 	request->max_render_width = uh_width * 2;
 	request->max_render_height = 8192;
-	request->mip_bias = -2.0f;
+	/* (UH_MIP_BIAS: another) */
+	request->mip_bias = getenv("UH_MIP_BIAS") ? (float)atof(getenv("UH_MIP_BIAS")) : -2.0f;
 	return true;
 }
 

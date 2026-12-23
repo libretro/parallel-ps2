@@ -3,10 +3,12 @@
 /* The motion of what the GS draws, for a frontend's temporal upscaler
  * (pgs_upscaler.h). MSVC C89. */
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "pgs_upscaler.h"
+#include "shaders/data_structures.h"
 
 /* Frame buffers followed at once: a double buffer, what is copied into
  * it, and a few more */
@@ -1018,6 +1020,34 @@ int pgs_upscaler_show(pgs_upscaler *u, const pgs_upscaler_map *maps, unsigned co
 	frame->reset = u->reset_pending;
 	u->reset_pending = 0;
 	return 1;
+}
+
+int pgs_upscaler_lod_bias(float mip_bias, uint32_t render_width, uint32_t native_width)
+{
+	double bias = mip_bias;
+	if (render_width && native_width)
+		bias -= log((double)render_width / (double)native_width) / log(2.0);
+	bias *= 16.0;
+	/* (sharper only: a LOD past the game's own is no upscaler's to ask) */
+	if (!(bias < 0.0))
+		return 0;
+	return bias < -128.0 ? -128 : (int)(bias - 0.5);
+}
+
+uint32_t pgs_upscaler_lod(uint32_t tex, uint32_t tex2, int bias)
+{
+	const uint32_t mask = ((1u << TEX2_K_BITS) - 1u) << TEX2_K_OFFSET;
+	const int32_t half = 1 << (TEX2_K_BITS - 1);
+	int32_t k;
+	if (!bias || (tex2 >> TEX2_FIXED_LOD_OFFSET & 1u) || !(tex & TEX_SAMPLER_MAG_LINEAR_BIT) ||
+	    !(tex >> TEX_MAX_MIP_LEVEL_OFFSET & ((1u << TEX_MAX_MIP_LEVEL_BITS) - 1u)))
+		return tex2;
+	/* K, signed */
+	k = (int32_t)((tex2 & mask) >> TEX2_K_OFFSET);
+	k = (k ^ half) - half + bias;
+	if (k < -half)
+		k = -half;
+	return (tex2 & ~mask) | ((uint32_t)k << TEX2_K_OFFSET & mask);
 }
 
 static int pgs_ups_fits(const pgs_upscaler_range *range, uint32_t width, uint32_t height, int factor)

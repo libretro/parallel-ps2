@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "pgs_upscaler.h"
+#include "shaders/data_structures.h"
 
 #define FBP_SHOWN 0u
 #define FBP_OTHER 70u
@@ -399,6 +400,32 @@ static void test_factor(void)
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, 2) == -1, "too tall fits");
 }
 
+/* The LOD bias: from what the upscaler asks for, and in a primitive's
+ * words */
+static void test_lod(void)
+{
+	/* K 12 bits from 3, L 2 from 1, fixed 0; the mag filter and the
+	 * levels as shaders/data_structures.h has them */
+	const uint32_t linear = TEX_SAMPLER_MAG_LINEAR_BIT, mips = 3u << TEX_MAX_MIP_LEVEL_OFFSET;
+	int k, bias;
+	CHECK(pgs_upscaler_lod_bias(-2.0f, 1280, 640) == -48, "2x of 2x: %d", pgs_upscaler_lod_bias(-2.0f, 1280, 640));
+	CHECK(pgs_upscaler_lod_bias(-1.0f, 640, 640) == -16, "native: %d", pgs_upscaler_lod_bias(-1.0f, 640, 640));
+	CHECK(pgs_upscaler_lod_bias(1.0f, 640, 640) == 0, "blurrier");
+	CHECK(pgs_upscaler_lod_bias(-100.0f, 640, 640) == -128, "no end to it");
+	for (k = -2048; k < 2048; k++)
+		for (bias = -128; bias <= 0; bias += 16)
+		{
+			const uint32_t rest = (2u << TEX2_L_OFFSET) | (5u << 16);
+			const uint32_t tex2 = rest | (((uint32_t)k & 4095u) << TEX2_K_OFFSET);
+			const int want = k + bias < -2048 ? -2048 : k + bias;
+			const uint32_t got = pgs_upscaler_lod(linear | mips, tex2, bias);
+			CHECK(got == (rest | (((uint32_t)want & 4095u) << TEX2_K_OFFSET)), "K %d by %d: %x", k, bias, got);
+			CHECK(pgs_upscaler_lod(mips, tex2, bias) == tex2, "a nearest magnification biased");
+			CHECK(pgs_upscaler_lod(linear, tex2, bias) == tex2, "a texture of one level biased");
+			CHECK(pgs_upscaler_lod(linear | mips, tex2 | 1u, bias) == (tex2 | 1u), "a fixed LOD biased");
+		}
+}
+
 static void bench(void)
 {
 	pgs_upscaler *u = pgs_upscaler_new();
@@ -454,6 +481,7 @@ int main(int argc, char **argv)
 	test_jitter();
 	test_rest();
 	test_factor();
+	test_lod();
 	printf(failures ? "pgsupscaler: FAIL: %u\n" : "pgsupscaler: matcher ok (%u)\n", failures);
 	return failures != 0;
 }

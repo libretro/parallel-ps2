@@ -436,6 +436,7 @@ typedef struct pgs_gs
 	 * and the handler its own stands before; NULL: none */
 	struct pgs_upscaler *upscaler;
 	pgs_gs_draw_handler upscaler_draw_handler;
+	int upscaler_lod_bias; /* 1/16 levels (pgs_upscaler_lod) */
 	/* one per GIF path */
 	pgs_gs_loop_handler optimized_draw_handler[4];
 
@@ -502,8 +503,9 @@ void pgs_gs_setup_handlers(pgs_gs *gs);
 void pgs_gs_update_draw_handler(pgs_gs *gs);
 void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc);
 /* What is drawn from here on is told to @upscaler and jittered as it
- * says (NULL: neither); the caller's, set between frames. */
-void pgs_gs_set_upscaler(pgs_gs *gs, struct pgs_upscaler *upscaler);
+ * says (NULL: neither), its textures' LOD moved by @lod_bias (1/16
+ * levels); the caller's, set between frames. */
+void pgs_gs_set_upscaler(pgs_gs *gs, struct pgs_upscaler *upscaler, int lod_bias);
 void pgs_gs_update_optimized_gif_handler(pgs_gs *gs, uint32_t path);
 void pgs_gs_reset_vertex_queue(pgs_gs *gs);
 void pgs_gs_init_transfer(pgs_gs *gs);

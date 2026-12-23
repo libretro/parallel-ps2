@@ -5,7 +5,7 @@
 # a stand-in for the frontend's upscaler (upscaler_host.h in
 # tests/vknegotiate): a moving mesh drawn at 1x and at 2x, the jitter, the
 # motion, the depth and the translucency it is told, that depth and
-# picture have the same edges, the same with run-ahead, and nothing from
+# picture have the same edges, the same with run-ahead, the LOD bias, and nothing from
 # the validation layer if there is one. tests/pgsd3d12 has the same on
 # D3D12. Without a core the first two only.
 set -e
@@ -16,11 +16,11 @@ SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 CC=${CC:-cc}
 
-$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -c "$GS/pgs_upscaler.c" -I "$GS" -o "$SCRATCH/upscaler.o"
+$CC -std=c89 -pedantic -Wall -Wextra -Wno-long-long -O2 -c "$GS/pgs_upscaler.c" -I "$GS" -I "$ROOT/libretro/libretro-common/include" -o "$SCRATCH/upscaler.o"
 SAN=
 echo 'int main(void) { return 0; }' > "$SCRATCH/t.c"
 $CC -fsanitize=address,undefined "$SCRATCH/t.c" -o "$SCRATCH/t" 2> /dev/null && "$SCRATCH/t" && SAN="-fsanitize=address,undefined"
-$CC -std=gnu99 -Wall -Wno-format-security -O2 $SAN -I "$GS" "$DIR/main.c" "$GS/pgs_upscaler.c" -lm -o "$SCRATCH/main"
+$CC -std=gnu99 -Wall -Wno-format-security -O2 $SAN -I "$GS" -I "$ROOT/libretro/libretro-common/include" "$DIR/main.c" "$GS/pgs_upscaler.c" -lm -o "$SCRATCH/main"
 "$SCRATCH/main"
 
 # the shaders built again by the glslc they were built with
@@ -82,6 +82,21 @@ grep "^  upscaler" "$SCRATCH/runahead.log" | sed -n '6,14p' | awk '
 	/flags 2/ { ok++ } /edges 0,/ { edges++ } { split($0, p, /[()]/); split(p[4], m, " "); if (m[2] + 0 > 11) moved++ }
 	END { if (ok != 9 || edges != 9 || moved < 3) { print "  FAIL: run-ahead: " ok + 0 " " edges + 0 " " moved + 0; exit 1 } }' ||
 	{ echo "pgsupscaler: FAIL: run-ahead"; exit 1; }
+# the LOD bias it asks for: a mipmapped texture's levels move with it, and
+# stay with none
+picture() {
+	mkdir -p "$SCRATCH/run"
+	env "$@" VN_HASH_IMAGE=1 VN_FRAMES=40 VN_IDLE_BIOS=1 LRPS2_BIOS="$SCRATCH/mip.bin" VN_RENDERER=paraLLEl-GS \
+		timeout 600 "$SCRATCH/vknegotiate" "$CORE" "$SCRATCH/run" v2 2> /dev/null | sed -n 's/.*image:.*hash //p'
+}
+SWDRAW_NTSC=1 "$SCRATCH/swdraw" --bios "$SCRATCH/mip.bin" sw_mip_lod > /dev/null
+without=$(picture VN_HASH_RGB=1)
+level=$(picture VN_HASH_RGB=1 VN_UPSCALER=640 UH_MIP_BIAS=0)
+sharper=$(picture VN_HASH_RGB=1 VN_UPSCALER=640 UH_MIP_BIAS=-3)
+if [ -z "$without" ] || [ "$without" != "$level" ] || [ -z "$sharper" ] || [ "$sharper" = "$level" ]; then
+	echo "pgsupscaler: FAIL: the LOD bias: $without without, $level with 0, $sharper with -3"
+	exit 1
+fi
 if [ -n "$LAYER" ]; then
 	run validation 1280 VK_LOADER_LAYERS_ENABLE="$LAYER" VN_VERBOSE=1 \
 		VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT

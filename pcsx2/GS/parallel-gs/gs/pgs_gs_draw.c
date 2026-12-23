@@ -873,6 +873,9 @@ static void pgs_gs_drawing_kick_update_state(pgs_gs *gs, int feedback_mode, cons
 		}
 		pgs_prim_texture_words(&regs, tex_index, per_sample, force_mapping, gs->hacks.disable_mipmaps,
 		                       &st->prim_template.tex, &st->prim_template.tex2);
+		if (gs->upscaler_lod_bias)
+			st->prim_template.tex2 = pgs_upscaler_lod(st->prim_template.tex, st->prim_template.tex2,
+			                                          gs->upscaler_lod_bias);
 	}
 	else
 		pgs_gs_fill_prim_regs(&regs, &gs->registers, pgs_gs_rendering_context(gs, gs->registers.prim.desc.CTXT));
@@ -1153,9 +1156,14 @@ void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc)
 	}
 }
 
-void pgs_gs_set_upscaler(pgs_gs *gs, pgs_upscaler *upscaler)
+void pgs_gs_set_upscaler(pgs_gs *gs, pgs_upscaler *upscaler, int lod_bias)
 {
 	unsigned path;
+	if (gs->upscaler_lod_bias != lod_bias)
+	{
+		gs->upscaler_lod_bias = lod_bias;
+		gs->state_tracker.dirty_flags |= PGS_DIRTY_PRIM_TEMPLATE_BIT;
+	}
 	if (gs->upscaler == upscaler)
 		return;
 	gs->upscaler = upscaler;

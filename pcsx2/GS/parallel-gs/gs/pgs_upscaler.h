@@ -121,6 +121,17 @@ void pgs_upscaler_draw(pgs_upscaler *u, const pgs_upscaler_state *state, const p
 int pgs_upscaler_show(pgs_upscaler *u, const pgs_upscaler_map *maps, unsigned count, pgs_upscaler_triangle *out,
 	pgs_upscaler_frame *frame);
 
+/* The LOD bias, in 1/16 levels, that textures drawn at native size's LOD
+ * are to have when the upscaler wants @mip_bias of frames @render_width
+ * wide and the game's are @native_width: what makes them as sharp as the
+ * upscaler's picture can show. */
+int pgs_upscaler_lod_bias(float mip_bias, uint32_t render_width, uint32_t native_width);
+/* A primitive's TEX2 word (pgs_prim_state.h) with its LOD so biased;
+ * @tex its texture's. A LOD the game fixes stands, and that of a texture
+ * magnified without filtering, which nearer its largest level would show
+ * its texels. */
+uint32_t pgs_upscaler_lod(uint32_t tex, uint32_t tex2, int bias);
+
 /* What the frontend's upscaler asks of a frame, in render pixels */
 typedef struct pgs_upscaler_range
 {

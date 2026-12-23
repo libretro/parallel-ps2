@@ -22,6 +22,8 @@ static struct
 	int factor;               /* frames are drawn at 2^factor; -1: not for the upscaler */
 	int field;                /* one field a frame, at the frame's height */
 	uint32_t width, height;   /* the last picture, at its native size */
+	uint32_t lod_width;       /* the width the LOD bias is for */
+	int lod_bias;
 	pgs_sync_ring rings[PGS_UPSCALER_IMAGES];
 	struct retro_hw_upscaler_inputs inputs;
 } pgs_fu;
@@ -94,13 +96,19 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples)
 		}
 	}
 
+	if (factor >= 0 && (request.mip_bias != pgs_fu.request.mip_bias ||
+	    request.render_width != pgs_fu.request.render_width || width != pgs_fu.lod_width))
+	{
+		pgs_fu.lod_width = width;
+		pgs_fu.lod_bias = pgs_upscaler_lod_bias(request.mip_bias, request.render_width, width);
+	}
 	pgs_fu.request = request;
 	if (factor < 0)
 	{
 		if (pgs_fu.factor >= 0 && pgs_fu.upscaler)
 			pgs_upscaler_reset(pgs_fu.upscaler);
 		pgs_fu.factor = -1;
-		pgs_gs_set_upscaler(gs, NULL);
+		pgs_gs_set_upscaler(gs, NULL, 0);
 		return 0;
 	}
 
@@ -123,7 +131,7 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples)
 		phases |= 1;
 	}
 	pgs_upscaler_configure(pgs_fu.upscaler, (uint32_t)factor, (uint32_t)(factor + (field ? 1 : 0)), phases);
-	pgs_gs_set_upscaler(gs, pgs_fu.upscaler);
+	pgs_gs_set_upscaler(gs, pgs_fu.upscaler, pgs_fu.lod_bias);
 	*samples = factor ? pgs_fu_samples(factor, field) : 1;
 	return 1;
 }
@@ -233,7 +241,7 @@ void pgs_frontend_upscaler_release_images(void)
 void pgs_frontend_upscaler_close(pgs_gs *gs)
 {
 	if (gs->upscaler)
-		pgs_gs_set_upscaler(gs, NULL);
+		pgs_gs_set_upscaler(gs, NULL, 0);
 	pgs_frontend_upscaler_release_images();
 	pgs_upscaler_free(pgs_fu.upscaler);
 	memset(&pgs_fu, 0, sizeof(pgs_fu));
