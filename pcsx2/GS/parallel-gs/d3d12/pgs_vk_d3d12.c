@@ -3247,7 +3247,11 @@ static void pgs12_device_limits(pgs12_device *d)
 	l->maxImageArrayLayers = D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
 	l->maxTexelBufferElements = 1u << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
 	l->maxUniformBufferRange = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
-	l->maxStorageBufferRange = 4u << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
+	/* The 2^27 elements a buffer's view may have are a typed or structured
+	 * one's; a storage buffer's is raw, and those go to 2 GB. (Qualcomm's
+	 * take 512 MB; under its PCI and ACPI ids.) */
+	l->maxStorageBufferRange = d->props.vendorID == 0x17cb || d->props.vendorID == 0x5143 ||
+		d->props.vendorID == 0x4d4f4351 ? 1u << 29 : 1u << 31;
 	l->maxPushConstantsSize = PGS12_MAX_PUSH_BYTES;
 	l->maxBoundDescriptorSets = PGS12_MAX_SETS;
 	l->maxComputeSharedMemorySize = D3D12_CS_TGSM_REGISTER_COUNT * 4;
