@@ -137,6 +137,11 @@ jobs:
       - name: Run the paraLLEl-GS picture suite on it
         run: sh tests/pgsgolden/build.sh
 
+      # The texture analysis without buffer device addresses, as D3D12 has
+      # it: the same pictures, and no more uploaded than with them.
+      - name: Run the paraLLEl-GS texture analysis suite on it
+        run: sh tests/pgsanalysis/build.sh
+
       # The DXIL bank the D3D12 renderer builds its pipelines from: it
       # decodes, every module is signed DXIL, and every pipeline today's
       # variant tables list is in it (tests/pgs/dxilbank.sh makes it again)

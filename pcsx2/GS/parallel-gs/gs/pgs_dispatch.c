@@ -836,7 +836,8 @@ void pgs_dispatch_copy_blocks(const pgs_dispatch_ctx *ctx, const struct granite_
 
 void pgs_dispatch_texture_analysis(const pgs_dispatch_ctx *ctx, const pgs_render_pass *rp,
 	struct granite_program *program, const pgs_texture_analysis *analysis, uint32_t num,
-	const pgs_buffer_range *states, const pgs_buffer_range *tex_infos)
+	const pgs_buffer_range *states, const pgs_buffer_range *tex_infos,
+	const pgs_buffer_range *dispatches, const pgs_buffer_range *lists)
 {
 	granite_cmdbuf *cmd = ctx->cmd;
 	uint32_t ssaa_sample_offset = 0;
@@ -860,6 +861,13 @@ void pgs_dispatch_texture_analysis(const pgs_dispatch_ctx *ctx, const pgs_render
 	                          states->offset, states->size);
 	granite_cmdbuf_set_buffer(cmd, 0, BINDING_TEXTURE_INFO, tex_infos->buffer->state.buffer, tex_infos->buffer->cookie,
 	                          tex_infos->offset, tex_infos->size);
+	if (dispatches)
+	{
+		granite_cmdbuf_set_buffer(cmd, 0, BINDING_ANALYSIS_DISPATCHES, dispatches->buffer->state.buffer,
+		                          dispatches->buffer->cookie, dispatches->offset, dispatches->size);
+		granite_cmdbuf_set_buffer(cmd, 0, BINDING_ANALYSIS_LISTS, lists->buffer->state.buffer, lists->buffer->cookie,
+		                          lists->offset, lists->size);
+	}
 
 	for (i = 0; i < rp->num_instances; i++)
 	{

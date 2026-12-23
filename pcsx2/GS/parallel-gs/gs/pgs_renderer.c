@@ -32,6 +32,7 @@
 #endif
 
 #include "shaders/ubershader_dynamic.inc"
+#include "shaders/sampler_feedback_nobda.inc"
 
 /* A normal render pass flushes at once past this; 3D games draw 4k to 40k
  * primitives a frame. */
@@ -667,6 +668,10 @@ void pgs_renderer_destroy(pgs_renderer *r)
 	for (i = 0; i < r->num_qword_fills; i++)
 		granite_buffer_release((granite_buffer_handle *)r->qword_fills[i].buffer);
 	r->num_qword_fills = 0;
+	if (r->analysis_dispatches.buffer)
+		granite_buffer_release((granite_buffer_handle *)r->analysis_dispatches.buffer);
+	if (r->analysis_lists.buffer)
+		granite_buffer_release((granite_buffer_handle *)r->analysis_lists.buffer);
 	pgs_upload_queue_free(&r->texture_uploads);
 	pgs_renderer_release_scratch_arenas(r);
 	pgs_renderer_release_lut_views(r);
@@ -750,6 +755,26 @@ int pgs_renderer_init(pgs_renderer *r, granite_device *device, const pgs_rendere
 	r->single_sample_program = r->has_16bit ? r->shaders.single_sample_heuristic :
 	                           r->shaders.single_sample_heuristic_no16;
 	r->clut_write_program = r->has_16bit ? r->shaders.clut_write : r->shaders.clut_write_no16;
+	r->sampler_feedback_program = r->shaders.sampler_feedback;
+	if (!r->use_bda)
+	{
+		/* (what sampler_feedback.comp binds with PGS_NO_BDA) */
+		granite_resource_layout layout;
+		memset(&layout, 0, sizeof(layout));
+		layout.sets[0].uniform_buffer_mask = (1u << BINDING_STATE_VECTORS) | (1u << BINDING_TEXTURE_INFO);
+		layout.sets[0].storage_buffer_mask = (1u << BINDING_PRIMITIVE_SETUP) | (1u << BINDING_TRANSFORMED_ATTRIBUTES) |
+			(1u << BINDING_PRIMITIVE_ATTRIBUTES) | (1u << BINDING_ANALYSIS_DISPATCHES) | (1u << BINDING_ANALYSIS_LISTS);
+		for (i = 0; i < GRANITE_NUM_BINDINGS; i++)
+			layout.sets[0].meta[i] = (layout.sets[0].uniform_buffer_mask | layout.sets[0].storage_buffer_mask) >> i & 1u;
+		layout.sets[1].uniform_buffer_mask = 1u;
+		layout.sets[1].meta[0] = 1;
+		layout.push_constant_size = 3 * sizeof(uint32_t);
+		r->sampler_feedback_program = r->has_16bit ?
+			granite_device_request_compute_program(device, pgs_sampler_feedback_nobda, sizeof(pgs_sampler_feedback_nobda),
+			                                       &layout) :
+			granite_device_request_compute_program(device, pgs_sampler_feedback_nobda_no16,
+			                                       sizeof(pgs_sampler_feedback_nobda_no16), &layout);
+	}
 	/* the ubershader's resources, with room for the variant pushed after
 	 * the descriptor */
 	{
@@ -1494,6 +1519,69 @@ granite_image_handle *pgs_renderer_create_cached_texture(pgs_renderer *r, const 
 	return img;
 }
 
+/* The pass's analyses are in no buffer any more */
+static void pgs_renderer_release_analysis_buffers(pgs_renderer *r)
+{
+	if (r->analysis_dispatches.buffer)
+		granite_buffer_release((granite_buffer_handle *)r->analysis_dispatches.buffer);
+	if (r->analysis_lists.buffer)
+		granite_buffer_release((granite_buffer_handle *)r->analysis_lists.buffer);
+	memset(&r->analysis_dispatches, 0, sizeof(r->analysis_dispatches));
+	memset(&r->analysis_lists, 0, sizeof(r->analysis_lists));
+}
+
+/* @size bytes more of @range, at @offset of @buffer; 0 when it is in another
+ * buffer. (A pass's are cut one after the other.) */
+static int pgs_renderer_extend_range(pgs_buffer_range *range, granite_buffer_handle *buffer, VkDeviceSize offset,
+	VkDeviceSize size)
+{
+	if (!range->buffer)
+	{
+		granite_buffer_retain(buffer);
+		range->buffer = buffer;
+		range->offset = offset;
+	}
+	else if (range->buffer != buffer)
+		return 0;
+	range->size = offset + size - range->offset;
+	return 1;
+}
+
+/* Without buffer device addresses: the dispatch in one buffer (the
+ * indirect arguments' own, as D3D12 takes them from none that is written
+ * meanwhile), the blocks taken and their list in another, the same two for
+ * all of a pass's textures. 0 where a scratch arena went on to its next
+ * buffer in the middle of a pass: the texture is uploaded whole. */
+static int pgs_renderer_allocate_upload_offsets(pgs_renderer *r, pgs_texture_analysis *analysis,
+	pgs_texture_upload_source *upload, uint32_t num_blocks, uint32_t qword_blocks)
+{
+	const VkDeviceSize list_size = sizeof(uvec4) + num_blocks * sizeof(uvec2);
+	const VkDeviceSize dispatch = pgs_renderer_allocate_device_scratch(r, sizeof(uvec4), &r->buffers.indirect_scratch,
+	                                                                   NULL);
+	VkDeviceSize bits, alignment = r->buffers.ssbo_alignment ? r->buffers.ssbo_alignment : 1, list;
+	uint32_t i;
+	/* (the list starts where a storage buffer may, as the upload binds it) */
+	const VkDeviceSize bits_size = (qword_blocks * sizeof(uvec4) + alignment - 1) / alignment * alignment;
+	bits = pgs_renderer_allocate_device_scratch(r, bits_size + list_size, &r->buffers.device_scratch, NULL);
+	list = bits + bits_size;
+
+	if (!pgs_renderer_extend_range(&r->analysis_dispatches, r->buffers.indirect_scratch.buffer, dispatch,
+	                               sizeof(uvec4)) ||
+	    !pgs_renderer_extend_range(&r->analysis_lists, r->buffers.device_scratch.buffer, bits, bits_size + list_size))
+		return 0;
+
+	analysis->indirect_dispatch_va = dispatch - r->analysis_dispatches.offset;
+	analysis->indirect_bitmask_va = bits - r->analysis_lists.offset;
+	analysis->indirect_workgroups_va = list - r->analysis_lists.offset;
+	pgs_renderer_push_qword_clear(r, r->buffers.indirect_scratch.buffer, dispatch);
+	for (i = 0; i < qword_blocks; i++)
+		pgs_renderer_push_qword_clear(r, r->buffers.device_scratch.buffer, bits + sizeof(uvec4) * i);
+	pgs_renderer_push_qword_clear(r, r->buffers.device_scratch.buffer, list);
+	pgs_upload_set_indirection(upload, r->buffers.device_scratch.buffer, list, list_size,
+	                           r->buffers.indirect_scratch.buffer, dispatch);
+	return 1;
+}
+
 static void pgs_renderer_allocate_upload_indirection(pgs_renderer *r, pgs_texture_analysis *analysis,
 	pgs_texture_upload_source *upload)
 {
@@ -1509,6 +1597,16 @@ static void pgs_renderer_allocate_upload_indirection(pgs_renderer *r, pgs_textur
 	analysis->flags = PGS_TEXTURE_ANALYSIS_ENABLED_BIT;
 	analysis->block_stride_layers = horiz_blocks;
 	analysis->block_stride_layers |= upload->image->state.info.layers << 16u;
+	analysis->base_xy = (upload->rect_x & 0xffffu) | ((upload->rect_y & 0xffffu) << 16u);
+	analysis->size_minus_1.x = upload->rect_width - 1u;
+	analysis->size_minus_1.y = upload->rect_height - 1u;
+
+	if (!r->use_bda)
+	{
+		if (!pgs_renderer_allocate_upload_offsets(r, analysis, upload, num_blocks, qword_blocks))
+			analysis->flags = 0;
+		return;
+	}
 
 	indirect_workgroups_offset = pgs_renderer_allocate_device_scratch(r, sizeof(uvec4), &r->buffers.device_scratch,
 	                                                                  NULL);
@@ -1528,10 +1626,6 @@ static void pgs_renderer_allocate_upload_indirection(pgs_renderer *r, pgs_textur
 	pgs_upload_set_indirection(upload, r->buffers.device_scratch.buffer, workgroups_offset,
 	                           sizeof(uvec4) + num_blocks * sizeof(uvec2), indirect, indirect_workgroups_offset);
 	pgs_renderer_push_qword_va(r, analysis->indirect_workgroups_va);
-
-	analysis->base_xy = (upload->rect_x & 0xffffu) | ((upload->rect_y & 0xffffu) << 16u);
-	analysis->size_minus_1.x = upload->rect_width - 1u;
-	analysis->size_minus_1.y = upload->rect_height - 1u;
 }
 
 void pgs_renderer_commit_cached_texture(pgs_renderer *r, uint32_t tex_info_index, int sampler_feedback)
@@ -1539,8 +1633,7 @@ void pgs_renderer_commit_cached_texture(pgs_renderer *r, uint32_t tex_info_index
 	/* (no stray flush between create_cached_texture and this) */
 	assert(r->texture_uploads.count);
 
-	/* Sampler feedback writes through buffer device addresses. */
-	if (sampler_feedback && r->use_bda && tex_info_index < PGS_MAX_TEXTURES)
+	if (sampler_feedback && r->sampler_feedback_program && tex_info_index < PGS_MAX_TEXTURES)
 	{
 		if (r->num_texture_analysis < tex_info_index + 1)
 		{
@@ -2512,11 +2605,14 @@ void pgs_renderer_flush_rendering(pgs_renderer *r, const pgs_render_pass *rp)
 		tex_info_range.size = tex_infos.padded_size;
 		if (markers)
 			pgs_begin_region(r->binning_cmd, "Texture analysis %u", rp->label_key);
-		pgs_dispatch_texture_analysis(&ctx, rp, r->shaders.sampler_feedback, r->texture_analysis,
-		                              (uint32_t)r->num_texture_analysis, &state_range, &tex_info_range);
+		pgs_dispatch_texture_analysis(&ctx, rp, r->sampler_feedback_program, r->texture_analysis,
+		                              (uint32_t)r->num_texture_analysis, &state_range, &tex_info_range,
+		                              r->use_bda ? NULL : &r->analysis_dispatches,
+		                              r->use_bda ? NULL : &r->analysis_lists);
 		if (markers)
 			granite_cmdbuf_end_region(r->binning_cmd);
 		r->num_texture_analysis = 0;
+		pgs_renderer_release_analysis_buffers(r);
 	}
 
 	/* the rendering work */

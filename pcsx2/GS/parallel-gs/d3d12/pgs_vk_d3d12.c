@@ -24,6 +24,7 @@
 #include "pgs_vk_d3d12.h"
 #include "../gs/shaders/pgs_dxil_bank.h"
 #include "../gs/shaders/pgs_dxil_read_only.h"
+#include "../gs/shaders/pgs_dxil_analysis.inc"
 #include "../Granite/util/logging.h"
 
 /* --- capacity: fixed when the device is opened -------------------------- */
@@ -980,6 +981,23 @@ static uint64_t pgs12_key_bytes(uint64_t key, const void *data, size_t size)
 
 /* --- shader modules -------------------------------------------------------- */
 
+/* The texture analysis' two modules are not in the bank: numbered after it */
+enum
+{
+	PGS12_MODULE_ANALYSIS = PGS_DXIL_MODULE_COUNT + 1,
+	PGS12_MODULE_ANALYSIS_NO16
+};
+
+static unsigned pgs12_module_by_hash(uint64_t hash)
+{
+	const uint32_t high = (uint32_t)(hash >> 32), low = (uint32_t)hash;
+	if (high == pgs_dxil_sampler_feedback_nobda_hash[0] && low == pgs_dxil_sampler_feedback_nobda_hash[1])
+		return PGS12_MODULE_ANALYSIS;
+	if (high == pgs_dxil_sampler_feedback_nobda_no16_hash[0] && low == pgs_dxil_sampler_feedback_nobda_no16_hash[1])
+		return PGS12_MODULE_ANALYSIS_NO16;
+	return pgs_dxil_bank_module_by_hash(hash);
+}
+
 /* A module is its number in the bank (and one: a handle is not null) */
 static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *info,
 	const VkAllocationCallbacks *alloc, VkShaderModule *module)
@@ -988,7 +1006,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateShaderModule(VkDevice device, 
 	(void)alloc;
 	/* (FNV-1a 64: pgs12_key_bytes) */
 	*module = PGS12_HANDLE(VkShaderModule,
-		(uintptr_t)pgs_dxil_bank_module_by_hash(pgs12_key_bytes(PGS12_KEY_SEED, info->pCode, info->codeSize)) + 1);
+		(uintptr_t)pgs12_module_by_hash(pgs12_key_bytes(PGS12_KEY_SEED, info->pCode, info->codeSize)) + 1);
 	return VK_SUCCESS;
 }
 
@@ -1365,6 +1383,14 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 	uint32_t wave = 0, i;
 
 	memset(&want, 0, sizeof(want));
+	if (module == PGS12_MODULE_ANALYSIS || module == PGS12_MODULE_ANALYSIS_NO16)
+	{
+		const int no16 = module == PGS12_MODULE_ANALYSIS_NO16;
+		code->pShaderBytecode = no16 ? pgs_dxil_sampler_feedback_nobda_no16 : pgs_dxil_sampler_feedback_nobda;
+		code->BytecodeLength = no16 ? PGS_DXIL_SAMPLER_FEEDBACK_NOBDA_NO16_SIZE : PGS_DXIL_SAMPLER_FEEDBACK_NOBDA_SIZE;
+		*key = pgs12_key_bytes(*key, (const uint8_t *)code->pShaderBytecode + 4, 16);
+		return 1;
+	}
 	if (module >= PGS_DXIL_MODULE_COUNT)
 		return 0;
 	want.module = (uint8_t)module;

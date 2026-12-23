@@ -560,7 +560,10 @@ static void pgs_enumerate_small(pgs_renderer *r, uint32_t rate, uint32_t samplin
 		granite_cmdbuf_set_program(cmd, r->shaders.qword_clear);
 		granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 		pgs_compile_list_push(small_tasks, &deferred);
-		granite_cmdbuf_set_program(cmd, r->shaders.sampler_feedback);
+	}
+	if (r->sampler_feedback_program)
+	{
+		granite_cmdbuf_set_program(cmd, r->sampler_feedback_program);
 		granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 		pgs_compile_list_push(small_tasks, &deferred);
 	}

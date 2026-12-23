@@ -353,6 +353,12 @@ remove, most-played first:
   super-sampled one without native 16-bit operations or on GCN, draw
   with the dynamic ubershader. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
+- paraLLEl-GS uploads of a texture used for one pass only the blocks
+  that are sampled (`shaders/sampler_feedback.comp`), with buffer device
+  addresses or, on D3D12, offsets. After a change to that shader, run
+  `shaders/sampler_feedback_nobda.sh`, then `tests/pgs/dxilbank.sh
+  --analysis` (its DXIL is `pgs_dxil_analysis.inc`, not in the bank);
+  `tests/pgsanalysis` holds both to the same work.
 - paraLLEl-GS feeds a frontend's temporal upscaler (DLSS, FSR, XeSS)
   on both: `parallel-gs/gs/pgs_upscaler.c` keeps and matches what is
   drawn and gives the jitter, `pgs_renderer_upscaler.c` draws the motion,

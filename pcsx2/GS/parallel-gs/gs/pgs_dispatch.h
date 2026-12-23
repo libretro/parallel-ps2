@@ -99,6 +99,8 @@ typedef struct pgs_qword_fill
 /* A texture's analysis for sampler feedback, as sampler_feedback.comp
  * reads it (std140). */
 #define PGS_TEXTURE_ANALYSIS_ENABLED_BIT 1u
+/* (without buffer device addresses, offsets: the first in the buffer of
+ * the dispatches, the others in that of the lists) */
 typedef struct pgs_texture_analysis
 {
 	VkDeviceAddress indirect_dispatch_va;
@@ -197,10 +199,12 @@ void pgs_dispatch_copy_blocks(const pgs_dispatch_ctx *ctx, const struct granite_
 
 /* Sampler feedback over @rp's primitives: the @num analyses written into
  * constant data, the pass's state vectors and texture descriptions bound
- * as triangle setup has them. */
+ * as triangle setup has them. @dispatches and @lists: what the analyses'
+ * offsets are in, NULL where they are addresses. */
 void pgs_dispatch_texture_analysis(const pgs_dispatch_ctx *ctx, const pgs_render_pass *rp,
 	struct granite_program *program, const pgs_texture_analysis *analysis, uint32_t num,
-	const pgs_buffer_range *states, const pgs_buffer_range *tex_infos);
+	const pgs_buffer_range *states, const pgs_buffer_range *tex_infos,
+	const pgs_buffer_range *dispatches, const pgs_buffer_range *lists);
 
 /* A texture's levels uploaded with @program (the super-sampled one for
  * more than one sample). 0, with nothing dispatched, for a CPU scratch

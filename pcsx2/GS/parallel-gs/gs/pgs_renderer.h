@@ -303,6 +303,10 @@ typedef struct pgs_renderer
 	pgs_upload_queue texture_uploads;
 	pgs_texture_analysis *texture_analysis; /* PGS_MAX_TEXTURES of room */
 	size_t num_texture_analysis;
+	/* sampler feedback; without buffer device addresses, the ranges of the
+	 * two buffers this pass's analyses are in (a reference each) */
+	granite_program *sampler_feedback_program;
+	pgs_buffer_range analysis_dispatches, analysis_lists;
 
 	struct
 	{

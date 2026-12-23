@@ -863,7 +863,7 @@ int main()
 					const pgs_buffer_range sr = { states_alloc.buffer, states_alloc.offset, states_alloc.padded_size };
 					const pgs_buffer_range tr = { tex_alloc.buffer, tex_alloc.offset, tex_alloc.padded_size };
 					pgs_dispatch_texture_analysis(&ctx, &rp, o.sampler_feedback, analysis,
-					                              uint32_t(o.texture_analysis.size()), &sr, &tr);
+					                              uint32_t(o.texture_analysis.size()), &sr, &tr, NULL, NULL);
 					break;
 				}
 				case 8:
