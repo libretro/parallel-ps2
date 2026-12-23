@@ -8,7 +8,8 @@ typedef uint64_t VkDeviceSize;
 struct RefUploadRing
 {
 	struct BufferHandle {};
-	enum { UPLOAD_RING_ROOMS = 64 };
+	/* (64 there: more here, as its rooms are not joined) */
+	enum { UPLOAD_RING_ROOMS = 1024 };
 	struct UploadRingRoom
 	{
 		VkDeviceSize start, end;

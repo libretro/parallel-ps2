@@ -112,10 +112,17 @@ static void pgs_scratch_ref_clear(pgs_scratch_ref *s)
 	s->size = 0;
 }
 
+/* pgs_copy_pipeline_key's bits of the source format, its lowest */
+#define PGS_COPY_KEY_SPSM 0xffu
+
 /* (the C helpers in pgs_util.c, from the renderer's structs) */
 static uint32_t pgs_copy_key(const pgs_copy_descriptor *desc)
 {
-	return pgs_copy_pipeline_key(desc->bitbltbuf.bits, desc->trxpos.bits, desc->trxreg.bits, desc->trxdir.bits);
+	const uint32_t key =
+		pgs_copy_pipeline_key(desc->bitbltbuf.bits, desc->trxpos.bits, desc->trxreg.bits, desc->trxdir.bits);
+	/* (a host transfer's pipeline does not know SPSM, whatever was left in
+	 * BITBLTBUF: pgs_dispatch_copy_vram) */
+	return desc->trxdir.desc.XDIR == HOST_TO_LOCAL ? key & ~PGS_COPY_KEY_SPSM : key;
 }
 
 static int pgs_copy_fused_nibble(const pgs_copy_descriptor *desc)
@@ -2008,6 +2015,7 @@ void pgs_renderer_copy_rr5_wrapped_depth(pgs_renderer *r, unsigned preserve)
 void pgs_renderer_copy_vram(pgs_renderer *r, const pgs_copy_descriptor *desc, const pgs_page_rect *damage_rect)
 {
 	pgs_pending_copy *copy;
+	uint8_t *ring;
 	/* The copies pending go first if this one would take them past the
 	 * limit; its own threads count towards the next batch. */
 	const uint32_t threads = desc->trxreg.desc.RRW * desc->trxreg.desc.RRH;
@@ -2038,6 +2046,21 @@ void pgs_renderer_copy_vram(pgs_renderer *r, const pgs_copy_descriptor *desc, co
 			copy->host = (uint8_t *)desc->host_data;
 			copy->offset = (VkDeviceSize)(copy->host - r->upload_ring_host);
 			copy->padded_size = desc->host_data_size;
+			granite_device_unmap_buffer_range(r->device, r->upload_ring_buffer, GRANITE_MEMORY_ACCESS_WRITE_BIT,
+			                                  copy->offset + first, desc->host_data_size - first);
+		}
+		/* Without buffer device address a dispatch reads one buffer, and
+		 * scratch comes in blocks of 64 KiB, each its own: the ring takes
+		 * these too while it has room, so they share a dispatch. */
+		else if (!r->use_bda && (ring = pgs_renderer_upload_ring_begin(r, desc->host_data_size)) != NULL)
+		{
+			pgs_renderer_upload_ring_end(r);
+			granite_buffer_retain(r->upload_ring_buffer);
+			copy->buffer = r->upload_ring_buffer;
+			copy->host = ring;
+			copy->offset = (VkDeviceSize)(ring - r->upload_ring_host);
+			copy->padded_size = desc->host_data_size;
+			memcpy(ring + first, (const uint8_t *)desc->host_data + first, desc->host_data_size - first);
 			granite_device_unmap_buffer_range(r->device, r->upload_ring_buffer, GRANITE_MEMORY_ACCESS_WRITE_BIT,
 			                                  copy->offset + first, desc->host_data_size - first);
 		}
@@ -2223,9 +2246,19 @@ void pgs_renderer_flush_transfer(pgs_renderer *r)
 	num_dispatches = pgs_copy_dispatches(copy_keys, r->use_bda ? NULL : copy_sources, num_copies, dispatch_order,
 	                                     dispatch_scratch, dispatches);
 
+	/* (the first pass reads no source: one dispatch for all that differ
+	 * only by its buffer or its format, next to each other in the order) */
 	granite_cmdbuf_begin_region(cmd, "prepare-copy", NULL);
-	for (i = 0; i < num_dispatches; i++)
-		pgs_renderer_emit_copy_vram(r, cmd, dispatch_order + dispatches[i].offset, dispatches[i].range, 1);
+	for (i = 0; i < num_dispatches;)
+	{
+		const uint32_t first = dispatches[i].offset;
+		const uint32_t key = copy_keys[dispatch_order[first]] & ~PGS_COPY_KEY_SPSM;
+		uint32_t range = 0;
+		do
+			range += dispatches[i++].range;
+		while (i < num_dispatches && (copy_keys[dispatch_order[dispatches[i].offset]] & ~PGS_COPY_KEY_SPSM) == key);
+		pgs_renderer_emit_copy_vram(r, cmd, dispatch_order + first, range, 1);
+	}
 	granite_cmdbuf_end_region(cmd);
 
 	granite_cmdbuf_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,

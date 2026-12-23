@@ -79,6 +79,18 @@ void pgs_upload_ring_end(pgs_upload_ring *ring)
 		return;
 	room->open          = 0;
 	room->release_value = ~(uint64_t)0;
+
+	/* (after another the same submission is to release: one room, so many
+	 * small transfers do not run out of them) */
+	if (ring->count > 1)
+	{
+		pgs_upload_ring_room *before = PGS_UPLOAD_RING_ROOM(ring, ring->count - 2);
+		if (before->release_value == ~(uint64_t)0 && before->end == room->start)
+		{
+			before->end = room->end;
+			ring->count--;
+		}
+	}
 }
 
 void pgs_upload_ring_release(pgs_upload_ring *ring, uint64_t value)

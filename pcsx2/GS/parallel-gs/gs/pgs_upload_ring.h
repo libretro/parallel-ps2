@@ -2,7 +2,8 @@
 
 /* The upload ring's rooms (pgs_upload_ring.c): a host buffer a host-to-
  * local transfer's packets go straight into and its copies read, one room
- * per transfer, oldest first, each kept until the submission that last
+ * per transfer (closed ones side by side that the same submission is to
+ * release are joined), oldest first, each kept until the submission that last
  * reads it is done. Offsets only: the buffer is the renderer's. */
 
 #ifndef PGS_UPLOAD_RING_H_
