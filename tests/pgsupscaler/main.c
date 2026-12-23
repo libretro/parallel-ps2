@@ -459,6 +459,61 @@ static void bench(void)
 	pgs_upscaler_free(u);
 }
 
+/* A large mesh of one state whose texture coordinates are others each
+ * frame (a reflection): none is found by them. The work is to grow with
+ * the mesh, not with its square, which took a fifth of a second a frame. */
+static void test_changing_coordinates(void)
+{
+	enum { COUNT = 12000, FRAMES = 12 };
+	pgs_upscaler *u = pgs_upscaler_new();
+	pgs_upscaler_triangle *out = (pgs_upscaler_triangle *)malloc(PGS_UPSCALER_MAX_TRIANGLES * sizeof(*out));
+	const pgs_upscaler_state s = make_state(0, 3u | (1u << 4) | (1u << 8), 0x2000, 2, 0);
+	pgs_upscaler_frame f;
+	pgs_upscaler_map m;
+	double seconds;
+	clock_t start;
+	unsigned wrong = 0;
+	int frame, i, k;
+
+	memset(&m, 0, sizeof(m));
+	m.scale_x = m.scale_y = 1.0f;
+	m.width = 640;
+	m.height = 448;
+	pgs_upscaler_configure(u, 0, 0, 8);
+	start = clock();
+	for (frame = 0; frame < FRAMES; frame++)
+	{
+		for (i = 0; i < COUNT; i++)
+		{
+			const int x = (i * 37) % 560 + frame * 3, y = (i * 91) % 400;
+			pgs_upscaler_vertex v[3];
+			int32_t jitter[2];
+			for (k = 0; k < 3; k++)
+			{
+				v[k].x = (x + (k == 1 ? 6 + i % 17 : 0)) * 16;
+				v[k].y = (y + (k == 2 ? 6 + i % 19 : 0)) * 16;
+				v[k].z = 1000u + (uint32_t)i;
+				v[k].u = (float)((i * 7 + k * 3) % 1000 + 1000 * frame);
+				v[k].v = (float)(i % 997 + k);
+				v[k].q = 1.0f;
+			}
+			pgs_upscaler_draw(u, &s, v, PGS_UPSCALER_TRIANGLE, jitter);
+		}
+		if (!pgs_upscaler_show(u, &m, 1, out, &f) || frame < 2)
+			continue;
+		for (i = 0; i < (int)f.triangles; i++)
+			if (fabs(out[i].pos[0][0] - f.jitter_x - out[i].prev[0][0] / out[i].prev[0][2] - 3.0) > 0.01)
+				wrong++;
+	}
+	seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+	printf("  %d triangles whose coordinates change: %u off, %.1f ms a frame\n", (int)COUNT, wrong,
+	       seconds * 1000.0 / FRAMES);
+	if (wrong > (FRAMES - 2) * COUNT / 50 || seconds > 1.0)
+		failures++;
+	free(out);
+	pgs_upscaler_free(u);
+}
+
 int main(int argc, char **argv)
 {
 	int mode, scale;
@@ -482,6 +537,7 @@ int main(int argc, char **argv)
 	test_rest();
 	test_factor();
 	test_lod();
+	test_changing_coordinates();
 	printf(failures ? "pgsupscaler: FAIL: %u\n" : "pgsupscaler: matcher ok (%u)\n", failures);
 	return failures != 0;
 }

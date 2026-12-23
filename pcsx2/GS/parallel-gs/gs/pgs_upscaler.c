@@ -23,6 +23,8 @@
 #define PGS_UPS_BUCKETS 16384u
 /* Primitives with the same texture coordinates looked at for a match */
 #define PGS_UPS_CANDIDATES 16
+/* and how many of a bucket are passed over to find them */
+#define PGS_UPS_STEPS 64
 /* Farther than this in a frame, in native pixels, nothing is the same
  * thing */
 #define PGS_UPS_FAR 128.0f
@@ -611,20 +613,30 @@ static int pgs_ups_same_shape(const pgs_ups_prev *q, const pgs_ups_prev *p)
 	return 1;
 }
 
-/* The nearest to @p of the primitives of the frame before in a bucket,
- * from @i on, that are its by @by_state: those of its state and shape,
- * else those with its texture coordinates */
-static uint32_t pgs_ups_nearest(const pgs_upscaler *u, const pgs_ups_prev *p, uint32_t i, int by_state, float move_x,
+/* The nearest to @p of the primitives of the frame before in the bucket
+ * @link heads that are its by @by_state: those of its state and shape,
+ * else those with its texture coordinates. Those claimed leave the
+ * bucket as they are met, and only so many of the rest are looked at: a
+ * mesh of one state is thousands, and each of its primitives asks. */
+static uint32_t pgs_ups_nearest(pgs_upscaler *u, const pgs_ups_prev *p, uint32_t *link, int by_state, float move_x,
 	float move_y, const float *far_xy)
 {
-	uint32_t best = PGS_UPS_NONE, looked;
+	uint32_t best = PGS_UPS_NONE, looked = 0, steps = 0;
 	float best_distance = 0.0f;
-	for (looked = 0; i != PGS_UPS_NONE && looked < PGS_UPS_CANDIDATES;
-	     i = by_state ? u->prev[i].next_state : u->prev[i].next_key)
+	while (*link != PGS_UPS_NONE && looked < PGS_UPS_CANDIDATES && steps < PGS_UPS_STEPS)
 	{
-		const pgs_ups_prev *q = &u->prev[i];
+		const uint32_t i = *link;
+		pgs_ups_prev *q = &u->prev[i];
+		uint32_t *next = by_state ? &q->next_state : &q->next_key;
 		float distance;
-		if (q->state != p->state || q->claimed || (by_state ? !pgs_ups_same_shape(q, p) : q->key != p->key))
+		if (q->claimed)
+		{
+			*link = *next;
+			continue;
+		}
+		link = next;
+		steps++;
+		if (q->state != p->state || (by_state ? !pgs_ups_same_shape(q, p) : q->key != p->key))
 			continue;
 		looked++;
 		distance = pgs_ups_distance(q, p, move_x, move_y, far_xy);
@@ -637,17 +649,46 @@ static uint32_t pgs_ups_nearest(const pgs_upscaler *u, const pgs_ups_prev *p, ui
 	return best;
 }
 
+/* The one of the frame before that @p is where a mesh is drawn in the
+ * same order again: the one after the @last match, moved about as that
+ * was, or without one the first of its state left. PGS_UPS_NONE: it is
+ * not that one. */
+static uint32_t pgs_ups_in_order(pgs_upscaler *u, const pgs_ups_prev *p, uint32_t last, float move_x, float move_y,
+	const float *far_xy)
+{
+	/* (three corners, each off by a sixteenth of the farthest) */
+	const float room = (far_xy[0] * far_xy[0] + far_xy[1] * far_xy[1]) * (3.0f / 256.0f);
+	const pgs_ups_prev *q;
+	uint32_t *head = &u->state_heads[p->state & (PGS_UPS_BUCKETS - 1)];
+	uint32_t i = last + 1;
+	float distance;
+	if (last == PGS_UPS_NONE)
+	{
+		while (*head != PGS_UPS_NONE && u->prev[*head].claimed)
+			*head = u->prev[*head].next_state;
+		i = *head;
+		move_x = move_y = 0.0f;
+	}
+	if (i >= u->num_prev)
+		return PGS_UPS_NONE;
+	q = &u->prev[i];
+	if (q->state != p->state || q->claimed || !pgs_ups_same_shape(q, p))
+		return PGS_UPS_NONE;
+	distance = pgs_ups_distance(q, p, move_x, move_y, far_xy);
+	return distance >= 0.0f && distance < room ? i : PGS_UPS_NONE;
+}
+
 /* The primitive of the frame before with @p's texture coordinates
  * (PGS_UPS_NONE: none): the one after the @last match when it is, else
  * the nearest of them */
-static uint32_t pgs_ups_match(const pgs_upscaler *u, const pgs_ups_prev *p, uint32_t last, float move_x, float move_y,
+static uint32_t pgs_ups_match(pgs_upscaler *u, const pgs_ups_prev *p, uint32_t last, float move_x, float move_y,
 	const float *far_xy)
 {
 	const uint32_t next = last + 1;
 	if (last != PGS_UPS_NONE && next < u->num_prev && u->prev[next].key == p->key && u->prev[next].state == p->state &&
 	    !u->prev[next].claimed && pgs_ups_distance(&u->prev[next], p, 0.0f, 0.0f, far_xy) >= 0.0f)
 		return next;
-	return pgs_ups_nearest(u, p, u->key_heads[p->key & (PGS_UPS_BUCKETS - 1)], 0, move_x, move_y, far_xy);
+	return pgs_ups_nearest(u, p, &u->key_heads[p->key & (PGS_UPS_BUCKETS - 1)], 0, move_x, move_y, far_xy);
 }
 
 /* @cur the frame before, for the next */
@@ -837,7 +878,7 @@ static void pgs_ups_build(pgs_upscaler *u, const pgs_ups_store *shown, const pgs
 	const float layer_scale = 1.0f / (float)most;
 	const int still = shown->serial == u->shown_serial;
 	float far_xy[2], move_x = 0.0f, move_y = 0.0f, cleared = 0.0f;
-	uint32_t num_cur, at = 0, ahead = 0, last_state = 0, layer = 0, i;
+	uint32_t num_cur, at = 0, ahead = 0, last = PGS_UPS_NONE, last_state = 0, layer = 0, i;
 	/* whether there is a primitive before to go by, and whether it was
 	 * matched by its texture coordinates */
 	int moved = 0, by_key = 0, drawn = 0;
@@ -912,8 +953,11 @@ static void pgs_ups_build(pgs_upscaler *u, const pgs_ups_store *shown, const pgs
 				}
 				if (!neighbour)
 				{
-					const uint32_t match = pgs_ups_nearest(u, c, u->state_heads[c->state & (PGS_UPS_BUCKETS - 1)], 1,
-					                                       0.0f, 0.0f, far_xy);
+					uint32_t match = pgs_ups_in_order(u, c, moved && last_state == c->state ? last : PGS_UPS_NONE,
+					                                  move_x, move_y, far_xy);
+					if (match == PGS_UPS_NONE)
+						match = pgs_ups_nearest(u, c, &u->state_heads[c->state & (PGS_UPS_BUCKETS - 1)], 1, 0.0f, 0.0f,
+						                        far_xy);
 					if (match != PGS_UPS_NONE)
 					{
 						q = &u->prev[match];
@@ -925,6 +969,7 @@ static void pgs_ups_build(pgs_upscaler *u, const pgs_ups_store *shown, const pgs
 			if (q)
 			{
 				moved = 1;
+				last = (uint32_t)(q - u->prev);
 				last_state = c->state;
 				pgs_ups_move(c, q, &move_x, &move_y);
 			}
