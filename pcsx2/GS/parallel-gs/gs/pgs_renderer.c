@@ -203,6 +203,11 @@ uint32_t pgs_renderer_max_super_sampling(const pgs_renderer *r)
 		max_ssaa = 16;
 	if (granite_device_supports_subgroup_size_log2(r->device, 1, 5, 6, VK_SHADER_STAGE_COMPUTE_BIT))
 		max_ssaa = 32;
+	/* The shaders have local memory with its samples' copies bound whole:
+	 * no more samples than make it as large as a binding may be. */
+	while (max_ssaa > 1 &&
+	       pgs_vram_buffer_size(r->vram_size, max_ssaa) > r->device->gpu_props.limits.maxStorageBufferRange)
+		max_ssaa >>= 1;
 	return max_ssaa;
 }
 
