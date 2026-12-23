@@ -41,9 +41,14 @@
 #define PGS12_SAMPLER_DESCRIPTORS 2048    /* a sampler heap's most */
 #define PGS12_SAMPLER_RUNS 128            /* different sets of samplers bound */
 #define PGS12_MAX_SET_SAMPLERS 4
+#define PGS12_MAX_SET_CBVS 4              /* a set's constant buffers in the root signature */
+#define PGS12_MAX_ROOT_WORDS 64           /* a root signature's most */
 #define PGS12_MAX_BARRIERS 64             /* gathered before they are recorded */
 #define PGS12_MAX_LISTS 32                /* in one ExecuteCommandLists call */
 #define PGS12_NAME_LOCKS 64
+/* a root signature's: the push constants, and each set's constant buffers,
+ * table and samplers */
+#define PGS12_MAX_ROOT_PARAMS (1 + PGS12_MAX_SETS * (PGS12_MAX_SET_CBVS + 2))
 
 /* (the registers the bank's modules are built with, pgs_dxil_conv.c) */
 #define PGS12_PUSH_SPACE 30u
@@ -190,6 +195,8 @@ typedef struct pgs12_set_binding
 	uint8_t type;          /* VkDescriptorType */
 	uint8_t has_sampler;
 	uint8_t sampler_slot;
+	int8_t root_cbv;       /* a constant buffer's place among the set's in
+	                        * the root signature, or -1: in the table */
 	uint32_t count;
 	uint32_t slot;         /* its first descriptor in the table; a storage
 	                        * buffer's SRVs follow its UAVs */
@@ -200,6 +207,7 @@ typedef struct pgs12_set_layout
 	pgs12_set_binding bindings[PGS12_MAX_BINDINGS];
 	uint32_t table_count;
 	uint32_t sampler_count;
+	uint32_t root_cbv_count;
 } pgs12_set_layout;
 
 typedef struct pgs12_pipeline_layout
@@ -210,6 +218,7 @@ typedef struct pgs12_pipeline_layout
 	int8_t param_push;
 	int8_t param_table[PGS12_MAX_SETS];
 	int8_t param_samplers[PGS12_MAX_SETS];
+	int8_t param_cbvs[PGS12_MAX_SETS]; /* the set's first, the others after */
 	uint64_t key; /* of the root signature, for the pipeline cache */
 } pgs12_pipeline_layout;
 
@@ -238,6 +247,7 @@ typedef struct pgs12_set
 	unsigned num_needs;
 	pgs12_set_need needs[PGS12_MAX_BINDINGS];
 	const pgs12_sampler *samplers[PGS12_MAX_SET_SAMPLERS];
+	D3D12_GPU_VIRTUAL_ADDRESS root_cbvs[PGS12_MAX_SET_CBVS];
 } pgs12_set;
 
 typedef struct pgs12_pool
@@ -375,6 +385,8 @@ typedef struct pgs12_device
 
 	ID3D12CommandSignature *dispatch_signature;
 	/* fills, and copies within a buffer */
+	/* version 1.1's, or NULL: a runtime or a driver without it */
+	PFN_D3D12_SERIALIZE_VERSIONED_ROOT_SIGNATURE serialize_root;
 	ID3D12RootSignature *ops_root;
 	ID3D12PipelineState *ops_pipeline;
 
@@ -1043,6 +1055,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorSetLayout(VkDevice d
 		b->type = (uint8_t)from->descriptorType;
 		b->count = from->descriptorCount;
 		b->slot = l->table_count;
+		b->root_cbv = -1;
+		if (from->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && b->count == 1 &&
+			l->root_cbv_count < PGS12_MAX_SET_CBVS)
+		{
+			b->root_cbv = (int8_t)l->root_cbv_count++;
+			continue;
+		}
 		if (from->descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER ||
 			from->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
 		{
@@ -1074,19 +1093,31 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_DestroyDescriptorSetLayout(VkDevice devi
 	free(PGS12_PTR(pgs12_set_layout, layout));
 }
 
-static void pgs12_range(D3D12_DESCRIPTOR_RANGE *range, D3D12_DESCRIPTOR_RANGE_TYPE type, uint32_t count,
-	unsigned binding, unsigned space, uint32_t slot)
+/* What a root signature of version 1.1 says of a range: its descriptors
+ * stay as they are once a table with them is set, as Vulkan asks of a set,
+ * so the driver may take them up then instead of at each access. (What
+ * they are of may still change; accesses past a buffer's end stay
+ * harmless.) The textures of an array are written while others of it are
+ * in use, and of a storage buffer's SRVs most are not written at all. */
+#define PGS12_RANGE_KEPT ((D3D12_DESCRIPTOR_RANGE_FLAGS)(0x10000 | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE))
+#define PGS12_RANGE_VOLATILE ((D3D12_DESCRIPTOR_RANGE_FLAGS)(D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | \
+	D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE))
+#define PGS12_RANGE_SAMPLERS D3D12_DESCRIPTOR_RANGE_FLAG_NONE
+
+static void pgs12_range(D3D12_DESCRIPTOR_RANGE1 *range, D3D12_DESCRIPTOR_RANGE_TYPE type,
+	D3D12_DESCRIPTOR_RANGE_FLAGS flags, uint32_t count, unsigned binding, unsigned space, uint32_t slot)
 {
 	range->RangeType = type;
 	range->NumDescriptors = count;
 	range->BaseShaderRegister = binding;
 	range->RegisterSpace = space;
+	range->Flags = flags;
 	range->OffsetInDescriptorsFromTableStart = slot;
 }
 
 /* @set's ranges, as many as are returned: its table's, or its samplers' */
 static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, int samplers,
-	D3D12_DESCRIPTOR_RANGE *ranges)
+	D3D12_DESCRIPTOR_RANGE1 *ranges)
 {
 	unsigned n = 0, binding;
 	for (binding = 0; binding < PGS12_MAX_BINDINGS; binding++)
@@ -1097,7 +1128,8 @@ static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, i
 		if (samplers)
 		{
 			if (b->has_sampler)
-				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, b->count, binding, set, b->sampler_slot);
+				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, PGS12_RANGE_SAMPLERS, b->count, binding, set,
+				            b->sampler_slot);
 			continue;
 		}
 		switch (b->type)
@@ -1105,22 +1137,25 @@ static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, i
 		case VK_DESCRIPTOR_TYPE_SAMPLER:
 			break;
 		case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_CBV, b->count, binding, set, b->slot);
+			if (b->root_cbv < 0)
+				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_CBV, PGS12_RANGE_VOLATILE, b->count, binding, set, b->slot);
 			break;
 		case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, b->count, binding, set, b->slot);
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, b->count, binding, set, b->slot + b->count);
+			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, PGS12_RANGE_KEPT, b->count, binding, set, b->slot);
+			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PGS12_RANGE_VOLATILE, b->count, binding, set,
+			            b->slot + b->count);
 			break;
 		case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, b->count, binding, set, b->slot);
+			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, PGS12_RANGE_KEPT, b->count, binding, set, b->slot);
 			break;
 		default:
-			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, b->count, binding, set, b->slot);
+			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, b->count > 1 ? PGS12_RANGE_VOLATILE : PGS12_RANGE_KEPT,
+			            b->count, binding, set, b->slot);
 			/* The textures of an array of them are read as 2D and as 2D
 			 * arrays, which the bank's modules declare in two spaces: the
 			 * same descriptors in both. */
 			if (b->count > 1)
-				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, b->count, binding,
+				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PGS12_RANGE_VOLATILE, b->count, binding,
 				            PGS12_ARRAY_ALIAS_SPACE, b->slot);
 			break;
 		}
@@ -1140,13 +1175,77 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_DestroyPipelineLayout(VkDevice device, V
 	free(l);
 }
 
+/* @desc as version 1.0 has it: the same without the flags */
+static HRESULT pgs12_serialize_root_1_0(const D3D12_ROOT_SIGNATURE_DESC1 *desc, ID3DBlob **blob, ID3DBlob **errors)
+{
+	D3D12_ROOT_PARAMETER params[PGS12_MAX_ROOT_PARAMS];
+	D3D12_ROOT_SIGNATURE_DESC old;
+	D3D12_DESCRIPTOR_RANGE *ranges =
+		(D3D12_DESCRIPTOR_RANGE *)calloc(PGS12_MAX_SETS * PGS12_MAX_BINDINGS * 3, sizeof(*ranges));
+	unsigned i, k, n = 0;
+	HRESULT hr;
+	if (!ranges)
+		return E_OUTOFMEMORY;
+	memset(params, 0, sizeof(params));
+	memset(&old, 0, sizeof(old));
+	for (i = 0; i < desc->NumParameters; i++)
+	{
+		const D3D12_ROOT_PARAMETER1 *from = &desc->pParameters[i];
+		params[i].ParameterType = from->ParameterType;
+		params[i].ShaderVisibility = from->ShaderVisibility;
+		if (from->ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+		{
+			params[i].DescriptorTable.NumDescriptorRanges = from->DescriptorTable.NumDescriptorRanges;
+			params[i].DescriptorTable.pDescriptorRanges = &ranges[n];
+			for (k = 0; k < from->DescriptorTable.NumDescriptorRanges; k++, n++)
+			{
+				const D3D12_DESCRIPTOR_RANGE1 *range = &from->DescriptorTable.pDescriptorRanges[k];
+				ranges[n].RangeType = range->RangeType;
+				ranges[n].NumDescriptors = range->NumDescriptors;
+				ranges[n].BaseShaderRegister = range->BaseShaderRegister;
+				ranges[n].RegisterSpace = range->RegisterSpace;
+				ranges[n].OffsetInDescriptorsFromTableStart = range->OffsetInDescriptorsFromTableStart;
+			}
+		}
+		else if (from->ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
+			params[i].Constants = from->Constants;
+		else
+		{
+			params[i].Descriptor.ShaderRegister = from->Descriptor.ShaderRegister;
+			params[i].Descriptor.RegisterSpace = from->Descriptor.RegisterSpace;
+		}
+	}
+	old.NumParameters = desc->NumParameters;
+	old.pParameters = params;
+	old.Flags = desc->Flags;
+	hr = D3D12SerializeRootSignature(&old, D3D_ROOT_SIGNATURE_VERSION_1, blob, errors);
+	free(ranges);
+	return hr;
+}
+
 /* A root signature from its description, and its key. NULL: refused. */
-static ID3D12RootSignature *pgs12_root_signature(pgs12_device *d, const D3D12_ROOT_SIGNATURE_DESC *desc, uint64_t *key)
+static ID3D12RootSignature *pgs12_root_signature(pgs12_device *d, const D3D12_ROOT_SIGNATURE_DESC1 *desc, uint64_t *key)
 {
 	ID3D12RootSignature *root = NULL;
 	ID3DBlob *blob = NULL, *errors = NULL;
-	/* (version 1.0: its descriptors may be written after they are bound) */
-	if (SUCCEEDED(D3D12SerializeRootSignature(desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
+	HRESULT hr = E_FAIL;
+	if (d->serialize_root)
+	{
+		D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned;
+		memset(&versioned, 0, sizeof(versioned));
+		versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+		versioned.Desc_1_1 = *desc;
+		hr = d->serialize_root(&versioned, &blob, &errors);
+		if (FAILED(hr))
+		{
+			pgs12_release(blob);
+			pgs12_release(errors);
+			blob = errors = NULL;
+		}
+	}
+	if (FAILED(hr))
+		hr = pgs12_serialize_root_1_0(desc, &blob, &errors);
+	if (SUCCEEDED(hr))
 	{
 		if (key)
 			*key = pgs12_key_bytes(PGS12_KEY_SEED, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob));
@@ -1164,10 +1263,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 {
 	pgs12_device *d = PGS12_PTR(pgs12_device, device);
 	pgs12_pipeline_layout *l;
-	D3D12_ROOT_PARAMETER params[1 + PGS12_MAX_SETS * 2];
-	D3D12_DESCRIPTOR_RANGE *ranges;
-	D3D12_ROOT_SIGNATURE_DESC desc;
-	unsigned num_params = 0, num_ranges = 0, set, samplers;
+	D3D12_ROOT_PARAMETER1 params[PGS12_MAX_ROOT_PARAMS];
+	D3D12_DESCRIPTOR_RANGE1 *ranges;
+	D3D12_ROOT_SIGNATURE_DESC1 desc;
+	unsigned num_params = 0, num_ranges = 0, words, binding, set, samplers;
 	uint32_t push_bytes = 0, i;
 	(void)alloc;
 
@@ -1180,7 +1279,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	}
 	l = (pgs12_pipeline_layout *)calloc(1, sizeof(*l));
-	ranges = (D3D12_DESCRIPTOR_RANGE *)calloc(PGS12_MAX_SETS * PGS12_MAX_BINDINGS * 3, sizeof(*ranges));
+	ranges = (D3D12_DESCRIPTOR_RANGE1 *)calloc(PGS12_MAX_SETS * PGS12_MAX_BINDINGS * 3, sizeof(*ranges));
 	if (!l || !ranges)
 	{
 		free(l);
@@ -1190,6 +1289,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 	memset(params, 0, sizeof(params));
 	memset(l->param_table, -1, sizeof(l->param_table));
 	memset(l->param_samplers, -1, sizeof(l->param_samplers));
+	memset(l->param_cbvs, -1, sizeof(l->param_cbvs));
 	l->param_push = -1;
 	l->set_count = info->setLayoutCount;
 	if (push_bytes)
@@ -1199,6 +1299,31 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 		params[num_params].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
 		params[num_params].Constants.RegisterSpace = PGS12_PUSH_SPACE;
 		params[num_params++].Constants.Num32BitValues = l->push_words;
+	}
+	words = l->push_words;
+	/* The constant buffers' addresses right in the root signature: drivers
+	 * read constants from there as from a buffer bound, NVIDIA's from its
+	 * constant cache's own slots, but one behind a table as any memory.
+	 * Nothing writes one while a dispatch reads it. */
+	for (set = 0; set < info->setLayoutCount; set++)
+	{
+		const pgs12_set_layout *from = PGS12_PTR(pgs12_set_layout, info->pSetLayouts[set]);
+		if (!from || !from->root_cbv_count)
+			continue;
+		l->param_cbvs[set] = (int8_t)num_params;
+		for (binding = 0; binding < PGS12_MAX_BINDINGS; binding++)
+		{
+			D3D12_ROOT_PARAMETER1 *param;
+			if (!from->bindings[binding].used || from->bindings[binding].root_cbv < 0)
+				continue;
+			param = &params[num_params + (unsigned)from->bindings[binding].root_cbv];
+			param->ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			param->Descriptor.ShaderRegister = binding;
+			param->Descriptor.RegisterSpace = set;
+			param->Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
+			words += 2;
+		}
+		num_params += from->root_cbv_count;
 	}
 	for (set = 0; set < info->setLayoutCount; set++)
 	{
@@ -1213,8 +1338,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreatePipelineLayout(VkDevice device
 			params[num_params].DescriptorTable.NumDescriptorRanges = n;
 			params[num_params++].DescriptorTable.pDescriptorRanges = &ranges[num_ranges];
 			num_ranges += n;
+			words++;
 		}
 	}
+	if (words > PGS12_MAX_ROOT_WORDS)
+		pgs12_refuse("a pipeline layout past a root signature's 64 words");
 	memset(&desc, 0, sizeof(desc));
 	desc.NumParameters = num_params;
 	desc.pParameters = params;
@@ -1727,6 +1855,13 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 	const D3D12_CPU_DESCRIPTOR_HANDLE at = pgs12_cpu_at(d, set->base + b->slot);
 	pgs12_buffer *buffer = PGS12_PTR(pgs12_buffer, info->buffer);
 	UINT64 range;
+	if (b->root_cbv >= 0)
+	{
+		set->root_cbvs[b->root_cbv] = buffer ? buffer->va + info->offset : 0;
+		if (buffer)
+			pgs12_set_needs(set, buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, binding);
+		return;
+	}
 	if (!buffer)
 	{
 		/* Nothing bound there: a null view, as resource binding tier 2 wants
@@ -1789,12 +1924,32 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 	pgs12_set_needs(set, buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, binding);
 }
 
+/* A null view, where nothing is bound: a table's descriptors are all to
+ * be valid once it is set. */
+static void pgs12_write_nothing(pgs12_device *d, D3D12_SRV_DIMENSION dimension, D3D12_CPU_DESCRIPTOR_HANDLE at)
+{
+	D3D12_SHADER_RESOURCE_VIEW_DESC none;
+	memset(&none, 0, sizeof(none));
+	none.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	none.ViewDimension = dimension;
+	none.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	if (dimension == D3D12_SRV_DIMENSION_TEXTURE2D)
+		none.Texture2D.MipLevels = 1;
+	else
+		none.Buffer.NumElements = 1;
+	ID3D12Device_CreateShaderResourceView(d->dev, NULL, &none, at);
+}
+
 static void pgs12_write_view(pgs12_device *d, pgs12_set *set, uint32_t binding, VkBufferView handle)
 {
 	const pgs12_buffer_view *v = PGS12_PTR(pgs12_buffer_view, handle);
 	D3D12_SHADER_RESOURCE_VIEW_DESC view;
 	if (!v)
+	{
+		pgs12_write_nothing(d, D3D12_SRV_DIMENSION_BUFFER,
+			pgs12_cpu_at(d, set->base + set->layout->bindings[binding].slot));
 		return;
+	}
 	memset(&view, 0, sizeof(view));
 	view.Format = v->format;
 	view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
@@ -1817,8 +1972,22 @@ static void pgs12_write_image(pgs12_device *d, pgs12_set *set, uint32_t binding,
 	const D3D12_CPU_DESCRIPTOR_HANDLE at = pgs12_cpu_at(d, set->base + b->slot + element);
 	if (b->has_sampler)
 		set->samplers[b->sampler_slot + element] = PGS12_PTR(pgs12_sampler, info->sampler);
-	if (b->type == VK_DESCRIPTOR_TYPE_SAMPLER || !v)
+	if (b->type == VK_DESCRIPTOR_TYPE_SAMPLER)
 		return;
+	if (!v && b->type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+	{
+		pgs12_write_nothing(d, D3D12_SRV_DIMENSION_TEXTURE2D, at);
+		return;
+	}
+	if (!v)
+	{
+		D3D12_UNORDERED_ACCESS_VIEW_DESC none;
+		memset(&none, 0, sizeof(none));
+		none.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		none.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+		ID3D12Device_CreateUnorderedAccessView(d->dev, NULL, NULL, &none, at);
+		return;
+	}
 	if (b->type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
 	{
 		D3D12_UNORDERED_ACCESS_VIEW_DESC view;
@@ -2266,8 +2435,16 @@ static int pgs12_flush(pgs12_command_buffer *cb, unsigned point)
 	{
 		const pgs12_set *s = cb->bound[point].sets[set];
 		D3D12_GPU_DESCRIPTOR_HANDLE h;
+		uint32_t k;
 		if (!s || !(cb->bound[point].dirty_sets & (1u << set)))
 			continue;
+		for (k = 0; l->param_cbvs[set] >= 0 && k < s->layout->root_cbv_count; k++)
+			if (point)
+				ID3D12GraphicsCommandList_SetComputeRootConstantBufferView(cb->list, (UINT)l->param_cbvs[set] + k,
+					s->root_cbvs[k]);
+			else
+				ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cb->list, (UINT)l->param_cbvs[set] + k,
+					s->root_cbvs[k]);
 		if (l->param_table[set] >= 0)
 		{
 			h.ptr = d->heap_gpu + (UINT64)s->base * d->heap_step;
@@ -3146,6 +3323,8 @@ static int pgs12_device_features(pgs12_device *d)
 	D3D12_FEATURE_DATA_D3D12_OPTIONS4 options4;
 	D3D12_FEATURE_DATA_ARCHITECTURE architecture;
 	D3D12_FEATURE_DATA_SHADER_MODEL model;
+	D3D12_FEATURE_DATA_ROOT_SIGNATURE root;
+	HMODULE runtime;
 	pgs12_options16 options16;
 	static const unsigned models[4] = { 0x66, 0x65, 0x62, 0x60 };
 	unsigned i, highest = 0;
@@ -3166,6 +3345,13 @@ static int pgs12_device_features(pgs12_device *d)
 			highest = (unsigned)model.HighestShaderModel;
 	}
 	d->uma = architecture.UMA && architecture.CacheCoherentUMA;
+	/* (asked of the runtime by name: Windows 10's first had none) */
+	root.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_1;
+	runtime = GetModuleHandleA("d3d12.dll");
+	if (runtime && SUCCEEDED(ID3D12Device_CheckFeatureSupport(d->dev, D3D12_FEATURE_ROOT_SIGNATURE, &root,
+			sizeof(root))) && root.HighestVersion >= D3D_ROOT_SIGNATURE_VERSION_1_1)
+		d->serialize_root = (PFN_D3D12_SERIALIZE_VERSIONED_ROOT_SIGNATURE)GetProcAddress(runtime,
+			"D3D12SerializeVersionedRootSignature");
 	memset(&options16, 0, sizeof(options16));
 	d->upload_heap = !d->uma &&
 		SUCCEEDED(ID3D12Device_CheckFeatureSupport(d->dev, PGS12_FEATURE_OPTIONS16, &options16, sizeof(options16))) &&
@@ -3304,14 +3490,15 @@ static int pgs12_device_ops(pgs12_device *d)
 {
 	const pgs_dxil_entry *e = pgs_dxil_bank_entries();
 	D3D12_COMPUTE_PIPELINE_STATE_DESC desc;
-	D3D12_ROOT_SIGNATURE_DESC root;
-	D3D12_ROOT_PARAMETER params[2];
+	D3D12_ROOT_SIGNATURE_DESC1 root;
+	D3D12_ROOT_PARAMETER1 params[2];
 	unsigned i;
 	memset(params, 0, sizeof(params));
 	params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
 	params[0].Constants.RegisterSpace = PGS12_PUSH_SPACE;
 	params[0].Constants.Num32BitValues = 4;
 	params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+	params[1].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
 	memset(&root, 0, sizeof(root));
 	root.NumParameters = 2;
 	root.pParameters = params;
@@ -3402,9 +3589,11 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 		pgs_log(3, "D3D12: the device refused what paraLLEl-GS starts with.\n");
 		goto refused;
 	}
-	pgs_log(1, "D3D12: %s, waves of %u to %u lanes, %s16-bit operations, %s.\n", d->props.deviceName,
+	pgs_log(1, "D3D12: %s, waves of %u to %u lanes, %s16-bit operations, %s, root signatures 1.%d.\n",
+	        d->props.deviceName,
 	        (unsigned)d->wave_min, (unsigned)d->wave_max, d->native_16bit ? "" : "no ",
-	        d->uma ? "one memory" : d->upload_heap ? "GPU upload heaps" : "no GPU upload heaps");
+	        d->uma ? "one memory" : d->upload_heap ? "GPU upload heaps" : "no GPU upload heaps",
+	        d->serialize_root ? 1 : 0);
 	return 1;
 
 refused:
