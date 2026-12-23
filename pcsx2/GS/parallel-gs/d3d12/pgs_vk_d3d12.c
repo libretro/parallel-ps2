@@ -23,6 +23,7 @@
 
 #include "pgs_vk_d3d12.h"
 #include "../gs/shaders/pgs_dxil_bank.h"
+#include "pgs_dxil_template.h"
 #include "../gs/shaders/pgs_dxil_read_only.h"
 #include "../gs/shaders/pgs_dxil_analysis.inc"
 #include "../Granite/util/logging.h"
@@ -335,6 +336,7 @@ typedef struct pgs12_device
 	int uma;
 
 	uint8_t *bank; /* the DXIL bank, decoded */
+	uint8_t *templates; /* the variant templates, decoded; NULL: none */
 
 	/* What the waves are: one size (wave_class the bank's builds for it), or
 	 * several, asked for with Shader Model 6.6's WaveSize */
@@ -1318,9 +1320,10 @@ static void pgs12_pipeline_name(uint64_t key, WCHAR text[17])
 }
 
 /* The pipeline @desc describes, out of the cache or made, and then in the
- * cache; NULL: the device refused it. Any thread. */
+ * cache; NULL: the device refused it, or @load_only and the cache has not got
+ * it. Any thread. */
 static ID3D12PipelineState *pgs12_pipeline_state(pgs12_device *d, pgs12_pipeline_cache *c, uint64_t key, int compute,
-	const void *desc)
+	const void *desc, int load_only)
 {
 	ID3D12PipelineState *state = NULL;
 	WCHAR name[17];
@@ -1343,6 +1346,8 @@ static ID3D12PipelineState *pgs12_pipeline_state(pgs12_device *d, pgs12_pipeline
 			}
 		}
 	}
+	if (load_only)
+		return NULL;
 	hr = compute ? ID3D12Device_CreateComputePipelineState(d->dev, (const D3D12_COMPUTE_PIPELINE_STATE_DESC *)desc,
 			&pgs12_iid_pipeline_state, (void **)&state) :
 		ID3D12Device_CreateGraphicsPipelineState(d->dev, (const D3D12_GRAPHICS_PIPELINE_STATE_DESC *)desc,
@@ -1436,6 +1441,52 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 	return 1;
 }
 
+/* A shading variant the bank has not got, made from the dynamic ubershader's
+ * template for its waves, rate and VRAM size (pgs_dxil_template.h): the DXIL
+ * in @code, to be freed, and its key; 0 when @stage is not one. */
+static uint8_t *pgs12_variant_code(const pgs12_device *d, const VkPipelineShaderStageCreateInfo *stage,
+	unsigned module, D3D12_SHADER_BYTECODE *code, uint64_t *key)
+{
+	const VkSpecializationInfo *spec = stage->pSpecializationInfo;
+	const VkBaseInStructure *chain;
+	uint32_t value[8], values[5], wave = 0, i, set = 0;
+	unsigned wave_class = (unsigned)d->wave_class;
+	uint8_t *built;
+	size_t size = 0;
+
+	if (!d->templates || !spec ||
+		(module != PGS_DXIL_UBERSHADER_0_0 && module != PGS_DXIL_UBERSHADER_NO16_0_0))
+		return NULL;
+	for (chain = (const VkBaseInStructure *)stage->pNext; chain; chain = chain->pNext)
+		if (chain->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO)
+			wave = ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)chain)->requiredSubgroupSize;
+	if (wave_class == PGS_DXIL_WAVE_ANY && wave)
+		wave_class = wave == 64 ? PGS_DXIL_WAVE_SIZE_64 : PGS_DXIL_WAVE_SIZE_32;
+	for (i = 0; i < spec->mapEntryCount; i++)
+	{
+		const VkSpecializationMapEntry *entry = &spec->pMapEntries[i];
+		if (entry->constantID > 7 || entry->size != 4)
+			return NULL;
+		set |= 1u << entry->constantID;
+		memcpy(&value[entry->constantID], (const uint8_t *)spec->pData + entry->offset, 4);
+	}
+	if (set != 0xffu)
+		return NULL;
+	values[0] = value[2];
+	values[1] = value[3];
+	values[2] = value[5];
+	values[3] = value[6];
+	values[4] = value[7];
+	built = pgs_dxil_template_build(d->templates, module == PGS_DXIL_UBERSHADER_NO16_0_0, wave_class,
+		value[0], value[1], value[4], values, &size);
+	if (!built)
+		return NULL;
+	code->pShaderBytecode = built;
+	code->BytecodeLength = size;
+	*key = pgs12_key_bytes(*key, built + 4, 16);
+	return built;
+}
+
 static VKAPI_ATTR void VKAPI_CALL pgs12_DestroyPipeline(VkDevice device, VkPipeline pipeline,
 	const VkAllocationCallbacks *alloc)
 {
@@ -1459,6 +1510,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateComputePipelines(VkDevice devi
 	uint64_t key = layout->key;
 	const unsigned module = pgs12_stage_module(&infos->stage);
 	unsigned set, binding;
+	uint8_t *built = NULL;
+	int load_only = 0;
 	(void)alloc;
 
 	*pipelines = VK_NULL_HANDLE;
@@ -1466,14 +1519,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateComputePipelines(VkDevice devi
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	memset(&desc, 0, sizeof(desc));
 	desc.pRootSignature = layout->root;
-	if (!pgs12_stage_code(d, &infos->stage, module, &desc.CS, &key))
+	if (!pgs12_stage_code(d, &infos->stage, module, &desc.CS, &key) &&
+		!(built = pgs12_variant_code(d, &infos->stage, module, &desc.CS, &key)))
 	{
 		retro_atomic_fetch_add_int(&d->counts[3], 1);
 		return VK_PIPELINE_COMPILE_REQUIRED;
 	}
+	/* (a template's module takes the driver a while: not for a caller that
+	 * will not wait, unless the cache has it) */
+	if (built)
+		load_only = (infos->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
 	p = (pgs12_pipeline *)calloc(1, sizeof(*p));
 	if (!p)
+	{
+		free(built);
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
 	p->layout = layout;
 	p->read_only_set = p->read_only_binding = -1;
 	if (pgs_dxil_read_only(pgs_dxil_bank_module_name(module), &set, &binding))
@@ -1481,9 +1542,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateComputePipelines(VkDevice devi
 		p->read_only_set = (int8_t)set;
 		p->read_only_binding = (int8_t)binding;
 	}
-	p->state = pgs12_pipeline_state(d, PGS12_PTR(pgs12_pipeline_cache, cache), key, 1, &desc);
+	p->state = pgs12_pipeline_state(d, PGS12_PTR(pgs12_pipeline_cache, cache), key, 1, &desc, load_only);
+	free(built);
 	if (!p->state)
 	{
+		if (load_only)
+		{
+			free(p);
+			return VK_PIPELINE_COMPILE_REQUIRED;
+		}
 		pgs12_refuse("the device refused a compute pipeline");
 		free(p);
 		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -1576,7 +1643,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateGraphicsPipelines(VkDevice dev
 	p->layout = layout;
 	p->read_only_set = p->read_only_binding = -1;
 	memcpy(p->blend_constants, infos->pColorBlendState->blendConstants, sizeof(p->blend_constants));
-	p->state = pgs12_pipeline_state(d, PGS12_PTR(pgs12_pipeline_cache, cache), key, 0, &desc);
+	p->state = pgs12_pipeline_state(d, PGS12_PTR(pgs12_pipeline_cache, cache), key, 0, &desc, 0);
 	if (!p->state)
 	{
 		pgs12_refuse("the device refused a graphics pipeline");
@@ -3351,6 +3418,7 @@ void pgs12_close(void)
 	pgs12_release(d->queue);
 	pgs12_release(d->dev);
 	free(d->bank);
+	free(d->templates);
 	free(d);
 	pgs12_dev = NULL;
 }
@@ -3388,6 +3456,10 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 		pgs_log(3, "D3D12: the shader bank does not decode.\n");
 		goto refused;
 	}
+
+	d->templates = pgs_dxil_templates_open();
+	if (!d->templates)
+		pgs_log(2, "D3D12: the shader templates do not decode; variants the bank has not got draw slower.\n");
 
 	memset(&argument, 0, sizeof(argument));
 	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;

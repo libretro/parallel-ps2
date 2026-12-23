@@ -296,6 +296,7 @@ int pgs_gs_init(pgs_gs *gs, granite_device *device, const pgs_gs_options *option
 	renderer_options.field_display_width = options->field_display_width;
 	renderer_options.dynamic_super_sampling = options->dynamic_super_sampling;
 	renderer_options.temporal_upscaler = options->temporal_upscaler;
+	renderer_options.variants_on_demand = options->variants_on_demand;
 	renderer_options.prebuild = options->prebuild;
 	renderer_options.num_prebuild = options->num_prebuild;
 	renderer_options.prebuild_graphics = options->prebuild_graphics;

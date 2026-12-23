@@ -607,6 +607,8 @@ ifeq ($(HAVE_VULKAN), 1)
 SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSFrontendD3D12.c \
 	$(LRPS2_DIR)/GS/parallel-gs/d3d12/pgs_vk_d3d12.c \
+	$(LRPS2_DIR)/GS/parallel-gs/d3d12/pgs_dxil_template.c \
+	$(LIBRETRO_COMM_DIR)/utils/md5.c \
 	$(LRPS2_DIR)/GS/parallel-gs/gs/shaders/pgs_dxil_bank.c
 endif
 endif

@@ -834,6 +834,7 @@ int pgs_renderer_init(pgs_renderer *r, granite_device *device, const pgs_rendere
 	pgs_scratch_pool_init(&r->retired_attribute_scratch, 6);
 	r->device = device;
 	r->vram_size = options->vram_size;
+	r->variants_on_demand = options->variants_on_demand;
 	r->field_display_width = options->field_display_width;
 	if (r->field_display_width)
 	{

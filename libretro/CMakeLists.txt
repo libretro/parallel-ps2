@@ -51,6 +51,7 @@ target_sources(pcsx2_libretro PRIVATE
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/string/rstrtod.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/formats/7z/r7z_lzma.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_rzstd.c ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_xxh64.c
+   ${CMAKE_SOURCE_DIR}/libretro/libretro-common/utils/md5.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_huffman.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_deflate.c
    ${CMAKE_SOURCE_DIR}/libretro/libretro-common/encodings/encoding_crc32.c

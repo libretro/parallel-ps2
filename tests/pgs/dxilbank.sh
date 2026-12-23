@@ -16,6 +16,15 @@
 #
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh [outdir]
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh --analysis [outdir]
+#   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh --templates [outdir]
+#
+# Mesa must have pgs_dxil_patchable.patch (beside this script) applied:
+# pgs_dxil_conv builds against it.
+#
+# --templates writes pgs_dxil_templates.inc alone: the dynamic ubershader
+# with its five variant words as constants the renderer writes, which it
+# makes every variant the bank has not got from, as Vulkan's
+# specialisation constants do.
 #
 # --analysis writes pgs_dxil_analysis.inc alone, the texture analysis'
 # two modules (sampler_feedback_nobda.inc), which are not in the bank.
@@ -28,8 +37,12 @@ DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 GS=$ROOT/pcsx2/GS/parallel-gs/gs
 ANALYSIS=
+TEMPLATES=
 if [ "${1:-}" = --analysis ]; then
 	ANALYSIS=1
+	shift
+elif [ "${1:-}" = --templates ]; then
+	TEMPLATES=1
 	shift
 fi
 OUT=${1:-$GS/shaders}
@@ -70,6 +83,12 @@ c++ "$WORK/conv.o" -o "$WORK/pgs_dxil_conv" -Wl,--start-group \
 	"$B/src/util/libmesa_util_simd.a" "$B/src/util/blake3/libblake3.a" "$B/src/c11/impl/libmesa_util_c11.a" \
 	-Wl,--end-group -lz -lpthread -lm -lSPIRV-Tools-opt -lSPIRV-Tools
 
+templates() {
+	"$WORK/pgs_dxil_variants" | awk '!seen[$0]++' | grep '^ubershader_dynamic' > "$WORK/templates.txt"
+	python3 "$DIR/pgs_dxil_templates.py" "$GS/shaders/ubershader_dynamic.inc" "$WORK" "$DXC" "$JOBS" \
+		"$OUT/pgs_dxil_templates.inc"
+}
+
 # --- the texture analysis, by itself ---------------------------------------
 if [ -n "$ANALYSIS" ]; then
 	{
@@ -105,6 +124,12 @@ print('};')
 INC
 	done
 	cp "$WORK/analysis.inc" "$OUT/pgs_dxil_analysis.inc"
+	exit 0
+fi
+
+# --- the variant templates, by themselves -----------------------------------
+if [ -n "$TEMPLATES" ]; then
+	templates
 	exit 0
 fi
 
@@ -215,3 +240,5 @@ DXV_VER=$(LD_LIBRARY_PATH="$DXC/lib" "$DXC/bin/dxc" --version 2>/dev/null | head
 for f in "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"; do
 	sed -i "1a /* Mesa spirv_to_dxil $MESA_REV; validated and signed by $DXV_VER */" "$f"
 done
+# and the variant templates, made from the same dynamic ubershader
+templates

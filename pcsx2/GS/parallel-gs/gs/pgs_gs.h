@@ -138,6 +138,7 @@ typedef struct pgs_gs_options
 	int ordered_super_sampling; /* the ordered grid: aids debugging */
 	int super_sampled_textures;
 	int temporal_upscaler; /* the frontend may have one (pgs_gs_set_upscaler) */
+	int variants_on_demand; /* D3D12 (pgs_renderer_options) */
 	/* Compute pipelines a device recorded before, built ahead of every
 	 * other variant, and the graphics ones, whose render passes are made
 	 * again during init; read during init only. */

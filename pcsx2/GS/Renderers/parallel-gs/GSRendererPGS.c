@@ -515,6 +515,7 @@ static int pgs_backend_init(pgs_backend *b)
 	opts.dynamic_super_sampling = 1;
 	opts.super_sampled_textures = GSConfig.PGSSuperSampleTextures != 0;
 	opts.temporal_upscaler = pgs_frontend_upscaler_possible();
+	opts.variants_on_demand = pgs_d3d12_is_open();
 	opts.prebuild = b->pipeline_list;
 	opts.num_prebuild = b->pipeline_list_count;
 	opts.prebuild_graphics = b->pipeline_list_graphics;

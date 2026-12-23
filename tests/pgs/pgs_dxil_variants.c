@@ -28,9 +28,12 @@
  * access): its modules are the plain ones, or the no16 ones on hardware
  * without native 16-bit operations. Of the ubershader's ~1000 variants
  * per sampling rate, the bank holds those nearly every draw takes (the
- * "small" ones) and the dynamic ubershader at every rate; the rest draw
- * with the dynamic one on D3D12, and hardware without native 16-bit
- * operations or with waves always of 64 draws every super-sampled one so.
+ * "small" ones) and the dynamic ubershader at every rate; the rest the
+ * renderer makes from the dynamic one's templates (dxilbank.sh
+ * --templates) as they are asked for, drawing with the dynamic one until
+ * then. Hardware without native 16-bit operations or with waves always of
+ * 64 has no templates above the native rate, as it has no dynamic module
+ * there.
  *
  *   cc -O2 -std=c89 -pedantic -Wall -I../../pcsx2/GS/parallel-gs/gs \
  *      -I../../libretro/libretro-common/include \

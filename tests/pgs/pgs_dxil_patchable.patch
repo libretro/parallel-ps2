@@ -1,0 +1,49 @@
+diff --git a/src/microsoft/compiler/nir_to_dxil.c b/src/microsoft/compiler/nir_to_dxil.c
+index 0c7d474..601102e 100644
+--- a/src/microsoft/compiler/nir_to_dxil.c
++++ b/src/microsoft/compiler/nir_to_dxil.c
+@@ -3583,6 +3583,30 @@ emit_store_ssbo(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+       emit_bufferstore_call(ctx, handle, coord, value, write_mask, overload);
+ }
+ 
++/* paraLLEl-GS (tests/pgs/pgs_dxil_patchable.patch): the words of the constant
++ * buffer at set pgs_patch_set, from byte pgs_patch_first, pgs_patch_words of
++ * them, are not read: each is the integer constant 0x3fffff00 + its index,
++ * which the renderer finds in the module and writes the value over. */
++unsigned pgs_patch_set, pgs_patch_first, pgs_patch_words, pgs_patch_seen;
++
++static const struct dxil_value *
++pgs_patch_value(struct ntd_context *ctx, nir_intrinsic_instr *intr, unsigned component)
++{
++   nir_binding binding;
++   unsigned byte, word;
++   if (!pgs_patch_words || intr->def.bit_size != 32 || !nir_src_is_const(intr->src[1]))
++      return NULL;
++   binding = nir_chase_binding(intr->src[0]);
++   if (!binding.success || binding.desc_set != pgs_patch_set)
++      return NULL;
++   byte = nir_src_as_uint(intr->src[1]) * 16 + component * 4;
++   if (byte < pgs_patch_first || byte >= pgs_patch_first + pgs_patch_words * 4)
++      return NULL;
++   word = (byte - pgs_patch_first) / 4;
++   pgs_patch_seen |= 1u << word;
++   return dxil_module_get_int32_const(&ctx->mod, (int32_t)(0x3fffff00u + word));
++}
++
+ static bool
+ emit_load_ubo_vec4(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+ {
+@@ -3600,9 +3624,11 @@ emit_load_ubo_vec4(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+ 
+    unsigned first_component = nir_intrinsic_has_component(intr) ?
+       nir_intrinsic_component(intr) : 0;
+-   for (unsigned i = 0; i < intr->def.num_components; i++)
+-      store_def(ctx, &intr->def, i,
++   for (unsigned i = 0; i < intr->def.num_components; i++) {
++      const struct dxil_value *patched = pgs_patch_value(ctx, intr, i + first_component);
++      store_def(ctx, &intr->def, i, patched ? patched :
+                  dxil_emit_extractval(&ctx->mod, agg, i + first_component));
++   }
+ 
+    if (intr->def.bit_size == 16)
+       ctx->mod.feats.native_low_precision = true;

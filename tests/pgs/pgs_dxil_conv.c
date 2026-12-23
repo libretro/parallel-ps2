@@ -34,7 +34,7 @@
  *    WaveSize(N) (Shader Model 6.6) unless -W, where it carries nothing
  *    and is only run on hardware whose waves are always N lanes.
  *
- *   pgs_dxil_conv [-w N] [-W] [-m 6.x] in.spv c|v|f out.dxil [id=value...]
+ *   pgs_dxil_conv [-w N] [-W] [-p byte] [-m 6.x] in.spv c|v|f out.dxil [id=value...]
  *
  * Registers: descriptor set N is space N, binding B register B, push
  * constants cb0 space 30, the compiler's runtime data (dispatch group
@@ -58,6 +58,9 @@
 
 #define PGS_DXIL_BINDLESS_SIZE 16384u
 #define PGS_DXIL_ARRAY_ALIAS_SET 8u
+
+/* pgs_dxil_patchable.patch's, in Mesa's nir_to_dxil.c */
+extern unsigned pgs_patch_set, pgs_patch_first, pgs_patch_words;
 
 static void pgs_dxil_log(void *priv, const char *msg)
 {
@@ -232,6 +235,14 @@ int main(int argc, char **argv)
 			wave = (unsigned)atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-W"))
 			no_attribute = 1;
+		else if (!strcmp(argv[i], "-p") && i + 1 < (unsigned)argc)
+		{
+			/* the dynamic ubershader's five variant words, from this byte of
+			 * the push constants, as constants to be patched */
+			pgs_patch_first = (unsigned)atoi(argv[++i]);
+			pgs_patch_set = 30;
+			pgs_patch_words = 5;
+		}
 		else if (!strcmp(argv[i], "-m") && i + 1 < (unsigned)argc)
 			sm_minor = (unsigned)atoi(strchr(argv[++i], '.') ? strchr(argv[i], '.') + 1 : argv[i]);
 		else if (!in)
@@ -254,7 +265,7 @@ int main(int argc, char **argv)
 	}
 	if (!in || !out_path)
 	{
-		fprintf(stderr, "pgs_dxil_conv [-w N] [-W] [-m 6.x] in.spv c|v|f out.dxil [id=value...]\n");
+		fprintf(stderr, "pgs_dxil_conv [-w N] [-W] [-p byte] [-m 6.x] in.spv c|v|f out.dxil [id=value...]\n");
 		return 2;
 	}
 	if (!(f = fopen(in, "rb")))

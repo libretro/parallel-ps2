@@ -341,7 +341,8 @@ static void pgs_enumerate_shading(pgs_renderer *r, uint32_t rate, uint32_t sampl
 				granite_cmdbuf_set_spec_constant(cmd, c, variants[v].spec[c]);
 			granite_cmdbuf_extract_pipeline_state(cmd, &deferred);
 			/* (the plain variants, which nearly every draw takes, are waited for) */
-			pgs_compile_list_push(variants[v].small ? small_tasks : tasks, &deferred);
+			if (variants[v].small || !r->variants_on_demand)
+				pgs_compile_list_push(variants[v].small ? small_tasks : tasks, &deferred);
 		}
 
 		/* The dynamic ubershader at this rate, and the native rate the

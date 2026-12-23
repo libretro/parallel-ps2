@@ -153,6 +153,9 @@ typedef struct pgs_renderer_options
 	uint32_t field_display_width;
 	int dynamic_super_sampling;
 	int temporal_upscaler; /* the frontend may have one: its motion pass made ready */
+	/* the variants that are not plain are built as a draw asks for them, not
+	 * all of them ahead (D3D12, which makes each from a template) */
+	int variants_on_demand;
 	const granite_compute_pipeline_record *prebuild;
 	unsigned num_prebuild;
 	const granite_graphics_pipeline_record *prebuild_graphics;
@@ -386,12 +389,13 @@ typedef struct pgs_renderer
 	int variant_running;
 	granite_hash variant_pending[PGS_VARIANT_JOBS];
 	unsigned variant_in_flight;
-	/* Variants that did not build (on D3D12 the ones the shader bank has
-	 * not got), a bit each by hash: not asked for again, and drawn with the
+	/* Variants that did not build (on D3D12 ones with neither a module in
+	 * the shader bank nor a template), a bit each by hash: not asked for again, and drawn with the
 	 * dynamic ubershader. One that shares a bit with another draws the same
 	 * picture that way. */
 	uint32_t variant_refused[PGS_VARIANT_REFUSED_WORDS];
 	int test_dynamic; /* LRPS2_TEST_PGS_DYNAMIC */
+	int variants_on_demand; /* pgs_renderer_options */
 	uint64_t dynamic_dispatches, dynamic_copies, variants_asked;
 
 	/* images taken back, then kept by shape for reuse (pgs_image_slab.h) */
