@@ -268,6 +268,7 @@ bool GS_SW(gs_renderer_hw_sw_prim_render)(gs_renderer_hw* r, bool invalidate_tc,
 	gd->zbase = context->offset.fzbase[1];
 
 	gd->sel.key = 0;
+	gd->sel.vm8m = s->m_mem.lm.m_vm_bytes > VM_SIZE;
 
 	gd->sel.fpsm = 3;
 	gd->sel.zpsm = 3;

@@ -752,7 +752,7 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 	VI rbf = gs_v4i_zero(), gaf = gs_v4i_zero();
 	VI cov = gs_v4i_zero();
 	const VI scan_t = gs_v4i_load(&scan->t);
-	const u32 vm_mask = (sel.hires ? 4 * HALF_VM_SIZE : HALF_VM_SIZE) - 1;
+	const u32 vm_mask = (((sel.hires ? 4 * HALF_VM_SIZE : HALF_VM_SIZE)) << sel.vm8m) - 1;
 	int skip, steps;
 
 	/* Init */

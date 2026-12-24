@@ -187,7 +187,7 @@ uint32_t lrps2_patch_manager_display_fps_word(int mode, uint32_t address, uint32
 unsigned lrps2_patch_manager_display_hz(int mode, unsigned fps);
 int lrps2_patch_manager_display_mode(const char* value);
 int lrps2_patch_manager_display_select(int requested, int hint,
-	int verified_boot, int supported_renderer);
+	int verified_boot);
 /* Configured before boot; active is latched by the paused boot owner. */
 enum lrps2_display_output_hint {
  LRPS2_DISPLAY_OUTPUT_STOCK = 0,

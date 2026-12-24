@@ -96,6 +96,7 @@ typedef union GSScanlineSelector
 		u32 zequal : 1; /* 56 */
 		u32 hires  : 1; /* 57 (drawing into the 2x memory, four times the size of local memory) */
 		u32 tw_hi  : 1; /* 58 (tw + 8: a 2x texture 2048 or 4096 texels wide) */
+		u32 vm8m   : 1; /* 59 (8 MiB local memory: addresses wrap there, not at 4 MiB) */
 	};
 
 	struct

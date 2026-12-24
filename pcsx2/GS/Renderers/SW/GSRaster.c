@@ -979,32 +979,53 @@ void gs_raster_draw_whole(gs_raster* r, const gs_raster_draw* d)
 	r->threads  = r->threads_own;
 }
 
+/* A row of a buffer's pixel addresses, wrapping at 4 MiB or, in expanded
+ * memory, at bytes */
+typedef struct rs_row
+{
+	gs_pa_helper pa;
+	gs_pa_memory_helper ext;
+	int expanded;
+} rs_row;
+
+static INLINE void rs_row_init(rs_row* h, const gs_offset* off, int y, u32 bytes)
+{
+	h->expanded = bytes != VM_SIZE && gs_pa_init_for_memory(&h->ext, off, 0, y, bytes);
+	if (!h->expanded)
+		gs_pa_init(&h->pa, off, 0, y);
+}
+
+static INLINE u32 rs_row_at(const rs_row* h, int x)
+{
+	return h->expanded ? gs_pa_value_for_memory(&h->ext, x) : (u32)gs_pa_value(&h->pa, x);
+}
+
 /* (a rect's pixels one by one, c into the bits m clears) */
-static void rs_fill_pixels32(u32* vm, const gs_offset* off, int x0, int y0, int x1, int y1, u32 c, u32 m, int masked)
+static void rs_fill_pixels32(u32* vm, const gs_offset* off, int x0, int y0, int x1, int y1, u32 c, u32 m, int masked, u32 bytes)
 {
 	int x, y;
 	for (y = y0; y < y1; y++)
 	{
-		gs_pa_helper pa;
-		gs_pa_init(&pa, off, 0, y);
+		rs_row row;
+		rs_row_init(&row, off, y, bytes);
 		for (x = x0; x < x1; x++)
 		{
-			u32* d = &vm[gs_pa_value(&pa, x)];
+			u32* d = &vm[rs_row_at(&row, x)];
 			*d = masked ? (c | (*d & m)) : c;
 		}
 	}
 }
 
-static void rs_fill_pixels16(u16* vm, const gs_offset* off, int x0, int y0, int x1, int y1, u32 c, u32 m, int masked)
+static void rs_fill_pixels16(u16* vm, const gs_offset* off, int x0, int y0, int x1, int y1, u32 c, u32 m, int masked, u32 bytes)
 {
 	int x, y;
 	for (y = y0; y < y1; y++)
 	{
-		gs_pa_helper pa;
-		gs_pa_init(&pa, off, 0, y);
+		rs_row row;
+		rs_row_init(&row, off, y, bytes);
 		for (x = x0; x < x1; x++)
 		{
-			u16* d = &vm[gs_pa_value(&pa, x)];
+			u16* d = &vm[rs_row_at(&row, x)];
 			*d = (u16)(masked ? (c | (*d & m)) : c);
 		}
 	}
@@ -1012,7 +1033,7 @@ static void rs_fill_pixels16(u16* vm, const gs_offset* off, int x0, int y0, int 
 
 /* A rect in the buffer's format: its whole blocks (256 bytes, 8 rows of
  * 32 bytes) at once, the pixels around them one by one */
-static void rs_fill(u8* vm, const gs_offset* off, const gs_recti* r, u32 c, u32 m, int bits16, int masked)
+static void rs_fill(u8* vm, const gs_offset* off, const gs_recti* r, u32 c, u32 m, int bits16, int masked, u32 bytes)
 {
 	const int bw = bits16 ? 16 : 8;
 	int bx0, by0, bx1, by1;
@@ -1038,9 +1059,9 @@ static void rs_fill(u8* vm, const gs_offset* off, const gs_recti* r, u32 c, u32 
 		if ((x0) < (x1)) \
 		{ \
 			if (bits16) \
-				rs_fill_pixels16((u16*)vm, off, x0, y0, x1, y1, c, m, masked); \
+				rs_fill_pixels16((u16*)vm, off, x0, y0, x1, y1, c, m, masked, bytes); \
 			else \
-				rs_fill_pixels32((u32*)vm, off, x0, y0, x1, y1, c, m, masked); \
+				rs_fill_pixels32((u32*)vm, off, x0, y0, x1, y1, c, m, masked, bytes); \
 		} \
 	} while (0)
 
@@ -1058,11 +1079,11 @@ static void rs_fill(u8* vm, const gs_offset* off, const gs_recti* r, u32 c, u32 
 
 		for (y = by0; y < by1; y += 8)
 		{
-			gs_pa_helper pa;
-			gs_pa_init(&pa, off, 0, y);
+			rs_row row;
+			rs_row_init(&row, off, y, bytes);
 			for (x = bx0; x < bx1; x += bw)
 			{
-				u32* p = (u32*)(vm + (size_t)gs_pa_value(&pa, x) * (bits16 ? 2 : 4));
+				u32* p = (u32*)(vm + (size_t)rs_row_at(&row, x) * (bits16 ? 2 : 4));
 				for (k = 0; k < 64; k++)
 					p[k] = masked ? (c | (p[k] & m)) : c;
 			}
@@ -1087,7 +1108,7 @@ void gs_raster_fill_rect(const gs_raster_fill* f, const gs_recti* r, const GSVer
 	/* (the frame and depth buffer may overlap: what comes of it is
 	 * undefined) */
 	if (f->zm != 0xffffffffu)
-		rs_fill(f->vm, f->zbo, r, v->t.U32[3], f->zm, f->zpsm16, f->zpsm16 ? (f->zm & 0xffff) != 0 : f->zm != 0);
+		rs_fill(f->vm, f->zbo, r, v->t.U32[3], f->zm, f->zpsm16, f->zpsm16 ? (f->zm & 0xffff) != 0 : f->zm != 0, f->vm_bytes);
 
 	if (f->fm != 0xffffffffu)
 	{
@@ -1097,7 +1118,7 @@ void gs_raster_fill_rect(const gs_raster_fill* f, const gs_recti* r, const GSVer
 			c |= 0x80000000u;
 		if (f->fpsm16)
 			c = ((c & 0xf8) >> 3) | ((c & 0xf800) >> 6) | ((c & 0xf80000) >> 9) | ((c & 0x80000000u) >> 16);
-		rs_fill(f->vm, f->fbo, r, c, f->fm, f->fpsm16, f->fpsm16 ? (f->fm & 0xffff) != 0 : f->fm != 0);
+		rs_fill(f->vm, f->fbo, r, c, f->fm, f->fpsm16, f->fpsm16 ? (f->fm & 0xffff) != 0 : f->fm != 0, f->vm_bytes);
 	}
 }
 

@@ -54,7 +54,7 @@ unsigned gs_hr_col(const gs_hr_layout_t *l, int X)
 
 unsigned gs_hr_elem_mask(const gs_hr_layout_t *l)
 {
-   return 4u * GS_HR_PAGES * (unsigned)l->page_elems - 1u;
+   return 4u * GS_HR_NATIVE_PAGES * (unsigned)l->page_elems - 1u;
 }
 
 unsigned gs_hr_super_elem(const gs_hr_layout_t *l, int PX, int PY)
@@ -203,7 +203,7 @@ void gs_hr_read_texels(const gs_hr_layout_t *l, const gs_hr_pages_t *s,
 
    for (i = 0; i < n; i++)
    {
-      const unsigned a    = addr[i] & (GS_HR_PAGES * S - 1u);
+      const unsigned a    = addr[i] & (GS_HR_NATIVE_PAGES * S - 1u);
       const unsigned page = a / S;
       const unsigned pix  = l->inv[a % S];
       const int      px   = (int)(pix % (unsigned)l->pw);

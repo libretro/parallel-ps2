@@ -18,7 +18,7 @@ int main(void){size_t i,n;int output,mode;uint32_t value;const lrps2_patch_write
  assert(COUNT(ttt_korea_display_native448_on)==19u);
  for(output=LRPS2_DISPLAY_OUTPUT_CABLE;output<=LRPS2_DISPLAY_OUTPUT_VESA;output++)for(mode=1;mode<=3;mode++){
   lrps2_patch_manager_output_request(output);lrps2_patch_manager_display_latch(mode);
-  assert(lrps2_patch_manager_display_select(mode,1,1,1)==LRPS2_PATCH_DISPLAY_AUTO);
+  assert(lrps2_patch_manager_display_select(mode,1,1)==LRPS2_PATCH_DISPLAY_AUTO);
   assert(lrps2_patch_manager_display_active()==LRPS2_PATCH_DISPLAY_AUTO);
   assert(lrps2_patch_manager_output_active()==output);
   seed();assert(lrps2_patch_manager_display_apply_boot(0xd73a8856u,ram,sizeof(ram),write_word));assert(writes==19u);

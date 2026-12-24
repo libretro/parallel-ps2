@@ -33,7 +33,7 @@ int main()
 	SEL(colclamp, GS_SEL_COLCLAMP, 1) SEL(fba, GS_SEL_FBA, 1) SEL(dthe, GS_SEL_DTHE, 1)
 	SEL(prim, GS_SEL_PRIM, 3) SEL(edge, GS_SEL_EDGE, 1) SEL(tw, GS_SEL_TW, 7) SEL(lcm, GS_SEL_LCM, 1)
 	SEL(mmin, GS_SEL_MMIN, 3) SEL(notest, GS_SEL_NOTEST, 1) SEL(zequal, GS_SEL_ZEQUAL, 1)
-	SEL(hires, GS_SEL_HIRES, 1) SEL(tw_hi, GS_SEL_TW_HI, 1)
+	SEL(hires, GS_SEL_HIRES, 1) SEL(tw_hi, GS_SEL_TW_HI, 1) SEL(vm8m, GS_SEL_VM8M, 1)
 	printf("swjit selector: %d fields misplaced\n", fails);
 	return fails != 0;
 }

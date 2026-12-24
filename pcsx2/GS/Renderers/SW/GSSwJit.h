@@ -67,6 +67,7 @@ extern "C" {
 #define GS_SEL_ZEQUAL(k) GS_SEL_BITS(k, 57, 1)
 #define GS_SEL_HIRES(k)  GS_SEL_BITS(k, 58, 1)
 #define GS_SEL_TW_HI(k)  GS_SEL_BITS(k, 59, 1)
+#define GS_SEL_VM8M(k)   GS_SEL_BITS(k, 60, 1)
 
 /* (GS_PRIM_CLASS and the TFX the generators test) */
 #define GS_SWJ_POINT_CLASS    0

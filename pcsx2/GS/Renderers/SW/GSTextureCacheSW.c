@@ -323,7 +323,9 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 		while (gs_page_rows_next(&rows_, &start_, &end_))                \
 			for (pos_ = start_; pos_ < end_; pos_++)                     \
 			{                                                            \
-				const u32 page = pos_ % GS_MAX_PAGES;                    \
+				const u32 page = pos_ % (u32)(looper)->space;            \
+				if (page >= GS_MAX_PAGES) /* (no texture reaches there) */ \
+					continue;                                            \
 				if ((looper)->slow)                                      \
 				{                                                        \
 					if (touched_[page / 32] & (1u << (page % 32)))       \

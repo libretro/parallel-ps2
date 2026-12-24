@@ -175,10 +175,10 @@ int lrps2_patch_manager_display_mode(const char* value)
 }
 
 int lrps2_patch_manager_display_select(int requested, int hint,
-	int verified_boot, int supported_renderer)
+	int verified_boot)
 {
 	if (requested < LRPS2_PATCH_DISPLAY_AUTO || requested > LRPS2_PATCH_DISPLAY_AUTO_MAX_FX ||
-		!hint || !verified_boot || !supported_renderer)
+		!hint || !verified_boot)
 		return LRPS2_PATCH_DISPLAY_OFF;
 	return ttt_display_korea() || ttt_display_early_japan() ? LRPS2_PATCH_DISPLAY_AUTO : requested;
 }

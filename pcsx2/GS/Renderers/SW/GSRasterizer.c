@@ -102,6 +102,7 @@ static void rasterizer_draw(gs_rasterizer* rz, gs_rasterizer_data* data, bool wh
 	d.draw_edge      = data->draw_edge;
 	d.fill           = &rz->fill;
 	rz->fill.vm      = (u8*)data->global.vm;
+	rz->fill.vm_bytes = sel.vm8m ? 2 * VM_SIZE : VM_SIZE;
 	rz->fill.fbo     = &data->global.fbo;
 	rz->fill.zbo     = &data->global.zbo;
 #if _M_SSE >= 0x501

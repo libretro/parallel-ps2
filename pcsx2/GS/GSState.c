@@ -829,7 +829,8 @@ void gs_state_refetch_pixel_offsets(struct gs_state* s)
 	for (i = 0; i < 2; i++)
 	{
 		gs_drawing_context* c = (gs_drawing_context*)&s->m_env.CTXT[i];
-		c->offset.fzb4 = gs_pixel_offset4_get(&GS_STATE_LM(s)->m_po4, &c->FRAME, &c->ZBUF, c->offset.fzbase);
+		c->offset.fzb4 = gs_pixel_offset4_get_for_memory(&GS_STATE_LM(s)->m_po4, &c->FRAME, &c->ZBUF,
+			c->offset.fzbase, GS_STATE_LM(s)->m_vm_bytes);
 	}
 }
 

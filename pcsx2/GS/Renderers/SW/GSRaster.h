@@ -52,6 +52,7 @@ typedef struct gs_raster_fill
 	const struct gs_offset* zbo;
 	u32 fm, zm;
 	u8 fpsm16, zpsm16, fba;
+	u32 vm_bytes; /* where addresses wrap */
 } gs_raster_fill;
 
 /* The scanline code's three entries (GSDrawScanline), and its rect fill */

@@ -283,6 +283,8 @@ typedef struct gs_page_looper
 	int y_inc;   /* pages one row down */
 	int y_cnt;   /* rows */
 	int slow;
+	int space; /* pages the positions wrap at: GS_MAX_PAGES, or more for a
+	            * frame or Z buffer in expanded memory */
 } gs_page_looper;
 
 /* Walks a looper's rows of pages: each row's [start, end), before taking

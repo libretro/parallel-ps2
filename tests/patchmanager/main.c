@@ -149,7 +149,7 @@ static void check_pose(const lrps2_patch_write_t *w, size_t n, unsigned fps)
 static void check_display_policy(void)
 {
 	static const char* values[] = {"OFF", "AUTO", "AUTO (MAX)", "AUTO (MAX FX)"};
-	int mode, hint, verified, renderer;
+	int mode, hint, verified;
 
 	/* Requests are configuration; only the paused boot owner may latch them.
 	 * A later configuration change must not change an allocated GS domain. */
@@ -181,12 +181,11 @@ static void check_display_policy(void)
 		check(lrps2_patch_manager_display_mode(values[mode]) == mode, "display values", (unsigned)mode, 0);
 		for (hint = 0; hint < 2; hint++)
 			for (verified = 0; verified < 2; verified++)
-				for (renderer = 0; renderer < 2; renderer++)
-					check(lrps2_patch_manager_display_select(mode, hint, verified, renderer) ==
-						(hint && verified && renderer ? mode : 0), "display activation gates", (unsigned)mode, 0);
+				check(lrps2_patch_manager_display_select(mode, hint, verified) ==
+					(hint && verified ? mode : 0), "display activation gates", (unsigned)mode, 0);
 	}
-	check(lrps2_patch_manager_display_select(-1, 1, 1, 1) == 0, "negative display mode off", 0, 0);
-	check(lrps2_patch_manager_display_select(4, 1, 1, 1) == 0, "unknown display mode off", 0, 0);
+	check(lrps2_patch_manager_display_select(-1, 1, 1) == 0, "negative display mode off", 0, 0);
+	check(lrps2_patch_manager_display_select(4, 1, 1) == 0, "unknown display mode off", 0, 0);
 }
 
 static void check_display_tables(void)

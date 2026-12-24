@@ -34,7 +34,11 @@
 extern "C" {
 #endif
 
-#define GS_HR_PAGES 512
+/* Native pages the second memory can hold: 1024 for 8 MiB local memory.
+ * Textures and the display reach the first GS_HR_NATIVE_PAGES only, and
+ * their addresses wrap there. */
+#define GS_HR_PAGES        1024
+#define GS_HR_NATIVE_PAGES 512
 
 /* One pixel format's page swizzle. */
 typedef struct gs_hr_layout

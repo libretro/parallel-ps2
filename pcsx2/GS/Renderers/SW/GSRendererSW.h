@@ -77,9 +77,10 @@ typedef struct gs_renderer_sw
 	size_t output_size;
 	u64 fzb; /* gs_fzb_key of the targets the pages below are of */
 	gs_vec4i fzb_bbox;
-	u32 fzb_cur_pages[16];
-	retro_atomic_int_t fzb_pages[512]; /* u16 frame/zbuf pages interleaved */
-	retro_atomic_int_t tex_pages[512]; /* widened u16 -> int: retro_atomic has no sub-word ops */
+	u32 pages; /* of local memory: 512, or 1024 when expanded to 8 MiB */
+	u32 fzb_cur_pages[32];
+	retro_atomic_int_t fzb_pages[1024]; /* u16 frame/zbuf pages interleaved */
+	retro_atomic_int_t tex_pages[1024]; /* widened u16 -> int: retro_atomic has no sub-word ops */
 	GIFRegDIMX last_dimx;
 	gs_vec4i dimx[8];
 

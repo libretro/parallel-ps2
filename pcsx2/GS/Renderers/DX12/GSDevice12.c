@@ -1973,7 +1973,12 @@ static bool d12_apply_tfx_state(gs_device_d3d12* dev, bool already_execed)
 		dev->current_root_signature = GS_D3D12_ROOT_SIGNATURE_TFX;
 		flags |= DIRTY_FLAG_VS_CONSTANT_BUFFER_BINDING | DIRTY_FLAG_PS_CONSTANT_BUFFER_BINDING
 			| DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE | DIRTY_FLAG_SAMPLERS_DESCRIPTOR_TABLE
-			| DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE_2 | DIRTY_FLAG_PIPELINE;
+			| DIRTY_FLAG_TEXTURES_DESCRIPTOR_TABLE_2 | DIRTY_FLAG_PIPELINE | DIRTY_FLAG_VS_VERTEX_BUFFER_BINDING;
+		/* The first draw after the utility passes binds the vertex stream
+		 * again: some drivers drop the binding across a depth-only pass (the
+		 * DATE stencil setup, a depth upload from GS memory).  Their vertex
+		 * has the same stride, so nothing else marks it. */
+		flags |= DIRTY_FLAG_VERTEX_BUFFER;
 		ID3D12GraphicsCommandList4_SetGraphicsRootSignature(cmdlist, dev->tfx_root_signature);
 	}
 
@@ -4324,9 +4329,6 @@ static void d12_dev_render_hw(gs_device* d, struct GSHWDrawConfig* cfg)
 	if (stencil_DATE)
 	{
 		d12_setup_date(dev, (gs_texture*)draw_rt, config->ds, (int)config->datm, &config->drawarea);
-		/* The draw after the depth-only stencil pass binds the vertex stream
-		 * again: some drivers drop the binding across that pass. */
-		dev->dirty_flags |= DIRTY_FLAG_VERTEX_BUFFER;
 	}
 
 	/* stream buffer in first, in case we need to exec */

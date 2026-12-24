@@ -101,14 +101,14 @@ static u32 page_list(const gs_page_looper* l, u16* out)
 {
 	gs_page_rows rows;
 	u32 start, end, pos, n = 0;
-	u32 touched[GS_MAX_PAGES / 32];
+	u32 touched[2 * GS_MAX_PAGES / 32];
 
 	memset(touched, 0, sizeof(touched));
 	gs_page_rows_init(&rows, l);
 	while (gs_page_rows_next(&rows, &start, &end))
-		for (pos = start; pos < end && n < GS_MAX_PAGES * 2; pos++)
+		for (pos = start; pos < end && n < (u32)l->space * 2; pos++)
 		{
-			const u32 page = pos % GS_MAX_PAGES;
+			const u32 page = pos % (u32)l->space;
 			if (l->slow)
 			{
 				if (touched[page / 32] & (1u << (page % 32)))
@@ -127,10 +127,18 @@ static void page_looper(gs_page_looper* out, const gs_offset* off, gs_vec4i r)
 	gs_offset_page_looper(out, off, l, t, rr, b);
 }
 
+/* A frame or Z buffer's: those reach all of local memory, where textures
+ * and transfers wrap at 4 MiB */
+static void page_looper_target(const gs_renderer_sw* sw, gs_page_looper* out, const gs_offset* off, gs_vec4i r)
+{
+	page_looper(out, off, r);
+	out->space = (int)sw->pages;
+}
+
 /* Each block of r, a buffer's native pixels */
 typedef void (*sw_block_fn)(gs_renderer_sw* sw, u32 bn, void* ctx);
 
-static void loop_blocks(gs_renderer_sw* sw, const gs_offset* off, int l, int t, int r, int b, sw_block_fn fn, void* ctx)
+static void loop_blocks(gs_renderer_sw* sw, const gs_offset* off, int l, int t, int r, int b, u32 blocks, sw_block_fn fn, void* ctx)
 {
 	gs_bn_helper h;
 	const int right = (r + off->swz.block_mask_x) >> off->swz.block_shift_x;
@@ -138,11 +146,11 @@ static void loop_blocks(gs_renderer_sw* sw, const gs_offset* off, int l, int t, 
 
 	for (gs_bn_init(&h, off, l, t); h.blk_y < bottom; gs_bn_next_y(&h))
 		for (; h.blk_x < right; gs_bn_next_x(&h))
-			fn(sw, gs_bn_value(&h), ctx);
+			fn(sw, gs_bn_value_nowrap(&h) & (blocks - 1), ctx);
 }
 
 /* ... wrapping at 2048 as the GS does */
-static void loop_blocks_wrapped(gs_renderer_sw* sw, const gs_offset* off, gs_vec4i rect, sw_block_fn fn, void* ctx)
+static void loop_blocks_wrapped(gs_renderer_sw* sw, const gs_offset* off, gs_vec4i rect, u32 blocks, sw_block_fn fn, void* ctx)
 {
 	int l, t, r, b, i, j;
 	int xs[2][2], ys[2][2];
@@ -160,7 +168,7 @@ static void loop_blocks_wrapped(gs_renderer_sw* sw, const gs_offset* off, gs_vec
 	for (j = 0; j < 2; j++)
 		for (i = 0; i < 2; i++)
 			if (xs[i][0] < xs[i][1] && ys[j][0] < ys[j][1])
-				loop_blocks(sw, off, xs[i][0], ys[j][0], xs[i][1], ys[j][1], fn, ctx);
+				loop_blocks(sw, off, xs[i][0], ys[j][0], xs[i][1], ys[j][1], blocks, fn, ctx);
 }
 
 static gs_offset lm_offset(u32 bp, u32 bw, u32 psm)
@@ -214,7 +222,7 @@ static void hires_tex_release(gs_sw_hires_tex* t)
 
 static void use_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
 {
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	const u32 n = page_list(pages, list);
 	u32 i;
 
@@ -230,7 +238,7 @@ static void use_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
 
 static void release_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
 {
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	const u32 n = page_list(pages, list);
 	u32 i;
 
@@ -403,7 +411,7 @@ static u32 buffer_page_span(u32 bw, u32 psm, gs_vec4i rect, u32* first)
  * in no set order: the frame or the depth buffer wrapping local memory,
  * or the two overlapping where one is written. The console draws in
  * order; drawn whole, so does this. */
-static bool draws_over_itself(const gs_drawing_context* context, bool fb, bool zb, bool write, gs_vec4i r)
+static bool draws_over_itself(const gs_drawing_context* context, bool fb, bool zb, bool write, gs_vec4i r, u32 pages)
 {
 	u32 ff = 0, zf = 0, fspan = 0, zspan = 0;
 	if (v_rempty(r))
@@ -411,21 +419,21 @@ static bool draws_over_itself(const gs_drawing_context* context, bool fb, bool z
 	if (fb)
 	{
 		fspan = buffer_page_span(context->FRAME.FBW, context->FRAME.PSM, r, &ff);
-		if (fspan > GS_MAX_PAGES)
+		if (fspan > pages)
 			return true;
-		ff = (ff + context->FRAME.FBP) % GS_MAX_PAGES;
+		ff = (ff + gs_frame_page_for_memory(&context->FRAME, pages * GS_PAGE_SIZE)) % pages;
 	}
 	if (zb)
 	{
 		zspan = buffer_page_span(context->FRAME.FBW, context->ZBUF.PSM, r, &zf);
-		if (zspan > GS_MAX_PAGES)
+		if (zspan > pages)
 			return true;
-		zf = (zf + context->ZBUF.ZBP) % GS_MAX_PAGES;
+		zf = (zf + gs_zbuf_page_for_memory(&context->ZBUF, pages * GS_PAGE_SIZE)) % pages;
 	}
-	/* two runs of pages round the 512 overlap where either starts in the
+	/* two runs of pages round local memory overlap where either starts in the
 	 * other */
 	return fb && zb && write
-		&& (((zf - ff) % GS_MAX_PAGES) < fspan || ((ff - zf) % GS_MAX_PAGES) < zspan);
+		&& (((zf - ff) % pages) < fspan || ((ff - zf) % pages) < zspan);
 }
 
 /* --- 2x --------------------------------------------------------------------- */
@@ -502,7 +510,7 @@ static const gs_sw_hires_offset* hires_offsets(gs_renderer_sw* sw)
 	const gs_drawing_context* ctx = GS_STATE_CTX(&sw->gs);
 	const GIFRegFRAME* FRAME = &ctx->FRAME;
 	const GIFRegZBUF* ZBUF = &ctx->ZBUF;
-	const u64 hash = gs_fzb_key(FRAME, ZBUF);
+	const u64 hash = gs_fzb_key_for_memory(FRAME, ZBUF, sw->pages * GS_PAGE_SIZE);
 	const size_t key_hash = gs_key_hash(&hash, sizeof(hash));
 	gs_sw_hires_offset** const found = (gs_sw_hires_offset**)gs_flat_map_find(&sw->hr_offsets, &hash, sizeof(hash), key_hash);
 	const gs_hr_layout_t* fl;
@@ -530,8 +538,8 @@ static const gs_sw_hires_offset* hires_offsets(gs_renderer_sw* sw)
 	zl = hires_layout(sw, ZBUF->PSM);
 	for (i = 0; i < 4096; i++)
 	{
-		o->row[i].x = fl ? (int)(gs_hr_row(fl, FRAME->FBP, FRAME->FBW, i) * (fl->elem_bytes / 2)) : 0;
-		o->row[i].y = zl ? (int)(gs_hr_row(zl, ZBUF->ZBP, FRAME->FBW, i) * (zl->elem_bytes / 2)) : 0;
+		o->row[i].x = fl ? (int)(gs_hr_row(fl, gs_frame_page_for_memory(FRAME, sw->pages * GS_PAGE_SIZE), FRAME->FBW, i) * (fl->elem_bytes / 2)) : 0;
+		o->row[i].y = zl ? (int)(gs_hr_row(zl, gs_zbuf_page_for_memory(ZBUF, sw->pages * GS_PAGE_SIZE), FRAME->FBW, i) * (zl->elem_bytes / 2)) : 0;
 	}
 	for (i = 0; i < 1024; i++)
 	{
@@ -569,7 +577,7 @@ static void refresh_block(gs_renderer_sw* sw, u32 bn, void* ctx)
 }
 
 /* Makes the 2x memory hold the blocks of `r` of a buffer in `psm`. */
-static void hires_refresh(gs_renderer_sw* sw, const gs_offset* off, u32 psm, gs_vec4i r)
+static void hires_refresh(gs_renderer_sw* sw, const gs_offset* off, u32 psm, gs_vec4i r, u32 blocks)
 {
 	const gs_hr_layout_t* l = hires_layout(sw, psm);
 	const u32 key = hires_key(psm);
@@ -577,7 +585,7 @@ static void hires_refresh(gs_renderer_sw* sw, const gs_offset* off, u32 psm, gs_
 	int i;
 	bool synced = sw_synced(sw);
 
-	loop_blocks_wrapped(sw, off, r, refresh_block, &count);
+	loop_blocks_wrapped(sw, off, r, blocks, refresh_block, &count);
 
 	for (i = 0; i < count; i++)
 	{
@@ -607,10 +615,10 @@ static void stale_block(gs_renderer_sw* sw, u32 bn, void* ctx)
 }
 
 /* Blocks of `r` that local memory has and the 2x memory does not. */
-static void hires_stale(gs_renderer_sw* sw, const gs_offset* off, gs_vec4i r)
+static void hires_stale(gs_renderer_sw* sw, const gs_offset* off, gs_vec4i r, u32 blocks)
 {
 	hires_restored(sw);
-	loop_blocks_wrapped(sw, off, r, stale_block, NULL);
+	loop_blocks_wrapped(sw, off, r, blocks, stale_block, NULL);
 }
 
 typedef struct held_ctx
@@ -650,7 +658,7 @@ static bool hires_texture(gs_renderer_sw* sw, const sw_shared* sd)
 	h.held = 0;
 	off = lm_offset(TEX0->TBP0, TEX0->TBW, TEX0->PSM);
 	V_RECT(sd->tex[0].r, l, t, r, b);
-	loop_blocks(sw, &off, l, t, r, b, held_block, &h);
+	loop_blocks(sw, &off, l, t, r, b, GS_MAX_BLOCKS, held_block, &h);
 	return h.held != 0;
 }
 
@@ -692,16 +700,16 @@ static bool hires_prepare(gs_renderer_sw* sw, sw_shared* sd, gs_vec4i r)
 		|| hires_effect_draw(sw, sd, r))
 	{
 		if (sel.fwrite)
-			hires_stale(sw, &ctx->offset.fb, r);
+			hires_stale(sw, &ctx->offset.fb, r, sw->pages * GS_BLOCKS_PER_PAGE);
 		if (sel.zwrite)
-			hires_stale(sw, &ctx->offset.zb, r);
+			hires_stale(sw, &ctx->offset.zb, r, sw->pages * GS_BLOCKS_PER_PAGE);
 		return false;
 	}
 
 	if (fb)
-		hires_refresh(sw, &ctx->offset.fb, ctx->FRAME.PSM, r);
+		hires_refresh(sw, &ctx->offset.fb, ctx->FRAME.PSM, r, sw->pages * GS_BLOCKS_PER_PAGE);
 	if (zb)
-		hires_refresh(sw, &ctx->offset.zb, ctx->ZBUF.PSM, r);
+		hires_refresh(sw, &ctx->offset.zb, ctx->ZBUF.PSM, r, sw->pages * GS_BLOCKS_PER_PAGE);
 	return true;
 }
 
@@ -734,7 +742,7 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	const u32 key = hires_key(TEX0->PSM);
 	const GIFRegTEXA* TEXA = &sw->gs.m_draw_env->TEXA;
 	const gs_offset off = lm_offset(TEX0->TBP0, TEX0->TBW, TEX0->PSM);
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	gs_page_looper pl;
 	u64 gens = 0;
 	gs_sw_hires_tex* t;
@@ -867,7 +875,7 @@ static void hires_wrap(GSScanlineGlobalData* gd, const GIFRegTEX0* TEX0, const G
 
 static void hr_gen_pages(gs_renderer_sw* sw, const gs_page_looper* pages)
 {
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	const u32 n = page_list(pages, list);
 	u32 i;
 	for (i = 0; i < n; i++)
@@ -1020,7 +1028,7 @@ static gs_texture* get_output_hires(gs_renderer_sw* sw, int index, const gs_pcrt
 	u32* colbuf;
 
 	hires_restored(sw);
-	hires_refresh(sw, &off, fb->PSM, gs_v4i_set4(off_x, off_y, off_x + w, off_y + h));
+	hires_refresh(sw, &off, fb->PSM, gs_v4i_set4(off_x, off_y, off_x + w, off_y + h), GS_MAX_BLOCKS);
 
 	colbuf = hires_colbuf(sw, (size_t)W);
 	if (!colbuf)
@@ -1328,6 +1336,7 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 	gd->zbase = context->offset.fzbase[1];
 
 	gd->sel.key = 0;
+	gd->sel.vm8m = sw->pages > GS_MAX_PAGES;
 
 	gd->sel.fpsm = 3;
 	gd->sel.zpsm = 3;
@@ -1825,7 +1834,7 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 
 static bool page_list_any(gs_renderer_sw* sw, const gs_page_looper* pages, u32 fzb_mask, bool tex)
 {
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	const u32 n = page_list(pages, list);
 	u32 i;
 	for (i = 0; i < n; i++)
@@ -1840,7 +1849,7 @@ static bool page_list_any(gs_renderer_sw* sw, const gs_page_looper* pages, u32 f
  * tex) */
 static u32 mark_target_pages(gs_renderer_sw* sw, const gs_page_looper* pages, bool only_new, bool tex)
 {
-	u16 list[GS_MAX_PAGES * 2];
+	u16 list[GS_MAX_PAGES * 4];
 	const u32 n = page_list(pages, list);
 	u32 i, used = 0;
 	for (i = 0; i < n; i++)
@@ -1864,7 +1873,7 @@ static bool check_target_pages(gs_renderer_sw* sw, const gs_page_looper* fb_page
 	const bool synced = sw_synced(sw);
 	const bool fb = fb_pages != NULL;
 	const bool zb = zb_pages != NULL;
-	const u64 key = gs_fzb_key(&ctx->FRAME, &ctx->ZBUF);
+	const u64 key = gs_fzb_key_for_memory(&ctx->FRAME, &ctx->ZBUF, sw->pages * GS_PAGE_SIZE);
 	gs_page_looper own_fb, own_zb;
 	bool res = false;
 
@@ -1880,12 +1889,12 @@ static bool check_target_pages(gs_renderer_sw* sw, const gs_page_looper* fb_page
 
 		if (!fb_pages)
 		{
-			page_looper(&own_fb, &ctx->offset.fb, r);
+			page_looper_target(sw, &own_fb, &ctx->offset.fb, r);
 			fb_pages = &own_fb;
 		}
 		if (!zb_pages)
 		{
-			page_looper(&own_zb, &ctx->offset.zb, r);
+			page_looper_target(sw, &own_zb, &ctx->offset.zb, r);
 			zb_pages = &own_zb;
 		}
 
@@ -1910,12 +1919,12 @@ static bool check_target_pages(gs_renderer_sw* sw, const gs_page_looper* fb_page
 
 			if (!fb_pages)
 			{
-				page_looper(&own_fb, &ctx->offset.fb, r);
+				page_looper_target(sw, &own_fb, &ctx->offset.fb, r);
 				fb_pages = &own_fb;
 			}
 			if (!zb_pages)
 			{
-				page_looper(&own_zb, &ctx->offset.zb, r);
+				page_looper_target(sw, &own_zb, &ctx->offset.zb, r);
 				zb_pages = &own_zb;
 			}
 
@@ -2035,17 +2044,17 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 		return;
 
 	sd->rd.whole = draws_over_itself(context, sd->rd.global.sel.fb, sd->rd.global.sel.zb,
-		sd->rd.global.sel.fwrite || sd->rd.global.sel.zwrite, r);
+		sd->rd.global.sel.fwrite || sd->rd.global.sel.zwrite, r, sw->pages);
 
 	if (sd->rd.global.sel.fb)
 	{
-		page_looper(&fb_store, &context->offset.fb, r);
+		page_looper_target(sw, &fb_store, &context->offset.fb, r);
 		fb_pages = &fb_store;
 	}
 
 	if (sd->rd.global.sel.zb)
 	{
-		page_looper(&zb_store, &context->offset.zb, r);
+		page_looper_target(sw, &zb_store, &context->offset.zb, r);
 		zb_pages = &zb_store;
 	}
 
@@ -2229,7 +2238,7 @@ static void op_invalidate_video_mem(gs_state_self* gs, const GIFRegBITBLTBUF* BI
 	gs_sw_texture_cache_invalidate_pages(sw->tc, &pages, (u32)off.psm); /* if texture update runs on a thread and Sync(5) happens then this must come later */
 
 	if (sw->hr_vm && !v_rempty(r))
-		hires_stale(sw, &off, r);
+		hires_stale(sw, &off, r, GS_MAX_BLOCKS);
 }
 
 static void op_invalidate_local_mem(gs_state_self* gs, const GIFRegBITBLTBUF* BITBLTBUF, const GS_STATE_OPV4I* rp, bool clut)
@@ -2308,6 +2317,7 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 
 	gs_state_mem_init(&sw->gs);
 	gs_state_init(&sw->gs);
+	sw->pages = sw->gs.m_mem.lm.m_vm_bytes / GS_PAGE_SIZE;
 
 	gs_ring_heap_init(&sw->vertex_heap, SW_DRAW_LARGEST);
 	sw->vertex_heap.finish = sw_finish_draws; /* (both buffers in use: the draws done) */
@@ -2337,7 +2347,7 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	if (GSConfig.UpscaleMultiplier >= 2.0f)
 	{
 		static const u8 keys[6] = {PSMCT32, PSMZ32, PSMCT16, PSMCT16S, PSMZ16, PSMZ16S};
-		sw->hr_vm          = (u8*)memalign_alloc(SW_ALIGN, 4 * VM_SIZE);
+		sw->hr_vm          = (u8*)memalign_alloc(SW_ALIGN, 4 * (size_t)sw->pages * GS_PAGE_SIZE);
 		sw->hr_layouts     = (gs_hr_layout_t*)malloc(6 * sizeof(gs_hr_layout_t));
 		sw->hr_offset_room = (gs_sw_hires_offset*)memalign_alloc(SW_ALIGN, GS_HR_OFFSETS * sizeof(gs_sw_hires_offset));
 		sw->hr_colbuf      = (u32*)malloc(GS_HR_COLBUF * sizeof(u32));
@@ -2346,7 +2356,7 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 		sw->hr_heap.ctx    = sw;
 		if (sw->hr_vm && sw->hr_layouts && sw->hr_offset_room && sw->hr_colbuf && sw->hr_heap.cur)
 		{
-			memset(sw->hr_vm, 0, 4 * VM_SIZE);
+			memset(sw->hr_vm, 0, 4 * (size_t)sw->pages * GS_PAGE_SIZE);
 			for (i = 0; i < 6; i++)
 			{
 				hires_layout_make(&sw->hr_layouts[i], keys[i]);
@@ -2366,7 +2376,7 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	gs_flat_map_init(&sw->hr_offsets, sizeof(u64), sizeof(gs_sw_hires_offset*));
 	gs_flat_map_reserve(&sw->hr_offsets, GS_HR_OFFSETS);
 
-	for (i = 0; i < GS_MAX_PAGES; i++)
+	for (i = 0; i < 2 * GS_MAX_PAGES; i++)
 	{
 		retro_atomic_store_release_int(&sw->fzb_pages[i], 0);
 		retro_atomic_store_release_int(&sw->tex_pages[i], 0);

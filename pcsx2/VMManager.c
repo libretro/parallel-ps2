@@ -719,14 +719,12 @@ static void PrepareDisplayBacking(void)
  static isofs_file_t file;
  const int requested = lrps2_patch_manager_display_requested();
  const int hint = lrps2_patch_manager_display_hint();
- const int renderer = EmuConfig.GS.Renderer == GS_RENDERER_VK || EmuConfig.GS.Renderer == GS_RENDERER_DX12 ||
-  EmuConfig.GS.Renderer == GS_RENDERER_PARALLEL_GS;
  const char* base;
  char* p;
  int mode;
  u32 selected;
 
- if (!lrps2_patch_manager_display_select(requested, hint, 1, renderer) ||
+ if (!lrps2_patch_manager_display_select(requested, hint, 1) ||
   CDVDsys_GetSourceType() != CDVD_SOURCE_ISO || s_elf_override[0])
   return;
  if (cdvdProbeBootElf(boot_elf, sizeof(boot_elf), NULL) != 2)
@@ -751,7 +749,7 @@ static void PrepareDisplayBacking(void)
   ((ttt_display_boot_profiles[selected].crc != TTT_DISPLAY_USA_CRC && ttt_display_boot_profiles[selected].crc != 0xE84C9242u && ttt_display_boot_profiles[selected].crc != 0x06979F19u && ttt_display_boot_profiles[selected].crc != 0x40DA9BB8u && ttt_display_boot_profiles[selected].crc != 0x844B58EEu && ttt_display_boot_profiles[selected].crc != 0xD73A8856u) && strncmp(base, "SCES_500.01", 11))) return;
  if ((ttt_display_boot_profiles[selected].crc == 0x06979F19u || ttt_display_boot_profiles[selected].crc == 0x40DA9BB8u || ttt_display_boot_profiles[selected].crc == 0x844B58EEu) && strncmp(base, "SLPS_200.15", 11)) return;
  if (ttt_display_boot_profiles[selected].crc == 0xD73A8856u && strncmp(base, "SCPS_560.02", 11)) return;
- mode = lrps2_patch_manager_display_select(requested, hint, 1, renderer);
+ mode = lrps2_patch_manager_display_select(requested, hint, 1);
  if (mode && gs_local_memory_set_boot_size(GS_LOCAL_MEMORY_EXTENDED_SIZE))
  {
   lrps2_patch_manager_display_profile(ttt_display_boot_profiles[selected].crc);

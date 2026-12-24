@@ -85,7 +85,7 @@ typedef struct swd
 	/* the selector */
 	unsigned fpsm, zpsm, ztst, atst, afail, iip, tfx, tcc, fst, ltf, tlu, fge, date, abe, aba, abb, abc, abd, pabe, aa1;
 	unsigned fwrite, rfb, zwrite, ztest, zoverflow, zclamp, wms, wmt, datm, colclamp, fba, dthe, prim, edge, tw, lcm,
-		mmin, notest, zequal, hires, tw_hi, fb, zb;
+		mmin, notest, zequal, hires, vm8m, tw_hi, fb, zb;
 	int ymm, win64, use_lod;
 	int vecints, vecsize;
 	/* the general registers */
@@ -693,7 +693,7 @@ static void test_z(swd* s, gsj_op temp1, gsj_op temp2)
 	gsj_mov(J, D(s->t2), gsj_mem(32, s->t1, -1, 1, 4));
 	gsj_add(J, D(s->t2), gsj_mem(32, s->t0, -1, 1, 4));
 	gsj_add(J, D(s->t2), glb(s, GS_SLG_ZBASE));
-	gsj_and_i(J, D(s->t2), (s->hires ? 4 * GS_SWJ_HALF_VM_SIZE : GS_SWJ_HALF_VM_SIZE) - 1);
+	gsj_and_i(J, D(s->t2), ((s->hires ? 4 * GS_SWJ_HALF_VM_SIZE : GS_SWJ_HALF_VM_SIZE) << s->vm8m) - 1);
 
 	if (s->prim != GS_SWJ_SPRITE_CLASS)
 	{
@@ -1560,7 +1560,7 @@ static void read_frame(swd* s)
 	gsj_mov(J, D(GSJ_RBX), gsj_mem(32, s->t1, -1, 1, 0));
 	gsj_add(J, D(GSJ_RBX), gsj_mem(32, s->t0, -1, 1, 0));
 	gsj_add(J, D(GSJ_RBX), glb(s, GS_SLG_FBASE));
-	gsj_and_i(J, D(GSJ_RBX), (s->hires ? 4 * GS_SWJ_HALF_VM_SIZE : GS_SWJ_HALF_VM_SIZE) - 1);
+	gsj_and_i(J, D(GSJ_RBX), ((s->hires ? 4 * GS_SWJ_HALF_VM_SIZE : GS_SWJ_HALF_VM_SIZE) << s->vm8m) - 1);
 	if (!s->rfb)
 		return;
 	read_pixel(s, V(s, R_FD), V(s, 0), GSJ_RBX);
@@ -1971,6 +1971,7 @@ size_t gs_swj_draw_scanline(const gs_swj_target* t, void* code, size_t room)
 	s->datm = GS_SEL_DATM(k); s->colclamp = GS_SEL_COLCLAMP(k); s->fba = GS_SEL_FBA(k); s->dthe = GS_SEL_DTHE(k);
 	s->prim = GS_SEL_PRIM(k); s->edge = GS_SEL_EDGE(k); s->tw = GS_SEL_TW(k); s->lcm = GS_SEL_LCM(k);
 	s->mmin = GS_SEL_MMIN(k); s->notest = GS_SEL_NOTEST(k); s->zequal = GS_SEL_ZEQUAL(k); s->hires = GS_SEL_HIRES(k);
+	s->vm8m = GS_SEL_VM8M(k);
 	s->tw_hi = GS_SEL_TW_HI(k); s->fb = GS_SEL_FB(k); s->zb = GS_SEL_ZB(k);
 	s->use_lod = s->mmin != 0;
 

@@ -94,6 +94,7 @@ static GSScanlineSelector rnd_sel(void)
 	sel.zpsm = rn(3);
 	sel.mmin = rn(3);
 	sel.tw_hi = 0;
+	sel.vm8m = 0; /* (the recorded picture is of 4 MiB memory) */
 	sel.edge = 0;
 	if (sel.tfx > TFX_NONE)
 		sel.tfx = rn(5);
