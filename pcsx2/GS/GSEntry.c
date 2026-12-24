@@ -72,6 +72,8 @@ static GSRendererType GSsetRenderer(enum retro_hw_context_type api)
 			return GS_RENDERER_DX11;
 		case RETRO_HW_CONTEXT_D3D12:
 			return GS_RENDERER_DX12;
+		case RETRO_HW_CONTEXT_DEKO3D:
+			return GS_RENDERER_DEKO3D;
 		case RETRO_HW_CONTEXT_NONE:
 		default:
 			break;

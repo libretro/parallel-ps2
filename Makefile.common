@@ -58,6 +58,15 @@ ifeq ($(HAVE_VULKAN), 1)
 	FLAGS += -DHAVE_VULKAN -DENABLE_VULKAN -DHAVE_PARALLEL_GS
 endif
 
+# The deko3d renderer (Switch, Switch 2). Its headers and library are the
+# SDK's: DEKO3D_INCDIR where the compiler does not find the headers by
+# itself, DEKO3D_LIBS what a shared core links with.
+ifeq ($(HAVE_DEKO3D), 1)
+	FLAGS += -DENABLE_DEKO3D
+	INCFLAGS += $(if $(DEKO3D_INCDIR),-I$(DEKO3D_INCDIR))
+	LIBS += $(DEKO3D_LIBS)
+endif
+
 ifeq ($(NEED_THREADING), 1)
 	FLAGS += -DWANT_THREADING -DHAVE_THREADS
 endif
@@ -588,6 +597,16 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSHandover.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSFrontendUpscaler.c \
 	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSState.c
+endif
+
+# pcsx2/GS/Renderers/Deko3D
+ifeq ($(HAVE_DEKO3D), 1)
+SOURCES_C += \
+	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDekoBank.c \
+	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDekoHeap.c \
+	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDekoPrograms.c \
+	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDeviceDK.c \
+	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSTextureDK.c
 endif
 
 # pcsx2/GS/Renderers/DX11/DX12 (Windows only)

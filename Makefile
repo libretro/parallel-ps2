@@ -85,6 +85,10 @@ ifeq ($(HAVE_OPENGL), 1)
    SET_HAVE_HW = 1
 endif
 
+ifeq ($(HAVE_DEKO3D), 1)
+   SET_HAVE_HW = 1
+endif
+
 ifeq ($(SET_HAVE_HW), 1)
    FLAGS += -DHAVE_HW
 endif
@@ -915,7 +919,7 @@ endif
 # targets: "deps-mp" in the tag makes a tree built before it clean once.
 # "c-only" does the same for a tree that still holds objects and depfiles
 # from the C++ sources, whose depfiles name .cpp files that are gone.
-BUILD_TAG := $(CC)|$(platform)|$(arch)|$(IS_ARM64)|$(IS_X86)|$(HAVE_VULKAN)|$(HAVE_OPENGL)|deps-mp|c-only
+BUILD_TAG := $(CC)|$(platform)|$(arch)|$(IS_ARM64)|$(IS_X86)|$(HAVE_VULKAN)|$(HAVE_OPENGL)$(if $(filter 1,$(HAVE_DEKO3D)),|deko3d)|deps-mp|c-only
 
 #
 # Not in a make that only prints or asks (-n, -q, -p: the suites' dry runs

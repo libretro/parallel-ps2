@@ -2169,6 +2169,9 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	 * contexts whose devices make them. */
 	if (gs_vr_mode == GSVR_STEREOSCOPIC
 	      && (   hw_render.context_type == RETRO_HW_CONTEXT_VULKAN
+#ifdef ENABLE_DEKO3D
+	          || hw_render.context_type == RETRO_HW_CONTEXT_DEKO3D
+#endif
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGL
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION))
@@ -2335,6 +2338,13 @@ static void libretro_context_destroy(void)
 	}
 #endif
 
+#ifdef ENABLE_DEKO3D
+	/* (the frontend replays its last image, one of the device's textures,
+	 * for as long as it has it) */
+	if (hw_render.context_type == RETRO_HW_CONTEXT_DEKO3D)
+		gs_dk_withdraw_image();
+#endif
+
 	GS_HW_CONTEXT_BEGIN();
 	if (freeze())
 		defrost_requested = true;
@@ -2375,6 +2385,15 @@ static bool libretro_set_hw_render(enum retro_hw_context_type type)
 		case RETRO_HW_CONTEXT_VULKAN:
 			hw_render.version_major = VK_API_VERSION_1_1;
 			hw_render.version_minor = 0;
+			break;
+#endif
+#ifdef ENABLE_DEKO3D
+		case RETRO_HW_CONTEXT_DEKO3D:
+			/* The device's targets have the picture's top row first, on
+			 * both consoles */
+			hw_render.version_major      = 1;
+			hw_render.version_minor      = 0;
+			hw_render.bottom_left_origin = false;
 			break;
 #endif
 		case RETRO_HW_CONTEXT_OPENGL_CORE:
@@ -2484,6 +2503,14 @@ static bool libretro_select_hw_render(void)
 	if (               renderer_is("Vulkan") 
 			|| renderer_is("paraLLEl-GS"))
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN);
+#endif
+#ifdef ENABLE_DEKO3D
+	/* (Auto took the frontend's preferred driver above, if it named one) */
+	if (renderer_is("deko3d") || renderer_is("Auto"))
+	{
+		if (libretro_set_hw_render(RETRO_HW_CONTEXT_DEKO3D))
+			return true;
+	}
 #endif
 	if (renderer_is("OpenGL"))
 	{
@@ -3157,6 +3184,12 @@ bool retro_load_game(const struct retro_game_info* game)
 				s_vulkan_library_loaded = true;
 				vk_libretro_init_wraps();
 			}
+			break;
+#endif
+#ifdef ENABLE_DEKO3D
+		case RETRO_HW_CONTEXT_DEKO3D:
+			if (!is_software_setting(setting_renderer))
+				s_option_config.GS.Renderer = ((int)GS_RENDERER_DEKO3D);
 			break;
 #endif
 		case RETRO_HW_CONTEXT_NONE:

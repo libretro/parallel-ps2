@@ -31,6 +31,9 @@ pcsx2/GS/Renderers/SW/GSTextureCacheSW.c:
 pcsx2/GS/GSLocalMemoryMaps.c:gs_po4_pool_init,gs_p2t_cache_init
 pcsx2/GS/Renderers/Common/GSBuddy.c:gs_buddy_init,gs_buddy_alloc_sanitized
 pcsx2/GS/GSRingHeap.c:gs_ring_buffer_create,gs_ring_heap_init
+pcsx2/GS/Renderers/Deko3D/GSDeviceDK.c:dk_make_shaders,dk_make_host_memory,dk_make_heaps,dk_dev_create,gs_device_new_deko3d
+pcsx2/GS/Renderers/Deko3D/GSTextureDK.c:
+pcsx2/GS/Renderers/Deko3D/GSDekoHeap.c:gs_dk_block_create,gs_dk_heap_create
 pcsx2/DEV9/net_none.c:
 libretro/faulthandler_none.c:
 patch_manager/ttt/native_pose.c:
@@ -42,7 +45,7 @@ patch_manager/ttt/pose/guest.c:
 
 # Calls named like a make that take from a pool made ahead, or make a
 # value (a source's region)
-POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create gs_tc_source_new gs_tc_region_create"
+POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create gs_tc_source_new gs_tc_region_create gs_texture_dk_create gs_download_texture_dk_create gs_dk_image_create"
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 

@@ -587,6 +587,31 @@ if(USE_OPENGL)
 	target_link_libraries(PCSX2_FLAGS INTERFACE glad)
 endif()
 
+if(USE_DEKO3D)
+	list(APPEND pcsx2GSSources
+		GS/Renderers/Deko3D/GSDekoBank.c
+		GS/Renderers/Deko3D/GSDekoHeap.c
+		GS/Renderers/Deko3D/GSDekoPrograms.c
+		GS/Renderers/Deko3D/GSDeviceDK.c
+		GS/Renderers/Deko3D/GSTextureDK.c
+	)
+	list(APPEND pcsx2GSHeaders
+		GS/Renderers/Deko3D/GSDekoBank.h
+		GS/Renderers/Deko3D/GSDekoHeap.h
+		GS/Renderers/Deko3D/GSDekoPrograms.h
+		GS/Renderers/Deko3D/GSDeviceDK.h
+		GS/Renderers/Deko3D/GSTextureDK.h
+		GS/Renderers/Deko3D/shaders/deko3d_bank.inc
+		GS/Renderers/Deko3D/shaders/drako3d_bank.inc
+	)
+	if(DEKO3D_INCLUDE_DIR)
+		target_include_directories(PCSX2_FLAGS INTERFACE ${DEKO3D_INCLUDE_DIR})
+	endif()
+	if(DEKO3D_LIBRARY)
+		target_link_libraries(PCSX2_FLAGS INTERFACE ${DEKO3D_LIBRARY})
+	endif()
+endif()
+
 if(USE_VULKAN)
 	list(APPEND pcsx2GSSources
 		GS/Renderers/Vulkan/GSDeviceVK.c

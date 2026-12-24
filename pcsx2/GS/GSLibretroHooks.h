@@ -17,6 +17,18 @@ void gs_d3d11_negotiate_hw_interface(retro_environment_t cb);
 #endif
 #endif
 
+#ifdef ENABLE_DEKO3D
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* The frame the frontend has of the deko3d renderer's taken back, before
+ * the frontend takes the context away (GSDeviceDK.c) */
+void gs_dk_withdraw_image(void);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #ifdef ENABLE_VULKAN
 
 #include "common/Pcsx2Defs.h"

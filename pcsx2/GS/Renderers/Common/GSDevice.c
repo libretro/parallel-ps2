@@ -159,6 +159,12 @@ bool gs_device_open(enum retro_hw_context_type context, GSRendererType renderer)
 				return false;
 #endif
 			break;
+		case RETRO_HW_CONTEXT_DEKO3D:
+#ifdef ENABLE_DEKO3D
+			if (!dev_open(gs_device_new_deko3d()))
+				return false;
+#endif
+			break;
 		case RETRO_HW_CONTEXT_OPENGL:
 		case RETRO_HW_CONTEXT_OPENGL_CORE:
 		case RETRO_HW_CONTEXT_OPENGLES3:

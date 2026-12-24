@@ -338,6 +338,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 #ifdef ENABLE_VULKAN
          { "Vulkan", NULL },
 #endif
+#ifdef ENABLE_DEKO3D
+         { "deko3d", NULL },
+#endif
 #ifdef HAVE_PARALLEL_GS
          { "paraLLEl-GS", NULL },
 #endif
