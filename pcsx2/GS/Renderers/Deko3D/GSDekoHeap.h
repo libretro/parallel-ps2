@@ -15,9 +15,9 @@
  * when it cannot allocate one itself. */
 
 #include <boolean.h>
-#include <libretro_deko3d.h>
 
 #include "common/Pcsx2Defs.h"
+#include "GSDekoLibrary.h"
 
 #ifdef __cplusplus
 extern "C" {

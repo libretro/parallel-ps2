@@ -4,8 +4,8 @@
 # resolved. libounce has no <sys/mman.h>, so nommap/ turns that include into
 # an error. Catches a Switch 2 gate that no longer compiles or links
 # without the SDK at hand; runs nothing. Built twice: as it is by default,
-# and with the deko3d renderer (USE_DEKO3D), against the header in
-# tests/dkgl and a stub of each function that declares. Needs aarch64-linux-gnu-gcc/g++
+# with the deko3d renderer, against the header in tests/dkgl and no library,
+# which is the frontend's; and without the renderer. Needs aarch64-linux-gnu-gcc/g++
 # (the tests lane installs them) and skips without them, and builds once,
 # in the lane without a sanitizer: SANFLAGS has nothing to check here.
 set -e
@@ -56,20 +56,12 @@ build() {
 		|| { grep -E "error|undefined reference" "$OUT/$1.build.log" | head -40; exit 1; }
 	test -f "$OUT/$1/pcsx2_libretro_libounce.elf"
 }
-build build ""
-echo "switch2shape: the Switch 2 configuration builds and links"
+build build "-DDEKO3D_INCLUDE_DIR=$ROOT/tests/dkgl"
+aarch64-linux-gnu-nm "$OUT/build/pcsx2_libretro_libounce.elf" > "$OUT/symbols" 2>/dev/null || nm "$OUT/build/pcsx2_libretro_libounce.elf" > "$OUT/symbols"
+grep -q " gs_device_new_deko3d$" "$OUT/symbols" || { echo "  FAIL: no deko3d renderer in it"; exit 1; }
+grep -q " w dkDeviceCreate$\| w dkQueueCreate$" "$OUT/symbols" || { echo "  FAIL: drako3d is not the frontend's"; exit 1; }
 rm -rf "$OUT/build"
-
-# drako3d as its functions' names: what the header declares, less what it
-# defines inline
-sed -n '/^DK_CONSTEXPR\|inline/d; s/^[A-Za-z].*[ *]\(dk[A-Z][A-Za-z0-9]*\)(.*);$/void \1(void) {}/p' "$ROOT/tests/dkgl/deko3d.h" \
-	| sort -u > "$OUT/drako3d_stubs.c"
-"$XCC" -w -O1 -fPIC -c "$OUT/drako3d_stubs.c" -o "$OUT/drako3d_stubs.o"
-rm -f "$OUT/libdrako3d_stubs.a"
-aarch64-linux-gnu-ar rcs "$OUT/libdrako3d_stubs.a" "$OUT/drako3d_stubs.o" 2>/dev/null \
-	|| ar rcs "$OUT/libdrako3d_stubs.a" "$OUT/drako3d_stubs.o"
-build deko3d "-DUSE_DEKO3D=ON -DDEKO3D_INCLUDE_DIR=$ROOT/tests/dkgl -DDEKO3D_LIBRARY=$OUT/libdrako3d_stubs.a"
-aarch64-linux-gnu-nm "$OUT/deko3d/pcsx2_libretro_libounce.elf" 2>/dev/null | grep -q " gs_device_new_deko3d$" \
-	|| { echo "  FAIL: no deko3d renderer in it"; exit 1; }
-rm -rf "$OUT/deko3d"
-echo "switch2shape: and with the deko3d renderer"
+echo "switch2shape: the Switch 2 configuration builds and links, with the deko3d renderer"
+build nodeko3d ""
+rm -rf "$OUT/nodeko3d"
+echo "switch2shape: and without it, where the SDK has no drako3d.h"

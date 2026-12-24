@@ -2389,8 +2389,9 @@ static bool libretro_set_hw_render(enum retro_hw_context_type type)
 #endif
 #ifdef ENABLE_DEKO3D
 		case RETRO_HW_CONTEXT_DEKO3D:
-			/* The device's targets have the picture's top row first, on
-			 * both consoles */
+			if (!gs_dk_have_library())
+				return false;
+			/* The device's targets have the picture's top row first */
 			hw_render.version_major      = 1;
 			hw_render.version_minor      = 0;
 			hw_render.bottom_left_origin = false;

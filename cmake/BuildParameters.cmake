@@ -42,17 +42,28 @@ endif()
 #-------------------------------------------------------------------------------
 option(USE_OPENGL "Enable OpenGL GS renderer" ON)
 option(USE_VULKAN "Enable Vulkan GS renderer" ON)
-# The Switch's deko3d, the Switch 2's drako3d. Off on the Switch 2 too, whose
-# drako3d keeps the GPU's connection in the library: the core draws with the
-# frontend's device, so the two have to run on one copy of it, the shared
-# libdrako3d.so.1, and a frontend linked with the static one (RetroArch's
-# HAVE_DRAKO3D_STATIC, on by default) leaves the core's without a GPU.
-option(USE_DEKO3D "Enable the deko3d/drako3d GS renderer (Nintendo Switch, Switch 2)" OFF)
+# The Switch's deko3d, the Switch 2's drako3d. The library is the frontend's
+# (GSDekoLibrary.h): a core links with none, and one of its own would be
+# without a GPU.
 set(DEKO3D_INCLUDE_DIR "" CACHE PATH "Where <deko3d.h> or <drako3d.h> is, if the toolchain does not find it")
-set(DEKO3D_LIBRARY "" CACHE STRING "The library to link the deko3d renderer with; empty: drako3d on the Switch 2, else the frontend's")
-if(USE_DEKO3D AND NINTENDO_SWITCH2 AND NOT DEKO3D_LIBRARY)
-	set(DEKO3D_LIBRARY drako3d)
+set(USE_DEKO3D_DEFAULT OFF)
+if(NINTENDO_SWITCH2)
+	if(DEKO3D_INCLUDE_DIR)
+		set(USE_DEKO3D_DEFAULT ON)
+	else()
+		# on where the toolchain has the header (compiled, not linked: a core is
+		# no program of its own)
+		include(CheckIncludeFile)
+		set(deko3d_try_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+		set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+		check_include_file(drako3d.h HAVE_DRAKO3D_H)
+		set(CMAKE_TRY_COMPILE_TARGET_TYPE "${deko3d_try_type}")
+		if(HAVE_DRAKO3D_H)
+			set(USE_DEKO3D_DEFAULT ON)
+		endif()
+	endif()
 endif()
+option(USE_DEKO3D "Enable the deko3d/drako3d GS renderer (Nintendo Switch, Switch 2)" ${USE_DEKO3D_DEFAULT})
 
 #-------------------------------------------------------------------------------
 # Path and lib option

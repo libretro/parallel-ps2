@@ -598,6 +598,7 @@ if(USE_DEKO3D)
 	list(APPEND pcsx2GSHeaders
 		GS/Renderers/Deko3D/GSDekoBank.h
 		GS/Renderers/Deko3D/GSDekoHeap.h
+		GS/Renderers/Deko3D/GSDekoLibrary.h
 		GS/Renderers/Deko3D/GSDekoPrograms.h
 		GS/Renderers/Deko3D/GSDeviceDK.h
 		GS/Renderers/Deko3D/GSTextureDK.h
@@ -606,9 +607,6 @@ if(USE_DEKO3D)
 	)
 	if(DEKO3D_INCLUDE_DIR)
 		target_include_directories(PCSX2_FLAGS INTERFACE ${DEKO3D_INCLUDE_DIR})
-	endif()
-	if(DEKO3D_LIBRARY)
-		target_link_libraries(PCSX2_FLAGS INTERFACE ${DEKO3D_LIBRARY})
 	endif()
 endif()
 

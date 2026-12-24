@@ -1118,11 +1118,7 @@ static void draw(const cmd_t* c)
 	dkgl_draws++;
 	dkgl_program_used[q.vs] = 1;
 	dkgl_program_used[GS_DK_VS_COUNT + q.ps] = 1;
-#ifdef __SWITCH2__
-	CHECK(q.flipped, "clip space the wrong way up for the Switch 2");
-#else
-	CHECK(!q.flipped, "clip space the wrong way up for the Switch");
-#endif
+	CHECK(q.flipped, "clip space the wrong way up for a device whose origin is the upper left");
 	CHECK(q.viewport.width > 0, "no viewport");
 	CHECK(q.raster.cullMode == DkFace_None && q.raster.provokingVertex == DkProvokingVertex_Last && q.raster.rasterizerEnable, "the rasterizer's state");
 	bind_targets(&color, &depth);

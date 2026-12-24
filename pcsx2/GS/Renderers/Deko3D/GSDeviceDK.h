@@ -29,13 +29,13 @@
  * and drako3d's are all NonPipelined). */
 
 #include <boolean.h>
-#include <libretro_deko3d.h>
 
 #include "common/Pcsx2Defs.h"
 #include "GS/Renderers/Common/GSDeviceBase.h"
 #include "GS/Renderers/Common/GSHWDrawConfig.h"
 #include "GSDekoBank.h"
 #include "GSDekoHeap.h"
+#include "GSDekoLibrary.h"
 #include "GSDekoPrograms.h"
 #include "GSTextureDK.h"
 

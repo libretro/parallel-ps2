@@ -24,6 +24,9 @@ extern "C" {
 /* The frame the frontend has of the deko3d renderer's taken back, before
  * the frontend takes the context away (GSDeviceDK.c) */
 void gs_dk_withdraw_image(void);
+/* Whether the frontend has deko3d for the core to draw with: asked before
+ * a context of it is */
+bool gs_dk_have_library(void);
 #ifdef __cplusplus
 }
 #endif

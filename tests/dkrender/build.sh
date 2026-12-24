@@ -14,15 +14,15 @@
 # it, nothing read back before its fence, no image written that the
 # frontend still has, alignments, and no memory block made during play.
 #
-# Then once more with the renderer built as the Switch 2 has it, whose
-# clip space is turned over, and with its rings, command memory and image
+# Then once more with the renderer built as the Switch 2 has it, and with
+# its rings, command memory and image
 # heap so small that it is always waiting for some (GS_DK_SMALL); and nothing is allocated during play, with
 # states taken and loaded as runahead does too.
 #
 # Runs a core built with HAVE_DEKO3D=1, which it makes in a copy of the
 # tree (DKRENDER_DIR, kept there if it is given), or LRPS2_DEKO3D_CORE,
 # made with
-#   make HAVE_DEKO3D=1 DEKO3D_INCDIR=tests/dkgl DEKO3D_LIBS=-Wl,-z,undefs
+#   make HAVE_DEKO3D=1 DEKO3D_INCDIR=tests/dkgl
 # (the harness has deko3d's symbols). A core is a long build: without
 # GN_REQUIRE_GL, DKRENDER_DIR or a core the harness is compiled and the
 # run skipped, as it is without an OpenGL 4.5 context.
@@ -71,7 +71,7 @@ if [ -z "$CORE" ]; then
 	mkdir -p "$TREE"
 	# The tracked files and new ones, only what is newer than the copy's
 	(cd "$ROOT" && git ls-files -z -co --exclude-standard | xargs -0 cp -upf --parents -t "$TREE/")
-	BUILD="make --no-print-directory -C $TREE HAVE_DEKO3D=1 DEKO3D_INCDIR=$ROOT/tests/dkgl DEKO3D_LIBS=-Wl,-z,undefs"
+	BUILD="make --no-print-directory -C $TREE HAVE_DEKO3D=1 DEKO3D_INCDIR=$ROOT/tests/dkgl"
 	$BUILD -j"$JOBS" > "$WORK/make.log" 2>&1 || { grep -E "error|Error" "$WORK/make.log" | head -20; exit 1; }
 	CORE="$WORK/deko3d.so"
 	cp "$TREE/pcsx2_libretro.so" "$CORE"

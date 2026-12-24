@@ -1647,6 +1647,13 @@ static void dk_dev_end_present(gs_device* d)
 	dev->present_submitted = false;
 }
 
+bool gs_dk_have_library(void)
+{
+#define HAVE(f) && f
+	return true GS_DK_LIBRARY(HAVE);
+#undef HAVE
+}
+
 void gs_dk_withdraw_image(void)
 {
 	gs_device_dk* dev;
@@ -1742,11 +1749,9 @@ static void dk_set_up_queue(gs_device_dk* dev)
 	dkCmdBufSetLineWidth(c, 1.0f);
 	dkCmdBufSetBlendConst(c, 0.0f, 0.0f, 0.0f, 0.0f);
 
-#ifdef __SWITCH2__
 	/* The frontend's device has its origin at the upper left: turned over,
-	 * so that the bottom of clip space is a target's row 0 here too, as
-	 * the shaders have it (they are OpenGL's), and gl_FragCoord counts
-	 * from there on both */
+	 * so that the bottom of clip space is a target's row 0, as the shaders
+	 * have it (they are OpenGL's), and gl_FragCoord counts from there */
 	{
 		DkViewportSwizzle flip;
 		flip.x = DkSwizzle_PositiveX;
@@ -1755,7 +1760,6 @@ static void dk_set_up_queue(gs_device_dk* dev)
 		flip.w = DkSwizzle_PositiveW;
 		dkCmdBufSetViewportSwizzles(c, 0, &flip, 1);
 	}
-#endif
 
 	memset(attribs, 0, sizeof(attribs));
 	for (i = 0; i < 8; i++)

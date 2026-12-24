@@ -58,13 +58,12 @@ ifeq ($(HAVE_VULKAN), 1)
 	FLAGS += -DHAVE_VULKAN -DENABLE_VULKAN -DHAVE_PARALLEL_GS
 endif
 
-# The deko3d renderer (Switch, Switch 2). Its headers and library are the
-# SDK's: DEKO3D_INCDIR where the compiler does not find the headers by
-# itself, DEKO3D_LIBS what a shared core links with.
+# The deko3d renderer (Switch, Switch 2). Its headers are the SDK's:
+# DEKO3D_INCDIR where the compiler does not find them by itself. The
+# library is the frontend's (GSDekoLibrary.h).
 ifeq ($(HAVE_DEKO3D), 1)
 	FLAGS += -DENABLE_DEKO3D
 	INCFLAGS += $(if $(DEKO3D_INCDIR),-I$(DEKO3D_INCDIR))
-	LIBS += $(DEKO3D_LIBS)
 endif
 
 ifeq ($(NEED_THREADING), 1)
