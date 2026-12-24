@@ -26,6 +26,11 @@
  * a same-instance state, loaded and run again, as runahead does;
  * VN_LOADS the same with states for disk.
  *
+ * Built with GN_DEKO3D (tests/dkrender), the frontend's driver is deko3d
+ * instead: the core is given the interface of ../dkgl's, a deko3d that
+ * draws with the same OpenGL context, and its picture is read from the
+ * image it hands over. What dkgl finds wrong fails the run.
+ *
  * Usage: glnegotiate <path-to-core> <scratch-dir> */
 
 #ifndef _WIN32
@@ -55,6 +60,21 @@ static void gn_mkdir(const char* p) { mkdir(p, 0777); }
 #endif
 
 #include "../vknegotiate/corealloc.h"
+
+#ifdef GN_DEKO3D
+#include "../dkgl/dkgl.h"
+#define GN_CONTEXT(type) ((type) == RETRO_HW_CONTEXT_DEKO3D)
+#define GN_CONTEXT_PREFERRED RETRO_HW_CONTEXT_DEKO3D
+#define GN_RENDERER "deko3d"
+#define GN_GL_MAJOR 4
+#define GN_GL_MINOR 5
+#else
+#define GN_CONTEXT(type) ((type) == RETRO_HW_CONTEXT_OPENGL_CORE || (type) == RETRO_HW_CONTEXT_OPENGL)
+#define GN_CONTEXT_PREFERRED RETRO_HW_CONTEXT_OPENGL_CORE
+#define GN_RENDERER "OpenGL"
+#define GN_GL_MAJOR 3
+#define GN_GL_MINOR 3
+#endif
 
 typedef void (*gn_fn_t)(void);
 static gn_fn_t gn_sym(gn_handle_t h, const char* name)
@@ -189,12 +209,12 @@ static PFNGLDELETERENDERBUFFERS p_glDeleteRenderbuffers;
 /* (the typedef names above are upper case: a second macro for them) */
 #define GN_GLFN(var, type, name) do { var = (type)p_eglGetProcAddress(name); if (!var) return 0; } while (0)
 
-/* An OpenGL 3.3 core context on a surfaceless display, current on this
+/* An OpenGL core context on a surfaceless display, current on this
  * thread. 0 when there is none to be had. */
 static int gn_context(void)
 {
 	static const EGLint cfg_attr[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE };
-	static const EGLint ctx_attr[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
+	static const EGLint ctx_attr[] = { EGL_CONTEXT_MAJOR_VERSION, GN_GL_MAJOR, EGL_CONTEXT_MINOR_VERSION, GN_GL_MINOR,
 		EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE };
 	gn_handle_t egl;
 	PFNEGLGETPLATFORMDISPLAYEXT get_platform_display;
@@ -304,6 +324,18 @@ static void gn_read_image(unsigned w, unsigned h)
 	const char* dump = getenv("GN_DUMP");
 	if (!rows)
 		GN_FAIL("out of memory");
+#ifdef GN_DEKO3D
+	{
+		/* (top first already; put bottom first, as the rest reads them) */
+		unsigned char* image = NULL;
+		unsigned iw = 0, ih = 0;
+		if (!dkgl_read_frame(&iw, &ih, &image) || iw != w || ih != h)
+			GN_FAIL("the frame is %ux%u, the image handed over %ux%u", w, h, iw, ih);
+		for (y = 0; y < h; y++)
+			memcpy(rows + (size_t)(h - 1 - y) * w * 4, image + (size_t)y * w * 4, (size_t)w * 4);
+		free(image);
+	}
+#else
 	p_glFinish();
 	p_glBindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
 	p_glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -311,6 +343,7 @@ static void gn_read_image(unsigned w, unsigned h)
 	p_glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 	if (p_glGetError() != GL_NO_ERROR)
 		GN_FAIL("the picture could not be read back");
+#endif
 	/* bottom_left_origin: the rows come bottom first */
 	for (y = 0; y < h; y++)
 	{
@@ -344,6 +377,10 @@ static void gn_read_image(unsigned w, unsigned h)
 static int s_in_run;
 static unsigned s_run_calls, s_extra_calls, s_outside_calls;
 
+#ifdef GN_DEKO3D
+static unsigned s_held_w, s_held_h;
+#endif
+
 static void gn_video(const void* data, unsigned w, unsigned h, size_t pitch)
 {
 	(void)pitch;
@@ -353,8 +390,19 @@ static void gn_video(const void* data, unsigned w, unsigned h, size_t pitch)
 	else if (s_run_calls++)
 		s_extra_calls++;
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
+	{
+#ifdef GN_DEKO3D
+		/* (a dupe shows the picture held) */
+		if (!data && s_hash_wanted && s_held_w)
+			gn_read_image(s_held_w, s_held_h);
+#endif
 		return;
+	}
 	s_images++;
+#ifdef GN_DEKO3D
+	s_held_w = w;
+	s_held_h = h;
+#endif
 	if (s_hash_wanted && w && h && w <= s_fbo_w && h <= s_fbo_h)
 		gn_read_image(w, h);
 }
@@ -430,21 +478,30 @@ static bool gn_environment(unsigned cmd, void* data)
 		case RETRO_ENVIRONMENT_SET_HW_RENDER:
 		{
 			struct retro_hw_render_callback* hw = (struct retro_hw_render_callback*)data;
-			if (hw->context_type != RETRO_HW_CONTEXT_OPENGL_CORE && hw->context_type != RETRO_HW_CONTEXT_OPENGL)
+			if (!GN_CONTEXT(hw->context_type))
 				return false;
+#ifdef GN_DEKO3D
+			if (hw->bottom_left_origin)
+				GN_FAIL("the core's deko3d picture has its top row first, and it says otherwise");
+#endif
 			hw->get_current_framebuffer = gn_get_current_framebuffer;
 			hw->get_proc_address        = gn_get_proc_address;
 			memcpy(&s_hw, hw, sizeof(s_hw));
 			return true;
 		}
 		case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
-			*(enum retro_hw_context_type*)data = RETRO_HW_CONTEXT_OPENGL_CORE;
+			*(enum retro_hw_context_type*)data = GN_CONTEXT_PREFERRED;
 			return true;
+#ifdef GN_DEKO3D
+		case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+			*(const void**)data = dkgl_interface();
+			return true;
+#endif
 		case RETRO_ENVIRONMENT_GET_VARIABLE:
 			var = (struct retro_variable*)data;
 			var->value = NULL;
 			if      (!strcmp(var->key, "pcsx2_bios"))     var->value = s_bios_name;
-			else if (!strcmp(var->key, "pcsx2_renderer")) var->value = "OpenGL";
+			else if (!strcmp(var->key, "pcsx2_renderer")) var->value = gn_option(var->key) ? gn_option(var->key) : GN_RENDERER;
 			else if (!strcmp(var->key, "pcsx2_fastboot")) var->value = gn_option(var->key) ? gn_option(var->key) : "disabled";
 			else if (!strcmp(var->key, "pcsx2_upscale_multiplier")) var->value = getenv("GN_SCALE") ? getenv("GN_SCALE") : "1x";
 			if (!var->value)
@@ -538,6 +595,15 @@ int main(int argc, char** argv)
 		return 0;
 	}
 
+#ifdef GN_DEKO3D
+	if (!dkgl_open((dkgl_proc_t (*)(const char*))p_eglGetProcAddress))
+	{
+		if (getenv("GN_REQUIRE_GL"))
+			GN_FAIL("no OpenGL 4.5, and GN_REQUIRE_GL is set");
+		printf("glnegotiate: skip: no OpenGL 4.5\n");
+		return 0;
+	}
+#endif
 	strcpy(s_system_dir, argv[2]);
 	sprintf(path, "%s/pcsx2", s_system_dir);
 	gn_mkdir(path);
@@ -584,10 +650,10 @@ int main(int argc, char** argv)
 	init_fn();
 	if (!load_game(NULL))
 		GN_FAIL("retro_load_game failed");
-	if (s_hw.context_type != RETRO_HW_CONTEXT_OPENGL_CORE && s_hw.context_type != RETRO_HW_CONTEXT_OPENGL)
-		GN_FAIL("the core did not ask for an OpenGL context");
+	if (!GN_CONTEXT(s_hw.context_type))
+		GN_FAIL("the core did not ask for an " GN_RENDERER " context");
 	av_info(&av);
-	printf("  core asks for OpenGL %u.%u, pictures up to %ux%u\n", s_hw.version_major, s_hw.version_minor,
+	printf("  core asks for " GN_RENDERER " %u.%u, pictures up to %ux%u\n", s_hw.version_major, s_hw.version_minor,
 		av.geometry.max_width, av.geometry.max_height);
 	if (!gn_framebuffer(av.geometry.max_width ? av.geometry.max_width : 640, av.geometry.max_height ? av.geometry.max_height : 480))
 		GN_FAIL("the framebuffer is not complete");
@@ -597,6 +663,9 @@ int main(int argc, char** argv)
 	for (frame = 0; frame < frames; frame++)
 	{
 		s_hash_wanted = (frame == frames - 1);
+#ifdef GN_DEKO3D
+		dkgl_playing = 1;
+#endif
 #ifdef VN_ALLOC_COUNT
 		if (getenv("VN_COUNT_ALLOCS") && frame + 1 == atoi(getenv("VN_COUNT_ALLOCS")))
 			vn_alloc_on = 1;
@@ -635,11 +704,22 @@ int main(int argc, char** argv)
 	else if (s_hash_wanted && expect_images)
 		GN_FAIL("the last frame did not arrive as an image");
 
+#ifdef GN_DEKO3D
+	dkgl_playing = 0;
+	dkgl_frontend_idle();
+#endif
 	free(state);
 	if (s_hw.context_destroy)
 		s_hw.context_destroy();
 	unload_game();
 	deinit_fn();
+#ifdef GN_DEKO3D
+	dkgl_close();
+	printf("  deko3d: %u draws, %u submissions, %u waits, %u barriers (%u full)\n", dkgl_draws, dkgl_submissions, dkgl_waits,
+		dkgl_barriers, dkgl_full_barriers);
+	if (dkgl_failures)
+		GN_FAIL("%u things wrong with what the core asked of deko3d", dkgl_failures);
+#endif
 	p_glDeleteFramebuffers(1, &s_fbo);
 	p_glDeleteTextures(1, &s_fbo_tex);
 	p_glDeleteRenderbuffers(1, &s_fbo_depth);

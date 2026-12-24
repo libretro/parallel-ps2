@@ -316,6 +316,17 @@ remove, most-played first:
   those threads it stays drawn with one. `tests/glnegotiate` holds every
   case to none built on the render thread and to the Vulkan picture with
   programs of their own and with dynamic ones alone.
+- deko3d (Switch, Switch 2): none, ever: the consoles have no compiler.
+  Every program is in the core, compiled ahead by devkitPro's uam and by
+  uam2 (`tools/deko3d/gen_deko3d_shaders.sh`), the TFX ones the OpenGL
+  renderer's dynamic programs in the classes of `GSDekoPrograms.h`, and
+  pipelines are not a thing deko3d has. After a change to OpenGL's GLSL
+  (`pcsx2/GS/Renderers/OpenGL/*.glsl`) or to the key (`GSDynamicKey.h`), run the script again
+  for both consoles: `tests/dkprograms` fails until it is, and holds
+  every selector to a program that draws it. `tests/dkrender` draws with
+  the same GLSL on a stand-in deko3d (`tests/dkgl`) that holds the
+  renderer to deko3d's rules, and to the OpenGL picture; no suite runs
+  on a console.
 - paraLLEl-GS: none on the frame's threads for what `tests/pgspipelines`
   draws. Built on the compile threads before the device is handed over:
   the passes every frame dispatches (binning, triangle setup, the qword

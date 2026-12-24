@@ -202,6 +202,14 @@ jobs:
           GN_REQUIRE_GL: 1
         run: sh tests/glnegotiate/build.sh
 
+      # The deko3d renderer, on a deko3d that draws with that OpenGL: its
+      # pictures against the OpenGL renderer's, and what it asks of the
+      # API. It builds a core of its own; no console is involved.
+      - name: Run the deko3d renderer suite on a stand-in
+        env:
+          GN_REQUIRE_GL: 1
+        run: sh tests/dkrender/build.sh
+
   # paraLLEl-GS on a D3D12 frontend, against the pictures Vulkan draws:
   # the core built for Windows, under Wine, with D3D12 through
   # vkd3d-proton (2.13, which Ubuntu 24.04's Wine 9 runs; built once and
