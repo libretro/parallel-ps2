@@ -1,8 +1,19 @@
 diff --git a/src/microsoft/compiler/nir_to_dxil.c b/src/microsoft/compiler/nir_to_dxil.c
-index 0c7d474..601102e 100644
+index 0c7d474..ab02a3b 100644
 --- a/src/microsoft/compiler/nir_to_dxil.c
 +++ b/src/microsoft/compiler/nir_to_dxil.c
-@@ -3583,6 +3583,30 @@ emit_store_ssbo(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+@@ -3514,7 +3514,9 @@ emit_load_ssbo(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+       emit_raw_bufferload_call(ctx, handle, coord,
+                                overload,
+                                nir_intrinsic_dest_components(intr),
+-                               intr->def.bit_size / 8) :
++                               /* paraLLEl-GS: what is known of the address, not of the
++                                * component alone (a raw view starts on 16 bytes) */
++                               MIN2(MAX2(nir_intrinsic_align(intr), intr->def.bit_size / 8), 16)) :
+       emit_bufferload_call(ctx, handle, coord, overload);
+    if (!load)
+       return false;
+@@ -3583,6 +3585,30 @@ emit_store_ssbo(struct ntd_context *ctx, nir_intrinsic_instr *intr)
        emit_bufferstore_call(ctx, handle, coord, value, write_mask, overload);
  }
  
@@ -33,7 +44,7 @@ index 0c7d474..601102e 100644
  static bool
  emit_load_ubo_vec4(struct ntd_context *ctx, nir_intrinsic_instr *intr)
  {
-@@ -3600,9 +3624,11 @@ emit_load_ubo_vec4(struct ntd_context *ctx, nir_intrinsic_instr *intr)
+@@ -3600,9 +3626,11 @@ emit_load_ubo_vec4(struct ntd_context *ctx, nir_intrinsic_instr *intr)
  
     unsigned first_component = nir_intrinsic_has_component(intr) ?
        nir_intrinsic_component(intr) : 0;

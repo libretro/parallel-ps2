@@ -1,4 +1,4 @@
-/* paraLLEl-GS on D3D12: shading variants the DXIL bank has not got, made
+/* paraLLEl-GS on D3D12: the shading variants, made
  * from the dynamic ubershader's templates (gs/shaders/
  * pgs_dxil_templates.inc): the variant words written over the module's
  * constants and the module signed again, as Vulkan's specialisation

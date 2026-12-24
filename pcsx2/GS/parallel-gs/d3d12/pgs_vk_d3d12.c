@@ -1476,7 +1476,7 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 	return 1;
 }
 
-/* A shading variant the bank has not got, made from the dynamic ubershader's
+/* A shading variant, made from the dynamic ubershader's
  * template for its waves, rate and VRAM size (pgs_dxil_template.h): the DXIL
  * in @code, to be freed, and its key; 0 when @stage is not one. */
 static uint8_t *pgs12_variant_code(const pgs12_device *d, const VkPipelineShaderStageCreateInfo *stage,
@@ -1554,8 +1554,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateComputePipelines(VkDevice devi
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	memset(&desc, 0, sizeof(desc));
 	desc.pRootSignature = layout->root;
-	if (!pgs12_stage_code(d, &infos->stage, module, &desc.CS, &key) &&
-		!(built = pgs12_variant_code(d, &infos->stage, module, &desc.CS, &key)))
+	/* (a shading variant from its template, which says how what it reads
+	 * lies in memory where the bank's modules do not) */
+	if (!(built = pgs12_variant_code(d, &infos->stage, module, &desc.CS, &key)) &&
+		!pgs12_stage_code(d, &infos->stage, module, &desc.CS, &key))
 	{
 		retro_atomic_fetch_add_int(&d->counts[3], 1);
 		return VK_PIPELINE_COMPILE_REQUIRED;
