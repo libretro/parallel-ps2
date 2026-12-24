@@ -512,6 +512,8 @@ set(pcsx2GSHeaders
 	GS/MultiISA.h
 	GS/Renderers/Common/GSDevice.h
 	GS/Renderers/Common/GSHWDrawConfig.h
+	GS/Renderers/Common/GSDynamicKey.h
+	GS/Renderers/Common/GSShaderNames.h
 	GS/Renderers/Common/GSDirtyRect.h
 	GS/Renderers/Common/GSBuddy.h
 	GS/Renderers/Common/GSFastList.h
