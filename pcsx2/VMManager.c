@@ -719,7 +719,8 @@ static void PrepareDisplayBacking(void)
  static isofs_file_t file;
  const int requested = lrps2_patch_manager_display_requested();
  const int hint = lrps2_patch_manager_display_hint();
- const int renderer = EmuConfig.GS.Renderer == GS_RENDERER_VK || EmuConfig.GS.Renderer == GS_RENDERER_PARALLEL_GS;
+ const int renderer = EmuConfig.GS.Renderer == GS_RENDERER_VK || EmuConfig.GS.Renderer == GS_RENDERER_DX12 ||
+  EmuConfig.GS.Renderer == GS_RENDERER_PARALLEL_GS;
  const char* base;
  char* p;
  int mode;
