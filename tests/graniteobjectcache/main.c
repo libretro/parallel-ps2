@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <retro_atomic.h>
 #include <rthreads/rthreads.h>
 
 #include "object_cache.h"
@@ -28,27 +29,30 @@ static int s_failed;
 
 /* --- the fake driver: unique handles, counts of what lives --------------- */
 
-static volatile long s_next = 0x1000;
-static slock_t *s_count_lock;
-static long s_live[8];
 enum { K_SHADER, K_PASS, K_SET_LAYOUT, K_POOL, K_PIPE_LAYOUT, K_TEMPLATE, K_PIPELINE, K_COUNT };
-static long s_made[8];
+/* (0 until counted; a handle is one past what the add found) */
+static retro_atomic_int_t s_handles;
+static retro_atomic_int_t s_live[8];
+static retro_atomic_int_t s_made[8];
 
+static long live(unsigned kind)
+{
+	return retro_atomic_load_acquire_int(&s_live[kind]);
+}
+static long made(unsigned kind)
+{
+	return retro_atomic_load_acquire_int(&s_made[kind]);
+}
 static uint64_t handle(int kind)
 {
-	uint64_t h;
-	slock_lock(s_count_lock);
-	h = (uint64_t)++s_next;
-	s_live[kind]++;
-	s_made[kind]++;
-	slock_unlock(s_count_lock);
-	return h;
+	const int n = retro_atomic_fetch_add_int(&s_handles, 1);
+	retro_atomic_inc_int(&s_live[kind]);
+	retro_atomic_inc_int(&s_made[kind]);
+	return (uint64_t)0x1001 + (uint64_t)n;
 }
 static void gone(int kind)
 {
-	slock_lock(s_count_lock);
-	s_live[kind]--;
-	slock_unlock(s_count_lock);
+	retro_atomic_dec_int(&s_live[kind]);
 }
 
 static VkResult VKAPI_CALL f_create_shader(VkDevice d, const VkShaderModuleCreateInfo *i, const VkAllocationCallbacks *a,
@@ -198,7 +202,7 @@ static int run(void)
 		for (i = 0; i < NUM_CODES; i++)
 			CHECK(granite_caches_request_shader(&s_caches, s_code[i], sizeof(s_code[i]), NULL) == made[i],
 			      "shader %u: not found again", i);
-		CHECK(s_live[K_SHADER] == NUM_CODES, "%ld modules for %u shaders", s_live[K_SHADER], NUM_CODES);
+		CHECK(live(K_SHADER) == NUM_CODES, "%ld modules for %u shaders", live(K_SHADER), NUM_CODES);
 
 		/* programs: compute and graphics, keyed as before, layouts shared */
 		for (i = 0; i < NUM_CODES; i++, programs++)
@@ -260,7 +264,7 @@ static int run(void)
 
 		granite_object_caches_deinit(&s_caches);
 		for (j = 0; j < K_COUNT; j++)
-			CHECK(s_live[j] == 0, "round %u: %ld of kind %u left", round, s_live[j], j);
+			CHECK(live(j) == 0, "round %u: %ld of kind %u left", round, live(j), j);
 	}
 
 	/* threads racing for the same objects */
@@ -271,7 +275,7 @@ static int run(void)
 		long made_shaders;
 		granite_object_caches_init(&s_caches);
 		granite_object_caches_set_device(&s_caches, device, &s_table, 4, 1, 0, 0);
-		made_shaders = s_made[K_SHADER];
+		made_shaders = made(K_SHADER);
 		for (i = 0; i < 4; i++)
 			threads[i] = sthread_create(race, &racers[i]);
 		for (i = 0; i < 4; i++)
@@ -283,13 +287,13 @@ static int run(void)
 			CHECK(!memcmp(racers[i].programs, racers[0].programs, sizeof(racers[0].programs)), "race %u: programs differ",
 			      round);
 		}
-		CHECK(s_live[K_SHADER] == NUM_CODES, "race %u: %ld modules kept for %u shaders (%ld made)", round,
-		      s_live[K_SHADER], NUM_CODES, s_made[K_SHADER] - made_shaders);
-		CHECK(s_live[K_PASS] == 8, "race %u: %ld passes kept for 8 keys", round, s_live[K_PASS]);
-		lost += s_made[K_SHADER] - made_shaders - NUM_CODES;
+		CHECK(live(K_SHADER) == NUM_CODES, "race %u: %ld modules kept for %u shaders (%ld made)", round,
+		      live(K_SHADER), NUM_CODES, made(K_SHADER) - made_shaders);
+		CHECK(live(K_PASS) == 8, "race %u: %ld passes kept for 8 keys", round, live(K_PASS));
+		lost += made(K_SHADER) - made_shaders - NUM_CODES;
 		granite_object_caches_deinit(&s_caches);
 		for (j = 0; j < K_COUNT; j++)
-			CHECK(s_live[j] == 0, "race %u: %ld of kind %u left", round, s_live[j], j);
+			CHECK(live(j) == 0, "race %u: %ld of kind %u left", round, live(j), j);
 	}
 
 	printf("graniteobjectcache: %u shaders, %u programs, %u render passes as keyed before; 20 races (%ld shaders made "
@@ -299,8 +303,6 @@ static int run(void)
 
 int main(void)
 {
-	s_count_lock = slock_new();
 	run();
-	slock_free(s_count_lock);
 	return s_failed;
 }

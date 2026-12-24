@@ -7,6 +7,9 @@
 EEVM_MemoryAllocMess* eeMem;
 u32 ps2_exposed_ram = PS2MEM_TOTAL_RAM;
 u32 ps2_exposed_iop_ram = PS2MEM_TOTAL_IOP_RAM;
+u32 ElfCRC;
+CDVD_SourceType CDVDsys_GetSourceType(void) { return CDVD_SOURCE_ISO; }
+bool CDVDsys_IsPhysical(void) { return false; }
 psxRegisters psxRegs;
 static unsigned backend_reads;
 static unsigned archive_opens;
@@ -152,9 +155,9 @@ int main(void)
 	cdvd.SpindlCtrl = 5;
 	cdvd.Speed = 24;
 	cdvd.CurrentSector = 100000;
-	assert(cdvdStartSeek(24, MODE_CDROM, false) == 6144);
+	assert(cdvdStartSeek(24, MODE_CDROM, false, true) == 6144);
 	assert(cdvd.nextSectorsBuffered == 1);
-	assert(cdvdStartSeek(70000, MODE_CDROM, false) > 6144);
+	assert(cdvdStartSeek(70000, MODE_CDROM, false, true) > 6144);
 	memset(sector, 0xff, 2048);
 	assert(memcmp(cdvdTTTSector(24), sector, 2048));
 	ttt_xram_put(eeMem->Main, 24 + TTT_XRAM_SLOTS, sector);

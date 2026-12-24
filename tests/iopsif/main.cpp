@@ -92,6 +92,8 @@ void PSX_INT(IopEventId n, s32 ecycle)
 	if (n == IopEvt_SIF2) s_iop_pending[2] = 1;
 }
 
+/* (no EE code protection here for a host write to take off) */
+void mmap_NoteHostWrite(const void*, size_t) {}
 void hwDmacIrq(int n) { mix(0x04); mix((u32)n); }
 void psxDmaInterrupt2(int n) { mix(0x05); mix((u32)n); }
 

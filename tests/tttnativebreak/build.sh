@@ -22,6 +22,8 @@ cat > "$TMP/intbreak.c" <<'EOF'
 #include "Memory.h"
 #include "patch_manager/ttt/native_pose.h"
 #include "patch_manager/ttt/cache_loader.h"
+#include "patch_manager/ridge_racer_v/fast_io_hook.h"
+int (*lrps2_rr5_read_hook)(void);
 void (*lrps2_ttt_cache_loader_hook)(uint32_t,uint32_t,uint32_t,uint32_t,unsigned char*,size_t);
 #include "patch_manager/ttt/pose/generated.h"
 #include "patch_manager/ttt/pose/generated_usa1.h"

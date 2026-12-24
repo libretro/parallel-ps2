@@ -17,6 +17,8 @@ NUM_SETS = 4
 NUM_BINDINGS = 32
 UNSIZED = 0x7F
 VERSION = 7
+# magic, the sets, then input, output and push
+SPEC_OFFSET = 8 + NUM_SETS * (12 * 4 + NUM_BINDINGS) + 3 * 4
 
 OP_DECORATE, OP_MEMBER_DECORATE = 71, 72
 OP_TYPE_INT, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_MATRIX = 21, 22, 23, 24
@@ -199,7 +201,15 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--check":
         bad = 0
         for name, words, rec in bank_modules(sys.argv[2]):
-            got = serialize(reflect(words))
+            layout = reflect(words)
+            # A specialization constant the shader declares and no longer
+            # reads is not in its SPIR-V: the record may name it still (it
+            # is set and unused, and the DXIL bank's variants go by it),
+            # but must name every one the SPIR-V has.
+            recorded = struct.unpack_from("<I", rec, SPEC_OFFSET)[0] if len(rec) >= SPEC_OFFSET + 4 else 0
+            if layout["spec"] & ~recorded == 0:
+                layout["spec"] = recorded
+            got = serialize(layout)
             if got != rec:
                 bad += 1
                 diffs = [k for k in range(len(rec)) if k >= len(got) or got[k] != rec[k]]

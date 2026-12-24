@@ -124,7 +124,10 @@ void hwIntcIrq(int n) { answer(0x03, (u32)n, 0); }
 int cpuGetCycles(void) { return (int)(answer(0x04, 0, 0) & 0xfff); }
 void FireMFIFOEmpty(void) { answer(0x05, 0, 0); }
 void vifExecQueue(int idx) { answer(0x06, (u32)idx, 0); }
-void mmap_UnprotectRamRange(u32 paddr, u32 size) { answer(0x07, paddr, size); }
+void mmap_NoteHostWrite(const void* host, size_t size)
+{
+	answer(0x07, (u32)((const u8*)host - eeMem->Main), (u32)size);
+}
 void* vtlb_GetPhyPtr(u32 paddr) { return paddr < PS2MEM_MAIN_RAM ? eeMem->Main + paddr : NULL; }
 /* The VUs: each call may finish what is running, which ends the loops
  * that wait on them. */

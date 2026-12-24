@@ -34,6 +34,7 @@ extern "C" {
 	extern "C" void COP2_SPECIAL2(void) { reached("COP2_SPECIAL2()"); }
 	extern "C" void COP2_Unknown(void) { reached("COP2_Unknown()"); }
 	extern "C" void CTC2(void) { reached("CTC2()"); }
+	extern "C" void mmap_NoteHostWrite(const void*, size_t) { reached("mmap_NoteHostWrite"); }
 	extern "C" void GoemonPreloadTlb(void) { reached("GoemonPreloadTlb"); }
 	extern "C" void GoemonUnloadTlb(unsigned int) { reached("GoemonUnloadTlb"); }
 	extern "C" void QMFC2(void) { reached("QMFC2()"); }

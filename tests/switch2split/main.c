@@ -10,7 +10,12 @@
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
+/* (mmap and munmap are the Switch 2 build's own here, memmap.c's: the
+ * kernel's are called below, and the header's declarations kept apart) */
+#define mmap host_mmap
 #include <sys/mman.h>
+#undef mmap
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <kaihen.h>
@@ -20,6 +25,11 @@
 
 static void quiet(enum retro_log_level level, const char* fmt, ...) { (void)level; (void)fmt; }
 retro_log_printf_t log_cb = quiet;
+
+static void* kernel_map(size_t size, int prot, int fd)
+{
+	return (void*)syscall(SYS_mmap, NULL, size, prot, MAP_SHARED, fd, 0);
+}
 
 Result jitCreate(Jit* j, size_t size)
 {
@@ -31,16 +41,16 @@ Result jitCreate(Jit* j, size_t size)
 		return 1;
 	j->type     = JitType_CodeMemory;
 	j->size     = size;
-	j->rw_addr  = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	j->rx_addr  = mmap(NULL, size, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+	j->rw_addr  = kernel_map(size, PROT_READ | PROT_WRITE, fd);
+	j->rx_addr  = kernel_map(size, PROT_READ | PROT_EXEC, fd);
 	j->src_addr = j->rx_addr;
 	close(fd);
 	return j->rw_addr == MAP_FAILED || j->rx_addr == MAP_FAILED;
 }
 Result jitClose(Jit* j)
 {
-	munmap(j->rw_addr, j->size);
-	munmap(j->rx_addr, j->size);
+	syscall(SYS_munmap, j->rw_addr, j->size);
+	syscall(SYS_munmap, j->rx_addr, j->size);
 	return 0;
 }
 void* jitGetRxAddr(Jit* j) { return j->rx_addr; }

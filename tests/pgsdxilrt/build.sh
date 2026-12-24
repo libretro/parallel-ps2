@@ -27,7 +27,7 @@ ${CC:-cc} -O1 -fPIC -c -I"$LC/include" "$LC/encodings/encoding_xxh64.c" -o "$SCR
 ${CC:-cc} -O1 -fPIC -std=c99 -Wall -shared -I"$GS/shaders" -I"$LC/include" -I"$DXIL_SPIRV" \
 	-isystem "$ROOT/3rdparty/vulkan-headers/include" \
 	"$DIR/roundtrip.c" "$GS/shaders/pgs_dxil_bank.c" "$SCRATCH/rzstd.o" "$SCRATCH/xxh64.o" \
-	-o "$SCRATCH/pgsdxilrt.so" -ldl -lpthread
+	-o "$SCRATCH/pgsdxilrt.so" -ldl
 export VN_DXIL_SPIRV_LIB="$DXIL_SPIRV/build/libdxil-spirv-c-shared.so"
 HOOK="$SCRATCH/pgsdxilrt.so"
 GOLDEN="$ROOT/tests/pgsgolden/golden.txt"

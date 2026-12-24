@@ -52,6 +52,9 @@
 #include "GS.h"
 #endif
 
+/* (no EE code protection here for a host write to take off) */
+extern "C" void mmap_NoteHostWrite(const void*, size_t) {}
+
 /* ---- the record ---------------------------------------------------- */
 
 static unsigned long long s_hash = 1469598103934665603ULL;

@@ -13,7 +13,7 @@ if sys.argv[1] == "--check":
  raise SystemExit(0)
 s=Path(sys.argv[1]).read_text()
 a=s.index('layout(buffer_reference, buffer_reference_align = 16, std430) buffer IndirectDispatch')
-b=s.index('const uint ENABLED_BIT',a)
+b=s.index('#endif',a)
 refs=s[a:b]
 a=s.index('void allocate_block(');b=s.index('spirv_instruction(',a);function=s[a:b]
 Path(sys.argv[2]).write_text("""#version 450

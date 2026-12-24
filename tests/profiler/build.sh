@@ -48,7 +48,8 @@ $RUN "$DIR/profiler_test$EXE"
 UNITS=$(grep -rlE 'ENABLE_PCSX2_PROFILER|PROFILE_(ZONE_BEGIN|SCOPE|FRAME_END)' "$ROOT/pcsx2" --include='*.c')
 A64=${A64:-aarch64-linux-gnu-gcc}
 A64_CLANG=${A64_CLANG:-clang --target=aarch64-linux-gnu}
-A64INC="$INC -I $ROOT/3rdparty/include -I $ROOT/3rdparty/vulkan-headers/include"
+G="$ROOT/pcsx2/GS/parallel-gs"
+A64INC="$INC -I $ROOT/3rdparty/include -I $ROOT/3rdparty/vulkan-headers/include -I $G/Granite/util -I $G/Granite/vulkan -I $G/gs"
 fail=0
 for cc in "$CC" "$A64" "$A64_CLANG"; do
 	if ! printf '#include <string.h>\n' | $cc -fsyntax-only -xc - 2>/dev/null; then

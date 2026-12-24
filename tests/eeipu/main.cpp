@@ -366,3 +366,6 @@ int main(int argc, char** argv)
 }
 
 #include "../retail_memory.h"
+
+/* (no EE code protection here for a host write to take off) */
+extern "C" void mmap_NoteHostWrite(const void*, size_t) {}

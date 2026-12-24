@@ -44,6 +44,7 @@ void cdvdReadLanguageParams(u8* config) { (void)config; }
 tDMA_TAG* dmaGetAddr(u32 addr, bool write) { (void)addr; (void)write; return NULL; }
 void gsSetVideoMode(GS_VideoMode mode) { (void)mode; }
 void* vtlb_GetPhyPtr(u32 paddr) { (void)paddr; return NULL; }
+void mmap_NoteHostWrite(const void* host, size_t size) { (void)host; (void)size; }
 mem8_t vtlb_memRead8(u32 mem) { (void)mem; reads++; return 0; }
 mem16_t vtlb_memRead16(u32 mem) { (void)mem; reads++; return 0; }
 mem32_t vtlb_memRead32(u32 mem) { (void)mem; reads++; return 0; }

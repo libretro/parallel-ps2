@@ -30,10 +30,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
-#include <pthread.h>
 
 #include <vulkan/vulkan.h>
 #include <encodings/rzstd.h>
+#include <retro_atomic.h>
 #include "pgs_dxil_bank.h"
 #include "dxil_spirv_c.h"
 
@@ -50,12 +50,13 @@ static PFN_vkCreateComputePipelines rt_real_create_compute;
 static PFN_vkCreateGraphicsPipelines rt_real_create_graphics;
 static PFN_vkCmdSetViewport rt_real_set_viewport;
 
-static pthread_mutex_t rt_lock = PTHREAD_MUTEX_INITIALIZER;
-static VkShaderModule rt_handles[RT_MAX_MODULES];
+/* A place a module made, never taken twice: its handle, published after
+ * the bank module it is, and cleared when it goes */
+static retro_atomic_ptr_t rt_handles[RT_MAX_MODULES];
 static unsigned rt_bank_module[RT_MAX_MODULES];
-static unsigned rt_num_handles;
+static retro_atomic_int_t rt_num_handles;
 static uint8_t *rt_bank;
-static unsigned rt_converted, rt_missed, rt_pipelines;
+static retro_atomic_int_t rt_converted, rt_missed, rt_pipelines;
 
 /* dxil-spirv, from its C library */
 static struct
@@ -181,18 +182,20 @@ static int rt_compare(const void *a, const void *b)
 	return 0;
 }
 
+static int rt_handle_count(void)
+{
+	const int n = retro_atomic_load_acquire_int(&rt_num_handles);
+	return n < RT_MAX_MODULES ? n : RT_MAX_MODULES;
+}
+
 static unsigned rt_module_of(VkShaderModule m)
 {
-	unsigned i, r = PGS_DXIL_MODULE_COUNT;
-	pthread_mutex_lock(&rt_lock);
-	for (i = 0; i < rt_num_handles; i++)
-		if (rt_handles[i] == m)
-		{
-			r = rt_bank_module[i];
-			break;
-		}
-	pthread_mutex_unlock(&rt_lock);
-	return r;
+	const int n = rt_handle_count();
+	int i;
+	for (i = 0; i < n; i++)
+		if (retro_atomic_load_acquire_ptr(&rt_handles[i]) == (void *)m)
+			return rt_bank_module[i];
+	return PGS_DXIL_MODULE_COUNT;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL rt_create_module(VkDevice device, const VkShaderModuleCreateInfo *info,
@@ -203,34 +206,31 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_create_module(VkDevice device, const Vk
 	const uint8_t *p = (const uint8_t *)info->pCode;
 	size_t i;
 	unsigned module;
+	int at;
 	if (res != VK_SUCCESS)
 		return res;
 	for (i = 0; i < info->codeSize; i++)
 		h = (h ^ p[i]) * 0x100000001b3ull;
 	module = pgs_dxil_bank_module_by_hash(h);
-	pthread_mutex_lock(&rt_lock);
-	if (rt_num_handles < RT_MAX_MODULES)
-	{
-		rt_handles[rt_num_handles] = *out;
-		rt_bank_module[rt_num_handles++] = module;
-	}
-	pthread_mutex_unlock(&rt_lock);
+	at = retro_atomic_fetch_add_int(&rt_num_handles, 1);
+	if (at >= RT_MAX_MODULES)
+		rt_die("more shader modules than RT_MAX_MODULES");
+	rt_bank_module[at] = module;
+	retro_atomic_store_release_ptr(&rt_handles[at], (void *)*out);
 	return res;
 }
 
 static VKAPI_ATTR void VKAPI_CALL rt_destroy_module(VkDevice device, VkShaderModule m,
 	const VkAllocationCallbacks *alloc)
 {
-	unsigned i;
-	pthread_mutex_lock(&rt_lock);
-	for (i = 0; i < rt_num_handles; i++)
-		if (rt_handles[i] == m)
+	const int n = rt_handle_count();
+	int i;
+	for (i = 0; m && i < n; i++)
+		if (retro_atomic_load_acquire_ptr(&rt_handles[i]) == (void *)m)
 		{
-			rt_handles[i] = rt_handles[--rt_num_handles];
-			rt_bank_module[i] = rt_bank_module[rt_num_handles];
+			retro_atomic_store_release_ptr(&rt_handles[i], NULL);
 			break;
 		}
-	pthread_mutex_unlock(&rt_lock);
 	rt_real_destroy_module(device, m, alloc);
 }
 
@@ -326,13 +326,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_create_compute(VkDevice device, VkPipel
 		res = rt_real_create_compute(device, cache, 1, &info, alloc, &out[i]);
 		if (made)
 			rt_real_destroy_module(device, made, NULL);
-		pthread_mutex_lock(&rt_lock);
-		rt_pipelines++;
-		if (banked)
-			rt_converted++;
-		else
-			rt_missed++;
-		pthread_mutex_unlock(&rt_lock);
+		retro_atomic_inc_int(&rt_pipelines);
+		retro_atomic_inc_int(banked ? &rt_converted : &rt_missed);
 	}
 	return res;
 }
@@ -361,13 +356,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL rt_create_graphics(VkDevice device, VkPipe
 		for (s = 0; s < 4; s++)
 			if (made[s])
 				rt_real_destroy_module(device, made[s], NULL);
-		pthread_mutex_lock(&rt_lock);
-		rt_pipelines++;
-		if (banked)
-			rt_converted++;
-		else
-			rt_missed++;
-		pthread_mutex_unlock(&rt_lock);
+		retro_atomic_inc_int(&rt_pipelines);
+		retro_atomic_inc_int(banked ? &rt_converted : &rt_missed);
 	}
 	return res;
 }
@@ -458,8 +448,9 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rt_gipa(VkInstance instance, con
 
 static void rt_report(void)
 {
-	fprintf(stderr, "pgsdxilrt: %u pipelines, %u made from the DXIL bank, %u not in it\n", rt_pipelines, rt_converted,
-	        rt_missed);
+	fprintf(stderr, "pgsdxilrt: %u pipelines, %u made from the DXIL bank, %u not in it\n",
+	        (unsigned)retro_atomic_load_acquire_int(&rt_pipelines), (unsigned)retro_atomic_load_acquire_int(&rt_converted),
+	        (unsigned)retro_atomic_load_acquire_int(&rt_missed));
 }
 
 #define RT_SYM(field, name) \
