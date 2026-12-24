@@ -1159,15 +1159,20 @@ static granite_image_handle *granite_device_create_image_owned(granite_device *d
 		granite_cmdbuf_copy_buffer_to_image(transition, handle, staging->buffer, staging->blit_count,
 		                                    staging->blits);
 		granite_cmdbuf_end_region(transition);
+		/* (everything after it waits for the change of layout: with no
+		 * stage named here the semaphore graphics waits on does not reach
+		 * it, as no chain of dependencies leads there) */
 		granite_cmdbuf_image_barrier_handle(transition, handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 		                                    made.info.initial_layout, VK_PIPELINE_STAGE_2_COPY_BIT,
-		                                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_NONE, VK_ACCESS_NONE);
+		                                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		                                    VK_ACCESS_MEMORY_READ_BIT);
 	}
 	else if (create_info->initial_layout != VK_IMAGE_LAYOUT_UNDEFINED)
 	{
 		transition = granite_device_request_command_buffer(d, GRANITE_QUEUE_GRAPHICS);
 		granite_cmdbuf_image_barrier_handle(transition, handle, info.initialLayout, create_info->initial_layout,
-		                                    VK_PIPELINE_STAGE_NONE, 0, VK_PIPELINE_STAGE_NONE, 0);
+		                                    VK_PIPELINE_STAGE_NONE, 0, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		                                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
 	}
 
 	/* Graphics sees the image as it was left. */
