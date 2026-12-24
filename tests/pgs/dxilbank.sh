@@ -17,6 +17,12 @@
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh [outdir]
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh --analysis [outdir]
 #   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh --templates [outdir]
+#   MESA_BUILD=/path/mesa/build DXC=/path/dxc ./dxilbank.sh --copy-no16 [outdir]
+#
+# --copy-no16 writes pgs_dxil_copy_no16.inc alone: the VRAM copy without
+# 16-bit operations, which the renderer takes before the bank's while it
+# knows it by the SPIR-V's hash, so that a change to that shader need not
+# regenerate the bank. (A full run puts it in the bank too.)
 #
 # Mesa must have pgs_dxil_patchable.patch (beside this script) applied:
 # pgs_dxil_conv builds against it.
@@ -38,11 +44,15 @@ ROOT=$(CDPATH= cd -- "$DIR/../.." && pwd)
 GS=$ROOT/pcsx2/GS/parallel-gs/gs
 ANALYSIS=
 TEMPLATES=
+COPY_NO16=
 if [ "${1:-}" = --analysis ]; then
 	ANALYSIS=1
 	shift
 elif [ "${1:-}" = --templates ]; then
 	TEMPLATES=1
+	shift
+elif [ "${1:-}" = --copy-no16 ]; then
+	COPY_NO16=1
 	shift
 fi
 OUT=${1:-$GS/shaders}
@@ -135,6 +145,10 @@ fi
 
 # --- the SPIR-V modules ----------------------------------------------------
 "$WORK/pgs_dxil_variants" | awk '!seen[$0]++' > "$WORK/variants.txt"
+if [ -n "$COPY_NO16" ]; then
+	grep '^vram_copy_nobda_no16 ' "$WORK/variants.txt" > "$WORK/copy.txt"
+	mv "$WORK/copy.txt" "$WORK/variants.txt"
+fi
 mkdir -p "$WORK/spv"
 set --
 for name in $(awk '{ print $1 }' "$WORK/variants.txt" | sort -u | grep -v '^ubershader_dynamic\|^rr5_mirror\|^buffer_ops\|^quad_position\|^upscaler_'); do
@@ -160,7 +174,7 @@ DYN
 # the D3D12 renderer's own, which the Vulkan bank has not got: the quad with
 # nothing but a position (pgs_dxil_conv.c; its generator word changed, so
 # that the two modules hash apart), and the buffer operations
-python3 - "$WORK/spv" <<'QUAD'
+[ -n "$COPY_NO16" ] || python3 - "$WORK/spv" <<'QUAD'
 import sys
 b = bytearray(open(sys.argv[1] + '/quad.spv', 'rb').read())
 b[8] ^= 1
@@ -203,6 +217,11 @@ ONE
 export WORK DXC
 xargs -P "$JOBS" -L 1 sh "$WORK/convert_one.sh" < "$WORK/numbered.txt"
 
+if [ -n "$COPY_NO16" ]; then
+	python3 "$DIR/pgs_dxil_copy.py" "$WORK" "$OUT/pgs_dxil_copy_no16.inc"
+	exit 0
+fi
+
 # --- pack ------------------------------------------------------------------
 : > "$WORK/blobs.bin"
 : > "$WORK/sizes.txt"
@@ -242,3 +261,5 @@ for f in "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"; do
 done
 # and the variant templates, made from the same dynamic ubershader
 templates
+# and the VRAM copy's own file, so that it is never of an older shader
+sh "$DIR/dxilbank.sh" --copy-no16 "$OUT"

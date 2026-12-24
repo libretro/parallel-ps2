@@ -26,6 +26,7 @@
 #include "pgs_dxil_template.h"
 #include "../gs/shaders/pgs_dxil_read_only.h"
 #include "../gs/shaders/pgs_dxil_analysis.inc"
+#include "../gs/shaders/pgs_dxil_copy_no16.inc"
 #include "../Granite/util/logging.h"
 
 /* --- capacity: fixed when the device is opened -------------------------- */
@@ -986,11 +987,13 @@ static uint64_t pgs12_key_bytes(uint64_t key, const void *data, size_t size)
 
 /* --- shader modules -------------------------------------------------------- */
 
-/* The texture analysis' two modules are not in the bank: numbered after it */
+/* The texture analysis' two modules and the VRAM copy without 16-bit
+ * operations are not the bank's: numbered after it */
 enum
 {
 	PGS12_MODULE_ANALYSIS = PGS_DXIL_MODULE_COUNT + 1,
-	PGS12_MODULE_ANALYSIS_NO16
+	PGS12_MODULE_ANALYSIS_NO16,
+	PGS12_MODULE_COPY_NO16
 };
 
 static unsigned pgs12_module_by_hash(uint64_t hash)
@@ -1000,6 +1003,8 @@ static unsigned pgs12_module_by_hash(uint64_t hash)
 		return PGS12_MODULE_ANALYSIS;
 	if (high == pgs_dxil_sampler_feedback_nobda_no16_hash[0] && low == pgs_dxil_sampler_feedback_nobda_no16_hash[1])
 		return PGS12_MODULE_ANALYSIS_NO16;
+	if (high == pgs_dxil_copy_no16_hash[0] && low == pgs_dxil_copy_no16_hash[1])
+		return PGS12_MODULE_COPY_NO16;
 	return pgs_dxil_bank_module_by_hash(hash);
 }
 
@@ -1388,6 +1393,34 @@ static unsigned pgs12_stage_module(const VkPipelineShaderStageCreateInfo *stage)
 
 /* The DXIL of @stage, of the bank's @module, and the key it goes by; 0 when
  * the bank has not got it */
+/* The VRAM copy without 16-bit operations, from its own table: the
+ * modules lie after the bank's, decoded with it */
+static int pgs12_copy_no16_code(const pgs12_device *d, const pgs_dxil_entry *want, D3D12_SHADER_BYTECODE *code,
+	uint64_t *key)
+{
+	uint32_t wave = want->wave;
+	for (;;)
+	{
+		unsigned i;
+		for (i = 0; i < PGS_DXIL_COPY_NO16_ROWS; i++)
+		{
+			const uint32_t *row = pgs_dxil_copy_no16_table[i];
+			const uint8_t *module;
+			if (row[0] != wave || row[1] != want->spec_mask || memcmp(row + 2, want->spec, sizeof(want->spec)))
+				continue;
+			module = d->bank + PGS_DXIL_BANK_RAW_SIZE + row[10];
+			code->pShaderBytecode = module;
+			code->BytecodeLength = row[11];
+			*key = pgs12_key_bytes(*key, module + 4, 16);
+			return 1;
+		}
+		/* (one that does not care for its waves) */
+		if (wave == PGS_DXIL_WAVE_ANY)
+			return 0;
+		wave = PGS_DXIL_WAVE_ANY;
+	}
+}
+
 static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCreateInfo *stage, unsigned module,
 	D3D12_SHADER_BYTECODE *code, uint64_t *key)
 {
@@ -1406,7 +1439,7 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 		*key = pgs12_key_bytes(*key, (const uint8_t *)code->pShaderBytecode + 4, 16);
 		return 1;
 	}
-	if (module >= PGS_DXIL_MODULE_COUNT)
+	if (module >= PGS_DXIL_MODULE_COUNT && module != PGS12_MODULE_COPY_NO16)
 		return 0;
 	want.module = (uint8_t)module;
 	want.wave = (uint8_t)d->wave_class;
@@ -1423,6 +1456,8 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 		want.spec_mask |= (uint8_t)(1u << entry->constantID);
 		memcpy(&want.spec[entry->constantID], (const uint8_t *)spec->pData + entry->offset, 4);
 	}
+	if (module == PGS12_MODULE_COPY_NO16)
+		return pgs12_copy_no16_code(d, &want, code, key);
 	e = (const pgs_dxil_entry *)bsearch(&want, pgs_dxil_bank_entries(), PGS_DXIL_BANK_ENTRIES, sizeof(want),
 		pgs12_compare_entry);
 	if (!e && want.wave != PGS_DXIL_WAVE_ANY)
@@ -3450,8 +3485,10 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 	pgs12_device_limits(d);
 
 	frame = pgs_dxil_bank_frame(&frame_size);
-	d->bank = (uint8_t *)malloc(PGS_DXIL_BANK_RAW_SIZE);
-	if (!d->bank || rzstd_decode(d->bank, PGS_DXIL_BANK_RAW_SIZE, frame, frame_size, &wrote) != RZSTD_PROCESS_END)
+	d->bank = (uint8_t *)malloc((size_t)PGS_DXIL_BANK_RAW_SIZE + PGS_DXIL_COPY_NO16_SIZE);
+	if (!d->bank || rzstd_decode(d->bank, PGS_DXIL_BANK_RAW_SIZE, frame, frame_size, &wrote) != RZSTD_PROCESS_END ||
+		rzstd_decode(d->bank + PGS_DXIL_BANK_RAW_SIZE, PGS_DXIL_COPY_NO16_SIZE, pgs_dxil_copy_no16_frame,
+			sizeof(pgs_dxil_copy_no16_frame), &wrote) != RZSTD_PROCESS_END)
 	{
 		pgs_log(3, "D3D12: the shader bank does not decode.\n");
 		goto refused;

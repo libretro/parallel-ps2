@@ -14,4 +14,6 @@ ${CC:-cc} -O1 -c -I"$LC/include" "$LC/encodings/encoding_rzstd.c" -o "$SCRATCH/r
 ${CC:-cc} -O1 -c -I"$LC/include" "$LC/encodings/encoding_xxh64.c" -o "$SCRATCH/xxh64.o"
 ${CC:-cc} -O1 -std=c89 -pedantic -Wall -Wno-overlength-strings -I"$GS/shaders" -I"$LC/include" \
 	"$DIR/main.c" "$GS/shaders/pgs_dxil_bank.c" "$SCRATCH/rzstd.o" "$SCRATCH/xxh64.o" -o "$SCRATCH/check"
-"$SCRATCH/variants" | "$SCRATCH/check"
+${CC:-cc} -O1 -std=c89 -pedantic -Wall "$ROOT/tests/pgs/pgs_bank_splice.c" -o "$SCRATCH/splice"
+"$SCRATCH/splice" -x "$GS/shaders/slangmosh.c" "vram_copy_nobda_no16=$SCRATCH/copy.spv" > /dev/null
+"$SCRATCH/variants" | "$SCRATCH/check" "$SCRATCH/copy.spv"

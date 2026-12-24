@@ -5,9 +5,11 @@
  * sorted for bsearch on its key, and every pipeline tests/pgs/
  * pgs_dxil_variants lists from today's pgs_prebuild.c tables is in it
  * -- a bank not made again after the renderer's variants change fails
- * here (tests/pgs/dxilbank.sh makes it again).
+ * here (tests/pgs/dxilbank.sh makes it again). The VRAM copy without
+ * 16-bit operations has a file of its own (pgs_dxil_copy_no16.inc), which
+ * must have every variant of it and be of today's SPIR-V.
  *
- *   main < variants.txt          (pgs_dxil_variants' output) */
+ *   main copy_no16.spv < variants.txt      (pgs_dxil_variants' output) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 #include <encodings/rzstd.h>
 #include "pgs_dxil_bank.h"
 #include "pgs_dxil_read_only.h"
+#include "pgs_dxil_copy_no16.inc"
 
 static const char *pgs_dxil_test_waves[7] = { "-", "w64", "w32", "f32", "f64", "f8", "f16" };
 
@@ -76,7 +79,59 @@ static int pgs_dxil_test_buffers(const uint8_t *m, const char *name)
 	return ok;
 }
 
-int main(void)
+/* The copy's own file against the module it stands for: 0 when it is of
+ * another SPIR-V or a module does not decode signed */
+static int pgs_dxil_test_copy(const char *path)
+{
+	static uint8_t raw[PGS_DXIL_COPY_NO16_SIZE];
+	uint32_t low = 0x84222325u, high = 0xcbf29ce4u;
+	size_t wrote = 0;
+	unsigned i, k;
+	int c, ok = 1;
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return 0;
+	/* FNV-1a 64 (the prime is 0x100000001b3) in two halves */
+	while ((c = fgetc(f)) != EOF)
+	{
+		uint32_t x = low ^ (uint32_t)c, part[2], carry;
+		part[0] = (x & 0xffffu) * 0x1b3u;
+		part[1] = (x >> 16) * 0x1b3u + (part[0] >> 16);
+		carry = part[1] >> 16;
+		low = (part[1] << 16) | (part[0] & 0xffffu);
+		high = high * 0x1b3u + carry + (x << 8);
+	}
+	fclose(f);
+	if (high != pgs_dxil_copy_no16_hash[0] || low != pgs_dxil_copy_no16_hash[1])
+	{
+		printf("pgsdxilbank: FAIL: pgs_dxil_copy_no16.inc is not of today's shader (dxilbank.sh --copy-no16)\n");
+		return 0;
+	}
+	if (rzstd_decode(raw, sizeof(raw), pgs_dxil_copy_no16_frame, sizeof(pgs_dxil_copy_no16_frame), &wrote) !=
+		RZSTD_PROCESS_END || wrote != sizeof(raw))
+		return 0;
+	for (i = 0; i < PGS_DXIL_COPY_NO16_ROWS; i++)
+	{
+		const uint32_t *row = pgs_dxil_copy_no16_table[i];
+		const uint8_t *m = raw + row[10];
+		int digest = 0;
+		if (row[10] + row[11] > sizeof(raw) || row[11] < 32 || memcmp(m, "DXBC", 4) ||
+		    pgs_dxil_test_u32(m + 24) != row[11] || !pgs_dxil_test_buffers(m, "vram_copy_nobda_no16"))
+			ok = 0;
+		else
+		{
+			for (k = 4; k < 20; k++)
+				digest |= m[k];
+			if (!digest)
+				ok = 0;
+		}
+	}
+	if (!ok)
+		printf("pgsdxilbank: FAIL: a module of pgs_dxil_copy_no16.inc\n");
+	return ok;
+}
+
+int main(int argc, char **argv)
 {
 	const pgs_dxil_entry *table = pgs_dxil_bank_entries();
 	size_t frame_size, wrote = 0;
@@ -84,6 +139,9 @@ int main(void)
 	uint8_t *raw = (uint8_t *)malloc(PGS_DXIL_BANK_RAW_SIZE);
 	char line[1024];
 	unsigned i, k, bad = 0, listed = 0;
+
+	if (argc != 2 || !pgs_dxil_test_copy(argv[1]))
+		return 1;
 
 	if (!raw || rzstd_decode(raw, PGS_DXIL_BANK_RAW_SIZE, frame, frame_size, &wrote) != RZSTD_PROCESS_END ||
 	    wrote != PGS_DXIL_BANK_RAW_SIZE)
@@ -154,6 +212,20 @@ int main(void)
 			p += len;
 		}
 		listed++;
+		if (!strcmp(name, "vram_copy_nobda_no16"))
+		{
+			for (i = 0; i < PGS_DXIL_COPY_NO16_ROWS; i++)
+			{
+				const uint32_t *row = pgs_dxil_copy_no16_table[i];
+				if (row[0] == key.wave && row[1] == key.spec_mask && !memcmp(row + 2, key.spec, sizeof(key.spec)))
+					break;
+			}
+			if (i == PGS_DXIL_COPY_NO16_ROWS)
+			{
+				printf("pgsdxilbank: FAIL: not in pgs_dxil_copy_no16.inc: %s", line);
+				bad++;
+			}
+		}
 		if (!bsearch(&key, table, PGS_DXIL_BANK_ENTRIES, sizeof(*table), pgs_dxil_test_compare))
 		{
 			printf("pgsdxilbank: FAIL: not in the bank: %s", line);
