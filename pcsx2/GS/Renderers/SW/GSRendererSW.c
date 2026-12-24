@@ -97,29 +97,52 @@ static GS_VEC_INLINE int v_rempty(gs_vec4i v)
 
 /* --- pages --------------------------------------------------------------- */
 
-/* The pages the looper covers, in its order, each once on the slow path
- * (as GSOffset::PageLooper's loops); how many */
-static u32 page_list(const gs_page_looper* l, u16* out)
+/* A walk of the pages a looper covers, in its order, each once on the slow
+ * path (as GSOffset::PageLooper's loops) */
+typedef struct sw_page_walk
 {
+	const gs_page_looper* looper;
 	gs_page_rows rows;
-	u32 start, end, pos, n = 0;
+	u32 pos, end;
+	u32 left; /* no more than twice local memory's */
 	u32 touched[2 * GS_MAX_PAGES / 32];
+} sw_page_walk;
 
-	memset(touched, 0, sizeof(touched));
-	gs_page_rows_init(&rows, l);
-	while (gs_page_rows_next(&rows, &start, &end))
-		for (pos = start; pos < end && n < (u32)l->space * 2; pos++)
+static void page_walk(sw_page_walk* w, const gs_page_looper* l)
+{
+	w->looper = l;
+	w->pos = w->end = 0;
+	w->left = (u32)l->space * 2;
+	if (l->slow)
+		memset(w->touched, 0, sizeof(w->touched));
+	gs_page_rows_init(&w->rows, l);
+}
+
+/* The next page in @page; false after the last */
+static bool page_walk_next(sw_page_walk* w, u32* page)
+{
+	const gs_page_looper* l = w->looper;
+	while (w->left)
+	{
+		u32 at;
+		if (w->pos >= w->end)
 		{
-			const u32 page = pos % (u32)l->space + (u32)l->first;
-			if (l->slow)
-			{
-				if (touched[page / 32] & (1u << (page % 32)))
-					continue;
-				touched[page / 32] |= 1u << (page % 32);
-			}
-			out[n++] = (u16)page;
+			if (!gs_page_rows_next(&w->rows, &w->pos, &w->end))
+				return false;
+			continue;
 		}
-	return n;
+		at = w->pos++ % (u32)l->space + (u32)l->first;
+		if (l->slow)
+		{
+			if (w->touched[at / 32] & (1u << (at % 32)))
+				continue;
+			w->touched[at / 32] |= 1u << (at % 32);
+		}
+		w->left--;
+		*page = at;
+		return true;
+	}
+	return false;
 }
 
 static void page_looper(gs_page_looper* out, const gs_offset* off, gs_vec4i r)
@@ -235,32 +258,32 @@ static void hires_tex_release(gs_sw_hires_tex* t)
 
 static void use_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
 {
-	u16 list[GS_MAX_PAGES * 4];
-	const u32 n = page_list(pages, list);
-	u32 i;
+	sw_page_walk walk;
+	u32 page;
 
-	for (i = 0; i < n; i++)
+	page_walk(&walk, pages);
+	while (page_walk_next(&walk, &page))
 		switch (type)
 		{
-			case 0: retro_atomic_fetch_add_int(&sw->fzb_pages[list[i]], 1); break;
-			case 1: retro_atomic_fetch_add_int(&sw->fzb_pages[list[i]], 0x10000); break;
-			case 2: retro_atomic_fetch_add_int(&sw->tex_pages[list[i]], 1); break;
+			case 0: retro_atomic_fetch_add_int(&sw->fzb_pages[page], 1); break;
+			case 1: retro_atomic_fetch_add_int(&sw->fzb_pages[page], 0x10000); break;
+			case 2: retro_atomic_fetch_add_int(&sw->tex_pages[page], 1); break;
 			default: break;
 		}
 }
 
 static void release_pages(gs_renderer_sw* sw, const gs_page_looper* pages, int type)
 {
-	u16 list[GS_MAX_PAGES * 4];
-	const u32 n = page_list(pages, list);
-	u32 i;
+	sw_page_walk walk;
+	u32 page;
 
-	for (i = 0; i < n; i++)
+	page_walk(&walk, pages);
+	while (page_walk_next(&walk, &page))
 		switch (type)
 		{
-			case 0: retro_atomic_fetch_sub_int(&sw->fzb_pages[list[i]], 1); break;
-			case 1: retro_atomic_fetch_sub_int(&sw->fzb_pages[list[i]], 0x10000); break;
-			case 2: retro_atomic_fetch_sub_int(&sw->tex_pages[list[i]], 1); break;
+			case 0: retro_atomic_fetch_sub_int(&sw->fzb_pages[page], 1); break;
+			case 1: retro_atomic_fetch_sub_int(&sw->fzb_pages[page], 0x10000); break;
+			case 2: retro_atomic_fetch_sub_int(&sw->tex_pages[page], 1); break;
 			default: break;
 		}
 }
@@ -756,21 +779,21 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	const GIFRegTEXA* TEXA = &sw->gs.m_draw_env->TEXA;
 	const gs_offset off = lm_offset(TEX0->TBP0, TEX0->TBW, TEX0->PSM);
 	const u32 bank_elems = GS_MAX_PAGES * (u32)l->page_elems;
-	u16 list[GS_MAX_PAGES * 4];
 	gs_page_looper pl;
+	sw_page_walk walk;
 	u64 gens = 0;
 	gs_sw_hires_tex* t;
 	u32* addr;
-	u32 i, n_pages;
+	u32 page;
 	int kind, x, y, tw, rl, rt, rr, rb, n;
 
 	V_RECT(rv, rl, rt, rr, rb);
 	n = rr - rl;
 
 	gs_sw_texture_pages(&pl, nt, rl, rt, rr, rb);
-	n_pages = page_list(&pl, list);
-	for (i = 0; i < n_pages; i++)
-		gens += sw->hr_gen[list[i]];
+	page_walk(&walk, &pl);
+	while (page_walk_next(&walk, &page))
+		gens += sw->hr_gen[page];
 
 	if (sw->hr_tex && sw->hr_tex_key[0] == TEX0->U64 && sw->hr_tex_key[1] == TEXA->U64 && sw->hr_tex_key[2] == gens
 		&& sw->hr_tex_bank == sd->tex_bank
@@ -891,11 +914,11 @@ static void hires_wrap(GSScanlineGlobalData* gd, const GIFRegTEX0* TEX0, const G
 
 static void hr_gen_pages(gs_renderer_sw* sw, const gs_page_looper* pages)
 {
-	u16 list[GS_MAX_PAGES * 4];
-	const u32 n = page_list(pages, list);
-	u32 i;
-	for (i = 0; i < n; i++)
-		sw->hr_gen[list[i]]++;
+	sw_page_walk walk;
+	u32 page;
+	page_walk(&walk, pages);
+	while (page_walk_next(&walk, &page))
+		sw->hr_gen[page]++;
 }
 
 /* The draw again, at twice the size into the 2x memory. It samples the
@@ -1871,12 +1894,12 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 
 static bool page_list_any(gs_renderer_sw* sw, const gs_page_looper* pages, u32 fzb_mask, bool tex)
 {
-	u16 list[GS_MAX_PAGES * 4];
-	const u32 n = page_list(pages, list);
-	u32 i;
-	for (i = 0; i < n; i++)
-		if ((retro_atomic_load_acquire_int(&sw->fzb_pages[list[i]]) & fzb_mask)
-			|| (tex && retro_atomic_load_acquire_int(&sw->tex_pages[list[i]])))
+	sw_page_walk walk;
+	u32 page;
+	page_walk(&walk, pages);
+	while (page_walk_next(&walk, &page))
+		if ((retro_atomic_load_acquire_int(&sw->fzb_pages[page]) & fzb_mask)
+			|| (tex && retro_atomic_load_acquire_int(&sw->tex_pages[page])))
 			return true;
 	return false;
 }
@@ -1886,12 +1909,11 @@ static bool page_list_any(gs_renderer_sw* sw, const gs_page_looper* pages, u32 f
  * tex) */
 static u32 mark_target_pages(gs_renderer_sw* sw, const gs_page_looper* pages, bool only_new, bool tex)
 {
-	u16 list[GS_MAX_PAGES * 4];
-	const u32 n = page_list(pages, list);
-	u32 i, used = 0;
-	for (i = 0; i < n; i++)
+	sw_page_walk walk;
+	u32 p, used = 0;
+	page_walk(&walk, pages);
+	while (page_walk_next(&walk, &p))
 	{
-		const u32 p = list[i];
 		const u32 row = p >> 5;
 		const u32 col = 1u << (p & 31);
 		if (only_new && (sw->fzb_cur_pages[row] & col))
