@@ -533,6 +533,11 @@ static INLINE int filestream_backend_close(struct retro_vfs_file_handle *handle)
    return retro_vfs_file_close_impl((libretro_vfs_implementation_file*)handle);
 }
 
+bool filestream_uses_builtin_open(void)
+{
+   return filestream_open_cb == NULL;
+}
+
 bool filestream_exists(const char *path)
 {
    struct retro_vfs_file_handle *handle;
@@ -2016,7 +2021,9 @@ static int filestream_copy_loop(const char *src, const char *dst)
       if (lent)
          size = size > 0 && (uint64_t)size > lent
               ? size - (int64_t)lent : (int64_t)sizeof(stack_buf);
-      if ((uint64_t)size >= buf_len)
+      if (size < 0)
+         size = sizeof(stack_buf);
+      else if ((uint64_t)size >= buf_len)
          size = -1;
       for (;;)
       {

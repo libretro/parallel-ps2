@@ -257,6 +257,9 @@ char *path_resolve_realpath_weak(char *s, size_t len);
  * climb above the root.
  **/
 char *path_resolve_lexical(char *s, size_t len);
+
+/* Output must be a separate PATH_MAX_LENGTH buffer, valid on success. */
+bool path_resolve_lexical_into(const char *s, char *out);
 #endif
 
 /**
@@ -589,21 +592,6 @@ size_t fill_pathname_abbreviated_or_relative(char *s,
  * The output buffer must not overlap either input. */
 void fill_pathname_join_sanitized(char *s, const char *dir,
       const char *part, size_t len);
-
-/**
- * sanitize_path_part:
- *
- * @path_part          : directory or filename
- * @len                : length of path_part
- *
- * Takes single part of a path eg. single filename
- * or directory, and removes any special chars that are
- * unavailable.
- *
- * @returns newly allocated string that has been sanitized.
- * Caller is responsible for freeing the returned string.
- **/
-char *sanitize_path_part(const char *path_part, size_t len);
 
 /**
  * pathname_conform_slashes_to_os:

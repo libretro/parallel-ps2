@@ -709,7 +709,8 @@ void filestream_set_prefetch_cb(filestream_prefetch_cb_t cb);
  * that take this path are the ones without memory mapping, which are
  * the same ones with those stacks.
  */
-#define FILESTREAM_MATCHES_BUF_WINDOW 1024
+/* Two windows share the 2 KiB comparison frame with its bookkeeping. */
+#define FILESTREAM_MATCHES_BUF_WINDOW 896
 
 /**
  * Does the file at \c path hold exactly \c len bytes equal to
@@ -744,6 +745,9 @@ bool filestream_matches_buf(const char *path, const void *data, size_t len);
  * \c false if not or if \c path is \c NULL or empty.
  */
 bool filestream_exists(const char *path);
+
+/* Native device probes must respect a frontend-supplied open callback. */
+bool filestream_uses_builtin_open(void);
 
 /**
  * Reads a line from the given file into a newly-allocated buffer.

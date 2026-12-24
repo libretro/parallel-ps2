@@ -973,22 +973,58 @@ static int rinf_emit(struct rinflate *s, uint8_t b)
    return 1;
 }
 
-/* Fetch one already-produced byte that lies `dist` bytes behind the current
- * output position, consulting the current output buffer first and then the
- * ring window of output that precedes it.  The ring ends at out[wcur]. */
-static uint8_t rinf_back(struct rinflate *s, uint32_t dist)
+/* Stored blocks are byte aligned. Drain only payload bytes, leaving
+ * any prefetched next block header in the accumulator. */
+static unsigned rinf_stored_prefix(uint8_t *dst, size_t room,
+      uint64_t *bits, unsigned count, uint32_t *left)
 {
-   if (dist > s->out_pos)
-   {
-      uint32_t back = dist - (uint32_t)s->out_pos + s->wcur;
-      uint32_t idx  = (s->wnext + 32768 - back) & 32767;
-      if (s->output_ring)
-         return s->out[s->output_ring - back];
-      return s->window[idx];
-   }
-   return s->out[s->out_pos - dist];
+   uint64_t word = retro_cpu_to_le64(*bits);
+   unsigned n = count >> 3;
+   if (n > *left)
+      n = *left;
+   if (n > room)
+      n = (unsigned)room;
+   memcpy(dst, &word, n);
+   *bits = n == 8 ? 0 : *bits >> (n * 8);
+   *left -= n;
+   return n;
 }
 
+/* Expand an LZ match whose source is already in this output span.
+ * Every copied period is also a source for the next copy. Doubling
+ * the span keeps each memcpy disjoint even for short distances. */
+static INLINE void rinf_copy_match(uint8_t *dst, size_t dist, size_t len)
+{
+   const uint8_t *src = dst - dist;
+   if (dist == 1)
+   {
+      memset(dst, *src, len);
+      return;
+   }
+   while (len > dist)
+   {
+      memcpy(dst, src, dist);
+      dst  += dist;
+      len  -= dist;
+      dist += dist;
+   }
+   memcpy(dst, src, len);
+}
+
+/* Read a contiguous run of history, wrapping at most once. */
+static INLINE void rinf_copy_history(uint8_t *dst, const uint8_t *ring,
+      uint32_t size, uint32_t index, size_t len)
+{
+   size_t first = size - index;
+   if (len > first)
+   {
+      memcpy(dst, ring + index, first);
+      dst += first;
+      len -= first;
+      index = 0;
+   }
+   memcpy(dst, ring + index, len);
+}
 
 /* A one-shot decode resolves every match in the bound output.
  * Allocate history only for a dictionary or a suspended stream,
@@ -1163,16 +1199,19 @@ void rinflate_set_in(void *data, const uint8_t *in, size_t size)
    s->in = in; s->in_size = size; s->in_pos = 0;
 }
 
-int rinflate_use_output_ring(void *data, uint32_t size)
+int rinflate_use_output_history(void *data, uint32_t size)
 {
    struct rinflate *s = (struct rinflate*)data;
-   /* Keep the old 32 KiB tail out of reach of speculative stores
-    * until even a maximum-distance match uses only new output. */
-   if (!s || !s->out || s->out_pos || s->whave || size < 65536
+   if (!s || !s->out || s->out_pos || s->whave || !size
          || size != s->out_size)
       return 0;
    s->output_ring = size;
    return 1;
+}
+
+int rinflate_use_output_ring(void *data, uint32_t size)
+{
+   return size >= 65536 && rinflate_use_output_history(data, size);
 }
 
 void rinflate_set_out(void *data, uint8_t *out, size_t size)
@@ -1180,7 +1219,9 @@ void rinflate_set_out(void *data, uint8_t *out, size_t size)
    struct rinflate *s = (struct rinflate*)data;
    if (s->output_ring)
    {
-      if (out != s->out || s->out_pos != s->output_ring
+      /* Only a full-size ring keeps its old 32 KiB tail clear of
+       * speculative stores while new output replaces the history. */
+      if (s->output_ring < 65536 || out != s->out || s->out_pos != s->output_ring
             || size > s->output_ring)
       {
          s->error = 1;
@@ -1469,29 +1510,20 @@ int rinflate_process(void *data, size_t *read, size_t *wrote)
             break;
 
          case RINF_STORED_DATA:
-            if (s->have_pending_lit)
+            /* Keep prefetched bytes in the accumulator until output
+             * is available, including across suspension. */
+            if (s->stored_len && s->bitcnt >= 8)
             {
-               if (!rinf_emit(s, s->pending_lit)) goto suspend;
-               s->have_pending_lit = 0;
-               s->stored_len--;
-            }
-            /* The whole bytes the bit buffer holds come first (the
-             * block is byte-aligned, so it holds nothing else): after
-             * a Huffman block the fast loop leaves up to seven of
-             * them. Then the payload goes straight from input to
-             * output. */
-            while (s->stored_len > 0 && s->bitcnt >= 8)
-            {
-               uint8_t b = (uint8_t)rinf_getbits(s, 8);
-               if (!rinf_emit(s, b))
-               {
-                  /* output full: stash the already-decoded byte so we do
-                   * not re-read it, and resume here next call */
-                  s->pending_lit = b;
-                  s->have_pending_lit = 1;
+               unsigned n;
+               if (s->out_pos == s->out_size)
                   goto suspend;
-               }
-               s->stored_len--;
+               n = rinf_stored_prefix(s->out + s->out_pos,
+                     s->out_size - s->out_pos, &s->bitbuf,
+                     (unsigned)s->bitcnt, &s->stored_len);
+               s->out_pos += n;
+               s->bitcnt -= (int)(n * 8);
+               if (s->stored_len && s->bitcnt >= 8)
+                  goto suspend;
             }
             if (s->stored_len > 0)
             {
@@ -1896,7 +1928,7 @@ fast_again:
                          * the match end - covered by the loop guard's
                          * pad.  Short distances replicate the pattern:
                          * 1/2/4 broadcast into a 64-bit word; 3/5/6/7
-                         * prime 16 bytes serially, after which 8-byte
+                         * prime up to 16 bytes, after which 8-byte
                          * chunks at distance dist*(16/dist) >= 9 both
                          * preserve the period and never load a byte
                          * stored in the same step. */
@@ -1956,10 +1988,7 @@ fast_again:
                         }
                         else /* dist 3, 5, 6, 7 */
                         {
-                           size_t k;
-                           size_t prime = length < 16 ? (size_t)length : 16;
-                           for (k = 0; k < prime; k++)
-                              dst[k] = srcp[k];
+                           rinf_copy_match(dst, dist, length < 16 ? length : 16);
                            if (length > 16)
                            {
                               uint32_t D        = dist * (16 / dist);
@@ -2045,41 +2074,37 @@ fast_again:
                /* finish any pending back-reference copy first */
                if (s->copy_active)
                {
-                  if (s->copy_dist <= s->out_pos)
+                  size_t room = s->out_size - s->out_pos;
+                  size_t n = s->copy_len < room ? s->copy_len : room;
+                  if (s->copy_dist > s->out_pos)
                   {
-                     /* Source lies within the current output buffer. */
-                     while (s->copy_len > 0 && s->out_pos < s->out_size)
+                     uint32_t back = s->copy_dist - (uint32_t)s->out_pos;
+                     size_t prefix = n < back ? n : back;
+                     if (back > s->wprior)
                      {
-                        size_t room  = s->out_size - s->out_pos;
-                        size_t chunk = s->copy_len < room ? s->copy_len : room;
-                        uint8_t       *dst  = s->out + s->out_pos;
-                        const uint8_t *srcp = s->out + s->out_pos - s->copy_dist;
-                        if (s->copy_dist >= chunk)
-                           memcpy(dst, srcp, chunk);
-                        else
-                        {
-                           size_t k;
-                           for (k = 0; k < chunk; k++)
-                              dst[k] = srcp[k];
-                        }
-                        s->out_pos  += chunk;
-                        s->copy_len -= (uint32_t)chunk;
+                        s->error = 1;
+                        goto error;
                      }
-                     if (s->copy_len > 0) goto suspend;
+                     if (!prefix)
+                        goto suspend;
+                     if (s->output_ring)
+                        memmove(s->out + s->out_pos,
+                              s->out + (s->output_ring - back), prefix);
+                     else
+                        rinf_copy_history(s->out + s->out_pos, s->window,
+                              32768, (s->wnext - s->wcur - back) & 32767, prefix);
+                     s->out_pos  += prefix;
+                     s->copy_len -= (uint32_t)prefix;
+                     n -= prefix;
                   }
-                  else
+                  if (n)
                   {
-                     /* Source starts in previously-flushed output (ring). */
-                     while (s->copy_len > 0)
-                     {
-                        uint8_t b;
-                        if (s->copy_dist > s->out_pos + s->wprior)
-                           { s->error = 1; goto error; }
-                        b = rinf_back(s, s->copy_dist);
-                        if (!rinf_emit(s, b)) goto suspend;
-                        s->copy_len--;
-                     }
+                     rinf_copy_match(s->out + s->out_pos, s->copy_dist, n);
+                     s->out_pos  += n;
+                     s->copy_len -= (uint32_t)n;
                   }
+                  if (s->copy_len)
+                     goto suspend;
                   s->copy_active = 0;
                   s->ld_step = 0;
                   /* Back to the hand-back check above before decoding
@@ -2088,7 +2113,7 @@ fast_again:
                    * long as it lasted: only a literal ever reached the
                    * check again, and smooth image data - long runs of
                    * matches with no literal between them - spent most
-                   * of its decode in the per-byte copy above after a
+                   * of its decode in the slow path above after a
                    * single match had straddled a slice edge. */
                   continue;
                }
@@ -2240,6 +2265,9 @@ error:
 
 
 #define RD_WINDOW      32768
+/* Preserve existing block boundaries. The extra word after this input
+ * capacity is reserved for unaligned hash and match loads. */
+#define RD_WIN_CAP     (RD_WINDOW * 2 + 8)
 #define RD_WSIZE       RD_WINDOW
 #define RD_WMASK       (RD_WINDOW - 1)
 #define RD_MIN_MATCH   3
@@ -2258,10 +2286,8 @@ error:
 /* one deferred symbol: either a literal (dist==0) or a match */
 struct rd_sym
 {
-   uint8_t  lit;    /* literal byte, or length-256 code base for matches  */
-   uint8_t  extra;  /* unused padding                                     */
-   uint16_t dist;   /* 0 = literal; else match distance                   */
-   uint16_t len;    /* match length (only if dist != 0)                   */
+   uint16_t value;  /* literal byte when dist == 0, match length otherwise */
+   uint16_t dist;   /* zero or a distance up to RD_WINDOW */
 };
 
 struct rdeflate
@@ -2276,7 +2302,7 @@ struct rdeflate
 
    /* input history: a linear buffer holding the sliding window + lookahead.
     * We keep it simple: accumulate into `win`, slide when it fills. */
-   uint8_t  win[RD_WINDOW * 2 + 8];  /* +8: over-read margin for word cmp */
+   uint8_t  win[RD_WIN_CAP + 8];  /* +8: over-read margin for word cmp */
    uint32_t win_len;    /* valid bytes in win                              */
    uint32_t pos;        /* current parse position within win               */
    uint32_t block_start;/* start of the not-yet-emitted region             */
@@ -2379,36 +2405,24 @@ struct rdeflate
  * that remain in bitbuf/bitcnt persist across calls. */
 static int rd_flush_bytes(struct rdeflate *s)
 {
-   int nbytes = s->bitcnt >> 3;
-   if (s->out_pos + (size_t)nbytes <= s->out_size)
+   unsigned n = (unsigned)s->bitcnt >> 3;
+   size_t room = s->out_size - s->out_pos;
+   if (n > room)
+      n = (unsigned)room;
+   if (n)
    {
-      uint8_t *dst = s->out + s->out_pos;
-      while (nbytes-- > 0)
-      {
-         *dst++ = (uint8_t)(s->bitbuf & 0xff);
-         s->bitbuf >>= 8;
-         s->bitcnt  -= 8;
-      }
-      s->out_pos = dst - s->out;
-      return 1;
+      uint64_t word = retro_cpu_to_le64(s->bitbuf);
+      if (n == 1)
+         s->out[s->out_pos] = (uint8_t)s->bitbuf;
+      else
+         memcpy(s->out + s->out_pos, &word, n);
+      s->out_pos += n;
+      s->bitcnt -= n * 8;
+      s->bitbuf = n == 8 ? 0 : s->bitbuf >> (n * 8);
    }
-   while (s->bitcnt >= 8)
-   {
-      if (s->out_pos >= s->out_size)
-         return 0;
-      s->out[s->out_pos++] = (uint8_t)(s->bitbuf & 0xff);
-      s->bitbuf >>= 8;
-      s->bitcnt  -= 8;
-   }
-   return 1;
+   return s->bitcnt < 8;
 }
 
-/* Accumulate n bits (n <= 32) into the bit buffer.  This never suspends: the
- * 64-bit buffer always has room for one symbol's worth of bits between
- * flushes.  We opportunistically drain whole bytes when the buffer gets
- * full enough that another putbits could overflow, but ignore a full output
- * here -- the emit loop flushes explicitly at symbol boundaries where a
- * suspend can be cleanly resumed. */
 /* Accumulate up to 32 bits.  Pure buffer write, no draining -- the 64-bit
  * buffer holds a full symbol.  The caller drains between symbols. */
 static INLINE void rd_putbits(struct rdeflate *s, uint32_t val, int n)
@@ -2418,19 +2432,27 @@ static INLINE void rd_putbits(struct rdeflate *s, uint32_t val, int n)
    s->bitcnt += n;
 }
 
-/* Drain whole bytes from the buffer, assuming output has room (caller has
- * checked the margin).  bitcnt drops below 8. */
+/* A match takes at most 15 + 5 + 15 + 13 bits. Keeping up to
+ * 15 pending bits leaves room for the next symbol in the 64-bit
+ * accumulator. Store only complete words within the caller's span. */
 static INLINE void rd_drain_fast(struct rdeflate *s)
 {
-   uint8_t *dst = s->out + s->out_pos;
-   while (s->bitcnt >= 8)
+   if (s->bitcnt >= 32)
    {
-      *dst++ = (uint8_t)(s->bitbuf & 0xff);
-      s->bitbuf >>= 8;
-      s->bitcnt  -= 8;
+      retro_set_unaligned_32le(s->out + s->out_pos, (uint32_t)s->bitbuf);
+      s->out_pos += 4;
+      s->bitbuf >>= 32;
+      s->bitcnt -= 32;
    }
-   s->out_pos = (size_t)(dst - s->out);
+   if (s->bitcnt >= 16)
+   {
+      retro_set_unaligned_16le(s->out + s->out_pos, (uint16_t)s->bitbuf);
+      s->out_pos += 2;
+      s->bitbuf >>= 16;
+      s->bitcnt -= 16;
+   }
 }
+
 /* align to a byte boundary (pad with zero bits) */
 static int rd_align(struct rdeflate *s)
 {
@@ -2793,6 +2815,8 @@ static INLINE uint32_t rd_longest_match(struct rdeflate *s, uint32_t pos,
 
    {
       const int32_t *prev = s->prev;   /* hoisted: avoids repeated struct load */
+      if (best_len >= max_len)
+         return 0;
       chain = s->chain;
       /* good_match heuristic (zlib): if we already carry a decent match into
        * this search, spend proportionally less effort looking for a better one.
@@ -2825,12 +2849,12 @@ static INLINE uint32_t rd_longest_match(struct rdeflate *s, uint32_t pos,
              * the XOR (which corresponds to the first byte in memory order on
              * little-endian; on big-endian we take the high end).  This turns a
              * long match compare into ~max_len/8 iterations instead of max_len.
-             * We already know scan[0]==m[0]. */
+             * The final load can extend into the reserved word. Clamp
+             * the result so bytes past the input never count. */
             const uint8_t *sc  = scan;
             const uint8_t *mp  = m;
-            uint32_t lim8 = max_len & ~7u;
             uint32_t l = 0;
-            while (l < lim8)
+            while (l < max_len)
             {
                uint64_t a, b, x;
                memcpy(&a, sc + l, 8);
@@ -2847,13 +2871,10 @@ static INLINE uint32_t rd_longest_match(struct rdeflate *s, uint32_t pos,
                    * nonzero byte */
                   l += compat_ctz_u64(x) >> 3;
 #endif
-                  goto have_len;
+                  break;
                }
                l += 8;
             }
-            while (l < max_len && sc[l] == mp[l])
-               l++;
-have_len:
             if (l > max_len)
                l = max_len;
             if (l > best_len)
@@ -2902,15 +2923,15 @@ static void rd_build_fixed(struct rdeflate *s)
 static void rd_emit_sym_fixed(struct rdeflate *s, const struct rd_sym *y)
 {
    if (y->dist == 0)
-      rd_putbits(s, s->fix_lit_code[y->lit], s->fix_lit_len[y->lit]);
+      rd_putbits(s, s->fix_lit_code[y->value], s->fix_lit_len[y->value]);
    else
    {
-      int ls = rd_len_sym(y->len);
+      int ls = rd_len_sym(y->value);
       int lc = 257 + ls;
       int ds = rd_dist_sym(y->dist);
       rd_putbits(s, s->fix_lit_code[lc], s->fix_lit_len[lc]);
       if (rd_len_extra[ls])
-         rd_putbits(s, y->len - rd_len_base[ls], rd_len_extra[ls]);
+         rd_putbits(s, y->value - rd_len_base[ls], rd_len_extra[ls]);
       rd_putbits(s, s->fix_dist_code[ds], s->fix_dist_len[ds]);
       if (rd_dist_extra[ds])
          rd_putbits(s, y->dist - rd_dist_base[ds], rd_dist_extra[ds]);
@@ -2938,25 +2959,18 @@ static int rd_emit_block_fixed(struct rdeflate *s)
    {
       if (!rd_flush_bytes(s))
          return 0;
-      /* Each symbol emits at most ~48 bits (6 bytes); keeping an 8-byte
+      /* Each symbol emits at most ~48 bits (6 bytes); keeping a 6-byte
        * output margin lets us emit and drain without per-byte bounds checks.
        * When the margin is gone, fall back to the careful path so we can
        * suspend cleanly at a symbol boundary. */
       while (s->sym_cursor < s->nsyms)
       {
-         if (s->out_pos + 8 <= s->out_size)
-         {
-            rd_emit_sym_fixed(s, &s->syms[s->sym_cursor]);
-            s->sym_cursor++;
+         rd_emit_sym_fixed(s, &s->syms[s->sym_cursor]);
+         s->sym_cursor++;
+         if (s->out_size - s->out_pos >= 6)
             rd_drain_fast(s);
-         }
-         else
-         {
-            rd_emit_sym_fixed(s, &s->syms[s->sym_cursor]);
-            s->sym_cursor++;
-            if (!rd_flush_bytes(s))
-               return 0;
-         }
+         else if (s->bitcnt >= 16 && !rd_flush_bytes(s))
+            return 0;
       }
       s->emit_phase = 2;
    }
@@ -3010,7 +3024,7 @@ static INLINE uint32_t rd_fixed_litlen_bits(int sym)
 static void rd_record_lit(struct rdeflate *s, uint8_t c)
 {
    struct rd_sym *y = &s->syms[s->nsyms++];
-   y->lit = c; y->dist = 0; y->len = 0;
+   y->value = c; y->dist = 0;
    s->freq_lit[c]++;
    s->fixed_bits_acc += (c < 144) ? 8u : 9u;
 }
@@ -3019,7 +3033,7 @@ static void rd_record_match(struct rdeflate *s, uint32_t len, uint32_t dist)
    int ls = rd_len_sym(len);
    int ds = rd_dist_sym(dist);
    struct rd_sym *y = &s->syms[s->nsyms++];
-   y->dist = (uint16_t)dist; y->len = (uint16_t)len;
+   y->dist = (uint16_t)dist; y->value = (uint16_t)len;
    s->freq_lit[257 + ls]++;
    s->freq_dist[ds]++;
    /* fixed table: length codes 257..279 are 7 bits, 280..287 are 8 bits;
@@ -3062,10 +3076,14 @@ static void rd_parse(struct rdeflate *s)
    uint32_t end = s->win_len;
    if (s->level == 0)
    {
-      /* store: no matching, everything is a literal (block chooser will
-       * pick a stored block for these) */
-      while (s->pos < end && s->nsyms < RD_BLOCK_SYMS - 2)
-         rd_record_lit(s, s->win[s->pos++]);
+      /* Stored blocks emit raw window bytes. Keep the same block
+       * boundaries without building symbols or counting literals. */
+      uint32_t room = RD_BLOCK_SYMS - 2 - s->nsyms;
+      uint32_t n = end - s->pos;
+      if (n > room)
+         n = room;
+      s->pos   += n;
+      s->nsyms += n;
       return;
    }
 
@@ -3147,7 +3165,7 @@ static void rd_parse(struct rdeflate *s)
 #define RD_PARSE_LIT(c) do { \
       uint8_t        c_ = (uint8_t)(c); \
       struct rd_sym *y_ = &syms[nsyms++]; \
-      y_->lit = c_; y_->dist = 0; y_->len = 0; \
+      y_->value = c_; y_->dist = 0; \
       freq_lit[c_]++; \
       fbits += (c_ < 144) ? 8u : 9u; \
    } while (0)
@@ -3659,16 +3677,16 @@ static void rd_emit_sym_dynamic(struct rdeflate *s, const struct rd_sym *y)
 {
    if (y->dist == 0)
    {
-      rd_putbits(s, s->dyn_lit_code[y->lit], s->dyn_lit_len[y->lit]);
+      rd_putbits(s, s->dyn_lit_code[y->value], s->dyn_lit_len[y->value]);
       return;
    }
    {
-      int ls = rd_len_sym(y->len);
+      int ls = rd_len_sym(y->value);
       int lc = 257 + ls;
       int ds = rd_dist_sym(y->dist);
       rd_putbits(s, s->dyn_lit_code[lc], s->dyn_lit_len[lc]);
       if (rd_len_extra[ls])
-         rd_putbits(s, y->len - rd_len_base[ls], rd_len_extra[ls]);
+         rd_putbits(s, y->value - rd_len_base[ls], rd_len_extra[ls]);
       rd_putbits(s, s->dyn_dist_code[ds], s->dyn_dist_len[ds]);
       if (rd_dist_extra[ds])
          rd_putbits(s, y->dist - rd_dist_base[ds], rd_dist_extra[ds]);
@@ -3693,12 +3711,11 @@ static int rd_emit_block_dynamic(struct rdeflate *s)
    {
       if (!rd_flush_bytes(s))
          return 0;
+      /* All 19 three-bit lengths fit alongside at most seven bits. */
       while (s->sym_cursor < (uint32_t)s->dyn_hclen)
       {
          rd_putbits(s, s->dyn_cl_len[rd_clc_order[s->sym_cursor]], 3);
          s->sym_cursor++;
-         if (!rd_flush_bytes(s))
-            return 0;
       }
       s->sym_cursor = 0;
       s->emit_phase = 3;
@@ -3718,7 +3735,8 @@ static int rd_emit_block_dynamic(struct rdeflate *s)
          else if (sym == 18)
             rd_putbits(s, s->dyn_rle_extra[s->sym_cursor], 7);
          s->sym_cursor++;
-         if (!rd_flush_bytes(s))
+         /* A repeat needs at most seven code bits and seven extra. */
+         if (s->bitcnt >= 48 && !rd_flush_bytes(s))
             return 0;
       }
       s->sym_cursor = 0;
@@ -3730,19 +3748,12 @@ static int rd_emit_block_dynamic(struct rdeflate *s)
          return 0;
       while (s->sym_cursor < s->nsyms)
       {
-         if (s->out_pos + 8 <= s->out_size)
-         {
-            rd_emit_sym_dynamic(s, &s->syms[s->sym_cursor]);
-            s->sym_cursor++;
+         rd_emit_sym_dynamic(s, &s->syms[s->sym_cursor]);
+         s->sym_cursor++;
+         if (s->out_size - s->out_pos >= 6)
             rd_drain_fast(s);
-         }
-         else
-         {
-            rd_emit_sym_dynamic(s, &s->syms[s->sym_cursor]);
-            s->sym_cursor++;
-            if (!rd_flush_bytes(s))
-               return 0;
-         }
+         else if (s->bitcnt >= 16 && !rd_flush_bytes(s))
+            return 0;
       }
       rd_putbits(s, s->dyn_lit_code[256], s->dyn_lit_len[256]);
       s->emit_phase = 6;
@@ -3793,6 +3804,59 @@ static void rd_configure(struct rdeflate *s, int level, int window_bits)
    rd_set_level(s);
 }
 
+static void rd_checksum_input(struct rdeflate *s, size_t n)
+{
+   if (s->wrap == RINF_WRAP_ZLIB)
+      s->adler = rd_adler32_update(s->adler, s->in + s->in_pos, n);
+   else if (s->wrap == RINF_WRAP_GZIP)
+   {
+      s->crc      = encoding_crc32(s->crc, s->in + s->in_pos, n);
+      s->total_in += (uint32_t)n;
+   }
+}
+
+/* Level zero has no history. Borrow complete blocks only while the
+ * entire header and payload fit in this call's output. The regular
+ * window owns any remainder across suspension or a change of input. */
+static void rd_store_direct(struct rdeflate *s)
+{
+   size_t left = s->in_size - s->in_pos;
+   size_t room = s->out_size - s->out_pos;
+   while (left && (left >= RD_BLOCK_SYMS - 2 || s->final_in))
+   {
+      size_t n = left < RD_BLOCK_SYMS - 2 ? left : RD_BLOCK_SYMS - 2;
+      uint8_t *dst;
+      if (room < n + 5)
+         break;
+      dst = s->out + s->out_pos;
+      dst[0] = (uint8_t)(s->final_in && n == left);
+      retro_set_unaligned_16le(dst + 1, (uint16_t)n);
+      retro_set_unaligned_16le(dst + 3, (uint16_t)~n);
+      memcpy(dst + 5, s->in + s->in_pos, n);
+      rd_checksum_input(s, n);
+      s->in_pos += n;
+      s->out_pos += n + 5;
+      room -= n + 5;
+      left -= n;
+      if (!left && s->final_in)
+         s->emit_phase = 10;
+   }
+}
+
+static void rd_fill_window(struct rdeflate *s)
+{
+   if (s->in_pos < s->in_size && s->win_len < RD_WIN_CAP)
+   {
+      size_t n = s->in_size - s->in_pos;
+      if (n > RD_WIN_CAP - s->win_len)
+         n = RD_WIN_CAP - s->win_len;
+      memcpy(s->win + s->win_len, s->in + s->in_pos, n);
+      rd_checksum_input(s, n);
+      s->win_len += (uint32_t)n;
+      s->in_pos  += n;
+   }
+}
+
 void *rdeflate_new(int level, int window_bits)
 {
    struct rdeflate *s = (struct rdeflate*)calloc(1, sizeof(*s));
@@ -3817,14 +3881,14 @@ void rdeflate_reset(void *data, int level, int window_bits)
    /* Every stored link is at most hoff plus a position in win.
     * Advance beyond all of them so old chains terminate immediately.
     * Clear both tables only when the offset needs rebasing. */
-   if (s->hoff + (int32_t)sizeof(s->win) > RD_HOFF_REBASE)
+   if (s->hoff + (int32_t)RD_WIN_CAP > RD_HOFF_REBASE)
    {
       memset(s->head, 0, sizeof(s->head));
       memset(s->prev, 0, sizeof(s->prev));
       s->hoff = 1;
    }
    else
-      s->hoff += (int32_t)sizeof(s->win);
+      s->hoff += (int32_t)RD_WIN_CAP;
 
    s->win_len = s->pos = s->block_start = s->strstart = 0;
    s->hash = 0;
@@ -3877,24 +3941,43 @@ static int rd_emit_current_block(struct rdeflate *s)
    return rd_emit_block_fixed(s);
 }
 
+/* Headers and trailers can span multiple output buffers. */
+static int rd_write_wrapper(struct rdeflate *s, const uint8_t *bytes,
+      int len, int *cursor)
+{
+   size_t room = s->out_size - s->out_pos;
+   size_t n = (size_t)(len - *cursor);
+   if (n > room)
+      n = room;
+   if (n)
+   {
+      memcpy(s->out + s->out_pos, bytes + *cursor, n);
+      s->out_pos += n;
+      *cursor += (int)n;
+   }
+   return *cursor == len;
+}
+
 int rdeflate_process(void *data, size_t *read, size_t *wrote)
 {
    struct rdeflate *s = (struct rdeflate*)data;
    size_t in_start    = s->in_pos;
    size_t out_start   = s->out_pos;
 
-   /* 0) container header once, at stream start, resumable byte by byte */
-   if (s->wrap == RINF_WRAP_GZIP || s->wrap == RINF_WRAP_ZLIB)
+   /* 0) container header, resumable across output buffers */
+   if (s->wrapped && s->header_done < (s->wrap == RINF_WRAP_GZIP ? 10 : 2))
    {
       /* RFC 1952: ID1 ID2 CM FLG MTIME[4] XFL OS.  No optional fields,
        * no mtime (0 means "not available"), OS 255 "unknown" - the same
        * minimal header zlib emits when it is not given a gz_header. */
       static const uint8_t gz_hdr[10] =
          { 0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0xff };
-      uint8_t hdr[10];
-      int     hdr_len = 10;
+      uint8_t hdr[2];
       if (s->wrap == RINF_WRAP_GZIP)
-         memcpy(hdr, gz_hdr, sizeof(gz_hdr));
+      {
+         if (!rd_write_wrapper(s, gz_hdr, 10, &s->header_done))
+            goto suspend;
+      }
       else
       {
          /* FLG: FLEVEL 2 (default compression), no preset dict, and the
@@ -3902,34 +3985,15 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
           * 32K window. */
          hdr[0]  = s->cmf;
          hdr[1]  = (uint8_t)(0x80 + 31 - (s->cmf * 256 + 0x80) % 31);
-         hdr_len = 2;
-      }
-      while (s->header_done < hdr_len)
-      {
-         if (s->out_pos >= s->out_size)
+         if (!rd_write_wrapper(s, hdr, 2, &s->header_done))
             goto suspend;
-         s->out[s->out_pos++] = hdr[s->header_done++];
       }
    }
 
-   /* 1) ingest available input into the window */
-   if (s->in_pos < s->in_size)
-   {
-      size_t n = s->in_size - s->in_pos;
-      /* window full: parse what we have */
-      if (s->win_len + n > sizeof(s->win))
-         n = sizeof(s->win) - s->win_len;   
-      memcpy(s->win + s->win_len, s->in + s->in_pos, n);
-      if (s->wrap == RINF_WRAP_ZLIB)
-         s->adler = rd_adler32_update(s->adler, s->in + s->in_pos, n);
-      else if (s->wrap == RINF_WRAP_GZIP)
-      {
-         s->crc      = encoding_crc32(s->crc, s->in + s->in_pos, n);
-         s->total_in += (uint32_t)n;
-      }
-      s->win_len += (uint32_t)n;
-      s->in_pos  += n;
-   }
+   if (!s->level && !s->emitting && !s->emit_phase && !s->flush_req
+         && !s->nsyms && s->pos == s->win_len)
+      rd_store_direct(s);
+   rd_fill_window(s);
 
    /* We only emit once we know the block is complete: either the symbol
     * buffer is full, the window is full, or input has finished.  Past
@@ -3948,6 +4012,7 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
          s->block_start    = s->pos;
          s->nsyms          = 0;
          s->fixed_bits_acc = 0;
+         if (s->level)
          {
             int i;
             for (i = 0; i < 286; i++)
@@ -3966,10 +4031,18 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
          {
             uint32_t slide = RD_WINDOW;
             int i;
-            memmove(s->win, s->win + slide, s->win_len - slide);
             s->win_len     -= slide;
             s->pos         -= slide;
             s->block_start -= slide;
+            /* Keep unparsed input and only the history a later match
+             * can reach. Stored blocks never reference history. */
+            {
+               uint32_t keep = s->level ? s->max_dist : 0;
+               uint32_t start = s->pos > keep ? s->pos - keep : 0;
+               if (start < s->win_len)
+                  memmove(s->win + start, s->win + slide + start,
+                        s->win_len - start);
+            }
             /* The hash chains follow by raising the offset their links
              * are stored against, not by rewriting 128 KB of links every
              * 32 KB of input: every stored position drops by the slide,
@@ -3994,22 +4067,7 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
          /* top the window back up from any remaining caller input so a
           * single process() call can consume an arbitrarily large input
           * (needed for the one-shot trans_stream_trans_full path). */
-         if (s->in_pos < s->in_size && s->win_len < sizeof(s->win))
-         {
-            size_t n = s->in_size - s->in_pos;
-            if (s->win_len + n > sizeof(s->win))
-               n = sizeof(s->win) - s->win_len;
-            memcpy(s->win + s->win_len, s->in + s->in_pos, n);
-            if (s->wrap == RINF_WRAP_ZLIB)
-               s->adler = rd_adler32_update(s->adler, s->in + s->in_pos, n);
-            else if (s->wrap == RINF_WRAP_GZIP)
-            {
-               s->crc      = encoding_crc32(s->crc, s->in + s->in_pos, n);
-               s->total_in += (uint32_t)n;
-            }
-            s->win_len += (uint32_t)n;
-            s->in_pos  += n;
-         }
+         rd_fill_window(s);
          continue;
       }
 
@@ -4024,7 +4082,7 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
             block_ready  = 1;
          /* window full and fully parsed but more input remains: flush a
           * non-final block so we can slide the window and continue. */
-         if (s->win_len >= sizeof(s->win) && s->pos >= s->win_len)
+         if (s->win_len >= RD_WIN_CAP && s->pos >= s->win_len)
             block_ready  = 1;
          if (s->final_in && s->in_pos >= s->in_size && s->pos >= s->win_len)
          {
@@ -4066,7 +4124,7 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
       }
    }
 
-   /* trailer: flush bits + (wrapped) adler32, byte-aligned big-endian */
+   /* Align before the optional zlib or gzip trailer. */
    if (s->emit_phase == 10)
    {
       if (!rd_align(s))
@@ -4075,29 +4133,19 @@ int rdeflate_process(void *data, size_t *read, size_t *wrote)
    }
    if (s->emit_phase == 11)
    {
+      uint8_t trailer[8];
       if (s->wrap == RINF_WRAP_ZLIB)
       {
-         while (s->trailer_cursor < 4)
-         {
-            uint32_t byte = (s->adler >> (24 - 8*s->trailer_cursor)) & 0xff;
-            if (s->out_pos >= s->out_size)
-               goto suspend;
-            s->out[s->out_pos++] = (uint8_t)byte;
-            s->trailer_cursor++;
-         }
+         retro_set_unaligned_32be(trailer, s->adler);
+         if (!rd_write_wrapper(s, trailer, 4, &s->trailer_cursor))
+            goto suspend;
       }
       else if (s->wrap == RINF_WRAP_GZIP)
       {
-         /* crc32 then ISIZE, both little-endian, unlike zlib's adler */
-         while (s->trailer_cursor < 8)
-         {
-            const uint32_t v = (s->trailer_cursor < 4) ? s->crc : s->total_in;
-            const int      i = s->trailer_cursor & 3;
-            if (s->out_pos >= s->out_size)
-               goto suspend;
-            s->out[s->out_pos++] = (uint8_t)((v >> (8 * i)) & 0xff);
-            s->trailer_cursor++;
-         }
+         retro_set_unaligned_32le(trailer, s->crc);
+         retro_set_unaligned_32le(trailer + 4, s->total_in);
+         if (!rd_write_wrapper(s, trailer, 8, &s->trailer_cursor))
+            goto suspend;
       }
       s->emit_phase = 12;
       s->done = 1;
@@ -4162,7 +4210,7 @@ struct rinf64
    int                 last;            /* the block in hand is the last */
    int                 held;            /* a literal the out had no room
                                            for, or -1 */
-   uint8_t             ring[RINF64_WINDOW]; /* what came before the out */
+   uint8_t            *ring;           /* streaming history, NULL for one-shot */
 };
 
 static const uint16_t rinf64_len_base[29] = {
@@ -4365,9 +4413,10 @@ static int rinf64_tables(struct rinf64 *s, int dynamic)
    return 0;
 }
 
-void *rinflate64_new(void)
+static struct rinf64 *rinf64_alloc(int streaming)
 {
-   struct rinf64 *s = (struct rinf64*)malloc(sizeof(*s));
+   struct rinf64 *s = (struct rinf64*)malloc(sizeof(*s)
+         + (streaming ? RINF64_WINDOW : 0));
    if (!s)
       return NULL;
    s->p           = NULL;
@@ -4380,10 +4429,16 @@ void *rinflate64_new(void)
    s->copy_dist   = 0;
    s->stored_left = 0;
    s->rpos        = 0;
+   s->ring        = streaming ? (uint8_t*)(s + 1) : NULL;
    s->state       = RINF64_HEADER;
    s->last        = 0;
    s->held        = -1;
    return s;
+}
+
+void *rinflate64_new(void)
+{
+   return rinf64_alloc(1);
 }
 
 void rinflate64_free(void *stream)
@@ -4397,32 +4452,17 @@ void rinflate64_free(void *stream)
 static INLINE size_t rinf64_copy(struct rinf64 *s, uint8_t *o, size_t a,
       uint32_t dist, uint32_t len)
 {
-   if (dist <= a)
+   if (dist > a && len)
    {
-      const uint8_t *f = o + a - dist;
-      if (dist >= len)
-         memmove(o + a, f, len);
-      else
-      {
-         uint32_t k;
-         for (k = 0; k < len; k++)
-            o[a + k] = f[k];
-      }
-      return a + len;
-   }
-   {
-      /* the part before the out, from the ring, then on in the out */
       uint32_t back = dist - (uint32_t)a;
-      uint32_t r    = (s->rpos - back) & (RINF64_WINDOW - 1);
-      uint32_t k    = 0;
-      for (; k < len && k < back; k++)
-      {
-         o[a + k] = s->ring[r];
-         r        = (r + 1) & (RINF64_WINDOW - 1);
-      }
-      for (; k < len; k++)
-         o[a + k] = o[a + k - dist];
+      uint32_t prefix = len < back ? len : back;
+      rinf_copy_history(o + a, s->ring, RINF64_WINDOW,
+            (s->rpos - back) & (RINF64_WINDOW - 1), prefix);
+      a += prefix;
+      len -= prefix;
    }
+   if (len)
+      rinf_copy_match(o + a, dist, len);
    return a + len;
 }
 
@@ -4527,12 +4567,12 @@ int rinflate64_process(void *stream, const uint8_t *in, size_t in_len,
       if (s->state == RINF64_STORED)
       {
          /* what the bit buffer holds first, then the input itself */
-         while (s->stored_left && s->n >= 8 && at < out_len)
+         if (s->stored_left && s->n >= 8 && at < out_len)
          {
-            out[at++]  = (uint8_t)s->bits;
-            s->bits  >>= 8;
-            s->n      -= 8;
-            s->stored_left--;
+            unsigned n = rinf_stored_prefix(out + at, out_len - at,
+                  &s->bits, s->n, &s->stored_left);
+            at += n;
+            s->n -= n * 8;
          }
          if (s->stored_left && at < out_len)
          {
@@ -4596,18 +4636,7 @@ int rinflate64_process(void *stream, const uint8_t *in, size_t in_len,
                dist = rinf64_dist_base[dsym] + rinf64_bits(s, rinf64_dist_extra[dsym]);
                if (dist <= at && len <= out_len - at)
                {
-                  /* within the out, and room for it: as a whole
-                   * stream decoded at once always is */
-                  uint8_t       *o = out + at;
-                  const uint8_t *f = o - dist;
-                  if (dist >= len)
-                     memmove(o, f, len);
-                  else
-                  {
-                     uint32_t k;
-                     for (k = 0; k < len; k++)
-                        o[k] = f[k];
-                  }
+                  rinf_copy_match(out + at, dist, len);
                   at += len;
                   continue;
                }
@@ -4637,7 +4666,8 @@ suspend:
          && s->p == s->end && s->state != RINF64_DONE
          && !s->copy_len && s->held < 0)
       goto error;
-   rinf64_keep(s, out, at);
+   if (ret == RDEFLATE_PROCESS_NEXT && s->ring)
+      rinf64_keep(s, out, at);
    s->total += at;
    if (consumed)
       *consumed = (size_t)(s->p - in);
@@ -4655,7 +4685,8 @@ error:
 int rinflate64_decode(uint8_t *dst, size_t dst_len,
       const uint8_t *src, size_t src_len, size_t *wrote)
 {
-   void  *z   = rinflate64_new();
+   /* All valid distances resolve in dst. There is no next call. */
+   void  *z   = rinf64_alloc(0);
    size_t got = 0;
    int    ret;
    if (wrote)

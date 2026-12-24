@@ -24,6 +24,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <locale.h>
@@ -975,8 +976,8 @@ bool path_is_absolute(const char *path)
 /* Resolves ".", ".." and repeated slashes in @s by its text alone,
  * rebasing a relative path on the current working directory; no
  * component needs to exist. The caller supplies a separate
- * PATH_MAX_LENGTH buffer whose contents are valid only on success. */
-static bool path_resolve_lexical_into(const char *s, char *tmp)
+ * buffer. Return 1 on success, -1 if more space is needed, else 0. */
+static int path_resolve_lexical_buf(const char *s, char *tmp, size_t cap)
 {
    size_t t = 0;
    const char *p;
@@ -986,8 +987,8 @@ static bool path_resolve_lexical_into(const char *s, char *tmp)
    {
       size_t _len;
       size_t s_len;
-      if (!getcwd(tmp, PATH_MAX_LENGTH - 1))
-         return false;
+      if (!getcwd(tmp, cap - 1))
+         return errno == ERANGE ? -1 : 0;
       _len  = strlen(tmp);
       t    += _len;
       if (tmp[_len - 1] != '/')
@@ -995,21 +996,21 @@ static bool path_resolve_lexical_into(const char *s, char *tmp)
       if (!s || *s == '\0')
       {
          tmp[t] = '\0';
-         return true;
+         return 1;
       }
       s_len = strlen(s);
-      if (t + s_len >= PATH_MAX_LENGTH)
-         return false;
+      if (s_len >= cap - t)
+         return -1;
       buf_end = s + s_len;
       p = s;
    }
    else
    {
       /* Leave one byte for the eventual '\0' terminator. */
-      for (p = s; *p == '/' && t < PATH_MAX_LENGTH - 1; p++)
+      for (p = s; *p == '/' && t < cap - 1; p++)
          tmp[t++] = '/';
-      if (*p == '/')           /* still more slashes -> input too long */
-         return false;
+      if (*p == '/')           /* leading slashes exceed the buffer */
+         return -1;
       buf_end = p + strlen(p);
    }
    do
@@ -1020,7 +1021,7 @@ static bool path_resolve_lexical_into(const char *s, char *tmp)
       {
          p = next + 1;
          if (t == 1 || tmp[t - 2] == '/')
-            return false;
+            return 0;
          t -= 2;
          while (tmp[t] != '/')
             t--;
@@ -1034,29 +1035,61 @@ static bool path_resolve_lexical_into(const char *s, char *tmp)
       {
          /* Include the separator or the final terminator. */
          size_t bytes = (size_t)(next - p) + 1;
-         if (bytes > PATH_MAX_LENGTH - 1 - t)
-            return false;
+         if (bytes > cap - 1 - t)
+            return -1;
          memcpy(tmp + t, p, bytes);
          t += bytes;
          p  = next + 1;
       }
    } while (next < buf_end);
    tmp[t] = '\0';
-   return true;
+   return 1;
+}
+
+bool path_resolve_lexical_into(const char *s, char *tmp)
+{
+   return path_resolve_lexical_buf(s, tmp, PATH_MAX_LENGTH) == 1;
 }
 
 char *path_resolve_lexical(char *s, size_t len)
 {
-   /* Keep the input intact on failure without a path-sized stack buffer. */
-   char *tmp = (char*)malloc(PATH_MAX_LENGTH);
-   bool resolved;
-   if (!tmp)
-      return NULL;
-   resolved = path_resolve_lexical_into(s, tmp);
-   if (resolved)
+   char local[256];
+   char *tmp = local;
+   int resolved = path_resolve_lexical_buf(s, tmp, sizeof(local));
+   if (resolved < 0)
+   {
+      if (!(tmp = (char*)malloc(PATH_MAX_LENGTH)))
+         return NULL;
+      resolved = path_resolve_lexical_buf(s, tmp, PATH_MAX_LENGTH);
+   }
+   if (resolved == 1)
       strlcpy(s, tmp, len);
-   free(tmp);
-   return resolved ? s : NULL;
+   if (tmp != local)
+      free(tmp);
+   return resolved == 1 ? s : NULL;
+}
+#endif
+
+#if defined(_WIN32) && defined(RARCH_INTERNAL) && !defined(RARCH_CONSOLE)
+/* Return the full byte length of a nonempty path, or zero on failure. */
+static size_t path_copy_wide(char *s, size_t len, const wchar_t *path)
+{
+   int bytes = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
+   char local[256];
+   char *tmp;
+   size_t used;
+
+   if (bytes && (size_t)bytes <= len &&
+         WideCharToMultiByte(CP_UTF8, 0, path, -1, s, bytes, NULL, NULL))
+      return (size_t)bytes - 1;
+
+   /* Preserve byte-wise truncation and the code page fallback. */
+   if (!(tmp = utf16_to_utf8_string_buf_or_alloc(path, local, sizeof(local))))
+      return 0;
+   used = strlcpy(s, tmp, len);
+   if (tmp != local)
+      free(tmp);
+   return used;
 }
 #endif
 
@@ -1064,23 +1097,18 @@ char *path_resolve_realpath(char *s, size_t len, bool resolve_symlinks)
 {
 #if !defined(RARCH_CONSOLE) && defined(RARCH_INTERNAL)
 #ifdef _WIN32
-   char *ret         = NULL;
-   wchar_t *rel_path = utf8_to_utf16_string_alloc(s);
-   if (rel_path)
-   {
-      wchar_t abs_path[PATH_MAX_LENGTH];
-      if (_wfullpath(abs_path, rel_path, PATH_MAX_LENGTH))
-      {
-         char *tmp = utf16_to_utf8_string_alloc(abs_path);
-         if (tmp)
-         {
-            strlcpy(s, tmp, len);
-            free(tmp);
-            ret = s;
-         }
-      }
+   wchar_t rel_buf[MAX_PATH];
+   wchar_t abs_path[PATH_MAX_LENGTH];
+   wchar_t *rel_path = utf8_to_utf16_string_buf_or_alloc(s, rel_buf, ARRAY_SIZE(rel_buf));
+   char *ret = NULL;
+
+   if (!rel_path)
+      return NULL;
+   if (_wfullpath(abs_path, rel_path, PATH_MAX_LENGTH)
+         && path_copy_wide(s, len, abs_path))
+      ret = s;
+   if (rel_path != rel_buf)
       free(rel_path);
-   }
    return ret;
 #else
    if (resolve_symlinks)
@@ -1443,34 +1471,6 @@ void fill_pathname_join_sanitized(char *s, const char *dir,
 }
 
 /**
- * sanitize_path_part:
- *
- * @path_part               : directory or filename
- * @len                     : length of path_part
- *
- * Takes single part of a path eg. single filename
- * or directory, and removes any special chars that are
- * unavailable.
- *
- * @returns newly allocated string that has been sanitized.
- * Caller is responsible for freeing the returned string.
- **/
-char *sanitize_path_part(const char *path_part, size_t len)
-{
-   char *tmp = NULL;
-
-   if (!path_part || *path_part == '\0')
-      return NULL;
-
-   tmp = (char *)malloc((len + 1) * sizeof(char));
-   if (!tmp)
-      return NULL;
-
-   copy_sanitized_path_part(tmp, path_part, len + 1);
-   return tmp;
-}
-
-/**
  * pathname_conform_slashes_to_os:
  *
  * @s                  : path
@@ -1608,6 +1608,7 @@ size_t fill_pathname_abbreviated_or_relative(char *s,
    size_t _len;
    const char *relative = NULL;
    const char *trimmed_path, *trimmed_base;
+   char local[512];
    char *paths, *abs_path, *ref_path;
 
    /* Nearby absolute paths need no working buffers. Check
@@ -1715,7 +1716,7 @@ size_t fill_pathname_abbreviated_or_relative(char *s,
          n = PATH_MAX_LENGTH - 1;
       if (m >= PATH_MAX_LENGTH)
          m = PATH_MAX_LENGTH - 1;
-      paths = (char*)malloc(n + m + 2);
+      paths = n + m + 2 <= sizeof(local) ? local : (char*)malloc(n + m + 2);
       if (!paths)
          goto error;
       abs_path = paths;
@@ -1770,7 +1771,8 @@ size_t fill_pathname_abbreviated_or_relative(char *s,
    }
 
    _len = path_choose_reference(s, len, abs_path, ref_path);
-   free(paths);
+   if (paths != local)
+      free(paths);
    return _len;
 
 error:
@@ -1813,42 +1815,32 @@ size_t fill_pathname_application_path(char *s, size_t len)
    if (len)
    {
 #if defined(_WIN32)
-#if defined(LEGACY_WIN32_RUNTIME)
-      DWORD ret;
-
+#if defined(LEGACY_WIN32) || defined(LEGACY_WIN32_RUNTIME)
+#ifdef LEGACY_WIN32_RUNTIME
       if (win32_needs_local_encoding())
-         ret = GetModuleFileNameA(NULL, s, len);
-      else
+#endif
       {
-         wchar_t wstr[PATH_MAX_LENGTH] = {0};
-         ret = GetModuleFileNameW(NULL, wstr, ARRAY_SIZE(wstr));
-         if (*wstr)
-         {
-            char *str = utf16_to_utf8_string_alloc(wstr);
-            if (str)
-            {
-               strlcpy(s, str, len);
-               free(str);
-            }
-         }
-      }
-#elif defined(LEGACY_WIN32)
-      DWORD ret = GetModuleFileNameA(NULL, s, len);
-#else
-      wchar_t wstr[PATH_MAX_LENGTH] = {0};
-      DWORD ret = GetModuleFileNameW(NULL, wstr, ARRAY_SIZE(wstr));
-      if (*wstr)
-      {
-         char *str = utf16_to_utf8_string_alloc(wstr);
-         if (str)
-         {
-            strlcpy(s, str, len);
-            free(str);
-         }
+         DWORD ret = GetModuleFileNameA(NULL, s, len > MAXDWORD ? MAXDWORD : (DWORD)len);
+         size_t used = ret < len ? ret : len - 1;
+         s[used] = '\0';
+         return used;
       }
 #endif
-      s[ret] = '\0';
-      return ret;
+#if !defined(LEGACY_WIN32) || defined(LEGACY_WIN32_RUNTIME)
+      {
+         wchar_t wstr[PATH_MAX_LENGTH];
+         DWORD units = GetModuleFileNameW(NULL, wstr, ARRAY_SIZE(wstr));
+         if (units && units < ARRAY_SIZE(wstr))
+         {
+            size_t used;
+            wstr[units] = 0;
+            if ((used = path_copy_wide(s, len, wstr)))
+               return used < len ? used : len - 1;
+         }
+         s[0] = '\0';
+         return 0;
+      }
+#endif
 #elif defined(__APPLE__)
       CFBundleRef bundle = CFBundleGetMainBundle();
       if (bundle)

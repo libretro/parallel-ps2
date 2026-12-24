@@ -111,6 +111,14 @@ int64_t intfstream_write(intfstream_internal_t *intf,
 int intfstream_printf(intfstream_internal_t *intf,
       const char* format, ...);
 
+/* Borrow the entire writable memory binding without moving the cursor.
+ * NULL and zero capacity for other streams. Valid until resize or close. */
+uint8_t *intfstream_writable_memory(intfstream_internal_t *intf, size_t *capacity);
+
+/* Advance a writable memory stream by len and lend that region for
+ * immediate initialization. NULL leaves the cursor unchanged. */
+uint8_t *intfstream_reserve_write(intfstream_internal_t *intf, size_t len);
+
 int64_t intfstream_get_ptr(intfstream_internal_t *intf);
 
 char *intfstream_gets(intfstream_internal_t *intf,

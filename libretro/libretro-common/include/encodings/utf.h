@@ -181,12 +181,21 @@ bool utf16_to_char_string(const uint16_t *in, char *s, size_t len);
  **/
 char *utf8_to_local_string_alloc(const char *str);
 
+/* Convert the complete string into buf when it fits. Otherwise return
+ * an owned string; free the result only when it differs from buf.
+ * NULL or empty input and conversion failure return NULL. */
+char *utf8_to_local_string_buf_or_alloc(const char *str, char *buf, size_t len);
+
 /**
  * local_to_utf8_string_alloc:
  *
  * @return Returned pointer MUST be freed by the caller if non-NULL.
  **/
 char *local_to_utf8_string_alloc(const char *str);
+
+/* Return buf if the complete result fits. Free a non-NULL result only
+ * when it differs from buf. */
+char *local_to_utf8_string_buf_or_alloc(const char *str, char *buf, size_t len);
 
 /**
  * local_to_utf8_string:
@@ -207,12 +216,26 @@ bool local_to_utf8_string(const char *in, char *s, size_t len);
  **/
 wchar_t *utf8_to_utf16_string_alloc(const char *str);
 
+#ifdef _WIN32
+/* Return buf if the complete wide string fits (capacity in wchar_t units).
+ * Otherwise return an owned string or NULL, as utf8_to_utf16_string_alloc. */
+wchar_t *utf8_to_utf16_string_buf_or_alloc(const char *str, wchar_t *buf,
+      int capacity);
+#endif
+
 /**
  * utf16_to_utf8_string_alloc:
  *
  * @return Returned pointer MUST be freed by the caller if non-NULL.
  **/
 char *utf16_to_utf8_string_alloc(const wchar_t *str);
+
+#ifdef _WIN32
+/* Return buf when the complete result fits. Otherwise return an owned
+ * string or NULL. Capacity is in bytes including the terminator. */
+char *utf16_to_utf8_string_buf_or_alloc(const wchar_t *str, char *buf,
+      size_t capacity);
+#endif
 
 
 /* Which of the two conversion families above a Win32 call needs.
