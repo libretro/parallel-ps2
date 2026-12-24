@@ -1554,8 +1554,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateComputePipelines(VkDevice devi
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	memset(&desc, 0, sizeof(desc));
 	desc.pRootSignature = layout->root;
-	/* (a shading variant from its template, which says how what it reads
-	 * lies in memory where the bank's modules do not) */
+	/* (a shading variant from its template: the bank has none) */
 	if (!(built = pgs12_variant_code(d, &infos->stage, module, &desc.CS, &key)) &&
 		!pgs12_stage_code(d, &infos->stage, module, &desc.CS, &key))
 	{
@@ -3498,7 +3497,7 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 
 	d->templates = pgs_dxil_templates_open();
 	if (!d->templates)
-		pgs_log(2, "D3D12: the shader templates do not decode; variants the bank has not got draw slower.\n");
+		pgs_log(2, "D3D12: the shader templates do not decode; every draw is the dynamic shader's, and slower.\n");
 
 	memset(&argument, 0, sizeof(argument));
 	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;

@@ -1,4 +1,4 @@
-/* paraLLEl-GS's DXIL bank (gs/shaders/pgs_dxil_bank.c), checked without
+/* paraLLEl-GS's DXIL bank (gs/shaders/pgs_dxil_modules.c), checked without
  * a GPU or Windows: decoded as the D3D12 renderer decodes it, every
  * module is a signed DXIL container where the table says, its storage
  * buffers are UAVs but for pgs_dxil_read_only.h's, the table is
@@ -16,6 +16,7 @@
 
 #include <encodings/rzstd.h>
 #include "pgs_dxil_bank.h"
+#include "pgs_dxil_template.h"
 #include "pgs_dxil_read_only.h"
 #include "pgs_dxil_copy_no16.inc"
 
@@ -137,10 +138,11 @@ int main(int argc, char **argv)
 	size_t frame_size, wrote = 0;
 	const uint8_t *frame = pgs_dxil_bank_frame(&frame_size);
 	uint8_t *raw = (uint8_t *)malloc(PGS_DXIL_BANK_RAW_SIZE);
+	uint8_t *templates = pgs_dxil_templates_open();
 	char line[1024];
 	unsigned i, k, bad = 0, listed = 0;
 
-	if (argc != 2 || !pgs_dxil_test_copy(argv[1]))
+	if (argc != 2 || !templates || !pgs_dxil_test_copy(argv[1]))
 		return 1;
 
 	if (!raw || rzstd_decode(raw, PGS_DXIL_BANK_RAW_SIZE, frame, frame_size, &wrote) != RZSTD_PROCESS_END ||
@@ -212,6 +214,27 @@ int main(int argc, char **argv)
 			p += len;
 		}
 		listed++;
+		if (!strncmp(name, "ubershader", 10) && !strstr(name, "dynamic"))
+		{
+			/* a shading variant: the renderer makes it from a template */
+			uint32_t values[5];
+			size_t size;
+			uint8_t *built;
+			values[0] = key.spec[2];
+			values[1] = key.spec[3];
+			values[2] = key.spec[5];
+			values[3] = key.spec[6];
+			values[4] = key.spec[7];
+			built = pgs_dxil_template_build(templates, strstr(name, "no16") != NULL, key.wave, key.spec[0],
+				key.spec[1], key.spec[4], values, &size);
+			if (!built || key.module >= PGS_DXIL_MODULE_COUNT)
+			{
+				printf("pgsdxilbank: FAIL: no template for, or no module of: %s", line);
+				bad++;
+			}
+			free(built);
+			continue;
+		}
 		if (!strcmp(name, "vram_copy_nobda_no16"))
 		{
 			for (i = 0; i < PGS_DXIL_COPY_NO16_ROWS; i++)
@@ -233,6 +256,7 @@ int main(int argc, char **argv)
 		}
 	}
 	free(raw);
+	free(templates);
 	if (bad || !listed)
 		return 1;
 	printf("pgsdxilbank: ok: %u signed modules, every one of the %u pipelines listed\n",

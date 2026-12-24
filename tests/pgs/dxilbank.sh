@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes the paraLLEl-GS DXIL bank (pcsx2/GS/parallel-gs/gs/shaders/
-# pgs_dxil_bank.c and .h): every pipeline the D3D12 renderer builds, as
+# pgs_dxil_modules.c and .h): every pipeline the D3D12 renderer builds, as
 # DXIL made from the SPIR-V bank's own modules. There is no HLSL: the
 # GLSL is built to SPIR-V as before (slangmosh.c, ubershader_dynamic.inc)
 # and each module is converted, once per specialization the renderer
@@ -184,7 +184,9 @@ glslangValidator -V --target-env vulkan1.1 -o "$WORK/spv/buffer_ops.spv" "$GS/sh
 
 # --- convert, check and sign each ------------------------------------------
 mkdir -p "$WORK/dxil"
-awk '{ print NR - 1 " " $0 }' "$WORK/variants.txt" > "$WORK/numbered.txt"
+# (the shading variants are the templates': their module is only named in the
+# bank, with the hash of its SPIR-V, and none is converted)
+awk '!/^ubershader(_no16)?\[/ { print NR - 1 " " $0 }' "$WORK/variants.txt" > "$WORK/numbered.txt"
 # one variant: its number, then the variants.txt line
 cat > "$WORK/convert_one.sh" <<'ONE'
 set -e
@@ -229,9 +231,14 @@ fi
 i=0
 n=$(wc -l < "$WORK/variants.txt")
 while [ "$i" -lt "$n" ]; do
-	cat "$WORK/dxil/$i.dxil" >> "$WORK/blobs.bin"
-	wc -c < "$WORK/dxil/$i.dxil" >> "$WORK/sizes.txt"
-	cat "$WORK/dxil/$i.flag" >> "$WORK/flags.txt"
+	if [ -f "$WORK/dxil/$i.dxil" ]; then
+		cat "$WORK/dxil/$i.dxil" >> "$WORK/blobs.bin"
+		wc -c < "$WORK/dxil/$i.dxil" >> "$WORK/sizes.txt"
+		cat "$WORK/dxil/$i.flag" >> "$WORK/flags.txt"
+	else
+		echo 0 >> "$WORK/sizes.txt"
+		echo 0 >> "$WORK/flags.txt"
+	fi
 	i=$((i + 1))
 done
 zstd -q -19 --long=27 -f "$WORK/blobs.bin" -o "$WORK/blobs.bin.zst"
@@ -252,11 +259,11 @@ for f in sorted(os.listdir(sys.argv[1])):
     print('%s%s %016x' % ('_'.join(parts), ''.join('[%s]' % i for i in idx), h))
 HASH
 "$WORK/pgs_dxil_pack" "$WORK/variants.txt" "$WORK/sizes.txt" "$WORK/flags.txt" "$WORK/hashes.txt" "$WORK/blobs.bin.zst" \
-	"$(wc -c < "$WORK/blobs.bin")" "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"
+	"$(wc -c < "$WORK/blobs.bin")" "$OUT/pgs_dxil_modules.c" "$OUT/pgs_dxil_bank.h"
 # which compiler and validator made it
 MESA_REV=$(git -C "$MESA_SRC" rev-parse HEAD 2>/dev/null || echo unknown)
 DXV_VER=$(LD_LIBRARY_PATH="$DXC/lib" "$DXC/bin/dxc" --version 2>/dev/null | head -n 1 || echo unknown)
-for f in "$OUT/pgs_dxil_bank.c" "$OUT/pgs_dxil_bank.h"; do
+for f in "$OUT/pgs_dxil_modules.c" "$OUT/pgs_dxil_bank.h"; do
 	sed -i "1a /* Mesa spirv_to_dxil $MESA_REV; validated and signed by $DXV_VER */" "$f"
 done
 # and the variant templates, made from the same dynamic ubershader

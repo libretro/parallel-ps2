@@ -357,12 +357,12 @@ remove, most-played first:
   On D3D12 (`parallel-gs/d3d12/pgs_vk_d3d12.c`, which answers the Vulkan
   calls the renderer and Granite make with the frontend's device) the
   same threads build the same lists, of the DXIL bank's shaders
-  (`gs/shaders/pgs_dxil_bank.c`, made from the SPIR-V by
+  (`gs/shaders/pgs_dxil_modules.c`, made from the SPIR-V by
   `tests/pgs/dxilbank.sh`: run it again whenever a shader or a variant
   table changes). The shading variants, plain or not, are made from the
   dynamic ubershader's templates (`pgs_dxil_templates.inc`, `dxilbank.sh
   --templates`), whose buffer reads say how their data is aligned; the
-  bank's own plain ones are drawn with only where no template serves. `tests/pgsd3d12` holds D3D12's
+  bank has none of them. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
 - paraLLEl-GS uploads of a texture used for one pass only the blocks
   that are sampled (`shaders/sampler_feedback.comp`), with buffer device

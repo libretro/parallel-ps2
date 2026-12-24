@@ -672,7 +672,7 @@ target_compile_options(PCSX2_FLAGS INTERFACE "-DHAVE_D3D12")
 		GS/Renderers/parallel-gs/PGSFrontendD3D12.c
 		GS/parallel-gs/d3d12/pgs_vk_d3d12.c
 		GS/parallel-gs/d3d12/pgs_dxil_template.c
-		GS/parallel-gs/gs/shaders/pgs_dxil_bank.c
+		GS/parallel-gs/gs/shaders/pgs_dxil_modules.c
 	)
 	list(APPEND pcsx2GSHeaders
 		GS/Renderers/DX11/D3D.h
