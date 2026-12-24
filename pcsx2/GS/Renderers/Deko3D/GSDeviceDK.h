@@ -22,8 +22,11 @@
  * a full barrier or a fragment barrier begins one, and a texture written
  * in the epoch it is about to be read in, or read in the one it is about
  * to be written in, takes a barrier first (dk_barrier). A fragment barrier
- * does not wait for the copy engine, so copies have epochs of their own,
- * which only full barriers begin. */
+ * orders draws with draws alone: neither do they wait for the copy engine
+ * then, nor it for them. So between draws and copies it is the copy epochs
+ * that count, which only full barriers begin. Copies need nothing between
+ * themselves: the engine finishes each before it begins the next (deko3d's
+ * and drako3d's are all NonPipelined). */
 
 #include <boolean.h>
 #include <libretro_deko3d.h>

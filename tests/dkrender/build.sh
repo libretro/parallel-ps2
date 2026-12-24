@@ -177,6 +177,17 @@ for c in many_copies feedback_runs upload_busy; do
 		else
 			echo "  $c ($how): nothing allocated during play"
 		fi
+		# 20000 copies between two textures, in order among themselves: a
+		# barrier or two a frame, where draws and copies meet, not one each
+		b=$(sed -n 's/.*deko3d: .*barriers (\([0-9]*\) full)$/\1/p' "$WORK/log")
+		if [ $c = many_copies ] && [ $rc = 0 ]; then
+			if [ "${b:-9999}" -gt 1000 ]; then
+				echo "  FAIL: $c ($how): ${b:-uncounted} full barriers"
+				fail=1
+			else
+				echo "  $c ($how): $b full barriers"
+			fi
+		fi
 	done
 done
 [ $fail = 0 ] && echo "dkrender: ok"

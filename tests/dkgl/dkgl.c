@@ -247,7 +247,9 @@ typedef struct image
 	uint64_t size;
 	uint64_t used;      /* the last submission that has it */
 	int frontend;       /* the sync index it is shown under, or -1 */
-	/* since the last barrier (that settles each) */
+	/* By what, since the last barrier that settles it: a draw's writes and
+	 * reads, for other draws (1, 1) and for the copy engine (2, 4), which
+	 * a barrier for fragments does not have wait; a copy's reads (2) */
 	uint8_t drawn, copied, sampled;
 } image_t;
 
@@ -931,15 +933,15 @@ static void order(image_t* im, int writes, int copies, const char* what)
 	{
 		CHECK(!im->drawn && (!im->copied || (copies == 1 && im->copied == 1)),
 			"%s an image %s since the last full barrier", what, im->drawn ? "drawn into" : "copied into");
-		CHECK(!writes || !(im->sampled & 1), "%s an image read since the last full barrier", what);
+		CHECK(!writes || !(im->sampled & 4), "%s an image read since the last full barrier", what);
 	}
 	else
 	{
 		CHECK(!im->copied, "%s an image copied into since the last full barrier", what);
 		if (!writes)
-			CHECK(!im->drawn, "%s an image drawn into since the last barrier", what);
+			CHECK(!(im->drawn & 1), "%s an image drawn into since the last barrier", what);
 		else
-			CHECK(!im->sampled, "%s an image read since the last barrier", what);
+			CHECK(!(im->sampled & 3), "%s an image read since the last barrier", what);
 	}
 	if (writes)
 		CHECK(im->frontend < 0, "%s the frame the frontend has", what);
@@ -953,14 +955,14 @@ static void settle(int full)
 		image_t* im = s_images[i];
 		if (!im)
 			continue;
-		/* (a barrier for the draws alone leaves a copy unordered, and what
-		 * a copy reads) */
+		/* (a barrier for the draws alone leaves a copy unordered, what a
+		 * copy reads, and the draws with the copies after them) */
 		if (full)
 			im->drawn = im->copied = im->sampled = 0;
 		else
 		{
-			im->drawn   = 0;
-			im->sampled = im->sampled & 2;
+			im->drawn &= 2;
+			im->sampled &= 6;
 		}
 	}
 }
@@ -1068,7 +1070,7 @@ static void mark_textures(void)
 			continue;
 		memcpy(&d, (const void*)(uintptr_t)(q.image_set + (q.tex[i] & 0xFFFFF) * 32), sizeof(d));
 		if (d.id < s_image_n && s_images[d.id])
-			s_images[d.id]->sampled |= 1;
+			s_images[d.id]->sampled |= 1 | 4;
 	}
 }
 
@@ -1132,7 +1134,7 @@ static void draw(const cmd_t* c)
 	if (color && (q.write.masks & 0xF))
 	{
 		order(color, 1, 0, "a draw writes");
-		color->drawn = 1;
+		color->drawn = 1 | 2;
 	}
 	if (depth && (d->depthTestEnable || d->stencilTestEnable))
 	{
@@ -1143,7 +1145,9 @@ static void draw(const cmd_t* c)
 		else
 			CHECK(!depth->copied, "a draw tests a depth buffer copied into since the last full barrier");
 		if (writes)
-			depth->drawn = 1;
+			depth->drawn = 1 | 2;
+		else
+			depth->sampled |= 4; /* (which draws into it are in order with) */
 	}
 	mark_textures();
 
@@ -1373,7 +1377,7 @@ static void run(const cmd_t* c)
 			if (!color)
 				break;
 			order(color, 1, 0, "a clear writes");
-			color->drawn = 1;
+			color->drawn = 1 | 2;
 			glColorMask(c->u.clear_color.mask & 1, (c->u.clear_color.mask >> 1) & 1, (c->u.clear_color.mask >> 2) & 1, (c->u.clear_color.mask >> 3) & 1);
 			if (format_of(color->format)->flags & DkImageFormatFlags_IsInt)
 				glClearBufferuiv(GL_COLOR, 0, c->u.clear_color.data);
@@ -1388,7 +1392,7 @@ static void run(const cmd_t* c)
 			if (!depth)
 				break;
 			order(depth, 1, 0, "a clear writes");
-			depth->drawn = 1;
+			depth->drawn = 1 | 2;
 			glDepthMask(1);
 			glStencilMask(c->u.clear_ds.mask);
 			if (c->u.clear_ds.depth)

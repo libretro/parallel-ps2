@@ -308,6 +308,20 @@ static int dk_before_draw(const gs_device_dk* dev, const gs_texture_dk* t)
 		                                                                   : DK_WAIT_NONE;
 }
 
+/* (copies are in order among themselves, and what a draw did is done for
+ * the copy engine after a full barrier only) */
+static int dk_before_copy(const gs_device_dk* dev, const gs_texture_dk* t, bool writes)
+{
+	return t && (t->drawn_whole == dev->copy_epoch || (writes && t->read_whole == dev->copy_epoch)) ? DK_WAIT_ALL
+	                                                                                             : DK_WAIT_NONE;
+}
+
+static void dk_mark_drawn(const gs_device_dk* dev, gs_texture_dk* t)
+{
+	t->drawn_epoch = dev->epoch;
+	t->drawn_whole = dev->copy_epoch;
+}
+
 static void dk_barrier(gs_device_dk* dev, int wait)
 {
 	if (wait == DK_WAIT_NONE)
@@ -344,20 +358,15 @@ DkCmdBuf gs_dk_begin_upload(gs_device_dk* dev, gs_texture_dk* t)
 		t->upload_serial  = dev->serial;
 		return slot->uploads;
 	}
-	dk_barrier(dev, dk_worse(dk_before_read(dev, t), dk_before_draw(dev, t)) != DK_WAIT_NONE ? DK_WAIT_ALL : DK_WAIT_NONE);
+	dk_barrier(dev, dk_before_copy(dev, t, true));
 	t->copied_epoch = dev->copy_epoch;
 	return slot->draws;
 }
 
 DkCmdBuf gs_dk_begin_copy(gs_device_dk* dev, gs_texture_dk* src, gs_texture_dk* dst)
 {
-	int wait;
 	dk_check_commands(dev);
-	wait = dk_before_read(dev, src);
-	if (dst)
-		wait = dk_worse(wait, dk_worse(dk_before_read(dev, dst), dk_before_draw(dev, dst)));
-	if (wait != DK_WAIT_NONE)
-		dk_barrier(dev, DK_WAIT_ALL);
+	dk_barrier(dev, dk_worse(dk_before_copy(dev, src, false), dk_before_copy(dev, dst, true)));
 	src->use_serial   = dev->serial;
 	src->source_epoch = dev->copy_epoch;
 	if (dst)
@@ -691,13 +700,13 @@ static void dk_set_targets(gs_device_dk* dev, gs_texture_dk* rt, gs_texture_dk* 
 	}
 	if (rt)
 	{
-		rt->use_serial  = dev->serial;
-		rt->drawn_epoch = dev->epoch;
+		rt->use_serial = dev->serial;
+		dk_mark_drawn(dev, rt);
 	}
 	if (ds)
 	{
-		ds->use_serial  = dev->serial;
-		ds->drawn_epoch = dev->epoch;
+		ds->use_serial = dev->serial;
+		dk_mark_drawn(dev, ds);
 	}
 
 	whole.x = 0;
@@ -750,6 +759,7 @@ static void dk_mark_read(gs_device_dk* dev, gs_texture_dk* t)
 {
 	t->use_serial = dev->serial;
 	t->read_epoch = dev->epoch;
+	t->read_whole = dev->copy_epoch;
 }
 
 /* ====================================================================
@@ -1221,9 +1231,9 @@ static void dk_draw_barrier(gs_device_dk* dev, const gs_dk_draw* draw, gs_textur
 	{
 		dk_barrier(dev, DK_WAIT_DRAWS);
 		if (rt)
-			rt->drawn_epoch = dev->epoch;
+			dk_mark_drawn(dev, rt);
 		if (ds)
-			ds->drawn_epoch = dev->epoch;
+			dk_mark_drawn(dev, ds);
 		/* (read by the parts after it too) */
 		for (i = 0; i < DK_COUNT(draw->sampled); i++)
 			if (draw->sampled[i])
@@ -1328,6 +1338,7 @@ static void dk_draw_config(gs_device_dk* dev, gs_hw_draw_config* config, gs_text
 		&& !(config->alpha_second_pass.enable && config->alpha_second_pass.depth.zwe)
 		&& config->destination_alpha != GS_HW_DATE_STENCIL_ONE;
 	const u32 ds_drawn       = ds ? ds->drawn_epoch : 0;
+	const u32 ds_whole       = ds ? ds->drawn_whole : 0;
 	gs_dk_draw draw;
 	u32 at;
 	int wait;
@@ -1424,7 +1435,12 @@ static void dk_draw_config(gs_device_dk* dev, gs_hw_draw_config* config, gs_text
 
 	dk_set_targets(dev, rt, ds, &config->scissor, wait);
 	if (ds && keeps_ds && dev->targets_fresh)
+	{
 		ds->drawn_epoch = ds_drawn;
+		ds->drawn_whole = ds_whole;
+		/* (tested, which a copy into it waits for) */
+		ds->read_whole = dev->copy_epoch;
+	}
 	if (tex)
 		dk_mark_read(dev, tex);
 	if (pal)

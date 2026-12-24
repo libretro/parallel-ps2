@@ -27,7 +27,9 @@ typedef struct gs_texture_dk
 	u32 drawn_epoch;   /* the epochs it was last drawn into */
 	u32 read_epoch;    /* and sampled in, */
 	u32 copied_epoch;  /* the copy epochs it was last copied into */
-	u32 source_epoch;  /* and out of in */
+	u32 source_epoch;  /* and out of in, */
+	u32 drawn_whole;   /* drawn into in, */
+	u32 read_whole;    /* and sampled in */
 	gs_texture_rect map_rect;
 	u32 map_pitch;
 	int map_layer;
