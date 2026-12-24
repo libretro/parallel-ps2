@@ -50,6 +50,7 @@ typedef struct gs_sw_texture
 	u32 m_valid[GS_MAX_PAGES];
 	u16 m_erase_it[GS_MAX_PAGES]; /* its place in each page's list */
 	u32 m_index;                  /* in the cache's textures */
+	u32 m_bank;                   /* 1: TEX0 is of the upper 4 MiB of expanded memory */
 	const u32* m_sharedbits;
 } gs_sw_texture;
 
@@ -63,7 +64,7 @@ typedef struct gs_sw_texture_cache
 	 * last moved into its place, m_index following */
 	gs_sw_texture* textures[GS_SW_TEXTURE_OBJECTS];
 	u32 count;
-	gs_fast_list map[GS_MAX_PAGES]; /* gs_sw_texture*, most recent first */
+	gs_fast_list map[2 * GS_MAX_PAGES]; /* gs_sw_texture*, most recent first */
 	gs_fast_list_heap heap;         /* the lists' arrays, made at init */
 	/* The renderer's, when one frame's textures fill the room: every
 	 * draw already queued drawn, and whether the draw being made uses
@@ -110,6 +111,12 @@ void gs_sw_texture_cache_free(gs_sw_texture_cache* c);
  * made does not; NULL past 1024 texels a side or with none to give room */
 gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA,
 	u32 tw0);
+/* ... of either 4 MiB half (bank 0 or 1) of expanded memory, which TEX0's
+ * base is in, and wraps in */
+gs_sw_texture* gs_sw_texture_cache_lookup_bank(gs_sw_texture_cache* c, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA,
+	u32 tw0, u32 bank);
+/* The pages of local memory a rectangle of t is in */
+void gs_sw_texture_pages(gs_page_looper* out, const gs_sw_texture* t, int l, int top, int r, int b);
 /* Pages written in psm: the textures there that share its bits read
  * those blocks again */
 void gs_sw_texture_cache_invalidate_pages(gs_sw_texture_cache* c, const gs_page_looper* pages, u32 psm);
@@ -120,7 +127,8 @@ void gs_sw_texture_cache_remove_all(gs_sw_texture_cache* c);
 void gs_sw_texture_cache_inc_age(gs_sw_texture_cache* c);
 
 /* What it reads local memory through (GSRenderer.c): a block of psm at
- * bp, as the drawer takes it, and TEX0's page-to-tile map */
+ * bp (from GS_MAX_BLOCKS on, of expanded memory's upper half), as the
+ * drawer takes it, and TEX0's page-to-tile map */
 void gs_sw_texture_read_block(u32 psm, u32 bp, u8* dst, int dstpitch, const GIFRegTEXA* TEXA);
 GSPage2TileMap* gs_sw_texture_page2tile(const GIFRegTEX0* TEX0);
 

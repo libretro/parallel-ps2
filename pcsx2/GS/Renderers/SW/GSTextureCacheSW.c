@@ -152,14 +152,21 @@ static int gs_sw_tex0_repeating(const GIFRegTEX0* TEX0)
 	return ((u32)TEX0->TBW << 6u) < (1u << TEX0->TW);
 }
 
+void gs_sw_texture_pages(gs_page_looper* out, const gs_sw_texture* t, int l, int top, int r, int b)
+{
+	gs_offset_page_looper(out, &t->m_offset, l, top, r, b);
+	out->first = (int)(t->m_bank * GS_MAX_PAGES);
+}
+
 /* What a texture is, from TEX0: the rest as a new one has it */
-static void gs_sw_texture_set(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
+static void gs_sw_texture_set(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, u32 bank)
 {
 	const gs_psm_attr* psm = &gs_psm[TEX0->PSM];
 
 	t->m_TEX0     = *TEX0;
 	t->m_TEXA     = *TEXA;
 	t->m_tw       = tw0;
+	t->m_bank     = bank;
 	t->m_age      = 0;
 	t->m_complete = 0;
 	gs_page2tile_map_put(t->m_p2t);
@@ -175,7 +182,7 @@ static void gs_sw_texture_set(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0,
 	memset(t->m_valid, 0, sizeof(t->m_valid));
 	t->m_sharedbits = gs_util_shared_bits_ptr(TEX0->PSM);
 	t->m_offset     = gs_offset_make(&psm->info, TEX0->TBP0, TEX0->TBW, TEX0->PSM);
-	gs_offset_page_looper(&t->m_pages, &t->m_offset, 0, 0, 1 << TEX0->TW, 1 << TEX0->TH);
+	gs_sw_texture_pages(&t->m_pages, t, 0, 0, 1 << TEX0->TW, 1 << TEX0->TH);
 
 	/* (repeating mode always works, only slightly slower) */
 	t->m_repeating = (u8)gs_sw_tex0_repeating(TEX0);
@@ -191,17 +198,22 @@ gs_sw_texture* gs_sw_texture_new_empty(void)
 	return t;
 }
 
-gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
+static gs_sw_texture* gs_sw_texture_new_bank(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA, u32 bank)
 {
 	gs_sw_texture* t = gs_sw_texture_new_empty();
 	if (t)
-		gs_sw_texture_set(t, tw0, TEX0, TEXA);
+		gs_sw_texture_set(t, tw0, TEX0, TEXA, bank);
 	return t;
+}
+
+gs_sw_texture* gs_sw_texture_new(u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
+{
+	return gs_sw_texture_new_bank(tw0, TEX0, TEXA, 0);
 }
 
 void gs_sw_texture_reset(gs_sw_texture* t, u32 tw0, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA)
 {
-	gs_sw_texture_set(t, tw0, TEX0, TEXA);
+	gs_sw_texture_set(t, tw0, TEX0, TEXA, 0);
 }
 
 void gs_sw_texture_free(gs_sw_texture* t)
@@ -221,6 +233,7 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 	u8* dst;
 	int shift, tw, th, block_pitch, blk_right, blk_bottom;
 	int blocks_read = 0;
+	const u32 bank_block = t->m_bank * GS_MAX_BLOCKS;
 	u32 pitch;
 
 	if (t->m_complete)
@@ -283,7 +296,7 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 			if (!(t->m_valid[row] & col))
 			{
 				t->m_valid[row] |= col;
-				gs_sw_texture_read_block(t->m_TEX0.PSM, block, &dst[bn.blk_x << shift], (int)pitch, &t->m_TEXA);
+				gs_sw_texture_read_block(t->m_TEX0.PSM, bank_block + block, &dst[bn.blk_x << shift], (int)pitch, &t->m_TEXA);
 				blocks_read = 1;
 			}
 		}
@@ -317,15 +330,13 @@ int gs_sw_texture_update(gs_sw_texture* t, int left, int top, int right, int bot
 	{                                                                    \
 		gs_page_rows rows_;                                              \
 		u32 start_, end_, pos_;                                          \
-		u32 touched_[GS_MAX_PAGES / 32];                                 \
+		u32 touched_[2 * GS_MAX_PAGES / 32];                             \
 		memset(touched_, 0, sizeof(touched_));                           \
 		gs_page_rows_init(&rows_, looper);                               \
 		while (gs_page_rows_next(&rows_, &start_, &end_))                \
 			for (pos_ = start_; pos_ < end_; pos_++)                     \
 			{                                                            \
-				const u32 page = pos_ % (u32)(looper)->space;            \
-				if (page >= GS_MAX_PAGES) /* (no texture reaches there) */ \
-					continue;                                            \
+				const u32 page = pos_ % (u32)(looper)->space + (u32)(looper)->first; \
 				if ((looper)->slow)                                      \
 				{                                                        \
 					if (touched_[page / 32] & (1u << (page % 32)))       \
@@ -351,7 +362,7 @@ void gs_sw_texture_cache_init(gs_sw_texture_cache* c)
 	c->draw_uses    = NULL;
 	c->ctx          = NULL;
 	s_sw_cache      = c;
-	for (i = 0; i < GS_MAX_PAGES; i++)
+	for (i = 0; i < 2 * GS_MAX_PAGES; i++)
 	{
 		gs_fast_list_init(&c->map[i], sizeof(gs_sw_texture*));
 		if (heap)
@@ -384,6 +395,12 @@ static gs_sw_texture* gs_sw_list_texture(const gs_fast_list* l, u16 index)
 gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA,
 	u32 tw0)
 {
+	return gs_sw_texture_cache_lookup_bank(c, TEX0, TEXA, tw0, 0);
+}
+
+gs_sw_texture* gs_sw_texture_cache_lookup_bank(gs_sw_texture_cache* c, const GIFRegTEX0* TEX0, const GIFRegTEXA* TEXA,
+	u32 tw0, u32 bank)
+{
 	const gs_psm_attr* psm = &gs_psm[TEX0->PSM];
 	gs_fast_list* m;
 	gs_sw_texture* t;
@@ -393,10 +410,13 @@ gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTE
 	if (TEX0->TW > 10 || TEX0->TH > 10)
 		return NULL;
 
-	m = &c->map[TEX0->TBP0 >> 5];
+	m = &c->map[(TEX0->TBP0 >> 5) + bank * GS_MAX_PAGES];
 	for (i = gs_fast_list_first(m); i; i = gs_fast_list_next(m, i))
 	{
 		t = gs_sw_list_texture(m, i);
+		/* (in the one half, as the page it is listed at may be a wrap's) */
+		if (t->m_bank != bank)
+			continue;
 		/* TBP0 TBW PSM TW TH */
 		if (((TEX0->U32[0] ^ t->m_TEX0.U32[0]) | ((TEX0->U32[1] ^ t->m_TEX0.U32[1]) & 3)) != 0)
 			continue;
@@ -410,14 +430,14 @@ gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTE
 	}
 
 	/* (with none left, the oldest no draw of this frame uses gives way) */
-	while ((c->count == GS_SW_TEXTURE_OBJECTS || !(t = gs_sw_texture_new(tw0, TEX0, TEXA))))
+	while ((c->count == GS_SW_TEXTURE_OBJECTS || !(t = gs_sw_texture_new_bank(tw0, TEX0, TEXA, bank))))
 		if (!gs_sw_texture_cache_drop_oldest(c, NULL, 0))
 			return NULL;
 	t->m_index                = c->count;
 	c->textures[c->count++] = t;
 
 	GS_SW_FOR_PAGES_BEGIN(&t->m_pages, page)
-		t->m_erase_it[page] = gs_fast_list_insert_front(&c->map[page], &t);
+		t->m_erase_it[page % GS_MAX_PAGES] = gs_fast_list_insert_front(&c->map[page], &t);
 	GS_SW_FOR_PAGES_END
 	return t;
 }
@@ -425,6 +445,7 @@ gs_sw_texture* gs_sw_texture_cache_lookup(gs_sw_texture_cache* c, const GIFRegTE
 /* The blocks of the page in t are read again at its next update */
 static void gs_sw_texture_invalidate_page(gs_sw_texture* t, u32 page)
 {
+	page %= GS_MAX_PAGES; /* (in its half) */
 	if (t->m_repeating && !t->m_p2t)
 		memset(t->m_valid, 0, sizeof(t->m_valid)); /* (no tile map: every tile) */
 	else if (t->m_repeating)
@@ -467,7 +488,7 @@ void gs_sw_texture_cache_remove_all(gs_sw_texture_cache* c)
 	for (i = 0; i < c->count; i++)
 		gs_sw_texture_free(c->textures[i]);
 	c->count = 0;
-	for (i = 0; i < GS_MAX_PAGES; i++)
+	for (i = 0; i < 2 * GS_MAX_PAGES; i++)
 		gs_fast_list_clear(&c->map[i]);
 }
 
@@ -475,7 +496,7 @@ static void gs_sw_texture_cache_drop(gs_sw_texture_cache* c, gs_sw_texture* t)
 {
 	gs_sw_texture_cache_unlist(c, t);
 	GS_SW_FOR_PAGES_BEGIN(&t->m_pages, page)
-		gs_fast_list_erase(&c->map[page], t->m_erase_it[page]);
+		gs_fast_list_erase(&c->map[page], t->m_erase_it[page % GS_MAX_PAGES]);
 	GS_SW_FOR_PAGES_END
 	gs_sw_texture_free(t);
 }

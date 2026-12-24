@@ -17,7 +17,7 @@ keeps its native display. No Tekken addresses or buffer layouts are used.
 `OFF` retains the native interlaced display. `AUTO` follows the same Video >
 Display Output Hint used by Tekken Tag. Stock retains native output;
 Progressive (VESA) selects 640x480 and Progressive (Cable) selects 720x480.
-The progressive profile requires a hardware renderer (GSdx or paraLLEl-GS). `AUTO (MAX)` also increases
+The progressive profile works with every renderer, software included. `AUTO (MAX)` also increases
 depth precision. Both require a content restart. PAL retains its original
 50-Hz cadence unless the separate PAL 60fps option is selected.
 
@@ -53,6 +53,12 @@ the depth target first. Boot-selected GIF handlers also let the original
 full-height channel copies pass decoder culling; ordinary scene vertices
 keep their native scissor. MAX retains packed fractional Z bits in unused host FOG bits, removed before shaders
 and native state serialization. The OFF handler family is unchanged.
+
+The software renderer draws the same views into the upper four MiB of its
+own local memory, and samples and displays them from there. Points and
+lines are drawn as quads of the scaled native footprint, and the native Z24
+depth at page 140 is taken from the full height depth before a draw that
+tests against it.
 
 In progressive widescreen output the menu silhouette's page-210 mask
 copy keeps its original physical width-to-height ratio. Only that
@@ -199,7 +205,7 @@ options do not automatically select TOOL or make the game use all of the
 extra EE/IOP memory.
 
 With a verified progressive display profile (`AUTO` or `AUTO (MAX)` plus
-Progressive (VESA/Cable) on GSdx or paraLLEl-GS), the core also uses **8 MiB
+Progressive (VESA/Cable)), the core also uses **8 MiB
 of GS EDRAM backing in total**, rather than the native 4 MiB. Expanded
 colour/depth views use the private upper bank and the wrapped-depth
 handling described above; native GS addresses and the guest-visible

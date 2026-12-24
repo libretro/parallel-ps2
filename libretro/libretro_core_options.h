@@ -1528,7 +1528,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_patch_rr5_display",
       "Patch Manager > Ridge Racer V - Display Enhancements",
       "Display Enhancements",
-      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) renders 720x480, and Progressive (VESA) renders 640x480. AUTO (MAX) also increases depth precision. Requires a hardware renderer (GSdx or paraLLEl-GS). OFF retains the original display. Restart content to apply changes. Save states require the same display mode.",
+      "AUTO follows Display Output Hint at content load: Stock retains original output, Progressive (Cable) renders 720x480, and Progressive (VESA) renders 640x480. AUTO (MAX) also increases depth precision. Works with every renderer. OFF retains the original display. Restart content to apply changes. Save states require the same display mode.",
       NULL,
       "patch_manager",
       {

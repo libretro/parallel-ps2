@@ -4244,7 +4244,6 @@ void host_prepare_boot_display(const char *elf_override)
 	EmuConfig.GS.RR5DisplayWidth = 0;
 	EmuConfig.GS.RR5DisplayMode = 0;
 	if (setting_hint_display_output == LRPS2_DISPLAY_OUTPUT_STOCK ||
-		is_software_setting(setting_renderer) ||
 		(elf_override && *elf_override))
 		return;
 	var.key = PATCH_DISPLAY_KEY; var.value = NULL;

@@ -78,6 +78,8 @@ typedef struct gs_renderer_sw
 	u64 fzb; /* gs_fzb_key of the targets the pages below are of */
 	gs_vec4i fzb_bbox;
 	u32 pages; /* of local memory: 512, or 1024 when expanded to 8 MiB */
+	gs_local_memory upper_lm; /* the upper half of it, when expanded */
+	bool rr5_depth_drawn; /* Ridge Racer V's full height depth, since its native copy */
 	u32 fzb_cur_pages[32];
 	retro_atomic_int_t fzb_pages[1024]; /* u16 frame/zbuf pages interleaved */
 	retro_atomic_int_t tex_pages[1024]; /* widened u16 -> int: retro_atomic has no sub-word ops */
@@ -93,6 +95,7 @@ typedef struct gs_renderer_sw
 	gs_hr_layout_t* hr_layout[64];  /* by hires_key, into hr_layouts */
 	gs_hr_layout_t* hr_layouts;     /* every layout, made with the 2x memory */
 	u64 hr_tex_key[3];              /* its TEX0, TEXA and the sum of its pages' generations */
+	u32 hr_tex_bank;                /* ... and the half of local memory it is in */
 	gs_flat_map_t hr_offsets;       /* gs_fzb_key -> gs_sw_hires_offset*, into hr_offset_room */
 	gs_sw_hires_offset* hr_offset_room; /* GS_HR_OFFSETS tables, made with the 2x memory */
 	u32 hr_offsets_made;

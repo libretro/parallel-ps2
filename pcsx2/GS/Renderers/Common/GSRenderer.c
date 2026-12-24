@@ -39,6 +39,8 @@ struct gs_state* g_gs_renderer_c = NULL;
 
 /* (whether the open one is GSRendererHW) */
 static bool s_gsdx_hw;
+/* the upper half of expanded local memory, for the software textures */
+static gs_local_memory s_upper_lm;
 
 /* --- what a renderer does, or the state's own where it does nothing ---- */
 
@@ -147,6 +149,8 @@ const struct gs_renderer_ops* gs_gsdx_open(GSRendererType renderer, u8* basemem)
 	s_gsdx_hw = renderer != GS_RENDERER_SW;
 	R = s_gsdx_hw ? gs_renderer_hw_create() : sw_create(GSConfig.SWExtraThreads);
 
+	if (R->m_mem.lm.m_vm_bytes > GS_LOCAL_MEMORY_SIZE)
+		gs_local_memory_upper_view(&s_upper_lm, &R->m_mem.lm);
 	R->m_regs = (GSPrivRegSet*)basemem;
 	R->m_present.regs = R->m_regs;
 	gs_pcrtc_reset(&R->PCRTCDisplays, R->m_regs);
@@ -236,7 +240,8 @@ gs_texture* gs_gsdx_lookup_palette_source(u32 cbp, u32 cpsm, u32 cbw, int* offse
  * through */
 void gs_sw_texture_read_block(u32 psm, u32 bp, u8* dst, int dstpitch, const GIFRegTEXA* TEXA)
 {
-	gs_lm_psm_table[psm].rtxbP(&R->m_mem.lm, bp, dst, dstpitch, TEXA);
+	/* (bp is a block of 4 MiB, or one past it, in the upper half) */
+	gs_lm_psm_table[psm].rtxbP(bp < GS_MAX_BLOCKS ? &R->m_mem.lm : &s_upper_lm, bp % GS_MAX_BLOCKS, dst, dstpitch, TEXA);
 }
 
 GSPage2TileMap* gs_sw_texture_page2tile(const GIFRegTEX0* TEX0)

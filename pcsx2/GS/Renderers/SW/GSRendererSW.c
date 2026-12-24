@@ -24,6 +24,7 @@
 
 /* The software renderer (GSRendererSW.h). C89, compiled once a tier. */
 
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,7 @@
 #include "../../GSBackend.h"
 #include "../../GSDrawQuery.h"
 #include "../../GSPsm.h"
+#include "../../../../patch_manager/ridge_racer_v/gsdx_view.h"
 
 #if _M_SSE >= 0x501
 #include <immintrin.h>
@@ -108,7 +110,7 @@ static u32 page_list(const gs_page_looper* l, u16* out)
 	while (gs_page_rows_next(&rows, &start, &end))
 		for (pos = start; pos < end && n < (u32)l->space * 2; pos++)
 		{
-			const u32 page = pos % (u32)l->space;
+			const u32 page = pos % (u32)l->space + (u32)l->first;
 			if (l->slow)
 			{
 				if (touched[page / 32] & (1u << (page % 32)))
@@ -176,6 +178,16 @@ static gs_offset lm_offset(u32 bp, u32 bw, u32 psm)
 	return gs_offset_make(&gs_psm[psm].info, bp, bw, psm);
 }
 
+/* The block a texture or the display is at: Ridge Racer V's buffers, which
+ * its display patch draws in the upper half of expanded memory, there,
+ * past GS_MAX_BLOCKS, and any other where TEX0 says */
+static u32 sw_physical_base(const gs_renderer_sw* sw, const GIFRegTEX0* TEX0)
+{
+	if (sw->pages == GS_MAX_PAGES || !GSConfig.RR5DisplayWidth)
+		return TEX0->TBP0;
+	return rr5_render_texture_base(TEX0->U64, GSConfig.RR5DisplayWidth);
+}
+
 /* --- a draw, as the rasterizers take it, shared with them ----------------- */
 
 enum
@@ -193,6 +205,7 @@ typedef struct PCSX2_ALIGN(32) sw_shared
 	gs_page_looper zb_pages;
 	gs_sw_hires_tex* hr_tex; /* the 2x texture a 2x draw samples */
 	GIFRegTEX0 tex0;         /* the texture as sampled, its size fixed to the draw's coordinates */
+	u32 tex_bank;            /* the 4 MiB half of local memory it is in */
 	int fpsm;
 	int zpsm;
 	bool using_pages;
@@ -656,9 +669,9 @@ static bool hires_texture(gs_renderer_sw* sw, const sw_shared* sd)
 
 	h.key = hires_key(TEX0->PSM);
 	h.held = 0;
-	off = lm_offset(TEX0->TBP0, TEX0->TBW, TEX0->PSM);
+	off = lm_offset(TEX0->TBP0 + sd->tex_bank * GS_MAX_BLOCKS, TEX0->TBW, TEX0->PSM);
 	V_RECT(sd->tex[0].r, l, t, r, b);
-	loop_blocks(sw, &off, l, t, r, b, GS_MAX_BLOCKS, held_block, &h);
+	loop_blocks(sw, &off, l, t, r, b, (sd->tex_bank + 1) * GS_MAX_BLOCKS, held_block, &h);
 	return h.held != 0;
 }
 
@@ -742,6 +755,7 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	const u32 key = hires_key(TEX0->PSM);
 	const GIFRegTEXA* TEXA = &sw->gs.m_draw_env->TEXA;
 	const gs_offset off = lm_offset(TEX0->TBP0, TEX0->TBW, TEX0->PSM);
+	const u32 bank_elems = GS_MAX_PAGES * (u32)l->page_elems;
 	u16 list[GS_MAX_PAGES * 4];
 	gs_page_looper pl;
 	u64 gens = 0;
@@ -753,12 +767,13 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	V_RECT(rv, rl, rt, rr, rb);
 	n = rr - rl;
 
-	page_looper(&pl, &off, rv);
+	gs_sw_texture_pages(&pl, nt, rl, rt, rr, rb);
 	n_pages = page_list(&pl, list);
 	for (i = 0; i < n_pages; i++)
 		gens += sw->hr_gen[list[i]];
 
 	if (sw->hr_tex && sw->hr_tex_key[0] == TEX0->U64 && sw->hr_tex_key[1] == TEXA->U64 && sw->hr_tex_key[2] == gens
+		&& sw->hr_tex_bank == sd->tex_bank
 		&& gs_v4i_eq(sw->hr_tex_r, rv))
 	{
 		retro_atomic_fetch_add_int(&sw->hr_tex->refs, 1);
@@ -792,7 +807,7 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 		const u32* native = (const u32*)nt->m_buff + ((size_t)y << nt->m_tw) + rl;
 		gs_pa_init(&pa, &off, 0, y);
 		for (x = 0; x < n; x++)
-			addr[x] = gs_pa_value(&pa, rl + x);
+			addr[x] = (gs_pa_value(&pa, rl + x) & (bank_elems - 1)) + sd->tex_bank * bank_elems;
 		gs_hr_read_texels(l, &sw->hr_pages, key, sw->hr_vm, addr, native, n, 0, kind, TEXA->AEM, TEXA->TA0, TEXA->TA1,
 			t->texels + ((size_t)(2 * y) << tw) + 2 * rl);
 		gs_hr_read_texels(l, &sw->hr_pages, key, sw->hr_vm, addr, native, n, 1, kind, TEXA->AEM, TEXA->TA0, TEXA->TA1,
@@ -804,6 +819,7 @@ static gs_sw_hires_tex* hires_texture_read(gs_renderer_sw* sw, const sw_shared* 
 	sw->hr_tex_key[0] = TEX0->U64;
 	sw->hr_tex_key[1] = TEXA->U64;
 	sw->hr_tex_key[2] = gens;
+	sw->hr_tex_bank = sd->tex_bank;
 	sw->hr_tex_r = rv;
 	return t;
 }
@@ -1009,26 +1025,27 @@ static int tex_update(gs_texture* t, int l, int tp, int r, int b, const void* da
 }
 
 /* psm's texture read of a rect of local memory */
-static void read_rect(gs_renderer_sw* sw, u32 psm, const gs_offset* off, gs_vec4i r, u8* dst, int pitch, const GIFRegTEXA* texa)
+static void read_rect(gs_local_memory* lm, u32 psm, const gs_offset* off, gs_vec4i r, u8* dst, int pitch, const GIFRegTEXA* texa)
 {
 	gs_vec4i rr = r;
-	gs_lm_psm_table[psm].rtx(&sw->gs.m_mem.lm, off, (const int*)&rr, dst, pitch, texa);
+	gs_lm_psm_table[psm].rtx(lm, off, (const int*)&rr, dst, pitch, texa);
 }
 
 /* The display's picture from the 2x memory, the blocks it shows taken
  * from local memory first where the 2x drawing does not hold them. */
-static gs_texture* get_output_hires(gs_renderer_sw* sw, int index, const gs_pcrtc_display* fb, int off_x, int off_y, int w, int h,
-	const GIFRegTEXA* texa)
+static gs_texture* get_output_hires(gs_renderer_sw* sw, int index, const gs_pcrtc_display* fb, u32 bp, u32 bank, int off_x, int off_y,
+	int w, int h, const GIFRegTEXA* texa)
 {
 	const gs_hr_layout_t* l = hires_layout(sw, fb->PSM);
 	const int W = w * 2, H = h * 2;
 	const int kind = hires_read_kind(fb->PSM);
-	const gs_offset off = lm_offset(fb->FBP << 5, fb->FBW, fb->PSM);
+	const gs_offset off = lm_offset(bp + bank * GS_MAX_BLOCKS, fb->FBW, fb->PSM);
+	const u8* const vm = sw->hr_vm + (size_t)bank * 4 * GS_LOCAL_MEMORY_SIZE;
 	gs_texture_map m;
 	u32* colbuf;
 
 	hires_restored(sw);
-	hires_refresh(sw, &off, fb->PSM, gs_v4i_set4(off_x, off_y, off_x + w, off_y + h), GS_MAX_BLOCKS);
+	hires_refresh(sw, &off, fb->PSM, gs_v4i_set4(off_x, off_y, off_x + w, off_y + h), (bank + 1) * GS_MAX_BLOCKS);
 
 	colbuf = hires_colbuf(sw, (size_t)W);
 	if (!colbuf)
@@ -1036,13 +1053,13 @@ static gs_texture* get_output_hires(gs_renderer_sw* sw, int index, const gs_pcrt
 	/* straight into the texture's upload if it maps */
 	if (tex_map(sw->texture[index], &m, 0, 0, W, H))
 	{
-		gs_hr_read(l, sw->hr_vm, fb->FBP, fb->FBW, off_x, off_y, W, H, kind, texa->TA0, texa->TA1, (unsigned*)m.bits, m.pitch, colbuf);
+		gs_hr_read(l, vm, bp >> 5, fb->FBW, off_x, off_y, W, H, kind, texa->TA0, texa->TA1, (unsigned*)m.bits, m.pitch, colbuf);
 		sw->texture[index]->m_ops->unmap(sw->texture[index]);
 		return sw->texture[index];
 	}
 	if (!hires_output(sw, (size_t)W * H))
 		return sw->texture[index];
-	gs_hr_read(l, sw->hr_vm, fb->FBP, fb->FBW, off_x, off_y, W, H, kind, texa->TA0, texa->TA1, sw->hr_output, W * 4, colbuf);
+	gs_hr_read(l, vm, bp >> 5, fb->FBW, off_x, off_y, W, H, kind, texa->TA0, texa->TA1, sw->hr_output, W * 4, colbuf);
 
 	tex_update(sw->texture[index], 0, 0, W, H, sw->hr_output, W * 4);
 
@@ -1056,6 +1073,9 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 	gs_pcrtc_display* cur;
 	gs_point fb_size;
 	gs_recti fb_rect;
+	gs_local_memory* lm;
+	GIFRegTEX0 shown;
+	u32 bp, bank;
 	int w, h, s;
 
 	(void)y_offset;
@@ -1075,6 +1095,17 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 
 	*scale = (float)s;
 
+	/* (Ridge Racer V's picture is where its display patch puts it, in the
+	 * upper half of expanded memory) */
+	shown.U64 = 0;
+	shown.TBP0 = (u32)cur->FBP << 5;
+	shown.TBW = cur->FBW;
+	shown.PSM = cur->PSM;
+	bp = sw_physical_base(sw, &shown);
+	bank = bp / GS_MAX_BLOCKS;
+	bp %= GS_MAX_BLOCKS;
+	lm = bank ? &sw->upper_lm : &sw->gs.m_mem.lm;
+
 	if (gs_device_resize_render_target(g_gs_device_c, &sw->texture[index], w * s, h * s, false, false, false))
 	{
 		const gs_psm_attr* psm = &gs_psm[cur->PSM];
@@ -1086,7 +1117,7 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		/* Should really be framebufferOffsets rather than framebufferRect but this might be compensated with anti-blur in some games. */
 		const int off_x = (fb_rect.x & 0x7ff) & ~(psm->bs.x - 1);
 		const int off_y = (fb_rect.y & 0x7ff) & ~(psm->bs.y - 1);
-		const gs_offset off = lm_offset((u32)cur->FBP << 5, (u32)cur->FBW, (u32)cur->PSM);
+		const gs_offset off = lm_offset(bp, (u32)cur->FBW, (u32)cur->PSM);
 		int bsize[2];
 		int r[4], rh[4], rw[4];
 		bool h_wrap = false;
@@ -1109,7 +1140,7 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		texa.TA1 = 0x80;
 
 		if (s > 1 && hires_layout(sw, cur->PSM))
-			return get_output_hires(sw, index, cur, off_x, off_y, w, h, &texa);
+			return get_output_hires(sw, index, cur, bp, bank, off_x, off_y, w, h, &texa);
 
 		/* Need to read it in 2 parts, since you can't do a split rect. */
 		if (r[3] >= 2048)
@@ -1141,10 +1172,10 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 				const int whole = (h / psm->bs.y) * psm->bs.y;
 				int y;
 				if (whole > 0)
-					read_rect(sw, cur->PSM, &off, gs_v4i_set4(r[0], r[1], r[2], r[1] + whole), m.bits, m.pitch, &texa);
+					read_rect(lm, cur->PSM, &off, gs_v4i_set4(r[0], r[1], r[2], r[1] + whole), m.bits, m.pitch, &texa);
 				if (whole < h)
 				{
-					read_rect(sw, cur->PSM, &off, gs_v4i_set4(r[0], r[1] + whole, r[2], r[1] + whole + psm->bs.y), sw->output, pitch, &texa);
+					read_rect(lm, cur->PSM, &off, gs_v4i_set4(r[0], r[1] + whole, r[2], r[1] + whole + psm->bs.y), sw->output, pitch, &texa);
 					for (y = whole; y < h; y++)
 						memcpy(m.bits + (size_t)y * m.pitch, sw->output + (size_t)(y - whole) * pitch, (size_t)w * 4);
 				}
@@ -1172,16 +1203,16 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 				if (y0 < rows_top)
 				{
 					sy = r[1] + y0;
-					read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(r[0], sy, r[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
+					read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(r[0], sy, r[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
 					if (w_wrap)
-						read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
+						read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
 				}
 				else
 				{
 					sy = rh[1] + (y0 - rows_top);
-					read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rh[0], sy, rh[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
+					read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rh[0], sy, rh[2], sy + psm->bs.y), bsize), sw->output, pitch, &texa);
 					if (w_wrap)
-						read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
+						read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], sy, rw[2], sy + psm->bs.y), bsize), &sw->output[cols_left], pitch, &texa);
 				}
 				if (mapped)
 					for (y = 0; y < rows; y++)
@@ -1206,7 +1237,7 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 		}
 
 		/* Top left rect */
-		read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(r[0], r[1], r[2], r[3]), bsize), sw->output, pitch, &texa);
+		read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(r[0], r[1], r[2], r[3]), bsize), sw->output, pitch, &texa);
 
 		top = (h_wrap) ? ((r[3] - r[1]) * pitch) : 0;
 		left = (w_wrap) ? (r[2] - r[0]) * (gs_psm[cur->PSM].bpp / 8) : 0;
@@ -1215,17 +1246,17 @@ static gs_texture* get_output(gs_renderer_sw* sw, int i, float* scale, int* y_of
 
 		/* Top right rect */
 		if (w_wrap)
-			read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], rw[1], rw[2], rw[3]), bsize), &sw->output[left], pitch, &texa);
+			read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], rw[1], rw[2], rw[3]), bsize), &sw->output[left], pitch, &texa);
 
 		/* Bottom left rect */
 		if (h_wrap)
-			read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rh[0], rh[1], rh[2], rh[3]), bsize), &sw->output[top], pitch, &texa);
+			read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rh[0], rh[1], rh[2], rh[3]), bsize), &sw->output[top], pitch, &texa);
 
 		/* Bottom right rect */
 		if (h_wrap && w_wrap)
 		{
 			/* Needs also rw with the start/end height of rh, fills in the bottom right rect which will be missing if both overflow. */
-			read_rect(sw, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], rh[1], rw[2], rh[3]), bsize), &sw->output[top + left], pitch, &texa);
+			read_rect(lm, cur->PSM, &off, gs_v4i_ralign_outside(gs_v4i_set4(rw[0], rh[1], rw[2], rh[3]), bsize), &sw->output[top + left], pitch, &texa);
 		}
 
 		if (s > 1)
@@ -1417,6 +1448,7 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 			float tmin[4], tmax[4], st[4];
 			GIFRegTEX0 TEX0;
 			gs_sw_texture* t;
+			u32 bank;
 			u16 tw, th;
 			sw_tlimits tl;
 
@@ -1456,10 +1488,15 @@ static bool get_scanline_global_data(gs_renderer_sw* sw, sw_shared* data)
 			st[2] = tmax[0];
 			st[3] = tmax[1];
 			TEX0 = gs_ctx_size_fixed_tex0(&context->TEX0, &context->CLAMP, st, VT_LINEAR(vt), mipmap);
+			/* (by the guest's size, which its base is told by) */
+			bank = sw_physical_base(sw, &context->TEX0);
+			TEX0.TBP0 = bank % GS_MAX_BLOCKS;
+			bank /= GS_MAX_BLOCKS;
 
 			data->tex0 = TEX0;
+			data->tex_bank = bank;
 
-			t = gs_sw_texture_cache_lookup(sw->tc, &TEX0, &env->TEXA, 0);
+			t = gs_sw_texture_cache_lookup_bank(sw->tc, &TEX0, &env->TEXA, 0, bank);
 
 			if (t == NULL)
 				return false;
@@ -1960,7 +1997,9 @@ static bool check_source_pages(gs_renderer_sw* sw, sw_shared* sd)
 	{
 		gs_page_looper pages;
 		/* TODO: 8H 4HL 4HH texture at the same place as the render target (24 bit, or 32-bit where the alpha channel is masked, Valkyrie Profile 2) */
-		page_looper(&pages, &sd->tex[i].t->m_offset, sd->tex[i].r);
+		int l, t, r, b;
+		V_RECT(sd->tex[i].r, l, t, r, b);
+		gs_sw_texture_pages(&pages, sd->tex[i].t, l, t, r, b);
 		if (page_list_any(sw, &pages, 0xffffffffu, false)) /* currently being drawn to? => sync */
 			return true;
 	}
@@ -1987,12 +2026,156 @@ static void sw_queue(gs_renderer_sw* sw, sw_shared* sd)
 		gs_sw_texture_cache_invalidate_pages(sw->tc, &sd->zb_pages, (u32)sd->zpsm);
 }
 
+/* --- Ridge Racer V's display patch ------------------------------------------ */
+
+/* Its full height depth, and where it is: the third buffer of the upper
+ * half of local memory */
+static bool rr5_view_on(const gs_renderer_sw* sw)
+{
+	return sw->pages > GS_MAX_PAGES && GSConfig.RR5DisplayWidth != 0;
+}
+
+static u32 rr5_depth_page(void)
+{
+	return GS_MAX_PAGES + 2 * rr5_render_pages(GSConfig.RR5DisplayWidth);
+}
+
+/* The menus' own buffers are drawn against the native depth at page 140:
+ * its 640x224 Z24, taken again from the full height depth when that has
+ * been drawn since. The high byte of each pixel holds textures and is
+ * left. */
+static void rr5_native_depth(gs_renderer_sw* sw)
+{
+	const gs_drawing_context* ctx = GS_STATE_CTX(&sw->gs);
+	gs_local_memory* const lm = &sw->gs.m_mem.lm;
+	const u32 bytes = sw->pages * GS_PAGE_SIZE;
+	const u32 frame = gs_frame_page_for_memory(&ctx->FRAME, bytes);
+	const u32 width = GSConfig.RR5DisplayWidth;
+	const int shift = GSConfig.RR5DisplayMode == 2 ? 4 : 0;
+	const gs_vec4i area = gs_v4i_set4(0, 0, 640, 224);
+	const u32* const src = GS_LM_VM32(lm);
+	u32* const dst = GS_LM_VM32(lm);
+	gs_offset from, to;
+	gs_page_looper pages;
+	int x, y;
+
+	if (!sw->rr5_depth_drawn || frame >= GS_MAX_PAGES || frame == 0 || frame == 70 || frame == 140
+		|| gs_zbuf_page_for_memory(&ctx->ZBUF, bytes) != 140)
+		return;
+	sw->rr5_depth_drawn = false;
+
+	sw_sync(sw, 4);
+	from = lm_offset(rr5_depth_page() * GS_BLOCKS_PER_PAGE, width == 720 ? 12 : 10, PSMZ32);
+	to = lm_offset(140 * GS_BLOCKS_PER_PAGE, 10, PSMZ24);
+	for (y = 0; y < 224; y++)
+	{
+		gs_pa_memory_helper f, t;
+		gs_pa_init_for_memory(&f, &from, 0, (2 * y + 1) * 480 / 448, bytes);
+		gs_pa_init_for_memory(&t, &to, 0, y, bytes);
+		for (x = 0; x < 640; x++)
+		{
+			const u32 z = src[gs_pa_value_for_memory(&f, (int)((2 * (u32)x + 1) * width / 1280))];
+			const u32 at = gs_pa_value_for_memory(&t, x);
+			const u32 native = shift ? pcsx2_min_u(z >> shift, 0xffffffu) : (z & 0xffffffu);
+			dst[at] = (dst[at] & 0xff000000u) | native;
+		}
+	}
+
+	page_looper(&pages, &to, area);
+	gs_sw_texture_cache_invalidate_pages(sw->tc, &pages, PSMZ24);
+	if (sw->hr_vm)
+		hires_stale(sw, &to, area, GS_MAX_BLOCKS);
+}
+
+/* A point or a line is a pixel of the native picture thick: on the full
+ * height one, as much of it, a quad each ({0, 0} for draws that stay as
+ * they are) */
+static void rr5_footprint(const gs_renderer_sw* sw, float size[2])
+{
+	const struct gs_state* s = &sw->gs;
+	const int prim = s->m_vt.m_primclass;
+
+	size[0] = size[1] = 0.0f;
+	if (!rr5_view_on(sw) || !(prim == GS_LINE_CLASS || (prim == GS_POINT_CLASS && !s->PRIM->TME))
+		|| s->m_index.tail > (prim == GS_LINE_CLASS ? 0x8000u : 0x4000u))
+		return;
+	if (!rr5_gsdx_display_footprint(s->m_context->FRAME.U64, GSConfig.RR5DisplayWidth, size))
+		size[0] = size[1] = 0.0f;
+}
+
+/* The draw's points or lines, converted at src, as quads of size at the
+ * draw's vertices, and the bounds of the draw with them */
+static void rr5_expand(gs_renderer_sw* sw, sw_shared* sd, const GSVertexSW* src, const float size[2])
+{
+	struct gs_state* s = &sw->gs;
+	struct gs_vertex_trace* vt = &s->m_vt;
+	const bool line = vt->m_primclass == GS_LINE_CLASS;
+	const u16* in = s->m_index.buff;
+	const u32 count = s->m_index.tail / (line ? 2 : 1);
+	GSVertexSW* v = sd->rd.vertex;
+	u16* out = sd->rd.index;
+	float bound[4];
+	u32 i, k;
+
+	for (i = 0; i < count; i++, v += 4, out += 6)
+	{
+		const u16 base = (u16)(i * 4);
+		if (line)
+		{
+			float dx, dy, len, ox, oy;
+			v[0] = v[1] = src[in[i * 2]];
+			v[2] = v[3] = src[in[i * 2 + 1]];
+			if (!s->PRIM->IIP)
+				v[0].c = v[1].c = v[2].c;
+			dx = v[2].p.F32[0] - v[0].p.F32[0];
+			dy = v[2].p.F32[1] - v[0].p.F32[1];
+			len = (float)sqrt(dx * dx + dy * dy);
+			ox = len > 0.0f ? -dy / len * size[0] * 0.5f : 0.0f;
+			oy = len > 0.0f ? dx / len * size[1] * 0.5f : 0.0f;
+			for (k = 0; k < 4; k++)
+			{
+				v[k].p.F32[0] += (k & 1) ? ox : -ox;
+				v[k].p.F32[1] += (k & 1) ? oy : -oy;
+			}
+		}
+		else
+		{
+			for (k = 0; k < 4; k++)
+			{
+				v[k] = src[in[i]];
+				v[k].p.F32[0] += (k & 1) ? size[0] : 0.0f;
+				v[k].p.F32[1] += (k & 2) ? size[1] : 0.0f;
+			}
+		}
+		out[0] = base;
+		out[1] = out[3] = (u16)(base + 1);
+		out[2] = out[4] = (u16)(base + 2);
+		out[5] = (u16)(base + 3);
+	}
+	sd->rd.vertex_count = (int)(count * 4);
+	sd->rd.index_count = (int)(count * 6);
+
+	/* (gs_rr5_draw_end puts the trace back) */
+	vt->m_primclass = GS_TRIANGLE_CLASS;
+	vt_floats(vt->m_min.p, bound);
+	bound[0] -= size[0];
+	bound[1] -= size[1];
+	vt->m_min.p = vt_from_floats(bound);
+	vt_floats(vt->m_max.p, bound);
+	bound[0] += size[0];
+	bound[1] += size[1];
+	vt->m_max.p = vt_from_floats(bound);
+}
+
 static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 {
 	struct gs_state* s = &sw->gs;
 	const gs_drawing_context* context = GS_STATE_CTX(s);
 	struct gs_vertex_trace* vt = &s->m_vt;
-	const u32 vbytes = (u32)sizeof(GSVertexSW) * ((s->m_vertex.next + 1) & ~1u);
+	u32 vbytes = (u32)sizeof(GSVertexSW) * ((s->m_vertex.next + 1) & ~1u);
+	u32 indices = s->m_index.tail;
+	u32 expanded = 0; /* vertices of the quads points and lines are made */
+	float thick[2];
 	gs_page_looper fb_store, zb_store;
 	gs_page_looper* fb_pages = NULL;
 	gs_page_looper* zb_pages = NULL;
@@ -2000,8 +2183,19 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 	u32 q_div;
 	bool hires;
 
-	sd->rd.primclass = vt->m_primclass;
-	sd->rd.buff = (u8*)gs_ring_heap_alloc(&sw->vertex_heap, vbytes + sizeof(u32) * s->m_index.tail, 64);
+	if (rr5_view_on(sw))
+		rr5_native_depth(sw);
+	rr5_footprint(sw, thick);
+	if (thick[0] > 0.0f)
+	{
+		/* (their own vertices are converted after the quads) */
+		const u32 prims = indices / (vt->m_primclass == GS_LINE_CLASS ? 2 : 1);
+		expanded = prims * 4;
+		indices = prims * 6;
+		vbytes += (u32)sizeof(GSVertexSW) * expanded;
+	}
+
+	sd->rd.buff = (u8*)gs_ring_heap_alloc(&sw->vertex_heap, vbytes + sizeof(u32) * indices, 64);
 	if (!sd->rd.buff)
 		return;
 	sd->rd.vertex = (GSVertexSW*)sd->rd.buff;
@@ -2019,10 +2213,14 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 		q_div = !mipmap_active(sw) && ((VT_EQ_Q(vt) && tmin[2] != 1.0f) || (!VT_EQ_Q(vt) && vt->m_primclass == GS_SPRITE_CLASS));
 	}
 
-	gs_raster_convert_vertices(gs_ctx_regs((gs_drawing_context*)context), sd->rd.vertex, s->m_vertex.buff,
+	gs_raster_convert_vertices(gs_ctx_regs((gs_drawing_context*)context), sd->rd.vertex + expanded, s->m_vertex.buff,
 		s->m_vertex.next, vt->m_primclass, s->PRIM->TME, s->PRIM->FST, (int)q_div);
 
-	memcpy(sd->rd.index, s->m_index.buff, sizeof(u16) * s->m_index.tail);
+	if (expanded)
+		rr5_expand(sw, sd, sd->rd.vertex + expanded, thick);
+	else
+		memcpy(sd->rd.index, s->m_index.buff, sizeof(u16) * s->m_index.tail);
+	sd->rd.primclass = vt->m_primclass;
 
 	scissor = context->scissor.in;
 	{
@@ -2042,6 +2240,12 @@ static void sw_draw_shared(gs_renderer_sw* sw, sw_shared* sd)
 
 	if (!get_scanline_global_data(sw, sd))
 		return;
+	if (expanded)
+		sd->rd.global.sel.aa1 = 0; /* (the quads' edges meet) */
+	if (rr5_view_on(sw)
+		&& ((sd->rd.global.sel.zwrite && gs_zbuf_page_for_memory(&context->ZBUF, sw->pages * GS_PAGE_SIZE) == rr5_depth_page())
+			|| (sd->rd.global.sel.fwrite && gs_frame_page_for_memory(&context->FRAME, sw->pages * GS_PAGE_SIZE) == rr5_depth_page())))
+		sw->rr5_depth_drawn = true;
 
 	sd->rd.whole = draws_over_itself(context, sd->rd.global.sel.fb, sd->rd.global.sel.zb,
 		sd->rd.global.sel.fwrite || sd->rd.global.sel.zwrite, r, sw->pages);
@@ -2165,7 +2369,8 @@ static void op_mem_restored(gs_state_self* gs, const u32* changed)
 	gs_renderer_sw* sw = SW_OF(gs);
 	u32 page;
 
-	for (page = 0; page < GS_MAX_PAGES; page++)
+	sw->rr5_depth_drawn = true;
+	for (page = 0; page < sw->pages; page++)
 		if (changed[page >> 5] & (1u << (page & 31)))
 			gs_sw_texture_cache_invalidate_page(sw->tc, page);
 }
@@ -2318,6 +2523,9 @@ struct gs_state* GS_SW(gs_renderer_sw_create)(int threads)
 	gs_state_mem_init(&sw->gs);
 	gs_state_init(&sw->gs);
 	sw->pages = sw->gs.m_mem.lm.m_vm_bytes / GS_PAGE_SIZE;
+	if (sw->pages > GS_MAX_PAGES)
+		gs_local_memory_upper_view(&sw->upper_lm, &sw->gs.m_mem.lm);
+	sw->rr5_depth_drawn = true;
 
 	gs_ring_heap_init(&sw->vertex_heap, SW_DRAW_LARGEST);
 	sw->vertex_heap.finish = sw_finish_draws; /* (both buffers in use: the draws done) */

@@ -243,6 +243,46 @@ int main(int argc, char** argv)
 	}
 
 	{
+		/* One TEX0 in each half of expanded memory is two textures: each
+		 * reads its own half's blocks, and only a write to its own half's
+		 * pages has it read again. */
+		gs_sw_texture_cache* c = c_new();
+		gs_sw_texture* half[2];
+		gs_page_looper pages;
+		GIFRegTEX0 t0;
+		GIFRegTEXA ta;
+		int bad = 0;
+		u32 tw, at;
+		ta.U64  = 0;
+		t0.U64  = 0;
+		t0.TBP0 = 180 * 32;
+		t0.PSM  = PSMCT32;
+		t0.TBW  = 10;
+		t0.TH   = 9;
+		/* (512 wide keeps blocks by page, 1024, past TBW, by tile) */
+		for (tw = 9; tw <= 10; tw++)
+		{
+			t0.TW = tw;
+			at    = tw == 9 ? 180 : 0;
+			half[0] = gs_sw_texture_cache_lookup_bank(c, &t0, &ta, 0, 0);
+			half[1] = gs_sw_texture_cache_lookup_bank(c, &t0, &ta, 0, 1);
+			bad |= half[0] == half[1] || gs_sw_texture_cache_lookup_bank(c, &t0, &ta, 0, 1) != half[1];
+			gs_sw_texture_update(half[0], 0, 0, 64, 32);
+			gs_sw_texture_update(half[1], 0, 0, 64, 32);
+			bad |= *(u32*)half[0]->m_buff != 180 * 32 || *(u32*)half[1]->m_buff != GS_MAX_BLOCKS + 180 * 32;
+			gs_sw_texture_pages(&pages, half[1], 0, 0, 64, 32);
+			gs_sw_texture_cache_invalidate_pages(c, &pages, PSMCT32);
+			bad |= !(half[0]->m_valid[at] & 1) || (half[1]->m_valid[at] & 1);
+		}
+		c_free(c);
+		if (bad)
+		{
+			printf("FAIL: textures in the two halves of expanded memory\n");
+			return 1;
+		}
+	}
+
+	{
 		/* Past the room there is none: the oldest texture no draw of
 		 * this frame uses (a lookup makes it 0) gives way, objects and
 		 * pixels alike, and with every one in use, none. */

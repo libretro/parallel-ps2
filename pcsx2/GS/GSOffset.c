@@ -102,6 +102,7 @@ void gs_offset_page_looper(gs_page_looper* out, const gs_offset* o, int l, int t
 	out->bp    = (bp >> 5) + top_pg * bw_pg;
 	out->y_inc = bw_pg;
 	out->space = GS_MAX_PAGES;
+	out->first = 0;
 	out->y_cnt = bot_pg - top_pg;
 	out->slow  = (u32)((bot_pg - top_pg) * bw_pg + x_end - x_start) > GS_MAX_PAGES;
 

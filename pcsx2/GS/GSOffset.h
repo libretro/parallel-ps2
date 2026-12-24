@@ -285,6 +285,8 @@ typedef struct gs_page_looper
 	int slow;
 	int space; /* pages the positions wrap at: GS_MAX_PAGES, or more for a
 	            * frame or Z buffer in expanded memory */
+	int first;  /* the page they wrap back to: 0, or GS_MAX_PAGES for a
+	            * texture in the upper half of expanded memory */
 } gs_page_looper;
 
 /* Walks a looper's rows of pages: each row's [start, end), before taking

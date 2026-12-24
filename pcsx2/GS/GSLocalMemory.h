@@ -54,6 +54,16 @@ typedef struct gs_local_memory
 	u32 m_vm_bytes;
 } gs_local_memory;
 
+/* The upper 4 MiB of expanded memory, as the readers of one 4 MiB memory
+ * take it: a view that owns nothing, good for reads only */
+static INLINE void gs_local_memory_upper_view(gs_local_memory* view, const gs_local_memory* mem)
+{
+	memset(view, 0, sizeof(*view));
+	view->m_vm8      = mem->m_vm8 + GS_LOCAL_MEMORY_SIZE;
+	view->m_clut32   = mem->m_clut32;
+	view->m_vm_bytes = GS_LOCAL_MEMORY_SIZE;
+}
+
 /* A format's readers and writers, of one pixel or texel: by place (x, y in
  * a buffer at bp, bw) or by the address its swizzle gives */
 typedef u32 (*gs_lm_read_pixel_fn)(const gs_local_memory* mem, int x, int y, u32 bp, u32 bw);
