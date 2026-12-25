@@ -2397,6 +2397,13 @@ static void op_mem_restored(gs_state_self* gs, const u32* changed)
 			gs_sw_texture_cache_invalidate_page(sw->tc, page);
 }
 
+/* Local memory is to be read, by a savestate or another renderer: the
+ * workers' draws are in it first. */
+static void op_readback_texture_cache(gs_state_self* gs)
+{
+	sw_sync(SW_OF(gs), 9);
+}
+
 static void op_vsync(gs_state_self* gs, u32 field, bool registers_written, bool idle_frame)
 {
 	gs_renderer_sw* sw = SW_OF(gs);
@@ -2518,7 +2525,7 @@ static const struct gs_state_ops s_sw_ops = {
 	op_draw,
 	NULL, /* move */
 	NULL, /* purge_texture_cache */
-	NULL, /* readback_texture_cache */
+	op_readback_texture_cache,
 	op_invalidate_video_mem,
 	op_invalidate_local_mem,
 	NULL, /* can_upscale */
