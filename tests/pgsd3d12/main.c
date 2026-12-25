@@ -16,7 +16,9 @@
  * PD_OPTIONS, "key=value;key=value": core options. PD_RENDERER: another
  * renderer than paraLLEl-GS. PD_VERBOSE: the core's log. PD_DUMP: a file
  * the last picture is written to (PPM). PD_RUNAHEAD: each frame run twice,
- * from a state. PD_DEBUG: D3D12's debug layer, where there is one; what it
+ * from a state. PD_CONTENT, PD_LOAD_STATE: a game to load, and a state of it
+ * (what retro_serialize wrote) to start from. PD_HASH_LOG:
+ * each frame's hash, or that it was a dupe. PD_DEBUG: D3D12's debug layer, where there is one; what it
  * reports fails the run. C89. */
 #define COBJMACROS
 #define CINTERFACE
@@ -62,7 +64,7 @@ static struct retro_hw_render_callback pd_hw;
 static struct retro_hw_render_interface_d3d12 pd_iface;
 static unsigned pd_offer = 2, pd_wanted = 1;
 static pd_slot pd_slots[PD_INDICES], pd_last;
-static unsigned pd_index, pd_images, pd_dupes, pd_changed;
+static unsigned pd_index, pd_images, pd_dupes, pd_changed, pd_run;
 static int pd_handed;
 static char pd_dir[512];
 static uint8_t *pd_pixels;
@@ -265,6 +267,8 @@ static void pd_video(const void *data, unsigned width, unsigned height, size_t p
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 	{
 		pd_dupes++;
+		if (getenv("PD_HASH_LOG"))
+			printf("  run %u: dupe\n", pd_run);
 		return;
 	}
 	if (!pd_handed)
@@ -275,6 +279,8 @@ static void pd_video(const void *data, unsigned width, unsigned height, size_t p
 	pd_slots[pd_index].height = height;
 	pd_slots[pd_index].hash = pd_read(&pd_slots[pd_index]);
 	pd_last = pd_slots[pd_index];
+	if (getenv("PD_HASH_LOG"))
+		printf("  run %u: %ux%u, hash %016llx\n", pd_run, width, height, pd_last.hash);
 	uh_report(width, height, pd_pixels, 3);
 	if (pd_iface.interface_version >= 2)
 		pd_index = (pd_index + 1) % PD_INDICES;
@@ -440,6 +446,25 @@ static void pd_symbol(HMODULE core, void *function, const char *name)
 
 #define PD_SYMBOL(v, name) pd_symbol(core, &v, name)
 
+/* PD_LOAD_STATE's bytes into the core */
+static int pd_load_state(bool (*restore)(const void *, size_t), const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	long bytes;
+	void *data;
+	int loaded;
+	if (!f)
+		return 0;
+	fseek(f, 0, SEEK_END);
+	bytes = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	data = bytes > 0 ? malloc((size_t)bytes) : NULL;
+	loaded = data && fread(data, 1, (size_t)bytes, f) == (size_t)bytes && restore(data, (size_t)bytes);
+	free(data);
+	fclose(f);
+	return loaded;
+}
+
 int main(int argc, char **argv)
 {
 	void (*set_environment)(retro_environment_t);
@@ -453,6 +478,7 @@ int main(int argc, char **argv)
 	size_t (*state_size)(void);
 	bool (*save)(void *, size_t), (*restore)(const void *, size_t);
 	D3D12_COMMAND_QUEUE_DESC desc;
+	struct retro_game_info game;
 	HMODULE core;
 	void *state = NULL;
 	size_t size = 0;
@@ -524,7 +550,9 @@ int main(int argc, char **argv)
 	set_poll(pd_poll);
 	set_input(pd_input);
 	init();
-	if (!load(NULL))
+	memset(&game, 0, sizeof(game));
+	game.path = getenv("PD_CONTENT");
+	if (!load(game.path ? &game : NULL))
 		pd_fail("retro_load_game");
 	if (pd_hw.context_type != RETRO_HW_CONTEXT_D3D12)
 		pd_fail("the core asked for no D3D12 context");
@@ -543,6 +571,10 @@ int main(int argc, char **argv)
 	pd_hw.context_reset();
 	for (i = 0; i < frames; i++)
 	{
+		pd_run = i;
+		/* (once the machine has run) */
+		if (i == 1 && getenv("PD_LOAD_STATE") && !pd_load_state(restore, getenv("PD_LOAD_STATE")))
+			pd_fail("PD_LOAD_STATE does not load");
 		if (getenv("PD_RUNAHEAD"))
 		{
 			if (!state)
