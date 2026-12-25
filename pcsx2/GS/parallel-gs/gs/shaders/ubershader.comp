@@ -849,7 +849,11 @@ ShadeResultEarly shade_early(uint primitive_index)
 	if (SUPER_SAMPLE && res.request.coverage != 0)
 	{
 		uint snap_state = prim_state & (SNAP_RASTER_BIT | SNAP_ATTR_BIT);
-		if (snap_state == SNAP_ATTR_BIT)
+		if (HAS_AA1 && res.request.multisample && res.request.coverage < 0x80 && !state_is_line(prim_state))
+		{
+			// A triangle's AA1 fringe has the edge's attributes already (evaluate_coverage).
+		}
+		else if (snap_state == SNAP_ATTR_BIT)
 		{
 			// Classic MSAA.
 			vec2 bary = evaluate_barycentric_ij(prim.b, prim.c, prim.inv_area,

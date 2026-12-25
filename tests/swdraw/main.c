@@ -404,6 +404,37 @@ static void case_aa1_small(void)
 	ad(GS_XYZ2, 0, XY(180, 400));
 }
 
+/* Antialiased triangles a sixteenth and three of a pixel thick, dark
+ * and shaded, beside a wide one: nearly all they draw is their edges'
+ * fringe, up to a pixel outside of them, whose colour is the edge's. Carried
+ * on past the edge at the rate it changes across the triangle, it is white
+ * a fraction of a pixel out. */
+static void aa1_sliver(double x, double y, double x1, double y1, double x2, double y2)
+{
+	ad(GS_RGBAQ, 0x3f800000ul, 0x80100804ul);
+	ad(GS_XYZ2, 0, XY(x, y));
+	ad(GS_RGBAQ, 0x3f800000ul, 0x80101810ul);
+	ad(GS_XYZ2, 0, XY(x1, y1));
+	ad(GS_RGBAQ, 0x3f800000ul, 0x80382008ul);
+	ad(GS_XYZ2, 0, XY(x2, y2));
+}
+
+static void case_aa1_slivers(void)
+{
+	int i;
+	ad_common();
+	ad(GS_PRIM, 0, 3 | 0x08 | 0x80); /* triangle, IIP, AA1 */
+	for (i = 1; i <= 2; i++)
+	{
+		const double t = i / 8.0 - 1 / 16.0;
+		aa1_sliver(20, 20 * i + 0.25, 300, 20 * i + 0.25, 160, 20 * i + 0.25 + t);
+		aa1_sliver(320, 20 * i + 0.25, 600, 20 * i + 9.25, 460, 20 * i + 4.75 + t);
+		aa1_sliver(20 * i + 0.25, 120, 20 * i + 0.25, 400, 20 * i + 0.25 + t, 260);
+		aa1_sliver(120 + 20 * i + 0.25, 120, 120 + 20 * i + 9.25, 400, 120 + 20 * i + 4.75 + t, 260);
+	}
+	aa1_sliver(300, 140, 560, 200, 400, 380);
+}
+
 /* AA1's lower fringe reaches row 16, across the worker-band boundary,
  * although every vertex is above it. A PRIM change flushes each narrow
  * batch separately so an unrelated larger bbox cannot hide the error. */
@@ -4338,6 +4369,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "sw_mip_lod",      case_sw_mip_lod,    "1" },
 	{ "aa1_band_edges",  case_aa1_band_edges, "1" },
 	{ "aa1_small",       case_aa1_small,    "1" },
+	{ "aa1_slivers",     case_aa1_slivers,  "1" },
 	{ "stream_ct32",     case_stream_ct32,  "1" },
 	{ "stream_clamped",  case_stream_clamped, "1" },
 	{ "texture_alternate", case_texture_alternate, "1" },

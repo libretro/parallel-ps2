@@ -80,7 +80,7 @@ typedef struct pgs_dxil_entry
 } pgs_dxil_entry;
 
 #define PGS_DXIL_BANK_ENTRIES 1920
-#define PGS_DXIL_BANK_RAW_SIZE 12545964u
+#define PGS_DXIL_BANK_RAW_SIZE 12531008u
 
 /* The table, and the bank as one zstd frame (*@size bytes) that
  * decodes to PGS_DXIL_BANK_RAW_SIZE. */

@@ -11,6 +11,7 @@ sw_mip_round 640x448:69525ac761aa9acd
 sw_mip_tri 640x448:69525ac761aa9acd
 sw_mip_lod 640x448:2bcb8d00481a1406
 aa1_small 640x448:2207ecfc72d491e1
+aa1_slivers 640x448:183cda00520e74ce
 stream_ct32 640x448:989caec4ada1639f
 stream_clamped 640x448:6b9d6678f5a4a325
 texture_alternate 640x448:7497d7cd94fc1325

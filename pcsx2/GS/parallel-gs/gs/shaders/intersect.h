@@ -211,32 +211,41 @@ int evaluate_coverage(PrimitiveSetup setup, ivec2 coord, out float i, out float 
 		if (int(a) + int(b) + int(c) == 2)
 		{
 			float negative_float_bary;
-			int maximum_delta;
+			ivec2 edge_step;
 
 			if (!a)
 			{
 				// Look at gradient for 1 - i - j. Since we're doing abs, we can look at i + j gradient.
-				maximum_delta = max(abs(setup.b.x + setup.c.x), abs(setup.b.y + setup.c.y));
+				edge_step = -(setup.b.xy + setup.c.xy);
 				negative_float_bary = i + j - 1.0;
 			}
 			else if (!b)
 			{
 				// Look at gradient for i. Pick either X or Y direction. If X-major, we will pick Y gradient, etc.
-				maximum_delta = max(abs(setup.b.x), abs(setup.b.y));
+				edge_step = setup.b.xy;
 				negative_float_bary = -i;
 			}
 			else
 			{
 				// Look at gradient for j.
-				maximum_delta = max(abs(setup.c.x), abs(setup.c.y));
+				edge_step = setup.c.xy;
 				negative_float_bary = -j;
 			}
 
-			float scaled_delta = float(maximum_delta) * setup.inv_area;
+			ivec3 major = abs(edge_step.x) >= abs(edge_step.y) ?
+				ivec3(edge_step.x, setup.b.x, setup.c.x) : ivec3(edge_step.y, setup.b.y, setup.c.y);
+			float scaled_delta = float(abs(major.x)) * setup.inv_area;
 			float subpixels_until_coverage = negative_float_bary / scaled_delta;
 			float float_coverage = float(PGS_RASTER_SUBPIXELS) - subpixels_until_coverage;
 			// Coverage of 0x80 is not allowed, since that implies Z-writes are allowed.
 			coverage_count = int(clamp((128.0 / float(PGS_RASTER_SUBPIXELS)) * float_coverage, 0.0, 127.0));
+
+			// The fringe is drawn as the edge is: its colour, texture coordinates and Z are those of
+			// the edge, straight across from the pixel, not the triangle's carried on past it.
+			// In a triangle much thinner than a pixel, those are out by many times its range.
+			float to_edge = negative_float_bary / float(major.x);
+			i = clamp(i + to_edge * float(major.y), 0.0, 1.0);
+			j = clamp(j + to_edge * float(major.z), 0.0, 1.0 - i);
 		}
 	}
 
