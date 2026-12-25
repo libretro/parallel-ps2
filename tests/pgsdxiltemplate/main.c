@@ -89,7 +89,7 @@ int main(void)
 	unsigned i, k, differ = 0, constants = 0;
 
 	(void)pgs_dxil_read_only;
-	expect(made_from(pgs_ubershader_dynamic, sizeof(pgs_ubershader_dynamic) / 4,
+	expect(made_from(pgs_ubershader_dynamic_no8, sizeof(pgs_ubershader_dynamic_no8) / 4,
 		PGS_DXIL_TEMPLATE_SOURCE_0_HIGH, PGS_DXIL_TEMPLATE_SOURCE_0_LOW),
 		"the templates are of ubershader_dynamic.inc (run dxilbank.sh --templates)");
 	expect(made_from(pgs_ubershader_dynamic_no16, sizeof(pgs_ubershader_dynamic_no16) / 4,

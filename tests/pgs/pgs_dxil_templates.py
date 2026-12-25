@@ -13,7 +13,10 @@ WAVES = {'w64': (1, ['-w', '64']), 'w32': (2, ['-w', '32']), 'f32': (3, ['-w', '
 
 source = open(inc).read()
 sources = []
-for name, array in (('ubershader_dynamic', 'pgs_ubershader_dynamic'),
+# (The one without 8-bit storage: DXIL has no byte stores, and the converter
+# makes two atomics of one. A Z24 write is three bytes in the other, and here
+# a read and a write of the pixel, which is the thread's own.)
+for name, array in (('ubershader_dynamic', 'pgs_ubershader_dynamic_no8'),
                     ('ubershader_dynamic_no16', 'pgs_ubershader_dynamic_no16')):
     m = re.search(r'static const uint32_t %s\[\] =\s*\{(.*?)\};' % array, source, re.S)
     words = [int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]+)u', m.group(1))]
