@@ -376,12 +376,17 @@ static void rs_point(gs_raster* r, const GSVertexSW* vertex, int vertex_count, c
 	}
 }
 
+/* 1/64 of a pixel in 16.16 */
+#define RS_EDGE_NEAR 0x400
+
 /* An antialiased edge: a pixel a row (orientation) or a column, its
- * coverage in p.x, 0x8000 all of it. side: the top or left edge. on: what
- * a pixel whose centre the top or left edge runs through has: nothing for a
- * triangle, which draws it itself, and all of it for a line. */
+ * coverage in p.x, 0x8000 all of it. side: the pixels before it, else those
+ * after. on: whether a pixel whose centre it runs right through is its own,
+ * and has all: a line's is, once, and a triangle's where the triangle leaves
+ * it out, which draws those of its top and left edges only (hardware tests
+ * by TJnotJT, PCSX2's DrawEdgeTriangle). */
 static void rs_edge(gs_raster* r, const GSVertexSW* v0, const GSVertexSW* v1, const GSVertexSW* dv, int orientation,
-	int side, u32 on)
+	int side, int on)
 {
 	GSVertexSW* e = r->edge + r->edge_count;
 	GSVertexSW edge, dedge;
@@ -419,8 +424,10 @@ static void rs_edge(gs_raster* r, const GSVertexSW* v0, const GSVertexSW* v1, co
 
 	for (;;)
 	{
-		const int fi  = (f >> 16) + (side ? 0 : 1);
 		const int ff  = f & 0xffff;
+		/* (right through it, but for what the steps have rounded off) */
+		const int at  = on && ((ff + RS_EDGE_NEAR) & 0xffff) < 2 * RS_EDGE_NEAR;
+		const int fi  = at ? (f + RS_EDGE_NEAR) >> 16 : (f >> 16) + (side ? 0 : 1);
 		const int x   = orientation ? fi : from;
 		const int y   = orientation ? from : fi;
 		const int lo  = orientation ? r->scissor.x : r->scissor.y;
@@ -429,7 +436,7 @@ static void rs_edge(gs_raster* r, const GSVertexSW* v0, const GSVertexSW* v1, co
 		if (lo <= fi && fi < hi && rs_mine(r, y))
 		{
 			rs_add_scanline(e, 1, x, y, &edge);
-			e->p.U32[0] = !side ? (u32)ff >> 1 : ff ? (u32)(0x10000 - ff) >> 1 : on;
+			e->p.U32[0] = at ? 0x8000 : (u32)(side ? (0x10000 - ff) & 0xffff : ff) >> 1;
 			e++;
 		}
 
@@ -462,7 +469,7 @@ static void rs_line_impl(gs_raster* r, const GSVertexSW* vertex, const u16* inde
 		 * scissor row or column, which is what the buffer holds. */
 		rs_edge(r, v0, v1, &dv, i, 0, 0);
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v0, v1, &dv, i, 1, 0x8000);
+		rs_edge(r, v0, v1, &dv, i, 1, 1);
 		rs_flush(r, vertex, index, &rs_zero, 1);
 		return;
 	}
@@ -740,11 +747,11 @@ static void rs_triangle(gs_raster* r, const GSVertexSW* vertex, const u16* index
 		side ^= 2;
 
 		/* Each edge is flushed on its own: see rs_line_impl. */
-		rs_edge(r, v0, v1, &dv0, orientation & 1, side & 1, 0);
+		rs_edge(r, v0, v1, &dv0, orientation & 1, side & 1, !(c == 0 || y0 == y1));
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v0, v2, &dv1, orientation & 2, side & 2, 0);
+		rs_edge(r, v0, v2, &dv1, orientation & 2, side & 2, !c);
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v1, v2, &dv2, orientation & 4, side & 4, 0);
+		rs_edge(r, v1, v2, &dv2, orientation & 4, side & 4, !(c == 0 && y1 != y2));
 		rs_flush(r, vertex, index, &rs_zero, 1);
 	}
 }

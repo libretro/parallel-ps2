@@ -316,7 +316,7 @@ void RefRasterizer::DrawLineImpl(const GSVertexSW* vertex, const u16* index)
 		 * scissor row or column, which is what the buffer holds. */
 		DrawEdge(v0, v1, dv, i, 0);
 		Flush(vertex, index, GSVertexSW::zero(), true);
-		m_edge_on = 0x8000;
+		m_edge_on = 1;
 		DrawEdge(v0, v1, dv, i, 1);
 		m_edge_on = 0;
 		Flush(vertex, index, GSVertexSW::zero(), true);
@@ -539,12 +539,17 @@ void RefRasterizer::DrawTriangle(const GSVertexSW* vertex, const u16* index)
 		int side = ((a | b) ^ c).mask() ^ 2; // evil
 
 		/* Each edge is flushed on its own: see DrawLineImpl. */
+		const bool ref_left = (cross < GSVector4::zero()).mask() & 1;
+		m_edge_on = !(!ref_left || v0.p.y == v1.p.y);
 		DrawEdge((GSVertexSW&)v0, (GSVertexSW&)v1, (GSVertexSW&)dv0, orientation & 1, side & 1);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = !ref_left;
 		DrawEdge((GSVertexSW&)v0, (GSVertexSW&)v2, (GSVertexSW&)dv1, orientation & 2, side & 2);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = !(!ref_left && v1.p.y != v2.p.y);
 		DrawEdge((GSVertexSW&)v1, (GSVertexSW&)v2, (GSVertexSW&)dv2, orientation & 4, side & 4);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = 0;
 	}
 }
 
@@ -712,12 +717,17 @@ void RefRasterizer::DrawTriangle(const GSVertexSW* vertex, const u16* index)
 		int side        = ((a | b) ^ c).mask() ^ 2; // evil
 
 		/* Each edge is flushed on its own: see DrawLineImpl. */
+		const bool ref_left = (cross < GSVector4::zero()).mask() & 1;
+		m_edge_on = !(!ref_left || v0.p.y == v1.p.y);
 		DrawEdge(v0, v1, dv0, orientation & 1, side & 1);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = !ref_left;
 		DrawEdge(v0, v2, dv1, orientation & 2, side & 2);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = !(!ref_left && v1.p.y != v2.p.y);
 		DrawEdge(v1, v2, dv2, orientation & 4, side & 4);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = 0;
 	}
 }
 
@@ -915,14 +925,15 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 		{
 			for (;;)
 			{
-				int xi = x >> 16;
 				int xf = x & 0xffff;
+				bool at = m_edge_on && ((xf + 0x400) & 0xffff) < 0x800;
+				int xi = at ? (x + 0x400) >> 16 : (x >> 16) + 0;
 
 				if (m_scissor.left <= xi && xi < m_scissor.right && IsOneOfMyScanlines(top))
 				{
 					AddScanline(e, 1, xi, top, edge);
 
-					e->p.U32[0] = xf ? (0x10000 - xf) >> 1 : m_edge_on;
+					e->p.U32[0] = at ? 0x8000 : ((0x10000 - xf) & 0xffff) >> 1;
 
 					e++;
 				}
@@ -938,14 +949,15 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 		{
 			for (;;)
 			{
-				int xi = (x >> 16) + 1;
 				int xf = x & 0xffff;
+				bool at = m_edge_on && ((xf + 0x400) & 0xffff) < 0x800;
+				int xi = at ? (x + 0x400) >> 16 : (x >> 16) + 1;
 
 				if (m_scissor.left <= xi && xi < m_scissor.right && IsOneOfMyScanlines(top))
 				{
 					AddScanline(e, 1, xi, top, edge);
 
-					e->p.U32[0] = xf >> 1;
+					e->p.U32[0] = at ? 0x8000 : xf >> 1;
 
 					e++;
 				}
@@ -1005,14 +1017,15 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 		{
 			for (;;)
 			{
-				int yi = y >> 16;
 				int yf = y & 0xffff;
+				bool at = m_edge_on && ((yf + 0x400) & 0xffff) < 0x800;
+				int yi = at ? (y + 0x400) >> 16 : (y >> 16) + 0;
 
 				if (m_scissor.top <= yi && yi < m_scissor.bottom && IsOneOfMyScanlines(yi))
 				{
 					AddScanline(e, 1, left, yi, edge);
 
-					e->p.U32[0] = yf ? (0x10000 - yf) >> 1 : m_edge_on;
+					e->p.U32[0] = at ? 0x8000 : ((0x10000 - yf) & 0xffff) >> 1;
 
 					e++;
 				}
@@ -1028,14 +1041,15 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 		{
 			for (;;)
 			{
-				int yi = (y >> 16) + 1;
 				int yf = y & 0xffff;
+				bool at = m_edge_on && ((yf + 0x400) & 0xffff) < 0x800;
+				int yi = at ? (y + 0x400) >> 16 : (y >> 16) + 1;
 
 				if (m_scissor.top <= yi && yi < m_scissor.bottom && IsOneOfMyScanlines(yi))
 				{
 					AddScanline(e, 1, left, yi, edge);
 
-					e->p.U32[0] = yf >> 1;
+					e->p.U32[0] = at ? 0x8000 : yf >> 1;
 
 					e++;
 				}

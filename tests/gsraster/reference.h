@@ -91,8 +91,8 @@ protected:
 	GSVector4 m_fscissor_x;
 	GSVector4 m_fscissor_y;
 	struct { GSVertexSW* buff; int count; } m_edge;
-	// (changed since: coverage is of 0x8000, and a line right through a
-	// pixel's centre has all of it, where 0x10000 cut to 16 bits had none)
+	// (changed since: coverage is of 0x8000, and a pixel right on an edge
+	// that is its own has all of it, where 0x10000 cut to 16 bits had none)
 	u32 m_edge_on = 0;
 
 public:
