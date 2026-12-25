@@ -20,7 +20,7 @@
 	F(dkCmdBufBindVtxAttribState) F(dkCmdBufBindVtxBufferState) F(dkCmdBufBindVtxBuffers) F(dkCmdBufBlitImage) \
 	F(dkCmdBufClear) F(dkCmdBufClearColor) F(dkCmdBufClearDepthStencil) F(dkCmdBufCopyBufferToImage) \
 	F(dkCmdBufCopyImage) F(dkCmdBufCopyImageToBuffer) F(dkCmdBufCreate) F(dkCmdBufDestroy) F(dkCmdBufDraw) \
-	F(dkCmdBufDrawIndexed) F(dkCmdBufFinishList) F(dkCmdBufSetBlendConst) F(dkCmdBufSetLineWidth) \
+	F(dkCmdBufDrawIndexed) F(dkCmdBufFinishList) F(dkCmdBufReplayCmds) F(dkCmdBufSetBlendConst) F(dkCmdBufSetLineWidth) \
 	F(dkCmdBufSetPrimitiveRestart) F(dkCmdBufSetScissors) F(dkCmdBufSetStencil) F(dkCmdBufSetViewportSwizzles) \
 	F(dkCmdBufSetViewports) \
 	F(dkFenceWait) F(dkImageDescriptorInitialize) F(dkImageInitialize) F(dkImageLayoutGetAlignment) \
@@ -60,6 +60,7 @@
 #pragma weak dkCmdBufDraw
 #pragma weak dkCmdBufDrawIndexed
 #pragma weak dkCmdBufFinishList
+#pragma weak dkCmdBufReplayCmds
 #pragma weak dkCmdBufSetBlendConst
 #pragma weak dkCmdBufSetLineWidth
 #pragma weak dkCmdBufSetPrimitiveRestart

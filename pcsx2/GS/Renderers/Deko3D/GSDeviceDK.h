@@ -53,6 +53,22 @@ extern "C" {
 #define GS_DK_COMMAND_CHUNK_SIZE (16 * 1024)
 #endif
 
+/* deko3d keeps a list's pieces, 16 bytes each, in memory of its own that it
+ * takes by the kilobyte: room for 62, two of them a full barrier's.
+ * dkCmdBufClear puts the last kilobyte back into use and loses the others
+ * until the program ends (0.5.0's dk_cmdbuf.cpp). So a command buffer gets
+ * no more full barriers than leave room for the rest, and the draws after
+ * go on in the slot's next. */
+#ifndef GS_DK_SMALL
+#define GS_DK_DRAW_PARTS      8
+#define GS_DK_PART_BARRIERS   22
+#else
+#define GS_DK_DRAW_PARTS      4
+#define GS_DK_PART_BARRIERS   1
+#endif
+#define GS_DK_PART_SIZE       (GS_DK_COMMAND_CHUNK_SIZE / 4)
+#define GS_DK_SLOT_COMMANDS   (GS_DK_COMMAND_CHUNKS * GS_DK_COMMAND_CHUNK_SIZE + (GS_DK_DRAW_PARTS - 1) * GS_DK_PART_SIZE)
+
 /* The image descriptors: one for each texture there can be
  * (GS_TEXTURE_OBJECTS) and as many for those let go of that the GPU is
  * not done with */
@@ -74,7 +90,9 @@ extern "C" {
 typedef struct gs_dk_slot
 {
 	DkCmdBuf uploads; /* runs first */
-	DkCmdBuf draws;
+	DkCmdBuf draws[GS_DK_DRAW_PARTS]; /* in turn */
+	u32 part;                         /* the one recorded into */
+	u32 part_barriers;                /* full ones in it */
 	DkFence fence;
 	u32 chunks_used;
 	bool has_uploads;
@@ -140,6 +158,7 @@ typedef struct gs_device_dk
 	bool lost;
 
 	u32 epoch;
+	bool copied;    /* in the draws' list, since a full barrier */
 	u32 copy_epoch; /* moved on by the barriers that wait for copies too */
 
 	u16* free_descriptors;

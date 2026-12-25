@@ -15,7 +15,7 @@
 # frontend still has, alignments, and no memory block made during play.
 #
 # Then once more with the renderer built as the Switch 2 has it, and with
-# its rings, command memory and image
+# its rings, command memory, the barriers a command buffer gets and image
 # heap so small that it is always waiting for some (GS_DK_SMALL); and nothing is allocated during play, with
 # states taken and loaded as runahead does too.
 #

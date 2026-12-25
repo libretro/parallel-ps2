@@ -91,7 +91,8 @@ gs_device_dk* gs_dk_device(void)
 
 static DkCmdBuf dk_draws(gs_device_dk* dev)
 {
-	return dev->slots[dev->slot].draws;
+	const gs_dk_slot* slot = &dev->slots[dev->slot];
+	return slot->draws[slot->part];
 }
 
 /* A list ran out of command memory: the slot's next chunk. (There is one:
@@ -107,9 +108,28 @@ static void dk_add_command_memory(void* user, DkCmdBuf cmdbuf, size_t min_size)
 		return;
 	}
 	dkCmdBufAddMemory(cmdbuf, dev->host.mem,
-		dev->command_offset + (dev->slot * GS_DK_COMMAND_CHUNKS + slot->chunks_used) * GS_DK_COMMAND_CHUNK_SIZE,
+		dev->command_offset + dev->slot * GS_DK_SLOT_COMMANDS + slot->chunks_used * GS_DK_COMMAND_CHUNK_SIZE,
 		GS_DK_COMMAND_CHUNK_SIZE);
 	slot->chunks_used++;
+}
+
+/* The barrier that has the 3D engine wait for the copy engine as well: in
+ * the draws' next command buffer where this one has its share of them. What
+ * is set stays set, as the GPU runs the parts in turn. */
+static void dk_full_barrier(gs_device_dk* dev, u32 flags)
+{
+	gs_dk_slot* slot = &dev->slots[dev->slot];
+	if (slot->part_barriers >= GS_DK_PART_BARRIERS && slot->part + 1 < GS_DK_DRAW_PARTS)
+	{
+		dkCmdBufAddMemory(slot->draws[slot->part + 1], dev->host.mem,
+			dev->command_offset + dev->slot * GS_DK_SLOT_COMMANDS + GS_DK_COMMAND_CHUNKS * GS_DK_COMMAND_CHUNK_SIZE
+				+ slot->part * GS_DK_PART_SIZE, GS_DK_PART_SIZE);
+		slot->part++;
+		slot->part_barriers = 0;
+	}
+	dkCmdBufBarrier(slot->draws[slot->part], DkBarrier_Full, flags);
+	slot->part_barriers++;
+	dev->copied = false;
 }
 
 /* What the GPU has finished, asked of the fences oldest first, and given
@@ -138,12 +158,15 @@ static void dk_retire(gs_device_dk* dev)
 static void dk_begin_slot(gs_device_dk* dev)
 {
 	gs_dk_slot* slot = &dev->slots[dev->slot];
+	u32 i;
 	dkCmdBufClear(slot->uploads);
-	dkCmdBufClear(slot->draws);
+	for (i = 0; i <= slot->part; i++)
+		dkCmdBufClear(slot->draws[i]);
+	slot->part = slot->part_barriers = 0;
 	slot->chunks_used = 0;
 	slot->has_uploads = false;
 	dk_add_command_memory(dev, slot->uploads, 0);
-	dk_add_command_memory(dev, slot->draws, 0);
+	dk_add_command_memory(dev, slot->draws[0], 0);
 	dev->open = true;
 }
 
@@ -170,6 +193,7 @@ void gs_dk_wait(gs_device_dk* dev, u64 serial)
 void gs_dk_submit(gs_device_dk* dev)
 {
 	gs_dk_slot* slot = &dev->slots[dev->slot];
+	u32 i;
 	if (!dev->open)
 		return;
 
@@ -179,7 +203,16 @@ void gs_dk_submit(gs_device_dk* dev)
 		dkCmdBufBarrier(slot->uploads, DkBarrier_Full, DkInvalidateFlags_Image);
 		dkQueueSubmitCommands(dev->queue, dkCmdBufFinishList(slot->uploads));
 	}
-	dkQueueSubmitCommands(dev->queue, dkCmdBufFinishList(slot->draws));
+	/* the fence is the 3D engine's to signal, which does not wait for copies
+	 * by itself */
+	if (dev->copied)
+	{
+		dk_full_barrier(dev, DkInvalidateFlags_Image | DkInvalidateFlags_Zcull);
+		dev->copy_epoch++;
+		dev->epoch++;
+	}
+	for (i = 0; i <= slot->part; i++)
+		dkQueueSubmitCommands(dev->queue, dkCmdBufFinishList(slot->draws[i]));
 	/* (the GPU's cache written back: a readback is the CPU's to read, and a
 	 * frame another queue's) */
 	dkQueueSignalFence(dev->queue, &slot->fence, true);
@@ -210,10 +243,11 @@ void gs_dk_submit(gs_device_dk* dev)
 }
 
 /* Between passes, and between a draw's parts: a slot low on command
- * memory is submitted */
+ * memory, or on command buffers for it, is submitted */
 static void dk_check_commands(gs_device_dk* dev)
 {
-	if (dev->slots[dev->slot].chunks_used + DK_COMMAND_CHUNKS_KEPT > GS_DK_COMMAND_CHUNKS)
+	if (dev->slots[dev->slot].chunks_used + DK_COMMAND_CHUNKS_KEPT > GS_DK_COMMAND_CHUNKS
+		|| dev->slots[dev->slot].part + 1 >= GS_DK_DRAW_PARTS)
 		gs_dk_submit(dev);
 }
 
@@ -330,7 +364,7 @@ static void dk_barrier(gs_device_dk* dev, int wait)
 	 * a copy, which may have written one) */
 	if (wait == DK_WAIT_ALL)
 	{
-		dkCmdBufBarrier(dk_draws(dev), DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Zcull);
+		dk_full_barrier(dev, DkInvalidateFlags_Image | DkInvalidateFlags_Zcull);
 		dev->copy_epoch++;
 	}
 	else
@@ -360,7 +394,8 @@ DkCmdBuf gs_dk_begin_upload(gs_device_dk* dev, gs_texture_dk* t)
 	}
 	dk_barrier(dev, dk_before_copy(dev, t, true));
 	t->copied_epoch = dev->copy_epoch;
-	return slot->draws;
+	dev->copied     = true;
+	return dk_draws(dev);
 }
 
 DkCmdBuf gs_dk_begin_copy(gs_device_dk* dev, gs_texture_dk* src, gs_texture_dk* dst)
@@ -369,6 +404,7 @@ DkCmdBuf gs_dk_begin_copy(gs_device_dk* dev, gs_texture_dk* src, gs_texture_dk* 
 	dk_barrier(dev, dk_worse(dk_before_copy(dev, src, false), dk_before_copy(dev, dst, true)));
 	src->use_serial   = dev->serial;
 	src->source_epoch = dev->copy_epoch;
+	dev->copied       = true;
 	if (dst)
 	{
 		dst->use_serial   = dev->serial;
@@ -541,6 +577,24 @@ static void dk_set_blend_enable(gs_device_dk* dev, bool enable)
 	dkCmdBufBindColorState(dk_draws(dev), &s);
 }
 
+#ifndef __SWITCH2__
+/* deko3d (0.5.0 and before) gives the GPU the colour's destination factor
+ * for the alpha as well (dkCmdBufBindBlendStates, gpu_3d_state.cpp). Where
+ * they differ the register is written again: the 3D engine's
+ * IndependentBlend[0].FuncAlphaDst. A deko3d that has it right is given what
+ * it wrote already. */
+static void dk_fix_alpha_factor(DkCmdBuf cmd, const DkBlendState* s)
+{
+	const uint32_t factor = (uint32_t)s->dstAlphaBlendFactor;
+	uint32_t words[2];
+	if (s->dstAlphaBlendFactor == s->dstColorBlendFactor)
+		return;
+	words[0] = (1u << 29) | (1u << 16) | 0x786u;
+	words[1] = (factor & 0x1fu) | ((factor & 0x20u) ? 0xc000u : 0u);
+	dkCmdBufReplayCmds(cmd, words, 2);
+}
+#endif
+
 static void dk_set_blend_state(gs_device_dk* dev, const DkBlendState* s)
 {
 	dk_set_blend_enable(dev, true);
@@ -549,6 +603,9 @@ static void dk_set_blend_state(gs_device_dk* dev, const DkBlendState* s)
 	dev->bound.blend       = *s;
 	dev->bound.blend_valid = true;
 	dkCmdBufBindBlendState(dk_draws(dev), 0, s);
+#ifndef __SWITCH2__
+	dk_fix_alpha_factor(dk_draws(dev), s);
+#endif
 }
 
 /* The utility passes' blend: over, the target's alpha replaced */
@@ -1830,7 +1887,7 @@ static bool dk_make_shaders(gs_device_dk* dev, u32* scratch)
  * buffer is bound for both) */
 static bool dk_make_host_memory(gs_device_dk* dev)
 {
-	const u32 commands   = GS_DK_SLOTS * GS_DK_COMMAND_CHUNKS * GS_DK_COMMAND_CHUNK_SIZE;
+	const u32 commands   = GS_DK_SLOTS * GS_DK_SLOT_COMMANDS;
 	const u32 images     = commands;
 	const u32 samplers   = images + GS_DK_IMAGE_DESCRIPTORS * (u32)sizeof(DkImageDescriptor);
 	const u32 uniforms   = (samplers + GS_DK_SAMPLER_DESCRIPTORS * (u32)sizeof(DkSamplerDescriptor) + 0xFFFF) & ~0xFFFFu;
@@ -1912,7 +1969,7 @@ static bool dk_dev_create(gs_device* d)
 	gs_device_features* f                            = &dev->base.m_features;
 	DkQueueMaker queue_maker;
 	u32 scratch = 0;
-	u32 i;
+	u32 i, k;
 
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, (void**)&iface) || !iface)
 	{
@@ -1957,9 +2014,11 @@ static bool dk_dev_create(gs_device* d)
 		maker.userData        = dev;
 		maker.cbAddMem        = dk_add_command_memory;
 		dev->slots[i].uploads = dkCmdBufCreate(&maker);
-		dev->slots[i].draws   = dkCmdBufCreate(&maker);
-		if (!dev->slots[i].uploads || !dev->slots[i].draws)
+		if (!dev->slots[i].uploads)
 			return false;
+		for (k = 0; k < GS_DK_DRAW_PARTS; k++)
+			if (!(dev->slots[i].draws[k] = dkCmdBufCreate(&maker)))
+				return false;
 	}
 
 	gs_device_features_init(f);
@@ -1999,7 +2058,7 @@ static bool dk_dev_create(gs_device* d)
 static void dk_dev_destroy(gs_device* d)
 {
 	gs_device_dk* dev = DKD(d);
-	u32 i;
+	u32 i, k;
 	if (dev->queue)
 	{
 		/* What the frontend still has of ours is taken back first */
@@ -2023,8 +2082,9 @@ static void dk_dev_destroy(gs_device* d)
 	{
 		if (dev->slots[i].uploads)
 			dkCmdBufDestroy(dev->slots[i].uploads);
-		if (dev->slots[i].draws)
-			dkCmdBufDestroy(dev->slots[i].draws);
+		for (k = 0; k < GS_DK_DRAW_PARTS; k++)
+			if (dev->slots[i].draws[k])
+				dkCmdBufDestroy(dev->slots[i].draws[k]);
 	}
 	memset(dev->slots, 0, sizeof(dev->slots));
 	if (dev->queue)

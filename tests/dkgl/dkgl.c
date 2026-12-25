@@ -561,7 +561,10 @@ struct tag_DkCmdBuf
 	slice_t used[64];
 	uint32_t used_n;
 	uint32_t used_submitted;
+	uint32_t pieces; /* of deko3d's own memory, since the clear */
+	bool copied;     /* in the list being recorded, since a full barrier */
 };
+static bool s_copied; /* by the list submitted last, with no full barrier after */
 
 DkCmdBuf dkCmdBufCreate(DkCmdBufMaker const* m)
 {
@@ -582,6 +585,7 @@ void dkCmdBufAddMemory(DkCmdBuf b, DkMemBlock mem, uint32_t offset, uint32_t siz
 			"command memory given out again before submission %llu had finished", (unsigned long long)s_slices[i].serial);
 	b->mem_at   = at;
 	b->mem_left = size;
+	b->pieces++;
 	if (b->used_n < 64)
 	{
 		b->used[b->used_n].at   = at;
@@ -594,6 +598,7 @@ void dkCmdBufClear(DkCmdBuf b)
 {
 	b->n = b->lists = 0;
 	b->used_n = b->used_submitted = 0;
+	b->pieces = 0;
 	b->mem_left = 0;
 }
 
@@ -612,17 +617,24 @@ static cmd_t* add(DkCmdBuf b, op_t op, uint32_t words)
 	c = &b->c[b->n++];
 	memset(c, 0, sizeof(*c));
 	c->op = op;
+	if (op >= C_COPY_IMAGE)
+		b->copied = true;
 	return c;
 }
 
 /* (a list is the buffer and which of its lists) */
-typedef struct list { DkCmdBuf b; uint32_t from, to; } list_t;
+typedef struct list { DkCmdBuf b; uint32_t from, to; bool copied; } list_t;
 static list_t s_lists[256];
 static uint32_t s_list_at;
 
 DkCmdList dkCmdBufFinishList(DkCmdBuf b)
 {
 	list_t* l = &s_lists[s_list_at++ % 256];
+	/* 16 bytes each, and the list's first, entry and last */
+	b->pieces += 3;
+	CHECK(b->pieces <= 62, "%u pieces in a command buffer: dkCmdBufClear loses all but the last 62", b->pieces);
+	l->copied = b->copied;
+	b->copied = false;
 	l->b      = b;
 	l->from   = b->lists ? b->list_from[b->lists - 1] : 0;
 	l->to     = b->n;
@@ -636,6 +648,11 @@ void dkCmdBufBarrier(DkCmdBuf b, DkBarrier mode, uint32_t flags)
 	cmd_t* c = add(b, C_BARRIER, 8);
 	c->u.barrier.mode  = mode;
 	c->u.barrier.flags = flags;
+	if (mode == DkBarrier_Full)
+	{
+		b->copied  = false;
+		b->pieces += 2;
+	}
 }
 void dkCmdBufBindShaders(DkCmdBuf b, uint32_t stages, DkShader const* const s[], uint32_t n)
 {
@@ -724,10 +741,23 @@ STATE(dkCmdBufBindMultisampleState, C_MS, 20, DkMultisampleState, ms)
 STATE(dkCmdBufBindColorState, C_COLOR, 12, DkColorState, color)
 STATE(dkCmdBufBindColorWriteState, C_WRITE, 9, DkColorWriteState, write)
 STATE(dkCmdBufBindDepthStencilState, C_DEPTH, 20, DkDepthStencilState, depth)
+static DkBlendState b_blend;
 void dkCmdBufBindBlendStates(DkCmdBuf b, uint32_t id, DkBlendState const s[], uint32_t n)
 {
 	CHECK(id == 0 && n == 1, "a blend state for target %u", id);
-	add(b, C_BLEND, 8)->u.blend = s[0];
+	b_blend = s[0];
+#ifndef __SWITCH2__
+	/* deko3d 0.5.0's fault: the alpha gets the colour's destination factor */
+	b_blend.dstAlphaBlendFactor = s[0].dstColorBlendFactor;
+#endif
+	add(b, C_BLEND, 8)->u.blend = b_blend;
+}
+/* Only what puts that right: the 3D engine's IndependentBlend[0].FuncAlphaDst */
+void dkCmdBufReplayCmds(DkCmdBuf b, const uint32_t* words, uint32_t n)
+{
+	CHECK(n == 2 && words[0] == 0x20010786u, "%u words of commands replayed, the first %08x", n, words[0]);
+	b_blend.dstAlphaBlendFactor = (DkBlendFactor)((words[1] & 0x1fu) | ((words[1] & 0xc000u) ? 0x20u : 0u));
+	add(b, C_BLEND, 2)->u.blend = b_blend;
 }
 void dkCmdBufBindVtxAttribState(DkCmdBuf b, DkVtxAttribState const a[], uint32_t n)
 {
@@ -914,6 +944,7 @@ void dkQueueSignalFence(DkQueue o, DkFence* f, bool flush)
 {
 	fence_t* x = (fence_t*)f;
 	(void)o;
+	CHECK(!s_copied, "a fence behind copies with no full barrier between");
 	x->serial = ++s_signalled;
 	x->valid  = 1;
 	x->flush  = flush;
@@ -1414,6 +1445,7 @@ void dkQueueSubmitCommands(DkQueue o, DkCmdList list)
 	const list_t* l = (const list_t*)list;
 	uint32_t i;
 	(void)o;
+	s_copied = l->copied;
 	for (i = l->from; i < l->to; i++)
 		run(&l->b->c[i]);
 	/* its command memory is the GPU's until it has finished */
