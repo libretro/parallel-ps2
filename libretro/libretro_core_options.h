@@ -177,7 +177,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_ilink",
       "System > i.LINK Cable (Restart)",
       "i.LINK Cable (Restart)",
-      "Connects the i.LINK port to the other PlayStation 2 consoles that the frontend runs in the same session, for games with i.LINK multiplayer. Consoles on a cable each use memory cards of their own, from their save directory. Without such a session this does nothing.",
+      "Connects the i.LINK port to other PlayStation 2 consoles, for games with i.LINK multiplayer: those the frontend runs in the same session, or other players' over netplay with the frontend's Link Cable setting on. Consoles on a cable each use memory cards of their own, from their save directory. With neither this does nothing.",
       NULL,
       "system",
       {
@@ -191,7 +191,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "pcsx2_link_console",
       "System > i.LINK Console Number (Restart)",
       "i.LINK Console Number (Restart)",
-      "Games tell the consoles on an i.LINK cable apart by their i.LINK ID. 'Auto' makes each console's ID from its place on the cable. A number is only needed where the cable is plugged in after the game has started: give each console a different one.",
+      "Games tell the consoles on an i.LINK cable apart by their i.LINK ID. 'Auto' makes each console's ID from its place on the cable, or from the user's name before there is a cable. If two consoles still do not see each other, give each a different number.",
       NULL,
       "system",
       {

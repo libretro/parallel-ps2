@@ -880,6 +880,13 @@ static void check_variables(bool first_run)
 		var.value = NULL;
 		environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
 		FWsetIdNumber(var.value ? (u32)atoi(var.value) : 0); /* 0 for Auto */
+		{
+			const char* user = NULL;
+			const char* dir  = NULL;
+			environ_cb(RETRO_ENVIRONMENT_GET_USERNAME, &user);
+			environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir);
+			FWsetIdOwner(user, dir);
+		}
 
 		var.key = "pcsx2_fastcdvd";
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)

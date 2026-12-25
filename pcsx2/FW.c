@@ -172,6 +172,7 @@ static fw_room* s_room;
  * opens: a port on the frontend's link and no device of its own. */
 static int s_cabled;
 static u32 s_id_number;
+static u32 s_id_owner;
 
 static fw_device* s_next_dev;
 static fw_device* s_dev;
@@ -728,9 +729,19 @@ void FWsetIdNumber(u32 number)
 	s_id_number = number;
 }
 
+void FWsetIdOwner(const char* user, const char* dir)
+{
+	u32 h = 2166136261u;
+	for (; user && *user; user++)
+		h = (h ^ (u8)*user) * 16777619u;
+	for (; dir && *dir; dir++)
+		h = (h ^ (u8)*dir) * 16777619u;
+	s_id_owner = h;
+}
+
 void FWlinkId(u8 id[8])
 {
-	const u32 salt = s_cabled ? fw_cable_id_salt(s_id_number) : 0;
+	const u32 salt = s_cabled ? fw_cable_id_salt(s_id_number, s_id_owner) : 0;
 	id[3] ^= (u8)salt;
 	id[4] ^= (u8)(salt >> 8);
 	id[5] ^= (u8)(salt >> 16);

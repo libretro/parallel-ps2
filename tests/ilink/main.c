@@ -426,6 +426,7 @@ static void test_pht(void)
 	u32 w[600];
 	const fmsg* m;
 	unsigned n;
+	u32 i, k, bad = 0;
 
 	printf("block writes\n");
 	open_console(1, 2);
@@ -475,6 +476,52 @@ static void test_pht(void)
 	pht_block(2048, 512);
 	run(FW_BUS_HZ / 1000);
 	check(fe.outs == n + 4 && (FWread32(FW(0x20)) & 0x200), "four packets at once, complete");
+
+	/* As ILINK.IRX reads: the count in bytes, two requests of 64. */
+	FWwrite32(FW(0x20), 0xffffffffu);
+	FWwrite32(FW(0xc0), 0x80008000u);
+	n = fe.outs;
+	FWwrite32(FW(0x88), 0xffc00000u);
+	FWwrite32(FW(0x8c), 0x2000);
+	FWwrite32(FW(0x90), (0x3fu << 19) | (2u << 16) | 64);
+	FWwrite32(FW(0xa4), 128);
+	FWwrite32(FW(0x80), 0x28000u);
+	for (k = 0; k < 2; k++)
+	{
+		run(FW_BUS_HZ / 1000);
+		m = last_out(3, w);
+		bad |= !m || fe.outs != n + 1 + k || w[3] != 0xffc0fd50u || w[5] != 0x2000 + k * 64
+			|| w[6] != 64u << 16;
+		w[0] = 3; w[1] = 2; w[2] = 20;
+		w[3] = 0xffc1fd70u; w[4] = 0xffc00000u; w[5] = 0; w[6] = 64u << 16;
+		for (i = 0; i < 16; i++)
+			w[7 + i] = 0xcd000000u | (k << 8) | i;
+		words_in(fe.grant + 100, 0, w, 23);
+		run(FW_BUS_HZ / 500);
+		bad |= FWread32(FW(0xc0)) != (k + 1) * 64u << 16;
+	}
+	for (k = 0; k < 32; k++)
+		bad |= FWread32(FW(0xc8)) != (0xcd000000u | ((k / 16) << 8) | (k & 15));
+	check(!bad && (FWread32(FW(0x20)) & 0x201) == 0x201 && !FWread32(FW(0x54)),
+		"a read counted in bytes is in DBUF0, the block alone");
+
+	/* And answers one, header and all through DBUF1. */
+	n = fe.outs;
+	FWwrite32(FW(0x140), 0x8000u);
+	FWwrite32(FW(0x144), 0x00021570u);
+	FWwrite32(FW(0x144), 0xffc00000u);
+	FWwrite32(FW(0x144), 0);
+	FWwrite32(FW(0x144), 126u << 16);
+	for (i = 0; i < 32; i++)
+	{
+		bad |= fe.outs != n;
+		FWwrite32(FW(0x144), 0xef000000u | i);
+	}
+	run(FW_BUS_HZ / 1000);
+	m = last_out(3, w);
+	check(!bad && m && fe.outs == n + 1 && w[1] == 2 && w[2] == 36 && w[3] == 0xffc01570u && w[4] == 0xffc10000u
+			&& w[6] == 126u << 16 && w[38] == 0xef00001fu && !(FWread32(FW(0x140)) & 0x1fff),
+		"an answer through DBUF1 goes with its last quadlet");
 	close_console();
 }
 
@@ -636,6 +683,25 @@ static void test_id(void)
 	check(!memcmp(a, c, 8), "number 1 is the first place's");
 	FWsetIdNumber(0);
 	close_console();
+	/* Started before there is anything on the cable */
+	FWsetIdOwner("ann", "/saves");
+	open_console(-1, 0);
+	run(1000);
+	FWlinkId(memcpy(a, nvram, 8));
+	fe.self     = 0;
+	fe.count    = 2;
+	fe.topology = 1;
+	run(FW_BUS_HZ / 10);
+	FWlinkId(memcpy(c, nvram, 8));
+	close_console();
+	FWsetIdOwner("bob", "/saves");
+	open_console(-1, 0);
+	run(1000);
+	FWlinkId(memcpy(b, nvram, 8));
+	close_console();
+	FWsetIdOwner(NULL, NULL);
+	check(memcmp(a, b, 8) && memcmp(a, nvram, 8) && !memcmp(a, c, 8),
+		"a console alone has its owner's, and keeps it on a cable");
 	FWopen();
 	memcpy(c, nvram, 8);
 	FWlinkId(c);

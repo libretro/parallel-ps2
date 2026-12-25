@@ -60,6 +60,9 @@ void FWiopReset(void);
  * a game tells the others by theirs: on the cable each ID is changed by
  * the console's number, or by its place on the cable for number 0. */
 void FWsetIdNumber(u32 number);
+/* Whose console it is, for a number where no cable gives one: the user's
+ * name and the directory of their saves, either NULL. */
+void FWsetIdOwner(const char* user, const char* dir);
 void FWlinkId(u8 id[8]);
 
 /* One SPU2 output sample, for the device to mix into. */

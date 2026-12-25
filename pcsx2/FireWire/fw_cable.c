@@ -19,8 +19,10 @@
  *     quadlet with the speed in 18:16. URx says so. UTD and AckRcvd or
  *     AckMiss close the transmit.
  *   - PHT0 writes blocks: described once, fed through DBUF0 and cut into
- *     write requests. PHT1, set to receive, takes the other end's block
- *     writes into DBUF1 and acknowledges them complete.
+ *     write requests; and reads them, back out of DBUF0. PHT1, set to receive, takes the other end's block
+ *     writes into DBUF1 and acknowledges them complete. Sony's driver
+ *     also sends its longer answers to block reads through DBUF1, header
+ *     and all; their length says where they end.
  *   - The IOP's DMA channels 13 and 15 (iLinkman's use of them): 13 feeds
  *     PHT0 from RAM; with 15 armed to respond by itself, the other end's
  *     block writes into the window it gives land in RAM and its block
@@ -91,6 +93,7 @@ extern retro_log_printf_t log_cb;
 #define FWC_PHT1_CTRL      0x100u
 #define FWC_PHT1_DMA       0x138u
 #define FWC_DBUF1_LEVEL    0x140u
+#define FWC_DBUF1_TX       0x144u
 #define FWC_DBUF1_RX       0x148u
 
 #define INTR0_DRFR         0x00000001u
@@ -120,6 +123,7 @@ extern retro_log_printf_t log_cb;
 #define PHT_STATUS         0x000000ffu /* ack in 7:4, response code in 3:0 */
 #define PHT_PRBR           0x00000200u /* stopped by a bus reset           */
 #define PHT_PSTK           0x00000400u /* stopped                          */
+#define PHT_EBCNT          0x00008000u /* the count is of bytes            */
 #define PHT_EWREQ          0x00010000u
 #define PHT_ERREQ          0x00020000u
 #define PHT_EPCNT          0x00100000u /* the count is of packets, not bytes */
@@ -238,7 +242,7 @@ typedef struct fwc_state
 	u8  phy[16];
 	u8  phy_vendor[8]; /* page 1 of the PHY's paged registers */
 
-	fwc_fifo ubuf_rx, ubuf_tx, dbuf0_rx, dbuf1_rx, dbuf0_tx;
+	fwc_fifo ubuf_rx, ubuf_tx, dbuf0_rx, dbuf1_rx, dbuf0_tx, dbuf1_tx;
 
 	/* PHT0's block write, or read. */
 	struct
@@ -583,20 +587,20 @@ static u32 fwc_send_packet(u32 quads, u32 speed)
 	return ACK_PENDING;
 }
 
-static void fwc_transmit(void)
+static u32 fwc_transmit(fwc_fifo* f)
 {
 	u32* q  = fwc_packet + 3;
-	u32 n   = fwc.ubuf_tx.count;
+	u32 n   = f->count;
 	u32 ack = ACK_NONE;
 	u32 i, tcode;
 
 	if (n > FWC_PACKET_QUADS)
 		n = FWC_PACKET_QUADS;
 	for (i = 0; i < n; i++)
-		q[i] = fwc_fifo_pop(&fwc.ubuf_tx);
-	fwc_fifo_clear(&fwc.ubuf_tx);
+		q[i] = fwc_fifo_pop(f);
+	fwc_fifo_clear(f);
 	if (!n)
-		return;
+		return ACK_NONE;
 	tcode = (q[0] >> 4) & 0xf;
 	/* Streams and PHY packets have no destination and earn no ack; nothing
 	 * here listens to them. */
@@ -607,8 +611,26 @@ static void fwc_transmit(void)
 		q[1] = (FWC_REG(FWC_NODEID) & 0xffff0000u) | (q[1] & 0xffff);
 		ack  = fwc_send_packet(n, speed);
 	}
-	fwc_queue(fw_bus_clock() + FWC_TX_TICKS, FWC_EV_TX_DONE, ack);
+	return ack;
+}
+
+static void fwc_ubuf_transmit(void)
+{
+	if (!fwc.ubuf_tx.count)
+		return;
+	fwc_queue(fw_bus_clock() + FWC_TX_TICKS, FWC_EV_TX_DONE, fwc_transmit(&fwc.ubuf_tx));
 	fwc_schedule();
+}
+
+/* A quadlet into DBUF1: a block's packet goes when all of it is there. The
+ * controller has nothing to say about how it went. */
+static void fwc_dbuf1_transmit(u32 value)
+{
+	const fwc_fifo* f = &fwc.dbuf1_tx;
+	fwc_fifo_push(&fwc.dbuf1_tx, value);
+	if (f->count >= 4
+		&& f->count >= 4 + ((f->q[(f->head + 3) % FWC_FIFO_QUADS] >> 16) + 3) / 4)
+		fwc_transmit(&fwc.dbuf1_tx);
 }
 
 static void fwc_tx_done(u32 ack)
@@ -836,8 +858,22 @@ static int fwc_packet_in(u32* q, u32 n, u32 speed)
 		return 1; /* not for this node */
 	if (fwc_pht_awaits(q, n))
 	{
-		/* What a read brought is the driver's, out of the UBUF. */
-		if (fwc.pht.reads)
+		/* What a read brought: counted in bytes, how Sony's driver reads,
+		 * the block alone is in DBUF0, one request's after the other's.
+		 * iLinkman's, counted in packets, comes whole out of the UBUF. */
+		if (fwc.pht.reads && (FWC_REG(FWC_PHT0_CTRL) & PHT_EBCNT))
+		{
+			if (!((q[1] >> 12) & 0xf) && n > 4)
+			{
+				u32 i;
+				if (fwc.dbuf0_rx.count + n - 4 > FWC_FIFO_QUADS)
+					return 0;
+				for (i = 4; i < n; i++)
+					fwc_fifo_push(&fwc.dbuf0_rx, q[i]);
+				fwc_raise(INTR0_DRFR, 0);
+			}
+		}
+		else if (fwc.pht.reads)
 		{
 			if (!fwc_fifo_take_packet(&fwc.ubuf_rx, q, n, speed))
 				return 0;
@@ -1121,6 +1157,7 @@ void fw_cable_power_on(void)
 	fwc_fifo_clear(&fwc.dbuf0_rx);
 	fwc_fifo_clear(&fwc.dbuf1_rx);
 	fwc_fifo_clear(&fwc.dbuf0_tx);
+	fwc_fifo_clear(&fwc.dbuf1_tx);
 
 	/* The PHY has done a bus reset of its own by now: the node has an ID,
 	 * and Sony's driver waits for the bit that says so. */
@@ -1183,12 +1220,13 @@ void fw_cable_dma(void)
 	fwc_pht_step();
 }
 
-u32 fw_cable_id_salt(u32 number)
+u32 fw_cable_id_salt(u32 number, u32 owner)
 {
 	/* The first place this console had when its ID was asked for: an ID
-	 * does not change under a game that has read it. */
-	if (!fwc.id_place && fwc_cabled())
-		fwc.id_place = (u32)fwc.self + 1;
+	 * does not change under a game that has read it. One on no cable yet,
+	 * as before another console joins over a network, goes by its owner. */
+	if (!fwc.id_place)
+		fwc.id_place = fwc_cabled() ? (u32)fwc.self + 1 : owner ? owner | 0x100u : 0;
 	return (number ? number : fwc.id_place) * 2654435761u;
 }
 
@@ -1227,7 +1265,7 @@ u32 fw_cable_read32(u32 offset)
 		case FWC_DBUF0_LEVEL:
 			return ((fwc.dbuf0_rx.count * 4) << 16) | (fwc.dbuf0_tx.count * 4);
 		case FWC_DBUF1_LEVEL:
-			return (fwc.dbuf1_rx.count * 4) << 16;
+			return ((fwc.dbuf1_rx.count * 4) << 16) | (fwc.dbuf1_tx.count * 4);
 		case FWC_DBUF0_RX:
 			return fwc_fifo_pop(&fwc.dbuf0_rx);
 		case FWC_DBUF1_RX:
@@ -1291,7 +1329,7 @@ void fw_cable_write32(u32 offset, u32 value)
 			break;
 		case FWC_UBUF_TXLAST:
 			fwc_fifo_push(&fwc.ubuf_tx, value);
-			fwc_transmit();
+			fwc_ubuf_transmit();
 			break;
 		case FWC_UBUF_TXCLEAR:
 			fwc_fifo_clear(&fwc.ubuf_tx);
@@ -1310,7 +1348,10 @@ void fw_cable_write32(u32 offset, u32 value)
 			was = fwc_pht1_receives();
 			FWC_REG(offset) = value & ~PHT_RST;
 			if (value & PHT_RST)
+			{
 				fwc_fifo_clear(&fwc.dbuf1_rx);
+				fwc_fifo_clear(&fwc.dbuf1_tx);
+			}
 			/* The others tell the ack of their writes from it. */
 			if (fwc_pht1_receives() != was)
 				fwc_announce();
@@ -1328,6 +1369,11 @@ void fw_cable_write32(u32 offset, u32 value)
 		case FWC_DBUF1_LEVEL:
 			if (value & DBUF_RESET_RX)
 				fwc_fifo_clear(&fwc.dbuf1_rx);
+			if (value & DBUF_RESET_TX)
+				fwc_fifo_clear(&fwc.dbuf1_tx);
+			break;
+		case FWC_DBUF1_TX:
+			fwc_dbuf1_transmit(value);
 			break;
 		case FWC_POWER:
 			break;
@@ -1362,9 +1408,10 @@ static u32 fwc_saved(const u8* src, size_t offset)
 
 int fw_cable_state_check(const u8* src)
 {
-	static const size_t fifos[5] = {
+	static const size_t fifos[6] = {
 		offsetof(fwc_state, ubuf_rx), offsetof(fwc_state, ubuf_tx), offsetof(fwc_state, dbuf0_rx),
-		offsetof(fwc_state, dbuf1_rx), offsetof(fwc_state, dbuf0_tx)
+		offsetof(fwc_state, dbuf1_rx), offsetof(fwc_state, dbuf0_tx),
+		offsetof(fwc_state, dbuf1_tx)
 	};
 	const u32 events = FWC_SAVED(events);
 	const u32 nodes  = FWC_SAVED(nodes);
@@ -1372,7 +1419,7 @@ int fw_cable_state_check(const u8* src)
 	u8 seen[FWC_EVENTS];
 	u32 i;
 
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 6; i++)
 		if (fwc_saved(src, fifos[i] + offsetof(fwc_fifo, head)) >= FWC_FIFO_QUADS
 			|| fwc_saved(src, fifos[i] + offsetof(fwc_fifo, count)) > FWC_FIFO_QUADS)
 			return 0;

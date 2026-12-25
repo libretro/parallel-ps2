@@ -31,9 +31,9 @@ void fw_cable_dma(void);
 void fw_cable_interrupt(void);
 
 /* The number to tell this console's i.LINK ID from the others' by; number
- * is the one the user gave, zero for its place on the cable. Zero for the
- * ID as it is. */
-u32  fw_cable_id_salt(u32 number);
+ * is the one the user gave, zero for its place on the cable or, with none
+ * there, one made from owner. Zero for the ID as it is. */
+u32  fw_cable_id_salt(u32 number, u32 owner);
 
 /* ---- for fw_bus.c, the EE parked ----------------------------------- */
 
