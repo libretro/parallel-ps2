@@ -712,6 +712,12 @@ void FWinterrupt(void)
 		service_device();
 }
 
+void FWdmaStart(void)
+{
+	if (s_cabled)
+		fw_cable_dma();
+}
+
 int FWcabled(void)
 {
 	return s_cabled;

@@ -8,7 +8,8 @@
 # (pcsx2_libretro.so at the top of the tree, or LRPS2_CORE), a RetroArch
 # checkout for its link harness (LRPS2_RETROARCH), and a clang that makes
 # MIPS code with lld for the guest image (guest.c, start.S), which is its
-# own BIOS. Two consoles (ilink.scn) and three (three.scn) each run six
+# own BIOS. Two consoles (ilink.scn, and dma.scn with the blocks moved by
+# DMA) and three (three.scn) each run six
 # times, as the harness's "make proof" does: the same frames, sound and
 # states whichever console runs first, and from a state taken with packets
 # on the cable, in a new process and in the running one.
@@ -55,14 +56,18 @@ fi
 MIPS="--target=mipsel-none-elf -march=mips1 -mabi=32 -mno-abicalls -fno-pic -G0 -ffreestanding -nostdlib"
 BIOS="$OBJ/sys/pcsx2/bios"
 mkdir -p "$BIOS"
-"$MIPSCC" $MIPS -std=gnu89 -Wall -Wextra -O2 -fno-builtin -c "$DIR/guest.c" -o "$OBJ/guest.elfo" 2>"$OBJ/warn" \
-	|| { cat "$OBJ/warn"; exit 1; }
 "$MIPSCC" $MIPS -c "$DIR/start.S" -o "$OBJ/start.elfo" 2>/dev/null
-ld.lld -m elf32ltsmip --oformat binary -T "$DIR/guest.ld" -o "$OBJ/guest.bin" "$OBJ/start.elfo" "$OBJ/guest.elfo"
-# A 4 MiB image, as a BIOS is.
-dd if=/dev/zero of="$BIOS/lrps2_ilink.bin" bs=1048576 count=4 2>/dev/null
-dd if="$OBJ/guest.bin" of="$BIOS/lrps2_ilink.bin" conv=notrunc 2>/dev/null
-for scn in ilink three; do
+# 4 MiB images, as a BIOS is: the blocks by the processor, and by DMA.
+for image in ilink ilink_dma; do
+	DEFS=
+	[ $image = ilink_dma ] && DEFS=-DGUEST_DMA
+	"$MIPSCC" $MIPS $DEFS -std=gnu89 -Wall -Wextra -O2 -fno-builtin -c "$DIR/guest.c" -o "$OBJ/guest.elfo" 2>"$OBJ/warn" \
+		|| { cat "$OBJ/warn"; exit 1; }
+	ld.lld -m elf32ltsmip --oformat binary -T "$DIR/guest.ld" -o "$OBJ/guest.bin" "$OBJ/start.elfo" "$OBJ/guest.elfo"
+	dd if=/dev/zero of="$BIOS/lrps2_$image.bin" bs=1048576 count=4 2>/dev/null
+	dd if="$OBJ/guest.bin" of="$BIOS/lrps2_$image.bin" conv=notrunc 2>/dev/null
+done
+for scn in ilink three dma; do
 	# (its own make: neither this script's compiler nor its jobs)
 	if ! env -u MAKEFLAGS -u MAKELEVEL CC=cc make -C "$HARNESS" proof PROOF="$DIR/$scn.scn" \
 			BUILD_DIR="$OBJ/harness" BIND="ps2=$CORE sys=$OBJ/sys" >"$OBJ/log" 2>&1; then

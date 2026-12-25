@@ -48,6 +48,9 @@ int  FWcabled(void);
 u32  FWreadNarrow(u32 addr);
 void FWwriteNarrow(u32 addr, u32 value, u32 mask);
 
+/* The IOP has started a DMA channel of the controller's (IopHwWrite.c). */
+void FWdmaStart(void);
+
 /* The IOP event the device or the cable scheduled (IopEvt_FW). */
 void FWinterrupt(void);
 /* The IOP was reset, and its pending events with it. */

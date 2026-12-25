@@ -7,7 +7,12 @@
  *
  * A round: read the first quadlet of every other node's configuration ROM
  * until it answers, write it GUEST_BLOCKS blocks of 512 bytes, then a
- * quadlet that says so, and take the same from it, checking every word. */
+ * quadlet that says so, and take the same from it, checking every word.
+ *
+ * With GUEST_DMA the blocks go as the ps2sdk's iLinkman moves them: out of
+ * RAM by DMA channel 13, and into the other's RAM by its channel 15,
+ * which tells the IOP nothing; they are checked there after the quadlet.
+ * Then the other's own blocks are read back out of its RAM by PHT0. */
 
 typedef unsigned int  u32;
 typedef unsigned char u8;
@@ -32,6 +37,14 @@ enum
 
 static volatile u32* const res = RESULTS;
 
+#ifdef GUEST_DMA
+#define DMAC(reg)     (*(volatile u32*)(0xbf800000 + (reg)))
+/* The blocks from each node, and the ones this one lends out to read. */
+#define INBOX(from)   ((volatile u32*)(0xa0040000 + (from) * 0x20000))
+#define LENT          0x000c0000u
+#define LENT_BLOCKS   8u
+#endif
+
 /* In RAM, zeroed by start.S. */
 extern struct
 {
@@ -40,6 +53,7 @@ extern struct
 	volatile u32 pht_done, pht_failed;
 	volatile u32 got[MAX_NODES];      /* blocks from each node this generation  */
 	volatile u32 finished[MAX_NODES]; /* and whether it has said that was all   */
+	volatile u32 read_ok, read_bad;
 	u32 block[BLOCK_WORDS];
 } g;
 
@@ -78,6 +92,13 @@ static void arm_phts(void)
 	FW(0x80)  = 1u << 21;
 	FW(0x100) = 1u << 21;
 	FW(0x84)  = 0x320;
+#ifdef GUEST_DMA
+	DMAC(0x158c) = 0;
+	DMAC(0x15cc) = 0x80000200u;            /* 15: responds by itself */
+	DMAC(0x15d4) = DMAC(0x15dc) = 0x800;
+	DMAC(0x15d8) = DMAC(0x15e0) = 0x200000;
+	FW(0xb8)  = FW(0x138) = 0x001d0000u;   /* little endian, on      */
+#endif
 	FW(0x100) = 0x00401000u;
 }
 
@@ -113,7 +134,7 @@ static void ubuf_packet(void)
 			break;
 		else
 			q[n++] = FW(0x50);
-	(void)FW(0x50); /* the speed */
+	(void)FW(0x50); /* the speed, or a block's first word */
 	from = (q[0] >> 16) & 0x3f;
 	switch (tcode)
 	{
@@ -133,6 +154,23 @@ static void ubuf_packet(void)
 			g.response_value = q[2];
 			g.response++;
 			break;
+#ifdef GUEST_DMA
+		case 7: /* a block read: q has the length and the first word is next */
+		{
+			const u32 block = g.response_code;
+			u32 i, bad = 0;
+			(void)q;
+			for (i = 1; i < BLOCK_WORDS; i++)
+				if (FW(0x50) != pattern(from, 15, block, i))
+					bad = 1;
+			(void)FW(0x50);
+			if (bad)
+				g.read_bad++;
+			else
+				g.read_ok++;
+			break;
+		}
+#endif
 		default:
 			fail(0x101);
 			break;
@@ -282,12 +320,21 @@ static int write_block(u32 generation, u32 to, u32 block)
 		g.block[i] = pattern(g.node, to, block, i);
 	irq_off();
 	FW(0x88) = ((0xffc0u | to) << 16) | 0x0000u;
-	FW(0x8c) = block << 9;
 	FW(0x90) = (0x3fu << 19) | (2u << 16) | 512u;
+#ifdef GUEST_DMA
+	FW(0x8c) = ((u32)INBOX(g.node) & 0x1fffff) + (block << 9);
+	FW(0xa4) = 1;
+	FW(0x80) = 0x00110000u; /* EWREQ, EPCNT */
+	DMAC(0x1580) = (u32)g.block & 0x1fffffff;
+	DMAC(0x1584) = 512;
+	DMAC(0x158c) = 0x01000200u;
+#else
+	FW(0x8c) = block << 9;
 	FW(0xa4) = 512u;
 	FW(0x80) = 0x00018000u; /* EWREQ, EBCNT */
 	for (i = 0; i < BLOCK_WORDS; i++)
 		FW(0xc4) = g.block[i];
+#endif
 	irq_on();
 	for (spins = 0; spins < 200000; spins++)
 	{
@@ -299,11 +346,62 @@ static int write_block(u32 generation, u32 to, u32 block)
 	return 0;
 }
 
+#ifdef GUEST_DMA
+/* The other's lent block out of its RAM. */
+static int read_block(u32 generation, u32 to, u32 block)
+{
+	const u32 done = g.pht_done, failed = g.pht_failed, ok = g.read_ok, bad = g.read_bad;
+	u32 spins;
+	irq_off();
+	g.response_code = block;
+	FW(0x88) = (0xffc0u | to) << 16;
+	FW(0x8c) = LENT + (block << 9);
+	FW(0x90) = (0x3fu << 19) | (2u << 16) | 512u;
+	FW(0xa4) = 1;
+	FW(0x80) = 0x00120000u; /* ERREQ, EPCNT */
+	irq_on();
+	for (spins = 0; spins < 200000; spins++)
+	{
+		if (g.pht_done != done && g.read_ok != ok)
+			return 1;
+		if (g.pht_failed != failed || g.read_bad != bad || g.generation != generation)
+			return 0;
+	}
+	return 0;
+}
+
+static void lend_blocks(void)
+{
+	volatile u32* lent = (volatile u32*)(0xa0000000u | LENT);
+	u32 i;
+	for (i = 0; i < LENT_BLOCKS * BLOCK_WORDS; i++)
+		lent[i] = pattern(g.node, 15, i / BLOCK_WORDS, i % BLOCK_WORDS);
+}
+
+static void check_inbox(u32 from)
+{
+	u32 i;
+	for (i = 0; i < GUEST_BLOCKS * BLOCK_WORDS; i++)
+	{
+		if (INBOX(from)[i] != pattern(from, g.node, i / BLOCK_WORDS, i % BLOCK_WORDS))
+		{
+			fail(0x500);
+			return;
+		}
+		INBOX(from)[i] = 0;
+	}
+	res[R_BLOCKS] += GUEST_BLOCKS;
+}
+#endif
+
 /* Zero when a bus reset ended it. */
 static int round_of_traffic(u32 generation)
 {
 	const u32 nodes = g.nodes, self = g.node;
 	u32 to, block, q[4];
+#ifdef GUEST_DMA
+	lend_blocks();
+#endif
 
 	for (to = 0; to < nodes; to++)
 	{
@@ -342,6 +440,16 @@ static int round_of_traffic(u32 generation)
 				fail(0x402);
 				return 0;
 			}
+#ifdef GUEST_DMA
+	for (block = 0; block < LENT_BLOCKS; block++)
+		for (to = 0; to < nodes; to++)
+			if (to != self && !read_block(generation, to, block))
+			{
+				if (g.generation == generation)
+					fail(0x501);
+				return 0;
+			}
+#endif
 	for (to = 0; to < nodes; to++)
 	{
 		if (to == self)
@@ -364,8 +472,12 @@ static int round_of_traffic(u32 generation)
 		while (!g.finished[to])
 			if (g.generation != generation)
 				return 0;
+#ifdef GUEST_DMA
+		check_inbox(to);
+#else
 		if (g.got[to] != GUEST_BLOCKS)
 			fail(0x404);
+#endif
 	}
 	return 1;
 }

@@ -60,6 +60,7 @@ void* __wrap_realloc(void* p, size_t n) { s_allocs += s_counting; return __real_
 psxRegisters psxRegs;
 static IopVM_MemoryAllocMess s_iop;
 IopVM_MemoryAllocMess* iopMem = &s_iop;
+u8 iopHw[PS2MEM_IOP_HARDWARE];
 s64 PSXCLK = 36864000;
 static int s_irqs;
 static int s_event_set;

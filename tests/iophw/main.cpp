@@ -125,6 +125,7 @@ void mdecWrite1(u32 v) { answer(0x83, v, 0); }
 
 u32 FWread32(u32 a) { return answer(0x90, a, 0); }
 int FWcabled(void) { return 0; }
+void FWdmaStart(void) { }
 u32 FWreadNarrow(u32 a) { return answer(0x93, a, 0); }
 void FWwriteNarrow(u32 a, u32 v, u32 m) { (void)m; answer(0x94, a, v); }
 void FWwrite32(u32 a, u32 v) { answer(0x91, a, v); }

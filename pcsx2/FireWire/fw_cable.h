@@ -24,6 +24,9 @@ void fw_cable_write32(u32 offset, u32 value);
 /* The register word at offset with nothing read out of a FIFO. */
 u32  fw_cable_peek32(u32 offset);
 
+/* The IOP has written a control register of DMA channel 13. */
+void fw_cable_dma(void);
+
 /* The IOP event that meets the bus and does what has come due. */
 void fw_cable_interrupt(void);
 

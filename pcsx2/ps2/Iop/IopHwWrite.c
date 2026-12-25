@@ -392,6 +392,11 @@ static __fi void _HwWrite_16or32_Page1( u32 addr, u32 val, int size )
 			}
 			break;
 
+			mcase(0x1f80158c):	/* DMA13 CHCR -- i.LINK, out */
+				_HwStore_16or32( addr, val, size );
+				FWdmaStart();
+			break;
+
 			/* ------------------------------------------------------------------------ */
 			/* Legacy GPU  emulation */
 

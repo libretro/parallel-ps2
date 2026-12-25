@@ -34,8 +34,12 @@
 
 PCSX2_ALIGN(16) psxRegisters psxRegs;
 static R3000Acpu s_cpu;
+static unsigned s_cleared;
+static void cpu_clear(u32 addr, u32 size) { (void)addr; s_cleared += size; }
 R3000Acpu* psxCpu = &s_cpu;
-IopVM_MemoryAllocMess* iopMem;
+static IopVM_MemoryAllocMess s_iop;
+IopVM_MemoryAllocMess* iopMem = &s_iop;
+u8 iopHw[PS2MEM_IOP_HARDWARE];
 u32 ps2_exposed_iop_ram = 0x200000;
 static unsigned s_irqs;
 static unsigned s_warnings;
@@ -474,6 +478,97 @@ static void test_pht(void)
 	close_console();
 }
 
+#define DMA(off) (*(u32*)&iopHw[0x1580 + (off)])
+
+/* A block write or read of the other console's, n quadlets. */
+static void block_in(u32 tcode, u32 offset, u32 bytes, u32 quads)
+{
+	u32 w[3 + 4 + 16], i;
+	w[0] = 3; w[1] = 2; w[2] = 4 + quads;
+	w[3] = 0xffc10100u | (9u << 10) | (tcode << 4);
+	w[4] = 0xffc00000u; w[5] = offset; w[6] = bytes << 16;
+	for (i = 0; i < quads; i++)
+		w[7 + i] = 0x01020304u + i;
+	words_in(fe.grant + 100, 0, w, 7 + quads);
+	run(FW_BUS_HZ / 500);
+}
+
+static void test_dma(void)
+{
+	static const u8 le[8] = {4, 3, 2, 1, 5, 3, 2, 1}, be[8] = {1, 2, 3, 4, 1, 2, 3, 5};
+	u32 w[600];
+	u8* ram = s_iop.Main;
+	const fmsg* m;
+	unsigned n;
+
+	printf("the DMA channels\n");
+	memset(iopHw, 0, sizeof(iopHw));
+	open_console(1, 2);
+	peer_state(0, 3);
+	driver_up(1);
+	DMA(0x4c) = 0x80000200u;
+	DMA(0x54) = 0x800; DMA(0x58) = 0x1000;
+	DMA(0x5c) = 0x2000; DMA(0x60) = 0x3000;
+	FWwrite32(FW(0x138), 0x001d0000u);
+	s_cleared = 0;
+	block_in(1, 0x2000, 8, 2);
+	check(s_cleared == 2, "code compiled from where it lands is dropped");
+	check(!memcmp(ram + 0x2000, le, 8) && !FWread32(FW(0x54)) && !(FWread32(FW(0x140)) >> 16),
+		"a write in the window lands in RAM and nowhere else");
+	memset(ram + 0x2ff0, 0xee, 32);
+	block_in(1, 0x2ff8, 8, 2);
+	check(!memcmp(ram + 0x2ff8, le, 8) && ram[0x3000] == 0xee, "up to its last byte");
+	block_in(1, 0x2ff9, 8, 2);
+	check(ram[0x3000] == 0xee && FWread32(FW(0x54)) == 7, "one past it is the driver's");
+	FWwrite32(FW(0x4c), 0);
+	block_in(1, 0x1fff, 8, 2);
+	block_in(1, 0xfffffffcu, 8, 2);
+	check(FWread32(FW(0x54)) == 14 && !ram[0x1fff], "and so is one before it, or over the end of memory");
+	FWwrite32(FW(0x4c), 0);
+	memset(ram + 0x2100, 0xee, 64);
+	block_in(1, 0x2100, 64, 2);
+	check(!memcmp(ram + 0x2100, le, 8) && ram[0x2108] == 0xee, "a length past the packet writes what came");
+	FWwrite32(FW(0x138), 0x000d0000u);
+	block_in(1, 0x2000, 8, 2);
+	check(!memcmp(ram + 0x2000, be, 8), "big endian when it is set so");
+
+	n = fe.outs;
+	memcpy(ram + 0x800, be, 8);
+	block_in(5, 0x800, 8, 0);
+	m = last_out(3, w);
+	check(m && fe.outs == n + 1 && w[2] == 6 && w[3] == 0xffc02570u && w[4] == 0xffc10000u && w[6] == 8u << 16
+			&& w[7] == 0x01020304u && w[8] == 0x01020305u,
+		"a read in its window is answered");
+	n = fe.outs;
+	block_in(5, 0xffc, 8, 0);
+	check(fe.outs == n && FWread32(FW(0x54)) == 5, "one past it is the driver's");
+	DMA(0x4c) = 0;
+	FWwrite32(FW(0x4c), 0);
+	block_in(1, 0x2000, 8, 2);
+	check(FWread32(FW(0x140)) >> 16 == 28, "with the channel off a write is in DBUF1");
+
+	FWwrite32(FW(0x20), 0xffffffffu);
+	FWwrite32(FW(0xb8), 0x001d0000u);
+	FWwrite32(FW(0x88), 0xffc00000u);
+	FWwrite32(FW(0x8c), 0x2000);
+	FWwrite32(FW(0x90), (0x3fu << 19) | (2u << 16) | 8);
+	FWwrite32(FW(0xa4), 2);
+	FWwrite32(FW(0x80), 0x110000u);
+	n = fe.outs;
+	memcpy(ram + 0x5000, le, 8);
+	DMA(0x00) = 0x5000; DMA(0x04) = 8; DMA(0x0c) = 0x01000200u;
+	FWdmaStart();
+	run(FW_BUS_HZ / 1000);
+	m = last_out(3, w);
+	check(m && fe.outs == n + 1 && w[7] == 0x01020304u && !(DMA(0x0c) & 0x01000000u) && !(FWread32(FW(0x20)) & 0x200),
+		"channel 13 feeds PHT0, and has ended");
+	DMA(0x00) = 0x5000; DMA(0x04) = 8; DMA(0x0c) = 0x01000200u;
+	FWdmaStart();
+	run(FW_BUS_HZ / 1000);
+	check(fe.outs == n + 2 && (FWread32(FW(0x20)) & 0x200), "the second packet ends the count of two");
+	close_console();
+}
+
 static void test_burst(void)
 {
 	u32 w[3 + 4 + 128], i, k, bad = 0;
@@ -604,10 +699,12 @@ static void test_state(void)
 
 int main(void)
 {
+	s_cpu.Clear = cpu_clear;
 	test_stub();
 	test_alone();
 	test_bus_and_packets();
 	test_pht();
+	test_dma();
 	test_burst();
 	test_id();
 	test_state();
