@@ -172,6 +172,10 @@ struct pad_input
 	u8  analog[12];
 	u8  keys[RETROK_LAST / 8 + 1];
 	u8  mouse_buttons;
+	/* The light gun: its buttons by their RETRO_DEVICE_ID_LIGHTGUN_ ids,
+	 * IS_OFFSCREEN among them, and its aim across the picture. */
+	u32 gun_buttons;
+	s16 gun_x, gun_y;
 	/* Counts the presses of the analog_combo; each one the EE has not
 	 * seen yet is a press of the ANALOG button. */
 	u8  analog_toggles;
@@ -218,6 +222,7 @@ static u32 pad_for_port(unsigned port)
 void pad_input_latch(void)
 {
 	unsigned port;
+	USBLatchPortDevices();
 	for (port = 0; port < NUM_CONTROLLER_PORTS; port++)
 	{
 		const int mx = pad_live[port].mouse_x + pad_staged[port].mouse_x;
@@ -242,6 +247,9 @@ static int16_t pad_latched_input(unsigned port, unsigned device, unsigned index,
 	in = &pad_live[pad];
 	if (device == RETRO_DEVICE_KEYBOARD)
 		return id < RETROK_LAST && ((in->keys[id >> 3] >> (id & 7)) & 1);
+	if (device == RETRO_DEVICE_LIGHTGUN)
+		return id == RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X ? in->gun_x
+			: id == RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y ? in->gun_y : (int16_t)((in->gun_buttons >> id) & 1);
 	if (device != RETRO_DEVICE_MOUSE)
 		return 0;
 	switch (id)
@@ -432,6 +440,23 @@ static const struct retro_input_descriptor s_all_desc[] = {
 };
 #define DESC_PER_PORT 20 /* entries JOY_DESC adds */
 
+#define GUN_DESC(port) \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER,    "Gun Trigger" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD,     "Gun Shot Off the Screen" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_A,      "Gun A" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_B,      "Gun B" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_C,      "Gun C" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START,      "Gun Start" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SELECT,     "Gun Select" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP,    "Gun D-Pad Up" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT, "Gun D-Pad Right" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN,  "Gun D-Pad Down" }, \
+		{ port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT,  "Gun D-Pad Left" }
+
+/* The GunCon 2 on either USB port */
+static const struct retro_input_descriptor s_gun_desc[] = { GUN_DESC(0), GUN_DESC(1) };
+#define GUN_DESCS (sizeof(s_gun_desc) / sizeof(s_gun_desc[0]))
+
 void pad_input_init(void)
 {
 	static const struct retro_controller_description port_devices[] = {
@@ -439,6 +464,7 @@ void pad_input_init(void)
 		{ "USB Keyboard", RETRO_DEVICE_KEYBOARD },
 		{ "USB Mouse", RETRO_DEVICE_MOUSE },
 		{ "USB Keyboard + Mouse", RETRO_DEVICE_KEYBOARD_AND_MOUSE },
+		{ "USB GunCon 2", RETRO_DEVICE_LIGHTGUN },
 		{ NULL, 0 }
 	};
 	/* The PS2 has two USB ports; a multitap slot takes only a pad. */
@@ -456,7 +482,7 @@ void pad_input_init(void)
 	 * copied from the full tables each time, then terminated, so a load
 	 * with fewer ports leaves the full tables whole for the next. */
 	static struct retro_controller_info ports[NUM_CONTROLLER_PORTS + 1];
-	static struct retro_input_descriptor desc[NUM_CONTROLLER_PORTS * DESC_PER_PORT + 1];
+	static struct retro_input_descriptor desc[NUM_CONTROLLER_PORTS * DESC_PER_PORT + GUN_DESCS + 1];
 	unsigned nports;
 
 	pad_read_multitap_option();
@@ -464,7 +490,8 @@ void pad_input_init(void)
 	memcpy(ports, all_ports, nports * sizeof(ports[0]));
 	memset(&ports[nports], 0, sizeof(ports[0]));
 	memcpy(desc, s_all_desc, nports * DESC_PER_PORT * sizeof(desc[0]));
-	memset(&desc[nports * DESC_PER_PORT], 0, sizeof(desc[0]));
+	memcpy(&desc[nports * DESC_PER_PORT], s_gun_desc, sizeof(s_gun_desc));
+	memset(&desc[nports * DESC_PER_PORT + GUN_DESCS], 0, sizeof(desc[0]));
 
 	environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble);
 	environ_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*)ports);
@@ -479,7 +506,10 @@ void pad_input_shutdown(void)
 	unsigned pad;
 	memset(pad_staged, 0, sizeof(pad_staged));
 	for (pad = 0; pad < NUM_CONTROLLER_PORTS; pad++)
-		pad_staged[pad].buttons = 0xFFFFFFFF;
+	{
+		pad_staged[pad].buttons     = 0xFFFFFFFF;
+		pad_staged[pad].gun_buttons = 1u << RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN;
+	}
 	pad_input_latch();
 }
 
@@ -562,6 +592,17 @@ void pad_input_update(void)
 				| (input_cb(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE) ? 4 : 0));
 		}
 
+		if (pad_type[port] == RETRO_DEVICE_LIGHTGUN)
+		{
+			unsigned id;
+			pad_staged[pad].gun_x = input_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+			pad_staged[pad].gun_y = input_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
+			pad_staged[pad].gun_buttons = 0;
+			for (id = RETRO_DEVICE_ID_LIGHTGUN_TRIGGER; id <= RETRO_DEVICE_ID_LIGHTGUN_RELOAD; id++)
+				if (id != RETRO_DEVICE_ID_LIGHTGUN_PAUSE && input_cb(port, RETRO_DEVICE_LIGHTGUN, 0, id))
+					pad_staged[pad].gun_buttons |= 1u << id;
+		}
+
 		pad_staged[pad].buttons = new_button_mask;
 		pad_staged[pad].lx      = new_lx;
 		pad_staged[pad].ly      = new_ly;
@@ -633,6 +674,12 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
 				/* USB HID mouse coexists with the DualShock on this slot. */
 				s_pad_type_name[port] = "DualShock2";
 				USBSetPortDevice(port, USB_DEV_MOUSE, port);
+				break;
+			case RETRO_DEVICE_LIGHTGUN:
+				/* The gun is a USB device too; the pad stays, as games take
+				 * their menus from either. */
+				s_pad_type_name[port] = "DualShock2";
+				USBSetPortDevice(port, USB_DEV_GUNCON2, port);
 				break;
 			case RETRO_DEVICE_KEYBOARD_AND_MOUSE:
 				/* Keyboard + mouse together claim both USB ports (kbd on 0,

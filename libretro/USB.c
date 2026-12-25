@@ -23,6 +23,7 @@
 #include "../pcsx2/USB/usb-eyetoy/eyetoy.h"
 #include "../pcsx2/USB/usb-python2/usb-python2.h"
 #include "../pcsx2/USB/usb-perfect-pool/ppcam.h"
+#include "../pcsx2/USB/usb-guncon2/guncon2.h"
 #include "../pcsx2/USB/libretro-usb/desc.h"
 #include "../pcsx2/USB/libretro-usb/usb-state.h"
 
@@ -42,8 +43,18 @@ static OHCIState* s_qemu_ohci   = NULL;
 static s64        s_usb_clocks  = 0;
 static s64        s_usb_remaining = 0;
 
-static int        s_port_device[USB_NUM_PORTS] = { USB_DEV_NONE, USB_DEV_NONE };
-static unsigned   s_input_port[USB_NUM_PORTS]  = { 0, 1 };
+/* The device chosen for each port and the frontend port it reads: as the
+ * frontend's thread last set them, as USBLatchPortDevices handed them to
+ * the EE's, and the device that is plugged in. */
+static int        s_chosen_device[USB_NUM_PORTS] = { USB_DEV_NONE, USB_DEV_NONE };
+static unsigned   s_chosen_input[USB_NUM_PORTS]  = { 0, 1 };
+static int        s_port_device[USB_NUM_PORTS]   = { USB_DEV_NONE, USB_DEV_NONE };
+static unsigned   s_input_port[USB_NUM_PORTS]    = { 0, 1 };
+static int        s_port_plugged[USB_NUM_PORTS]  = { USB_DEV_NONE, USB_DEV_NONE };
+/* After one is pulled the port stays empty this many cycles, so the guest
+ * sees it go before the next comes. */
+static s64        s_port_empty[USB_NUM_PORTS];
+#define USB_REPLUG_CYCLES (PSXCLK / 5)
 static int        s_camera      = USB_CAMERA_NONE;
 static int        s_camera_port = -1;
 static int        s_python2_port = -1;
@@ -55,15 +66,27 @@ static USBDevice* s_usb_device[USB_NUM_PORTS]  = { NULL, NULL };
 
 
 /* Set the device type for a USB port and which frontend controller port it
- * reads input from. Takes effect on the next USBopen()/USBreset(). For most
- * cases input_port == port; the combined keyboard+mouse selection routes both
- * USB ports to the same frontend port. */
+ * reads input from. It is plugged in at the next USBasync() after a
+ * USBLatchPortDevices(): a frontend says what is in its ports after it has
+ * loaded the content, with the machine already on, and may change it at any
+ * time. For most cases input_port == port; the combined keyboard+mouse
+ * selection routes both USB ports to the same frontend port. */
 void USBSetPortDevice(unsigned port, int device, unsigned input_port)
 {
 	if (port < USB_NUM_PORTS)
 	{
-		s_port_device[port] = device;
-		s_input_port[port]  = input_port;
+		s_chosen_device[port] = device;
+		s_chosen_input[port]  = input_port;
+	}
+}
+
+void USBLatchPortDevices(void)
+{
+	unsigned port;
+	for (port = 0; port < USB_NUM_PORTS; port++)
+	{
+		s_port_device[port] = s_chosen_device[port];
+		s_input_port[port]  = s_chosen_input[port];
 	}
 }
 
@@ -72,10 +95,17 @@ void USBSetPerfectPool(bool on)
 	s_ppool = on;
 }
 
+/* The controller's ports count from the console's second: Time Crisis 2
+ * takes a gun in its port 0 for player 2's. A Python 2 and Perfect Pool
+ * name theirs as the controller has them. */
+static bool USBPortsAsNumbered(void)
+{
+	return s_ppool || usb_python2_has_config();
+}
+
 static OHCIPort* GetOHCIPort(u32 port)
 {
-	const u32 rhport = (port < s_qemu_ohci->num_ports) ? port : 0;
-	return &s_qemu_ohci->rhport[rhport];
+	return &s_qemu_ohci->rhport[USBPortsAsNumbered() ? port : USB_NUM_PORTS - 1 - port];
 }
 
 void USBSetCamera(int camera)
@@ -126,17 +156,34 @@ static void USBCreateDevice(u32 port)
 		case USB_DEV_MOUSE:
 			dev = usb_hid_create_mouse(port);
 			break;
+		case USB_DEV_GUNCON2:
+			dev = usb_guncon2_create();
+			if (dev)
+				log_cb(RETRO_LOG_INFO, "USB: GunCon 2 in port %u\n", (unsigned)port + 1);
+			break;
 		default:
 			return;
 	}
 	if (dev)
+	{
 		USBAttachDevice(port, dev);
+		s_port_plugged[port] = s_port_device[port];
+	}
+}
+
+static void USBPlugCamera(u32 port)
+{
+	USBDevice* dev = usb_eyetoy_create(
+		s_camera == USB_CAMERA_EYETOY ? USB_EYETOY_MODEL_EYETOY : USB_EYETOY_MODEL_OV511P);
+	if (!dev)
+		return;
+	USBAttachDevice(port, dev);
+	s_camera_port = (int)port;
 }
 
 static void USBCreateCamera(void)
 {
 	u32 port;
-	USBDevice* dev;
 
 	s_camera_port = -1;
 	if (s_camera == USB_CAMERA_NONE || s_ppool)
@@ -148,12 +195,7 @@ static void USBCreateCamera(void)
 		log_cb(RETRO_LOG_WARN, "USB: no free port for the camera\n");
 		return;
 	}
-	dev = usb_eyetoy_create(
-		s_camera == USB_CAMERA_EYETOY ? USB_EYETOY_MODEL_EYETOY : USB_EYETOY_MODEL_OV511P);
-	if (!dev)
-		return;
-	USBAttachDevice(port, dev);
-	s_camera_port = (int)port;
+	USBPlugCamera(port);
 }
 
 static void USBDestroyDevice(u32 port)
@@ -165,6 +207,7 @@ static void USBDestroyDevice(u32 port)
 		dev->klass.unrealize(dev);
 	GetOHCIPort(port)->port.dev = NULL;
 	s_usb_device[port] = NULL;
+	s_port_plugged[port] = USB_DEV_NONE;
 	if ((int)port == s_python2_port)
 		s_python2_port = -1;
 	if ((int)port == s_ppcam_port)
@@ -200,6 +243,8 @@ bool USBopen(void)
 	s_usb_remaining  = 0;
 	g_usb_last_cycle = 0;
 
+	USBLatchPortDevices();
+	memset(s_port_empty, 0, sizeof(s_port_empty));
 	for (port = 0; port < USB_NUM_PORTS; port++)
 		USBCreateDevice(port);
 	USBCreateCamera();
@@ -234,16 +279,53 @@ void USBreset(void)
 		USBDestroyDevice(port);
 
 	ohci_hard_reset(s_qemu_ohci);
+	memset(s_port_empty, 0, sizeof(s_port_empty));
 
 	for (port = 0; port < USB_NUM_PORTS; port++)
 		USBCreateDevice(port);
 	USBCreateCamera();
 }
 
+/* Pulls what is no longer chosen and plugs in what is. A camera, which is
+ * in whatever port was free, gives way and takes another. */
+static void USBReplug(u32 cycles)
+{
+	u32 port;
+	if (s_ppool)
+		return;
+	for (port = 0; port < USB_NUM_PORTS; port++)
+	{
+		if (s_port_empty[port] > 0)
+			s_port_empty[port] -= cycles;
+		if ((int)port == s_python2_port || s_port_plugged[port] == s_port_device[port])
+			continue;
+		if (s_usb_device[port])
+		{
+			const bool camera = (int)port == s_camera_port;
+			usb_detach(&GetOHCIPort(port)->port);
+			USBDestroyDevice(port);
+			if (camera)
+				s_camera_port = -1;
+			s_port_empty[port] = USB_REPLUG_CYCLES;
+		}
+		else if (s_port_empty[port] <= 0)
+			USBCreateDevice(port);
+	}
+	if (s_camera != USB_CAMERA_NONE && s_camera_port < 0)
+		for (port = 0; port < USB_NUM_PORTS; port++)
+			if (!s_usb_device[port] && s_port_device[port] == USB_DEV_NONE && s_port_empty[port] <= 0)
+			{
+				USBPlugCamera(port);
+				break;
+			}
+}
+
 void USBasync(u32 cycles)
 {
 	if (!s_qemu_ohci)
 		return;
+
+	USBReplug(cycles);
 
 	/* Pump one frame of frontend keyboard/mouse input into attached HID
 	 * devices before advancing the controller. */
@@ -258,6 +340,8 @@ void USBasync(u32 cycles)
 				usb_python2_update(s_usb_device[port], input_cb);
 			else if ((int)port == s_trackball_port)
 				usb_hid_update(s_usb_device[port], input_cb, 0);
+			else if (s_port_plugged[port] == USB_DEV_GUNCON2)
+				usb_guncon2_update(s_usb_device[port], input_cb, s_input_port[port]);
 			else
 				usb_hid_update(s_usb_device[port], input_cb, s_input_port[port]);
 		}
@@ -296,7 +380,9 @@ void USBasync(u32 cycles)
 #define USB_STATE_SLOT    8192
 #define USB_STATE_EXTRA   (USB_STATE_OHCI + USB_NUM_PORTS * USB_STATE_SLOT)
 #define USB_STATE_SIZE    (USB_STATE_EXTRA + (s_ppool ? USB_PPCAM_RAM_SIZE : 0) + 16)
-#define USB_STATE_VERSION 1
+/* 2: the ports the console's way round. A block of 1 has its devices in
+ * each other's ports, unless they are as numbered. */
+#define USB_STATE_VERSION 2
 #define USB_STATE_MAGIC   "LRPS2USB"
 
 enum UsbStateKind
@@ -308,7 +394,8 @@ enum UsbStateKind
 	USB_KIND_CAPTURE_EYE,
 	USB_KIND_PYTHON2,
 	USB_KIND_TRACKBALL,
-	USB_KIND_PPCAM
+	USB_KIND_PPCAM,
+	USB_KIND_GUNCON2
 };
 
 static u32 USBPortKind(u32 port)
@@ -323,7 +410,9 @@ static u32 USBPortKind(u32 port)
 		return USB_KIND_TRACKBALL;
 	if ((int)port == s_ppcam_port)
 		return USB_KIND_PPCAM;
-	return s_port_device[port] == USB_DEV_KEYBOARD ? USB_KIND_KEYBOARD : USB_KIND_MOUSE;
+	if (s_port_plugged[port] == USB_DEV_GUNCON2)
+		return USB_KIND_GUNCON2;
+	return s_port_plugged[port] == USB_DEV_KEYBOARD ? USB_KIND_KEYBOARD : USB_KIND_MOUSE;
 }
 
 static void USBFreezeOHCI(UsbState* st)
@@ -433,6 +522,8 @@ static void USBFreezePort(u32 port, u32 kind, UsbState* st, UsbState* extra)
 		usb_python2_freeze(dev, st);
 	else if (kind == USB_KIND_PPCAM)
 		usb_ppcam_freeze(dev, st, extra);
+	else if (kind == USB_KIND_GUNCON2)
+		usb_guncon2_freeze(dev, st);
 	else
 		usb_hid_freeze(dev, st);
 }
@@ -446,7 +537,8 @@ static const u8* USBStateFind(const void* state, size_t size)
 		return NULL;
 	memcpy(&block_size, end - 16, 4);
 	memcpy(&version, end - 12, 4);
-	if (memcmp(end - 8, USB_STATE_MAGIC, 8) || block_size != USB_STATE_SIZE || version != USB_STATE_VERSION)
+	if (memcmp(end - 8, USB_STATE_MAGIC, 8) || block_size != USB_STATE_SIZE
+		|| version < 1 || version > USB_STATE_VERSION)
 		return NULL;
 	return end - USB_STATE_SIZE;
 }
@@ -512,11 +604,13 @@ void USBStateRead(const void* state, size_t size)
 {
 	const u8* p = USBStateFind(state, size);
 	UsbState st, slot, extra;
-	u32 port, kind;
+	u32 port, kind, version = USB_STATE_VERSION;
 
 	if (!s_qemu_ohci)
 		return;
-	if (!p)
+	if (p)
+		memcpy(&version, p + USB_STATE_SIZE - 12, 4);
+	if (!p || (version == 1 && !USBPortsAsNumbered()))
 	{
 		USBreset();
 		return;

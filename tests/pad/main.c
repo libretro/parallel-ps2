@@ -18,6 +18,7 @@ Pcsx2Config EmuConfig;
 static bool env(unsigned cmd, void* data) { (void)cmd; (void)data; return false; }
 retro_environment_t environ_cb = env;
 void USBSetPortDevice(unsigned port, int device, unsigned input_port) { (void)port; (void)device; (void)input_port; }
+void USBLatchPortDevices(void) { }
 void sioConvertPadToPortAndSlot(u32 index, u32* port, u32* slot)
 {
 	if (index > 4) { *port = 1; *slot = index - 4; }

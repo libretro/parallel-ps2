@@ -20,6 +20,10 @@ void usbIrq(int cycles);
 /* The frontend's input_state callback. PAD.cpp */
 retro_input_state_t PADGetInputStateCallback(void);
 
+/* The running game's serial, "" before there is one; the EE's thread, or
+ * with it paused. VMManager.c */
+const char* vm_game_serial(void);
+
 /* The controller's clock, in IOP cycles. USB.c */
 s64 usb_get_clock(void);
 int usb_get_ticks_per_second(void);

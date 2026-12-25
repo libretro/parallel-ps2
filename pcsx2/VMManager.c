@@ -66,6 +66,7 @@
 #include "R5900.h"
 #include "SPU2/spu2.h"
 #include "USB/USB.h"
+#include "USB/usb-host.h"
 #include "Vif_Unpack.h"
 #include "PAD/PADsio.h"
 #include "Sio.h"
@@ -154,6 +155,11 @@ static u32 s_patches_crc;
 static char s_game_serial[64];
 static char s_elf_override[PCSX2_PATH_MAX];
 static u32 s_active_game_fixes = 0;
+
+const char* vm_game_serial(void)
+{
+	return s_game_serial;
+}
 /* The cheat archives, as read: kept from the first load to the VM's
  * end, so a reload of the patches reads neither again. */
 static u8* s_widescreen_cheats_data;

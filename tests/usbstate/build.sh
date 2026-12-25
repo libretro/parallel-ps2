@@ -22,7 +22,7 @@ USBC="$ROOT/libretro/USB.c \
   $U/libretro-usb/hid.c \
   $U/libretro-usb/usb-hid.c $U/libretro-usb/usb-ohci.c $U/libretro-usb/ohci_dma.c \
   $U/usb-python2/p2io.c $U/usb-python2/usb-python2.c \
-  $U/usb-perfect-pool/ppcam.c \
+  $U/usb-perfect-pool/ppcam.c $U/usb-guncon2/guncon2.c \
   $U/usb-eyetoy/cam-frame.c $U/usb-eyetoy/cam-jpeg.c $U/usb-eyetoy/eyetoy-frontend.c \
   $U/usb-eyetoy/jo_mpeg.c $U/usb-eyetoy/usb-eyetoy-webcam.c"
 CXXSRC="$DIR/main.cpp"

@@ -23,6 +23,7 @@
 
 #include "libretro.h"
 
+#include <vector>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +66,7 @@ static int16_t RETRO_CALLCONV stub_input(unsigned port, unsigned device, unsigne
 		return s_stick[id];
 	return 0;
 }
+extern "C" const char* vm_game_serial(void) { return "SLUS-20219"; }
 retro_input_state_t PADGetInputStateCallback(void)
 {
 	return stub_input;
@@ -447,6 +449,48 @@ int main()
 		check(mouse && usb_desc_set_config(mouse, 1) == 0 && mouse->config && mouse->ninterfaces == 1
 				&& mouse->ifaces[0] && mouse->ifaces[0]->neps == 1,
 			"the mouse's configuration: one interface, one endpoint");
+	}
+	/* Another device chosen while running: the mouse is a mouse until it is
+	 * pulled, the guest sees the port empty, then the gun is in. */
+	USBSetPortDevice(0, USB_DEV_GUNCON2, 0);
+	{
+		std::vector<u8> block(USBStateSize());
+		auto kind = [&]() {
+			u32 k;
+			USBStateWrite(block.data());
+			memcpy(&k, block.data() + 10240, 4);
+			return k;
+		};
+		USBasync(1000);
+		check(kind() == 2, "a gun chosen does not make the mouse one");
+		USBLatchPortDevices();
+		USBwrite32(0x1f801658, 0x001f0000);
+		USBasync(1000);
+		check(kind() == 0 && (USBread32(0x1f801658) & 0x10001) == 0x10000, "the mouse is pulled");
+		USBwrite32(0x1f801658, 0x001f0000);
+		for (int i = 0; i < 100 && kind() == 0; i++)
+			USBasync(100000);
+		check(kind() == 8 && (USBread32(0x1f801658) & 0x10001) == 0x10001, "then the gun is plugged in");
+		USBStateRead(block.data(), block.size());
+		check(USBGetPortDevice(0) != NULL, "and its state loads");
+		USBreset();
+		check(kind() == 8, "a reset keeps it");
+		/* The Capture Eye had port 2: it gives it up to a keyboard, and
+		 * comes back when a port is free. */
+		USBSetPortDevice(1, USB_DEV_KEYBOARD, 1);
+		USBLatchPortDevices();
+		for (int i = 0; i < 100; i++)
+			USBasync(100000);
+		u32 k1;
+		kind();
+		memcpy(&k1, block.data() + 10240 + 8192, 4);
+		check(k1 == 1, "a keyboard takes the camera's port");
+		USBSetPortDevice(0, USB_DEV_NONE, 0);
+		USBLatchPortDevices();
+		for (int i = 0; i < 100; i++)
+			USBasync(100000);
+		check(kind() == 4, "which goes in the port that comes free");
+		USBSetPortDevice(1, USB_DEV_NONE, 1);
 	}
 	USBclose();
 	eyetoy_frontend_unload();

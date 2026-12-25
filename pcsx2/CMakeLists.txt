@@ -1018,6 +1018,7 @@ set(pcsx2USBSources
 	USB/usb-python2/py2desc.c
 	USB/usb-python2/usb-python2.c
 	USB/usb-perfect-pool/ppcam.c
+	USB/usb-guncon2/guncon2.c
 	FireWire/fatimg.c
 	FireWire/fw_bus.c
 	FireWire/fw_cable.c
@@ -1044,6 +1045,7 @@ set(pcsx2USBHeaders
 	USB/usb-python2/py2desc.h
 	USB/usb-python2/usb-python2.h
 	USB/usb-perfect-pool/ppcam.h
+	USB/usb-guncon2/guncon2.h
 	FireWire/fatimg.h
 	FireWire/fw_device.h
 	FireWire/fw_bus.h
