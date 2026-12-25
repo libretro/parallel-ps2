@@ -1,0 +1,45 @@
+# Two consoles on an i.LINK cable run the guest image (guest.c). Each bus
+# reset starts a round of block writes and requests each way, every word of
+# it checked. The cable is pulled and plugged back, a save is taken inside
+# the round that follows, and console 1 is reset.
+# Words at 0x180000, 1572864: the magic, rounds, errors, nodes, this node,
+# blocks taken, bus resets, seconds of the cycle timer, the i.LINK ID (2),
+# packets missed, where the first error was.
+console 0 core=ps2 warm=1
+console 1 core=ps2 warm=1
+system sys
+option 0 pcsx2_bios lrps2_ilink.bin
+option 0 pcsx2_renderer Software (SW)
+option 0 pcsx2_fastboot disabled
+option 1 pcsx2_bios lrps2_ilink.bin
+option 1 pcsx2_renderer Software (SW)
+option 1 pcsx2_fastboot disabled
+0 cable 0:0 1:0
+90 expect 0 system 1572868 1
+90 expect 0 system 1572872 0
+90 expect 0 system 1572876 2
+90 expect 0 system 1572880 0
+90 expect 1 system 1572868 1
+90 expect 1 system 1572872 0
+90 expect 1 system 1572876 2
+90 expect 1 system 1572880 1
+100 uncable 0:0
+110 expect 0 system 1572876 1
+110 expect 1 system 1572876 1
+120 cable 0:0 1:0
+121 save mid
+121 checkpoint in_flight
+170 expect 0 system 1572868 2
+170 expect 0 system 1572872 0
+170 expect 0 system 1572876 2
+170 expect 1 system 1572868 2
+170 expect 1 system 1572872 0
+170 expect 1 system 1572876 2
+180 reset 1
+270 expect 0 system 1572868 3
+270 expect 0 system 1572872 0
+270 expect 0 system 1572880 0
+270 expect 1 system 1572868 1
+270 expect 1 system 1572872 0
+270 expect 1 system 1572880 1
+280 end

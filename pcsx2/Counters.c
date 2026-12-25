@@ -238,7 +238,7 @@ void rcntInit(void)
  * is the fallback. */
 #define BIOS_REGION_EUROPE  2
 #define BIOS_REGION_OCEANIA 3
-static bool BootRegionIsPAL(void)
+bool rcntBootIsPAL(void)
 {
 	const int disc_region = cdvdGetDiscRegion();
 	if (disc_region >= 0)
@@ -387,7 +387,7 @@ u32 GetVerticalFrequencyMilliHz(void)
 			/* SetGsCrt hasn't executed yet: seed from the boot region so
 			 * pre-init cycle math is computed against the rate the BIOS
 			 * would have programmed. */
-			return BootRegionIsPAL() ? DEFAULT_FRAME_RATE_PAL_MHZ : DEFAULT_FRAME_RATE_NTSC_MHZ;
+			return rcntBootIsPAL() ? DEFAULT_FRAME_RATE_PAL_MHZ : DEFAULT_FRAME_RATE_NTSC_MHZ;
 		case GS_VIDEOMODE_SDTV_480P:
 		{
 			const u32 rate = emu_config_rr5_progressive_framerate_mhz();
@@ -442,7 +442,7 @@ void UpdateVSyncRate(bool force)
 				total_scanlines = SCANLINES_TOTAL_1080;
 				break;
 			case GS_VIDEOMODE_UNINITIALIZED: /* SYSCALL instruction hasn't executed yet, give some temporary values. */
-				if (BootRegionIsPAL())
+				if (rcntBootIsPAL())
 					total_scanlines = gsIsInterlaced ? SCANLINES_TOTAL_PAL_I : SCANLINES_TOTAL_PAL_NI;
 				else
 					total_scanlines = gsIsInterlaced ? SCANLINES_TOTAL_NTSC_I : SCANLINES_TOTAL_NTSC_NI;

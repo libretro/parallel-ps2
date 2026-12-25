@@ -32,15 +32,16 @@ case "$("$CC" -dumpmachine 2>/dev/null)" in
 	*linux*|*mingw*)
 		[ -z "$SANFLAGS" ] && DEFS="-DP1IO_COUNT_ALLOCS" && COUNT="-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc" ;;
 esac
-for src in "$ROOT/pcsx2/FW.c" "$DIR/main.c"; do
+for src in "$ROOT/pcsx2/FW.c" "$ROOT/pcsx2/FireWire/fw_bus.c" "$ROOT/pcsx2/FireWire/fw_cable.c" \
+	"$DIR/main.c"; do
 	"$CC" $GNU89 -O2 -g $SANFLAGS $DEFS $INC -c "$src" -o "$OBJ/$(basename "$src" .c).o"
 done
-for src in streams/file_stream.c vfs/vfs_implementation.c file/file_path.c file/file_path_io.c \
+for src in rthreads/retro_eventcount.c rthreads/rthreads.c streams/file_stream.c vfs/vfs_implementation.c file/file_path.c file/file_path_io.c \
 	compat/compat_strl.c compat/compat_posix_string.c compat/fopen_utf8.c encodings/encoding_utf.c \
 	string/stdstring.c string/rstrtod.c time/rtime.c; do
-	"$CC" -std=gnu99 -O2 -g -w $SANFLAGS -I$LC/include -c "$LC/$src" -o "$OBJ/lc_$(basename "$src" .c).o"
+	"$CC" -std=gnu99 -O2 -g -w $SANFLAGS -DHAVE_THREADS -I$LC/include -c "$LC/$src" -o "$OBJ/lc_$(basename "$src" .c).o"
 done
-"$CC" $SANFLAGS $COUNT -o "$DIR/p1io_test$EXE" "$OBJ"/*.o
+"$CC" $SANFLAGS $COUNT -o "$DIR/p1io_test$EXE" "$OBJ"/*.o -lpthread
 rm -rf "$OBJ"
 cd "$DIR"
 "./p1io_test$EXE"

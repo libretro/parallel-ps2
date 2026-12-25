@@ -1,0 +1,34 @@
+# Three consoles on one i.LINK bus: each writes to and answers both others.
+# Words at 0x180000, 1572864: the magic, rounds, errors, nodes, this node,
+# blocks taken, bus resets, seconds of the cycle timer, the i.LINK ID (2),
+# packets missed, where the first error was.
+console 0 core=ps2 warm=1
+console 1 core=ps2 warm=1
+console 2 core=ps2 warm=1
+system sys
+option 0 pcsx2_bios lrps2_ilink.bin
+option 0 pcsx2_renderer Software (SW)
+option 0 pcsx2_fastboot disabled
+option 1 pcsx2_bios lrps2_ilink.bin
+option 1 pcsx2_renderer Software (SW)
+option 1 pcsx2_fastboot disabled
+option 2 pcsx2_bios lrps2_ilink.bin
+option 2 pcsx2_renderer Software (SW)
+option 2 pcsx2_fastboot disabled
+0 cable 0:0 1:0
+0 cable 1:0 2:0
+6 save mid
+6 checkpoint in_flight
+130 expect 0 system 1572868 1
+130 expect 0 system 1572872 0
+130 expect 0 system 1572876 3
+130 expect 0 system 1572880 0
+130 expect 1 system 1572868 1
+130 expect 1 system 1572872 0
+130 expect 1 system 1572876 3
+130 expect 1 system 1572880 1
+130 expect 2 system 1572868 1
+130 expect 2 system 1572872 0
+130 expect 2 system 1572876 3
+130 expect 2 system 1572880 2
+140 end

@@ -1019,6 +1019,8 @@ set(pcsx2USBSources
 	USB/usb-python2/usb-python2.c
 	USB/usb-perfect-pool/ppcam.c
 	FireWire/fatimg.c
+	FireWire/fw_bus.c
+	FireWire/fw_cable.c
 	FireWire/p1io.c
 	FireWire/py1desc.c
 	USB/usb-eyetoy/cam-frame.c
@@ -1044,6 +1046,8 @@ set(pcsx2USBHeaders
 	USB/usb-perfect-pool/ppcam.h
 	FireWire/fatimg.h
 	FireWire/fw_device.h
+	FireWire/fw_bus.h
+	FireWire/fw_cable.h
 	FireWire/p1io.h
 	FireWire/py1desc.h
 	USB/usb-eyetoy/cam-frame.h

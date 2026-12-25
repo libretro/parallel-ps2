@@ -28,6 +28,8 @@
 #include "R3000A.h"
 #include "MemoryTypes.h"
 #include "IopMem.h"
+#include "FireWire/fw_bus.h"
+#include "FireWire/fw_cable.h"
 
 extern retro_log_printf_t log_cb;
 
@@ -165,6 +167,11 @@ typedef struct fw_room
 	u32 payload[UBUF_TX_QUADS];
 } fw_room;
 static fw_room* s_room;
+
+/* Other consoles on the cable (FireWire/fw_cable.h), decided as the VM
+ * opens: a port on the frontend's link and no device of its own. */
+static int s_cabled;
+static u32 s_id_number;
 
 static fw_device* s_next_dev;
 static fw_device* s_dev;
@@ -636,7 +643,12 @@ void FWopen(void)
 	memset(fwregs, 0, sizeof(fwregs));
 	s_dev = s_next_dev;
 	if (!s_dev)
+	{
+		s_cabled = fw_bus_attached();
+		if (s_cabled)
+			fw_cable_open();
 		return;
+	}
 	s_link = (fw_link*)calloc(1, sizeof(fw_link));
 	s_pend = (u8*)malloc(PEND_BYTES);
 	s_room = (fw_room*)malloc(sizeof(fw_room));
@@ -664,14 +676,20 @@ void FWclose(void)
 	free(s_link);
 	free(s_pend);
 	free(s_room);
-	s_link = NULL;
-	s_pend = NULL;
-	s_room = NULL;
-	s_dev  = NULL;
+	s_link   = NULL;
+	s_pend   = NULL;
+	s_room   = NULL;
+	s_dev    = NULL;
+	s_cabled = 0;
 }
 
 void FWreset(void)
 {
+	if (s_cabled)
+	{
+		fw_cable_power_on();
+		return;
+	}
 	if (!s_link)
 		return;
 	reset_link();
@@ -680,9 +698,36 @@ void FWreset(void)
 	bus_reset();
 }
 
+void FWiopReset(void)
+{
+	if (s_cabled)
+		fw_cable_iop_reset();
+}
+
 void FWinterrupt(void)
 {
-	service_device();
+	if (s_cabled)
+		fw_cable_interrupt();
+	else
+		service_device();
+}
+
+int FWcabled(void)
+{
+	return s_cabled;
+}
+
+void FWsetIdNumber(u32 number)
+{
+	s_id_number = number;
+}
+
+void FWlinkId(u8 id[8])
+{
+	const u32 salt = s_cabled ? fw_cable_id_salt(s_id_number) : 0;
+	id[3] ^= (u8)salt;
+	id[4] ^= (u8)(salt >> 8);
+	id[5] ^= (u8)(salt >> 16);
 }
 
 void FWmixSubboardAudio(s32* left, s32* right)
@@ -796,6 +841,8 @@ static void stub_write32(u32 addr, u32 value)
 
 u32 FWread32(u32 addr)
 {
+	if (s_cabled)
+		return fw_cable_read32(addr - FW_BASE);
 	if (!s_link)
 		return stub_read32(addr);
 
@@ -823,8 +870,30 @@ u32 FWread32(u32 addr)
 	}
 }
 
+u32 FWreadNarrow(u32 addr)
+{
+	return fw_cable_read32((addr & ~3u) - FW_BASE) >> ((addr & 3) * 8);
+}
+
+/* The register with these bytes of it changed. */
+void FWwriteNarrow(u32 addr, u32 value, u32 mask)
+{
+	const u32 offset = (addr & ~3u) - FW_BASE;
+	const u32 shift  = (addr & 3) * 8;
+	/* The interrupt registers clear the bits written as 1: the bytes not
+	 * written clear none. */
+	const u32 keep   = offset == 0x20 || offset == 0x28 || offset == 0x30 ? 0
+		: fw_cable_peek32(offset) & ~(mask << shift);
+	fw_cable_write32(offset, keep | ((value & mask) << shift));
+}
+
 void FWwrite32(u32 addr, u32 value)
 {
+	if (s_cabled)
+	{
+		fw_cable_write32(addr - FW_BASE, value);
+		return;
+	}
 	if (!s_link)
 	{
 		stub_write32(addr, value);
@@ -910,15 +979,24 @@ void FWwrite32(u32 addr, u32 value)
 /* ---- savestate ---------------------------------------------------- */
 
 /* With a device on the bus: the link's registers (0x8400-0x85ff), the
- * PHY's, the link and its queue, the device's own; then size, version
- * and magic. With none there is no block, as there never was. */
+ * PHY's, the link and its queue, the device's own. With the port on the
+ * frontend's link: where it stands there, then the controller. Either way
+ * then size, version and magic. With neither there is no block, as there
+ * never was. */
 #define FW_STATE_REGS    0x200
-#define FW_STATE_VERSION 1
+#define FW_STATE_DEVICE  1
+#define FW_STATE_CABLE   2
+#define FW_STATE_VERSION (s_cabled ? FW_STATE_CABLE : FW_STATE_DEVICE)
 #define FW_STATE_MAGIC   "LRPS2FW1"
 
 size_t FWStateSize(void)
 {
 	size_t n;
+	if (s_cabled)
+	{
+		n = fw_bus_state_size() + fw_cable_state_size();
+		return (n + 15) / 16 * 16 + 16;
+	}
 	if (!s_link)
 		return 0;
 	n = FW_STATE_REGS + sizeof(phyregs) + sizeof(fw_link) + PEND_BYTES
@@ -936,45 +1014,73 @@ void FWStateWrite(void* dst)
 	if (!size)
 		return;
 	memset(p, 0, size);
-	memcpy(w, fwregs + 0x8400, FW_STATE_REGS);
-	w += FW_STATE_REGS;
-	memcpy(w, phyregs, sizeof(phyregs));
-	w += sizeof(phyregs);
-	memcpy(w, s_link, sizeof(fw_link));
-	w += sizeof(fw_link);
-	memcpy(w, s_pend, PEND_BYTES);
-	w += PEND_BYTES;
-	if (s_dev->state_write)
-		s_dev->state_write(s_dev, w);
+	if (s_cabled)
+	{
+		fw_bus_state_write(w);
+		fw_cable_state_write(w + fw_bus_state_size());
+	}
+	else
+	{
+		memcpy(w, fwregs + 0x8400, FW_STATE_REGS);
+		w += FW_STATE_REGS;
+		memcpy(w, phyregs, sizeof(phyregs));
+		w += sizeof(phyregs);
+		memcpy(w, s_link, sizeof(fw_link));
+		w += sizeof(fw_link);
+		memcpy(w, s_pend, PEND_BYTES);
+		w += PEND_BYTES;
+		if (s_dev->state_write)
+			s_dev->state_write(s_dev, w);
+	}
 	memcpy(p + size - 16, &size32, 4);
 	memcpy(p + size - 12, &version, 4);
 	memcpy(p + size - 8, FW_STATE_MAGIC, 8);
 }
 
-static const u8* fw_state_find(const void* state, size_t size)
+/* The block at the end of a state, whichever it is, or NULL. */
+static const u8* fw_state_find(const void* state, size_t size, u32* version)
 {
-	const size_t want = FWStateSize();
 	const u8* end = (const u8*)state + size;
-	u32 block, version;
-	if (!want || size < want)
+	u32 block;
+	if (size < 16 || memcmp(end - 8, FW_STATE_MAGIC, 8))
 		return NULL;
 	memcpy(&block, end - 16, 4);
-	memcpy(&version, end - 12, 4);
-	if (memcmp(end - 8, FW_STATE_MAGIC, 8) || block != want || version != FW_STATE_VERSION)
-		return NULL;
-	return end - want;
+	memcpy(version, end - 12, 4);
+	return block >= 16 && block <= size ? end - block : NULL;
 }
 
+/* A state saved with a cable in loads without one, and the other way. */
 size_t FWStateStrip(const void* state, size_t size)
 {
-	return fw_state_find(state, size) ? size - FWStateSize() : size;
+	u32 version;
+	const u8* p = fw_state_find(state, size, &version);
+	return p ? (size_t)(p - (const u8*)state) : size;
 }
 
 void FWStateRead(const void* state, size_t size)
 {
-	const u8* p = fw_state_find(state, size);
+	u32 version = 0;
+	const u8* p = fw_state_find(state, size, &version);
 	fw_link* link;
 
+	if (p && (version != (u32)FW_STATE_VERSION
+			|| (size_t)((const u8*)state + size - p) != FWStateSize()))
+		p = NULL;
+	if (s_cabled)
+	{
+		/* The restored psxRegs.cycle is another counter. */
+		fw_bus_clock_restart();
+		if (p && fw_cable_state_check(p + fw_bus_state_size()) && fw_bus_state_read(p))
+			fw_cable_state_read(p + fw_bus_state_size());
+		else
+		{
+			if (p)
+				log_cb(RETRO_LOG_WARN, "FW: state not loaded; the bus starts over\n");
+			fw_cable_power_on();
+			fw_cable_iop_reset();
+		}
+		return;
+	}
 	if (!s_link)
 		return;
 	if (!p)

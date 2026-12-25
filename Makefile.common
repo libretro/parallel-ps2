@@ -441,6 +441,8 @@ SOURCES_C += \
 	$(LRPS2_DIR)/IopHw.c \
 	$(LRPS2_DIR)/IopIrq.c \
 	$(LRPS2_DIR)/FireWire/fatimg.c \
+	$(LRPS2_DIR)/FireWire/fw_bus.c \
+	$(LRPS2_DIR)/FireWire/fw_cable.c \
 	$(LRPS2_DIR)/FireWire/p1io.c \
 	$(LRPS2_DIR)/FireWire/py1desc.c
 SOURCES_C += \

@@ -139,6 +139,7 @@ void cdrReadInterrupt(void) { tag(0x1e); }
 void dev9Interrupt(void) { tag(0x1f); }
 void usbInterrupt(void) { tag(0x20); }
 void FWinterrupt(void) { tag(0x21); }
+void FWiopReset(void) { }
 /* Pcsx2Config's constructor names the cards. */
 bool FileMcd_IsMultitapSlot(uint slot) { return slot > 1; }
 void FileMcd_GetDefaultName(char* out, size_t out_size, uint slot) { snprintf(out, out_size, "card%u", slot); }

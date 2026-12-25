@@ -58,6 +58,12 @@
  * that interrupts the EE (stopping, a CPU change) still stops it at
  * once.
  *
+ * On the frontend's link (FireWire/fw_bus.h) a retro_run is a span of
+ * emulated time, which holds one vsync, now and then none or two, and
+ * the EE pauses itself at its end. There is no gate then: the first vsync
+ * of the span is presented as it is consumed and the EE runs on; another
+ * in the same span is kept as a drained one is, for a span with none.
+ *
  * interrupted: VMManager asks the EE to stop
  * paused:      and what it asks for is a pause
  * drained:     the vsync the EE was let go from was a drain's, or the
@@ -93,6 +99,18 @@ int mtgs_present_pending(void);
 int mtgs_frame_gate_open(void);
 /* Frontend's thread: on as a pause is asked for, off before a resume. */
 void mtgs_frame_gate_stop(int on);
+
+/* The frontend's thread, before the first retro_run: done is asked, on
+ * this thread, whether a retro_run paced by the link has something to do
+ * other than drain the ring. NULL for the ordinary pacing. */
+void mtgs_link_pace(int (*done)(void));
+/* A retro_run paced by the link: drains the ring until done, or until a
+ * vsync has been presented. Again until the span is over. */
+void mtgs_link_drain(void);
+/* The start of such a retro_run, and whether it has presented a frame. */
+void mtgs_link_begin(void);
+int  mtgs_link_presented(void);
+int  mtgs_ring_empty(void);
 
 extern struct mtgs_frame mtgs_pending;
 /* The audio mark of the last vsync retro_run consumed. */

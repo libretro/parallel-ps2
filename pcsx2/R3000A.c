@@ -55,6 +55,7 @@ void psxReset(void)
 	PSXCLK = 36864000;
 	irxIomanReset();
 	psxBiosReset();
+	FWiopReset();
 }
 
 void psxShutdown(void) { }

@@ -28,6 +28,7 @@
 #include "../MemoryTypes.h"
 #include "../IopMem.h"
 #include "../IopHw.h"
+#include "../FW.h"
 #include "../IopDma.h"
 #include "../R5900.h"
 #include "../Counters.h"
@@ -2563,6 +2564,7 @@ static void cdvdWrite16(u8 rt) /* SCOMMAND */
 				cdvd.SCMDResultBuff[7] = 0xB9;
 				cdvd.SCMDResultBuff[8] = 0x86;
 			}
+			FWlinkId(&cdvd.SCMDResultBuff[1]);
 			break;
 
 		case 0x13: /* sceCdWriteILinkID (8:1) */

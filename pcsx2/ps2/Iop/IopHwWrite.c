@@ -91,6 +91,8 @@ void iopHwWrite8_Page8( u32 addr, mem8_t val )
 {
 	if (addr == HW_SIO2_DATAIN)
 		sio2_write(val);
+	else if (FWcabled() && (addr & 0x0fff) >= pgmsk(HW_FW_START) && (addr & 0x0fff) <= pgmsk(HW_FW_END))
+		FWwriteNarrow(addr, val, 0xff);
 	else
 		psxHu8(addr) = val;
 
@@ -436,7 +438,10 @@ void iopHwWrite16_Page3( u32 addr, mem16_t val )
 
 void iopHwWrite16_Page8( u32 addr, mem16_t val )
 {
-	psxHu16(addr) = val;
+	if (FWcabled() && (addr & 0x0fff) >= pgmsk(HW_FW_START) && (addr & 0x0fff) <= pgmsk(HW_FW_END))
+		FWwriteNarrow(addr, val, 0xffff);
+	else
+		psxHu16(addr) = val;
 }
 
 void iopHwWrite32_Page1( u32 addr, mem32_t val )

@@ -174,6 +174,41 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled"
    },
    {
+      "pcsx2_ilink",
+      "System > i.LINK Cable (Restart)",
+      "i.LINK Cable (Restart)",
+      "Connects the i.LINK port to the other PlayStation 2 consoles that the frontend runs in the same session, for games with i.LINK multiplayer. Consoles on a cable each use memory cards of their own, from their save directory. Without such a session this does nothing.",
+      NULL,
+      "system",
+      {
+         { "enabled", NULL },
+         { "disabled", NULL },
+         { NULL, NULL },
+      },
+      "enabled"
+   },
+   {
+      "pcsx2_link_console",
+      "System > i.LINK Console Number (Restart)",
+      "i.LINK Console Number (Restart)",
+      "Games tell the consoles on an i.LINK cable apart by their i.LINK ID. 'Auto' makes each console's ID from its place on the cable. A number is only needed where the cable is plugged in after the game has started: give each console a different one.",
+      NULL,
+      "system",
+      {
+         { "Auto", NULL },
+         { "1", NULL },
+         { "2", NULL },
+         { "3", NULL },
+         { "4", NULL },
+         { "5", NULL },
+         { "6", NULL },
+         { "7", NULL },
+         { "8", NULL },
+         { NULL, NULL },
+      },
+      "Auto"
+   },
+   {
       "pcsx2_fastboot",
       "System > Fast Boot (Restart)",
       "Fast Boot (Restart)",

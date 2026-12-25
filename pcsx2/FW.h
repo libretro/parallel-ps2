@@ -17,7 +17,8 @@
  * bus it is the register file it always was; with one (FWsetDevice) it
  * runs the link: PHY registers and bus reset with self-ID, async
  * transmit through the user buffer, the PHT channels, and receive into
- * the user and DBUF buffers. */
+ * the user and DBUF buffers. With other consoles on its cable, through
+ * the frontend's link, it is FireWire/fw_cable.h's controller. */
 #pragma once
 
 #include "../common/Pcsx2Types.h"
@@ -40,8 +41,24 @@ void PHYRead(void);
 u32 FWread32(u32 addr);
 void FWwrite32(u32 addr, u32 value);
 
-/* The IOP event the device scheduled (IopEvt_FW). */
+/* Nonzero with the port on the frontend's link, whether or not anything is
+ * at the other end. Only then do byte and halfword accesses reach the
+ * controller, through these: mask is the access's width, 0xff or 0xffff. */
+int  FWcabled(void);
+u32  FWreadNarrow(u32 addr);
+void FWwriteNarrow(u32 addr, u32 value, u32 mask);
+
+/* The IOP event the device or the cable scheduled (IopEvt_FW). */
 void FWinterrupt(void);
+/* The IOP was reset, and its pending events with it. */
+void FWiopReset(void);
+
+/* Consoles in one frontend read the same i.LINK ID from their NVRAM, and
+ * a game tells the others by theirs: on the cable each ID is changed by
+ * the console's number, or by its place on the cable for number 0. */
+void FWsetIdNumber(u32 number);
+void FWlinkId(u8 id[8]);
+
 /* One SPU2 output sample, for the device to mix into. */
 void FWmixSubboardAudio(s32* left, s32* right);
 

@@ -98,6 +98,8 @@ extern "C" {
 	/* Re-seeds the pre-init vsync rate once the disc region is known; a
 	 * no-op once the GS has a video mode. */
 	extern void rcntRefreshBootTiming(void);
+/* The region the display starts in: the disc's, or the BIOS's without one. */
+	extern bool rcntBootIsPAL(void);
 #ifdef __cplusplus
 }
 #endif

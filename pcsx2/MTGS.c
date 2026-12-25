@@ -150,6 +150,11 @@ static retro_atomic_int_t s_gate_stop    = RETRO_ATOMIC_INT_INITIALIZER(0);
 static int s_gate_taken;
 static int s_gate_owed;
 
+/* The link's pacing, MTGSOwner.h: the frontend's thread, but for the
+ * EE's reads of whether it is on, set before the EE runs. */
+static int (*s_link_done)(void);
+static int s_link_presented;
+
 #define MTGS_GATE_OPEN() \
 	(retro_atomic_load_acquire_int(&s_gate_granted) != s_gate_taken \
 	 || retro_atomic_load_acquire_int(&s_gate_stop) \
@@ -286,7 +291,7 @@ void mtgs_post_vsync_start(void)
 	mtgs_wait_gs(false);
 	/* Consumed by retro_run: the next frame waits for the next one,
 	 * and its input. */
-	if (!mtgs_vsync_drained && s_gate_ec_ok)
+	if (!mtgs_vsync_drained && s_gate_ec_ok && !s_link_done)
 		mtgs_gate_wait();
 }
 
@@ -529,9 +534,9 @@ static bool mtgs_main_loop_ex(bool flush_all, bool park_first)
 							 * the registers are this frame's. The tag is not
 							 * read past here. */
 							mtgs_sync_regs();
-							if (flush_all)
+							if (flush_all || (s_link_done && s_link_presented))
 							{
-								/* A drain: kept for the next retro_run, not
+								/* A drain, or the second of a link's span: kept for the next retro_run, not
 								 * presented. See MTGSOwner.h. */
 								memcpy(mtgs_pending.regs, s_gs_regs, sizeof(mtgs_pending.regs));
 								mtgs_pending.audio_mark        = audio_mark;
@@ -543,7 +548,13 @@ static bool mtgs_main_loop_ex(bool flush_all, bool park_first)
 							}
 							/* retro_run's frame. The EE waits behind it at
 							 * the frame gate for the next retro_run's input. */
-							s_gate_owed         = 1;
+							if (s_link_done)
+							{
+								s_link_presented     = 1;
+								mtgs_pending.pending = 0;
+							}
+							else
+								s_gate_owed     = 1;
 							mtgs_vsync_drained  = 0;
 							mtgs_presented_mark = audio_mark;
 							consumed += sizeof(PacketTagType);
@@ -580,6 +591,8 @@ static bool mtgs_main_loop_ex(bool flush_all, bool park_first)
 			}
 			retro_spsc_read_end(&s_Ring, consumed);
 		}
+		if (!flush_all && s_link_done && s_link_done())
+			return true;
 	}
 
 	/* Unblock any threads in WaitGS in case MTGS gets cancelled while
@@ -723,6 +736,39 @@ void mtgs_wait_until(bool (*done)(void))
 		if (done())
 			return;
 	}
+}
+
+void mtgs_link_pace(int (*done)(void))
+{
+	s_link_done      = done;
+	s_link_presented = 0;
+}
+
+void mtgs_link_begin(void)
+{
+	s_link_presented = 0;
+}
+
+int mtgs_link_presented(void)
+{
+	return s_link_presented;
+}
+
+int mtgs_ring_empty(void)
+{
+	return !s_RingOk || retro_spsc_read_avail(&s_Ring) == 0;
+}
+
+/* The EE notifies after it posts what done looks for. A drain may have
+ * taken that notify already: with done true there is nothing to park for,
+ * only what the EE wrote before it. An EE that makes no progress for
+ * MTGS_WEDGE_MS gets no dupe here, as a retro_run on the link has to cover
+ * its span: the caller comes back. */
+void mtgs_link_drain(void)
+{
+	if (s_link_done())
+		work_eventcount_notify(&s_sem_event);
+	mtgs_main_loop_ex(false, false);
 }
 
 void mtgs_kick(void)

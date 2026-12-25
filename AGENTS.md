@@ -175,6 +175,15 @@ reason a reader can see.
   (`tests/framepace`), the input of a run in its picture
   (`tests/latency`). No wall clock decides emulated progress, and a
   faster `retro_run` that advances less of the machine is not faster.
+- **On the frontend's link a `retro_run` is a span of emulated time**
+  (`pcsx2/FireWire/fw_bus.h`), not a vsync, and only then: the frontend
+  offers the interface to consoles it runs together, and without it
+  nothing of the pacing changes. Only `retro_run`'s thread calls the
+  interface. The EE hands its advances over and parks, stops itself at
+  the span's end, and never runs past its grant but to finish a block.
+  What goes over the cable is a protocol other cores speak (RetroArch's
+  `libretro-common/link/PROTOCOLS.md`): other payloads need another id.
+  `tests/ilink` runs whole consoles in RetroArch's link harness.
 
 ## Allocations during play
 

@@ -63,6 +63,7 @@
 #include "../pcsx2/Gif_Unit.h"
 #include "../pcsx2/GS/GSLibretroHooks.h"
 #include "../pcsx2/VMManager.h"
+#include "../pcsx2/FireWire/fw_bus.h"
 #include "../pcsx2/GameDatabase.h"
 #include "patches.h"
 #include "../patch_manager/patch_manager.h"
@@ -600,6 +601,9 @@ static bool update_option_visibility(void)
 	return updated;
 }
 
+/* The i.LINK port on the frontend's link, when it has one. */
+static bool s_option_ilink = true;
+
 /* The EE thread, each time it stores cpu_thread_state or takes a resume:
  * wakes a cpu_thread_pause() parked on either eventcount. */
 static void cpu_thread_state_notify(void)
@@ -654,6 +658,40 @@ static void cpu_thread_pause(void)
 	vm_set_paused(true);
 	mtgs_frame_gate_stop(1);
 	cpu_thread_wait_for(cpu_thread_is_paused);
+}
+
+/* ---- a retro_run paced by the frontend's link (FireWire/fw_bus.h) --- */
+
+/* Where the audio of the span that ended last ends. */
+static uint32_t s_link_audio_mark;
+
+/* The EE thread, in an IOP event at the span's end: the IOP gives the rest
+ * of its slice back, the EE leaves its loop once this event test is over,
+ * and pauses until the next retro_run. The same steps every frame, so a
+ * state taken there and one run on from there go on alike. */
+static void link_span_stop(void)
+{
+	s_link_audio_mark = retro_audio_mark();
+	if (psxRegs.iopCycleEE > 0)
+	{
+		psxRegs.iopBreak  += psxRegs.iopCycleEE;
+		psxRegs.iopCycleEE = 0;
+	}
+	vm_set_state(VM_STATE_PAUSED);
+	Cpu->ExitExecution();
+}
+
+/* The EE has taken this retro_run's resume and has stopped again. */
+static bool link_ee_stopped(void)
+{
+	return retro_atomic_load_acquire_int(&cpu_thread_resumes_taken)
+			== retro_atomic_load_acquire_int(&cpu_thread_resumes)
+		&& (enum vm_state)retro_atomic_load_acquire_int(&cpu_thread_state) != VM_STATE_RUNNING;
+}
+
+static int link_run_done(void)
+{
+	return fw_bus_requested() || link_ee_stopped();
 }
 
 /* Counterpart to cpu_thread_pause(): count the resume, store the new
@@ -833,6 +871,15 @@ static void check_variables(bool first_run)
 			bool fast_boot = !strcmp(var.value, "enabled");
 			s_option_fast_boot = fast_boot;
 		}
+
+		var.key = "pcsx2_ilink";
+		s_option_ilink = !(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+			&& !strcmp(var.value, "disabled"));
+
+		var.key = "pcsx2_link_console";
+		var.value = NULL;
+		environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+		FWsetIdNumber(var.value ? (u32)atoi(var.value) : 0); /* 0 for Auto */
 
 		var.key = "pcsx2_fastcdvd";
 		if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -2228,6 +2275,9 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 	/* An FPS Unlock patch has the vertical blank at its own rate. */
 	if (retro_atomic_load_acquire_int(&patch_fps_unlock))
 		info->timing.fps      = (float)retro_atomic_load_acquire_int(&patch_fps_unlock);
+	/* On the frontend's link a retro_run is a span of its own. */
+	if (fw_bus_attached())
+		info->timing.fps      = fw_bus_fps();
 	info->timing.sample_rate = 48000;
 }
 
@@ -2859,6 +2909,8 @@ static void libretro_teardown_cpu_thread(void)
 
 	}
 	/* After the VM, which has closed the bus. */
+	fw_bus_detach();
+	mtgs_link_pace(NULL);
 	libretro_python1_release();
 }
 
@@ -3121,6 +3173,12 @@ bool retro_load_game(const struct retro_game_info* game)
 		return false;
 	}
 
+	/* The cable to other consoles the frontend runs beside this one, when
+	 * it runs any. A Python 1's port is its board's. */
+	if (s_option_ilink && !s_python1_content
+			&& fw_bus_attach(environ_cb, mtgs_kick, link_span_stop))
+		mtgs_link_pace(link_run_done);
+
 	pad_input_init();
 	s_input_initialized = true;
 	if (s_python2_content)
@@ -3232,7 +3290,9 @@ bool retro_load_game(const struct retro_game_info* game)
 	 * cards are used. */
 	s_content_name[0] = '\0';
 
-	if (!setting_shared_memory_cards && game && game->path)
+	/* Two consoles on a cable cannot write one card file: each takes its
+	 * own from its save directory. */
+	if ((!setting_shared_memory_cards || fw_bus_attached()) && game && game->path)
 	{
 		const char* save_base = NULL;
 		const char* name;
@@ -3340,6 +3400,10 @@ bool retro_load_game(const struct retro_game_info* game)
 		}
 		retro_eventcount_commit_wait(&cpu_thread_boot_ec, key);
 	}
+
+	/* The span is the display's as the content boots, for the session. */
+	if (fw_bus_attached())
+		fw_bus_set_span(rcntBootIsPAL() ? FW_BUS_SPAN_PAL : FW_BUS_SPAN_NTSC);
 
 	return true;
 }
@@ -3494,6 +3558,30 @@ static void update_av_info(void)
 	environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info);
 }
 
+/* A retro_run paced by the link: the span is run whatever the video does,
+ * on the input polled for it. This thread makes every call into the
+ * frontend's link, for the EE too, and drains the GS ring meanwhile. */
+static void link_run(void)
+{
+	mtgs_link_begin();
+	fw_bus_frame_start();
+	pad_input_latch();
+	cpu_thread_resume();
+	for (;;)
+	{
+		fw_bus_serve();
+		if (link_ee_stopped() && mtgs_ring_empty())
+			break;
+		mtgs_link_drain();
+	}
+	fw_bus_frame_end();
+	/* The span's vsync, shown as it came; one too many in an earlier span;
+	 * or the last frame again. */
+	if (!mtgs_link_presented() && !mtgs_present_pending())
+		video_cb(NULL, 0, 0, 0);
+	audio_queue_upload(s_link_audio_mark, batch_cb);
+}
+
 void retro_run(void)
 {
 	bool updated = false;
@@ -3522,6 +3610,9 @@ void retro_run(void)
 	 * the EE stays parked and the frame is the last. */
 	if (hw_interface_missing || GSHasStopped())
 	{
+		/* The others on the cable run on beside it. */
+		fw_bus_frame_start();
+		fw_bus_frame_end();
 		video_cb(NULL, 0, 0, 0);
 		return;
 	}
@@ -3531,6 +3622,12 @@ void retro_run(void)
 		mtgs_try_open_gs();
 		if (mtgs_is_open())
 			state_backup_reserve();
+	}
+
+	if (fw_bus_attached())
+	{
+		link_run();
+		return;
 	}
 
 	/* One frame, and that frame's audio. When something since the last

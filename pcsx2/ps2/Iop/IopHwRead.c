@@ -85,6 +85,8 @@ mem8_t iopHwRead8_Page8( u32 addr )
 {
 	if (addr == HW_SIO2_FIFO)
 		return sio2_read();
+	if (FWcabled() && (addr & 0x0fff) >= pgmsk(HW_FW_START) && (addr & 0x0fff) <= pgmsk(HW_FW_END))
+		return (mem8_t)FWreadNarrow(addr);
 	return psxHu8(addr);
 }
 
@@ -281,6 +283,8 @@ mem16_t iopHwRead16_Page3( u32 addr )
 
 mem16_t iopHwRead16_Page8( u32 addr )
 {
+	if (FWcabled() && (addr & 0x0fff) >= pgmsk(HW_FW_START) && (addr & 0x0fff) <= pgmsk(HW_FW_END))
+		return (mem16_t)FWreadNarrow(addr);
 	return psxHu16(addr);
 }
 
