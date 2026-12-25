@@ -1225,9 +1225,11 @@ u32 fw_cable_id_salt(u32 number, u32 owner)
 	/* The first place this console had when its ID was asked for: an ID
 	 * does not change under a game that has read it. One on no cable yet,
 	 * as before another console joins over a network, goes by its owner. */
+	if (number)
+		return number * 2654435761u;
 	if (!fwc.id_place)
 		fwc.id_place = fwc_cabled() ? (u32)fwc.self + 1 : owner ? owner | 0x100u : 0;
-	return (number ? number : fwc.id_place) * 2654435761u;
+	return fwc.id_place * 2654435761u;
 }
 
 /* ---- register access ----------------------------------------------- */

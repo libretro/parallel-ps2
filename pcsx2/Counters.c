@@ -1048,7 +1048,10 @@ bool rcntFreeze(SaveStateBase *s)
 				case 0:  counters[i].rate = 2; break;
 				case 1:  counters[i].rate = 32; break;
 				case 2:  counters[i].rate = 512; break;
-				default: counters[i].rate = vSyncInfo.hBlank + vSyncInfo.hRender; break;
+				/* The scanline's length when the mode was written, which a
+				 * change of video mode since leaves as it is; nothing
+				 * divides by it. */
+				default: break;
 			}
 			if (!counters[i].rate)
 				counters[i].rate = 2;
