@@ -316,7 +316,9 @@ void RefRasterizer::DrawLineImpl(const GSVertexSW* vertex, const u16* index)
 		 * scissor row or column, which is what the buffer holds. */
 		DrawEdge(v0, v1, dv, i, 0);
 		Flush(vertex, index, GSVertexSW::zero(), true);
+		m_edge_on = 0x8000;
 		DrawEdge(v0, v1, dv, i, 1);
+		m_edge_on = 0;
 		Flush(vertex, index, GSVertexSW::zero(), true);
 
 		return;
@@ -920,7 +922,7 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 				{
 					AddScanline(e, 1, xi, top, edge);
 
-					e->p.U32[0] = (0x10000 - xf) & 0xffff;
+					e->p.U32[0] = xf ? (0x10000 - xf) >> 1 : m_edge_on;
 
 					e++;
 				}
@@ -943,7 +945,7 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 				{
 					AddScanline(e, 1, xi, top, edge);
 
-					e->p.U32[0] = xf;
+					e->p.U32[0] = xf >> 1;
 
 					e++;
 				}
@@ -1010,7 +1012,7 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 				{
 					AddScanline(e, 1, left, yi, edge);
 
-					e->p.U32[0] = (0x10000 - yf) & 0xffff;
+					e->p.U32[0] = yf ? (0x10000 - yf) >> 1 : m_edge_on;
 
 					e++;
 				}
@@ -1033,7 +1035,7 @@ void RefRasterizer::DrawEdge(const GSVertexSW& v0, const GSVertexSW& v1, const G
 				{
 					AddScanline(e, 1, left, yi, edge);
 
-					e->p.U32[0] = yf;
+					e->p.U32[0] = yf >> 1;
 
 					e++;
 				}

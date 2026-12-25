@@ -800,7 +800,7 @@ static void c_draw_scanline_sel(int pixels, int left, int top, const GSVertexSW*
 	if (sel.fb)
 	{
 		if (sel.edge)
-			cov = GS_V4I_SRL16(v_x(GS_V4I_SHUFFLE16L(gs_v4i_load(&scan->p), 0x00)), 9);
+			cov = GS_V4I_SRL16(v_x(GS_V4I_SHUFFLE16L(gs_v4i_load(&scan->p), 0x00)), 8);
 
 		if (sel.tfx != TFX_NONE)
 		{

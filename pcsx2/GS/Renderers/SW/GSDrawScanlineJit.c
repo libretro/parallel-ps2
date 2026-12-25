@@ -448,7 +448,7 @@ static void init(swd* s)
 	{
 		if (s->edge)
 		{
-			/* temp.cov = broadcast16(scan.p).srl16<9>() */
+			/* temp.cov = broadcast16(scan.p).srl16<8>() */
 			if (s->j.avx2)
 				gsj_vpbroadcastw(J, V(s, 3), gsj_ptr(s->a3, GS_VSW_P));
 			else
@@ -457,7 +457,7 @@ static void init(swd* s)
 				gsj_punpcklwd(J, X(3), X(3));
 				gsj_pshufd(J, X(3), X(3), SHUF(0, 0, 0, 0));
 			}
-			gsj_psrlw_i(J, V(s, 3), 9);
+			gsj_psrlw_i(J, V(s, 3), 8);
 			gsj_movdqa(J, loc(s, s->lo->t_cov), V(s, 3));
 		}
 

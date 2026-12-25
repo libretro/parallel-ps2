@@ -377,9 +377,11 @@ static void rs_point(gs_raster* r, const GSVertexSW* vertex, int vertex_count, c
 }
 
 /* An antialiased edge: a pixel a row (orientation) or a column, its
- * coverage in p.x. side: the top or left edge. */
+ * coverage in p.x, 0x8000 all of it. side: the top or left edge. on: what
+ * a pixel whose centre the top or left edge runs through has: nothing for a
+ * triangle, which draws it itself, and all of it for a line. */
 static void rs_edge(gs_raster* r, const GSVertexSW* v0, const GSVertexSW* v1, const GSVertexSW* dv, int orientation,
-	int side)
+	int side, u32 on)
 {
 	GSVertexSW* e = r->edge + r->edge_count;
 	GSVertexSW edge, dedge;
@@ -427,7 +429,7 @@ static void rs_edge(gs_raster* r, const GSVertexSW* v0, const GSVertexSW* v1, co
 		if (lo <= fi && fi < hi && rs_mine(r, y))
 		{
 			rs_add_scanline(e, 1, x, y, &edge);
-			e->p.U32[0] = side ? ((0x10000 - ff) & 0xffff) : (u32)ff;
+			e->p.U32[0] = !side ? (u32)ff >> 1 : ff ? (u32)(0x10000 - ff) >> 1 : on;
 			e++;
 		}
 
@@ -458,9 +460,9 @@ static void rs_line_impl(gs_raster* r, const GSVertexSW* vertex, const u16* inde
 	{
 		/* Each edge is flushed on its own: one is at most a pixel per
 		 * scissor row or column, which is what the buffer holds. */
-		rs_edge(r, v0, v1, &dv, i, 0);
+		rs_edge(r, v0, v1, &dv, i, 0, 0);
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v0, v1, &dv, i, 1);
+		rs_edge(r, v0, v1, &dv, i, 1, 0x8000);
 		rs_flush(r, vertex, index, &rs_zero, 1);
 		return;
 	}
@@ -738,11 +740,11 @@ static void rs_triangle(gs_raster* r, const GSVertexSW* vertex, const u16* index
 		side ^= 2;
 
 		/* Each edge is flushed on its own: see rs_line_impl. */
-		rs_edge(r, v0, v1, &dv0, orientation & 1, side & 1);
+		rs_edge(r, v0, v1, &dv0, orientation & 1, side & 1, 0);
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v0, v2, &dv1, orientation & 2, side & 2);
+		rs_edge(r, v0, v2, &dv1, orientation & 2, side & 2, 0);
 		rs_flush(r, vertex, index, &rs_zero, 1);
-		rs_edge(r, v1, v2, &dv2, orientation & 4, side & 4);
+		rs_edge(r, v1, v2, &dv2, orientation & 4, side & 4, 0);
 		rs_flush(r, vertex, index, &rs_zero, 1);
 	}
 }

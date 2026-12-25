@@ -291,6 +291,8 @@ int main(int argc, char** argv)
 				if (data.draw_edge)
 				{
 					rnd_vertex(scan, fst, false);
+					/* (coverage, of 0x8000: it was of 0x10000) */
+					scan.p.U32[0] = (scan.p.U32[0] & 0xffff) >> 1;
 					data.draw_edge(1, left, top, &scan, &local);
 				}
 			}

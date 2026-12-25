@@ -459,6 +459,23 @@ static void case_aa1_line(void)
 	ad(GS_XYZ2, 0, XY(2047, 2047));
 }
 
+/* Antialiased lines through the centres of their pixels, which have all of
+ * its colour, level, upright and aslant either way, and three between. */
+static void case_aa1_lines(void)
+{
+	static const double at[7][4] = {
+		{ 40, 40, 300, 40 }, { 40, 60, 40, 300 }, { 60, 60, 260, 260 }, { 560, 60, 360, 260 },
+		{ 60, 320.5, 300, 320.5 }, { 340, 300, 600, 340 }, { 320, 60, 330, 300 } };
+	int i;
+	ad_common();
+	ad(GS_PRIM, 0, 1 | 0x40 | 0x80);
+	for (i = 0; i < 7; i++)
+	{
+		ad(GS_XYZ2, 0, XY(at[i][0], at[i][1]));
+		ad(GS_XYZ2, 0, XY(at[i][2], at[i][3]));
+	}
+}
+
 /* A sprite alpha blended over an opaque one, (Cs - Cd) * As + Cd, with a
  * colour whose alpha is none of its channels: the blend reads As through
  * the shader's second output, and a shader built without it blends with
@@ -4385,6 +4402,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "aa1_triangle",    case_aa1_triangle, "1" },
 	{ "aa1_triangle_2x", case_aa1_triangle, "2" },
 	{ "aa1_line",        case_aa1_line,     "1" },
+	{ "aa1_lines",       case_aa1_lines,    "1" },
 	{ "dual_blend",      case_dual_blend,   "1" },
 	{ "aa1_line_2x",     case_aa1_line,     "2" },
 	{ "mip_tw8",         case_mip_tw8,      "1" },
