@@ -52,7 +52,6 @@ int main(void)
  CHECK(CDVDsys_IsPhysical());
  CDVDsys_SetFile((CDVD_SourceType)CDVD_SOURCE_ISO, "test.iso");
  CHECK(!CDVDsys_IsPhysical());
- CDVDsys_ChangeSource((CDVD_SourceType)CDVD_SOURCE_NODISC);
  CHECK(!CDVDsys_IsPhysical());
  text = "BOOT2 = cdrom0:\\PAL_TEST.01;1\nVMODE = PAL\nVER = 1.0\n";
  CHECK(GetPS2ElfName(name, sizeof(name)) == 2);

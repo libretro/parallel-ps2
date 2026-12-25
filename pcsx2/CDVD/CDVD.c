@@ -381,7 +381,7 @@ void cdvdLoadNVRAM(void)
 	if (!fp || filestream_read(fp, &s_mecha_version, sizeof(s_mecha_version)) != (int64_t)sizeof(s_mecha_version))
 	{
 		s_mecha_version = DEFAULT_MECHA_VERSION;
-		log_cb(RETRO_LOG_ERROR, "Failed to open or read MEC file at %s, creating default.\n", mecfile);
+		log_cb(RETRO_LOG_WARN, "Failed to open or read MEC file at %s, creating default.\n", mecfile);
 		/* Closed before the file is replaced: Windows will not rename
 		 * over a file that is still open. */
 		if (fp)
@@ -922,6 +922,12 @@ static void cdvdMgIds(MechaMgIds* ids)
 
 void cdvdReset(void)
 {
+	/* The clock is the frontend's as the content was loaded, and runs on
+	 * its battery across a reset; without the frontend's, the host's. */
+	const cdvdRTC running = cdvd.RTC;
+	int64_t start         = 0;
+	const int clock       = host_clock_at_reset(&start);
+
 	cdvdClearTTTCache();
 	memset(&cdvd, 0, sizeof(cdvd));
 
@@ -940,7 +946,7 @@ void cdvdReset(void)
 	{
 		/* CDVD internally uses GMT+9.  If you think the time's wrong, you're wrong. */
 		/* Set up your time zone and winter/summer in the BIOS.  No PS2 BIOS I know of features automatic DST. */
-		const time_t utc_time  = time(NULL);
+		const time_t utc_time  = clock == HOST_CLOCK_START ? (time_t)start : time(NULL);
 		const time_t gmt9_time = (utc_time + (60 * 60 * 9));
 		struct tm curtime;
 		memset(&curtime, 0, sizeof(curtime));
@@ -955,6 +961,8 @@ void cdvdReset(void)
 		cdvd.RTC.day = (u8)curtime.tm_mday;
 		cdvd.RTC.month = (u8)curtime.tm_mon + 1; /* WX returns Jan as "0" */
 		cdvd.RTC.year = (u8)(curtime.tm_year - 100); /* offset from 2000 */
+		if (clock == HOST_CLOCK_RUNNING)
+			cdvd.RTC = running;
 	}
 
 	g_GameStarted = false;

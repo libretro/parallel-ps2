@@ -31,6 +31,7 @@ void DoCDVDresetDiskTypeCache(void) {}
 static bool fast_boot;
 static bool effective_boot;
 bool host_option_fast_boot(void) { return fast_boot; }
+int host_clock_at_reset(int64_t* utc) { (void)utc; return HOST_CLOCK_NONE; }
 bool emu_config_boot2_injection(void) { return effective_boot; }
 void iopIntcIrq(uint irqType) { (void)irqType; }
 void psxSetNextBranchDelta(s32 delta) { (void)delta; }

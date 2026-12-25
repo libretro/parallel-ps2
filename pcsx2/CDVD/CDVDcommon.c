@@ -420,6 +420,10 @@ static int cdvd_read_boot_elf(char* name, size_t size, int* region, int verbose,
 	if (truncated)
 		*truncated = 0;
 
+	/* No disc is no error to report: the BIOS boots without one. */
+	if (CDVDsys_GetSourceType() == CDVD_SOURCE_NODISC)
+		return 0;
+
 	/* the file holds a sector buffer: off the stack */
 	if (!(file = (isofs_file_t*)malloc(sizeof(*file))))
 		return 0;

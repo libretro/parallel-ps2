@@ -115,6 +115,26 @@ static int         s_option_camera    = USB_CAMERA_NONE;
 static char        s_option_memcards[PCSX2_PATH_MAX];
 const Pcsx2Config* host_option_config(void) { option_config_defaults(); return &s_option_config; }
 bool               host_option_fast_boot(void) { return s_option_fast_boot; }
+
+/* The frontend's calendar, asked for as content is loaded, and whether the
+ * console has been set by it since. */
+static struct retro_calendar_time_interface s_calendar;
+static bool        s_calendar_have  = false;
+static bool        s_calendar_taken = false;
+
+int host_clock_at_reset(int64_t* utc)
+{
+	struct retro_calendar_time start;
+	if (!s_calendar_have)
+		return HOST_CLOCK_NONE;
+	if (s_calendar_taken)
+		return HOST_CLOCK_RUNNING;
+	if (!s_calendar.get_start_time(&start))
+		return HOST_CLOCK_NONE;
+	s_calendar_taken = true;
+	*utc             = start.sec;
+	return HOST_CLOCK_START;
+}
 const char*        host_option_memcard_path(void) { return s_option_memcards; }
 
 bool pending_update_av_info = false;
@@ -3027,6 +3047,11 @@ bool retro_load_game(const struct retro_game_info* game)
 	 * DEV9's HddFile; a libretro core keeps those in its system subdir. */
 	strlcpy(EmuFolders.Settings, EmuFolders.AppRoot,
 			sizeof(EmuFolders.Settings));
+
+	memset(&s_calendar, 0, sizeof(s_calendar));
+	s_calendar.interface_version = RETRO_CALENDAR_TIME_INTERFACE_VERSION;
+	s_calendar_have  = environ_cb(RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE, &s_calendar);
+	s_calendar_taken = false;
 
 	/* The defaults, set in place. */
 	emu_config_init(&s_option_config);

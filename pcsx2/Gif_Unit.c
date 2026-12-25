@@ -1002,6 +1002,7 @@ static bool gif_path_save(SaveStateBase* s, Gif_Path* path)
 	const u32 offset = path->curOffset - path->gsPack.size;
 
 	memcpy(&saved, path, sizeof(*path) - sizeof(path->mtvu));
+	saved.buffer        = NULL; /* this run's: a load keeps its own */
 	saved.curSize       = path->curSize - offset;
 	saved.curOffset     = path->gsPack.size;
 	saved.gsPack.offset = 0;
