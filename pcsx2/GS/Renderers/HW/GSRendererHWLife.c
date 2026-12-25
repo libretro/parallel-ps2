@@ -128,6 +128,7 @@ static void hwl_free(gs_state_self* gs)
 	gs_renderer_hw* const r = HWL_OF(gs);
 	free(r->hw.m_runs_index);
 	free(r->hw.m_runs_groups);
+	gs_hw_edges_destroy(r);
 	gs_renderer_hw_sw_release(r);
 	gs_tc_destroy(g_tc);
 	/* (its maps' nodes are all back now: the slabs can go) */
@@ -256,6 +257,7 @@ struct gs_state* gs_renderer_hw_create(void)
 	h->m_runs_index_cap  = h->m_runs_index ? HWL_RUNS_MAX_INDICES : 0;
 	h->m_runs_groups     = (u32*)malloc(sizeof(u32) * HWL_RUNS_MAX_INDICES);
 	h->m_runs_groups_cap = h->m_runs_groups ? HWL_RUNS_MAX_INDICES : 0;
+	gs_hw_edges_create(r);
 	r->gs.m_mipmap       = (GSConfig.HWMipmapMode >= GS_MIPMAP_ENABLED);
 	gs_hw_set_tc_offset(r);
 	/* the same test CanUseTexIsFB starts with */

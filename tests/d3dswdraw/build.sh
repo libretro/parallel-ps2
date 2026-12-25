@@ -153,7 +153,9 @@ while read c pm; do
 	unset LRPS2_TEST_D3D12_DYNAMIC
 	echo "  $c: $(sed -n 's/^d3dswdraw: D3D12 //p' "$SCRATCH/D3D12_$c.log" | tr -d '\r')"
 done <<EOF
-aa1_small 20
+aa1_small 2
+aa1_slivers 12
+aa1_lines 2
 stream_ct32 20
 stream_t8 20
 stream_ct24_aem 20

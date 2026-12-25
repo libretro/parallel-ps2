@@ -20,7 +20,7 @@
 
 #include "GSRendererHWState.h"
 
-void gs_hw_draw(gs_renderer_hw* r)
+void gs_hw_draw_one(gs_renderer_hw* r, gs_hw_edges_found* found)
 {
 	gs_hw_draw_start d;
 
@@ -28,5 +28,18 @@ void gs_hw_draw(gs_renderer_hw* r)
 		|| !gs_hw_draw_targets(r, &d) || !gs_hw_draw_source(r, &d))
 		return;
 	gs_hw_draw_resize(r, &d);
+	if (found && d.draw_rt)
+	{
+		/* (not one that reads the target it draws to: what it read is
+		 * drawn over by then) */
+		found->edges_drawable = !(d.draw_src && d.draw_src->m_from_target == d.draw_rt);
+		found->edges_scale    = d.draw_rt->m_scale;
+	}
 	gs_hw_draw_finish(r, &d);
+}
+
+void gs_hw_draw(gs_renderer_hw* r)
+{
+	if (!gs_hw_draw_with_edges(r))
+		gs_hw_draw_one(r, NULL);
 }

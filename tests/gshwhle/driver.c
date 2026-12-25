@@ -251,6 +251,8 @@ static void hle_unreached(const char* who)
 bool gs_hw_can_draw_runs(gs_renderer_hw* r) { (void)r; hle_unreached("gs_hw_can_draw_runs"); return false; }
 bool gs_hw_can_upscale(void) { hle_unreached("gs_hw_can_upscale"); return false; }
 void gs_hw_draw(gs_renderer_hw* r) { (void)r; hle_unreached("gs_hw_draw"); }
+bool gs_hw_edges_create(gs_renderer_hw* r) { (void)r; return true; }
+void gs_hw_edges_destroy(gs_renderer_hw* r) { (void)r; }
 GS_TC_TEX* gs_hw_get_feedback_output(gs_renderer_hw* r, float* scale) { (void)r; (void)scale; hle_unreached("gs_hw_get_feedback_output"); return NULL; }
 GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offset) { (void)r; (void)i; (void)scale; (void)y_offset; hle_unreached("gs_hw_get_output"); return NULL; }
 bool gs_hw_get_vr_depth(gs_renderer_hw* r, gs_texture* color, gs_texture** depth, bool* encoded, float* z_scale)

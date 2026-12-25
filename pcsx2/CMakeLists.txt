@@ -393,6 +393,7 @@ set(pcsx2GSSources
 	GS/Renderers/HW/GSRendererHWDrawSource.c
 	GS/Renderers/HW/GSRendererHWDrawResize.c
 	GS/Renderers/HW/GSRendererHWDrawFinish.c
+	GS/Renderers/HW/GSRendererHWEdges.c
 	GS/Renderers/HW/GSRendererHWDraw.c
 	GS/Renderers/HW/GSTCSourceFind.c
 	GS/Renderers/HW/GSObjectPool.c

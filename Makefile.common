@@ -168,6 +168,7 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawSource.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawResize.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDrawFinish.c \
+	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWEdges.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSRendererHWDraw.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCHost.c \
 	$(LRPS2_DIR)/GS/Renderers/HW/GSTCSourceFind.c \

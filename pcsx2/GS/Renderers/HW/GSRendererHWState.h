@@ -284,6 +284,9 @@ typedef struct gs_hw_state
 	PCSX2_LANG_TYPE(GSVector2i, gs_point) m_runs_rt_size;
 	float m_runs_rt_scale;
 	u32 m_runs_groups_cap;
+	/* the antialiased edges' vertices and indices (GSRendererHWEdges.c) */
+	union gs_vertex* m_edge_vertices;
+	u16* m_edge_indices;
 	bool m_runs_direct;
 	PCSX2_LANG_TYPE(GSHWCachedCtx, gs_hw_cached_ctx) m_cached_ctx;
 
@@ -468,6 +471,23 @@ void gs_hw_draw_resize(gs_renderer_hw* r, gs_hw_draw_start* d);
 void gs_hw_draw_finish(gs_renderer_hw* r, gs_hw_draw_start* d);
 /* A draw, its parts in turn (GSRendererHWDraw.c) */
 void gs_hw_draw(gs_renderer_hw* r);
+
+/* --- the antialiased edges of a draw (GSRendererHWEdges.c) --------------- */
+
+/* What a draw found out that its edges go by: whether they can be drawn
+ * after it, and the scale of its target */
+typedef struct gs_hw_edges_found
+{
+	bool edges_drawable;
+	float edges_scale;
+} gs_hw_edges_found;
+/* The draw alone; @found may be NULL */
+void gs_hw_draw_one(gs_renderer_hw* r, gs_hw_edges_found* found);
+/* The draw and its edges; false, and nothing drawn, for one without them */
+bool gs_hw_draw_with_edges(gs_renderer_hw* r);
+/* The room their vertices take, all of it; false: there will be no edges */
+bool gs_hw_edges_create(gs_renderer_hw* r);
+void gs_hw_edges_destroy(gs_renderer_hw* r);
 
 /* --- the renderer's texture cache (GSTCHost.c) --------------------------- */
 
