@@ -62,7 +62,7 @@ INC="$INC -I$ROOT/3rdparty -I$ROOT/3rdparty/include -I$ROOT/libretro/libretro-co
 INC="$INC -I$ROOT/tests/switch2shape/sdk"
 # DEV9/net_none.c is the Switch 2 build's net.c, linked in its place
 # (tests/switch2shape links that set).
-SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io|net_none'
+SKIP='parallel-gs|Granite|DX11|DX12|OpenGL|Vulkan|uwp|pcap_io|net_none|Deko3D'
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 8)}
 
 TMP=${TMPDIR:-/tmp}/clinkage.$$
