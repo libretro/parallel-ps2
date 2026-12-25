@@ -76,6 +76,10 @@ typedef struct pgs12_options16
 /* Both read states a work list is in (pgs_dxil_read_only.h) */
 #define PGS12_STATE_INDIRECT \
 	((D3D12_RESOURCE_STATES)(D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+/* A constant buffer's: some are read as SRVs too (PGS_DXIL_CONSTANT_SRVS) */
+#define PGS12_STATE_CONSTANTS \
+	((D3D12_RESOURCE_STATES)(D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | \
+	                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
 #define PGS12_STATE_SAMPLED \
 	((D3D12_RESOURCE_STATES)(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | \
 	                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
@@ -194,7 +198,8 @@ typedef struct pgs12_set_binding
 	uint8_t sampler_slot;
 	uint32_t count;
 	uint32_t slot;         /* its first descriptor in the table; a storage
-	                        * buffer's SRVs follow its UAVs */
+	                        * buffer's SRVs follow its UAVs, and those of a
+	                        * constant buffer read as one its CBVs */
 } pgs12_set_binding;
 
 typedef struct pgs12_set_layout
@@ -278,6 +283,8 @@ typedef struct pgs12_command_buffer
 	D3D12_RESOURCE_BARRIER barriers[PGS12_MAX_BARRIERS];
 	unsigned num_barriers;
 	int uav_barrier;
+	/* whether anything may have written a UAV since the last such barrier */
+	int uav_written;
 	/* the buffer pgs12_buffer_op's state is set for, until a draw or a
 	 * dispatch sets its own */
 	const pgs12_buffer *ops_buffer;
@@ -1030,6 +1037,13 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_DestroyShaderModule(VkDevice device, VkS
 
 /* --- layouts --------------------------------------------------------------- */
 
+/* Whether a buffer's binding has raw buffer SRVs after its own descriptors */
+static int pgs12_binding_has_srv(const pgs12_set_binding *b, unsigned binding)
+{
+	return b->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+	       (b->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && (PGS_DXIL_CONSTANT_SRVS >> binding & 1u));
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorSetLayout(VkDevice device,
 	const VkDescriptorSetLayoutCreateInfo *info, const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *layout)
 {
@@ -1061,7 +1075,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorSetLayout(VkDevice d
 		}
 		if (from->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER)
 			l->table_count += b->count;
-		if (from->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+		if (pgs12_binding_has_srv(b, from->binding))
 			l->table_count += b->count;
 	}
 	*layout = PGS12_HANDLE(VkDescriptorSetLayout, l);
@@ -1113,6 +1127,8 @@ static unsigned pgs12_set_ranges(const pgs12_set_layout *layout, unsigned set, i
 			break;
 		case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
 			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_CBV, b->count, binding, set, b->slot);
+			if (pgs12_binding_has_srv(b, binding))
+				pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_SRV, b->count, binding, set, b->slot + b->count);
 			break;
 		case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
 			pgs12_range(&ranges[n++], D3D12_DESCRIPTOR_RANGE_TYPE_UAV, b->count, binding, set, b->slot);
@@ -1736,10 +1752,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_CreateDescriptorPool(VkDevice device
 	if (!p)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	p->max_sets = info->maxSets;
+	/* (a buffer's SRVs too: pgs12_binding_has_srv) */
 	for (i = 0; i < info->poolSizeCount; i++)
 		if (info->pPoolSizes[i].type != VK_DESCRIPTOR_TYPE_SAMPLER)
 			p->capacity += info->pPoolSizes[i].descriptorCount *
-				(info->pPoolSizes[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ? 2 : 1);
+				(info->pPoolSizes[i].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+				 info->pPoolSizes[i].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? 2 : 1);
 	p->sets = (pgs12_set *)calloc(p->max_sets ? p->max_sets : 1, sizeof(*p->sets));
 	if (!p->sets || !pgs12_heap_take(d, p->capacity, &p->base))
 	{
@@ -1830,6 +1848,20 @@ static void pgs12_set_needs(pgs12_set *set, pgs12_buffer *buffer, D3D12_RESOURCE
 	need->binding = binding;
 }
 
+/* @size bytes of @buffer from @offset, read by offset */
+static void pgs12_write_raw_srv(pgs12_device *d, const pgs12_buffer *buffer, UINT64 offset, UINT64 size, uint32_t slot)
+{
+	D3D12_SHADER_RESOURCE_VIEW_DESC view;
+	memset(&view, 0, sizeof(view));
+	view.Format = DXGI_FORMAT_R32_TYPELESS;
+	view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+	view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+	view.Buffer.FirstElement = offset / 4;
+	view.Buffer.NumElements = (UINT)((size + 3) / 4);
+	view.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+	ID3D12Device_CreateShaderResourceView(d->dev, buffer->res, &view, pgs12_cpu_at(d, slot));
+}
+
 /* One buffer descriptor of @set, written into the heap. */
 static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding, const VkDescriptorBufferInfo *info)
 {
@@ -1866,7 +1898,9 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 		view.BufferLocation = buffer->va + info->offset;
 		view.SizeInBytes = (UINT)(size & ~(UINT64)255);
 		ID3D12Device_CreateConstantBufferView(d->dev, &view, at);
-		pgs12_set_needs(set, buffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, binding);
+		if (pgs12_binding_has_srv(b, binding))
+			pgs12_write_raw_srv(d, buffer, info->offset, view.SizeInBytes, set->base + b->slot + b->count);
+		pgs12_set_needs(set, buffer, PGS12_STATE_CONSTANTS, binding);
 		return;
 	}
 	/* a storage buffer: its bytes, by offset */
@@ -1883,19 +1917,8 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 	}
 	if ((buffer->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
 		(binding == PGS12_READ_ONLY_WORK_LIST || binding == PGS12_READ_ONLY_HEURISTIC))
-	{
 		/* (one a shader may read as indirect arguments lie in it) */
-		D3D12_SHADER_RESOURCE_VIEW_DESC view;
-		memset(&view, 0, sizeof(view));
-		view.Format = DXGI_FORMAT_R32_TYPELESS;
-		view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-		view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		view.Buffer.FirstElement = info->offset / 4;
-		view.Buffer.NumElements = (UINT)((range + 3) / 4);
-		view.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-		ID3D12Device_CreateShaderResourceView(d->dev, buffer->res, &view,
-			pgs12_cpu_at(d, set->base + b->slot + b->count));
-	}
+		pgs12_write_raw_srv(d, buffer, info->offset, range, set->base + b->slot + b->count);
 	pgs12_set_needs(set, buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, binding);
 }
 
@@ -2179,6 +2202,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_BeginCommandBuffer(VkCommandBuffer b
 	memset(cb->bound, 0, sizeof(cb->bound));
 	cb->num_barriers = 0;
 	cb->uav_barrier = 0;
+	/* (the lists before this one) */
+	cb->uav_written = 1;
 	cb->ops_buffer = NULL;
 	cb->serial = 1;
 	cb->command = 0;
@@ -2200,7 +2225,7 @@ static void pgs12_flush_barriers(pgs12_command_buffer *cb)
 		D3D12_RESOURCE_BARRIER *b = &cb->barriers[cb->num_barriers++];
 		memset(b, 0, sizeof(*b));
 		b->Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-		cb->uav_barrier = 0;
+		cb->uav_barrier = cb->uav_written = 0;
 	}
 	if (cb->num_barriers)
 		ID3D12GraphicsCommandList_ResourceBarrier(cb->list, cb->num_barriers, cb->barriers);
@@ -2407,6 +2432,7 @@ static int pgs12_flush(pgs12_command_buffer *cb, unsigned point)
 	}
 	cb->bound[point].push_dirty = 0;
 	pgs12_flush_barriers(cb);
+	cb->uav_written = 1;
 	return 1;
 }
 
@@ -2451,6 +2477,7 @@ static void pgs12_buffer_op(pgs12_command_buffer *cb, pgs12_buffer *b, UINT64 de
 	cb->command++;
 	pgs12_need(cb, b, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	pgs12_flush_barriers(cb);
+	cb->uav_written = 1;
 	if (!cb->ops_buffer)
 	{
 		ID3D12GraphicsCommandList_SetComputeRootSignature(cb->list, pgs12_dev->ops_root);
@@ -2590,10 +2617,11 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_CmdPipelineBarrier2(VkCommandBuffer buff
 	pgs12_command_buffer *cb = PGS12_PTR(pgs12_command_buffer, buffer);
 	uint32_t i;
 	/* What a later dispatch reads of an earlier one's writes: D3D12 orders
-	 * the two where it is told to, for every UAV at once. What a copy reads
-	 * or writes changes state, which orders it. */
+	 * the two where it is told to, for every UAV at once: and once, with
+	 * nothing written since the last. What a copy reads or writes changes
+	 * state, which orders it. */
 	if (info->memoryBarrierCount || info->bufferMemoryBarrierCount)
-		cb->uav_barrier = 1;
+		cb->uav_barrier |= cb->uav_written;
 	for (i = 0; i < info->imageMemoryBarrierCount; i++)
 	{
 		const VkImageMemoryBarrier2 *from = &info->pImageMemoryBarriers[i];
@@ -2607,7 +2635,7 @@ static VKAPI_ATTR void VKAPI_CALL pgs12_CmdPipelineBarrier2(VkCommandBuffer buff
 		if (before != after)
 			pgs12_transition(cb, image->res, before, after);
 		else if (after == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && !fresh)
-			cb->uav_barrier = 1;
+			cb->uav_barrier |= cb->uav_written;
 		image->state = after;
 	}
 }

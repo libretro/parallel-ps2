@@ -21,6 +21,9 @@
  *    from dispatch to dispatch, as it is in Vulkan. Those of
  *    pgs_dxil_read_only.h are SRVs (t): they are indirect arguments too.
  *
+ *  - The constant buffers of PGS_DXIL_CONSTANT_SRVS, which the shading
+ *    reads at an index of each pixel's own, are read as raw buffer SRVs.
+ *
  *  - A vertex shader's y is negated: D3D12's clip space has y up,
  *    Vulkan's down.
  *
@@ -77,6 +80,10 @@ enum
 	OP_TYPE_RUNTIME_ARRAY = 29,
 	OP_TYPE_POINTER = 32,
 	OP_CONSTANT = 43,
+	OP_ACCESS_CHAIN = 65,
+	OP_IN_BOUNDS_ACCESS_CHAIN = 66,
+	STORAGE_UNIFORM = 2,
+	STORAGE_STORAGE_BUFFER = 12,
 	OP_VARIABLE = 59,
 	OP_DECORATE = 71,
 	OP_MEMBER_DECORATE = 72,
@@ -208,6 +215,77 @@ static void pgs_dxil_writable(uint32_t *w, size_t *count, int keep, unsigned set
 	free(pointee), free(type), free(in_set), free(at_binding), free(kept);
 }
 
+/* The module with the constant buffers of @bindings in set 0 as read-only
+ * storage buffers: their variables, and what is made from them by access
+ * chains, get pointer types of that class, each beside the one it stands
+ * for. A new module, or the one given when it has none of them. */
+static uint32_t *pgs_dxil_constants_as_srvs(uint32_t *w, size_t *count, uint32_t bindings)
+{
+	const size_t n = *count;
+	const uint32_t bound = w[3];
+	uint32_t *twin = calloc(bound, sizeof(uint32_t)), *binding = calloc(bound, sizeof(uint32_t));
+	uint8_t *in_set = calloc(bound, 1), *moved = calloc(bound, 1);
+	uint32_t *out = malloc((n * 2 + 64) * sizeof(uint32_t));
+	uint32_t next = bound;
+	size_t i, len, o = 5;
+	int any = 0;
+	for (i = 5; i < n && (w[i] >> 16); i += w[i] >> 16)
+	{
+		const uint32_t op = w[i] & 0xffffu;
+		if (op == OP_DECORATE && w[i + 2] == DECORATION_DESCRIPTOR_SET)
+			in_set[w[i + 1]] = w[i + 3] == 0;
+		else if (op == OP_DECORATE && w[i + 2] == DECORATION_BINDING)
+			binding[w[i + 1]] = w[i + 3] + 1;
+	}
+	for (i = 5; i < n && (w[i] >> 16); i += w[i] >> 16)
+	{
+		const uint32_t id = w[i + 2];
+		if ((w[i] & 0xffffu) == OP_VARIABLE && w[i + 3] == STORAGE_UNIFORM && in_set[id] && binding[id] &&
+			binding[id] <= 32 && (bindings >> (binding[id] - 1) & 1u))
+			moved[id] = 1, any = 1;
+	}
+	memcpy(out, w, 5 * sizeof(uint32_t));
+	for (i = 5; i < n && (w[i] >> 16); i += len)
+	{
+		const uint32_t op = w[i] & 0xffffu;
+		len = w[i] >> 16;
+		memcpy(out + o, w + i, len * sizeof(uint32_t));
+		if (op == OP_VARIABLE && moved[w[i + 2]])
+		{
+			out[o + 1] = twin[w[i + 1]];
+			out[o + 3] = STORAGE_STORAGE_BUFFER;
+		}
+		else if ((op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN) && moved[w[i + 3]])
+		{
+			moved[w[i + 2]] = 1;
+			out[o + 1] = twin[w[i + 1]];
+		}
+		o += len;
+		if (op == OP_TYPE_POINTER && w[i + 2] == STORAGE_UNIFORM)
+		{
+			memcpy(out + o, w + i, len * sizeof(uint32_t));
+			out[o + 1] = twin[w[i + 1]] = next++;
+			out[o + 2] = STORAGE_STORAGE_BUFFER;
+			o += len;
+		}
+		else if (op == OP_DECORATE && w[i + 2] == DECORATION_BINDING && moved[w[i + 1]])
+		{
+			out[o++] = (3u << 16) | OP_DECORATE;
+			out[o++] = w[i + 1];
+			out[o++] = DECORATION_NON_WRITABLE;
+		}
+	}
+	out[3] = next;
+	free(twin), free(binding), free(in_set), free(moved);
+	if (!any)
+	{
+		free(out);
+		return w;
+	}
+	*count = o;
+	return out;
+}
+
 int main(int argc, char **argv)
 {
 	const char *in = NULL, *out_path = NULL;
@@ -284,6 +362,8 @@ int main(int argc, char **argv)
 		unsigned set = 0, binding = 0;
 		const int keep = pgs_dxil_read_only(name ? name + 1 : in, &set, &binding);
 		pgs_dxil_writable(words, &count, keep, set, binding);
+		words = pgs_dxil_constants_as_srvs(words, &count,
+			strncmp(name ? name + 1 : in, "ubershader_dynamic", 18) ? 0u : PGS_DXIL_CONSTANT_SRVS);
 	}
 
 	stage = stage_ch == 'v' ? MESA_SHADER_VERTEX : stage_ch == 'f' ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE;

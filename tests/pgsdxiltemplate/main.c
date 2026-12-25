@@ -1,8 +1,10 @@
 /* paraLLEl-GS on D3D12's variant templates (d3d12/pgs_dxil_template.h):
  * the templates are made from the dynamic ubershader in the tree; the
  * digest computed for a module is the one Microsoft's validator signed
- * each bank module and template with; and a variant built from a template
- * differs from it in its five constants and its digest alone. */
+ * each bank module and template with; a variant built from a template
+ * differs from it in its five constants and its digest alone; and every
+ * template reads the state vectors and the texture infos as raw buffer
+ * SRVs (pgs_dxil_read_only.h). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +13,7 @@
 
 #include "pgs_dxil_template.h"
 #include "shaders/pgs_dxil_bank.h"
+#include "shaders/pgs_dxil_read_only.h"
 #include "shaders/ubershader_dynamic.inc"
 #include "shaders/pgs_dxil_templates.inc"
 
@@ -47,6 +50,33 @@ static int made_from(const uint32_t *words, size_t count, uint32_t high, uint32_
 	return h == high && l == low;
 }
 
+static uint32_t word_at(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* The bindings of set 0 a module has of @kind, of the 32 first (pipeline
+ * state validation's kinds: 1 a constant buffer, 4 a raw SRV) */
+static uint32_t bindings_of(const uint8_t *m, uint32_t kind)
+{
+	uint32_t found = 0, i, k;
+	for (i = 0; i < word_at(m + 28); i++)
+	{
+		const uint8_t *p = m + word_at(m + 32 + 4 * i);
+		uint32_t count, stride;
+		if (memcmp(p, "PSV0", 4))
+			continue;
+		p += 8;
+		p += 4 + word_at(p);
+		count = word_at(p);
+		stride = count ? word_at(p + 4) : 0;
+		for (k = 0, p += 8; k < count; k++, p += stride)
+			if (word_at(p) == kind && !word_at(p + 4) && word_at(p + 8) < 32)
+				found |= 1u << word_at(p + 8);
+	}
+	return found;
+}
+
 int main(void)
 {
 	static const uint32_t values[2][5] = { { 1, 0x31, 3, 0x24, 0 }, { 0x1a, 0xffffffffu, 0x7f, 0x2c, 2 } };
@@ -56,8 +86,9 @@ int main(void)
 	const uint8_t *frame, *module;
 	size_t frame_size, wrote = 0, size;
 	uint8_t digest[16];
-	unsigned i, k, differ = 0;
+	unsigned i, k, differ = 0, constants = 0;
 
+	(void)pgs_dxil_read_only;
 	expect(made_from(pgs_ubershader_dynamic, sizeof(pgs_ubershader_dynamic) / 4,
 		PGS_DXIL_TEMPLATE_SOURCE_0_HIGH, PGS_DXIL_TEMPLATE_SOURCE_0_LOW),
 		"the templates are of ubershader_dynamic.inc (run dxilbank.sh --templates)");
@@ -83,6 +114,8 @@ int main(void)
 		const uint32_t *t = pgs_dxil_template_table[i];
 		pgs_dxil_digest(module, size, digest);
 		differ += memcmp(digest, module + 4, 16) != 0;
+		constants += bindings_of(module, 4) != PGS_DXIL_CONSTANT_SRVS ||
+		             (bindings_of(module, 1) & PGS_DXIL_CONSTANT_SRVS);
 		for (k = 0; k < 2; k++)
 		{
 			size_t built_size = 0, at, changed = 0;
@@ -132,6 +165,7 @@ int main(void)
 		}
 	}
 	expect(i == PGS_DXIL_TEMPLATES && !differ, "every template, and the variants built from it");
+	expect(!constants, "the state vectors and the texture infos are SRVs in every template");
 	free(bank);
 	free(templates);
 	if (failures)

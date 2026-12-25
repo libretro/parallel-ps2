@@ -69,7 +69,10 @@ static int pgs_dxil_test_buffers(const uint8_t *m, const char *name)
 			/* kind (4: a raw SRV, 7: a raw UAV), space, register */
 			const uint32_t kind = pgs_dxil_test_u32(p);
 			const int here = read_only && pgs_dxil_test_u32(p + 4) == set && pgs_dxil_test_u32(p + 8) == binding;
-			if ((kind == 4 && !here) || (kind == 7 && here))
+			/* (constant buffers read as SRVs: set 0's) */
+			const int constants = !strncmp(name, "ubershader_dynamic", 18) && !pgs_dxil_test_u32(p + 4) &&
+				pgs_dxil_test_u32(p + 8) < 32 && (PGS_DXIL_CONSTANT_SRVS >> pgs_dxil_test_u32(p + 8) & 1u);
+			if ((kind == 4 && !here && !constants) || (kind == 7 && here))
 				ok = 0;
 			if (kind == 4 && here)
 				found = 1;

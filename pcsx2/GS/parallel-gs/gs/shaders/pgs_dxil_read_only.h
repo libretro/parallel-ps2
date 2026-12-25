@@ -37,4 +37,14 @@ static int pgs_dxil_read_only(const char *module, unsigned *set, unsigned *bindi
 	return 0;
 }
 
+/* The constant buffers of set 0 the dynamic ubershader and its variants
+ * ("ubershader_dynamic...") read as SRVs, a bit a binding: the state
+ * vectors (BINDING_STATE_VECTORS) and the texture infos
+ * (BINDING_TEXTURE_INFO), which the shading reads at an index that differs
+ * from pixel to pixel. A constant buffer is for reads all lanes share:
+ * NVIDIA's constant cache serves the others one at a time. The rest of the
+ * renderer reads both as the constant buffers they are, so what binds one
+ * binds both views of it. */
+#define PGS_DXIL_CONSTANT_SRVS ((1u << 9) | (1u << 15))
+
 #endif
