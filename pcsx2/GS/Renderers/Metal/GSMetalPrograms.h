@@ -87,6 +87,12 @@ typedef struct gs_mtl_tfx_class
  * renderers have the API give it as the alpha too, which Metal does only
  * from macOS 10.15 on) */
 #define GS_MTL_KEY_SRC_RED 1u
+/* The primitives are lines, a vertex and the one after it. A flat line's
+ * colour is the GS's last vertex's and Metal's first one's: the vertex
+ * function gives each vertex the next one's as its flat colour. (Drawn from
+ * its end to its start, as the other primitives are turned round, a line
+ * would be without its first pixel, not its last.) */
+#define GS_MTL_KEY_LINES   2u
 
 /* The constants' places (tools/metal/gen_air.py goes by the GLSL's
  * bindings): buffers of a vertex function, */

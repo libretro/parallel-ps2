@@ -973,6 +973,8 @@ static void set_draw_state(gs_device_mtl* dev, const gs_mtl_draw* draw, id pipel
 	gs_dynamic_key_pack(&draw->ps, config->vs, key);
 	key[4] |= (u32)config->vs.expand << 2;
 	key[5] = draw->tex && draw->tex->base.m_format == GS_TEX_UNORM8 ? GS_MTL_KEY_SRC_RED : 0;
+	if (draw->primitive == MTL_PRIMITIVE_LINE)
+		key[5] |= GS_MTL_KEY_LINES;
 	if (!dev->bound.key_valid || memcmp(key, dev->key, sizeof(key)))
 	{
 		memcpy(dev->key, key, sizeof(key));
@@ -1142,7 +1144,7 @@ static void draw_config(gs_device_mtl* dev, gs_hw_draw_config* config, gs_textur
 	gs_texture_mtl* read_from = !reads ? NULL : dev->barriers ? rt : copy;
 	gs_mtl_draw draw;
 
-	if (!make_sure(dev, vertex_bytes, index_bytes))
+	if (!make_sure(dev, vertex_bytes + MTL_VERTEX_SIZE, index_bytes))
 		return;
 
 	memset(&draw, 0, sizeof(draw));
@@ -1162,13 +1164,27 @@ static void draw_config(gs_device_mtl* dev, gs_hw_draw_config* config, gs_textur
 	draw.blend       = &config->blend;
 	draw.depth_state = config->depth.key & 31u;
 
-	memcpy(gs_mtl_stream_reserve(&dev->vertex_stream, vertex_bytes, MTL_VERTEX_ALIGN), config->verts, vertex_bytes);
+	/* (one more, for the last vertex of lines to look past itself) */
+	memcpy(gs_mtl_stream_reserve(&dev->vertex_stream, vertex_bytes + MTL_VERTEX_SIZE, MTL_VERTEX_ALIGN), config->verts,
+		vertex_bytes);
 	draw.vertex_offset = gs_mtl_stream_commit(&dev->vertex_stream, vertex_bytes);
 	if (expand_buffer)
 		draw.indices = dev->expand_indices;
 	else
 	{
-		memcpy(gs_mtl_stream_reserve(&dev->index_stream, index_bytes, MTL_INDEX_ALIGN), config->indices, index_bytes);
+		u16* to = (u16*)gs_mtl_stream_reserve(&dev->index_stream, index_bytes, MTL_INDEX_ALIGN);
+		if (draw.primitive == MTL_PRIMITIVE_LINE)
+		{
+			/* the ends in the GS's order again (GS_MTL_KEY_LINES) */
+			u32 i;
+			for (i = 0; i + 1 < config->nindices; i += 2)
+			{
+				to[i]     = config->indices[i + 1];
+				to[i + 1] = config->indices[i];
+			}
+		}
+		else
+			memcpy(to, config->indices, index_bytes);
 		draw.indices      = (id)dev->index_stream.buffer;
 		draw.index_offset = gs_mtl_stream_commit(&dev->index_stream, index_bytes);
 	}

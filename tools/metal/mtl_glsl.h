@@ -67,13 +67,17 @@ static char* mtl_glsl_tfx_vs(void)
 	/* both colours, of which the pixel function takes the one it wants */
 	s = dk_glsl_replace(s, "\nlayout(location = 2) out vec4 dk_v_c;\n",
 		"\nlayout(location = 2) out vec4 dk_v_c;\nlayout(location = 3) flat out vec4 mtl_v_f;\n", 0);
-	s = dk_glsl_replace(s, "    dk_v_c = vtx.c;\n", "    dk_v_c = vtx.c;\n    mtl_v_f = vtx.c;\n"
+	s = dk_glsl_replace(s, "    dk_v_c = vtx.c;\n", "    dk_v_c = vtx.c;\n    mtl_v_f = ((VsKey.y & 2u) != 0u) ? load_vertex(vid + 1u).c : vtx.c;\n"
 		"    gl_PointSize = (VS_POINT_SIZE != 0) ? PointSize.x : 1.0f;\n", 0);
 	/* the vertices always loaded, from the draw's first */
 	s = dk_glsl_replace(s, "#if VS_EXPAND == 0\n", "#if 0\n", 0);
 	s = dk_glsl_replace(s, "layout(std140, binding = 2) readonly buffer", "layout(std430, binding = 4) readonly buffer", 0);
 	s = dk_glsl_replace(s, "defined(GL_ARB_shader_draw_parameters) && GL_ARB_shader_draw_parameters", "0", 0);
 	s = dk_glsl_replace(s, "gl_VertexID", "gl_VertexIndex", 0);
+	/* A line's end is its first vertex here, where a flat primitive's colour
+	 * is taken from, and its start the one before it: the other way round
+	 * than in OpenGL, whose colour is the last vertex's */
+	s = dk_glsl_replace(s, "is_bottom ? vid_base - 1 : vid_base + 1", "is_bottom ? vid_base + 1 : vid_base - 1", 0);
 	/* the expansions, one after another */
 	s = dk_glsl_replace(s, "#if VS_EXPAND == 1 // Point\n", "    if (VS_EXPAND == 1)\n    {\n", 0);
 	s = dk_glsl_replace(s, "#elif VS_EXPAND == 2 // Line\n", "    }\n    else if (VS_EXPAND == 2)\n    {\n", 0);
