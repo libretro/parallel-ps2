@@ -168,7 +168,7 @@ int main(void)
 	unsigned long i, n = 0;
 	u32 a, b, c, d, e, f, g;
 	u8* library;
-	size_t bytes = 0;
+	size_t bytes = 0, total = 0;
 	static gs_mtl_pipeline_key keys[GS_MTL_MAX_COVER];
 	unsigned long long h = mtl_glsl_hash();
 
@@ -273,9 +273,10 @@ int main(void)
 	 * and none of a function with no second colour that wants one.
 	 * (That no draw asks for another: tests/gshwblend.) */
 	for (a = GS_MTL_READ_FETCH; a < GS_MTL_READ_COUNT; a++)
-		for (b = 0; b < 2; b++)
+		for (b = 0; b < 3; b++)
 		{
-			const u32 count = gs_mtl_cover(b != 0, a, keys, GS_MTL_MAX_COVER);
+			/* (2: and no second colour to blend by) */
+			const u32 count = gs_mtl_cover(b != 0, a, b != 2, keys, GS_MTL_MAX_COVER);
 			CHECK(count, "the cover is too large for its list");
 			for (c = 0; c < GS_MTL_PS_TFX; c++)
 			{
@@ -292,25 +293,34 @@ int main(void)
 				if (keys[c].ps < GS_MTL_PS_TFX || !blend)
 					continue;
 				gs_mtl_tfx_class_of(keys[c].ps - GS_MTL_PS_TFX, &k);
+				CHECK(b != 2 || !(GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_SRC(blend)) || GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_DST(blend))
+					|| GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_SRC_A(blend)) || GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_DST_A(blend))),
+					"a blend by a second colour there is not");
 				CHECK(k.read != GS_MTL_READ_FETCH, "a hardware blend of a function that reads the attachment");
 			}
-			printf("mtlprograms: %u pipelines ahead of the first frame (the %s renderer, the target read as %s)\n", (unsigned)count,
-				b ? "hardware" : "software", a == GS_MTL_READ_FETCH ? "the attachment" : "a texture");
+			printf("mtlprograms: %u pipelines ahead of the first frame (%s, the target read as %s)\n", (unsigned)count,
+				b == 2 ? "the hardware renderer with one colour" : b ? "the hardware renderer" : "the software renderer", a == GS_MTL_READ_FETCH ? "the attachment" : "a texture");
 		}
 
 	/* The bank: this list's functions, of this tree's GLSL */
 	CHECK((((unsigned long long)GS_MTL_BANK_GLSL_HASH_HI << 32) | GS_MTL_BANK_GLSL_HASH_LO) == h,
 		"the bank is of other GLSL: run tools/metal/gen_metal_shaders.sh");
-	library = gs_mtl_bank_open(&bytes);
-	CHECK(library != NULL, "the bank does not unpack");
-	if (library)
+	for (a = 0; a < 2; a++)
 	{
-		/* every function's name, once, before the code (its NAME tag) */
-		for (i = 0; i < GS_MTL_PROGRAMS; i++)
+		/* every function's name, once and in its own library, before the
+		 * code (its NAME tag) */
+		library = gs_mtl_bank_open(a != 0, &bytes);
+		CHECK(library != NULL, "the bank does not unpack");
+		if (!library)
+			continue;
+		total += bytes;
+		for (i = 0; i < GS_MTL_FUNCTIONS; i++)
 		{
+			const int second = gs_mtl_one_colour_of((u32)i) != i && i < GS_MTL_PROGRAMS;
 			char tag[24];
 			size_t len, at;
 			int found = 0;
+			CHECK(gs_mtl_one_colour_of(gs_mtl_program_of((u32)i)) == i || i < GS_MTL_PROGRAMS, "function %lu is not its program's", i);
 			memcpy(tag, "NAME", 4);
 			gs_mtl_bank_name((u32)i, tag + 6);
 			len    = strlen(tag + 6) + 1;
@@ -318,14 +328,18 @@ int main(void)
 			tag[5] = 0;
 			for (at = 0; at + 6 + len <= bytes; at++)
 				found += library[at] == 'N' && !memcmp(library + at, tag, 6 + len);
-			CHECK(found == 1, "function %s is %d times in the library", tag + 6, found);
+			CHECK(found == (second == (int)a), "function %s is %d times in library %u", tag + 6, found, (unsigned)a);
 		}
+		/* and nothing but AIR 1.8 in the one for every system */
+		for (i = 0; i + 8 < bytes; i++)
+			if (library[i] == 'V' && !memcmp(library + i, "VERS\10\0", 6))
+				CHECK(library[i + 6] == (a ? 2 : 1), "AIR %d in library %u", library[i + 6], (unsigned)a);
 		free(library);
 	}
 	if (!fails)
 		printf("mtlprograms: %lu selectors, each on a function that draws it and one that stands in; %u functions (%u TFX), "
-			"%u KB of AIR, %u KB in the core\n", n, (unsigned)GS_MTL_PROGRAMS, (unsigned)GS_MTL_TFX_COUNT, (unsigned)(bytes >> 10),
-			(unsigned)(GS_MTL_BANK_PACKED_BYTES >> 10));
+			"%u KB of AIR, %u KB in the core\n", n, (unsigned)GS_MTL_FUNCTIONS, (unsigned)(GS_MTL_TFX_COUNT + GS_MTL_ONE_COLOUR_COUNT), (unsigned)(total >> 10),
+			(unsigned)((GS_MTL_BANK_PACKED_BYTES + GS_MTL_BANK_TWO_PACKED_BYTES) >> 10));
 	printf("mtlprograms: %lu checks, %lu failed\n", checks, fails);
 	return fails != 0;
 }

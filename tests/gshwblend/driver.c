@@ -332,14 +332,16 @@ static void copy_side(void)
 /* (what its utility passes write, which no draw is) */
 u32 gs_shader_convert_write_mask(int shader) { (void)shader; return 15; }
 bool gs_shader_convert_has_depth_output(int shader) { (void)shader; return false; }
-static gs_mtl_pipeline_key s_cover[GS_MTL_READ_COUNT][GS_MTL_MAX_COVER];
-static u32 s_cover_count[GS_MTL_READ_COUNT];
+/* (by whether there is a second colour) */
+static gs_mtl_pipeline_key s_cover[2][GS_MTL_READ_COUNT][GS_MTL_MAX_COVER];
+static u32 s_cover_count[2][GS_MTL_READ_COUNT];
 static bool hwb_covered(const gs_hw_draw_config* c, const gs_hw_ps_selector* ps, const gs_hw_blend_state* blend, u32 read,
 	bool verdict)
 {
 	gs_hw_blend_state b = *blend;
 	gs_mtl_pipeline_key k;
 	gs_hw_ps_selector own = *ps;
+	const u32 two = s_dev[0].m_features.dual_source_blend;
 	u32 i;
 	ps = &own;
 	if (read == GS_MTL_READ_FETCH && gs_mtl_blend_in_shader(&own, &b))
@@ -365,23 +367,23 @@ static bool hwb_covered(const gs_hw_draw_config* c, const gs_hw_ps_selector* ps,
 		gs_mtl_pipeline_key_make_bits(&k, k.ps, k.target, k.depth != 0, k.mask,
 			(k.blend & ~0x0FF00000u) | (GS_HW_BLEND_CONST_ONE << 20) | (GS_HW_BLEND_CONST_ZERO << 24));
 	gs_mtl_pipeline_key_covered(&k);
-	for (i = 0; i < s_cover_count[read]; i++)
-		if (!memcmp(&k, &s_cover[read][i], sizeof(k)))
+	for (i = 0; i < s_cover_count[two][read]; i++)
+		if (!memcmp(&k, &s_cover[two][read][i], sizeof(k)))
 			return true;
 	printf("not made ahead: function %u target %u depth %u mask %x blend %08x (read %u)\n", (unsigned)k.ps, (unsigned)k.target,
 		(unsigned)k.depth, (unsigned)k.mask, (unsigned)k.blend, (unsigned)read);
 	return false;
 }
 
-/* (such a device has a second colour and a float target; it reads the
+/* (such a device has a float target; it reads the
  * attachment where the core is told so) */
 static bool hwb_metal_ok(const gs_hw_draw_config* c, bool barrier, bool has_colclip)
 {
 	const gs_device_features* f = &s_dev[0].m_features;
 	const u32 read              = f->framebuffer_fetch ? GS_MTL_READ_FETCH : GS_MTL_READ_TEXTURE;
 	gs_hw_ps_selector ps        = c->ps;
-	bool verdict                = (rnd() & 1) != 0;
-	if (!f->dual_source_blend || !f->colclip_hw || (f->framebuffer_fetch && !f->texture_barrier))
+	bool verdict                = (rnd() & 1) != 0 && f->dual_source_blend;
+	if (!f->colclip_hw || (f->framebuffer_fetch && !f->texture_barrier))
 		return true;
 	if (f->framebuffer_fetch)
 	{
@@ -413,9 +415,13 @@ int main(int argc, char** argv)
 	s_dev_ops.stretch_rect = hwb_stretch_rect;
 	for (i = GS_MTL_READ_FETCH; i < GS_MTL_READ_COUNT; i++)
 	{
-		s_cover_count[i] = gs_mtl_cover(true, i, s_cover[i], GS_MTL_MAX_COVER);
-		if (!s_cover_count[i])
-			fails++;
+		u32 two;
+		for (two = 0; two < 2; two++)
+		{
+			s_cover_count[two][i] = gs_mtl_cover(true, i, two != 0, s_cover[two][i], GS_MTL_MAX_COVER);
+			if (!s_cover_count[two][i])
+				fails++;
+		}
 	}
 	side_init(&s_side[0]);
 	side_init(&s_side[1]);

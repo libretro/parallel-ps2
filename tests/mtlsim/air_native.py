@@ -290,16 +290,20 @@ def native(name, stage, bitcode, out):
 
 
 def main():
-    if len(sys.argv) != 3:
-        fail("usage: air_native.py <out directory> <library>")
-    with open(sys.argv[2], "rb") as f:
-        lib = f.read()
-    fnv = 2166136261
-    for b in lib:
-        fnv = ((fnv ^ b) * 16777619) & 0xffffffff
+    if len(sys.argv) < 3:
+        fail("usage: air_native.py <out directory> <library>...")
+    functions, libraries = [], []
+    for path in sys.argv[2:]:
+        with open(path, "rb") as f:
+            lib = f.read()
+        fnv = 2166136261
+        for b in lib:
+            fnv = ((fnv ^ b) * 16777619) & 0xffffffff
+        functions += [(len(libraries),) + tuple(of) for of in take_apart(lib)]
+        libraries.append((len(lib), fnv))
     table = ['/* made by air_native.py */', '#include "mtlsim.h"', ""]
     rows  = []
-    for name, stage, bitcode in take_apart(lib):
+    for library, name, stage, bitcode in functions:
         args, outs = native(name, stage, bitcode, sys.argv[1])
 
         def rows_of(items):
@@ -307,11 +311,12 @@ def main():
         table += ["void sim_%s(const float *in, void *const *res, float *out);" % name,
                   "static const mtlsim_arg_t %s_args[] = {\n%s\n};" % (name, rows_of(args)),
                   "static const mtlsim_arg_t %s_outs[] = {\n%s\n};" % (name, rows_of(outs))]
-        rows.append('\t{ "%s", %d, sim_%s, %s_args, %s_outs, %d, %d }'
-                    % (name, stage, name, name, name, len(args), len(outs)))
+        rows.append('\t{ "%s", %d, sim_%s, %s_args, %s_outs, %d, %d, %d }'
+                    % (name, stage, name, name, name, len(args), len(outs), library))
     table += ["const mtlsim_function_t mtlsim_functions[] = {\n%s\n};" % ",\n".join(rows),
               "const unsigned mtlsim_num_functions = %d;" % len(rows),
-              "const unsigned mtlsim_library_size = %du, mtlsim_library_hash = 0x%08xu;" % (len(lib), fnv), ""]
+              "const mtlsim_library_t mtlsim_libraries[] = {\n%s\n};" % ",\n".join("\t{ %du, 0x%08xu }" % l for l in libraries),
+              "const unsigned mtlsim_num_libraries = %d;" % len(libraries), ""]
     with open(os.path.join(sys.argv[1], "air_native.c"), "w") as f:
         f.write("\n".join(table))
 

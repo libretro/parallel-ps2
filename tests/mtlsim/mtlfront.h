@@ -84,8 +84,19 @@ static int mf_open(void)
 		mf.lag = MF_FRAMES - 1;
 #ifndef __APPLE__
 	{
-		/* apple (as it is), refused, wrong, mac, plain */
+		/* apple (as it is), refused, wrong, mac, plain; old before any of
+		 * them: a system with no AIR 2.0; one: blends by no second colour */
 		const char* gpu = getenv("MTLSIM_GPU");
+		if (gpu && !strncmp(gpu, "old", 3))
+		{
+			mtlsim_old = 1;
+			gpu += 3;
+		}
+		else if (gpu && !strncmp(gpu, "one", 3))
+		{
+			mtlsim_one_colour = 1;
+			gpu += 3;
+		}
 		if (gpu && !strcmp(gpu, "refused"))
 			mtlsim_fetch = 1;
 		else if (gpu && !strcmp(gpu, "wrong"))

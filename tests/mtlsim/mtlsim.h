@@ -39,6 +39,7 @@ extern unsigned mtlsim_waits, mtlsim_passes, mtlsim_draws, mtlsim_pipelines, mtl
 void mtlsim_play(int playing);
 /* What the GPU is: 1 of Apple's (as it is to begin with), 0 another */
 extern int mtlsim_apple;
+extern int mtlsim_old, mtlsim_one_colour; /* no AIR 2.0; pipeline states with a second colour refused */
 /* The colour attachment as a fragment reads it: 0 as it should, 1 its
  * functions refused, 2 as it was when the pass began */
 extern int mtlsim_fetch;
@@ -84,12 +85,18 @@ typedef struct mtlsim_function
 	void (*run)(const float* in, void* const* res, float* out);
 	const mtlsim_arg_t *args, *outs;
 	unsigned num_args, num_outs;
+	unsigned library;
 } mtlsim_function_t;
 
 extern const mtlsim_function_t mtlsim_functions[];
 extern const unsigned mtlsim_num_functions;
-/* the library they are in, as the core hands it over */
-extern const unsigned mtlsim_library_size, mtlsim_library_hash;
+/* the libraries they are in, as the core hands them over */
+typedef struct mtlsim_library
+{
+	unsigned size, hash;
+} mtlsim_library_t;
+extern const mtlsim_library_t mtlsim_libraries[];
+extern const unsigned mtlsim_num_libraries;
 
 /* called by the shaders */
 void mtlsim_sample(const void* texture, const void* sampler, float u, float v, int given, float level, float* out);

@@ -17,7 +17,7 @@ typedef unsigned long nsuint;
 typedef void (*imp_t)(void);
 
 unsigned mtlsim_errors, mtlsim_waits, mtlsim_passes, mtlsim_draws, mtlsim_pipelines, mtlsim_pipelines_playing;
-int mtlsim_apple = 1, mtlsim_fetch, mtlsim_barriers = 1;
+int mtlsim_apple = 1, mtlsim_fetch, mtlsim_barriers = 1, mtlsim_old, mtlsim_one_colour;
 static __thread int playing;
 
 void mtlsim_play(int on) { playing = on; }
@@ -333,6 +333,7 @@ typedef struct sim_texture
 } sim_texture_t;
 typedef struct { struct objc_object o; unsigned format, w, h, storage, usage, levels; } sim_texdesc_t;
 typedef struct { struct objc_object o; const mtlsim_function_t *f; } sim_function_t;
+typedef struct { struct objc_object o; unsigned index; } sim_library_t;
 typedef struct { struct objc_object o; unsigned compare, pass; } sim_stdesc_t;
 typedef struct
 {
@@ -674,28 +675,42 @@ int mtlsim_shown_ok(id texture)
 static id device_new_library(id dev, SEL s, id data, id *error)
 {
    sim_data_t *d = (sim_data_t *)data;
-   unsigned hash = 2166136261u;
+   unsigned hash = 2166136261u, i;
+   sim_library_t *l;
    size_t n;
    (void)dev; (void)s;
+   /* (a function's tag: its name, its length, and the version of the AIR) */
+   for (n = 0; mtlsim_old && d && n + 8 < d->size; n++)
+      if (!memcmp(d->bytes + n, "VERS\10\0", 6) && d->bytes[n + 6] >= 2)
+      {
+         if (error)
+            *error = string_make("AIR of a later system");
+         return NULL;
+      }
    for (n = 0; d && n < d->size; n++)
       hash = (hash ^ d->bytes[n]) * 16777619u;
-   if (!d || d->size != mtlsim_library_size || hash != mtlsim_library_hash)
+   for (i = 0; d && i < mtlsim_num_libraries; i++)
+      if (d->size == mtlsim_libraries[i].size && hash == mtlsim_libraries[i].hash)
+         break;
+   if (!d || i == mtlsim_num_libraries)
    {
-      mtlsim_error("a library that is not the one the core was built with");
+      mtlsim_error("a library that is not one the core was built with");
       if (error)
-         *error = string_make("not the library mtlsim was built with");
+         *error = string_make("not a library mtlsim was built with");
       return NULL;
    }
-   return (id)obj_new(K_LIBRARY, sizeof(struct objc_object), NULL);
+   l = (sim_library_t *)obj_new(K_LIBRARY, sizeof(*l), NULL);
+   l->index = i;
+   return &l->o;
 }
 
 static id library_new_function(id o, SEL s, id name)
 {
    const char *want = name ? ((sim_string_t *)name)->text : "";
    unsigned i;
-   (void)o; (void)s;
+   (void)s;
    for (i = 0; i < mtlsim_num_functions; i++)
-      if (!strcmp(mtlsim_functions[i].name, want))
+      if (mtlsim_functions[i].library == ((sim_library_t *)o)->index && !strcmp(mtlsim_functions[i].name, want))
       {
          sim_function_t *f = (sim_function_t *)obj_new(K_FUNCTION, sizeof(*f), NULL);
          f->f = &mtlsim_functions[i];
@@ -881,6 +896,8 @@ static id device_new_pso(id dev, SEL s, id desc, id *error)
       snprintf(why, sizeof(why), "depth format %u with stencil format %u", d->depth_format, d->stencil_format);
    else if (!c->format && !d->depth_format)
       snprintf(why, sizeof(why), "a pipeline state with nothing to draw into");
+   else if (mtlsim_one_colour && fs->num_outs > 1 && fs->outs[1].kind == MTLSIM_TARGET && fs->outs[1].index)
+      snprintf(why, sizeof(why), "%s has a second colour, which this GPU does not blend by", fs->name);
    for (i = 0; !why[0] && i < fs->num_args; i++)
    {
       const mtlsim_arg_t *a = &fs->args[i];

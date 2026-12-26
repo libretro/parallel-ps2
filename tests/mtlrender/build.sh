@@ -74,18 +74,19 @@ else
 	cat > "$WORK/unpack.c" <<-'C'
 		#include <stdio.h>
 		#include "GS/Renderers/Metal/GSMetalBank.h"
-		int main(void)
+		int main(int argc, char** argv)
 		{
 			size_t size = 0;
-			u8* library = gs_mtl_bank_open(&size);
+			u8* library = gs_mtl_bank_open(argc > 1, &size);
 			return !library || fwrite(library, 1, size, stdout) != size;
 		}
 	C
 	"$CC" -O1 -w $INC -o "$WORK/unpack" "$WORK/unpack.c" "$METAL/GSMetalBank.c" "$LRC/encodings/encoding_rzstd.c" \
 		"$LRC/encodings/encoding_xxh64.c"
 	"$WORK/unpack" > "$WORK/bank.metallib"
+	"$WORK/unpack" two > "$WORK/bank2.metallib"
 	mkdir "$WORK/air"
-	python3 -I "$ROOT/tests/mtlsim/air_native.py" "$WORK/air" "$WORK/bank.metallib"
+	python3 -I "$ROOT/tests/mtlsim/air_native.py" "$WORK/air" "$WORK/bank.metallib" "$WORK/bank2.metallib"
 	ls "$WORK"/air/*.ll | xargs -P "$JOBS" -I{} "$CLANG" -O2 -fPIC -Wno-override-module -c {} -o {}.o
 	"$CC" -std=gnu99 -Wall -g -O2 -DGN_METAL $SANFLAGS -I"$LRC/include" -I"$ROOT/tests/mtlsim" -rdynamic -o "$WORK/mtlrender" \
 		"$ROOT/tests/glnegotiate/main.c" "$ROOT/tests/mtlsim/mtlsim.c" "$WORK/air/air_native.c" "$WORK"/air/*.o \
@@ -214,7 +215,7 @@ FEW="dest_alpha date_no_depth_full dual_blend points palette_shaded t4_from_targ
 # rounds what it filters and blends in its own way, a GPU too
 if [ "$OS" = Darwin ]; then
 	NEAR="${MTLRENDER_NEAR:-2 5m}"
-	WAYS="nofetch: copy: cover:"
+	WAYS="nofetch: copy: cover: one: one,nofetch:"
 else
 	NEAR="1 0"
 	# What is further off, each pixel looked at in exact arithmetic. Lines
@@ -237,8 +238,10 @@ else
 	# mac: texture barriers, no attachment to read. plain: neither. refused,
 	# wrong: an Apple GPU whose reads of the attachment do not build, or do
 	# not read what they should, which the device finds out as it is made.
-	# cover: the pipelines that stand in, throughout.
-	WAYS=":mac :plain :refused :wrong cover: cover:mac"
+	# cover: the pipelines that stand in, throughout. old: a system that
+	# has no AIR 2.0, and so no second colour to blend by; one: a GPU that
+	# does not blend by it.
+	WAYS=":mac :plain :refused :wrong cover: cover:mac :old :oldmac cover:oldmac :oldplain :onemac"
 fi
 WAYS_OF=${MTLRENDER_WAYS:-1}
 [ "$WAYS_OF" = 2 ] && FEW=$CASES
