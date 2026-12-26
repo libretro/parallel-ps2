@@ -2196,14 +2196,14 @@ StartRecomp:
 			/* imm arithmetic */
 			else if ((_Opcode_ & 070) == 010 || (_Opcode_ & 076) == 030)
 			{
-				if (loads & 1 << _Rs_)
+				if (loads & 1u << _Rs_)
 				{
-					loads |= 1 << _Rt_;
+					loads |= 1u << _Rt_;
 					continue;
 				}
 				else
-					reads |= 1 << _Rs_;
-				if (reads & 1 << _Rt_)
+					reads |= 1u << _Rs_;
+				if (reads & 1u << _Rt_)
 				{
 					s_nBlockFF = 0;
 					break;
@@ -2217,11 +2217,11 @@ StartRecomp:
 			/* (which PS2 code does on 64-bit values) qualifies too. */
 			else if (_Opcode_ == 0 && (_Funct_ <= 007 || (_Funct_ & 070) == 070))
 			{
-				if (loads & 1 << _Rt_)
-					loads |= 1 << _Rd_;
+				if (loads & 1u << _Rt_)
+					loads |= 1u << _Rd_;
 				else
-					reads |= 1 << _Rt_;
-				if (reads & 1 << _Rd_)
+					reads |= 1u << _Rt_;
+				if (reads & 1u << _Rd_)
 				{
 					s_nBlockFF = 0;
 					break;
@@ -2230,14 +2230,14 @@ StartRecomp:
 			/* common register arithmetic instructions */
 			else if (_Opcode_ == 0 && (_Funct_ & 060) == 040 && (_Funct_ & 076) != 050)
 			{
-				if (loads & 1 << _Rs_ && loads & 1 << _Rt_)
+				if (loads & 1u << _Rs_ && loads & 1u << _Rt_)
 				{
-					loads |= 1 << _Rd_;
+					loads |= 1u << _Rd_;
 					continue;
 				}
 				else
-					reads |= 1 << _Rs_ | 1 << _Rt_;
-				if (reads & 1 << _Rd_)
+					reads |= 1u << _Rs_ | 1u << _Rt_;
+				if (reads & 1u << _Rd_)
 				{
 					s_nBlockFF = 0;
 					break;
@@ -2248,10 +2248,10 @@ StartRecomp:
 			/* common in PS2 idle loops that poll a 128-bit-aligned flag). */
 			else if ((_Opcode_ & 070) == 040 || (_Opcode_ & 076) == 032 || _Opcode_ == 067 || _Opcode_ == 036)
 			{
-				if (!(loads & 1 << _Rs_))
-					reads |= 1 << _Rs_;
-				loads |= 1 << _Rt_;
-				if (reads & 1 << _Rt_)
+				if (!(loads & 1u << _Rs_))
+					reads |= 1u << _Rs_;
+				loads |= 1u << _Rt_;
+				if (reads & 1u << _Rt_)
 				{
 					s_nBlockFF = 0;
 					break;
@@ -2259,7 +2259,7 @@ StartRecomp:
 			}
 			/* mfc*, cfc* */
 			else if ((_Opcode_ & 074) == 020 && _Rs_ < 4)
-				loads |= 1 << _Rt_;
+				loads |= 1u << _Rt_;
 			else
 			{
 				s_nBlockFF = 0;

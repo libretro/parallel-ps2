@@ -62,9 +62,9 @@ extern void psxRecompileNextInstruction(int delayslot, int swapped_delayslot);
 /* ////////////////////////////////////////////////////////////////// */
 /* IOP Constant Propagation Defines, Vars, and API - From here down! */
 
-#define PSX_IS_CONST1(reg) ((reg) < 32 && (g_psxHasConstReg & (1 << (reg))))
-#define PSX_IS_CONST2(reg1, reg2) ((g_psxHasConstReg & (1 << (reg1))) && (g_psxHasConstReg & (1 << (reg2))))
-#define PSX_IS_DIRTY_CONST(reg) ((reg) < 32 && (g_psxHasConstReg & (1 << (reg))) && (!(g_psxFlushedConstReg & (1 << (reg)))))
+#define PSX_IS_CONST1(reg) ((reg) < 32 && (g_psxHasConstReg & (1u << (reg))))
+#define PSX_IS_CONST2(reg1, reg2) ((g_psxHasConstReg & (1u << (reg1))) && (g_psxHasConstReg & (1u << (reg2))))
+#define PSX_IS_DIRTY_CONST(reg) ((reg) < 32 && (g_psxHasConstReg & (1u << (reg))) && (!(g_psxFlushedConstReg & (1u << (reg)))))
 #define PSX_SET_CONST(reg) \
 	{ \
 		if ((reg) < 32) \
@@ -77,7 +77,7 @@ extern void psxRecompileNextInstruction(int delayslot, int swapped_delayslot);
 #define PSX_DEL_CONST(reg) \
 	{ \
 		if ((reg) < 32) \
-			g_psxHasConstReg &= ~(1 << (reg)); \
+			g_psxHasConstReg &= ~(1u << (reg)); \
 	}
 
 extern u32 g_psxConstRegs[32];

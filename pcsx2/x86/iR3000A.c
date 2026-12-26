@@ -215,10 +215,10 @@ static void _DynGen_Dispatchers(void)
 
 void _psxFlushConstReg(int reg)
 {
-	if (PSX_IS_CONST1(reg) && !(g_psxFlushedConstReg & (1 << reg)))
+	if (PSX_IS_CONST1(reg) && !(g_psxFlushedConstReg & (1u << reg)))
 	{
 		xe_mov32_mi(&psxRegs.GPR.r[reg], g_psxConstRegs[reg]);
-		g_psxFlushedConstReg |= (1 << reg);
+		g_psxFlushedConstReg |= (1u << reg);
 	}
 }
 
@@ -233,13 +233,13 @@ void _psxFlushConstRegs(void)
 	/* ignore r0 */
 	for (i = 1; i < 32; ++i)
 	{
-		if (g_psxHasConstReg & (1 << i))
+		if (g_psxHasConstReg & (1u << i))
 		{
 
-			if (!(g_psxFlushedConstReg & (1 << i)))
+			if (!(g_psxFlushedConstReg & (1u << i)))
 			{
 				xe_mov32_mi(&psxRegs.GPR.r[i], g_psxConstRegs[i]);
-				g_psxFlushedConstReg |= 1 << i;
+				g_psxFlushedConstReg |= 1u << i;
 			}
 
 			if (g_psxHasConstReg == g_psxFlushedConstReg)

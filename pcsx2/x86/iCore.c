@@ -337,14 +337,14 @@ int _allocGPRtoXMMreg(int gprreg, int mode)
 			{
 				x86regs[hostx86reg].inuse = 0;
 				if (GPR_IS_CONST1(gprreg))
-					g_cpuHasConstReg &= ~(1 << (gprreg));
+					g_cpuHasConstReg &= ~(1u << (gprreg));
 				/* x86 register should be up to date, because if it was written, it should've been invalidated */
 				_freeX86regWithoutWriteback(hostx86reg);
 			}
 			else
 			{
 				if (GPR_IS_CONST1(gprreg))
-					g_cpuHasConstReg &= ~(1 << (gprreg));
+					g_cpuHasConstReg &= ~(1u << (gprreg));
 			}
 		}
 
@@ -407,7 +407,7 @@ int _allocGPRtoXMMreg(int gprreg, int mode)
 	if (mode & MODE_WRITE)
 	{
 		if (GPR_IS_CONST1(gprreg))
-			g_cpuHasConstReg &= ~(1 << (gprreg));
+			g_cpuHasConstReg &= ~(1u << (gprreg));
 		if (hostx86reg >= 0)
 		{
 			_freeX86regWithoutWriteback(hostx86reg);

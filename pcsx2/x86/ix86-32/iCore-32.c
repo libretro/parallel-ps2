@@ -110,10 +110,10 @@ static int _getFreeX86reg(int mode)
 
 void _flushConstReg(int reg)
 {
-	if (GPR_IS_CONST1(reg) && !(g_cpuFlushedConstReg & (1 << reg)))
+	if (GPR_IS_CONST1(reg) && !(g_cpuFlushedConstReg & (1u << reg)))
 	{
 		xe_imm64op_mov64_mi(&cpuRegs.GPR.r[reg].UD[0], XE_AX, g_cpuConstRegs[reg].SD[0]);
-		g_cpuFlushedConstReg |= (1 << reg);
+		g_cpuFlushedConstReg |= (1u << reg);
 	}
 }
 
@@ -203,7 +203,7 @@ int _allocX86reg(int type, int reg, int mode)
 				if (mode & MODE_WRITE)
 				{
 					if (GPR_IS_CONST1(reg))
-						g_cpuHasConstReg &= ~(1 << (reg));
+						g_cpuHasConstReg &= ~(1u << (reg));
 
 					if (hostXMMreg >= 0)
 					{
@@ -325,7 +325,7 @@ int _allocX86reg(int type, int reg, int mode)
 	if (type == X86TYPE_GPR && (mode & MODE_WRITE))
 	{
 		if (GPR_IS_CONST1(reg))
-			g_cpuHasConstReg &= ~(1 << (reg));
+			g_cpuHasConstReg &= ~(1u << (reg));
 		if (hostXMMreg >= 0)
 		{
 			/* writing, so kill the xmm allocation. gotta ensure the upper bits gets stored first. */
@@ -335,7 +335,7 @@ int _allocX86reg(int type, int reg, int mode)
 	else if (type == X86TYPE_PSX && (mode & MODE_WRITE))
 	{
 		if (PSX_IS_CONST1(reg))
-			g_psxHasConstReg &= ~(1 << (reg));
+			g_psxHasConstReg &= ~(1u << (reg));
 	}
 
 	return regnum;
