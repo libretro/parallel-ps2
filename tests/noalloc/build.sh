@@ -34,6 +34,12 @@ pcsx2/GS/GSRingHeap.c:gs_ring_buffer_create,gs_ring_heap_init
 pcsx2/GS/Renderers/Deko3D/GSDeviceDK.c:dk_make_shaders,dk_make_host_memory,dk_make_heaps,dk_dev_create,gs_device_new_deko3d
 pcsx2/GS/Renderers/Deko3D/GSTextureDK.c:
 pcsx2/GS/Renderers/Deko3D/GSDekoHeap.c:gs_dk_block_create,gs_dk_heap_create
+pcsx2/GS/Renderers/Metal/GSDeviceMTL.c:make_samplers,new_depth_state,make_functions,test_fetch,choose_read,make_pipelines,mtl_dev_create,mtl_dev_create_surface,mtl_dev_create_download_texture,gs_device_new_metal
+pcsx2/GS/Renderers/Metal/GSTextureMTL.c:gs_texture_mtl_create
+pcsx2/GS/Renderers/Metal/GSMetalStream.c:
+pcsx2/GS/Renderers/Metal/GSMetalPipelines.c:make_pipeline,gs_mtl_pipelines_create
+pcsx2/GS/Renderers/Metal/GSMetalPrograms.c:
+pcsx2/GS/Renderers/Metal/GSMetalPipelineKey.c:
 pcsx2/DEV9/net_none.c:
 libretro/faulthandler_none.c:
 patch_manager/ttt/native_pose.c:
@@ -44,8 +50,9 @@ patch_manager/ttt/pose/guest.c:
 "
 
 # Calls named like a make that take from a pool made ahead, or make a
-# value (a source's region)
-POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create gs_tc_source_new gs_tc_region_create gs_texture_dk_create gs_download_texture_dk_create gs_dk_image_create"
+# value (a source's region; an autorelease pool of Objective-C's, which
+# Metal's messages need around them)
+POOLED="gs_sw_texture_new gs_sw_texture_new_empty gs_tc_target_create gs_tc_source_new gs_tc_region_create gs_texture_dk_create gs_download_texture_dk_create gs_dk_image_create gs_mtl_pool_new"
 
 PATTERN='(^|[^A-Za-z0-9_])((malloc|calloc|realloc|memalign_alloc|aligned_alloc|_aligned_malloc|strdup|gs_scratch_get)[[:space:]]*\\(|new[[:space:]]+[A-Za-z_]|[a-z_0-9]+_(new|new_empty|create)\\)?[[:space:]]*\\(|std::(vector|string|map|unordered_map|set|unordered_set|list|deque|make_unique|make_shared)([^A-Za-z0-9_]|$))|\\.(push_back|emplace_back|resize|reserve|insert|emplace)[[:space:]]*\\('
 

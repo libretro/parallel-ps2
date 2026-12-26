@@ -710,7 +710,7 @@ static void cpu_thread_resume(void)
  * differ in which GSDevice is used for the post-rasterization
  * merge/interlace/present pipeline:
  *
- *   "Software (HW)" - uses the HW GSDevice (Vulkan/D3D11/D3D12/OpenGL)
+ *   "Software (HW)" - uses the HW GSDevice (Vulkan/D3D11/D3D12/OpenGL/Metal)
  *     that the frontend offers, so merge/interlace/present happen on
  *     the GPU. Falls back to "Software (SW)" gracefully if no HW
  *     context is available (e.g. SDL2 frontend).
@@ -2246,6 +2246,9 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
 #ifdef ENABLE_DEKO3D
 	          || hw_render.context_type == RETRO_HW_CONTEXT_DEKO3D
 #endif
+#ifdef ENABLE_METAL
+	          || hw_render.context_type == RETRO_HW_CONTEXT_METAL
+#endif
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGL
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE
 	          || hw_render.context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION))
@@ -2422,6 +2425,12 @@ static void libretro_context_destroy(void)
 		gs_dk_withdraw_image();
 #endif
 
+#ifdef ENABLE_METAL
+	/* (likewise) */
+	if (hw_render.context_type == RETRO_HW_CONTEXT_METAL)
+		gs_mtl_withdraw_texture();
+#endif
+
 	GS_HW_CONTEXT_BEGIN();
 	if (freeze())
 		defrost_requested = true;
@@ -2469,6 +2478,14 @@ static bool libretro_set_hw_render(enum retro_hw_context_type type)
 			if (!gs_dk_have_library())
 				return false;
 			/* The device's targets have the picture's top row first */
+			hw_render.version_major      = 1;
+			hw_render.version_minor      = 0;
+			hw_render.bottom_left_origin = false;
+			break;
+#endif
+#ifdef ENABLE_METAL
+		case RETRO_HW_CONTEXT_METAL:
+			/* (as deko3d's have) */
 			hw_render.version_major      = 1;
 			hw_render.version_minor      = 0;
 			hw_render.bottom_left_origin = false;
@@ -2546,6 +2563,10 @@ static bool libretro_select_hw_render(void)
 		environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &context_type);
 		if (context_type != RETRO_HW_CONTEXT_NONE && libretro_set_hw_render(context_type))
 			return true;
+#ifdef ENABLE_METAL
+		if (libretro_set_hw_render(RETRO_HW_CONTEXT_METAL))
+			return true;
+#endif
 #if defined(__APPLE__)
 		if (libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN))
 			return true;
@@ -2562,6 +2583,20 @@ static bool libretro_select_hw_render(void)
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_D3D11);
 	if (renderer_is("D3D12"))
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_D3D12);
+#endif
+#ifdef ENABLE_METAL
+	/* paraLLEl-GS has no Metal of its own yet: on a frontend that gives no
+	 * Vulkan, the hardware renderer draws. */
+	if (renderer_is("paraLLEl-GS"))
+	{
+#ifdef ENABLE_VULKAN
+		if (libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN))
+			return true;
+#endif
+		log_cb(RETRO_LOG_WARN, "paraLLEl-GS needs Vulkan, which the frontend does not give; using the Metal renderer.\n");
+		strlcpy(setting_renderer, "Metal", sizeof(setting_renderer));
+		setting_plugin_type = PLUGIN_GSDX_HW;
+	}
 #endif
 #ifdef ENABLE_VULKAN
 #if defined(_WIN32) && defined(HAVE_PARALLEL_GS)
@@ -2589,6 +2624,10 @@ static bool libretro_select_hw_render(void)
 		if (libretro_set_hw_render(RETRO_HW_CONTEXT_DEKO3D))
 			return true;
 	}
+#endif
+#ifdef ENABLE_METAL
+	if (renderer_is("Metal"))
+		return libretro_set_hw_render(RETRO_HW_CONTEXT_METAL);
 #endif
 	if (renderer_is("OpenGL"))
 	{
@@ -3281,6 +3320,12 @@ bool retro_load_game(const struct retro_game_info* game)
 		case RETRO_HW_CONTEXT_DEKO3D:
 			if (!is_software_setting(setting_renderer))
 				s_option_config.GS.Renderer = ((int)GS_RENDERER_DEKO3D);
+			break;
+#endif
+#ifdef ENABLE_METAL
+		case RETRO_HW_CONTEXT_METAL:
+			if (!is_software_setting(setting_renderer))
+				s_option_config.GS.Renderer = ((int)GS_RENDERER_METAL);
 			break;
 #endif
 		case RETRO_HW_CONTEXT_NONE:

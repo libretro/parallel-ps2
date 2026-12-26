@@ -32,6 +32,18 @@ bool gs_dk_have_library(void);
 #endif
 #endif
 
+#ifdef ENABLE_METAL
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* The frame the frontend has of the Metal renderer's taken back, before
+ * the frontend takes the context away (GSDeviceMTL.c) */
+void gs_mtl_withdraw_texture(void);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #ifdef ENABLE_VULKAN
 
 #include "common/Pcsx2Defs.h"

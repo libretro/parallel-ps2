@@ -336,6 +336,23 @@ remove, most-played first:
   the same GLSL on a stand-in deko3d (`tests/dkgl`) that holds the
   renderer to deko3d's rules, and to the OpenGL picture; no suite runs
   on a console.
+- Metal (macOS, iOS, tvOS): none at a draw. There is no Metal source in
+  the tree and nothing is compiled from source at run time: every
+  function is in the core as AIR, made from OpenGL's GLSL by
+  `tools/metal/gen_metal_shaders.sh` (no Mac needed) and packed into one
+  Metal library (`shaders/metal_bank.inc`, about 230 KB for each kind of
+  system). The TFX ones are the dynamic programs again, in the classes of
+  `GSMetalPrograms.h`. A pipeline state is still compiled from a function
+  and a blend, so the device makes the cover (`gs_mtl_cover`,
+  `GSMetalPipelineKey.h`) on worker threads before it is handed over: the
+  functions that take any selector with every blend, mask and format a
+  draw can ask for. A draw whose own class has no pipeline yet draws with
+  the cover's, the same picture, while the workers make it. A blend, a
+  target format or a pass new to the renderer has to be in the cover:
+  `tests/gshwblend` fails on a blend that is not, `tests/mtlprograms` on
+  a selector with no function that draws it and on a bank of other GLSL
+  than the tree's: run the script after a change to OpenGL's GLSL or the
+  key.
 - paraLLEl-GS: none on the frame's threads for what `tests/pgspipelines`
   draws. Built on the compile threads before the device is handed over:
   the passes every frame dispatches (binning, triangle setup, the qword
@@ -576,6 +593,46 @@ Report the results in the delivery summary, not in the commit message.
 - **Keep work and time apart.** Fewer compiles, fewer bytes copied and
   fewer allocations are work results. They are not frame-time results
   until timing shows it, and a mixed timing result stays mixed.
+
+## The Metal renderer
+
+`pcsx2/GS/Renderers/Metal`, built by default for `osx`, `ios-arm64` and
+`tvos-arm64` (`HAVE_METAL`, CMake's `USE_METAL`), offered as "Metal" and
+taken on Auto where the frontend prefers a Metal context.
+
+- C89 only, Objective-C's too: messages go through `GSMetalObjC.h`. No
+  `.m`, no Metal source, no framework linked (the frontend has them), only
+  the Objective-C runtime.
+- It draws on the frontend's device and queue (`libretro_metal.h`) and
+  hands over its own texture, no copy; what was committed before
+  `video_refresh` is all the frontend needs. The texture handed over is
+  not drawn into again while it is the one on show.
+- How a draw reads its target is settled once, as the device is made: from
+  the colour attachment on a GPU that can (Apple's, a tile GPU: nothing
+  leaves the tile), tried with a few pixels first; from the target itself
+  behind a `textureBarrier`; or from a copy. A function that reads the
+  attachment has no second colour, so its blends are done in the shader
+  (`gs_mtl_blend_in_shader`) and its hardware ones never name one.
+- Load and store actions are part of the picture and of the cost: depth
+  is stored, stencil only for a destination alpha test, and a pass begins only when its targets
+  change. Do not end one to upload, clear or copy what the next draw does
+  not read.
+- CPU memory the GPU reads is a ring (`GSMetalStream.h`), given back when
+  the command buffer that read it says it is completed, which is asked and
+  never waited for. The waits there are: a readback the game asks for, a
+  ring with every byte in flight, and the device's end.
+- Metal has no 24-bit depth on Apple's GPUs (`Depth32Float_Stencil8` it
+  is), no geometry shader (the vertex function expands), no triangle fan,
+  no choice of provoking vertex (the renderer puts the colour where
+  Metal takes it) and no primitive ID that old systems have.
+- `tests/mtlrender` draws on a stand-in for Metal (`tests/mtlsim`) that
+  runs the AIR in the core and fails on a broken rule of the API; the
+  pictures are OpenGL's. It shows nothing of Apple's compiler or GPUs:
+  `.github/workflows/metal.yml` runs the same on a Mac. AIR is not a
+  documented format: a form `gen_air.py` has not made before is unproven
+  until that job has drawn with it.
+- paraLLEl-GS has no Metal: with it chosen, the core asks for Vulkan and
+  falls back on this renderer where there is none.
 
 ## libretro-common: RetroArch first
 

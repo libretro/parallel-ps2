@@ -51,6 +51,7 @@ extern "C" {
 #define GS_RENDER_API_VULKAN 3
 #define GS_RENDER_API_OPENGL 4
 #define GS_RENDER_API_DEKO3D 5
+#define GS_RENDER_API_METAL 6
 #define GS_PRESENT_OK 0
 #define GS_PRESENT_FRAME_SKIPPED 1
 #define GS_PRESENT_DEVICE_LOST 2
@@ -211,8 +212,8 @@ typedef struct PCSX2_ALIGN(16) MoveTexelsConstants
 	u32 pad[3];
 } MoveTexelsConstants;
 
-/* What the devices - D3D11, D3D12, Vulkan, OpenGL, deko3d and the software
- * one - answer differently, with the device first. A NULL entry is what
+/* What the devices - D3D11, D3D12, Vulkan, OpenGL, deko3d, Metal and the
+ * software one - answer differently, with the device first. A NULL entry is what
  * gs_device does by default. Textures are the backends' GSTexture, which
  * starts with its gs_texture; rects are GSVector4s. */
 struct gs_device_ops
@@ -424,6 +425,7 @@ gs_device* gs_device_new_vulkan(void);
 gs_device* gs_device_new_d3d11(void);
 gs_device* gs_device_new_d3d12(void);
 gs_device* gs_device_new_deko3d(void);
+gs_device* gs_device_new_metal(void);
 
 /* The open device, or NULL (C++: g_gs_device) */
 extern gs_device* g_gs_device_c;

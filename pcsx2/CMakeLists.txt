@@ -613,14 +613,23 @@ endif()
 
 if(USE_METAL)
 	list(APPEND pcsx2GSSources
+		GS/Renderers/Metal/GSDeviceMTL.c
 		GS/Renderers/Metal/GSMetalBank.c
 		GS/Renderers/Metal/GSMetalPipelineKey.c
+		GS/Renderers/Metal/GSMetalPipelines.c
 		GS/Renderers/Metal/GSMetalPrograms.c
+		GS/Renderers/Metal/GSMetalStream.c
+		GS/Renderers/Metal/GSTextureMTL.c
 	)
 	list(APPEND pcsx2GSHeaders
+		GS/Renderers/Metal/GSDeviceMTL.h
 		GS/Renderers/Metal/GSMetalBank.h
+		GS/Renderers/Metal/GSMetalObjC.h
 		GS/Renderers/Metal/GSMetalPipelineKey.h
+		GS/Renderers/Metal/GSMetalPipelines.h
 		GS/Renderers/Metal/GSMetalPrograms.h
+		GS/Renderers/Metal/GSMetalStream.h
+		GS/Renderers/Metal/GSTextureMTL.h
 		GS/Renderers/Metal/shaders/metal_bank.inc
 	)
 	if(METAL_INCLUDE_DIR)

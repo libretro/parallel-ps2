@@ -626,9 +626,13 @@ endif
 # pcsx2/GS/Renderers/Metal
 ifeq ($(HAVE_METAL), 1)
 SOURCES_C += \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSDeviceMTL.c \
 	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalBank.c \
 	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPipelineKey.c \
-	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPrograms.c
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPipelines.c \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPrograms.c \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalStream.c \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSTextureMTL.c
 endif
 
 # pcsx2/GS/Renderers/DX11/DX12 (Windows only)
