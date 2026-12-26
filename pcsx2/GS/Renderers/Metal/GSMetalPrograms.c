@@ -28,6 +28,24 @@ u32 gs_mtl_tfx_index(const gs_mtl_tfx_class* c)
 	return first + (u32)c->may_discard * GS_MTL_TEX_COUNT + (u32)c->tex;
 }
 
+/* (GS_MTL_READ_NONE's, then GS_MTL_READ_TEXTURE's) */
+u32 gs_mtl_one_colour_of(u32 program)
+{
+	const u32 first = GS_MTL_VS_COUNT + GS_MTL_PS_TFX;
+	const u32 i     = program - first;
+	if (program < first || i / GS_MTL_TFX_PER_READ == GS_MTL_READ_FETCH)
+		return program;
+	return GS_MTL_PROGRAMS + (i < GS_MTL_TFX_PER_READ ? i : i - GS_MTL_TFX_PER_READ);
+}
+
+u32 gs_mtl_program_of(u32 function)
+{
+	const u32 i = function - GS_MTL_PROGRAMS;
+	if (function < GS_MTL_PROGRAMS)
+		return function;
+	return GS_MTL_VS_COUNT + GS_MTL_PS_TFX + (i < GS_MTL_TFX_PER_READ ? i : i + GS_MTL_TFX_PER_READ);
+}
+
 bool gs_mtl_ps_may_discard(const gs_hw_ps_selector* ps)
 {
 	/* the scan mask, the destination alpha test by the target, and an

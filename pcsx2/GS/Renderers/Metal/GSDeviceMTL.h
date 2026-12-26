@@ -34,7 +34,12 @@
  *    device draws with it first and looks at what came of it (test_fetch);
  *  - as a texture behind a texture barrier, on the other GPUs of Macs
  *    (macOS 10.14 and later);
- *  - as a copy of the part it draws, made before the draw, as on Direct3D. */
+ *  - as a copy of the part it draws, made before the draw, as on Direct3D.
+ *
+ * Where the system has no AIR 2.0, or a pipeline state that blends by a
+ * second colour is refused, the functions with one colour are taken and
+ * what needs a second one is blended in the shader, by those ways to read
+ * the target. */
 
 #include <boolean.h>
 
@@ -95,6 +100,7 @@ typedef struct gs_device_mtl
 	id samplers[256];
 	u8 read;       /* GS_MTL_READ_FETCH or _TEXTURE */
 	bool barriers; /* the target itself is read as a texture */
+	bool two_colours; /* a second one to blend by; without it the shader blends */
 
 	gs_mtl_stream vertex_stream;
 	gs_mtl_stream index_stream;

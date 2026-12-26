@@ -16,24 +16,26 @@
 #include "GSMetalBank.h"
 #include "shaders/metal_bank.inc"
 
-u8* gs_mtl_bank_open(size_t* size)
+u8* gs_mtl_bank_open(bool two_colours, size_t* size)
 {
-	size_t wrote = 0;
-	u8* bytes    = (u8*)malloc(GS_MTL_BANK_BYTES);
+	const u8* from           = (const u8*)(two_colours ? gs_mtl_bank_two_packed : gs_mtl_bank_packed);
+	const size_t from_size   = two_colours ? GS_MTL_BANK_TWO_PACKED_BYTES : GS_MTL_BANK_PACKED_BYTES;
+	const size_t bytes_size  = two_colours ? GS_MTL_BANK_TWO_BYTES : GS_MTL_BANK_BYTES;
+	size_t wrote             = 0;
+	u8* bytes                = (u8*)malloc(bytes_size);
 	if (!bytes)
 		return NULL;
-	if (rzstd_decode(bytes, GS_MTL_BANK_BYTES, (const u8*)gs_mtl_bank_packed, GS_MTL_BANK_PACKED_BYTES, &wrote)
-			!= RZSTD_PROCESS_END
-		|| wrote != GS_MTL_BANK_BYTES || memcmp(bytes, "MTLB", 4))
+	if (rzstd_decode(bytes, bytes_size, from, from_size, &wrote) != RZSTD_PROCESS_END
+		|| wrote != bytes_size || memcmp(bytes, "MTLB", 4))
 	{
 		free(bytes);
 		return NULL;
 	}
-	*size = GS_MTL_BANK_BYTES;
+	*size = bytes_size;
 	return bytes;
 }
 
-void gs_mtl_bank_name(u32 program, char name[8])
+void gs_mtl_bank_name(u32 function, char name[8])
 {
-	sprintf(name, "%c%u", program < GS_MTL_VS_COUNT ? 'v' : 'f', (unsigned)program);
+	sprintf(name, "%c%u", function < GS_MTL_VS_COUNT ? 'v' : 'f', (unsigned)function);
 }

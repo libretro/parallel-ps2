@@ -1533,8 +1533,11 @@ def main():
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         made = list(pool.map(one, jobs))
     for target, triples, sdk, platform in TARGETS:
-        with open(os.path.join(sys.argv[2], target + ".metallib"), "wb") as f:
-            f.write(metallib([m[target] for m in made], platform))
+        # (a system that has no AIR 2.0 may well refuse a library with any of
+        # it in: those functions have one of their own)
+        for later in (False, True):
+            with open(os.path.join(sys.argv[2], target + ("2" if later else "") + ".metallib"), "wb") as f:
+                f.write(metallib([m[target] for m in made if (m[target][2] >= (2, 0)) == later], platform))
 
 
 main()

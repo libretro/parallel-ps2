@@ -212,7 +212,8 @@ static void add_utility(cover_list* l)
 
 /* A function that takes any selector, for a target of a kind: every mask,
  * and every blend of the colours with and without the alpha */
-static void add_draws(cover_list* l, u32 ps, u32 target, bool depth, const u32* blends, u32 count)
+static void add_draws(cover_list* l, u32 ps, u32 target, bool depth, const u32* blends, u32 count,
+	bool two_colours)
 {
 	/* the alpha test's verdict on the alpha, by the second colour */
 	const u32 verdict = GS_MTL_BLEND(GS_HW_BLEND_OP_ADD, GS_HW_BLEND_CONST_ONE, GS_HW_BLEND_CONST_ZERO,
@@ -222,17 +223,23 @@ static void add_draws(cover_list* l, u32 ps, u32 target, bool depth, const u32* 
 		add_key(l, ps, target, depth, m, 0);
 	if (!count)
 		return;
-	for (m = 8; m < 16; m++)
-		add_key(l, ps, target, depth, m, verdict);
+	if (two_colours)
+		for (m = 8; m < 16; m++)
+			add_key(l, ps, target, depth, m, verdict);
 	for (i = 0; i < count; i++)
 	{
+		if (!two_colours && (GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_SRC(blends[i]))
+			|| GS_HW_BLEND_IS_DUAL_SOURCE(GS_MTL_BLEND_DST(blends[i]))))
+			continue;
 		add_key(l, ps, target, depth, 7, blends[i]);
 		add_key(l, ps, target, depth, 15, blends[i]);
+		if (!two_colours)
+			continue;
 		add_key(l, ps, target, depth, 15, (blends[i] & ~0x0FF00000u) | (verdict & 0x0FF00000u));
 	}
 }
 
-u32 gs_mtl_cover(bool tfx, u32 read, gs_mtl_pipeline_key* keys, u32 max)
+u32 gs_mtl_cover(bool tfx, u32 read, bool two_colours, gs_mtl_pipeline_key* keys, u32 max)
 {
 	cover_list l;
 	u32 blends[GS_MTL_MAX_BLENDS];
@@ -260,8 +267,8 @@ u32 gs_mtl_cover(bool tfx, u32 read, gs_mtl_pipeline_key* keys, u32 max)
 					const u32 n = c.read == GS_MTL_READ_FETCH ? 0 : count;
 					c.depth_write = (u8)z;
 					if (!z)
-						add_draws(&l, GS_MTL_PS_TFX + gs_mtl_tfx_index(&c), t, false, blends, n);
-					add_draws(&l, GS_MTL_PS_TFX + gs_mtl_tfx_index(&c), t, true, blends, n);
+						add_draws(&l, GS_MTL_PS_TFX + gs_mtl_tfx_index(&c), t, false, blends, n, two_colours);
+					add_draws(&l, GS_MTL_PS_TFX + gs_mtl_tfx_index(&c), t, true, blends, n, two_colours);
 				}
 			}
 		/* depth alone */

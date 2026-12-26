@@ -82,6 +82,15 @@ typedef struct gs_mtl_tfx_class
 #define GS_MTL_PS_COUNT     (GS_MTL_PS_TFX + GS_MTL_TFX_COUNT)
 #define GS_MTL_PROGRAMS     (GS_MTL_VS_COUNT + GS_MTL_PS_COUNT)
 
+/* A TFX pixel function that does not read the attachment has a second
+ * colour for the blend. Those are AIR 2.0, which macOS before 10.13 and iOS
+ * and tvOS before 11 do not take, and a GPU's driver might refuse them. So
+ * each is there again with the first colour alone, in AIR 1.8 as everything
+ * else: after the programs, in their order. The device takes one kind or
+ * the other (GSDeviceMTL.c); the programs' numbers stay. */
+#define GS_MTL_ONE_COLOUR_COUNT (2 * GS_MTL_TFX_PER_READ)
+#define GS_MTL_FUNCTIONS        (GS_MTL_PROGRAMS + GS_MTL_ONE_COLOUR_COUNT)
+
 /* What the key has beside the selectors (the word after the vertex one's):
  * the source is an 8-bit texture, whose indices are its red (the other
  * renderers have the API give it as the alpha too, which Metal does only
@@ -110,6 +119,11 @@ typedef struct gs_mtl_tfx_class
  * function of a class */
 void gs_mtl_tfx_class_of(u32 index, gs_mtl_tfx_class* c);
 u32 gs_mtl_tfx_index(const gs_mtl_tfx_class* c);
+
+/* The function with one colour of a program, or the program itself if it
+ * has no second one; and the program of a function */
+u32 gs_mtl_one_colour_of(u32 program);
+u32 gs_mtl_program_of(u32 function);
 
 /* What a selector can do, as tfx_fs.glsl does it */
 bool gs_mtl_ps_may_discard(const gs_hw_ps_selector* ps);

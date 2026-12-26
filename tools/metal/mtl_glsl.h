@@ -89,7 +89,7 @@ static char* mtl_glsl_tfx_vs(void)
 	return h;
 }
 
-static char* mtl_glsl_tfx_ps(u32 index)
+static char* mtl_glsl_tfx_ps(u32 index, int two_colours)
 {
 	gs_mtl_tfx_class c;
 	gs_dk_tfx_class d;
@@ -112,7 +112,7 @@ static char* mtl_glsl_tfx_ps(u32 index)
 	h = dk_glsl_define(h, "IF_ZCLAMP", c.depth_write);
 	/* (Metal lets no function read the attachment and have a second colour) */
 	h = dk_glsl_define(h, "HAS_FRAMEBUFFER_FETCH", c.read == GS_MTL_READ_FETCH);
-	h = dk_glsl_define(h, "HAS_DUAL_SOURCE", c.read != GS_MTL_READ_FETCH);
+	h = dk_glsl_define(h, "HAS_DUAL_SOURCE", two_colours && c.read != GS_MTL_READ_FETCH);
 	if (c.read == GS_MTL_READ_FETCH)
 		h = dk_glsl_cat(h, "layout(input_attachment_index = 0, binding = 2) uniform subpassInput RtInput;\n"
 			"#define LAST_FRAG_COLOR subpassLoad(RtInput)\n");
@@ -160,9 +160,10 @@ static char* mtl_glsl_tfx_ps(u32 index)
 }
 
 /* A function's source (the caller's to free): the vertex ones, then the
- * pixel ones from GS_MTL_VS_COUNT */
-static char* mtl_glsl_program(u32 program)
+ * pixel ones from GS_MTL_VS_COUNT, then those with one colour */
+static char* mtl_glsl_program(u32 function)
 {
+	const u32 program = gs_mtl_program_of(function);
 	static const char* const convert_names[] = {GS_SHADER_CONVERT_NAMES};
 	char entry[64];
 	char* s;
@@ -190,7 +191,7 @@ static char* mtl_glsl_program(u32 program)
 		s = dk_glsl_cat(NULL, mtl_glsl_header);
 		return dk_glsl_cat(s, mtl_glsl_fetch_ps);
 	}
-	return mtl_glsl_tfx_ps(ps - GS_MTL_PS_TFX);
+	return mtl_glsl_tfx_ps(ps - GS_MTL_PS_TFX, function == program);
 }
 
 /* FNV-1a of every function's source: what a bank says it was made from */
@@ -198,7 +199,7 @@ static unsigned long long mtl_glsl_hash(void)
 {
 	unsigned long long h = 14695981039346656037ULL;
 	u32 i;
-	for (i = 0; i < GS_MTL_PROGRAMS; i++)
+	for (i = 0; i < GS_MTL_FUNCTIONS; i++)
 	{
 		char* s = mtl_glsl_program(i);
 		const char* p;

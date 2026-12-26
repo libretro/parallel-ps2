@@ -59,8 +59,8 @@ done < "$TMP/list"
 
 python3 -I "$ROOT/tools/metal/gen_air.py" "$TMP/list" "$TMP"
 mkdir -p "$(dirname "$OUT")"
-"$TMP/mtlshaders" bank "$TMP/ios.metallib" "$TMP/macos.metallib" > "$TMP/bank.inc"
+"$TMP/mtlshaders" bank "$TMP/ios.metallib" "$TMP/ios2.metallib" "$TMP/macos.metallib" "$TMP/macos2.metallib" > "$TMP/bank.inc"
 cp "$TMP/bank.inc" "$OUT"
 echo "wrote ${OUT#"$ROOT"/}: $(grep -c . "$TMP/list") functions;" \
-	$(sed -n 's/^#define GS_MTL_BANK_BYTES \([0-9]*\)u/\1/p' "$OUT") "bytes for iOS and for macOS," \
-	$(sed -n 's/^#define GS_MTL_BANK_PACKED_BYTES \([0-9]*\)u/\1/p' "$OUT") "compressed"
+	$(sed -n 's/^#define GS_MTL_BANK_\(TWO_\)*BYTES \([0-9]*\)u/\2/p' "$OUT") "bytes for iOS and for macOS," \
+	$(sed -n 's/^#define GS_MTL_BANK_\(TWO_\)*PACKED_BYTES \([0-9]*\)u/\2/p' "$OUT") "compressed"

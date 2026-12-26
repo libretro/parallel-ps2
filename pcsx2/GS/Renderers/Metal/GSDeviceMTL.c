@@ -1493,10 +1493,13 @@ static bool make_buffers(gs_device_mtl* dev)
 	return true;
 }
 
-static bool make_functions(gs_device_mtl* dev)
+/* The functions that are missing, from one of the two libraries (the one
+ * with everything but the second colour has all that can be). Quiet about
+ * the other: it can be done without. */
+static bool load_functions(gs_device_mtl* dev, bool two_colours)
 {
 	size_t size  = 0;
-	u8* bytes    = gs_mtl_bank_open(&size);
+	u8* bytes    = gs_mtl_bank_open(two_colours, &size);
 	id error     = NULL;
 	id pool, data, library;
 	u32 i;
@@ -1514,17 +1517,20 @@ static bool make_functions(gs_device_mtl* dev)
 	free(bytes);
 	if (!library)
 	{
-		log_cb(RETRO_LOG_ERROR, "Metal: no library: %s\n", gs_mtl_error_text(error));
+		log_cb(two_colours ? RETRO_LOG_WARN : RETRO_LOG_ERROR, "Metal: no library%s: %s\n",
+			two_colours ? " of the functions with two colours" : "", gs_mtl_error_text(error));
 		gs_mtl_pool_drain(pool);
 		return false;
 	}
-	for (i = 0; i < GS_MTL_PROGRAMS; i++)
+	for (i = 0; i < GS_MTL_PROGRAMS && ok; i++)
 	{
+		const u32 one = gs_mtl_one_colour_of(i);
 		char name[8];
-		gs_mtl_bank_name(i, name);
+		if (dev->functions[i] || (two_colours && one == i))
+			continue;
+		gs_mtl_bank_name(two_colours ? i : one, name);
 		dev->functions[i] = gs_mtl_send_id(library, "newFunctionWithName:", gs_mtl_string(name));
-		/* (what reads the attachment is done without if it has to be) */
-		if (!dev->functions[i] && ok)
+		if (!dev->functions[i])
 		{
 			log_cb(RETRO_LOG_ERROR, "Metal: no function %s in the library\n", name);
 			ok = false;
@@ -1533,6 +1539,24 @@ static bool make_functions(gs_device_mtl* dev)
 	gs_mtl_release(&library);
 	gs_mtl_pool_drain(pool);
 	return ok;
+}
+
+/* The functions with one colour in the place of those with two */
+static bool take_one_colour(gs_device_mtl* dev)
+{
+	u32 i;
+	dev->two_colours = false;
+	for (i = 0; i < GS_MTL_PROGRAMS; i++)
+		if (gs_mtl_one_colour_of(i) != i)
+			gs_mtl_release(&dev->functions[i]);
+	log_cb(RETRO_LOG_WARN, "Metal: no second colour to blend by here: the shader blends\n");
+	return load_functions(dev, false);
+}
+
+static bool make_functions(gs_device_mtl* dev, const char* test)
+{
+	dev->two_colours = !(test && strstr(test, "one")) && load_functions(dev, true);
+	return dev->two_colours ? load_functions(dev, false) : take_one_colour(dev);
 }
 
 /* Whether the device is one of Apple's GPUs, which draw in tiles and have
@@ -1647,7 +1671,7 @@ static bool make_pipelines(gs_device_mtl* dev)
 	bool ok = false;
 	if (!keys)
 		return false;
-	count = gs_mtl_cover(tfx, dev->read, keys, GS_MTL_MAX_COVER);
+	count = gs_mtl_cover(tfx, dev->read, dev->two_colours, keys, GS_MTL_MAX_COVER);
 	dev->pipelines_made = true;
 	if (count)
 		ok = gs_mtl_pipelines_create(&dev->pipelines, dev->device, dev->functions, keys, count, &failed);
@@ -1702,7 +1726,7 @@ static bool mtl_dev_create(gs_device* d)
 	dev->serial = 1;
 	dev->slot   = 1 % GS_MTL_SLOTS;
 
-	if (!make_functions(dev) || !make_buffers(dev))
+	if (!make_functions(dev, test) || !make_buffers(dev))
 	{
 		log_cb(RETRO_LOG_ERROR, "Metal: the device could not be made\n");
 		return false;
@@ -1716,8 +1740,20 @@ static bool mtl_dev_create(gs_device* d)
 		dev->read = GS_MTL_READ_TEXTURE;
 	if (!make_pipelines(dev))
 	{
-		log_cb(RETRO_LOG_ERROR, "Metal: the pipeline states could not be made\n");
-		return false;
+		/* (a driver may take the functions with two colours, and then not
+		 * blend by them) */
+		bool made = false;
+		if (dev->two_colours)
+		{
+			gs_mtl_pipelines_destroy(&dev->pipelines);
+			dev->pipelines_made = false;
+			made = take_one_colour(dev) && make_pipelines(dev);
+		}
+		if (!made)
+		{
+			log_cb(RETRO_LOG_ERROR, "Metal: the pipeline states could not be made\n");
+			return false;
+		}
 	}
 
 	/* (macOS has these formats on every GPU, and says so from 11 on; iOS
@@ -1735,6 +1771,7 @@ static bool mtl_dev_create(gs_device* d)
 	 * primitive's first vertex: points and lines are expanded in the vertex
 	 * function) */
 	f->vs_expand             = !GSConfig.DisableVertexShaderExpand;
+	f->dual_source_blend     = dev->two_colours;
 	f->framebuffer_fetch     = dev->read == GS_MTL_READ_FETCH;
 	f->texture_barrier       = f->framebuffer_fetch || dev->barriers;
 	f->texture_feedback      = dev->barriers;

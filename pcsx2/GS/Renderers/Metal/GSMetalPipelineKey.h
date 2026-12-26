@@ -87,10 +87,11 @@ bool gs_mtl_pipeline_key_covered(gs_mtl_pipeline_key* k);
 u32 gs_mtl_cover_blends(u32* out);
 
 /* The cover: the utility passes', then if tfx the draws', on a device that
- * reads the target as read says. Their number, all of them in keys; or 0
+ * reads the target as read says, and has a second colour to blend by or
+ * has not (no draw asks for one then: gs_device_features). Their number, all of them in keys; or 0
  * where max is not room for them. */
 #define GS_MTL_MAX_COVER 4096
-u32 gs_mtl_cover(bool tfx, u32 read, gs_mtl_pipeline_key* keys, u32 max);
+u32 gs_mtl_cover(bool tfx, u32 read, bool two_colours, gs_mtl_pipeline_key* keys, u32 max);
 
 #ifdef __cplusplus
 }
