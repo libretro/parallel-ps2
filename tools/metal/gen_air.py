@@ -1395,6 +1395,39 @@ def numbered(text):
                      + lines[end:])
 
 
+def conversions(text, name):
+    """An integer made a float, or a float an integer, is a call to a function
+    of Metal's in the AIR of Apple's compiler, and never LLVM's instruction:
+    air.convert.f.v2f32.u.v2i32. LLVM is let have its own up to here, as it
+    works out those of constants."""
+    kinds    = {"sitofp": ("f", "s"), "uitofp": ("f", "u"),
+                "fptosi": ("s", "f"), "fptoui": ("u", "f")}
+    declares = {}
+
+    def short(kind):
+        m = re.match(r"(?:<(\d) x )?(float|i32)>?$", kind)
+        if not m:
+            fail("%s: a conversion of %s" % (name, kind))
+        return ("v" + m.group(1) if m.group(1) else "") \
+            + {"float": "f32", "i32": "i32"}[m.group(2)]
+
+    def call(m):
+        to, of = kinds[m.group(2)]
+        callee = "air.convert.%s.%s.%s.%s" % (to, short(m.group(5)), of,
+                                              short(m.group(3)))
+        declares[callee] = "declare %s @%s(%s) nounwind readnone" % (
+            m.group(5), callee, m.group(3))
+        return "%s = tail call %s @%s(%s %s) nounwind readnone" % (
+            m.group(1), m.group(5), callee, m.group(3), m.group(4))
+    text = re.sub(r"^(  %\S+) = (sitofp|uitofp|fptosi|fptoui) "
+                  r"(<\d x \w+>|\w+) (.+) to (<\d x \w+>|\w+)$", call, text,
+                  flags=re.M)
+    left = [l for l in text.split("\n") if re.search(r"\b(sitofp|uitofp|fptosi|fptoui)\b", l)]
+    if left:
+        fail(name + ": a conversion that is left\n" + "\n".join(left))
+    return text + "\n" + "\n".join(sorted(declares.values())) + "\n"
+
+
 def compile_module(text, name):
     """Bitcode and the text of what is in it"""
     def opt(*options):
@@ -1408,7 +1441,7 @@ def compile_module(text, name):
             fail("%s: LLVM does not take %s\n%s"
                  % (name, failed, done.stderr.decode()[:2000]))
         return done.stdout
-    printed = opt(*PASSES, "-S").decode()
+    printed = conversions(opt(*PASSES, "-S").decode(), name)
     # The values' names are a third of the bitcode, and nobody reads them
     text    = numbered(printed)
     code    = opt()

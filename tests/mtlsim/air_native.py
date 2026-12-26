@@ -123,6 +123,10 @@ def define_air(name, result, args):
             "  %%r = select %s %%o, %s %%a0, %s %%a1\n  ret %s %%r\n}\n" % (
                 "olt" if m.group(1) == "fmin" else "ogt", result, result, flags,
                 flags, result, result, result))
+    m = re.match(r"air\.convert\.([fsu])\.(?:v\d)?[fi]32\.([fsu])\.(?:v\d)?[fi]32$", name)
+    if m and "f" in m.groups() and m.group(1) != m.group(2):
+        how = {"fs": "sitofp", "fu": "uitofp", "sf": "fptosi", "uf": "fptoui"}[m.group(1) + m.group(2)]
+        return head + "  %%r = %s %s %%a0 to %s\n  ret %s %%r\n}\n" % (how, args[0], result, result)
     m = re.match(r"air\.dfd([xy])\.(v2)?f32$", name)
     if m:
         down = "xy".index(m.group(1))
