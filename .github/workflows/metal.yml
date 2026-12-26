@@ -1,0 +1,162 @@
+---
+name: Metal
+
+# The Metal renderer (pcsx2/GS/Renderers/Metal) and the AIR it draws with.
+#
+# stand-in: on Linux, over a stand-in for Metal (tests/mtlsim) that runs the
+# AIR the core carries and holds the renderer to Metal's rules. Its pictures
+# are compared with the OpenGL renderer's on Mesa's llvmpipe; then some under
+# ASan and UBSan. And the core with no other renderer has to link.
+#
+# mac: the real thing. Whether Apple's Metal takes that AIR, and draws with it
+# what the OpenGL renderer drew in the first job.
+
+on:
+  push:
+    paths:
+      - 'pcsx2/GS/**'
+      - 'libretro/**'
+      - 'tests/mtl*/**'
+      - 'tests/glnegotiate/**'
+      - 'tests/swdraw/**'
+      - 'tools/metal/**'
+      - 'Makefile*'
+      - '.github/workflows/metal.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: metal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stand-in:
+    name: On a stand-in for Metal, against OpenGL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install the build, clang and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang llvm python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri
+
+      # The end of what went wrong goes on the run's page as an annotation:
+      # the log cannot be read without signing in.
+      - name: Every picture against the OpenGL renderer's
+        env:
+          GN_REQUIRE_GL: 1
+        run: |
+          rc=0
+          MTLRENDER_CASES=all MTLRENDER_KEEP="$PWD/pictures" sh tests/mtlrender/build.sh > run.txt 2>&1 || rc=$?
+          cat run.txt
+          if [ "$rc" != 0 ]; then
+            echo "::error title=mtlrender, exit $rc::$(grep -B3 FAIL run.txt | tail -n 40 | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi
+          rm -f pictures/*.metal.ppm
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opengl-pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # (UBSan goes on after a report: the recompiler's are its own, and the
+      # suite fails on this renderer's)
+      - name: Some of them under ASan and UBSan
+        env:
+          GN_REQUIRE_GL: 1
+          SANFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
+          ASAN_OPTIONS: detect_leaks=0
+          MTLRENDER_CASES: dest_alpha feedback_runs many_copies palette_shaded
+        run: |
+          rc=0
+          sh tests/mtlrender/build.sh > run.txt 2>&1 || rc=$?
+          cat run.txt
+          if [ "$rc" != 0 ]; then
+            echo "::error title=mtlrender sanitized, exit $rc::$(tail -n 40 run.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi
+          exit "$rc"
+
+      - name: The core with Metal and no other renderer
+        run: |
+          make -j"$(nproc)" HAVE_METAL=1 HAVE_OPENGL=0 HAVE_VULKAN=0 METAL_INCDIR=tests/mtlsim METAL_LIBS=-Wl,-z,undefs
+          ! nm -D --undefined-only pcsx2_libretro.so | grep -E ' (gl[A-Z]|vk[A-Z])'
+
+  mac:
+    name: On a Mac's GPU
+    needs: stand-in
+    if: always()
+    runs-on: macos-latest
+    timeout-minutes: 90
+    # (GitHub has few Macs: a run that is out of date waits as one, and no
+    # more than one, rather than pile up)
+    concurrency:
+      group: ${{ github.workflow }}-mac-${{ github.head_ref || github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Build the core
+        run: |
+          rc=0
+          make -j"$(sysctl -n hw.ncpu)" platform=osx > build.txt 2>&1 || rc=$?
+          tail -n 40 build.txt
+          if [ "$rc" != 0 ]; then
+            grep -E ' error: |Undefined symbols|ld: |Error ' build.txt | head -n 10 | cut -c1-300 | while IFS= read -r line; do
+              echo "::error title=build::$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
+          fi
+          exit "$rc"
+
+      - name: The core links the Objective-C runtime, and not Metal
+        run: |
+          otool -L pcsx2_libretro.dylib | tee imports.txt
+          grep -q libobjc imports.txt
+          ! grep -i 'Metal' imports.txt
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: opengl-pictures
+          path: pictures
+
+      # (under Metal's API validation, which ends the run at a broken rule)
+      - name: Draw, and hold it to the OpenGL renderer's pictures
+        env:
+          MTL_DEBUG_LAYER: 1
+          LRPS2_METAL_CORE: ${{ github.workspace }}/pcsx2_libretro.dylib
+          MTLRENDER_REFERENCE: ${{ github.workspace }}/pictures
+          MTLRENDER_KEEP: ${{ github.workspace }}/drawn
+          MTLRENDER_NO_DEVICE: 77
+        run: |
+          rc=0
+          sh tests/mtlrender/build.sh > run.txt 2>&1 || rc=$?
+          cat run.txt
+          if [ "$rc" = 77 ]; then
+            echo "::warning::no Metal device on this runner; nothing was drawn"
+            exit 0
+          fi
+          if [ "$rc" != 0 ]; then
+            echo "::error title=mtlrender on a Mac, exit $rc::$(grep -v ': the same$' run.txt | tail -n 50 | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metal-pictures
+          path: drawn
+          if-no-files-found: ignore
+          retention-days: 7

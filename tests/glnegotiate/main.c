@@ -31,6 +31,10 @@
  * draws with the same OpenGL context, and its picture is read from the
  * image it hands over. What dkgl finds wrong fails the run.
  *
+ * Built with GN_METAL (tests/mtlrender), it is Metal: a Mac's, or
+ * ../mtlsim's stand-in for it (mtlsim/mtlfront.h), and no OpenGL is
+ * needed.
+ *
  * Usage: glnegotiate <path-to-core> <scratch-dir> */
 
 #ifndef _WIN32
@@ -61,7 +65,14 @@ static void gn_mkdir(const char* p) { mkdir(p, 0777); }
 
 #include "../vknegotiate/corealloc.h"
 
-#ifdef GN_DEKO3D
+#ifdef GN_METAL
+#include "../mtlsim/mtlfront.h"
+#define GN_CONTEXT(type) ((type) == RETRO_HW_CONTEXT_METAL)
+#define GN_CONTEXT_PREFERRED RETRO_HW_CONTEXT_METAL
+#define GN_RENDERER "Metal"
+#define GN_GL_MAJOR 0
+#define GN_GL_MINOR 0
+#elif defined(GN_DEKO3D)
 #include "../dkgl/dkgl.h"
 #define GN_CONTEXT(type) ((type) == RETRO_HW_CONTEXT_DEKO3D)
 #define GN_CONTEXT_PREFERRED RETRO_HW_CONTEXT_DEKO3D
@@ -91,7 +102,21 @@ static gn_fn_t gn_sym(gn_handle_t h, const char* name)
 
 #define GN_FAIL(...) do { printf("glnegotiate: FAIL: "); printf(__VA_ARGS__); printf("\n"); exit(1); } while (0)
 
+/* (a renderer whose picture is a texture handed over: deko3d's, Metal's) */
+#if defined(GN_DEKO3D) || defined(GN_METAL)
+#define GN_HANDED_OVER
+static int gn_read_frame(unsigned* w, unsigned* h, unsigned char** rgba)
+{
+#ifdef GN_METAL
+	return mf_read(w, h, rgba);
+#else
+	return dkgl_read_frame(w, h, rgba);
+#endif
+}
+#endif
+
 /* EGL and GL, as much as is used here, declared rather than included. */
+#ifndef GN_METAL
 typedef void* EGLDisplay;
 typedef void* EGLConfig;
 typedef void* EGLContext;
@@ -307,6 +332,22 @@ static int gn_framebuffer(unsigned w, unsigned h)
 
 static uintptr_t gn_get_current_framebuffer(void) { return s_fbo; }
 static retro_proc_address_t gn_get_proc_address(const char* sym) { return (retro_proc_address_t)p_eglGetProcAddress(sym); }
+#else
+static unsigned s_fbo_w, s_fbo_h;
+static int gn_context(void)
+{
+	(void)gn_sym;
+	return mf_open();
+}
+static int gn_framebuffer(unsigned w, unsigned h)
+{
+	s_fbo_w = w;
+	s_fbo_h = h;
+	return 1;
+}
+static uintptr_t gn_get_current_framebuffer(void) { return 0; }
+static retro_proc_address_t gn_get_proc_address(const char* sym) { (void)sym; return NULL; }
+#endif
 
 /* The frame handed over: counted; its picture read back on the frame
  * asked for, rows top first, hashed and dumped as asked. */
@@ -324,12 +365,12 @@ static void gn_read_image(unsigned w, unsigned h)
 	const char* dump = getenv("GN_DUMP");
 	if (!rows)
 		GN_FAIL("out of memory");
-#ifdef GN_DEKO3D
+#ifdef GN_HANDED_OVER
 	{
 		/* (top first already; put bottom first, as the rest reads them) */
 		unsigned char* image = NULL;
 		unsigned iw = 0, ih = 0;
-		if (!dkgl_read_frame(&iw, &ih, &image) || iw != w || ih != h)
+		if (!gn_read_frame(&iw, &ih, &image) || iw != w || ih != h)
 			GN_FAIL("the frame is %ux%u, the image handed over %ux%u", w, h, iw, ih);
 		for (y = 0; y < h; y++)
 			memcpy(rows + (size_t)(h - 1 - y) * w * 4, image + (size_t)y * w * 4, (size_t)w * 4);
@@ -377,7 +418,7 @@ static void gn_read_image(unsigned w, unsigned h)
 static int s_in_run;
 static unsigned s_run_calls, s_extra_calls, s_outside_calls;
 
-#ifdef GN_DEKO3D
+#ifdef GN_HANDED_OVER
 static unsigned s_held_w, s_held_h;
 #endif
 
@@ -391,7 +432,7 @@ static void gn_video(const void* data, unsigned w, unsigned h, size_t pitch)
 		s_extra_calls++;
 	if (data != RETRO_HW_FRAME_BUFFER_VALID)
 	{
-#ifdef GN_DEKO3D
+#ifdef GN_HANDED_OVER
 		/* (a dupe shows the picture held) */
 		if (!data && s_hash_wanted && s_held_w)
 			gn_read_image(s_held_w, s_held_h);
@@ -399,9 +440,14 @@ static void gn_video(const void* data, unsigned w, unsigned h, size_t pitch)
 		return;
 	}
 	s_images++;
-#ifdef GN_DEKO3D
+#ifdef GN_HANDED_OVER
 	s_held_w = w;
 	s_held_h = h;
+#endif
+#ifdef GN_METAL
+	if (!mf.given)
+		GN_FAIL("a frame, and no texture given for it");
+	mf.given = 0;
 #endif
 	if (s_hash_wanted && w && h && w <= s_fbo_w && h <= s_fbo_h)
 		gn_read_image(w, h);
@@ -480,9 +526,9 @@ static bool gn_environment(unsigned cmd, void* data)
 			struct retro_hw_render_callback* hw = (struct retro_hw_render_callback*)data;
 			if (!GN_CONTEXT(hw->context_type))
 				return false;
-#ifdef GN_DEKO3D
+#ifdef GN_HANDED_OVER
 			if (hw->bottom_left_origin)
-				GN_FAIL("the core's deko3d picture has its top row first, and it says otherwise");
+				GN_FAIL("the core's " GN_RENDERER " picture has its top row first, and it says otherwise");
 #endif
 			hw->get_current_framebuffer = gn_get_current_framebuffer;
 			hw->get_proc_address        = gn_get_proc_address;
@@ -495,6 +541,10 @@ static bool gn_environment(unsigned cmd, void* data)
 #ifdef GN_DEKO3D
 		case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
 			*(const void**)data = dkgl_interface();
+			return true;
+#elif defined(GN_METAL)
+		case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+			*(const void**)data = &mf.iface;
 			return true;
 #endif
 		case RETRO_ENVIRONMENT_GET_VARIABLE:
@@ -590,8 +640,8 @@ int main(int argc, char** argv)
 	{
 		/* (CI, where a skip would pass with nothing run) */
 		if (getenv("GN_REQUIRE_GL"))
-			GN_FAIL("no OpenGL context (EGL surfaceless), and GN_REQUIRE_GL is set");
-		printf("glnegotiate: skip: no OpenGL context (EGL surfaceless)\n");
+			GN_FAIL("no context to give the core, and GN_REQUIRE_GL is set");
+		printf("glnegotiate: skip: no context to give the core (OpenGL: EGL surfaceless)\n");
 		return 0;
 	}
 
@@ -665,6 +715,9 @@ int main(int argc, char** argv)
 		s_hash_wanted = (frame == frames - 1);
 #ifdef GN_DEKO3D
 		dkgl_playing = 1;
+#elif defined(GN_METAL) && !defined(__APPLE__)
+		/* (the first frames may open the device) */
+		mtlsim_play(frame > 1);
 #endif
 #ifdef VN_ALLOC_COUNT
 		if (getenv("VN_COUNT_ALLOCS") && frame + 1 == atoi(getenv("VN_COUNT_ALLOCS")))
@@ -685,6 +738,9 @@ int main(int argc, char** argv)
 				GN_FAIL("cannot load the state before retro_run %d", frame + 1);
 		}
 		gn_run(run);
+#ifdef GN_METAL
+		mf_frame();
+#endif
 	}
 #ifdef VN_ALLOC_COUNT
 	if (getenv("VN_COUNT_ALLOCS"))
@@ -707,6 +763,8 @@ int main(int argc, char** argv)
 #ifdef GN_DEKO3D
 	dkgl_playing = 0;
 	dkgl_frontend_idle();
+#elif defined(GN_METAL) && !defined(__APPLE__)
+	mtlsim_play(0);
 #endif
 	free(state);
 	if (s_hw.context_destroy)
@@ -720,12 +778,17 @@ int main(int argc, char** argv)
 	if (dkgl_failures)
 		GN_FAIL("%u things wrong with what the core asked of deko3d", dkgl_failures);
 #endif
+#ifdef GN_METAL
+	if (!mf_close())
+		GN_FAIL("something is wrong with what the core asked of Metal, or was left of it");
+#else
 	p_glDeleteFramebuffers(1, &s_fbo);
 	p_glDeleteTextures(1, &s_fbo_tex);
 	p_glDeleteRenderbuffers(1, &s_fbo_depth);
 	p_eglMakeCurrent(s_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	p_eglDestroyContext(s_display, s_context);
 	p_eglTerminate(s_display);
+#endif
 	printf("glnegotiate: ok\n");
 	return 0;
 }
