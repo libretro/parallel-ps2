@@ -175,6 +175,7 @@ def native(name, stage, bitcode, out):
     if not root:
         fail(name + ": no entry point of its stage")
     fn, outs, ins = split_args(nodes[root])
+    version = [int(n) for n in re.findall(r"i32 (\d+)", nodes[named["!air.version"]])]
     if not fn.endswith("@" + name):
         fail(name + ": the entry point is not the function the library names")
     define = re.search(r"^define (.*) @%s\((.*)\) (#\d+ )?\{$" % re.escape(name),
@@ -240,7 +241,8 @@ def native(name, stage, bitcode, out):
             table_outs.append(("MTLSIM_VARYING", 0, comps(out_kinds[i]), integer(out_kinds[i]), words[1]))
         elif words[0] == "air.render_target":
             # the first attachment, and which of the two colours it is
-            place = ints(nodes[ref]) + [0]
+            # (of that, Metal takes no notice in AIR before 2.0)
+            place = ints(nodes[ref])[:1 if version < [2] else 2] + [0]
             if place[0]:
                 fail(name + ": more than one colour attachment")
             table_outs.append(("MTLSIM_TARGET", place[1], comps(out_kinds[i]), integer(out_kinds[i]), ""))

@@ -14,9 +14,11 @@ There is no Metal source: the SPIR-V is translated to AIR, the Apple
 Intermediate Representation, which is LLVM IR with functions and metadata
 of Apple's, and that is put in the .metallib container Metal loads. It is
 the AIR of Metal 1.1, for macOS 10.11, iOS 9 and tvOS 9 and later, and of
-1.2 (macOS 10.12, iOS 10) for a function with a second colour; a system
-takes the AIR of every one before it. An instruction this does not know
-stops it: nothing is guessed.
+2.0 (macOS 10.13, iOS 11) for a function with a second colour; a system
+takes the AIR of every one before it. Metal 1.2 has the second colour, but
+its AIR says it is 1.8, as 1.1's does, and in that a Mac did not see which
+of the two a colour is: it refused each pipeline state that blends by the
+second. An instruction this does not know stops it: nothing is guessed.
 
 OPT names the opt of LLVM 3.5: Apple's bitcode was of that age then, and
 what a later LLVM writes such a system cannot read (tools/metal/build_opt.sh).
@@ -49,10 +51,13 @@ from concurrent.futures import ThreadPoolExecutor
 # makes tvOS 9 the same as iOS 9.
 TARGETS = (
     ("macos", {(1, 1): "air64-apple-macosx10.11.0",
-               (1, 2): "air64-apple-macosx10.12.0"}, (11, 1), 0x8001),
+               (2, 0): "air64-apple-macosx10.13.0"}, (11, 1), 0x8001),
     ("ios",   {(1, 1): "air64-apple-ios9.0.0",
-               (1, 2): "air64-apple-ios10.0.0"}, (14, 2), 0x0001),
+               (2, 0): "air64-apple-ios11.0.0"}, (14, 2), 0x0001),
 )
+
+# The version of the AIR of each
+AIR_VERSION = {(1, 1): (1, 8), (2, 0): (2, 0)}
 
 LAYOUT = ("e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64"
           "-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64"
@@ -964,6 +969,11 @@ class Shader:
 
     TEXTURE = "%struct._texture_2d_t addrspace(1)*"
 
+    def access(self):
+        """What AIR 2.0 has behind a sample's or a read's arguments: what is
+        done with the texture, 0 for sampled"""
+        return () if self.language() < (2, 0) else (("i32", "0"),)
+
     def sample(self, w, level):
         ident, kind, name = self.image(w[2])
         if kind.image[0] != DIM_2D or kind.elem.kind != "float":
@@ -975,7 +985,7 @@ class Shader:
             ("<2 x float>", self.text(w[3])),
             ("i1", "false"), ("<2 x i32>", "zeroinitializer"),
             ("i1", "true" if level else "false"),
-            ("float", level or floatstr(0.0))), "#2"))
+            ("float", level or floatstr(0.0))) + self.access(), "#2"))
 
     def op_87(self, w):          # ImageSampleImplicitLod
         if len(w) > 4 or self.model != "fragment":
@@ -998,7 +1008,7 @@ class Shader:
         self.result(w, self.call("air.read_texture_2d.v4f32", "<4 x float>", (
             (self.TEXTURE + " nocapture readonly", name),
             (self.values[w[3]][0].ir(), self.text(w[3])),
-            ("i32", self.text(w[5]) if operands else "0")), "#2"))
+            ("i32", self.text(w[5]) if operands else "0")) + self.access(), "#2"))
 
     def op_98(self, w):          # ImageRead: of the subpass input alone
         ident, kind, name = self.image(w[2])
@@ -1158,8 +1168,8 @@ class Shader:
         return self.decorate.get((ident, 11))
 
     def language(self):
-        """The oldest Metal that has what the function uses"""
-        return (1, 2) if any(self.decorate.get((v[0], 32)) for v in self.variables) \
+        """The oldest Metal whose AIR has what the function uses"""
+        return (2, 0) if any(self.decorate.get((v[0], 32)) for v in self.variables) \
             else (1, 1)
 
     def arguments(self):
@@ -1223,7 +1233,7 @@ class Shader:
     def outputs(self):
         """(type, name, metadata): the position first, the depth last"""
         out  = []
-        dual = self.language() >= (1, 2)
+        dual = self.language() >= (2, 0)
         for ident, storage, kind in self.variables:
             if storage != SC_OUTPUT:
                 continue
@@ -1248,7 +1258,7 @@ class Shader:
             else:
                 index  = self.decorate.get((ident, 32), 0)
                 order += index
-                # (which colour of two is there from Metal 1.2 on)
+                # (which colour of two is there from AIR 2.0 on)
                 info   = '!"air.render_target", i32 %d' % location
                 if dual:
                     info += ", i32 %d" % index
@@ -1325,7 +1335,7 @@ class Shader:
             '!0 = !{i32 2, !"SDK Version", [2 x i32] [i32 %d, i32 %d]}' % sdk,
             '!1 = !{i32 1, !"wchar_size", i32 4}',
             '!2 = !{!"libretro parallel-ps2 gen_air.py"}',
-            "!3 = !{i32 1, i32 8, i32 0}",
+            "!3 = !{i32 %d, i32 %d, i32 0}" % AIR_VERSION[self.language()],
             '!4 = !{!"Metal", i32 %d, i32 %d, i32 0}' % self.language(),
             '!5 = !{!"air.compile.denorms_disable"}',
             '!6 = !{!"air.compile.fast_math_disable"}',
@@ -1475,7 +1485,7 @@ def metallib(functions, platform):
             + tag(b"HASH", hashlib.sha256(blob).digest())
             + tag(b"MDSZ", struct.pack("<Q", len(blob)))
             + tag(b"OFFT", struct.pack("<3Q", len(public), len(private), len(code)))
-            + tag(b"VERS", struct.pack("<4H", 1, 8, *language)) + b"ENDT", 4)
+            + tag(b"VERS", struct.pack("<4H", *AIR_VERSION[language], *language)) + b"ENDT", 4)
         public  += sized(b"ENDT")
         private += sized(b"ENDT")
         code    += blob
