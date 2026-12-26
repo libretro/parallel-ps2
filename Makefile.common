@@ -66,6 +66,17 @@ ifeq ($(HAVE_DEKO3D), 1)
 	INCFLAGS += $(if $(DEKO3D_INCDIR),-I$(DEKO3D_INCDIR))
 endif
 
+# The Metal renderer (macOS, iOS, tvOS): C, which talks to Metal through the
+# Objective-C runtime and links to that alone. METAL_INCDIR is where the
+# runtime's headers are if the compiler does not find them (tests/mtlsim's,
+# off a Mac), and METAL_LIBS what to link in place of it.
+ifeq ($(HAVE_METAL), 1)
+	FLAGS += -DENABLE_METAL
+	INCFLAGS += $(if $(METAL_INCDIR),-I$(METAL_INCDIR))
+	METAL_LIBS ?= -lobjc
+	LIBS += $(METAL_LIBS)
+endif
+
 ifeq ($(NEED_THREADING), 1)
 	FLAGS += -DWANT_THREADING -DHAVE_THREADS
 endif
@@ -610,6 +621,14 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDekoPrograms.c \
 	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSDeviceDK.c \
 	$(LRPS2_DIR)/GS/Renderers/Deko3D/GSTextureDK.c
+endif
+
+# pcsx2/GS/Renderers/Metal
+ifeq ($(HAVE_METAL), 1)
+SOURCES_C += \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalBank.c \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPipelineKey.c \
+	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPrograms.c
 endif
 
 # pcsx2/GS/Renderers/DX11/DX12 (Windows only)

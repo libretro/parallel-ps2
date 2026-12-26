@@ -5,7 +5,9 @@
 # where the CPU has it, AVX2, the reference with it (both without fused
 # multiply-adds, so the floats are the same operations), the tiers built
 # and run side by side; what they link that is not under test (tables,
-# containers, allocators) built once. Sanitized on Linux x86. Runnable
+# containers, allocators) built once. And each of the pipeline states
+# those draws ask of the Metal renderer is one it makes before the first
+# frame (GS/Renderers/Metal/GSMetalPipelineKey.c). Sanitized on Linux x86. Runnable
 # from ANY directory.
 set -e
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -63,6 +65,9 @@ tier() {
 		-c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWBlend.c" -o "$O/c_blend.o" 2> "$O/c.log" || { cat "$O/c.log"; exit 1; }
 	grep -E "GSRendererHWBlend\.c:[0-9]+:[0-9]+: (warning|error)" "$O/c.log" && exit 1
 	"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/HW/GSRendererHWQuery.c" -o "$O/c_query.o"
+	for u in GSMetalPipelineKey GSMetalPrograms; do
+		"$CC" $CF -std=gnu99 -w $INC -c "$ROOT/pcsx2/GS/Renderers/Metal/$u.c" -o "$O/c_$u.o"
+	done
 	"$CXX" $CF -std=c++17 -w $INC -c "$DIR/reference.cpp" -o "$O/ref.o"
 	"$CC" $CF -std=c89 -pedantic -Wall -Wextra -Wno-long-long -Wno-variadic-macros -Wno-unused-function \
 		-Werror=declaration-after-statement $C89W -Dinline=__inline__ $INC -c "$DIR/driver.c" -o "$O/driver.o" 2> "$O/d.log" || { cat "$O/d.log"; exit 1; }

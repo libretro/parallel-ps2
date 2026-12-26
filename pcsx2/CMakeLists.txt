@@ -611,6 +611,24 @@ if(USE_DEKO3D)
 	endif()
 endif()
 
+if(USE_METAL)
+	list(APPEND pcsx2GSSources
+		GS/Renderers/Metal/GSMetalBank.c
+		GS/Renderers/Metal/GSMetalPipelineKey.c
+		GS/Renderers/Metal/GSMetalPrograms.c
+	)
+	list(APPEND pcsx2GSHeaders
+		GS/Renderers/Metal/GSMetalBank.h
+		GS/Renderers/Metal/GSMetalPipelineKey.h
+		GS/Renderers/Metal/GSMetalPrograms.h
+		GS/Renderers/Metal/shaders/metal_bank.inc
+	)
+	if(METAL_INCLUDE_DIR)
+		target_include_directories(PCSX2_FLAGS INTERFACE ${METAL_INCLUDE_DIR})
+	endif()
+	target_link_libraries(PCSX2_FLAGS INTERFACE ${METAL_LIBRARIES})
+endif()
+
 if(USE_VULKAN)
 	list(APPEND pcsx2GSSources
 		GS/Renderers/Vulkan/GSDeviceVK.c

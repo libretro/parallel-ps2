@@ -21,6 +21,7 @@
 #include "GS/Renderers/HW/GSHWShuffle.h"
 #include "GS/Renderers/HW/GSTCTargetOps.h"
 #include "GS/Renderers/Common/GSDeviceBase.h"
+#include "GS/Renderers/Metal/GSMetalPipelineKey.h"
 
 void ref_emulate_blending(gs_renderer_hw* r, int rt_alpha_min, int rt_alpha_max, bool DATE, bool* DATE_PRIMID,
 	bool* DATE_BARRIER, gs_tc_target* rt, bool can_scale_rt_alpha, bool* new_rt_alpha_scale);
@@ -325,6 +326,81 @@ static void copy_side(void)
 	s_dev[1] = s_dev[0];
 }
 
+/* The Metal renderer makes every pipeline state a draw can ask for before
+ * the first frame (GSMetalPipelineKey.h): what the C's blending leaves has
+ * to be among them, for each way that renderer reads the target. */
+/* (what its utility passes write, which no draw is) */
+u32 gs_shader_convert_write_mask(int shader) { (void)shader; return 15; }
+bool gs_shader_convert_has_depth_output(int shader) { (void)shader; return false; }
+static gs_mtl_pipeline_key s_cover[GS_MTL_READ_COUNT][GS_MTL_MAX_COVER];
+static u32 s_cover_count[GS_MTL_READ_COUNT];
+static bool hwb_covered(const gs_hw_draw_config* c, const gs_hw_ps_selector* ps, const gs_hw_blend_state* blend, u32 read,
+	bool verdict)
+{
+	gs_hw_blend_state b = *blend;
+	gs_mtl_pipeline_key k;
+	gs_hw_ps_selector own = *ps;
+	u32 i;
+	ps = &own;
+	if (read == GS_MTL_READ_FETCH && gs_mtl_blend_in_shader(&own, &b))
+		memset(&b, 0, sizeof(b));
+	if (verdict)
+	{
+		/* the alpha test's, as GSRendererHWDrawPrims.c adds it */
+		if (!b.enable)
+		{
+			memset(&b, 0, sizeof(b));
+			b.enable     = 1;
+			b.src_factor = GS_HW_BLEND_CONST_ONE;
+			b.op         = GS_HW_BLEND_OP_ADD;
+			b.dst_factor = GS_HW_BLEND_CONST_ZERO;
+		}
+		b.src_factor_alpha = GS_HW_BLEND_SRC1_ALPHA;
+		b.dst_factor_alpha = GS_HW_BLEND_INV_SRC1_ALPHA;
+	}
+	gs_mtl_pipeline_key_make(&k, gs_mtl_tfx_ps(ps, read), ps->colclip_hw ? GS_MTL_TARGET_RGBA16 : GS_MTL_TARGET_RGBA8,
+		ps->zclamp || (rnd() & 1), c->colormask.wrgba, &b);
+	/* (what reads the attachment does the alpha for itself) */
+	if (read == GS_MTL_READ_FETCH && gs_mtl_ps_reads_target(ps) && GS_MTL_BLEND_SRC_A(k.blend) == GS_HW_BLEND_SRC1_ALPHA)
+		gs_mtl_pipeline_key_make_bits(&k, k.ps, k.target, k.depth != 0, k.mask,
+			(k.blend & ~0x0FF00000u) | (GS_HW_BLEND_CONST_ONE << 20) | (GS_HW_BLEND_CONST_ZERO << 24));
+	gs_mtl_pipeline_key_covered(&k);
+	for (i = 0; i < s_cover_count[read]; i++)
+		if (!memcmp(&k, &s_cover[read][i], sizeof(k)))
+			return true;
+	printf("not made ahead: function %u target %u depth %u mask %x blend %08x (read %u)\n", (unsigned)k.ps, (unsigned)k.target,
+		(unsigned)k.depth, (unsigned)k.mask, (unsigned)k.blend, (unsigned)read);
+	return false;
+}
+
+/* (such a device has a second colour and a float target; it reads the
+ * attachment where the core is told so) */
+static bool hwb_metal_ok(const gs_hw_draw_config* c, bool barrier, bool has_colclip)
+{
+	const gs_device_features* f = &s_dev[0].m_features;
+	const u32 read              = f->framebuffer_fetch ? GS_MTL_READ_FETCH : GS_MTL_READ_TEXTURE;
+	gs_hw_ps_selector ps        = c->ps;
+	bool verdict                = (rnd() & 1) != 0;
+	if (!f->dual_source_blend || !f->colclip_hw || (f->framebuffer_fetch && !f->texture_barrier))
+		return true;
+	if (f->framebuffer_fetch)
+	{
+		/* its float target is never made, and what read the target before
+		 * the blending asked for a barrier with it */
+		if (has_colclip)
+			return true;
+		if (!barrier)
+			ps.tex_is_fb = ps.fbmask = ps.date = 0;
+	}
+	if (!hwb_covered(c, &ps, &c->blend, read, verdict && !c->blend_multi_pass.enable))
+		return false;
+	if (!c->blend_multi_pass.enable)
+		return true;
+	ps.blend_hw = c->blend_multi_pass.blend_hw;
+	ps.dither   = c->blend_multi_pass.dither;
+	return hwb_covered(c, &ps, &c->blend_multi_pass.blend, read, verdict);
+}
+
 int main(int argc, char** argv)
 {
 	const u32 n = argc > 1 ? (u32)strtoul(argv[1], NULL, 0) : 300000;
@@ -335,19 +411,26 @@ int main(int argc, char** argv)
 	for (i = 0; i < 64; i++)
 		memcpy(&gs_lm_psm_table[i].attr, &gs_psm[i], sizeof(gs_psm[i]));
 	s_dev_ops.stretch_rect = hwb_stretch_rect;
+	for (i = GS_MTL_READ_FETCH; i < GS_MTL_READ_COUNT; i++)
+	{
+		s_cover_count[i] = gs_mtl_cover(true, i, s_cover[i], GS_MTL_MAX_COVER);
+		if (!s_cover_count[i])
+			fails++;
+	}
 	side_init(&s_side[0]);
 	side_init(&s_side[1]);
 
 	for (seed = 1; seed <= n; seed++)
 	{
 		hwb_case k;
-		bool pa, ba, na, pb, bb, nb;
+		bool pa, ba, na, pb, bb, nb, barrier;
 		u32 ca, cb;
 		gs_hw_draw_config* x;
 		gs_hw_draw_config* y;
 		s_rng = 0x9e3779b97f4a7c15ull ^ ((u64)seed * 0x2545F4914F6CDD1Dull);
 		make_case(&k);
 		copy_side();
+		barrier = s_side[0].r->hw.m_conf.require_one_barrier || s_side[0].r->hw.m_conf.require_full_barrier;
 		s_dev[0].m_colclip_rt = k.has_colclip ? s_side[0].colclip : NULL;
 		s_dev[1].m_colclip_rt = k.has_colclip ? s_side[1].colclip : NULL;
 
@@ -387,6 +470,7 @@ int main(int argc, char** argv)
 			bad |= (s_side[0].rt->m_rt_alpha_scale != s_side[1].rt->m_rt_alpha_scale) << 4;
 			bad |= (hwb_tex_id(s_dev[0].m_colclip_rt) != hwb_tex_id(s_dev[1].m_colclip_rt)) << 5;
 			bad |= (memcmp(&s_side[0].r->gs.m_vt.m_alpha, &s_side[1].r->gs.m_vt.m_alpha, sizeof(struct gs_vt_alpha)) != 0) << 6;
+			bad |= !hwb_metal_ok(x, barrier, k.has_colclip) << 7;
 			if (bad && fails++ < 12)
 				printf("FAIL seed %u: differs in %02x\n", seed, (unsigned)bad);
 		}

@@ -64,6 +64,19 @@ if(NINTENDO_SWITCH2)
 	endif()
 endif()
 option(USE_DEKO3D "Enable the deko3d/drako3d GS renderer (Nintendo Switch, Switch 2)" ${USE_DEKO3D_DEFAULT})
+# Metal, on Apple's systems. It is C, on the Objective-C runtime alone;
+# METAL_INCLUDE_DIR and METAL_LIBRARIES are for a stand-in of that
+# (tests/mtlsim).
+if(APPLE)
+	set(USE_METAL_DEFAULT ON)
+	set(METAL_LIBRARIES_DEFAULT objc)
+else()
+	set(USE_METAL_DEFAULT OFF)
+	set(METAL_LIBRARIES_DEFAULT "")
+endif()
+option(USE_METAL "Enable the Metal GS renderer (macOS, iOS, tvOS)" ${USE_METAL_DEFAULT})
+set(METAL_INCLUDE_DIR "" CACHE PATH "Where the Objective-C runtime's headers are, if the toolchain does not find them")
+set(METAL_LIBRARIES "${METAL_LIBRARIES_DEFAULT}" CACHE STRING "What the Metal renderer links to")
 
 #-------------------------------------------------------------------------------
 # Path and lib option
@@ -244,6 +257,10 @@ endif()
 
 if(USE_DEKO3D)
 	list(APPEND PCSX2_DEFS ENABLE_DEKO3D)
+endif()
+
+if(USE_METAL)
+	list(APPEND PCSX2_DEFS ENABLE_METAL)
 endif()
 
 # The renderers build their pipelines and shaders on worker threads only
