@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: LGPL-3.0+ */
 /* Two pictures (PPM): how many of their bytes differ by more than `off`.
  *
- *   compare <a> <b> <off> <per mille>
+ *   compare <a> <b> <off> <bytes>
  *
- * 0 if at most that many in a thousand do. */
+ * 0 if at most that many do; "5m" is five in a thousand. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned char* read_ppm(const char* path, unsigned* w, unsigned* h)
 {
@@ -38,7 +39,7 @@ int main(int argc, char** argv)
 	unsigned char *a, *b;
 	if (argc != 5)
 	{
-		printf("usage: compare <a> <b> <off> <per mille>\n");
+		printf("usage: compare <a> <b> <off> <bytes>\n");
 		return 2;
 	}
 	a       = read_ppm(argv[1], &aw, &ah);
@@ -51,6 +52,8 @@ int main(int argc, char** argv)
 		return 1;
 	}
 	n = (unsigned long)aw * ah * 3;
+	if (strchr(argv[4], 'm'))
+		allowed = allowed * (double)n / 1000.0;
 	for (i = 0; i < n; i++)
 	{
 		const unsigned d = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
@@ -70,5 +73,5 @@ int main(int argc, char** argv)
 			printf("; %lu by more than %u, the first at %lu,%lu", over, off, first % aw, first / aw);
 		printf("\n");
 	}
-	return (double)over * 1000.0 > allowed * (double)n;
+	return (double)over > allowed;
 }

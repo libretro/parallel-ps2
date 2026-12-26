@@ -148,8 +148,24 @@ jobs:
             echo "::warning::no Metal device on this runner; nothing was drawn"
             exit 0
           fi
+          # Metal's own words for everything it refused, whether or not the
+          # renderer had a way round it: a page of annotations shows ten, so
+          # they are put together, about 3500 characters in each
+          note() { sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'; }
+          touch drawn/refused.txt
+          if [ -s drawn/refused.txt ]; then
+            rm -f part.*
+            awk '{ size += length($0) + 1; if (size > 3500) { n++; size = length($0) + 1 } print > ("part." n + 0) }' drawn/refused.txt
+            ls part.* | head -n 7 | while IFS= read -r part; do
+              echo "::error title=Metal refused ($(wc -l < drawn/refused.txt | tr -d ' ') in all, ${part})::$(note < "$part")"
+            done
+            [ "$rc" != 0 ] || rc=1
+          fi
+          if ! grep -q "reads its target as the colour attachment" run.txt; then
+            echo "::warning title=Metal::the colour attachment is not read on this runner: $(grep 'reads its target' run.txt | head -n 1)"
+          fi
           if [ "$rc" != 0 ]; then
-            echo "::error title=mtlrender on a Mac, exit $rc::$(grep -v ': the same$' run.txt | tail -n 50 | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            echo "::error title=mtlrender on a Mac, exit $rc::$(grep -v ': the same$' run.txt | tail -n 50 | cut -c1-240 | note)"
           fi
           exit "$rc"
 

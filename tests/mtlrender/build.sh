@@ -16,8 +16,8 @@
 #
 # On a Mac the same runs on its own Metal, and the pictures are held to
 # those of the OpenGL renderer that a run on Linux left (MTLRENDER_KEEP
-# there, MTLRENDER_REFERENCE here), a few bytes in a thousand of which a GPU
-# may round otherwise; without them the pictures drawn in the ways the
+# there, MTLRENDER_REFERENCE here), of which a GPU may round a few bytes
+# in a thousand otherwise; without them the pictures drawn in the ways the
 # renderer has are held to each other.
 #
 # Runs a core built with HAVE_METAL=1, which it makes in a copy of the
@@ -29,7 +29,9 @@
 # run skipped, as it is without an OpenGL 4.5 context, or a Metal device.
 #
 # MTLRENDER_CASES names the cases to run, "all" for all of tests/swdraw's
-# that show a picture. MTLRENDER_KEEP keeps the pictures. SANFLAGS builds
+# that show a picture. MTLRENDER_KEEP keeps the pictures, and in
+# refused.txt there what Metal said of a library, a pipeline state or a
+# command buffer it would not have. SANFLAGS builds
 # the harness and the core with it. MTLRENDER_WAYS=0 leaves out the other
 # ways, 2 draws every case in each.
 #
@@ -133,6 +135,7 @@ if [ -z "$CORE" ]; then
 fi
 
 LIMIT=
+said=
 command -v timeout > /dev/null && LIMIT="timeout 900"
 fail=0
 
@@ -147,7 +150,15 @@ picture() {
 	exe=$1; core=$2; file=$3; shift 3
 	rm -rf "$WORK/sd"
 	mkdir -p "$WORK/sd"
-	if ! env GN_RGB=1 "GN_FRAMES=$frames" "GN_DUMP=$file" "LRPS2_BIOS=$WORK/bios.bin" "$@" $LIMIT "$exe" "$core" "$WORK/sd" > "$WORK/log" 2>&1; then
+	rc=0
+	env GN_VERBOSE=1 GN_RGB=1 "GN_FRAMES=$frames" "GN_DUMP=$file" "LRPS2_BIOS=$WORK/bios.bin" "$@" $LIMIT "$exe" "$core" "$WORK/sd" \
+		> "$WORK/log" 2>&1 || rc=$?
+	# What Metal itself said of anything it refused, each once for the run
+	grep -E "Metal: (no |a command buffer failed|the )|ssertion|MTL.*(rror|nvalid)" "$WORK/log" | sed 's/^ *\[core\] //' \
+		| cut -c1-1200 >> "$WORK/refused" || true
+	sort -u -o "$WORK/refused" "$WORK/refused"
+	cp "$WORK/refused" "$KEEP/refused.txt"
+	if [ $rc != 0 ]; then
 		{ grep -E "FAIL|mtlsim:|rror" "$WORK/log" || tail -n 5 "$WORK/log"; } | sort | uniq -c | head -n 8
 		return 1
 	fi
@@ -156,14 +167,26 @@ picture() {
 	if grep -E "(Renderers/Metal|mtlsim)/.*runtime error" "$WORK/log" | sort | uniq -c | head -n 8 | grep .; then
 		return 1
 	fi
+	if [ "$exe" = "$WORK/mtlrender" ]; then
+		reads=$(sed -n 's/.*Metal: .* a draw reads its target //p' "$WORK/log" | head -n 1)
+		grep -q "Metal: [0-9]* submissions" "$WORK/log" || { echo "  the core did not draw with Metal"; return 1; }
+	fi
 	made=$(sed -n 's/.* pipeline states (\([0-9]*\) during play.*/\1/p' "$WORK/log")
 	[ "${made:-0}" = 0 ] || { echo "  $made pipeline states made during play"; return 1; }
 }
 # hold <case> <way> <picture> <reference>
 hold() {
 	near=$NEAR
-	case " step_gradients step_gradients_2x step_lines step_sprites clut_scales sw_zclamp " in *" $1 "*) near=$LOOSE ;; esac
-	if d=$("$WORK/compare" "$3" "$4" $near); then
+	again=
+	if [ "$OS" != Darwin ]; then
+		case "$1 $2" in
+			step_lines\ *GN_SCALE*) near=$LINES_2X ;;
+			step_lines\ *) near=$LINES ;;
+			sw_zclamp\ *) near=$ZCLAMP ;;
+			step_gradients*) near=$GRADIENTS; again=$GRADIENTS_LEVEL ;;
+		esac
+	fi
+	if d=$("$WORK/compare" "$3" "$4" $near) && { [ -z "$again" ] || d=$("$WORK/compare" "$3" "$4" $again); }; then
 		printf '  %s, %s: %s\n' "$1" "$2" "$d"
 	else
 		echo "  FAIL: $1, $2: $d"
@@ -190,15 +213,27 @@ FEW="dest_alpha date_no_depth_full dual_blend points palette_shaded t4_from_targ
 # How near a picture has to be: off by one is rounding, and the stand-in
 # rounds what it filters and blends in its own way, a GPU too
 if [ "$OS" = Darwin ]; then
-	NEAR="${MTLRENDER_NEAR:-2 5}"
-	LOOSE="${MTLRENDER_NEAR:-2 10}"
+	NEAR="${MTLRENDER_NEAR:-2 5m}"
 	WAYS="nofetch: copy: cover:"
 else
 	NEAR="1 0"
-	# (slopes from edge to edge of slivers, lines and samples that fall
-	# between two pixels: llvmpipe's rasterizer takes one, the stand-in's
-	# the other, each as near to the software renderer's picture)
-	LOOSE="2 1"
+	# What is further off, each pixel looked at in exact arithmetic. Lines
+	# whose middle passes, or ends, within a thousandth of a pixel of where
+	# two pixels meet, and a texel's edge as near: llvmpipe takes one side
+	# and the stand-in the other (a sample moved by that much agrees).
+	LINES="1 9"
+	LINES_2X="1 10"
+	ZCLAMP="1 3"
+	# The mipmapped triangles are sampled at the logarithm of the texels a
+	# pixel covers, for which llvmpipe has the straight line between powers
+	# of two: up to 0.06 of a level, 15 in 255 here. Beyond that are ten
+	# pixels, all within a thousandth of a texel of an edge. (The bilinear
+	# ones are off by two: 8 bits of weight.)
+	GRADIENTS="1 2882"
+	GRADIENTS_LEVEL="15 24"
+	# (llvmpipe has a sampler of 8-bit integers for the common formats,
+	# further from the exact value than either)
+	export GALLIVM_PERF=no_aos_sampling
 	# mac: texture barriers, no attachment to read. plain: neither. refused,
 	# wrong: an Apple GPU whose reads of the attachment do not build, or do
 	# not read what they should, which the device finds out as it is made.
@@ -221,6 +256,7 @@ for c in $CASES; do
 		fail=1
 		continue
 	fi
+	[ -n "$said" ] || { said=1; echo "a draw reads its target $reads"; }
 	ref=
 	if [ "$OS" != Darwin ]; then
 		rc=0
@@ -258,7 +294,7 @@ done
 # Twice the size; the software renderer's picture shown by this one
 if [ "$OS" != Darwin ]; then
 	for how in "GN_SCALE=2x" "GN_OPTIONS=pcsx2_renderer=Software (HW)"; do
-		for c in dest_alpha step_gradients feedback_runs display_large date_no_depth_full; do
+		for c in dest_alpha clut_lines feedback_runs display_large date_no_depth_full step_lines points; do
 			bios $c
 			if picture "$WORK/mtlrender" "$CORE" "$WORK/a.ppm" "$how" \
 				&& picture "$WORK/glnegotiate" "$CORE" "$WORK/b.ppm" "$how" LRPS2_TEST_GL_PROGRAMS=dynamic; then

@@ -262,6 +262,8 @@ def native(name, stage, bitcode, out):
     for line in text.split("\n"):
         if line.startswith(("target ", "attributes ", "source_filename")):
             continue
+        if re.search(r"= (sitofp|uitofp|fptosi|fptoui|frem) ", line):
+            fail(name + ": an instruction Apple's compiler has a function for: " + line.strip())
         m = re.match(r"declare (.*) @(air\.[\w.]+)\((.*)\)", line)
         if m:
             types = [re.sub(r" (nocapture|readonly)", "", a)

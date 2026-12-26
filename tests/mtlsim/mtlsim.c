@@ -1882,42 +1882,40 @@ static void draw_line(const sim_op_t *op, const sim_vertex_t *ends[2])
 {
    sim_prim_t t;
    double ax, ay, bx, by, len;
-   int i, n;
+   int i, step, tall;
    memset(&t, 0, sizeof(t));
    t.op = op;
    t.v[0] = ends[0]; t.v[1] = ends[1]; t.v[2] = ends[1];
    if (!place(op, ends[0], &ax, &ay, &t.z[0]) || !place(op, ends[1], &bx, &by, &t.z[1]))
       return;
    t.z[2] = t.z[1];
-   /* the pixels whose middle the line passes by along its longer side, the
-    * last end not among them */
-   if (fabs(bx - ax) >= fabs(by - ay))
+   /* The diamond exit rule: a pixel is the line's if the line leaves the
+    * diamond around its middle. One no steeper than the diamond's sides
+    * is in the diamond of each middle it passes over, or never; what is
+    * left are its ends: one that starts in a diamond leaves it, one that
+    * ends in it does not. */
+   tall = fabs(bx - ax) < fabs(by - ay);
+   if (tall)
    {
-      const int step = bx >= ax ? 1 : -1;
-      len = bx - ax;
-      n   = (int)ceil(ax - 0.5);
-      if (step < 0)
-         n = (int)floor(ax - 0.5);
-      for (i = n; step > 0 ? i + 0.5 < bx : i + 0.5 > bx; i += step)
-      {
-         const double f = (i + 0.5 - ax) / len;
-         t.b[0] = 1.0 - f; t.b[1] = f;
-         put_fragment(&t, i, (int)floor(ay + (by - ay) * f));
-      }
+      double s;
+      s = ax; ax = ay; ay = s;
+      s = bx; bx = by; by = s;
    }
-   else
+   len = bx - ax;
+   if (len == 0.0)
+      return;
+   step = len > 0.0 ? 1 : -1;
+   for (i = (int)floor(ax) - step; step > 0 ? i <= (int)floor(bx) : i >= (int)floor(bx); i += step)
    {
-      const int step = by >= ay ? 1 : -1;
-      len = by - ay;
-      n   = (int)ceil(ay - 0.5);
-      if (step < 0)
-         n = (int)floor(ay - 0.5);
-      for (i = n; step > 0 ? i + 0.5 < by : i + 0.5 > by; i += step)
-      {
-         const double f = (i + 0.5 - ay) / len;
-         t.b[0] = 1.0 - f; t.b[1] = f;
-         put_fragment(&t, (int)floor(ax + (bx - ax) * f), i);
-      }
+      const double c = i + 0.5, f = (c - ax) / len, m = ay + (by - ay) * f, r = floor(m) + 0.5;
+      const int starts = fabs(ax - c) + fabs(ay - r) < 0.5, ends = fabs(bx - c) + fabs(by - r) < 0.5;
+      if (ends || (!starts && !(f >= 0.0 && f < 1.0)))
+         continue;
+      t.b[0] = 1.0 - f; t.b[1] = f;
+      if (tall)
+         put_fragment(&t, (int)floor(m), i);
+      else
+         put_fragment(&t, i, (int)floor(m));
    }
 }
 
