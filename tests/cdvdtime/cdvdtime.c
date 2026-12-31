@@ -57,7 +57,19 @@ EEVM_MemoryAllocMess* eeMem;
 void PSX_INT(IopEventId n, s32 ecycle) { psxRegs.interrupt |= 1u << n; event_cycles = ecycle; }
 int psxRemainingCycles(IopEventId n) { (void)n; return 0; }
 
+/* No sector should be fetched during either lead-out event. */
 static int failures;
+PCSX2_ALIGN(__pagealignsize) u8 iopHw[PS2MEM_IOP_HARDWARE];
+IopVM_MemoryAllocMess* iopMem;
+u32 ps2_exposed_iop_ram;
+cdrStruct cdr;
+R3000Acpu* psxCpu;
+retro_log_printf_t log_cb;
+void psxDmaInterrupt(int n) { (void)n; failures++; }
+void iopIntcIrq(uint irqType) { (void)irqType; }
+void psxSetNextBranchDelta(s32 delta) { (void)delta; }
+s32 DoCDVDreadTrack(u32 lsn, int mode) { (void)lsn; (void)mode; failures++; return -1; }
+s32 DoCDVDgetBuffer(u8* buffer) { (void)buffer; failures++; return -1; }
 
 static void same_as_ps2dvd(const char* name, u8 spindle, u32 sector)
 {
@@ -89,6 +101,25 @@ static void check(int ok, const char* what)
 	{
 		printf("  FAIL %s\n", what);
 		failures++;
+	}
+}
+
+/* The last DMA increments CurrentSector and clears Reading before the
+ * delayed completion event. BloodRayne 2 reads to the end of the DVD
+ * while building the menu archive index. */
+static void read_at_leadout(void)
+{
+	int remaining;
+	for (remaining = 0; remaining <= 1; remaining++)
+	{
+		memset(&cdvd, 0, sizeof(cdvd));
+		cdvd.SeekCompleted = true;
+		cdvd.CurrentSector = cdvd.MaxSector = 1000;
+		cdvd.SectorCnt = remaining;
+		cdvd.Reading = remaining != 0;
+		cdvdReadInterrupt();
+		check(cdvd.IntrStat & (1 << Irq_CommandComplete), "lead-out command completes");
+		check(cdvd.Error == (remaining ? 0x32 : 0), "only an outstanding sector past lead-out fails");
 	}
 }
 
@@ -192,6 +223,7 @@ int main(void)
 	cav_rotation();
 	read_ahead();
 	clv_ramp();
+	read_at_leadout();
 
 	if (failures)
 	{

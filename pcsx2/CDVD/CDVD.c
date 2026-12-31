@@ -1376,7 +1376,10 @@ void cdvdReadInterrupt(void)
 		}
 	}
 
-	if (cdvd.CurrentSector >= cdvd.MaxSector)
+	/* After the last DMA CurrentSector points one past the data.
+	 * A read ending exactly at the lead-out still owes a successful
+	 * completion interrupt. Only a further transfer is out of range. */
+	if (cdvd.SectorCnt > 0 && cdvd.CurrentSector >= cdvd.MaxSector)
 	{
 		cdvd.Error = 0x32; /* Outermost track reached during playback */
 		cdvdUpdateReady(CDVD_DRIVE_READY | CDVD_DRIVE_ERROR);
