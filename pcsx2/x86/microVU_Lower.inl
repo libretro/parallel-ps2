@@ -85,13 +85,22 @@ static int mVUdivRoundOk(mV)
 		&& fpcr_flushes_denormals(r);
 }
 
-/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
-static void mVUdivRound(mV, int Fs, int Ft, int t1)
+/* A scratch allocation can emit a dirty VF or ACC writeback. Emit those
+ * stores before the zero-divisor branch so both paths see the same state. */
+static void mVUdivScratch(mV, int scratch[4])
 {
-	const int A = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
-	const int B = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
-	const int C = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
-	const int D = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	int i;
+	for (i = 0; i < 4; i++)
+		scratch[i] = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+}
+
+/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
+static void mVUdivRound(mV, int Fs, int Ft, int t1, const int scratch[4])
+{
+	const int A = scratch[0];
+	const int B = scratch[1];
+	const int C = scratch[2];
+	const int D = scratch[3];
 
 	/* A = the 25-bit case (dividend mantissa above the divisor's; equal
 	 * ones divide exactly), as a 64-bit lane mask */
@@ -207,8 +216,10 @@ static void mVUefuRecip(mV, int Fs)
 {
 	const int X  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
 	const int t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, 1);
+	int scratch[4];
+	mVUdivScratch(mVU, scratch);
 	xe_movss_xm(X, mVUglob.one);
-	mVUdivRound(mVU, X, Fs, t1);
+	mVUdivRound(mVU, X, Fs, t1, scratch);
 	xe_movss_xx(xmmPQ, X);
 	mVUra_clearNeededXMM(mVU->regAlloc, X);
 	mVUra_clearNeededXMM(mVU->regAlloc, t1);
@@ -226,6 +237,7 @@ mVUop(mVU_DIV)
 		uint8_t* ajmp;
 		uint8_t* bjmp;
 		uint8_t* djmp;
+		int scratch[4];
 		const int round = mVUdivRoundOk(mVU);
 		/* Ft.x is used in place unless the divide's operand clamp will run
 		 * on it: then a copy, so the guest Ft keeps its bits */
@@ -259,6 +271,7 @@ mVUop(mVU_DIV)
 			goto div_write;
 		}
 
+		if (round) mVUdivScratch(mVU, scratch);
 		testZero(Ft, t1, gprT1); /* Test if Ft is zero */
 		 xe_fwd_jcc8(Jcc_Zero, cjmp); /* Skip if not zero */
 
@@ -282,7 +295,7 @@ mVUop(mVU_DIV)
 		xe_fwd_set8(cjmp);
 
 		xe_mov32_mi(&mVU->divFlag, 0); /* Clear I/D flags */
-		if (round) mVUdivRound(mVU, Fs, Ft, t1);
+		if (round) mVUdivRound(mVU, Fs, Ft, t1, scratch);
 		else       SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 		mVUclamp1(mVU, Fs, t1, 8, 1);
 
@@ -360,6 +373,7 @@ mVUop(mVU_RSQRT)
 		uint8_t* bjmp;
 		uint8_t* cjmp;
 		uint8_t* djmp;
+		int scratch[4];
 		const int round = mVUdivRoundOk(mVU);
 
 		if (CHECK_VU_EXACTDIV)
@@ -382,6 +396,7 @@ mVUop(mVU_RSQRT)
 
 		if (round) mVUsqrtRound(mVU, Ft);
 		else       xe_sqrtss_xx(Ft, Ft);
+		if (round) mVUdivScratch(mVU, scratch);
 		testZero(Ft, t1, gprT1); /* Test if Ft is zero */
 		 xe_fwd_jcc8(Jcc_Zero, ajmp); /* Skip if not zero */
 
@@ -401,7 +416,7 @@ mVUop(mVU_RSQRT)
 			if (CPU_HAS_SSE41 && !round) xe_fwd_jcc8(Jcc_Unconditional, djmp);
 			else                         xe_fwd_jcc32(Jcc_Unconditional, djmp);
 		xe_fwd_set8(ajmp);
-			if (round) mVUdivRound(mVU, Fs, Ft, t1);
+			if (round) mVUdivRound(mVU, Fs, Ft, t1, scratch);
 			else       SSE_DIVSS(mVU, Fs, Ft, -1, -1);
 			mVUclamp1(mVU, Fs, t1, 8, 1);
 		if (CPU_HAS_SSE41 && !round) xe_fwd_set8(djmp);

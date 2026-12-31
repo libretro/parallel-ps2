@@ -255,12 +255,21 @@ static void mVUfcvtDS(a64r vd, a64r vn)
 	a64_word(armAsm, 0x1E22C000u | ((u32)A64_CODE(vn) << 5) | (u32)A64_CODE(vd));
 }
 
-/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
-static void mVUdivRound(mV, a64r Fs, a64r Ft, a64r t1)
+/* Allocate before the zero-divisor branch: evicted VF and ACC values
+ * must reach memory even when the division itself is skipped. */
+static void mVUdivScratch(mV, a64r scratch[3])
 {
-	const a64r A = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
-	const a64r B = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
-	const a64r C = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	int i;
+	for (i = 0; i < 3; i++)
+		scratch[i] = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+}
+
+/* Fs = Fs / Ft.x (lane 0) with the console's likelier last digit */
+static void mVUdivRound(mV, a64r Fs, a64r Ft, a64r t1, const a64r scratch[3])
+{
+	const a64r A = scratch[0];
+	const a64r B = scratch[1];
+	const a64r C = scratch[2];
 	const a64r D = RQSCRATCH3;
 
 	/* A = the 25-bit case (dividend mantissa above the divisor's), as a
@@ -364,8 +373,10 @@ static void mVUefuRecip(mV, a64r Fs)
 {
 	const a64r X  = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
 	const a64r t1 = mVUra_allocReg(mVU->regAlloc, -1, -1, 0, true);
+	a64r scratch[3];
+	mVUdivScratch(mVU, scratch);
 	mvuLdrSS(mVU, X, mVU->glob.one);
-	mVUdivRound(mVU, X, Fs, t1);
+	mVUdivRound(mVU, X, Fs, t1, scratch);
 	a64_ins_elem(armAsm, a64_as(mVU_xmmPQ, A64K_4S), 0, a64_as(X, A64K_4S), 0);
 	mVUra_clearNeeded(mVU->regAlloc, X);
 	mVUra_clearNeeded(mVU->regAlloc, t1);
@@ -394,6 +405,9 @@ mVUop(mVU_DIV)
 
 		{
 		a64_label cjmp = A64_LABEL_INIT, ajmp = A64_LABEL_INIT, bjmp = A64_LABEL_INIT, djmp = A64_LABEL_INIT;
+		a64r scratch[3];
+		const int round = mVUdivRoundOk(mVU);
+		if (round) mVUdivScratch(mVU, scratch);
 		testZero(Ft, t1, gprT1); /* Test if Ft is zero */
 		a64_b_cond(armAsm, &cjmp, A64_EQ); /* Skip if not zero */
 
@@ -414,8 +428,8 @@ mVUop(mVU_DIV)
 			a64_b(armAsm, &djmp);
 		a64_bind(armAsm, &cjmp);
 			mvuStrImm32(mVU, &mVU->divFlag, 0, gprT1); /* Clear I/D flags */
-			if (mVUdivRoundOk(mVU)) mVUdivRound(mVU, Fs, Ft, t1);
-			else                    SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+			if (round) mVUdivRound(mVU, Fs, Ft, t1, scratch);
+			else       SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
 			mVUclamp1(mVU, Fs, t1, 8, true);
 		a64_bind(armAsm, &djmp);
 		}
@@ -502,6 +516,9 @@ mVUop(mVU_RSQRT)
 
 		{
 		a64_label ajmp = A64_LABEL_INIT, bjmp = A64_LABEL_INIT, cjmp = A64_LABEL_INIT, djmp = A64_LABEL_INIT;
+		a64r scratch[3];
+		const int round = mVUdivRoundOk(mVU);
+		if (round) mVUdivScratch(mVU, scratch);
 		testZero(Ft, t1, gprT1); /* Test if Ft is zero */
 		a64_b_cond(armAsm, &ajmp, A64_EQ); /* Skip if not zero */
 
@@ -520,8 +537,8 @@ mVUop(mVU_RSQRT)
 
 			a64_b(armAsm, &djmp);
 		a64_bind(armAsm, &ajmp);
-			if (mVUdivRoundOk(mVU)) mVUdivRound(mVU, Fs, Ft, t1);
-			else                    SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
+			if (round) mVUdivRound(mVU, Fs, Ft, t1, scratch);
+			else       SSE_DIVSS(mVU, Fs, Ft, xEmptyReg, xEmptyReg);
 			mVUclamp1(mVU, Fs, t1, 8, true);
 		a64_bind(armAsm, &djmp);
 		}

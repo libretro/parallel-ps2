@@ -1054,6 +1054,43 @@ int vudiff_progs_run(int unit, int trials, int verbose)
 	return total;
 }
 
+/* Fill the vector register cache with dirty ITOF0 results. The
+ * divider's scratch registers evict some of them. A zero divisor
+ * must not skip the stores for those evictions. */
+static int vudiff_div_spills(int unit)
+{
+	const u32 saved_rng = vudiff_rng;
+	int op, i, bad = 0;
+	u32* m = (u32*)vudiff_micro;
+	for (op = 0; op < 2; op++)
+	{
+		vudiff_seed(unit);
+		memset(vudiff_micro, 0, sizeof(vudiff_micro));
+		for (i = 0; i < 24; i++)
+		{
+			m[2 * i] = LNOP;
+			m[2 * i + 1] = 0x01e0013cu | ((i + 1u) << 16); /* ITOF0 vfN, vf0 */
+		}
+		m[48] = (op ? 0x800003beu : 0x800003bcu) | (3u << 21); /* vf0.w / vf0.x */
+		m[49] = UNOP;
+		m[50] = 0x800003bfu; /* WAITQ */
+		m[51] = UNOP | EBIT;
+		m[52] = LNOP;
+		m[53] = UNOP;
+		vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+		memcpy(&vudiff_after[0], &vuRegs[unit], sizeof(vuRegs[unit]));
+		vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+		for (i = 1; i <= 24; i++)
+			if (memcmp(&vudiff_after[0].VF[i], &vuRegs[unit].VF[i], sizeof(vuRegs[unit].VF[i])))
+			{
+				printf("VU%d %s by zero lost VF%d\n", unit, op ? "RSQRT" : "DIV", i);
+				bad++;
+			}
+	}
+	vudiff_rng = saved_rng;
+	return bad;
+}
+
 /* The three sweeps -- exact ops, float ops under the accuracy options,
  * float ops under the defaults on the normal range -- on VU1 and VU0.
  * Returns how many sweeps had a difference. */
@@ -1082,6 +1119,8 @@ int vudiff_all(int trials, int verbose)
 		EmuConfig.Cpu.Recompiler.EnableVuExactDiv = 0;
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
 		printf("== VU%d: float ops, defaults, normal range ==\n", unit);
+		if (vudiff_div_spills(unit))
+			failures++;
 		if (vudiff_run(unit, trials, verbose, 2))
 			failures++;
 	}
