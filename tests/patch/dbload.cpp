@@ -325,6 +325,20 @@ int main(int argc, char** argv)
 
 	GameDatabase_Load();
 
+	/* GTA San Andreas needs the VU adder on area changes (#210). */
+	{
+		const GameDatabaseEntry* gta = GameDatabase_FindGame("SLUS-20946");
+		Pcsx2Config config;
+		emu_config_init(&config);
+		if (gta)
+			GameDatabase_ApplyGameFixes(gta, &config, true);
+		if (!gta || !config.Gamefixes.VuAddSubHack)
+		{
+			printf("  SLUS-20946 missing VuAddSubHack\n");
+			g_errors++;
+		}
+	}
+
 	/* Spot-check that entries actually came out, so an empty parse cannot
 	 * pass by reporting nothing. WRC 4's serial is the one this suite grew
 	 * out of; the other two are an ordinary retail entry and one carrying

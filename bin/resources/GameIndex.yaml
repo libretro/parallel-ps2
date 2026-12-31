@@ -55094,6 +55094,8 @@ SLUS-20946:
   compat: 5
   clampModes:
     eeClampMode: 2 # Fixes Game freezes during "Reuniting The Families" mission.
+  gameFixes:
+    - VuAddSubHack # Prevent stretched geometry after area transitions.
   gsHWFixes:
     halfPixelOffset: 4 # Helps align radiosity closer to native.
 SLUS-20947:
