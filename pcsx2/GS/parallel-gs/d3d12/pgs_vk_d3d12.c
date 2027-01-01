@@ -32,6 +32,7 @@
 /* --- capacity: fixed when the device is opened -------------------------- */
 
 #define PGS12_HEAP_DESCRIPTORS (1u << 19) /* the shader-visible heap: every set's */
+#define PGS12_CBV_CACHE 16384
 #define PGS12_MAX_FREE_RUNS 256
 #define PGS12_MAX_BINDINGS 32             /* a set's (GRANITE_NUM_BINDINGS) */
 #define PGS12_MAX_SETS 4                  /* (GRANITE_NUM_DESCRIPTOR_SETS) */
@@ -137,6 +138,7 @@ typedef struct pgs12_buffer
 {
 	ID3D12Resource *res;
 	UINT64 va;
+	UINT64 id;
 	UINT64 size;  /* as Vulkan was told */
 	UINT64 width; /* the resource's: whole 256 bytes */
 	VkBufferUsageFlags usage;
@@ -354,6 +356,10 @@ typedef struct pgs12_device
 	int upload_heap; /* the CPU writes the GPU's own memory (resizable BAR) */
 
 	ID3D12DescriptorHeap *heap;
+	ID3D12DescriptorHeap *cbv_heap;
+	SIZE_T cbv_cpu;
+	LONG64 next_buffer_id;
+	struct { UINT64 id, address; UINT size; } cbvs[PGS12_CBV_CACHE];
 	SIZE_T heap_cpu;
 	UINT64 heap_gpu;
 	UINT heap_step;
@@ -666,6 +672,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pgs12_BindBufferMemory(VkDevice device, Vk
 		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	}
 	b->va = ID3D12Resource_GetGPUVirtualAddress(b->res);
+	b->id = InterlockedIncrement64(&d->next_buffer_id);
 	b->fresh = 1;
 	return VK_SUCCESS;
 }
@@ -1862,6 +1869,33 @@ static void pgs12_write_raw_srv(pgs12_device *d, const pgs12_buffer *buffer, UIN
 	ID3D12Device_CreateShaderResourceView(d->dev, buffer->res, &view, pgs12_cpu_at(d, slot));
 }
 
+/* Uniform uploads revisit the same slices as the ring turns. Cache only
+ * CPU descriptors so replacing a slot cannot change a set in flight.
+ * A new resource can inherit the same GPU address, hence the binding id. */
+static void pgs12_write_cbv(pgs12_device *d, const pgs12_buffer *buffer,
+		const D3D12_CONSTANT_BUFFER_VIEW_DESC *view, D3D12_CPU_DESCRIPTOR_HANDLE at)
+{
+	const UINT64 slice = (view->BufferLocation - buffer->va) >> 8;
+	const unsigned i = (unsigned)(buffer->id * 977 + slice) & (PGS12_CBV_CACHE - 1);
+	D3D12_CPU_DESCRIPTOR_HANDLE src;
+
+	if (!d->cbv_heap)
+	{
+		ID3D12Device_CreateConstantBufferView(d->dev, view, at);
+		return;
+	}
+	src.ptr = d->cbv_cpu + (SIZE_T)i * d->heap_step;
+	if (d->cbvs[i].id != buffer->id || d->cbvs[i].address != view->BufferLocation ||
+		d->cbvs[i].size != view->SizeInBytes)
+	{
+		ID3D12Device_CreateConstantBufferView(d->dev, view, src);
+		d->cbvs[i].id = buffer->id;
+		d->cbvs[i].address = view->BufferLocation;
+		d->cbvs[i].size = view->SizeInBytes;
+	}
+	ID3D12Device_CopyDescriptorsSimple(d->dev, 1, at, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+}
+
 /* One buffer descriptor of @set, written into the heap. */
 static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding, const VkDescriptorBufferInfo *info)
 {
@@ -1897,7 +1931,7 @@ static void pgs12_write_buffer(pgs12_device *d, pgs12_set *set, uint32_t binding
 			size = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
 		view.BufferLocation = buffer->va + info->offset;
 		view.SizeInBytes = (UINT)(size & ~(UINT64)255);
-		ID3D12Device_CreateConstantBufferView(d->dev, &view, at);
+		pgs12_write_cbv(d, buffer, &view, at);
 		if (pgs12_binding_has_srv(b, binding))
 			pgs12_write_raw_srv(d, buffer, info->offset, view.SizeInBytes, set->base + b->slot + b->count);
 		pgs12_set_needs(set, buffer, PGS12_STATE_CONSTANTS, binding);
@@ -3476,6 +3510,7 @@ void pgs12_close(void)
 	pgs12_release(d->dispatch_signature);
 	pgs12_release(d->sampler_heap);
 	pgs12_release(d->targets);
+	pgs12_release(d->cbv_heap);
 	pgs12_release(d->heap);
 	pgs12_release(d->fence);
 	pgs12_release(d->adapter);
@@ -3547,6 +3582,8 @@ int pgs12_open(struct ID3D12Device *device, struct ID3D12CommandQueue *queue)
 		pgs_log(3, "D3D12: the device refused what paraLLEl-GS starts with.\n");
 		goto refused;
 	}
+	pgs12_descriptor_heap(d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, PGS12_CBV_CACHE, &d->cbv_heap,
+			&d->cbv_cpu, NULL, &d->heap_step);
 	pgs_log(1, "D3D12: %s, waves of %u to %u lanes, %s16-bit operations, %s.\n", d->props.deviceName,
 	        (unsigned)d->wave_min, (unsigned)d->wave_max, d->native_16bit ? "" : "no ",
 	        d->uma ? "one memory" : d->upload_heap ? "GPU upload heaps" : "no GPU upload heaps");
