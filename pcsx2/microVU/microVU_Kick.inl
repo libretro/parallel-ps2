@@ -1,7 +1,7 @@
 /* XGKICK reads a quadword every two cycles. If the producer keeps
  * filling its packet with SQs based on the kick VI, issue one snapshot
  * after the stores that precede the reader. Only look inside this block.
- * IBEQ/IBNE can separate the stores from the final delay-slot store. */
+ * B/IBEQ/IBNE can separate the stores from the final delay-slot store. */
 static void mVUfinishKickStores(microVU* mVU, u32 pair)
 {
 	const u32* words = (const u32*)vuRegs[1].Micro;
@@ -42,7 +42,7 @@ static void mVUfinishKickStores(microVU* mVU, u32 pair)
 		}
 		if (base_changed)
 			break;
-		if (opcode == 0x28 || opcode == 0x29) /* IBEQ / IBNE */
+		if (opcode == 0x20 || opcode == 0x28 || opcode == 0x29) /* B / IBEQ / IBNE */
 			continue;
 		if (opcode != 1 || ((lower >> 16) & 15) != base ||
 		    2 * offset <= cycles || !op->lOp.isMemWrite)

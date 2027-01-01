@@ -9397,8 +9397,6 @@ SCUS-97150:
   name: "Formula One 2001"
   region: "NTSC-U"
   compat: 5
-  gameFixes:
-    - XGKickHack
 SCUS-97152:
   name: "Dark Cloud [Demo]"
   region: "NTSC-U"
