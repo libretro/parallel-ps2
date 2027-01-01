@@ -277,7 +277,7 @@ typedef Fntype_mVUrecInst* Fnptr_mVUrecInst;
 
 /* Misc Macros... */
 #define mVUcurProg   mVU->prog.cur[0]
-#define mVUblocks    mVU->prog.cur->block
+#define mVUblockAt(addr) mvu_block(mVU->prog.cur, (addr))
 #define mVUir        mVU->prog.IRinfo
 #define mVUbranch    mVU->prog.IRinfo.branch
 #define mVUcycles    mVU->prog.IRinfo.cycles
@@ -314,10 +314,10 @@ typedef Fntype_mVUrecInst* Fnptr_mVUrecInst;
 
 #define blockCreate(addr) \
 	{ \
-		if (!mVUblocks[addr]) \
-		{ \
-			mVUblocks[addr] = mVUbm_new(&mVU->arena); \
-		} \
+		const u32 pair_ = (addr); \
+		microProgramPage* page_ = mvu_page(mVU->prog.cur, &mVU->arena, pair_); \
+		if (!page_->block[pair_ % MVU_PAGE_PAIRS]) \
+			page_->block[pair_ % MVU_PAGE_PAIRS] = mVUbm_new(&mVU->arena); \
 	}
 
 /* Fetches the PC and instruction opcode relative to the current PC.  Used to rewind and */

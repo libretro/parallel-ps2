@@ -294,7 +294,7 @@ void normBranchCompile(microVU* mVU, u32 branchPC)
 {
 	microBlock* pBlock;
 	blockCreate(branchPC / 8);
-	pBlock = mVUbm_search(mVUblocks[branchPC / 8], mVU, (microRegInfo*)&mVUregs);
+	pBlock = mVUbm_search(mVUblockAt(branchPC / 8), mVU, (microRegInfo*)&mVUregs);
 	if (pBlock)
 		xe_jmp_to(pBlock->x86ptrStart);
 	else
@@ -308,35 +308,17 @@ void normJumpCompile(mV, microFlagCycles* mFC, int isEvilJump)
 
 	if (!mVUpBlock->jumpCache) /* Create the jump cache for this block */
 	{
-		mVUpBlock->jumpCache = (microJumpCache*)mvu_arena_take(&mVU->arena, (mProgSize / 2) * sizeof(microJumpCache), 16);
-		memset(mVUpBlock->jumpCache, 0, (mProgSize / 2) * sizeof(microJumpCache));
+		mVUpBlock->jumpCache = (microJumpCache*)mvu_arena_take(&mVU->arena, MVU_JUMP_SLOTS * sizeof(microJumpCache), 16);
+		memset(mVUpBlock->jumpCache, 0, MVU_JUMP_SLOTS * sizeof(microJumpCache));
 	}
 
-	/* Inline jump-cache probe. The census on a dispatch-bound title
-	 * measured 3.4 million indirect-jump roundtrips a second with a
-	 * 99.4 percent cache hit rate - each hit paying the register
-	 * backup, C call into mVUcompileJIT, restore and indirect jump
-	 * only to fetch a pointer the cache already held. The probe
-	 * reproduces the C hit path exactly: start_pc updated first, hit
-	 * requires a nonnull cached program equal to the quick entry, and
-	 * both tables index by startPC/8 with sixteen-byte elements, so
-	 * the raw PC scales by two. Emitted before the backup, the hit
-	 * path clobbers only scratch GPRs and preserves strictly more
-	 * machine state than the call it replaces; misses fall into the
-	 * unchanged slow path. Evil and E-bit jumps keep their extra
-	 * bookkeeping and are not probed. Scratch is RAX and RDX - on
-	 * Win64 ARG1 is RCX, so gprT2q would collide with the index. */
+	/* Each quick entry owns its own list of programs, so the non-null
+	 * program pointer from the full PC also tags the direct-mapped slot.
+	 * Collisions take the normal lookup path. Only fold the PC after
+	 * recording start_pc and reading quick. */
 	if (doJumpCaching && !isEvilJump && !mVUup.eBit)
 	{
-		/* The census convicted the first version of this probe: the
-		 * jump-cache element is twenty-four bytes, not sixteen, so
-		 * the scale-two indexing read garbage, every probe missed,
-		 * and the whole patch fell safe into the slow path as a
-		 * silent no-op. The asserts below make any future layout
-		 * drift a build failure instead. Twenty-four is not a SIB
-		 * scale, so the index is computed: three registers total,
-		 * with the raw PC retiring into the quick lookup before its
-		 * register is reused as the far-base scratch. */
+		PCSX2_STATIC_ASSERT((MVU_JUMP_SLOTS & (MVU_JUMP_SLOTS - 1)) == 0, "jump slot mask");
 		PCSX2_STATIC_ASSERT(sizeof(microJumpCache) == 24, "probe stride");
 		PCSX2_STATIC_ASSERT(sizeof(microProgramQuick) == 16, "probe stride");
 		struct e_mem m;
@@ -345,6 +327,7 @@ void normJumpCompile(mV, microFlagCycles* mFC, int isEvilJump)
 		xe_mov32_mr(&vuRegs[mVU->index].start_pc, XE_ARG1);
 		xe_complexaddr_si(m, XE_DX, (u8*)&mVU->prog.quick[0] + 8, XE_ARG1, 2);
 		xe_mov64_rmem(gprT1q, m);                 /* quick->prog */
+		xe_and32_ri(XE_ARG1, (MVU_JUMP_SLOTS - 1) * 8);
 		xe_mov64_rr(XE_DX, XE_ARG1);
 		xe_shl64_ri(XE_DX, 1);
 		xe_add64_rr(XE_DX, XE_ARG1);              /* idx = startPC*3 (stride 24 over startPC/8) */
@@ -597,7 +580,7 @@ void condBranch(mV, microFlagCycles* mFC, int JMPcc)
 		incPC(3);
 		incPC2(1); /* Check if Branch Non-Taken Side has already been recompiled */
 		blockCreate(iPC / 2);
-		bBlock = mVUbm_search(mVUblocks[iPC / 2], mVU, (microRegInfo*)&mVUregs);
+		bBlock = mVUbm_search(mVUblockAt(iPC / 2), mVU, (microRegInfo*)&mVUregs);
 		incPC2(-1);
 		if (bBlock) /* Branch non-taken has already been compiled */
 		{

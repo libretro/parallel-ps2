@@ -305,7 +305,7 @@ static __fi void mVUinitFirstPass(microVU* mVU, uptr pState, u8* thisPtr)
 	if (((uptr)&mVU->prog.lpState != pState))
 		memcpy((u8*)&mVU->prog.lpState, (u8*)pState, sizeof(microRegInfo));
 	mVUblock.x86ptrStart = thisPtr;
-	mVUpBlock = mVUbm_add(mVUblocks[mVUstartPC / 2], mVU, &mVUblock); /* Add this block to block manager */
+	mVUpBlock = mVUbm_add(mVUblockAt(mVUstartPC / 2), mVU, &mVUblock); /* Add this block to block manager */
 	mVUregs.needExactMatch = (mVUpBlock->pState.blockType) ? 7 : 0; /* ToDo: Fix 1-Op block flag linking (MGS2:Demo/Sly Cooper) */
 	mVUregs.blockType = 0;
 	mVUregs.viBackUp  = 0;
@@ -753,7 +753,7 @@ static __fi void* mVUblockFetch(microVU* mVU, u32 startPC, uptr pState)
 	startPC &= mVU->microMemSize - 8;
 
 	blockCreate(startPC / 8);
-	return mVUentryGet(mVU, mVUblocks[startPC / 8], startPC, pState);
+	return mVUentryGet(mVU, mVUblockAt(startPC / 8), startPC, pState);
 }
 
 /* mVUcompileJIT() - Called By JR/JALR during execution */
@@ -765,7 +765,7 @@ static __fi void* mVUcompileJIT(int vuIndex, u32 startPC, uptr ptr)
 		{
 			microVU* mVU = mVUx;
 			microBlock* pBlock = (microBlock*)ptr;
-			microJumpCache* jc = &pBlock->jumpCache[startPC / 8];
+			microJumpCache* jc = &pBlock->jumpCache[(startPC / 8) % MVU_JUMP_SLOTS];
 			void* v;
 			if (jc->prog && jc->prog == mVU->prog.quick[startPC / 8].prog)
 				return jc->x86ptrStart;
@@ -781,7 +781,7 @@ static __fi void* mVUcompileJIT(int vuIndex, u32 startPC, uptr ptr)
 	{
 		microVU* mVU = mVUx;
 		microBlock* pBlock = (microBlock*)ptr;
-		microJumpCache* jc = &pBlock->jumpCache[startPC / 8];
+		microJumpCache* jc = &pBlock->jumpCache[(startPC / 8) % MVU_JUMP_SLOTS];
 		void* v;
 		if (jc->prog && jc->prog == mVU->prog.quick[startPC / 8].prog)
 			return jc->x86ptrStart;

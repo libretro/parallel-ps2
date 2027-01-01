@@ -213,19 +213,32 @@ static __ri microProgram* mVUcreateProg(microVU* mVU, int startPC)
 /* Caches Micro Program */
 static __ri void mVUcacheProg(microVU* mVU, microProgram* prog)
 {
-	if (!doWholeProgCompare)
+	u32 pos = doWholeProgCompare ? 0 : mVUrange.start;
+	const u32 end = doWholeProgCompare ? mVU->microMemSize : mVUrange.end;
+	while (pos < end)
 	{
-		memcpy((u8*)prog->data + mVUrange.start,
-		       (u8*)vuRegs[mVU->index].Micro + mVUrange.start,
-		       (mVUrange.end - mVUrange.start));
+		microProgramPage* page = mvu_page(prog, &mVU->arena, pos / 8);
+		const u32 offset = pos % MVU_PAGE_BYTES;
+		const u32 room = MVU_PAGE_BYTES - offset;
+		const u32 n = end - pos < room ? end - pos : room;
+		memcpy((u8*)page->data + offset, (u8*)vuRegs[mVU->index].Micro + pos, n);
+		pos += n;
 	}
-	else
+}
+
+static int mVUmatchRange(const microProgram* prog, const u8* mem, u32 pos, u32 end)
+{
+	while (pos < end)
 	{
-		if (!mVU->index)
-			memcpy(prog->data, vuRegs[mVU->index].Micro, 0x1000);
-		else
-			memcpy(prog->data, vuRegs[mVU->index].Micro, 0x4000);
+		const microProgramPage* page = prog->pages[pos / MVU_PAGE_BYTES];
+		const u32 offset = pos % MVU_PAGE_BYTES;
+		const u32 room = MVU_PAGE_BYTES - offset;
+		const u32 n = end - pos < room ? end - pos : room;
+		if (!page || memcmp((const u8*)page->data + offset, mem + pos, n))
+			return 0;
+		pos += n;
 	}
+	return 1;
 }
 
 /* Generate Hash for partial program based on compiled ranges... */
@@ -244,8 +257,10 @@ u64 mVUrangesHash(microVU* mVU, microProgram* prog)
 		int i;
 		for (i = range->start / 4; i < range->end / 4; i++)
 		{
-			hash.v32[0] -= prog->data[i];
-			hash.v32[1] ^= prog->data[i];
+			const microProgramPage* page = prog->pages[i / (2 * MVU_PAGE_PAIRS)];
+			const u32 word = page ? page->data[i % (2 * MVU_PAGE_PAIRS)] : 0;
+			hash.v32[0] -= word;
+			hash.v32[1] ^= word;
 		}
 	}
 	return hash.v64;
@@ -256,7 +271,7 @@ static __fi int mVUcmpProg(microVU* mVU, microProgram* prog)
 {
 	if (doWholeProgCompare)
 	{
-		if (memcmp((u8*)prog->data, vuRegs[mVU->index].Micro, mVU->microMemSize))
+		if (!mVUmatchRange(prog, vuRegs[mVU->index].Micro, 0, mVU->microMemSize))
 			return 0;
 	}
 	else
@@ -265,9 +280,7 @@ static __fi int mVUcmpProg(microVU* mVU, microProgram* prog)
 		for (r = 0; r < prog->ranges.count; r++)
 		{
 			const microRange* range = &prog->ranges.data[r];
-			if (memcmp((u8*)prog->data + range->start,
-			           (u8*)vuRegs[mVU->index].Micro + range->start,
-			           (range->end - range->start)))
+			if (!mVUmatchRange(prog, vuRegs[mVU->index].Micro, range->start, range->end))
 				return 0;
 		}
 	}
@@ -294,7 +307,7 @@ static __fi void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 
 			if (b)
 			{
-				quick->block = p->block[startPC / 8];
+				quick->block = mvu_block(p, startPC / 8);
 				quick->prog  = p;
 				mvu_proglist_erase(list, i);
 				mvu_proglist_push_front(list, quick->prog, &mVU->arena);
@@ -315,7 +328,7 @@ static __fi void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 		mVU->prog.cur     = mVUcreateProg(mVU, vuRegs[mVU->index].start_pc/8);
 		{
 		void* entryPoint = mVUblockFetch(mVU,  startPC, pState);
-		quick->block      = mVU->prog.cur->block[startPC/8];
+		quick->block      = mvu_block(mVU->prog.cur, startPC / 8);
 		quick->prog       = mVU->prog.cur;
 		mvu_proglist_push_front(list, mVU->prog.cur, &mVU->arena);
 		return entryPoint;
@@ -327,7 +340,7 @@ static __fi void* mVUsearchProgUncached(int vuIndex, u32 startPC, uptr pState)
 	mVU->prog.cur = quick->prog;
 	/* Because the VU's can now run in sections and not whole programs at once */
 	/* we need to set the current block so it gets the right program back */
-	quick->block = mVU->prog.cur->block[startPC / 8];
+	quick->block = mvu_block(mVU->prog.cur, startPC / 8);
 
 	/* Sanity check, in case for some reason the program compilation aborted half way through */
 	if (quick->block == NULL)
@@ -357,7 +370,7 @@ static __fi void* mVUsearchProg(int vuIndex, u32 startPC, uptr pState)
 	{
 		mVU->prog.isSame = -1;
 		mVU->prog.cur = slot->prog;
-		mVU->prog.quick[idx].block = slot->prog->block[startPC / 8];
+		mVU->prog.quick[idx].block = mvu_block(slot->prog, startPC / 8);
 		return slot->entry;
 	}
 	{

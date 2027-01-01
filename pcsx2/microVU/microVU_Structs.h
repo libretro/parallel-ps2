@@ -38,14 +38,41 @@ typedef struct microBlockLinkRef
 
 
 #define mProgSize (0x4000 / 4)
+/* Most programs use a small fraction of VU memory. Keep the saved
+ * instruction pairs and their block managers together in lazy pages. */
+#define MVU_PAGE_PAIRS 32u
+#define MVU_PAGE_BYTES (8u * MVU_PAGE_PAIRS)
+#define MVU_JUMP_SLOTS 64u
+typedef struct microProgramPage
+{
+	u32 data[2 * MVU_PAGE_PAIRS];
+	microBlockManager* block[MVU_PAGE_PAIRS];
+} microProgramPage;
+
 struct microProgram
 {
-	u32                data [mProgSize];     /* Holds a copy of the VU microProgram */
-	microBlockManager* block[mProgSize / 2]; /* Array of Block Managers */
+	microProgramPage* pages[mProgSize / (2 * MVU_PAGE_PAIRS)];
 	microRangeList     ranges;               /* The ranges of the microProgram that have already been recompiled */
 	u32 startPC; /* Start PC of this program */
 	int idx;     /* Program index */
 };
+
+static INLINE microProgramPage* mvu_page(microProgram* prog, microArena* arena, u32 pair)
+{
+	microProgramPage** page = &prog->pages[pair / MVU_PAGE_PAIRS];
+	if (!*page)
+	{
+		*page = (microProgramPage*)mvu_arena_take(arena, sizeof(**page), 16);
+		memset(*page, 0, sizeof(**page));
+	}
+	return *page;
+}
+
+static INLINE microBlockManager* mvu_block(const microProgram* prog, u32 pair)
+{
+	const microProgramPage* page = prog->pages[pair / MVU_PAGE_PAIRS];
+	return page ? page->block[pair % MVU_PAGE_PAIRS] : NULL;
+}
 
 typedef struct microProgramQuick
 {

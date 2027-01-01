@@ -24,7 +24,7 @@
 static __fi void mVUcheckIsSame(mV)
 {
 	if (mVU->prog.isSame == -1)
-		mVU->prog.isSame = !memcmp((u8*)mVUcurProg.data, vuRegs[mVU->index].Micro, mVU->microMemSize);
+		mVU->prog.isSame = mVUmatchRange(mVU->prog.cur, vuRegs[mVU->index].Micro, 0, mVU->microMemSize);
 	if (mVU->prog.isSame == 0)
 	{
 		mVUcacheProg(mVU, mVU->prog.cur);

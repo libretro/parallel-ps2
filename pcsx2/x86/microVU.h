@@ -140,6 +140,7 @@ mVUop(mVUopU);
 mVUop(mVUopL);
 
 /* Private Functions */
+static int mVUmatchRange(const microProgram* prog, const u8* mem, u32 pos, u32 end);
 static __ri void mVUcacheProg(microVU* mVU, microProgram* prog);
 static void* mVUsearchProg(int vuIndex, u32 startPC, uptr pState);
 extern void* mVUexecuteVU0(u32 startPC, u32 cycles);

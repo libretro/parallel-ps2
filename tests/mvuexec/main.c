@@ -244,6 +244,46 @@ int main(void)
 		"RNEXT to VF5 writes the second step");
 	check(vuRegs[1].VF[0].i.x == 0 && vuRegs[1].VF[0].i.w == 0x3f800000, "VF0 untouched");
 
+	/* One JR site, two targets sharing a jump slot. Both straddle a
+	 * program page. Re-enter without clearing the quick table to exercise
+	 * emitted hits as well as collisions, then change the second page. */
+	{
+		u32* code = (u32*)s_vu1micro;
+		int pass, ok = 1;
+		memset(s_vu1micro, 0, sizeof(s_vu1micro));
+		code[0] = (0x24u << 25) | FS(1);
+		code[1] = UNOP;
+		code[2] = LNOP;
+		code[3] = UNOP;
+		for (i = 31; i <= 95; i += 64)
+		{
+			code[i * 2] = LNOP;
+			code[i * 2 + 1] = UNOP;
+			code[i * 2 + 2] = IADDIU(3, 0, i);
+			code[i * 2 + 3] = UNOP | EBIT;
+			code[i * 2 + 4] = LNOP;
+			code[i * 2 + 5] = UNOP;
+		}
+		for (pass = 0; pass < 2; pass++)
+		{
+			if (pass)
+				code[96 * 2] = IADDIU(3, 0, 123);
+			vucpu_rec_vu1.Clear(0, 0x4000);
+			for (i = 0; i < 12; i++)
+			{
+				const u32 target = (i & 2) ? 95 : 31;
+				vuRegs[1].VI[1].UL = target;
+				vuRegs[1].VI[3].UL = 0;
+				vuRegs[1].start_pc = 0;
+				vuRegs[1].VI[REG_TPC].UL = 0;
+				vuRegs[0].VI[REG_VPU_STAT].UL |= 0x100;
+				vucpu_rec_vu1.Execute(100000);
+				ok &= vuRegs[1].VI[3].UL == (pass && target == 95 ? 123 : target);
+			}
+		}
+		check(ok, "JR collisions and modified code across a page boundary");
+	}
+
 	{
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
