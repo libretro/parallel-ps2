@@ -1361,10 +1361,6 @@ static void check_variables(bool first_run)
 				}
 			}
 
-			var.key = "pcsx2_use_external_gameindex";
-			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-				setting_use_external_gameindex = !strcmp(var.value, "enabled");
-
 			var.key = "pcsx2_framebuffer_conversion";
 			if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
 			{
@@ -3195,6 +3191,14 @@ bool retro_load_game(const struct retro_game_info* game)
 		if (native_dvd) return native_dvd > 0;
 	}
 #endif
+	/* vm_cpu_thread_initialize loads the database before check_variables.
+	 * Select its source afresh for each content load. */
+	{
+		struct retro_variable index = {"pcsx2_use_external_gameindex", NULL};
+		setting_use_external_gameindex =
+			environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &index) &&
+			index.value && !strcmp(index.value, "enabled");
+	}
 	s_cpu_thread_initialized = true;
 	if (!vm_cpu_thread_initialize())
 	{

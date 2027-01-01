@@ -344,9 +344,9 @@ struct retro_core_option_v2_definition option_defs_us[] = {
    },
    {
       "pcsx2_use_external_gameindex",
-      "System > Use External GameIndex Database",
-      "Use External GameIndex Database",
-      "Load the game-compatibility database from <system>/resources/GameIndex.yaml if present, falling back to the built-in database when it is missing. When disabled, always use the database built into the core.",
+      "System > Use External GameIndex Database (Restart)",
+      "Use External GameIndex Database (Restart)",
+      "Load the game-compatibility database from <system>/pcsx2/resources/GameIndex.yaml if present, falling back to the built-in database when it is missing. When disabled, always use the database built into the core.",
       NULL,
       "system",
       {
