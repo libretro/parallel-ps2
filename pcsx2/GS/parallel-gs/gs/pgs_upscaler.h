@@ -135,13 +135,13 @@ uint32_t pgs_upscaler_lod(uint32_t tex, uint32_t tex2, int bias);
 /* What the frontend's upscaler asks of a frame, in render pixels */
 typedef struct pgs_upscaler_range
 {
-	uint32_t want_width;
+	uint32_t want_width, want_height;
 	uint32_t min_width, min_height, max_width, max_height;
 } pgs_upscaler_range;
 
 /* The factor (log2, 0 to @max_log2) to draw frames of @width x @height
- * at: of those that fit the one nearest the width wanted, the larger of
- * two as near; @current stands while it fits. -1: none fits. */
+ * at: nearest requested pixel ratio within both dimension limits;
+ * @current stands while it fits. -1: none fits. */
 int pgs_upscaler_factor(const pgs_upscaler_range *range, uint32_t width, uint32_t height, int max_log2, int current);
 
 #ifdef __cplusplus

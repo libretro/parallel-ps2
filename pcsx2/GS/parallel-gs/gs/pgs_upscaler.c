@@ -951,7 +951,15 @@ static void pgs_ups_build(pgs_upscaler *u, const pgs_ups_store *shown, const pgs
 						neighbour = moved = by_key = 1;
 					}
 				}
-				if (!neighbour)
+				/* Two glyphs at different atlas coordinates can have the
+				 * same state and shape. A newly drawn sprite has no
+				 * reliable previous colour at another glyph's position. */
+				if (!neighbour && (p->flags & PGS_UPS_SPRITE))
+				{
+					if (flags & PGS_UPSCALER_TRI_MOTION)
+						flags |= PGS_UPSCALER_TRI_TRANSLUCENT;
+				}
+				else if (!neighbour)
 				{
 					uint32_t match = pgs_ups_in_order(u, c, moved && last_state == c->state ? last : PGS_UPS_NONE,
 					                                  move_x, move_y, far_xy);
@@ -1104,18 +1112,21 @@ static int pgs_ups_fits(const pgs_upscaler_range *range, uint32_t width, uint32_
 int pgs_upscaler_factor(const pgs_upscaler_range *range, uint32_t width, uint32_t height, int max_log2, int current)
 {
 	int best = -1, f;
-	uint32_t best_distance = 0;
+	const uint64_t wanted = (uint64_t)range->want_width * range->want_height;
+
 	if (current >= 0 && current <= max_log2 && pgs_ups_fits(range, width, height, current))
 		return current;
 	for (f = 0; f <= max_log2; f++)
 	{
-		const uint32_t w = width << f;
-		const uint32_t distance = w > range->want_width ? w - range->want_width : range->want_width - w;
-		if (pgs_ups_fits(range, width, height, f) && (best < 0 || distance <= best_distance))
-		{
-			best = f;
-			best_distance = distance;
-		}
+		const uint64_t pixels = (uint64_t)(width << f) * (height << f);
+		/* Each grid costs four times as many samples as the last.
+		 * Compare pixel ratios at the geometric midpoint and keep
+		 * the cheaper grid on a tie. Both dimensions must fit. */
+		if (!pgs_ups_fits(range, width, height, f))
+			continue;
+		if (best >= 0 && wanted <= pixels / 2)
+			break;
+		best = f;
 	}
 	return best;
 }

@@ -380,21 +380,59 @@ static void test_rest(void)
 	pgs_upscaler_free(u);
 }
 
-/* The scale: nearest the width wanted among those that fit */
+/* A new glyph from the same atlas is not a moving copy of the old one. */
+static void test_glyph(void)
+{
+	pgs_upscaler *u = pgs_upscaler_new();
+	const pgs_upscaler_state text = make_state(FBP_SHOWN, 6 | (1 << 4), 0x3000, 1, 1);
+	pgs_upscaler_map map;
+	pgs_upscaler_frame f;
+	int32_t jitter[2];
+	unsigned frame;
+	memset(&map, 0, sizeof(map));
+	map.fbp = FBP_SHOWN;
+	map.scale_x = map.scale_y = 1.0f;
+	map.width = 640;
+	map.height = 448;
+	pgs_upscaler_configure(u, 0, 0, 8);
+	pgs_upscaler_show(u, &map, 1, out, &f);
+	for (frame = 0; frame < 3; frame++)
+	{
+		int x = frame ? 42 : 40;
+		float at = frame ? 16.0f : 0.0f;
+		clear_frame(u, FBP_SHOWN);
+		draw_sprite(u, &text, x, 20, x + 12, 36, at, 0, at + 12, 16, 1, jitter);
+		CHECK(!jitter[0] && !jitter[1], "jittered text");
+		CHECK(pgs_upscaler_show(u, &map, 1, out, &f) && f.triangles == 2, "missing glyph");
+		CHECK(f.translucent == (frame == 1 ? 2u : 0u), "glyph mask on frame %u", frame);
+	}
+	pgs_upscaler_free(u);
+}
+
 static void test_factor(void)
 {
 	pgs_upscaler_range r;
 	memset(&r, 0, sizeof(r));
 	r.want_width = 1920;
+	r.want_height = 1080;
 	r.min_width = 1280;
 	r.min_height = 720;
 	r.max_width = 3840;
 	r.max_height = 2160;
-	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, -1) == 2, "1920 wanted: not 4x");
+	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, -1) == 1, "1080p input: wasted 4x grid");
+	r.want_height = 1600;
+	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, -1) == 2, "taller input: not 4x");
+	r.want_width = 2417;
+	r.want_height = 1359;
+	CHECK(pgs_upscaler_factor(&r, 720, 480, 2, -1) == 2, "720-wide progressive quality input");
+	r.want_width = 2560;
+	r.want_height = 1440;
+	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, -1) == 2, "quality input: not 4x");
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 1, -1) == 1, "2x at most: not 2x");
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, 1) == 1, "what fits does not stand");
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 0, -1) == -1, "640 fits");
 	r.want_width = 1280;
+	r.want_height = 896;
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, -1) == 1, "1280 wanted: not 2x");
 	r.max_height = 800;
 	CHECK(pgs_upscaler_factor(&r, 640, 448, 2, 2) == -1, "too tall fits");
@@ -535,6 +573,7 @@ int main(int argc, char **argv)
 	grid = 16;
 	test_jitter();
 	test_rest();
+	test_glyph();
 	test_factor();
 	test_lod();
 	test_changing_coordinates();

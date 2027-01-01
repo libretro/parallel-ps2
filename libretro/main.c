@@ -358,6 +358,15 @@ static bool setting_disable_interlace_offset   = false;
 static bool setting_shared_memory_cards        = true;
 
 static bool setting_show_parallel_options      = true;
+static bool setting_pgs_auto_sampling;
+static bool pgs_auto_sampling(void)
+{
+#ifdef HAVE_PARALLEL_GS
+	return pgs_frontend_upscaler_active() != 0;
+#else
+	return false;
+#endif
+}
 static bool setting_show_gsdx_options          = true;
 static bool setting_show_gsdx_hw_only_options  = true;
 static bool setting_show_gsdx_sw_only_options  = true;
@@ -473,16 +482,19 @@ static bool update_option_visibility(void)
 			setting_show_parallel_options     = false;
 	}
 
-	/* paraLLEl-GS options */
-	if (setting_show_parallel_options != show_parallel_options_prev)
+	/* Keep the saved manual choices intact across upscaler changes. */
+	if (setting_show_parallel_options != show_parallel_options_prev ||
+	    setting_pgs_auto_sampling != pgs_auto_sampling())
 	{
-		option_display.visible = setting_show_parallel_options;
+		setting_pgs_auto_sampling = pgs_auto_sampling();
+		option_display.visible = setting_show_parallel_options && !setting_pgs_auto_sampling;
 		option_display.key     = "pcsx2_pgs_ssaa";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = "pcsx2_pgs_high_res_scanout";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 		option_display.key     = "pcsx2_pgs_ss_tex";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
+		option_display.visible = setting_show_parallel_options;
 		option_display.key     = "pcsx2_pgs_deblur";
 		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &option_display);
 
@@ -3656,6 +3668,8 @@ void retro_run(void)
 
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
 		check_variables(false);
+	else if (setting_pgs_auto_sampling != pgs_auto_sampling())
+		update_option_visibility();
 
 	update_patch_visibility();
 

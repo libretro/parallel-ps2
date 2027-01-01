@@ -46,6 +46,13 @@ int pgs_frontend_upscaler_possible(void)
 	return pgs_fu_iface != NULL;
 }
 
+/* Queried by the frontend thread, which owns the GS ring. Merely
+ * advertising the interface does not mean a request could be met. */
+int pgs_frontend_upscaler_active(void)
+{
+	return pgs_fu.upscaler && pgs_fu.factor >= 0;
+}
+
 /* Samples of the grid: a frame's rows and columns, or a field's, which has
  * twice the rows for its lines */
 static uint32_t pgs_fu_samples(int factor, int field)
@@ -59,19 +66,21 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples, int loading)
 	const PrivRegisterState *priv = &gs->priv_registers;
 	/* (the same as pgs_gs_vsync takes a field rendered game by) */
 	const int field = priv->smode2.INT && priv->smode2.FFMD && priv->smode1.CMOD != PGS_SMODE1_CMOD_PROGRESSIVE;
-	const uint32_t width = pgs_fu.width ? pgs_fu.width : 640, height = pgs_fu.height ? pgs_fu.height : 448;
+	const uint32_t width = pgs_fu.width ? pgs_fu.width : (gs->field_display_width ? gs->field_display_width : 640);
+	const uint32_t height = pgs_fu.height ? pgs_fu.height : (gs->field_display_width ? 480 : 448);
 	/* (16 is what there is memory for: more would have it made again) */
 	const uint32_t device_most = pgs_renderer_max_super_sampling(&gs->renderer);
 	const uint32_t most = device_most < 16 ? device_most : 16;
 	pgs_upscaler_range range;
 	uint32_t phases;
-	int factor = -1, max_factor = 2, current;
+	int factor = -1, max_factor = 2, current, resized;
 
 	memset(&request, 0, sizeof(request));
-	if (pgs_fu_iface && gs->renderer.upscaler_programs[0] && !gs->field_display_width && !pgs_fu.refused &&
+	if (pgs_fu_iface && gs->renderer.upscaler_programs[0] && !pgs_fu.refused &&
 	    pgs_fu_iface->get_request(pgs_fu_iface->handle, &request))
 	{
 		range.want_width = request.render_width;
+		range.want_height = request.render_height;
 		range.min_width = request.min_render_width;
 		range.min_height = request.min_render_height;
 		range.max_width = request.max_render_width;
@@ -107,6 +116,8 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples, int loading)
 		pgs_fu.lod_width = width;
 		pgs_fu.lod_bias = pgs_upscaler_lod_bias(request.mip_bias, request.render_width, width);
 	}
+	resized = request.output_width != pgs_fu.request.output_width ||
+	          request.output_height != pgs_fu.request.output_height;
 	pgs_fu.request = request;
 	if (factor < 0)
 	{
@@ -117,7 +128,7 @@ int pgs_frontend_upscaler_begin(pgs_gs *gs, uint32_t *samples, int loading)
 		return 0;
 	}
 
-	if (factor != pgs_fu.factor || field != pgs_fu.field)
+	if (resized || factor != pgs_fu.factor || field != pgs_fu.field)
 	{
 		pgs_fu.factor = factor;
 		pgs_fu.field = field;

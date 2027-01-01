@@ -460,9 +460,14 @@ static void pgs_update_sampling(pgs_backend *b, int loading)
 {
 	int ordered;
 	uint32_t super_sampling = pgs_super_sampling_option(&ordered);
-	const int textures = GSConfig.PGSSuperSampleTextures != 0;
+	int textures = GSConfig.PGSSuperSampleTextures != 0;
 	if (pgs_frontend_upscaler_begin(&b->iface, &super_sampling, loading))
+	{
+		/* Spend the ordered grid on input pixels. Keep exact copies at
+		 * that resolution without feeding jittered samples into effects. */
 		ordered = 1;
+		textures = 0;
+	}
 	b->sampling_pending = !super_sampling;
 	if (b->sampling_pending)
 		return;

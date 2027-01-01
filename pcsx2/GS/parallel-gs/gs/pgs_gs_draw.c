@@ -1079,12 +1079,22 @@ PGS_GS_KICK(sprite, pgs_gs_append_sprite, 1, 0, 2)
 /* --- for a frontend's temporal upscaler (pgs_upscaler.h) ------------------------ */
 
 /* A vertex of the queue as pgs_upscaler.h takes them */
-static void pgs_gs_upscaler_vertex(const pgs_gs *gs, unsigned index, float width, float height,
+static void pgs_gs_upscaler_vertex(pgs_gs *gs, unsigned index, float width, float height,
 	pgs_upscaler_vertex *v)
 {
 	const unsigned slot = PGS_GS_VQ_SLOT(gs, index);
 	const VertexPosition *pos = &gs->vertex_queue.pos[slot];
 	const VertexAttribute *attr = &gs->vertex_queue.attr[slot];
+	VertexPosition derived;
+	VertexAttribute derived_attr;
+	if (gs->field_display_width)
+	{
+		derived = *pos;
+		derived_attr = *attr;
+		pgs_gs_finish_field_vertex(gs, &derived, &derived_attr);
+		pos = &derived;
+		attr = &derived_attr;
+	}
 	v->x = pos->pos.x;
 	v->y = pos->pos.y;
 	v->z = pos->z;
@@ -1120,7 +1130,7 @@ void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc)
 
 	if (!adc && needed >= 2 && count >= needed && !pgs_gs_draw_is_degenerate(gs))
 	{
-		const ContextState *ctx = &gs->registers.ctx[gs->registers.prim.desc.CTXT];
+		const ContextState *ctx = pgs_gs_rendering_context(gs, gs->registers.prim.desc.CTXT);
 		const float width = (float)(1u << (unsigned)ctx->tex0.desc.TW), height = (float)(1u << (unsigned)ctx->tex0.desc.TH);
 		pgs_upscaler_state state;
 		pgs_upscaler_vertex v[3];
@@ -1138,6 +1148,15 @@ void pgs_gs_drawing_kick_upscaler(pgs_gs *gs, int adc)
 		                  needed == 3 ? PGS_UPSCALER_TRIANGLE : PGS_UPSCALER_LINE, jitter);
 	}
 
+	/* Applying jitter before field expansion would scale it twice. */
+	if (gs->field_display_width)
+	{
+		gs->field_jitter[0] = jitter[0];
+		gs->field_jitter[1] = jitter[1];
+		gs->upscaler_draw_handler(gs, adc);
+		gs->field_jitter[0] = gs->field_jitter[1] = 0;
+		return;
+	}
 	if (!(jitter[0] | jitter[1]))
 	{
 		gs->upscaler_draw_handler(gs, adc);

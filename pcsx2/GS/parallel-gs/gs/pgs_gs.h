@@ -437,6 +437,7 @@ typedef struct pgs_gs
 	 * and the handler its own stands before; NULL: none */
 	struct pgs_upscaler *upscaler;
 	pgs_gs_draw_handler upscaler_draw_handler;
+	int32_t field_jitter[2]; /* in the derived raster's coordinates */
 	int upscaler_lod_bias; /* 1/16 levels (pgs_upscaler_lod) */
 	/* one per GIF path */
 	pgs_gs_loop_handler optimized_draw_handler[4];

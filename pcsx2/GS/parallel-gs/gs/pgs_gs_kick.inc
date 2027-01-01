@@ -231,6 +231,8 @@ static void PGS_KICK_APPEND(pgs_gs *gs, const VertexPosition *derived_pos, const
 			if (foreground_scale != 1.0f)
 				pos[i].pos.x = rr5_render_foreground_x(pos[i].pos.x, foreground_scale);
 			pgs_gs_finish_field_vertex(gs, &pos[i], &attr[i]);
+			pos[i].pos.x += gs->field_jitter[0];
+			pos[i].pos.y += gs->field_jitter[1];
 		}
 	}
 
