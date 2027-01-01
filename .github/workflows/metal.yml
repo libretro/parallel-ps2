@@ -1,12 +1,15 @@
 ---
 name: Metal
 
-# The Metal renderer (pcsx2/GS/Renderers/Metal) and the AIR it draws with.
+# The Metal renderer (pcsx2/GS/Renderers/Metal) and the AIR it draws with,
+# and paraLLEl-GS on Metal (pcsx2/GS/parallel-gs/metal), which makes its own.
 #
 # stand-in: on Linux, over a stand-in for Metal (tests/mtlsim) that runs the
 # AIR the core carries and holds the renderer to Metal's rules. Its pictures
 # are compared with the OpenGL renderer's on Mesa's llvmpipe; then some under
-# ASan and UBSan. And the core with no other renderer has to link.
+# ASan and UBSan. paraLLEl-GS's are on a stand-in of its own, which has SIMD
+# groups (tests/pgsmetal), and compared with Vulkan's. And the core with no
+# other renderer has to link.
 #
 # mac: the real thing. Whether Apple's Metal takes that AIR, and draws with it
 # what the OpenGL renderer drew in the first job.
@@ -17,6 +20,8 @@ on:
       - 'pcsx2/GS/**'
       - 'libretro/**'
       - 'tests/mtl*/**'
+      - 'tests/pgsmetal/**'
+      - 'tests/pgsgolden/**'
       - 'tests/glnegotiate/**'
       - 'tests/swdraw/**'
       - 'tools/metal/**'
@@ -45,7 +50,7 @@ jobs:
       - name: Install the build, clang and Mesa
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang llvm python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri
+          sudo apt-get install -y build-essential clang llvm python3 liblzma-dev zlib1g-dev libgl-dev libegl1 libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1
 
       # The end of what went wrong goes on the run's page as an annotation:
       # the log cannot be read without signing in.
@@ -86,6 +91,28 @@ jobs:
             echo "::error title=mtlrender sanitized, exit $rc::$(tail -n 40 run.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
           fi
           exit "$rc"
+
+      - name: paraLLEl-GS's pictures against Vulkan's
+        run: |
+          rc=0
+          make -j"$(nproc)" HAVE_METAL=1 METAL_INCDIR=tests/mtlsim METAL_LIBS=-Wl,-z,undefs > build.txt 2>&1 ||
+            { grep -E 'error|Error' build.txt | head -n 20; exit 1; }
+          PGSMETAL_KEEP="$PWD/pgs-pictures" sh tests/pgsmetal/build.sh > run.txt 2>&1 || rc=$?
+          cat run.txt
+          if [ "$rc" != 0 ]; then
+            echo "::error title=pgsmetal, exit $rc::$(tail -n 40 run.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi
+          rm -f pgs-pictures/*.metal.ppm
+          make HAVE_METAL=1 clean > /dev/null
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vulkan-pictures
+          path: pgs-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: The core with Metal and no other renderer
         run: |
@@ -176,3 +203,30 @@ jobs:
           path: drawn
           if-no-files-found: ignore
           retention-days: 7
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: vulkan-pictures
+          path: vulkan
+
+      # paraLLEl-GS. This runner's GPU is a virtual one, which does not say it
+      # is of the family that renderer asks for: it is tried all the same, and
+      # what it draws or refuses is said, but is no failure of the run.
+      - name: paraLLEl-GS, held to Vulkan's pictures
+        env:
+          MTL_DEBUG_LAYER: 1
+          PGSMETAL_CORE: ${{ github.workspace }}/pcsx2_libretro.dylib
+          PGSMETAL_REFERENCE: ${{ github.workspace }}/vulkan
+          PGSMETAL_CASES: >-
+            sw_clamp sw_fog_atest sw_mip_tri mip_shaded stream_ct32 stream_t8 dest_alpha many_copies feedback_chain
+            feedback_runs palette_shaded t4_from_target_shaded aa1_triangle step_gradients copy_cross_format
+        run: |
+          rc=0
+          sh tests/pgsmetal/build.sh > run.txt 2>&1 || rc=$?
+          cat run.txt
+          if [ "$rc" != 0 ]; then
+            echo "::warning title=paraLLEl-GS on a Mac, exit $rc::$(tail -n 40 run.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          else
+            echo "::notice title=paraLLEl-GS on a Mac::$(tail -n 20 run.txt | cut -c1-240 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+          fi

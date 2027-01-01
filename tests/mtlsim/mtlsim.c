@@ -288,6 +288,11 @@ static const char *string_utf8(id o, SEL s) { (void)s; return ((sim_string_t *)o
 /* an error is its own description */
 static id string_self(id o, SEL s) { (void)s; return o; }
 
+/* (what a block is made of: paraLLEl-GS's, in the same core, which does
+ * not draw here) */
+extern void* _NSConcreteStackBlock[32];
+void* _NSConcreteStackBlock[32];
+
 typedef struct { struct objc_object o; unsigned char *bytes; size_t size; } sim_data_t;
 static void data_dealloc(id o) { free(((sim_data_t *)o)->bytes); }
 id dispatch_data_create(const void *buffer, size_t size, void *queue, void *destructor)
