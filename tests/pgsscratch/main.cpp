@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "reference.hpp"
 #include "pgs_scratch_pool.h"
+#include "pgs_flush_pressure.h"
 
 using namespace ParallelGS;
 
@@ -49,6 +50,16 @@ static void compare(const ref::Pool &a, const pgs_scratch_pool &b, int step)
 int main(int argc, char **argv)
 {
 	const int runs = argc > 1 ? atoi(argv[1]) : 400;
+	const uint64_t budget = 100000000;
+	CHECK(!pgs_flush_pressure(0, budget, 65535, 1023, budget - 1, 99999999, 16383, 4095), "early submission");
+	CHECK(pgs_flush_pressure(0, budget, 65536, 0, 0, 0, 0, 0), "primitive ceiling");
+	CHECK(pgs_flush_pressure(1, budget, 4096, 0, 0, 0, 0, 0), "device addresses");
+	CHECK(pgs_flush_pressure(0, budget - 1, 4096, 0, 0, 0, 0, 0), "small budget");
+	CHECK(pgs_flush_pressure(0, budget, 0, 1024, 0, 0, 0, 0), "pass pressure");
+	CHECK(pgs_flush_pressure(0, budget, 0, 0, budget, 0, 0, 0), "image pressure");
+	CHECK(pgs_flush_pressure(0, budget, 0, 0, 0, 100000000, 0, 0), "scratch pressure");
+	CHECK(pgs_flush_pressure(0, budget, 0, 0, 0, 0, 16384, 0), "copy pressure");
+	CHECK(pgs_flush_pressure(0, budget, 0, 0, 0, 0, 0, 4096), "palette pressure");
 	static const uint64_t sizes[] = { 32u << 20, 48u << 20, 64u << 20, 1000 };
 	for (int run = 0; run < runs; run++)
 	{

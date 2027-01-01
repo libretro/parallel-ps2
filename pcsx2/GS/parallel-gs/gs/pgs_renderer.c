@@ -34,15 +34,8 @@
 #include "shaders/ubershader_dynamic.inc"
 #include "shaders/sampler_feedback_nobda.inc"
 
-/* A normal render pass flushes at once past this; 3D games draw 4k to 40k
- * primitives a frame. */
-#define PGS_MIN_PRIMITIVES_FOR_FLUSH 4096u
-/* back to back small passes: only insane feedback loops get here first */
-#define PGS_MIN_RENDER_PASSES_FOR_FLUSH 1024u
-/* the scratch allocators spammed this hard yield */
-#define PGS_MAX_ALLOCATED_SCRATCH_MEMORY ((VkDeviceSize)100 * 1000 * 1000)
-#define PGS_MAX_PENDING_PALETTE_UPLOADS 4096u
-#define PGS_MAX_PENDING_COPIES (16u * 1024u)
+#include "pgs_flush_pressure.h"
+
 #define PGS_MAX_PENDING_COPY_THREADS (4u * 1024u * 1024u) /* 22 bits */
 #define PGS_RECYCLED_IMAGE_MAX_DIM 4096u
 
@@ -975,12 +968,10 @@ static void pgs_renderer_check_flush_stats(pgs_renderer *r)
 {
 	/* Flushed as soon as a reasonable amount of work is in flight, and
 	 * memory kept under control: it is garbage collected then. */
-	if (r->stats.num_primitives >= PGS_MIN_PRIMITIVES_FOR_FLUSH ||
-	    r->stats.num_render_passes >= PGS_MIN_RENDER_PASSES_FOR_FLUSH ||
-	    r->stats.allocated_image_memory >= r->max_allocated_image_memory_per_flush ||
-	    r->stats.allocated_scratch_memory >= PGS_MAX_ALLOCATED_SCRATCH_MEMORY ||
-	    r->stats.num_copies >= PGS_MAX_PENDING_COPIES ||
-	    r->stats.num_palette_updates >= PGS_MAX_PENDING_PALETTE_UPLOADS)
+	if (pgs_flush_pressure(r->use_bda, r->max_allocated_image_memory_per_flush,
+	                       r->stats.num_primitives, r->stats.num_render_passes,
+	                       r->stats.allocated_image_memory, r->stats.allocated_scratch_memory,
+	                       r->stats.num_copies, r->stats.num_palette_updates))
 		pgs_page_tracker_mark_memory_pressure(r->tracker);
 
 	/* The copy limits hold under pressure too: the flush pressure asks for
