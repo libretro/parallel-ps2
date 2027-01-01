@@ -48611,7 +48611,6 @@ SLPS-25710:
   gsHWFixes:
     deinterlace: 9 # Game requires AdaptiveBFF de-interlacing when auto.
   gameFixes:
-    - XGKickHack # Fixes grey fighters problem.
     - InstantDMAHack # Fixes black flickering.
   patches:
     A7E5CE23:
