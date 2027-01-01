@@ -2186,13 +2186,15 @@ void retro_get_system_info(struct retro_system_info* info)
 	/* the version is checked by retroachievements, it should be semver */
 	info->library_version  = "v2.0.0-" GIT_VERSION;
 	info->library_name     = "ParaLLEl PS2";
-	info->valid_extensions = "elf|iso|ciso|cue|gz|chd|cso|zso|m3u|py1|py2"
+	info->valid_extensions = "elf|iso|ciso|cue|bin|gz|chd|cso|zso|m3u|py1|py2"
 #ifdef HAVE_NATIVE_DVD
 		"|ifo"
 #endif
 		;
 	info->need_fullpath    = true;
-	info->block_extract    = true;
+	/* A member inside an archive needs a real path for the disc reader.
+	 * Native compressed disc formats are opened by the core as usual. */
+	info->block_extract    = false;
 }
 
 void retro_set_region(unsigned val)
@@ -2397,6 +2399,11 @@ static void libretro_context_reset(void)
 
 static void libretro_context_destroy(void)
 {
+	/* Some frontends destroy a requested context after a failed load.
+	 * The EE has already been joined and cannot acknowledge a pause. */
+	if (!cpu_thread)
+		return;
+
 	/* Pausing drains the GS ring, and the frame the EE had ready is kept
 	 * for the next retro_run (MTGSOwner.h): nothing is presented from
 	 * inside the frontend's own context teardown. */

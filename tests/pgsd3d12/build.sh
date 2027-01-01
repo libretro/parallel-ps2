@@ -69,6 +69,10 @@ done
 [ -f "$WINEPREFIX/system.reg" ] || env -i HOME="$HOME" PATH="$PATH" DISPLAY="$DISPLAY" WINEPREFIX="$WINEPREFIX" \
 	WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" "$WINE" wineboot -i > /dev/null 2>&1 || true
 
+PGSD3D12_ENV="PD_FAILED_LOAD=1" sh "$DIR/build.sh" --one sw_clamp
+grep -q "^pgsd3d12: failed load closed" "$SCRATCH/sw_clamp.log" ||
+	{ echo "FAIL: context teardown after a failed load"; exit 1; }
+
 CASES=${PGSD3D12_CASES:-$(cut -d' ' -f1 "$GOLDEN")}
 for c in $CASES; do echo "$c"; done | xargs -P "${PGSD3D12_JOBS:-$(nproc)}" -I{} sh "$DIR/build.sh" --one {}
 

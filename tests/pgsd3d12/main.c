@@ -552,6 +552,18 @@ int main(int argc, char **argv)
 	init();
 	memset(&game, 0, sizeof(game));
 	game.path = getenv("PD_CONTENT");
+	if (getenv("PD_FAILED_LOAD"))
+	{
+		/* A frontend may destroy the requested context even though
+		 * the game never loaded and context_reset never ran. */
+		game.path = "missing-disc.iso";
+		if (load(&game) || !pd_hw.context_destroy)
+			pd_fail("expected a failed load after SET_HW_RENDER");
+		pd_hw.context_destroy();
+		deinit();
+		printf("pgsd3d12: failed load closed\n");
+		return 0;
+	}
 	if (!load(game.path ? &game : NULL))
 		pd_fail("retro_load_game");
 	if (pd_hw.context_type != RETRO_HW_CONTEXT_D3D12)
