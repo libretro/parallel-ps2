@@ -364,6 +364,13 @@ void _vuTestLowerStalls(VURegs* VU, _VURegsNum* VUregsn)
 		case VUPIPE_FMAC: _vuTestFMACStalls(VU, VUregsn); break;
 		case VUPIPE_FDIV: _vuTestFDIVStalls(VU, VUregsn); break;
 		case VUPIPE_EFU:  _vuTestEFUStalls(VU, VUregsn); break;
+		/* An integer op waits for a VI an ILW/ILWR is still loading, as a
+		 * branch does (the loads are the only entries with a latency):
+		 * the console's IADD right after ILW reads the loaded value and
+		 * holds the pipe while it does (issue #197, VUM V2.1 T5: DIV 1/0's
+		 * D flag is visible to the FSAND after it, and is not without the
+		 * dependency). microVU stalls there too. */
+		case VUPIPE_IALU:
 		case VUPIPE_BRANCH: _vuTestALUStalls(VU, VUregsn); break;
 	}
 }
@@ -2040,6 +2047,16 @@ static __ri void _vuSQI(VURegs* VU)
 	if (_It_ != 0) VU->VI[_It_].US[0]++;
 }
 
+/* The halfword a multi-field ILW/ILWR loads: the first field set, x
+ * before y, z, w, as microVU reads it. The console agrees for .zw
+ * (z) and .xw (x); what .xy, .yz and .xyzw read is not settled (issue
+ * #197, VUM V2.1 T2: 0x3333 from x 0x1111, y 0x2222, z 0x3333, which
+ * is z, or x | y). */
+static __fi unsigned _vuILWField(const VURegs* VU)
+{
+	return VU_FX ? 0 : VU_FY ? 2 : VU_FZ ? 4 : 6;
+}
+
 static __ri void _vuILW(VURegs* VU)
 {
 	s16 imm;
@@ -2052,10 +2069,7 @@ static __ri void _vuILW(VURegs* VU)
 	addr = ((imm + VU->VI[_Is_].SS[0]) * 16);
 	ptr  = (u16*)GET_VU_MEM(VU, addr);
 
-	if (VU_FX) VU->VI[_It_].US[0] = ptr[0];
-	if (VU_FY) VU->VI[_It_].US[0] = ptr[2];
-	if (VU_FZ) VU->VI[_It_].US[0] = ptr[4];
-	if (VU_FW) VU->VI[_It_].US[0] = ptr[6];
+	VU->VI[_It_].US[0] = ptr[_vuILWField(VU)];
 }
 
 static __fi void _vuISW(VURegs* VU)
@@ -2077,10 +2091,7 @@ static __ri void _vuILWR(VURegs* VU)
 
 	ptr = (u16*)GET_VU_MEM(VU, (u32)(VU->VI[_Is_].US[0] * 16));
 
-	if (VU_FX) VU->VI[_It_].US[0] = ptr[0];
-	if (VU_FY) VU->VI[_It_].US[0] = ptr[2];
-	if (VU_FZ) VU->VI[_It_].US[0] = ptr[4];
-	if (VU_FW) VU->VI[_It_].US[0] = ptr[6];
+	VU->VI[_It_].US[0] = ptr[_vuILWField(VU)];
 }
 
 static __ri void _vuISWR(VURegs* VU)
