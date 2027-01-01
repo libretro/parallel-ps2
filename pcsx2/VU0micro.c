@@ -27,10 +27,16 @@ void vu0ResetRegs(void)
 	vif0Regs.stat.VEW = false;
 }
 
+/* STATUS into the recompilers' flag instance layout, as mVUallocSFLAGd
+ * (x86) and its arm64 twin emit it: ZS/SS down to bits 3-4, Z/S up to
+ * bits 11-12, U/O/I/D and DS/IS/OS/US up to bits 16-25. The two upper
+ * shifts went the other way (upstream since PCSX2 845e7930d), so a VU0
+ * program started from the EE lost every STATUS bit but ZS and SS:
+ * Z set by an earlier program, or the D/I of the last divide, read back
+ * clear (the console keeps them; issue #197, VUM V2.1 T1 and T4). */
 static __fi u32 vu0DenormalizeMicroStatus(u32 nstatus)
 {
-	/* from mVUallocSFLAGd() */
-	return ((nstatus >> 3) & 0x18u) | ((nstatus >> 11) & 0x1800u) | ((nstatus >> 14) & 0x3cf0000u);
+	return ((nstatus >> 3) & 0x18u) | ((nstatus << 11) & 0x1800u) | ((nstatus << 14) & 0x3cf0000u);
 }
 
 #if 1
