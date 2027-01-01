@@ -1,0 +1,67 @@
+#include <string.h>
+
+static u32 kick_packet[40];
+static unsigned kick_count;
+
+u32 gif_unit_get_packet_size(GIF_PATH path, u8* mem, u32 offset, u32 size, bool flush)
+{
+	(void)path; (void)mem; (void)offset; (void)size; (void)flush;
+	return sizeof(kick_packet);
+}
+
+u32 gif_unit_transfer(GIF_TRANSFER_TYPE type, u8* mem, u32 size)
+{
+	if (type != GIF_TRANS_XGKICK || size != sizeof(kick_packet))
+		abort();
+	memcpy(kick_packet, mem, size);
+	kick_count++;
+	return size;
+}
+
+static int test_kick(void)
+{
+	static PCSX2_ALIGN(16) u8 data[0x4000];
+	static PCSX2_ALIGN(16) u8 code[0x4000];
+	/* XGKICK vi14, then SQ at 3, 5, 7 and in the branch delay slot. */
+	static const u32 chain[] = {
+		0x800076fc, 0x2ff, 0x03ee0803, 0x2ff, 0x03ee1005, 0x2ff,
+		0x03ee1807, 0x2ff, 0x50000001, 0x2ff, 0x03ee2009, 0x2ff,
+		0x8000033c, 0x400002ff, 0x8000033c, 0x2ff
+	};
+	/* Advance the kick VI, then SQ through another VI. */
+	static const u32 indirect[] = {
+		0x800076fc, 0x2ff, 0x120e7001, 0x2ff, 0x03e30802, 0x400002ff,
+		0x8000033c, 0x2ff
+	};
+	int i, j, errors = 0;
+	vuRegs[1].Mem = data;
+	vuRegs[1].Micro = code;
+	vucpu_rec_vu1.Reset();
+	for (i = 0; i < 3; i++)
+	{
+		memset(data, 0, sizeof(data));
+		memset(code, 0, sizeof(code));
+		if (i)
+			memcpy(code, indirect, sizeof(indirect));
+		else
+			memcpy(code, chain, sizeof(chain));
+		vucpu_rec_vu1.Clear(0, 0x4000);
+		vuRegs[1].start_pc = 0;
+		vuRegs[1].VI[REG_TPC].UL = 0;
+		vuRegs[1].VI[14].UL = 0;
+		vuRegs[1].VI[3].UL = i == 2 ? 1022 : 1;
+		for (j = 1; j <= 4; j++)
+			vuRegs[1].VF[j].i.x = j;
+		kick_count = 0;
+		vuRegs[0].VI[REG_VPU_STAT].UL |= 0x100;
+		vucpu_rec_vu1.Execute(100000);
+		errors += kick_count != 1 || kick_packet[0] != 0;
+		if (i == 2)
+			errors += data[0] != 1;
+		else
+			for (j = 1; j <= (i ? 1 : 4); j++)
+				errors += kick_packet[4 * (2 * j + 1)] != (u32)j;
+	}
+	printf("XGKICK store scheduling: %d failures\n", errors);
+	return errors;
+}

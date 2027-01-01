@@ -2346,6 +2346,22 @@ static __fi void mVU_XGKICK_DELAY(mV)
 	mVUrestoreRegs(mVU, true, true);
 }
 
+static void mVUguardKick(microVU* mVU, int before)
+{
+	a64_label skip = A64_LABEL_INIT;
+	const u32 lower = ((const u32*)vuRegs[1].Micro)[iPC & ~1u];
+	mVUra_flushCallerSavedRegisters(mVU->regAlloc, 0);
+	mVUra_moveVIToGPR(mVU->regAlloc, gprT1, (lower >> 16) & 15, 0);
+	a64_add_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), lower & 1023);
+	mvuLdr32(mVU, gprT2, &mVU->VIxgkick);
+	a64_sub(armAsm, a64_asw(gprT1), a64_asw(gprT1), a64_asw(gprT2));
+	a64_and_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 1023);
+	a64_cmp_imm(armAsm, a64_asw(gprT1), 0);
+	a64_b_cond(armAsm, &skip, before ? A64_NE : A64_EQ);
+	mVU_XGKICK_DELAY(mVU);
+	a64_bind(armAsm, &skip);
+}
+
 mVUop(mVU_XGKICK)
 {
 	pass1

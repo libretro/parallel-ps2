@@ -4938,8 +4938,6 @@ SCES-52389:
   name: "WRC 4"
   region: "PAL-M8"
   compat: 5
-  gameFixes:
-    - XGKickHack # Fixes SPS.
   patches:
     default:
       content: |-

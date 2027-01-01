@@ -182,6 +182,8 @@ static void run(const u32* prog, int pairs)
 	vucpu_rec_vu1.Execute(100000);
 }
 
+#include "kick.h"
+
 int main(void)
 {
 	static const u32 prog[] = {
@@ -287,6 +289,7 @@ int main(void)
 	{
 		const char* env = getenv("MVUEXEC_TRIALS");
 		const int trials = env ? atoi(env) : 200;
+		failures += test_kick();
 		failures += vudiff_all(trials, env ? 4 : 1);
 		printf("== VU1 EFU: held console cases ==\n");
 		failures += vudiff_efu_held();

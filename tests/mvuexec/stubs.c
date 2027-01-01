@@ -28,8 +28,6 @@ STUB(_freeX86regWithoutWriteback)
 STUB(_vu0FinishMicro)
 STUB(_vu0WaitMicro)
 STUB(gif_path_copy)
-STUB(gif_unit_get_packet_size)
-STUB(gif_unit_transfer)
 STUB(hwIntcIrq)
 STUB(iFlushCall)
 

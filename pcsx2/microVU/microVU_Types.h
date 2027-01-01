@@ -180,6 +180,7 @@ typedef struct microOp
 	bool isBdelay;       /* Cur Instruction in Branch Delay slot */
 	bool swapOps;        /* Run Lower Instruction before Upper Instruction */
 	bool backupVF;       /* Backup mVUlow.VF_write.reg, and restore it before the Upper Instruction is called */
+	bool guardKick; /* Send before SQ on tag alias, otherwise after SQ. */
 	bool doXGKICK;       /* Do XGKICK transfer on this instruction */
 	u32  XGKICKPC;       /* The PC in which the XGKick has taken place, so if we break early (before it) we don run it. */
 	bool doDivFlag;      /* Transfer Div flag to Status Flag on this instruction */

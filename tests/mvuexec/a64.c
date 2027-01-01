@@ -41,9 +41,6 @@ int vudiff_efu_held(void);
 void hwIntcIrq(int n) { (void)n; }
 void CPU_INT(EE_EventType n, s32 ecycle) { (void)n; (void)ecycle; abort(); }
 void SaveState_FreezeMem(SaveStateBase* s, void* data, int size) { (void)s; (void)data; (void)size; }
-u32 gif_unit_get_packet_size(GIF_PATH pathIdx, u8* pMem, u32 offset, u32 size, bool flush)
-{ (void)pathIdx; (void)pMem; (void)offset; (void)size; (void)flush; abort(); return 0; }
-u32 gif_unit_transfer(GIF_TRANSFER_TYPE type, u8* pMem, u32 size) { (void)type; (void)pMem; (void)size; abort(); return 0; }
 void gif_path_copy(Gif_Path* path, const u8* pMem, u32 size) { (void)path; (void)pMem; (void)size; abort(); }
 void mtvu_get_changes(void) { }
 bool mtvu_is_open(void) { return false; }
@@ -76,6 +73,8 @@ void emu_fpcr_restore(u64 saved)
 	fpcr_set_current(r);
 }
 
+#include "kick.h"
+
 int main(void)
 {
 	const char* env = getenv("MVUEXEC_TRIALS");
@@ -91,6 +90,7 @@ int main(void)
 	vucpu_rec_vu1_reserve();
 
 	printf("== arm64 microVU against the interpreter ==\n");
+	failures += test_kick();
 	failures += vudiff_all(trials, env ? 4 : 1);
 	printf("== VU1 EFU: held console cases ==\n");
 	failures += vudiff_efu_held();

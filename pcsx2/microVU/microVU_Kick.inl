@@ -1,0 +1,69 @@
+/* XGKICK reads a quadword every two cycles. If the producer keeps
+ * filling its packet with SQs based on the kick VI, issue one snapshot
+ * after the stores that precede the reader. Only look inside this block.
+ * IBEQ/IBNE can separate the stores from the final delay-slot store. */
+static void mVUfinishKickStores(microVU* mVU, u32 pair)
+{
+	const u32* words = (const u32*)vuRegs[1].Micro;
+	const u32 base = (words[2 * pair] >> 11) & 15;
+	const u32 end = mVUstartPC / 2 + mVUcount;
+	microOp* pending = NULL;
+	u32 cycles = 0;
+	u32 i;
+	int base_changed = 0;
+	for (i = pair + 1; i < end; i++)
+	{
+		microOp* op = &mVU->prog.IRinfo.info[i];
+		const u32 lower = words[2 * i];
+		const u32 opcode = lower >> 25;
+		const u32 offset = lower & 0x3ff; /* VU1 wraps at 1024 quadwords. */
+		if (op->uOp.iBit || op->uOp.dBit || op->uOp.tBit || op->isBadOp)
+			break;
+		if (i == pair + 1)
+		{
+			if (!op->doXGKICK)
+				break;
+			pending = op;
+		}
+		cycles += 1 + op->stall;
+		/* At cycle two only the tag has been read. If the second SQ
+		 * uses another VI, check its wrapped destination at runtime. */
+		if (i == pair + 2 && cycles == 2 && opcode == 1 && op->lOp.isMemWrite &&
+		    (base_changed || ((lower >> 16) & 15) != base))
+		{
+			pending->doXGKICK = 0;
+			op->guardKick = 1;
+			break;
+		}
+		if (opcode == 9 && cycles == 1) /* ISUBIU */
+		{
+			base_changed = ((lower >> 16) & 15) == base;
+			continue;
+		}
+		if (base_changed)
+			break;
+		if (opcode == 0x28 || opcode == 0x29) /* IBEQ / IBNE */
+			continue;
+		if (opcode != 1 || ((lower >> 16) & 15) != base ||
+		    2 * offset <= cycles || !op->lOp.isMemWrite)
+			break;
+		if (op != pending)
+		{
+			pending->doXGKICK = 0;
+			op->doXGKICK = 1;
+			op->XGKICKPC = i * 8;
+			pending = op;
+		}
+	}
+}
+
+static void mVUscheduleKickStores(microVU* mVU)
+{
+	const u32 start = mVUstartPC / 2;
+	u32 i;
+	if (EmuConfig.Gamefixes.IbitHack || start + mVUcount > mVU->microMemSize / 8)
+		return;
+	for (i = start; i < start + mVUcount; i++)
+		if (mVU->prog.IRinfo.info[i].lOp.isKick)
+			mVUfinishKickStores(mVU, i);
+}

@@ -455,8 +455,11 @@ static void mvuPreloadRegisters(microVU* mVU, u32 endCount)
 #undef MVU_CAN_PRELOAD
 }
 
+#include "../microVU/microVU_Kick.inl"
+
 void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 {
+	int has_kick = 0;
 	microFlagCycles mFC;
 	u8* thisPtr = x86Ptr;
 	const u32 endCount = (((microRegInfo*)pState)->blockType) ? 1 : (mVU->microMemSize / 8);
@@ -538,6 +541,7 @@ void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 		{
 			/* XGKick command counts as one cycle for the transfer. */
 			/* Can be tested with Resident Evil: Outbreak, Kingdom Hearts, CART Fury. */
+			has_kick = 1;
 			mVUregs.xgkickcycles = 1;
 			mVUlow.kickcycles = 0;
 		}
@@ -609,6 +613,9 @@ void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 	mVUoptimizePipeState(mVU);       /* Optimize the End Pipeline State for nicer Block Linking */
 	mVUtestCycles(mVU, &mFC);         /* Update VU Cycles and Exit Early if Necessary */
 
+	if (has_kick && isVU1 && !CHECK_XGKICKHACK)
+		mVUscheduleKickStores(mVU);
+
 	/* Second Pass */
 	memset(mVUconstReg, 0, sizeof(mVU->prog.IRinfo.constReg)); /* block entry: no VI constants known */
 	iPC = mVUstartPC;
@@ -632,7 +639,11 @@ void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 			mVU_XGKICK_SYNC(mVU, 0);
 		}
 
+		if (mVUinfo.guardKick)
+			mVUguardKick(mVU, 1);
 		mVUexecuteInstruction(mVU);
+		if (mVUinfo.guardKick)
+			mVUguardKick(mVU, 0);
 		if (!mVUinfo.isBdelay && !mVUlow.branch) /* T/D Bit on branch is handled after the branch, branch delay slots are executed. */
 		{
 			if (mVUup.tBit)

@@ -468,8 +468,11 @@ static void mvuPreloadRegisters(microVU* mVU, u32 endCount)
  * normBranchCompile / condBranch calls all append into the one open stream, just
  * like x86's single global x86Ptr cursor. x86 `x86Ptr` -> armGetCurrentCodePointer(). */
 
+#include "../microVU/microVU_Kick.inl"
+
 static void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 {
+	int has_kick = 0;
 	u8* thisPtr;
 	u32 endCount;
 	int branch;
@@ -567,6 +570,7 @@ static void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 		}
 		else
 		{
+			has_kick = 1;
 			mVUregs.xgkickcycles = 1;
 			mVUlow.kickcycles = 0;
 		}
@@ -639,6 +643,9 @@ static void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 	mVUdebugPrintBlocks(mVU, false); /* Prints Start/End PC of blocks executed, for debugging... */
 	mVUtestCycles(mVU, &mFC); /* Update VU Cycles and Exit Early if Necessary */
 
+	if (has_kick && isVU1 && !CHECK_XGKICKHACK)
+		mVUscheduleKickStores(mVU);
+
 	/* Second Pass */
 	memset(mVUconstReg, 0, sizeof(mVU->prog.IRinfo.constReg)); /* block entry: no VI constants known */
 	iPC = mVUstartPC;
@@ -664,7 +671,11 @@ static void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 			mVU_XGKICK_SYNC(mVU, false);
 		}
 
+		if (mVUinfo.guardKick)
+			mVUguardKick(mVU, 1);
 		mVUexecuteInstruction(mVU);
+		if (mVUinfo.guardKick)
+			mVUguardKick(mVU, 0);
 
 		if (!mVUinfo.isBdelay && !mVUlow.branch) /* T/D Bit on branch is handled after the branch, branch delay slots are executed. */
 		{
