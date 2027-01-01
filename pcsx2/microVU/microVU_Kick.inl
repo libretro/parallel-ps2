@@ -67,6 +67,11 @@ static void mVUfinishKickStores(microVU* mVU, u32 pair)
 			pending = op;
 		}
 		cycles += 1 + op->stall;
+		/* The first SQ already runs before the normal snapshot and
+		 * leaves all address registers intact. Its base does not
+		 * constrain the next store, which gets its own alias check. */
+		if (cycles == 1 && opcode == 1 && op->lOp.isMemWrite)
+			continue;
 		/* At cycle two only the tag has been read. If the second SQ
 		 * uses another VI, check its wrapped destination at runtime. */
 		if (i == pair + 2 && cycles == 2 && opcode == 1 && op->lOp.isMemWrite &&

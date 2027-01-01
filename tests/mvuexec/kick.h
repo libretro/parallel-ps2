@@ -46,7 +46,13 @@ static int test_kick(void)
 		0x10031803, 0x2ff, 0x48007800, 0x2ff, 0x03e317fe, 0x2ff,
 		0x8000033c, 0x400002ff, 0x8000033c, 0x2ff
 	};
-	static const u32 bases[] = {0, 1, 1022, 7, 4, 2, 1023, 1021};
+	/* XGKICK vi14, then consecutive SQs through vi3. The second
+	 * destination is either packet data or the wrapped tag. */
+	static const u32 consecutive[] = {
+		0x800076fc, 0x2ff, 0x03e30803, 0x2ff, 0x03e31004, 0x400002ff,
+		0x8000033c, 0x2ff
+	};
+	static const u32 bases[] = {0, 1, 1022, 7, 4, 2, 1023, 1021, 0, 1020};
 	int i, j, errors = 0;
 	vuRegs[1].Mem = data;
 	vuRegs[1].Micro = code;
@@ -55,7 +61,9 @@ static int test_kick(void)
 	{
 		memset(data, 0, sizeof(data));
 		memset(code, 0, sizeof(code));
-		if (i >= 5)
+		if (i >= 8)
+			memcpy(code, consecutive, sizeof(consecutive));
+		else if (i >= 5)
 			memcpy(code, stepped, sizeof(stepped));
 		else if (i >= 3)
 			memcpy(code, branch, sizeof(branch));
@@ -81,6 +89,10 @@ static int test_kick(void)
 			errors += data[0] != 1 || data[48] != 2 || kick_packet[12] != 0;
 		else if (i == 7)
 			errors += data[16] != 2 || kick_packet[4] != 0;
+		else if (i == 8)
+			errors += kick_packet[12] != 1 || kick_packet[16] != 2;
+		else if (i == 9)
+			errors += data[0] != 2 || data[0x3ff0] != 1;
 		else if (i == 2 || i == 4)
 			errors += data[0] != 1;
 		else

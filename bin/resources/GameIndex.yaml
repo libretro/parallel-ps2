@@ -39205,8 +39205,6 @@ SLPM-66077:
   name: "K-1 World Max 2005"
   region: "NTSC-J"
   compat: 5
-  gameFixes:
-    - XGKickHack # Fixes black and white fighters.
   patches:
     08E3C435:
       content: |-
