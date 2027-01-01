@@ -109,6 +109,13 @@ int pgs_frontend_upscaler_active(void);
  * closes it. */
 bool pgs_open_d3d12_device(void);
 #endif
+#ifdef ENABLE_METAL
+/* Likewise on the frontend's Metal device (false: this renderer's GPU is
+ * an older one), and the frame it has taken back before the renderer
+ * closes. */
+bool pgs_open_metal_device(void);
+void pgs_withdraw_metal_image(void);
+#endif
 #endif
 
 #ifdef __cplusplus

@@ -390,9 +390,11 @@ remove, most-played first:
   --templates`), whose buffer reads say how their data is aligned; the
   bank has none of them. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
+  On Metal (`parallel-gs/metal/pgs_vk_metal.c`, below) likewise, each
+  pipeline's AIR made from the SPIR-V on those same threads.
 - paraLLEl-GS uploads of a texture used for one pass only the blocks
   that are sampled (`shaders/sampler_feedback.comp`), with buffer device
-  addresses or, on D3D12, offsets. After a change to that shader, run
+  addresses or, on D3D12 and Metal, offsets. After a change to that shader, run
   `shaders/sampler_feedback_nobda.sh`, then `tests/pgs/dxilbank.sh
   --analysis` (its DXIL is `pgs_dxil_analysis.inc`, not in the bank);
   `tests/pgsanalysis` holds both to the same work.
@@ -631,8 +633,32 @@ taken on Auto where the frontend prefers a Metal context.
   `.github/workflows/metal.yml` runs the same on a Mac. AIR is not a
   documented format: a form `gen_air.py` has not made before is unproven
   until that job has drawn with it.
-- paraLLEl-GS has no Metal: with it chosen, the core asks for Vulkan and
-  falls back on this renderer where there is none.
+- It is not paraLLEl-GS's: that has its own way onto Metal (below), and
+  falls back on this renderer where the GPU is an older one.
+
+## paraLLEl-GS on Metal
+
+`pcsx2/GS/parallel-gs/metal`: `pgs_vk_metal.c` answers the Vulkan calls the
+renderer and Granite make with the frontend's Metal device, as
+`d3d12/pgs_vk_d3d12.c` does with a D3D12 one, and `PGSFrontendMetal.c`
+hands the frames over. Taken where paraLLEl-GS is chosen and the frontend's
+driver is Metal; with another driver it is Vulkan, if that can be had.
+
+- No Metal source and no shader bank: the renderer's SPIR-V is made AIR as a
+  pipeline is (`pgs_spv_air.c`, `pgs_air_writer.c`, a millisecond or two
+  each), and kept in `pgs_pipelines_metal.bin`. `SPVG_AIR_WRITES` goes up
+  with every change to what they write, or an old file's shaders are used.
+- Apple's GPUs from the A14 and M1 on (the Apple7 family): the shaders need
+  the functions of SIMD groups, and are made for 32 lanes. Seen in
+  `context_reset`; on any other GPU the core's other Metal renderer draws.
+- No descriptor indexing and no buffer addresses: the `_noindex` and
+  `_nobda` builds of the shaders, 12 textures to a pass.
+- What has no Vulkan equal in the tree's SPIR-V is refused by the translator
+  with its line and opcode in the log, and so is a call the layer does not
+  know: neither guesses.
+- `tests/pgsmetal` draws every swdraw case on a stand-in for Metal with SIMD
+  groups and holds it to Vulkan's picture. What Apple's compiler and GPUs
+  make of the AIR only a Mac shows.
 
 ## libretro-common: RetroArch first
 

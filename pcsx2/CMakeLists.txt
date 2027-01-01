@@ -620,6 +620,10 @@ if(USE_METAL)
 		GS/Renderers/Metal/GSMetalPrograms.c
 		GS/Renderers/Metal/GSMetalStream.c
 		GS/Renderers/Metal/GSTextureMTL.c
+		GS/Renderers/parallel-gs/PGSFrontendMetal.c
+		GS/parallel-gs/metal/pgs_air_writer.c
+		GS/parallel-gs/metal/pgs_spv_air.c
+		GS/parallel-gs/metal/pgs_vk_metal.c
 	)
 	list(APPEND pcsx2GSHeaders
 		GS/Renderers/Metal/GSDeviceMTL.h
@@ -630,6 +634,11 @@ if(USE_METAL)
 		GS/Renderers/Metal/GSMetalPrograms.h
 		GS/Renderers/Metal/GSMetalStream.h
 		GS/Renderers/Metal/GSTextureMTL.h
+		GS/Renderers/parallel-gs/PGSFrontendMetal.h
+		GS/parallel-gs/metal/pgs_air_writer.h
+		GS/parallel-gs/metal/pgs_spv_air.h
+		GS/parallel-gs/metal/pgs_spv_module.h
+		GS/parallel-gs/metal/pgs_vk_metal.h
 		GS/Renderers/Metal/shaders/metal_bank.inc
 	)
 	if(METAL_INCLUDE_DIR)

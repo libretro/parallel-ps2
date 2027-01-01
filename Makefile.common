@@ -633,6 +633,13 @@ SOURCES_C += \
 	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalPrograms.c \
 	$(LRPS2_DIR)/GS/Renderers/Metal/GSMetalStream.c \
 	$(LRPS2_DIR)/GS/Renderers/Metal/GSTextureMTL.c
+ifeq ($(HAVE_VULKAN), 1)
+SOURCES_C += \
+	$(LRPS2_DIR)/GS/Renderers/parallel-gs/PGSFrontendMetal.c \
+	$(LRPS2_DIR)/GS/parallel-gs/metal/pgs_air_writer.c \
+	$(LRPS2_DIR)/GS/parallel-gs/metal/pgs_spv_air.c \
+	$(LRPS2_DIR)/GS/parallel-gs/metal/pgs_vk_metal.c
+endif
 endif
 
 # pcsx2/GS/Renderers/DX11/DX12 (Windows only)
@@ -659,7 +666,7 @@ endif
 endif
 
 # ============================================================================
-# parallel-gs + Granite (Vulkan only)
+# parallel-gs + Granite (Vulkan, and D3D12 and Metal under its calls)
 # ============================================================================
 ifeq ($(HAVE_VULKAN), 1)
 # parallel-gs core

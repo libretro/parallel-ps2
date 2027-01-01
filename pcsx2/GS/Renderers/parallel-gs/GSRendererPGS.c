@@ -3,7 +3,7 @@
 
 /* paraLLEl-GS as the core's GS renderer (gs_pgs_open, GSBackend.h): the
  * frontend's Vulkan context (or D3D12 device, through
- * PGSFrontendD3D12.c), the GS (pgs_gs.h) over it, the scanout
+ * PGSFrontendD3D12.c, or Metal device, through PGSFrontendMetal.c), the GS (pgs_gs.h) over it, the scanout
  * handed to the frontend, save states, and the pipelines kept across
  * sessions. MSVC C89. */
 
@@ -27,8 +27,10 @@
 #include "PGSPipelineList.h"
 #include "PGSHandover.h"
 #include "PGSFrontendD3D12.h"
+#include "PGSFrontendMetal.h"
 #include "PGSFrontendUpscaler.h"
 #include "../../parallel-gs/d3d12/pgs_vk_d3d12.h"
+#include "../../parallel-gs/metal/pgs_vk_metal.h"
 #include "PGSState.h"
 #include "PGSStateVRAM.h"
 #include "../../GSLibretroHooks.h"
@@ -52,7 +54,8 @@ extern bool GSSnapshotLoad;
 #define PROFILE_ZONE_END(z, prev) do { (void)(prev); } while (0)
 #endif
 
-/* (NULL on a D3D12 frontend: PGSFrontendD3D12.h) */
+/* (NULL on a D3D12 or a Metal frontend: PGSFrontendD3D12.h,
+ * PGSFrontendMetal.h) */
 static struct retro_hw_render_interface_vulkan *hw_render_iface;
 /* The instance and the device (context.c), held here: made by
  * pgs_create_instance, freed by vulkan_ctx_free; NULL when there is none. */
@@ -140,6 +143,7 @@ void pgs_destroy_device(void)
 	pgs_release_vsync_images();
 	vulkan_ctx_free();
 	pgs_d3d12_close();
+	pgs_metal_close();
 	hw_render_iface = NULL;
 }
 
@@ -228,6 +232,33 @@ bool pgs_open_d3d12_device(void)
 }
 #endif
 
+/* --- the frontend's Metal context (GSLibretroHooks.h) --------------------- */
+
+#if defined(ENABLE_METAL)
+/* (as D3D12's) */
+bool pgs_open_metal_device(void)
+{
+	hw_render_iface = NULL;
+	vulkan_ctx_free();
+	if (!pgs_metal_open())
+		return false;
+	if (pgs_create_instance(pgsm_get_instance_proc_addr, pgs_get_application_info(), NULL, NULL) != VK_NULL_HANDLE &&
+	    granite_context_init_device(vulkan_ctx, VK_NULL_HANDLE, VK_NULL_HANDLE, NULL, NULL))
+	{
+		vulkan_ctx->owned_device = 0;
+		return true;
+	}
+	vulkan_ctx_free();
+	pgs_metal_close();
+	return false;
+}
+
+void pgs_withdraw_metal_image(void)
+{
+	pgs_metal_set_image(0);
+}
+#endif
+
 /* --- the renderer ------------------------------------------------------------ */
 
 typedef struct pgs_backend
@@ -284,8 +315,9 @@ typedef char pgs_list_alignment[(PGS_LIST_HEADER % PGS_ALIGNOF(granite_compute_p
                                  PGS_REC_COMPUTE % PGS_ALIGNOF(granite_graphics_pipeline_record) == 0 &&
                                  PGS_LIST_HEADER % PGS_ALIGNOF(granite_graphics_pipeline_record) == 0) ? 1 : -1];
 
-/* (a device's cache on Vulkan is nothing to one on D3D12) */
-#define PGS_PIPELINES_FILE (pgs_d3d12_is_open() ? "pgs_pipelines_d3d12.bin" : "pgs_pipelines.bin")
+/* (a device's cache on Vulkan is nothing to one on D3D12 or Metal) */
+#define PGS_PIPELINES_FILE (pgs_d3d12_is_open() ? "pgs_pipelines_d3d12.bin" : \
+                            pgs_metal_is_open() ? "pgs_pipelines_metal.bin" : "pgs_pipelines.bin")
 
 static int pgs_pipeline_path(char *out, size_t size, const char *name)
 {
@@ -317,7 +349,7 @@ static void pgs_load_pipelines(pgs_backend *b)
 			data = NULL;
 		}
 	}
-	else if (!pgs_d3d12_is_open() && pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
+	else if (!pgs_d3d12_is_open() && !pgs_metal_is_open() && pgs_pipeline_path(path, sizeof(path), "pgs_pipeline_list.bin"))
 	{
 		int64_t old_len = 0;
 		free(data);
@@ -520,7 +552,7 @@ static int pgs_backend_init(pgs_backend *b)
 	opts.dynamic_super_sampling = 1;
 	opts.super_sampled_textures = GSConfig.PGSSuperSampleTextures != 0;
 	opts.temporal_upscaler = pgs_frontend_upscaler_possible();
-	opts.variants_on_demand = pgs_d3d12_is_open();
+	opts.variants_on_demand = pgs_d3d12_is_open() || pgs_metal_is_open();
 	opts.prebuild = b->pipeline_list;
 	opts.num_prebuild = b->pipeline_list_count;
 	opts.prebuild_graphics = b->pipeline_list_graphics;
@@ -698,7 +730,7 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	const int vulkan = hw_render_iface != NULL;
 	uint32_t sync_mask;
 	uint32_t sync_index = vulkan ? hw_render_iface->get_sync_index(hw_render_iface->handle) :
-	                               pgs_d3d12_sync_index(&sync_mask);
+	                      pgs_metal_is_open() ? pgs_metal_sync_index(&sync_mask) : pgs_d3d12_sync_index(&sync_mask);
 	/* A mask, not a count: bit i set means index i can be returned, so
 	 * the slots needed are one past the highest set bit. Adding one to the
 	 * mask asked for eight where the usual 0b111 needs three. Same as
@@ -712,6 +744,8 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	pgs_frontend_upscaler_repeat(sync_slots, sync_index);
 	if (vulkan)
 		hw_render_iface->wait_sync_index(hw_render_iface->handle);
+	else if (pgs_metal_is_open())
+		pgs_metal_wait_sync_index();
 	else
 		pgs_d3d12_wait_sync_index();
 
@@ -754,6 +788,8 @@ static void pgs_hand_over(pgs_backend *b, pgs_scanout_result *vsync)
 	pgs_frontend_upscaler_inputs(vsync);
 	if (vulkan)
 		hw_render_iface->set_image(hw_render_iface->handle, vkimage, 0, NULL, hw_render_iface->queue_index);
+	else if (pgs_metal_is_open())
+		pgs_metal_set_image((uint64_t)(uintptr_t)vsync->image->state.image);
 	else
 		pgs_d3d12_set_image((uint64_t)(uintptr_t)vsync->image->state.image);
 	video_cb(RETRO_HW_FRAME_BUFFER_VALID, new_base_width, new_base_height, 0);
@@ -825,7 +861,7 @@ static void pgs_vsync(pgs_backend *b, u32 field, bool registers_written)
 	vsync = pgs_gs_vsync(&b->iface, &info);
 	pgs_frontend_upscaler_shown(&vsync);
 
-	if (hw_render_iface || pgs_d3d12_is_open())
+	if (hw_render_iface || pgs_d3d12_is_open() || pgs_metal_is_open())
 	{
 		if (vsync.image)
 			pgs_hand_over(b, &vsync);

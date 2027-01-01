@@ -2356,6 +2356,21 @@ static void defrost(void)
  * there is no renderer to open until the next context_reset. */
 static bool hw_interface_missing;
 
+#ifdef ENABLE_METAL
+/* paraLLEl-GS cannot draw here (a GPU before the A14's and M1's, or no
+ * context of either kind): the core's other Metal renderer does. */
+static void libretro_metal_without_pgs(void)
+{
+	log_cb(RETRO_LOG_WARN, "paraLLEl-GS cannot use this GPU, and the frontend gives no Vulkan; using the Metal renderer.\n");
+	strlcpy(setting_renderer, "Metal", sizeof(setting_renderer));
+	setting_plugin_type         = PLUGIN_GSDX_HW;
+	s_option_config.GS.Renderer = ((int)GS_RENDERER_METAL);
+	/* (in context_reset, what the GS opens with has been taken of the
+	 * options already) */
+	EmuConfig.GS.Renderer       = ((int)GS_RENDERER_METAL);
+}
+#endif
+
 static void libretro_context_reset(void)
 {
 	hw_interface_missing = false;
@@ -2386,8 +2401,14 @@ static void libretro_context_reset(void)
 	}
 #endif
 #endif
+#if defined(ENABLE_METAL) && defined(HAVE_PARALLEL_GS)
+	if (hw_render.context_type == RETRO_HW_CONTEXT_METAL && renderer_is("paraLLEl-GS") && !pgs_open_metal_device())
+		libretro_metal_without_pgs();
+#endif
 #ifdef HAVE_PARALLEL_GS
-	pgs_frontend_upscaler_attach(renderer_is("paraLLEl-GS") ? environ_cb : NULL);
+	/* (an upscaler is a Vulkan or D3D12 frontend's) */
+	pgs_frontend_upscaler_attach(renderer_is("paraLLEl-GS") && hw_render.context_type != RETRO_HW_CONTEXT_METAL ?
+			environ_cb : NULL);
 #endif
 	if (!mtgs_is_open())
 		mtgs_try_open_gs();
@@ -2443,7 +2464,12 @@ static void libretro_context_destroy(void)
 #ifdef ENABLE_METAL
 	/* (likewise) */
 	if (hw_render.context_type == RETRO_HW_CONTEXT_METAL)
+	{
 		gs_mtl_withdraw_texture();
+#ifdef HAVE_PARALLEL_GS
+		pgs_withdraw_metal_image();
+#endif
+	}
 #endif
 
 	GS_HW_CONTEXT_BEGIN();
@@ -2600,17 +2626,23 @@ static bool libretro_select_hw_render(void)
 		return libretro_set_hw_render(RETRO_HW_CONTEXT_D3D12);
 #endif
 #ifdef ENABLE_METAL
-	/* paraLLEl-GS has no Metal of its own yet: on a frontend that gives no
-	 * Vulkan, the hardware renderer draws. */
+	/* paraLLEl-GS draws with either: on the driver the frontend has, and
+	 * where it has another, with Vulkan if it can be had. Whether the GPU
+	 * is one for it on Metal is seen in context_reset, and the other Metal
+	 * renderer draws if it is not. */
 	if (renderer_is("paraLLEl-GS"))
 	{
-#ifdef ENABLE_VULKAN
+#if defined(ENABLE_VULKAN) && defined(HAVE_PARALLEL_GS)
+		enum retro_hw_context_type context_type = RETRO_HW_CONTEXT_NONE;
+		environ_cb(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &context_type);
+		if (context_type == RETRO_HW_CONTEXT_METAL && libretro_set_hw_render(RETRO_HW_CONTEXT_METAL))
+			return true;
 		if (libretro_set_hw_render(RETRO_HW_CONTEXT_VULKAN))
 			return true;
+		if (libretro_set_hw_render(RETRO_HW_CONTEXT_METAL))
+			return true;
 #endif
-		log_cb(RETRO_LOG_WARN, "paraLLEl-GS needs Vulkan, which the frontend does not give; using the Metal renderer.\n");
-		strlcpy(setting_renderer, "Metal", sizeof(setting_renderer));
-		setting_plugin_type = PLUGIN_GSDX_HW;
+		libretro_metal_without_pgs();
 	}
 #endif
 #ifdef ENABLE_VULKAN
@@ -3347,6 +3379,11 @@ bool retro_load_game(const struct retro_game_info* game)
 #endif
 #ifdef ENABLE_METAL
 		case RETRO_HW_CONTEXT_METAL:
+#ifdef HAVE_PARALLEL_GS
+			if (renderer_is("paraLLEl-GS"))
+				s_option_config.GS.Renderer = ((int)GS_RENDERER_PARALLEL_GS);
+			else
+#endif
 			if (!is_software_setting(setting_renderer))
 				s_option_config.GS.Renderer = ((int)GS_RENDERER_METAL);
 			break;

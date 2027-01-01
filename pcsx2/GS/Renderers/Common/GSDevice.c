@@ -167,7 +167,8 @@ bool gs_device_open(enum retro_hw_context_type context, GSRendererType renderer)
 			break;
 		case RETRO_HW_CONTEXT_METAL:
 #ifdef ENABLE_METAL
-			if (!dev_open(gs_device_new_metal()))
+			/* (paraLLEl-GS fuses device and renderer together) */
+			if (renderer != GS_RENDERER_PARALLEL_GS && !dev_open(gs_device_new_metal()))
 				return false;
 #endif
 			break;
