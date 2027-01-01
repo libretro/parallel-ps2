@@ -2356,8 +2356,14 @@ static void mVUguardKick(microVU* mVU, int before)
 	mvuLdr32(mVU, gprT2, &mVU->VIxgkick);
 	a64_sub(armAsm, a64_asw(gprT1), a64_asw(gprT1), a64_asw(gprT2));
 	a64_and_imm(armAsm, a64_asw(gprT1), a64_asw(gprT1), 1023);
-	a64_cmp_imm(armAsm, a64_asw(gprT1), 0);
-	a64_b_cond(armAsm, &skip, before ? A64_NE : A64_EQ);
+	if (mVUinfo.guardKick > 1)
+	{
+		/* If the first SQ targeted the tag, it already sent the packet. */
+		a64_cmp_imm(armAsm, a64_asw(gprT1), mVUinfo.kickDelta);
+		a64_b_cond(armAsm, &skip, A64_EQ);
+	}
+	a64_cmp_imm(armAsm, a64_asw(gprT1), mVUinfo.guardKick);
+	a64_b_cond(armAsm, &skip, before ? A64_GE : A64_LT);
 	mVU_XGKICK_DELAY(mVU);
 	a64_bind(armAsm, &skip);
 }

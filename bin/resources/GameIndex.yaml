@@ -54856,8 +54856,6 @@ SLUS-20909:
   name: "Crash Twinsanity"
   region: "NTSC-U"
   compat: 5
-  gameFixes:
-    - XGKickHack # Fixes bad geometry.
   gsHWFixes:
     roundSprite: 1 # Fixes depth lines + shadows misalignment.
 SLUS-20910:

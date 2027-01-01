@@ -642,7 +642,7 @@ void* mVUcompile(microVU* mVU, u32 startPC, uptr pState)
 		if (mVUinfo.guardKick)
 			mVUguardKick(mVU, 1);
 		mVUexecuteInstruction(mVU);
-		if (mVUinfo.guardKick)
+		if (mVUinfo.guardKick && !mVUinfo.kickContinues)
 			mVUguardKick(mVU, 0);
 		if (!mVUinfo.isBdelay && !mVUlow.branch) /* T/D Bit on branch is handled after the branch, branch delay slots are executed. */
 		{

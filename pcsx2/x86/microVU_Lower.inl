@@ -2207,14 +2207,26 @@ static __fi void mVU_XGKICK_DELAY(mV)
 static void mVUguardKick(microVU* mVU, int before)
 {
 	uint8_t* skip;
+	uint8_t* sent = NULL;
 	const u32 lower = ((const u32*)vuRegs[1].Micro)[iPC & ~1u];
 	mVUra_flushCallerSavedRegisters(mVU->regAlloc, 0);
 	mVUra_moveVIToGPR(mVU->regAlloc, gprT1, (lower >> 16) & 15, 0);
 	xe_add32_ri(gprT1, lower & 1023);
 	xe_sub32_rm(gprT1, &mVU->VIxgkick);
 	xe_and32_ri(gprT1, 1023);
-	xe_fwd_jcc32((before ? Jcc_NotZero : Jcc_Zero), skip);
+	if (mVUinfo.guardKick > 1)
+	{
+		/* If the first SQ targeted the tag, it already sent the packet. */
+		xe_cmp32_ri(gprT1, mVUinfo.kickDelta);
+		xe_fwd_jcc32(Jcc_Zero, sent);
+		xe_cmp32_ri(gprT1, mVUinfo.guardKick);
+		xe_fwd_jcc32((before ? Jcc_AboveOrEqual : Jcc_Below), skip);
+	}
+	else
+		xe_fwd_jcc32((before ? Jcc_NotZero : Jcc_Zero), skip);
 	mVU_XGKICK_DELAY(mVU);
+	if (sent)
+		xe_fwd_set32(sent);
 	xe_fwd_set32(skip);
 }
 

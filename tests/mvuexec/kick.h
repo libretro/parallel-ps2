@@ -38,16 +38,26 @@ static int test_kick(void)
 		0x800076fc, 0x2ff, 0x40000002, 0x2ff, 0x03e30ffc, 0x2ff,
 		0x8000033c, 0x2ff, 0x8000033c, 0x400002ff, 0x8000033c, 0x2ff
 	};
-	static const u32 bases[] = {0, 1, 1022, 7, 4};
+	/* Advance vi3 before each SQ. JR executes the second store in its
+	 * delay slot. Test both stores ahead, a tag alias, and a wrap into
+	 * the already consumed packet prefix. */
+	static const u32 stepped[] = {
+		0x800076fc, 0x2ff, 0x10031803, 0x2ff, 0x03e30ffe, 0x2ff,
+		0x10031803, 0x2ff, 0x48007800, 0x2ff, 0x03e317fe, 0x2ff,
+		0x8000033c, 0x400002ff, 0x8000033c, 0x2ff
+	};
+	static const u32 bases[] = {0, 1, 1022, 7, 4, 2, 1023, 1021};
 	int i, j, errors = 0;
 	vuRegs[1].Mem = data;
 	vuRegs[1].Micro = code;
 	vucpu_rec_vu1.Reset();
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < (int)(sizeof(bases) / sizeof(bases[0])); i++)
 	{
 		memset(data, 0, sizeof(data));
 		memset(code, 0, sizeof(code));
-		if (i >= 3)
+		if (i >= 5)
+			memcpy(code, stepped, sizeof(stepped));
+		else if (i >= 3)
 			memcpy(code, branch, sizeof(branch));
 		else if (i)
 			memcpy(code, indirect, sizeof(indirect));
@@ -58,13 +68,20 @@ static int test_kick(void)
 		vuRegs[1].VI[REG_TPC].UL = 0;
 		vuRegs[1].VI[14].UL = 0;
 		vuRegs[1].VI[3].UL = bases[i];
+		vuRegs[1].VI[15].UL = 6;
 		for (j = 1; j <= 4; j++)
 			vuRegs[1].VF[j].i.x = j;
 		kick_count = 0;
 		vuRegs[0].VI[REG_VPU_STAT].UL |= 0x100;
 		vucpu_rec_vu1.Execute(100000);
 		errors += kick_count != 1 || kick_packet[0] != 0;
-		if (i == 2 || i == 4)
+		if (i == 5)
+			errors += kick_packet[12] != 1 || kick_packet[24] != 2;
+		else if (i == 6)
+			errors += data[0] != 1 || data[48] != 2 || kick_packet[12] != 0;
+		else if (i == 7)
+			errors += data[16] != 2 || kick_packet[4] != 0;
+		else if (i == 2 || i == 4)
 			errors += data[0] != 1;
 		else
 			for (j = 1; j <= (i ? 1 : 4); j++)
