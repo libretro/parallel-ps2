@@ -1910,14 +1910,21 @@ static void gss_apply_tex0(struct gs_state* s, int i, GIFRegTEX0 TEX0)
 		}
 		else
 		{
-			const int cou = s->m_env.TEXCLUT.COU;
+			/* COU counts sixteen pixels, and the row is as long as the
+			 * texture's palette: sixteen entries or 256. (It was COU
+			 * itself and the palette size of CPSM, which has none: an
+			 * empty rectangle, so a palette the GPU had copied or drawn
+			 * was loaded from what local memory held before - a PS1
+			 * game's, which are all in its one buffer with the frame,
+			 * came out black or transparent.) */
+			const int cou = (int)s->m_env.TEXCLUT.COU << 4;
 			const int cov = s->m_env.TEXCLUT.COV;
 
 			BITBLTBUF.SBP  = TEX0.CBP;
 			BITBLTBUF.SBW  = s->m_env.TEXCLUT.CBW;
 			BITBLTBUF.SPSM = TEX0.CPSM;
 
-			gss_invalidate_local_mem(s, &BITBLTBUF, gss_rect(cou, cov, cou + GSS_PSM(TEX0.CPSM)->pal, cov + 1), gpu_palette);
+			gss_invalidate_local_mem(s, &BITBLTBUF, gss_rect(cou, cov, cou + GSS_PSM(TEX0.PSM)->pal, cov + 1), gpu_palette);
 		}
 
 		gs_clut_write(clut, GS_STATE_LM(s)->m_vm8, &GSS_CTX(s, i)->TEX0, &s->m_env.TEXCLUT);

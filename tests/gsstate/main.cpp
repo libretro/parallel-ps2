@@ -382,12 +382,19 @@ static void run(Bench* gs, bool heavy)
  * palette is loaded from are its row's, where the C++ took CBP to
  * CBP + 3 for every palette (tests/gsclut/clut_invalidate holds the
  * rule to the loader). With CSM2 taken the old way these streams give
- * the C++ GSState's hashes again. */
+ * the C++ GSState's hashes again.
+ *
+ * All four moved a second time, with one more: the rectangle the
+ * renderer is asked to have in local memory before a CSM2 palette is
+ * loaded is the palette's row - COU in pixels, as long as the texture's
+ * palette - where the C++ gave an empty one (COU in sixteens, and the
+ * palette size of CPSM, which has none). Nothing else changed between
+ * the two sets. */
 #define SEEDS 16
 #if defined(__aarch64__) || defined(_M_ARM64)
-static const u64 s_golden[4] = {0x1cafa50fd28df85bull, 0xad12f83d8e00661aull, 0xd70849551838715dull, 0x318326b9ff0f56dcull};
+static const u64 s_golden[4] = {0x85da4f20ccb315f3ull, 0x9a6f4c191ffa2f84ull, 0x0d4b301c798ac4b8ull, 0xdd38302dc2884601ull};
 #else
-static const u64 s_golden[4] = {0x14a9f02338c0213aull, 0xf71df4dc1059aa6full, 0x584738c352d4800eull, 0x621b6f88eeeadf16ull};
+static const u64 s_golden[4] = {0x3e4a85df51373036ull, 0xf896776816d0aad5ull, 0x772f1cde1e9781ebull, 0x054a95e54725a643ull};
 #endif
 static const char* const s_mode_name[4] = {
 	"software, last provoking vertex", "hardware, last provoking vertex",
