@@ -90,3 +90,7 @@ for h in bitstream_build idct_build slice_build; do
 	echo "##### $h"
 	sh "$DIR/$h.sh" "$1"
 done
+# VDEC's result, which takes no hash to re-pin
+echo
+echo "##### vdec_build"
+sh "$DIR/vdec_build.sh"

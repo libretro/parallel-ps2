@@ -1236,9 +1236,33 @@ __fi static bool ipuVDEC(u32 val)
 					break;
 
 				case 1:/* Macroblock Type */
-					decoder.frame_pred_frame_dct = 1;
-					decoder.coding_type = ipuRegs.ctrl.PCT > 0 ? ipuRegs.ctrl.PCT : 1; /* Kaiketsu Zorro Mezase doesn't set a Picture type, seems happy with I */
-					ipuRegs.cmd.DATA = GetMacroblockModes();
+					{
+						u32 len = 0;
+						u32 modes;
+						decoder.frame_pred_frame_dct = 1;
+						decoder.coding_type = ipuRegs.ctrl.PCT > 0 ? ipuRegs.ctrl.PCT : 1; /* Kaiketsu Zorro Mezase doesn't set a Picture type, seems happy with I */
+						/* The code's length goes above the type, as for
+						 * every table (see below). GetMacroblockModes
+						 * puts it there for B and D pictures; for I and
+						 * P, which the slice decoder reads through it
+						 * too, it is taken here, from the same entry. */
+						if (decoder.coding_type == I_TYPE)
+						{
+							const u32 code = UBITS(2);
+							if (code)
+								len = ipu_tables.vlc.mb_i[code >> 1].len;
+						}
+						else if (decoder.coding_type == P_TYPE)
+						{
+							const u32 code = UBITS(6);
+							if (code)
+								len = ipu_tables.vlc.mb_p[code >> 1].len;
+						}
+						modes = (u32)GetMacroblockModes();
+						if (modes && len)
+							modes = (modes & 0xFFFF) | (len << 16);
+						ipuRegs.cmd.DATA = modes;
+					}
 					break;
 
 				case 2:/* Motion Code */
@@ -1264,7 +1288,10 @@ __fi static bool ipuVDEC(u32 val)
 							sign = SBITS(1);
 							DUMPBITS(1);
 
-							ipuRegs.cmd.DATA = (((delta ^ sign) - sign) | (tab->len << 16));
+							/* The sign bit is part of the code read, and
+							 * a negative code stays in its sixteen bits:
+							 * sign-extended it would overwrite the length. */
+							ipuRegs.cmd.DATA = ((u32)((delta ^ sign) - sign) & 0xFFFF) | ((u32)(tab->len + 1) << 16);
 						}
 					}
 					break;
@@ -1273,7 +1300,8 @@ __fi static bool ipuVDEC(u32 val)
 					{
 						const DMVtab* tab = ipu_tables.vlc.dmv_2 + UBITS(2);
 						DUMPBITS(tab->len);
-						ipuRegs.cmd.DATA = (tab->dmv | (tab->len << 16));
+						/* (-1 in its sixteen bits, as the motion code) */
+						ipuRegs.cmd.DATA = ((u32)tab->dmv & 0xFFFF) | ((u32)tab->len << 16);
 					}
 					break;
 				default:
