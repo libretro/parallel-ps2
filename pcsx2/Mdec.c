@@ -125,6 +125,11 @@ struct config_mdec Config;
 #define	MULB(a)		((((int)0x00000716) * (a)) >> 10)
 
 static int iq_y[DCTSIZE2],iq_uv[DCTSIZE2];
+/* The table bytes they were made of, for a savestate, and whether a game
+ * has loaded any; and the words of the stream psxDma0 last took. */
+static u8 mdec_quant[MDEC_STATE_QUANT];
+static u32 mdec_quant_set;
+static u32 mdec_stream_words;
 
 static int zscan[DCTSIZE2] = {
 	0 ,1 ,8 ,16,9 ,2 ,3 ,10,
@@ -152,6 +157,11 @@ static u32 mdecArr2[0x100000] = { 0 };
 
 /* Only where DMA data lands for the decoder; whatever size, large. */
 static u32 mdecMem[0x100000];
+
+/* The most words a DMA can move through mdecMem and mdecArr2. One the
+ * size of the IOP's whole RAM is half of it; anything past it would run
+ * off the end of both. */
+#define MDEC_DMA_MAX_WORDS ((int)(sizeof(mdecMem) / sizeof(mdecMem[0])))
 
 static unsigned char roundtbl[256*3];
 
@@ -496,6 +506,7 @@ void mdecInit(void)
 {
 	Config.Mdec  = 0; /* 0 or 1; 1 is black and white decoding */
 	mdec.rl      = (u16*)PSXM(0);
+	mdec.rlsize     = 0;
 	mdec.command    = 0;
 	mdec.status     = 0;
 	mdec.words_left = 0;
@@ -506,7 +517,88 @@ void mdecInit(void)
 	mdec.have_output = 0;
 	mdec.cmd_bits   = 0;
 	mdec.busy       = 0;
+	/* (no tables and no stream until a game loads them: a reset machine
+	 * is the same one every time) */
+	mdec_quant_set    = 0;
+	mdec_stream_words = 0;
+	memset(mdec_quant, 0, sizeof(mdec_quant));
+	memset(iq_y, 0, sizeof(iq_y));
+	memset(iq_uv, 0, sizeof(iq_uv));
 	round_init();
+}
+
+/* --- the savestate's part ------------------------------------------------ */
+
+static void mdec_put32(u8* p, u32 v) { memcpy(p, &v, 4); }
+static u32 mdec_get32(const u8* p) { u32 v; memcpy(&v, p, 4); return v; }
+
+void mdecStateSave(u8* dst)
+{
+	const u32 kept = mdec_stream_words < MDEC_STATE_STREAM_WORDS ? mdec_stream_words : MDEC_STATE_STREAM_WORDS;
+	u8* const quant  = dst + MDEC_STATE_WORDS * 4u;
+	u8* const stream = quant + MDEC_STATE_QUANT;
+
+	memset(dst, 0, MDEC_STATE_WORDS * 4u);
+	mdec_put32(dst +  0, mdec.command);
+	mdec_put32(dst +  4, mdec.status);
+	mdec_put32(dst +  8, mdec.words_left);
+	mdec_put32(dst + 12, mdec.consumed);
+	mdec_put32(dst + 16, mdec.block_idx);
+	mdec_put32(dst + 20, mdec.block);
+	mdec_put32(dst + 24, (u32)mdec.have_output);
+	mdec_put32(dst + 28, mdec.read_words);
+	mdec_put32(dst + 32, mdec.cmd_bits);
+	mdec_put32(dst + 36, (u32)mdec.busy);
+	/* (where in the stream the next strip starts, in its 16-bit codes) */
+	mdec_put32(dst + 40, (u32)(mdec.rl - (u16*)PSXM(0)));
+	mdec_put32(dst + 44, mdec_stream_words);
+	mdec_put32(dst + 48, mdec_quant_set);
+	mdec_put32(dst + 52, (u32)mdec.rlsize);
+	memcpy(quant, mdec_quant, MDEC_STATE_QUANT);
+	memcpy(stream, mdecMem, (size_t)kept * 4u);
+	/* (every byte written: a state is the same bytes for the same machine) */
+	memset(stream + (size_t)kept * 4u, 0, (size_t)(MDEC_STATE_STREAM_WORDS - kept) * 4u);
+}
+
+void mdecStateLoad(const u8* src)
+{
+	const u8* const quant  = src + MDEC_STATE_WORDS * 4u;
+	const u8* const stream = quant + MDEC_STATE_QUANT;
+	u32 at, kept;
+
+	mdec.command     = mdec_get32(src +  0);
+	mdec.status      = mdec_get32(src +  4);
+	mdec.words_left  = mdec_get32(src +  8);
+	mdec.consumed    = mdec_get32(src + 12);
+	mdec.block_idx   = mdec_get32(src + 16) & 7u;
+	mdec.block       = mdec_get32(src + 20);
+	mdec.have_output = (int)mdec_get32(src + 24);
+	mdec.read_words  = mdec_get32(src + 28);
+	mdec.cmd_bits    = mdec_get32(src + 32);
+	mdec.busy        = (int)mdec_get32(src + 36);
+	at               = mdec_get32(src + 40);
+	mdec_stream_words = mdec_get32(src + 44);
+	mdec_quant_set   = mdec_get32(src + 48) != 0;
+	mdec.rlsize      = (int)mdec_get32(src + 52);
+	if (mdec_stream_words > (u32)MDEC_DMA_MAX_WORDS)
+		mdec_stream_words = (u32)MDEC_DMA_MAX_WORDS;
+	if (at > (u32)MDEC_DMA_MAX_WORDS * 2u)
+		at = 0;
+	mdec.rl = (u16*)PSXM(0) + at;
+
+	memcpy(mdec_quant, quant, MDEC_STATE_QUANT);
+	if (mdec_quant_set)
+	{
+		iqtab_init(iq_y, mdec_quant);
+		iqtab_init(iq_uv, mdec_quant + 64);
+	}
+	else
+	{
+		memset(iq_y, 0, sizeof(iq_y));
+		memset(iq_uv, 0, sizeof(iq_uv));
+	}
+	kept = mdec_stream_words < MDEC_STATE_STREAM_WORDS ? mdec_stream_words : MDEC_STATE_STREAM_WORDS;
+	memcpy(mdecMem, stream, (size_t)kept * 4u);
 }
 
 /* The block order the decoder walks: Cr, then Cb, then the four luma
@@ -655,10 +747,6 @@ u32 mdecRead1(void)
 	return st;
 }
 
-/* The most words a DMA can move through mdecMem and mdecArr2. One the
- * size of the IOP's whole RAM is half of it; anything past it would run
- * off the end of both. */
-#define MDEC_DMA_MAX_WORDS ((int)(sizeof(mdecMem) / sizeof(mdecMem[0])))
 
 void psxDma0(u32 adr, u32 bcr, u32 chcr)
 {
@@ -680,10 +768,14 @@ void psxDma0(u32 adr, u32 bcr, u32 chcr)
 	for (i = 0; i<(size); i++)
 		*(u32*)PSXM(((i + 0) * 4)) = iopMemRead32(adr + ((i + 0) * 4));
 
+	mdec_stream_words = (u32)size;
+
 	if (cmd == 0x40000001) {
 		u8 *p = (u8*)PSXM(0); /* u8 *p = (u8*)PSXM(adr); */
 		iqtab_init(iq_y, p);
 		iqtab_init(iq_uv, p + 64);
+		memcpy(mdec_quant, p, sizeof(mdec_quant));
+		mdec_quant_set = 1;
 	}
 	else if ((cmd & 0xf5ff0000) == 0x30000000) {
 		mdec.rl = (u16*)PSXM(0); /* mdec.rl = (u16*)PSXM(adr); */

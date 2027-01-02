@@ -20,6 +20,8 @@
  * remain readable and default to no expansion allocation attempt. Versions
  * 1 and 2 have the original display mode. Version 4 additionally records
  * the Ridge Racer V physical layout while retaining Version 3 Tekken modes.
+ * Version 5 adds the PS1 movie decoder's state (pcsx2/Mdec.h); a state of
+ * an earlier version leaves the decoder as it is.
  * Fixed size, so retro_serialize_size stays the same from frame to frame. */
 #ifndef LRPS2_STATE_EXT_H
 #define LRPS2_STATE_EXT_H

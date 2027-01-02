@@ -7,6 +7,7 @@
 #include "../pcsx2/MTGSOwner.h"
 #include "../pcsx2/IopBios.h"
 #include "../pcsx2/IPU/ipu_decode_state.h"
+#include "../pcsx2/Mdec.h"
 
 /* Room for the queued audio a state carries: the pending frame's, at
  * most 960 stereo samples, and what the EE mixed after its vsync before
@@ -14,7 +15,7 @@
  * not taking audio, and then the oldest is kept. */
 #define STATE_EXT_AUDIO   16384
 
-#define STATE_EXT_VERSION 4
+#define STATE_EXT_VERSION 5
 #define STATE_EXT_MAGIC   "LRPS2EXT"
 
 /* Offsets into the block. Every value is a 32-bit word in the host's
@@ -40,7 +41,12 @@
 #define EXT_DISPLAY       (EXT_DISPLAY_MODE + 4)
 #define EXT_V3_SIZE       (EXT_DISPLAY_MODE + 4 + 16)
 #define EXT_RR5_V3_SIZE   (EXT_FAST_IO_STATE + 4 + 12 + 16)
-#define EXT_FOOTER        (EXT_DISPLAY + 12)
+#define EXT_V4_SIZE       (EXT_DISPLAY + 12 + 16)
+/* Version 5 appends the PS1 movie decoder (Mdec.h): its tables are loaded
+ * once for a whole movie, so a state taken during one played on grey
+ * without them. */
+#define EXT_MDEC          (EXT_DISPLAY + 12)
+#define EXT_FOOTER        (EXT_MDEC + MDEC_STATE_SIZE)
 #define EXT_SIZE          (EXT_FOOTER + 16)
 
 static uint32_t display_layout[3];
@@ -67,7 +73,10 @@ void state_ext_write(void *dst)
 	uint32_t before_mark;
 	size_t   audio;
 
-	memset(p, 0, EXT_SIZE);
+	/* (the decoder writes every byte of its part itself) */
+	memset(p, 0, EXT_MDEC);
+	memset(p + EXT_FOOTER, 0, EXT_SIZE - EXT_FOOTER);
+	mdecStateSave(p + EXT_MDEC);
 	memcpy(p + EXT_REGS, mtgs_pending.regs, sizeof(mtgs_pending.regs));
 	audio = audio_queue_save(p + EXT_AUDIO, STATE_EXT_AUDIO,
 			mtgs_pending.audio_mark, &before_mark);
@@ -104,6 +113,7 @@ static const unsigned char *state_ext_find(const void *state, size_t size)
  if (!((version == 1 && stored_size == EXT_V1_SIZE) ||
        (version == 2 && stored_size == EXT_V2_SIZE) ||
        (version == 3 && (stored_size == EXT_V3_SIZE || stored_size == EXT_RR5_V3_SIZE)) ||
+       (version == 4 && stored_size == EXT_V4_SIZE) ||
        (version == STATE_EXT_VERSION && stored_size == EXT_SIZE)) ||
   size < stored_size)
   return NULL;
@@ -115,7 +125,7 @@ int state_ext_rr5_display_compatible(const void *state, size_t size)
  const unsigned char *p = state_ext_find(state, size);
  const unsigned char *end = (const unsigned char *)state + size;
  if (!p && size >= 8 && !memcmp(end - 8, STATE_EXT_MAGIC, 8)) return 0;
- if (p && get32(end - 12) == 4)
+ if (p && get32(end - 12) >= 4)
   return !memcmp(p + EXT_DISPLAY, display_layout, sizeof(display_layout));
  if (p && get32(end - 12) == 3 && get32(end - 16) == EXT_RR5_V3_SIZE)
   return !memcmp(p + EXT_FAST_IO_STATE + 4, display_layout, sizeof(display_layout));
@@ -142,7 +152,7 @@ int state_ext_display_compatible(const void *state, size_t size, int active_mode
   (active_mode && !(active_mode & 3)) ||
   ((active_mode & LRPS2_DISPLAY_STATE_CABLE720) && !(active_mode & LRPS2_DISPLAY_STATE_CABLE)))
 		return 0;
-	if (p && (get32((const unsigned char*)state + size - 12) == STATE_EXT_VERSION ||
+	if (p && (get32((const unsigned char*)state + size - 12) >= 4 ||
   (get32((const unsigned char*)state + size - 12) == 3 &&
    get32((const unsigned char*)state + size - 16) == EXT_V3_SIZE)))
 		stored_mode = get32(p + EXT_DISPLAY_MODE);
@@ -181,4 +191,8 @@ void state_ext_read(const void *state, size_t size)
 	ipu_decode.mba_count  = (int)get32(w + 4 * EXT_W_IPU_MBA);
 	ipu_decode.idec_ready = get32(w + 4 * EXT_W_IPU_IDEC) != 0;
 	ipu_decode.bdec_ready = get32(w + 4 * EXT_W_IPU_BDEC) != 0;
+	/* (a state from before version 5 leaves the decoder as it is, as
+	 * loading one always did) */
+	if (get32((const unsigned char*)state + size - 12) >= 5)
+		mdecStateLoad(p + EXT_MDEC);
 }
