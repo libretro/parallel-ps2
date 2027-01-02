@@ -1091,6 +1091,62 @@ static int vudiff_div_spills(int unit)
 	return bad;
 }
 
+/* Under the flag hack (the default) a block entered without an exact
+ * match is found by part of its entry state. Two paths reach one block
+ * here, a divide by zero on one only, so the last STATUS is in a
+ * different instance on each; four FMAC ops later a status read must
+ * still see the divide's D and DS. The path without the divide is built
+ * first: a lookup that left the STATUS instance out handed its block to
+ * the other path, which then read the status from before the divide. */
+static int vudiff_hack_status_instance(int unit)
+{
+	static const u32 prog[][2] = {
+		{ VUDIFF_IBEQ(1, 0, 6), UNOP },                             /* 0: vi1 == 0: on to pair 7 */
+		{ LNOP, UNOP },
+		{ LNOP, UNOP },                                             /* 2: no divide */
+		{ VUDIFF_B(9), UNOP },                                      /* 3: to pair 13 */
+		{ LNOP, UNOP }, { LNOP, UNOP }, { LNOP, UNOP },
+		{ 0x800003BCu | (3u << 21), UNOP },                         /* 7: DIV Q, vf0w / vf0x */
+		{ 0x800003BFu, UNOP },                                      /* 8: WAITQ */
+		{ LNOP, UNOP },
+		{ VUDIFF_B(2), UNOP },                                      /* 10: to pair 13 */
+		{ LNOP, UNOP }, { LNOP, UNOP },
+		{ LNOP, 0x01e00028u | (1u << 6) },                          /* 13..16: ADD vf1, vf0, vf0 */
+		{ LNOP, 0x01e00028u | (1u << 6) },
+		{ LNOP, 0x01e00028u | (1u << 6) },
+		{ LNOP, 0x01e00028u | (1u << 6) },
+		{ LNOP, UNOP }, { LNOP, UNOP },
+		{ 0x2C000000u | (12u << 16) | 0x7ffu | (1u << 21), UNOP },  /* 19: FSAND vi12, 0xfff */
+		{ LNOP, UNOP | EBIT },
+		{ LNOP, UNOP },
+	};
+	const u32 saved_rng = vudiff_rng;
+	u32* m = (u32*)vudiff_micro;
+	int path, bad = 0;
+	EmuConfig.Speedhacks.vuFlagHack = 1;
+	for (path = 0; path < 2; path++)
+	{
+		u32 want;
+		vudiff_seed(unit);
+		vudiff_start.VI[1].UL = (u32)path; /* 0: the path with the divide */
+		memset(vudiff_micro, 0, sizeof(vudiff_micro));
+		memcpy(m, prog, sizeof(prog));
+		vudiff_exec(vudiff_interp, vudiff_memA, vudiff_peer[0]);
+		want = vuRegs[unit].VI[12].UL & 0xffff;
+		vudiff_exec(vudiff_rec, vudiff_memB, vudiff_peer[1]);
+		if ((vuRegs[unit].VI[12].UL & 0xffff) != want || (!path && (want & 0x820) != 0x820))
+		{
+			printf("VU%d flag hack, %s the divide: status read %03x, the interpreter %03x\n", unit,
+				path ? "without" : "after", vuRegs[unit].VI[12].UL & 0xffff, want);
+			bad++;
+		}
+	}
+	EmuConfig.Speedhacks.vuFlagHack = 0;
+	vudiff_rng = saved_rng;
+	printf("%s: flag hack, a block reached with the status in two instances\n", bad ? "DIFF" : "ok  ");
+	return bad;
+}
+
 /* The three sweeps -- exact ops, float ops under the accuracy options,
  * float ops under the defaults on the normal range -- on VU1 and VU0.
  * Returns how many sweeps had a difference. */
@@ -1120,6 +1176,8 @@ int vudiff_all(int trials, int verbose)
 		EmuConfig.Cpu.Recompiler.EnableVuAccurateAddSub = 0;
 		printf("== VU%d: float ops, defaults, normal range ==\n", unit);
 		if (vudiff_div_spills(unit))
+			failures++;
+		if (vudiff_hack_status_instance(unit))
 			failures++;
 		if (vudiff_run(unit, trials, verbose, 2))
 			failures++;

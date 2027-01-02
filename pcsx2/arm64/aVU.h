@@ -513,10 +513,14 @@ static __ri microBlock* mVUbm_search(microBlockManager* m, microVU* mVU, microRe
 		for (i = 0; i < m->quickCount; i++)
 		{
 			const microBlockLinkRef* ref = &m->quickLookup[i];
-			/* if we're using the flag hack, ignore the mac flags going in to the new block too if an exact match wasn't requested. */
+			/* Under the flag hack the MAC flags stay out of the quick
+			 * match: the instance the last MAC is in (flagInfo bits 4-5,
+			 * 0x3000) and the exact-MAC bit (0x0002), neither read by a
+			 * block entered without an exact match. The STATUS and CLIP
+			 * instances (0x0C00, 0xC000) are read, and have to match. */
 			if (mVU->prog.IRinfo.sFlagHack)
 			{
-				if ((ref->quick & ~0x0C04) != (quick64 & ~0x0C04)) continue;
+				if ((ref->quick & ~(u64)0x3002) != (quick64 & ~(u64)0x3002)) continue;
 			}
 			else if (ref->quick != quick64) continue;
 

@@ -66,13 +66,18 @@ static __ri microBlock* mVUbm_search(struct microBlockManager* m, microVU* mVU, 
 		for (i = 0; i < m->quickCount; i++)
 		{
 			const struct microBlockLinkRef* ref = &m->quickLookup[i];
-			/* If the flag hack is on, ignore the MAC flags (0x0C04) in the
-			 * quick match: a non-exact-match block does not need them, so
-			 * allowing blocks that differ only in MAC flags to match cuts
-			 * the block count (less recompilation / stuttering). */
+			/* If the flag hack is on, leave the MAC flags out of the
+			 * quick match: which instance the last MAC is in (flagInfo
+			 * bits 4-5, 0x3000 here) and whether the block was built to
+			 * take them exactly (needExactMatch bit 1, 0x0002). A block
+			 * entered without an exact match reads neither -- it starts
+			 * with no MAC instance known -- so blocks that differ only
+			 * there are one block (less recompilation / stuttering).
+			 * The STATUS and CLIP instances (0x0C00, 0xC000) are read by
+			 * the block, and have to match. */
 			if (mVUsFlagHack)
 			{
-				if ((ref->quick & ~0x0C04) != (quick64 & ~0x0C04)) continue;
+				if ((ref->quick & ~(u64)0x3002) != (quick64 & ~(u64)0x3002)) continue;
 			}
 			else if (ref->quick != quick64) continue;
 			if (doConstProp && (ref->pBlock->pState.vi15 != pState->vi15))  continue;
