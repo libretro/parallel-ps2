@@ -66,3 +66,10 @@ fi
 	-o "$TMP/gslmpixel_c89$EXE" "$DIR/c89.c" "$TMP/GSLocalMemory.o" "$TMP/GSTables.o" "$TMP/GSOffset.o" \
 	"$TMP/GSPsm.o" "$TMP/GSAlphaRange.o" "$TMP/GSLocalMemoryMaps.o" "$TMP/GSPage2Tile.o" "$TMP/GSFlatMap.o" "$TMP/GSBuddy.o" "$TMP/memalign.o" "$TMP/cpu.o" "$TMP/strl.o" "$TMP/rtime.o"
 $RUN "$TMP/gslmpixel_c89$EXE"
+
+# the PS1 driver's 24-bit display through the real texture readers
+"$CC" $CF $LDSTATIC -std=gnu89 -Wall -Wno-unused-function -Werror=declaration-after-statement $INC \
+	-o "$TMP/gslmpixel_gpu24$EXE" "$DIR/gpu24.c" "$TMP/GSLocalMemory.o" "$TMP/GSLocalMemoryMultiISA.o" "$TMP/GSTables.o" \
+	"$TMP/GSOffset.o" "$TMP/GSPsm.o" "$TMP/GSAlphaRange.o" "$TMP/GSLocalMemoryMaps.o" "$TMP/GSPage2Tile.o" "$TMP/GSFlatMap.o" \
+	"$TMP/GSBuddy.o" "$TMP/memalign.o" "$TMP/cpu.o" "$TMP/strl.o" "$TMP/rtime.o"
+$RUN "$TMP/gslmpixel_gpu24$EXE"

@@ -890,24 +890,45 @@ LM_READ_TEXTURE(lm_read_texture8_hsw, gs_swizzle8, 32,
 LM_READ_TEXTURE(lm_read_texture8h_hsw, gs_swizzle32, 32,
 	gs_block_read_and_expand_block8h_32hsw(src, read_dst, dstpitch, pal))
 
-/* The display's 24-bit packed RGB (PSGPU24), widened to 32-bit texels */
+/* The PS1 driver's 24-bit display (PSGPU24), widened to 32-bit texels.
+ *
+ * The picture is three bytes a pixel, R G B, packed end to end in rows
+ * of a 16-bit buffer: pixel x of a row is its bytes 3x to 3x + 2. r is
+ * the picture's rectangle, its left edge and rows in the buffer's own
+ * 16-bit pixels and its width in 24-bit ones, so half as many 16-bit
+ * pixels again are read as the width, to whole blocks and no more than
+ * a row of dst holds. The rows are then widened where they lie, last
+ * pixel first (pixel x moves up from byte 3x to byte 4x). Alpha is TA0,
+ * as for PSMCT24. */
 static void lm_read_texture_gpu24(gs_local_memory* mem, const gs_offset* off, const int r[4], u8* dst, int dstpitch,
 	const GIFRegTEXA* TEXA)
 {
 	const gs_offset o = lm_sized(off, &gs_swizzle16);
-	int x, y;
-	(void)TEXA;
+	const u32 alpha   = (u32)(TEXA ? TEXA->TA0 : 0x80) << 24;
+	/* the rows whole blocks cover: what the read below writes */
+	const int rows    = ((r[3] >> o.swz.block_shift_y) - (r[1] >> o.swz.block_shift_y)) << o.swz.block_shift_y;
+	int packed[4];
+	int span, count, x, y;
 
-	LM_FOREACH_BLOCK(o, mem, r, dst, dstpitch, 16, gs_block_read_block16(src, read_dst, dstpitch));
+	span = (((r[2] - r[0]) * 3 + 1) / 2 + 15) & ~15;
+	if (span * 2 > dstpitch)
+		span = (dstpitch / 2) & ~15;
+	count = r[2] - r[0];
+	if (count * 3 > span * 2)
+		count = span * 2 / 3;
 
-	for (y = r[1]; y < r[3]; y++)
+	packed[0] = r[0];
+	packed[1] = r[1];
+	packed[2] = r[0] + span;
+	packed[3] = r[3];
+	LM_FOREACH_BLOCK(o, mem, packed, dst, dstpitch, 16, gs_block_read_block16(src, read_dst, dstpitch));
+
+	for (y = 0; y < rows; y++)
 	{
-		u8* line = dst + y * dstpitch;
-		for (x = r[2]; x >= r[0]; x--)
+		u8* line = dst + (size_t)y * (size_t)dstpitch;
+		for (x = count - 1; x >= 0; x--)
 		{
-			u32 c;
-			memcpy(&c, &line[x * 3], 4);
-			c &= 0xFFFFFF;
+			const u32 c = (u32)line[x * 3] | ((u32)line[x * 3 + 1] << 8) | ((u32)line[x * 3 + 2] << 16) | alpha;
 			memcpy(&line[x * 4], &c, 4);
 		}
 	}
