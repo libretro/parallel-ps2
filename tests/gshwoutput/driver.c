@@ -290,6 +290,38 @@ typedef struct hwo_g24_tex
 	int maps;
 } hwo_g24_tex;
 static int s_g24_made, s_g24_freed, s_g24_reads, s_g24_bad, s_g24_updates;
+/* What the driver drew under the picture is read back to local memory,
+ * then its targets told the memory counts, both over the 16-bit pixels
+ * the picture is packed in, and before anything is read of it. */
+static int s_g24_step, s_g24_synced, s_g24_invalidated;
+static int s_g24_rect[4];
+static u32 s_g24_bp, s_g24_bw;
+static const gs_tc_invalidate_env s_g24_env;
+const gs_tc_invalidate_env* gs_tc_invalidate_env_of(gs_tc* tc)
+{
+	(void)tc;
+	return &s_g24_env;
+}
+void gs_tc_sync_local_mem(gs_tc* tc, u32 bp, u32 bw, u32 psm, const int r[4], bool full_flush)
+{
+	(void)tc;
+	if (psm != PSMCT16 || full_flush || s_g24_step != 0)
+		s_g24_bad++;
+	memcpy(s_g24_rect, r, sizeof(s_g24_rect));
+	s_g24_bp = bp;
+	s_g24_bw = bw;
+	s_g24_step = 1;
+	s_g24_synced++;
+}
+void gs_tc_invalidate_write(const gs_tc_invalidate_env* e, u32 bp, u32 bw, u32 psm, const int rect[4], bool target,
+	const gs_tc_target* keep, u32 fbmsk)
+{
+	if (e != &s_g24_env || psm != PSMCT16 || !target || keep || fbmsk || s_g24_step != 1 || bp != s_g24_bp || bw != s_g24_bw
+		|| memcmp(rect, s_g24_rect, sizeof(s_g24_rect)))
+		s_g24_bad++;
+	s_g24_step = 2;
+	s_g24_invalidated++;
+}
 static u32 g24_value(int x, int y) { return 0x80000000u | ((u32)(y & 0xfff) << 12) | (u32)(x & 0xfff); }
 static void g24_free(gs_texture* t)
 {
@@ -356,6 +388,9 @@ static void g24_rtx(gs_local_memory* mem, const gs_offset* off, const int* r, u8
 	int x, y;
 	(void)mem; (void)off;
 	s_g24_reads++;
+	/* (read only once the targets' part is in memory) */
+	if (s_g24_step != 2)
+		s_g24_bad++;
 	if ((r[0] & 15) || (r[2] & 15) || (r[1] & 7) || (r[3] & 7) || r[0] >= r[2] || r[1] >= r[3] || r[2] > 2048 || r[3] > 2048
 		|| TEXA->TA0 != 0x80 || dstpitch < (r[2] - r[0]) * 4)
 		s_g24_bad++;
@@ -400,6 +435,7 @@ static u32 g24_check(gs_renderer_hw* r)
 		s_rm_fbp = s_rm_x = 0;
 		s_g24_maps  = cases[c][4];
 		made_before = s_g24_made;
+		s_g24_step  = 0;
 		/* (a texture that maps differently is another backend's: start over) */
 		if (r->hw.m_gpu24_tex && ((hwo_g24_tex*)r->hw.m_gpu24_tex)->maps != s_g24_maps)
 			gs_hw_gpu24_release(r);
@@ -429,6 +465,11 @@ static u32 g24_check(gs_renderer_hw* r)
 		}
 		for (x = 0; x < 64; x++)
 			wrong += g->bits[x - 64] != 0xA5 || g->bits[(size_t)g->pitch * h + x] != 0xA5;
+		/* the read back covers the halfwords the picture is packed in, by
+		 * whole blocks: three for two pixels across */
+		if (s_g24_step != 2 || s_g24_bp != 0 || s_g24_bw != (u32)cases[c][0] || s_g24_rect[0] != ox || s_g24_rect[1] != oy
+			|| s_g24_rect[2] != ox + (((w * 3 + 1) / 2 + 15) & ~15) || s_g24_rect[3] != oy + ((h + 7) & ~7))
+			wrong++;
 		/* the last case is the one before it again: nothing new made */
 		if (c >= 11 && s_g24_made != made_before)
 			wrong++;
@@ -458,8 +499,10 @@ static u32 g24_check(gs_renderer_hw* r)
 		printf("FAIL 24-bit: %d textures made, %d freed\n", s_g24_made, s_g24_freed);
 		fails++;
 	}
-	printf("%s: gshwoutput 24-bit, %d textures, %d reads, %d row uploads\n", fails ? "FAIL" : "PASS", s_g24_made, s_g24_reads,
-		s_g24_updates);
+	if (s_g24_synced != s_g24_invalidated)
+		fails++;
+	printf("%s: gshwoutput 24-bit, %d textures, %d reads, %d row uploads, %d read backs\n", fails ? "FAIL" : "PASS", s_g24_made,
+		s_g24_reads, s_g24_updates, s_g24_synced);
 	gs_lm_psm_table[PSGPU24].rtx = NULL;
 	return fails;
 }

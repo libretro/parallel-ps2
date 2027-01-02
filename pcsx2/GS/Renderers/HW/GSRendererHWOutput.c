@@ -28,6 +28,7 @@
 #include "GSTCCache.h"
 #include "GSTCCreate.h"
 #include "GSTCDisplay.h"
+#include "GSTCInvalidate.h"
 #include "GSTCLookup.h"
 #include "../Common/GSDeviceBase.h"
 #include "../Common/GSPresent.h"
@@ -178,6 +179,27 @@ static GS_TC_TEX* hwo_gpu24_output(gs_renderer_hw* r, gs_pcrtc_display* fb, int 
 	 * memory can hold) */
 	if (fb_h <= 0 || off_x + w > 2048 || off_y + fb_h > 2048)
 		return NULL;
+
+	/* What the PS1 driver drew over the picture's memory is in render
+	 * targets, not in local memory, which still holds what was there
+	 * before (a movie's frame does not always cover its last row). Read
+	 * back once, like for a game that reads its own drawing; the targets
+	 * are then told the memory under them is what counts, so the frames
+	 * that follow find none to read back. */
+	{
+		const u32 sbp = (u32)fb->FBP << 5;
+		int rc[4];
+		rc[0] = off_x;
+		rc[1] = off_y;
+		rc[2] = off_x + (((w * 3 + 1) / 2 + psm->bs.x - 1) & ~(psm->bs.x - 1));
+		rc[3] = off_y + ((fb_h + psm->bs.y - 1) & ~(psm->bs.y - 1));
+		if (rc[2] > 2048)
+			rc[2] = 2048;
+		if (rc[3] > 2048)
+			rc[3] = 2048;
+		gs_tc_sync_local_mem(g_tc, sbp, (u32)fb->FBW, PSMCT16, rc, false);
+		gs_tc_invalidate_write(gs_tc_invalidate_env_of(g_tc), sbp, (u32)fb->FBW, PSMCT16, rc, true, NULL, 0);
+	}
 
 	if (row_size > h->m_gpu24_row_size)
 	{
