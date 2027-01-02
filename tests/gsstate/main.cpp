@@ -376,12 +376,18 @@ static void run(Bench* gs, bool heavy)
 
 /* The C++ GSState's, over SEEDS streams a mode (it is gone; these are
  * what it drew). The architectures differ in what the trace and local
- * memory make of the same stream, so each has its own. */
+ * memory make of the same stream, so each has its own.
+ *
+ * Three of the four moved once, with one rule: the blocks a CSM2
+ * palette is loaded from are its row's, where the C++ took CBP to
+ * CBP + 3 for every palette (tests/gsclut/clut_invalidate holds the
+ * rule to the loader). With CSM2 taken the old way these streams give
+ * the C++ GSState's hashes again. */
 #define SEEDS 16
 #if defined(__aarch64__) || defined(_M_ARM64)
-static const u64 s_golden[4] = {0x7b9641f3c0b2b9a3ull, 0xb3a73525a7eaf1faull, 0xd70849551838715dull, 0x5c5c88c0339d3e34ull};
+static const u64 s_golden[4] = {0x1cafa50fd28df85bull, 0xad12f83d8e00661aull, 0xd70849551838715dull, 0x318326b9ff0f56dcull};
 #else
-static const u64 s_golden[4] = {0x41ab1f96480ffb32ull, 0x054767a4ef0c8f6full, 0x584738c352d4800eull, 0x0676d8f446de6f56ull};
+static const u64 s_golden[4] = {0x14a9f02338c0213aull, 0xf71df4dc1059aa6full, 0x584738c352d4800eull, 0x621b6f88eeeadf16ull};
 #endif
 static const char* const s_mode_name[4] = {
 	"software, last provoking vertex", "hardware, last provoking vertex",

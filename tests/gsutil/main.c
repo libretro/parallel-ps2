@@ -479,7 +479,10 @@ static void check_clut(void)
 			gs_clut_reset(&c);
 	}
 	h ^= (u32)xxh3_64(s_out, n * 4, h);
-	CHECK(h == 0x2dd8493cU);
+	/* (0x2dd8493c with a CSM2 palette taken as CBP to CBP + 3, as the
+	 * C++ GSClut did: its row's blocks since, which
+	 * tests/gsclut/clut_invalidate holds to the loader) */
+	CHECK(h == 0x0b266ac8U);
 	gs_clut_deinit(&c);
 	free(vm);
 }

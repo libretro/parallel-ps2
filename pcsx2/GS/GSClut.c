@@ -74,22 +74,51 @@ void gs_clut_reset(gs_clut* c)
 	c->read.dirty  = 1;
 }
 
+/* The blocks the next palette is loaded from, first to last; the last
+ * is past GS_MAX_BLOCKS when they run off the end of memory */
+static void gs_clut_blocks(const gs_clut* c, const GIFRegTEX0* TEX0, u32* first, u32* last)
+{
+	if (TEX0->CSM)
+	{
+		/* CSM2: a row of the buffer at CBP, CBW wide, from
+		 * (COU * 16, COV), as gs_clut_write_csm2 reads it */
+		const GIFRegTEXCLUT* t = &c->write.TEXCLUT;
+		const u32 psm = (TEX0->CPSM == PSMCT16 || TEX0->CPSM == PSMCT16S) ? TEX0->CPSM : (u32)PSMCT32;
+		const int n   = (TEX0->PSM & 7) == 4 ? 16 : 256;
+		const int l   = (int)(t->COU << 4);
+		const int top = (int)t->COV;
+
+		*first = gs_psm_start_block(TEX0->CBP, t->CBW, psm, l, top);
+		*last  = gs_psm_end_block(TEX0->CBP, t->CBW, psm, l + n, top + 1);
+		if (*last < *first)
+			*last += GS_MAX_BLOCKS;
+	}
+	else
+	{
+		/* CSM1: 16 by 16 at CBP */
+		*first = TEX0->CBP;
+		*last  = TEX0->CBP + 3u;
+	}
+}
+
 int gs_clut_invalidate_range(gs_clut* c, u32 start_block, u32 end_block, int is_draw)
 {
 	GIFRegTEX0 next;
+	u32 first, last;
 
 	if (c->write.dirty & 2)
 		return c->write.dirty != 0;
 
 	next.U64 = c->write.next_tex0;
+	gs_clut_blocks(c, &next, &first, &last);
 	/* a write wrapping past the end of memory (Star Wars Battlefront 2) */
 	if ((end_block & 0xFFE0) < (start_block & 0xFFE0))
-	{
-		if ((next.CBP + 3u) <= end_block)
-			next.CBP += 0x4000;
-		end_block += 0x4000;
-	}
-	if ((next.CBP + 3u) >= start_block && end_block >= next.CBP)
+		end_block += GS_MAX_BLOCKS;
+	/* either can have run off the end: the one against the other's
+	 * second lap too */
+	if ((last >= start_block && end_block >= first)
+		|| (last >= start_block + GS_MAX_BLOCKS && end_block + GS_MAX_BLOCKS >= first)
+		|| (last + GS_MAX_BLOCKS >= start_block && end_block >= first + GS_MAX_BLOCKS))
 		c->write.dirty |= is_draw ? 2 : 1;
 
 	return c->write.dirty != 0;
