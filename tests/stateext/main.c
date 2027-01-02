@@ -8,8 +8,9 @@
 #include "pcsx2/IPU/ipu_decode_state.h"
 #include "pcsx2/IopBios.h"
 #include "pcsx2/Mdec.h"
+#include "pcsx2/ps2/pgifio.h"
 #define PREFIX 32u
-#define CAP 262144u
+#define CAP 1048576u
 struct mtgs_frame mtgs_pending;
 struct ipu_decode_state ipu_decode;
 static unsigned char buffer[PREFIX+CAP+32], saved[CAP], old[PREFIX+CAP];
@@ -26,6 +27,20 @@ static unsigned discarded, checks;
 static unsigned mdec_saves, mdec_loads, mdec_loaded_save;
 static unsigned char mdec_byte(unsigned save,size_t i){return (unsigned char)(i*31u+save*7u+3u);}
 void mdecStateSave(u8* dst){size_t i;mdec_saves++;for(i=0;i<MDEC_STATE_SIZE;i++)dst[i]=mdec_byte(mdec_saves,i);}
+/* (and the PS1 GPU bridge's, a pattern of its own) */
+static unsigned pgif_saves, pgif_loads, pgif_loaded_save;
+static unsigned char pgif_byte(unsigned save,size_t i){return (unsigned char)(i*13u+save*5u+1u);}
+void pgifStateSave(u8* dst){size_t i;pgif_saves++;for(i=0;i<PGIF_STATE_SIZE;i++)dst[i]=pgif_byte(pgif_saves,i);}
+void pgifStateLoad(const u8* src)
+{
+ size_t i;unsigned save;
+ pgif_loads++;
+ for(save=1;save<=pgif_saves;save++){
+  for(i=0;i<PGIF_STATE_SIZE && src[i]==pgif_byte(save,i);i++){}
+  if(i==PGIF_STATE_SIZE){pgif_loaded_save=save;return;}
+ }
+ fprintf(stderr,"stateext: the PS1 GPU bridge was handed bytes it did not save\n");exit(1);
+}
 void mdecStateLoad(const u8* src)
 {
  size_t i;unsigned save;
@@ -89,8 +104,10 @@ int main(void)
  size_t size=state_ext_size(),v1size,v2size,i;
  /* (what the block was before the movie decoder's part: version 4's size,
   * which the older versions are cut from) */
- const size_t body=size-MDEC_STATE_SIZE;
- unsigned loads;
+ const size_t body=size-MDEC_STATE_SIZE-PGIF_STATE_SIZE;
+ /* (and version 5's: with the decoder's part, before the bridge's) */
+ const size_t v5=size-PGIF_STATE_SIZE;
+ unsigned loads, ploads;
  int mode, other;
  struct mtgs_frame expected;
  unsigned flag;
@@ -101,7 +118,7 @@ int main(void)
   for(i=0;i<PREFIX;i++)require(buffer[i]==0xcd,"write before extension");
   for(i=PREFIX+size;i<PREFIX+size+32;i++)require(buffer[i]==0xcd,"write after extension");
   require(get32(buffer+PREFIX+size-16)==size,"wrong version3 size");
-  require(get32(buffer+PREFIX+size-12)==5,"wrong extension version");
+  require(get32(buffer+PREFIX+size-12)==6,"wrong extension version");
   require(!memcmp(buffer+PREFIX+size-8,"LRPS2EXT",8),"footer magic changed");
   require(get32(buffer+PREFIX+body-36)==flag,"attempt word missing");
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX,"version3 prefix not stripped");
@@ -109,17 +126,29 @@ int main(void)
   /* the decoder's part sits whole between the display words and the footer,
    * and a load hands back the bytes of this save */
   for(i=0;i<MDEC_STATE_SIZE;i++)require(buffer[PREFIX+body-16+i]==mdec_byte(mdec_saves,i),"decoder part misplaced");
-  loads=mdec_loads;
+  for(i=0;i<PGIF_STATE_SIZE;i++)require(buffer[PREFIX+v5-16+i]==pgif_byte(pgif_saves,i),"bridge part misplaced");
+  loads=mdec_loads;ploads=pgif_loads;
   state_ext_read(buffer,PREFIX+size);
   require(mdec_loads==loads+1 && mdec_loaded_save==mdec_saves,"decoder part not loaded");
+  require(pgif_loads==ploads+1 && pgif_loaded_save==pgif_saves,"bridge part not loaded");
+  /* Version 5 is the block without the bridge's part: the decoder is
+   * loaded and the bridge left alone. */
+  memcpy(old,buffer,PREFIX+v5-16);
+  put32(old+PREFIX+v5-16,(uint32_t)v5);
+  put32(old+PREFIX+v5-12,5);memcpy(old+PREFIX+v5-8,"LRPS2EXT",8);
+  require(state_ext_strip(old,PREFIX+v5)==PREFIX,"version5 prefix not stripped");
+  loads=mdec_loads;ploads=pgif_loads;
+  setup(!flag);state_ext_read(old,PREFIX+v5);check_loaded(&expected,flag);
+  require(mdec_loads==loads+1 && pgif_loads==ploads,"a version5 state did not load the decoder, or touched the bridge");
+  require(state_ext_display_compatible(old,PREFIX+v5,0),"version5 display mode rejected");
   /* Version 4 is the same block without it: the decoder is left alone. */
   memcpy(old,buffer,PREFIX+body-16);
   put32(old+PREFIX+body-16,(uint32_t)body);
   put32(old+PREFIX+body-12,4);memcpy(old+PREFIX+body-8,"LRPS2EXT",8);
   require(state_ext_strip(old,PREFIX+body)==PREFIX,"version4 prefix not stripped");
-  loads=mdec_loads;
+  loads=mdec_loads;ploads=pgif_loads;
   setup(!flag);state_ext_read(old,PREFIX+body);check_loaded(&expected,flag);
-  require(mdec_loads==loads,"a version4 state touched the decoder");
+  require(mdec_loads==loads && pgif_loads==ploads,"a version4 state touched the decoder or the bridge");
   require(state_ext_rr5_display_compatible(old,PREFIX+body),"version4 layout rejected");
   require(state_ext_display_compatible(old,PREFIX+body,0),"version4 display mode rejected");
   for(i=0;i<5;i++){
@@ -156,7 +185,7 @@ int main(void)
   memcpy(buffer+PREFIX,saved,size);
   /* Truncated/unknown/malformed footers never consume a native prefix. */
   require(state_ext_strip(buffer,PREFIX+size-1)==PREFIX+size-1,"truncated footer recognized");
-  put32(buffer+PREFIX+size-12,6);
+  put32(buffer+PREFIX+size-12,7);
   require(state_ext_strip(buffer,PREFIX+size)==PREFIX+size,"future version recognized");
   for(mode=0;mode<4;mode++)require(!state_ext_display_compatible(buffer,PREFIX+size,mode),"future footer accepted as legacy display");
   setup(1);state_ext_read(buffer,PREFIX+size);idle_check();
@@ -228,6 +257,6 @@ int main(void)
   state_ext_set_display_layout(640,2,0x4f9c7fcfu);
   require(!state_ext_rr5_display_compatible(old,PREFIX+v3size),"RR5 v3 width mismatch accepted");
  }
- printf("stateext: %u checks, v1/v2/v3/v4 replay, the movie decoder's part, display preflight and fallback state passed\n",checks);
+ printf("stateext: %u checks, v1 to v5 replay, the movie decoder's and the PS1 GPU bridge's parts, display preflight and fallback state passed\n",checks);
  return 0;
 }

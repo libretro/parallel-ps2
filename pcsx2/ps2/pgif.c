@@ -14,6 +14,7 @@
  *  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string.h>
 #include "../Common.h"
 #include "../R5900.h"
 #include "../Dmac.h"
@@ -129,6 +130,89 @@ void pgifInit(void)
 	dma.normal.total_words = 0;
 	dma.normal.current_word = 0;
 	dma.normal.address = 0;
+}
+
+/* --- the savestate's part ------------------------------------------------
+ * The registers are in the EE's and the IOP's hardware memory, which a
+ * state has. The FIFOs and the DMA's progress were not in it: a state
+ * taken with words waiting - a PS1 game's picture on its way to the GS -
+ * was loaded with the FIFOs as the machine had them, empty in a fresh
+ * one and a frame ahead under run-ahead, so words were lost or sent
+ * twice. */
+static void pgif_put32(u8* p, u32 v) { memcpy(p, &v, 4); }
+static u32 pgif_get32(const u8* p) { u32 v; memcpy(&v, p, 4); return v; }
+
+/* a FIFO's words, oldest first, then zeros to its length */
+static void pgif_fifo_save(const struct ringBuf_t* rb, u8* dst, u32 length)
+{
+	const u32 count = (rb->count > 0 && rb->size > 0) ? (u32)rb->count : 0;
+	const u32 tail  = rb->size > 0 ? (u32)rb->tail % (u32)rb->size : 0;
+	const u32 first = count < (u32)rb->size - tail ? count : (u32)rb->size - tail;
+
+	if (count)
+	{
+		memcpy(dst, rb->buf + tail, (size_t)first * 4u);
+		memcpy(dst + (size_t)first * 4u, rb->buf, (size_t)(count - first) * 4u);
+	}
+	memset(dst + (size_t)count * 4u, 0, (size_t)(length - count) * 4u);
+}
+
+static void pgif_fifo_load(struct ringBuf_t* rb, const u8* src, u32 count)
+{
+	if (count > (u32)rb->size)
+		count = (u32)rb->size;
+	memcpy(rb->buf, src, (size_t)count * 4u);
+	rb->tail  = 0;
+	rb->head  = (int)(count % (u32)rb->size);
+	rb->count = (int)count;
+}
+
+void pgifStateSave(u8* dst)
+{
+	u8* const cmd = dst + PGIF_STATE_WORDS * 4u;
+	u8* const dat = cmd + PGIF_STATE_CMD_FIFO * 4u;
+
+	memset(dst, 0, PGIF_STATE_WORDS * 4u);
+	pgif_put32(dst +  0, old_gp0_value);
+	pgif_put32(dst +  4, rb_gp1.count > 0 ? (u32)rb_gp1.count : 0);
+	pgif_put32(dst +  8, rb_gp0.count > 0 ? (u32)rb_gp0.count : 0);
+	pgif_put32(dst + 12, (dma.state.ll_active ? 1u : 0u) | (dma.state.to_gpu_active ? 2u : 0u)
+		| (dma.state.to_iop_active ? 4u : 0u));
+	pgif_put32(dst + 16, dma.ll_dma.data_read_address);
+	pgif_put32(dst + 20, dma.ll_dma.total_words);
+	pgif_put32(dst + 24, dma.ll_dma.current_word);
+	pgif_put32(dst + 28, dma.ll_dma.next_address);
+	pgif_put32(dst + 32, dma.normal.total_words);
+	pgif_put32(dst + 36, dma.normal.current_word);
+	pgif_put32(dst + 40, dma.normal.address);
+	pgif_fifo_save(&rb_gp1, cmd, PGIF_STATE_CMD_FIFO);
+	pgif_fifo_save(&rb_gp0, dat, PGIF_STATE_DAT_FIFO);
+}
+
+void pgifStateLoad(const u8* src)
+{
+	const u8* const cmd = src + PGIF_STATE_WORDS * 4u;
+	const u8* const dat = cmd + PGIF_STATE_CMD_FIFO * 4u;
+	const u32 flags     = pgif_get32(src + 12);
+
+	rb_gp1.buf  = pgif_gp1_buffer;
+	rb_gp1.size = PGIF_CMD_RB_SIZE;
+	rb_gp0.buf  = pgif_gp0_buffer;
+	rb_gp0.size = PGIF_DAT_RB_SIZE;
+
+	old_gp0_value = pgif_get32(src + 0);
+	pgif_fifo_load(&rb_gp1, cmd, pgif_get32(src + 4));
+	pgif_fifo_load(&rb_gp0, dat, pgif_get32(src + 8));
+	dma.state.ll_active          = (flags & 1u) != 0;
+	dma.state.to_gpu_active      = (flags & 2u) != 0;
+	dma.state.to_iop_active      = (flags & 4u) != 0;
+	dma.ll_dma.data_read_address = pgif_get32(src + 16);
+	dma.ll_dma.total_words       = pgif_get32(src + 20);
+	dma.ll_dma.current_word      = pgif_get32(src + 24);
+	dma.ll_dma.next_address      = pgif_get32(src + 28);
+	dma.normal.total_words       = pgif_get32(src + 32);
+	dma.normal.current_word      = pgif_get32(src + 36);
+	dma.normal.address           = pgif_get32(src + 40);
 }
 
 /* Interrupt-related (IOP, EE and DMA): */

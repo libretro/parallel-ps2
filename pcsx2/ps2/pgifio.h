@@ -35,6 +35,19 @@ extern void psxDma2GpuW(u32 addr, u32 data);
 
 extern void pgifInit(void);
 
+/* What a savestate keeps of the bridge to the PS1 GPU (pgif.c): the two
+ * FIFOs the IOP's GPU writes wait in for the PS1 driver, the DMA in
+ * flight, and the last word written. A fixed size: the data FIFO at
+ * its whole length. */
+#define PGIF_STATE_WORDS    16u
+#define PGIF_STATE_CMD_FIFO 0x8u
+#define PGIF_STATE_DAT_FIFO 0x20000u
+#define PGIF_STATE_SIZE     ((PGIF_STATE_WORDS + PGIF_STATE_CMD_FIFO + PGIF_STATE_DAT_FIFO) * 4u)
+/* Writes PGIF_STATE_SIZE bytes at dst. */
+extern void pgifStateSave(u8* dst);
+/* Takes what pgifStateSave wrote. */
+extern void pgifStateLoad(const u8* src);
+
 extern void PGIFw(int addr, u32 data);
 extern u32 PGIFr(int addr);
 

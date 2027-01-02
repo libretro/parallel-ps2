@@ -8,6 +8,7 @@
 #include "../pcsx2/IopBios.h"
 #include "../pcsx2/IPU/ipu_decode_state.h"
 #include "../pcsx2/Mdec.h"
+#include "../pcsx2/ps2/pgifio.h"
 
 /* Room for the queued audio a state carries: the pending frame's, at
  * most 960 stereo samples, and what the EE mixed after its vsync before
@@ -15,7 +16,7 @@
  * not taking audio, and then the oldest is kept. */
 #define STATE_EXT_AUDIO   16384
 
-#define STATE_EXT_VERSION 5
+#define STATE_EXT_VERSION 6
 #define STATE_EXT_MAGIC   "LRPS2EXT"
 
 /* Offsets into the block. Every value is a 32-bit word in the host's
@@ -46,7 +47,11 @@
  * once for a whole movie, so a state taken during one played on grey
  * without them. */
 #define EXT_MDEC          (EXT_DISPLAY + 12)
-#define EXT_FOOTER        (EXT_MDEC + MDEC_STATE_SIZE)
+#define EXT_V5_SIZE       (EXT_MDEC + MDEC_STATE_SIZE + 16)
+/* Version 6 appends the bridge to the PS1 GPU (ps2/pgifio.h): the words a
+ * PS1 game's GPU writes wait in, and the DMA in flight. */
+#define EXT_PGIF          (EXT_MDEC + MDEC_STATE_SIZE)
+#define EXT_FOOTER        (EXT_PGIF + PGIF_STATE_SIZE)
 #define EXT_SIZE          (EXT_FOOTER + 16)
 
 static uint32_t display_layout[3];
@@ -73,10 +78,12 @@ void state_ext_write(void *dst)
 	uint32_t before_mark;
 	size_t   audio;
 
-	/* (the decoder writes every byte of its part itself) */
+	/* (the decoder and the PS1 GPU's bridge write every byte of their
+	 * parts themselves) */
 	memset(p, 0, EXT_MDEC);
 	memset(p + EXT_FOOTER, 0, EXT_SIZE - EXT_FOOTER);
 	mdecStateSave(p + EXT_MDEC);
+	pgifStateSave(p + EXT_PGIF);
 	memcpy(p + EXT_REGS, mtgs_pending.regs, sizeof(mtgs_pending.regs));
 	audio = audio_queue_save(p + EXT_AUDIO, STATE_EXT_AUDIO,
 			mtgs_pending.audio_mark, &before_mark);
@@ -114,6 +121,7 @@ static const unsigned char *state_ext_find(const void *state, size_t size)
        (version == 2 && stored_size == EXT_V2_SIZE) ||
        (version == 3 && (stored_size == EXT_V3_SIZE || stored_size == EXT_RR5_V3_SIZE)) ||
        (version == 4 && stored_size == EXT_V4_SIZE) ||
+       (version == 5 && stored_size == EXT_V5_SIZE) ||
        (version == STATE_EXT_VERSION && stored_size == EXT_SIZE)) ||
   size < stored_size)
   return NULL;
@@ -195,4 +203,7 @@ void state_ext_read(const void *state, size_t size)
 	 * loading one always did) */
 	if (get32((const unsigned char*)state + size - 12) >= 5)
 		mdecStateLoad(p + EXT_MDEC);
+	/* (and one from before version 6 the PS1 GPU's bridge) */
+	if (get32((const unsigned char*)state + size - 12) >= 6)
+		pgifStateLoad(p + EXT_PGIF);
 }

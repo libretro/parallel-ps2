@@ -104,6 +104,51 @@ int main(void)
 	to_gpu(1u, 1, 0x10000, "an amount of 0: 0x10000 blocks of one word");
 	to_gpu(0x123u, 0, 0x123, "sync mode 0: the count alone");
 
+	/* A savestate in the middle of a transfer to the GPU: the words
+	 * waiting and the channel's progress come back with it, so the rest
+	 * arrives as it would have - into a machine that has since been
+	 * reset and has sent something else. (The registers are in the EE's
+	 * and the IOP's hardware memory, which a state has: kept here too.) */
+	{
+		static u8 room[PGIF_STATE_SIZE + 64], again[PGIF_STATE_SIZE + 64];
+		static u8 ee_hw[sizeof(eeHw)], iop_hw[sizeof(iopHw)];
+		static u32 first[400], rest_a[400], rest_b[400];
+		u32 n0, na, nb, same = 1;
+
+		pgifInit();
+		for (i = 0; i < RAM_WORDS; i++)
+			ram[i] = 0xC0DE0000u + i;
+		psxDma2GpuW(PGPU_DMA_MADR, 0x00010000);
+		psxDma2GpuW(PGPU_DMA_BCR, 16u | (20u << 16));
+		psxDma2GpuW(PGPU_DMA_CHCR, 0x01000001u | (1u << 9));
+		n0 = drain(first, 100);
+		memset(room, 0x5a, sizeof(room));
+		pgifStateSave(room + 32);
+		memcpy(ee_hw, eeHw, sizeof(eeHw));
+		memcpy(iop_hw, iopHw, sizeof(iopHw));
+		for (i = 0; i < 32; i++)
+			CHECK(room[i] == 0x5a && room[32 + PGIF_STATE_SIZE + i] == 0x5a, "a save wrote outside its room");
+		na = drain(rest_a, 400);
+
+		pgifInit();
+		psxDma2GpuW(PGPU_DMA_MADR, 0x00030000);
+		psxDma2GpuW(PGPU_DMA_BCR, 16u | (3u << 16));
+		psxDma2GpuW(PGPU_DMA_CHCR, 0x01000001u | (1u << 9));
+		drain(rest_b, 10);
+
+		memcpy(eeHw, ee_hw, sizeof(eeHw));
+		memcpy(iopHw, iop_hw, sizeof(iopHw));
+		pgifStateLoad(room + 32);
+		memset(again, 0x5a, sizeof(again));
+		pgifStateSave(again + 32);
+		CHECK(!memcmp(room, again, sizeof(room)), "a save of a loaded state is not the state");
+		nb = drain(rest_b, 400);
+		for (i = 0; i < na && i < nb; i++)
+			same &= rest_a[i] == rest_b[i];
+		CHECK(n0 >= 100 && n0 + na == 320 && nb == na && same, "the rest of a transfer differs after a save and a load");
+		CHECK(!(psxDma2GpuR(PGPU_DMA_CHCR) & 0x01000000u), "after a load: the channel is idle when the transfer ends");
+	}
+
 	/* back from the GPU: the driver writes quadwords, the channel stores them */
 	pgifInit();
 	memset(ram, 0, sizeof(ram));
