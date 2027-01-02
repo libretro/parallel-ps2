@@ -105,12 +105,16 @@ int main(void)
   state.idx = 0;
   EmuConfig.GS.VesaVblankMilliHz = 90000;
   CHECK(rcntFreeze(&state));
+  /* (the rate is taken once the GS registers are loaded too: here there
+   * are none to load) */
+  rcntStateLoaded();
   CHECK(gsVideoMode == GS_VIDEOMODE_VESA);
   CHECK(GetVerticalFrequencyMilliHz() == 90000);
   CHECK(counters[0].rate == 6242);
   state.idx = 0;
   EmuConfig.GS.VesaVblankMilliHz = 0;
   CHECK(rcntFreeze(&state));
+  rcntStateLoaded();
   CHECK(GetVerticalFrequencyMilliHz() == 60000);
   CHECK(counters[0].rate == 9362);
  }

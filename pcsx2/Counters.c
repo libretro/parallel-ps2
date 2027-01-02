@@ -1029,12 +1029,8 @@ bool rcntFreeze(SaveStateBase *s)
 	{
 		int i;
 
-		/* The vertical blank's timing came back as the state had it. A
-		 * state made at another rate (the framerate setting, or a patch
-		 * that runs the blank at its own) takes the rate in use now;
-		 * with the same rate this changes nothing. */
-		UpdateVSyncRate(false);
-
+		/* (the vertical blank's rate is looked at again once the GS
+		 * registers it follows are back: rcntStateLoaded) */
 		/* rate is a divisor -- rcntRcount and the update path all divide
 		 * the elapsed cycles by it -- and it is never written directly,
 		 * only derived from the mode register's clock source. Restoring
@@ -1059,6 +1055,23 @@ bool rcntFreeze(SaveStateBase *s)
 	}
 
 	return SaveState_IsOkay(s);
+}
+
+/* After a state's GS registers are loaded. The vertical blank's timing
+ * came back as the state had it. A state made at another rate (the
+ * framerate setting, or a patch that runs the blank at its own) takes
+ * the rate in use now; with the same rate this changes nothing.
+ *
+ * The rate follows the GS's SMODE1 and SYNCV (interlaced or not), which
+ * the state loads after the counters. This used to run as the counters
+ * loaded, so it read those registers as the machine had them before the
+ * load: a state of a non-interlaced game loaded into a machine that had
+ * not set that mode (a fresh one, or another game's) was given the
+ * interlaced rate, and ran on at another speed than the machine it was
+ * saved from - a PS1 game's movie did not keep the pace it had. */
+void rcntStateLoaded(void)
+{
+	UpdateVSyncRate(false);
 }
 
 /* Re-seed the pre-init counter timing once the disc region is known.

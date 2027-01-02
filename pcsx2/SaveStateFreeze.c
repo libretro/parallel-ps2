@@ -100,6 +100,10 @@ bool SaveState_FreezeInternals(SaveStateBase *s)
 
 	okay = rcntFreeze(s);
 	okay = okay && gsFreeze(s);
+	/* (the counters' vertical rate, now that the registers it follows
+	 * are the state's) */
+	if (okay && SaveState_IsLoading(s))
+		rcntStateLoaded();
 	okay = okay && vuMicroFreeze(s);
 #ifndef ARCH_ARM64
 	okay = okay && vuJITFreeze(s);	/* no VU JIT state to (de)serialise on arm64 */
