@@ -85,7 +85,10 @@ typedef struct cdrStruct
 	u8 Irq;
 	u32 eCycle;
 
-	char Unused[4087];
+	/* Bytes of the sector left at pTransfer: what the data register and
+	 * the DMA may still take (out of Unused, so the block keeps its size) */
+	u32 TransferRemaining;
+	char Unused[4083];
 } cdrStruct;
 
 extern cdrStruct cdr;
@@ -97,7 +100,7 @@ u8 cdrRead0(void);
 u8 cdrRead1(void);
 u8 cdrRead2(void);
 u8 cdrRead3(void);
-void setPs1CDVDSpeed(int speed);
+void setPs1CDVDSpeed(void);
 void cdrWrite0(u8 rt);
 void cdrWrite1(u8 rt);
 void cdrWrite2(u8 rt);

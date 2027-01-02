@@ -128,6 +128,7 @@ static INLINE void StartReading(u32 type)
 	cdr.StatP &= ~STATUS_ERROR;
 	cdr.FirstSector = 1;
 	cdr.Readed = 0xff;
+	cdr.TransferRemaining = 0;
 	AddIrqQueue(READ_ACK, sectorSeekReadDelay);
 	sectorSeekReadDelay = shortSectorSeekReadDelay;
 }
@@ -554,6 +555,7 @@ void cdrReadInterrupt(void)
 	if (cdr.RErr == -1)
 	{
 		memset(cdr.Transfer, 0, sizeof(cdr.Transfer));
+		cdr.TransferRemaining = 0;
 		cdr.Stat   = DiskError;
 		cdr.StatP |= STATUS_ERROR;
 		cdr.Result[0] = cdr.StatP;
@@ -578,6 +580,7 @@ void cdrReadInterrupt(void)
 	}
 
 	cdr.Readed = 0;
+	cdr.TransferRemaining = 0;
 
 	if ((cdr.Transfer[4 + 2] & 0x80) && (cdr.Mode & 0x2))
 	{ /* EOF */
@@ -640,9 +643,12 @@ void cdrWrite0(u8 rt)
 	}
 }
 
-void setPs1CDVDSpeed(int speed)
+/* One sector's time at single speed, 75 a second: the read interrupts
+ * halve it for double speed (Setmode bit 7). The PS2 drive's own speed
+ * for the disc, up to 24x, has no part in a PS1 game's reads. */
+void setPs1CDVDSpeed(void)
 {
-	cdReadTime = (PSXCLK / (75 * speed));
+	cdReadTime = PSXCLK / 75;
 }
 
 u8 cdrRead1(void)
@@ -810,7 +816,7 @@ void cdrWrite1(u8 rt)
 				cdvd.DiscType = CDVD_TYPE_PSCDDA;
 			}
 
-			setPs1CDVDSpeed(cdvd.Speed);
+			setPs1CDVDSpeed();
 			AddIrqQueue(cdr.Cmd, 0x800);
 			break;
 
@@ -895,11 +901,36 @@ void cdrWrite1(u8 rt)
 		iopIntcIrq(2);
 }
 
+/* The part of a sector a read hands over, by Setmode bits 4-5: the
+ * 2048 data bytes or the 2328 after the subheader, both past the 12 of
+ * header and subheader, or all 2340 (Transfer holds the sector without
+ * its sync) */
+static u32 cdr_transfer_start(int mode)
+{
+	return (mode & 0x20) ? 0u : 12u;
+}
+
+static u32 cdr_transfer_length(int mode)
+{
+	switch (mode & 0x30)
+	{
+		case 0x00:
+			return 2048;
+		case 0x10:
+			return 2328;
+		default:
+			return 2340;
+	}
+}
+
 u8 cdrRead2(void)
 {
-	if (cdr.Readed == 0)
+	/* (nothing latched, or the sector read out: zero, not what lies
+	 * past it) */
+	if (cdr.Readed == 0 || cdr.TransferRemaining == 0)
 		return 0;
 
+	cdr.TransferRemaining--;
 	return *cdr.pTransfer++;
 }
 
@@ -969,15 +1000,8 @@ void cdrWrite3(u8 rt)
 		cdr.Readed = 1;
 		cdr.pTransfer = cdr.Transfer;
 
-		switch (cdr.Mode & 0x30)
-		{
-			case 0x10:
-			case 0x00:
-				cdr.pTransfer += 12;
-				break;
-			default:
-				break;
-		}
+		cdr.pTransfer        += cdr_transfer_start(cdr.Mode);
+		cdr.TransferRemaining = cdr_transfer_length(cdr.Mode);
 	}
 }
 
@@ -992,10 +1016,20 @@ void psxDma3(u32 madr, u32 bcr, u32 chcr)
 			if (cdr.Readed == 0)
 				break;
 
+			/* No more than the sector has left, and none of it past
+			 * the end of IOP memory */
 			cdsize = (bcr & 0xffff) * 4;
-			memcpy(&iopMem->Main[madr & (ps2_exposed_iop_ram - 1)], cdr.pTransfer, cdsize);
-			psxCpu->Clear(madr, cdsize / 4);
-			cdr.pTransfer += cdsize;
+			if (cdsize > cdr.TransferRemaining)
+				cdsize = cdr.TransferRemaining;
+			if (cdsize > ps2_exposed_iop_ram - (madr & (ps2_exposed_iop_ram - 1)))
+				cdsize = ps2_exposed_iop_ram - (madr & (ps2_exposed_iop_ram - 1));
+			if (cdsize != 0)
+			{
+				memcpy(&iopMem->Main[madr & (ps2_exposed_iop_ram - 1)], cdr.pTransfer, cdsize);
+				psxCpu->Clear(madr, cdsize / 4);
+				cdr.pTransfer         += cdsize;
+				cdr.TransferRemaining -= cdsize;
+			}
 
 			break;
 		case 0x41000200:
@@ -1061,6 +1095,24 @@ bool cdrFreeze(SaveStateBase *s)
 		if (off > sizeof(cdr.Transfer))
 			off = 0;
 		cdr.pTransfer = cdr.Transfer + off;
+
+		/* What is left of the sector follows from where pTransfer is:
+		 * a state from before the count has none, and one that puts
+		 * the pointer outside the sector's data has nothing to read. */
+		{
+			const size_t start  = cdr_transfer_start(cdr.Mode);
+			const size_t length = cdr_transfer_length(cdr.Mode);
+
+			if (cdr.Readed == 1 && off >= start && off <= start + length)
+				cdr.TransferRemaining = (u32)(start + length - off);
+			else
+			{
+				cdr.pTransfer         = cdr.Transfer;
+				cdr.TransferRemaining = 0;
+				if (cdr.Readed == 1)
+					cdr.Readed = 0;
+			}
+		}
 	}
 
 	return SaveState_IsOkay(s);

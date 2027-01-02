@@ -580,7 +580,7 @@ static __fi void hw_write32(const u32 page, u32 mem, u32 value)
 						psxReset();
 						PSXCLK =  33868800;
 						SPU2_Reset(true);
-						setPs1CDVDSpeed(cdvd.Speed);
+						setPs1CDVDSpeed();
 						psxHu32(0x1f801450) = 0x8;
 						psxHu32(0x1f801078) = 1;
 						psxRegs.cycle = cycle;
