@@ -98,6 +98,11 @@ scan_alp 2917ccc5
 scan_ct16s 20401145
 scan_fade 44a3cac5
 scan_off_bgcolor d1239dc5
+scan_mask_one_near 7c54c8f6
+scan_mask_one_far 7c54c8f6
+scan_mask_one_above 7c54c8f6
+scan_alp0_over 2917ccc5
+scan_alp0_alone 2917ccc5
 scan_field 2917ccc5
 scan_noninterlaced 66544cc5
 scan_src_alpha 2917ccc5

@@ -57,6 +57,7 @@ static char s_system_dir[1024];
 static const char* s_opt_threads = "0";
 static const char* s_opt_scale   = "1";
 static const char* s_opt_deinterlace = "Automatic";
+static const char* s_opt_offsets = "disabled";
 static unsigned s_frames;
 static unsigned s_drawn;
 /* A case may ask for more frames, and for a savestate taken after them
@@ -192,6 +193,7 @@ static bool sl_environment(unsigned cmd, void* data)
 			else if (!strcmp(var->key, "pcsx2_sw_renderer_threads")) var->value = s_opt_threads;
 			else if (!strcmp(var->key, "pcsx2_upscale_multiplier")) var->value = s_opt_scale;
 			else if (!strcmp(var->key, "pcsx2_deinterlace_mode")) var->value = s_opt_deinterlace;
+			else if (!strcmp(var->key, "pcsx2_pcrtc_screen_offsets")) var->value = s_opt_offsets;
 			else if (!strcmp(var->key, "pcsx2_fastmem"))  var->value = getenv("SWDRAW_FASTMEM");
 			return var->value != NULL;
 		case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
@@ -272,6 +274,7 @@ static unsigned      s_pmode = 0xFF25u;    /* RC1, alpha FF */
 static unsigned      s_disp_psm;           /* DISPFB1's (and 2's) format */
 static unsigned      s_circuit2;           /* DISPFB2 and DISPLAY2 as 1's */
 static unsigned      s_disp2_fbp;          /* DISPFB2's base, in 2048-word pages */
+static unsigned      s_disp2_dy_add;       /* DISPLAY2's DY, lines below DISPLAY1's */
 static unsigned      s_fade_step;          /* PMODE.ALP grows by this every vsync, when set */
 /* The kicks from s_loop_kick on run again for as long as the frames do,
  * the word at quadword s_bump_qw in RAM one higher each round, when
@@ -1320,6 +1323,18 @@ static void case_scan_src_alpha(void) { points_ntsc(); s_pmode = 0x0007u; s_circ
 static void case_scan_ct16s(void) { points_ntsc(); s_disp_psm = 0xA; }
 /* Both circuits off: the screen is the background colour (R 0x20, G 0x40,
  * B 0x80), not what was shown last and not nothing. */
+/* Circuit 1 blended by ALP at ALP 0, over circuit 2, eight lines below
+ * it: circuit 1 shows nothing, so the picture is the one circuit 2
+ * makes alone (scan_alp0_alone), where it is put and all. */
+static void scan_alp0(unsigned pmode)
+{
+	points_ntsc();
+	s_pmode        = pmode;
+	s_circuit2     = 1;
+	s_disp2_dy_add = 8;
+}
+static void case_scan_alp0_over(void)  { scan_alp0(0x0027u); } /* EN1 EN2, MMOD = ALP, ALP 0 */
+static void case_scan_alp0_alone(void) { scan_alp0(0x0026u); } /* EN2 */
 static void case_scan_off_bgcolor(void) { points_ntsc(); s_display_off = 1; s_bgcolor = 0x804020ul; }
 /* Circuit 1 over an empty circuit 2 by PMODE.ALP, which steps through
  * every value as the frames run: a fade. */
@@ -2392,6 +2407,58 @@ static void interlace_fade(unsigned smode2)
 }
 static void case_interlace_frame_fade(void) { interlace_fade(1); }
 static void case_interlace_field_fade(void) { interlace_fade(3); }
+
+/* SCANMSK, on one circuit: every frame the screen is drawn in one colour
+ * and then, with the even lines masked, in another, one of three in
+ * turn (no field is the one two before it, which is what the adaptive
+ * deinterlacer compares): the lines alternate and the fields differ, as
+ * a game drawing a field a frame does. Circuit 2 is off, with a DISPLAY2
+ * that starts a line below circuit 1's (near), on it (far) or a line
+ * above (above): a circuit that is off has no say, and all three are
+ * the one picture. (One line apart is how a game that blends two fields
+ * in the merge sets two circuits, both on.) */
+static void scan_mask_one(unsigned dy_add)
+{
+	static const unsigned second[3] = { 0x802040C0u, 0x8020C040u, 0x80C0C0C0u };
+	unsigned f, first;
+	s_smode1_hi = 0x7;                                     /* NTSC */
+	s_smode1_lo = 0x40834504u;
+	for (f = 0; f < 3; f++)
+	{
+		first = s_qw_count;
+		qw(16 | 0x8000u, 0x10000000u, 0xEu, 0);            /* A+D, NLOOP 16, EOP */
+		qw(1, 0, GS_PRMODECONT, 0);
+		qw(1u << 16, 0, GS_FRAME_1, 0);                    /* FBP 0, FBW 1, PSMCT32 */
+		qw(0, 1, GS_ZBUF_1, 0);                            /* ZMSK */
+		qw((1u << 16) | (1u << 17), 0, GS_TEST_1, 0);      /* ZTE, ZTST always */
+		qw(0, 0, GS_XYOFFSET, 0);
+		qw(63u << 16, 31u << 16, GS_SCISSOR, 0);
+		qw(0, 0, 0x22, 0);                                 /* SCANMSK: none */
+		qw(6, 0, GS_PRIM, 0);                              /* sprite */
+		qw(0x80C02040u, 0x3f800000u, GS_RGBAQ, 0);
+		qw(0, 0, GS_XYZ2, 0);
+		qw((unsigned)XY(64, 32), 0, GS_XYZ2, 0);
+		qw(2, 0, 0x22, 0);                                 /* SCANMSK: not the even lines */
+		qw(second[f], 0x3f800000u, GS_RGBAQ, 0);
+		qw(0, 0, GS_XYZ2, 0);
+		qw((unsigned)XY(64, 32), 0, GS_XYZ2, 0);
+		s_bump_qw = s_qw_count;
+		qw(0, 0, 0x7F, 0);                                 /* NOP, the word the loop bumps */
+		kick(first, s_qw_count - first, 1);
+	}
+	s_loop         = 1;
+	s_loop_kick    = 0;
+	s_syncv_hi     = 0x00C78006u;                          /* NTSC; VFP odd, so the field flips */
+	s_syncv_lo     = 0x01A01801u;
+	s_pmode        = 0xFF21u;                              /* EN1 alone */
+	s_circuit2     = 1;
+	s_disp2_dy_add = dy_add;
+	s_opt_offsets  = "enabled";                            /* each circuit where its DISPLAY puts it */
+	s_run_frames   = 30;
+}
+static void case_scan_mask_one_near(void) { scan_mask_one(1); }
+static void case_scan_mask_one_far(void)  { scan_mask_one(0); }
+static void case_scan_mask_one_above(void) { scan_mask_one(0u - 1u); }
 
 /* The fades run ahead. Field mode on Automatic is the adaptive
  * deinterlacer, which reads the last four fields; frame mode on Automatic
@@ -4479,6 +4546,11 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "scan_src_alpha",  case_scan_src_alpha, "1" },
 	{ "scan_ct16s",      case_scan_ct16s,    "1" },
 	{ "scan_off_bgcolor", case_scan_off_bgcolor, "1" },
+	{ "scan_alp0_over",  case_scan_alp0_over,  "1" },
+	{ "scan_alp0_alone", case_scan_alp0_alone, "1" },
+	{ "scan_mask_one_near", case_scan_mask_one_near, "1" },
+	{ "scan_mask_one_far",  case_scan_mask_one_far,  "1" },
+	{ "scan_mask_one_above", case_scan_mask_one_above, "1" },
 	{ "scan_fade",       case_scan_fade,     "1" },
 	{ "uv_huge",         case_uv_huge,       "1" },
 	{ "fb_wrap",         case_fb_wrap,       "1" },
@@ -4592,7 +4664,7 @@ static int sl_write_bios(const char* path)
 		{
 			pc = sl_emit_store64(rom, pc, 8, 0x90, 0, s_disp2_fbp | (s_disp_fbw << 9) | (s_disp_psm << 15)); /* DISPFB2 */
 			pc = sl_emit_store64(rom, pc, 8, 0xA0, s_disp_dw | (s_disp_dh << 12), /* DISPLAY2        */
-				s_disp_dx | (s_disp_dy << 12) | (s_disp_magh << 23));
+				s_disp_dx | ((s_disp_dy + s_disp2_dy_add) << 12) | (s_disp_magh << 23));
 		}
 	}
 	/* Copy the quadwords: t3 = ROM source, t4 = RAM destination, t6 = words. */
