@@ -18,8 +18,27 @@ bool RefPresent::Merge(int field)
 	PCRTCDisplays.EnableDisplays(m_regs->PMODE, m_regs->SMODE2, isReallyInterlaced());
 	PCRTCDisplays.CheckSameSource();
 
+	/* Both circuits off: the background colour over the video mode's
+	 * picture (it was "return false", nothing presented; changed on
+	 * purpose together with GSPresent.c). */
 	if (!PCRTCDisplays.PCRTCDisplays[0].enabled && !PCRTCDisplays.PCRTCDisplays[1].enabled)
-		return false;
+	{
+		const GSVector2i res = PCRTCDisplays.GetResolution();
+		fs = GSVector2i(static_cast<int>(static_cast<float>(res.x) * GetUpscaleMultiplier()),
+			static_cast<int>(static_cast<float>(res.y) * GetUpscaleMultiplier()));
+		if (fs.x <= 0 || fs.y <= 0)
+			return false;
+		s_n++;
+		m_real_size = GSVector2i(fs.x, fs.y);
+		m_vr_merge_tex = NULL;
+		const u32 bg = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
+		GSVector4 src_gs_read[2] = {GSVector4::zero(), GSVector4::zero()};
+		GSVector4 dst[3] = {GSVector4::zero(), GSVector4::zero(), GSVector4::zero()};
+		g_gs_device->Merge(tex, src_gs_read, dst, fs, m_regs->PMODE, m_regs->EXTBUF, bg);
+		if (m_scanmask_used)
+			m_scanmask_used--;
+		return true;
+	}
 
 	// Need to do this here, if the user has Anti-Blur enabled, these offsets can get wiped out/changed.
 	const bool game_deinterlacing = (m_regs->DISP[0].DISPFB.DBY != PCRTCDisplays.PCRTCDisplays[0].prevFramebufferReg.DBY) !=

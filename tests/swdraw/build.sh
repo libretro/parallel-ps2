@@ -67,7 +67,7 @@ CASES="aa1_band_edges aa1_small aa1_triangle aa1_triangle_2x aa1_line aa1_line_2
 	feedback_chain feedback_own_pixel feedback_runs \
 	ram_code_rewind ram_code_reset \
 	clut_lines clut_lines_ramps clut_scales date_mid_scene gif_split interlace_field_fade interlace_frame_fade \
-	readback_one_target readback_two_targets reset_readback reset_readback_one scan_alp scan_ct16s scan_fade \
+	readback_one_target readback_two_targets reset_readback reset_readback_one scan_alp scan_ct16s scan_fade scan_off_bgcolor \
 	scan_field scan_noninterlaced scan_src_alpha sibling_key_after_clut step_depth step_gradients step_gradients_2x \
 	step_lines step_sprites stream_clamped stream_ct24_aem stream_ct32 stream_frame16 stream_t8 stream_t8_flat \
 	stream_target_corners t4_many_palettes t4_small_palettes t4_palettes_rewrite texture_alternate texture_wide_stride tlb_store \

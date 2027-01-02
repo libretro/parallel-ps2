@@ -95,8 +95,29 @@ bool gs_present_merge(gs_present* p, int field)
 	gs_pcrtc_enable_displays(pc, regs->PMODE, regs->SMODE2, gs_regs_really_interlaced(regs));
 	gs_pcrtc_check_same_source(pc);
 
+	/* Both circuits off: the GS still scans out, and what it puts out is
+	 * the background colour, over the whole of the video mode's picture.
+	 * (It used to present nothing, which left the last picture up: a
+	 * game that turns the display off showed its last frame frozen.) */
 	if (!disp[0].enabled && !disp[1].enabled)
-		return false;
+	{
+		resolution = gs_pcrtc_resolution(pc);
+		mult       = p->ops->get_upscale_multiplier ? p->ops->get_upscale_multiplier(p->gs) : 1.0f;
+		fs.x       = (int)((float)resolution.x * mult);
+		fs.y       = (int)((float)resolution.y * mult);
+		/* (no video mode yet: nothing to scan out) */
+		if (fs.x <= 0 || fs.y <= 0)
+			return false;
+
+		(*p->draw_n)++;
+		p->real_size    = fs;
+		p->vr_merge_tex = NULL;
+		c = (regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | ((u32)regs->PMODE.ALP << 24);
+		gs_device_merge(dev, tex, src_gs_read, dst, fs.x, fs.y, &regs->PMODE, &regs->EXTBUF, c);
+		if (scanmask_used)
+			(*p->scanmask_used)--;
+		return true;
+	}
 
 	/* Before anti-blur can change the offsets: one circuit's read moved
 	 * and not the other's is the game deinterlacing itself */

@@ -252,7 +252,15 @@ gs_point gs_pcrtc_resolution(const gs_pcrtc* p)
 	if (!GSConfig.PCRTCOffsets)
 	{
 		gs_recti s;
-		if (d[0].enabled && d[1].enabled)
+		/* (neither: the video mode's whole picture, which the background
+		 * colour fills) */
+		if (!d[0].enabled && !d[1].enabled)
+		{
+			s.x = s.y = 0;
+			s.z = off->x;
+			s.w = off->y << (full_height ? 1 : 0);
+		}
+		else if (d[0].enabled && d[1].enabled)
 			s = gs_rect_union(&d[0].displayRect, &d[1].displayRect);
 		else if (d[0].enabled)
 			s = d[0].displayRect;

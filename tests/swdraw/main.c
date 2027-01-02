@@ -267,6 +267,7 @@ static unsigned      s_disp_dw = 2559, s_disp_dx = 636, s_disp_dy = 50, s_disp_m
 static unsigned      s_smode2   = 1;       /* interlaced */
 static unsigned      s_smode1_hi, s_smode1_lo; /* SMODE1, written when set */
 static unsigned      s_display_off;        /* PMODE 0, DISPFB1 and DISPLAY1 left unset */
+static unsigned long s_bgcolor;            /* BGCOLOR, when not zero */
 static unsigned      s_pmode = 0xFF25u;    /* RC1, alpha FF */
 static unsigned      s_disp_psm;           /* DISPFB1's (and 2's) format */
 static unsigned      s_circuit2;           /* DISPFB2 and DISPLAY2 as 1's */
@@ -1317,6 +1318,9 @@ static void case_scan_noninterlaced(void) { points_ntsc(); s_smode2 = 0; }
 static void case_scan_alp(void) { points_ntsc(); s_pmode = 0x8027u; s_circuit2 = 1; }  /* EN1 EN2, ALP 0x80 */
 static void case_scan_src_alpha(void) { points_ntsc(); s_pmode = 0x0007u; s_circuit2 = 1; } /* EN1 EN2, MMOD 0 */
 static void case_scan_ct16s(void) { points_ntsc(); s_disp_psm = 0xA; }
+/* Both circuits off: the screen is the background colour (R 0x20, G 0x40,
+ * B 0x80), not what was shown last and not nothing. */
+static void case_scan_off_bgcolor(void) { points_ntsc(); s_display_off = 1; s_bgcolor = 0x804020ul; }
 /* Circuit 1 over an empty circuit 2 by PMODE.ALP, which steps through
  * every value as the frames run: a fade. */
 static void case_scan_fade(void)
@@ -4474,6 +4478,7 @@ static const struct { const char* name; void (*build)(void); const char* scale; 
 	{ "scan_alp",        case_scan_alp,      "1" },
 	{ "scan_src_alpha",  case_scan_src_alpha, "1" },
 	{ "scan_ct16s",      case_scan_ct16s,    "1" },
+	{ "scan_off_bgcolor", case_scan_off_bgcolor, "1" },
 	{ "scan_fade",       case_scan_fade,     "1" },
 	{ "uv_huge",         case_uv_huge,       "1" },
 	{ "fb_wrap",         case_fb_wrap,       "1" },
@@ -4576,6 +4581,8 @@ static int sl_write_bios(const char* path)
 	if (s_syncv_hi || s_syncv_lo)
 		pc = sl_emit_store64(rom, pc, 8, 0x60, s_syncv_hi, s_syncv_lo); /* SYNCV               */
 	pc = sl_emit_store64(rom, pc, 8, 0x20, 0, s_smode2);             /* SMODE2                  */
+	if (s_bgcolor)
+		pc = sl_emit_store64(rom, pc, 8, 0xE0, 0, s_bgcolor);        /* BGCOLOR                 */
 	if (!s_display_off)
 	{
 		pc = sl_emit_store64(rom, pc, 8, 0x70, 0, (s_disp_fbw << 9) | (s_disp_psm << 15)); /* DISPFB1 */

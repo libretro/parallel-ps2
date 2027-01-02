@@ -234,9 +234,10 @@ if [ -n "$want" ]; then
 	[ $run -gt 16 ] && printf '  %s: the same picture in 16 runs on one rasterizer thread\n' $c
 fi
 
-# A frame with nothing to show is one dupe: the present hands it over and
-# the device hands nothing more, where it handed a second (the harness
-# fails on two video_cb calls in a retro_run). No display is set up here.
+# No display is set up here: the frame is the background colour, drawn
+# into the frontend's framebuffer (not whichever was bound last) and
+# handed over once (the harness fails on two video_cb calls in a
+# retro_run, and on a GL error).
 rm -rf "$WORK/gl"
 mkdir -p "$WORK/gl"
 "$WORK/swdraw$EXE" --bios "$WORK/split_clear_no_display.bin" split_clear_no_display > /dev/null

@@ -64,7 +64,7 @@ move_width_change 51c033c5
 frame_on_depth32 1ca39dc5
 depth_states 495acdc5
 shuffle_left_of_offset 7ca39dc5
-split_clear_no_display 00000000
+split_clear_no_display 30e41dc5
 frame_low 7bdd7b88
 frame_low_odd 56fb4d31
 frame_low_odd_2x 208d0684
@@ -92,11 +92,12 @@ interlace_field_fade a8a4d3f3
 interlace_frame_fade 3c2da1a9
 readback_one_target 44b39dc5
 readback_two_targets dc119dc5
-reset_readback 1ca39dc5
-reset_readback_one 1ca39dc5
+reset_readback 30e41dc5
+reset_readback_one 30e41dc5
 scan_alp 2917ccc5
 scan_ct16s 20401145
 scan_fade 44a3cac5
+scan_off_bgcolor d1239dc5
 scan_field 2917ccc5
 scan_noninterlaced 66544cc5
 scan_src_alpha 2917ccc5
