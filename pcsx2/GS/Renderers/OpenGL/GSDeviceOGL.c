@@ -432,7 +432,8 @@ static void gl_commit_clear(gs_device_gl* dev, gs_texture* t, bool use_write_fbo
 		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,
 			(t->m_type == GS_TEXTYPE_RENDER_TARGET) ? GL_COLOR_ATTACHMENT0 : gl_ds_attachment(dev), GL_TEXTURE_2D,
 			0, 0);
-		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_gl_state.fbo);
+		/* (0 is the frontend's framebuffer, which has a name of its own) */
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_gl_state.fbo ? g_gl_state.fbo : GL_DEFAULT_FRAMEBUFFER);
 	}
 }
 
@@ -1365,7 +1366,11 @@ static int gl_dev_begin_present(gs_device* d, bool frame_skip)
 	if (frame_skip)
 		return GS_PRESENT_FRAME_SKIPPED;
 
-	gl_set_fbo(dev, 0);
+	/* The frontend's framebuffer, bound here whatever was bound last: a
+	 * frame that drew nothing of its own (the background colour alone)
+	 * left the state at 0 with something else bound. */
+	g_gl_state.fbo = 0;
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GL_DEFAULT_FRAMEBUFFER);
 	gl_set_color_mask_key(0xF);
 
 	glDisable(GL_SCISSOR_TEST);
