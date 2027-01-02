@@ -105,7 +105,9 @@ bool RefPresent::Merge(int field)
 	GSVector4 dst[3] = {GSVector4::zero(), GSVector4::zero(), GSVector4::zero()};
 
 	// Use offset for bob deinterlacing always, extra offset added later for FFMD mode.
-	const bool scanmask_frame = m_scanmask_used && abs(PCRTCDisplays.PCRTCDisplays[0].displayRect.y - PCRTCDisplays.PCRTCDisplays[1].displayRect.y) != 1;
+	// (a circuit that is off is not one of two a line apart: changed on purpose together with GSPresent.c)
+	const bool both_enabled = PCRTCDisplays.PCRTCDisplays[0].enabled && PCRTCDisplays.PCRTCDisplays[1].enabled;
+	const bool scanmask_frame = m_scanmask_used && (!both_enabled || abs(PCRTCDisplays.PCRTCDisplays[0].displayRect.y - PCRTCDisplays.PCRTCDisplays[1].displayRect.y) != 1);
 	int field2 = 0;
 	int mode = 3; // If the game is manually deinterlacing then we need to bob (if we want to get away with no deinterlacing).
 	bool is_bob = GSConfig.InterlaceMode == GS_INTERLACE_BOB_TFF || GSConfig.InterlaceMode == GS_INTERLACE_BOB_BFF;
@@ -151,7 +153,7 @@ bool RefPresent::Merge(int field)
 		 * interlace takes each line's rows from the field that drew it. */
 		float interlace_offset = 0.0f;
 		// Scanmask frame offsets. It's gross, I'm sorry but it sucks.
-		if (m_scanmask_used)
+		if (m_scanmask_used && both_enabled)
 		{
 			int displayIntOffset = PCRTCDisplays.PCRTCDisplays[i].displayRect.y - PCRTCDisplays.PCRTCDisplays[1 - i].displayRect.y;
 

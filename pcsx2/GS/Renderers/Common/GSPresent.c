@@ -78,7 +78,7 @@ bool gs_present_merge(gs_present* p, int field)
 	int y_offset[3];
 	gs_rectf src_gs_read[2];
 	gs_rectf dst[3];
-	bool game_deinterlacing, scanmask_frame, is_bob;
+	bool game_deinterlacing, scanmask_frame, is_bob, both_enabled;
 	int field2, mode, i;
 	gs_point resolution, fs;
 	float mult;
@@ -174,8 +174,12 @@ bool gs_present_merge(gs_present* p, int field)
 
 	(*p->draw_n)++;
 
-	/* Bob always offsets; FFMD adds its own later */
-	scanmask_frame = scanmask_used && abs(disp[0].displayRect.y - disp[1].displayRect.y) != 1;
+	/* Bob always offsets; FFMD adds its own later. Two circuits a line
+	 * apart are two fields the merge blends; a circuit that is off is
+	 * not one of two, wherever its DISPLAY would put it. */
+	both_enabled   = disp[0].enabled && disp[1].enabled;
+	scanmask_frame = scanmask_used &&
+		(!both_enabled || abs(disp[0].displayRect.y - disp[1].displayRect.y) != 1);
 	field2         = 0;
 	mode           = 3; /* a game deinterlacing itself is bobbed */
 	is_bob         = GSConfig.InterlaceMode == GS_INTERLACE_BOB_TFF || GSConfig.InterlaceMode == GS_INTERLACE_BOB_BFF;
@@ -230,7 +234,7 @@ bool gs_present_merge(gs_present* p, int field)
 
 		/* (a half-height field is not offset here for the weave: the
 		 * interlace takes each line's rows from the field that drew it) */
-		if (scanmask_used)
+		if (scanmask_used && both_enabled)
 		{
 			int off = disp[i].displayRect.y - disp[1 - i].displayRect.y;
 
