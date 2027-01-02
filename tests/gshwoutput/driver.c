@@ -276,6 +276,194 @@ void gs_pcrtc_remove_framebuffer_offset(gs_pcrtc* p, int display)
 }
 
 /* --- sides --------------------------------------------------------------- */
+/* --- PS1 mode's 24-bit picture -------------------------------------------
+ * A pretend texture that maps or refuses to, with a pitch wider than its
+ * rows, and a pretend read that gives every pixel a value of where in
+ * local memory it is: the picture returned has to hold, pixel for pixel,
+ * what the display's rectangle holds, at scale one, in a texture made
+ * only when the size changes, and nothing written outside it. */
+typedef struct hwo_g24_tex
+{
+	gs_texture base;
+	u8* bits;
+	int pitch;
+	int maps;
+} hwo_g24_tex;
+static int s_g24_made, s_g24_freed, s_g24_reads, s_g24_bad, s_g24_updates;
+static u32 g24_value(int x, int y) { return 0x80000000u | ((u32)(y & 0xfff) << 12) | (u32)(x & 0xfff); }
+static void g24_free(gs_texture* t)
+{
+	free(((hwo_g24_tex*)t)->bits - 64);
+	free(t);
+	s_g24_freed++;
+}
+static int g24_update(gs_texture* t, const gs_texture_rect* r, const void* data, int pitch, int layer)
+{
+	hwo_g24_tex* const g = (hwo_g24_tex*)t;
+	int y;
+	(void)layer;
+	if (r->left != 0 || r->right != t->m_size.x || r->top < 0 || r->bottom > t->m_size.y || r->top >= r->bottom)
+	{
+		s_g24_bad++;
+		return 0;
+	}
+	for (y = r->top; y < r->bottom; y++)
+		memcpy(g->bits + (size_t)y * g->pitch, (const u8*)data + (size_t)(y - r->top) * pitch, (size_t)t->m_size.x * 4);
+	s_g24_updates++;
+	return 1;
+}
+static int g24_map(gs_texture* t, gs_texture_map* m, const gs_texture_rect* r, int layer)
+{
+	hwo_g24_tex* const g = (hwo_g24_tex*)t;
+	(void)layer;
+	if (!g->maps)
+		return 0;
+	if (r->left != 0 || r->top != 0 || r->right != t->m_size.x || r->bottom != t->m_size.y)
+		s_g24_bad++;
+	m->bits  = g->bits;
+	m->pitch = g->pitch;
+	return 1;
+}
+static void g24_unmap(gs_texture* t) { (void)t; }
+static const gs_texture_ops s_g24_ops = {g24_free, g24_update, g24_map, g24_unmap, NULL};
+static int s_g24_maps;
+bool gs_device_resize_render_target(gs_device* dev, gs_texture** t, int w, int h, bool preserve_contents, bool recycle,
+	bool defer_destroy)
+{
+	hwo_g24_tex* g;
+	(void)dev; (void)recycle; (void)defer_destroy;
+	if (preserve_contents)
+		s_g24_bad++;
+	if (*t && (*t)->m_size.x == w && (*t)->m_size.y == h)
+		return true;
+	if (*t)
+		(*t)->m_ops->free(*t);
+	g = (hwo_g24_tex*)calloc(1, sizeof(*g));
+	g->base.m_ops    = &s_g24_ops;
+	g->base.m_size.x = w;
+	g->base.m_size.y = h;
+	g->pitch         = w * 4 + 64;
+	g->maps          = s_g24_maps;
+	/* (guard bytes before and after, and between the rows) */
+	g->bits = (u8*)malloc((size_t)g->pitch * (size_t)h + 128) + 64;
+	memset(g->bits - 64, 0xA5, (size_t)g->pitch * (size_t)h + 128);
+	*t = &g->base;
+	s_g24_made++;
+	return true;
+}
+static void g24_rtx(gs_local_memory* mem, const gs_offset* off, const int* r, u8* dst, int dstpitch, const GIFRegTEXA* TEXA)
+{
+	int x, y;
+	(void)mem; (void)off;
+	s_g24_reads++;
+	if ((r[0] & 15) || (r[2] & 15) || (r[1] & 7) || (r[3] & 7) || r[0] >= r[2] || r[1] >= r[3] || r[2] > 2048 || r[3] > 2048
+		|| TEXA->TA0 != 0x80 || dstpitch < (r[2] - r[0]) * 4)
+		s_g24_bad++;
+	for (y = r[1]; y < r[3]; y++)
+		for (x = r[0]; x < r[2]; x++)
+		{
+			const u32 v = g24_value(x, y);
+			memcpy(dst + (size_t)(y - r[1]) * dstpitch + (size_t)(x - r[0]) * 4, &v, 4);
+		}
+}
+static u32 g24_check(gs_renderer_hw* r)
+{
+	static const int cases[][5] = {
+		/* FBW, rect x, rect y, height, maps */
+		{5, 0, 0, 240, 1}, {5, 0, 240, 240, 0}, {5, 0, 240, 224, 1}, {10, 0, 16, 480, 1}, {10, 0, 16, 480, 0},
+		{5, 16, 8, 227, 1}, {5, 16, 8, 227, 0}, {6, 37, 13, 5, 1}, {6, 37, 13, 5, 0}, {16, 0, 0, 512, 1},
+		{5, 0, 0, 240, 1}, {5, 0, 0, 240, 1}};
+	u32 fails = 0, c;
+	int made_before;
+
+	gs_lm_psm_table[PSGPU24].rtx = g24_rtx;
+	for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+	{
+		gs_pcrtc_display* const d = &r->gs.PCRTCDisplays.PCRTCDisplays[0];
+		const int w = cases[c][0] * 64, h = cases[c][3];
+		const int ox = cases[c][1] & ~15, oy = cases[c][2] & ~7;
+		float scale = -1.0f;
+		int y_offset = -7, x, y, wrong = 0;
+		hwo_g24_tex* g;
+		GS_TC_TEX* ret;
+
+		memset(&r->gs.PCRTCDisplays, 0, sizeof(r->gs.PCRTCDisplays));
+		d->FBP = 0;
+		d->FBW = cases[c][0];
+		d->PSM = PSGPU24;
+		d->framebufferRect.x = cases[c][1];
+		d->framebufferRect.y = cases[c][2];
+		d->framebufferRect.z = cases[c][1] + w;
+		d->framebufferRect.w = cases[c][2] + h;
+		s_fb_size[1].x = w;
+		s_fb_size[1].y = h;
+		s_rm_fbp = s_rm_x = 0;
+		s_g24_maps  = cases[c][4];
+		made_before = s_g24_made;
+		/* (a texture that maps differently is another backend's: start over) */
+		if (r->hw.m_gpu24_tex && ((hwo_g24_tex*)r->hw.m_gpu24_tex)->maps != s_g24_maps)
+			gs_hw_gpu24_release(r);
+		ret = gs_hw_get_output(r, 0, &scale, &y_offset);
+		g   = (hwo_g24_tex*)ret;
+		/* (and the display's rectangle is left counted from the texture's
+		 * first texel, the block it starts in) */
+		if (!ret || (gs_texture*)ret != r->hw.m_gpu24_tex || scale != 1.0f || y_offset != -7
+			|| g->base.m_size.x != w || g->base.m_size.y != h
+			|| d->framebufferRect.x != cases[c][1] - ox || d->framebufferRect.y != cases[c][2] - oy
+			|| d->framebufferRect.z != cases[c][1] - ox + w || d->framebufferRect.w != cases[c][2] - oy + h)
+		{
+			printf("FAIL 24-bit case %u: no picture, not at scale one, or its rectangle not from the texture's start\n", c);
+			fails++;
+			continue;
+		}
+		for (y = 0; y < h; y++)
+		{
+			for (x = 0; x < w; x++)
+			{
+				u32 v;
+				memcpy(&v, g->bits + (size_t)y * g->pitch + (size_t)x * 4, 4);
+				wrong += v != g24_value(ox + x, oy + y);
+			}
+			for (x = w * 4; x < g->pitch; x++)
+				wrong += g->bits[(size_t)y * g->pitch + x] != 0xA5;
+		}
+		for (x = 0; x < 64; x++)
+			wrong += g->bits[x - 64] != 0xA5 || g->bits[(size_t)g->pitch * h + x] != 0xA5;
+		/* the last case is the one before it again: nothing new made */
+		if (c >= 11 && s_g24_made != made_before)
+			wrong++;
+		if (wrong || s_g24_bad)
+		{
+			printf("FAIL 24-bit case %u: %d wrong, %d bad calls\n", c, wrong, s_g24_bad);
+			s_g24_bad = 0;
+			fails++;
+		}
+	}
+	/* a picture past 2048 is none */
+	{
+		gs_pcrtc_display* const d = &r->gs.PCRTCDisplays.PCRTCDisplays[0];
+		float scale = -1.0f;
+		int y_offset = -7;
+		d->framebufferRect.y = 2040;
+		d->framebufferRect.w = 2040 + 240;
+		if (gs_hw_get_output(r, 0, &scale, &y_offset))
+		{
+			printf("FAIL 24-bit: a picture past 2048\n");
+			fails++;
+		}
+	}
+	gs_hw_gpu24_release(r);
+	if (r->hw.m_gpu24_tex || r->hw.m_gpu24_row || s_g24_made != s_g24_freed)
+	{
+		printf("FAIL 24-bit: %d textures made, %d freed\n", s_g24_made, s_g24_freed);
+		fails++;
+	}
+	printf("%s: gshwoutput 24-bit, %d textures, %d reads, %d row uploads\n", fails ? "FAIL" : "PASS", s_g24_made, s_g24_reads,
+		s_g24_updates);
+	gs_lm_psm_table[PSGPU24].rtx = NULL;
+	return fails;
+}
+
 static void side_init(hwo_side* s)
 {
 	int i;
@@ -365,6 +553,8 @@ int main(int argc, char** argv)
 	s_tc.host.mem = s_mem;
 	side_init(&s_side[0]);
 	side_init(&s_side[1]);
+	s_cur = 0;
+	fails += g24_check(s_side[0].r);
 
 	for (seed = 1; seed <= n; seed++)
 	{

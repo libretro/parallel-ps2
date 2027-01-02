@@ -117,7 +117,13 @@ bool RefPresent::Merge(int field)
 		GSVector4 scale = GSVector4(tex_scale[i]);
 
 		// dst is the final destination rect with offset on the screen.
-		dst[i] = scale * GSVector4(GS_V4I(&curCircuit.displayRect));
+		/* (Not as it was: the screen is the display times the renderer's
+		 * upscale, and the C++ placed a picture by its own texture's scale,
+		 * which is the same number for every picture it had. PS1 mode's
+		 * 24-bit one is native under an upscaling renderer and has to fill
+		 * its place all the same.) */
+		const GSVector4 screen = GSVector4(GetUpscaleMultiplier());
+		dst[i] = screen * GSVector4(GS_V4I(&curCircuit.displayRect));
 
 		// src_gs_read is the size which we're really reading from GS memory.
 		src_gs_read[i] = ((GSVector4(GS_V4I(&curCircuit.framebufferRect)) + GSVector4(0, y_offset[i], 0, y_offset[i])) * scale) / GSVector4(tex[i]->GetSize()).xyxy();
@@ -133,8 +139,8 @@ bool RefPresent::Merge(int field)
 			if (displayIntOffset > 0)
 			{
 				displayIntOffset &= 1;
-				dst[i].y -= displayIntOffset * scale.y;
-				dst[i].w -= displayIntOffset * scale.y;
+				dst[i].y -= displayIntOffset * screen.y;
+				dst[i].w -= displayIntOffset * screen.y;
 				interlace_offset += displayIntOffset;
 			}
 		}

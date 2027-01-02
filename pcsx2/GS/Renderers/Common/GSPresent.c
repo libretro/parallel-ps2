@@ -177,6 +177,13 @@ bool gs_present_merge(gs_present* p, int field)
 		}
 	}
 
+	/* The screen is the display's size times the renderer's upscale; a
+	 * picture's own scale is how its texture maps to local memory. They
+	 * differ for one handed over at native size by an upscaling renderer
+	 * (PS1 mode's 24-bit picture), which then fills its place all the
+	 * same. */
+	mult = p->ops->get_upscale_multiplier ? p->ops->get_upscale_multiplier(p->gs) : 1.0f;
+
 	for (i = 0; i < 2; i++)
 	{
 		const gs_pcrtc_display* cc = &disp[i];
@@ -188,8 +195,8 @@ bool gs_present_merge(gs_present* p, int field)
 			continue;
 
 		/* where it goes on the screen */
-		gs_rectf_set(&dst[i], s * (float)cc->displayRect.x, s * (float)cc->displayRect.y,
-			s * (float)cc->displayRect.z, s * (float)cc->displayRect.w);
+		gs_rectf_set(&dst[i], mult * (float)cc->displayRect.x, mult * (float)cc->displayRect.y,
+			mult * (float)cc->displayRect.z, mult * (float)cc->displayRect.w);
 
 		/* what it reads of local memory, in the texture */
 		tw = (float)tex[i]->m_size.x;
@@ -209,8 +216,8 @@ bool gs_present_merge(gs_present* p, int field)
 			if (off > 0)
 			{
 				off &= 1;
-				dst[i].y -= (float)off * s;
-				dst[i].w -= (float)off * s;
+				dst[i].y -= (float)off * mult;
+				dst[i].w -= (float)off * mult;
 				interlace_offset += (float)off;
 			}
 		}
@@ -258,7 +265,6 @@ bool gs_present_merge(gs_present* p, int field)
 	}
 
 	resolution = gs_pcrtc_resolution(pc);
-	mult       = p->ops->get_upscale_multiplier ? p->ops->get_upscale_multiplier(p->gs) : 1.0f;
 	fs.x       = (int)((float)resolution.x * mult);
 	fs.y       = (int)((float)resolution.y * mult);
 

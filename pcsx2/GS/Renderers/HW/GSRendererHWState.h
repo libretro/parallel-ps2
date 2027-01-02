@@ -209,6 +209,12 @@ typedef bool (*gs_hw_sw_prim_render_fn)(struct gs_renderer_hw* r, bool invalidat
 
 typedef struct gs_hw_state
 {
+	/* PS1 mode: the texture its 24-bit picture is read into, and a block
+	 * row's room for the read (GSRendererHWOutput.c) */
+	struct gs_texture* m_gpu24_tex;
+	u8* m_gpu24_row;
+	size_t m_gpu24_row_size;
+
 	/* VR: the texture, scale and target base GetOutput returned for each
 	 * circuit (compared, never dereferenced), the depth buffer pairs, the
 	 * snapshot of one as it was at its age, the frame buffers' ages, and
@@ -611,6 +617,8 @@ void gs_hw_vsync(gs_renderer_hw* r, u32 field, bool registers_written, bool idle
 /* The picture of read circuit i (-1: the second's, merged), its scale
  * and how far down it starts; NULL where none */
 GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offset);
+/* PS1 mode's 24-bit picture: its texture and room given back */
+void gs_hw_gpu24_release(gs_renderer_hw* r);
 /* The picture the feedback write reads */
 GS_TC_TEX* gs_hw_get_feedback_output(gs_renderer_hw* r, float* scale);
 

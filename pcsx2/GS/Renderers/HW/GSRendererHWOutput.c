@@ -22,6 +22,7 @@
 
 #include "common/Pcsx2Defs.h"
 #include <string.h>
+#include <memalign.h>
 
 #include "GSRendererHWState.h"
 #include "GSTCCache.h"
@@ -133,6 +134,118 @@ void gs_hw_vsync(gs_renderer_hw* r, u32 field, bool registers_written, bool idle
 	r->hw.m_display_after_load = false;
 }
 
+/* --- the PS1 driver's 24-bit picture -------------------------------------- */
+
+extern gs_lm_psm gs_lm_psm_table[64];
+
+/* PSGPU24 is three bytes a pixel packed into 16-bit memory. Nothing draws
+ * in it - the PS1 driver uploads a movie's frame and points a circuit at
+ * it - so there is no target to find: the picture is read out of local
+ * memory, as the software renderer reads its own, from the block the
+ * display starts in, into a texture kept for it. Native size whatever the upscale (the merge takes each picture at
+ * its own scale), made when the display's size changes and not per frame,
+ * and read straight into its mapped memory where the backend maps it.
+ * Alpha is the display's 0x80. */
+void gs_hw_gpu24_release(gs_renderer_hw* r)
+{
+	gs_hw_state* const h = &r->hw;
+	if (h->m_gpu24_tex)
+		h->m_gpu24_tex->m_ops->free(h->m_gpu24_tex);
+	h->m_gpu24_tex = NULL;
+	memalign_free(h->m_gpu24_row);
+	h->m_gpu24_row      = NULL;
+	h->m_gpu24_row_size = 0;
+}
+
+static GS_TC_TEX* hwo_gpu24_output(gs_renderer_hw* r, gs_pcrtc_display* fb, int fb_h, float* scale)
+{
+	gs_hw_state* const h         = &r->hw;
+	gs_local_memory* const lm    = GS_STATE_LM(&r->gs);
+	const gs_psm_attr* const psm = &gs_psm[PSGPU24];
+	const int w                  = (int)fb->FBW * 64;
+	const int off_x              = (fb->framebufferRect.x & 0x7ff) & ~(psm->bs.x - 1);
+	const int off_y              = (fb->framebufferRect.y & 0x7ff) & ~(psm->bs.y - 1);
+	const int pitch              = w * 4;
+	const size_t row_size        = (size_t)pitch * (size_t)psm->bs.y;
+	const gs_offset off          = gs_offset_make(&psm->info, (u32)fb->FBP << 5, (u32)fb->FBW, PSGPU24);
+	gs_texture_rect rc;
+	gs_texture_map m;
+	GIFRegTEXA texa;
+	gs_texture* tex;
+	int rd[4], y0, y, mapped;
+
+	/* (a picture wrapping at 2048 is not one the PS1 driver's 1024 by 512
+	 * memory can hold) */
+	if (fb_h <= 0 || off_x + w > 2048 || off_y + fb_h > 2048)
+		return NULL;
+
+	if (row_size > h->m_gpu24_row_size)
+	{
+		memalign_free(h->m_gpu24_row);
+		h->m_gpu24_row      = (u8*)memalign_alloc(32, row_size);
+		h->m_gpu24_row_size = h->m_gpu24_row ? row_size : 0;
+		if (!h->m_gpu24_row)
+			return NULL;
+	}
+	if (!gs_device_resize_render_target(g_gs_device_c, &h->m_gpu24_tex, w, fb_h, false, false, false))
+		return NULL;
+	tex = h->m_gpu24_tex;
+
+	texa.U64 = 0;
+	texa.TA0 = 0x80;
+	texa.TA1 = 0x80;
+
+	rc.left   = 0;
+	rc.top    = 0;
+	rc.right  = w;
+	rc.bottom = fb_h;
+	mapped    = tex->m_ops->map(tex, &m, &rc, 0);
+
+	/* The read is by whole block rows: those the picture covers go
+	 * straight to the mapped texture, and the one it ends inside (or all
+	 * of them, for a texture that does not map) by way of a row's room. */
+	y0 = 0;
+	if (mapped)
+	{
+		y0 = (fb_h / psm->bs.y) * psm->bs.y;
+		if (y0 > 0)
+		{
+			rd[0] = off_x; rd[1] = off_y; rd[2] = off_x + w; rd[3] = off_y + y0;
+			gs_lm_psm_table[PSGPU24].rtx(lm, &off, rd, m.bits, m.pitch, &texa);
+		}
+	}
+	for (; y0 < fb_h; y0 += psm->bs.y)
+	{
+		const int rows = fb_h - y0 < psm->bs.y ? fb_h - y0 : psm->bs.y;
+		rd[0] = off_x; rd[1] = off_y + y0; rd[2] = off_x + w; rd[3] = off_y + y0 + psm->bs.y;
+		gs_lm_psm_table[PSGPU24].rtx(lm, &off, rd, h->m_gpu24_row, pitch, &texa);
+		if (mapped)
+		{
+			for (y = 0; y < rows; y++)
+				memcpy(m.bits + (size_t)(y0 + y) * m.pitch, h->m_gpu24_row + (size_t)y * pitch, (size_t)pitch);
+		}
+		else
+		{
+			rc.top    = y0;
+			rc.bottom = y0 + rows;
+			tex->m_ops->update(tex, &rc, h->m_gpu24_row, pitch, 0);
+		}
+	}
+	if (mapped)
+		tex->m_ops->unmap(tex);
+
+	/* The texture starts at the block the display starts in, where a
+	 * target's starts at its buffer's first row: what the merge reads of
+	 * it is the display's rectangle from there. */
+	fb->framebufferRect.x -= off_x;
+	fb->framebufferRect.z -= off_x;
+	fb->framebufferRect.y -= off_y;
+	fb->framebufferRect.w -= off_y;
+
+	*scale = 1.0f;
+	return (GS_TC_TEX*)tex;
+}
+
 /* --- what is shown ------------------------------------------------------- */
 
 GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offset)
@@ -160,6 +273,10 @@ GS_TC_TEX* gs_hw_get_output(gs_renderer_hw* r, int i, float* scale, int* y_offse
 	TEX0.PSM  = fb->PSM;
 
 	h->m_vr_output_tex[index] = NULL;
+
+	/* (PS1 mode: the one circuit it shows with) */
+	if (TEX0.PSM == PSGPU24)
+		return hwo_gpu24_output(r, fb, fb_size.y, scale);
 
 	sz[0] = fb_size.x;
 	sz[1] = fb_size.y;

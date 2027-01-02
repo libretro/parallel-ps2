@@ -44,7 +44,7 @@ void gs_hw_set_tc_offset(gs_renderer_hw* r)
 
 void gs_hw_destroy(gs_renderer_hw* r)
 {
-	(void)r;
+	gs_hw_gpu24_release(r);
 	gs_tc_remove_all(g_tc, true, true, true);
 }
 
