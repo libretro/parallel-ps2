@@ -49,7 +49,8 @@ void PSX_INT(IopEventId n, s32 ecycle)
 }
 void iopIntcIrq(uint irq) { (void)irq; }
 void psxDmaInterrupt(int n) { (void)n; }
-s32 DoCDVDreadTrack(u32 lsn, int mode) { (void)lsn; (void)mode; return 0; }
+static u32 asked_lsn = 0xffffffffu, asked_count;
+s32 DoCDVDreadTrack(u32 lsn, int mode) { (void)mode; asked_lsn = lsn; asked_count++; return 0; }
 static u8 sector[2352];
 s32 DoCDVDgetBuffer(u8* buffer) { memcpy(buffer, sector, sizeof(sector)); return 0; }
 
@@ -189,6 +190,33 @@ int main(void)
 		psxDma3(0x1000, 0xffff, 0x11000000);
 		CHECK(cdr.TransferRemaining == 0 && iopMem->Main[0x1000] == 0xCC,
 			"a state with the pointer outside the buffer and a count of its own reads nothing");
+
+		/* a read in flight: the sector it asked the disc for is asked for
+		 * again by a load (the disc's buffer is not the state's), the one
+		 * the drive is set to for a state from before the request was
+		 * kept, and none with no read going */
+		cdrReset();
+		cdr.Reading = 1;
+		cdr.RErr = 0;
+		cdr.SetSector[0] = 0; cdr.SetSector[1] = 2; cdr.SetSector[2] = 16; /* lsn 16 */
+		cdr.TrackRequested = 4242u + 1u;
+		s.is_saving = true;
+		cdrFreeze(&s);
+		s.is_saving = false;
+		cdrReset();
+		asked_count = 0;
+		cdrFreeze(&s);
+		CHECK(asked_count == 1 && asked_lsn == 4242u, "a load does not ask the disc for the read's sector again");
+		img->TrackRequested = 0;
+		cdrReset();
+		asked_count = 0;
+		cdrFreeze(&s);
+		CHECK(asked_count == 1 && asked_lsn == 16u, "a state without the request does not ask for the drive's sector");
+		img->Reading = 0;
+		cdrReset();
+		asked_count = 0;
+		cdrFreeze(&s);
+		CHECK(asked_count == 0, "a load with no read going asks the disc for a sector");
 	}
 
 	/* a sector's time */
@@ -207,6 +235,21 @@ int main(void)
 			printf("  (next sector in %d cycles, %d expected)\n", (int)read_cycles, (int)want);
 		CHECK(read_cycles == want, m ? "double speed: a sector every 1/150 s" : "single speed: a sector every 1/75 s");
 	}
+
+	/* after a load: the clock and the sector's time are the PS1's when the
+	 * loaded IOP registers say PS1 mode, whatever the machine had, and the
+	 * PS2's when they do not */
+	PSXCLK = 36864000;
+	cdrReset();
+	psxHu32(HW_ICFG) = 0x8;
+	cdrStateLoaded();
+	cdr.Reading = 1;
+	read_cycles = -1;
+	cdrReadInterrupt();
+	CHECK(PSXCLK == 33868800 && read_cycles == (s32)(33868800 / 75), "a PS1 mode state loaded into a PS2 mode machine keeps the PS2's clock");
+	psxHu32(HW_ICFG) = 0;
+	cdrStateLoaded();
+	CHECK(PSXCLK == 36864000, "a PS2 mode state loaded into a PS1 mode machine keeps the PS1's clock");
 
 	free(iopMem);
 	if (fails)

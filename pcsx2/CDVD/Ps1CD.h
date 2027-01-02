@@ -88,7 +88,11 @@ typedef struct cdrStruct
 	/* Bytes of the sector left at pTransfer: what the data register and
 	 * the DMA may still take (out of Unused, so the block keeps its size) */
 	u32 TransferRemaining;
-	char Unused[4083];
+	/* The sector asked of the disc and not yet taken, plus one; zero for
+	 * none (and in a state from before it was kept). A load asks for it
+	 * again: the disc's buffer is not the state's. */
+	u32 TrackRequested;
+	char Unused[4079];
 } cdrStruct;
 
 extern cdrStruct cdr;
@@ -101,6 +105,9 @@ u8 cdrRead1(void);
 u8 cdrRead2(void);
 u8 cdrRead3(void);
 void setPs1CDVDSpeed(void);
+/* The IOP's clock and a sector's time, from the mode the loaded IOP
+ * registers say it is in. */
+void cdrStateLoaded(void);
 void cdrWrite0(u8 rt);
 void cdrWrite1(u8 rt);
 void cdrWrite2(u8 rt);

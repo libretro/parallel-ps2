@@ -31,6 +31,7 @@
 #include "../pcsx2/ps2/BiosTools.h"
 #include "../pcsx2/CDVD/CDVD.h"
 #include "../pcsx2/CDVD/CDVD_host.h"
+#include "../pcsx2/CDVD/Ps1CD.h"
 #include "../pcsx2/CDVD/IsoFS/iso9660.h"
 #include "../pcsx2/USB/USB.h"
 #include "../pcsx2/USB/usb-eyetoy/eyetoy-frontend.h"
@@ -4224,6 +4225,8 @@ static bool state_read(const void* data, size_t size, bool keep_code)
 
 	USBStateRead(data, usb_end);
 	FWStateRead(data, fw_end);
+	/* (the IOP's clock follows the mode its registers, now loaded, say) */
+	cdrStateLoaded();
 	state_ext_read(data, full_size);
 	if (restore_ttt_cache && !cdvdRestoreTTTCache(ElfCRC))
 		return false;

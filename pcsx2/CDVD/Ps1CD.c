@@ -163,6 +163,7 @@ static void ReadTrack(void)
 	cdr.Prev[0] = itob(cdr.SetSector[0]);
 	cdr.Prev[1] = itob(cdr.SetSector[1]);
 	cdr.Prev[2] = itob(cdr.SetSector[2]);
+	cdr.TrackRequested = (u32)msf_to_lsn(cdr.SetSector) + 1u;
 	cdr.RErr = DoCDVDreadTrack(msf_to_lsn(cdr.SetSector), CDVD_MODE_2340);
 }
 
@@ -651,6 +652,28 @@ void setPs1CDVDSpeed(void)
 	cdReadTime = PSXCLK / 75;
 }
 
+/* After a state's IOP registers are loaded. The IOP's clock is not in a
+ * state: it is the PS2's until the EE switches the IOP to its PS1 mode
+ * (Hw.c, SBUS F240), which also sets a sector's time from it. A state
+ * taken in PS1 mode and loaded into a machine that had not made that
+ * switch - a fresh one - ran on with the PS2's clock and the reset
+ * drive's sector time, a tenth of the real one: the disc was read ten
+ * times too fast, and a movie ran ahead. ICFG's bit 3 is
+ * how the IOP's side knows the mode (R3000AInterpreter.c). */
+void cdrStateLoaded(void)
+{
+	if (psxHu32(HW_ICFG) & (1 << 3))
+	{
+		PSXCLK = 33868800;
+		setPs1CDVDSpeed();
+	}
+	else
+	{
+		PSXCLK     = 36864000;
+		cdReadTime = (PSXCLK / 1757) * BIAS;
+	}
+}
+
 u8 cdrRead1(void)
 {
 	if (cdr.ResultReady && cdr.Ctrl & 0x1)
@@ -1113,6 +1136,19 @@ bool cdrFreeze(SaveStateBase *s)
 					cdr.Readed = 0;
 			}
 		}
+
+		/* A read in flight has asked the disc for its next sector, and
+		 * takes it when the read's time is up. The disc's buffer is not
+		 * in the state - in the machine the state is loaded into it
+		 * holds another sector, or none - so the sector is asked for
+		 * again, as the PS2 drive's is (cdvdFreeze). Without this the
+		 * read took whatever was there, or failed and was tried again a
+		 * sector's time later. (A state from before the request was kept: the sector
+		 * the drive is set to, which is the one asked for in all but a
+		 * seek given during a read.) */
+		if (cdr.Reading && cdr.RErr == 0)
+			cdr.RErr = DoCDVDreadTrack(cdr.TrackRequested ? cdr.TrackRequested - 1u : (u32)msf_to_lsn(cdr.SetSector),
+				CDVD_MODE_2340);
 	}
 
 	return SaveState_IsOkay(s);
