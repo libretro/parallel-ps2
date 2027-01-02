@@ -557,7 +557,17 @@ static void processPgpuDma(void)
 	}
 	dma.normal.current_word = 0;
 	dma.normal.address      = dmaRegs.madr.address & 0x1FFFFFFF; /* Sould we allow whole range? Maybe for psx SPR? */
-	dma.normal.total_words  = dmaRegs.bcr.bit.block_amount ? dmaRegs.bcr.bit.block_amount : 0x10000;
+	/* Sync mode 1 moves block_size words block_amount times, an amount
+	 * of 0 being 0x10000; mode 0 takes the low half alone as a word
+	 * count, 0 being 0x10000 there. (The amount on its own, as this was
+	 * for a while, cut every transfer to a block's worth of blocks: an
+	 * image uploaded in 16-word blocks got a sixteenth of itself, and
+	 * the PS1 driver waited on the rest for good.) */
+	if (dmaRegs.chcr.bits.TSM == 0)
+		dma.normal.total_words = pgpuDmaBlockSize();
+	else
+		dma.normal.total_words = dmaRegs.bcr.bit.block_size
+			* (dmaRegs.bcr.bit.block_amount ? dmaRegs.bcr.bit.block_amount : 0x10000);
 
 	if (dmaRegs.chcr.bits.DIR) /* to gpu */
 	{
