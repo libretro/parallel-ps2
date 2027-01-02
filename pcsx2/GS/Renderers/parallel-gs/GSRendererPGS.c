@@ -617,6 +617,7 @@ static int pgs_freeze(pgs_backend *b, freezeData *data, int sizeonly)
 {
 	const u32 bytes = b->iface.vram_size;
 	const void *vram;
+	u32 transfer_xy[2];
 	if (!data || !pgs_save_state_size(b))
 		return -1;
 	if (sizeonly)
@@ -628,6 +629,10 @@ static int pgs_freeze(pgs_backend *b, freezeData *data, int sizeonly)
 	if (!data->data || data->size < pgs_save_state_size(b))
 		return -1;
 
+	/* (a transfer in flight: what has come of it goes to local memory,
+	 * and where it has got to into the state) */
+	pgs_gs_transfer_state_position(&b->iface, &transfer_xy[0], &transfer_xy[1]);
+
 	vram = pgs_gs_map_vram_read(&b->iface, 0, bytes);
 	if (!vram)
 		return -1;
@@ -636,6 +641,9 @@ static int pgs_freeze(pgs_backend *b, freezeData *data, int sizeonly)
 	 * (PGSState.c) */
 	pgs_state_write(data->data, gs_state_wire_version_for_memory(bytes), gs_state_header_size_for_memory(bytes), bytes,
 	                &b->iface.registers, vram, &b->iface.paths[0], b->iface.registers.internal_q);
+	/* the transfer's x and y: the registers' last eight bytes */
+	memcpy(data->data + gs_state_header_size_for_memory(bytes) + PGS_STATE_REGS_BYTES - sizeof(transfer_xy), transfer_xy,
+	       sizeof(transfer_xy));
 	return 0;
 }
 
@@ -644,6 +652,7 @@ static int pgs_defrost(pgs_backend *b, freezeData *data)
 	const u32 bytes = b->iface.vram_size;
 	const u8 *cur, *ptr;
 	u32 version;
+	u32 transfer_xy[2];
 
 	if (!data || !data->data || data->size <= 0)
 		return -1;
@@ -670,6 +679,7 @@ static int pgs_defrost(pgs_backend *b, freezeData *data)
 	/* The registers, local memory and the GIF paths (PGSState.c) */
 	pgs_state_read_regs(ptr, &b->iface.registers);
 	ptr += PGS_STATE_REGS_BYTES;
+	memcpy(transfer_xy, ptr - sizeof(transfer_xy), sizeof(transfer_xy));
 
 	/* Only the pages the state changes are written: an unchanged page
 	 * keeps its texture cache and super samples, and is not uploaded. */
@@ -690,6 +700,8 @@ static int pgs_defrost(pgs_backend *b, freezeData *data)
 	pgs_state_read_tail(ptr, &b->iface.paths[0], &b->iface.registers.internal_q);
 
 	pgs_gs_clobber_register_state(&b->iface);
+	/* (the transfer the state was taken in the middle of, in flight again) */
+	pgs_gs_transfer_state_resume(&b->iface, transfer_xy[0], transfer_xy[1]);
 	/* (run-ahead goes back a frame, to draw the same one) */
 	if (!GSSnapshotLoad)
 		pgs_frontend_upscaler_reset();

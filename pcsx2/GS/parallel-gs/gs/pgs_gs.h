@@ -516,6 +516,11 @@ void pgs_gs_update_optimized_gif_handler(pgs_gs *gs, uint32_t path);
 void pgs_gs_reset_vertex_queue(pgs_gs *gs);
 void pgs_gs_init_transfer(pgs_gs *gs);
 void pgs_gs_flush_pending_transfer(pgs_gs *gs, int keep_alive);
+/* A host-to-local transfer in flight across a savestate: where it has got
+ * to (what has come written to local memory first), and the transfer put
+ * back in flight from a loaded state's position, registers and memory. */
+void pgs_gs_transfer_state_position(pgs_gs *gs, uint32_t *x, uint32_t *y);
+void pgs_gs_transfer_state_resume(pgs_gs *gs, uint32_t x, uint32_t y);
 void pgs_gs_transfer_append(pgs_gs *gs, const uint64_t *payload, size_t count);
 size_t pgs_gs_transfer_payload_qwords(const pgs_gs *gs);
 void pgs_gs_handle_clut_upload(pgs_gs *gs, uint32_t ctx);

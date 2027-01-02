@@ -15,6 +15,7 @@
 #include "pgs_gs.h"
 #include "pgs_clut.h"
 #include "pgs_backbuffer.h"
+#include "shaders/swizzle_utils.h"
 #include "../Granite/util/logging.h"
 #include "../../GSMipTable.h"
 
@@ -989,6 +990,126 @@ void pgs_gs_init_transfer(pgs_gs *gs)
 		t->fifo_readback_bytes = required_bytes;
 		t->fifo_readback_pending = required_bytes != 0;
 	}
+}
+
+/* --- a transfer in flight across a savestate ---------------------------------------
+ * A state carries where a host-to-local transfer has got to (its next
+ * pixel, as the GS state file has had it from the start) and, in local
+ * memory, the pixels that came before. The words they came in are not in
+ * it, and a transfer here is written from its first word when the last
+ * has come: so a save writes what has come to local memory, and a load
+ * takes the words back out of it.
+ *
+ * Without this a state taken between two packets of a transfer, or
+ * between the transfer's start and its data, was loaded with no transfer
+ * in flight, or with this instance's (run-ahead loads the state it took
+ * a frame ago): the data that followed went nowhere and the picture kept
+ * what it had there. */
+
+/* Where the transfer in flight has got to, for a state: the next pixel
+ * it writes; past the rectangle's last row when there is none. What has
+ * come is written to local memory first. */
+void pgs_gs_transfer_state_position(pgs_gs *gs, uint32_t *x, uint32_t *y)
+{
+	pgs_gs_transfer *t = &gs->transfer_state;
+	const uint32_t w = (uint32_t)gs->registers.trxreg.desc.RRW, h = (uint32_t)gs->registers.trxreg.desc.RRH;
+	const uint32_t dsax = (uint32_t)gs->registers.trxpos.desc.DSAX, dsay = (uint32_t)gs->registers.trxpos.desc.DSAY;
+
+	*x = dsax;
+	*y = dsay + h;
+	if (!t->host_to_local_active || !w || !h)
+		return;
+	{
+		const uint32_t bpp = get_bits_per_pixel((uint32_t)t->copy.bitbltbuf.desc.DPSM);
+		const uint64_t bits = (uint64_t)pgs_gs_transfer_payload_qwords(gs) * 64u;
+		uint64_t pixels;
+
+		if (!bpp)
+			return;
+		pixels = bits / bpp;
+		if (pixels >= (uint64_t)w * h)
+			return;
+		if (pgs_gs_transfer_payload_qwords(gs) > t->last_flushed_qwords)
+			pgs_gs_flush_pending_transfer(gs, 1);
+		*x = dsax + (uint32_t)(pixels % w);
+		*y = dsay + (uint32_t)(pixels / w);
+	}
+}
+
+/* After a state's registers and local memory are loaded: the transfer
+ * it was taken in the middle of, at pixel @x, @y, in flight again, its
+ * words so far read out of local memory; none when the position is not
+ * inside the rectangle. Whatever this instance had in flight is not the
+ * state's and is dropped. (A transfer whose pixels are not whole words
+ * at the position - 24 bits a pixel, off a boundary - is not resumed:
+ * the part of a pixel that had come is not in the state.) */
+void pgs_gs_transfer_state_resume(pgs_gs *gs, uint32_t x, uint32_t y)
+{
+	pgs_gs_transfer *t = &gs->transfer_state;
+	uint32_t w, h, dsax, dsay, bpp, rows, qwords;
+	uint64_t pixels, bits;
+	pgs_page_rect rect;
+	uint64_t host_timeline;
+	void *mapped;
+
+	t->payload_qwords = 0;
+	if (t->ring)
+	{
+		pgs_renderer_upload_ring_end(&gs->renderer);
+		t->ring = NULL;
+		t->ring_qwords = 0;
+	}
+	t->direct = NULL;
+	t->direct_qwords = 0;
+	t->last_flushed_qwords = 0;
+	t->host_to_local_active = 0;
+	t->fifo_readback_pending = 0;
+
+	if (gs->registers.trxdir.desc.XDIR != HOST_TO_LOCAL)
+		return;
+	t->copy.trxdir.bits = gs->registers.trxdir.bits;
+	t->copy.trxreg.bits = gs->registers.trxreg.bits;
+	t->copy.trxpos.bits = gs->registers.trxpos.bits;
+	t->copy.bitbltbuf.bits = gs->registers.bitbltbuf.bits;
+	t->copy.needs_shadow_vram = 0;
+
+	w = (uint32_t)t->copy.trxreg.desc.RRW;
+	h = (uint32_t)t->copy.trxreg.desc.RRH;
+	dsax = (uint32_t)t->copy.trxpos.desc.DSAX;
+	dsay = (uint32_t)t->copy.trxpos.desc.DSAY;
+	bpp = get_bits_per_pixel((uint32_t)t->copy.bitbltbuf.desc.DPSM);
+	if (!w || !h || !bpp || x < dsax || x >= dsax + w || y < dsay || y >= dsay + h)
+		return;
+
+	pixels = (uint64_t)(y - dsay) * w + (x - dsax);
+	bits = pixels * bpp;
+	qwords = (uint32_t)(bits / 64u);
+	t->required_qwords = pgs_transfer_upload_qwords(t->copy.trxreg.bits, t->copy.bitbltbuf.bits);
+	if ((bits & 63u) || !t->required_qwords || qwords >= t->required_qwords
+		|| (size_t)t->required_qwords > t->payload_capacity)
+		return;
+
+	if (qwords)
+	{
+		rows = (uint32_t)((pixels + w - 1) / w);
+		rect = pgs_compute_page_rect(t->copy.bitbltbuf.desc.DBP, dsax, dsay, w, rows, t->copy.bitbltbuf.desc.DBW,
+		                             t->copy.bitbltbuf.desc.DPSM);
+		host_timeline = pgs_page_tracker_get_host_read_timeline(&gs->tracker, &rect);
+		if (host_timeline == UINT64_MAX)
+		{
+			host_timeline = pgs_page_tracker_mark_submission_timeline(&gs->tracker, PGS_FLUSH_REASON_HOST_ACCESS);
+			pgs_renderer_flush_submit(&gs->renderer, host_timeline);
+		}
+		pgs_renderer_wait_timeline(&gs->renderer, host_timeline);
+		mapped = pgs_renderer_begin_host_vram_access(&gs->renderer);
+		/* (whole rows, which the payload has room for: a transfer's own size) */
+		if (!pgs_vram_readback(t->payload, mapped, t->copy.bitbltbuf.desc.DPSM, t->copy.bitbltbuf.desc.DBP,
+		                       t->copy.bitbltbuf.desc.DBW, dsax, dsay, w, rows, gs->vram_size - 1))
+			return;
+	}
+	t->payload_qwords = qwords;
+	t->last_flushed_qwords = qwords;
+	t->host_to_local_active = 1;
 }
 
 /* --- local memory from the host ----------------------------------------------------- */
