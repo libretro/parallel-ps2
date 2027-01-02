@@ -16,6 +16,7 @@
  *   sample that keys the voices, and two writes before that sample key
  *   the voices of both (PCSX2/pcsx2 cf68d51): the second write used to
  *   replace the first's voices, and a read after the sample saw zero.
+ * - In PS1 mode a written repeat address holds past a loop-start block.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -298,6 +299,36 @@ static void check_key_regs(void)
 	}
 }
 
+/* PS1 mode: a voice's repeat address (1F801C0Eh + N * 10h), once the
+ * game writes it, is no longer moved by blocks with the loop-start
+ * flag, until the voice is keyed on again -- as the SPU2's own LSAX
+ * already behaves here. Unwritten, the flagged block sets it. */
+static void check_ps1_repeat_address(void)
+{
+	int pass, i;
+	for (pass = 0; pass < 2; pass++)
+	{
+		V_Voice* vc = &Cores[0].Voices[0];
+		reset();
+		psxRegs.cycle = 0;
+		TimeUpdate(0);
+		_spu2mem[0x3008] = (s16)(4 << 8); /* the second block: loop start */
+		vc->StartA = 0x3000;
+		vc->Pitch  = 0x1000;
+		SPU2write(0x1f9001A0u, 0x0001);
+		for (i = 0; i < 4; i++)
+			next_sample();
+		if (pass)
+			V_Core_WriteRegPS1(&Cores[0], 0x1c0e, 0x0700);
+		for (i = 0; i < 60; i++)
+			next_sample();
+		if (pass)
+			CHECK(vc->LoopStartA == 0x0700u * 4u + 0xc0000u, "PS1: a written repeat address holds past a loop-start block");
+		else
+			CHECK(vc->LoopStartA == 0x3008u, "PS1: unwritten, the loop-start block sets the repeat address");
+	}
+}
+
 int main(void)
 {
 	iopMem = (IopVM_MemoryAllocMess*)malloc(sizeof(*iopMem));
@@ -316,6 +347,7 @@ int main(void)
 	check_freeze_round_trip();
 	check_cache_generation();
 	check_key_regs();
+	check_ps1_repeat_address();
 	free(iopMem);
 	printf(failures ? "spu2 dmabounds: FAILED (%d)\n" : "spu2 dmabounds: ok\n", failures);
 	return failures != 0;

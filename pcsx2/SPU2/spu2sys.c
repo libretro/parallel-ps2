@@ -533,6 +533,10 @@ void V_Core_WriteRegPS1(V_Core *c, u32 mem, u16 value)
 				c->Voices[voice].ADSR.Value = value;
 				break;
 			case 0xe:
+				/* written, the repeat address holds: loop-start blocks
+				 * leave it until the next key on, as for the SPU2's
+				 * LSAX */
+				c->Voices[voice].LoopMode   = 1;
 				c->Voices[voice].LoopStartA = map_spu1to2(value);
 				break;
 			default:
