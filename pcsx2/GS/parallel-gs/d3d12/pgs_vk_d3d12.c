@@ -27,6 +27,7 @@
 #include "../gs/shaders/pgs_dxil_read_only.h"
 #include "../gs/shaders/pgs_dxil_analysis.inc"
 #include "../gs/shaders/pgs_dxil_copy_no16.inc"
+#include "../gs/shaders/pgs_dxil_gpu24.inc"
 #include "../Granite/util/logging.h"
 
 /* --- capacity: fixed when the device is opened -------------------------- */
@@ -1001,13 +1002,15 @@ static uint64_t pgs12_key_bytes(uint64_t key, const void *data, size_t size)
 
 /* --- shader modules -------------------------------------------------------- */
 
-/* The texture analysis' two modules and the VRAM copy without 16-bit
- * operations are not the bank's: numbered after it */
+/* The texture analysis' two modules, the VRAM copy without 16-bit
+ * operations and the circuit in PS1 mode's movie format are not the
+ * bank's: numbered after it */
 enum
 {
 	PGS12_MODULE_ANALYSIS = PGS_DXIL_MODULE_COUNT + 1,
 	PGS12_MODULE_ANALYSIS_NO16,
-	PGS12_MODULE_COPY_NO16
+	PGS12_MODULE_COPY_NO16,
+	PGS12_MODULE_GPU24
 };
 
 static unsigned pgs12_module_by_hash(uint64_t hash)
@@ -1019,6 +1022,8 @@ static unsigned pgs12_module_by_hash(uint64_t hash)
 		return PGS12_MODULE_ANALYSIS_NO16;
 	if (high == pgs_dxil_copy_no16_hash[0] && low == pgs_dxil_copy_no16_hash[1])
 		return PGS12_MODULE_COPY_NO16;
+	if (high == pgs_dxil_gpu24_hash[0] && low == pgs_dxil_gpu24_hash[1])
+		return PGS12_MODULE_GPU24;
 	return pgs_dxil_bank_module_by_hash(hash);
 }
 
@@ -1459,6 +1464,14 @@ static int pgs12_stage_code(const pgs12_device *d, const VkPipelineShaderStageCr
 		const int no16 = module == PGS12_MODULE_ANALYSIS_NO16;
 		code->pShaderBytecode = no16 ? pgs_dxil_sampler_feedback_nobda_no16 : pgs_dxil_sampler_feedback_nobda;
 		code->BytecodeLength = no16 ? PGS_DXIL_SAMPLER_FEEDBACK_NOBDA_NO16_SIZE : PGS_DXIL_SAMPLER_FEEDBACK_NOBDA_SIZE;
+		*key = pgs12_key_bytes(*key, (const uint8_t *)code->pShaderBytecode + 4, 16);
+		return 1;
+	}
+	if (module == PGS12_MODULE_GPU24)
+	{
+		/* (one module, with no constants to specialise) */
+		code->pShaderBytecode = pgs_dxil_gpu24;
+		code->BytecodeLength = PGS_DXIL_GPU24_SIZE;
 		*key = pgs12_key_bytes(*key, (const uint8_t *)code->pShaderBytecode + 4, 16);
 		return 1;
 	}

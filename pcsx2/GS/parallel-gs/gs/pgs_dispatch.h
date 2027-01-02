@@ -220,6 +220,9 @@ void pgs_dispatch_sample_crtc_circuit(const pgs_dispatch_ctx *ctx, struct granit
 	struct granite_program *promoted_program, const struct granite_image_handle *image, uint64_t dispfb,
 	const pgs_sampling_rect *rect, uint32_t super_samples, uint32_t scale_x_log2, uint32_t scale_y_log2,
 	int filtered, const struct granite_image_handle *promoted);
+void pgs_dispatch_sample_crtc_circuit_gpu24(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const struct granite_image_handle *image, uint64_t dispfb, const pgs_sampling_rect *rect, uint32_t super_samples,
+	uint32_t scale_x_log2, uint32_t scale_y_log2);
 
 /* The four @fields woven into @image at field @phase with @method, left
  * in @dst_layout for @dst_stage / @dst_access. */

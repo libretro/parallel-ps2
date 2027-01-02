@@ -87,6 +87,7 @@ vram_copy_nobda_no16|vram_copy.comp|compute|PGS_NO_16BIT PGS_NO_8BIT PGS_NO_BDA|
 ubershader_no16[0][0]|ubershader.comp|compute|PGS_NO_16BIT PGS_NO_8BIT|glslc
 ubershader_no16_noindex[0][0]|ubershader.comp|compute|PGS_NO_16BIT PGS_NO_8BIT PGS_NO_DESCRIPTOR_INDEXING|glslc
 sample_circuit_no16[0]|sample_circuit.frag|fragment|PGS_NO_16BIT PROMOTED=0|glslc
+sample_circuit_gpu24|sample_circuit_gpu24.frag|fragment||glslc
 EOF
 }
 

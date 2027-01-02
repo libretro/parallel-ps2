@@ -20,7 +20,11 @@
  * the shader forms (an average of two rows under the tent at the least
  * exact) is an exact 8-bit value.
  *
- *   pgs_scanout_exec sample_circuit.spv fullscreen.spv
+ *   pgs_scanout_exec sample_circuit.spv fullscreen.spv [sample_circuit_gpu24.spv]
+ *
+ * With the third module, the circuit in PSGPU24 (sample_circuit_gpu24.frag)
+ * is drawn over the same VRAM and held to the bytes its pixels are packed
+ * in.
  *
  * Needs a Vulkan device (llvmpipe does; no subgroup requirement, this is
  * a fragment shader). The code is C89; the Vulkan headers are not, hence
@@ -33,6 +37,8 @@
 #include <string.h>
 #include <vulkan/vulkan.h>
 #include "pgs_scanout_model.h"
+/* the shaders' address swizzle, as C */
+#include "shaders/swizzle_utils.h"
 
 #define VRAM_MASK 0xffffu
 #define VRAM_WORDS ((VRAM_MASK + 1) / 4)
@@ -43,9 +49,11 @@
 #define NATIVE_H 64
 #define MAX_OUT (NATIVE_W * 4 * NATIVE_H * 8)
 
+/* (vram_mask is sample_circuit_gpu24.frag's alone: the other shader's
+ * block ends before it) */
 struct push
 {
-   unsigned fbp, fbw, dbx, dby, phase, phase_stride;
+   unsigned fbp, fbw, dbx, dby, phase, phase_stride, vram_mask;
 };
 
 static VkInstance instance;
@@ -59,7 +67,10 @@ static VkDescriptorSetLayout ds_layout;
 static VkPipelineLayout pipe_layout;
 static VkDescriptorPool ds_pool;
 static VkDescriptorSet ds;
-static VkShaderModule frag_module, vert_module;
+static VkShaderModule frag_module, vert_module, gpu24_module;
+/* drawing with sample_circuit_gpu24.frag, and the display's origin then */
+static int gpu24_on;
+static unsigned gpu24_dbx, gpu24_dby;
 static VkBuffer vram_buf, read_buf;
 static VkDeviceMemory vram_mem, read_mem;
 static unsigned *vram;           /* mapped */
@@ -433,9 +444,10 @@ static void run_circuit(unsigned samples, unsigned sx, unsigned sy, int tent)
    stages[0].pName = "main";
    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-   stages[1].module = frag_module;
+   stages[1].module = gpu24_on ? gpu24_module : frag_module;
    stages[1].pName = "main";
-   stages[1].pSpecializationInfo = &spec;
+   /* (the 24-bit circuit has no constants to specialise) */
+   stages[1].pSpecializationInfo = gpu24_on ? NULL : &spec;
 
    memset(&vi, 0, sizeof(vi));
    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -515,6 +527,15 @@ static void run_circuit(unsigned samples, unsigned sx, unsigned sy, int tent)
    push.dby = 0;
    push.phase = 0;
    push.phase_stride = 1u | (sx << 16) | (sy << 20) | ((unsigned)(tent != 0) << 24);
+   push.vram_mask = VRAM_MASK;
+   if (gpu24_on)
+   {
+      /* as pgs_dispatch_sample_crtc_circuit_gpu24 packs it: bit 25 where
+       * the image is the scale larger than the display */
+      push.dbx = gpu24_dbx;
+      push.dby = gpu24_dby;
+      push.phase_stride = 1u | (sx << 16) | (sy << 20) | ((unsigned)(samples >= 4) << 25);
+   }
    vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
    vkCmdDraw(cmd, 3, 1, 0, 0);
    vkCmdEndRenderPass(cmd);
@@ -658,6 +679,44 @@ static unsigned count_mismatches(unsigned samples, unsigned sx, unsigned sy, int
    return bad;
 }
 
+/* PSGPU24, PS1 mode's movie format: pixel x of a row is bytes 3x..3x+2 of
+ * the row's halfwords, the halfwords where the 16-bit swizzle (the
+ * shaders' own, built here as C) puts them, alpha 0x80; an image the
+ * scale larger than the display repeats each pixel. */
+static unsigned gpu24_halfword(unsigned x, unsigned y)
+{
+   const unsigned a = swizzle_PS2(x, y, 0, FBW, PSMCT16, VRAM_MASK);
+   return (vram[a >> 1] >> ((a & 1u) * 16u)) & 0xffffu;
+}
+
+static unsigned gpu24_mismatches(unsigned samples, unsigned sx, unsigned sy, unsigned dbx, unsigned dby)
+{
+   const unsigned w = NATIVE_W << sx, h = NATIVE_H << sy;
+   unsigned x, y, bad = 0;
+
+   gpu24_on = 1;
+   gpu24_dbx = dbx;
+   gpu24_dby = dby;
+   run_circuit(samples, sx, sy, 0);
+   gpu24_on = 0;
+   for (y = 0; y < h; y++)
+      for (x = 0; x < w; x++)
+      {
+         const unsigned char *p = readback + (y * w + x) * 4;
+         const unsigned nx = samples >= 4 ? x >> sx : x, ny = (samples >= 4 ? y >> sy : y) + dby;
+         const unsigned first = dbx + ((nx * 3u) >> 1);
+         const unsigned lo = gpu24_halfword(first, ny), hi = gpu24_halfword(first + 1u, ny);
+         const unsigned rgb = (nx & 1u) ? ((lo >> 8) | (hi << 8)) & 0xffffffu : lo | ((hi & 0xffu) << 16);
+         if (p[0] != (rgb & 0xffu) || p[1] != ((rgb >> 8) & 0xffu) || p[2] != (rgb >> 16) || p[3] != 0x80)
+         {
+            if (!bad)
+               printf("  24-bit pixel %u,%u: %02x %02x %02x %02x, not %06x and 80\n", x, y, p[0], p[1], p[2], p[3], rgb);
+            bad++;
+         }
+      }
+   return bad;
+}
+
 int main(int argc, char **argv)
 {
    static const struct
@@ -675,9 +734,9 @@ int main(int argc, char **argv)
    unsigned x, y, i;
 
    (void)sample_point; /* the model's, for pgs_field_scanout */
-   if (argc != 3)
+   if (argc != 3 && argc != 4)
    {
-      fprintf(stderr, "usage: %s sample_circuit.spv fullscreen.spv\n", argv[0]);
+      fprintf(stderr, "usage: %s sample_circuit.spv fullscreen.spv [sample_circuit_gpu24.spv]\n", argv[0]);
       return 2;
    }
    if (!init_vulkan())
@@ -754,6 +813,26 @@ int main(int argc, char **argv)
             fail++;
          }
       }
+   }
+
+   /* The 24-bit circuit: native, with the display starting elsewhere, and
+    * into images two and four times the display. The sample layers'
+    * contents must not matter to it: only the first layer is read. */
+   if (argc == 4)
+   {
+      static const unsigned cases[][5] = {
+         { 1, 0, 0, 0, 0 }, { 1, 0, 0, 6, 9 }, { 2, 0, 0, 0, 0 }, { 4, 1, 1, 0, 0 }, { 16, 2, 2, 16, 3 }, { 32, 2, 3, 0, 0 }
+      };
+      gpu24_module = load_module(argv[3]);
+      for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+      {
+         const unsigned bad = gpu24_mismatches(cases[i][0], cases[i][1], cases[i][2], cases[i][3], cases[i][4]);
+         printf("  24-bit, %2u samples at %u,%u from %u,%u: %s\n", cases[i][0], cases[i][1], cases[i][2], cases[i][3],
+                cases[i][4], bad ? "MISMATCH" : "ok");
+         fail += bad != 0;
+      }
+      vkDeviceWaitIdle(dev);
+      vkDestroyShaderModule(dev, gpu24_module, NULL);
    }
 
    vkDeviceWaitIdle(dev);

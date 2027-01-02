@@ -799,6 +799,7 @@ int pgs_renderer_init(pgs_renderer *r, granite_device *device, const pgs_rendere
 	r->sample_quad[0] = granite_device_request_program(device, r->shaders.quad,
 		r->has_16bit ? r->shaders.sample_circuit[0] : r->shaders.sample_circuit_no16[0]);
 	r->sample_quad[1] = granite_device_request_program(device, r->shaders.quad, r->shaders.sample_circuit[1]);
+	r->sample_quad_gpu24 = granite_device_request_program(device, r->shaders.quad, r->shaders.sample_circuit_gpu24);
 	r->weave_quad = granite_device_request_program(device, r->shaders.quad, r->shaders.weave);
 	if (options->temporal_upscaler && !pgs_renderer_upscaler_init(r, device))
 		r->upscaler_programs[0] = r->upscaler_programs[1] = NULL;

@@ -390,6 +390,12 @@ remove, most-played first:
   --templates`), whose buffer reads say how their data is aligned; the
   bank has none of them. `tests/pgsd3d12` holds D3D12's
   pictures to Vulkan's.
+  A display circuit in PSGPU24 (PS1 mode's movie format) is drawn by
+  `shaders/sample_circuit_gpu24.frag`: one module with no specialization
+  constants, so one pipeline at any scale, built with the scanout's.
+  Its DXIL is `pgs_dxil_gpu24.inc`, not in the bank: after a change to
+  that shader, rebuild it into the SPIR-V bank (`shaderbank_build.sh
+  build sample_circuit_gpu24`), then run `tests/pgs/dxilbank.sh --gpu24`.
   On Metal (`parallel-gs/metal/pgs_vk_metal.c`, below) likewise, each
   pipeline's AIR made from the SPIR-V on those same threads.
 - paraLLEl-GS uploads of a texture used for one pass only the blocks

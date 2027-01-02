@@ -43,6 +43,7 @@ typedef struct pgs_shaders
 	struct granite_program *ubershader_no16[1][1];
 	struct granite_program *ubershader_no16_noindex[1][1];
 	struct granite_shader *sample_circuit_no16[1];
+	struct granite_shader *sample_circuit_gpu24;
 } pgs_shaders;
 
 /* What the device can run: a module that declares a capability it has

@@ -17,7 +17,8 @@
  * renderer than paraLLEl-GS. PD_VERBOSE: the core's log. PD_DUMP: a file
  * the last picture is written to (PPM). PD_RUNAHEAD: each frame run twice,
  * from a state. PD_CONTENT, PD_LOAD_STATE: a game to load, and a state of it
- * (what retro_serialize wrote) to start from. PD_HASH_LOG:
+ * (what retro_serialize wrote) to start from. PD_PAD, "run:button:runs;...":
+ * a joypad button of the first pad held from a retro_run on. PD_HASH_LOG:
  * each frame's hash, or that it was a dupe. PD_DEBUG: D3D12's debug layer, where there is one; what it
  * reports fails the run. C89. */
 #define COBJMACROS
@@ -400,13 +401,28 @@ static void pd_poll(void)
 {
 }
 
+/* PD_PAD, "frame:button:frames;...": the first pad's joypad button held
+ * from that retro_run for that many */
 static int16_t pd_input(unsigned port, unsigned device, unsigned index, unsigned id)
 {
-	(void)port;
-	(void)device;
+	const char *s = getenv("PD_PAD");
+	unsigned held = 0;
 	(void)index;
-	(void)id;
-	return 0;
+	if (port != 0 || device != RETRO_DEVICE_JOYPAD)
+		return 0;
+	while (s && *s)
+	{
+		unsigned from = 0, button = 0, count = 0;
+		if (sscanf(s, "%u:%u:%u", &from, &button, &count) == 3 && button < 16 && pd_run >= from && pd_run < from + count)
+			held |= 1u << button;
+		s = strchr(s, ';');
+		if (s)
+			s++;
+	}
+	/* (one button, or all of them as a mask) */
+	if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
+		return (int16_t)held;
+	return id < 16 ? (int16_t)((held >> id) & 1u) : 0;
 }
 
 /* What the debug layer had to say, if it is on: 0 for nothing */

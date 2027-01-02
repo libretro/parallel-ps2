@@ -255,12 +255,14 @@ if command -v glslangValidator >/dev/null 2>&1 &&
    cc -x c -std=c99 -I"$ROOT/3rdparty/vulkan-headers/include" - -o "$DIR/vk_probe" -lvulkan 2>/dev/null; then
 	rm -f "$DIR/vk_probe"
 	echo "=== scanout circuit on a Vulkan device ==="
-	"$DIR/pgs_bank_splice" -x "$PGS/gs/shaders/slangmosh.c" "sample_circuit[0]=$DIR/sample_circuit_0.spv" > /dev/null
+	"$DIR/pgs_bank_splice" -x "$PGS/gs/shaders/slangmosh.c" "sample_circuit[0]=$DIR/sample_circuit_0.spv" \
+		"sample_circuit_gpu24=$DIR/sample_circuit_gpu24.spv" > /dev/null
 	glslangValidator -V --target-env vulkan1.1 "$DIR/pgs_fullscreen.vert" -o "$DIR/pgs_fullscreen.spv" > /dev/null
-	cc -std=c99 -pedantic -Wall -Wextra -O2 -I"$ROOT/3rdparty/vulkan-headers/include" \
+	cc -std=c99 -pedantic -Wall -Wextra -O2 -I"$ROOT/3rdparty/vulkan-headers/include" -I"$PGS/gs" \
+	   -I"$ROOT/libretro/libretro-common/include" \
 	   -o "$DIR/pgs_scanout_exec" "$DIR/pgs_scanout_exec.c" -lvulkan
-	"$DIR/pgs_scanout_exec" "$DIR/sample_circuit_0.spv" "$DIR/pgs_fullscreen.spv"
-	rm -f "$DIR/sample_circuit_0.spv" "$DIR/pgs_fullscreen.spv"
+	"$DIR/pgs_scanout_exec" "$DIR/sample_circuit_0.spv" "$DIR/pgs_fullscreen.spv" "$DIR/sample_circuit_gpu24.spv"
+	rm -f "$DIR/sample_circuit_0.spv" "$DIR/pgs_fullscreen.spv" "$DIR/sample_circuit_gpu24.spv"
 else
 	echo
 	echo "skipping the scanout circuit lane (no Vulkan loader / glslangValidator)"

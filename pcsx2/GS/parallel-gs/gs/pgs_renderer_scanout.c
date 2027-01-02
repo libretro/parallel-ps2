@@ -129,6 +129,14 @@ static void pgs_renderer_sample_crtc_circuit(pgs_renderer *r, granite_cmdbuf *cm
 	uint32_t scale_y_log2, int filtered, const granite_image_handle *promoted)
 {
 	const pgs_dispatch_ctx ctx = pgs_renderer_dispatch_ctx(r, cmd);
+	/* (PS1 mode's movie format is uploaded, never drawn: there is nothing
+	 * promoted or super-sampled to read of it) */
+	if (DISPFB_PSM(dispfb) == PS_GPU24)
+	{
+		pgs_dispatch_sample_crtc_circuit_gpu24(&ctx, r->sample_quad_gpu24, img, dispfb, rect, super_samples, scale_x_log2,
+		                                       scale_y_log2);
+		return;
+	}
 	pgs_dispatch_sample_crtc_circuit(&ctx, r->sample_quad[0], r->sample_quad[1], img, dispfb, rect, super_samples,
 	                                 scale_x_log2, scale_y_log2, filtered, promoted);
 }

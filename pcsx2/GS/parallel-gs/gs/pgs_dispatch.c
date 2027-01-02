@@ -1065,6 +1065,65 @@ void pgs_dispatch_sample_crtc_circuit(const pgs_dispatch_ctx *ctx, struct granit
 	granite_cmdbuf_end_render_pass(cmd);
 }
 
+/* The same for a circuit in PSGPU24: its own shader, which takes the
+ * memory's size pushed and has no constants to specialise, so one
+ * pipeline draws it at any scale. */
+void pgs_dispatch_sample_crtc_circuit_gpu24(const pgs_dispatch_ctx *ctx, struct granite_program *program,
+	const struct granite_image_handle *image, uint64_t dispfb, const pgs_sampling_rect *rect, uint32_t super_samples,
+	uint32_t scale_x_log2, uint32_t scale_y_log2)
+{
+	granite_cmdbuf *cmd = ctx->cmd;
+	const uint32_t scaled = super_samples >= 4 ? 1u : 0u;
+	VkRect2D scissor;
+	struct
+	{
+		uint32_t fbp;
+		uint32_t fbw;
+		uint32_t dbx;
+		uint32_t dby;
+		uint32_t phase;
+		uint32_t phase_stride;
+		uint32_t vram_mask;
+	} push;
+
+	pgs_dispatch_image_barrier(cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+	                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+	                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+	pgs_dispatch_begin_image_pass(ctx, image,
+	                              rect->valid_width != rect->image_width || rect->valid_height != rect->image_height ?
+	                              1u : 0u);
+
+	granite_cmdbuf_set_opaque_sprite_state(cmd);
+	granite_cmdbuf_set_program(cmd, program);
+	pgs_dispatch_bind_storage(cmd, 0, 0, ctx->vram);
+
+	scissor.offset.x = 0;
+	scissor.offset.y = 0;
+	scissor.extent.width = rect->valid_width;
+	scissor.extent.height = rect->valid_height;
+	if (super_samples > 1)
+	{
+		scissor.extent.width <<= scale_x_log2;
+		scissor.extent.height <<= scale_y_log2;
+	}
+	granite_cmdbuf_set_scissor(cmd, &scissor);
+
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+
+	push.fbp = gs_display_page_decode((uint32_t)dispfb, ctx->vram_size);
+	push.fbw = (uint32_t)(dispfb >> 9) & 63u;
+	push.dbx = (uint32_t)(dispfb >> 32) & 0x7ffu;
+	push.dby = (uint32_t)(dispfb >> 43) & 0x7ffu;
+	push.phase = rect->phase_offset;
+	push.phase_stride = rect->phase_stride | (scale_x_log2 << 16) | (scale_y_log2 << 20) | (scaled << 25);
+	push.vram_mask = ctx->vram_size - 1;
+	granite_cmdbuf_push_constants(cmd, &push, 0, sizeof(push));
+
+	granite_cmdbuf_draw(cmd, 3, 1, 0, 0);
+	granite_cmdbuf_end_render_pass(cmd);
+}
+
 void pgs_dispatch_weave(const pgs_dispatch_ctx *ctx, struct granite_program *program,
 	const struct granite_image_handle *image, const struct granite_image_handle *const *fields, uint32_t phase,
 	uint32_t method, VkImageLayout dst_layout, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)

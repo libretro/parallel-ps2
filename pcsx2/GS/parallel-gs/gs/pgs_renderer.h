@@ -359,6 +359,8 @@ typedef struct pgs_renderer
 
 	pgs_shaders shaders;
 	granite_program *blit_quad, *sample_quad[2], *weave_quad;
+	/* a circuit in PSGPU24, PS1 mode's movie format (sample_circuit_gpu24.frag) */
+	granite_program *sample_quad_gpu24;
 	granite_program *upscaler_programs[2]; /* (none: no temporal upscaler, or not on this device) */
 
 	/* building ahead: the rate built for (x | y << 4), the threads, the

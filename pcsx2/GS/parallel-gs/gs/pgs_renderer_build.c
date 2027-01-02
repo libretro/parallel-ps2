@@ -488,6 +488,13 @@ static void pgs_enumerate_scanout(pgs_renderer *r, pgs_compile_list *scanout_tas
 				pgs_compile_list_push(scanout_tasks, &deferred);
 			}
 
+	/* (and PS1 mode's movie format, one pipeline at any scale) */
+	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
+	granite_cmdbuf_set_opaque_sprite_state(cmd);
+	granite_cmdbuf_set_program(cmd, r->sample_quad_gpu24);
+	granite_cmdbuf_extract_graphics_pipeline_state(cmd, &deferred, pass);
+	pgs_compile_list_push(scanout_tasks, &deferred);
+
 	granite_cmdbuf_set_spec_constant_mask(cmd, 0);
 	granite_cmdbuf_set_opaque_sprite_state(cmd);
 	granite_cmdbuf_set_program(cmd, r->blit_quad);
