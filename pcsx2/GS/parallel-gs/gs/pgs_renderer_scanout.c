@@ -373,7 +373,13 @@ pgs_scanout_result pgs_renderer_vsync(pgs_renderer *r, const pgs_priv_regs *priv
 	ALP = circuits.alp;
 	SLBG = circuits.slbg;
 
-	enabled[0] = circuits.en1 != 0;
+	/* Circuit 1 blended by the constant ALP, at ALP 0, puts nothing on
+	 * the screen: under a circuit 2 that is on it is not sampled, and
+	 * where it would be has no say in where circuit 2 goes. (On its own
+	 * it stays, and a blanked screen keeps its size. A feedback write
+	 * still takes the merge's alpha from it, and is left as it was.) */
+	enabled[0] = circuits.en1 != 0 &&
+		!(circuits.en2 != 0 && MMOD == PMODE_MMOD_ALPHA_ALP && ALP == 0 && !EXTWRITE_WRITE(priv));
 	enabled[1] = circuits.en2 != 0;
 	dispfb_bits[0] = priv->dispfb1;
 	dispfb_bits[1] = priv->dispfb2;

@@ -174,7 +174,8 @@ void RefPCRTC::SetVideoMode(GSVideoMode videoModeIn)
 // Enable each of the displays.
 void RefPCRTC::EnableDisplays(GSRegPMODE pmode, GSRegSMODE2 smode2, bool smodetoggle)
 {
-	PCRTCDisplays[0].enabled = pmode.EN1;
+	// (circuit 1 at a constant ALP of 0 under circuit 2 shows nothing and is off: changed on purpose together with GSPCRTC.c)
+	PCRTCDisplays[0].enabled = pmode.EN1 && (!pmode.EN2 || !pmode.MMOD || pmode.ALP);
 	PCRTCDisplays[1].enabled = pmode.EN2;
 
 	interlaced = smode2.INT && IsAnalogue();

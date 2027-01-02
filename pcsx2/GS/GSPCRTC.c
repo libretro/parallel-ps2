@@ -206,7 +206,14 @@ void gs_pcrtc_set_video_mode(gs_pcrtc* p, int mode)
 
 void gs_pcrtc_enable_displays(gs_pcrtc* p, GSRegPMODE pmode, GSRegSMODE2 smode2, bool smodetoggle)
 {
-	p->PCRTCDisplays[0].enabled = pmode.EN1;
+	/* Circuit 1 blended by the constant ALP, at ALP 0, puts nothing on
+	 * the screen. Under a circuit 2 that is on it is treated as off, so
+	 * that where it would be and what it would read have no say in where
+	 * circuit 2 goes or how big the picture is. (Blended by its own
+	 * alpha, MMOD 0, what it shows is in its pixels. On its own it stays:
+	 * a blanked screen keeps the size it had, as PS1 mode blanks between
+	 * scenes, and does not go to the video mode's and back.) */
+	p->PCRTCDisplays[0].enabled = pmode.EN1 && (!pmode.EN2 || !pmode.MMOD || pmode.ALP);
 	p->PCRTCDisplays[1].enabled = pmode.EN2;
 
 	p->interlaced     = smode2.INT && gs_pcrtc_is_analogue(p);
